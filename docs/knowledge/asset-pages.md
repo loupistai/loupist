@@ -22,7 +22,7 @@ then an exact reference ticker, an exact name, and a name containing the query.
 Multiple matches at the selected step return candidates. Reference fields
 describe the listing the user or agent chose. An exchange code and a supplied exchange name have separate fields. A code alone leaves the name unknown.
 
-A read under a historical cutoff keeps the earlier reasons, lines and dated
+The read-only historical page carries revision zero. A read under a historical cutoff keeps the earlier reasons, lines and dated
 moves. The current read, price, saved call and feed since the latest move are
 available on live reads. While Sources are still being read, that feed says so
 and does not say nothing changed.
@@ -178,6 +178,32 @@ four-step ladder after a recorded verdict move, otherwise “Not reviewed yet”
 the user's reasons and lines as Journal entries) and World line when the page matched an
 entity: its supplier and customer counts, Open, and "Not this company", which unlinks it
 (`asset_entity_set` with `entityId: null`).
+
+### Figures
+
+The main column ends with Figures (`AssetFigures.tsx`), and the entity inspector shows the
+same table under Key facts (`FiguresSection.tsx`). Both read `knowledge_entity_figures`, by
+asset id or World node id, through the cutoff projection; the page never computes a figure.
+Each row is one host row: a metric as the Source states it, with its currency, scope and a
+basis other than actual. The renderer never merges two spellings of a metric. Columns are
+the stated periods, in `periodEnd` order; a partial date sorts at the latest day it can
+mean, a shorter period comes before a longer one that ends on the same day, and periods
+without an end date follow in the order met (`figureGrid.ts`). A value is printed in the
+interface locale with the row's currency and the cell's own scale, by the formatter that
+prints calculation inputs. The metric column stays fixed while the periods scroll
+sideways.
+
+A cell opens its passage. An ended cell is struck through under the current one and says
+what replaced it, or that it ended, with History: the inspector opens the claim, where its
+history is, and the asset page opens the claim's history under the table. A cell whose
+figure the host did not find in its passage carries the saved-passage note that answers use.
+The read shows nothing for 300 ms, then a loading line; a failed read offers Try again;
+no rows read "No structured figures yet".
+
+In the World, the inspector's table reads at the World's as-of date, the one History and
+the claim history read at, and says "As of" that date under its heading; with nothing kept
+by then it reads "No structured figures by" the date. The asset page has no as-of date, so
+its table reads the current World.
 
 
 ### Bot on this asset

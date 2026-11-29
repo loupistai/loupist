@@ -72,3 +72,22 @@ it("keeps the List view item's name and says it is on with its checked state", a
   await user.click(screen.getByRole("button", { name: "More actions" }));
   expect(screen.getByRole("menuitemcheckbox", { name: "List view" })).toHaveAttribute("aria-checked", "true");
 });
+
+it("disables Search World, LocalControls and As of on an empty current World, keeping them active under an as-of date", () => {
+  const base = {
+    nodes: [], query: "", onQuery: noop, filters: defaultFilters(), onFilters: noop, onSelect: noop,
+    list: false, onList: noop, lenses: [], onOverlay: noop, libraryOpen: false, onLibrary: noop,
+    empty: true,
+    local: { followed: [], recent: [], onFocal: noop, onPickOnMap: noop, scope: "all" as const, onScope: noop },
+  };
+  const { rerender } = render(<MapToolbar {...base} asOf={{ date: undefined, onChange: noop }} />);
+  expect(screen.getByRole("combobox")).toBeDisabled();
+  expect(screen.getByRole("button", { name: "Whole World" })).toBeDisabled();
+  expect(screen.getByRole("button", { name: "As of" })).toBeDisabled();
+  expect(screen.getByRole("button", { name: "Library" })).toBeEnabled();
+
+  rerender(<MapToolbar {...base} asOf={{ date: "2024-03-31", onChange: noop }} />);
+  expect(screen.getByRole("combobox")).toBeEnabled();
+  expect(screen.getByRole("button", { name: "Whole World" })).toBeEnabled();
+  expect(screen.getByRole("button", { name: /As of/ })).toBeEnabled();
+});

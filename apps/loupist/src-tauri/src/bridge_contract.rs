@@ -137,6 +137,7 @@ fn roots(collector: &mut Collector<'_>) {
         crate::commands::attention::NotifyRequest,
         crate::commands::chat_runtime::ChatRetryReceipt,
         crate::commands::chat_runtime::ChatRetryRequest,
+        crate::commands::chat_runtime::deep_research::ChatDeepResearchContinueRequest,
         crate::commands::dialog::PickFileRequest,
         crate::commands::export_file::ExportRequest,
         crate::commands::scripts::ScriptsListRequest,
@@ -231,6 +232,7 @@ fn roots(collector: &mut Collector<'_>) {
         crate::commands::types::ChatMemorySetAsideRequest,
         crate::commands::types::ChatRenameRequest,
         crate::commands::types::ChatSendRequest,
+        crate::commands::types::InteractiveChatSendRequest,
         crate::commands::types::ChatStreamEvent,
         crate::commands::types::ChatThreadDto,
         crate::commands::types::ChatVersionSwitchRequest,
@@ -268,6 +270,7 @@ fn roots(collector: &mut Collector<'_>) {
         crate::custom_connections::service::ConnectionView,
         crate::domain::ChatEvidenceRef,
         crate::domain::ChatFeedback,
+        crate::domain::ChatRetryIntent,
         crate::fs::workspace_files::WorkspaceDirectory,
         crate::fs::workspace_document::WorkspaceDocumentRequest,
         crate::fs::workspace_document::WorkspaceDocumentHandler,
@@ -375,8 +378,8 @@ fn roots(collector: &mut Collector<'_>) {
         crate::web::browser::BrowserTabNavigateRequest,
         crate::web::browser::BrowserTabOpenRequest,
         crate::web::browser::BrowserTabRequest,
-        crate::web::browser::BrowserTabState
-
+        crate::web::browser::BrowserTabState,
+        crate::commands::knowledge::lens_edit::LensSectionEditRequest,
     }
 }
 
@@ -428,8 +431,9 @@ commands! {
         attention_notify: crate::commands::attention::NotifyRequest => bool;
         chat_abort: () => ();
         chat_retry_last: crate::commands::chat_runtime::ChatRetryRequest => crate::commands::chat_runtime::ChatRetryReceipt;
+        chat_deep_research_continue: crate::commands::chat_runtime::deep_research::ChatDeepResearchContinueRequest => crate::commands::types::RunStarted;
         chat_saves: crate::commands::types::ChatSavesRequest => Vec<crate::commands::types::ChatSaveState>;
-        chat_send: crate::commands::types::ChatSendRequest => crate::commands::types::RunStarted;
+        chat_send: crate::commands::types::InteractiveChatSendRequest => crate::commands::types::RunStarted;
         chat_steer: crate::commands::types::ChatControlRequestDto => crate::commands::types::ChatControlReceiptDto;
         chat_unwatch: crate::commands::types::ChatWatchRequest => ();
         chat_watch: crate::commands::types::ChatWatchRequest => Option<crate::commands::types::ChatWatchSnapshot>;
@@ -659,6 +663,8 @@ commands! {
         site_favicon: () => Option<String>;
         world_keep_awake_get: () => crate::power::KeepAwakeStatus;
         world_keep_awake_set: crate::commands::power::WorldKeepAwakeRequest => crate::power::KeepAwakeStatus;
+        lens_section_edit: crate::commands::knowledge::lens_edit::LensSectionEditRequest => ();
+        knowledge_entity_figures: crate::knowledge::world_figures::EntityFiguresRequest => crate::knowledge::world_figures::EntityFigures;
 }
 
 /// Never called: it compiles only while each command takes the request and
@@ -799,7 +805,14 @@ async fn command_signatures() {
         );
     let _: Result<crate::commands::types::RunStarted, CommandError> =
         crate::commands::chat_runtime::chat_send(
-            any::<crate::commands::types::ChatSendRequest>(),
+            any::<crate::commands::types::InteractiveChatSendRequest>(),
+            any(),
+            any(),
+        )
+        .await;
+    let _: Result<crate::commands::types::RunStarted, CommandError> =
+        crate::commands::chat_runtime::deep_research::chat_deep_research_continue(
+            any::<crate::commands::chat_runtime::deep_research::ChatDeepResearchContinueRequest>(),
             any(),
             any(),
         )
@@ -1835,6 +1848,15 @@ async fn command_signatures() {
     let _: Result<crate::power::KeepAwakeStatus, CommandError> =
         crate::commands::power::world_keep_awake_set(
             any::<crate::commands::power::WorldKeepAwakeRequest>(),
+            any(),
+        );
+    let _: Result<(), CommandError> = crate::commands::knowledge::lens_edit::lens_section_edit(
+        any(),
+        any::<crate::commands::knowledge::lens_edit::LensSectionEditRequest>(),
+    );
+    let _: Result<crate::knowledge::world_figures::EntityFigures, CommandError> =
+        crate::commands::knowledge::entity_figures::knowledge_entity_figures(
+            any::<crate::knowledge::world_figures::EntityFiguresRequest>(),
             any(),
         );
 }

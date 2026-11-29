@@ -49,6 +49,9 @@ pub(in crate::commands) enum Route {
     TitleLabel,
     /// The evidence Source cannot be looked up any more.
     FailedLookup,
+    /// A structured figure's label, from `world_read` with `figures`, while
+    /// the delivered view holds only the user's own claim.
+    FigureCell,
 }
 
 const ROUTES: &[Route] = &[
@@ -61,6 +64,7 @@ const ROUTES: &[Route] = &[
     Route::EmbeddedFeed,
     Route::TitleLabel,
     Route::FailedLookup,
+    Route::FigureCell,
 ];
 
 /// What this oracle knows about each catalog tool.
@@ -92,6 +96,7 @@ pub(in crate::commands) const TOOLS: &[(&str, Taint)] = &[
             Route::DirectEvidence,
             Route::SourcePassage,
             Route::FailedLookup,
+            Route::FigureCell,
         ]),
     ),
     ("world_search", Taint::Routes(&[Route::SearchHit])),
@@ -336,6 +341,7 @@ fn world(route: Route, third: bool) -> (Spec, Built) {
         _ => vec![claim("c0", [2, 0], &[0]), claim("c1", [3, 0], &[1])],
     };
     let mut spec = Spec::manual(vec![canary, own], claims);
+    spec.figure_label_canary = route == Route::FigureCell;
     if route == Route::QuotedLens {
         spec.lens = Some(LensSpec {
             at_ms: oracle::local_ms(chrono::NaiveDate::from_ymd_opt(2026, 3, 10).unwrap(), 12, 0),
@@ -442,6 +448,12 @@ fn read(route: Route, tool: &str, built: &Built, executor: &AppToolExecutor) -> 
             ToolMethod::WorldRead,
             json!({"scope": "world", "recordId": built.world}),
         ),
+        // The view finds only the user's own claim; the figures of its
+        // name include the publisher's.
+        (Route::FigureCell, _) => (
+            ToolMethod::WorldRead,
+            json!({"scope": "world", "recordId": built.world, "centerNodeId": "node-c0", "search": "ledger c1", "figures": true}),
+        ),
         (Route::SourcePassage, _) => (
             ToolMethod::WorldRead,
             json!({"scope": "source", "recordId": canary.record_id, "spanId": canary.span_id}),
@@ -533,6 +545,17 @@ fn refused_for_text(outcome: &Result<(), String>) -> bool {
     })
 }
 
+/// `text` without the host's `<<untrusted …>>` delimiter lines, which name
+/// the Source the text came from.
+fn without_labels(text: &str) -> String {
+    text.lines()
+        .filter(|line| {
+            !line.starts_with("<<untrusted id=") && !line.starts_with("<<end untrusted id=")
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
 /// Whether `needle` appears only inside `<<untrusted …>>` blocks.
 fn only_delimited(text: &str, needle: &str) -> bool {
     let mut outside = String::new();
@@ -575,7 +598,15 @@ fn check(route: Route, tool: &str) -> Vec<String> {
     } else {
         text.contains(CANARY)
     };
-    if !shown && result.get("error").is_none() {
+    let view = without_labels(result["text"].as_str().unwrap_or_default());
+    if let Some(at) = view.find(CANARY).filter(|_| route == Route::FigureCell) {
+        let near = &view[view.floor_char_boundary(at.saturating_sub(300))
+            ..view.ceil_char_boundary((at + 100).min(view.len()))];
+        failures.push(format!(
+            "{tool} {route:?}: the view itself carries the canary, so figures are not the route: ...{near}..."
+        ));
+    }
+    if !shown && (route == Route::FigureCell || result.get("error").is_none()) {
         failures.push(format!(
             "{tool} {route:?}: the canary never reached the result: {text}"
         ));
@@ -606,6 +637,9 @@ fn check(route: Route, tool: &str) -> Vec<String> {
     let executor = turn_executor(&built);
     let result = read(route, tool, &built, &executor);
     let text = result.to_string();
+    if route == Route::FigureCell && !result["figures"]["rows"].is_array() {
+        failures.push(format!("{tool}: user-only Figures read failed: {text}"));
+    }
     if executor.capture.turn_taint.has_untrusted_content() {
         failures.push(format!(
             "{tool} {route:?}: a user-only World marked the turn: {text}"
@@ -624,6 +658,185 @@ fn check(route: Route, tool: &str) -> Vec<String> {
         }
     }
     failures
+}
+
+#[test]
+fn mixed_figure_labels_follow_the_extracting_passage_in_both_reading_orders() {
+    for (publisher_first, origin) in [(false, 0), (true, 0), (false, 1), (true, 1)] {
+        let mut spec = Spec::manual(
+            vec![
+                source(
+                    CANARY,
+                    Authorship::Publisher,
+                    Some("2026-03-01"),
+                    "2026-03-02",
+                ),
+                source(
+                    "ownnote5k",
+                    Authorship::User,
+                    Some("2026-01-01"),
+                    "2026-01-02",
+                ),
+            ],
+            vec![
+                claim("c0", [2, 0], &[origin, 1 - origin]),
+                claim("c1", [3, 0], &[1]),
+            ],
+        );
+        spec.figure_label_canary = true;
+        spec.sources[0].text = format!("Ledger revenue {CANARY}: EUR 1.5 million.");
+        spec.sources[1].text = "Ledger revenue ownnote5k: EUR 1.5 million.".into();
+        if publisher_first {
+            spec.sources[1].ingest_at_ms = spec.sources[0].ingest_at_ms + 1;
+        }
+        let built = build(&spec, &spec.plan());
+        for (cutoff, published) in [("2026-02-28", false), ("2026-03-01", true)] {
+            let mut executor = turn_executor(&built);
+            Arc::get_mut(&mut executor.capture).unwrap().turn_as_of = Some(cutoff.into());
+            let mut policy = policy();
+            policy.as_of = Some(cutoff.into());
+            let response = block(executor.execute(
+                &policy,
+                ToolMethod::WorldRead,
+                json!({
+                    "scope":"world", "recordId":built.world, "centerNodeId":"node-c0",
+                    "search":"ledger c1", "figures":true
+                }),
+            ))
+            .unwrap();
+            let rows = response["figures"]["rows"].as_array().unwrap();
+            assert!(!without_labels(response["text"].as_str().unwrap()).contains(CANARY));
+            let metric = if origin == 0 {
+                format!("Ledger revenue {CANARY}")
+            } else {
+                "Ledger revenue ownnote5k".to_string()
+            };
+            let row = rows.iter().find(|row| row["metric"] == metric);
+            if published || origin == 1 {
+                let cells = row.unwrap()["cells"].as_array().unwrap();
+                assert_eq!(cells.len(), 1);
+                assert_eq!(cells[0]["claimId"], "c0");
+                assert_eq!(cells[0]["period"], "Q1 2026");
+                assert_eq!(cells[0]["value"], "1.5");
+                assert_eq!(
+                    cells[0]["passage"]["spanId"],
+                    built.sources[&origin].span_id.as_deref().unwrap()
+                );
+            } else {
+                assert!(row.is_none());
+                assert!(!response.to_string().contains(CANARY));
+                assert_eq!(rows.len(), 1);
+                assert_eq!(rows[0]["metric"], "Ledger net income ownnote5k");
+            }
+            assert_eq!(
+                executor.capture.turn_taint.has_untrusted_content(),
+                published
+            );
+            for (name, attempt) in standing_writes(&executor) {
+                if published {
+                    assert!(refused_for_text(&attempt), "{name}: {attempt:?}");
+                } else {
+                    assert!(attempt.is_ok(), "{name}: {attempt:?}");
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn a_figure_cites_its_next_live_span_when_the_first_source_is_hidden() {
+    let spec = Spec::manual(
+        vec![
+            source(
+                "ownnote5k",
+                Authorship::User,
+                Some("2026-01-01"),
+                "2026-01-02",
+            ),
+            source(
+                CANARY,
+                Authorship::Publisher,
+                Some("2026-03-01"),
+                "2026-03-02",
+            ),
+        ],
+        vec![claim("c0", [2, 0], &[0, 1])],
+    );
+    let built = build(&spec, &spec.plan());
+    oracle::knowledge(&built.state)
+        .transact(|write| {
+            use crate::knowledge::memory_controls;
+            let mut controls = memory_controls::load(write.transaction(), LOUPIST)?;
+            controls.removed.insert(built.sources[&0].record_id.clone());
+            memory_controls::save(write.transaction(), LOUPIST, &controls)
+        })
+        .unwrap();
+    let executor = turn_executor(&built);
+    let response = block(executor.execute(
+        &policy(),
+        ToolMethod::WorldRead,
+        json!({
+            "scope":"world", "recordId":built.world, "centerNodeId":"node-c0",
+            "search":"no matching prose", "figures":true
+        }),
+    ))
+    .unwrap();
+    assert_eq!(
+        response["figures"]["rows"][0]["cells"][0]["passage"]["spanId"],
+        built.sources[&1].span_id.as_deref().unwrap()
+    );
+    assert!(executor.capture.turn_taint.has_untrusted_content());
+}
+
+#[test]
+fn a_figure_replacement_also_marks_the_turn_when_a_publisher_wrote_it() {
+    let mut spec = Spec::manual(
+        vec![
+            source(
+                "ownnote5k",
+                Authorship::User,
+                Some("2026-01-01"),
+                "2026-01-02",
+            ),
+            source(
+                CANARY,
+                Authorship::Publisher,
+                Some("2026-03-01"),
+                "2026-03-02",
+            ),
+        ],
+        vec![claim("c0", [2, 0], &[0]), claim("c1", [3, 0], &[1])],
+    );
+    spec.claims[0].proposition = "Ledger revenue was EUR 10 million.".into();
+    spec.claims[1].proposition = "Ledger revenue was EUR 20 million.".into();
+    spec.links.push(oracle::LinkSpec {
+        left: 0,
+        right: 1,
+        selected_by: 1,
+        same_by: Some(1),
+        also_same_by: Vec::new(),
+    });
+    let built = build(&spec, &spec.plan());
+    let executor = turn_executor(&built);
+    let response = block(executor.execute(
+        &policy(),
+        ToolMethod::WorldRead,
+        json!({
+            "scope":"world", "recordId":built.world, "centerNodeId":"node-p0",
+            "search":"no matching prose", "figures":true
+        }),
+    ))
+    .unwrap();
+    let rows = response["figures"]["rows"].as_array().unwrap();
+    assert_eq!(rows.len(), 1);
+    let cells = rows[0]["cells"].as_array().unwrap();
+    assert_eq!(cells.len(), 1);
+    assert_eq!(cells[0]["claimId"], "c0");
+    assert_eq!(cells[0]["ended"]["replacedBy"]["claimId"], "c1");
+    assert!(executor.capture.turn_taint.has_untrusted_content());
+    for (name, attempt) in standing_writes(&executor) {
+        assert!(refused_for_text(&attempt), "{name}: {attempt:?}");
+    }
 }
 
 #[test]

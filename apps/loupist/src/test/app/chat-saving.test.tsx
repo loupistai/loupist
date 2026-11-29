@@ -108,7 +108,7 @@ it("keeps a finished answer usable while the save waits and preserves it when th
   await user.click(screen.getByTestId("header-panel-toggle"));
   const activity = await screen.findByTestId("activity-sheet");
   expect(within(activity).getByText(/Waited .+ for “Review peer filings”/)).toBeVisible();
-  await user.click(within(activity).getByRole("button", { name: "Close activity" }));
+  await user.click(within(activity).getByRole("button", { name: "Close chat details" }));
 
   const next = screen.getByRole("textbox", { name: "Message Loupist" });
   await user.type(next, "Compare it with the previous year.{Enter}");

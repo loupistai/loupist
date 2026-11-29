@@ -73,6 +73,66 @@ fn verdict(met: bool, observed_at: i64) -> trigger::CheckOutput {
     )
 }
 
+#[test]
+fn unreachable_explanation_preserves_the_check_backoff_and_its_next_slot() {
+    let root = tempfile::tempdir().unwrap();
+    let state = AppState::for_test(root.path().join("app"));
+    let owner = "research";
+    add_loupist(&state, root.path(), owner);
+    let task = check(&state, owner, 1);
+    let due = task.next_run_at_ms.unwrap();
+    let triggers::DuePreparation::Evaluate(check) =
+        triggers::prepare_due(&state, owner, &task.id, due, false, false).unwrap()
+    else {
+        panic!("expected the due check");
+    };
+    let mut output = verdict(true, due);
+    output.retry_after_seconds = Some(600);
+    let triggers::DueCheck::Met(occurrence) = check
+        .finish(
+            &state,
+            due,
+            triggers::EvaluationResult::Completed(Box::new(output)),
+        )
+        .unwrap()
+    else {
+        panic!("expected a met verdict with a retry hint");
+    };
+    let (claim, ()) = state
+        .store
+        .scheduled_trigger_consume(&occurrence, due, false, |_| Ok(()))
+        .unwrap()
+        .unwrap();
+    let next = due + 899_999;
+    let finish = due + 700_000;
+    let receipt = state
+        .store
+        .scheduled_task_finish(
+            owner,
+            &claim.run.run_id,
+            RunStatus::Failed,
+            Some(super::super::UNREACHABLE),
+            finish,
+        )
+        .unwrap();
+    assert_eq!(receipt.scheduled_for_ms, due);
+    let saved = state
+        .store
+        .scheduled_task_get(owner, &task.id)
+        .unwrap()
+        .unwrap();
+    assert_eq!(saved.next_run_at_ms, Some(next));
+    assert_eq!(saved.trigger.unwrap().counters.backoff_ms, 600_000);
+    assert!(matches!(
+        triggers::prepare_due(&state, owner, &task.id, next - 1, false, false).unwrap(),
+        triggers::DuePreparation::Done
+    ));
+    assert!(matches!(
+        triggers::prepare_due(&state, owner, &task.id, next, false, false).unwrap(),
+        triggers::DuePreparation::Evaluate(_)
+    ));
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn slow_check_does_not_delay_due_tasks_or_run_now() {
     let root = tempfile::tempdir().unwrap();

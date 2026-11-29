@@ -1,4 +1,4 @@
-import { chatMarkdown, datasetCellText, datasetCsv, exportFileName } from "./exportChat";
+import { answerMarkdown, chatMarkdown, datasetCellText, datasetCsv, exportFileName } from "./exportChat";
 import type { ChatThread } from "../types";
 
 it("writes a Markdown transcript with roles, times, citations as footnotes and the AI notice last", () => {
@@ -78,4 +78,19 @@ it("writes numbers with the digits the data has: a widened 32-bit float loses on
   expect([225.3, 1234.5678, 0.1 + 0.2, 1234567.25, 123_456_792, 394_328_000_000, 1e-7, 0.5, "1.50", null].map(datasetCellText))
     .toEqual(["225.3", "1234.5678", "0.30000000000000004", "1234567.25", "123456792", "394328000000", "1e-7", "0.5", "1.50", ""]);
   expect(datasetCsv([{ label: "Close" }], [[Math.fround(225.3)]])).toBe("Close\r\n225.3");
+});
+
+it("exports an answer as the card shows it: no host marker of a stopped or failed reply", () => {
+  const at = "2026-11-20T09:00:00Z";
+  const stopped = { id: "stopped", role: "assistant" as const, content: "Die Umsätze stiegen um 4 % [1](#evidence-e1).\n\nResponse stopped.", created_at: at, status: "aborted" as const,
+    evidence_refs: [{ id: "e1", title: "Q3 Bericht", kind: "original" as const, url: "https://nordwerk.example/q3", provider: "IR", tool_name: "web_fetch", retrieved_at: at, published_at: "2026-11-19", excerpt: "", excerpt_truncated: false, content_sha256: "b".repeat(64), warnings: [] }] };
+  const failed = { id: "failed", role: "assistant" as const, content: "Response could not be completed.", created_at: at, status: "error" as const, placeholder: true };
+  const thread: ChatThread = { id: "chat", loupist_id: "loupist", title: "Nordwerk", updated_at: at, use_memory: true, update_memory: true,
+    messages: [{ id: "q", role: "user", content: "Wie entwickelten sich die Umsätze?", created_at: at, status: "complete" }, stopped, failed] };
+  const markdown = chatMarkdown(thread, "Quality");
+  expect(markdown).toContain("Die Umsätze stiegen um 4 % [^1].");
+  expect(markdown).toContain("[^1]: Q3 Bericht — https://nordwerk.example/q3");
+  expect(markdown).not.toContain("Response stopped.");
+  expect(markdown).not.toContain("Response could not be completed.");
+  expect(answerMarkdown(stopped)).toMatch(/^Die Umsätze stiegen um 4 % \[\^1\]\.\n/u);
 });

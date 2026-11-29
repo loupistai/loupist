@@ -18,6 +18,20 @@ const send = async (user: User, text: string) => {
 };
 
 describe("Loupist · Chat composer", () => {
+  it("shows the finished deep research report and Keep learning in the live Chat", async () => {
+    const user = userEvent.setup();
+    await openApp();
+    await user.click(screen.getByRole("button", { name: "Add to this message" }));
+    await user.click(await screen.findByRole("menuitem", { name: /^Deep research/ }));
+    await send(user, "Review inventory and write a Markdown document.");
+
+    await screen.findByText("Deep research finished.");
+    const outcome = screen.getByRole("region", { name: "Deep research" });
+    expect(within(outcome).getByText("Research note")).toBeVisible();
+    expect(within(outcome).getByRole("button", { name: "Open report" })).toBeEnabled();
+    expect(within(outcome).getByRole("button", { name: "Keep learning about this" })).toBeEnabled();
+  });
+
   it("keeps a saved Chat with Memory writes disabled private when sending", async () => {
     const user = userEvent.setup();
     const bridge = new MockLoupistBridge({ delay_ms: 0 });

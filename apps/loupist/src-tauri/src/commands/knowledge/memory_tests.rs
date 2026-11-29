@@ -1110,6 +1110,100 @@ async fn source_catalog_lists_bounded_text_while_exact_reads_verify_the_blob() {
 }
 
 #[test]
+fn source_catalog_reports_rejected_world_text_and_keeps_the_original_bytes() {
+    let directory = tempfile::tempdir().unwrap();
+    let state = AppState::for_test(directory.path().join("app"));
+    let loupist = "loupist-a";
+    state
+        .store
+        .create_loupist(&loupist_profile(loupist))
+        .unwrap();
+    let at_ms = 1_700_000_000_001;
+    let settings = crate::knowledge::GraphProcessingSettings {
+        enrichment_enabled: true,
+        helper_provider: Some("fixture".into()),
+        helper_model: Some("fixture-local".into()),
+        ..Default::default()
+    };
+    let cases = [
+        ("large", vec![b'a'; 1_000_001], "no_text"),
+        ("encoding", b"Report \xff".to_vec(), "no_text"),
+        ("control", b"Report\0 text".to_vec(), "no_text"),
+        (
+            "valid",
+            "Quarterly report\n매출이 늘었습니다.".as_bytes().to_vec(),
+            "queued",
+        ),
+    ];
+    let saved = with_loupist_knowledge(&state, loupist, |tx, blobs| {
+        let write = KnowledgeWrite::bind(tx, blobs);
+        crate::knowledge::store_settings(tx, loupist, &settings)?;
+        cases
+            .iter()
+            .map(|(name, bytes, status)| {
+                let request = source_retain_request(
+                    KnowledgeSourceRetainRequest {
+                        loupist_id: loupist.into(),
+                        title: (*name).into(),
+                        origin_locator: format!("fixture:{name}.txt"),
+                        coverage: "included_full".into(),
+                        publication_time: None,
+                        text: String::new(),
+                        file: Some(KnowledgeSourceFile {
+                            media_type: "text/plain".into(),
+                            file_name: format!("{name}.txt"),
+                            bytes_base64: base64::engine::general_purpose::STANDARD.encode(bytes),
+                        }),
+                    },
+                    at_ms,
+                )
+                .unwrap();
+                let saved = write.retain_new_source(request)?;
+                let job = write.enqueue_source_world(loupist, &saved, &settings, at_ms)?;
+                assert_eq!(job.is_some(), *status == "queued", "{name}");
+                Ok(saved)
+            })
+            .collect::<Result<Vec<_>, KnowledgeError>>()
+    })
+    .unwrap();
+
+    let page = catalog(
+        &state,
+        KnowledgeCatalogRequest {
+            loupist_id: loupist.into(),
+        },
+    )
+    .unwrap();
+    for ((name, original, status), saved) in cases.iter().zip(saved) {
+        let row = page
+            .sources
+            .iter()
+            .find(|row| row.record_id == saved.record_id)
+            .unwrap();
+        let processing = row.objects[0].processing.as_ref().unwrap();
+        assert_eq!(processing.status, *status, "{name}");
+        assert_eq!(processing.job_id.is_some(), *status == "queued", "{name}");
+        assert_eq!(processing.retryable, None, "{name}");
+        let (bytes, _, _) = source_export::export_bytes(
+            &state,
+            &KnowledgeSourceReadRequest {
+                loupist_id: loupist.into(),
+                record_id: saved.record_id,
+                revision_id: saved.revision_id,
+                source_id: Some(saved.source_id),
+                span_id: saved.span_id,
+                purpose: "renderer_inspection".into(),
+                world_record_id: None,
+                world_revision_id: None,
+                figure: None,
+            },
+        )
+        .unwrap();
+        assert_eq!(&bytes, original, "{name}");
+    }
+}
+
+#[test]
 fn retained_file_survives_restart_with_original_bytes_and_guarded_export() {
     let directory = tempfile::tempdir().unwrap();
     let app_dir = directory.path().join("app");

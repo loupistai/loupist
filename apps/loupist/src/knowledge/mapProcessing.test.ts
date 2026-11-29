@@ -117,5 +117,5 @@ it("names a Source waiting on an allowance or a plan limit", () => {
   expect(sourceHold({ status: "paused_budget", retryable: true })).toBeUndefined();
   expect(sourceHoldLine("allowance")).toBe("Waiting for tomorrow's allowance.");
   expect(sourceHoldLine("plan_limit")).toBe("Your AI plan's limit was reached. Reading resumes tomorrow.");
-  expect(sourceHoldLine("out_of_credit")).toBe("Your AI plan's limit was reached. Reading resumes tomorrow.");
+  expect(sourceHoldLine("out_of_credit")).toBe("This account is out of credit.");
 });

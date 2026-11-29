@@ -41,3 +41,9 @@ it("builds the superseded chip and shortens the Source before the date", () => {
   expect([...label].length).toBeLessThanOrEqual(64);
   expect(label.includes(date)).toBe(true);
 });
+
+
+it("keeps the source on an unknown Lens ending in English and Korean", () => {
+  expect(supersededChipLabel({ unknownEnd: true, source: "Filing" }, "en")).toContain("End date unknown · Filing");
+  expect(supersededChipLabel({ unknownEnd: true, source: "공시" }, "ko")).toContain("종료일을 알 수 없음 · 공시");
+});

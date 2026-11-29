@@ -41,10 +41,10 @@ def take_broker_token():
 BROKER_TOKEN = take_broker_token()
 
 
-def broker_call(call_id, method, params, delivered=True):
+def broker_call(call_id, method, params, delivered=True, *, timeout=5):
     protocol = "loupist-tool/1"
     with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as connection:
-        connection.settimeout(5)
+        connection.settimeout(timeout)
         connection.connect(os.environ["LOUPIST_BROKER_SOCKET"])
         request = {"protocol": protocol, "id": call_id, "call_id": call_id,
                    "token": BROKER_TOKEN, "method": method, "params": params}
@@ -76,6 +76,7 @@ steps = [
 requests = queue.Queue()
 next_step = None
 step = 0
+awaiting_stop = False
 
 
 def receive_requests():
@@ -95,17 +96,22 @@ def finish_answer(text=answer):
     emit({"type": "agent_settled"})
 
 
-def fixture_tool(call_id, method, params):
-    name = method.replace(".", "_")
+def fixture_tool(call_id, method, params, *, name=None, timeout=5, note=None):
+    name = name or method.replace(".", "_")
     message = {"role": "assistant", "stopReason": "toolUse", "content": [
         {"type": "toolCall", "id": call_id, "name": name, "arguments": params}
     ]}
     # A scheduled run admits the broker request only after the host observes
     # this call ID in the assistant round.
     emit({"type": "message_start", "message": {"role": "assistant"}})
+    if note:
+        # An OpenAI-compatible reply can report stop even when it calls a tool.
+        message["stopReason"] = "stop"
+        message["content"].insert(0, {"type": "text", "text": note})
+        emit({"type": "message_update", "assistantMessageEvent": {"type": "text_delta", "delta": note}})
     emit({"type": "message_end", "message": message})
     emit({"type": "tool_execution_start", "toolCallId": call_id, "toolName": name, "args": params})
-    reply = broker_call(call_id, method, params)
+    reply = broker_call(call_id, method, params, timeout=timeout)
     emit({"type": "tool_execution_end", "toolCallId": call_id, "toolName": name,
           "isError": not reply["ok"], "result": reply.get("result", reply.get("error"))})
     if reply.get("error") or not isinstance(reply.get("result"), dict):
@@ -113,8 +119,21 @@ def fixture_tool(call_id, method, params):
     return reply["result"]
 
 
+def met_check_reply():
+    """A run a met check started: read the change again, open its Source and cite that."""
+    feed = fixture_tool("check-changes", "world.changes", {
+        "since": "1970-01-01", "kinds": ["ended"],
+    })
+    row = next(row for row in feed["changes"] if row["claimId"] == "fixture-check-supply")
+    source = fixture_tool("check-source", "world.read", row["source"]["readArgs"])
+    finish_answer(f"{row['proposition']} The supply notice says the agreement "
+                  f"[has ended]({source['citation_url']}).")
+
+
 def release_learning_reply(surface, envelope):
-    if surface == "bot":
+    if surface == "scheduled" and "trigger" in envelope:
+        met_check_reply()
+    elif surface == "bot":
         day = (datetime.now(timezone.utc).weekday() + 3) % 7
         fixture_tool("release-program", "learning_program.save", {
             "request_key": "release-learning",
@@ -154,6 +173,64 @@ def release_learning_reply(surface, envelope):
         raise RuntimeError("Unexpected surface for the scripted learning reply")
 
 
+def native_plan_file(call_id, operation, path, content=None):
+    args = {"path": path}
+    if content is not None:
+        args["content"] = content
+    emit({"type": "tool_execution_start", "toolCallId": call_id, "toolName": operation, "args": args})
+    reply = broker_call(call_id, "native.authorize", {"name": operation, "path": path})
+    assert reply["ok"], reply
+    resolved = pathlib.Path(reply["result"]["resolved"])
+    if content is None:
+        result = resolved.read_text()
+    else:
+        resolved.parent.mkdir(parents=True, exist_ok=True)
+        resolved.write_text(content)
+        result = "Plan saved"
+    emit({"type": "tool_execution_end", "toolCallId": call_id, "toolName": operation,
+          "isError": False, "result": {"content": [{"type": "text", "text": result}]}})
+    return result
+
+
+def native_chat_reply(surface, prompt):
+    if surface == "bot":
+        finish_answer("Fixture Bot received the learning request.")
+        return False
+    current = prompt.rsplit("<current_user_message>\n", 1)[-1].split("\n</current_user_message>", 1)[0]
+    korean = "심층 리서치를 계속" in current
+    resume = "Continue this deep research" in current or korean
+    if "Lamppost capacity" not in current and not resume:
+        finish_answer("Fixture composer received the message.")
+        return False
+    # The per-Chat directory is stable even when Stop invalidates the Pi session cache.
+    plan = f"outputs/native-{session_file.parent.name}/plan.md"
+    checkpoint = "# Lamppost capacity plan\n\n- [x] Scope\n- [ ] Compare periods\n"
+    approved = checkpoint + "\nStart approved.\n"
+    if resume:
+        assert native_plan_file("fixture-resume-plan", "read", plan) == approved
+        fixture_tool("fixture-report", "artifact.publish", {
+            "mode": "create", "title": "Lamppost capacity report",
+            "payload": {"kind": "markdown", "schema": "loupist-markdown/1",
+                        "markdown": "The fixture periods are comparable."},
+        }, note="보고서를 저장하기 전에 검토하겠습니다." if korean else None)
+        finish_answer("두 기간의 가동률을 비교할 수 있습니다." if korean else "The fixture periods are comparable. See the report.")
+        return False
+    native_plan_file("fixture-write-plan", "write", plan, checkpoint)
+    answer = fixture_tool("fixture-plan-question", "user.ask", {
+        "question": "Start the Lamppost capacity plan?",
+        "options": [{"label": "Start"}, {"label": "Change the plan"}],
+        "recommended": 0,
+    }, name="ask_user", timeout=90)
+    assert answer.get("choice") == "Start", answer
+    native_plan_file("fixture-approved-plan", "write", plan, approved)
+    emit({"type": "message_start", "message": {"role": "assistant"}})
+    emit({"type": "message_update", "assistantMessageEvent": {
+        "type": "text_delta", "delta": "Fixture checkpoint approved.",
+    }})
+    # Block only on RPC after Start. The Abort branch settles this first turn.
+    return True
+
+
 threading.Thread(target=receive_requests, daemon=True).start()
 while True:
     try:
@@ -185,7 +262,7 @@ while True:
             "sessionFile": str(session_file),
             "messageCount": len(entries),
             "autoCompactionEnabled": True,
-            "isStreaming": next_step is not None,
+            "isStreaming": next_step is not None or awaiting_stop,
             "isCompacting": False,
             "pendingMessageCount": 0,
         })
@@ -201,6 +278,9 @@ while True:
         prompt = request.get("message", "")
         envelope = json.loads(prompt.split("<turn_envelope>\n", 1)[1].split("\n</turn_envelope>", 1)[0])
         surface = envelope["chat_surface"]["surface"]
+        if argument("--model") == "loupist-e2e-native-chat":
+            awaiting_stop = native_chat_reply(surface, prompt)
+            continue
         if argument("--model") == "loupist-e2e-release-learning":
             release_learning_reply(surface, envelope)
             continue
@@ -251,6 +331,7 @@ while True:
         respond(request, {})
     elif command == "abort":
         next_step = None
+        awaiting_stop = False
         respond(request, {})
         emit({"type": "agent_settled"})
     else:

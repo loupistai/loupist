@@ -1,5 +1,7 @@
 use super::*;
-use crate::knowledge::graph_jobs::chunking::{CHUNKER_BLOCKS, CHUNKER_PARAGRAPHS};
+use crate::knowledge::graph_jobs::chunking::{
+    CHUNKER_BLOCKS, CHUNKER_PARAGRAPHS, CHUNKER_SPLITS, CURRENT_CHUNKER,
+};
 
 const LOUPIST: &str = "loupist-chunks";
 
@@ -60,7 +62,7 @@ fn a_continuation_chunk_repeats_its_header_and_keeps_its_true_source_range() {
     assert!(jobs.len() >= 2);
     assert!(jobs
         .iter()
-        .all(|job| job.document.chunker == CHUNKER_BLOCKS));
+        .all(|job| job.document.chunker == CURRENT_CHUNKER));
     let next = &jobs[1];
     let context = "Angaben in Mio. EUR\n| Segment | H1 2026 | H1 2025 |\n| --- | ---: | ---: |\n";
     let (marker, rest) = next.document.body.split_once('\n').unwrap();
@@ -117,7 +119,7 @@ fn an_older_job_document_reads_as_chunker_one_and_round_trips() {
     let (_directory, store) = open();
     let job = queued(&store, &enabled(), LOUPIST, table_source().as_bytes());
     let mut stored = serde_json::to_value(&job.document).unwrap();
-    assert_eq!(stored["chunker"], json!(CHUNKER_BLOCKS));
+    assert_eq!(stored["chunker"], json!(CURRENT_CHUNKER));
     stored.as_object_mut().unwrap().remove("chunker");
     let older: JobDocument = serde_json::from_value(stored.clone()).unwrap();
     assert_eq!(older.chunker, CHUNKER_PARAGRAPHS);
@@ -170,11 +172,11 @@ fn a_half_read_source_cut_with_version_one_is_cut_the_same_way_again() {
 }
 
 #[test]
-fn a_one_chunk_source_has_the_same_payload_digest_under_both_versions() {
+fn a_one_chunk_source_has_the_same_payload_digest_under_every_version() {
     let body =
         "(단위: 백만원)\n| 과목 | 당기 | 전기 |\n|---|---:|---:|\n| 매출액 | 67,500 | 72,300 |\n";
     let mut digests = Vec::new();
-    for chunker in [CHUNKER_PARAGRAPHS, CHUNKER_BLOCKS] {
+    for chunker in [CHUNKER_PARAGRAPHS, CHUNKER_BLOCKS, CHUNKER_SPLITS] {
         let (_directory, store) = open();
         let settings = enabled();
         let source = source_module(&store, LOUPIST);
@@ -189,6 +191,6 @@ fn a_one_chunk_source_has_the_same_payload_digest_under_both_versions() {
         assert_eq!(job.document.body, body);
         digests.push(job.document.source_binding.unwrap().payload_digest);
     }
-    assert_eq!(digests[0], digests[1]);
+    assert!(digests.iter().all(|digest| *digest == digests[0]));
     assert_eq!(digests[0], sha256(body.as_bytes()));
 }

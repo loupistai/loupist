@@ -160,6 +160,8 @@ run_phase fork fork
 rm -rf "$STATE_ROOT/copy/workspace"
 cp -R "$STATE_ROOT/fork/workspace" "$STATE_ROOT/copy/workspace"
 run_phase reconnect copy
+# Each native case on its own fresh app data (README, Writing a case).
+"$SCRIPT_DIR/run-native-case.sh" --all
 if [ -n "$RELEASE_RENDERER" ]; then
     node "$SCRIPT_DIR/release-renderer.mjs" check "$LOUPIST_E2E_RELEASE_RENDERER"
 fi

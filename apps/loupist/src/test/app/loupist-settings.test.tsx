@@ -49,6 +49,80 @@ it("keeps profile, chat, learning and skills on one page with changes scoped to 
   expect(await screen.findByRole("region", { name: "World" })).toBeVisible();
 });
 
+it("keeps a dirty profile on Back until the user confirms discarding it", async () => {
+  const user = userEvent.setup();
+  const bridge = await openApp();
+  const update = vi.spyOn(bridge, "loupistProfileUpdate");
+  await user.click(headerAction("Loupist settings"));
+  const page = within(await screen.findByRole("region", { name: "Loupist settings" }));
+  const name = page.getByRole("textbox", { name: "Name" });
+  const back = page.getByRole("button", { name: "Back" });
+  await user.clear(name);
+  await user.type(name, "Inventory research");
+  await user.click(back);
+  const confirmation = await screen.findByRole("dialog", { name: "Discard profile changes?" });
+  await user.click(within(confirmation).getByRole("button", { name: "Keep editing" }));
+  expect(name).toHaveValue("Inventory research");
+  await waitFor(() => expect(back).toHaveFocus());
+  await user.click(back);
+  await user.click(within(await screen.findByRole("dialog", { name: "Discard profile changes?" })).getByRole("button", { name: "Discard" }));
+  expect(screen.queryByRole("region", { name: "Loupist settings" })).toBeNull();
+  expect(update).not.toHaveBeenCalled();
+  await user.click(headerAction("Loupist settings"));
+  expect(await screen.findByRole("textbox", { name: "Name" })).toHaveValue("Quality Compounder");
+});
+
+it("keeps a dirty profile through workspace and destination requests and can leave after saving", async () => {
+  const user = userEvent.setup();
+  const bridge = await openApp();
+  const update = vi.spyOn(bridge, "loupistProfileUpdate");
+  await user.click(headerAction("Loupist settings"));
+  const page = within(await screen.findByRole("region", { name: "Loupist settings" }));
+  const focus = page.getByRole("textbox", { name: "Focus" });
+  await user.clear(focus);
+  await user.type(focus, "Inventory cycles");
+  await chooseLoupist(user, "Contrarian Value");
+  const confirmation = { name: "Discard profile changes?" };
+  await screen.findByRole("dialog", confirmation);
+  await user.keyboard("{Escape}");
+  expect(focus).toHaveValue("Inventory cycles");
+  expect(selectedLoupistButton()).toHaveTextContent("Quality Compounder");
+  act(() => bridge.emitMenuAction("map"));
+  await user.click(within(await screen.findByRole("dialog", confirmation)).getByRole("button", { name: "Keep editing" }));
+  expect(focus).toHaveValue("Inventory cycles");
+  await user.click(page.getByRole("button", { name: "Save" }));
+  expect(await page.findByText("Saved")).toBeVisible();
+  expect(update).toHaveBeenCalledWith(expect.objectContaining({ loupistId: "loupist-quality", focus: "Inventory cycles" }));
+  act(() => bridge.emitMenuAction("map"));
+  expect(await screen.findByRole("region", { name: "World" })).toBeVisible();
+  expect(screen.queryByRole("dialog", confirmation)).toBeNull();
+});
+
+it("keeps the profile and a learned-method notification when declining to switch Loupists", async () => {
+  const bridge = new MockLoupistBridge({ delay_ms: 0 });
+  const subscribe = vi.spyOn(bridge, "onLearningReviewFinished");
+  const user = userEvent.setup();
+  await openApp(bridge);
+  await user.click(headerAction("Loupist settings"));
+  const name = await screen.findByRole("textbox", { name: "Name" });
+  await user.type(name, " research");
+  act(() => subscribe.mock.lastCall?.[0]({
+    loupistId: "loupist-value",
+    review: { reviewId: "method-ready", status: "created", lensRecordId: "lens-compare-accounts", evidenceCount: 2, createdAtMs: Date.now() },
+  }));
+  const view = await screen.findByRole("button", { name: "View" });
+  await user.click(view);
+  const confirmation = { name: "Discard profile changes?" };
+  await user.click(within(await screen.findByRole("dialog", confirmation)).getByRole("button", { name: "Keep editing" }));
+  expect(name).toHaveValue("Quality Compounder research");
+  expect(selectedLoupistButton()).toHaveTextContent("Quality Compounder");
+  await waitFor(() => expect(view).toBeEnabled());
+  await user.click(view);
+  await user.click(within(await screen.findByRole("dialog", confirmation)).getByRole("button", { name: "Discard" }));
+  await waitFor(() => expect(selectedLoupistButton()).toHaveTextContent("Contrarian Value"));
+  await waitFor(() => expect(view).not.toBeInTheDocument());
+});
+
 it("opens the same page for the chosen Loupist from app settings", async () => {
   const user = userEvent.setup();
   await openApp();
@@ -72,7 +146,7 @@ it("opens the same page for the chosen Loupist from app settings", async () => {
   const heading = await screen.findByRole("heading", { name: "Chat defaults", level: 1 });
   expect(heading).toHaveClass("sr-only");
   expect(document.querySelector(".app-header-title")).toHaveTextContent("Chat defaults");
-  expect(heading.closest("header")!.querySelector(".page-description")).toHaveTextContent("Set the chat defaults every Loupist starts with.");
+  expect(heading.closest("header")!.querySelector(".page-description")).toHaveTextContent("Default chat model and settings for every Loupist.");
   expect(screen.queryByRole("combobox", { name: "Settings apply to" })).toBeNull();
   expect(screen.queryByRole("button", { name: "World building" })).toBeNull();
 });

@@ -18,6 +18,7 @@ export type ChatConfig = {
   run_options?: { [key in string]: string },
   use_memory?: boolean,
   update_memory?: boolean,
+  deep_research_minutes?: number,
 };
 
 export type ConfigDiagnostic = {
@@ -117,6 +118,8 @@ export type ResolvedChatConfig = {
   run_options: { [key in string]: string },
   use_memory: boolean,
   update_memory: boolean,
+  /** A deep research reply's time limit when its request names none: 15, 30 or 60. */
+  deep_research_minutes: number,
 };
 
 export type ResolvedConfig = {

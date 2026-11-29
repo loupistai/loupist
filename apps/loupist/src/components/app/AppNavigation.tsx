@@ -75,13 +75,17 @@ type Props = {
   mapProcessing?: WorldProcessing["activity"];
   /** Opens a destination from the same list as the View menu. */
   onDestination?: (id: AppDestinationId) => void;
+  /** An overlay (Loupist settings, Asset page, Gallery) covers the background tab. */
+  covered?: boolean;
+  /** Loupist settings overlay is open for the selected Loupist. */
+  loupistSettingsOpen?: boolean;
 };
 
 export function AppNavigation({
   attention = [], finishedThreadKeys = new Set(), onOpenAttention, onMoreAttention, tab, selectedLoupist, loupists, runningLoupists, unreadCounts,
   onSelectLoupist, onCreateLoupist, onLoupistSettings, loading, threadsByLoupist, activeThreadId,
   runningThreadKeys, savingThreadKeys, draftThreadKeys = new Set(), settingsSection, settingsQuery: settingsSearch = "", onSettingsQuery: setSettingsSearch, indexedSettings, updateAvailable, onTabChange, onSettingsSectionChange, onExitSettings,
-  onCreateThread, onSelectThread, onRenameThread, onDeleteThread, onExportThread, onSearch, scheduleUnread = 0, scheduleRunning = [], mapProcessing, onDestination,
+  onCreateThread, onSelectThread, onRenameThread, onDeleteThread, onExportThread, onSearch, scheduleUnread = 0, scheduleRunning = [], mapProcessing, onDestination, covered = false, loupistSettingsOpen = false,
 }: Props) {
   useTranslation();
   const { isMobile, setOpenMobile, state } = useSidebar();
@@ -213,20 +217,20 @@ export function AppNavigation({
     <Sidebar className="app-navigation" collapsible="icon" aria-label={i18n.t("app:appNavigation.applicationNavigation")}>
       <SidebarHeader data-tauri-drag-region="deep">
         <div className="navigation-toolbar" data-tauri-drag-region="deep" />
-        {selectedLoupist ? <LoupistSwitcher loupist={selectedLoupist} loupists={loupists} runningLoupists={runningLoupists} unreadCounts={unreadCounts} iconOnly={iconOnly}
+        {selectedLoupist ? <LoupistSwitcher loupist={selectedLoupist} loupists={loupists} runningLoupists={runningLoupists} unreadCounts={unreadCounts} iconOnly={iconOnly} active={loupistSettingsOpen}
           onSelect={id => { onSelectLoupist(id); closeMobile(); }} onCreate={() => { onCreateLoupist(); closeMobile(); }} onSettings={() => { onLoupistSettings(); closeMobile(); }} /> : null}
         <Button variant="ghost" className="navigation-command navigation-search" aria-label={iconOnly ? i18n.t("app:shell.search") : undefined}
           title={i18n.t("app:shell.searchShortcut", { shortcut: searchShortcut })} onClick={() => { onSearch(); closeMobile(); }}>
           <SearchIcon /><span>{i18n.t("app:shell.search")}</span><kbd aria-hidden="true">{searchShortcut}</kbd>
         </Button>
       </SidebarHeader>
-      <SidebarContent>{onOpenAttention ? <NeedsAttention threads={threadsByLoupist} items={attention} onOpen={(item) => { onOpenAttention(item); closeMobile(); }} onMore={onMoreAttention ? () => { onMoreAttention(); closeMobile(); } : undefined} /> : null}<SidebarGroup className="loupist-navigation" data-testid="loupist-navigation">
+      <SidebarContent>{onOpenAttention ? <NeedsAttention threads={threadsByLoupist} items={attention} loupistCount={loupists.length} onOpen={(item) => { onOpenAttention(item); closeMobile(); }} onMore={onMoreAttention ? () => { onMoreAttention(); closeMobile(); } : undefined} /> : null}<SidebarGroup className="loupist-navigation" data-testid="loupist-navigation">
         <SidebarMenu className="loupist-places">{recent.filter(thread => thread.home).map(row)}
           {selectedLoupist ? <>
-            {placeRow({ id: "following", icon: StarIcon, active: tab === "following", onClick: () => openDestination("following") })}
-            {placeRow({ id: "map", icon: NetworkIcon, active: tab === "map", onClick: () => openDestination("map"), activity: mapActivity, spinning: mapProcessing?.kind === "building" })}
-            {placeRow({ id: "lens", icon: ApertureIcon, active: tab === "lens", onClick: () => openDestination("lens") })}
-            {placeRow({ id: "schedule", icon: CalendarClockIcon, active: tab === "schedule", onClick: () => navigate("schedule"), unread: scheduleUnread, activity: scheduleActivity })}
+            {placeRow({ id: "following", icon: StarIcon, active: !covered && tab === "following", onClick: () => openDestination("following") })}
+            {placeRow({ id: "map", icon: NetworkIcon, active: !covered && tab === "map", onClick: () => openDestination("map"), activity: mapActivity, spinning: mapProcessing?.kind === "building" })}
+            {placeRow({ id: "lens", icon: ApertureIcon, active: !covered && tab === "lens", onClick: () => openDestination("lens") })}
+            {placeRow({ id: "schedule", icon: CalendarClockIcon, active: !covered && tab === "schedule", onClick: () => navigate("schedule"), unread: scheduleUnread, activity: scheduleActivity })}
           </> : null}
         </SidebarMenu>
         <div className="loupist-list-heading">

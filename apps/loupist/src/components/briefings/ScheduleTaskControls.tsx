@@ -3,7 +3,7 @@ import { useState } from "react";
 import { useTranslation } from "@/i18n";
 import type { LoupistBridge, ScheduledTask } from "@/types";
 import { errorMessage } from "../../lib/errors";
-import { runNowConfirmText, runNowRefusal, tellsYouKey } from "./scheduledPresentation";
+import { runNowRefusal, tellsYouKey } from "./scheduledPresentation";
 import { Button } from "../ui/button";
 import { Spinner } from "../ui/spinner";
 import { MoreHorizontalIcon } from "lucide-react";
@@ -25,8 +25,6 @@ export function ScheduleTaskControls({ bridge, task, title, running, onChanged, 
   const [busy, setBusy] = useState<Busy>(null);
   const [error, setError] = useState<string | null>(null);
   const [confirming, setConfirming] = useState(false);
-  const [confirmingRun, setConfirmingRun] = useState(false);
-  const [refusalText, setRefusalText] = useState<string | null>(null);
   const identity = { loupist_id: task.loupist_id, task_id: task.id };
   const act = async (kind: Exclude<Busy, null>, work: () => Promise<unknown>, fallback: string) => {
     setBusy(kind); setError(null);
@@ -42,19 +40,13 @@ export function ScheduleTaskControls({ bridge, task, title, running, onChanged, 
     && !(task.awaiting_confirmation && task.trigger && !task.replaces);
   // The briefing is turned off, not deleted. A learning program is deleted like a custom task.
   const canDelete = task.kind === "custom" || task.kind === "learning";
-  const confirmRun = refusalText ?? runNowConfirmText(task.hold?.reason);
   const askLabel = task.kind === "learning" ? t("schedule.learning.askChange") : t("schedule.changeAsk");
   // A proposed task is not running yet: turning it on is its primary action, as Resume is.
   const paused = nextStatus === "active";
-  const closeRunConfirm = () => { if (busy === "run") return; setConfirmingRun(false); setRefusalText(null); };
-  const startRun = (confirm = false) => {
+  const startRun = () => {
     setBusy("run"); setError(null);
-    void bridge.scheduledTaskRunNow(confirm ? { ...identity, confirm: true } : identity).then(() => {
-      setConfirmingRun(false); setRefusalText(null); onChanged();
-    }, (cause: unknown) => {
-      const refusal = confirm ? null : runNowRefusal(cause);
-      if (refusal) { setRefusalText(refusal); setConfirmingRun(true); return; }
-      setError(errorMessage(cause, t("schedule.runNowFailed")));
+    void bridge.scheduledTaskRunNow(identity).then(onChanged, (cause: unknown) => {
+      setError(runNowRefusal(cause) ?? errorMessage(cause, t("schedule.runNowFailed")));
     }).finally(() => setBusy(null));
   };
   const statusButton = (variant: "default" | "ghost") => <Button variant={variant} size="sm" disabled={busy !== null} data-schedule-status={nextStatus}
@@ -70,8 +62,8 @@ export function ScheduleTaskControls({ bridge, task, title, running, onChanged, 
     {/* Active: Run now, then a quiet Pause. Paused: Resume is the one filled button. Delete sits in More. */}
     <div className="schedule-task-actions">
       {paused && canToggle ? statusButton("default") : null}
-      <Button variant="outline" size="sm" disabled={busy !== null || running || task.awaiting_confirmation} data-schedule-run-now title={t("schedule.runNowCost")}
-        onClick={() => { if (confirmRun) { setError(null); setConfirmingRun(true); return; } startRun(); }}>
+      <Button variant="outline" size="sm" disabled={busy !== null || running || task.awaiting_confirmation} data-schedule-run-now
+        onClick={startRun}>
         {busy === "run" || running ? <Spinner /> : null}{running ? t("schedule.runningNow") : t("schedule.runNow")}
       </Button>
       {!paused && canToggle ? statusButton("ghost") : null}
@@ -104,18 +96,8 @@ export function ScheduleTaskControls({ bridge, task, title, running, onChanged, 
         <SelectItem value="off">{t("schedule.notifyOff")}</SelectItem>
       </SelectField></dd></div>
     </dl>}
-    {error && !confirming && !confirmingRun ? <p className="inline-error" role="alert">{error}</p> : null}
+    {error && !confirming ? <p className="inline-error" role="alert">{error}</p> : null}
     {onAskHome ? <div className="schedule-task-change"><Button variant="link" className="schedule-task-ask" onClick={() => onAskHome(t("schedule.changePrompt", { title }))}>{askLabel}</Button></div> : null}
-    <Dialog open={confirmingRun} onOpenChange={value => { if (!value) closeRunConfirm(); }}>
-      <DialogContent size="sm" className="dialog-form" showCloseButton={busy !== "run"}>
-        <DialogHeader><DialogTitle>{t("schedule.runNow")}</DialogTitle>{confirmRun ? <DialogDescription>{confirmRun}</DialogDescription> : null}</DialogHeader>
-        <DialogBody>{error ? <p className="inline-error" role="alert">{error}</p> : null}</DialogBody>
-        <DialogFooter>
-          <Button variant="outline" autoFocus disabled={busy === "run"} onClick={closeRunConfirm}>{t("schedule.cancel")}</Button>
-          <Button data-schedule-run-confirm disabled={busy === "run"} onClick={() => startRun(true)}>{busy === "run" ? <Spinner /> : null}{t("schedule.runNow")}</Button>
-        </DialogFooter>
-      </DialogContent>
-    </Dialog>
     <Dialog open={confirming} onOpenChange={value => { if (busy !== "delete") setConfirming(value); }}>
       <DialogContent size="sm" className="dialog-form" showCloseButton={busy !== "delete"}>
         <DialogHeader><DialogTitle>{t("schedule.deleteTitle", { title })}</DialogTitle><DialogDescription>{t("schedule.deleteBody")}</DialogDescription></DialogHeader>

@@ -61,8 +61,9 @@ describe("Loupist · Chat streaming and concurrency", () => {
     await user.click(within(progress).getByRole("button"));
     expect(within(progress).getByText("Reviewed earlier conversation")).toBeVisible();
     expect(progress).not.toHaveTextContent("Summarized earlier messages");
-    // The note stays on the page, and the open timeline lists it in its place too.
-    expect(within(message).getAllByText("Tool preamble that must not become the final answer.")).toHaveLength(2);
+    // The preamble stayed on the page above the trail, so the expanded trail does not duplicate it.
+    expect(within(message).getAllByText("Tool preamble that must not become the final answer.")).toHaveLength(1);
+    expect(progress.querySelector('[data-trail-kind="notes"]')).toBeNull();
   });
 
   it("streams Markdown in the answer body across tool use, guidance and settlement", async () => {
@@ -110,7 +111,9 @@ describe("Loupist · Chat streaming and concurrency", () => {
     const toggle = within(history).getByRole("button");
     expect(toggle).toHaveAttribute("aria-expanded", "false");
     await user.click(toggle);
-    expect(within(history).getByText("Read filing")).toBeVisible();
+    // The step names no catalog tool, so its row is the sentence for its operation, not the host's words.
+    expect(within(history).getByText("Read data")).toBeVisible();
+    expect(history).not.toHaveTextContent("Read filing");
     expect(originalNote).toBeVisible();
     const first = `${heading}\n\n전년보다 **늘었습니다**.`;
     await write(4, first);
@@ -350,7 +353,7 @@ describe("Loupist · Chat streaming and concurrency", () => {
     const digest = screen.getByLabelText("Work progress");
     expect(digest).toHaveAttribute("data-expanded", "false");
     await user.click(within(digest).getByRole("button"));
-    expect(digest).toHaveTextContent("Searched Memory");
-    expect(digest).toHaveTextContent("Read saved notes");
+    // The stored steps name no catalog tool: each row is the sentence for its operation.
+    expect(within(digest).getAllByTestId("chat-progress-action").map((action) => action.textContent)).toEqual(["Read data", "Searched"]);
   });
 });

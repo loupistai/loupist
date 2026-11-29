@@ -148,7 +148,11 @@ describe("the What's new drawer", () => {
     const labels = await open("ko");
     expect(labels[0]).toBe("KRW-BTC에 관한 새 사실 6건");
     expect(labels[1]).toBe("비트코인에 관한 새 사실 2건");
-    expect(labels[4]).toBe("출처가 엇갈림: 비트코인 (보고)");
+    expect(labels.slice(2, 5)).toEqual([
+      "Strategy → 비트코인 (소유 대상)",
+      "Strategy → 비트코인 (투자처)",
+      "출처가 엇갈림: 비트코인 (보고 항목)",
+    ]);
     expect(labels.some((label) => /(\S+) → \1/.test(label!))).toBe(false);
   });
 });
@@ -336,9 +340,9 @@ it("lists an ended fact, a disagreement and a superseded Lens section with their
   const source = { recordId: "source-record", revisionId: "source-rev", sourceId: "filing", title: "Q3 filing" };
   const publication = { revisionId: "world-rev", source };
   const events = [
-    event("claim_ended" as GrowthEvent["kind"], "old-claim", NOW, { summary: "Margin was 14%", publication }),
-    event("claim_conflict" as GrowthEvent["kind"], "split-claim", NOW - HOUR, { summary: "Capacity rose 18%", publication }),
-    event("lens_superseded" as GrowthEvent["kind"], null, NOW - 2 * HOUR, { recordId: "lens:m", summary: "Leadership", beforeSummary: "Test capacity costs", publication }),
+    event("claim_ended", "old-claim", NOW, { summary: "Margin was 14%", publication }),
+    event("claim_conflict", "split-claim", NOW - HOUR, { summary: "Capacity rose 18%", publication }),
+    event("lens_superseded", null, NOW - 2 * HOUR, { recordId: "lens:m", summary: "Leadership", beforeSummary: "Test capacity costs", publication }),
   ];
   const rows = whatsNewRows(events, map, "en");
   expect(rows.map(row => [row.kind, row.label, row.page, row.section, row.source?.title])).toEqual([
@@ -346,7 +350,7 @@ it("lists an ended fact, a disagreement and a superseded Lens section with their
     ["disagree", "Capacity rose 18%", undefined, undefined, "Q3 filing"],
     ["superseded", "Leadership", "Test capacity costs", "Leadership", "Q3 filing"],
   ]);
-  const ended = [0, 1, 2, 3].map(index => event("claim_ended" as GrowthEvent["kind"], `ended-${index}`, NOW - index, { summary: `Ended fact ${index}`, publication }));
+  const ended = [0, 1, 2, 3].map(index => event("claim_ended", `ended-${index}`, NOW - index, { summary: `Ended fact ${index}`, publication }));
   const entries = whatsNewEntries(whatsNewRows(ended, map, "en"), "en");
   expect(entries).toHaveLength(1);
   expect(entries[0]).toMatchObject({ kind: "source", source });
@@ -356,6 +360,25 @@ it("lists an ended fact, a disagreement and a superseded Lens section with their
   expect(await screen.findByText("Ended: Margin was 14%")).toBeVisible();
   expect(screen.getByText("Sources disagree: Capacity rose 18%")).toBeVisible();
   expect(screen.getByText("Lens section superseded: Test capacity costs · Leadership")).toBeVisible();
+});
+
+it("names a fact a later Source made current again after its ending", async () => {
+  const source = { recordId: "source-record", revisionId: "source-rev", sourceId: "marzo", title: "Informe de marzo" };
+  const publication = { revisionId: "world-rev", source };
+  const events = [
+    event("claim_reopened", "restated-claim", NOW, { summary: "Kestrel Ōsaka CFO is Amara Nwosu", publication }),
+    event("claim_ended", "restated-claim", NOW - HOUR, { summary: "Kestrel Ōsaka CFO is Amara Nwosu", publication }),
+  ];
+  const rows = whatsNewRows(events, map, "en");
+  expect(rows.map(row => [row.kind, row.claimId, row.source?.title])).toEqual([
+    ["reopened", "restated-claim", "Informe de marzo"],
+    ["ended", "restated-claim", "Informe de marzo"],
+  ]);
+  const bridge = new MockLoupistBridge({ delay_ms: 0 });
+  vi.spyOn(bridge, "knowledgeGrowthEvents").mockResolvedValue({ events, nextCursor: null });
+  render(<MapWhatsNew bridge={bridge} loupistId="loupist" map={map} lastSeenAtMs={NOW - 2 * HOUR} nowMs={NOW} onOpenRow={vi.fn()} onReplay={vi.fn()} onClose={vi.fn()} />);
+  expect(await screen.findByText("Current again: Kestrel Ōsaka CFO is Amara Nwosu")).toBeVisible();
+  expect(screen.getByText("Ended: Kestrel Ōsaka CFO is Amara Nwosu")).toBeVisible();
 });
 
 it("counts a name a bounded overview left out, and opens it by id; an absent name in a complete overview has left World", () => {

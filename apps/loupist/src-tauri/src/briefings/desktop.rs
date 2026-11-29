@@ -486,6 +486,8 @@ struct PendingResult {
     lead: String,
     ready_at: i64,
     digest: bool,
+    #[serde(default)]
+    deep_research: bool,
 }
 
 enum Delivery {
@@ -517,13 +519,15 @@ fn update_queue(
 
 impl NotificationQueue {
     fn enqueue(&mut self, mut result: PendingResult, now: i64) {
-        if !result.digest {
+        if !result.digest && !result.deep_research {
             // Anchor a burst to its first result to bound the delay.
             result.ready_at = self
                 .pending
                 .iter()
                 .filter(|pending| {
-                    !pending.digest && pending.target.loupist_id == result.target.loupist_id
+                    !pending.digest
+                        && !pending.deep_research
+                        && pending.target.loupist_id == result.target.loupist_id
                 })
                 .map(|pending| pending.ready_at)
                 .find(|ready| *ready >= now)
@@ -592,6 +596,7 @@ fn queue_result(state: &AppState, run: &Run) {
             .chars()
             .take(280)
             .collect(),
+        false,
     );
 }
 
@@ -601,18 +606,23 @@ fn queue_notification(
     target: InboxOpen,
     task: String,
     lead: String,
+    deep_research: bool,
 ) {
     if policy == NotifyPolicy::Off {
         return;
     }
-    let focused = MAIN_FOCUSED.load(Ordering::Relaxed);
-    let visible = VISIBLE_BOT.lock().ok().and_then(|bot| bot.clone());
-    if same_bot_is_visible(visible.as_deref(), focused, &target.loupist_id) {
-        return;
+    if !deep_research {
+        let focused = MAIN_FOCUSED.load(Ordering::Relaxed);
+        let visible = VISIBLE_BOT.lock().ok().and_then(|bot| bot.clone());
+        if same_bot_is_visible(visible.as_deref(), focused, &target.loupist_id) {
+            return;
+        }
     }
     let now = crate::commands::now_ms();
     let digest = policy == NotifyPolicy::Digest;
-    let ready_at = if digest {
+    let ready_at = if deep_research {
+        now
+    } else if digest {
         let next_briefing = state
             .store
             .scheduled_tasks_list(&target.loupist_id)
@@ -651,6 +661,7 @@ fn queue_notification(
                 lead,
                 ready_at,
                 digest,
+                deep_research,
             },
             now,
         );
@@ -686,6 +697,7 @@ pub(crate) fn queue_crossing(state: &AppState, loupist_id: &str, name: &str, cla
         },
         task,
         format!("{name} · {claim}").chars().take(280).collect(),
+        false,
     );
 }
 
@@ -719,6 +731,57 @@ pub(crate) fn notify_trigger(
         },
         title.to_owned(),
         reading.chars().take(280).collect(),
+        false,
+    );
+}
+
+/// A deep research reply that ends while the main window is not in front uses
+/// the same queue as a finished run: the session's title, the answer's first line.
+pub(crate) async fn notify_deep_research(
+    state: &AppState,
+    loupist_id: &str,
+    title: &str,
+    answer: &str,
+) {
+    if state.run_coordinator.is_shutting_down() {
+        return;
+    }
+    queue_deep_research(
+        state,
+        MAIN_FOCUSED.load(Ordering::Relaxed),
+        loupist_id,
+        title,
+        answer,
+    );
+    flush_notifications(state).await;
+}
+
+fn queue_deep_research(
+    state: &AppState,
+    main_focused: bool,
+    loupist_id: &str,
+    title: &str,
+    answer: &str,
+) {
+    if main_focused {
+        return;
+    }
+    queue_notification(
+        state,
+        NotifyPolicy::Now,
+        InboxOpen {
+            loupist_id: loupist_id.into(),
+            run_id: None,
+        },
+        title.chars().take(200).collect(),
+        answer
+            .lines()
+            .next()
+            .unwrap_or("")
+            .chars()
+            .take(280)
+            .collect(),
+        true,
     );
 }
 
@@ -737,6 +800,7 @@ fn flush_queue(
     store: &SqliteStore,
     local: chrono::DateTime<chrono::FixedOffset>,
     settings: &NotificationSettings,
+    main_focused: bool,
     visible_bot: Option<&str>,
     deliver: impl FnMut(&str, &PendingResult, usize) -> Delivery,
 ) -> StoreResult<()> {
@@ -756,29 +820,39 @@ fn flush_queue(
             queue.pending.clear();
         } else if queue.sent < settings.daily_cap {
             queue.pending.retain(|result| {
-                result.ready_at > now || visible_bot != Some(result.target.loupist_id.as_str())
+                let visible = if result.deep_research {
+                    main_focused
+                } else {
+                    visible_bot == Some(result.target.loupist_id.as_str())
+                };
+                result.ready_at > now || !visible
             });
             ready.extend(
                 queue
                     .pending
                     .iter()
                     .filter(|result| result.ready_at <= now)
-                    .map(|result| result.target.loupist_id.clone()),
+                    .map(|result| (result.target.loupist_id.clone(), result.deep_research)),
             );
         }
         before != (queue.day, queue.sent, queue.pending.len())
     })?;
     let mut deliver = deliver;
-    for id in ready {
+    for (id, deep_research) in ready {
         let mut reserved = Vec::new();
         // Claim and persist one group before invoking the non-transactional OS.
         update_queue(store, |queue| {
             if queue.day != day || queue.sent >= settings.daily_cap {
                 return false;
             }
-            let (results, pending) = std::mem::take(&mut queue.pending)
-                .into_iter()
-                .partition(|result| result.ready_at <= now && result.target.loupist_id == id);
+            let (results, pending) =
+                std::mem::take(&mut queue.pending)
+                    .into_iter()
+                    .partition(|result| {
+                        result.ready_at <= now
+                            && result.target.loupist_id == id
+                            && result.deep_research == deep_research
+                    });
             queue.pending = pending;
             reserved = results;
             if reserved.is_empty() {
@@ -825,8 +899,12 @@ fn flush_notification_queue(state: &AppState, app: &tauri::AppHandle) {
         &state.store,
         crate::local_time::now(),
         &settings,
+        focused,
         visible.as_deref(),
         |id, first, count| {
+            if first.deep_research && MAIN_FOCUSED.load(Ordering::Relaxed) {
+                return Delivery::Discard;
+            }
             let profile = match state.store.get_loupist_recorded(id) {
                 Ok(Some(profile)) => profile,
                 Ok(None) => return Delivery::Discard,
@@ -1008,6 +1086,74 @@ mod notification_tests {
     use super::*;
 
     #[test]
+    fn a_deep_research_reply_notifies_only_while_the_window_is_not_in_front() {
+        let root = tempfile::tempdir().unwrap();
+        let state = AppState::for_test(root.path().join("app"));
+        crate::test_fixtures::create_folder_loupist(&state.store, "loupist-deep", root.path());
+        let pending = || state.store.desktop_notification_queue().unwrap().pending;
+        queue_deep_research(&state, true, "loupist-deep", "Lithium supply", "Done.");
+        assert!(pending().is_empty());
+        queue_deep_research(
+            &state,
+            false,
+            "loupist-deep",
+            "Cadena de suministro del litio",
+            "Conclusión: la oferta crece.\nDetalle",
+        );
+        let queued = pending();
+        assert_eq!(queued.len(), 1);
+        assert!(!queued[0].digest);
+        assert_eq!(queued[0].task, "Cadena de suministro del litio");
+        assert_eq!(queued[0].lead, "Conclusión: la oferta crece.");
+        assert!(queued[0].ready_at <= crate::commands::now_ms());
+    }
+
+    #[test]
+    fn queued_research_uses_window_focus_instead_of_bot_visibility() {
+        let root = tempfile::tempdir().unwrap();
+        let state = AppState::for_test(root.path().join("app"));
+        let store = &state.store;
+        let settings = NotificationSettings::default();
+        let now = crate::commands::now_ms();
+        let local = crate::local_time::at_ms(now).unwrap();
+        // Sample a known non-quiet time after the queue's real clock.
+        let due = local
+            .date_naive()
+            .succ_opt()
+            .unwrap()
+            .and_hms_opt(12, 0, 0)
+            .unwrap()
+            .and_local_timezone(*local.offset())
+            .unwrap();
+        queue_deep_research(&state, false, "research", "Focused research", "Done.");
+        flush_queue(store, due, &settings, true, None, |_, _, _| {
+            panic!("research notification arrived while the main window was focused")
+        })
+        .unwrap();
+        assert!(store
+            .desktop_notification_queue()
+            .unwrap()
+            .pending
+            .is_empty());
+
+        queue_deep_research(&state, false, "research", "Unfocused research", "Done.");
+        let mut sent = Vec::new();
+        flush_queue(
+            store,
+            due,
+            &settings,
+            false,
+            Some("research"),
+            |_, first, _| {
+                sent.push(first.task.clone());
+                Delivery::Sent
+            },
+        )
+        .unwrap();
+        assert_eq!(sent, ["Unfocused research"]);
+    }
+
+    #[test]
     fn met_check_queues_one_digest_and_honors_inherited_off() {
         use crate::scheduled_tasks::types::{
             RunStatus, RunTrigger, Schedule, TaskDraft, TaskStatus, TaskTarget,
@@ -1113,6 +1259,7 @@ mod notification_tests {
                         lead: String::new(),
                         ready_at: ready_at.timestamp_millis(),
                         digest,
+                        deep_research: false,
                     },
                     ready_at.timestamp_millis(),
                 );
@@ -1123,7 +1270,7 @@ mod notification_tests {
         let flush = |local| {
             let store = SqliteStore::open(&catalog).unwrap();
             let mut delivered = Vec::new();
-            flush_queue(&store, local, &settings, None, |_, first, count| {
+            flush_queue(&store, local, &settings, false, None, |_, first, count| {
                 assert_eq!(count, 1);
                 delivered.push(first.target.run_id.clone().unwrap());
                 Delivery::Sent
@@ -1167,6 +1314,7 @@ mod notification_tests {
                     lead: String::new(),
                     ready_at: now.timestamp_millis(),
                     digest: false,
+                    deep_research: false,
                 },
                 now.timestamp_millis(),
             );
@@ -1174,7 +1322,7 @@ mod notification_tests {
         store.save_desktop_notification_queue(&queue).unwrap();
         let mut accepted = false;
         let interrupted = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            let _ = flush_queue(&store, now, &settings, None, |id, _, _| {
+            let _ = flush_queue(&store, now, &settings, false, None, |id, _, _| {
                 assert_eq!(id, "a");
                 accepted = true;
                 panic!("Process exited after the OS accepted the first group");
@@ -1183,7 +1331,7 @@ mod notification_tests {
         assert!(accepted && interrupted.is_err());
         let mut retried = Vec::new();
         let reopened = SqliteStore::open(&path).unwrap();
-        flush_queue(&reopened, now, &settings, None, |id, _, _| {
+        flush_queue(&reopened, now, &settings, false, None, |id, _, _| {
             retried.push(id.to_owned());
             Delivery::Sent
         })
@@ -1213,6 +1361,7 @@ mod notification_tests {
                     lead: String::new(),
                     ready_at: local.timestamp_millis(),
                     digest: false,
+                    deep_research: false,
                 },
                 local.timestamp_millis(),
             );
@@ -1220,7 +1369,7 @@ mod notification_tests {
         let store = SqliteStore::open_in_memory().unwrap();
         store.save_desktop_notification_queue(&queue).unwrap();
         let mut attempts = Vec::new();
-        flush_queue(&store, local, &settings, None, |id, _, count| {
+        flush_queue(&store, local, &settings, false, None, |id, _, count| {
             attempts.push((id.to_owned(), count));
             match id {
                 "denied" | "failed" => Delivery::Retry,
@@ -1240,7 +1389,7 @@ mod notification_tests {
         let queue = store.desktop_notification_queue().unwrap();
         assert_eq!(queue.sent, 1);
         assert_eq!(queue.pending.len(), 3);
-        flush_queue(&store, local, &settings, None, |_, _, _| {
+        flush_queue(&store, local, &settings, false, None, |_, _, _| {
             panic!("The daily slot is spent")
         })
         .unwrap();
@@ -1251,7 +1400,7 @@ mod notification_tests {
             ..settings
         };
         attempts.clear();
-        flush_queue(&store, next_day, &settings, None, |id, _, count| {
+        flush_queue(&store, next_day, &settings, false, None, |id, _, count| {
             attempts.push((id.to_owned(), count));
             Delivery::Sent
         })
@@ -1333,6 +1482,7 @@ mod notification_tests {
             lead: "A private asset name".into(),
             ready_at: 1,
             digest: false,
+            deep_research: false,
         };
         let templates = NotificationTemplates::default();
         let settings = NotificationSettings {

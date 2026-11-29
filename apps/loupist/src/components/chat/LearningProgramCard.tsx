@@ -9,7 +9,7 @@ import { useAssetNames } from "../assets/assetName";
 import { Button } from "../ui/button";
 import { useChatExecution } from "./ChatExecutionContext";
 import {
-  learningBudgetText, learningCapReached, learningCostNote, learningPresetText, learningDeliveryText, learningDepthText,
+  learningBudgetText, learningCapReached, learningPresetText, learningDeliveryText, learningDepthText,
   learningKeepsText, learningReportText, learningScopeText, subjectChipModel,
 } from "../briefings/scheduledPresentation";
 
@@ -144,7 +144,6 @@ export function LearningProgramCard({ receipt, onOpen }: {
         {fields.map(([label, value]) => <div key={label}><dt>{label}</dt><dd>{value}</dd></div>)}
         {budget ? <div><dt>{schedule("schedule.learning.budgetLabel")}</dt><dd>{budget}</dd></div> : null}
       </dl>
-      <p className="message-schedule-spending">{learningCostNote(task?.budget ?? receipt.budget)}</p>
     </> : null}
     {showActions && scope ? <div className="message-schedule-actions">
       <Button type="button" size="sm" disabled={busy} onClick={() => void turnOn()}>{t("messageSchedules.turnOn")}</Button>

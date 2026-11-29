@@ -6,7 +6,6 @@ use std::{
     io::{Read, Write},
     path::{Path, PathBuf},
     sync::{Mutex, OnceLock},
-    time::SystemTime,
 };
 
 #[cfg(unix)]
@@ -77,6 +76,7 @@ optional_config!(ChatConfig {
     run_options: BTreeMap<String, String>,
     use_memory: bool,
     update_memory: bool,
+    deep_research_minutes: u32,
 });
 optional_config!(SkillConfig { enabled: bool });
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
@@ -169,6 +169,12 @@ pub struct ResolvedChatConfig {
     pub run_options: BTreeMap<String, String>,
     pub use_memory: bool,
     pub update_memory: bool,
+    /// A deep research reply's time limit when its request names none: 15, 30 or 60.
+    #[serde(default = "default_deep_research_minutes")]
+    pub deep_research_minutes: u32,
+}
+fn default_deep_research_minutes() -> u32 {
+    crate::runs::budget::DEFAULT_DEEP_RESEARCH_MINUTES
 }
 impl Default for ResolvedChatConfig {
     fn default() -> Self {
@@ -178,6 +184,7 @@ impl Default for ResolvedChatConfig {
             run_options: BTreeMap::new(),
             use_memory: true,
             update_memory: true,
+            deep_research_minutes: default_deep_research_minutes(),
         }
     }
 }
@@ -341,48 +348,7 @@ struct LoadedConfig {
     warnings: Vec<ConfigDiagnostic>,
 }
 
-#[derive(Clone, PartialEq, Eq)]
-struct ConfigStamp {
-    modified: SystemTime,
-    length: u64,
-    #[cfg(unix)]
-    identity: (u64, u64, i64, i64),
-    #[cfg(windows)]
-    identity: (u64, u64),
-    #[cfg(not(any(unix, windows)))]
-    created: Option<SystemTime>,
-}
-
-impl ConfigStamp {
-    fn read(file: &File) -> Option<Self> {
-        let metadata = file.metadata().ok()?;
-        if !metadata.is_file() || metadata.len() > MAX_CONFIG_BYTES as u64 {
-            return None;
-        }
-        #[cfg(unix)]
-        use std::os::unix::fs::MetadataExt;
-        #[cfg(windows)]
-        let identity = crate::fs::windows::filesystem_identity(file).ok()?;
-        Some(Self {
-            modified: metadata.modified().ok()?,
-            length: metadata.len(),
-            #[cfg(unix)]
-            identity: (
-                metadata.dev(),
-                metadata.ino(),
-                metadata.ctime(),
-                metadata.ctime_nsec(),
-            ),
-            #[cfg(windows)]
-            identity: (identity.device, identity.inode),
-            #[cfg(not(any(unix, windows)))]
-            created: metadata.created().ok(),
-        })
-    }
-}
-
-#[derive(Default)]
-struct ConfigCache(BTreeMap<(PathBuf, bool), (ConfigStamp, LoadedConfig)>);
+type ConfigCache = BTreeMap<(PathBuf, bool), LoadedConfig>;
 
 fn config_cache() -> &'static Mutex<ConfigCache> {
     static CACHE: OnceLock<Mutex<ConfigCache>> = OnceLock::new();
@@ -511,7 +477,7 @@ impl ConfigDirectory {
                 "Configuration must be a regular file no larger than 256 KiB",
             ));
         }
-        let mut bytes = Vec::new();
+        let mut bytes = Vec::with_capacity(metadata.len() as usize + 1);
         file.take(MAX_CONFIG_BYTES as u64 + 1)
             .read_to_end(&mut bytes)
             .map_err(io_error)?;
@@ -595,9 +561,8 @@ fn diagnostic(
 }
 fn load(directory: &Path, scope: &ConfigScope) -> LoadedConfig {
     let path = directory.join(FILE_NAME);
-    let opened = ConfigDirectory::open(directory).and_then(|directory| directory.open_file());
-    let file = match opened {
-        Ok(file) => file,
+    let bytes = match ConfigDirectory::open(directory).and_then(|directory| directory.read()) {
+        Ok(bytes) => bytes,
         Err(error) => {
             return LoadedConfig {
                 revision: "unavailable".into(),
@@ -609,55 +574,33 @@ fn load(directory: &Path, scope: &ConfigScope) -> LoadedConfig {
         }
     };
     let key = (path.clone(), matches!(scope, ConfigScope::Global));
-    let stamp = file.as_ref().and_then(ConfigStamp::read);
-    if let Some(stamp) = &stamp {
-        if let Some((_, loaded)) = config_cache()
-            .lock()
-            .unwrap_or_else(|error| error.into_inner())
-            .0
-            .get(&key)
-            .filter(|(cached, _)| cached == stamp)
-        {
-            return loaded.clone();
-        }
-    }
-    let bytes = match file
-        .as_ref()
-        .map(|file| {
-            file.try_clone()
-                .map_err(io_error)
-                .and_then(ConfigDirectory::read_file)
-        })
-        .transpose()
+    let revision = revision(bytes.as_deref());
+    if let Some(loaded) = config_cache()
+        .lock()
+        .unwrap_or_else(|error| error.into_inner())
+        .get(&key)
+        .filter(|cached| cached.revision == revision)
     {
-        Ok(bytes) => bytes,
-        Err(error) => {
-            return LoadedConfig {
-                revision: "unavailable".into(),
-                document: None,
-                explicit: None,
-                diagnostics: vec![diagnostic(&path, error.message, None, None)],
-                warnings: Vec::new(),
-            }
-        }
-    };
-    let loaded = parse_config(&path, scope, bytes);
-    if let Some(stamp) =
-        stamp.filter(|stamp| file.as_ref().and_then(ConfigStamp::read).as_ref() == Some(stamp))
-    {
-        let mut cache = config_cache()
-            .lock()
-            .unwrap_or_else(|error| error.into_inner());
-        if cache.0.len() >= 64 {
-            cache.0.clear();
-        }
-        cache.0.insert(key, (stamp, loaded.clone()));
+        return loaded.clone();
     }
+
+    let loaded = parse_config(&path, scope, bytes, revision);
+    let mut cache = config_cache()
+        .lock()
+        .unwrap_or_else(|error| error.into_inner());
+    if cache.len() >= 64 {
+        cache.clear();
+    }
+    cache.insert(key, loaded.clone());
     loaded
 }
 
-fn parse_config(path: &Path, scope: &ConfigScope, bytes: Option<Vec<u8>>) -> LoadedConfig {
-    let revision = revision(bytes.as_deref());
+fn parse_config(
+    path: &Path,
+    scope: &ConfigScope,
+    bytes: Option<Vec<u8>>,
+    revision: String,
+) -> LoadedConfig {
     let source = match bytes.map(String::from_utf8).transpose() {
         Ok(value) => value.unwrap_or_default(),
         Err(_) => {
@@ -692,7 +635,7 @@ fn parse_config(path: &Path, scope: &ConfigScope, bytes: Option<Vec<u8>>) -> Loa
             }
         }
     };
-    let mut config: ConfigDocument = match toml_edit::de::from_document(document.clone()) {
+    let mut config: ConfigDocument = match deserialize_file(&document) {
         Ok(config) => config,
         Err(_) => {
             // This toml_edit version removes spans from an editable Document.
@@ -810,6 +753,22 @@ fn ignore_unknown_catalog_keys(config: &mut ConfigDocument) -> Result<Vec<String
         }
     }
     Ok(ignored)
+}
+
+fn deserialize_file(document: &Document) -> Result<ConfigDocument, toml_edit::de::Error> {
+    let mut parsed = document.clone();
+    if let Some(field) = parsed
+        .get_mut("chat")
+        .and_then(Item::as_table_like_mut)
+        .and_then(|chat| chat.get_mut("deep_research_minutes"))
+    {
+        if field.as_integer().is_none_or(|minutes| {
+            !u32::try_from(minutes).is_ok_and(crate::runs::budget::valid_deep_research_minutes)
+        }) {
+            *field = toml_edit::value(i64::from(default_deep_research_minutes()));
+        }
+    }
+    toml_edit::de::from_document(parsed)
 }
 
 fn validate(config: &ConfigDocument, scope: &ConfigScope) -> Result<(), String> {
@@ -972,6 +931,12 @@ fn validate(config: &ConfigDocument, scope: &ConfigScope) -> Result<(), String> 
             {
                 return Err("chat.thinking_level is not a supported thinking level".into());
             }
+        }
+        if chat
+            .deep_research_minutes
+            .is_some_and(|minutes| !crate::runs::budget::valid_deep_research_minutes(minutes))
+        {
+            return Err("chat.deep_research_minutes must be 15, 30 or 60".into());
         }
         if let Some(options) = &chat.run_options {
             if options.len() > 64 {
@@ -1295,6 +1260,7 @@ fn validate_unset(path: &[String], scope: &ConfigScope) -> Result<(), CommandErr
                         "run_options",
                         "use_memory",
                         "update_memory",
+                        "deep_research_minutes",
                     ]
                     .contains(&path[1].as_str())
                 || path.len() == 3 && path[1] == "run_options"
@@ -1395,7 +1361,7 @@ pub(crate) fn update_scope_with_display_change(
         patch.as_object().expect("config object"),
     )?;
     let source = document.to_string();
-    let result: ConfigDocument = toml_edit::de::from_str(&source)
+    let result = deserialize_file(&document)
         .map_err(|_| config_error("Updated configuration is invalid"))?;
     // Settings the catalog no longer has stay as they were and do not block the save.
     validate(&result, &request.scope).map_err(config_error)?;

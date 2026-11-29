@@ -154,7 +154,7 @@
   },
   "agentSettings": {
     "performanceGroup": "Response speed",
-    "performanceDescription": "Fast may cost more with an API key.",
+    "performanceDescription": "Fast requests the provider’s priority service tier.",
     "diagnosticLine": "Problem in your preferences file (line {{line}}) — {{message}}",
     "diagnostic": "Problem in your preferences file — {{message}}",
     "unavailableThinking": "{{level}} (unavailable)",
@@ -212,12 +212,12 @@
     "initialRetryDelayMs": "Initial retry delay (ms)",
     "waitThisLongBeforeTheFirstRetry": "Wait this long before the first retry.",
     "maximumRetryDelayMs": "Maximum retry delay (ms)",
-    "limitHowLongAProviderCanAskThe": "Limit how long a provider can ask the agent to wait.",
+    "limitHowLongAProviderCanAskThe": "Maximum wait time allowed when a provider asks to slow down.",
     "loadingChatSettings": "Loading Chat settings…",
     "preferencesFile": "Preferences file",
     "preferencesFileDescription": "File location and reloading outside edits",
     "openPreferencesFile": "Open preferences file",
-    "privateChatDefaultDescription": "New conversations use saved memory and remember what you learn. Chat history is always saved."
+    "privateChatDefaultDescription": "New conversations automatically remember what you learn and carry it forward. Chat history is always saved."
   },
   "modelSettingsPanel": {
     "loadModelsErrorTitle": "Could not load {{provider}} models",
@@ -416,7 +416,7 @@
       "chooseModel": "Choose a World building model.",
       "modelUnavailable": "The selected model is unavailable for World building.",
       "connectProvider": "Connect the selected AI account in Settings.",
-      "isolationUnsupported": "This provider does not support isolated, non-retrying World building.",
+      "isolationUnsupported": "This provider does not support background World building.",
       "runtimeMissing": "The model runtime is unavailable.",
       "chooseConnectedModel": "Choose an available connected model.",
       "notConnected": "Connect its AI account in Settings.",
@@ -530,7 +530,7 @@
     "standard": "Standard",
     "fast": "Fast",
     "standardDescription": "Use the provider's standard service tier.",
-    "fastDescription": "Request the provider's priority service tier. It may cost more on API keys."
+    "fastDescription": "Request the provider's priority service tier."
   },
   "bundledSkills": {
     "skill-creator": {
@@ -699,7 +699,7 @@
     "method": "Connection method",
     "memory": "Memory",
     "saveToMemory": "Save results to Memory",
-    "memoryCaption": "When on, your Loupist keeps results from this connection in Memory.",
+    "memoryCaption": "When on, your Loupist automatically remembers results from this connection.",
     "connection": "Connection",
     "enabled": "Enable for this Loupist",
     "signInAgain": "Sign in again",
@@ -840,25 +840,31 @@
     "openSettings": "Open System Settings",
     "openFailed": "Could not open notification settings.",
     "defaultTitle": "Defaults by kind",
-    "kind": { "crossedLine": "Line crossings", "filings": "Filings and results", "briefing": "Briefing", "other": "Other scheduled work", "failures": "Failed runs" },
+    "kind": {
+      "crossedLine": "Line crossings",
+      "filings": "Filings and results",
+      "briefing": "Briefing",
+      "other": "Other scheduled work",
+      "failures": "Failed runs"
+    },
     "now": "Now",
     "grouped": "With the next update",
     "botOnly": "In Bot only",
-      "title": "Notifications",
-      "keywords": "quiet hours notification privacy",
-      "description": "Choose when Bot can interrupt you and what appears in notifications.",
-      "quietHours": "Quiet hours",
-      "quietDescription": "Hold notifications until quiet hours end.",
-      "start": "Start",
-      "end": "End",
-      "dailyCap": "Daily cap",
-      "details": "Show details in notifications",
-      "detailsDescription": "Include task names and a preview of the result.",
-      "template": {
+    "title": "Notifications",
+    "keywords": "quiet hours notification privacy",
+    "description": "Choose when Bot can interrupt you and what appears in notifications.",
+    "quietHours": "Quiet hours",
+    "quietDescription": "Hold notifications until quiet hours end.",
+    "start": "Start",
+    "end": "End",
+    "dailyCap": "Daily cap",
+    "details": "Show details in notifications",
+    "detailsDescription": "Include task names and a preview of the result.",
+    "template": {
       "lineCrossed": "Line crossed",
-        "result": "{{loupist}}: {{task}}",
-        "privateResult": "{{loupist}}: a result is ready",
-        "digest": "{{total}} results in {{loupist}}"
-      }
+      "result": "{{loupist}}: {{task}}",
+      "privateResult": "{{loupist}}: a result is ready",
+      "digest": "{{total}} results in {{loupist}}"
     }
+  }
 }

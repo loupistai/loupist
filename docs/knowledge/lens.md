@@ -13,7 +13,8 @@ falsifier and an `IdeaState`: open, supported, weakened, refuted or retired). Ev
 kind but principle is a page: a summary of at most 400 characters and at most 16
 sections in display order. A section has a slug key (`[a-z0-9-]{1,48}`, its identity
 inside the page), a free heading, Markdown of at most 2,000 characters, a basis, an
-origin (`user`, `loupist`, `learning` or `shared`), a state (`current`,
+origin (`user`, `loupist`, `learning` or `shared`; a section stored without one
+was filed by the agent and reads as `loupist`), a state (`current`,
 `contested` or `superseded`), an optional role and statement date, and an update
 time. The Contested and Superseded states store claim IDs and the time the state
 began. `src-tauri/src/knowledge/lens_page.rs`
@@ -149,8 +150,30 @@ operation. Both the page history and Lens-wide History use that recorded heading
 Older entries show the localized section kind, or “Section” for a custom kind. These history labels belong to the reader and stay out of model
 deliveries. `knowledge_lens_search`
 accepts a `kinds` filter; `knowledge_lens_pages_for_node` lists the active pages
-anchored to a World node; `memory_section_forget`, `memory_op_undo`, `memory_message_undo` and
-`memory_learned` are the user's correction and receipt commands. `memory_message_undo`
+anchored to a World node, or with `asOf` the pages as they stood at the end of that day
+([point-in-time answers](../analysis/point-in-time.md#point-in-time-answers)); `memory_section_forget`, `memory_op_undo`, `memory_message_undo` and
+`memory_learned` are the user's correction and receipt commands.
+`lens_section_edit {loupistId, recordId, sectionKey, markdown, refs?, revision}`
+writes the user's own text over one section as a user put through
+`KnowledgeWrite::file`: the section becomes the user's, keeps its heading, role,
+date and uncertainty, and keeps the references the user keeps (`refs`, each one
+the section already cites; absent keeps all). The basis and state rules run on
+those references, so a section that still cites a fallen claim stays contested.
+A `revision` other than the page's head refuses with `conflict`, as any Lens
+write behind the head does; an archived page is restored first. It returns
+nothing: the interface reads the page again. Only the bridge reaches it: no
+catalog tool, broker method or Python call names it. While a section's newest op
+is the user's own put (not an undo, forget or retire), its `SectionView` carries
+`userEdited {atMs}` (`user_edits` in `lens.rs` decides it, up to the cutoff on a
+dated read). An unattended run's `lens_file` that puts or retires such a section
+is refused at staging with `user_edited` (the run is unattended when its capture
+has an unattended run id, as for its `said` refusal); an interactive turn may
+replace it, and its receipt offers Undo as for any filing. At commit the writer
+checks the newest user edit again. An unattended op staged before that edit is
+logged as `skipped_stale`, even if the user restored the original wording. Undo of the edit
+restores the text before it and clears `userEdited`. The edit is a logged op
+with its time, so a page read as of a date before the edit shows the text it replaced.
+`memory_message_undo`
 returns `{undone, kept}`, the counts of sections restored and sections kept, and a
 later call returns the counts stored on the marker.
 
@@ -357,7 +380,8 @@ record and no growth event. Learned means a retained method, not model-weight
 training or a measured quality gain. A saved
 method alone does not demonstrate improved later work; use
 [evaluation](../../apps/loupist/evals/README.md) to test transfer. Loupist settings has the Learn methods from new information switch. Lens → History
-shows completed reviews, including **Nothing worth keeping** for a deferral. A
+shows completed reviews. It names the input limit when saved principles or methods
+prevent a review, and shows **Nothing worth keeping** for an ordinary deferral. A
 successful review announces the method and links to its document in Lens. When
 that Loupist's World is visible, World entities it applies to glow for four
 seconds, suppressed under reduced motion. An
@@ -379,6 +403,7 @@ the full statement.
 
 Memory-enabled turns receive active, unpaused principles in their own block,
 newest first, at most 30 rules and 6,000 characters including the overflow notice.
+A rule that does not fit is skipped whole, and a later shorter rule can still be included.
 They outrank the standing perspective. Memory-off turns omit them. Only statements
 actually attached to that bounded block create context receipts and usage deliveries.
 Delivered context counts as acknowledgement for replacement and does not by

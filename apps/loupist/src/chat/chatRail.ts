@@ -1,8 +1,7 @@
-import i18n from "@/i18n";
 import type { WorldReadinessStatus } from "../knowledge/worldReadiness";
 import { knowledgePinKey } from "../knowledge/location";
-import type { ChatEvidenceRef, ChatMessage, ChatProgressItem, ChatToolRefusal, KnowledgePin, NumberCheck } from "../types";
-import type { ChatApproval, ChatProgressCategory, ChatProgressOperation, ChatProgressStatus, ChatQuestion } from "../contracts/chat";
+import type { ChatEvidenceRef, ChatMessage, ChatToolRefusal, KnowledgePin, NumberCheck } from "../types";
+import type { ChatApproval, ChatQuestion } from "../contracts/chat";
 import type { GrowthEvent, KnowledgeMap } from "../contracts/knowledge";
 import { addedMapItems } from "./chatMapData";
 import { entityLabel } from "../knowledge/mapItems";
@@ -10,15 +9,11 @@ import { nodeColorKey } from "../knowledge/mapKinds";
 import { chatReceipt } from "./receipt";
 import { deliveredFiles } from "./deliveredFiles";
 import { answerSources, type AnswerSource } from "./answerSources";
-import { knownActivityLabel, readNounFor } from "./progressLabels";
+import { buildTrail, type TrailView } from "./stepTrail";
 import { connectionText } from "@/lib/connectionCopy";
-import { actionLabel, emptyResult, visibleTarget } from "./runStatus";
 
 /** `swatch` is the node's color on the Map, so a chip and its mark match. */
 export type NameChip = { id: string; label: string; swatch: string };
-
-/** Step keys are built from the host's tool and operation names at runtime, so they are not typed literals. */
-const tDynamic = i18n.getFixedT(null, "chat") as unknown as (key: string, options?: Record<string, unknown>) => string;
 
 const MAX_LEARNED_CHIPS = 5;
 
@@ -156,197 +151,22 @@ export function railData({ messages, customConnections = false, pins = [], map, 
   return { files, using, learned, learningPending, learningWaiting, needs, waiting, questions, hasCards: files.length > 0 || using.length > 0 || learned !== null || learningPending || !!learningWaiting || needs.length > 0 || waiting.length > 0 || questions.length > 0 };
 }
 
-type ActionItem = Extract<ChatProgressItem, { kind: "tool" | "system" }>;
-
-/** One step of a reply as the activity sheet lists it. */
-export type ActivityStep = {
-  id: string;
-  /** What the step did, in the interface language. Never the tool's own name or the host's English. */
-  label: string;
-  /** What it read or worked on ("NVDA", a page, a file), when the host named it. */
-  target?: string;
-  href?: string;
-  status: ChatProgressStatus;
-  category: ChatProgressCategory;
-  operation: ChatProgressOperation;
-  /** Present only when the host stamped both ends of the step and they differ. */
-  durationMs?: number;
-  /** Why a step failed, stopped or was skipped, in plain words. */
-  reason?: string;
-  /** Stored `empty_result` with no refusal. The sheet derives the neutral outcome from it. */
-  empty?: boolean;
-  detailId?: string;
-  outputRevision?: number;
-  evidence: ChatEvidenceRef[];
-  pythonReads?: { id: string; label: string; status: ChatProgressStatus }[];
-};
-
-/** Steps of the same kind, collapsed into one row; a step with a reason keeps a row of its own. */
-export type ActivityGroup = {
-  key: string;
-  label: string;
-  status: ChatProgressStatus;
-  steps: ActivityStep[];
-  /** The sum, only when every step in the group has a duration. */
-  durationMs?: number;
-};
-
 export type ActivityTurn = {
   messageId: string;
   atMs: number;
   running: boolean;
   durationMs?: number;
   stepCount: number;
-  groups: ActivityGroup[];
+  /** The reply's steps by kind, as the session's trail draws them. */
+  trail: TrailView;
   sources: AnswerSource[];
   checks: { check: NumberCheck; evidence?: ChatEvidenceRef }[];
 };
 
-/** The plan and the question line stand for these steps in the answer; they are not steps of their own. */
-const HIDDEN_TOOLS = new Set(["plan_update", "ask_user"]);
-const toolBase = (tool: string | undefined) => tool?.split("__").at(-1);
-const isIdentifier = (value: string) => /^[a-z][a-z0-9]*(?:_[a-z0-9]+)+$/u.test(value);
-
-/**
- * A step's title in the interface language: the sheet's own label for a tool the
- * catalog lacks, the catalog's label, a read's noun, the connection's name, or a
- * generic label for its kind. The tool's raw name and the host's English never show.
- */
-export function activityStepLabel(item: ActionItem, form: "running" | "done" = item.status === "running" ? "running" : "done"): string {
-  if (item.kind === "system") return item.operation === "compact" ? actionLabel(item) : tDynamic(`activitySheet.step.operation.${item.operation}`);
-  const known = knownActivityLabel(item.toolName, form);
-  if (known) return known;
-  const connection = item.source?.kind === "connector" ? connectionText(item.source.name.trim()) : "";
-  if (connection) return tDynamic(form === "running" ? "activitySheet.step.runningConnection" : "activitySheet.step.usedConnection", { name: connection });
-  return tDynamic(`activitySheet.step.operation.${item.operation}`);
-}
-
-/** The step's target without internal identifiers; tool names in it read as their nouns or drop out. */
-function activityTarget(item: ActionItem) {
-  // A connection the host names in the target ("Web Research · …") reads in the interface language.
-  const target = visibleTarget(item.target)?.split(" · ").map(connectionText).join(" · ");
-  if (!target) return undefined;
-  const parts = target.split(/\s*,\s*/u);
-  if (!parts.some(isIdentifier)) return target;
-  const named = parts.flatMap((part) => !isIdentifier(part) ? [part] : readNounFor(part) ?? []);
-  return named.length ? named.join(", ") : undefined;
-}
-
-const sameTool = (a: string, b: string | undefined) => !!b && (a === b || b.endsWith(`__${a}`) || a.endsWith(`__${b}`));
-
-const REFUSAL_REASONS = { untrusted_text_paused: "paused", protected_path: "protectedPath", outside_workspace: "outsideWorkspace" } as const;
-
-const PUBLISH_TOOLS = new Set(["grid_publish", "chart_publish", "artifact_publish"]);
-
-/**
- * A publish or revise step that failed for an artifact the reply already shows
- * (a staged draft while it streams, or a stored reference): the card keeps the
- * earlier version. The target is the title, as the card reads it. A later
- * publish of that title that succeeded is what the card shows, so the failure
- * then left nothing on screen of its own.
- */
-function revisionKeptEarlier(item: ActionItem, message: ChatMessage) {
-  if (item.kind !== "tool" || !PUBLISH_TOOLS.has(toolBase(item.toolName) ?? "")) return false;
-  const title = item.target?.trim();
-  if (!title) return false;
-  const steps = message.progress?.items ?? [];
-  const later = steps.slice(steps.findIndex((candidate) => candidate.id === item.id) + 1);
-  if (later.some((candidate) => candidate.kind === "tool" && candidate.status === "succeeded"
-    && PUBLISH_TOOLS.has(toolBase(candidate.toolName) ?? "") && candidate.target?.trim() === title)) return false;
-  const shown = [
-    ...(message.artifact_refs ?? []).map((artifact) => artifact.title),
-    ...(message.status === "streaming" ? (message.staged_artifacts ?? []).map((view) => view.artifact.title) : []),
-  ];
-  return shown.some((shownTitle) => shownTitle.trim() === title);
-}
-
-function stepReason(item: ActionItem, message: ChatMessage): string | undefined {
-  if (item.status === "stopped") return tDynamic("activitySheet.reason.stopped");
-  if (item.status === "skipped") return message.as_of ? tDynamic("activitySheet.reason.skipped") : undefined;
-  if (item.status !== "failed") return undefined;
-  if (item.kind === "tool" && item.refusal) {
-    if (item.refusal === "sec_contact_required") {
-      return `${i18n.t("connections:catalog.sec_edgar_contact_email")}. ${i18n.t("connections:readiness.setupNote")}.`;
-    }
-    return tDynamic(`activitySheet.reason.${REFUSAL_REASONS[item.refusal]}`);
-  }
-  const refusal = item.kind === "tool" ? message.tool_refusals?.find((candidate) => sameTool(candidate.tool_name, item.toolName)) : undefined;
-  if (refusal) return tDynamic(`activitySheet.reason.refusal.${refusal.reason}`);
-  if (revisionKeptEarlier(item, message)) return tDynamic("activitySheet.reason.revisionNotApplied");
-  const kind = failureKindReason(item);
-  if (kind) return kind;
-  if (message.offline_reads && (item.category === "finance" || item.category === "web" || item.source?.kind === "connector")) return tDynamic("activitySheet.reason.offline");
-  return tDynamic("activitySheet.reason.generic");
-}
-
-/** The line a failed step's kind has of its own; undefined for a provider error or an unrecorded kind. */
-function failureKindReason(item: ActionItem): string | undefined {
-  if (item.failureReason === "unreachable") return tDynamic("activitySheet.reason.offline");
-  if (item.failureReason === "timeout") return tDynamic("chatMessageCard.provider_timeout");
-  if (item.failureReason === "invalid_input") return tDynamic("activitySheet.reason.invalidInput");
-  if (item.failureReason === "empty_result") return tDynamic("activitySheet.reason.emptyResult");
-  return undefined;
-}
-
-/**
- * Why a failed market-data read was not used, for its row in the answer's steps:
- * the line its failure kind has, else the generic failure line. Undefined for
- * any other step.
- */
-export function failedReadReason(item: ActionItem): string | undefined {
-  if (item.kind !== "tool" || item.status !== "failed" || item.category !== "finance" || item.refusal) return undefined;
-  return failureKindReason(item) ?? tDynamic("activitySheet.reason.generic");
-}
-
-const stepDuration = (item: ActionItem) =>
-  item.finishedAtMs != null && item.finishedAtMs >= item.startedAtMs ? item.finishedAtMs - item.startedAtMs : undefined;
-
-/**
- * One reply's activity: every step in order, steps of the same kind collapsed
- * into one group at the place the first one ran, every failure on its own row
- * with its reason, the sources it cited and the figures Rust checked. Durations
- * and reasons show only where the host recorded them.
- */
+/** One reply for the sheet: its trail, the sources it cited and the figures Rust checked. */
 export function activityTurn(message: ChatMessage): ActivityTurn {
   const evidenceById = new Map((message.evidence_refs ?? []).map((item) => [item.id, item]));
-  const groups: ActivityGroup[] = [];
-  const byKind = new Map<string, ActivityGroup>();
-  let stepCount = 0;
-  for (const item of message.progress?.items ?? []) {
-    if (item.kind === "tool" && item.origin === "python") continue;
-    if (item.kind === "commentary" || (item.kind === "tool" && item.toolName && HIDDEN_TOOLS.has(item.toolName))) continue;
-    stepCount += 1;
-    const step: ActivityStep = {
-      id: item.id, label: activityStepLabel(item), target: activityTarget(item), href: item.href ?? undefined,
-      status: item.status, category: item.category, operation: item.operation, durationMs: stepDuration(item), reason: stepReason(item, message),
-      empty: emptyResult(item),
-      detailId: item.kind === "tool" ? item.detailId : undefined, outputRevision: item.kind === "tool" ? item.outputRevision : undefined,
-      evidence: item.kind === "tool" ? (item.resultIds ?? []).flatMap((id) => evidenceById.get(id) ?? []) : [],
-      ...(item.kind === "tool" && item.toolName === "run_python" ? {
-        pythonReads: message.progress?.items.flatMap(read =>
-          read.kind === "tool" && read.origin === "python" && read.parentStep === item.id
-            ? [{ id: read.id, label: activityStepLabel(read), status: read.status }] : []),
-      } : {}),
-    };
-    if (step.reason) {
-      groups.push({ key: item.id, label: step.label, status: step.status, steps: [step], durationMs: step.durationMs });
-      continue;
-    }
-    const kind = activityStepLabel(item, "done");
-    const group = byKind.get(kind);
-    if (!group) {
-      const created: ActivityGroup = { key: `kind:${item.id}`, label: step.label, status: step.status, steps: [step], durationMs: step.durationMs };
-      byKind.set(kind, created);
-      groups.push(created);
-      continue;
-    }
-    group.steps.push(step);
-    const running = group.steps.find((member) => member.status === "running");
-    group.status = running ? "running" : "succeeded";
-    group.label = running ? running.label : kind;
-    group.durationMs = group.steps.every((member) => member.durationMs !== undefined)
-      ? group.steps.reduce((sum, member) => sum + member.durationMs!, 0) : undefined;
-  }
+  const trail = buildTrail(message);
   const progress = message.progress;
   const durationMs = progress?.finishedAtMs != null ? progress.finishedAtMs - progress.startedAtMs : message.performance?.totalMs;
   return {
@@ -354,7 +174,7 @@ export function activityTurn(message: ChatMessage): ActivityTurn {
     atMs: progress?.startedAtMs ?? Date.parse(message.created_at),
     running: message.status === "streaming",
     durationMs: durationMs && durationMs > 0 ? durationMs : undefined,
-    stepCount, groups,
+    stepCount: trail.counts.steps, trail,
     sources: answerSources(message),
     checks: (message.number_checks ?? []).map((check) => ({ check, evidence: evidenceById.get(check.evidence_id) })),
   };

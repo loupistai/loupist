@@ -1,4 +1,5 @@
 import type { InboxItem, InboxRequest, InboxPage, ScheduledRun, ScheduledTask, ScheduledTaskListItem } from "../contracts/scheduled";
+import { LAST_VIEW_KEY } from "../app/useAppSurface";
 import { MockWorldSchema } from "../bridge/mock/worldSchema";
 import { MockLoupistBridge } from "../bridge/mockBridge";
 import { previewLearned, previewPages } from "./pages";
@@ -328,6 +329,7 @@ export class PreviewBridge extends MockLoupistBridge {
 }
 
 export async function prepareFixture(bridge: PreviewBridge, mode: "provider" | "loupist" | "empty" | "answer" | "streaming" = "empty") {
+  if (typeof localStorage !== "undefined") localStorage.removeItem(LAST_VIEW_KEY);
   for (const loupist of await bridge.loupistList()) if (mode === "provider" || mode === "loupist" || loupist.id !== "loupist-quality") await bridge.loupistDelete({ loupist_id: loupist.id });
   if (mode === "provider") for (const provider of (await bridge.modelCatalogGet()).providers) await bridge.providerDisconnect(provider.id);
   bridge.conversation = mode === "answer" || mode === "streaming" ? mode : "empty";

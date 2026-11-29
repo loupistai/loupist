@@ -101,7 +101,7 @@ it("says the user chose a link action instead of showing the host's caption, and
   expect(within(first).getByText("봇의 연결에서 ‘살펴보기’를 선택했습니다.")).toBeVisible();
   expect(within(first).getByText("연결 정보")).toBeVisible();
   expect(within(first).getByText("시작: Alpha")).toBeVisible();
-  expect(within(first).getByText("Alpha → 공급 → Beta")).toBeVisible();
+  expect(within(first).getByText("Alpha → 공급 대상 → Beta")).toBeVisible();
   expect(within(first).getByText("Gamma → 공시 제출처 → Beta")).toBeVisible();
   expect(within(first).getByText("끝: Gamma")).toBeVisible();
 });

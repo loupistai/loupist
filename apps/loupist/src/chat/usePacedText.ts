@@ -19,6 +19,16 @@ const UNIT_COST = 24;
 export const DRAIN_LIMIT_MS = 400;
 /** Reduced motion: whole sentences or blocks, at most four updates a second. */
 export const REDUCED_EVERY_MS = 250;
+/**
+ * No animation frame for this long means the display is not painting. A hitch
+ * and a 30 Hz frame (about 33 ms) stay on animation frames. WKWebView can
+ * report a visible, focused document while delivering no frames at all.
+ * The reveal then keeps pace on a short timer and returns to animation
+ * frames when one arrives.
+ */
+const FRAME_GAP_MS = 200;
+/** How often the reveal moves while frames are absent. */
+const TIMER_BEAT_MS = 32;
 
 const words = typeof Intl !== "undefined" && typeof Intl.Segmenter === "function" ? new Intl.Segmenter(undefined, { granularity: "word" }) : undefined;
 const motionQuery = "(prefers-reduced-motion: reduce)";
@@ -45,9 +55,12 @@ export function nextUnitEnd(text: string, from: number, complete: boolean): numb
 }
 
 /** The last sentence or block end in `text` after `from`; reduced motion reveals up to it. */
-export function lastSentenceEnd(text: string, from: number): number {
+export function lastSentenceEnd(text: string, from: number, settled = false): number {
+  // The provider may pause after punctuation without sending a following space.
+  // Give a split number like "3." + "5" the same grace period as a growing word.
+  if (settled && from < text.length && /[.?!。)]$/u.test(text)) return text.length;
   let found = -1;
-  for (const match of text.slice(from).matchAll(/[.?!。](?=\s)|\)(?=\s)|\n/gu)) found = from + match.index + match[0].length;
+  for (const match of text.slice(from).matchAll(/[.?!。)](?=\s)|\n/gu)) found = from + match.index + match[0].length;
   return found;
 }
 
@@ -66,12 +79,17 @@ type Options = {
 
 export type PacedText = {
   text: string;
-  /** Words are still being revealed: Streamdown keeps its word fades. */
+  /** Words are still being revealed. Streaming holds stay up until this is false. */
   animating: boolean;
+  /** Opacity word fade. Off when the display is not delivering frames, so the text stays visible. */
+  fade: boolean;
 };
 
 export function usePacedText(text: string, { live, halted = false, paused = false, arrived = false, onDrained }: Options): PacedText {
   const [revealed, setRevealed] = useState(() => (live && arrived ? 0 : text.length));
+  // False after a long gap with no frame. The word fade starts at opacity zero
+  // and would hide the answer on a display that is not painting.
+  const [painting, setPainting] = useState(true);
   const state = useRef({
     text,
     revealed: live && arrived ? 0 : text.length,
@@ -83,6 +101,9 @@ export function usePacedText(text: string, { live, halted = false, paused = fals
     lastChunk: -Infinity,
     grewAt: performance.now(),
     frame: undefined as number | undefined,
+    fallback: undefined as number | undefined,
+    generation: 0,
+    painting: true,
     last: 0,
   });
   const drained = useRef(onDrained);
@@ -103,28 +124,26 @@ export function usePacedText(text: string, { live, halted = false, paused = fals
       setRevealed(value);
     };
     const stop = () => {
+      current.generation += 1;
       if (current.frame !== undefined) cancelAnimationFrame(current.frame);
       current.frame = undefined;
+      if (current.fallback !== undefined) window.clearTimeout(current.fallback);
+      current.fallback = undefined;
     };
-    if (halted || !appended || (typeof document !== "undefined" && document.hidden)) {
-      stop();
-      publish(text.length);
-      return;
-    }
-    if (paused) { stop(); return; }
-    if (current.revealed >= text.length || current.frame !== undefined) return;
-    current.last = performance.now();
     const tick = (now: number) => {
-      current.frame = undefined;
       const dt = Math.min(64, Math.max(0, now - current.last));
       current.last = now;
       const value = current.text;
       const final = !current.live;
       if (current.paused) return;
-      if (final && current.endedAt !== null && now - current.endedAt >= DRAIN_LIMIT_MS) { publish(value.length); return; }
+      // Caught up, including the drain cap: drop the frame probe. A probe left
+      // armed with no timer would swallow the next chunk on a display that
+      // never paints.
+      if (final && current.endedAt !== null && now - current.endedAt >= DRAIN_LIMIT_MS) { publish(value.length); stop(); return; }
+      const settled = final || now - current.grewAt >= LAG_SECONDS * 1_000;
       if (reducedMotion()) {
         if (now - current.lastChunk >= REDUCED_EVERY_MS) {
-          const end = final ? value.length : lastSentenceEnd(value, current.revealed);
+          const end = final ? value.length : lastSentenceEnd(value, current.revealed, settled);
           if (end > current.revealed) { current.lastChunk = now; publish(end); }
         }
       } else {
@@ -134,8 +153,6 @@ export function usePacedText(text: string, { live, halted = false, paused = fals
         current.rate += (goal - current.rate) * (1 - Math.exp(-dt / SMOOTHING_MS));
         current.budget += current.rate * dt / 1_000;
         let at = current.revealed;
-        // A last word with nothing after it for longer than the lag is taken as whole.
-        const settled = final || now - current.grewAt >= LAG_SECONDS * 1_000;
         for (;;) {
           const end = nextUnitEnd(value, at, settled);
           if (end === null) { current.budget = Math.min(current.budget, value.length - at); break; }
@@ -146,21 +163,69 @@ export function usePacedText(text: string, { live, halted = false, paused = fals
         }
         publish(at);
       }
-      if (current.revealed < current.text.length || current.live) {
-        if (current.revealed < current.text.length) current.frame = requestAnimationFrame(tick);
-      }
+      if (current.revealed < current.text.length) schedule();
+      else stop();
     };
-    current.frame = requestAnimationFrame(tick);
+    // One frame request stays outstanding. A frame cancels the timer and resumes
+    // smooth pacing. The timer never cancels that request, so a 30 Hz display
+    // and a display that starts painting again can win back.
+    function armProbe() {
+      if (current.frame !== undefined) return;
+      const generation = current.generation;
+      current.frame = requestAnimationFrame((now) => {
+        if (generation !== current.generation) return;
+        current.frame = undefined;
+        if (current.fallback !== undefined) window.clearTimeout(current.fallback);
+        current.fallback = undefined;
+        current.generation += 1;
+        if (!current.painting) {
+          current.painting = true;
+          setPainting(true);
+        }
+        tick(now);
+      });
+    }
+    function schedule() {
+      armProbe();
+      const generation = current.generation;
+      if (current.fallback !== undefined) window.clearTimeout(current.fallback);
+      current.fallback = window.setTimeout(() => {
+        if (generation !== current.generation) return;
+        current.fallback = undefined;
+        if (current.painting) {
+          current.painting = false;
+          setPainting(false);
+        }
+        tick(performance.now());
+      }, current.painting ? FRAME_GAP_MS : TIMER_BEAT_MS);
+    }
+    if (halted || !appended || (typeof document !== "undefined" && document.hidden)) {
+      stop();
+      publish(text.length);
+      return;
+    }
+    if (paused) { stop(); return; }
+    // A frame probe alone must not block the timer. Both handles mean a beat
+    // is already coming and will see this text.
+    if (current.revealed >= text.length || (current.frame !== undefined && current.fallback !== undefined)) return;
+    current.last = performance.now();
+    schedule();
   }, [text, live, halted, paused]);
 
   useLayoutEffect(() => () => {
     const current = state.current;
+    current.generation += 1;
     if (current.frame !== undefined) cancelAnimationFrame(current.frame);
     current.frame = undefined;
+    if (current.fallback !== undefined) window.clearTimeout(current.fallback);
+    current.fallback = undefined;
   }, []);
 
   const shown = halted ? text.length : Math.min(revealed, text.length);
   const done = !live && shown >= text.length;
   useEffect(() => { if (done) drained.current?.(); }, [done]);
-  return { text: text.slice(0, shown), animating: !halted && !done };
+  const animating = !halted && !done;
+  // Skip only the opacity fade when the display is not painting. Streaming
+  // holds follow `animating`, which stays on while the host is still sending.
+  return { text: text.slice(0, shown), animating, fade: animating && painting };
 }

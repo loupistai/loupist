@@ -470,3 +470,287 @@ fn reset_keeps_user_claims_and_independent_support_and_removes_owned_unbacked_cl
         })
         .unwrap();
 }
+
+fn publish_reset_fixture(
+    store: &KnowledgeStore,
+    owner: &str,
+    world: &str,
+    source: &RetainedSource,
+    settings: &mut GraphProcessingSettings,
+    add_claim: bool,
+) -> String {
+    use crate::knowledge::{graph_jobs, graph_projection};
+    let head = store
+        .read(|w| w.owned_record(owner, world))
+        .unwrap()
+        .revision_id
+        .unwrap();
+    let rev = store.get_revision(owner, &head).unwrap();
+    let mut body: WorldSnapshotBody = serde_json::from_value(rev.payload).unwrap();
+    if add_claim {
+        let mut extra = claim("unrelated", "A separately filed fact", "a", "b");
+        extra.evidence = vec![EvidenceBinding {
+            span_id: source.span_id.clone().unwrap(),
+            role: BindingRole::ExtractedFrom,
+            attribution: "publisher".into(),
+            figure_check: None,
+            passage: None,
+        }];
+        body.claims.push(extra);
+    }
+    let artifact = json!({"format":"loupist.world_graph_snapshot",
+        "nodes": body.nodes.iter().map(graph_projection::worker_node).collect::<KnowledgeResult<Vec<_>>>().unwrap(),
+        "claims": body.claims.iter().map(graph_projection::worker_claim).collect::<KnowledgeResult<Vec<_>>>().unwrap(),
+        "temporal": body.temporal,
+    }).to_string();
+    let job = store
+        .graph_accept_episode(
+            settings,
+            graph_jobs::AddToWorld {
+                loupist_id: owner.into(),
+                world_record_id: world.into(),
+                world_revision_id: head,
+                source_record_id: source.record_id.clone(),
+                source_revision_id: source.revision_id.clone(),
+                span_id: source.span_id.clone().unwrap(),
+                at_ms: AT + 10,
+                binding_role: "extracted_from".into(),
+            },
+        )
+        .unwrap();
+    let job = store
+        .graph_mark_running(settings, &job.job_id, AT + 11)
+        .unwrap();
+    let published = store
+        .transact(|w| {
+            graph_jobs::publish_host_extraction(
+                w,
+                settings,
+                &job.job_id,
+                job.document.attempt_id.as_deref().unwrap(),
+                &artifact,
+                &sha256(artifact.as_bytes()),
+                AT + 12,
+                false,
+                &[],
+                crate::knowledge::world_episodes::AcceptedReading {
+                    inherited_figures: Default::default(),
+                    projected_at_ms: AT + 12,
+                    claims: add_claim
+                        .then(|| "unrelated".to_owned())
+                        .into_iter()
+                        .collect(),
+                },
+            )
+        })
+        .unwrap();
+    assert_eq!(published.status, "completed");
+    published.document.sealed_revision_id.unwrap()
+}
+
+#[test]
+fn reset_preview_and_reopen_keep_a_protected_source_outside_the_displayed_bindings() {
+    reset_capped_filing(true);
+}
+
+#[test]
+fn reset_preview_and_reopen_forget_only_an_off_display_source() {
+    reset_capped_filing(false);
+}
+
+fn reset_capped_filing(only_protected: bool) {
+    let (dir, store) = open_store();
+    let owner = "loupist-a";
+    let world = create(&store, owner, RecordKind::World, "World");
+    let mut sources = Vec::new();
+    let mut x = claim("x", "Ledger revenue", "a", "b");
+    let mut assertions = AssertionSources::default();
+    for i in 0..40 {
+        let mut req = source_request(owner, format!("Synthetic filing {i}").as_bytes());
+        let date = chrono::NaiveDate::from_ymd_opt(2026, 1, 1).unwrap() + chrono::Duration::days(i);
+        let time = TimePoint {
+            value: Some(date.to_string()),
+            precision: TimePrecision::Date,
+            approximate: false,
+        };
+        req.publication_time = Some(time.clone());
+        if (i != 4) == only_protected {
+            req.origin_chat_id = Some("chat-research".into());
+        }
+        let source = store.retain_new_source(req).unwrap();
+        let span = source.span_id.clone().unwrap();
+        assertions.source_ids.insert(source.record_id.clone());
+        assertions.add_day(&time);
+        if i == 0 {
+            assertions.witness = Some(AssertionWitness {
+                span: span.clone(),
+                publication: Some(time),
+            });
+        }
+        if i == 0 || i >= 9 {
+            x.evidence.push(EvidenceBinding {
+                span_id: span,
+                attribution: "fixture".into(),
+                role: BindingRole::Supports,
+                figure_check: None,
+                passage: None,
+            });
+        }
+        sources.push(source);
+    }
+    assert_eq!(x.evidence.len(), 32);
+    let mut y = x.clone();
+    y.id = "y".into();
+    let mut y_assertions = assertions.clone();
+    y_assertions.source_ids.remove(&sources[4].record_id);
+    y_assertions.days.remove(4);
+    store
+        .transact(|w| {
+            settings_table(w);
+            super::super::world::seal_world_with_provenance(
+                w.tx,
+                SealWorld {
+                    loupist_id: owner.into(),
+                    record_id: world.record_id.clone(),
+                    expected_revision_id: None,
+                    at_ms: AT,
+                    nodes: vec![
+                        node("a", "Alpha", "Organization", BTreeMap::new()),
+                        node("b", "Beta", "Organization", BTreeMap::new()),
+                    ],
+                    claims: vec![x, y],
+                    annotations: vec![],
+                    dependencies: sources
+                        .iter()
+                        .enumerate()
+                        .filter(|(i, _)| *i == 0 || *i >= 9)
+                        .map(|(_, s)| s)
+                        .map(|s| EvidenceRevision {
+                            record_id: s.record_id.clone(),
+                            revision_digest: s.revision_digest.clone(),
+                            role: DependencyRole::WorldSource,
+                        })
+                        .collect(),
+                },
+                "loupist",
+                None,
+                Some(WorldTemporal {
+                    links: vec![],
+                    assertions: BTreeMap::from([
+                        ("x".into(), assertions),
+                        ("y".into(), y_assertions),
+                    ]),
+                }),
+            )?;
+            Ok(())
+        })
+        .unwrap();
+    let mut settings = GraphProcessingSettings {
+        enrichment_enabled: true,
+        helper_provider: Some("fixture".into()),
+        helper_model: Some("fixture".into()),
+        ..Default::default()
+    };
+    let published = publish_reset_fixture(
+        &store,
+        owner,
+        &world.record_id,
+        &sources[39],
+        &mut settings,
+        false,
+    );
+    let dependencies = store.get_revision(owner, &published).unwrap().dependencies;
+    assert_eq!(dependencies.len(), 32);
+    assert!(!dependencies
+        .iter()
+        .any(|d| d.record_id == sources[4].record_id));
+    let plan = store.read(|w| memory_reset::preview(w.tx, owner)).unwrap();
+    assert_eq!(
+        (plan.relationships, plan.sources),
+        if only_protected { (1, 39) } else { (0, 1) }
+    );
+    store
+        .transact(|w| memory_reset::reset(w.tx, w.blobs, owner, &plan, AT + 1))
+        .unwrap();
+    drop(store);
+    let reopened = KnowledgeStore::open(dir.path().join("knowledge.sqlite")).unwrap();
+    let head = reopened
+        .read(|w| w.owned_record(owner, &world.record_id))
+        .unwrap()
+        .revision_id
+        .unwrap();
+    let view=reopened.query_world(serde_json::from_value(json!({"loupistId":owner,"recordId":world.record_id,"revisionId":head,"asOf":"2026-03-01"})).unwrap()).unwrap();
+    let body: WorldSnapshotBody =
+        serde_json::from_value(reopened.get_revision(owner, &head).unwrap().payload).unwrap();
+    let survivors: Vec<_> = sources
+        .iter()
+        .enumerate()
+        .filter(|(i, _)| (*i == 4) == only_protected)
+        .collect();
+    assert_eq!(
+        body.temporal.assertions["x"].source_ids,
+        survivors.iter().map(|(_, s)| s.record_id.clone()).collect()
+    );
+    assert_eq!(
+        body.temporal.assertions["x"]
+            .days
+            .iter()
+            .map(|t| t.value.clone().unwrap())
+            .collect::<Vec<_>>(),
+        survivors
+            .iter()
+            .map(
+                |(i, _)| (chrono::NaiveDate::from_ymd_opt(2026, 1, 1).unwrap()
+                    + chrono::Duration::days(*i as i64))
+                .to_string()
+            )
+            .collect::<Vec<_>>()
+    );
+    assert_eq!(view.edges.len(), if only_protected { 1 } else { 2 });
+    let c = &view.edges.iter().find(|e| e.claim.id == "x").unwrap().claim;
+    let expected = if only_protected { 4 } else { 0 };
+    let span = sources[expected].span_id.as_ref().unwrap();
+    assert!(c.evidence.iter().any(|e| &e.span_id == span));
+    let target = reopened
+        .read(|w| {
+            w.world_source_targets(owner, &world.record_id, &head, std::slice::from_ref(span))
+        })
+        .unwrap();
+    assert_eq!(target[span].record_id, sources[expected].record_id);
+    let job = reopened
+        .graph_jobs(owner)
+        .unwrap()
+        .into_iter()
+        .find(|j| j.document.episode_kind == "world_recovery")
+        .unwrap();
+    let completed = tokio::runtime::Runtime::new()
+        .unwrap()
+        .block_on(crate::knowledge::world_extract::drive_job(
+            &reopened,
+            &mut settings,
+            &job.job_id,
+            "missing",
+            AT + 20,
+            &[],
+            &crate::knowledge::staged_embed_assets(),
+            |_| async { panic!("reindex requested inference") },
+        ))
+        .unwrap();
+    assert_eq!(completed.status, "completed");
+    let indexed: bool = reopened.read(|w| Ok(w.tx.query_row("SELECT EXISTS(SELECT 1 FROM world_index_claim_text WHERE world_record_id=?1 AND claim_id='x')", [&world.record_id], |r| r.get(0))?)).unwrap();
+    assert!(indexed);
+    let unrelated = reopened
+        .retain_new_source(source_request(owner, b"An unrelated filing"))
+        .unwrap();
+    let final_head = publish_reset_fixture(
+        &reopened,
+        owner,
+        &world.record_id,
+        &unrelated,
+        &mut settings,
+        true,
+    );
+    let final_world: WorldSnapshotBody =
+        serde_json::from_value(reopened.get_revision(owner, &final_head).unwrap().payload).unwrap();
+    assert!(final_world.claims.iter().any(|c| c.id == "unrelated"));
+}

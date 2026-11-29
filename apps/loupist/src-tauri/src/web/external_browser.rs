@@ -3,11 +3,28 @@ use std::io;
 #[cfg(target_os = "macos")]
 use std::process::Command;
 
+#[cfg(test)]
+type TestLaunch = (&'static str, fn());
+
+#[cfg(test)]
+pub(crate) static TEST_LAUNCH: std::sync::Mutex<Option<TestLaunch>> = std::sync::Mutex::new(None);
+
 /// Opens an already-authorized HTTP(S) URL in the system browser.
 ///
 /// Callers own URL policy. Keeping the OS launch in one native boundary makes
 /// OAuth and ordinary external links behave identically.
 pub(crate) fn open(url: &str) -> io::Result<()> {
+    #[cfg(test)]
+    {
+        let hook = *TEST_LAUNCH.lock().unwrap();
+        if let Some((expected, launch)) = hook {
+            if url == expected {
+                launch();
+                return Ok(());
+            }
+        }
+    }
+
     #[cfg(target_os = "macos")]
     {
         let status = crate::process_lease::macos_commands::status(&mut macos_open_command(url))?;

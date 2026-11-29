@@ -167,4 +167,78 @@ describe("Native browser lifecycle", () => {
     await waitFor(() => expect(close).toHaveBeenCalledWith("native-browser"));
     if (action !== "unmount") expect(hook.result.current.current.tabs.every((tab) => tab.kind !== "browser" || !tab.native_id)).toBe(true);
   });
+
+  it("hides native browser bounds while a floating dialog is mounted and restores them when it closes", async () => {
+    const bridge = new MockLoupistBridge({ delay_ms: 0 });
+    vi.spyOn(bridge, "browserTabOpen").mockResolvedValue(native);
+    const setBounds = vi.spyOn(bridge, "browserTabSetBounds").mockResolvedValue(undefined);
+    const { result } = setup(bridge);
+
+    await waitFor(() => expect(result.current.current.tabs[0]).toMatchObject({ native_id: native.tab_id }));
+    await waitFor(() => expect(setBounds).toHaveBeenLastCalledWith(expect.objectContaining({ tab_id: native.tab_id, visible: true })));
+
+    const dialog = document.createElement("div");
+    dialog.setAttribute("data-slot", "dialog-content");
+    dialog.setAttribute("data-state", "open");
+    document.body.appendChild(dialog);
+    try {
+      await waitFor(() => expect(setBounds).toHaveBeenLastCalledWith(expect.objectContaining({ tab_id: native.tab_id, visible: false })));
+      dialog.remove();
+      await waitFor(() => expect(setBounds).toHaveBeenLastCalledWith(expect.objectContaining({ tab_id: native.tab_id, visible: true })));
+    } finally {
+      dialog.remove();
+    }
+  });
+
+  it.each([
+    ["raw citation popover", () => {
+      const node = document.createElement("div");
+      node.className = "citation-preview";
+      node.setAttribute("data-state", "open");
+      return node;
+    }],
+    ["raw number-chip popover", () => {
+      const node = document.createElement("div");
+      node.className = "number-chip-popover";
+      node.setAttribute("data-state", "open");
+      return node;
+    }],
+    ["raw quote-evidence popover", () => {
+      const node = document.createElement("div");
+      node.className = "quote-evidence";
+      node.setAttribute("data-state", "open");
+      return node;
+    }],
+    ["raw grid-card note popover", () => {
+      const node = document.createElement("div");
+      node.className = "grid-card-note";
+      node.setAttribute("data-state", "open");
+      return node;
+    }],
+    ["mobile sidebar sheet", () => {
+      const node = document.createElement("div");
+      node.setAttribute("data-slot", "sidebar");
+      node.setAttribute("data-mobile", "true");
+      node.setAttribute("data-state", "open");
+      return node;
+    }],
+  ])("hides native browser bounds for an open %s and restores when closed", async (_label, makeNode) => {
+    const bridge = new MockLoupistBridge({ delay_ms: 0 });
+    vi.spyOn(bridge, "browserTabOpen").mockResolvedValue(native);
+    const setBounds = vi.spyOn(bridge, "browserTabSetBounds").mockResolvedValue(undefined);
+    const { result } = setup(bridge);
+
+    await waitFor(() => expect(result.current.current.tabs[0]).toMatchObject({ native_id: native.tab_id }));
+    await waitFor(() => expect(setBounds).toHaveBeenLastCalledWith(expect.objectContaining({ tab_id: native.tab_id, visible: true })));
+
+    const overlay = makeNode();
+    document.body.appendChild(overlay);
+    try {
+      await waitFor(() => expect(setBounds).toHaveBeenLastCalledWith(expect.objectContaining({ tab_id: native.tab_id, visible: false })));
+      overlay.setAttribute("data-state", "closed");
+      await waitFor(() => expect(setBounds).toHaveBeenLastCalledWith(expect.objectContaining({ tab_id: native.tab_id, visible: true })));
+    } finally {
+      overlay.remove();
+    }
+  });
 });

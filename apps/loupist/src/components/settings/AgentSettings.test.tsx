@@ -66,7 +66,7 @@ describe("Agent configuration", () => {
     expect(screen.getByRole("note")).toHaveTextContent(caption);
     await act(async () => { await i18n.changeLanguage("ko"); });
     try {
-      expect(screen.getByRole("note")).toHaveTextContent("지금은 사용할 수 없습니다. 사용할 수 있을 때까지 채팅은 권장 모델을 씁니다.");
+      expect(screen.getByRole("note")).toHaveTextContent("지금은 사용할 수 없습니다. 다시 연결될 때까지 권장 모델을 사용합니다.");
     } finally {
       await act(async () => { await i18n.changeLanguage("en"); });
     }
@@ -77,6 +77,22 @@ describe("Agent configuration", () => {
     render(<Settings {...fixture} catalog={await fixture.bridge.modelCatalogGet()} />);
     expect(await screen.findByRole("button", { name: / · Default model$/ })).toHaveTextContent("GPT-5.6 Luna");
     expect(screen.queryByText(caption)).toBeNull();
+  });
+
+  it("starts the deep research time limit at 30 minutes, saves another and resets to the default", async () => {
+    const user = userEvent.setup();
+    const fixture = await setup();
+    render(<Settings {...fixture} />);
+    const limits = await screen.findByRole("radiogroup", { name: "Deep research time limit" });
+    expect(within(limits).getAllByRole("radio").map((radio) => radio.textContent)).toEqual(["Up to 15 min", "Up to 30 min", "Up to 60 min"]);
+    expect(within(limits).getByRole("radio", { name: "Up to 30 min" })).toBeChecked();
+    await user.click(within(limits).getByRole("radio", { name: "Up to 60 min" }));
+    const stored = async () => (await fixture.bridge.configRead({ scope: { kind: "global" } })).explicit?.chat;
+    await waitFor(async () => expect((await stored())?.deep_research_minutes).toBe(60));
+    await waitFor(() => expect(within(limits).getByRole("radio", { name: "Up to 60 min" })).toBeChecked());
+    await user.click(screen.getByRole("button", { name: "Reset Deep research time limit" }));
+    await waitFor(async () => expect(await stored()).not.toHaveProperty("deep_research_minutes"));
+    await waitFor(() => expect(within(limits).getByRole("radio", { name: "Up to 30 min" })).toBeChecked());
   });
 
   it("shows the chosen conversation context preset and saves the other one", async () => {

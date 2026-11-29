@@ -31,9 +31,11 @@ const RESOLVE_EDGE_SYSTEM: &str = include_str!("prompts/resolve_edge.system.txt"
 const RESOLVE_EDGE_USER: &str = include_str!("prompts/resolve_edge.user.txt");
 const SUMMARIES_SYSTEM: &str = include_str!("prompts/extract_summaries_batch.system.txt");
 const SUMMARIES_USER: &str = include_str!("prompts/extract_summaries_batch.user.txt");
+const FIGURES_SYSTEM: &str = include_str!("prompts/structure_figures.system.txt");
+const FIGURES_USER: &str = include_str!("prompts/structure_figures.user.txt");
 
 /// Every bundled template by the file name an evaluation override replaces.
-const BUNDLED: [(&str, &str); 10] = [
+const BUNDLED: [(&str, &str); 12] = [
     ("extract_text.system.txt", EXTRACT_TEXT_SYSTEM),
     ("extract_text.user.txt", EXTRACT_TEXT_USER),
     ("dedupe_nodes.system.txt", DEDUPE_NODES_SYSTEM),
@@ -44,6 +46,8 @@ const BUNDLED: [(&str, &str); 10] = [
     ("resolve_edge.user.txt", RESOLVE_EDGE_USER),
     ("extract_summaries_batch.system.txt", SUMMARIES_SYSTEM),
     ("extract_summaries_batch.user.txt", SUMMARIES_USER),
+    ("structure_figures.system.txt", FIGURES_SYSTEM),
+    ("structure_figures.user.txt", FIGURES_USER),
 ];
 
 /// The template a model call renders: the bundled text, or in an `eval-harness`
@@ -339,6 +343,24 @@ pub(crate) fn summaries_batch(
     ]
 }
 
+/// The figure stage (design 9.8). Its slots and reply are listed at
+/// [`super::schema::figure_batch`].
+pub(crate) fn structure_figures(episode_content: &str, facts: &Py) -> Vec<Message> {
+    vec![
+        system(template("structure_figures.system.txt")),
+        Message::new(
+            "user",
+            render(
+                template("structure_figures.user.txt"),
+                &[
+                    ("episode_content", episode_content),
+                    ("facts", &facts.dumps(false)),
+                ],
+            ),
+        ),
+    ]
+}
+
 /// The worker's batch instruction for independent edge resolutions.
 pub(crate) const EDGE_BATCH_INSTRUCTIONS: &str = concat!(
     "Complete each independent fact-resolution task in the supplied cases. ",
@@ -461,6 +483,7 @@ mod tests {
             EXTRACT_EDGES_USER,
             RESOLVE_EDGE_USER,
             SUMMARIES_USER,
+            FIGURES_USER,
         ] {
             assert!(template.contains("{{"));
         }

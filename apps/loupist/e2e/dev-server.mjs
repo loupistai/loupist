@@ -16,7 +16,13 @@ export async function startDevServer(port = 0, config = {}) {
   const listener = createServer();
   const vite = await createViteServer({
     root: appRoot, ...config,
-    server: { ...config.server, middlewareMode: true, hmr: { server: listener } },
+    server: {
+      // A file change during a host command must not reload the suite's open reader.
+      watch: { ignored: () => true },
+      ...config.server,
+      middlewareMode: true,
+      hmr: { server: listener },
+    },
   });
   listener.on("request", vite.middlewares);
   const close = async () => {
@@ -56,7 +62,8 @@ export async function waitForDevServer(pid, receipt, timeoutMs) {
 if (process.argv[1] && realpathSync(resolve(process.argv[1])) === fileURLToPath(import.meta.url)) {
   const [mode, value, receipt, timeout] = process.argv.slice(2);
   if (mode === "start") {
-    const { server, url } = await startDevServer(Number(value));
+    const config = process.env.LOUPIST_E2E_LIVE_PROFILE ? { server: { watch: {} } } : {};
+    const { server, url } = await startDevServer(Number(value), config);
     // Atomic publication prevents the waiter from reading a partial JSON record.
     await writeFile(`${receipt}.tmp`, JSON.stringify({ pid: process.pid, url }), { mode: 0o600 });
     await rename(`${receipt}.tmp`, receipt);

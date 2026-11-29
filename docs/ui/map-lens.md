@@ -51,7 +51,9 @@ link and hand-off paths, answer receipts, the Source reader and pack review) nam
 with `relationName` (`components/map/relations.ts`): the reviewed types in
 `knowledge.relations` first, then the bundled table of common open relations in
 `knowledge.customRelations`, both keyed by the stored SCREAMING_SNAKE name. Any other
-name reads as lowercase English ("raised prices for") in every language. No
+name reads as lowercase English ("raised prices for") in every language. Korean
+labels for ownership and other directed links identify the target's role. For
+example, a subsidiary points to its 모회사 (parent company). No
 model is called, and the stored name stays the relation's identity, so `world_read`
 and other model-facing reads keep the canonical English. The inspector groups
 connections by the label shown, so two stored names with one label share a heading.
@@ -62,10 +64,26 @@ shows; labels a background review gives a new relation are not consulted yet.
 
 An entity's inspector lists **Notes**: the active Lens pages anchored to it, from
 `knowledge_lens_pages_for_node`, each with its title, kind and summary. A note opens
-the page in the Lens reader. The Lens kinds draw as Lens nodes (`lens_perspective`,
+the page in the Lens reader. Under World's As of date the inspector reads Notes and its
+Thesis as they stood ([World as of a date](#world-as-of-a-date)). The Lens kinds draw as Lens nodes (`lens_perspective`,
 `lens_method`, `lens_principle`, `lens_subject`, `lens_idea`) with `applies_to` edges from
 their anchors. The legend still shows one Lens row. What's new names a new Topic or
 Idea beside new Methods and Rules.
+
+### Editing a Lens section
+
+In the Lens page reader each section offers **Edit** beside Forget. The section is edited in
+place: its Markdown in a text field and what it rests on as chips, each with a remove control;
+**Save** sends `lens_section_edit` with the page revision the edit started from, and **Cancel**
+leaves the section as it was. The section becomes the user's and keeps only the refs left;
+the Contested and Superseded state is decided again on those. A page that changed meanwhile
+returns the host's stale-revision error (`conflict`): the reader says so, reads the page
+again and combines independent text changes and reference removals with the latest section.
+Overlapping edits show the original, draft and latest passages for a choice before Save.
+If the section disappeared, the draft stays available to copy until Cancel. A section
+whose newest change is the user's edit shows "Edited by you · {date}". In the page history the
+newest change of each section offers **Undo** (`memory_op_undo`)
+(`components/memory/SectionEditor.tsx`).
 
 ### What World tracks
 
@@ -218,6 +236,12 @@ that one line and no first-visit actions. Replay keeps its first-seen order. Wha
 lists what this Loupist learned recently, so the toolbar leaves it out while a date is set
 (`components/map/MapAsOf.tsx`, `WorldAsOfContext` in `useMapData.ts`).
 
+The entity inspector sends the date to its Notes and its Thesis read as well and labels
+each "As of {date}". A name the dated World does not hold has neither. A note shows the
+summary it had at the end of that day and a Thesis the read its moves had set by then. Under
+a date the inspector hides what writes: Learn about this, a Lens page's learning panel and a
+principle's Edit and Archive. Open asset page still opens today's page.
+
 **History**, in the entity inspector after its facts, lists the change feed about that name on the published axis
 (`knowledge_world_changes`, `about: {node}`), oldest first, twenty rows a page with Show more;
 each row names its kind and publication date and opens its claim. Under an as-of date the
@@ -241,6 +265,8 @@ names while a Lens is applied, plus the red dashed conflict line when drawn. The
 reports above Key facts, with source titles, dates and exact Source actions.
 When an entity has a matched asset thesis, Facts also shows the current read and
 a link to the asset page. Opening the inspector reads stored research by entity ID.
+Incoming links in Facts and in the listed Relationships groups point from the
+other name to the open name and retain the stored relation's meaning.
 Reports that share a relation and the same role-labelled endpoints are one group,
 because a World claim has no conflict-pair id. Explain the disagreement under them opens
 a new topic Chat whose composer holds the entity, up to three disputed relations as pins

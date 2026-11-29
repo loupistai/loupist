@@ -717,6 +717,7 @@ mod tests {
                     ticker: None,
                     entity_id: None,
                     stored_only: None,
+                    as_of: None,
                 },
             )
             .unwrap()

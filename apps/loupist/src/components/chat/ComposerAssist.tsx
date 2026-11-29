@@ -43,6 +43,8 @@ export type AssistOption = {
   detail: string;
   group?: string;
   context?: ContextOption;
+  /** Shown but not selectable; `detail` says why. */
+  disabled?: boolean;
 };
 
 const assistHeading = (symbol: TriggerSymbol) => {
@@ -194,6 +196,8 @@ export function ComposerAssistMenu({
                   aria-label={option.name}
                   aria-describedby={option.detail && option.detail !== option.name ? `${id}-${index}-detail` : undefined}
                   aria-selected={index === activeOption}
+                  aria-disabled={option.disabled || undefined}
+                  data-deep-research-skill={option.id === "skill:deep-research" || undefined}
                   tabIndex={-1}
                   onMouseDown={(event) => event.preventDefault()}
                   onClick={() => onSelect(option)}

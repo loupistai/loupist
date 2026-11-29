@@ -89,3 +89,18 @@ it("never sends a composer pick the latest configuration hides: the Loupist's de
   expect(await result.current!.onResolveModelSelection!()).toMatchObject({ model_profile_id: "", thinking_level: "high", auto: true });
   expect(resetSelection).toHaveBeenCalledExactlyOnceWith(CHAT);
 });
+
+it("suppresses duplicate configurationError when needsVisibleModels is true", () => {
+  const props = input(true, null);
+  const unavailable = {
+    ...props.configuration.snapshot!,
+    modelSelection: { ...props.configuration.snapshot!.modelSelection, model: null, unavailable_reason: "no_visible_models" },
+  } as unknown as Input["configuration"]["snapshot"];
+  const { result } = renderHook(() => useChatViewModel({
+    ...props,
+    model: { ...props.model, needsVisibleModels: true },
+    configuration: { ...props.configuration, snapshot: unavailable },
+  }));
+  expect(result.current!.modelSetupMessage).toBeTruthy();
+  expect(result.current!.configurationError).toBeUndefined();
+});

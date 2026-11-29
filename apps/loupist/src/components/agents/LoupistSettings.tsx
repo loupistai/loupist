@@ -11,7 +11,7 @@ import { SkillsSettings } from "../settings/SkillsSettings";
 import { WorldProcessingSettings } from "../knowledge/WorldProcessingSettings";
 import { MemoryResetDialog } from "../memory/MemoryResetDialog";
 import { LoupistToneField } from "../onboarding/LoupistToneField";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
   FolderOpenIcon,
   ArrowLeftIcon,
@@ -71,6 +71,7 @@ type Props = {
   catalog: ModelCatalog | null;
   onChanged: () => void;
   onBack: () => void;
+  onProfileDirtyChange?: (dirty: boolean) => void;
   initialSection?: LoupistSettingsSection;
   initialRemove?: boolean;
   onOpenMarketplace: (entryId?: string) => void;
@@ -92,6 +93,7 @@ export function LoupistSettings({
   catalog,
   onChanged,
   onBack,
+  onProfileDirtyChange,
   initialSection,
   initialRemove = false,
   onOpenMarketplace,
@@ -384,7 +386,7 @@ export function LoupistSettings({
       <div className="loupist-settings-body" ref={bodyRef}>
         {selectedAgent ? (
           <div className="agent-editor" role="group" aria-label={i18n.t("settings:loupistSettings.settingsForName", { name: selectedAgent.name })}>
-            <LoupistProfileEditor key={selectedAgent.id} bridge={bridge} loupist={selectedAgent} disabled={mutationBusy || !available} onUpdated={onAgentUpdated} />
+            <LoupistProfileEditor key={selectedAgent.id} bridge={bridge} loupist={selectedAgent} disabled={mutationBusy || !available} onUpdated={onAgentUpdated} onDirtyChange={onProfileDirtyChange} />
             {available ? <>
               <Disclosure title={i18n.t("settings:loupistSettings.chatPreferences")} defaultOpen={initialSection === "chat"} data-loupist-section="chat">
                 <AgentSettings onConnectAccount={onConnectAccount} onChatDefaultSaved={onChatDefaultSaved} bridge={bridge} loupists={[selectedAgent]} catalog={catalog} scope={{ kind: "project", loupistId: selectedAgent.id }} />
@@ -444,7 +446,7 @@ function profileDraft(loupist: LoupistSummary) {
   return { name: loupist.name, focus: loupist.philosophy, avatar: loupist.avatar ?? "initial" as LoupistAvatarId, tone: loupist.tone ?? "balanced", instructions: loupist.instructions ?? "" };
 }
 
-function LoupistProfileEditor({ bridge, loupist, disabled, onUpdated }: { bridge: LoupistBridge; loupist: LoupistSummary; disabled: boolean; onUpdated: (loupist: LoupistSummary) => void }) {
+function LoupistProfileEditor({ bridge, loupist, disabled, onUpdated, onDirtyChange }: { bridge: LoupistBridge; loupist: LoupistSummary; disabled: boolean; onUpdated: (loupist: LoupistSummary) => void; onDirtyChange?: (dirty: boolean) => void }) {
   const { t } = useTranslation("app");
   const [draft, setDraft] = useState(() => profileDraft(loupist));
   const [baseline, setBaseline] = useState(() => profileDraft(loupist));
@@ -460,6 +462,8 @@ function LoupistProfileEditor({ bridge, loupist, disabled, onUpdated }: { bridge
   }, [loupist.id, loupist.name, loupist.philosophy, loupist.avatar, loupist.tone, loupist.instructions]);
   useEffect(() => { if (!saved) return; const timer = setTimeout(() => setSaved(false), 2000); return () => clearTimeout(timer); }, [saved]);
   const changed = Object.keys(draft).some(key => draft[key as keyof typeof draft] !== baseline[key as keyof typeof baseline]);
+  useLayoutEffect(() => { onDirtyChange?.(changed); }, [changed, onDirtyChange]);
+  useLayoutEffect(() => () => onDirtyChange?.(false), [onDirtyChange]);
   const focusLength = [...draft.focus].length;
   const valid = [...draft.name.trim()].length > 0 && [...draft.name.trim()].length <= 60 && focusLength <= 280 && [...draft.instructions].length <= 4000;
   const edit = <K extends keyof typeof draft>(key: K, value: typeof draft[K]) => { setDraft(current => ({ ...current, [key]: value })); setSaved(false); setError(null); };

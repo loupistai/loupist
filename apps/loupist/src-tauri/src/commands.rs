@@ -74,7 +74,7 @@ pub(crate) const MAX_CHAT_TITLE_BYTES: usize = 200;
 pub async fn model_catalog_get(
     state: State<'_, AppState>,
 ) -> Result<ModelCatalogView, CommandError> {
-    state.model_catalog_view()
+    crate::app::off_main_thread(&state, AppState::model_catalog_view).await
 }
 
 #[derive(Clone, Debug, Deserialize)]
@@ -107,7 +107,7 @@ pub fn run_activity_list(
     state.run_coordinator.activities()
 }
 
-#[tauri::command(rename_all = "snake_case")]
+#[tauri::command(async)]
 pub fn open_external_url(url: String) -> Result<(), CommandError> {
     let url = crate::web::browser::validated_http_url(&url)?;
     crate::web::external_browser::open(url.as_str())
@@ -405,13 +405,13 @@ fn read_chat_connector_authority(
     })
 }
 
-pub(crate) async fn profile_summary(
+pub(crate) fn profile_summary(
     state: &AppState,
     profile: &LoupistProfile,
 ) -> Result<LoupistSummary, CommandError> {
     match state.loupist_access(&profile.id) {
         LoupistAccess::Visible(availability) => {
-            profile_summary_with_availability(state, profile, availability).await
+            profile_summary_with_availability(state, profile, availability)
         }
         LoupistAccess::Hidden => Err(CommandError::new(
             "loupist_storage_unavailable",
@@ -420,7 +420,7 @@ pub(crate) async fn profile_summary(
     }
 }
 
-pub(crate) async fn profile_summary_at(
+pub(crate) fn profile_summary_at(
     state: &AppState,
     profile: &LoupistProfile,
     _workspace: &BoundLoupistRoot,
@@ -434,7 +434,7 @@ pub(crate) async fn profile_summary_at(
     )
 }
 
-async fn profile_summary_with_availability(
+fn profile_summary_with_availability(
     state: &AppState,
     profile: &LoupistProfile,
     availability: LoupistAvailability,

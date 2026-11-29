@@ -638,8 +638,9 @@ pub(super) fn research_history_without_later_notes(
     query: &str,
     claim_id: Option<&str>,
     limit: Option<u32>,
+    notes_only: bool,
 ) -> KnowledgeResult<ResearchSearch> {
-    search_research(tx, loupist_id, query, claim_id, limit, false, false)
+    search_research(tx, loupist_id, query, claim_id, limit, notes_only, false)
 }
 
 /// Current working notes only. Journals and legacy research stay out of the page.
@@ -1597,6 +1598,7 @@ mod search_tests {
                     "Original premise",
                     None,
                     Some(1),
+                    false,
                 )?;
                 assert_eq!(desktop.hits[0].research_id, anchor);
                 assert!(desktop.hits[0].later_notes.is_empty());

@@ -10,7 +10,7 @@ import type { LinkPath } from "../chat/handoff";
 import type { ChatProgress, ChatProgressPatch, ChatSaveActivity } from "../chat/progress";
 import type { DatasetRef } from "../datasets";
 import type { AsOfReport, NumberCheck } from "../domain/answer_checks";
-import type { ChatEvidenceDelivery, ChatEvidenceKind, ChatEvidenceMatch, ChatFailureKind, ChatFeedback, ChatFeedbackRating, ChatMessageStatus, ChatPerformance, ChatToolRefusal, DiscardedMemoryItem, HandoffAction, HomeAlert, HomeAsk, HomeDelivery, HomeHandoff, HomeLink, HomeOffer, HomeVocabulary, MemorySaveSkipReason, MemoryUpdateResult, ScheduledTurn, UnsavedThesis } from "../domain/chat";
+import type { ChatDeepResearch, ChatEvidenceDelivery, ChatEvidenceKind, ChatEvidenceMatch, ChatFailureKind, ChatFeedback, ChatFeedbackRating, ChatMessageStatus, ChatPerformance, ChatRetryIntent, ChatToolRefusal, DiscardedMemoryItem, HandoffAction, HomeAlert, HomeAsk, HomeDelivery, HomeHandoff, HomeLink, HomeOffer, HomeVocabulary, MemorySaveSkipReason, MemoryUpdateResult, ScheduledTurn, UnsavedThesis } from "../domain/chat";
 import type { LoupistTemplate, LoupistTone } from "../domain/loupist";
 import type { LensReceipt } from "../domain/memory";
 import type { RecordKind, TimePoint } from "../knowledge/model";
@@ -92,6 +92,11 @@ export type ChatControlRequestDto = { loupist_id: string, thread_id: string, pro
 
 export type ChatCreateRequest = { loupist_id: string, title?: string | null };
 
+export type ChatDeepResearchRequest = {
+  /** 15, 30 or 60. */
+  minutes: number,
+};
+
 export type ChatDeleteRequest = { loupist_id: string, thread_id: string };
 
 export type ChatEvidenceViewDto = {
@@ -167,6 +172,8 @@ export type ChatMessageDto = {
   delivery?: HomeDelivery,
   /** The model Rust replaced with Auto for this answer (W17.5). */
   replaced_model?: string,
+  /** A deep research reply's limit and outcome; absent on an ordinary reply. */
+  deep?: ChatDeepResearch,
   alert?: HomeAlert,
   vocabulary?: HomeVocabulary,
   link?: HomeLink,
@@ -250,6 +257,11 @@ export type ChatSendRequest = {
   attachments: Array<ChatAttachmentInput>,
   pins?: Array<ChatKnowledgePin>,
   selected_artifact?: ChatArtifactSelection | null,
+  /**
+   * The deep research limit chosen for this request. It applies only when
+   * the request selects the `deep-research` Skill; absent uses Chat defaults.
+   */
+  deepResearch?: ChatDeepResearchRequest | null,
 };
 
 export type ChatStreamEvent =
@@ -270,6 +282,7 @@ export type ChatStreamEvent =
   | { "type": "title", run_id: string, title: string }
   | { "type": "progress", run_id: string, sequence: number, progress: ChatProgress }
   | { "type": "progress_patch", run_id: string, patch: ChatProgressPatch }
+  | { "type": "turn_budget", run_id: string, budget: TurnBudget }
   | { "type": "phase", run_id: string, phase: ChatRunPhase }
   | {
     "type": "saving",
@@ -377,6 +390,31 @@ export type HandoffRunDto = {
   connection_id?: string,
 };
 
+/** An interactive send can replace a stopped exchange at admission. */
+export type InteractiveChatSendRequest = {
+  replace_last_exchange?: ChatRetryIntent | null,
+  run_id: string,
+  loupist_id: string,
+  thread_id: string,
+  prompt: string,
+  use_memory: boolean,
+  update_memory: boolean,
+  as_of?: string | null,
+  model_profile_id: string,
+  thinking_level: string,
+  run_options: { [key in string]: string },
+  /** Composer `@entry_id` tokens. Host keeps only enabled execute-ready ids. */
+  mentioned_connection_ids?: Array<string>,
+  attachments: Array<ChatAttachmentInput>,
+  pins?: Array<ChatKnowledgePin>,
+  selected_artifact?: ChatArtifactSelection | null,
+  /**
+   * The deep research limit chosen for this request. It applies only when
+   * the request selects the `deep-research` Skill; absent uses Chat defaults.
+   */
+  deepResearch?: ChatDeepResearchRequest | null,
+};
+
 export type KnowledgeRefDto = {
   kind: string,
   recordId: string,
@@ -461,3 +499,6 @@ export type MemoryRefDto = {
 export type RunStarted = { run_id: string };
 
 export type SourceTextSelection = { startUtf16: number, endUtf16: number, text: string };
+
+/** When a deep research reply's clock started and how long it may run. */
+export type TurnBudget = { startedAtMs: number, limitMs: number };

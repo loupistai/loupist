@@ -4,6 +4,7 @@ import { formatDate, formatDateTime } from "@/i18n/format";
 import type { ChatMessage, ChatThread } from "../types";
 import { checkFor, exportFootnote } from "./numberChecks";
 import { evidenceLinkStarts } from "./evidenceLinkOrder";
+import { answerText } from "./turnView";
 
 const t = i18n.getFixedT(null, "chat");
 
@@ -46,11 +47,13 @@ export function chatMarkdown(thread: ChatThread, loupistName: string, nowMs = Da
  * footnotes, appended to `footnotes` and numbered after the ones already there.
  */
 function footnotedContent(message: ChatMessage, footnotes: string[]) {
-  let content = message.content.trim();
+  // The answer as the card shows it; it only drops a host marker from the end, so link places hold.
+  const text = answerText(message);
+  let content = text.trim();
   // Number links keep the number and gain a footnote with its formula or source: each occurrence
   // its own check, found by its place among the answer's links as Rust counted them.
-  const starts = evidenceLinkStarts(message.content);
-  const lead = message.content.length - message.content.trimStart().length;
+  const starts = evidenceLinkStarts(text);
+  const lead = text.length - text.trimStart().length;
   content = content.replace(/\[([^\]\n]+)\]\(#evidence-([A-Za-z0-9_]+)\)/gu, (whole, text: string, id: string, at: number) => {
     const index = starts.indexOf(at + lead);
     const check = checkFor(message.number_checks, index < 0 ? undefined : index, id, text);

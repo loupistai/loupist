@@ -96,4 +96,9 @@ export type SectionView = {
   updatedAtMs: number,
   /** The learning run that filed this section's newest op, while nothing changed it since. */
   learned?: LearnedMark,
+  /** Set while the section's newest op is the user's own edit. */
+  userEdited?: UserEdited,
 };
+
+/** The user's own edit of a section, while it is the section's newest op. */
+export type UserEdited = { atMs: number };

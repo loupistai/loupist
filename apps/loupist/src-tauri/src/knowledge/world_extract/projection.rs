@@ -22,6 +22,8 @@ use crate::knowledge::world_episodes::EndBasis;
 use crate::util::sha256;
 
 const EVIDENCE_CAP: usize = 32;
+use crate::knowledge::world_figures::FIGURE;
+
 const QUALIFIER_CAP: usize = 16;
 const ALIAS_CAP: usize = 16;
 const ORIGINAL_RELATION: &str = "original_relation";
@@ -114,7 +116,18 @@ fn cap_evidence(mut evidence: Vec<Value>, witness: Option<&str>) -> Vec<Value> {
         }
     }
     let mut capped = vec![evidence[0].clone()];
-    capped.extend_from_slice(&evidence[evidence.len() - (EVIDENCE_CAP - 1)..]);
+    // Keep the span that supplied a structured fact's wording as well as
+    // the earliest witness used by the temporal projection.
+    let tail = &evidence[evidence.len() - (EVIDENCE_CAP - 1)..];
+    if let Some(origin) = evidence[1..evidence.len() - (EVIDENCE_CAP - 1)]
+        .iter()
+        .find(|item| item["role"] == "extracted_from")
+    {
+        capped.push(origin.clone());
+        capped.extend_from_slice(&tail[1..]);
+    } else {
+        capped.extend_from_slice(tail);
+    }
     capped
 }
 
@@ -133,6 +146,21 @@ fn with_original_relation(mut qualifiers: Vec<Value>, original: Option<String>) 
         qualifiers.push(json!({"key": ORIGINAL_RELATION, "value": original}));
     }
     qualifiers
+}
+
+fn merge_qualifiers(
+    mut generated: Vec<Value>,
+    public: Vec<Value>,
+    original_relation: Option<String>,
+) -> Vec<Value> {
+    let available = QUALIFIER_CAP.saturating_sub(generated.len());
+    generated.truncate(QUALIFIER_CAP);
+    generated.extend(
+        with_original_relation(public, original_relation)
+            .into_iter()
+            .take(available),
+    );
+    generated
 }
 
 fn blank(value: &Value) -> bool {
@@ -204,6 +232,8 @@ pub(crate) struct Context<'a> {
 pub(crate) struct Projection {
     pub nodes: Vec<Value>,
     pub claims: Vec<Value>,
+    pub asserted: std::collections::BTreeSet<String>,
+    pub inherited_figures: std::collections::BTreeSet<String>,
 }
 
 pub(crate) fn claim_id(prior: &HashMap<String, Value>, runtime: &str) -> String {
@@ -242,6 +272,9 @@ fn claim_qualifiers(edge: &Edge, prior: &HashMap<String, Value>) -> Vec<Value> {
             .into_iter()
             .map(|(key, value)| json!({"key": key, "value": value})),
     );
+    if let Some(figure) = &edge.figure {
+        result.push(json!({"key": FIGURE, "value": figure.to_qualifier()}));
+    }
     result
 }
 
@@ -345,6 +378,8 @@ pub(crate) fn project_extraction(
         .iter()
         .filter_map(|node| node["adapter_id"].as_str().map(str::to_string))
         .collect();
+    let mut inherited_figures = std::collections::BTreeSet::new();
+    let mut asserted = std::collections::BTreeSet::new();
     let mut projected_claims = Vec::new();
     for edge in edges {
         let (Some(source), Some(target)) = (
@@ -394,7 +429,7 @@ pub(crate) fn project_extraction(
                 "evidence": cap_evidence(evidence, edge.assertions.witness.as_ref().map(|witness| witness.span.as_str())),
                 "status": prior.get("status").cloned().unwrap_or_else(|| json!("active")),
                 "recorded_at_ms": prior["recorded_at_ms"],
-                "publication_time": graph_time(edge.publication()),
+                "publication_time": graph_time(edge.publication().as_ref()),
                 "effective_time": prior.get("effective_time").cloned().unwrap_or(Value::Null),
             })
         } else if owned_by_current {
@@ -404,7 +439,7 @@ pub(crate) fn project_extraction(
                 "evidence": [support],
                 "status": "active",
                 "recorded_at_ms": context.recorded_at_ms,
-                "publication_time": graph_time(edge.publication()),
+                "publication_time": graph_time(edge.publication().as_ref()),
                 "effective_time": context.effective_time.cloned().unwrap_or(Value::Null),
             })
         } else {
@@ -420,25 +455,20 @@ pub(crate) fn project_extraction(
             }
         }
         let (relation, original) = normalize_relation(&edge.name);
-        let mut qualifiers = claim_qualifiers(edge, context.prior_claims);
+        let qualifiers = claim_qualifiers(edge, context.prior_claims);
         let public_qualifiers = prior_claim
             .and_then(|prior| prior.get("qualifiers"))
             .and_then(Value::as_array)
             .into_iter()
             .flatten()
             .filter(|item| {
-                item["key"]
-                    .as_str()
-                    .is_some_and(|key| !is_temporal_qualifier(key))
+                item["key"].as_str().is_some_and(|key| {
+                    !is_temporal_qualifier(key) && (key != FIGURE || edge.figure.is_none())
+                })
             })
             .cloned()
             .collect();
-        let available = QUALIFIER_CAP - qualifiers.len();
-        qualifiers.extend(
-            with_original_relation(public_qualifiers, original)
-                .into_iter()
-                .take(available),
-        );
+        let qualifiers = merge_qualifiers(qualifiers, public_qualifiers, original);
         let mut endpoints = json!([
             {"node_id": source, "role": "source"},
             {"node_id": target, "role": "target"},
@@ -468,17 +498,67 @@ pub(crate) fn project_extraction(
         object.insert("valid_at".into(), valid_at);
         object.insert("invalid_at".into(), invalid_at);
         object.insert("expired_at".into(), expired_at);
+        if edge
+            .episodes
+            .iter()
+            .any(|key| key == context.episode_runtime)
+            && matches!(context.binding.binding_role, "supports" | "extracted_from")
+        {
+            let id = claim_id(context.prior_claims, &edge.uuid);
+            if edge.figure.is_none()
+                && claim["qualifiers"]
+                    .as_array()
+                    .is_some_and(|qs| qs.iter().any(|q| q["key"] == FIGURE))
+            {
+                inherited_figures.insert(id.clone());
+            }
+            asserted.insert(id);
+        }
         projected_claims.push(claim);
     }
     Projection {
         nodes: projected_nodes,
         claims: projected_claims,
+        asserted,
+        inherited_figures,
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn generated_and_public_qualifiers_share_one_cap() {
+        let items = |count| {
+            (0..count)
+                .map(|i| json!({"key": format!("key-{i}"), "value": "value"}))
+                .collect::<Vec<_>>()
+        };
+        for count in [0, 4, QUALIFIER_CAP, QUALIFIER_CAP + 1] {
+            let host = items(count);
+            let merged = merge_qualifiers(host.clone(), items(QUALIFIER_CAP), None);
+            assert_eq!(merged.len(), QUALIFIER_CAP);
+            assert!(merged.starts_with(&host[..count.min(QUALIFIER_CAP)]));
+        }
+    }
+
+    #[test]
+    fn capped_evidence_keeps_the_extracting_passage_and_the_earliest_witness() {
+        let evidence = (0..40)
+            .map(|i| {
+                json!({
+                    "span_id": i.to_string(),
+                    "role": if i == 0 { "extracted_from" } else { "supports" },
+                })
+            })
+            .collect();
+        let kept = cap_evidence(evidence, Some("4"));
+        assert_eq!(kept.len(), EVIDENCE_CAP);
+        assert_eq!(kept[0]["span_id"], "4");
+        assert_eq!(kept[1]["span_id"], "0");
+        assert_eq!(kept.last().unwrap()["span_id"], "39");
+    }
 
     #[test]
     fn a_spelling_the_host_refuses_is_no_alias() {

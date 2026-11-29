@@ -5,8 +5,9 @@ import { CURRENT_NOTICE_VERSION } from "./notice";
 import type { PrincipleListRequest, PrincipleCreateRequest, PrincipleUpdateRequest, PrincipleArchiveRequest } from "../contracts/knowledge";
 import { MockCustomConnections } from "./mock/customConnections";
 import { MockAssets } from "./mock/assets";
-import type { AssetEntitySetRequest, AssetFollowNameRequest, AssetIdRequest, AssetLookupRequest, AssetOpenRequest, AssetVerdictUndoRequest, AssetsListRequest } from "../contracts/assets";
+import type { AssetEntitySetRequest, AssetFollowNameRequest, AssetIdRequest, AssetLookupRequest, AssetOpenRequest, AssetPriceSeriesRequest, AssetVerdictUndoRequest, AssetsListRequest } from "../contracts/assets";
 import { MockFxDisplay } from "./mock/fxDisplay";
+import { knowledgeEntityFigures } from "./mock/figures";
 import type { CustomConnectionsBridge } from "../contracts/customConnections";
 import { MockSharing } from "./mock/sharing";
 import type { SharingBridge } from "../contracts/sharing";
@@ -172,7 +173,7 @@ export class MockLoupistBridge implements Contract.LoupistBridge {
   assetUnfollow(request: AssetIdRequest) { return this.assets.assetUnfollow(request); }
   assetPageGet(request: AssetOpenRequest) { return this.assets.assetPageGet(request); }
   assetPriceCheck(request: AssetIdRequest) { return this.assets.assetPriceCheck(request); }
-  assetPriceSeries(request: AssetIdRequest) { return this.assets.assetPriceSeries(request); }
+  assetPriceSeries(request: AssetPriceSeriesRequest) { return this.assets.assetPriceSeries(request); }
   watchlistQuotes(request: AssetsListRequest) { return this.assets.watchlistQuotes(request); }
   assetPageSeen(request: AssetIdRequest) { return this.assets.assetPageSeen(request); }
   assetEntitySet(request: AssetEntitySetRequest) { return this.assets.assetEntitySet(request); }
@@ -1205,6 +1206,13 @@ export class MockLoupistBridge implements Contract.LoupistBridge {
     );
   }
 
+  chatDeepResearchContinue(
+    request: Contract.ChatDeepResearchContinueRequest,
+    observer: Contract.StreamObserver<Contract.ChatStreamEvent>,
+  ): Promise<{ run_id: string }> {
+    return this.chatSend(loupistChat.deepResearchContinueRequest(this.state, request), observer);
+  }
+
   chatSteer(request: Contract.ChatControlRequest) {
     return loupistChat.chatSteer(this.state, request);
   }
@@ -1447,6 +1455,10 @@ export class MockLoupistBridge implements Contract.LoupistBridge {
     return knowledge.knowledgeJournalSourceRead(this.state, request);
   }
 
+  lensSectionEdit(request: import("../contracts/lens").LensSectionEditRequest) {
+    return knowledge.lensSectionEdit(this.state, request);
+  }
+
   private async connectorIsReady(entryId: string) {
     const snapshot = await this.marketplaceSnapshot();
     return (
@@ -1466,4 +1478,7 @@ export class MockLoupistBridge implements Contract.LoupistBridge {
     }
   }
 
+  knowledgeEntityFigures(request: Contract.EntityFiguresRequest) {
+    return knowledgeEntityFigures(request);
+  }
 }

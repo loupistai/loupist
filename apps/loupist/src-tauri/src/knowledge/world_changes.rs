@@ -39,6 +39,8 @@ pub(crate) enum ChangeKind {
     Disputed,
     Withdrawn,
     Lens,
+    /// A claim current again after an ending a later reading withdrew.
+    Reopened,
 }
 
 impl ChangeKind {
@@ -51,6 +53,7 @@ impl ChangeKind {
             "disputed" => Self::Disputed,
             "withdrawn" => Self::Withdrawn,
             "lens" => Self::Lens,
+            "reopened" => Self::Reopened,
             _ => return None,
         })
     }
@@ -64,9 +67,11 @@ impl ChangeKind {
             Self::Disputed => "disputed",
             Self::Withdrawn => "withdrawn",
             Self::Lens => "lens",
+            Self::Reopened => "reopened",
         }
     }
 
+    /// Stored in page cursors: a new kind takes the next rank.
     fn rank(self) -> u8 {
         match self {
             Self::Added => 0,
@@ -76,6 +81,7 @@ impl ChangeKind {
             Self::Disputed => 4,
             Self::Withdrawn => 5,
             Self::Lens => 6,
+            Self::Reopened => 7,
         }
     }
 }
@@ -138,6 +144,7 @@ pub(crate) struct Draft {
     recorded_at_ms: Option<i64>,
     episode_id: Option<String>,
     claim_id: String,
+    /// An ended row's ending; on a reopened row, the ending it withdrew.
     ending: Option<Ending>,
     with_claim_id: Option<String>,
     source_record_id: String,
@@ -472,7 +479,9 @@ pub(crate) fn collect_with(
             super::world_followups::last_effective_end(tx, &query.loupist_id, &head.record_id)?;
         // A replay closes at the end of its day: what the World had recorded
         // by then, whenever its head was last written.
-        let replay_end = query.cutoff.map_or(0, end_of_local_day_ms);
+        let replay_end = query
+            .cutoff
+            .map_or(0, crate::local_time::end_of_local_day_ms);
         (
             head.revision_id.clone(),
             head.created_at_ms
@@ -564,6 +573,7 @@ pub(crate) fn collect_with(
             // In that window prefer its passage and publication provenance.
             let announced: BTreeSet<_> = drafts
                 .iter()
+                .filter(|draft| draft.kind == ChangeKind::Ended)
                 .filter_map(|draft| {
                     let ending = draft.ending.as_ref()?;
                     Some((draft.claim_id.as_str(), ending.at.value.as_deref()))
@@ -578,6 +588,13 @@ pub(crate) fn collect_with(
             });
             drafts.extend(elapsed);
         }
+        fill_withdrawn_endings(
+            tx,
+            &query.loupist_id,
+            &head.record_id,
+            &mut drafts,
+            episodes,
+        )?;
     }
     if let Some(after) = &position {
         drafts.retain(|draft| draft.key > *after);
@@ -742,13 +759,6 @@ pub(crate) fn conceal_endings(collected: &mut Collected) {
     }
 }
 
-fn start_of_local_day_ms(day: NaiveDate) -> Option<i64> {
-    let offset = *crate::local_time::now().offset();
-    day.and_hms_opt(0, 0, 0)
-        .and_then(|moment| moment.and_local_timezone(offset).single())
-        .map(|moment| moment.timestamp_millis())
-}
-
 fn recorded_after_ms(resolved: &Resolved) -> i64 {
     if let Some(ms) = resolved.since_ms {
         return if resolved.since_inclusive {
@@ -761,17 +771,9 @@ fn recorded_after_ms(resolved: &Resolved) -> i64 {
         .since_date
         .as_deref()
         .and_then(|value| NaiveDate::parse_from_str(value, "%Y-%m-%d").ok())
-        .and_then(start_of_local_day_ms)
+        .map(crate::local_time::start_of_local_day_ms)
         .map(|ms| ms.saturating_sub(1))
         .unwrap_or(-1)
-}
-
-fn end_of_local_day_ms(day: NaiveDate) -> i64 {
-    let offset = *crate::local_time::now().offset();
-    day.and_hms_milli_opt(23, 59, 59, 999)
-        .and_then(|moment| moment.and_local_timezone(offset).single())
-        .map(|moment| moment.timestamp_millis())
-        .unwrap_or(0)
 }
 
 pub(crate) fn finish(collected: Collected) -> FeedPage {
@@ -827,7 +829,7 @@ pub(crate) fn finish(collected: Collected) -> FeedPage {
             since_ms: Some(
                 collected
                     .cutoff
-                    .map(end_of_local_day_ms)
+                    .map(crate::local_time::end_of_local_day_ms)
                     .unwrap_or(collected.until_ms),
             ),
             since_inclusive: false,
@@ -908,22 +910,27 @@ pub(crate) fn finish(collected: Collected) -> FeedPage {
             row["evidenceUnresolved"] = json!(true);
         }
         if let Some(ending) = &draft.ending {
-            row["ending"] = json!({
+            let reopened = draft.kind == ChangeKind::Reopened;
+            row[if reopened { "withdrew" } else { "ending" }] = json!({
                 "at": ending.at,
                 "approximate": ending.at.approximate,
                 "basis": ending.basis,
                 "byClaimId": ending.by_claim_id,
             });
-            // The figure the fact that ended this one states, and which way it moved.
-            let by = ending
-                .by_claim_id
-                .as_deref()
-                .or_else(|| claim.qualifier(super::SUPERSEDED_BY_CLAIM));
+            // The figure the fact that ended this one states, and which way it
+            // moved; a reopening moves it back.
+            let by = ending.by_claim_id.as_deref().or_else(|| {
+                (!reopened)
+                    .then(|| claim.qualifier(super::SUPERSEDED_BY_CLAIM))
+                    .flatten()
+            });
             if let Some(by) = by.and_then(|id| collected.claims.get(id)) {
-                row["figures"] = json!(super::figure_check::figure_change(
-                    &claim.proposition,
-                    &by.proposition
-                ));
+                let (from, to) = if reopened {
+                    (&by.proposition, &claim.proposition)
+                } else {
+                    (&claim.proposition, &by.proposition)
+                };
+                row["figures"] = json!(super::figure_check::figure_change(from, to));
             }
         }
         if let Some(with) = &draft.with_claim_id {
@@ -1543,6 +1550,104 @@ fn push_episode_drafts(
             Some(conflict.with.clone()),
         );
     }
+    for id in &hit.changes.reopened {
+        add(ChangeKind::Reopened, id, None, None);
+    }
+}
+
+/// Gives each reopened row the ending it withdrew: the latest ending of its
+/// claim read before the reopening, from the readings `episodes` replays
+/// under a cutoff in place of the stored ones.
+fn fill_withdrawn_endings(
+    tx: &Transaction<'_>,
+    loupist_id: &str,
+    world_id: &str,
+    drafts: &mut [Draft],
+    episodes: Option<&BTreeMap<String, Option<EpisodeChanges>>>,
+) -> KnowledgeResult<()> {
+    let wanted: BTreeSet<String> = drafts
+        .iter()
+        .filter(|draft| draft.kind == ChangeKind::Reopened)
+        .map(|draft| draft.claim_id.clone())
+        .collect();
+    if wanted.is_empty() {
+        return Ok(());
+    }
+    let mut named: BTreeSet<String> = drafts
+        .iter()
+        .filter(|draft| draft.kind == ChangeKind::Reopened)
+        .filter_map(|draft| draft.episode_id.clone())
+        .collect();
+    for (id, changes) in episodes.into_iter().flatten() {
+        if changes
+            .as_ref()
+            .is_some_and(|changes| changes.ended.iter().any(|end| wanted.contains(&end.claim)))
+        {
+            named.insert(id.clone());
+        }
+    }
+    let removed = super::memory_controls::load(tx, loupist_id)?.removed;
+    let mut statement = tx.prepare(
+        "SELECT episode_id, created_at_ms, source_record_id, changes_json
+         FROM knowledge_world_episodes
+         WHERE loupist_id = ?1 AND world_record_id = ?2
+           AND (episode_id IN (SELECT value FROM json_each(?4))
+                OR EXISTS (SELECT 1 FROM json_each(changes_json, '$.ended') AS ended
+                           WHERE ended.value ->> 'claim' IN (SELECT value FROM json_each(?3))))",
+    )?;
+    let rows = statement.query_map(
+        params![
+            loupist_id,
+            world_id,
+            serde_json::to_string(&wanted)?,
+            serde_json::to_string(&named)?
+        ],
+        |row| {
+            Ok((
+                row.get::<_, String>(0)?,
+                row.get::<_, i64>(1)?,
+                row.get::<_, String>(2)?,
+                row.get::<_, String>(3)?,
+            ))
+        },
+    )?;
+    let mut at = BTreeMap::new();
+    let mut endings: Vec<((i64, String), EpisodeEnd)> = Vec::new();
+    for row in rows {
+        let (episode_id, created_at_ms, source, changes) = row?;
+        at.insert(episode_id.clone(), created_at_ms);
+        if removed.contains(&source) {
+            continue;
+        }
+        let changes = match episodes.and_then(|episodes| episodes.get(&episode_id)) {
+            Some(None) => continue,
+            Some(Some(changes)) => changes.clone(),
+            None => serde_json::from_str::<EpisodeChanges>(&changes)?,
+        };
+        for end in changes.ended {
+            if wanted.contains(&end.claim) {
+                endings.push(((created_at_ms, episode_id.clone()), end));
+            }
+        }
+    }
+    for draft in drafts
+        .iter_mut()
+        .filter(|draft| draft.kind == ChangeKind::Reopened)
+    {
+        let Some(episode_id) = &draft.episode_id else {
+            continue;
+        };
+        let Some(&reopened_at) = at.get(episode_id) else {
+            continue;
+        };
+        let reopening = (reopened_at, episode_id.clone());
+        draft.ending = endings
+            .iter()
+            .filter(|(read, end)| end.claim == draft.claim_id && *read < reopening)
+            .max_by(|left, right| left.0.cmp(&right.0))
+            .map(|(_, end)| ending_of(end));
+    }
+    Ok(())
 }
 
 fn ending_of(end: &EpisodeEnd) -> Ending {
@@ -2404,15 +2509,18 @@ pub(crate) fn between(
     from_eps.retain(|episode| episode_known(episode, query.cutoff));
     // Under a cutoff each reading's changes are those of the World that read
     // only what the cutoff knows, as in the feed.
-    if let (Some(cutoff), Some(revision_id)) =
-        (query.cutoff, world_head_revision(tx, &query.loupist_id)?)
+    let needs_replay = query.cutoff.is_some()
+        || !super::memory_controls::load(tx, &query.loupist_id)?
+            .removed
+            .is_empty();
+    if let Some(revision_id) = world_head_revision(tx, &query.loupist_id)?.filter(|_| needs_replay)
     {
         let (_, replayed) = crate::commands::knowledge::as_of::episodes_as_of(
             write,
             tx,
             &query.loupist_id,
             &revision_id,
-            crate::commands::knowledge::as_of::Cutoff(cutoff),
+            query.cutoff.map(crate::commands::knowledge::as_of::Cutoff),
         )?;
         let replayed: BTreeMap<String, Option<EpisodeChanges>> =
             replayed.episodes.into_iter().collect();
@@ -2466,7 +2574,11 @@ pub(crate) fn between(
                 let mut invalid_at = claim.invalid_at.clone();
                 if projected.is_none() {
                     if let Some(cutoff) = query.cutoff {
-                        if !published_by(invalid_at.as_ref(), &cutoff.to_string()) {
+                        if invalid_at
+                            .as_ref()
+                            .is_some_and(|t| t.precision != super::TimePrecision::Unknown)
+                            && !published_by(invalid_at.as_ref(), &cutoff.to_string())
+                        {
                             invalid_at = None;
                         }
                     }
@@ -3052,7 +3164,14 @@ pub(crate) fn claim_lineage(
     loupist_id: &str,
     claim_id: &str,
 ) -> KnowledgeResult<Value> {
-    let episodes = world_episodes::for_claim(tx, loupist_id, claim_id)?;
+    let mut accepted = BTreeMap::new();
+    if let Some(head) = world_head_revision(tx, loupist_id)? {
+        let revision = super::revision::load_revision(tx, &head)?;
+        let body = super::canonical::from_json(&revision.payload_json)?;
+        accepted =
+            world_episodes::claim_readings(tx, loupist_id, &revision.record_id, &body, claim_id)?;
+    }
+    let episodes = world_episodes::for_claim_with_readings(tx, loupist_id, claim_id, &accepted)?;
     let mut created = None;
     let mut supported = Vec::new();
     let mut ended = None;
@@ -3075,10 +3194,15 @@ pub(crate) fn claim_lineage(
                 }
             }
         }
-        if episode.changes.created.iter().any(|id| id == claim_id) && created.is_none() {
+        let reading = accepted.get(&episode.episode_id);
+        if (reading == Some(&true) || episode.changes.created.iter().any(|id| id == claim_id))
+            && created.is_none()
+        {
             created = Some(row.clone());
         }
-        if episode.changes.supported.iter().any(|id| id == claim_id) {
+        if (reading == Some(&false) || episode.changes.supported.iter().any(|id| id == claim_id))
+            && !episode.changes.created.iter().any(|id| id == claim_id)
+        {
             supported.push(row.clone());
         }
         if let Some(end) = episode
@@ -3137,6 +3261,7 @@ pub(crate) fn claim_lineage_replayed(
     claim_id: &str,
     episodes: &[world_episodes::WorldEpisode],
     moves: &BTreeSet<String>,
+    accepted: &BTreeMap<String, bool>,
     mut state_at: impl FnMut(i64) -> KnowledgeResult<BTreeMap<String, ShownEnd>>,
 ) -> KnowledgeResult<Value> {
     let mut created = None;
@@ -3172,7 +3297,8 @@ pub(crate) fn claim_lineage_replayed(
                 }
             }
         }
-        let touches = episode.changes.created.iter().any(|id| id == claim_id)
+        let touches = accepted.contains_key(&episode.episode_id)
+            || episode.changes.created.iter().any(|id| id == claim_id)
             || episode.changes.supported.iter().any(|id| id == claim_id);
         if touches {
             if created.is_none() {
@@ -3182,7 +3308,10 @@ pub(crate) fn claim_lineage_replayed(
             }
         }
         if let Some(next) = next {
-            if let Some(end) = next.get(claim_id).filter(|_| !shown.contains_key(claim_id)) {
+            if let Some(end) = next
+                .get(claim_id)
+                .filter(|end| shown.get(claim_id) != Some(*end))
+            {
                 let mut line = row.clone();
                 line["end"] = json!(end.end);
                 line["basis"] = json!(end.basis);
@@ -3269,15 +3398,17 @@ fn episode_line(
     tx: &Transaction<'_>,
     episode: &world_episodes::WorldEpisode,
 ) -> KnowledgeResult<Value> {
-    let title: Option<String> = tx
-        .query_row(
-            "SELECT title FROM knowledge_records WHERE record_id = ?1",
-            [&episode.source_record_id],
-            |row| row.get(0),
-        )
-        .optional()?;
-    let publication = span_publication(tx, &episode.source_revision_id, &episode.span_id)?
-        .or(episode.publication_time.clone());
+    let source: Option<(String,Option<String>)> = tx.query_row(
+        "SELECT r.title,h.revision_id FROM knowledge_records r LEFT JOIN knowledge_record_heads h USING(record_id) WHERE r.record_id=?1",
+        [&episode.source_record_id], |r| Ok((r.get(0)?,r.get(1)?))).optional()?;
+    let (title, head) = source.map_or((None, None), |(title, head)| (Some(title), head));
+    let revision = head.as_deref().unwrap_or(&episode.source_revision_id);
+    let current = span_publication(tx, revision, &episode.span_id)?;
+    let publication = if head.is_some() {
+        current
+    } else {
+        current.or(episode.publication_time.clone())
+    };
     Ok(json!({
         "episodeId": episode.episode_id,
         "sourceTitle": title,
@@ -3289,7 +3420,7 @@ fn episode_line(
         "readArgs": {
             "scope": "source",
             "recordId": episode.source_record_id,
-            "revisionId": episode.source_revision_id,
+            "revisionId": revision,
             "spanId": episode.span_id,
         }
     }))
@@ -3445,6 +3576,7 @@ impl super::KnowledgeWrite<'_> {
         title: &str,
         episode: world_episodes::WorldEpisode,
         temporal: super::WorldTemporal,
+        reading: Option<world_episodes::AcceptedReading>,
     ) -> KnowledgeResult<super::WorldRevision> {
         super::world::seal_world_from_source(
             self.tx,
@@ -3459,6 +3591,7 @@ impl super::KnowledgeWrite<'_> {
             }),
             &[],
             episode,
+            reading,
             Some(temporal),
         )
     }
@@ -3603,6 +3736,81 @@ mod tests {
             backfilled: false,
             created_at_ms: at,
         }
+    }
+
+    #[test]
+    fn cap_uses_the_matching_chunk_receipt() {
+        use crate::knowledge::{PassageRange, WorldSnapshotBody};
+
+        let dir = tempfile::tempdir().unwrap();
+        let store = KnowledgeStore::open(dir.path().join("knowledge.sqlite")).unwrap();
+        let mut prior = claim("claim", "span-0");
+        let base = prior.evidence[0].clone();
+        let binding = |index| EvidenceBinding {
+            span_id: format!("span-{index}"),
+            role: BindingRole::Supports,
+            passage: Some(PassageRange {
+                chunk_index: 0,
+                char_start: 0,
+                char_end: 4,
+            }),
+            ..base.clone()
+        };
+        prior.evidence.extend((1..32).map(binding));
+        let mut projected = prior.clone();
+        projected.evidence.remove(1);
+        projected.evidence.push(binding(32));
+        let before = WorldSnapshotBody {
+            nodes: vec![],
+            claims: vec![prior],
+            annotations: vec![],
+            relation_vocabulary: vec![],
+            temporal: Default::default(),
+        };
+        store
+            .transact(|write| {
+                // Span 1 was omitted only on chunk 0. Both 1 and 2 were named
+                // on chunk 1, and only span 3 has a named receipt for chunk 0.
+                for (span, chunk, named) in
+                    [(1, 0, false), (1, 1, true), (2, 1, true), (3, 0, true)]
+                {
+                    let mut changes = EpisodeChanges::default();
+                    if named {
+                        changes.supported.push("claim".into());
+                    } else {
+                        changes.truncated.insert("supported".into(), 1);
+                    }
+                    let mut receipt = episode(
+                        &format!("{span}-{chunk}"),
+                        "world",
+                        "source",
+                        "source-rev",
+                        &format!("span-{span}"),
+                        100,
+                        changes,
+                        "2024-01-04",
+                    );
+                    receipt.chunk_count = Some(2);
+                    receipt.chunk_index = Some(chunk);
+                    receipt.char_start = Some(4 * chunk);
+                    receipt.char_end = Some(4 * chunk + 4);
+                    write.insert_world_episode(&receipt)?;
+                }
+                world_episodes::keep_unreceipted_support(
+                    write.tx,
+                    "owner",
+                    "world",
+                    "span-32",
+                    &before,
+                    std::slice::from_mut(&mut projected),
+                )
+            })
+            .unwrap();
+        assert_eq!(projected.evidence.len(), 32);
+        assert!(projected.evidence.contains(&binding(1)));
+        assert!(projected.evidence.contains(&binding(2)));
+        assert!(!projected.evidence.contains(&binding(3)));
+        assert!(projected.evidence.contains(&binding(32)));
     }
 
     fn query(since: Since, axis: Axis, limit: u32) -> FeedQuery {

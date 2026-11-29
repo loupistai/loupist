@@ -587,7 +587,9 @@ pub(super) fn attach_handoff_note(envelope: &str, message: Option<&ChatMessage>)
 }
 
 fn transcript_content_for_model(message: &ChatMessage) -> std::borrow::Cow<'_, str> {
-    if message.has_trigger_card() {
+    if let Some(placeholder) = super::chat_runtime::interrupted_reply_placeholder(message) {
+        placeholder.into()
+    } else if message.has_trigger_card() {
         crate::agent_harness::trigger_text_for_model(&message.content).into()
     } else {
         message.content.as_str().into()

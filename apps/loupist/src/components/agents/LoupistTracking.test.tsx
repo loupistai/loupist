@@ -56,10 +56,10 @@ it("shows only the basics once nothing extra is tracked", async () => {
   let resolveGet: (view: WorldSchemaView) => void = () => {};
   const { bridge } = trackingApi(schema(), { worldSchemaGet: vi.fn(() => new Promise<WorldSchemaView>(resolve => { resolveGet = resolve; })) });
   render(<LoupistTracking bridge={bridge} loupistId="loupist-quality" />);
-  expect(screen.queryByText(/Only the basics/)).toBeNull();
+  expect(screen.queryByText(/Tracking core topics automatically/)).toBeNull();
   await act(async () => { resolveGet(schema()); });
   expect(screen.getByRole("heading", { name: "What World tracks" })).toBeVisible();
-  expect(screen.getByText(/Only the basics so far/)).toBeVisible();
+  expect(screen.getByText(/Tracking core topics automatically/)).toBeVisible();
   expect(screen.queryByRole("button", { name: /Undo/ })).toBeNull();
 });
 it("renders Korean labels and only a Korean blurb in Korean", async () => {
@@ -121,7 +121,7 @@ it("lists recent changes and undoes one while the others stay", async () => {
 });
 it("offers no Apply or Dismiss for a suggestion", async () => {
   render(<LoupistTracking bridge={trackingApi(schema([], [], [])).bridge} loupistId="loupist-quality" />);
-  await screen.findByText(/Only the basics/);
+  await screen.findByText(/Tracking core topics automatically/);
   expect(screen.queryByRole("button", { name: /Track these|Not now|Apply|Dismiss/ })).toBeNull();
 });
 it("shows a load error and retries", async () => {
@@ -131,7 +131,7 @@ it("shows a load error and retries", async () => {
   render(<LoupistTracking bridge={bridge} loupistId="loupist-quality" />);
   const user = userEvent.setup();
   expect(await screen.findByRole("alert")).toHaveTextContent("Couldn't load what World tracks.");
-  expect(screen.queryByText(/Only the basics/)).toBeNull();
+  expect(screen.queryByText(/Tracking core topics automatically/)).toBeNull();
   await user.click(screen.getByRole("button", { name: "Try again" }));
   expect(await screen.findByText("Process node")).toBeVisible();
   expect(screen.queryByRole("alert")).toBeNull();
@@ -165,13 +165,13 @@ it("reloads when this Loupist's vocabulary changes and unsubscribes on unmount",
     },
   } as unknown as LoupistBridge;
   const view = render(<LoupistTracking bridge={bridge} loupistId="loupist-quality" />);
-  expect(await screen.findByText(/Only the basics so far/)).toBeVisible();
+  expect(await screen.findByText(/Tracking core topics automatically/)).toBeVisible();
   current = schema([trackedType("ProcessNode", "Process node", "product")]);
   await act(async () => { handlers.forEach(handler => handler({ loupistId: "someone-else" })); });
   expect(get).toHaveBeenCalledTimes(1);
   await act(async () => { handlers.forEach(handler => handler({ loupistId: "loupist-quality" })); });
   expect(await screen.findByText("Process node")).toBeVisible();
-  expect(screen.queryByText(/Only the basics/)).toBeNull();
+  expect(screen.queryByText(/Tracking core topics automatically/)).toBeNull();
   expect(get).toHaveBeenCalledTimes(2);
   view.unmount();
   expect(unsubscribe).toHaveBeenCalledOnce();

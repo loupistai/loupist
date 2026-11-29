@@ -186,7 +186,7 @@
 .bot-needs-you {
   border-block: 1px solid var(--border);
   padding: 0.5rem 1rem;
-  color: var(--muted-foreground);
+  color: var(--gg-color-text-secondary);
   font-size: 0.8125rem;
 }
 

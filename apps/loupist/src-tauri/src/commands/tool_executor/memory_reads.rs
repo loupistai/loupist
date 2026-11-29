@@ -581,6 +581,7 @@ impl AppToolExecutor {
                 "status",
                 "asOf",
                 "history",
+                "figures",
             ],
         )?;
         let scope = bounded_text(object.get("scope"), 1, 16)?;
@@ -600,6 +601,18 @@ impl AppToolExecutor {
             .get("history")
             .and_then(Value::as_bool)
             .unwrap_or(false);
+        let figures = match object.get("figures") {
+            None | Some(Value::Bool(false)) => false,
+            Some(Value::Bool(true)) if scope == "world" && object.get("centerNodeId").is_some() => {
+                true
+            }
+            Some(_) => {
+                return Err(BrokerError::invalid(
+                    "figures",
+                    "expected true with scope world and centerNodeId",
+                ))
+            }
+        };
         let request = crate::commands::knowledge::HostReadRequest {
             as_of: match (turn_as_of, tool_as_of) {
                 (Some(turn), Some(tool)) => Some(turn.min(tool)),
@@ -673,6 +686,21 @@ impl AppToolExecutor {
             })
         } else {
             None
+        };
+        // The entity's structured figures in the revision this read delivered,
+        // through the same cutoff.
+        let figures = match (figures, request.center_node_id.as_deref()) {
+            (true, Some(node_id)) => Some(
+                crate::commands::knowledge::entity_figures::read_figures(
+                    &self.state,
+                    &policy.loupist_id,
+                    &staged.revision_id,
+                    node_id,
+                    request.as_of.map(crate::commands::knowledge::as_of::Cutoff),
+                )
+                .map_err(command_error)?,
+            ),
+            _ => None,
         };
         let read_ref = staged.read_ref.clone();
         let revision_id = staged.revision_id.clone();
@@ -757,6 +785,9 @@ impl AppToolExecutor {
         }
         if let Some(lineage) = lineage {
             delivered["lineage"] = lineage;
+        }
+        if let Some(figures) = figures {
+            delivered["figures"] = json!(figures);
         }
         Ok(delivered)
     }
@@ -928,7 +959,7 @@ fn parse_change_kinds(
         let kind = crate::knowledge::world_changes::ChangeKind::parse(name).ok_or_else(|| {
             BrokerError::invalid(
                 "kinds",
-                "added, supported, ended, conflict, disputed, withdrawn, or lens",
+                "added, supported, ended, reopened, conflict, disputed, withdrawn, or lens",
             )
         })?;
         kinds.insert(kind);

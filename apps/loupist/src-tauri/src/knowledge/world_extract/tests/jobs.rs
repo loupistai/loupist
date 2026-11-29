@@ -20,6 +20,8 @@ use crate::knowledge::{
 
 mod figures;
 mod settings_changes;
+mod structured_figures;
+mod timeouts;
 
 const LOUPIST: &str = "loupist-extract";
 const AT: i64 = 1_760_000_000_000;
@@ -95,6 +97,21 @@ impl Fixture {
 
     /// Retain one Source and queue its World job against the current head.
     fn queue(&self, title: &str, body: &str) -> GraphJobView {
+        self.store
+            .graph_accept_episode(&self.settings, self.source_request(title, body))
+            .unwrap()
+    }
+
+    fn source_request(&self, title: &str, body: &str) -> graph_jobs::AddToWorld {
+        self.authored_request(title, body, Authorship::Publisher)
+    }
+
+    fn authored_request(
+        &self,
+        title: &str,
+        body: &str,
+        authorship: Authorship,
+    ) -> graph_jobs::AddToWorld {
         let record = self
             .store
             .create_record(CreateRecord {
@@ -114,10 +131,14 @@ impl Fixture {
                 at_ms: AT,
                 source_id: None,
                 title: title.into(),
-                source_class: SourceClass::PublisherDocument,
+                source_class: if authorship == Authorship::User {
+                    SourceClass::UserStatement
+                } else {
+                    SourceClass::PublisherDocument
+                },
                 origin_locator: "https://example.test/note".into(),
                 provider_identity: "example-publisher".into(),
-                authorship: Authorship::Publisher,
+                authorship,
                 coverage: Coverage::IncludedFull,
                 origin_chat_id: None,
                 request_ref: None,
@@ -139,21 +160,16 @@ impl Fixture {
                 }),
             })
             .unwrap();
-        self.store
-            .graph_accept_episode(
-                &self.settings,
-                graph_jobs::AddToWorld {
-                    loupist_id: LOUPIST.into(),
-                    world_record_id: self.world.clone(),
-                    world_revision_id: self.head(),
-                    source_record_id: record.record_id,
-                    source_revision_id: retained.revision_id,
-                    span_id: retained.span_id.unwrap(),
-                    at_ms: AT,
-                    binding_role: "extracted_from".into(),
-                },
-            )
-            .unwrap()
+        graph_jobs::AddToWorld {
+            loupist_id: LOUPIST.into(),
+            world_record_id: self.world.clone(),
+            world_revision_id: self.head(),
+            source_record_id: record.record_id,
+            source_revision_id: retained.revision_id,
+            span_id: retained.span_id.unwrap(),
+            at_ms: AT,
+            binding_role: "extracted_from".into(),
+        }
     }
 
     fn stamp(&self) -> Option<String> {
@@ -257,6 +273,8 @@ impl Script {
                 })
                 .collect::<serde_json::Map<_, _>>()
                 .into(),
+            // The figure stage structures nothing unless scripted.
+            "FigureBatch" if !self.replies.contains_key(&title) => json!({"figures": []}),
             _ => self
                 .replies
                 .get_mut(&title)
@@ -339,8 +357,236 @@ fn relation(source: &str, target: &str, kind: &str, fact: &str) -> Value {
     json!({"source_entity_name": source, "target_entity_name": target, "relation_type": kind, "fact": fact})
 }
 
+/// An ordinary extraction on an existing World, with a fixed local reply.
+pub(crate) fn repeat_filed_fact(
+    store: &KnowledgeStore,
+    request: graph_jobs::AddToWorld,
+    from: &str,
+    to: &str,
+    kind: &str,
+    fact: &str,
+) -> GraphJobView {
+    let mut script = Script::default();
+    script.reply("ExtractedEntities", entities(&[from, to]));
+    script.reply(
+        "ExtractedEdges",
+        json!({"edges": [relation(from, to, kind, fact)]}),
+    );
+    script.reply("CoreAttributeBatch", json!({"entities":[]}));
+    script.reply("SummarizedEntities", json!({"summaries":[]}));
+    let mut settings = GraphProcessingSettings {
+        enrichment_enabled: true,
+        helper_provider: Some("fixture".into()),
+        helper_model: Some("fixture-local".into()),
+        ..Default::default()
+    };
+    let at = request.at_ms;
+    store
+        .transact(|w| graph_jobs::store_settings(w.tx, &request.loupist_id, &settings))
+        .unwrap();
+    let job = store.graph_accept_episode(&settings, request).unwrap();
+    let script = Mutex::new(script);
+    let finished = runtime()
+        .block_on(world_extract::drive_job(
+            store,
+            &mut settings,
+            &job.job_id,
+            "fixture",
+            at + 1,
+            &[],
+            &assets(),
+            |request| std::future::ready(script.lock().unwrap().answer(&request)),
+        ))
+        .unwrap();
+    assert_eq!(finished.status, graph_jobs::JOB_COMPLETED, "{finished:?}");
+    assert!(finished.document.artifact_utf8.is_none());
+    assert_eq!(finished.document.logical_digest.as_ref().unwrap().len(), 64);
+    finished
+}
+
 const SUPPLY: &str = "Acme Corp supplies lithium cells to Beta Motors.";
 const PARTNER: &str = "Acme Corp partners with Gamma Labs on solid-state cells.";
+
+fn reading_rows(store: &KnowledgeStore) -> Vec<Value> {
+    store.read(|w| {
+        let mut statement = w.tx.prepare("SELECT json_object(
+            'episode',e.episode_id,'job',e.job_id,'seal',e.sealed_revision_id,'previous',e.previous_revision_id,
+            'source',e.source_record_id,'revision',e.source_revision_id,'span',e.span_id,
+            'chunk',json_array(e.chunk_index,e.chunk_count,e.char_start,e.char_end),
+            'projected',e.projection_at_ms,'completed',e.created_at_ms,'fact',hex(f.fact))
+            FROM knowledge_world_episodes e LEFT JOIN knowledge_world_reading_facts f USING(episode_id)
+            ORDER BY e.episode_id,f.fact")?;
+        let mut saved = Vec::new();
+        let mut rows = statement.query([])?;
+        while let Some(row) = rows.next()? {
+            saved.push(serde_json::from_str(&row.get::<_,String>(0)?)?);
+        }
+        Ok(saved)
+    }).unwrap()
+}
+
+#[test]
+fn a_completed_empty_reading_and_full_reading_survive_database_backup() {
+    let mut fixture = Fixture::new();
+    let (full, _, _) = two_sources(&mut fixture);
+    let mut script = Script::default();
+    script.reply("ExtractedEntities", entities(&[]));
+    script.reply("ExtractedEdges", json!({"edges": []}));
+    let job = fixture.queue("No relationships", "A blank cover page.");
+    let script = Arc::new(Mutex::new(script));
+    let result = drive(&mut fixture, &job, &script, "fixture");
+    assert_eq!(result.status, graph_jobs::JOB_COMPLETED);
+    // Pre-13 live episodes have the same chunk metadata and bounded changes,
+    // but no host assertion set. Preserve a representative row in the same backup.
+    fixture
+        .store
+        .transact(|w| {
+            let source = &result
+                .document
+                .source_binding
+                .as_ref()
+                .unwrap()
+                .source_record_id;
+            let mut historical =
+                crate::knowledge::world_episodes::by_source(w.tx, LOUPIST, source)?.remove(0);
+            historical.episode_id = "historical-episode".into();
+            historical.job_id = "historical-job".into();
+            historical.sealed_revision_id = "historical-seal".into();
+            w.insert_world_episode(&historical)
+        })
+        .unwrap();
+    let sealed = reading_rows(&fixture.store);
+    for original in [&full, &result] {
+        let repeated = drive(&mut fixture, original, &script, "fixture");
+        assert_eq!(
+            repeated.document.sealed_revision_id,
+            original.document.sealed_revision_id
+        );
+        assert_eq!(reading_rows(&fixture.store), sealed);
+    }
+    let source = fixture._directory.path().join("knowledge.sqlite");
+    let backup = fixture._directory.path().join("restored.sqlite");
+    let db = rusqlite::Connection::open(source).unwrap();
+    db.execute("VACUUM INTO ?1", [backup.to_str().unwrap()])
+        .unwrap();
+    let restored = KnowledgeStore::open(backup).unwrap();
+    let rows = reading_rows(&restored);
+    assert_eq!(rows, reading_rows(&fixture.store));
+    let complete_empty: Vec<_> = rows.iter().filter(|r| r["job"] == job.job_id).collect();
+    assert_eq!(complete_empty.len(), 1);
+    assert_eq!(complete_empty[0]["fact"], "");
+    assert!(complete_empty[0]["projected"].as_i64().is_some());
+    let historical = rows.iter().find(|r| r["job"] == "historical-job").unwrap();
+    for field in ["source", "span", "chunk", "fact", "completed"] {
+        assert_eq!(historical[field], complete_empty[0][field]);
+    }
+    assert!(historical["projected"].is_null());
+    assert!(rows.iter().any(|r| r["fact"].as_str().unwrap().len() == 64));
+    restored
+        .transact(|w| {
+            let rejected = w.tx.execute(
+                "INSERT INTO knowledge_world_reading_facts
+            SELECT episode_id,zeroblob(32) FROM knowledge_world_episodes WHERE job_id=?1",
+                [&job.job_id],
+            );
+            assert!(
+                rejected.is_err(),
+                "a later writer cannot add to a completed empty reading"
+            );
+            Ok(())
+        })
+        .unwrap();
+    assert_eq!(rows, reading_rows(&restored));
+}
+
+#[test]
+fn a_dense_ordinary_publication_keeps_its_digest_and_bounds_its_episode() {
+    let mut fixture = Fixture::new();
+    let products: Vec<_> = (0..257)
+        .map(|i| {
+            format!(
+                "Type {}{}",
+                char::from(b'A' + (i / 26) as u8),
+                char::from(b'A' + (i % 26) as u8)
+            )
+        })
+        .collect();
+    let text = format!(
+        "Acme supplies Beta the following products: {}.",
+        products.join(", ")
+    );
+    let edges: Vec<_> = products
+        .iter()
+        .map(|name| relation("Acme", "Beta", "SUPPLIES", name))
+        .collect();
+    for (round, change) in ["created", "supported"].into_iter().enumerate() {
+        let mut script = Script::default();
+        script.reply("ExtractedEntities", entities(&["Acme", "Beta"]));
+        script.reply("ExtractedEdges", json!({"edges":edges}));
+        script.reply("CoreAttributeBatch", json!({"entities":[]}));
+        script.reply("SummarizedEntities", json!({"summaries":[]}));
+        let job = fixture.queue(&format!("Dispatch list {round}"), &text);
+        let completed = drive(&mut fixture, &job, &Arc::new(Mutex::new(script)), "fixture");
+        assert_eq!(completed.status, graph_jobs::JOB_COMPLETED);
+        let binding = completed.document.source_binding.as_ref().unwrap();
+        let body = fixture.body();
+        assert_eq!(body.claims.len(), 257);
+        let ep = fixture
+            .store
+            .read(|w| {
+                crate::knowledge::world_episodes::by_source(
+                    w.tx,
+                    LOUPIST,
+                    &binding.source_record_id,
+                )
+            })
+            .unwrap()
+            .remove(0);
+        assert_eq!(ep.job_id, completed.job_id);
+        assert_eq!(ep.sealed_revision_id, fixture.head());
+        let named = if round == 0 {
+            &ep.changes.created
+        } else {
+            &ep.changes.supported
+        };
+        assert_eq!(named.len(), 256);
+        assert_eq!(ep.changes.truncated.get(change), Some(&1));
+        let omitted = body.claims.iter().find(|c| !named.contains(&c.id)).unwrap();
+        assert!(omitted.evidence.iter().any(|b| b.span_id == ep.span_id));
+        fixture
+            .store
+            .read(|w| {
+                let (tick, count, accepted): (i64, i64, bool) = w.tx.query_row(
+                    "SELECT projection_at_ms, COUNT(*), MAX(f.fact=?2)
+                 FROM knowledge_world_episodes e
+                 JOIN knowledge_world_reading_facts f USING(episode_id) WHERE e.episode_id=?1",
+                    rusqlite::params![
+                        ep.episode_id,
+                        crate::knowledge::world_episodes::fact_key(omitted)?
+                    ],
+                    |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+                )?;
+                assert_eq!(count, 257);
+                assert!(accepted);
+                let history =
+                    crate::knowledge::world_changes::claim_lineage(w.tx, LOUPIST, &omitted.id)?;
+                if round == 0 {
+                    assert_eq!(omitted.recorded_at_ms, Some(tick));
+                    assert_eq!(history["created"]["episodeId"], ep.episode_id);
+                } else {
+                    assert!(history["supported"]
+                        .as_array()
+                        .unwrap()
+                        .iter()
+                        .any(|line| line["episodeId"] == ep.episode_id));
+                }
+                Ok(())
+            })
+            .unwrap();
+        assert!(completed.document.artifact_utf8.is_none());
+        assert_eq!(completed.document.logical_digest.unwrap().len(), 64);
+    }
+}
 
 #[test]
 fn source_metric_labels_survive_publication_with_english_renderings() {
@@ -867,12 +1113,29 @@ fn a_failed_commit_rolls_back_the_seal_and_leaves_no_partial_index() {
     assert_eq!(fixture.stamp(), Some(initial));
     let (nodes, claims, _) = fixture.index_rows();
     assert_eq!((nodes, claims), (0, 0));
+    fixture
+        .store
+        .read(|w| {
+            let counts: (i64, i64) = w.tx.query_row(
+                "SELECT (SELECT COUNT(*) FROM knowledge_world_episodes),
+                    (SELECT COUNT(*) FROM knowledge_world_reading_facts)",
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )?;
+            assert_eq!(counts, (0, 0));
+            Ok(())
+        })
+        .unwrap();
 }
 
 #[test]
 fn recovery_reindexes_from_the_confirmed_world_and_clears_quarantine() {
     let mut fixture = Fixture::new();
     let (_, _, script) = two_sources(&mut fixture);
+    let readings = reading_rows(&fixture.store);
+    assert!(readings
+        .iter()
+        .any(|r| r["fact"].as_str().unwrap().len() == 64));
     let bad_reply = || {
         script.lock().unwrap().reply(
             "ExtractedEntities",
@@ -905,6 +1168,7 @@ fn recovery_reindexes_from_the_confirmed_world_and_clears_quarantine() {
         .unwrap();
     let recovered = drive(&mut fixture, &recovery, &script, "missing");
     assert_eq!(recovered.status, graph_jobs::JOB_COMPLETED);
+    assert_eq!(reading_rows(&fixture.store), readings);
     assert_eq!(fixture.stamp(), Some(fixture.head()));
     assert_eq!(fixture.index_rows(), (3, 2, 2));
     let settings = fixture

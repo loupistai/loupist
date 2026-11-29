@@ -8,7 +8,7 @@ export type PassageTarget = { recordId: string; revisionId?: string; spanId?: st
 /** One row the change feed can show: a fact, a disagreement, or a Lens section. */
 export type ChangeRow = {
   id: string;
-  group: "ended" | "added" | "disagreement" | "lens";
+  group: "ended" | "reopened" | "added" | "disagreement" | "lens";
   proposition: string;
   validAt: TimePoint | null;
   invalidAt: TimePoint | null;
@@ -20,12 +20,13 @@ export type ChangeRow = {
 
 export type ChangeGroups = {
   ended: ChangeRow[];
+  reopened: ChangeRow[];
   added: ChangeRow[];
   disagreements: ChangeRow[];
   lens: ChangeRow[];
 };
 
-const GROUPS = ["ended", "added", "disagreement", "lens"] as const;
+const GROUPS = ["ended", "reopened", "added", "disagreement", "lens"] as const;
 
 function objectOf(value: unknown): Record<string, unknown> | undefined {
   return value && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : undefined;
@@ -52,14 +53,15 @@ export function parseChange(value: unknown, index: number): ChangeRow | undefine
   const row = objectOf(value);
   if (!row) return undefined;
   const kind = text(row.kind);
-  const group = kind === "ended" ? "ended" : kind === "added" ? "added" : kind === "conflict" || kind === "disputed" ? "disagreement" : undefined;
+  const group = kind === "conflict" || kind === "disputed" ? "disagreement" : kind;
+  if (group !== "ended" && group !== "reopened" && group !== "added" && group !== "disagreement") return undefined;
   const proposition = text(row.proposition);
-  if (!group || !proposition) return undefined;
+  if (!proposition) return undefined;
   const source = objectOf(row.source);
   const args = objectOf(source?.readArgs);
   const recordId = text(args?.recordId);
   return {
-    id: text(row.claimId) ?? `${group}:${index}`,
+    id: JSON.stringify([kind, text(row.claimId) ?? index, text(row.episodeId)]),
     group,
     proposition,
     validAt: timePoint(row.validAt),
@@ -91,9 +93,10 @@ export function parseLens(value: unknown, index: number): ChangeRow | undefined 
 }
 
 export function groupChanges(rows: readonly ChangeRow[]): ChangeGroups {
-  const groups: ChangeGroups = { ended: [], added: [], disagreements: [], lens: [] };
+  const groups: ChangeGroups = { ended: [], reopened: [], added: [], disagreements: [], lens: [] };
   for (const row of rows) {
     if (row.group === "ended") groups.ended.push(row);
+    else if (row.group === "reopened") groups.reopened.push(row);
     else if (row.group === "added") groups.added.push(row);
     else if (row.group === "disagreement") groups.disagreements.push(row);
     else groups.lens.push(row);

@@ -88,8 +88,7 @@ export type FollowingPageProps = {
  * nothing. Enter, or "Search listings", sends the submitted text once to OpenFIGI
  * through the host (`asset_lookup`) and lists its candidates. Picking one follows it
  * with that listing's fields as its reference. The last option follows by name alone
- * or opens a followed asset with that name. The host starts one short delegated run
- * per burst of follows to find each new asset's price.
+ * or opens a followed asset with that name. The host starts price setup in the background.
  */
 export function FollowingPage({ bridge, loupist, onOpenConnections, onAskInChat, onOpenTask, focusSearch }: FollowingPageProps) {
   const { t, i18n: { language } } = useTranslation(["briefings", "assets", "connections"]);
@@ -413,7 +412,7 @@ export function FollowingPage({ bridge, loupist, onOpenConnections, onAskInChat,
               ? <button type="button" className="following-open" onClick={() => openAsset({ loupistId, assetId: id, name: row.name })}>{content}</button>
               : <span className="following-open">{content}</span>;
             return <li key={id} className="following-row" data-row-key={id} data-ticker={row.asset.reference?.ticker ?? undefined} data-removing={removal === "pending" || undefined}>
-              <FollowingFacts bridge={bridge} loupistId={loupistId} assetId={id} price={price} tasks={tasks} lead={lead} />
+              <FollowingFacts key={loupistId} bridge={bridge} loupistId={loupistId} assetId={id} listRevision={listRevision} price={price} tasks={tasks} lead={lead} />
               <Button variant="ghost" size="sm" className="following-stop" aria-label={t("following.stop.label", { name: row.name })} aria-disabled={removal === "pending" || undefined}
                 onClick={() => { if (removal === "pending") return; if (learningProgramsFor(id, tasks).length) setStopAsk(row); else void stopFollowing(row, false); }}>{t("following.stop.action")}</Button>
               {removal === "failed" ? <p role="alert" className="following-row-error">
@@ -482,32 +481,32 @@ export function UnfollowDailyDialog({ name, open, onCancel, onConfirm }: {
   </Dialog>;
 }
 
-function FollowingFacts({ bridge, loupistId, assetId, price, tasks, lead }: {
-  bridge: LoupistBridge; loupistId: string; assetId: string; price?: AssetStoredPrice; tasks: readonly ScheduledTaskListItem[]; lead: ReactNode;
+function FollowingFacts({ bridge, loupistId, assetId, listRevision, price, tasks, lead }: {
+  bridge: LoupistBridge; loupistId: string; assetId: string; listRevision: number; price?: AssetStoredPrice; tasks: readonly ScheduledTaskListItem[]; lead: ReactNode;
 }) {
   const { t } = useTranslation(["briefings", "assets"]);
   const [series, setSeries] = useState<AssetPricePoint[] | null | undefined>(undefined);
   const [page, setPage] = useState<AssetPage | "failed" | undefined>(undefined);
   const [showWait, setShowWait] = useState(false);
   const [attempt, setAttempt] = useState(0);
+  const hasPrice = Boolean(price);
   useEffect(() => {
     let live = true;
-    setSeries(undefined);
-    setPage(undefined);
-    setShowWait(false);
     const timer = window.setTimeout(() => { if (live) setShowWait(true); }, 300);
-    let seriesDone = false;
+    let seriesDone = !hasPrice;
     let pageDone = false;
     const settled = () => { if (seriesDone && pageDone) window.clearTimeout(timer); };
-    void enqueueRowRead(() => bridge.assetPriceSeries({ loupistId, assetId, storedOnly: true }))
-      .then(points => { if (live) setSeries(points); }, () => { if (live) setSeries(null); })
-      .finally(() => { seriesDone = true; settled(); });
-    void enqueueRowRead(() => bridge.assetPageGet({ loupistId, assetId, storedOnly: true }))
+    if (hasPrice) {
+      void enqueueRowRead(() => live ? bridge.assetPriceSeries({ loupistId, assetId, storedOnly: true }) : Promise.resolve(undefined))
+        .then(points => { if (live) setSeries(points); }, () => { if (live) setSeries(null); })
+        .finally(() => { seriesDone = true; settled(); });
+    }
+    void enqueueRowRead(() => live ? bridge.assetPageGet({ loupistId, assetId, storedOnly: true }) : Promise.resolve(undefined))
       .then(view => { if (live) setPage(view); }, () => { if (live) setPage("failed"); })
       .finally(() => { pageDone = true; settled(); });
     return () => { live = false; window.clearTimeout(timer); };
-  }, [bridge, loupistId, assetId, attempt]);
-  const pending = series === undefined || page === undefined;
+  }, [bridge, loupistId, assetId, hasPrice, listRevision, attempt]);
+  const pending = (hasPrice && series === undefined) || page === undefined;
   const read = page !== "failed" && page ? page.read : null;
   const setup = page !== "failed" && page ? page.priceSetupRunning : false;
   const badges = page === "failed" ? [] : followingBadges(assetId, tasks);

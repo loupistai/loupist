@@ -12,8 +12,10 @@ mod checks_tests;
 #[cfg(test)]
 mod citations;
 pub(crate) mod clock;
+mod composer;
 pub mod concurrent;
 mod contract;
+mod corrections;
 #[cfg(test)]
 mod dart_replay_tests;
 #[cfg(test)]
@@ -43,12 +45,11 @@ mod unattended_tests;
 pub mod world;
 #[cfg(test)]
 mod world_staging_tests;
+#[cfg(test)]
+use crate::commands::ChatSendRequest;
 use crate::{
     app::{AppState, PiArtifacts},
-    commands::{
-        chat_runtime::{send_chat, ChatEventSink},
-        ChatSendRequest,
-    },
+    commands::chat_runtime::{send_chat, ChatEventSink},
     domain::{ChatSession, LoupistCapabilityBinding, MemoryPolicy, MemorySaveSkipReason},
     knowledge::*,
 };
@@ -203,6 +204,9 @@ struct Seed {
     /// Checks saved from a bundled template and turned on, with their dry run.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub checks: Vec<scheduled::CheckSeed>,
+    /// The user's own marks on World, applied after the seed's publications.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub corrections: Vec<corrections::CorrectionSeed>,
 }
 #[derive(Deserialize, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -292,6 +296,16 @@ struct Turn {
     /// cautious user who says "Not now" and leaves proposals unconfirmed.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub approvals: Option<Approvals>,
+    /// Skills selected for this message, as the composer's Skill chips select them.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub skills: Vec<String>,
+    /// The deep research chip's limit, sent in the request for a host that reads it.
+    #[serde(
+        default,
+        rename = "deepResearch",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub deep_research: Option<composer::DeepResearch>,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
@@ -494,7 +508,7 @@ fn turn_prompt(state: &AppState, chat: &ChatSession, turn: &Turn) -> Result<Stri
         parts.push(prompt);
     }
     parts.push(turn.user.clone());
-    Ok(parts.join("\n\n"))
+    Ok(composer::message(&turn.skills, &parts.join("\n\n")))
 }
 
 #[cfg(test)]
@@ -678,6 +692,8 @@ fn validate_suite(suite: &Suite) -> Result<()> {
             memory_policy(&session.memory)?;
             for turn in &session.turns {
                 turn.attachment_inputs()?;
+                composer::validate(&turn.skills, turn.deep_research)
+                    .map_err(|error| format!("{}: {error}", scenario.id))?;
                 scheduled::validate(scenario, session, turn)?;
             }
             if !matches!(session.role.as_str(), "train" | "probe") {
@@ -704,6 +720,7 @@ fn validate_seed(scenario: &Scenario) -> Result<()> {
         }
     }
     trial::world_times(scenario).map_err(|error| format!("{}: {error}", scenario.id))?;
+    corrections::validate(scenario)?;
     let published: std::collections::BTreeSet<_> = scenario
         .world
         .iter()
@@ -999,32 +1016,22 @@ async fn run_turn_until(
     let started = chrono::Utc::now().to_rfc3339();
     let clock = Instant::now();
     let run_options = model_run_options(state, model)?;
+    // The composer's request, read by the host's own request type.
+    let mut request = composer::request(
+        json!({
+            "run_id": run_id, "loupist_id": chat.loupist_id, "thread_id": chat.id,
+            "prompt": turn_prompt(state, chat, turn)?,
+            "use_memory": policy.use_memory, "update_memory": policy.update_memory,
+            "as_of": turn.as_of, "model_profile_id": model, "thinking_level": thinking,
+            "run_options": run_options, "mentioned_connection_ids": [], "attachments": [], "pins": [],
+        }),
+        turn.deep_research,
+    )?;
+    request.attachments = turn.attachment_inputs()?;
     let execution = async {
-        send_chat(
-            ChatSendRequest {
-                run_id: run_id.clone(),
-                loupist_id: chat.loupist_id.clone(),
-                thread_id: chat.id.clone(),
-                prompt: turn_prompt(state, chat, turn).map_err(|error| error.to_string())?,
-                use_memory: policy.use_memory,
-                update_memory: policy.update_memory,
-                as_of: turn.as_of.clone(),
-                model_profile_id: model.into(),
-                thinking_level: thinking.into(),
-                run_options,
-                mentioned_connection_ids: vec![],
-                attachments: turn
-                    .attachment_inputs()
-                    .map_err(|error| error.to_string())?,
-                pins: vec![],
-                selected_artifact: None,
-            },
-            sink,
-            state,
-            None,
-        )
-        .await
-        .map_err(|e| e.message)?;
+        send_chat(request, sink, state, None)
+            .await
+            .map_err(|e| e.message)?;
         let _ = settled.changed().await;
         Ok::<(), String>(())
     };
@@ -1071,6 +1078,7 @@ async fn run_turn_until(
     };
     let mut result = if let Some(message) = message {
         let mut result = trace::persisted(message, &captured.lock().unwrap().pi);
+        result["published_reports"] = trace::published_reports(state, chat, message)?;
         trace::enrich_commits(state, chat, message, &mut result)?;
         result
     } else {
@@ -1103,6 +1111,9 @@ async fn run_turn_until(
             result["memory_commit_failure"] = serde_json::to_value(failure)?;
         }
     }
+    if !turn.skills.is_empty() || turn.deep_research.is_some() {
+        result["request"] = composer::record(&turn.skills, turn.deep_research);
+    }
     if let Some(approvals) = turn.approvals {
         result["approvals"] =
             json!({"answer": approvals, "confirmed_tasks": confirmed, "refused": refused});
@@ -1134,6 +1145,7 @@ async fn run_turn_until(
                 ticker: None,
                 entity_id: None,
                 stored_only: None,
+                as_of: None,
             },
         )?;
         if let (Some(read), Some(price)) = (view.saved_read, view.current_price) {

@@ -30,10 +30,22 @@ import { ThreadCards } from "./ThreadCards";
 import { ChatDivider } from "./ChatDivider";
 import { chatSeenAt, dividersBefore, firstNewSince, markChatSeen } from "../../chat/dividers";
 import { lastTurnMessageIndex } from "../../chat/turnMessages";
+import { scheduledDeliveryFailures } from "../../chat/scheduledDeliveryFailures";
+import { isLearningHandoffQuestion, learningHandoffPrompt, learningHandoffSubjectStart } from "../../chat/learningHandoff";
+import { useLearnRequests } from "../briefings/LearnRequest";
+import { deepResearchQuestion, keepLearningRequest } from "./deepResearch";
+import { isRunningPhase, isSavingPhase, replyPhaseOf } from "../../chat/replyPhase";
 
 const t = i18n.getFixedT(null, "chat");
 
 
+
+/** The phase machine's word on a message of the list (`replyPhase.ts`); the list reads no status of its own. */
+const replySaves = (message: ChatMessage | undefined) => { const phase = replyPhaseOf(message); return phase !== null && isSavingPhase(phase); };
+/** The reply is still on its stream: at work, or saving there (a host-composed receipt). */
+const replyRuns = (message: ChatMessage | undefined) => { const phase = replyPhaseOf(message); return phase !== null && (isRunningPhase(phase) || isSavingPhase(phase) && message?.status === "streaming"); };
+/** A stored reply whose save waits on its own: it shows its own Skip saving. */
+const savesOnItsOwn = (message: ChatMessage) => replySaves(message) && message.status !== "streaming";
 
 type Props = {
   /** Adds a phrase selected in an answer to the composer as a quote chip. */
@@ -98,6 +110,10 @@ type Props = {
   researchSessions?: readonly ChatThread[];
   /** Look into it sessions at work, by link: Bot posts nothing for them until they end. */
   runningLinks?: ReadonlyMap<string, HomeHandoff>;
+  /** Continue the session's last deep research reply; absent where the session cannot. */
+  onDeepContinue?: () => void;
+  /** Why Continue cannot go (no AI account); it stays visible, disabled, with this under it. */
+  deepContinueBlocked?: string;
 };
 
 export function ChatConversation({
@@ -141,6 +157,8 @@ export function ChatConversation({
   composerChoices,
   researchSessions,
   runningLinks,
+  onDeepContinue,
+  deepContinueBlocked,
 }: Props) {
   useTranslation("chat");
   useSelectedCitations(active);
@@ -281,10 +299,17 @@ export function ChatConversation({
   const linkResearch = useMemo(() => new Map([...messages.flatMap(({ handoff }) =>
     handoff?.connectionId ? [[handoff.connectionId, handoff] as const] : []), ...(runningLinks ?? [])]), [messages, runningLinks]);
   // The latest turn keeps a viewport of room below its question while it is the one being read.
-  const reserve = Boolean(shell) || last?.status === "streaming" || (lastUserIndex >= 0 && !openedWith.has(latestPromptKey));
+  const reserve = Boolean(shell) || replyRuns(last) || (lastUserIndex >= 0 && !openedWith.has(latestPromptKey));
   const lastAssistantIndex = messages.reduce((last, message, index) => (message.role === "assistant" ? index : last), -1);
+  // Deep research offers nothing while a reply runs; Continue is for the session's last reply only, as the host requires.
+  const learnRequests = useLearnRequests();
+  const deepIdle = !run?.running;
+  const keepLearning = (index: number) => learnRequests && learnRequests.block !== "loading" && deepIdle ? (reportTitle: string | undefined) =>
+    learnRequests.ask(keepLearningRequest({ subjects: [], openQuestions: [], question: deepResearchQuestion(messages, index), reportTitle })) : undefined;
+  const keepLearningBlocked = learnRequests?.block === "noAccount" ? i18n.t("briefings:schedule.learning.entry.noAccount")
+    : learnRequests?.block === "memoryOff" ? i18n.t("briefings:schedule.learning.entry.memoryOff") : undefined;
   // Editing a request sets aside every reply after it; one still saving to Memory waits for its receipt.
-  const lastSavingIndex = messages.reduce((last, message, index) => (message.memorySaving ? index : last), -1);
+  const lastSavingIndex = messages.reduce((last, message, index) => (replySaves(message) ? index : last), -1);
   // The user's question each answer replies to, offered again by a setup card once the connection is ready.
   const previousQuestions = useMemo(() => {
     let question: string | undefined;
@@ -304,6 +329,25 @@ export function ChatConversation({
     .map(({ task_id, revision, action, status, next_run_at_ms }) => [task_id, revision, action, status, next_run_at_ms].join(":"))
     .join(",") : "";
   const botTasks = useBotScheduleTasks(bridge, loupistId, home && active ? receiptKey || "bot" : "");
+  const deliveryFailures = useMemo(() => scheduledDeliveryFailures(messages, threads, loupistId), [messages, threads, loupistId]);
+  const needsLearningHandoffSources = home && messages.some(message => {
+    const prompt = learningHandoffPrompt(message);
+    return prompt != null && learningHandoffSubjectStart(prompt) >= 0;
+  });
+  const learningHandoffSources = useMemo(() => {
+    const sources = new Map<string, string>();
+    if (!needsLearningHandoffSources) return sources;
+    for (const thread of threads ?? []) {
+      if (thread.home || thread.loupist_id !== loupistId) continue;
+      for (const message of thread.messages) {
+        if (message.role !== "assistant") continue;
+        for (const receipt of message.schedule_receipts ?? []) {
+          if (isLearningHandoffQuestion(receipt)) sources.set(receipt.task_id, message.id);
+        }
+      }
+    }
+    return sources;
+  }, [needsLearningHandoffSources, loupistId, threads]);
   const visit = useCurrentVisit(loupistId);
   const seenBeforeVisit = lastSeenAt(loupistId);
   const awaySince = Number.isFinite(lastWrote) ? Math.max(seenBeforeVisit ?? 0, lastWrote) : seenBeforeVisit;
@@ -327,7 +371,7 @@ export function ChatConversation({
       aria-label={t("chatConversation.conversation")}
       aria-relevant="additions"
       scrollResetKey={latestPromptKey}
-      running={Boolean(run?.running) || last?.status === "streaming"}
+      running={Boolean(run?.running) || replyRuns(last)}
       autoScroll={messages.length > 0}
       footer={messages.length > 0 ? <ChatStatusPill message={last?.role === "assistant" ? last : undefined} run={run} /> : null}
     >
@@ -351,7 +395,7 @@ export function ChatConversation({
           ) : message.alert ? (
             <ThreadAlert message={message} bridge={bridge} loupistId={loupistId} loupistName={loupistName} />
           ) : message.delivery ? (
-            <ThreadDelivery message={message} loupistName={loupistName} onAsk={onSuggestion} onFeedback={onResultFeedback} />
+            <ThreadDelivery message={message} failureKind={deliveryFailures.get(message.id)} loupistName={loupistName} onAsk={onSuggestion} onFeedback={onResultFeedback} />
           ) : message.handoff ? (
             <ThreadHandoff message={message} loupistName={loupistName} />
           ) : message.host_composed && (message.offers?.length || message.ask) ? (
@@ -362,9 +406,10 @@ export function ChatConversation({
               bridge={bridge}
               active={active}
               message={message}
+              learningHandoffSource={learningHandoffSources.get(message.id)}
               blockingChat={message.memorySaving?.blocking_chat_id ? threads?.find(thread => thread.id === message.memorySaving?.blocking_chat_id) : undefined}
               // A reply whose stream has ended carries its own Skip saving; a live one has the composer's.
-              onSkipSave={message.memorySaving && message.status !== "streaming" ? onSkipSave : undefined}
+              onSkipSave={savesOnItsOwn(message) ? onSkipSave : undefined}
               skippingSave={Boolean(message.memorySaving && skippingSaves?.has(message.memorySaving.run_id))}
               loupistAvatar={message.role === "bot_handoff" ? loupistAvatar : undefined}
               researchSession={home && message.role === "assistant" && message.research_session_id
@@ -374,7 +419,7 @@ export function ChatConversation({
               loupistName={loupistName}
               workspacePath={workspacePath}
               progressFocus={progressFocus}
-              guiding={index === messages.length - 1 && message.status === "streaming" ? guiding : undefined}
+              guiding={index === messages.length - 1 && replyRuns(message) ? guiding : undefined}
               stopping={index === messages.length - 1 && Boolean(run?.stopping)}
               onNextStep={index === messages.length - 1 && message.role === "assistant" && message.status === "complete" ? onSuggestion : undefined}
               onFillComposer={message.role === "assistant" ? onSuggestion : undefined}
@@ -383,7 +428,7 @@ export function ChatConversation({
               onWorldChanged={onWorldChanged}
               onAskArtifact={onAskArtifact}
               // Run flags reach only the cards that use them, so a send or a commit redraws no other answer.
-              askArtifactDisabled={hasCards(message) && run?.running && !last?.memorySaving}
+              askArtifactDisabled={hasCards(message) && run?.running && !replySaves(last)}
               onReadAttachment={onReadAttachment}
               mentionSkills={mentionSkills}
               mentionPlugins={mentionPlugins}
@@ -402,6 +447,10 @@ export function ChatConversation({
                 ? t("chatError.modelGone", { old: message.replaced_model, new: message.execution_model.name })
                 : undefined}
               entering={message.role === "user" && !message.steer && !openedWith.has(messageKeys[index] ?? message.id)}
+              onDeepContinue={deepIdle && index === lastAssistantIndex ? onDeepContinue : undefined}
+              deepContinueBlocked={deepContinueBlocked}
+              onDeepKeepLearning={message.deep ? keepLearning(index) : undefined}
+              deepKeepLearningBlocked={keepLearningBlocked}
             />
             {(message.offers?.length || message.ask) ? <ThreadCards message={message} bridge={bridge} loupistId={loupistId} loupistName={loupistName} /> : null}
             </>
@@ -414,7 +463,7 @@ export function ChatConversation({
           </section>; })}
           {grouped.length > 1 && <details className="bot-away-block">
             <summary>{t("thread.awayResults", { count: grouped.length })}</summary>
-            {grouped.map(message => <ThreadDelivery key={message.id} message={message} loupistName={loupistName} onAsk={onSuggestion} onFeedback={onResultFeedback} />)}
+            {grouped.map(message => <ThreadDelivery key={message.id} message={message} failureKind={deliveryFailures.get(message.id)} loupistName={loupistName} onAsk={onSuggestion} onFeedback={onResultFeedback} />)}
           </details>}
           {/* Bot greets until the user writes; setup steps live in the greeting, never under the conversation. */}
           {home && !hasUserMessage ? greeting : home && !repliedThisVisit ? morning("news") : null}

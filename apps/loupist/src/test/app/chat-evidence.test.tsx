@@ -139,8 +139,8 @@ describe("Loupist · Chat evidence", () => {
     await expectPassage("2 of 2", "73.9%");
     expect(read.mock.lastCall?.[0].figure).toEqual({ ...first, linkIndex: 2 });
 
-    await user.click(screen.getByRole("button", { name: "Activity" }));
-    const activity = await screen.findByRole("complementary", { name: "Activity" });
+    await user.click(screen.getByRole("button", { name: "Chat details" }));
+    const activity = await screen.findByRole("complementary", { name: "Chat details" });
     const checkRow = within(activity).getAllByRole("listitem").find(item => item.textContent?.includes("96,169"))!;
     await user.click(within(checkRow).getByRole("button", { name: source.title }));
     await expectPassage("1 of 2", "96,169");
@@ -286,12 +286,14 @@ describe("Loupist · Chat evidence", () => {
     const article = read.closest("article")!;
     expect(within(article).getAllByLabelText("Work progress")).toHaveLength(1);
     expect(read).toHaveAttribute("aria-expanded", "false");
-    expect(within(digest).queryByRole("button", { name: "Rate outlook · example.com" })).toBeNull();
+    expect(within(digest).queryByRole("button", { name: "Rate outlook" })).toBeNull();
     for (const internal of ["web:f6495eccf2c0cca04e4c6a03", "private-tool-id", "web_search"]) expect(article).not.toHaveTextContent(internal);
     await user.click(read);
     expect(digest.querySelectorAll(".chat-progress-row")).toHaveLength(3);
     for (const internal of ["web:f6495eccf2c0cca04e4c6a03", "private-tool-id", "web_search"]) expect(article).not.toHaveTextContent(internal);
-    await user.click(within(article).getByRole("button", { name: "Rate outlook · example.com" }));
+    // The two web reads are one closed group; the page's row opens it in the app by its title.
+    await user.click(within(digest).getByRole("button", { name: "Read 2 web sources", expanded: false }));
+    await user.click(within(article).getByRole("button", { name: "Rate outlook" }));
     await waitFor(() => expect(browser).toHaveBeenCalledWith(expect.objectContaining({ url: "https://example.com/rates" }), expect.any(Function)));
     expect(external).not.toHaveBeenCalled();
     finishRun();
@@ -333,7 +335,7 @@ describe("Loupist · Chat evidence", () => {
     await waitFor(() => expect(browser).toHaveBeenCalledTimes(1));
     await user.click(citation);
     await waitFor(() => expect(browser).toHaveBeenCalledTimes(1));
-    await user.click(within(panel).getByRole("tab", { name: "Evidence" }));
+    await user.click(within(panel).getByRole("tab", { name: "Sources" }));
     expect(within(panel).getByRole("article", { name: `Research source: ${evidence.title}` })).toHaveTextContent(evidence.excerpt);
     // Opening the same citation twice keeps one saved passage.
     expect(within(panel).getByRole("button", { name: "Back" })).toBeDisabled();
@@ -362,7 +364,7 @@ describe("Loupist · Chat evidence", () => {
     await user.click(await screen.findByRole("button", { name: `Source 1: ${evidence.title}` }));
     const restored = await screen.findByLabelText("Side panel");
     expect(within(restored).getByRole("textbox", { name: "Web address" })).toHaveValue(evidence.url);
-    await user.click(within(restored).getByRole("tab", { name: "Evidence" }));
+    await user.click(within(restored).getByRole("tab", { name: "Sources" }));
     expect(within(restored).getByRole("article", { name: `Research source: ${evidence.title}` })).toHaveTextContent(evidence.excerpt);
     expect(screen.getByText("Unknown source", { exact: true }).closest("a, button")).toBeNull();
     expect(external).not.toHaveBeenCalled();
@@ -385,14 +387,14 @@ describe("Loupist · Chat evidence marking", () => {
     await user.click(chip);
     const panel = await screen.findByLabelText("Side panel");
     expect(chip).not.toHaveAttribute("aria-current");
-    await user.click(within(panel).getByRole("tab", { name: "Evidence" }));
+    await user.click(within(panel).getByRole("tab", { name: "Sources" }));
     await screen.findByRole("article", { name: `Research source: ${first.title}` });
     expect(chip).toHaveAttribute("aria-current", "true");
     expect(other).not.toHaveAttribute("aria-current");
     await user.click(other);
     expect(chip).not.toHaveAttribute("aria-current");
     expect(other).not.toHaveAttribute("aria-current");
-    await user.click(within(panel).getByRole("tab", { name: "Evidence" }));
+    await user.click(within(panel).getByRole("tab", { name: "Sources" }));
     await screen.findByRole("article", { name: `Research source: ${second.title}` });
     expect(other).toHaveAttribute("aria-current", "true");
     expect(chip).not.toHaveAttribute("aria-current");

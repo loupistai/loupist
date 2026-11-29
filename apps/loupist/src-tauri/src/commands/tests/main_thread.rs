@@ -50,6 +50,22 @@ fn requests(chat_id: &str) -> Vec<(&'static str, Value)> {
             "learning_review_list",
             json!({"request": {"loupistId": LOUPIST}}),
         ),
+        (
+            "scheduled_proposal_set_declined",
+            json!({"request": {"loupist_id": LOUPIST, "task_id": "missing", "visit": 1, "declined": true}}),
+        ),
+        (
+            "scheduled_proposal_visit_end",
+            json!({"request": {"loupist_id": LOUPIST, "visit": 1}}),
+        ),
+        (
+            "bot_offer_dismiss",
+            json!({"request": {"loupistId": LOUPIST, "offerId": "missing"}}),
+        ),
+        (
+            "bot_ask_answer",
+            json!({"request": {"loupistId": LOUPIST, "askId": "missing", "choice": 0}}),
+        ),
     ]
 }
 
@@ -64,6 +80,11 @@ fn app(state: AppState) -> (tauri::App<MockRuntime>, tauri::WebviewWindow<MockRu
             crate::commands::knowledge::principles::principle_list,
             crate::commands::knowledge::journal::journal_list,
             crate::commands::knowledge::method_learning::learning_review_list,
+            crate::commands::scheduled_tasks::scheduled_proposal_set_declined,
+            crate::commands::scheduled_tasks::scheduled_proposal_visit_end,
+            crate::commands::cards::bot_offer_dismiss,
+            crate::commands::cards::bot_ask_answer,
+            crate::commands::open_external_url,
         ])
         .build(mock_context(noop_assets()))
         .unwrap();
@@ -155,4 +176,28 @@ fn renderer_commands_during_world_publication_leave_the_dispatching_thread_free(
         "these commands held the dispatching thread behind the store lock: {}",
         blocked.join(", ")
     );
+}
+
+#[test]
+fn external_browser_launch_leaves_the_dispatching_thread_free() {
+    const URL: &str = "https://example.invalid/test-browser-dispatch";
+    struct ResetLauncher;
+    impl Drop for ResetLauncher {
+        fn drop(&mut self) {
+            *crate::web::external_browser::TEST_LAUNCH.lock().unwrap() = None;
+        }
+    }
+
+    *crate::web::external_browser::TEST_LAUNCH.lock().unwrap() =
+        Some((URL, || std::thread::sleep(HOLD)));
+    let _reset = ResetLauncher;
+    let temporary = tempfile::tempdir().unwrap();
+    let state = AppState::for_folder_test(temporary.path().join("app"));
+    let (_app, webview) = app(state);
+    let asked = Instant::now();
+    let reply = dispatch(&webview, "open_external_url", json!({"url": URL}));
+    assert!(asked.elapsed() < DISPATCH_BUDGET);
+    let (response, finished) = reply.recv_timeout(Duration::from_secs(10)).unwrap();
+    assert!(matches!(response, InvokeResponse::Ok(_)));
+    assert!(finished.duration_since(asked) >= HOLD);
 }

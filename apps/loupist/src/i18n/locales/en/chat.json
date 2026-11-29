@@ -369,8 +369,8 @@
     "skipped": {
       "user": "Not saved to Memory: you skipped saving.",
       "deadline": "Not saved to Memory: another conversation was still running after 10 minutes.",
-      "interrupted": "Not saved to Memory: Loupist quit before saving finished.",
-      "failed": "Not saved to Memory: saving failed.",
+      "interrupted": "Saving to Memory was interrupted when Loupist closed. The answer was kept.",
+      "failed": "Saving to Memory failed. The answer was kept.",
       "policy_changed": "Not saved to Memory: Memory was reset while this answer was being written.",
       "invalid": "Not saved to Memory: Loupist refused something this answer tried to keep, so nothing from it was saved.",
       "store_busy": "Not saved to Memory: Loupist was busy saving other work and could not finish this save in time.",
@@ -378,6 +378,7 @@
       "conflict": "Not saved to Memory: this conversation or Memory changed while the answer was being saved."
     },
     "next": {
+      "askAgain": "Ask your Loupist to save the items again.",
       "invalid": "Ask again in this conversation to read and keep them again. If it fails again, keep fewer items in one answer.",
       "store_busy": "Ask again in this conversation to read and keep them again.",
       "storage": "Check that the disk has free space and the Loupist folder is available, then ask again in this conversation.",
@@ -408,7 +409,7 @@
     "nothingNew": "Nothing new saved",
     "thesisMoved": "{{name}}: {{verdict}}",
     "thesisMovedFrom": "{{name}}: {{from}} → {{verdict}}",
-    "thesisNotSaved": "{{name}}: read not changed (the page changed first)",
+    "thesisNotSaved": "{{name}}: The new assessment wasn't saved because the asset page changed during this reply.",
     "following": "Following {{name}}",
     "unfollowed": "Stopped following {{name}}",
     "focusUpdated": "Focus updated",
@@ -459,10 +460,13 @@
       "notNow": "Paused. Turn it on in Schedule.",
       "cap_one": "Only {{formattedCount}} program can be active.",
       "cap_other": "Up to {{formattedCount}} programs can be active.",
-      "replaced": "A newer revision replaced this program.",
-      "cost": "Each run is a model run on your AI account, about {{formattedCount}} requests.",
-      "costPlain": "Each run is a model run on your AI account."
+      "replaced": "A newer revision replaced this program."
     }
+  },
+  "learningHandoff": {
+    "title": "Learning program request",
+    "question": "Shall I draft a learning program for this? Say how often it should run if you have a preference; nothing runs until you turn it on.",
+    "subjects": "Subjects for the program: {{subjects}}"
   },
   "worldProcessingStatus": {
     "sourceSavedCouldNotRefreshWorldStatus": "Source saved · Could not refresh World status",
@@ -488,14 +492,12 @@
   },
   "chatStatusPill": {
     "jumpToLatest": "Jump to latest",
-    "failed": "Couldn’t finish"
+    "failed": "Couldn’t finish",
+    "answerReady": "Answer ready",
+    "stopped": "Stopped"
   },
   "turn": {
     "writing": "Writing",
-    "research": {
-      "failedAttempt_one": "{{count}} failed attempt",
-      "failedAttempt_other": "{{count}} failed attempts"
-    },
     "stillWorking": "Still working",
     "batch_one": "{{label}} ×{{formattedCount}}",
     "batch_other": "{{label}} ×{{formattedCount}}",
@@ -525,7 +527,6 @@
     "openingDocument": "Opening document…",
     "couldNotOpenWorkspaceItem": "Could not open workspace item",
     "tryAgain": "Try again",
-    "evidenceEmpty": "Click a citation or a name in the answer to read it here.",
     "sourceNotRetained": "This source is no longer retained.",
     "panel": "Side panel",
     "resizePanel": "Resize panel",
@@ -540,6 +541,7 @@
   },
   "workVersions": {
     "label": "Versions",
+    "retention": "Up to 20 versions are kept. The storage limit can leave fewer.",
     "version": "Version {{formattedCount}}",
     "current": "Current",
     "restoredFrom": "Restored from version {{formattedCount}}",
@@ -548,12 +550,12 @@
     "viewing": "You're viewing version {{version}} from {{date}}. It's read-only.",
     "restore": "Restore this version",
     "backToCurrent": "Back to current",
-    "confirm": "Make version {{version}} current again? It's added as the newest version, and answers keep the versions they showed.",
+    "confirm": "Make version {{version}} current again? This adds a new version. Older versions may become unavailable, including from earlier answers.",
     "confirmRestore": "Restore",
     "restoring": "Restoring…",
-    "restoreFailed": "Couldn't restore this version. It may have changed since you opened it; check the newest version and try again.",
+    "restoreFailed": "Couldn't restore this version. Check the latest version and try again if the version you want is still available.",
     "restored": "Version {{from}} is back as version {{to}}.",
-    "unavailable": "This version is no longer kept."
+    "unavailable": "This version is unavailable."
   },
   "workspaceEvidence": {
     "openLivePage": "Open live page",
@@ -705,10 +707,7 @@
     "chart": "Chart",
     "document": "Document",
     "closeTab": "Close {{title}} tab",
-    "map": "World for this chat",
-    "evidence": "Evidence",
     "newContent": "New in {{tab}}",
-    "work": "Work",
     "table": "Table"
   },
   "delimitedPreview": {
@@ -766,7 +765,7 @@
     "askAboutThis": "Ask about this"
   },
   "artifactData": {
-    "couldNotCopyTheseRowsTryAgain": "Could not copy these rows. Try again.",
+    "couldNotCopyData": "Couldn't copy the data. Try again.",
     "chartData": "Chart data",
     "dataFromASavedResult": "Data from a saved result",
     "dataPreparedByLoupist": "Data prepared by Loupist",
@@ -777,7 +776,7 @@
     "dataRows": "Data rows",
     "row": "Row",
     "copied": "Copied",
-    "copyRows": "Copy rows",
+    "copyAllRows": "Copy all rows",
     "previousDataRows": "Previous data rows",
     "nextDataRows": "Next data rows",
     "rows_one": "{{formattedCount}} row",
@@ -1585,6 +1584,26 @@
     "scheduleOrigin": "Schedule · {{title}} · {{time}}",
     "open": "Open",
     "couldNotFinish": "This run couldn't finish.",
+    "failure": {
+      "empty_reply": "The AI service returned no answer.",
+      "provider_error": "The AI service couldn't complete this run.",
+      "rate_limited": "The AI service received too many requests.",
+      "needs_reconnect": "The AI account needs to be reconnected.",
+      "plan_limit": "The AI plan reached its usage limit.",
+      "plan_not_eligible": "The AI plan can't be used in this app.",
+      "out_of_credit": "The AI account ran out of credit.",
+      "model_gone": "The selected model is no longer available.",
+      "offline": "Couldn't connect to the AI service.",
+      "provider_unavailable": "The AI service was unavailable.",
+      "context_too_long": "The conversation was too long for the model.",
+      "provider_timeout": "The run timed out while waiting for a response.",
+      "pi_exited": "The run stopped unexpectedly.",
+      "protocol_error": "The app couldn't receive the response.",
+      "output_limit": "The answer exceeded the response limit.",
+      "memory_commit_failed": "The run couldn't save its changes to Memory.",
+      "store_failed": "The app couldn't save the answer.",
+      "cancelled_by_conflict": "The conversation changed before the answer was saved."
+    },
     "runRemoved": "This run's record was removed.",
     "deliveryLabel": "Result from {{title}}",
     "handoffLabel": "Research: {{title}}",
@@ -2180,10 +2199,6 @@
   "ledger": {
     "steps_one": "{{formattedCount}} step",
     "steps_other": "{{formattedCount}} steps",
-    "worked": "Worked {{duration}}",
-    "stoppedAfter": "Stopped after {{duration}}",
-    "sources_one": "{{formattedCount}} source",
-    "sources_other": "{{formattedCount}} sources",
     "seconds": "{{s}}s",
     "minutes": "{{m}}m {{s}}s",
     "stepSeconds": "{{value}}s",
@@ -2193,12 +2208,12 @@
     "source": "source"
   },
   "activitySheet": {
-    "open": "Activity",
-    "openHint": "How the replies in this chat were made",
-    "label": "Activity",
-    "close": "Close activity",
+    "open": "Chat details",
+    "openHint": "What this chat checked, learned and is using",
+    "label": "Chat details",
+    "close": "Close chat details",
     "tabs": {
-      "activity": "Activity",
+      "activity": "This answer",
       "learned": "Learned",
       "using": "In use"
     },
@@ -2218,9 +2233,7 @@
     "did": {
       "title": "What it did",
       "empty": "This answer did not use any tools.",
-      "running": "Running",
-      "showEach": "Show each of {{formattedCount}}",
-      "hideEach": "Hide the list"
+      "running": "Running"
     },
     "read": {
       "title": "What it read",
@@ -2490,16 +2503,8 @@
       "uscongress_committee_document_urls": "committee document links"
     },
     "reason": {
-      "generic": "It ended with an error. It was not used in the answer.",
-      "invalidInput": "The source did not accept one of the request's values. It was not used in the answer.",
-      "emptyResult": "The source had nothing for this request. It was not used in the answer.",
-      "offline": "The data provider could not be reached. It was not used in the answer.",
       "revisionNotApplied": "The change was not applied. The earlier version is shown.",
       "paused": "Paused by the safety rule after the answer read another site's text.",
-      "protectedPath": "The path is in the app's private data, so it was not opened.",
-      "outsideWorkspace": "The file is outside the Loupist folder, so it was not opened.",
-      "stopped": "Stopped before it finished.",
-      "skipped": "This source reports only current values, so it could not be used for the chosen date.",
       "refusal": {
         "needs_approval": "Using this connection needs your OK.",
         "blocked_unattended": "Scheduled runs do not use this connection.",
@@ -2578,12 +2583,12 @@
     "lineCrossed": "Line crossed"
   },
   "standing": {
-    "open": "Standing",
+    "open": "Standing rules",
     "openHint": "What you asked the Bot to keep in mind",
     "label": "Standing instructions",
     "close": "Close standing instructions",
-    "intro": "What you told this Loupist to keep in mind. Forget or edit an entry here. A preference also reaches briefings and scheduled runs.",
-    "empty": "Nothing kept yet. Tell the Bot in the conversation.",
+    "intro": "What you asked this Loupist to keep in mind. Edit or forget entries anytime; preferences also carry into briefings and scheduled runs.",
+    "empty": "Nothing saved yet. Tell the Bot in conversation and it remembers automatically.",
     "loading": "Loading",
     "loadError": "Couldn't read what the Bot keeps.",
     "kinds": {
@@ -2622,5 +2627,156 @@
     "error": "Could not replay the original run.",
     "savedScripts": "Saved scripts",
     "undoError": "Could not remove the saved script version."
+  },
+  "deep": {
+    "name": "Deep research",
+    "menuDetail": "Plans, researches up to a time limit and writes a report",
+    "noAccount": "Connect an AI account to use deep research.",
+    "chip": "Deep research · up to {{minutes}} min",
+    "option": "Up to {{minutes}} min",
+    "timeLimit": "Time limit",
+    "remove": "Remove deep research",
+    "header": {
+      "elapsed": "{{elapsed}} of {{limit}} min",
+      "finishing": "Time is up · finishing with what it found",
+      "waiting": "Waiting for your answer",
+      "stop": "Stop"
+    },
+    "plan": {
+      "open": "Open the plan"
+    },
+    "after": {
+      "finished": "Deep research finished.",
+      "limit": "Deep research reached its {{minutes}}-minute limit.",
+      "stopped": "Deep research was stopped.",
+      "failed": "Deep research didn't finish.",
+      "continue": "Continue",
+      "continueDetail": "up to {{minutes}} more minutes",
+      "keepLearning": "Keep learning about this",
+      "report": "Report",
+      "openReport": "Open report"
+    },
+    "keepLearningRequest": {
+      "lead": "Propose a learning program that keeps this deep research current: follow what is new on the question it researched, and tell me when something changes the report's conclusion.",
+      "subjects": "Subjects to follow:",
+      "openQuestions": "Questions it left open:",
+      "question": "The question I asked:",
+      "report": "The report it ended with: {{title}}"
+    },
+    "settings": {
+      "label": "Deep research time limit",
+      "description": "How long a deep research reply may work before it finishes with what it found. The chip in the composer can change it for one message."
+    },
+    "continueMessage": "Continue this deep research from its plan file: keep the finished steps, go on from the first unfinished one, and read again what the report will cite."
+  },
+  "sidePanel": {
+    "tab": {
+      "sources": "Sources",
+      "made": "Charts & files",
+      "learned": "Learned"
+    },
+    "filter": {
+      "sources": "Filter sources",
+      "made": "Filter charts and files",
+      "clear": "Clear filter"
+    },
+    "sources": {
+      "label": "Sources of this conversation",
+      "empty": "Pages, filings and data your Loupist reads for an answer appear here.",
+      "summary_one": "{{formattedCount}} source",
+      "summary_other": "{{formattedCount}} sources",
+      "filtered": "{{shown}} of {{total}} sources",
+      "noMatch": "No source matches “{{query}}”.",
+      "reading": "Reading…",
+      "groupCount_one": "{{formattedCount}} source",
+      "groupCount_other": "{{formattedCount}} sources",
+      "postedAt": "Posted {{time}}",
+      "showEarlier": "Show earlier answers",
+      "all": "All sources",
+      "showInAnswer": "Show in answer"
+    },
+    "made": {
+      "filtered": "{{shown}} of {{total}} items",
+      "noMatch": "No chart or file matches “{{query}}”."
+    },
+    "learned": {
+      "empty": "Nothing learned from this conversation yet. Names and facts your Loupist saves appear here.",
+      "openWorld": "Open World",
+      "openInWorld": "Open in World",
+      "saving": "Saving what this reply taught…",
+      "view": "View",
+      "map": "Map",
+      "list": "List"
+    },
+    "resetWidth": "Double-click to reset the width"
+  },
+  "trail": {
+    "working": "Working on a step",
+    "symbols": "{{shown}} +{{formattedCount}}",
+    "showAll": "Show all {{formattedCount}}",
+    "attempt": "Attempt {{index}} of {{total}}",
+    "group": {
+      "dataFrom_one": "Read {{formattedCount}} market data series from {{source}}",
+      "dataFrom_other": "Read {{formattedCount}} market data series from {{source}}",
+      "data_one": "Read {{formattedCount}} market data series",
+      "data_other": "Read {{formattedCount}} market data series",
+      "web_one": "Read {{formattedCount}} web source",
+      "web_other": "Read {{formattedCount}} web sources",
+      "lens_one": "Read {{formattedCount}} Lens page",
+      "lens_other": "Read {{formattedCount}} Lens pages",
+      "memory_one": "Read saved notes {{formattedCount}} time",
+      "memory_other": "Read saved notes {{formattedCount}} times",
+      "file_one": "Looked at {{formattedCount}} file or document",
+      "file_other": "Looked at {{formattedCount}} files and documents",
+      "search_one": "Searched {{formattedCount}} time",
+      "search_other": "Searched {{formattedCount}} times",
+      "calculation_one": "Computed {{formattedCount}} time",
+      "calculation_other": "Computed {{formattedCount}} times",
+      "kept_one": "Kept {{formattedCount}} item in Memory",
+      "kept_other": "Kept {{formattedCount}} items in Memory",
+      "made_one": "Made {{formattedCount}} chart, table or file",
+      "made_other": "Made {{formattedCount}} charts, tables or files",
+      "setup_one": "Prepared tools ({{formattedCount}} step)",
+      "setup_other": "Prepared tools ({{formattedCount}} steps)",
+      "other_one": "{{formattedCount}} other step",
+      "other_other": "{{formattedCount}} other steps",
+      "problem_one": "{{formattedCount}} step did not work",
+      "problem_other": "{{formattedCount}} steps did not work",
+      "notes_one": "{{formattedCount}} note along the way",
+      "notes_other": "{{formattedCount}} notes along the way"
+    },
+    "summary": {
+      "read_one": "{{formattedCount}} read",
+      "read_other": "{{formattedCount}} read",
+      "computed_one": "{{formattedCount}} computed",
+      "computed_other": "{{formattedCount}} computed",
+      "kept_one": "{{formattedCount}} kept",
+      "kept_other": "{{formattedCount}} kept",
+      "problems_one": "{{formattedCount}} did not work",
+      "problems_other": "{{formattedCount}} did not work",
+      "steps_one": "{{formattedCount}} step",
+      "steps_other": "{{formattedCount}} steps",
+      "attempts_one": "{{formattedCount}} attempt",
+      "attempts_other": "{{formattedCount}} attempts",
+      "stoppedAfter": "stopped after {{duration}}"
+    },
+    "cause": {
+      "unreachable": "The source could not be reached.",
+      "timeout": "It took too long and was ended.",
+      "invalidInput": "The source did not accept one of the request's values.",
+      "error": "It ended with an error."
+    },
+    "consequence": {
+      "retried": "Tried again and it worked.",
+      "later": "A later step of the same kind worked.",
+      "unused": "The answer does not use this."
+    },
+    "sheet": {
+      "inThread": "The steps of this answer are under the answer in the chat."
+    },
+    "bareMore_one": "{{formattedCount}} more step, with no detail recorded",
+    "bareMore_other": "{{formattedCount}} more steps, with no detail recorded",
+    "bareAll_one": "No detail was recorded for this step.",
+    "bareAll_other": "No detail was recorded for these {{formattedCount}} steps."
   }
 }

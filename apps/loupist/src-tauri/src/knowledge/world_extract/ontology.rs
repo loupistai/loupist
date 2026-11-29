@@ -47,7 +47,7 @@ const PLACE: &str = "A country, region, state, city or named facility such as a 
 const TECHNOLOGY: &str = "A science, technique, process, material or standard that more than one organization can\nuse, such as EUV lithography, hybrid bonding, GLP-1 agonism or proof-of-stake.\n\nNot a Technology: a specific product built with it (Product), or the company that\ndevelops it (Organization).";
 const SEGMENT: &str = "An industry, market segment or value-chain stage, such as advanced packaging, Singapore office\nleasing or L2 sequencing.\n\nNot a Segment: a single company (Organization), or a specific product (Product).";
 const POLICY: &str = "A standing law, regulation, tariff, sanction, export control, subsidy or tax program, or\na central bank's policy setting.\n\nThe enactment, change, ruling or announcement of a policy on a date is an Event; the rule\nitself is the Policy.";
-const EVENT: &str = "A dated or datable occurrence: an acquisition or other deal, earnings release, guidance\nchange, product launch, lawsuit or ruling, accident or outage, rating action, executive\nchange, or policy announcement.\n\nName it with the actor, the action and the date or period the source gives. Preserve\nwhether it is completed, announced, expected, rumored, alleged or denied. Not an Event: a\nreported number; keep it as a claim on its subject.\n\nA named or uniquely qualified dated occurrence remains an Event when the source reports its value. Name it by actors, action and date or period; keep amounts and measured values in claims, not in its identifying name.";
+const EVENT: &str = "A dated or datable occurrence: an acquisition or other deal, earnings release, guidance\nchange, product launch, lawsuit or ruling, accident or outage, rating action, executive\nchange, or policy announcement.\n\nName it with the actor, the action and the date or period the source gives. Preserve\nwhether it is completed, announced, expected, rumored, alleged or denied. Not an Event: a\nreported number; keep it as a claim on its subject.\n\nA named or uniquely qualified dated occurrence remains an Event when the source reports its value. Name it by actors, action and date or period; keep amounts and measured values in claims on the subject they measure, not on the Event and not in its identifying name.";
 const METRIC: &str = concat!(
     "Legacy measurement-node type retained for existing Maps. Never extract new Metric nodes.",
     " A reported amount, value, unit, period or sentence is a claim about its subject, not an",
@@ -134,7 +134,7 @@ pub(crate) fn core_edge_types() -> Vec<EdgeType> {
         ("LEADS", "The person is an executive, director, founder or head of the organization. Keep the role and dates in the fact."),
         ("OFFERS", "The organization makes, sells or provides the product or service."),
         ("USES", "The source relies on the target product, technology, material or process as an input."),
-        ("REPORTS", "A quantitative observation about the source entity: a reported value, guidance or estimate. Use that same subject as the target; preserve the value, unit, period, basis, status and attribution in the fact, without a measurement node."),
+        ("REPORTS", "A quantitative observation about the source entity: a reported value, guidance or estimate, including a corrected or restated one. Use that same subject as the target; preserve the value, unit, period, basis, status and attribution in the fact, without a measurement node."),
         ("LOCATED_IN", "The source is headquartered in, operates in or takes place in the target place. State which in the fact."),
         ("PART_OF", "The source is a component, stage or member of the target: a part of a product, a step of a process, a technology inside a larger one, a segment inside an industry."),
         ("REQUIRES", "The source product, technology or segment needs the target as an input or prerequisite. State what kind of dependency in the fact."),
@@ -333,7 +333,12 @@ pub(crate) const WORLD_FACT_POLICY: &str = concat!(
     "regardless of the proposed type or custom schema. Never extract a new Metric node. Keep ",
     "each quantitative observation as a REPORTS claim on its measured subject, with that same",
     " subject in both endpoint roles;",
-    " never invent an endpoint to retain a value. Preserve exact numbers, units, periods, ",
+    " never invent an endpoint to retain a value. A corrected, restated or revised figure for ",
+    "the same metric, period and basis is a new value of the same observation: keep it as a ",
+    "REPORTS claim on the subject the earlier figure measures, never on the correction, its ",
+    "announcement or the document that states it, and never under a relation named from its ",
+    "verb (produced, sold, shipped); the products or units it counts stay in the fact.",
+    " Preserve exact numbers, units, periods, ",
     "basis and status in the fact. Numbers in a product, security, ticker, fiscal entity or ",
     "named event do not make that entity a measurement.",
 );
@@ -351,7 +356,10 @@ const EXTRACTION_INSTRUCTIONS: &str = concat!(
     "as well as relationships between people and organizations. Keep a quantitative ",
     "observation as a REPORTS claim on the subject it measures: use the subject's exact name ",
     "as both source_entity_name and target_entity_name. Do not invent a second entity for a ",
-    "quantity, dated measurement, figure with a unit or sentence. Preserve the metric, exact ",
+    "quantity, dated measurement, figure with a unit or sentence. A Source that corrects or ",
+    "restates a figure reports on the same subject as the figure it corrects: put the new value ",
+    "in a REPORTS claim on that subject, and keep the correction itself, if you record it, as a ",
+    "separate claim. Preserve the metric, exact ",
     "value, unit or currency, reporting period, basis and status in the claim text. Keep the ",
     "Source's exact metric wording and language, with an English rendering beside a non-English ",
     "label, and each stated counterparty role in the same claim as its value. ",

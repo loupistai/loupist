@@ -320,6 +320,8 @@ pub fn run() {
             app_menu::app_menu_update,
             #[cfg(all(target_os = "macos", feature = "e2e"))]
             app_menu::macos::e2e_native_menu_snapshot,
+            #[cfg(feature = "e2e")]
+            commands::knowledge::e2e_fixture::e2e_fixture,
             commands::cards::bot_offer_accept,
             commands::cards::bot_offer_dismiss,
             commands::cards::bot_ask_answer,
@@ -436,6 +438,7 @@ pub fn run() {
             commands::chat_runtime::chat_unwatch,
             commands::chat_runtime::chat_steer,
             commands::chat_runtime::chat_retry_last,
+            commands::chat_runtime::deep_research::chat_deep_research_continue,
             commands::handoff::research_handoff_start,
             commands::chat_runtime::chat_abort,
             commands::chat_runtime::saves::chat_saves,
@@ -587,6 +590,8 @@ pub fn run() {
             sharing::commands::gallery::gallery_listing_request,
             sharing::commands::deep_links::deep_link_pending,
             sharing::commands::deep_links::deep_link_dismiss,
+            commands::knowledge::lens_edit::lens_section_edit,
+            commands::knowledge::entity_figures::knowledge_entity_figures,
         ])
         .build(context)
         .expect("failed to build Loupist")

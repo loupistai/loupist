@@ -337,13 +337,7 @@ impl SqliteStore {
         Ok(result)
     }
     pub(super) fn create_folder_loupist(&self, profile: &LoupistProfile) -> StoreResult<()> {
-        let registered = self.list_loupists()?;
-        if registered.iter().any(|p| {
-            p.id == profile.id
-                || p.workspace_root == profile.workspace_root
-                || (p.root_filesystem_identity.is_some()
-                    && p.root_filesystem_identity == profile.root_filesystem_identity)
-        }) {
+        if self.registration_conflicts(profile, false)? {
             return Err(StoreError::Conflict(
                 "this Loupist or folder is already registered",
             ));
@@ -374,7 +368,25 @@ impl SqliteStore {
         drop(create.open(&database).map_err(invalid)?);
         let local = Self::open_folder(database)?;
         local.create_loupist(profile)?;
-        self.refresh_folder_registration(profile)
+        let mut catalog = self.lock()?;
+        let transaction =
+            catalog.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        if registration_conflicts(&transaction, profile, false)? {
+            return Err(StoreError::Conflict(
+                "this Loupist or folder is already registered",
+            ));
+        }
+        super::insert_loupist_profile(&transaction, profile)?;
+        transaction.commit()?;
+        Ok(())
+    }
+
+    fn registration_conflicts(
+        &self,
+        profile: &LoupistProfile,
+        replace_id: bool,
+    ) -> StoreResult<bool> {
+        registration_conflicts(&*self.lock()?, profile, replace_id)
     }
     pub(crate) fn refresh_folder_registration(&self, profile: &LoupistProfile) -> StoreResult<()> {
         if !self.folder_catalog {
@@ -386,6 +398,10 @@ impl SqliteStore {
         Ok(())
     }
     pub(super) fn unregister_folder(&self, expected: &LoupistProfile) -> StoreResult<()> {
+        #[cfg(unix)]
+        let attempts = self.remount_attempts.for_profile(&expected.id)?;
+        #[cfg(unix)]
+        let mut failures = lock_store(&attempts)?;
         self.folders
             .lock()
             .map_err(|_| StoreError::LockPoisoned)?
@@ -405,6 +421,8 @@ impl SqliteStore {
         )?;
         super::model_usage::clear_loupist(&transaction, &expected.id)?;
         transaction.commit()?;
+        #[cfg(unix)]
+        failures.clear();
         Ok(())
     }
     /// Open a copied folder under its saved Loupist identity, rebinding only host
@@ -428,7 +446,7 @@ impl SqliteStore {
         }
         let mut profile = profiles.into_iter().next().unwrap();
         profile.validate().map_err(invalid)?;
-        if self.list_loupists()?.iter().any(|p| p.id == profile.id) {
+        if self.get_loupist_recorded(&profile.id)?.is_some() {
             return Err(StoreError::Conflict("This Loupist is already registered. Remove its previous registration before opening the copied folder."));
         }
         profile.workspace_root = root
@@ -449,25 +467,6 @@ impl SqliteStore {
         if expected.id != updated.id || updated.updated_at_ms <= expected.updated_at_ms {
             return Err(invalid("workspace reconnection is invalid"));
         }
-        if self.get_loupist_recorded(&expected.id)?.as_ref() != Some(expected) {
-            return Err(StoreError::Conflict("Loupist changed before reconnection"));
-        }
-        if self.list_loupists()?.iter().any(|p| {
-            p.id != updated.id
-                && (p.workspace_root == updated.workspace_root
-                    || (p.root_filesystem_identity.is_some()
-                        && p.root_filesystem_identity == updated.root_filesystem_identity))
-        }) {
-            return Err(StoreError::Conflict("Folder is already registered"));
-        }
-        let dir = Path::new(&updated.workspace_root).join(".loupist");
-        validate_folder(&dir)?;
-        let profiles = read_folder_profiles(&dir)?;
-        if profiles.len() != 1 || profiles[0].id != updated.id {
-            return Err(StoreError::Conflict(
-                "Choose this Loupist's original or copied folder",
-            ));
-        }
         self.register_folder(updated, Some(expected))
     }
 
@@ -480,6 +479,20 @@ impl SqliteStore {
         profile: &LoupistProfile,
         expected: Option<&LoupistProfile>,
     ) -> StoreResult<()> {
+        #[cfg(unix)]
+        let attempts = self.remount_attempts.for_profile(&profile.id)?;
+        #[cfg(unix)]
+        let mut failures = lock_store(&attempts)?;
+        #[cfg(unix)]
+        failures.clear();
+        if let Some(expected) = expected {
+            if self.get_loupist_recorded(&expected.id)?.as_ref() != Some(expected) {
+                return Err(StoreError::Conflict("Loupist changed before reconnection"));
+            }
+            if self.registration_conflicts(profile, true)? {
+                return Err(StoreError::Conflict("Folder is already registered"));
+            }
+        }
         let root = profile_workspace(profile).map_err(invalid)?;
         let dir = root.path().join(".loupist");
         let data_root = BoundLoupistRoot::open_unbound(dir.clone()).map_err(invalid)?;
@@ -495,6 +508,12 @@ impl SqliteStore {
         let database = dir.join("loupist.sqlite3");
         let identity = database_identity(&database)?;
         validate_folder(&dir)?;
+        let profiles = read_folder_profiles(&dir)?;
+        if profiles.len() != 1 || profiles[0].id != profile.id {
+            return Err(StoreError::Conflict(
+                "Choose this Loupist's original or copied folder",
+            ));
+        }
         let local = Self::open_folder(&database)?;
         // The retained connection and attached write must identify the same
         // file admitted above. The transaction rereads all cards in that file.
@@ -507,6 +526,9 @@ impl SqliteStore {
             let old = super::load_json_by_id::<LoupistProfile>(tx, "main.loupist_profiles", &profile.id)?;
             if old.as_ref() != expected {
                 return Err(StoreError::Conflict("Loupist changed before registration"));
+            }
+            if registration_conflicts(tx, profile, expected.is_some())? {
+                return Err(StoreError::Conflict("Folder is already registered"));
             }
             let stored: String = tx.query_row(
                 "SELECT id FROM asset_folder.loupist_profiles WHERE (SELECT count(*) FROM asset_folder.loupist_profiles)=1", [], |row| row.get(0)
@@ -538,6 +560,29 @@ impl SqliteStore {
         }
         Ok(())
     }
+}
+
+fn registration_conflicts(
+    catalog: &Connection,
+    profile: &LoupistProfile,
+    replace_id: bool,
+) -> StoreResult<bool> {
+    let (device, inode) = root_identity_columns(profile);
+    Ok(catalog.query_row(
+        "SELECT EXISTS (
+             SELECT 1 FROM main.loupist_profiles
+             WHERE (id = ?1 AND NOT ?5)
+                OR (id <> ?1 AND (workspace_root = ?2 OR (root_device = ?3 AND root_inode = ?4)))
+         )",
+        params![
+            profile.id,
+            profile.workspace_root,
+            device,
+            inode,
+            replace_id
+        ],
+        |row| row.get(0),
+    )?)
 }
 
 /// Drops every derived Pi cache of a Loupist's Chats (all Chats when `None`),

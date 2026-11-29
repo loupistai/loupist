@@ -205,6 +205,7 @@ pub(super) async fn prepare(
         &retained,
         staging.as_ref(),
     )?;
+    corrections::stage(state, &loupist.id, scenario, staging.as_ref())?;
     scheduled::seed_programs(
         state,
         &loupist.id,
@@ -221,7 +222,15 @@ pub(super) async fn prepare(
     ))
     .await?;
     if let Some(left) = scenario.seed.learning_allowance {
-        scheduled::spend_learning_allowance(state, &loupist.id, &model.id, left)?;
+        let first = scenario
+            .sessions
+            .iter()
+            .flat_map(|session| &session.turns)
+            .filter_map(|turn| turn.scheduled.as_ref())
+            .find_map(scheduled::Fixture::learning_clock);
+        let _clock = clock::install(first)?;
+        let at = clock::scheduled_at_ms().unwrap_or_else(crate::commands::now_ms);
+        scheduled::spend_learning_allowance(state, &loupist.id, &model.id, left, at)?;
     }
     Ok(Prepared {
         loupist_id: loupist.id,

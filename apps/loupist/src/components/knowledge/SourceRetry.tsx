@@ -1,10 +1,12 @@
 import { useEffect, useRef, useState } from "react";
-import i18n, { useTranslation } from "../../i18n";
+import { useTranslation } from "../../i18n";
 import { formatNumber } from "../../i18n/format";
 import { errorMessage } from "../../lib/errors";
-import type { GraphJobView, LoupistBridge } from "../../types";
+import type { GraphJobView, KnowledgeRecordSummary, LoupistBridge, SourceProcessing } from "../../types";
 import { Button } from "../ui/button";
-import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "../ui/dialog";
+import { sourceHold, sourceHoldLine, sourceRetryOffered, stoppedSourceLine } from "../../knowledge/mapProcessing";
+import { sourceTitle } from "../../knowledge/hostSource";
+import { Disclosure } from "../ui/disclosure";
 
 /**
  * Asks the host to give one Source whose Map building stopped (`paused_budget`) one more
@@ -16,99 +18,134 @@ export function useSourceRetry(retry: () => Promise<GraphJobView>, onRetried: (j
   const [error, setError] = useState<string | null>(null);
   const live = useRef(true);
   useEffect(() => { live.current = true; return () => { live.current = false; }; }, []);
+  const sending = useRef(false);
   const run = async () => {
-    if (pending) return;
+    if (sending.current) return;
+    sending.current = true;
     setPending(true); setError(null);
     try {
       const job = await retry();
-      if (live.current) setPending(false);
-      onRetried(job);
+      if (live.current) { setPending(false); onRetried(job); }
     } catch (cause) {
       if (!live.current) return;
       setPending(false);
       setError(errorMessage(cause, t("sourceRetry.couldNotTryAgain")));
-    }
+    } finally { sending.current = false; }
   };
   return { pending, error, run };
 }
 
-export function SourceRetry({ retry, onRetried, allowance = false, readNow = false }: { retry: () => Promise<GraphJobView>; onRetried: (job: GraphJobView) => void; allowance?: boolean; readNow?: boolean }) {
+export function SourceRetry({ retry, onRetried, readNow = false }: { retry: () => Promise<GraphJobView>; onRetried: (job: GraphJobView) => void; readNow?: boolean }) {
   const { t } = useTranslation("knowledge");
   const { pending, error, run } = useSourceRetry(retry, onRetried);
   const label = readNow ? "sourceWorkspace.readNow" : "sourceRetry.tryAgain";
   return <div className="source-retry">
     <Button type="button" variant="ghost" size="xs" disabled={pending} onClick={() => void run()}>{pending ? t("sourceRetry.tryingAgain") : t(label)}</Button>
-    {allowance ? <span className="knowledge-hint">{t("sourceRetry.usesOneMoreAllowance")}</span> : null}
     {error ? <p role="alert">{error}</p> : null}
   </div>;
 }
 
-/**
- * "Continue all" on World's status line: one confirmed step that gives every Source stopped at the
- * request limit the same retry as its own Try again. The confirmation names the Sources counted when
- * it opened and the most model requests they can use (Sources × the allowance saved now); only those
- * Sources, under that allowance, run, and nothing runs without it. A Source the host's retry refuses
- * is skipped; when none can continue the dialog says so.
- */
-export function ContinueStoppedSources({ bridge, loupistId, recordIds, onContinued }: {
-  bridge: Pick<LoupistBridge, "knowledgeGraphSettingsGet" | "knowledgeGraphRetrySources">;
+type Source = KnowledgeRecordSummary;
+const stopped = (record: Source) => record.objects.map(o => o.processing).find(p => sourceRetryOffered(p))
+  ?? record.objects.map(o => o.processing).find(p => !!p?.failure || p?.status === "paused_budget");
+const identity = (r: Source) => JSON.stringify([r.recordId, r.revisionId, stopped(r)?.jobId]);
+
+export function ContinueStoppedSources({ bridge, loupistId, records, onContinued }: {
+  bridge: Pick<LoupistBridge, "knowledgeCatalog" | "knowledgeGraphSettingsGet" | "knowledgeGraphRetrySources">;
   loupistId: string;
-  recordIds: string[];
+  records: Source[];
   onContinued?: () => void;
 }) {
   const { t } = useTranslation("knowledge");
-  const [confirming, setConfirming] = useState<{ recordIds: string[]; maxLlmCalls: number } | null>(null);
+  const live = useRef(true);
+  const sending = useRef(false);
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const live = useRef(true);
+  const [report, setReport] = useState<{ continued: number; skipped: number; lines: string[] } | null>(null);
+  const [completed, setCompleted] = useState<string[]>([]);
   useEffect(() => { live.current = true; return () => { live.current = false; }; }, []);
-  const close = () => { if (!pending) { setConfirming(null); setError(null); } };
-  const open = async () => {
-    if (pending) return;
-    const counted = [...recordIds];
-    setPending(true); setError(null);
+  // A later stop of the same job can be retried after the catalog has shown it moving again.
+  useEffect(() => {
+    const current = new Set(records.filter(r => sourceRetryOffered(stopped(r))).map(identity));
+    setCompleted(previous => previous.some(key => !current.has(key)) ? previous.filter(key => current.has(key)) : previous);
+  }, [records]);
+  const eligible = records.filter(r => sourceRetryOffered(stopped(r)) && !completed.includes(identity(r))).slice(0, 1000);
+  const reason = (p?: SourceProcessing) => {
+    const hold = sourceHold(p);
+    if (hold) return sourceHoldLine(hold);
+    if (p?.error) return p.error;
+    if (p?.failure) return stoppedSourceLine({ ...p, status: p.failure.kind });
+    if (!p || p.status === "paused_budget" || sourceRetryOffered(p)) return t("sourceRetry.unknownReason");
+    const label = stoppedSourceLine(p);
+    return label === t("sourceWorkspace.sourceSaved") ? t("sourceRetry.unknownReason") : label;
+  };
+  const unavailable = records.filter(r => stopped(r) && !sourceRetryOffered(stopped(r)));
+  const run = async () => {
+    if (sending.current || !eligible.length) return;
+    sending.current = true;
+    setPending(true); setError(null); setReport(null);
+    const selected = [...eligible];
     try {
-      const view = await bridge.knowledgeGraphSettingsGet({ loupistId });
-      if (live.current) setConfirming({ recordIds: counted, maxLlmCalls: view.settings.maxLlmCalls });
+      const [view, catalog] = await Promise.all([bridge.knowledgeGraphSettingsGet({ loupistId }), bridge.knowledgeCatalog({ loupistId })]);
+      if (!live.current) return;
+      const current = new Map(catalog.sources.map(r => [r.recordId, r]));
+      const ids: string[] = [];
+      const lines: string[] = [];
+      for (const record of selected) {
+        const now = current.get(record.recordId);
+        if (!now || now.revisionId !== record.revisionId) lines.push(`${sourceTitle(record)} · ${t("sourceRetry.staleRecord")}`);
+        else if (!sourceRetryOffered(stopped(now)) || identity(record) !== identity(now)) lines.push(`${sourceTitle(record)} · ${reason(stopped(now) ?? now.objects[0]?.processing)}`);
+        else ids.push(record.recordId);
+      }
+      const result = ids.length ? await bridge.knowledgeGraphRetrySources({ loupistId, recordIds: ids, maxLlmCalls: view.settings.maxLlmCalls }) : { continued: 0, skipped: 0 };
+      if (!live.current) return;
+      // The host returns counts only. Describe current records without guessing which write succeeded.
+      if (result.skipped) {
+        const after = await bridge.knowledgeCatalog({ loupistId }).catch(() => null);
+        if (!live.current) return;
+        const byId = new Map(after?.sources.map(r => [r.recordId, r]));
+        const succeeded = new Set<string>();
+        for (const id of ids) {
+          const was = current.get(id)!;
+          const now = byId.get(id);
+          if (
+            after &&
+            now &&
+            !stopped(now) &&
+            now.objects.some(o => o.processing?.status === "queued" || o.processing?.status === "running" || o.processing?.status === "completed")
+          ) {
+            succeeded.add(id);
+            continue;
+          }
+          const explanation = !after ? t("sourceRetry.unknownReason") : !now || was.revisionId !== now.revisionId
+            ? t("sourceRetry.staleRecord") : reason(stopped(now) ?? now.objects[0]?.processing);
+          lines.push(`${sourceTitle(was)} · ${explanation}`);
+        }
+        if (succeeded.size) {
+          setCompleted(previous => [...new Set([...previous, ...selected.filter(r => succeeded.has(r.recordId)).map(identity)])]);
+        }
+      } else setCompleted(previous => [...new Set([...previous, ...selected.filter(r => ids.includes(r.recordId)).map(identity)])]);
+      setReport({ continued: result.continued, skipped: selected.length - ids.length + result.skipped, lines });
+      onContinued?.();
     } catch (cause) {
       if (live.current) setError(errorMessage(cause, t("sourceRetry.couldNotContinue")));
     } finally {
+      sending.current = false;
       if (live.current) setPending(false);
     }
   };
-  const run = async () => {
-    if (!confirming || pending) return;
-    setPending(true); setError(null);
-    try {
-      const result = await bridge.knowledgeGraphRetrySources({ loupistId, ...confirming });
-      if (!live.current) return;
-      setPending(false);
-      if (result.continued === 0) { setError(t("sourceRetry.noneContinued")); return; }
-      setConfirming(null);
-      onContinued?.();
-    } catch (cause) {
-      if (!live.current) return;
-      setPending(false);
-      setError(errorMessage(cause, t("sourceRetry.couldNotContinue")));
-    }
-  };
-  const count = confirming?.recordIds.length ?? 0;
-  const requests = count * (confirming?.maxLlmCalls ?? 0);
   return <>
-    <Button variant="link" disabled={pending && !confirming} onClick={() => void open()}>{t("sourceRetry.continueAll")}</Button>
-    {error && !confirming ? <span role="alert">{error}</span> : null}
-    <Dialog open={confirming !== null} onOpenChange={next => { if (!next) close(); }}>
-      <DialogContent size="sm" data-continue-stopped-sources>
-        <DialogHeader>
-          <DialogTitle>{t("sourceRetry.continueAllTitle", { count, formattedCount: formatNumber(count) })}</DialogTitle>
-          <DialogDescription>{t("sourceRetry.continueAllCost", { count: requests, formattedCount: formatNumber(requests) })}</DialogDescription>
-        </DialogHeader>
-        {error ? <p role="alert">{error}</p> : null}
-        <DialogFooter>
-          <Button variant="outline" disabled={pending} onClick={close}>{i18n.t("onboarding:appDialogs.cancel")}</Button>
-          <Button disabled={pending} onClick={() => void run()}>{pending ? t("sourceRetry.continuing") : t("sourceRetry.continue")}</Button>
-        </DialogFooter>
-      </DialogContent>
-    </Dialog>
+    {eligible.length > 0 && <Button variant="link" disabled={pending} onClick={event => { if (event.detail < 2) void run(); }}>
+      {t("sourceRetry.reread", { count: eligible.length, formattedCount: formatNumber(eligible.length) })}
+    </Button>}
+    {pending && <span role="status">{t("sourceRetry.continuing")}</span>}
+    {error && <span role="alert">{error}</span>}
+    {unavailable.length > 0 && <Disclosure title={t("sourceRetry.unavailable", { count: unavailable.length, formattedCount: formatNumber(unavailable.length) })}>
+      <ul>{unavailable.map(r => <li key={r.recordId}>{sourceTitle(r)} · {reason(stopped(r))}</li>)}</ul>
+    </Disclosure>}
+    {report && <div role="status">
+      <span>{t("sourceRetry.result", { continued: formatNumber(report.continued), skipped: formatNumber(report.skipped) })}</span>
+      {report.lines.length > 0 && <ul className="source-retry-results">{report.lines.map((line, i) => <li key={i}>{line}</li>)}</ul>}
+    </div>}
   </>;
 }

@@ -44,7 +44,10 @@ fn current(state: &AppState, task: &Task) -> Task {
 /// One finished run, claimed as the scheduler claims it, whose session holds
 /// the task's request as dispatch stores it. Returns the run's session.
 fn ran(state: &AppState, task: &Task) -> String {
-    let now = now_ms();
+    ran_at(state, task, now_ms())
+}
+
+fn ran_at(state: &AppState, task: &Task, now: i64) -> String {
     let (claim, ()) = state
         .store
         .scheduled_task_claim_with(&task.loupist_id, &task.id, now, true, |_| Ok(()))
@@ -128,12 +131,51 @@ fn delete(state: &AppState, task: &Task) {
 
 #[tokio::test]
 async fn a_run_leaving_the_history_takes_its_session_unless_the_user_wrote_in_it() {
+    assert_history_releases_sessions([0, 2, 4, 6], 2).await;
+}
+
+#[tokio::test]
+async fn a_clock_tie_and_backstep_follow_recorded_run_order() {
+    // The first two starts tie, so insertion order decides. The fourth start
+    // precedes the third, so the fourth is the next oldest after the tie.
+    assert_history_releases_sessions([0, 0, 4, 3], 3).await;
+}
+
+async fn assert_history_releases_sessions(early_start_offsets: [i64; 4], third_evicted: usize) {
+    use crate::scheduled_tasks::types::MAX_RUN_HISTORY;
+
     let (_directory, state, loupist) = app();
-    let fresh = task(&state, &loupist.id, TaskTarget::NewChat);
-    let sessions = (0..crate::scheduled_tasks::types::MAX_RUN_HISTORY)
-        .map(|_| ran(&state, &fresh))
+    // Keep stored start times explicit and well before the live dispatches.
+    let seed_at = 1_700_000_000_000;
+    let fresh = state
+        .store
+        .scheduled_task_create(&loupist.id, draft(TaskTarget::NewChat), seed_at - 1)
+        .unwrap();
+    let sessions = (0..MAX_RUN_HISTORY)
+        .map(|index| {
+            let offset = early_start_offsets
+                .get(index)
+                .copied()
+                .unwrap_or(index as i64 * 2);
+            ran_at(&state, &fresh, seed_at + offset)
+        })
         .collect::<Vec<_>>();
     write_in(&state, &sessions[1]);
+    // The finished reports have been read. Unread inbox priority is covered
+    // by the scheduler tests, so these runs can age out in history order.
+    let read = state
+        .store
+        .scheduled_task_runs(&loupist.id, &fresh.id)
+        .unwrap()
+        .into_iter()
+        .map(|run| run.run_id)
+        .collect::<Vec<_>>();
+    let read_at = seed_at + MAX_RUN_HISTORY as i64 * 2;
+    assert!(read_at < now_ms());
+    state
+        .store
+        .inbox_mark_read(&loupist.id, &read, read_at)
+        .unwrap();
 
     // The 51st run pushes the oldest out of the history, and its session with it.
     run_now(&state, &fresh).await;
@@ -146,15 +188,27 @@ async fn a_run_leaving_the_history_takes_its_session_unless_the_user_wrote_in_it
     assert_eq!(history.len(), 50);
 
     // The next one pushes out a run whose session the user wrote in: that is
-    // their research now. The one after takes the next session as before.
+    // their research now. The one after takes the next-oldest session.
     run_now(&state, &fresh).await;
+    assert!(state
+        .store
+        .scheduled_task_runs(&loupist.id, &fresh.id)
+        .unwrap()
+        .iter()
+        .all(|run| run.thread_id.as_deref() != Some(sessions[1].as_str())));
     assert!(exists(&state, &sessions[1]));
     let listed = state.store.get_chat(&sessions[1]).unwrap().unwrap();
     assert!(!chat_dto(&listed).unwrap().hide_from_recent);
     run_now(&state, &fresh).await;
     assert!(exists(&state, &sessions[1]));
-    assert!(!exists(&state, &sessions[2]));
-    assert!(sessions[3..].iter().all(|thread| exists(&state, thread)));
+    for (index, thread) in sessions.iter().enumerate().skip(2) {
+        assert_eq!(
+            exists(&state, thread),
+            index != third_evicted,
+            "seed session {}",
+            index + 1
+        );
+    }
 }
 
 #[tokio::test]

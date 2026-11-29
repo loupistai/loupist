@@ -357,3 +357,8 @@ article[data-source-id][tabindex="-1"]:focus { outline: none; }
   align-items: center;
   gap: var(--gg-space-2);
 }
+
+.anchor-entities { display: grid; gap: var(--gg-space-2); min-width: 0; }
+.anchor-row { display: flex; gap: var(--gg-space-2); align-items: baseline; }
+.anchor-row > details { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.anchor-row > button { flex-shrink: 0; }

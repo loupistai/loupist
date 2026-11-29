@@ -44,6 +44,7 @@ use crate::knowledge::model::{
 };
 use crate::knowledge::numbers::FigurePassage;
 use crate::knowledge::world_episodes::{EndBasis, ReferenceBasis};
+use crate::knowledge::world_figures::{self, MAX_FACTS_PER_CALL};
 
 const ENTITY_TYPE_DESCRIPTION: &str = "A specific, identifiable entity that does not fit any of the other listed types. Must still be a concrete, meaningful thing — specific enough to be uniquely identifiable. GOOD: a named entity not covered by the other types. BAD: \"luck\", \"ideas\", \"tomorrow\", \"things\", \"them\", \"everybody\", \"a sense of wonder\", \"great times\". When in doubt, do not extract the entity.";
 const NODE_DEDUP_CANDIDATE_LIMIT: usize = 15;
@@ -121,11 +122,14 @@ pub(crate) struct Edge {
     pub assertions: AssertionSources,
     pub ending: Option<Ending>,
     pub conflicts: Vec<String>,
+    /// The structure the figure stage kept for a new fact (design 9.8).
+    pub figure: Option<crate::knowledge::world_figures::Figure>,
 }
 
 impl Edge {
-    pub(crate) fn publication(&self) -> Option<&Time> {
-        self.assertions.publication()
+    pub(crate) fn publication(&self) -> Option<Time> {
+        self.assertions
+            .first_publication(self.assertions.publication().cloned(), None)
     }
 
     fn observe(&mut self, new: &Self) {
@@ -546,12 +550,11 @@ pub(crate) fn add_episode(input: Input<'_>, bridge: &mut Bridge<'_>) -> StopResu
             edge.source != edge.target
         }
     });
-    let figures = {
-        let chunk = FigurePassage::new(&run.episode.content);
-        let mut passages: Vec<&dyn Passage> = vec![&chunk];
-        passages.extend(run.source);
-        drop_mismatched_figures(&run.edges, &mut extracted_edges, &passages)
-    };
+    let chunk_text = run.episode.content.clone();
+    let chunk = FigurePassage::new(&chunk_text);
+    let mut passages: Vec<&dyn Passage> = vec![&chunk];
+    passages.extend(run.source);
+    let mut figures = drop_mismatched_figures(&run.edges, &mut extracted_edges, &passages);
     let decisions = run.plan_edge_resolution(&mut extracted_edges)?;
     let attributes = run.plan_attributes(&resolved);
     let mut calls = Vec::new();
@@ -561,11 +564,12 @@ pub(crate) fn add_episode(input: Input<'_>, bridge: &mut Bridge<'_>) -> StopResu
     calls.extend(attributes.iter().map(|batch| batch.call.call()));
     let mut replies = run.bridge.llm_many(calls).into_iter();
     let (resolved_edges, invalidated, new_edges) = match decisions {
-        Some(plan) => run.apply_edge_resolution(plan, &mut replies)?,
+        Some(plan) => run.apply_edge_resolution(plan, &mut replies, &passages, &mut figures)?,
         None => (Vec::new(), Vec::new(), Vec::new()),
     };
     run.apply_attributes(attributes, &mut replies)?;
     run.summaries(&resolved, &new_edges)?;
+    run.structure_figures(&new_edges)?;
     Ok(Output {
         nodes: resolved
             .iter()
@@ -1357,6 +1361,7 @@ impl Run<'_, '_> {
                 assertions: AssertionSources::default(),
                 ending: None,
                 conflicts: Vec::new(),
+                figure: None,
             };
             self.set_initial_assertion(&mut edge);
             out.push(self.push_edge(edge));
@@ -1481,7 +1486,12 @@ impl Run<'_, '_> {
         let plan = self.plan_decisions(extracted, related_lists, other_lists);
         let calls = plan.batches.iter().map(|batch| batch.call.call()).collect();
         let mut replies = self.bridge.llm_many(calls).into_iter();
-        let (resolved, changed, new) = self.apply_edge_resolution(plan, &mut replies)?;
+        let chunk_text = self.episode.content.clone();
+        let chunk = FigurePassage::new(&chunk_text);
+        let mut passages: Vec<&dyn Passage> = vec![&chunk];
+        passages.extend(self.source);
+        let (resolved, changed, new) =
+            self.apply_edge_resolution(plan, &mut replies, &passages, &mut FigureDrops::default())?;
         let invalidated = changed
             .into_iter()
             .filter(|index| self.edges[*index].invalid_at.is_some())
@@ -1623,6 +1633,8 @@ impl Run<'_, '_> {
         &mut self,
         plan: EdgePlan,
         replies: &mut impl Iterator<Item = StopResult<Value>>,
+        passages: &[&dyn Passage],
+        figures: &mut FigureDrops,
     ) -> StopResult<(Vec<usize>, Vec<usize>, Vec<usize>)> {
         let EdgePlan {
             extracted,
@@ -1700,6 +1712,16 @@ impl Run<'_, '_> {
             if resolved != *index {
                 let incoming = self.edges[*index].clone();
                 let edge = &mut self.edges[resolved];
+                // A proposed duplicate can name a different measured fact.
+                // Check the fact that would receive this Source before changing
+                // its witnesses, projection day, or resolver links.
+                if incoming.fact != edge.fact {
+                    let check = figure_check::check_in(&edge.fact, passages);
+                    if check.verdict == FigureVerdict::Differs {
+                        figures.note(&edge.fact, &check);
+                        continue;
+                    }
+                }
                 edge.observe(&incoming);
                 if !edge.episodes.contains(&self.episode.key) {
                     edge.episodes.push(self.episode.key.clone());
@@ -1941,7 +1963,7 @@ impl Run<'_, '_> {
                 edge.expired_at = if edge
                     .invalid_at
                     .as_ref()
-                    .is_some_and(|end| end.at_or_before(&at))
+                    .is_some_and(|end| end.end_reached(&at))
                 {
                     edge.expired_at.take().or_else(|| Some(at.clone()))
                 } else {
@@ -2017,6 +2039,64 @@ impl Run<'_, '_> {
     }
 
     /// Summaries for the resolved nodes, then their name embeddings.
+    /// The figure stage (design 9.8), last so it spends only what the other
+    /// stages left of the Source's allowance: one call each
+    /// [`MAX_FACTS_PER_CALL`] new facts that state a figure. A call past the
+    /// allowance is not sent, and a reply that does not read keeps its facts
+    /// unstructured; the host keeps a structure only as [`world_figures::keep`] says.
+    fn structure_figures(&mut self, new_edges: &[usize]) -> StopResult<()> {
+        let facts: Vec<usize> = new_edges
+            .iter()
+            .copied()
+            .filter(|index| world_figures::states_figure(&self.edges[*index].fact))
+            .collect();
+        let batches: Vec<&[usize]> = facts.chunks(MAX_FACTS_PER_CALL).collect();
+        let schema_py = schema::figure_batch();
+        let calls = batches
+            .iter()
+            .map(|batch| LlmCall {
+                stage: "figures",
+                messages: prompts::structure_figures(
+                    &self.episode.content,
+                    &Py::List(
+                        batch
+                            .iter()
+                            .enumerate()
+                            .map(|(position, index)| {
+                                Py::dict([
+                                    ("index", Py::Int(position as i64)),
+                                    ("fact", Py::str(self.edges[*index].fact.as_str())),
+                                ])
+                            })
+                            .collect(),
+                    ),
+                ),
+                schema: Some(&schema_py),
+                max_tokens: DEFAULT_MAX_TOKENS,
+                small: false,
+                attribute_extraction: false,
+            })
+            .collect();
+        let mut unread = false;
+        for (batch, reply) in batches.iter().zip(self.bridge.llm_many(calls)) {
+            let reply = match reply {
+                Ok(reply) => reply,
+                Err(Stop::BudgetExceeded(_) | Stop::Invalid(_) | Stop::ModelOutput(_)) => {
+                    unread = true;
+                    continue;
+                }
+                // A call after an unreadable one is not sent.
+                Err(Stop::NotSent) if unread => continue,
+                Err(stop) => return Err(stop),
+            };
+            for proposal in schema::parse_figure_batch(&reply, batch.len()) {
+                let edge = &mut self.edges[batch[proposal.index]];
+                edge.figure = world_figures::keep(&edge.fact, &self.episode.content, &proposal);
+            }
+        }
+        Ok(())
+    }
+
     fn summaries(&mut self, nodes: &[usize], new_edges: &[usize]) -> StopResult<()> {
         let mut by_node: HashMap<String, Vec<usize>> = HashMap::new();
         for index in new_edges {
@@ -2484,5 +2564,9 @@ impl<'a, 'b> Harness<'a, 'b> {
         new_edges: &[usize],
     ) -> StopResult<()> {
         self.run.attributes_and_summaries(nodes, new_edges)
+    }
+
+    pub(super) fn structure_figures(&mut self, new_edges: &[usize]) -> StopResult<()> {
+        self.run.structure_figures(new_edges)
     }
 }

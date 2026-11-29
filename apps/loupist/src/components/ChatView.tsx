@@ -47,6 +47,12 @@ import { retainedEvidenceFor } from "../chat/links";
 import { OpenProvider, useOpenLayer, type OpenLayer } from "./navigation/Open";
 
 const NO_CHIPS: ComposerChip[] = [];
+
+function remainingDraftPrompt(current: string, submitted: string): string {
+  if (current.trim() === submitted.trim()) return "";
+  if (submitted && current.startsWith(submitted)) return current.slice(submitted.length).trimStart();
+  return current;
+}
 /** Keeps the list the answers already hold when a reload returns the same Skills, so no answer redraws. */
 const sameOptions = <T extends ComposerOption,>(current: T[], next: T[]) =>
   current.length === next.length && current.every((option, index) => option.id === next[index]!.id && option.name === next[index]!.name && option.description === next[index]!.description && option.source === next[index]!.source)
@@ -56,6 +62,9 @@ import type { RecoveredChatRun } from "../chat/loupistRunRegistry";
 import { usePendingSaves, withPendingSaves, type PendingSaves } from "../chat/pendingSaves";
 import { focusComposerAtEnd } from "./chat/focusComposer";
 import { ChatComposer } from "./chat/ChatComposer";
+import { DeepResearchHeader } from "./chat/DeepResearchControls";
+import { DEEP_RESEARCH_SKILL_ID, deepResearchAvailability, deepResearchContinueText, deepResearchMinutes, limitMinutes, selectsDeepResearch, type DeepResearchRequest, type DeepResearchSend } from "./chat/deepResearch";
+import { actionLabel, isActionItem } from "../chat/runStatus";
 import type { ComposerOption, ComposerSkill } from "./chat/ComposerAssist";
 import { ChatConversation } from "./chat/ChatConversation";
 import { ChatSetAsideProvider, declinedSensitiveMemory } from "../chat/chatSetAside";
@@ -140,7 +149,7 @@ type Props = {
   modelSelection: ModelRunSelection;
   modelSetupMessage?: string;
   skillPreferences?: Record<string, { enabled: boolean }>;
-  memoryDefaults?: { use_memory: boolean; update_memory: boolean; thinking_level?: string | null; run_options?: Record<string, string> };
+  memoryDefaults?: { use_memory: boolean; update_memory: boolean; thinking_level?: string | null; run_options?: Record<string, string>; deep_research_minutes?: number };
   configurationReady?: boolean;
   configurationError?: string;
   /** Opens Settings › Models & providers, optionally on a connect sheet (a Chat error's account action). */
@@ -249,6 +258,8 @@ export function ChatView({
   const visibleDraft = useRef(draft);
   visibleDraft.current = draft;
   const [prompt, setLocalPrompt] = useState(() => initialPrompt ?? "");
+  const promptRef = useRef(prompt);
+  promptRef.current = prompt;
   const setPrompt = useCallback((nextPrompt: string) => {
     setLocalPrompt(nextPrompt);
     onDraftChange?.(nextPrompt);
@@ -257,7 +268,9 @@ export function ChatView({
   const [privateChat, setPrivateChat] = useState(false);
   const { userSkills, customConnections } = useExtensionAvailability();
   const [skillCatalog, setComposerSkills] = useState<ComposerSkill[]>([]);
+  const [composerSkillsLoaded, setComposerSkillsLoaded] = useState(false);
   const composerSkills = useMemo(() => skillCatalog.filter(skill => visibleSkill(skill, userSkills)), [skillCatalog, userSkills]);
+  const deepSkillEnabled = composerSkills.some((skill) => skill.id === DEEP_RESEARCH_SKILL_ID);
   const [composerPlugins, setComposerPlugins] = useState<
     ComposerOption[]
   >([]);
@@ -577,6 +590,7 @@ export function ChatView({
             .filter((skill) => skill.enabled && !skill.shadowed && !skill.error)
             .map(({ id, name, description, source }) => ({ id, name, description, source })),
         ));
+        setComposerSkillsLoaded(true);
         const entriesById = new Map(
           marketplace.catalog.entries.map((entry) => [entry.id, entry]),
         );
@@ -600,6 +614,7 @@ export function ChatView({
         if (cancelled) return;
         setComposerSkills([]);
         setComposerPlugins([]);
+        setComposerSkillsLoaded(true);
       });
     return () => {
       cancelled = true;
@@ -618,6 +633,10 @@ export function ChatView({
   }, [draftSession]);
 
   const dispatchSubmission = useCallback(async (threadId: string, item: QueuedChatMessage) => {
+    if (navigator.onLine === false) {
+      setQueueHoldByThread((current) => ({ ...current, [threadId]: t("chatError.waitingOffline") }));
+      return;
+    }
     const modelAvailable = visibleCatalogModels(modelCatalog).some(
       (model) => (!item.modelProfileId || model.id === item.modelProfileId) && model.credential_source !== "missing",
     );
@@ -632,10 +651,11 @@ export function ChatView({
     setQueueHoldByThread((current) => ({ ...current, [threadId]: null }));
     if (item.modelProfileId) onModelUsed({ model_profile_id: item.modelProfileId, thinking_level: item.thinkingLevel, run_options: item.runOptions });
     const receipt = await submit(threadId, item.text, item.privateChat,
-      item.modelProfileId, item.thinkingLevel, item.runOptions, item.files, item.pins, item.selectedArtifact, item.asOf);
+      item.modelProfileId, item.thinkingLevel, item.runOptions, item.files, item.pins, item.selectedArtifact, item.asOf, item.deepResearch, item.replaceLastExchange);
     admitting.current.delete(item.id);
     if (receipt.accepted) {
       updateQueued(threadId, (items) => items.filter((entry) => entry.id !== item.id));
+      if (item.replaceLastExchange && shownThreadId.current === threadId) focusComposerOnceGone();
     } else if (receipt.code === "memory_busy") {
       if (!draftSession.getSnapshot().queued[threadId]?.length) return;
       setQueueHoldByThread((current) => ({ ...current, [threadId]: MEMORY_BUSY }));
@@ -653,6 +673,11 @@ export function ChatView({
       setQueueHoldByThread((current) => ({ ...current, [threadId]: reason }));
     }
   }, [modelCatalog, workspaceAvailable, onModelUsed, setQueueHoldByThread, submit, updateQueued, onWaitForMemory, loupist.id, draftSession, chat]);
+  // Creating a session commits the new Chat before this awaited send resumes.
+  // The closure above would still submit on the draft, so the session on screen
+  // would keep only the saved question and never its research clock.
+  const dispatchSubmissionRef = useRef(dispatchSubmission);
+  dispatchSubmissionRef.current = dispatchSubmission;
 
   useEffect(() => {
     if (!pendingSubmission || activeThread?.id !== pendingSubmission.threadId || isRunning) return;
@@ -673,9 +698,10 @@ export function ChatView({
     updateMemory: !privateChat,
   // eslint-disable-next-line react-hooks/exhaustive-deps -- run options compare by value
   }), [requestProfile, requestLevel, requestOptionsKey, privateChat]);
-  const captureSubmission = (text: string, files: FileUIPart[], asOf: string | null | undefined = draft?.asOf): QueuedChatMessage => ({
+  const captureSubmission = (text: string, files: FileUIPart[], asOf: string | null | undefined = draft?.asOf, deepResearch?: DeepResearchSend): QueuedChatMessage => ({
     id: crypto.randomUUID(), text, createdAt: new Date().toISOString(),
     ...(asOf ? { asOf } : {}),
+    ...(deepResearch ? { deepResearch } : {}),
     privateChat, modelProfileId: requestProfile, thinkingLevel: requestLevel, runOptions: { ...requestOptions },
     files: files.map((file) => ({ ...file })), pins: chatPins(knowledgePins),
     selectedArtifact: selectedArtifact && { artifact_id: selectedArtifact.artifact_id, revision: selectedArtifact.revision },
@@ -690,25 +716,37 @@ export function ChatView({
     // PromptInput owns consuming just the submitted file IDs after conversion.
     if (selectedArtifact) onConsumeSelectedArtifact?.(selectedArtifact, threadId);
     onConsumeKnowledgePins?.(knowledgePins);
-    if (!draft || draft.prompt.trim() === submittedText.trim()) {
-      if (visibleDraft.current === draft) setPrompt("");
-      else onDraftChange?.("");
+    if (!draft) {
+      const remaining = remainingDraftPrompt(promptRef.current, submittedText);
+      if (remaining !== promptRef.current) setPrompt(remaining);
+      return;
+    }
+    const currentPrompt = onDraftChange ? draft.prompt : promptRef.current;
+    const remaining = remainingDraftPrompt(currentPrompt, submittedText);
+    if (remaining !== currentPrompt) {
+      if (onDraftChange) draft.prompt = remaining;
+      if (visibleDraft.current === draft) setLocalPrompt(remaining);
+      onDraftChange?.(remaining);
     }
   };
   const storeComposerModel = async (threadId: string, model?: ComposerModelForSend) => {
     try {
       await onStoreComposerModel?.(threadId, model);
+      setConfigurationReadError(null);
       return true;
     } catch (cause) {
       setConfigurationReadError(errorMessage(cause, t("chatView.couldNotReadConfigurationBeforeSending")));
       return false;
     }
   };
-  const enqueueFollowUp = async (submittedText = prompt, files: FileUIPart[] = [], draftText?: string) => {
+  const enqueueFollowUp = async (submittedText = prompt, files: FileUIPart[] = [], draftText?: string, deepResearch?: DeepResearchRequest, submittedChips?: readonly ComposerChip[]): Promise<boolean> => {
+    if (activeThread?.home && deepResearch && deepSkillEnabled) {
+      return send(submittedText, files, { draftText, submittedChips, deepResearch: { kind: "request", request: deepResearch } });
+    }
     const text = withArtifactRange(submittedText);
     if (!isRunning || (!text && !files.length) || !activeThread?.id || !selectedModelAvailable || !workspaceAvailable) return false;
     const threadId = activeThread.id;
-    const item = captureSubmission(text, files);
+    const item = captureSubmission(text, files, draft?.asOf, deepResearch && { kind: "request", request: deepResearch });
     if (onStoreComposerModel && !await storeComposerModel(threadId)) return false;
     // File conversion can finish after this response's completion was observed.
     draftSession.update((current) => ({
@@ -725,15 +763,25 @@ export function ChatView({
    * `bare`: a request another surface wrote (a Learn entry point). It carries none of the composer's
    * pins, chart, as-of date or edit, never joins a running reply, and leaves the composer as it is.
    */
-  const send = async (submittedPrompt?: string, files: FileUIPart[] = [], options?: { draftText?: string; preserveDraft?: boolean; asOf?: string | null; bare?: boolean }) => {
+  const send = async (submittedPrompt?: string, files: FileUIPart[] = [], options?: { draftText?: string; submittedChips?: readonly ComposerChip[]; preserveDraft?: boolean; asOf?: string | null; bare?: boolean; deepResearch?: DeepResearchSend; replaceLastExchange?: QueuedChatMessage["replaceLastExchange"] }): Promise<boolean> => {
     const bare = Boolean(options?.bare);
-    const text = bare ? (submittedPrompt ?? "").trim() : withArtifactRange(submittedPrompt ?? prompt);
+    const retry = options?.replaceLastExchange;
+    const text = bare || retry ? (submittedPrompt ?? "").trim() : withArtifactRange(submittedPrompt ?? prompt);
     if ((!text && files.length === 0) || !workspaceAvailable) return false;
+    const promoteBotDeep = Boolean(
+      activeThread?.home &&
+      !bare &&
+      !retry &&
+      deepSkillEnabled &&
+      (options?.deepResearch?.kind === "request" || selectsDeepResearch(text)),
+    );
     // Guidance joins the reply in progress, which keeps its own model; anything else needs one.
-    if (!isRunning && !selectedModelAvailable) return false;
-    if (isRunning && bare) return false;
-    if (isRunning) {
-      if (saving || selectedArtifact || knowledgePins.length > 0 || files.length > 0) return enqueueFollowUp(text, files, options?.draftText);
+    if ((!isRunning || promoteBotDeep) && !selectedModelAvailable) return false;
+    if (isRunning && (bare || retry)) return false;
+    if (isRunning && !promoteBotDeep) {
+      // A deep research message is a request of its own, never guidance for the reply in progress.
+      const deep = options?.deepResearch?.kind === "request" ? options.deepResearch.request : undefined;
+      if (saving || selectedArtifact || knowledgePins.length > 0 || files.length > 0 || deep) return enqueueFollowUp(text, files, options?.draftText, deep);
       if (!text || !activeThread?.id || isEmptyChatThreadId(activeThread.id)) return false;
       const receipt = await steer(text);
       if (receipt) {
@@ -744,7 +792,7 @@ export function ChatView({
       }
       return Boolean(receipt);
     }
-    if (!bare && editing && activeThread?.id === editing.threadId) {
+    if (!bare && !retry && !promoteBotDeep && editing && activeThread?.id === editing.threadId) {
       try {
         replaceThread(await bridge.chatBranch({ loupist_id: loupist.id, thread_id: editing.threadId, message_id: editing.messageId, position: editing.position, content: editing.content }));
       } catch (cause) {
@@ -756,7 +804,12 @@ export function ChatView({
     }
     // Freeze settings and evidence before the asynchronous Chat creation.
     // Retry repeats the failed request's own as-of date (null: none).
-    const item = captureSubmission(text, files, bare ? null : options?.asOf === undefined ? draft?.asOf : options.asOf);
+    const originDraft = draft;
+    const originThreadId = activeThread?.id;
+    const submittedDraftText = options?.draftText ?? submittedPrompt ?? prompt;
+    const submittedChips = options?.submittedChips ? [...options.submittedChips] : [];
+    const item = captureSubmission(text, files, bare ? null : options?.asOf === undefined ? draft?.asOf : options.asOf, options?.deepResearch);
+    if (retry) item.replaceLastExchange = retry;
     if (bare) { item.pins = []; delete item.selectedArtifact; }
     const memoryChoice = { ...memoryChoices.current };
     let composerModel: ComposerModelForSend | undefined;
@@ -778,8 +831,9 @@ export function ChatView({
       }
     }
     if (modelNotice) onAcknowledgeModelNotice?.(modelNotice.id);
-    let targetThread = activeThread && !isEmptyChatThreadId(activeThread.id) ? activeThread : undefined;
+    let targetThread = !promoteBotDeep && activeThread && !isEmptyChatThreadId(activeThread.id) ? activeThread : undefined;
     if (!targetThread) {
+      if (retry) return false;
       if (creatingThread.current) return false;
       creatingThread.current = true;
       promotingDraft.current = activeThread && isEmptyChatThreadId(activeThread.id) ? new Set(threads.map((thread) => thread.id)) : null;
@@ -797,17 +851,35 @@ export function ChatView({
     }
     if (!targetThread) return false;
     if (onStoreComposerModel && !await storeComposerModel(targetThread.id, composerModel)) return false;
-    updateQueued(targetThread.id, (items) => [...items, item]);
-    if (!options?.preserveDraft && !bare) consumeComposer(options?.draftText ?? submittedPrompt ?? prompt, targetThread.id);
+    if (retry && draftSession.getSnapshot().queued[targetThread.id]?.some((entry) =>
+      entry.replaceLastExchange?.assistant_message_id === retry.assistant_message_id,
+    )) return true;
+    updateQueued(targetThread.id, (items) => retry ? [item, ...items] : [...items, item]);
+    if (!options?.preserveDraft && !bare) {
+      if (promoteBotDeep && originDraft) {
+        const currentPrompt = onDraftChange ? originDraft.prompt : promptRef.current;
+        const remainingPrompt = remainingDraftPrompt(currentPrompt, submittedDraftText);
+        const remainingChips = (originDraft.chips ?? []).filter((chip) => !submittedChips.includes(chip));
+        if (onDraftChange) originDraft.prompt = remainingPrompt;
+        originDraft.chips = remainingChips;
+        if (selectedArtifact) onConsumeSelectedArtifact?.(selectedArtifact, originThreadId);
+        onConsumeKnowledgePins?.(knowledgePins);
+        if (visibleDraft.current === originDraft) setLocalPrompt(remainingPrompt);
+        onDraftChange?.(remainingPrompt);
+        onChipsChange?.(remainingChips);
+      } else {
+        consumeComposer(submittedDraftText, targetThread.id);
+      }
+    }
     if (draftSession.getSnapshot().holds[targetThread.id] === MEMORY_BUSY) return true;
-    if (!online) {
+    if (navigator.onLine === false) {
       // Offline (X11): the message waits in the queue and is sent when the connection returns.
       const threadId = targetThread.id;
       setQueueHoldByThread((current) => ({ ...current, [threadId]: t("chatError.waitingOffline") }));
       return true;
     }
-    if (activeThread?.id !== targetThread.id) setPendingSubmission({ threadId: targetThread.id, item });
-    else void dispatchSubmission(targetThread.id, item);
+    if (shownThreadId.current !== targetThread.id) setPendingSubmission({ threadId: targetThread.id, item });
+    else void dispatchSubmissionRef.current(targetThread.id, item);
     return true;
   };
 
@@ -820,6 +892,19 @@ export function ChatView({
     sentRequest.current = pendingSend.id;
     void send(pendingSend.text, [], { bare: true }).finally(() => onPendingSendDone?.(pendingSend.id));
   });
+
+  /** Continue an unfinished deep research reply: the host composes the message, the Skill and the limit. */
+  const continueDeepResearch = () => { void send(deepResearchContinueText(), [], { bare: true, deepResearch: { kind: "continue" } }); };
+  const deepAvailability = deepResearchAvailability({ accountConnected: !noAccount });
+  // The running reply's deep research clock, from its `turn_budget` event, with its current step.
+  const deepBudget = isRunning && lastMessage?.role === "assistant" && lastMessage.status === "streaming" ? lastMessage.turn_budget : undefined;
+  const deepStep = deepBudget ? lastMessage?.progress?.items.filter(isActionItem).at(-1) : undefined;
+  const deepWaiting = Boolean(
+    deepBudget && (
+      lastMessage?.progress?.questions?.some((question) => question.state === "waiting") ||
+      lastMessage?.progress?.approvals?.some((approval) => approval.state === "waiting")
+    ),
+  );
 
   /** Try again repeats a link action or resends the user's request with current settings. */
   const retryFailed = () => {
@@ -837,25 +922,18 @@ export function ChatView({
       return;
     }
     if (!selectedModelAvailable) return;
-    const originThread = activeThread?.id;
-    const originDraft = draft;
     void (async () => {
       const replay = await retryLast();
-      if (!replay || !originThread) return;
-      focusComposerOnceGone();
-      const restore = () => {
-        if (originDraft) {
-          originDraft.prompt = replay.prompt;
-          originDraft.files = replay.files.map((file, index) => ({ ...file, id: `retry-${index}` }));
-        }
-        if (activeThread?.id === originThread) setPrompt(replay.prompt);
-      };
-      if (replay.detached || activeThread?.id !== originThread) {
-        restore();
-        return;
-      }
-      const started = await send(replay.prompt, replay.files, { preserveDraft: true, asOf: replay.asOf ?? null });
-      if (!started) restore();
+      if (!replay) return;
+      const replayDeep: DeepResearchSend | undefined = deepSkillEnabled && selectsDeepResearch(replay.prompt) && replay.deepLimitMs
+        ? { kind: "request", request: { minutes: deepResearchMinutes(limitMinutes(replay.deepLimitMs)) } }
+        : undefined;
+      await send(replay.prompt, replay.files, {
+        preserveDraft: true,
+        asOf: replay.asOf ?? null,
+        replaceLastExchange: replay.replaceLastExchange,
+        ...(replayDeep ? { deepResearch: replayDeep } : {}),
+      });
     })();
   };
   // W17.5: a retired model (model_gone) is retried once with the default model by Rust within the same
@@ -1041,10 +1119,12 @@ export function ChatView({
     providerLabel={providerLabel}
     retryAttempt={retryAttempt}
     onProviderAction={providerAction}
-    onRetry={() => retryFailed()}
+    onRetry={retryFailed}
     composerChoices={composerChoices}
     researchSessions={activeThread?.home ? threads : undefined}
     runningLinks={activeThread?.home ? runningLinks : undefined}
+    onDeepContinue={activeThread?.home ? undefined : continueDeepResearch}
+    deepContinueBlocked={deepAvailability.available ? undefined : deepAvailability.reason}
   /></ChatSetAsideProvider></ArtifactReadLinksProvider></WorkspaceFileProvider></ChatExecutionProvider>;
 
   return (
@@ -1066,6 +1146,9 @@ export function ChatView({
             </div>
           </div>
         </header> : null}
+        {deepBudget ? <DeepResearchHeader budget={deepBudget} stopping={localIsStopping} waiting={deepWaiting} onStop={abortActiveRun}>
+          {deepStep ? <p className="deep-research-header-step">{actionLabel(deepStep)}</p> : null}
+        </DeepResearchHeader> : null}
         <div className="chat-body">
         <div className="chat-reading-pane">
         <ChatWorkingContext
@@ -1097,7 +1180,12 @@ export function ChatView({
             }
             onEdit={(id, text) =>
               updateQueued(activeThread.id, (items) =>
-                items.map((item) => (item.id === id ? { ...item, text } : item)),
+                items.map((item) => {
+                  if (item.id !== id || item.text === text) return item;
+                  const edited = { ...item, text };
+                  delete edited.replaceLastExchange;
+                  return edited;
+                }),
               )
             }
             onMove={(id, offset) =>
@@ -1182,8 +1270,9 @@ export function ChatView({
           modelIsDefault={modelIsDefault}
           noAccount={noAccount}
           onChooseDefault={chooseDefault}
-          onSend={(next, files, draftText) => send(next, files, { draftText })}
+          onSend={(next, files, draftText, deepResearch, submittedChips) => send(next, files, { draftText, submittedChips, ...(deepResearch ? { deepResearch: { kind: "request", request: deepResearch } } : {}) })}
           onFollowUp={enqueueFollowUp}
+          deepResearchDefaultMinutes={memoryDefaults?.deep_research_minutes}
           onAbort={abortActiveRun}
           onOpenModelSettings={onOpenModelSettings ? (noAccount ? connectAccount : openModelSettings) : undefined}
           onOpenUsage={openUsage}
@@ -1193,6 +1282,9 @@ export function ChatView({
           incomingFiles={incomingFiles?.composerKey === composerKey ? incomingFiles : undefined}
           onIncomingFilesTaken={takeIncomingFiles}
           layerOpen={activitySheet.open && activitySheet.placement === "overlay"}
+          skillsLoaded={composerSkillsLoaded}
+          showDeepToggle={Boolean(!activeThread?.home && messages.length === 0)}
+          blockedSendReason={configurationError}
         />
         </div>
         </div>

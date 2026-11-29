@@ -6,7 +6,7 @@ import { ChatStatusPill, type ChatRunStatus } from "./ChatStatusPill";
 const start = Date.UTC(2026, 9, 31, 9, 0, 0);
 const streaming: ChatMessage = {
   id: "answer", role: "assistant", content: "Hanul's revenue grew", created_at: new Date(start).toISOString(), status: "streaming", phase: "tool",
-  progress: { startedAtMs: start, items: [{ id: "compare", kind: "tool", category: "compute", operation: "calculate", action: "Compared utilization", running: "Comparing utilization", status: "running", target: null, href: null, startedAtMs: 0, finishedAtMs: null }], finishedAtMs: null },
+  progress: { startedAtMs: start, items: [{ id: "compare", kind: "tool", toolName: "calculate", category: "compute", operation: "calculate", action: "Compared utilization", running: "Comparing utilization", status: "running", target: null, href: null, startedAtMs: 0, finishedAtMs: null }], finishedAtMs: null },
 };
 
 /** A laid-out thread that opens at the end and lets the reader scroll away. */
@@ -47,12 +47,12 @@ it("stays hidden while the end of the thread is in view", () => {
 it("shows the live label and clock with Jump to latest once the end is out of view; Stop stays in the composer", () => {
   const { container, scrollAway } = renderPill(streaming, { running: true });
   scrollAway();
-  expect(container.querySelector(".chat-status-pill-label")).toHaveTextContent("Comparing utilization · 0:42");
+  expect(container.querySelector(".chat-status-pill-label")).toHaveTextContent("Calculating · 0:42");
   expect(container.querySelector(".chat-status-pill")).not.toHaveTextContent("Working");
   expect(screen.queryByRole("button", { name: "Stop" })).toBeNull();
   expect(screen.getByRole("button", { name: "Jump to latest" })).toBeVisible();
   act(() => { vi.advanceTimersByTime(15_000); });
-  expect(container.querySelector(".chat-status-pill-label")).toHaveTextContent("Comparing utilization · 0:57");
+  expect(container.querySelector(".chat-status-pill-label")).toHaveTextContent("Calculating · 0:57");
   // The turn's footer is the one live region; the pill is quiet.
   expect(screen.queryByRole("status")).toBeNull();
 });
@@ -101,4 +101,58 @@ it("offers only Jump to latest when nothing runs", () => {
   scrollAway();
   expect(screen.getByRole("button", { name: "Jump to latest" })).toBeVisible();
   expect(container.querySelector(".chat-status-pill-label")).toBeNull();
+});
+
+describe("what is new below", () => {
+  const content = (message: ChatMessage | undefined) => <Conversation aria-label="Conversation" footer={<ChatStatusPill message={message} run={{ running: message?.status === "streaming" }} />}><ConversationContent>Thread</ConversationContent></Conversation>;
+  const label = (container: HTMLElement) => container.querySelector(".chat-status-pill-label");
+  const done: ChatMessage = { ...streaming, status: undefined, phase: undefined, content: "Hanul's revenue grew 11%.", progress: { ...streaming.progress!, finishedAtMs: start + 40_000 } };
+
+  it("says the answer is ready when the reply finished while the reader was away", () => {
+    const { container, scrollAway, rerender } = renderPill(streaming, { running: true });
+    scrollAway();
+    // The reply takes the store's id when it ends.
+    rerender(content({ ...done, id: "stored-answer" }));
+    expect(label(container)).toHaveTextContent("Answer ready");
+    expect(container.querySelector(".chat-status-pill")).toHaveAttribute("data-phase", "done");
+    expect(screen.getByRole("button", { name: "Jump to latest" })).toBeVisible();
+  });
+
+  it("says how a watched reply ended: saving, stopped, or failed", () => {
+    const { container, scrollAway, rerender } = renderPill(streaming, { running: true });
+    scrollAway();
+    rerender(content({ ...streaming, memorySaving: { run_id: "run", waiting_for_other_chat: true } }));
+    expect(label(container)).toHaveTextContent("Saving to Memory");
+    rerender(content({ ...done, status: "aborted" }));
+    expect(label(container)).toHaveTextContent("Stopped");
+    rerender(content({ ...done, status: "error", failure_kind: "provider_unavailable" }));
+    expect(label(container)).toHaveTextContent("Couldn’t finish");
+  });
+
+  it("has no news for a reply that was already settled when the reader scrolled up", () => {
+    const { container, scrollAway } = renderPill(done);
+    scrollAway();
+    expect(label(container)).toBeNull();
+    expect(screen.getByRole("button", { name: "Jump to latest" })).toBeVisible();
+  });
+
+  it("sits in the lane under the thread, outside the scroller", () => {
+    const { container, scrollAway } = renderPill(streaming, { running: true });
+    scrollAway();
+    const pill = container.querySelector(".chat-status-pill")!;
+    expect(pill.closest(".conversation-dock")).not.toBeNull();
+    expect(screen.getByRole("log").contains(pill)).toBe(false);
+    expect(screen.getByRole("log")).toHaveAttribute("data-docked");
+  });
+
+  it("drops the news when the next reply starts, and gives it again when that one ends", () => {
+    const { container, scrollAway, rerender } = renderPill(streaming, { running: true });
+    scrollAway();
+    rerender(content({ ...done, id: "stored-answer" }));
+    rerender(content({ ...streaming, id: "next" }));
+    expect(label(container)).not.toHaveTextContent("Answer ready");
+    expect(label(container)).toHaveTextContent("0:42");
+    rerender(content({ ...done, id: "next-stored" }));
+    expect(label(container)).toHaveTextContent("Answer ready");
+  });
 });

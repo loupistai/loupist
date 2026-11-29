@@ -3,6 +3,7 @@ import "../i18n";
 import { setPreviewLanguage } from "../i18n/useLanguage";
 import { createRoot } from "react-dom/client";
 import { App } from "../App";
+import { LAST_VIEW_KEY } from "../app/useAppSurface";
 import { enableSharingPreviewHarness } from "../sharing/releaseVisibility";
 
 enableSharingPreviewHarness();
@@ -28,6 +29,8 @@ async function start() {
   if (!scenario) throw new Error(`Unknown scenario: ${id}`);
   if (theme !== "light" && theme !== "dark") throw new Error(`Unknown theme: ${theme}`);
   if (!live) freezePreviewClock();
+  // Each preview scenario starts from its own intended tab rather than a prior probe's persisted view.
+  localStorage.removeItem(LAST_VIEW_KEY);
   const bridge = new PreviewBridge({ delay_ms: 0 });
   await scenario.setup(bridge);
   await configureTheme(bridge, theme);

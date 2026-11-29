@@ -14,8 +14,8 @@ import { ResearchLibrary } from "../knowledge/ResearchLibrary";
 const noteTab = (location: KnowledgeLocation, fallback: LibraryTab): LibraryTab =>
   location.selection?.kind === "journal" ? "journal" : location.selection?.kind === "research" ? "note" : fallback === "source" ? "journal" : fallback;
 
-export function MapLibrary({ bridge, catalog, worldProcessing, location, onOpen, onAsk, onChanged, onClose, onAddSource, onManageProcessing, onManageProviders }: {
-  bridge: LoupistBridge; catalog: KnowledgeCatalog; worldProcessing?: WorldProcessing; location: KnowledgeLocation; onOpen: (location: KnowledgeLocation) => void;
+export function MapLibrary({ bridge, catalog, worldProcessing, location, refreshKey, onOpen, onAsk, onChanged, onClose, onAddSource, onManageProcessing, onManageProviders }: {
+  bridge: LoupistBridge; catalog: KnowledgeCatalog; worldProcessing?: WorldProcessing; location: KnowledgeLocation; refreshKey?: number; onOpen: (location: KnowledgeLocation) => void;
   onAsk: (pin: KnowledgePin, threadId?: string) => void; onChanged: () => void; onClose: () => void; onAddSource?: () => void; onManageProcessing?: () => void; onManageProviders?: () => void;
 }) {
   const { t } = useTranslation("knowledge");
@@ -40,7 +40,7 @@ export function MapLibrary({ bridge, catalog, worldProcessing, location, onOpen,
     <Tabs value={tab} onValueChange={value => setTab(value as typeof tab)}>
       <div className="map-library-tabbar"><TabsList aria-label={t("map.library")}><TabsTrigger value="source">{t("map.sources")}</TabsTrigger><TabsTrigger value="journal">{t("map.libraryJournal")}</TabsTrigger><TabsTrigger value="note">{t("map.libraryNotes")}</TabsTrigger><TabsTrigger value="scripts">{t("scripts.tab")}</TabsTrigger></TabsList></div>
       <TabsContent value="source"><SourceWorkspace {...shared} worldProcessing={worldProcessing} compact onAddSource={onAddSource} onManageProcessing={onManageProcessing} onManageProviders={onManageProviders} /></TabsContent>
-      <TabsContent value="journal"><ResearchLibrary {...shared} compact show="journal" /></TabsContent>
+      <TabsContent value="journal"><ResearchLibrary {...shared} refreshKey={refreshKey} compact show="journal" /></TabsContent>
       <TabsContent value="note"><ResearchLibrary {...shared} compact show="notes" /></TabsContent>
       <TabsContent value="scripts"><ScriptLibrary bridge={bridge} loupistId={location.loupistId} query={shared.query} onQueryChange={shared.onQueryChange} /></TabsContent>
     </Tabs>

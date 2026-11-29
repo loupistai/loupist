@@ -36,6 +36,24 @@ it("refreshes the Chat Skill picker after global configuration changes on window
   await waitFor(() => expect(screen.queryByRole("option", { name: /Valuation/ })).not.toBeInTheDocument());
 });
 
+it.each([15, 60] as const)("uses the saved %i-minute Chat default in a newly mounted research composer", async (minutes) => {
+  const user = userEvent.setup();
+  const bridge = new MockLoupistBridge({ delay_ms: 0 });
+  const app = render(<App bridge={bridge} />);
+  await openChat();
+  await user.click(await mainTab(/Settings/));
+  await user.click(await screen.findByRole("button", { name: "Chat defaults" }));
+  const limits = await screen.findByRole("radiogroup", { name: "Deep research time limit" });
+  await user.click(within(limits).getByRole("radio", { name: `Up to ${minutes} min` }));
+  await screen.findByText("Saved · Applies to new responses");
+  app.unmount();
+
+  await openApp(bridge);
+  await user.click(screen.getByRole("button", { name: "Add to this message" }));
+  await user.click(await screen.findByRole("menuitem", { name: /Deep research/ }));
+  expect(await screen.findByRole("button", { name: new RegExp(`Deep research · up to ${minutes} min`) })).toBeVisible();
+});
+
 it.each([false, true])("applies current Memory defaults to a new Chat unless the composer choice is explicit (%s)", async (explicit) => {
   const user = userEvent.setup();
   const bridge = new MockLoupistBridge({ delay_ms: 0 });
@@ -183,7 +201,7 @@ it("keeps naming each stored Chat default while its account is disconnected, in 
   await openApp(bridge);
   const words = {
     en: { defaultModel: "Default model", back: "Back", loupistSettings: "Loupist settings", chatDefaults: "Chat defaults", caption: "Not available now. Chat uses the recommended model until it is." },
-    ko: { defaultModel: "기본 모델", back: "뒤로", loupistSettings: "Loupist 설정", chatDefaults: "대화 기본값", caption: "지금은 사용할 수 없습니다. 사용할 수 있을 때까지 채팅은 권장 모델을 씁니다." },
+    ko: { defaultModel: "기본 모델", back: "뒤로", loupistSettings: "Loupist 설정", chatDefaults: "대화 기본값", caption: "지금은 사용할 수 없습니다. 다시 연결될 때까지 권장 모델을 사용합니다." },
   };
   type Language = keyof typeof words;
   /** The model a Chat defaults page names, and its caption. */

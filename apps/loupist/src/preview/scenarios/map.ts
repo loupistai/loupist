@@ -252,7 +252,7 @@ export const mapScenarios: PreviewScenario[] = [
     await click("#workspace-tab-chat-map", root);
     const mini = await until(() => select(".chat-mini-map"), "World for this chat did not open");
     // The mini map's list view names this chat's companies; a name opens the full Map on it.
-    await click(".chat-mini-map-header button[aria-pressed]", mini);
+    await click('.panel-summary [role="radio"][value="list"]', mini);
     const tsmc = await until(() => [...mini.querySelectorAll<HTMLButtonElement>(".map-list button")].find(button => button.textContent === "TSMC"), "TSMC is not in the chat's list");
     tsmc.click();
     await until(() => select(".map-view .map-inspector"), "The full World did not open on TSMC");

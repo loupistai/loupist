@@ -15,6 +15,7 @@ import type {
 } from "../../contracts/assets";
 import type { JournalRecord } from "../../contracts/knowledge";
 import { commandError, rejectCommand } from "./commandError";
+import { isoDay } from "../../chat/asOf";
 
 const clone = <T>(value: T): T => structuredClone(value);
 const day = (ms: number) => new Date(ms).toISOString().slice(0, 10);
@@ -276,6 +277,7 @@ export class MockAssets implements AssetBridge {
 
   /** A follow burst (the same Loupist within a second) shares one setup; an asset with a usable read needs none. */
   private startSetup(loupistId: string, assetId: string, reason: "follow" | "check") {
+    if (globalThis.navigator?.onLine === false) return;
     const key = this.key(loupistId, assetId);
     const read = this.prices.get(key)?.savedRead;
     if (this.pendingSetups.has(key) || read?.state === "ready" || read?.state === "needs_connection") return;
@@ -321,13 +323,21 @@ export class MockAssets implements AssetBridge {
     const { loupistId } = request;
     this.admit(loupistId);
     if (this.pageFails) throw new Error("Couldn't open this page.");
+    const asOf = request.asOf ?? undefined;
+    if (asOf && asOf > isoDay(new Date())) throw commandError("as_of_future", "as_of must be today or earlier");
     if (request.entityId) {
       for (const row of this.rows.values()) {
         const page = this.view(loupistId, row.assetId);
+        // Under a date: a read whose reasons were written by then, with nothing to undo.
+        if (page.entityId === request.entityId && page.read && asOf) {
+          if (!page.reasons.some(reason => isoDay(new Date(reason.createdAtMs)) <= asOf)) continue;
+          return { ...page, read: { ...page.read, undoMoveId: undefined }, sinceRead: undefined };
+        }
         if (page.entityId === request.entityId && page.read) return page;
       }
       throw commandError("not_found", "Asset page was not found.");
     }
+    if (asOf) return rejectCommand("invalid_request", "asOf reads a page by entityId.");
     if (request.assetId) {
       if (!ASSET_ID.test(request.assetId)) return rejectCommand("invalid_request", "Invalid asset id.");
       if (this.rows.has(request.assetId)) return this.view(loupistId, request.assetId);
@@ -343,7 +353,7 @@ export class MockAssets implements AssetBridge {
   async assetPriceCheck(request: AssetIdRequest): Promise<AssetPage> {
     this.validId(request);
     this.row(request.assetId);
-    if (!this.follows.has(this.key(request.loupistId, request.assetId))) {
+    if (globalThis.navigator?.onLine === false || !this.follows.has(this.key(request.loupistId, request.assetId))) {
       return this.view(request.loupistId, request.assetId);
     }
     while (this.checkHold) await new Promise(resolve => setTimeout(resolve, 20));

@@ -7,6 +7,7 @@ import { commandError } from "./commandError";
 import { executionModelLock } from "./models";
 import { defaultRunOptions, defaultThinkingLevel } from "../../lib/modelSelection";
 import { requestTitle } from "../../lib/requestTitle";
+import { lastTurnMessageIndex } from "../../chat/turnMessages";
 import type {
   AgentHarnessSnapshot,
   ChatArtifact,
@@ -52,6 +53,8 @@ import {
 } from "./state";
 
 import { knowledgeCatalog, mockFileSection } from "./knowledge";
+import type { ChatDeepResearchContinueRequest } from "../../contracts/chat";
+import type { ChatDeepResearch } from "../../contracts/chat";
 
 /** What every completed mock run reports alongside its answer, as Rust always does. */
 const COMPLETED_RUN: Pick<Extract<ChatStreamEvent, { type: "completed" }>, "lens_receipts" | "tool_refusals" | "host_composed" | "performance"> = {
@@ -591,6 +594,18 @@ export const chatSend = async (
   execution_model: ExecutionModelLock,
 ): Promise<{ run_id: string }> => {
   const run_id = request.run_id;
+  const thread = state.threads[request.loupist_id]?.find((chat) => chat.id === request.thread_id);
+  const retry = request.replace_last_exchange;
+  let messages = thread?.messages ?? [];
+  if (retry) {
+    if (!thread) throw new Error("Chat thread not found.");
+    const { user, assistant } = retryPair(thread);
+    if (user.id !== retry.user_message_id || assistant.id !== retry.assistant_message_id
+      || user.content.trim() !== request.prompt.trim() || user.as_of !== request.as_of) {
+      throw commandError("conflict", "Chat compare-and-swap");
+    }
+    messages = messages.filter((message) => message !== user && message !== assistant);
+  }
   const controller = new AbortController();
   registerRunActivity(state, {
     run_id,
@@ -600,6 +615,26 @@ export const chatSend = async (
     started_at_ms: Date.now(),
   });
   state.chat_runs.set(run_id, controller);
+  const created_at = new Date().toISOString();
+  if (thread) {
+    thread.use_memory = request.use_memory;
+    thread.update_memory = request.update_memory;
+    thread.messages = [...messages, {
+      id: makeId("user"),
+      role: "user",
+      content: request.prompt,
+      created_at,
+      status: "complete",
+      ...(request.as_of ? { as_of: request.as_of } : {}),
+      attachments: request.attachments.map((attachment) => ({
+        id: makeId("attachment"),
+        filename: attachment.filename,
+        media_type: attachment.media_type,
+        size_bytes: Math.floor((attachment.data_base64.length * 3) / 4),
+        url: `data:${attachment.media_type};base64,${attachment.data_base64}`,
+      })),
+    }];
+  }
   window.setTimeout(() => {
     void streamChat(
       state,
@@ -609,6 +644,7 @@ export const chatSend = async (
       controller,
       capability_ids,
       execution_model,
+      created_at,
     );
   }, 0);
   return { run_id };
@@ -653,6 +689,30 @@ export const chatSteer = (
   request: ChatControlRequest,
 ) => submitChatControl(state, request);
 
+const DEEP_RESEARCH_MENTION = "$deep-research";
+const selectsDeepResearch = (prompt: string) => prompt.split(/\s+/).includes(DEEP_RESEARCH_MENTION);
+
+/** As in Rust: the last reply must be an unfinished deep research reply; Continue keeps its limit and date. */
+export const deepResearchContinueRequest = (
+  state: MockBridgeState,
+  request: ChatDeepResearchContinueRequest,
+): ChatSendRequest => {
+  const thread = state.threads[request.loupist_id]?.find((item) => item.id === request.thread_id);
+  if (!thread) throw commandError("not_found", "Chat thread not found.");
+  const reply = [...thread.messages].reverse().find((message) => message.role === "assistant");
+  if (!reply?.deep) throw commandError("invalid_request", "The session's last reply is not a deep research reply.");
+  if (reply.deep.outcome === "finished") throw commandError("invalid_request", "This deep research reply finished; there is nothing to continue.");
+  const minutes = reply.deep.limitMs / 60_000;
+  if (minutes !== 15 && minutes !== 30 && minutes !== 60) throw commandError("invalid_request", "The reply's limit is not an offered limit.");
+  return {
+    ...request,
+    prompt: `${DEEP_RESEARCH_MENTION} Continue this deep research from its plan file: keep the finished steps, go on from the first unfinished one, and read again what the report will cite.`,
+    attachments: [],
+    deepResearch: { minutes },
+    ...(reply.as_of ? { as_of: reply.as_of } : {}),
+  };
+};
+
 export const chatRetryLast = (
   state: MockBridgeState,
   request: { loupist_id: string; thread_id: string },
@@ -663,18 +723,23 @@ export const chatRetryLast = (
   if (active) throw new Error("Wait until the current response finishes.");
   const thread = state.threads[request.loupist_id]?.find((item) => item.id === request.thread_id);
   if (!thread) throw new Error("Chat thread not found.");
-  const assistant = thread.messages.at(-1);
-  const user = thread.messages.slice(0, -1).reverse().find(message => !message.steer);
+  const { user, assistant } = retryPair(thread);
+  thread.messages = thread.messages.filter(message => message.id !== user.id && message.id !== assistant.id);
+  thread.updated_at = new Date().toISOString();
+  return { prompt: user.content, ...(user.as_of ? { as_of: user.as_of } : {}) };
+};
+
+function retryPair(thread: ChatThread) {
+  const assistantIndex = lastTurnMessageIndex(thread.messages);
+  const assistant = thread.messages[assistantIndex];
+  const user = thread.messages[lastTurnMessageIndex(thread.messages, assistantIndex)];
   if (!assistant || assistant.role !== "assistant" || (assistant.status !== "error" && assistant.status !== "aborted") || !user || user.role !== "user") {
     throw new Error("Only the latest failed or stopped reply can be tried again.");
   }
   // As in Rust, a scheduled run's request is run again by its task.
   if (user.scheduled) throw new Error("Run the scheduled task again with Run now");
-  const prompt = user.content;
-  thread.messages = thread.messages.filter(message => message.id !== user.id && message.id !== assistant.id);
-  thread.updated_at = new Date().toISOString();
-  return { prompt, ...(user.as_of ? { as_of: user.as_of } : {}) };
-};
+  return { user, assistant };
+}
 
 const streamChat = async (
   state: MockBridgeState,
@@ -684,11 +749,11 @@ const streamChat = async (
   controller: AbortController,
   capability_ids: string[],
   execution_model: ExecutionModelLock,
+  created_at: string,
 ) => {
   const thread = state.threads[request.loupist_id]?.find(
     (item) => item.id === request.thread_id,
   );
-  const created_at = new Date().toISOString();
   const message_id = makeId("assistant");
   const loupist = state.loupists.find((item) => item.id === request.loupist_id);
   const agent_harness: AgentHarnessSnapshot = {
@@ -747,26 +812,16 @@ const streamChat = async (
     emitProgress();
   };
 
+  // As in Rust: deep research activates only on non-home sessions when the deep-research Skill is enabled.
+  const deepSkillEnabled = (loupist?.enabled_skill_ids ?? []).includes("deep-research");
+  const deepLimitMs = !thread?.home && deepSkillEnabled && selectsDeepResearch(request.prompt)
+    ? (request.deepResearch?.minutes ?? 30) * 60_000
+    : undefined;
+  const deep = (outcome: ChatDeepResearch["outcome"]) => deepLimitMs ? { deep: { limitMs: deepLimitMs, outcome } } : {};
   try {
     observer({ type: "started", run_id });
-    if (thread) {
-      thread.use_memory = request.use_memory;
-      thread.update_memory = request.update_memory;
-      thread.messages.push({
-        id: makeId("user"),
-        role: "user",
-        content: request.prompt,
-        created_at,
-        status: "complete",
-        ...(request.as_of ? { as_of: request.as_of } : {}),
-        attachments: request.attachments.map((attachment) => ({
-          id: makeId("attachment"),
-          filename: attachment.filename,
-          media_type: attachment.media_type,
-          size_bytes: Math.floor((attachment.data_base64.length * 3) / 4),
-          url: `data:${attachment.media_type};base64,${attachment.data_base64}`,
-        })),
-      });
+    if (deepLimitMs) {
+      observer({ type: "turn_budget", run_id, budget: { startedAtMs: Date.now(), limitMs: deepLimitMs } });
     }
     if (state.chat_stream_gate) await waitForStreamResume(state, controller.signal);
     if (request.prompt.includes("patch timeline")) {
@@ -972,6 +1027,7 @@ const streamChat = async (
         artifact_refs: artifact ? [artifact] : undefined,
         ...(read ? { evidence_refs: [clone(read)] } : {}),
         progress: clone(progress),
+        ...deep("finished"),
       };
       thread.messages.push(assistant);
       thread.updated_at = created_at;
@@ -998,6 +1054,7 @@ const streamChat = async (
           execution_model: clone(execution_model),
           agent_harness,
           progress: clone(progress),
+          ...deep("stopped"),
         });
         thread.updated_at = created_at;
       }
@@ -1027,6 +1084,7 @@ const streamChat = async (
           execution_model: clone(execution_model),
           agent_harness,
           progress: clone(progress),
+          ...deep("failed"),
         });
         thread.updated_at = created_at;
       }

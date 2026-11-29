@@ -4,6 +4,8 @@ use tauri::Manager;
 use FirstProviderBodyWatchdogSelectMode::{Fair, Timeout};
 
 mod admission;
+#[cfg(all(target_os = "macos", target_arch = "aarch64", debug_assertions))]
+mod interruption;
 
 #[test]
 fn price_setup_host_context_starts_the_extension_with_bundled_capabilities() {
@@ -578,6 +580,7 @@ async fn a_stopped_reply_with_a_settle_failure_is_persisted_and_emitted_once() {
         launched,
         stream::StreamedChatTurn {
             content: "Partial answer".into(),
+            has_interrupted_draft: false,
             completed: false,
             aborted: true,
             terminal_completion_claimed: false,
@@ -1779,6 +1782,7 @@ fn scheduled_provider_failures_pause_from_the_real_terminal_sink_kind() {
             &claim.run.run_id,
             claim.run.thread_id.as_deref().unwrap(),
             "provider-failed",
+            FAILED_CHAT_CONTENT,
             None,
             execution_model(),
             crate::agent_harness::snapshot("chat", &[], &[]).unwrap(),

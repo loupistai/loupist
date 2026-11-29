@@ -20,7 +20,7 @@ function mapJobs(bridge: MockLoupistBridge, initial: string[], initialReadiness:
     return { ...view, sources: view.sources.map(source => ({
       ...source, objects: source.objects.map(object => {
         const status = statuses[index++];
-        return { ...object, processing: status ? { jobId: object.id, status, error: null } : undefined };
+        return { ...object, processing: status ? { jobId: object.id, status, error: null, retryable: status === "paused_budget" } : undefined };
       }),
     })) };
   });
@@ -131,7 +131,7 @@ it.each([
   expect(stats).toHaveTextContent(message);
   expect(stats.querySelector(".map-updating")).toBeNull();
   // A reason the user can act on carries the control that opens the right settings.
-  expect(within(stats).queryAllByRole("button").map(button => button.textContent)).toEqual([...(continueAll ? ["Continue all"] : []), ...(control ? [control] : [])]);
+  expect(within(stats).queryAllByRole("button").map(button => button.textContent)).toEqual([...(continueAll ? ["Re-read 1 source"] : []), ...(control ? [control] : [])]);
   await user.click(await screen.findByRole("button", { name: "Library" }));
   await user.click(await screen.findByRole("tab", { name: "Sources" }));
   const library = within(screen.getByTestId("map-library"));
@@ -194,7 +194,7 @@ it("resumes the queued World status on a provider event with the World still clo
   expect(screen.queryByTestId("map-view")).toBeNull();
 });
 
-it("continues every Source paused at the request limit in one confirmed step", async () => {
+it("continues every Source paused at the request limit with one direct action", async () => {
   const user = userEvent.setup();
   const bridge = new MockLoupistBridge({ delay_ms: 0 });
   const jobs = mapJobs(bridge, ["paused_budget", "paused_budget"]);
@@ -205,20 +205,10 @@ it("continues every Source paused at the request limit in one confirmed step", a
   const stats = await screen.findByTestId("map-stats");
   expect(stats).toHaveTextContent("2 Sources paused at the request limit");
 
-  // The confirmation names the count and the most requests it can spend; Cancel runs nothing.
-  await user.click(within(stats).getByRole("button", { name: "Continue all" }));
-  let dialog = await screen.findByRole("dialog", { name: "Continue reading 2 Sources?" });
-  expect(dialog).toHaveTextContent("This can use up to 64 model requests.");
-  await user.click(within(dialog).getByRole("button", { name: "Cancel" }));
-  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
-  expect(retry).not.toHaveBeenCalled();
-
-  await user.click(within(stats).getByRole("button", { name: "Continue all" }));
-  dialog = await screen.findByRole("dialog", { name: "Continue reading 2 Sources?" });
-  await user.click(within(dialog).getByRole("button", { name: "Continue" }));
-  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  await user.dblClick(within(stats).getByRole("button", { name: "Re-read 2 sources" }));
+  expect(screen.queryByRole("dialog")).toBeNull();
   expect(retry).toHaveBeenCalledExactlyOnceWith({ loupistId: LOUPIST, recordIds: stopped, maxLlmCalls: 32 });
   await jobs.change(["queued", "queued"]);
   expect(await mapRow("World · building from 2 sources")).toBeVisible();
-  expect(within(screen.getByTestId("map-stats")).queryByRole("button", { name: "Continue all" })).toBeNull();
+  expect(within(screen.getByTestId("map-stats")).queryByRole("button", { name: "Re-read 2 sources" })).toBeNull();
 });

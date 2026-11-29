@@ -1,11 +1,13 @@
-import { render, screen, within } from "@testing-library/react";
+import { act, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import i18n from "../../i18n";
 import { PreviewBridge } from "../../preview/fixtures";
 import { prepareConflictsFixture } from "../../preview/fixtures/conflicts";
 import { hanulFixture } from "../../preview/assets";
 import { AssetPageOpenerProvider } from "../assets/assetOpener";
 import type { GraphClaim, KnowledgeMapNode } from "../../contracts/knowledge";
 import type { LoupistBridge } from "../../types";
+import { dateValue } from "../../knowledge/presentation";
 import { MapClaimInspector } from "./MapClaimInspector";
 import { MapInspector } from "./MapInspector";
 import { LearnRequestProvider } from "../briefings/LearnRequest";
@@ -161,4 +163,32 @@ it("says when a cited passage's figure was not found, and opens the Source at th
   expect(onOpen).toHaveBeenLastCalledWith(expect.objectContaining({ surface: "source", selection: expect.objectContaining({ spanId: "derived", passage: { chunkIndex: 2, charStart: 400, charEnd: 820 } }) }));
   await userEvent.click(within(plain).getByRole("button", { name: "Open source" }));
   expect(onOpen.mock.lastCall![0].selection).not.toHaveProperty("passage");
+});
+
+it.each([
+  ["en", "Ended", "End date unknown"],
+  ["ko", "종료", "종료일을 알 수 없음"],
+])("shows the unknown end beside the proven fact and its publication in %s", async (language, status, unknownEnd) => {
+  const previous = i18n.language;
+  await act(async () => { await i18n.changeLanguage(language); });
+  try {
+    const claim: GraphClaim = {
+      id: "leadership", proposition: "The executive led the company.", attribution: "Filing", relation: "LEADS",
+      endpoints: [], qualifiers: [], evidence: [], status: "active", recordedAtMs: Date.UTC(2026, 2, 1),
+      publicationTime: { precision: "date", value: "2026-01-03" }, effectiveTime: null, validAt: null,
+      invalidAt: { precision: "unknown", approximate: false }, expiredAt: null,
+    };
+    const bridge = { knowledgeWorldQuery: async () => ({ recordId: "world", revisionId: "head", nodes: [], edges: [
+      { id: claim.id, claim, endpoints: [], relation: claim.relation, status: claim.status },
+    ], sourceTargets: {} }) } as unknown as LoupistBridge;
+    render(<MapClaimInspector bridge={bridge} location={{ loupistId: "profile", surface: "world", recordId: "world", revisionId: "head" }}
+      claimId={claim.id} onClose={vi.fn()} onOpen={vi.fn()} onAsk={vi.fn()} />);
+    expect(await screen.findByText(claim.proposition)).toBeVisible();
+    expect(screen.getByText(status, { selector: "p" })).toBeVisible();
+    expect(screen.getByText(unknownEnd)).toBeVisible();
+    expect(screen.getByText(i18n.t("knowledge:map.published", { date: dateValue("2026-01-03") }))).toBeVisible();
+    expect(screen.queryByRole("radiogroup")).toBeNull();
+  } finally {
+    await act(async () => { await i18n.changeLanguage(previous); });
+  }
 });

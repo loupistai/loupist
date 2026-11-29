@@ -74,7 +74,7 @@ const EN_SCALES = [[1e12, "tn"], [1e9, "bn"], [1e6, "m"]] as const;
 
 function currencySymbol(code: string) {
   try {
-    const symbol = new Intl.NumberFormat("en", { style: "currency", currency: code, currencyDisplay: "narrowSymbol" }).formatToParts(0).find((part) => part.type === "currency")?.value ?? code;
+    const symbol = new Intl.NumberFormat("en", { style: "currency", currency: code, currencyDisplay: "symbol" }).formatToParts(0).find((part) => part.type === "currency")?.value ?? code;
     return /^\p{L}+$/u.test(symbol) ? `${symbol} ` : symbol;
   } catch {
     return `${code} `;
@@ -199,7 +199,7 @@ export function formatPrice(value: number, currency?: string, options: { digits?
   if (!code) return formatNumber(value, fraction);
   if (isKorean() && code === "KRW") return `${formatNumber(value, fraction)}${KO_CURRENCY.KRW}`;
   try {
-    return formatNumber(value, { ...fraction, style: "currency", currency: code, currencyDisplay: "narrowSymbol" });
+    return formatNumber(value, { ...fraction, style: "currency", currency: code, currencyDisplay: "symbol" });
   } catch {
     return `${formatNumber(value, fraction)} ${code}`;
   }

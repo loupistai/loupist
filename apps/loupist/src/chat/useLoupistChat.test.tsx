@@ -2,12 +2,11 @@ import { act, renderHook, waitFor } from "@testing-library/react";
 import type { Chat } from "@ai-sdk/react";
 import { useChat } from "@ai-sdk/react";
 import { MockLoupistBridge } from "../bridge/mockBridge";
-import { chatRetryLast } from "../bridge/mock/loupistChat";
-import { createMockBridgeState } from "../bridge/mock/state";
 import type { LoupistWorkspace } from "../types";
 import { toLoupistUIMessage, type LoupistUIMessage } from "./ai-sdk";
 import { useLoupistChat } from "./useLoupistChat";
 import { currentVisit, useLoupistVisit } from "../app/loupistVisit";
+import type { ChatAdmission } from "./submission";
 
 vi.mock("@ai-sdk/react", () => ({ useChat: vi.fn() }));
 
@@ -29,54 +28,120 @@ it("keeps terminal failure detail in the answer while surfacing a subsequent ope
 });
 
 it.each([
-  { status: "error", restore: false },
-  { status: "aborted", restore: false },
-  { status: "error", restore: true },
-] as const)("retries the original question, files and date after a steer ($status, restore files: $restore)", async ({ status, restore }) => {
+  { status: "error", local: false },
+  { status: "aborted", local: false },
+  { status: "error", local: true },
+] as const)("prepares the persisted question, files and date after a steer ($status, local user id: $local)", async ({ status, local }) => {
   const bridge = new MockLoupistBridge({ delay_ms: 0 });
   const workspace = await bridge.loupistSelect("loupist-quality");
   const thread = workspace.threads[0]!;
   const question = {
     id: "question", role: "user" as const, content: "Compare margins", as_of: "2026-10-01", created_at: "2026-11-01T00:00:00Z",
-    attachments: [{ id: "attachment-report", filename: "report.txt", media_type: "text/plain", size_bytes: 3, url: "data:text/plain;base64,YWJj" }],
+    attachments: [{ id: "attachment-report", filename: "report.txt", media_type: "text/plain", size_bytes: 3 }],
   };
   const steer = { id: "steer", role: "user" as const, content: "Use annual filings", steer: true, created_at: "2026-11-01T00:00:01Z" };
   const failed = { id: "failed", role: "assistant" as const, content: "Stopped.", status, created_at: "2026-11-01T00:00:02Z" };
   thread.messages = [question, steer, failed];
-  // Exercise the mock's persisted retry alongside the renderer's local history.
   const read = vi.spyOn(bridge, "loupistSelect").mockResolvedValue(workspace);
-  const state = createMockBridgeState(0);
-  state.threads["loupist-quality"] = [thread];
-  const retry = vi.spyOn(bridge, "chatRetryLast").mockImplementation(async () => {
-    return chatRetryLast(state, { loupist_id: "loupist-quality", thread_id: thread.id });
-  });
+  const retry = vi.spyOn(bridge, "chatRetryLast");
   const uiMessages = thread.messages.map(toLoupistUIMessage);
-  if (restore) uiMessages[0] = toLoupistUIMessage({ ...question, attachments: [{ ...question.attachments[0], id: "local-report", url: undefined }] });
+  if (local) uiMessages[0] = { ...uiMessages[0]!, id: "local-question", metadata: { ...uiMessages[0]!.metadata!, native_message_id: undefined } };
   const attachmentRead = vi.spyOn(bridge, "chatAttachmentRead").mockResolvedValue({ data_url: "data:text/plain;base64,YWJj" });
   const chat = { id: "retry-chat", messages: uiMessages } as unknown as Chat<LoupistUIMessage>;
   vi.mocked(useChat).mockReturnValue({ messages: chat.messages, sendMessage: vi.fn(), setMessages: vi.fn(), stop: vi.fn(), status: "ready", error: undefined } as unknown as ReturnType<typeof useChat>);
-  let threads = [structuredClone(thread)];
-  const setThreads = vi.fn(update => { threads = typeof update === "function" ? update(threads) : update; });
   const visit = renderHook(() => useLoupistVisit("loupist-quality", true));
-  const { result } = renderHook(() => useLoupistChat({ bridge, chat, loupistId: "loupist-quality", activeThread: thread, setThreads }));
+  const { result } = renderHook(() => useLoupistChat({ bridge, chat, loupistId: "loupist-quality", activeThread: thread, setThreads: vi.fn() }));
   await act(async () => {
     expect(await result.current.retryLast()).toEqual({
       prompt: "Compare margins", files: [{ type: "file", filename: "report.txt", mediaType: "text/plain", url: "data:text/plain;base64,YWJj" }],
-      threadId: thread.id, detached: false, asOf: "2026-10-01",
+      replaceLastExchange: { user_message_id: "question", assistant_message_id: "failed" },
+      asOf: "2026-10-01",
     });
   });
-  expect(retry).toHaveBeenCalledOnce();
-  // A retry is a message the user sent: the visit is a working one.
-  expect(currentVisit("loupist-quality")?.active).toBe(true);
+  expect(retry).not.toHaveBeenCalled();
+  expect(currentVisit("loupist-quality")?.active).toBe(false);
   visit.unmount();
-  if (restore) {
+  expect(read).toHaveBeenCalledOnce();
+  expect(attachmentRead).toHaveBeenCalledExactlyOnceWith("loupist-quality", thread.id, "question", "attachment-report");
+  expect(thread.messages).toEqual([question, steer, failed]);
+  expect(chat.messages.map(message => message.id)).toEqual([local ? "local-question" : "question", "steer", "failed"]);
+});
+
+it("keeps the saved exchange on reload when the connection drops during retry preparation", async () => {
+  const bridge = new MockLoupistBridge({ delay_ms: 0 });
+  const loupistId = "loupist-quality";
+  const workspace = await bridge.loupistSelect(loupistId);
+  const thread = workspace.threads[0]!;
+  const saved = [
+    { id: "question", role: "user", content: "Compare margins", created_at: "2026-11-01T00:00:00Z",
+      attachments: [{ id: "attachment-report", filename: "report.txt", media_type: "text/plain", size_bytes: 3 }] },
+    { id: "stopped", role: "assistant", content: "Gross margin increased", status: "aborted", created_at: "2026-11-01T00:00:02Z" },
+  ] satisfies typeof thread.messages;
+  thread.messages = structuredClone(saved);
+  vi.spyOn(bridge, "loupistSelect").mockImplementation(async () => structuredClone(workspace));
+  const retry = vi.spyOn(bridge, "chatRetryLast");
+  const online = vi.spyOn(navigator, "onLine", "get").mockReturnValue(true);
+  const read = vi.spyOn(bridge, "chatAttachmentRead").mockImplementation(async () => {
+    online.mockReturnValue(false);
+    return { data_url: "data:text/plain;base64,YWJj" };
+  });
+  const mount = async () => {
+    const { threads: [activeThread] } = await bridge.loupistSelect(loupistId);
+    const chat = { id: thread.id, messages: activeThread!.messages.map(toLoupistUIMessage) } as Chat<LoupistUIMessage>;
+    vi.mocked(useChat).mockReturnValue({
+      messages: chat.messages, sendMessage: vi.fn(), setMessages: vi.fn(), stop: vi.fn(), status: "ready",
+    } as unknown as ReturnType<typeof useChat>);
+    return renderHook(() => useLoupistChat({ bridge, chat, loupistId, activeThread, setThreads: vi.fn() }));
+  };
+  try {
+    const view = await mount();
+    await act(async () => {
+      expect(await view.result.current.retryLast()).toMatchObject({
+        replaceLastExchange: { user_message_id: "question", assistant_message_id: "stopped" },
+      });
+    });
     expect(read).toHaveBeenCalledOnce();
-    expect(attachmentRead).toHaveBeenCalledExactlyOnceWith("loupist-quality", thread.id, "question", "attachment-report");
-  } else expect(read).not.toHaveBeenCalled();
-  expect(thread.messages).toEqual([steer]);
-  expect(chat.messages.map(message => message.id)).toEqual(["steer"]);
-  expect(threads[0].messages).toHaveLength(1);
-  expect(threads[0].messages[0]).toMatchObject(steer);
+    expect(retry).not.toHaveBeenCalled();
+    view.unmount();
+    expect((await mount()).result.current.messages).toMatchObject(saved);
+  } finally {
+    online.mockRestore();
+  }
+});
+
+it.each([
+  { receipt: { accepted: false, code: "memory_busy", error: "Memory is busy" }, ids: ["local-question", "stopped"] },
+  { receipt: { accepted: true, runId: "new-run" }, ids: ["new-request"] },
+] satisfies Array<{ receipt: ChatAdmission; ids: string[] }>)("applies retry to the visible exchange only on admission ($receipt.accepted)", async ({ receipt, ids }) => {
+  const bridge = new MockLoupistBridge({ delay_ms: 0 });
+  const loupistId = "loupist-quality";
+  const workspace = await bridge.loupistSelect(loupistId);
+  const thread = workspace.threads[0]!;
+  thread.messages = [
+    { id: "question", role: "user", content: "Compare margins", created_at: "2026-11-01T00:00:00Z" },
+    { id: "stopped", role: "assistant", content: "Gross margin increased", status: "aborted", created_at: "2026-11-01T00:00:02Z" },
+  ];
+  const shown = thread.messages.map(toLoupistUIMessage);
+  shown[0] = { ...shown[0]!, id: "local-question", metadata: { ...shown[0]!.metadata!, native_message_id: undefined } };
+  const chat = { id: thread.id, messages: shown } as Chat<LoupistUIMessage>;
+  let acknowledge!: (outcome: ChatAdmission) => void;
+  let settle!: () => void;
+  const sendMessage = vi.fn((message: LoupistUIMessage, options: { body: { onAdmission: typeof acknowledge } }) => {
+    chat.messages = [...chat.messages, receipt.accepted ? { ...message, id: "new-request" } : message];
+    acknowledge = options.body.onAdmission;
+    return new Promise<void>((resolve) => { settle = resolve; });
+  });
+  vi.mocked(useChat).mockReturnValue({
+    messages: chat.messages, sendMessage, setMessages: vi.fn(), stop: vi.fn(), status: "ready",
+  } as unknown as ReturnType<typeof useChat>);
+  const { result } = renderHook(() => useLoupistChat({ bridge, chat, loupistId, activeThread: thread, setThreads: vi.fn() }));
+  let submitted!: Promise<ChatAdmission>;
+  const pair = { user_message_id: "question", assistant_message_id: "stopped" };
+  act(() => { submitted = result.current.submit(thread.id, "Compare margins", false, "model", "medium", {}, [], [], undefined, undefined, undefined, pair); });
+  expect(chat.messages.slice(0, 2).map(message => message.id)).toEqual(["local-question", "stopped"]);
+  expect(sendMessage.mock.calls[0]?.[1].body).toMatchObject({ replace_last_exchange: pair });
+  await act(async () => { acknowledge(receipt); settle(); expect(await submitted).toEqual(receipt); });
+  await waitFor(() => expect(chat.messages.map(message => message.id)).toEqual(ids));
 });
 
 it("marks the Loupist's visit active on an accepted send and a steer, never on a refused send", async () => {

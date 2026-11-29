@@ -210,28 +210,19 @@ export function allowanceHeader(bucket: AllowanceBucket | null | undefined): { t
 /** Why a held task or source is waiting. Allowance and the provider limits each have one sentence. */
 export function holdSentence(reason: string | null | undefined): string | null {
   if (reason === "allowance" || reason === "daily_allowance") return i18n.t("briefings:schedule.learning.allowanceWaiting");
-  if (reason === "plan_limit" || reason === "out_of_credit") return i18n.t("briefings:schedule.learning.holdPlan");
+  if (reason === "out_of_credit") return i18n.t("settings:usage.allowance.outOfCreditUnnamed");
+  if (reason === "plan_limit") return i18n.t("briefings:schedule.learning.holdPlan");
   return null;
 }
 
-/** What Run now asks before it starts a held task. An allowance hold uses its own sentence. */
-export function runNowConfirmText(reason: string | null | undefined): string | null {
-  if (!holdSentence(reason)) return null;
-  if (reason === "allowance" || reason === "daily_allowance") return i18n.t("briefings:schedule.learning.beyondAllowance");
-  return holdSentence(reason);
-}
-
-/**
- * The confirmation sentence when the host refuses Run now with `ask_first`.
- * The task may not have a stored hold yet: the allowance can run out at the claim.
- */
+/** A manual request may reach the allowance before a stored hold is visible. */
 export function runNowRefusal(cause: unknown): string | null {
   if (!cause || typeof cause !== "object") return null;
   const coded = cause as { code?: unknown; detail?: unknown };
   if (coded.code !== "conflict" || !coded.detail || typeof coded.detail !== "object") return null;
   const detail = coded.detail as { action?: unknown; hold?: { reason?: unknown } };
   if (detail.action !== "ask_first") return null;
-  return runNowConfirmText(typeof detail.hold?.reason === "string" ? detail.hold.reason : null);
+  return holdSentence(typeof detail.hold?.reason === "string" ? detail.hold.reason : null);
 }
 
 type UsageRun = {
@@ -366,13 +357,6 @@ export function learningDepthText(depth: LearningProgram["depth"] | null | undef
   if (depth === "standard") return i18n.t("briefings:schedule.learning.depth.standard");
   if (depth === "deep") return i18n.t("briefings:schedule.learning.depth.deep");
   return null;
-}
-
-/** The cost note on a program proposal. Without a resolved budget the request count is left out. */
-export function learningCostNote(budget: { hard?: number | null } | null | undefined) {
-  const count = budget?.hard;
-  if (typeof count !== "number" || !Number.isFinite(count)) return i18n.t("chat:messageSchedules.learningProgram.costPlain");
-  return i18n.t("chat:messageSchedules.learningProgram.cost", { count, formattedCount: formatNumber(count) });
 }
 
 /** The host's cap refusal, so the card can say it in the interface language. */

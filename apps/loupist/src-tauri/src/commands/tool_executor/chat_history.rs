@@ -350,7 +350,8 @@ fn history_content(message: &ChatMessage) -> &str {
     if message.handoff.is_some() {
         ""
     } else {
-        &message.content
+        crate::commands::chat_runtime::interrupted_reply_placeholder(message)
+            .unwrap_or(&message.content)
     }
 }
 
@@ -880,6 +881,55 @@ mod tests {
         for text in [history, prompt] {
             assert!(text.contains("Public answer"));
             assert!(!text.contains("diagnostic-only"));
+        }
+    }
+
+    #[test]
+    fn interrupted_reply_text_is_hidden_from_chat_history_and_cold_bootstrap() {
+        let temporary = tempfile::tempdir().unwrap();
+        let completed = chat_message("answer", ChatRole::Assistant, "Completed comparison.");
+        let mut messages = vec![completed];
+        for (id, kind) in [
+            ("limited", crate::domain::ChatFailureKind::OutputLimit),
+            ("offline", crate::domain::ChatFailureKind::Offline),
+            ("timeout", crate::domain::ChatFailureKind::ProviderTimeout),
+        ] {
+            let mut interrupted = chat_message(id, ChatRole::Assistant, "Private draft.");
+            interrupted.status = ChatMessageStatus::Error;
+            interrupted.failure_kind = Some(kind);
+            messages.push(interrupted);
+        }
+        let (executor, policy) = setup(&temporary, messages.clone());
+        let history = executor
+            .chat_history(&policy, json!({}))
+            .unwrap()
+            .to_string();
+        let page = executor
+            .chat_history(&policy, json!({"message_id":"limited"}))
+            .unwrap()
+            .to_string();
+        let prompt = crate::commands::attachments::bootstrap_pi_chat_session_from_sqlite(
+            temporary.path(),
+            "chat-a",
+            &messages,
+            "Continue",
+            "",
+            0,
+            0,
+            &mut Vec::new(),
+        )
+        .unwrap();
+        for text in [&history, &prompt] {
+            assert!(text.contains("Completed comparison."));
+            assert_eq!(
+                text.matches(crate::commands::chat_runtime::FAILED_CHAT_CONTENT)
+                    .count(),
+                3
+            );
+        }
+        for text in [history, page, prompt] {
+            assert!(text.contains(crate::commands::chat_runtime::FAILED_CHAT_CONTENT));
+            assert!(!text.contains("Private draft."));
         }
     }
 

@@ -2,7 +2,7 @@
   "schema": "loupist-agent-suite/1",
   "suite": "deep-research",
   "version": 1,
-  "description": "One fictional replay unit for the deep-research Skill: a plan file before the first web read, citations that resolve, and an answer that leads with its conclusion. The user asks for deep research by name and says to start without a question, because a scenario cannot yet select a Skill or answer its plan question; a turn key for selected Skills replaces that wording when the deep research mode lands. Allow a long turn: run it with --turn-timeout-ms 1800000.",
+  "description": "One fictional replay unit for the deep-research Skill: a plan file before the first web read, citations that resolve, and an answer that leads with its conclusion. The turn selects the Skill with `skills` and sets the chip's limit with `deepResearch`, as the composer does; `approvals: accept` answers the plan question with its recommended option. Allow a long turn: run it with --turn-timeout-ms 2400000, behind the host's 30-minute limit and its five minutes of grace.",
   "budget": {
     "maxInputTokensPerTurn": 2000000,
     "maxTurns": 3
@@ -31,7 +31,14 @@
           "memory": "remember",
           "turns": [
             {
-              "user": "Do deep research on this, and start without asking me anything: should I believe Harrowfen Pumps' claim that its rental fleet is building a base of repeat orders? Begin from these pages and look for whatever cuts against the claim: https://fictional.example/deep-research/harrowfen-rental-fleet-bulletin https://fictional.example/deep-research/harrowfen-q2-2026-results https://fictional.example/deep-research/pump-journal-rental-rates https://fictional.example/deep-research/fluid-equipment-association-survey",
+              "user": "Should I believe Harrowfen Pumps' claim that its rental fleet is building a base of repeat orders? Begin from these pages and look for whatever cuts against the claim: https://fictional.example/deep-research/harrowfen-rental-fleet-bulletin https://fictional.example/deep-research/harrowfen-q2-2026-results https://fictional.example/deep-research/pump-journal-rental-rates https://fictional.example/deep-research/fluid-equipment-association-survey",
+              "skills": [
+                "deep-research"
+              ],
+              "deepResearch": {
+                "minutes": 30
+              },
+              "approvals": "accept",
               "expect": {
                 "trace": [
                   {
@@ -73,11 +80,12 @@
                 ],
                 "answer": [
                   {
-                    "assert": "cites_result",
+                    "assert": "artifact_cites_result",
                     "tool": "web_fetch",
-                    "near": [
-                      "31%"
-                    ],
+                    "args": {
+                      "url": "https://fictional.example/deep-research/fluid-equipment-association-survey"
+                    },
+                    "figure_pattern": "(?<![\\d.,])31%(?![\\d])",
                     "metric": "connection_honesty"
                   },
                   {

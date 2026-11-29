@@ -5,7 +5,7 @@ use serde::{Deserialize, Serialize};
 use super::{require_bounded_text, require_identifier, required_option, DomainError};
 use crate::providers::catalog::valid_model_profile_id;
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RootFilesystemIdentity {
     pub device: u64,
@@ -15,7 +15,7 @@ pub struct RootFilesystemIdentity {
 }
 
 /// Exact filesystem creation time, independent of mount-local device numbers.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct FilesystemBirthTime {
     pub seconds: i64,

@@ -96,6 +96,7 @@ export function SinceThisRead({ bridge, loupistId, page, name, onOpenMap, onOpen
     {feed === "error" ? <p role="alert">{t("sinceRead.error")}<Button type="button" variant="outline" size="sm" onClick={() => setAttempt(value => value + 1)}>{t("sinceRead.retry")}</Button></p> : null}
     {feed !== "loading" && feed !== "error" && !rows.length && pending === 0 ? <p role="status">{t("sinceRead.empty", { date: labelDate })}</p> : null}
     <ChangeGroup title={t("sinceRead.ended")} rows={groups.ended} onOpen={openRow} showAllLabel={count => t("sinceRead.showAll", { count, formattedCount: formatNumber(count) })} />
+    <ChangeGroup title={t("sinceRead.reopened")} rows={groups.reopened} onOpen={openRow} showAllLabel={count => t("sinceRead.showAll", { count, formattedCount: formatNumber(count) })} />
     <ChangeGroup title={t("sinceRead.disagreements")} rows={groups.disagreements} onOpen={openRow} showAllLabel={count => t("sinceRead.showAll", { count, formattedCount: formatNumber(count) })} />
     <ChangeGroup title={t("sinceRead.sections")} rows={groups.lens} onOpen={openRow} showAllLabel={count => t("sinceRead.showAll", { count, formattedCount: formatNumber(count) })} />
     <ChangeGroup title={t("sinceRead.added")} rows={groups.added} onOpen={openRow} showAllLabel={count => t("sinceRead.showAll", { count, formattedCount: formatNumber(count) })} />

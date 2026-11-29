@@ -77,6 +77,7 @@ const KNOWLEDGE_STEPS: &[Step] = &[
     knowledge_9_to_10,
     knowledge_10_to_11,
     knowledge_11_to_12,
+    knowledge_12_to_13,
 ];
 
 const _: () = assert!(STORE_BASELINE_VERSION + STORE_STEPS.len() as i64 == STORE_SCHEMA_VERSION);
@@ -1071,6 +1072,11 @@ pub(crate) fn reset_knowledge_12_unreadable_for_test() {
     KNOWLEDGE_12_UNREADABLE.with(|cell| cell.set(0));
 }
 
+fn knowledge_12_to_13(tx: &Transaction<'_>) -> StoreResult<()> {
+    tx.execute_batch(crate::knowledge::schema::WORLD_READING_DDL)?;
+    Ok(())
+}
+
 fn knowledge_11_to_12(tx: &Transaction<'_>) -> StoreResult<()> {
     let mut skipped = 0_u32;
     tx.execute_batch(
@@ -1798,7 +1804,8 @@ pub(crate) fn restore_baseline_for_test(connection: &mut Connection) {
     ).unwrap();
     transaction
         .execute_batch(
-            "DROP TABLE knowledge_world_episodes;
+            "DROP TABLE knowledge_world_reading_facts;
+             DROP TABLE knowledge_world_episodes;
              ALTER TABLE knowledge_capture_lineage DROP COLUMN allowance_origin;
              ALTER TABLE knowledge_growth_events DROP COLUMN publication_json;",
         )

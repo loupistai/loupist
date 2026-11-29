@@ -261,6 +261,8 @@ pub struct SqliteStore {
     database_path: Option<PathBuf>,
     folder_catalog: bool,
     folders: Mutex<HashMap<String, folder::FolderConnection>>,
+    #[cfg(unix)]
+    remount_attempts: root_identity::RemountAttempts,
     /// Plan-limit and out-of-credit rows the ledger refused, kept in memory
     /// until restart so their provider hold is not lost with the row.
     lost_holds: Mutex<Vec<model_usage::LostHold>>,
@@ -272,6 +274,22 @@ fn root_identity_columns(profile: &LoupistProfile) -> (Option<String>, Option<St
         .as_ref()
         .map(|identity| (identity.device.to_string(), identity.inode.to_string()))
         .unzip()
+}
+
+fn insert_loupist_profile(connection: &Connection, profile: &LoupistProfile) -> StoreResult<()> {
+    let (root_device, root_inode) = root_identity_columns(profile);
+    map_loupist_profile_write(connection.execute(
+        "INSERT INTO main.loupist_profiles (id, updated_at_ms, root_device, root_inode, data_json, workspace_root) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+        params![
+            profile.id,
+            profile.updated_at_ms,
+            root_device,
+            root_inode,
+            to_json(profile)?,
+            profile.workspace_root
+        ],
+    ))?;
+    Ok(())
 }
 
 fn map_loupist_profile_write(result: rusqlite::Result<usize>) -> StoreResult<usize> {
@@ -368,9 +386,8 @@ impl SqliteStore {
         chat: &ChatSession,
         during: impl FnOnce(&rusqlite::Transaction<'_>) -> Result<(), StoreError>,
     ) -> StoreResult<()> {
-        expected
-            .validate()
-            .map_err(|error| StoreError::Invalid(error.to_string()))?;
+        // The expected image can predate today's limits. The CAS below checks
+        // it against the stored bytes; only the replacement must validate.
         chat.validate()
             .map_err(|error| StoreError::Invalid(error.to_string()))?;
         if expected.id != chat.id
@@ -703,18 +720,7 @@ impl SqliteStore {
         {
             return Err(StoreError::Conflict("Loupist already exists"));
         }
-        let (root_device, root_inode) = root_identity_columns(profile);
-        map_loupist_profile_write(transaction.execute(
-            "INSERT INTO loupist_profiles (id, updated_at_ms, root_device, root_inode, data_json, workspace_root) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
-            params![
-                profile.id,
-                profile.updated_at_ms,
-                root_device,
-                root_inode,
-                to_json(profile)?,
-                profile.workspace_root
-            ],
-        ))?;
+        insert_loupist_profile(&transaction, profile)?;
         for binding in default_loupist_capability_bindings(&profile.id, profile.created_at_ms) {
             binding
                 .validate()
@@ -883,19 +889,20 @@ impl SqliteStore {
     }
 
     pub fn list_loupists(&self) -> StoreResult<Vec<LoupistProfile>> {
-        let profiles: Vec<LoupistProfile> = {
-            let connection = self.lock()?;
-            let mut statement = connection.prepare(
-                "SELECT data_json FROM loupist_profiles ORDER BY updated_at_ms DESC, id ASC",
-            )?;
-            let rows = statement.query_map([], |row| row.get::<_, String>(0))?;
-            rows.map(|row| from_json(&row?))
-                .collect::<StoreResult<_>>()?
-        };
+        let profiles = self.list_loupists_recorded()?;
         Ok(profiles
             .into_iter()
             .map(|profile| self.recover_remounted_profile(profile))
             .collect())
+    }
+
+    fn list_loupists_recorded(&self) -> StoreResult<Vec<LoupistProfile>> {
+        let connection = self.lock()?;
+        let mut statement = connection.prepare(
+            "SELECT data_json FROM main.loupist_profiles ORDER BY updated_at_ms DESC, id ASC",
+        )?;
+        let rows = statement.query_map([], |row| row.get::<_, String>(0))?;
+        rows.map(|row| from_json(&row?)).collect()
     }
 
     pub fn save_loupist_capability(&self, binding: &LoupistCapabilityBinding) -> StoreResult<()> {
@@ -986,9 +993,7 @@ impl SqliteStore {
     }
 
     pub fn delete_chat(&self, expected: &ChatSession) -> StoreResult<()> {
-        expected
-            .validate()
-            .map_err(|error| StoreError::Invalid(error.to_string()))?;
+        // A legacy row can be removed when its owner and stored bytes match.
         let id = &expected.id;
         let loupist_id = &expected.loupist_id;
         let mut connection = self.lock_loupist(loupist_id)?;

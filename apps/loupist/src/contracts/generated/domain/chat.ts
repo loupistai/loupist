@@ -11,6 +11,8 @@ import type { FailureStreak, RunStatus, Schedule, TaskKind, WatchPreset } from "
 
 export type ChatCostEstimate = { microusd: number, fromProvider: boolean };
 
+export type ChatDeepResearch = { limitMs: number, outcome: DeepResearchOutcome };
+
 export type ChatEvidenceDelivery = {
   coverage: ChatEvidenceDeliveryCoverage,
   excerpt: string,
@@ -124,6 +126,9 @@ export type ChatPerformance = {
   costEstimate?: ChatCostEstimate,
 };
 
+/** The exact exchange the renderer selected before queueing the retry. */
+export type ChatRetryIntent = { user_message_id: string, assistant_message_id: string };
+
 export type ChatSessionCacheStatus = "cold" | "warm";
 
 export type ChatToolRefusal = {
@@ -168,6 +173,9 @@ export type ChatToolTraceEntry = {
   parentStep?: string,
   python?: PythonRunTrace,
 };
+
+/** How a deep research reply ended (docs/runtime/chat-turns.md#deep-research-time-budget). */
+export type DeepResearchOutcome = "finished" | "limit" | "stopped" | "failed";
 
 export type DiscardedMemoryItem = {
   kind: DiscardedMemoryKind,

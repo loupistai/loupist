@@ -1,4 +1,4 @@
-import type { ChatArtifactRef } from "./chat";
+import type { ChatArtifactRef, DeepResearchMinutes } from "./chat";
 import type { KnowledgeLocation } from "./knowledge";
 import type * as Wire from "./generated";
 
@@ -49,6 +49,8 @@ export type ComposerChip = {
   label: string;
   /** A quote's full selected text. */
   text?: string;
+  /** Chosen deep research time limit, stored on the chip so it survives session switches. */
+  minutes?: DeepResearchMinutes;
 };
 
 export type ComposerInlineReference = {

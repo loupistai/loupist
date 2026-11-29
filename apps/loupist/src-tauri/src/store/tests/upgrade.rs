@@ -85,9 +85,13 @@ fn rows(connection: &Connection) -> BTreeMap<String, Vec<Vec<Value>>> {
     tables
         .into_iter()
         .map(|table| {
-            let mut statement = connection
-                .prepare(&format!("SELECT rowid, * FROM \"{table}\" ORDER BY rowid"))
-                .unwrap();
+            // Reading memberships use their composite key as the table itself.
+            let query = if table == "knowledge_world_reading_facts" {
+                "SELECT * FROM knowledge_world_reading_facts ORDER BY fact, episode_id".to_owned()
+            } else {
+                format!("SELECT rowid, * FROM \"{table}\" ORDER BY rowid")
+            };
+            let mut statement = connection.prepare(&query).unwrap();
             let width = statement.column_count();
             let values = statement
                 .query_map([], |row| (0..width).map(|index| row.get(index)).collect())
@@ -222,6 +226,10 @@ fn a_baseline_database_upgrades_to_the_fresh_schema_with_its_data_intact() {
     assert_eq!(actual.remove("asset_follows"), Some(Vec::new()));
     assert_eq!(actual.remove("scripts"), Some(Vec::new()));
     assert_eq!(actual.remove("knowledge_world_episodes"), Some(Vec::new()));
+    assert_eq!(
+        actual.remove("knowledge_world_reading_facts"),
+        Some(Vec::new())
+    );
     for event in data_before.get_mut("knowledge_growth_events").unwrap() {
         event.push(Value::Null); // Earlier events did not record their publication.
     }
@@ -364,7 +372,8 @@ fn world_episode_upgrade_recovers_only_proven_publications() {
             db.execute_batch(&format!("DROP INDEX {index}")).unwrap();
         }
         db.execute_batch(
-            "DROP TABLE knowledge_world_episodes;
+            "DROP TABLE knowledge_world_reading_facts;
+             DROP TABLE knowledge_world_episodes;
              ALTER TABLE knowledge_capture_lineage DROP COLUMN allowance_origin;
              UPDATE knowledge_schema SET version = 11;",
         )
@@ -455,7 +464,7 @@ fn world_episode_upgrade_recovers_only_proven_publications() {
     };
     {
         let mut db = store.lock().unwrap();
-        assert_eq!(versions(&db).1, 12);
+        assert_eq!(versions(&db).1, KNOWLEDGE_SCHEMA_VERSION);
         assert_eq!(count(&db), 2);
         for sql in [
             "UPDATE knowledge_world_episodes SET created_at_ms = 42",
@@ -1284,13 +1293,20 @@ fn assert_knowledge_twelve(
         "unreadable rows are counted"
     );
     let upgraded = Connection::open(path).unwrap();
-    assert_eq!(versions(&upgraded).1, 12, "schema version is 12");
+    assert_eq!(versions(&upgraded).1, KNOWLEDGE_SCHEMA_VERSION);
     assert_eq!(versions(&upgraded).0, STORE_SCHEMA_VERSION);
     let mut after = rows(&upgraded);
     let episode_rows = after
         .remove("knowledge_world_episodes")
         .expect("episodes table");
     assert_eq!(episode_rows.len() as i64, episodes);
+    assert!(episode_rows
+        .iter()
+        .all(|row| row.last() == Some(&Value::Null)));
+    assert_eq!(
+        after.remove("knowledge_world_reading_facts"),
+        Some(Vec::new())
+    );
     assert_eq!(
         without_schema_version(after.clone()),
         without_schema_version(before.clone()),

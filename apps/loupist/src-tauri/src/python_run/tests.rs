@@ -679,21 +679,46 @@ fn writeback_copies_granted_edits_and_refuses_link_races() {
 }
 
 #[test]
-fn writeback_stops_at_the_file_cap() {
-    let fixture = sample();
-    let prepared = prepare(&fixture);
-    let outputs = prepared.snapshot_dir().join("workspace/outputs");
-    for index in 0..300 {
-        fs::write(outputs.join(format!("f{index}.txt")), "x").unwrap();
+fn writeback_admits_files_in_path_order_and_marks_only_overflow_at_the_file_cap() {
+    let cap = super::MAX_WRITEBACK_FILES;
+    for changed_count in [cap, 300] {
+        let fixture = sample();
+        let outputs = workspace(&fixture).join("outputs");
+        fs::create_dir(&outputs).unwrap();
+        fs::write(outputs.join("zz-unchanged.txt"), "keep").unwrap();
+        let prepared = prepare(&fixture);
+        let removed = "notes/keep.txt";
+        fs::remove_file(snap_file(&prepared, removed)).unwrap();
+        fs::create_dir(snap_file(&prepared, "outputs/batch")).unwrap();
+        let paths = (0..changed_count - 1)
+            .map(|index| {
+                let directory = if index < 200 {
+                    "outputs/batch"
+                } else {
+                    "outputs"
+                };
+                format!("{directory}/f{index:03}.txt")
+            })
+            .collect::<Vec<_>>();
+        for path in paths.iter().rev() {
+            fs::write(snap_file(&prepared, path), "x").unwrap();
+        }
+        let report = prepared.writeback().unwrap();
+        let expected = std::iter::once(removed.to_owned())
+            .chain(paths.iter().take(cap - 1).cloned())
+            .collect::<Vec<_>>();
+        assert_eq!(report.changed, expected);
+        assert_eq!(report.truncated, changed_count > cap);
+        assert!(!workspace(&fixture).join(removed).exists());
+        assert_eq!(host_text(&fixture, "outputs/zz-unchanged.txt"), "keep");
+        for (index, path) in paths.iter().enumerate() {
+            assert_eq!(
+                workspace(&fixture).join(path).exists(),
+                index < cap - 1,
+                "{path}"
+            );
+        }
     }
-    let report = prepared.writeback().unwrap();
-    assert!(report.truncated);
-    assert!(report.changed.len() <= super::MAX_WRITEBACK_FILES);
-    let copied = fs::read_dir(workspace(&fixture).join("outputs"))
-        .unwrap()
-        .count();
-    assert!(copied <= super::MAX_WRITEBACK_FILES);
-    assert!(copied < 300);
 }
 
 #[test]
@@ -748,7 +773,7 @@ fn writeback_never_exceeds_the_total_byte_budget() {
     let fixture = sample();
     let prepared = prepare(&fixture);
     // Five legal-sized files total 35 MiB: the fifth must stay private.
-    for index in 0..5 {
+    for index in (0..5).rev() {
         fs::write(
             snap_file(&prepared, &format!("outputs/{index}.bin")),
             vec![42; 7 * 1024 * 1024],
@@ -757,7 +782,16 @@ fn writeback_never_exceeds_the_total_byte_budget() {
     }
     let report = prepared.writeback().unwrap();
     assert!(report.truncated);
-    assert_eq!(report.artifacts.len(), 4);
+    assert_eq!(
+        report.changed,
+        [
+            "outputs/0.bin",
+            "outputs/1.bin",
+            "outputs/2.bin",
+            "outputs/3.bin"
+        ]
+    );
+    assert!(absent(&workspace(&fixture).join("outputs/4.bin")));
     let host_bytes: u64 = fs::read_dir(workspace(&fixture).join("outputs"))
         .unwrap()
         .map(|entry| entry.unwrap().metadata().unwrap().len())

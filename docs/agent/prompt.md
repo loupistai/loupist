@@ -197,8 +197,14 @@ kinds, arithmetic that needs no tool) live in that description only.
 
 ## Followed assets and saved price reads
 
-The host keeps a list of names and replays one saved call per asset; the agent
-decides which listing a name means and which call prices it. The followed
+The host keeps a list of names and replays one saved call per asset. With the
+Market data grant, the host can first read a US or Korean listing's daily Yahoo
+Finance chart. A bare ticker without a venue needs a matching provider name
+before the host saves anything. The chart supplies the dated close, quoted
+currency and history in one bounded read. Direct reads have dedicated slots,
+including one for an open asset page, and save each asset as it finishes.
+Listings the host cannot resolve can use the bounded delegated price setup.
+The agent decides which listing a name means for those reads. The followed
 hint (`FOLLOWED_HINT`) owns what a row's fields mean. `SYSTEM.md` says that an
 asset is followed under the user's name for it, that the app shows a price by
 repeating a saved call, and that a turn reading the price of an asset whose row

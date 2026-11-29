@@ -104,7 +104,32 @@ const round = (index, calls) =>
 const toolCalls = message => message.content.filter(block => block.type !== "text" || !notes.includes(block.text));
 
 const learningPath = join(fixtureRoot, "learning-script.json");
-if (existsSync(learningPath)) {
+const deepResearchPath = join(fixtureRoot, "deep-research-script.json");
+if (existsSync(deepResearchPath)) {
+  const { survey } = JSON.parse(readFileSync(deepResearchPath, "utf8"));
+  const invoke = (name, args) => fauxAssistantMessage(fauxToolCall(name, args), { stopReason: "toolUse" });
+  faux.setResponses([
+    () => invoke("read", { path: "existing.txt" }),
+    () => invoke("read", { path: "missing.txt" }),
+    () => invoke("web_fetch", { url: survey }),
+    context => {
+      const results = context.messages.filter(message => message.role === "toolResult");
+      assert.deepEqual(results.map(result => [result.toolName, result.isError]), [
+        ["read", false], ["read", true], ["web_fetch", false],
+      ]);
+      const fetch = JSON.parse(text(results.at(-1)));
+      assert.match(fetch.content, /31%/u);
+      return invoke("artifact_publish", {
+        mode: "create", title: "Repeat demand",
+        payload: {
+          kind: "markdown", schema: "loupist-markdown/1",
+          markdown: `Repeat demand has yet to be established. The survey's [31%](${fetch.citation_url}) reorder rate was unchanged.`,
+        },
+      });
+    },
+    () => fauxAssistantMessage("Repeat demand has yet to be established. See the report."),
+  ]);
+} else if (existsSync(learningPath)) {
   const spec = JSON.parse(readFileSync(learningPath, "utf8"));
   const invoke = (name, args) => fauxAssistantMessage(fauxToolCall(name, args), { stopReason: "toolUse" });
   const sum = () => invoke("calculate", { operation: "sum", series: [1, 2] });

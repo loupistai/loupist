@@ -63,7 +63,7 @@ describe("Loupist · Chat workspace", () => {
     const panel = await screen.findByLabelText("Side panel");
     expect(panel).toHaveAttribute("data-placement", "bottom");
     // A saved reader reopens as the Evidence tab's current entry.
-    expect(within(panel).getByRole("tab", { name: "Evidence" })).toHaveAttribute("aria-selected", "true");
+    expect(within(panel).getByRole("tab", { name: "Sources" })).toHaveAttribute("aria-selected", "true");
     expect(within(panel).getByText("Saved source · Quality Compounder")).toBeVisible();
     await waitFor(() => expect(sourceRead).toHaveBeenCalledWith(expect.objectContaining({ recordId: source.recordId, revisionId: source.revisionId, sourceId: source.objects[0].id })));
   });
@@ -82,13 +82,13 @@ describe("Loupist · Chat workspace", () => {
     await user.click(screen.getByRole("button", { name: "Back to chat" }));
     expect(composer).toHaveValue("A question I am still writing");
     // The header's one action opens the activity sheet; its In use tab opens the chat's materials.
-    expect(headerAction("Activity")).not.toHaveAttribute("aria-pressed", "true");
+    expect(headerAction("Chat details")).not.toHaveAttribute("aria-pressed", "true");
     await openChatMaterials(user);
     const workspace = await screen.findByLabelText("Side panel");
-    expect(headerAction("Activity")).toHaveAttribute("aria-pressed", "true");
-    await user.click(headerAction("Activity"));
-    expect(screen.queryByRole("complementary", { name: "Activity" })).not.toBeInTheDocument();
-    await user.click(within(workspace).getByRole("tab", { name: "Evidence" }));
+    expect(headerAction("Chat details")).toHaveAttribute("aria-pressed", "true");
+    await user.click(headerAction("Chat details"));
+    expect(screen.queryByRole("complementary", { name: "Chat details" })).not.toBeInTheDocument();
+    await user.click(within(workspace).getByRole("tab", { name: "Sources" }));
     await user.click(within(workspace).getByRole("button", { name: "Panel menu" }));
     await user.click(await screen.findByRole("menuitem", { name: "Expand" }));
     expect(workspace).toHaveAttribute("data-expanded", "true");

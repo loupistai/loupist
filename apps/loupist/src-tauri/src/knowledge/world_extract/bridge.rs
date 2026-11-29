@@ -26,6 +26,8 @@ pub(crate) enum Stop {
     Rejected(&'static str),
     /// A model result Pydantic would have rejected.
     Invalid(&'static str),
+    /// The provider helper classified the paid response as unusable.
+    ModelOutput(&'static str),
 }
 
 impl From<super::schema::Invalid> for Stop {
@@ -45,6 +47,12 @@ pub(super) use super::super::graph_inference::MAX_ANSWER_TOKENS as EXTRACT_EDGES
 const MAX_FRAME_BYTES: usize = 2_000_000;
 const MAX_EMBED_TEXTS: usize = 256;
 const EMBED_CACHE_LIMIT: usize = 1024;
+
+/// A reply the host made up for a call it stopped at its time limit
+/// (`call_after_permit` in `job.rs`).
+fn timed_out(reply: &InferenceReply) -> bool {
+    reply.disposition == InferenceDisposition::Uncertain && reply.body["status"] == "timed_out"
+}
 
 /// One model call as the pipeline asks for it.
 pub(crate) struct LlmCall<'a> {
@@ -121,6 +129,8 @@ pub(crate) struct StageRecord {
     pub ms: u64,
     pub usage: Value,
     pub texts: usize,
+    /// The host stopped this call at its time limit; it returned nothing.
+    pub timed_out: bool,
 }
 
 /// The host's inference callback: one request at a time, or several sent
@@ -254,8 +264,8 @@ impl<'a> Bridge<'a> {
             InferenceDisposition::NotSent => Err(Stop::NotSent),
             InferenceDisposition::Uncertain => {
                 self.attempted(kind);
-                if super::super::graph_inference::model_output_failure(&reply).is_some() {
-                    return Err(Stop::Invalid("model output"));
+                if let Some(kind) = super::super::graph_inference::model_output_failure(&reply) {
+                    return Err(Stop::ModelOutput(kind));
                 }
                 self.uncertain = true;
                 Err(Stop::Uncertain)
@@ -331,14 +341,17 @@ impl<'a> Bridge<'a> {
                     },
                     elapsed: Duration::ZERO,
                 });
+                let timed_out = timed_out(&answered.reply);
                 let settled = self.settle("llm", answered.reply);
-                results[index] = Some(self.llm_result(stage, answered.elapsed, settled));
+                results[index] = Some(self.llm_result(stage, answered.elapsed, timed_out, settled));
             }
         } else {
             for (index, stage, request) in pending {
                 let started = Instant::now();
-                let settled = self.infer_one_llm(request);
-                let result = self.llm_result(stage, started.elapsed(), settled);
+                let reply = self.infer.one(request);
+                let timed_out = timed_out(&reply);
+                let settled = self.settle("llm", reply);
+                let result = self.llm_result(stage, started.elapsed(), timed_out, settled);
                 let failed = result.is_err();
                 results[index] = Some(result);
                 if failed {
@@ -350,11 +363,6 @@ impl<'a> Bridge<'a> {
             .into_iter()
             .map(|result| result.unwrap_or(Err(Stop::NotSent)))
             .collect()
-    }
-
-    fn infer_one_llm(&mut self, request: Value) -> StopResult<Value> {
-        let reply = self.infer.one(request);
-        self.settle("llm", reply)
     }
 
     fn llm_request(&mut self, call: LlmCall<'_>) -> Value {
@@ -381,15 +389,28 @@ impl<'a> Bridge<'a> {
         &mut self,
         stage: &'static str,
         elapsed: Duration,
+        timed_out: bool,
         settled: StopResult<Value>,
     ) -> StopResult<Value> {
+        let ms = elapsed.as_millis() as u64;
+        if timed_out {
+            self.stages.push(StageRecord {
+                kind: "llm",
+                stage,
+                ms,
+                usage: Value::Null,
+                texts: 0,
+                timed_out,
+            });
+        }
         let body = settled?;
         self.stages.push(StageRecord {
             kind: "llm",
             stage,
-            ms: elapsed.as_millis() as u64,
+            ms,
             usage: body.get("usage").cloned().unwrap_or(Value::Null),
             texts: 0,
+            timed_out: false,
         });
         match body.get("json_object") {
             Some(Value::Object(object)) => Ok(Value::Object(object.clone())),
@@ -424,6 +445,7 @@ impl<'a> Bridge<'a> {
                     ms: started.elapsed().as_millis() as u64,
                     usage: Value::Null,
                     texts: batch.len(),
+                    timed_out: false,
                 });
                 // The model's width; a fallback vector must match it.
                 let dimension = vectors
@@ -667,6 +689,47 @@ mod tests {
             .map(|stage| (stage.stage, stage.ms))
             .collect();
         assert_eq!(recorded, [("dedupe_nodes", 5), ("extract_edges", 40)]);
+    }
+
+    #[test]
+    fn a_timed_out_call_is_recorded_with_its_time_and_others_are_not() {
+        let mut infer = |requests: Vec<Value>| {
+            requests
+                .iter()
+                .map(|request| Answered {
+                    reply: match request["stage"].as_str() {
+                        Some("extract_edges") => InferenceReply {
+                            disposition: InferenceDisposition::Uncertain,
+                            body: json!({"status": "timed_out"}),
+                        },
+                        Some("attributes") => InferenceReply {
+                            disposition: InferenceDisposition::Uncertain,
+                            body: json!({"status": "uncertain"}),
+                        },
+                        _ => answered(request),
+                    },
+                    elapsed: Duration::from_millis(120_000),
+                })
+                .collect::<Vec<_>>()
+        };
+        let mut bridge = Bridge::concurrent(config(3), &mut infer);
+        bridge.llm_many(vec![
+            call("dedupe_nodes"),
+            call("extract_edges"),
+            call("attributes"),
+        ]);
+        let recorded: Vec<_> = bridge
+            .stages
+            .iter()
+            .map(|stage| (stage.stage, stage.ms, stage.timed_out))
+            .collect();
+        assert_eq!(
+            recorded,
+            [
+                ("dedupe_nodes", 120_000, false),
+                ("extract_edges", 120_000, true)
+            ]
+        );
     }
 
     #[test]

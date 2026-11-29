@@ -39,12 +39,13 @@ const CHIP_WIDTH = 64;
  * "Superseded · {end date} · {Source}". The Source shortens first so the date
  * stays whole. With either part missing the chip is "Superseded" alone.
  */
-export function supersededChipLabel(input: { end?: string; source?: string }, language = i18n.resolvedLanguage || i18n.language) {
+export function supersededChipLabel(input: { end?: string; unknownEnd?: boolean; source?: string }, language = i18n.resolvedLanguage || i18n.language) {
   const t = i18n.getFixedT(language, "knowledge");
   const end = input.end?.trim();
   const name = input.source?.trim();
-  if (!end || !name) return t("pageReader.superseded");
-  const date = dateValue(end);
+  const date = input.unknownEnd ? t("map.validity.unknownEnd") : end ? dateValue(end) : undefined;
+  if (input.unknownEnd && !name) return [t("pageReader.superseded"), date].join(" · ");
+  if (!date || !name) return t("pageReader.superseded");
   let source = name;
   const line = () => t("pageReader.supersededDetail", { date, source });
   let text = line();

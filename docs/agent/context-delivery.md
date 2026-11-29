@@ -23,7 +23,9 @@ distinguishes editable Loupist fields from the
 [host instruction snapshot](../runtime/chat-turns.md#local-workspace-execution).
 
 Before substantive research, discover relevant Source/World evidence, methods and
-notes, then exact-read useful matches. A Bot quick ask is not substantive
+notes, then exact-read useful matches. A question about a named company, person or
+event starts in World; one about the Loupist's own work (principles, methods, the
+perspective, ideas, what a subject page concluded) starts in Lens. A Bot quick ask is not substantive
 research and makes no discovery searches. Existing retained originals can answer dated
 questions without refetching unchanged files. Fresh retrieval is for missing
 coverage, newer evidence or an explicit request to inspect the current original.

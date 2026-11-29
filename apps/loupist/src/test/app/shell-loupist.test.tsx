@@ -192,7 +192,8 @@ describe("Loupist · Shell and Loupist", () => {
     const user = userEvent.setup();
     const bridge = new MockLoupistBridge({ delay_ms: 0 });
     const createLoupist = vi.spyOn(bridge, "loupistCreate");
-    vi.spyOn(bridge, "loupistList").mockResolvedValueOnce([]).mockRejectedValueOnce(new Error("Refresh failed."));
+    const listLoupists = vi.spyOn(bridge, "loupistList").mockResolvedValueOnce([]);
+    vi.spyOn(bridge, "loupistSelect").mockRejectedValueOnce(new Error("Open failed."));
     render(<App bridge={bridge} />);
     await user.click(await screen.findByRole("checkbox", { name: "I understand" }));
     await user.click(await screen.findByRole("button", { name: "Get started" }));
@@ -201,7 +202,8 @@ describe("Loupist · Shell and Loupist", () => {
 
     await waitFor(() => expect(screen.queryByRole("dialog", { name: "New Loupist" })).not.toBeInTheDocument());
     expect(createLoupist).toHaveBeenCalledTimes(1);
-    expect(await screen.findByRole("alert")).toHaveTextContent("The agent was created, but the agent list could not be refreshed.");
+    expect(listLoupists).toHaveBeenCalledTimes(1);
+    expect(await screen.findByRole("alert")).toHaveTextContent("Open failed.");
   });
 
   it("removes a Loupist registration from Loupist settings", async () => {
@@ -373,7 +375,7 @@ describe("Loupist · Model providers", () => {
     await user.click(await within(gemini).findByRole("switch", { name: "Show google default in menu" }));
     await waitFor(() => expect(updateVisibility).toHaveBeenCalledWith({ model_profile_id: "google/google-default", visible_in_chat: false }));
     await user.click(screen.getByRole("button", { name: "Back" }));
-    expect(await screen.findByText(/Show or load a model in Settings to send messages/)).toBeVisible();
+    expect(await screen.findByText(/Connect or enable a model in Settings to send messages/)).toBeVisible();
     expect(screen.getByRole("button", { name: "Send" })).toBeDisabled();
     await user.click(screen.getByRole("button", { name: /Model settings for this message/ }));
     expect(screen.getByText("No connected models")).toBeVisible();

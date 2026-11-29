@@ -34,6 +34,18 @@ function hanulOnMap(bridge: PreviewBridge) {
   };
 }
 
+/** Let the first automatic lookup settle without a price so the empty state can be shown. */
+function settleFirstPriceSetupWithoutPrice(bridge: PreviewBridge) {
+  const check = bridge.assetPriceCheck.bind(bridge);
+  bridge.assetPriceCheck = async request => {
+    bridge.assetPriceCheck = check;
+    const page = await check(request);
+    if (!page.priceSetupRunning) return page;
+    bridge.assets.finishSetup(request.loupistId, request.assetId);
+    return { ...page, priceSetupRunning: false };
+  };
+}
+
 export function assetScenarios({ base, select, until, click, hasLayout, centerOn }: Helpers): PreviewScenario[] {
   /** ⌘K, part of the asset's name, then its row in "What you follow". */
   const openAsset = async (root: HTMLElement, query: string, assetId: string) => {
@@ -64,12 +76,14 @@ export function assetScenarios({ base, select, until, click, hasLayout, centerOn
   return [
     page("asset-page-equity", "Asset page: a won price as of its stated date with its source chip, the chart and a weakening thesis", '.asset-quote[data-price-read="ready"] .loupist-citation', () => hanulFixture()),
     page("asset-page-stated-time", "Asset page: a US-dollar price whose provider stated a time, a year of history points", '.asset-quote[data-price-read="ready"] [data-price-date*="T"]', nvidiaFixture),
-    page("asset-page-no-price", "Asset page: just followed, no saved read yet, so no price and no chart", '.asset-quote [data-price-note="none"]', noThesisFixture),
+    page("asset-page-no-price", "Asset page: just followed, no saved read yet, so no price and no chart", '.asset-quote [data-price-note="none"]', noThesisFixture,
+      { setup: settleFirstPriceSetupWithoutPrice }),
     page("asset-page-price-failed", "Asset page: the last replay failed, the earlier price kept with its date", '.asset-quote [data-price-note="failed"]', failedFixture),
     page("asset-page-price-needs-connection", "Asset page: the price's connection is off, the earlier price kept, one way to turn it on", '.asset-quote [data-price-note="needs-connection"] button', needsConnectionFixture),
     page("asset-page-no-currency", "Asset page: neither the result nor the listing states a currency, so the line says it is unknown", '.asset-quote[data-price-read="ready"]', noCurrencyFixture,
       { setup: bridge => showInDisplayCurrency(bridge, previewRates("KRW")) }),
-    page("asset-page-name-only", "Asset page: an asset followed by its long name alone, with one reason and no price yet", '.asset-quote [data-price-note="none"]', nameOnlyFixture),
+    page("asset-page-name-only", "Asset page: an asset followed by its long name alone, with one reason and no price yet", '.asset-quote [data-price-note="none"]', nameOnlyFixture,
+      { setup: settleFirstPriceSetupWithoutPrice }),
     page("asset-page-checking", "Asset page: checking now", '.asset-page-actions [data-slot="spinner"]', nvidiaFixture, {
       setup: bridge => { bridge.assets.checkHold = true; },
       enter: checkNow,

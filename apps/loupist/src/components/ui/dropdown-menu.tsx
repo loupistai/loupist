@@ -4,11 +4,43 @@ import { DropdownMenu as DropdownMenuPrimitive } from "radix-ui"
 import { cn } from "@/lib/utils"
 import { CheckIcon } from "lucide-react"
 
+const SURFACE_CHANGE_EVENT = "loupist:surface-change"
+
 function DropdownMenu({
   modal = false,
+  open,
+  defaultOpen,
+  onOpenChange,
   ...props
 }: React.ComponentProps<typeof DropdownMenuPrimitive.Root>) {
-  return <DropdownMenuPrimitive.Root data-slot="dropdown-menu" modal={modal} {...props} />
+  const [uncontrolledOpen, setUncontrolledOpen] = React.useState(defaultOpen ?? false)
+  const isOpen = open ?? uncontrolledOpen
+  const onOpenChangeRef = React.useRef(onOpenChange)
+  onOpenChangeRef.current = onOpenChange
+  const handleOpenChange = React.useCallback((next: boolean) => {
+    if (open === undefined) setUncontrolledOpen(next)
+    onOpenChangeRef.current?.(next)
+  }, [open])
+
+  React.useEffect(() => {
+    if (!isOpen) return undefined
+    const close = () => {
+      if (open === undefined) setUncontrolledOpen(false)
+      onOpenChangeRef.current?.(false)
+    }
+    window.addEventListener(SURFACE_CHANGE_EVENT, close)
+    return () => window.removeEventListener(SURFACE_CHANGE_EVENT, close)
+  }, [isOpen, open])
+
+  return (
+    <DropdownMenuPrimitive.Root
+      data-slot="dropdown-menu"
+      modal={modal}
+      open={isOpen}
+      onOpenChange={handleOpenChange}
+      {...props}
+    />
+  )
 }
 
 function DropdownMenuTrigger({
@@ -26,6 +58,7 @@ function DropdownMenuContent({
   className,
   align = "start",
   sideOffset = 4,
+  onPointerDownOutside,
   ...props
 }: React.ComponentProps<typeof DropdownMenuPrimitive.Content>) {
   return (
@@ -35,6 +68,17 @@ function DropdownMenuContent({
         sideOffset={sideOffset}
         align={align}
         className={cn("z-[var(--gg-z-dialog)] max-h-(--radix-dropdown-menu-content-available-height) w-(--radix-dropdown-menu-trigger-width) min-w-32 origin-(--radix-dropdown-menu-content-transform-origin) overflow-x-hidden overflow-y-auto rounded-lg bg-popover p-1 text-popover-foreground shadow-md ring-1 ring-foreground/10 duration-100 data-[side=bottom]:slide-in-from-top-2 data-[side=left]:slide-in-from-right-2 data-[side=right]:slide-in-from-left-2 data-[side=top]:slide-in-from-bottom-2 data-[state=closed]:overflow-hidden data-open:animate-in data-open:fade-in-0 data-open:zoom-in-95 data-closed:animate-out data-closed:fade-out-0 data-closed:zoom-out-95", className )}
+        onPointerDownOutside={(event) => {
+          const content = event.currentTarget instanceof HTMLElement ? event.currentTarget : null
+          const { button, ctrlKey, target } = event.detail.originalEvent
+          if (content?.getAttribute("data-state") === "closed") {
+            event.preventDefault()
+          } else if (button === 0 && !ctrlKey && target instanceof Element && content?.id) {
+            const trigger = target.closest("[aria-controls]")
+            if (trigger?.getAttribute("aria-controls") === content.id) event.preventDefault()
+          }
+          onPointerDownOutside?.(event)
+        }}
         {...props}
       />
     </DropdownMenuPrimitive.Portal>

@@ -196,10 +196,10 @@
     "stoppedKeptText": "중지됨 · 지금까지의 글을 남겼습니다",
     "stoppedKeptDraft": "중지됨 · 쓰던 글을 남겼습니다",
     "stoppedKeptStepsAndDraft_other": "중지됨 · {{formattedCount}}단계와 쓰던 글을 남겼습니다",
-    "rate_limited": "AI 계정이 사용 중이었습니다.",
+    "rate_limited": "AI 계정 요청이 몰려 일시적으로 제한되었습니다.",
     "offline": "AI 계정에 연결하지 못했습니다.",
-    "provider_unavailable": "AI 계정 서비스에 문제가 있었습니다.",
-    "context_too_long": "이 대화가 모델에 비해 너무 깁니다. 새 리서치를 시작하거나 큰 첨부를 빼십시오.",
+    "provider_unavailable": "AI 서비스에 일시적인 문제가 발생했습니다.",
+    "context_too_long": "이 대화가 모델에 비해 너무 깁니다. 새 리서치를 시작하거나 큰 첨부 파일을 빼십시오.",
     "needs_reconnect": "AI 계정 로그인이 더 이상 작동하지 않습니다.",
     "plan_limit": "ChatGPT 요금제 한도에 도달했습니다.",
     "plan_not_eligible": "이 ChatGPT 요금제는 다른 앱에서 쓸 수 없습니다.",
@@ -340,14 +340,14 @@
       "note": "메모",
       "journal_entry": "저널 항목",
       "source": "출처",
-      "lens_section": "렌즈 구획",
+      "lens_section": "렌즈 섹션",
       "lens_page": "렌즈 페이지",
       "principle": "원칙",
       "method": "분석 방법",
       "world_vocabulary": "월드 용어",
       "thesis": "투자 논리",
       "price_read": "시세 조회",
-      "bot_memory": "봇 메모리",
+      "bot_memory": "봇 기억",
       "watchlist": "관심 자산",
       "research_focus": "리서치 초점",
       "research_handoff": "리서치 인계"
@@ -355,8 +355,8 @@
     "skipped": {
       "user": "메모리에 저장하지 않음: 저장을 건너뛰었습니다.",
       "deadline": "메모리에 저장하지 않음: 10분이 지나도 다른 대화가 끝나지 않았습니다.",
-      "interrupted": "메모리에 저장하지 않음: 저장이 끝나기 전에 Loupist가 종료되었습니다.",
-      "failed": "메모리에 저장하지 않음: 저장에 실패했습니다.",
+      "interrupted": "Loupist가 종료되면서 메모리 저장이 중단됐습니다. 답변은 보관했습니다.",
+      "failed": "메모리 저장에 실패했습니다. 답변은 보관했습니다.",
       "policy_changed": "메모리에 저장하지 않음: 답변을 작성하는 동안 메모리가 초기화되었습니다.",
       "invalid": "메모리에 저장하지 않음: 이 답변이 보관하려던 항목을 Loupist가 거부하여 아무것도 저장되지 않았습니다.",
       "store_busy": "메모리에 저장하지 않음: 다른 저장 작업으로 Loupist가 바빠 제시간에 저장을 마치지 못했습니다.",
@@ -364,6 +364,7 @@
       "conflict": "메모리에 저장하지 않음: 저장하는 동안 이 대화나 메모리가 바뀌었습니다."
     },
     "next": {
+      "askAgain": "Loupist에게 해당 항목을 다시 저장해 달라고 요청하십시오.",
       "invalid": "이 대화에서 다시 요청하면 자료를 다시 읽고 보관합니다. 다시 실패하면 한 답변에서 보관할 항목을 줄이십시오.",
       "store_busy": "이 대화에서 다시 요청하면 자료를 다시 읽고 보관합니다.",
       "storage": "디스크 여유 공간과 Loupist 폴더를 확인한 뒤 이 대화에서 다시 요청하십시오.",
@@ -385,7 +386,7 @@
     "nothingNew": "새로 저장한 내용 없음",
     "thesisMoved": "{{name}}: {{verdict}}",
     "thesisMovedFrom": "{{name}}: {{from}} → {{verdict}}",
-    "thesisNotSaved": "{{name}}: 판단은 바뀌지 않았습니다 (먼저 페이지가 바뀜)",
+    "thesisNotSaved": "{{name}}: 답변 중에 자산 페이지가 변경되어 새 판단을 저장하지 못했습니다.",
     "following": "{{name}} 관심 자산에 추가",
     "unfollowed": "{{name}} 관심 자산에서 제외",
     "focusUpdated": "리서치 주제 변경",
@@ -428,13 +429,16 @@
       "what": "학습 내용",
       "when": "켜면 첫 실행이 시작됩니다",
       "on": "켜짐 · 첫 실행을 시작했습니다",
-      "notNow": "일시 중지했습니다. 예약에서 켜십시오.",
+      "notNow": "일시정지했습니다. 예약에서 켜십시오.",
       "cap_one": "프로그램은 {{formattedCount}}개까지 켤 수 있습니다.",
       "cap_other": "프로그램은 {{formattedCount}}개까지 켤 수 있습니다.",
-      "replaced": "새 개정으로 바뀌었습니다.",
-      "cost": "실행마다 AI 계정으로 모델을 사용하며 요청은 약 {{formattedCount}}회입니다.",
-      "costPlain": "실행마다 AI 계정으로 모델을 사용합니다."
+      "replaced": "새 개정으로 바뀌었습니다."
     }
+  },
+  "learningHandoff": {
+    "title": "학습 프로그램 요청",
+    "question": "이 요청으로 학습 프로그램 초안을 작성할지 알려 주십시오. 원하는 실행 주기가 있으면 함께 말씀해 주십시오. 직접 켜기 전에는 아무것도 실행되지 않습니다.",
+    "subjects": "프로그램 대상: {{subjects}}"
   },
   "worldProcessingStatus": {
     "sourceSavedCouldNotRefreshWorldStatus": "자료 저장됨 · 월드 상태를 새로고침하지 못했습니다",
@@ -444,7 +448,7 @@
     "running": "월드: 관계 연결 중",
     "completed": "월드: 관계 업데이트 완료",
     "paused": "월드: 구성 일시정지",
-    "paused_budget": "월드: 이 자료의 구성 일시 중지 (요청 한도 도달)",
+    "paused_budget": "월드: 이 자료의 구성 일시정지 (요청 한도 도달)",
     "failed_before_mutation": "월드: 구성 실패",
     "reconcile_required": "월드: 결과 불확실 — 월드에서 확인하십시오",
     "interrupted": "자료 저장됨 · 월드 구성이 중단되었습니다",
@@ -460,13 +464,12 @@
   },
   "chatStatusPill": {
     "jumpToLatest": "최신으로 이동",
-    "failed": "완료하지 못함"
+    "failed": "완료하지 못함",
+    "answerReady": "답변이 준비되었습니다",
+    "stopped": "중지되었습니다"
   },
   "turn": {
     "writing": "답변 작성 중",
-    "research": {
-      "failedAttempt_other": "실행 {{count}}건 실패"
-    },
     "stillWorking": "계속 작업 중",
     "batch_other": "{{label}} ×{{formattedCount}}",
     "waitingForYou": "확인을 기다리는 중",
@@ -495,7 +498,6 @@
     "openingDocument": "문서 여는 중…",
     "couldNotOpenWorkspaceItem": "작업 폴더 항목을 열지 못했습니다",
     "tryAgain": "다시 시도",
-    "evidenceEmpty": "답변의 인용이나 이름을 클릭하면 여기에서 읽을 수 있습니다.",
     "sourceNotRetained": "이 자료는 더 이상 보관되어 있지 않습니다.",
     "panel": "사이드 패널",
     "resizePanel": "패널 크기 조정",
@@ -510,6 +512,7 @@
   },
   "workVersions": {
     "label": "버전",
+    "retention": "최대 20개 버전을 보관합니다. 저장 용량 한도에 따라 더 적게 남을 수 있습니다.",
     "version": "버전 {{formattedCount}}",
     "current": "현재",
     "restoredFrom": "버전 {{formattedCount}}에서 되돌림",
@@ -518,12 +521,12 @@
     "viewing": "{{date}}에 만든 버전 {{version}}을(를) 보는 중입니다. 읽기만 할 수 있습니다.",
     "restore": "이 버전으로 되돌리기",
     "backToCurrent": "현재 버전으로",
-    "confirm": "버전 {{version}}을(를) 다시 현재 버전으로 하시겠습니까? 가장 새 버전으로 추가되고, 답변에 나온 버전은 그대로 남습니다.",
+    "confirm": "버전 {{version}}의 내용을 새 버전으로 추가하시겠습니까? 이전 버전은 더 이상 열 수 없게 될 수 있으며, 이전 답변에 표시된 버전도 마찬가지입니다.",
     "confirmRestore": "되돌리기",
     "restoring": "되돌리는 중…",
-    "restoreFailed": "이 버전으로 되돌리지 못했습니다. 그사이 바뀌었을 수 있으니 최신 버전을 확인한 뒤 다시 시도하십시오.",
+    "restoreFailed": "이 버전으로 되돌리지 못했습니다. 최신 버전을 확인한 뒤 원하는 버전이 아직 남아 있으면 다시 시도하십시오.",
     "restored": "버전 {{from}}의 내용이 버전 {{to}}(으)로 추가되었습니다.",
-    "unavailable": "이 버전은 더 이상 보관되어 있지 않습니다."
+    "unavailable": "이 버전을 열 수 없습니다."
   },
   "workspaceEvidence": {
     "openLivePage": "실제 페이지 열기",
@@ -636,7 +639,7 @@
     "openSourceToInspectTheLoadedText": "원문을 열어 불러온 텍스트를 확인하십시오.",
     "onlyColumnNamesArePresentThisFileHasNo": "열 이름만 있고 데이터 행은 없습니다.",
     "items_other": "항목 {{formattedCount}}개",
-    "sourceType": "{{type}} 소스",
+    "sourceType": "{{type}} 자료",
     "viewImage": "완성된 이미지를 보려면 파일 관리자에서 이 파일을 찾아 브라우저로 여십시오.",
     "viewPage": "완성된 페이지를 보려면 파일 관리자에서 이 파일을 찾아 브라우저로 여십시오.",
     "rows_other": "{{formattedCount}}행",
@@ -671,10 +674,7 @@
     "chart": "차트",
     "document": "문서",
     "closeTab": "{{title}} 탭 닫기",
-    "map": "이 대화의 월드",
-    "evidence": "근거",
     "newContent": "{{tab}}에 새 항목",
-    "work": "결과물",
     "table": "표"
   },
   "delimitedPreview": {
@@ -729,7 +729,7 @@
     "askAboutThis": "이 내용 질문하기"
   },
   "artifactData": {
-    "couldNotCopyTheseRowsTryAgain": "행을 복사하지 못했습니다. 다시 시도하십시오.",
+    "couldNotCopyData": "데이터를 복사하지 못했습니다. 다시 시도하십시오.",
     "chartData": "차트 데이터",
     "dataFromASavedResult": "저장된 결과의 데이터",
     "dataPreparedByLoupist": "Loupist가 준비한 데이터",
@@ -740,7 +740,7 @@
     "dataRows": "데이터 행",
     "row": "행",
     "copied": "복사했습니다",
-    "copyRows": "행 복사",
+    "copyAllRows": "모든 행 복사",
     "previousDataRows": "이전 데이터 행",
     "nextDataRows": "다음 데이터 행",
     "rows_other": "{{formattedCount}}행",
@@ -859,7 +859,7 @@
     "workspaceFile": "작업 폴더 파일",
     "aSavedCopyOfLocalFileContentReadDuring": "이 답변을 작성하면서 읽은 로컬 파일 내용의 사본입니다.",
     "userProvided": "사용자 제공",
-    "userProvidedDescription": "채팅에 붙여넣은 자료를 받은 그대로 보관했습니다. 출처는 확인하지 않았습니다.",
+    "userProvidedDescription": "대화에 붙여넣은 자료를 그대로 보관했습니다. 출처는 별도로 확인하지 않았습니다.",
     "pastedText": "붙여넣은 텍스트",
     "savedResearch": "저장된 리서치",
     "researchThisLoupistAlreadyHadRetrievedForThisReply": "이 Loupist가 이미 보유한 리서치 중 이번 답변을 위해 찾은 내용입니다.",
@@ -891,8 +891,8 @@
       "very_short": "이 페이지에서 저장한 텍스트가 짧아 구절의 맥락을 파악하기 어려울 수 있습니다.",
       "official_fallback": "공식 문서 서비스를 이용할 수 없어 웹페이지에서 이 구절을 저장했습니다.",
       "undated_result": "일부 검색 결과에 게시일이 없습니다.",
-      "usage_metadata_unavailable": "검색 제공자가 이번 검색의 사용량 정보를 제공하지 않았습니다.",
-      "provider_fallback": "다른 검색 제공자가 이 결과를 제공했습니다.",
+      "usage_metadata_unavailable": "검색 제공처가 이번 검색의 사용량 정보를 제공하지 않았습니다.",
+      "provider_fallback": "다른 검색 제공처가 이 결과를 제공했습니다.",
       "unknown": "자료를 가져오는 데 제약이 있었습니다. 맥락을 파악하려면 원문을 확인하십시오."
     }
   },
@@ -908,7 +908,7 @@
       "lens": "렌즈 페이지",
       "journal": "저널 기록",
       "principle": "원칙",
-      "thesis": "투자 논지",
+      "thesis": "투자 논리",
       "record": "기록",
       "world": "월드 항목"
     }
@@ -1542,9 +1542,29 @@
     "scheduleOrigin": "예약 · {{title}} · {{time}}",
     "open": "열기",
     "couldNotFinish": "이번 실행을 끝내지 못했습니다.",
+    "failure": {
+      "empty_reply": "AI 서비스에서 답변이 오지 않았습니다.",
+      "provider_error": "AI 서비스가 이번 실행을 완료하지 못했습니다.",
+      "rate_limited": "AI 서비스에 너무 많은 요청이 전달되었습니다.",
+      "needs_reconnect": "AI 계정을 다시 연결해야 합니다.",
+      "plan_limit": "AI 요금제의 사용 한도에 도달했습니다.",
+      "plan_not_eligible": "이 AI 요금제는 이 앱에서 사용할 수 없습니다.",
+      "out_of_credit": "AI 계정의 크레딧을 모두 사용했습니다.",
+      "model_gone": "선택한 모델을 더 이상 사용할 수 없습니다.",
+      "offline": "AI 서비스에 연결하지 못했습니다.",
+      "provider_unavailable": "AI 서비스를 사용할 수 없었습니다.",
+      "context_too_long": "대화가 모델이 처리할 수 있는 길이를 넘었습니다.",
+      "provider_timeout": "응답을 기다리던 중 제한 시간을 넘겼습니다.",
+      "pi_exited": "실행이 예기치 않게 중단되었습니다.",
+      "protocol_error": "앱에서 응답을 받지 못했습니다.",
+      "output_limit": "답변이 응답 길이 한도를 넘었습니다.",
+      "memory_commit_failed": "변경 사항을 메모리에 저장하지 못했습니다.",
+      "store_failed": "앱에서 답변을 저장하지 못했습니다.",
+      "cancelled_by_conflict": "답변을 저장하기 전에 대화가 변경되었습니다."
+    },
     "runRemoved": "이 실행의 기록은 삭제되었습니다.",
     "deliveryLabel": "{{title}} 결과",
-    "handoffLabel": "조사: {{title}}",
+    "handoffLabel": "리서치: {{title}}",
     "sessionEnded": "세션 종료: {{title}}",
     "handoffFailed": "완료하지 못함",
     "handoffStopped": "중지됨",
@@ -1562,7 +1582,7 @@
     "madeWithAi": "AI 리서치 동료 Loupist로 만들었습니다. 답변은 AI({{models}})가 작성했습니다."
   },
   "chatError": {
-    "busy": "AI 계정이 사용 중입니다. {{seconds}}초 뒤 다시 시도합니다.",
+    "busy": "AI 계정 요청이 많습니다. {{seconds}}초 뒤 다시 시도합니다.",
     "retryNow": "지금 다시 시도",
     "tryLater": "나중에 다시 시도하십시오 ({{provider}})",
     "signInExpired": "계속하려면 {{provider}}에 다시 로그인하십시오",
@@ -1570,8 +1590,8 @@
     "offline": "오프라인 상태입니다. 보낸 메시지는 연결되면 전송됩니다.",
     "offlineReads": "데이터 출처나 네트워크에 연결하지 못해 일부 데이터를 가져오지 못했습니다. 연결을 확인한 뒤 다시 질문하십시오.",
     "couldNotReach": "{{provider}}에 연결하지 못했습니다. 인터넷 연결을 확인한 뒤 다시 시도하십시오.",
-    "providerUnavailable": "{{provider}}에 지금 문제가 있습니다. 잠시 뒤 다시 시도하십시오.",
-    "contextTooLong": "이 대화가 모델에 비해 너무 깁니다. 새 리서치를 시작하거나 큰 첨부를 빼십시오.",
+    "providerUnavailable": "{{provider}}에 일시적인 문제가 발생했습니다. 잠시 뒤 다시 시도하십시오.",
+    "contextTooLong": "이 대화가 모델에 비해 너무 깁니다. 새 리서치를 시작하거나 큰 첨부 파일을 빼십시오.",
     "yourProvider": "AI 계정",
     "waitingOffline": "다시 연결되면 보냅니다.",
     "planLimit": "ChatGPT 요금제 한도에 도달했습니다. Loupist가 자동으로 다시 시도하지 않습니다.",
@@ -2121,9 +2141,6 @@
   },
   "ledger": {
     "steps_other": "{{formattedCount}}단계",
-    "worked": "{{duration}} 작업",
-    "stoppedAfter": "{{duration}} 후 중지",
-    "sources_other": "자료 {{formattedCount}}개",
     "seconds": "{{s}}초",
     "minutes": "{{m}}분 {{s}}초",
     "stepSeconds": "{{value}}초",
@@ -2133,12 +2150,12 @@
     "source": "출처"
   },
   "activitySheet": {
-    "open": "활동",
-    "openHint": "이 대화의 답변을 만든 과정",
-    "label": "활동",
-    "close": "활동 닫기",
+    "open": "대화 세부 정보",
+    "openHint": "이 대화에서 확인하고 배우고 사용 중인 것",
+    "label": "대화 세부 정보",
+    "close": "대화 세부 정보 닫기",
     "tabs": {
-      "activity": "활동",
+      "activity": "이 답변",
       "learned": "배운 것",
       "using": "사용 중"
     },
@@ -2157,9 +2174,7 @@
     "did": {
       "title": "한 일",
       "empty": "이 답변은 도구를 사용하지 않았습니다.",
-      "running": "진행 중",
-      "showEach": "{{formattedCount}}건 모두 보기",
-      "hideEach": "목록 접기"
+      "running": "진행 중"
     },
     "read": {
       "title": "읽은 자료",
@@ -2227,7 +2242,7 @@
       "etf_holdings": "펀드 보유 종목",
       "etf_info": "펀드 개요",
       "etf_historical": "펀드 가격 추이",
-      "crypto_price_historical": "암호화폐 가격 추이",
+      "crypto_price_historical": "가상자산 가격 추이",
       "derivatives_futures_historical": "선물 가격 추이",
       "equity_estimates_forward_sales": "매출 추정치",
       "equity_estimates_forward_eps": "주당순이익 추정치",
@@ -2249,7 +2264,7 @@
       "commodity_psd_report": "농산물 수급 보고서",
       "commodity_weather_bulletins": "농업 기상 보고서",
       "commodity_weather_bulletins_download": "농업 기상 보고서 파일",
-      "crypto_search": "암호화폐 검색",
+      "crypto_search": "가상자산 검색",
       "currency_search": "통화쌍 검색",
       "currency_snapshots": "환율 현황",
       "derivatives_options_chains": "옵션 체인",
@@ -2427,16 +2442,8 @@
       "uscongress_committee_document_urls": "위원회 문서 링크"
     },
     "reason": {
-      "generic": "오류로 끝났습니다. 답변에 사용하지 않았습니다.",
-      "invalidInput": "자료 제공처가 요청의 값 하나를 받아들이지 않았습니다. 답변에 사용하지 않았습니다.",
-      "emptyResult": "자료 제공처에 이 요청에 해당하는 내용이 없었습니다. 답변에 사용하지 않았습니다.",
-      "offline": "자료 제공처에 연결하지 못했습니다. 답변에 사용하지 않았습니다.",
       "revisionNotApplied": "변경 사항이 적용되지 않았습니다. 이전 버전을 표시합니다.",
       "paused": "다른 사이트의 글을 읽은 뒤라 안전 규칙에 따라 멈췄습니다.",
-      "protectedPath": "앱의 비공개 데이터 안에 있는 경로라 열지 않았습니다.",
-      "outsideWorkspace": "Loupist 폴더 밖의 파일이라 열지 않았습니다.",
-      "stopped": "끝나기 전에 중지되었습니다.",
-      "skipped": "이 자료는 현재 값만 제공하므로 지정한 날짜 기준으로 사용할 수 없었습니다.",
       "refusal": {
         "needs_approval": "이 연결을 사용하려면 승인이 필요합니다.",
         "blocked_unattended": "예약 실행에서는 이 연결을 사용하지 않습니다.",
@@ -2512,14 +2519,14 @@
     "lineCrossed": "기준선 도달"
   },
   "standing": {
-    "open": "지침",
+    "open": "상시 지침",
     "openHint": "봇이 기억해 두기로 한 내용",
     "label": "상시 지침",
     "close": "상시 지침 닫기",
-    "intro": "이 Loupist에 지켜 두라고 한 내용입니다. 여기서 잊거나 고칠 수 있습니다. 선호는 브리핑과 예약 실행에도 전달됩니다.",
-    "empty": "아직 없습니다. 대화에서 봇에게 말씀하십시오.",
+    "intro": "이 Loupist가 항상 염두에 두도록 알려 준 내용입니다. 여기에서 수정하거나 지울 수 있으며, 선호 사항은 브리핑과 예약 실행에도 자동으로 반영됩니다.",
+    "empty": "아직 저장된 상시 지침이 없습니다. 대화에서 봇에게 알려 주면 자동으로 기록됩니다.",
     "loading": "불러오는 중",
-    "loadError": "기억을 읽지 못했습니다.",
+    "loadError": "상시 지침을 불러오지 못했습니다.",
     "kinds": {
       "preference": "선호",
       "decision": "결정",
@@ -2555,5 +2562,132 @@
     "error": "이전 실행을 재현하지 못했습니다.",
     "savedScripts": "저장한 스크립트",
     "undoError": "저장한 스크립트 버전을 삭제하지 못했습니다."
+  },
+  "deep": {
+    "name": "심층 리서치",
+    "menuDetail": "계획을 세우고 시간 한도 안에서 조사한 뒤 보고서를 씁니다",
+    "noAccount": "AI 계정을 연결하면 심층 리서치를 쓸 수 있습니다.",
+    "chip": "심층 리서치 · 최대 {{minutes}}분",
+    "option": "최대 {{minutes}}분",
+    "timeLimit": "시간 한도",
+    "remove": "심층 리서치 빼기",
+    "header": {
+      "elapsed": "{{limit}}분 중 {{elapsed}}",
+      "finishing": "시간 종료 · 찾은 내용으로 마무리하는 중",
+      "waiting": "답변을 기다리는 중",
+      "stop": "중지"
+    },
+    "plan": {
+      "open": "계획 열기"
+    },
+    "after": {
+      "finished": "심층 리서치를 마쳤습니다.",
+      "limit": "심층 리서치가 {{minutes}}분 한도에 도달했습니다.",
+      "stopped": "심층 리서치를 중지했습니다.",
+      "failed": "심층 리서치를 마치지 못했습니다.",
+      "continue": "계속하기",
+      "continueDetail": "최대 {{minutes}}분 더",
+      "keepLearning": "이 주제 계속 배우기",
+      "report": "보고서",
+      "openReport": "보고서 열기"
+    },
+    "keepLearningRequest": {
+      "lead": "이 심층 리서치를 최신으로 유지하는 학습 프로그램을 제안해 주십시오. 리서치한 질문에 관해 새로 나오는 내용을 따라가고, 보고서의 결론이 달라질 만한 것이 나오면 알려 주십시오.",
+      "subjects": "따라갈 주제:",
+      "openQuestions": "남은 질문:",
+      "question": "제가 한 질문:",
+      "report": "리서치 결과 보고서: {{title}}"
+    },
+    "settings": {
+      "label": "심층 리서치 시간 한도",
+      "description": "심층 리서치가 찾은 내용으로 마무리하기 전까지 조사할 수 있는 시간입니다. 입력창의 칩에서 메시지별로 바꿀 수 있습니다."
+    },
+    "continueMessage": "계획 파일에 따라 이 심층 리서치를 계속하십시오. 완료된 단계는 그대로 두고 완료되지 않은 첫 단계부터 진행하며, 보고서에 인용할 자료는 다시 읽으십시오."
+  },
+  "sidePanel": {
+    "tab": {
+      "sources": "출처",
+      "made": "차트와 파일",
+      "learned": "배운 것"
+    },
+    "filter": {
+      "sources": "출처 찾기",
+      "made": "차트와 파일 찾기",
+      "clear": "검색 지우기"
+    },
+    "sources": {
+      "label": "이 대화의 출처",
+      "empty": "Loupist가 답변을 위해 읽은 웹페이지, 공시, 데이터가 여기에 표시됩니다.",
+      "summary_other": "출처 {{formattedCount}}개",
+      "filtered": "출처 {{total}}개 중 {{shown}}개",
+      "noMatch": "“{{query}}”에 맞는 출처가 없습니다.",
+      "reading": "읽는 중…",
+      "groupCount_other": "출처 {{formattedCount}}개",
+      "postedAt": "{{time}} 게시",
+      "showEarlier": "이전 답변 더 보기",
+      "all": "전체 출처",
+      "showInAnswer": "답변에서 보기"
+    },
+    "made": {
+      "filtered": "{{total}}개 중 {{shown}}개",
+      "noMatch": "“{{query}}”에 맞는 차트나 파일이 없습니다."
+    },
+    "learned": {
+      "empty": "아직 이 대화에서 정리된 내용이 없습니다. Loupist가 알아서 기억한 이름과 사실이 여기에 표시됩니다.",
+      "openWorld": "월드 열기",
+      "openInWorld": "월드에서 열기",
+      "saving": "이 답변에서 배운 내용을 저장하는 중…",
+      "view": "보기",
+      "map": "그래프",
+      "list": "목록"
+    },
+    "resetWidth": "두 번 클릭하면 너비를 되돌립니다"
+  },
+  "trail": {
+    "working": "단계 진행 중",
+    "symbols": "{{shown}} 외 {{formattedCount}}개",
+    "showAll": "{{formattedCount}}개 모두 보기",
+    "attempt": "시도 {{index}}/{{total}}",
+    "group": {
+      "dataFrom_other": "{{source}}에서 시장 데이터 {{formattedCount}}건 읽음",
+      "data_other": "시장 데이터 {{formattedCount}}건 읽음",
+      "web_other": "웹 자료 {{formattedCount}}건 읽음",
+      "lens_other": "렌즈 페이지 {{formattedCount}}개 읽음",
+      "memory_other": "저장된 기록 {{formattedCount}}회 읽음",
+      "file_other": "파일과 문서 {{formattedCount}}개 확인함",
+      "search_other": "검색 {{formattedCount}}회",
+      "calculation_other": "계산 {{formattedCount}}회",
+      "kept_other": "기억에 {{formattedCount}}건 저장함",
+      "made_other": "차트·표·파일 {{formattedCount}}개 만듦",
+      "setup_other": "도구 준비 ({{formattedCount}}단계)",
+      "other_other": "그 밖의 단계 {{formattedCount}}개",
+      "problem_other": "{{formattedCount}}단계가 완료되지 않음",
+      "notes_other": "작업 중 남긴 메모 {{formattedCount}}개"
+    },
+    "summary": {
+      "read_other": "읽음 {{formattedCount}}건",
+      "computed_other": "계산 {{formattedCount}}회",
+      "kept_other": "저장 {{formattedCount}}건",
+      "problems_other": "미완료 {{formattedCount}}건",
+      "steps_other": "{{formattedCount}}단계",
+      "attempts_other": "시도 {{formattedCount}}회",
+      "stoppedAfter": "{{duration}} 후 중지"
+    },
+    "cause": {
+      "unreachable": "자료 제공처에 연결할 수 없었습니다.",
+      "timeout": "시간이 너무 오래 걸려 종료되었습니다.",
+      "invalidInput": "자료 제공처가 요청 값 중 하나를 받아들이지 않았습니다.",
+      "error": "오류로 끝났습니다."
+    },
+    "consequence": {
+      "retried": "다시 시도하여 성공했습니다.",
+      "later": "이후 같은 종류의 단계가 성공했습니다.",
+      "unused": "답변은 이 결과를 사용하지 않습니다."
+    },
+    "sheet": {
+      "inThread": "이 답변의 단계는 대화의 답변 아래에 있습니다."
+    },
+    "bareMore_other": "세부 내용이 기록되지 않은 단계 {{formattedCount}}개 더 있음",
+    "bareAll_other": "이 {{formattedCount}}개 단계는 세부 내용이 기록되지 않았습니다."
   }
 }

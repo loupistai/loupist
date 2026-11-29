@@ -141,11 +141,14 @@ async fn returning_folder_recovers_orphans_without_interrupting_live_runs() {
     let app = temp.path().join("app");
     let state = AppState::for_folder_test(app.clone());
     let loupist = create_folder_loupist(&state, &folder).await.unwrap();
+    // Keep the next occurrence in the future so the poll exercises recovery
+    // without also dispatching a catch-up run.
+    let started = crate::commands::now_ms();
     let task = state
         .store
-        .scheduled_task_create(&loupist.id, draft(), 1_000)
+        .scheduled_task_create(&loupist.id, draft(), started)
         .unwrap();
-    let orphan = claim_task(&state.store, &loupist.id, &task.id, 2_000, true)
+    let orphan = claim_task(&state.store, &loupist.id, &task.id, started, true)
         .unwrap()
         .unwrap()
         .run;
@@ -157,9 +160,9 @@ async fn returning_folder_recovers_orphans_without_interrupting_live_runs() {
     std::fs::rename(&unavailable, &folder).unwrap();
     let live_task = state
         .store
-        .scheduled_task_create(&loupist.id, draft(), 1_000)
+        .scheduled_task_create(&loupist.id, draft(), started)
         .unwrap();
-    let live = claim_task(&state.store, &loupist.id, &live_task.id, 2_000, true)
+    let live = claim_task(&state.store, &loupist.id, &live_task.id, started, true)
         .unwrap()
         .unwrap()
         .run;
@@ -213,6 +216,7 @@ async fn returning_folder_recovers_orphans_without_interrupting_live_runs() {
         .unwrap()
         .unwrap();
     assert_eq!(recovered.status, TaskStatus::Active);
+    assert_eq!(recovered.next_run_at_ms, task.next_run_at_ms);
     state
         .store
         .scheduled_task_delete(&loupist.id, &task.id, recovered.revision)
@@ -951,5 +955,70 @@ fn unexpected_restart_recoveries_still_count_toward_the_failure_limit() {
             .unwrap();
         assert_eq!(saved.status == TaskStatus::Paused, index == 2);
         assert!(saved.last_error.unwrap().contains("unexpectedly"));
+    }
+}
+
+#[test]
+fn quit_and_offline_keep_a_distinct_overdue_successor_without_replaying_the_run() {
+    use super::super::{APP_QUIT, UNREACHABLE, USER_STOPPED};
+
+    let owner = "loupist-a";
+    let due = 301_000;
+    let finished = 701_000;
+    for (status, error, manual, expected_next) in [
+        (RunStatus::Interrupted, APP_QUIT, false, 611_000),
+        (RunStatus::Failed, UNREACHABLE, false, 611_000),
+        (RunStatus::Interrupted, USER_STOPPED, false, 1_001_000),
+        // A manual run can start at the exact pending slot. Its receipt
+        // cannot distinguish that time from an automatic claim.
+        (RunStatus::Failed, UNREACHABLE, true, 1_001_000),
+    ] {
+        let store = fixture();
+        let task = store.scheduled_task_create(owner, draft(), 1_000).unwrap();
+        let started = if manual { due } else { due + 10_000 };
+        let run = claim_task(&store, owner, &task.id, started, manual)
+            .unwrap()
+            .unwrap()
+            .run;
+        assert_eq!(run.scheduled_for_ms, due);
+        assert!(claim_task(&store, owner, &task.id, finished, false)
+            .unwrap()
+            .is_none());
+        let receipt = store
+            .scheduled_task_finish(owner, &run.run_id, status, Some(error), finished)
+            .unwrap();
+        assert_eq!(receipt.status, status);
+        assert_eq!(receipt.error.as_deref(), Some(error));
+        assert_eq!(
+            store.scheduled_tasks_next_due().unwrap(),
+            Some(expected_next)
+        );
+        if expected_next <= finished {
+            assert_eq!(
+                super::super::poll_delay(Some(expected_next), finished),
+                std::time::Duration::from_secs(5)
+            );
+        } else {
+            assert!(claim_task(&store, owner, &task.id, finished, false)
+                .unwrap()
+                .is_none());
+        }
+        let claim_time = finished.max(expected_next);
+        let successor = claim_task(&store, owner, &task.id, claim_time, false)
+            .unwrap()
+            .unwrap()
+            .run;
+        assert_eq!(successor.scheduled_for_ms, expected_next);
+        assert_ne!(successor.run_id, run.run_id);
+        assert_eq!(
+            store
+                .scheduled_task_finish(owner, &run.run_id, status, Some(error), claim_time)
+                .unwrap(),
+            receipt
+        );
+        assert!(claim_task(&store, owner, &task.id, claim_time, false)
+            .unwrap()
+            .is_none());
+        assert_eq!(store.scheduled_task_runs(owner, &task.id).unwrap().len(), 2);
     }
 }

@@ -92,3 +92,11 @@ it("shows loading only after 300 ms, and an error with Try again", async () => {
     vi.useRealTimers();
   }
 });
+
+it("labels reopened claims as Current again instead of Added", async () => {
+  const bridge = stub(async () => page([change("c-reopen", "Hanul resumed exports to Vela GmbH", "2026-01-15", "reopened")], null));
+  render(<MapEntityHistory bridge={bridge} loupistId="loupist" entityId="hanul" name="Hanul" onOpenClaim={vi.fn()} />);
+  const row = await screen.findByRole("listitem");
+  expect(row).toHaveTextContent("Current again");
+  expect(row).not.toHaveTextContent("Added");
+});

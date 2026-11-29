@@ -3,19 +3,20 @@ import { formatNumber } from "@/i18n/format";
 import { ChevronRightIcon, CornerDownRightIcon } from "lucide-react";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { clockLabel, elapsedLabel, useNow, useThrottledAnnouncement } from "../../chat/runStatus";
+import { MOTION } from "../../chat/motion";
 import type { LiveLine as LiveLineView, TurnFooter as FooterSlot } from "../../chat/turnView";
 import { Ticker, TurnGlyph, useArrived, useChatSurface } from "./turnMotion";
 
 const t = i18n.getFixedT(null, "chat");
 
 /** A label stays at least this long; changes that arrive sooner wait (DIRECTION 4.3). */
-export const DWELL_MS = 600;
+export const DWELL_MS = MOTION.dwell;
 /** After a step ends, its label holds this long before the line reads Thinking. */
-export const STEP_HOLD_MS = 800;
+export const STEP_HOLD_MS = MOTION.hold;
 /** Lines that wait out a finished step's hold: the step's label, not Thinking or the batch, fills a quick gap. */
 const HELD_AFTER_STEP = new Set<LiveLineView["kind"]>(["thinking", "still", "note", "batch"]);
 /** The live line's exit at commit (`--gg-motion-fast`). */
-const LEAVE_MS = 120;
+const LEAVE_MS = MOTION.fast;
 
 /**
  * The label the live line shows: at least 600 ms per label, so a burst of
@@ -108,7 +109,6 @@ type Props = {
   announce: string;
   /** Guidance sent while this reply runs; it applies after the current step. */
   guiding?: readonly string[];
-  savingLine?: ReactNode;
   /** The settled row: sources, copy and receipt, drawn by the card. */
   children?: ReactNode;
   /** The reply shows its notes on the page, so the line does not repeat the latest one. */
@@ -121,20 +121,19 @@ type Props = {
  * the actions, receipt and sources. At commit the live line fades out as the
  * action row fades in; nothing above the slot moves.
  */
-export function TurnFooter({ footer: given, announce, guiding, onOpenActivity, savingLine, children, noteOnPage = false }: Props) {
+export function TurnFooter({ footer: given, announce, guiding, onOpenActivity, children, noteOnPage = false }: Props) {
   useTranslation("chat");
   const bot = useChatSurface().kind === "bot";
   // A note on the page right above the line is not said again: the line reads as working.
   const quiet = given.kind === "live" && noteOnPage ? given.line.besideNote : undefined;
   const footer = quiet && given.kind === "live" ? { ...given, line: quiet } : given;
-  const announced = useThrottledAnnouncement(quiet ? quiet.label : announce, !savingLine);
+  const announced = useThrottledAnnouncement(quiet ? quiet.label : announce, true);
   const arrived = useArrived();
   // The live line the reader last saw, kept for its exit when the slot settles.
   const [last, setLast] = useState<{ line: LiveLineView; sinceMs: number } | null>(footer.kind === "live" ? footer : null);
   const [committed, setCommitted] = useState(false);
   if (footer.kind === "live" && last?.line !== footer.line) setLast({ line: footer.line, sinceMs: footer.sinceMs });
-  if (savingLine && last) setLast(null);
-  if (!savingLine && footer.kind === "settled" && last && !committed) setCommitted(true);
+  if (footer.kind === "settled" && last && !committed) setCommitted(true);
   useEffect(() => {
     if (!committed || !last) return;
     const timer = window.setTimeout(() => setLast(null), LEAVE_MS);
@@ -143,14 +142,14 @@ export function TurnFooter({ footer: given, announce, guiding, onOpenActivity, s
   // The row arrives with its entrance when the reader watched the reply finish, not when the turn is read later.
   const arriving = committed || (arrived && footer.kind === "settled");
   return (
-    <div className="turn-footer" data-state={savingLine ? "saving" : footer.kind}>
+    <div className="turn-footer" data-state={footer.kind}>
       {footer.kind === "live" ? bot ? <BotWorkingLine line={footer.line} sinceMs={footer.sinceMs} onOpen={onOpenActivity} /> : <LiveLine line={footer.line} sinceMs={footer.sinceMs} />
         : <>
-          {savingLine || (last ? <p className={bot ? "turn-live bot-working" : "turn-live"} data-leaving="" aria-hidden="true">
+          {last ? <p className={bot ? "turn-live bot-working" : "turn-live"} data-leaving="" aria-hidden="true">
             {bot ? null : <span className="turn-live-glyph"><TurnGlyph glyph={last.line.glyph} /></span>}
             <span className="turn-live-label">{last.line.label}</span>
-          </p> : null)}
-          <div className="message-action-bar" data-arriving={!savingLine && arriving || undefined}>{children}</div>
+          </p> : null}
+          <div className="message-action-bar" data-arriving={arriving || undefined}>{children}</div>
         </>}
       <span className="sr-only" aria-live="polite">{announced}</span>
       {/* No status of its own: the conversation log already says a row it adds, once. */}

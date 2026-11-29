@@ -17,6 +17,7 @@ import {
   TerminalSquareIcon,
   type LucideIcon,
 } from "lucide-react";
+import { MOTION } from "../../chat/motion";
 import type { LiveGlyph } from "../../chat/turnView";
 import type { LoupistAvatarIdentity } from "../../lib/loupistAvatar";
 
@@ -86,7 +87,7 @@ export function useArrived(): boolean {
 }
 
 /** How long the old line takes to leave (`--gg-motion-fast`). */
-const TICK_OUT_MS = 120;
+const TICK_OUT_MS = MOTION.fast;
 
 /**
  * A one-line slot whose text is replaced in place: the old line leaves upward

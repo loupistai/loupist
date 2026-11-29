@@ -13,7 +13,7 @@ use serde_json::Value;
 use super::*;
 use crate::domain::AsOfLeftOut;
 use crate::knowledge::{
-    day_key, decide_pair, is_temporal_qualifier, reopening_qualifiers, witness_order, Assertion,
+    decide_pair, is_temporal_qualifier, reopening_qualifiers, witness_order, Assertion,
     AssertionSources, AssertionWitness, Authorship, Ending, GraphClaim, JournalRecord,
     KnowledgeWrite, Lapse, PairEffects, PairSelection, PublishedCapture, Qualifier, Reopened,
     TimePoint, TimePrecision, WorldSnapshotBody, CONFLICTS_WITH_CLAIM, END_BASIS,
@@ -77,12 +77,7 @@ impl Cutoff {
 
     /// The last millisecond of the cutoff day on the user's clock.
     pub(crate) fn end_ms(self) -> i64 {
-        let offset = *crate::local_time::now().offset();
-        use chrono::TimeZone;
-        self.0
-            .and_hms_milli_opt(23, 59, 59, 999)
-            .and_then(|moment| offset.from_local_datetime(&moment).single())
-            .map_or(i64::MAX, |moment| moment.timestamp_millis())
+        crate::local_time::end_of_local_day_ms(self.0)
     }
 
     fn reached(self, time: &TimePoint) -> bool {
@@ -97,7 +92,60 @@ impl Cutoff {
     }
 }
 
-fn projected_end_fields(claim: &GraphClaim) -> (Option<bool>, Option<TimePoint>) {
+#[cfg(all(test, not(feature = "eval-harness")))]
+#[test]
+fn a_cutoff_uses_the_offset_of_its_own_day() {
+    const CHILD: &str = "LOUPIST_TEST_CUTOFF_TIME_ZONE";
+    if std::env::var_os(CHILD).is_none() {
+        let output = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "commands::knowledge::as_of::a_cutoff_uses_the_offset_of_its_own_day",
+            ])
+            .env(CHILD, "1")
+            .env("TZ", "America/New_York")
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stdout)
+        );
+        assert!(String::from_utf8_lossy(&output.stdout).contains("1 passed"));
+        return;
+    }
+    for (day, end) in [
+        ("2026-01-15", "2026-01-16T04:59:59.999Z"),
+        ("2026-03-08", "2026-03-09T03:59:59.999Z"),
+        ("2026-11-01", "2026-11-02T04:59:59.999Z"),
+    ] {
+        let cutoff = Cutoff::parse(Some(day)).unwrap();
+        let expected = chrono::DateTime::parse_from_rfc3339(end)
+            .unwrap()
+            .timestamp_millis();
+        assert_eq!(cutoff.end_ms(), expected, "{day}");
+        assert!(cutoff.recorded(expected));
+        assert!(!cutoff.recorded(expected + 1));
+    }
+    for (precision, day, start) in [
+        (TimePrecision::Date, "2026-01-15", "2026-01-15T05:00:00Z"),
+        (TimePrecision::Date, "2026-07-15", "2026-07-15T04:00:00Z"),
+        (TimePrecision::Month, "2026-07", "2026-07-01T04:00:00Z"),
+        (TimePrecision::Year, "2026", "2026-01-01T05:00:00Z"),
+    ] {
+        let end = TimePoint {
+            precision,
+            value: Some(day.to_owned()),
+            approximate: false,
+        };
+        let expected = chrono::DateTime::parse_from_rfc3339(start)
+            .unwrap()
+            .timestamp_millis();
+        assert_eq!(effective_ms(&end), Some(expected), "{day}");
+    }
+}
+
+pub(crate) fn projected_end_fields(claim: &GraphClaim) -> (Option<bool>, Option<TimePoint>) {
     // Projection has already checked the ending against the local cutoff.
     let end = claim.invalid_at.clone();
     let ended = end.is_some() || claim.status != crate::knowledge::ClaimStatus::Active;
@@ -399,6 +447,7 @@ pub(crate) fn claim_as_of(
     visible_claims: &BTreeSet<String>,
     cutoff: Cutoff,
 ) {
+    crate::knowledge::world_figures::retain_figure_origin(claim, |span| spans.contains(span));
     claim
         .evidence
         .retain(|binding| spans.contains(&binding.span_id));
@@ -415,7 +464,7 @@ pub(crate) fn claim_as_of(
         && claim
             .invalid_at
             .as_ref()
-            .is_some_and(|time| cutoff.reached(time));
+            .is_some_and(|time| time.precision == TimePrecision::Unknown || cutoff.reached(time));
     if !ending_visible {
         claim.invalid_at = None;
     }
@@ -435,43 +484,6 @@ pub(crate) fn claim_as_of(
             CONFLICTS_WITH_CLAIM => visible_claims.contains(&qualifier.value),
             _ => true,
         });
-}
-
-/// A World view under a cutoff (`world_read`): relationships show their
-/// status as of then, a relationship whose evidence was all published later is
-/// left out, and names only it connected go with it (`keep` is the focus).
-pub(in crate::commands) fn world_view_as_of(
-    write: &KnowledgeWrite<'_>,
-    loupist_id: &str,
-    view: &mut crate::knowledge::WorldGraphView,
-    keep: Option<&str>,
-    cutoff: Cutoff,
-) -> crate::knowledge::KnowledgeResult<()> {
-    let known = world_claims_as_of(write, loupist_id, &view.revision_id, cutoff)?;
-    let mut dropped_ends = BTreeSet::new();
-    view.edges.retain_mut(|edge| {
-        if let Some(projected) = known.get(&edge.claim.id) {
-            edge.claim = projected.clone();
-            edge.status = projected.status;
-            (edge.ended, edge.end) = projected_end_fields(projected);
-            true
-        } else {
-            dropped_ends.extend(edge.endpoints.iter().map(|end| end.node_id.clone()));
-            false
-        }
-    });
-    let ends: BTreeSet<&str> = view
-        .edges
-        .iter()
-        .flat_map(|edge| edge.endpoints.iter().map(|end| end.node_id.as_str()))
-        .chain(keep)
-        .collect();
-    let orphaned: BTreeSet<String> = dropped_ends
-        .into_iter()
-        .filter(|id| !ends.contains(id.as_str()))
-        .collect();
-    view.nodes.retain(|node| !orphaned.contains(&node.id));
-    Ok(())
 }
 
 /// What a World revision knew by the cutoff: its dated relationships, the
@@ -508,8 +520,8 @@ pub(crate) fn world_as_of(
     cutoff: Cutoff,
 ) -> crate::knowledge::KnowledgeResult<WorldAsOf> {
     let revision = write.get_revision(loupist_id, revision_id)?;
-    let body: WorldSnapshotBody = serde_json::from_value(revision.payload)?;
-    let mut known = world_known(write, loupist_id, revision_id, cutoff)?;
+    let mut body: WorldSnapshotBody = serde_json::from_value(revision.payload)?;
+    let known = world_known(write, loupist_id, revision_id, cutoff)?;
     let report = world_left_out(
         write,
         loupist_id,
@@ -519,38 +531,35 @@ pub(crate) fn world_as_of(
         &known,
         cutoff,
     )?;
-    let claims = body
-        .claims
-        .iter()
-        .filter_map(|claim| known.claims.remove(&claim.id))
-        .collect();
-    // A name's summary may carry later facts, as in a World read under a cutoff.
-    let nodes = body
-        .nodes
-        .into_iter()
-        .filter(|node| known.nodes.contains(&node.id))
-        .map(|mut node| {
-            node.description.clear();
-            node.aliases.clear();
-            node.properties.clear();
-            node
-        })
-        .collect();
-    let annotations = body
-        .annotations
-        .into_iter()
-        .filter(|annotation| known.annotations.get(&annotation.topic_id) == Some(&true))
-        .collect();
-    Ok(WorldAsOf {
-        body: WorldSnapshotBody {
-            nodes,
-            claims,
-            annotations,
-            relation_vocabulary: Vec::new(),
-            temporal: Default::default(),
-        },
-        report,
-    })
+    project_body(&mut body, known);
+    Ok(WorldAsOf { body, report })
+}
+
+/// Apply the same cutoff before graph search, focus selection, and paging.
+pub(crate) fn project_snapshot(
+    write: &KnowledgeWrite<'_>,
+    loupist_id: &str,
+    revision_id: &str,
+    cutoff: Cutoff,
+    body: &mut WorldSnapshotBody,
+) -> crate::knowledge::KnowledgeResult<()> {
+    let known = world_known(write, loupist_id, revision_id, cutoff)?;
+    project_body(body, known);
+    Ok(())
+}
+
+fn project_body(body: &mut WorldSnapshotBody, known: WorldKnown) {
+    body.claims = known.claims.into_values().collect();
+    body.nodes.retain_mut(|node| {
+        node.description.clear();
+        node.aliases.clear();
+        node.properties.clear();
+        known.nodes.contains(&node.id)
+    });
+    body.annotations
+        .retain(|a| known.annotations.get(&a.topic_id) == Some(&true));
+    body.relation_vocabulary.clear();
+    body.temporal = Default::default();
 }
 
 /// What a World read under the cutoff leaves out: the relationships with no
@@ -638,6 +647,7 @@ pub(crate) fn recompute_after_removal(
     world_revision_id: &str,
     body: &mut WorldSnapshotBody,
     removed: &BTreeSet<String>,
+    removed_sources: &BTreeSet<String>,
 ) -> crate::knowledge::KnowledgeResult<()> {
     let wanted = body
         .claims
@@ -646,7 +656,7 @@ pub(crate) fn recompute_after_removal(
         .chain(body.temporal.witness_spans().map(str::to_owned))
         .filter(|span| !removed.contains(span))
         .collect();
-    let known = resolved_spans(
+    let mut known = resolved_spans(
         write,
         loupist_id,
         world_record_id,
@@ -655,26 +665,205 @@ pub(crate) fn recompute_after_removal(
         None,
     )?;
     let present: BTreeSet<String> = body.claims.iter().map(|claim| claim.id.clone()).collect();
-    let mut temporal = temporal_view(body, &present, &known);
+    let mut restored = BTreeSet::new();
+    let older = older_support(
+        write,
+        loupist_id,
+        world_record_id,
+        body,
+        &mut known,
+        None,
+        removed_sources,
+    )?;
+    let first_read = write.first_episode_ms_by_span(loupist_id, world_record_id)?;
+    let clocks = crate::knowledge::world_episodes::ProjectionReadings::load(
+        write.transaction(),
+        loupist_id,
+        world_record_id,
+        &body.claims,
+    )?;
+    for claim in &mut body.claims {
+        let mut stored = body.temporal.assertions.get_mut(&claim.id);
+        let lost_binding = claim.evidence.iter().any(|b| removed.contains(&b.span_id));
+        if !lost_binding
+            && !stored
+                .as_ref()
+                .is_some_and(|s| !s.source_ids.is_disjoint(removed_sources))
+        {
+            continue;
+        }
+        if let Some(tick) = clocks.project(
+            claim,
+            write.transaction(),
+            stored.as_deref(),
+            |source, span| !removed_sources.contains(source) && !removed.contains(span),
+        )? {
+            claim.recorded_at_ms = tick;
+            if let Some(s) = stored.as_mut() {
+                s.recording_recovered = true;
+            }
+        }
+        let lost_origin = claim
+            .evidence
+            .iter()
+            .find(|b| b.role == crate::knowledge::BindingRole::ExtractedFrom)
+            .or_else(|| claim.evidence.first())
+            .is_some_and(|b| removed.contains(&b.span_id));
+        if lost_binding {
+            // The surviving fact can lose its origin-only structured label.
+            // Keep the host reading key across exactly that redaction.
+            let original = claim
+                .qualifier(crate::knowledge::world_figures::FIGURE)
+                .map(|_| crate::knowledge::world_episodes::reading_key(claim, stored.as_deref()))
+                .transpose()?;
+            let retained = crate::knowledge::world_figures::retain_figure_origin(claim, |span| {
+                !removed.contains(span)
+            });
+            if let (false, Some(original), Some(s)) = (retained, original, stored.as_deref_mut()) {
+                s.reading_identity = Some(crate::knowledge::ReadingIdentity {
+                    original,
+                    current: crate::knowledge::world_episodes::fact_key(claim)?,
+                });
+            }
+            claim.evidence.retain(|b| !removed.contains(&b.span_id));
+        }
+        let mut support: BTreeSet<String> =
+            claim.evidence.iter().map(|b| b.span_id.clone()).collect();
+        if let Some(stored) = stored {
+            if let Some(w) = &stored.witness {
+                if !removed.contains(&w.span) {
+                    support.insert(w.span.clone());
+                }
+            }
+            let history = older
+                .get(&claim.id)
+                .map(|h| h.passages.as_slice())
+                .unwrap_or_default();
+            support.extend(history.iter().map(|p| p.span.clone()));
+            let mut next = assertion_support(stored, support.iter().map(String::as_str), &known);
+            // The earliest supporting passage must be navigable on its own
+            // publication day, even when the old display cap had displaced it.
+            if let Some(p) = next
+                .witness
+                .as_ref()
+                .and_then(|w| history.iter().find(|p| p.span == w.span))
+            {
+                if !claim.evidence.iter().any(|b| b.span_id == p.span) {
+                    if claim.evidence.len() == 32 {
+                        let i = claim
+                            .evidence
+                            .iter()
+                            .position(|b| b.role == crate::knowledge::BindingRole::Supports)
+                            .unwrap_or(claim.evidence.len() - 1);
+                        claim.evidence.remove(i);
+                    }
+                    claim.evidence.insert(
+                        0,
+                        crate::knowledge::EvidenceBinding {
+                            span_id: p.span.clone(),
+                            role: crate::knowledge::BindingRole::Supports,
+                            attribution: p.attribution.clone(),
+                            figure_check: None,
+                            passage: p.passage,
+                        },
+                    );
+                }
+            }
+            next.uncertain
+                .retain(|source, _| !removed_sources.contains(source));
+            if let Some(h) = older.get(&claim.id) {
+                next.uncertain = h.uncertain.clone();
+                for (day, _) in &h.days {
+                    next.add_day(day);
+                }
+            }
+            next.source_ids = stored
+                .source_ids
+                .difference(removed_sources)
+                .cloned()
+                .collect();
+            *stored = next;
+        }
+        if lost_origin {
+            if let Some(first) = claim.evidence.first() {
+                claim.attribution = first.attribution.clone();
+            }
+        }
+        claim.publication_time = support
+            .iter()
+            .filter_map(|span| known.get(span)?.publication.clone())
+            .min_by(|a, b| {
+                a.compare_at_common_precision(b)
+                    .unwrap_or_else(|| a.value.cmp(&b.value))
+            });
+        if let Some(assertion) = body.temporal.assertions.get(&claim.id) {
+            claim.publication_time =
+                assertion.first_publication(claim.publication_time.take(), None);
+        }
+    }
+    let mut temporal = temporal_view_with(body, &present, &known, |_, stored| stored.clone());
     for claim in &mut body.claims {
         if let Some(view) = temporal.remove(&claim.id) {
+            if let Some(stored) = body.temporal.assertions.get_mut(&claim.id) {
+                stored.reopened = view.reopened.clone();
+                stored.lapsed = view.lapsed.clone();
+            }
             view.apply(claim);
+            if claim.invalid_at.is_some() && claim.expired_at.is_none() {
+                restored.insert(claim.id.clone());
+            }
+        } else if claim
+            .qualifier(SUPERSEDED_BY_SPAN)
+            .is_some_and(|span| removed.contains(span))
+        {
+            TemporalView::default().apply(claim);
         }
-        claim.qualifiers.retain(|qualifier| {
-            qualifier.key != CONFLICTS_WITH_CLAIM || present.contains(&qualifier.value)
-        });
-        // Its assertion time is the earliest publication among the Sources
-        // still asserting it (master plan D2-1a).
-        if !claim.evidence.is_empty() {
-            claim.publication_time = claim
-                .evidence
-                .iter()
-                .filter_map(|binding| known.get(&binding.span_id))
-                .filter_map(|witness| witness.publication.clone())
-                .min_by(|a, b| {
-                    a.compare_at_common_precision(b)
-                        .unwrap_or_else(|| a.value.cmp(&b.value))
-                });
+        claim
+            .qualifiers
+            .retain(|q| q.key != CONFLICTS_WITH_CLAIM || present.contains(&q.value));
+    }
+    body.temporal
+        .assertions
+        .retain(|id, _| present.contains(id));
+    body.temporal.links.retain_mut(|link| {
+        if !present.contains(&link.left) || !present.contains(&link.right) {
+            return false;
+        }
+        link.reaffirmed_by.retain(|w| !removed.contains(&w.span));
+        if link
+            .same_assertion_by
+            .as_ref()
+            .is_some_and(|w| removed.contains(&w.span))
+        {
+            link.same_assertion_by = link.reaffirmed_by.first().cloned();
+            link.same_assertion = link.same_assertion_by.is_some();
+        }
+        if link
+            .selected_by
+            .as_ref()
+            .is_some_and(|w| removed.contains(&w.span))
+        {
+            link.selected_by = link
+                .same_assertion_by
+                .clone()
+                .or_else(|| link.reaffirmed_by.first().cloned());
+            return link.selected_by.is_some();
+        }
+        true
+    });
+    if !restored.is_empty() {
+        let replay = Replay {
+            body: body.clone(),
+            older,
+            known,
+            first_read,
+            cutoff: None,
+        };
+        let recorded = replay.recorded_since(&restored);
+        for claim in &mut body.claims {
+            if let Some(at) = recorded.get(&claim.id) {
+                claim.expired_at = Some(TimePoint::from_unix_ms(*at));
+            }
         }
     }
     Ok(())
@@ -697,9 +886,10 @@ pub(crate) struct Shown {
 /// full World recorded, whose changes depended on Sources read in between.
 pub(crate) struct Replay {
     body: WorldSnapshotBody,
+    older: OlderSupport,
     known: BTreeMap<String, KnownWitness>,
     first_read: BTreeMap<String, i64>,
-    cutoff: Cutoff,
+    cutoff: Option<Cutoff>,
 }
 
 impl Replay {
@@ -707,7 +897,7 @@ impl Replay {
         write: &KnowledgeWrite<'_>,
         loupist_id: &str,
         revision_id: &str,
-        cutoff: Cutoff,
+        cutoff: Option<Cutoff>,
     ) -> crate::knowledge::KnowledgeResult<Self> {
         let revision = write.get_revision(loupist_id, revision_id)?;
         let body: WorldSnapshotBody = serde_json::from_value(revision.payload)?;
@@ -724,7 +914,7 @@ impl Replay {
             .chain(body.temporal.witness_spans())
             .map(str::to_owned)
             .collect();
-        let known = known_spans(
+        let mut known = resolved_spans(
             write,
             loupist_id,
             &revision.record_id,
@@ -733,7 +923,17 @@ impl Replay {
             cutoff,
         )?;
         let first_read = write.first_episode_ms_by_span(loupist_id, &revision.record_id)?;
+        let older = older_support(
+            write,
+            loupist_id,
+            &revision.record_id,
+            &body,
+            &mut known,
+            cutoff,
+            &BTreeSet::new(),
+        )?;
         Ok(Self {
+            older,
             body,
             known,
             first_read,
@@ -758,6 +958,12 @@ impl Replay {
             .known
             .keys()
             .filter_map(|span| self.first_read.get(span).copied())
+            .chain(
+                self.older
+                    .values()
+                    .flat_map(|h| &h.passages)
+                    .filter_map(|p| p.recorded),
+            )
             .collect();
         let last = self.at(i64::MAX);
         let shown_end = |shown: &BTreeMap<String, Shown>, id: &str| {
@@ -781,6 +987,21 @@ impl Replay {
         since
     }
 
+    fn accepted_by(&self, claim: &str, span: &str, until_ms: i64) -> bool {
+        self.read_by(span, until_ms)
+            && self
+                .older
+                .get(claim)
+                .and_then(|history| {
+                    history
+                        .passages
+                        .iter()
+                        .find(|p| p.span == span && p.passage.is_some())
+                })
+                .and_then(|p| p.recorded)
+                .is_none_or(|at| at <= until_ms)
+    }
+
     /// Every claim visible after the readings up to `until_ms`.
     pub(crate) fn at(&self, until_ms: i64) -> BTreeMap<String, Shown> {
         let known: BTreeMap<String, KnownWitness> = self
@@ -798,11 +1019,19 @@ impl Replay {
                 claim
                     .evidence
                     .iter()
-                    .any(|binding| spans.contains(&binding.span_id))
+                    .any(|binding| self.accepted_by(&claim.id, &binding.span_id, until_ms))
+                    || self.older.get(&claim.id).is_some_and(|h| {
+                        h.membership_by.is_some_and(|at| at <= until_ms)
+                            || h.passages.iter().any(|p| {
+                                p.passage.is_some()
+                                    && self.accepted_by(&claim.id, &p.span, until_ms)
+                            })
+                    })
             })
             .map(|claim| claim.id.clone())
             .collect();
-        let mut temporal = temporal_view(&self.body, &visible, &known);
+        let mut temporal =
+            dated_temporal(&self.body, &visible, &known, &self.older, Some(until_ms));
         let mut shown = BTreeMap::new();
         for claim in self
             .body
@@ -811,10 +1040,22 @@ impl Replay {
             .filter(|claim| visible.contains(&claim.id))
         {
             let mut claim = claim.clone();
+            claim
+                .evidence
+                .retain(|b| self.accepted_by(&claim.id, &b.span_id, until_ms));
+            restore_visible_passage(&mut claim, &self.older, |p| {
+                self.read_by(&p.span, until_ms) && p.recorded.is_none_or(|at| at <= until_ms)
+            });
             if let Some(temporal) = temporal.remove(&claim.id) {
                 temporal.apply(&mut claim);
             }
-            claim_as_of(&mut claim, &spans, &visible, self.cutoff);
+            if let Some(cutoff) = self.cutoff {
+                claim_as_of(&mut claim, &spans, &visible, cutoff);
+            } else {
+                claim
+                    .evidence
+                    .retain(|binding| spans.contains(&binding.span_id));
+            }
             let end =
                 claim
                     .invalid_at
@@ -825,15 +1066,13 @@ impl Replay {
                         basis: claim.qualifier(END_BASIS).unwrap_or("stated").to_owned(),
                         span: claim.qualifier(SUPERSEDED_BY_SPAN).map(str::to_owned),
                     });
-            let publication = claim
-                .evidence
-                .iter()
-                .filter_map(|binding| known.get(&binding.span_id))
-                .filter_map(|witness| witness.publication.clone())
-                .min_by(|a, b| {
-                    a.compare_at_common_precision(b)
-                        .unwrap_or_else(|| a.value.cmp(&b.value))
-                });
+            let publication = shown_publication(
+                &claim,
+                &known,
+                self.body.temporal.assertions.get(&claim.id),
+                self.older.get(&claim.id),
+                Some(until_ms),
+            );
             shown.insert(
                 claim.id.clone(),
                 Shown {
@@ -867,8 +1106,9 @@ pub(crate) fn episodes_as_of(
     tx: &rusqlite::Transaction<'_>,
     loupist_id: &str,
     revision_id: &str,
-    cutoff: Cutoff,
+    cutoff: impl Into<Option<Cutoff>>,
 ) -> crate::knowledge::KnowledgeResult<(Replay, crate::knowledge::world_changes::Replayed)> {
+    let cutoff = cutoff.into();
     let (replay, readings) = readings_as_of(write, tx, loupist_id, revision_id, cutoff)?;
     let mut replayed = crate::knowledge::world_changes::Replayed::default();
     // An ending a reading established before it took effect: dated when it does,
@@ -917,12 +1157,12 @@ pub(crate) fn episodes_as_of(
         .collect::<Result<Vec<_>, _>>()?;
     drop(statement);
     for (event_id, at_ms, publication) in transitions {
-        if !transition_known(write, loupist_id, publication.as_deref(), at_ms, cutoff) {
+        if !transition_visible(write, loupist_id, publication.as_deref(), at_ms, cutoff) {
             replayed.unknown_transitions.insert(event_id);
         }
     }
     let world_record_id = write.get_revision(loupist_id, revision_id)?.record_id;
-    let removed = removed_readings(write, tx, loupist_id, &world_record_id, cutoff)?;
+    let removed = removed_readings(tx, loupist_id, &world_record_id)?;
     replayed.lens = lens_replay(write, tx, loupist_id, cutoff, &replay, &readings, &removed)?;
     Ok((replay, replayed))
 }
@@ -940,7 +1180,7 @@ fn lens_replay(
     write: &KnowledgeWrite<'_>,
     tx: &rusqlite::Transaction<'_>,
     loupist_id: &str,
-    cutoff: Cutoff,
+    cutoff: Option<Cutoff>,
     replay: &Replay,
     readings: &[(
         crate::knowledge::world_episodes::WorldEpisode,
@@ -951,7 +1191,7 @@ fn lens_replay(
 ) -> crate::knowledge::KnowledgeResult<Option<crate::knowledge::world_changes::LensReplay>> {
     use crate::knowledge::lens_page::SectionState;
     use crate::knowledge::world_changes::{LensReplay, LensTransition};
-    let end = cutoff.end_ms();
+    let end = cutoff.map_or_else(crate::commands::now_ms, Cutoff::end_ms);
     // Every reading's seal, known or not, with a removed Source's among them.
     let all: Vec<(i64, bool)> = readings
         .iter()
@@ -1046,7 +1286,7 @@ fn lens_replay(
             })?
             .collect::<Result<Vec<_>, _>>()?;
         for (at_ms, claim, publication) in rows {
-            if transition_known(write, loupist_id, publication.as_deref(), at_ms, cutoff) {
+            if transition_visible(write, loupist_id, publication.as_deref(), at_ms, cutoff) {
                 fallen.entry(at_ms).or_default().insert(claim);
             }
         }
@@ -1072,7 +1312,7 @@ fn lens_replay(
             })?
             .collect::<Result<Vec<_>, _>>()?;
         for (at_ms, claim, publication) in rows {
-            if transition_known(write, loupist_id, publication.as_deref(), at_ms, cutoff) {
+            if transition_visible(write, loupist_id, publication.as_deref(), at_ms, cutoff) {
                 let first = fell_at.entry(claim).or_insert(at_ms);
                 *first = (*first).min(at_ms);
             }
@@ -1224,7 +1464,7 @@ fn stale_claims(
         let at = crate::knowledge::TimePoint::from_unix_ms(at_ms);
         shown
             .and_then(|shown| shown.end.as_ref())
-            .filter(|end| end.end.at_or_before(&at))
+            .filter(|end| end.end.end_reached(&at))
             .cloned()
     };
     section
@@ -1292,12 +1532,7 @@ fn effective_ms(end: &crate::knowledge::TimePoint) -> Option<i64> {
         TimePrecision::Year => NaiveDate::from_ymd_opt(value.get(..4)?.parse().ok()?, 1, 1)?,
         _ => NaiveDate::parse_from_str(value.get(..10)?, "%Y-%m-%d").ok()?,
     };
-    let offset = *crate::local_time::now().offset();
-    use chrono::TimeZone;
-    offset
-        .from_local_datetime(&day.and_hms_opt(0, 0, 0)?)
-        .single()
-        .map(|at| at.timestamp_millis())
+    Some(crate::local_time::start_of_local_day_ms(day))
 }
 
 /// The readings in order, each with whether the cutoff knows its Source, its
@@ -1308,7 +1543,7 @@ fn readings_as_of(
     tx: &rusqlite::Transaction<'_>,
     loupist_id: &str,
     revision_id: &str,
-    cutoff: Cutoff,
+    cutoff: Option<Cutoff>,
 ) -> crate::knowledge::KnowledgeResult<(
     Replay,
     Vec<(
@@ -1324,7 +1559,7 @@ fn readings_as_of(
     let mut before: BTreeMap<String, Shown> = BTreeMap::new();
     let mut out = Vec::new();
     let mut unknown_read = false;
-    let removed_unknown = removed_readings(write, tx, loupist_id, &world_record_id, cutoff)?
+    let removed_unknown = removed_readings(tx, loupist_id, &world_record_id)?
         .into_iter()
         .filter(|(_, known)| !known)
         .map(|(at_ms, _)| at_ms)
@@ -1341,15 +1576,17 @@ fn readings_as_of(
         let known = match known_sources.get(&key) {
             Some(known) => *known,
             None => {
-                let shown = source_captures_known(
-                    write,
-                    loupist_id,
-                    &episode.source_record_id,
-                    None,
-                    Some(&episode.span_id),
-                    cutoff,
-                )
-                .unwrap_or(false);
+                let shown = cutoff.is_none_or(|cutoff| {
+                    source_captures_known(
+                        write,
+                        loupist_id,
+                        &episode.source_record_id,
+                        None,
+                        Some(&episode.span_id),
+                        cutoff,
+                    )
+                    .unwrap_or(false)
+                });
                 known_sources.insert(key, shown);
                 shown
             }
@@ -1376,7 +1613,7 @@ fn readings_as_of(
         let ended_by = |shown: Option<&Shown>| {
             shown
                 .and_then(|shown| shown.end.as_ref())
-                .filter(|end| end.end.at_or_before(&at))
+                .filter(|end| end.end.end_reached(&at))
                 .cloned()
         };
         let mut changes = EpisodeChanges::default();
@@ -1431,11 +1668,9 @@ fn readings_as_of(
 /// such a reading are those of a World that read it, and its seal ran the
 /// follow-ups.
 fn removed_readings(
-    write: &KnowledgeWrite<'_>,
     tx: &rusqlite::Transaction<'_>,
     loupist_id: &str,
     world_record_id: &str,
-    cutoff: Cutoff,
 ) -> crate::knowledge::KnowledgeResult<Vec<(i64, bool)>> {
     let controls = crate::knowledge::memory_controls::load(tx, loupist_id)?;
     let mut statement = tx.prepare(
@@ -1454,9 +1689,7 @@ fn removed_readings(
         if times.is_empty() {
             continue;
         }
-        let known = source_captures_known(write, loupist_id, record_id, None, None, cutoff)
-            .unwrap_or(false);
-        out.extend(times.into_iter().map(|at_ms| (at_ms, known)));
+        out.extend(times.into_iter().map(|at_ms| (at_ms, false)));
     }
     Ok(out)
 }
@@ -1471,6 +1704,16 @@ pub(crate) fn transition_known(
     at_ms: i64,
     cutoff: Cutoff,
 ) -> bool {
+    transition_visible(write, loupist_id, publication, at_ms, Some(cutoff))
+}
+
+fn transition_visible(
+    write: &KnowledgeWrite<'_>,
+    loupist_id: &str,
+    publication: Option<&str>,
+    at_ms: i64,
+    cutoff: Option<Cutoff>,
+) -> bool {
     let witness = publication
         .and_then(|raw| serde_json::from_str::<Value>(raw).ok())
         .and_then(|value| {
@@ -1480,10 +1723,14 @@ pub(crate) fn transition_known(
                 .map(str::to_owned)
         });
     match witness {
-        Some(record) => {
-            source_captures_known(write, loupist_id, &record, None, None, cutoff).unwrap_or(false)
-        }
-        None => cutoff.recorded(at_ms),
+        Some(record) => cutoff.map_or_else(
+            || write.owned_record(loupist_id, &record).is_ok(),
+            |cutoff| {
+                source_captures_known(write, loupist_id, &record, None, None, cutoff)
+                    .unwrap_or(false)
+            },
+        ),
+        None => cutoff.is_none_or(|c| c.recorded(at_ms)),
     }
 }
 
@@ -1496,7 +1743,11 @@ fn pending_ends(
     use crate::knowledge::world_episodes::{EndBasis, EpisodeEnd};
     let mut later = Vec::new();
     for (id, shown) in after {
-        let Some(end) = shown.end.as_ref().filter(|end| !end.end.at_or_before(at)) else {
+        let Some(end) = shown
+            .end
+            .as_ref()
+            .filter(|end| end.end.value.is_some() && !end.end.at_or_before(at))
+        else {
             continue;
         };
         let new = before
@@ -1532,8 +1783,9 @@ pub(crate) fn lineage_as_of(
     loupist_id: &str,
     revision_id: &str,
     claim_id: &str,
-    cutoff: Cutoff,
+    cutoff: impl Into<Option<Cutoff>>,
 ) -> crate::knowledge::KnowledgeResult<Option<Value>> {
+    let cutoff = cutoff.into();
     let (replay, episodes) = readings_as_of(write, tx, loupist_id, revision_id, cutoff)?;
     if !replay.at(i64::MAX).contains_key(claim_id) {
         return Ok(None);
@@ -1558,11 +1810,10 @@ pub(crate) fn lineage_as_of(
             &source_revision_id,
             &episode.span_id,
         )?;
-        let returned = shown.or(episode.publication_time.clone());
-        if returned
-            .as_ref()
-            .is_some_and(|time| time.value.is_some() && !cutoff.published(Some(time)))
-        {
+        let returned = shown;
+        if returned.as_ref().is_some_and(|time| {
+            time.value.is_some() && cutoff.is_some_and(|c| !c.published(Some(time)))
+        }) {
             continue;
         }
         episode.source_revision_id = source_revision_id;
@@ -1574,11 +1825,20 @@ pub(crate) fn lineage_as_of(
         .iter()
         .map(|episode| episode.episode_id.clone())
         .collect();
+    let world_id = write.get_revision(loupist_id, revision_id)?.record_id;
+    let accepted = crate::knowledge::world_episodes::claim_readings(
+        tx,
+        loupist_id,
+        &world_id,
+        &replay.body,
+        claim_id,
+    )?;
     let lineage = crate::knowledge::world_changes::claim_lineage_replayed(
         tx,
         claim_id,
         &shown_episodes,
         &moves,
+        &accepted,
         |until_ms| {
             Ok(replay
                 .at(until_ms)
@@ -1640,15 +1900,377 @@ impl TemporalView {
     }
 }
 
+struct EarlierAssertions {
+    // Latest possible reading of an unresolved supporting Source, when every
+    // candidate is admitted. This establishes presence without choosing a span.
+    membership_by: Option<i64>,
+    passages: Vec<crate::knowledge::world_episodes::SupportingPassage>,
+    days: Vec<(TimePoint, Option<i64>)>,
+    uncertain: BTreeMap<String, Vec<AssertionWitness>>,
+}
+type OlderSupport = BTreeMap<String, EarlierAssertions>;
+
+/// Resolve support outside the display cap only for assertions that can have
+/// missing bindings. These passages supply temporal decisions without adding
+/// model-visible citations to the selected revision.
+fn older_support(
+    write: &KnowledgeWrite<'_>,
+    loupist_id: &str,
+    world_id: &str,
+    body: &WorldSnapshotBody,
+    known: &mut BTreeMap<String, KnownWitness>,
+    cutoff: Option<Cutoff>,
+    removed: &BTreeSet<String>,
+) -> crate::knowledge::KnowledgeResult<OlderSupport> {
+    // Two chunks of one span can first accept different facts. Only those
+    // spans need an episode-level lookup below the ordinary display caps.
+    let mut repeated = write.transaction().prepare(
+        "SELECT span_id FROM knowledge_world_episodes WHERE loupist_id=?1 AND world_record_id=?2
+         GROUP BY span_id HAVING COUNT(*)>1 AND COUNT(projection_at_ms)>0",
+    )?;
+    let multi_chunk = repeated
+        .query_map(rusqlite::params![loupist_id, world_id], |r| r.get(0))?
+        .collect::<Result<BTreeSet<String>, _>>()?;
+    let mut hidden =
+        crate::knowledge::memory_controls::load(write.transaction(), loupist_id)?.removed;
+    hidden.extend(removed.iter().cloned());
+    let removed = &hidden;
+    let mut older = BTreeMap::new();
+    let mut deliveries = None;
+    let mut single_omissions = BTreeMap::new();
+    for claim in &body.claims {
+        let Some(s) = body.temporal.assertions.get(&claim.id) else {
+            continue;
+        };
+        if claim.evidence.len() < 32
+            && s.uncertain.is_empty()
+            && s.source_ids.len() <= claim.evidence.len()
+            && s.days.len() <= claim.evidence.len()
+            && !claim
+                .evidence
+                .iter()
+                .any(|b| multi_chunk.contains(&b.span_id))
+        {
+            continue;
+        }
+        let retained = s.source_ids.difference(removed).cloned().collect();
+        if deliveries.is_none() {
+            deliveries = Some(crate::knowledge::world_episodes::delivered_support(
+                write.transaction(),
+                loupist_id,
+                world_id,
+                body,
+                removed,
+            )?);
+        }
+        let mut passages = crate::knowledge::world_episodes::assertion_passages(
+            write.transaction(),
+            loupist_id,
+            world_id,
+            (claim, s),
+            &retained,
+            deliveries
+                .as_ref()
+                .and_then(|d| d.get(&claim.id))
+                .map(Vec::as_slice)
+                .unwrap_or_default(),
+            claim.evidence.iter().any(|b| {
+                b.role == crate::knowledge::BindingRole::ExtractedFrom
+                    && known.contains_key(&b.span_id)
+            }),
+        )?;
+        let mut confirmed: BTreeSet<_> = passages
+            .iter()
+            .filter(|p| !p.possible_only)
+            .map(|p| p.source.clone())
+            .collect();
+        confirmed.extend(
+            claim
+                .evidence
+                .iter()
+                .filter_map(|b| known.get(&b.span_id))
+                .map(|w| w.source_record.clone()),
+        );
+        let admitted = |p: &crate::knowledge::world_episodes::SupportingPassage| {
+            cutoff.is_none_or(
+                |c| match p.publication.as_ref().filter(|t| t.value.is_some()) {
+                    Some(t) => c.published(Some(t)),
+                    None => p.user && c.recorded(p.received),
+                },
+            )
+        };
+        // A proved repeat on this Source is one possible first acceptance.
+        // Retain its earlier alternatives unless the receipt counts rule out
+        // a second omitted acceptance. A proved later span alone cannot.
+        let possible: BTreeSet<_> = passages
+            .iter()
+            .filter(|p| p.possible_only)
+            .map(|p| p.source.clone())
+            .collect();
+        let mut unresolved = possible.clone();
+        for source in possible.intersection(&confirmed) {
+            if !single_omissions.contains_key(source) {
+                let fixed = crate::knowledge::world_episodes::single_omissions(
+                    write.transaction(),
+                    loupist_id,
+                    world_id,
+                    source,
+                    body,
+                )?;
+                single_omissions.insert(source.clone(), fixed);
+            }
+            if single_omissions[source].contains(&claim.id) {
+                unresolved.remove(source);
+            }
+        }
+        let mut uncertain = BTreeMap::<String, Vec<AssertionWitness>>::new();
+        let mut membership = BTreeMap::<String, Option<i64>>::new();
+        for p in passages.iter().filter(|p| unresolved.contains(&p.source)) {
+            if s.uncertain.contains_key(&p.source) {
+                let bound = membership.entry(p.source.clone()).or_insert(Some(i64::MIN));
+                *bound = bound
+                    .zip(p.recorded)
+                    .filter(|_| admitted(p))
+                    .map(|(a, b)| a.max(b));
+            }
+            uncertain
+                .entry(p.source.clone())
+                .or_default()
+                .push(AssertionWitness {
+                    span: p.span.clone(),
+                    publication: p.publication.clone(),
+                });
+        }
+        passages.retain(|p| !p.possible_only && admitted(p));
+        for p in &passages {
+            known.insert(
+                p.span.clone(),
+                KnownWitness {
+                    source_record: p.source.clone(),
+                    publication: p.publication.clone(),
+                },
+            );
+        }
+        let mut days = if s
+            .days
+            .iter()
+            .any(|d| !passages.iter().any(|p| p.publication.as_ref() == Some(d)))
+        {
+            crate::knowledge::world_episodes::surviving_days(
+                write.transaction(),
+                loupist_id,
+                world_id,
+                s,
+                removed,
+            )?
+        } else {
+            Vec::new()
+        };
+        days.retain(|(d, _)| cutoff.is_none_or(|c| c.published(Some(d))));
+        older.insert(
+            claim.id.clone(),
+            EarlierAssertions {
+                membership_by: membership.into_values().flatten().min(),
+                passages,
+                days,
+                uncertain,
+            },
+        );
+    }
+    Ok(older)
+}
+
+/// Restore a navigable citation when all the bounded display slots are
+/// outside this view. Only a host-accepted reading supplies a chunk.
+fn restore_visible_passage(
+    claim: &mut GraphClaim,
+    older: &OlderSupport,
+    admitted: impl Fn(&crate::knowledge::world_episodes::SupportingPassage) -> bool,
+) {
+    if !claim.evidence.is_empty() {
+        return;
+    }
+    if let Some(p) = older.get(&claim.id).and_then(|h| {
+        h.passages
+            .iter()
+            .find(|p| p.passage.is_some() && admitted(p))
+    }) {
+        claim.evidence.push(crate::knowledge::EvidenceBinding {
+            span_id: p.span.clone(),
+            role: crate::knowledge::BindingRole::Supports,
+            attribution: p.attribution.clone(),
+            figure_check: None,
+            passage: p.passage,
+        });
+    }
+}
+
+/// Earliest publication of this fact, including accepted passages displaced
+/// from display. Only Reset establishes legacy candidate sets.
+fn shown_publication(
+    claim: &GraphClaim,
+    known: &BTreeMap<String, KnownWitness>,
+    assertion: Option<&AssertionSources>,
+    history: Option<&EarlierAssertions>,
+    until: Option<i64>,
+) -> Option<TimePoint> {
+    let shown = claim
+        .evidence
+        .iter()
+        .filter_map(|b| known.get(&b.span_id)?.publication.as_ref());
+    let recovered = assertion.is_some_and(|s| s.recording_recovered || !s.uncertain.is_empty());
+    let retained = history
+        .into_iter()
+        .flat_map(|h| &h.passages)
+        .filter(|p| {
+            (p.passage.is_some() || recovered)
+                && until.is_none_or(|t| p.recorded.is_some_and(|r| r <= t))
+        })
+        .filter_map(|p| p.publication.as_ref());
+    let days = history
+        .into_iter()
+        .filter(|_| recovered)
+        .flat_map(|h| &h.days)
+        .filter(|(_, read)| until.is_none_or(|t| read.is_some_and(|r| r <= t)))
+        .map(|(d, _)| d);
+    let proved = shown
+        .chain(retained)
+        .chain(days)
+        .min_by(|a, b| {
+            a.compare_at_common_precision(b)
+                .unwrap_or_else(|| a.value.cmp(&b.value))
+        })
+        .cloned();
+    if let Some(assertion) = assertion.filter(|s| !s.uncertain.is_empty()) {
+        // The current capture may have been corrected since the Reset.
+        let mut candidates = AssertionSources::default();
+        if let Some(h) = history {
+            candidates.uncertain = h
+                .uncertain
+                .iter()
+                .filter(|(id, _)| assertion.uncertain.contains_key(*id))
+                .map(|(id, alternatives)| (id.clone(), alternatives.clone()))
+                .collect();
+        } else {
+            candidates.uncertain = assertion.uncertain.clone();
+        }
+        return candidates.first_publication(proved, None);
+    }
+    proved
+}
+
+fn dated_temporal(
+    body: &WorldSnapshotBody,
+    visible: &BTreeSet<String>,
+    known: &BTreeMap<String, KnownWitness>,
+    older: &OlderSupport,
+    until: Option<i64>,
+) -> BTreeMap<String, TemporalView> {
+    temporal_view_with(body, visible, known, |claim, stored| {
+        let bindings = claim
+            .evidence
+            .iter()
+            .map(|b| b.span_id.as_str())
+            .chain(stored.witness.iter().map(|w| w.span.as_str()))
+            .chain(
+                older
+                    .get(&claim.id)
+                    .into_iter()
+                    .flat_map(|h| &h.passages)
+                    .filter(|p| until.is_none_or(|at| p.recorded.is_none_or(|t| t <= at)))
+                    .map(|p| p.span.as_str()),
+            );
+        let bindings = bindings.filter(|span| {
+            until.is_none_or(|at| {
+                !older.get(&claim.id).is_some_and(|h| {
+                    h.passages.iter().any(|p| {
+                        p.span == *span && p.passage.is_some() && p.recorded.is_some_and(|t| t > at)
+                    })
+                })
+            })
+        });
+        let mut asserted = assertion_support(stored, bindings, known);
+        if let Some(h) = older.get(&claim.id) {
+            // Only a Reset established uncertain ownership. Re-read those
+            // alternatives from their live capture, including later date corrections.
+            asserted.uncertain = h
+                .uncertain
+                .iter()
+                .filter(|(id, _)| stored.uncertain.contains_key(*id))
+                .map(|(id, alternatives)| (id.clone(), alternatives.clone()))
+                .collect();
+            for (day, read) in &h.days {
+                if until.is_none_or(|at| read.is_some_and(|last| last <= at)) {
+                    asserted.add_day(day);
+                }
+            }
+        }
+        asserted
+    })
+}
+
+fn assertion_support<'a>(
+    stored: &AssertionSources,
+    bindings: impl Iterator<Item = &'a str>,
+    spans: &BTreeMap<String, KnownWitness>,
+) -> AssertionSources {
+    let mut sources = AssertionSources {
+        reading_identity: stored.reading_identity.clone(),
+        recording_recovered: stored.recording_recovered,
+        uncertain: stored.uncertain.clone(),
+        stated: stored
+            .stated
+            .clone()
+            .filter(|stated| spans.contains_key(&stated.witness.span)),
+        ..Default::default()
+    };
+    for span in bindings {
+        if let Some(witness) = spans.get(span) {
+            sources.source_ids.insert(witness.source_record.clone());
+            // An older claim stored no days: its witness's day alone.
+            if let Some(day) = witness
+                .publication
+                .as_ref()
+                .filter(|_| !stored.days.is_empty())
+            {
+                sources.add_day(day);
+            }
+            let candidate = AssertionWitness {
+                span: span.into(),
+                publication: witness.publication.clone(),
+            };
+            if sources
+                .witness
+                .as_ref()
+                .is_none_or(|old| witness_order(&candidate, old).is_lt())
+            {
+                sources.witness = Some(candidate);
+            }
+        }
+    }
+    sources
+}
+
 /// Re-evaluate retained resolver selections among the assertions known that
 /// day: each claim's assertions are only the spans in `spans`, its publication
 /// days only theirs, and a pair's witnesses only those `spans` holds, so the
 /// pair rule sees what a World that read only those Sources would store. A
 /// later filing may have displaced an ending that was visible at the cutoff.
+#[cfg(test)]
+#[cfg(test)]
 fn temporal_view(
     body: &WorldSnapshotBody,
     visible: &BTreeSet<String>,
     spans: &BTreeMap<String, KnownWitness>,
+) -> BTreeMap<String, TemporalView> {
+    dated_temporal(body, visible, spans, &BTreeMap::new(), None)
+}
+
+fn temporal_view_with(
+    body: &WorldSnapshotBody,
+    visible: &BTreeSet<String>,
+    spans: &BTreeMap<String, KnownWitness>,
+    project: impl Fn(&GraphClaim, &AssertionSources) -> AssertionSources,
 ) -> BTreeMap<String, TemporalView> {
     let mut effects = PairEffects::<String>::default();
     let mut viewed = BTreeSet::<String>::new();
@@ -1661,53 +2283,7 @@ fn temporal_view(
             let [left, right] = claim.endpoints.as_slice() else {
                 return None;
             };
-            let mut sources = AssertionSources {
-                stated: stored
-                    .stated
-                    .clone()
-                    .filter(|stated| spans.contains_key(&stated.witness.span)),
-                ..Default::default()
-            };
-            for span in claim
-                .evidence
-                .iter()
-                .map(|item| item.span_id.as_str())
-                .chain(stored.witness.iter().map(|witness| witness.span.as_str()))
-            {
-                if let Some(witness) = spans.get(span) {
-                    sources.source_ids.insert(witness.source_record.clone());
-                    // An older claim stored no days: its witness's day alone.
-                    if let Some(day) = witness
-                        .publication
-                        .as_ref()
-                        .filter(|_| !stored.days.is_empty())
-                    {
-                        sources.add_day(day);
-                    }
-                    let candidate = AssertionWitness {
-                        span: span.into(),
-                        publication: witness.publication.clone(),
-                    };
-                    if sources
-                        .witness
-                        .as_ref()
-                        .is_none_or(|old| witness_order(&candidate, old).is_lt())
-                    {
-                        sources.witness = Some(candidate);
-                    }
-                }
-            }
-            // Evidence keeps the earliest and the latest spans (32 in all): a
-            // stored day between the days still read is one of the dropped.
-            if claim.evidence.len() >= 32 {
-                if let Some(last) = sources.days.last().cloned() {
-                    for day in &stored.days {
-                        if day_key(day) <= day_key(&last) {
-                            sources.add_day(day);
-                        }
-                    }
-                }
-            }
+            let sources = project(claim, stored);
             if stored.stated.is_some() {
                 viewed.insert(claim.id.clone());
                 if let Some(stated) = &sources.stated {
@@ -1731,7 +2307,13 @@ fn temporal_view(
                 .as_ref()
                 .is_some_and(|witness| spans.contains_key(&witness.span))
         };
-        if !known(&link.selected_by) {
+        if !known(&link.selected_by)
+            && !known(&link.same_assertion_by)
+            && !link
+                .reaffirmed_by
+                .iter()
+                .any(|w| spans.contains_key(&w.span))
+        {
             continue;
         }
         let Some((left, left_endpoints, left_sources)) = assertions.get(link.left.as_str()) else {
@@ -1763,7 +2345,8 @@ fn temporal_view(
             assertion(left, *left_endpoints, left_sources),
             assertion(right, *right_endpoints, right_sources),
             PairSelection {
-                same_assertion: link.same_assertion && known(&link.same_assertion_by),
+                same_assertion: link.same_assertion
+                    && (known(&link.same_assertion_by) || !reaffirmed_by.is_empty()),
                 reaffirmed_by: &reaffirmed_by,
             },
         );
@@ -1819,13 +2402,22 @@ fn world_known(
                 .flat_map(|annotation| annotation.source_span_ids.iter().cloned()),
         )
         .collect();
-    let known = known_spans(
+    let mut known = known_spans(
         write,
         loupist_id,
         &revision.record_id,
         revision_id,
         wanted,
         cutoff,
+    )?;
+    let older = older_support(
+        write,
+        loupist_id,
+        &revision.record_id,
+        &body,
+        &mut known,
+        Some(cutoff),
+        &BTreeSet::new(),
     )?;
     let spans: BTreeSet<_> = known.keys().cloned().collect();
     let annotations = body
@@ -1849,18 +2441,54 @@ fn world_known(
                 .evidence
                 .iter()
                 .any(|binding| spans.contains(&binding.span_id))
+                || older.get(&claim.id).is_some_and(|h| {
+                    h.membership_by.is_some() || h.passages.iter().any(|p| p.passage.is_some())
+                })
         })
         .map(|claim| claim.id.clone())
         .collect();
-    let mut temporal = temporal_view(&body, &visible_claims, &known);
+    let mut temporal = dated_temporal(&body, &visible_claims, &known, &older, None);
     let first_read = write.first_episode_ms_by_span(loupist_id, &revision.record_id)?;
+    let exact_clocks: bool = write.transaction().query_row(
+        "SELECT EXISTS(
+        SELECT 1 FROM knowledge_world_episodes WHERE loupist_id=?1 AND world_record_id=?2
+        AND projection_at_ms IS NOT NULL)",
+        rusqlite::params![loupist_id, revision.record_id],
+        |r| r.get(0),
+    )?;
+    let recovered_clocks = body
+        .temporal
+        .assertions
+        .values()
+        .any(|s| s.recording_recovered);
+    let clocks = (exact_clocks || recovered_clocks)
+        .then(|| {
+            crate::knowledge::world_episodes::ProjectionReadings::load(
+                write.transaction(),
+                loupist_id,
+                &revision.record_id,
+                &body.claims,
+            )
+        })
+        .transpose()?;
     let replay_body = body.clone();
     let mut moved = BTreeSet::new();
     let claims: BTreeMap<_, _> = body
         .claims
         .into_iter()
         .filter(|claim| visible_claims.contains(&claim.id))
-        .map(|mut claim| {
+        .map(|mut claim| -> crate::knowledge::KnowledgeResult<_> {
+            let assertion = body.temporal.assertions.get(&claim.id);
+            let clock = match &clocks {
+                Some(clocks)
+                    if exact_clocks || assertion.is_some_and(|s| s.recording_recovered) =>
+                {
+                    clocks.project(&claim, write.transaction(), assertion, |_, span| {
+                        spans.contains(span)
+                    })?
+                }
+                _ => None,
+            };
             if let Some(temporal) = temporal.remove(&claim.id) {
                 let stored = (claim.invalid_at.clone(), claim.expired_at.clone());
                 temporal.apply(&mut claim);
@@ -1872,34 +2500,36 @@ fn world_known(
                 }
             }
             claim_as_of(&mut claim, &spans, &visible_claims, cutoff);
+            restore_visible_passage(&mut claim, &older, |p| spans.contains(&p.span));
             // Who asserted it and when this Loupist first read it come from
             // the evidence known then, not from a Source read later or one a
             // Memory reset removed (whose label the stored claim may keep).
             if let Some(first) = claim.evidence.first() {
                 claim.attribution = first.attribution.clone();
             }
-            if let Some(read) = claim
+            if let Some(tick) = clock {
+                claim.recorded_at_ms = tick;
+            } else if assertion.is_some_and(|s| s.recording_recovered) {
+                claim.recorded_at_ms = None;
+            } else if let Some(read) = claim
                 .evidence
                 .iter()
                 .filter_map(|binding| first_read.get(&binding.span_id))
                 .min()
             {
-                claim.recorded_at_ms = Some(*read);
+                claim.recorded_at_ms = Some(
+                    claim
+                        .recorded_at_ms
+                        .map_or(*read, |created| created.max(*read)),
+                );
             }
             // Its assertion time is the earliest publication among the known
             // Sources that assert it (master plan D2-1a), none when all are undated.
-            claim.publication_time = claim
-                .evidence
-                .iter()
-                .filter_map(|binding| known.get(&binding.span_id))
-                .filter_map(|witness| witness.publication.clone())
-                .min_by(|a, b| {
-                    a.compare_at_common_precision(b)
-                        .unwrap_or_else(|| a.value.cmp(&b.value))
-                });
-            (claim.id.clone(), claim)
+            claim.publication_time =
+                shown_publication(&claim, &known, assertion, older.get(&claim.id), None);
+            Ok((claim.id.clone(), claim))
         })
-        .collect();
+        .collect::<crate::knowledge::KnowledgeResult<_>>()?;
     let mut claims = claims;
     // An ending the stored World later moved or withdrew (a restatement,
     // master plan 9.10) was recorded when the readings known by the cutoff
@@ -1912,9 +2542,10 @@ fn world_known(
     if !moved.is_empty() {
         let replay = Replay {
             body: replay_body,
+            older,
             known: known.clone(),
             first_read: first_read.clone(),
-            cutoff,
+            cutoff: Some(cutoff),
         };
         for (id, at_ms) in replay.recorded_since(&moved) {
             if let Some(claim) = claims.get_mut(&id) {

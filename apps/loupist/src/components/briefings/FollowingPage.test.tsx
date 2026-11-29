@@ -80,6 +80,33 @@ it("shows the price with its currency, the change from the previous close, and a
   expect(within(item).getByText("Watch")).toBeVisible();
 });
 
+it.each([true, false])("refreshes a row when background setup settles (price available = %s)", async hasPrice => {
+  const { bridge, loupist } = await fixture(async (bridge, loupist) => {
+    const asset = bridge.assets.installAsset({ ...NVIDIA, followed: false });
+    await bridge.assetFollow({ loupistId: loupist.id, assetId: asset.assetId });
+    await bridge.assetFollowName({ loupistId: loupist.id, name: "Zeta Instruments" });
+  });
+  const [asset] = await bridge.assetsList({ loupistId: loupist.id });
+  const item = row(NVIDIA.name);
+  const finding = i18n.t("briefings:following.priceFinding");
+  expect(await within(item).findByText(finding)).toBeVisible();
+  if (hasPrice) {
+    bridge.assets.installPrice(loupist.id, asset!.assetId, { price: {
+      value: 120, currency: "USD", currencySource: "result", date: "2026-11-24", kind: "close", provider: "yfinance",
+      sourceUrl: null, dataset: { dataset_id: "quote", revision: 1, digest: "test" },
+    }, points: [{ value: 100, date: "2026-11-20" }, { value: 120, date: "2026-11-24" }] });
+  }
+  act(() => bridge.assets.finishSetup(loupist.id, asset!.assetId));
+  if (hasPrice) {
+    expect(await within(item).findByText("$120.00")).toBeVisible();
+    expect(await within(item).findByTitle("vs close on Nov 20")).toHaveTextContent("↑ +20.00 (+20.0%)");
+  } else {
+    expect(await within(item).findByText(i18n.t("briefings:following.priceNone"))).toBeVisible();
+  }
+  expect(within(item).queryByText(finding)).toBeNull();
+  expect(await within(row("Zeta Instruments")).findByText(finding)).toBeVisible();
+});
+
 it("opens an asset page from a row by its id", async () => {
   const { openAsset, loupist, user, bridge } = await fixture(bridge => { bridge.assets.installAsset(NVIDIA); });
   const [asset] = await bridge.assetsList({ loupistId: loupist.id });
@@ -293,12 +320,15 @@ it("describes the field with what typing and Enter do, and shows a long name who
   expect(row(long).querySelector(".following-name")).toHaveAttribute("title", long);
 });
 
-it("sends nothing offline and says so", async () => {
+it("follows the typed name offline without starting listing lookup or price setup", async () => {
   Object.defineProperty(window.navigator, "onLine", { configurable: true, get: () => false });
-  const { lookup, user } = await fixture();
+  const { bridge, lookup, user } = await fixture();
   await user.type(field(), "nvidia{Enter}");
   expect(await lookupLine("offline")).toHaveTextContent("Listing search is unavailable offline. You can still follow it as typed.");
   expect(lookup).not.toHaveBeenCalled();
+  await user.click(within(results()).getByRole("option", { name: "Follow nvidia as typed" }));
+  expect(await within(row("nvidia")).findByText(i18n.t("briefings:following.priceNone"))).toBeVisible();
+  expect(bridge.assets.setups).toEqual([]);
 });
 
 it("leaves Enter to the input method while it composes", async () => {

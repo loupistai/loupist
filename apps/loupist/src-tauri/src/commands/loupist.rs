@@ -7,7 +7,7 @@ use tauri::State;
 
 use crate::{
     agent_harness::AgentSkillSummary,
-    app::{AppState, CommandError, LoupistAccess, QuarantineSource},
+    app::{off_main_thread, AppState, CommandError, LoupistAccess, QuarantineSource},
     domain::{workspace_folder_name, LoupistProfile},
     fs::loupist_root::BoundLoupistRoot,
     runs::maintenance::MaintenanceActivityKind,
@@ -62,6 +62,10 @@ pub fn agent_skill_catalog(
 pub(super) async fn list_available_loupists(
     state: &AppState,
 ) -> Result<Vec<LoupistSummary>, CommandError> {
+    off_main_thread(state, collect_loupist_summaries).await
+}
+
+fn collect_loupist_summaries(state: &AppState) -> Result<Vec<LoupistSummary>, CommandError> {
     let profiles = state.store.list_loupists().map_err(map_store)?;
     let mut summaries = Vec::with_capacity(profiles.len());
     for profile in profiles {
@@ -69,7 +73,11 @@ pub(super) async fn list_available_loupists(
             LoupistAccess::Visible(availability) => availability,
             LoupistAccess::Hidden => continue,
         };
-        summaries.push(profile_summary_with_availability(state, &profile, availability).await?);
+        summaries.push(profile_summary_with_availability(
+            state,
+            &profile,
+            availability,
+        )?);
     }
     Ok(summaries)
 }
@@ -79,17 +87,21 @@ pub async fn loupist_select(
     loupist_id: String,
     state: State<'_, AppState>,
 ) -> Result<LoupistWorkspace, CommandError> {
-    state.ensure_loupist_available(&loupist_id)?;
-    if super::knowledge::follow_recommended_world_model(state.inner(), &loupist_id).is_err() {
+    off_main_thread(&state, move |state| select_loupist(state, &loupist_id)).await
+}
+
+fn select_loupist(state: &AppState, loupist_id: &str) -> Result<LoupistWorkspace, CommandError> {
+    state.ensure_loupist_available(loupist_id)?;
+    if super::knowledge::follow_recommended_world_model(state, loupist_id).is_err() {
         eprintln!("Could not update the recommended World model for {loupist_id}");
     }
     // What this Loupist followed while it was closed or unavailable reaches its Map now.
-    if super::knowledge::sync_followed_assets(state.inner(), &loupist_id).is_err() {
+    if super::knowledge::sync_followed_assets(state, loupist_id).is_err() {
         eprintln!("Could not add what the user follows to {loupist_id}");
     }
     let profile = state
         .store
-        .get_loupist(&loupist_id)
+        .get_loupist(loupist_id)
         .map_err(map_store)?
         .ok_or_else(|| CommandError::not_found("Loupist"))?;
     let chats = if state.store.is_folder_catalog()
@@ -100,7 +112,7 @@ pub async fn loupist_select(
     } else {
         // Opening a Loupist lands on its home Thread, and results finished while
         // a reply was running there arrive now.
-        if let Err(error) = crate::chat::home::deliver_finished_runs(&state, &profile.id) {
+        if let Err(error) = crate::chat::home::deliver_finished_runs(state, &profile.id) {
             eprintln!(
                 "Could not prepare the home Thread for {} ({error})",
                 profile.id
@@ -111,9 +123,9 @@ pub async fn loupist_select(
             .list_chats_for_loupist(&profile.id)
             .map_err(map_store)?
     };
-    let threads = thread_dtos(&state, &profile.id, &chats);
+    let threads = thread_dtos(state, &profile.id, &chats);
     Ok(LoupistWorkspace {
-        loupist: profile_summary(&state, &profile).await?,
+        loupist: profile_summary(state, &profile)?,
         threads,
     })
 }
@@ -164,27 +176,32 @@ pub(super) async fn create_folder_loupist_with_setup(
     research_focus: Option<String>,
     world_processing: Option<crate::providers::world_defaults::NewLoupistWorldSettings>,
 ) -> Result<LoupistSummary, CommandError> {
-    let workspace = selected_workspace(state, workspace_path, false)?;
-    create_bound_loupist(
-        state,
-        workspace,
-        research_focus,
-        world_processing,
-        None,
-        None,
-    )
+    let workspace_path = workspace_path.to_owned();
+    off_main_thread(state, move |state| {
+        let (workspace, _) = selected_workspace(state, &workspace_path, false)?;
+        let imported = state.store.folder_profile(&workspace).map_err(map_store)?;
+        create_bound_loupist(
+            state,
+            workspace,
+            imported,
+            research_focus,
+            world_processing,
+            None,
+            None,
+        )
+    })
     .await
 }
 
-async fn create_bound_loupist(
+fn create_bound_loupist(
     state: &AppState,
     workspace: BoundLoupistRoot,
+    imported: Option<LoupistProfile>,
     research_focus: Option<String>,
     world_processing: Option<crate::providers::world_defaults::NewLoupistWorldSettings>,
     template: Option<crate::domain::LoupistTemplate>,
     identity: Option<(String, String, crate::domain::LoupistTone)>,
 ) -> Result<LoupistSummary, CommandError> {
-    let imported = state.store.folder_profile(&workspace).map_err(map_store)?;
     let world_settings = if imported.is_none() {
         Some(crate::providers::world_defaults::new_settings(
             state,
@@ -288,14 +305,14 @@ async fn create_bound_loupist(
         ));
     }
     drop(loupist_guard);
-    profile_summary_at(state, &profile, &workspace).await
+    profile_summary_at(state, &profile, &workspace)
 }
 
 fn selected_workspace(
     state: &AppState,
     path: &Path,
     importing: bool,
-) -> Result<BoundLoupistRoot, CommandError> {
+) -> Result<(BoundLoupistRoot, Option<LoupistProfile>), CommandError> {
     if !path.is_absolute() {
         return Err(CommandError::invalid("choose an absolute workspace folder"));
     }
@@ -341,7 +358,7 @@ fn selected_workspace(
                 .file_name()
                 .is_some_and(|name| name != profile.id.as_str())
             {
-                return Ok(workspace);
+                return Ok((workspace, Some(profile)));
             }
         }
     }
@@ -353,7 +370,7 @@ fn selected_workspace(
             "choose a folder outside Loupist's private storage",
         ));
     }
-    BoundLoupistRoot::open_unbound(canonical)
+    Ok((BoundLoupistRoot::open_unbound(canonical)?, None))
 }
 
 #[tauri::command(rename_all = "snake_case")]
@@ -396,6 +413,17 @@ pub(super) async fn reconnect_loupist_inner(
     state: &AppState,
     request: &LoupistReconnectRequest,
 ) -> Result<LoupistSummary, CommandError> {
+    let request = LoupistReconnectRequest {
+        loupist_id: request.loupist_id.clone(),
+        workspace_path: request.workspace_path.clone(),
+    };
+    off_main_thread(state, move |state| reconnect_loupist(state, &request)).await
+}
+
+fn reconnect_loupist(
+    state: &AppState,
+    request: &LoupistReconnectRequest,
+) -> Result<LoupistSummary, CommandError> {
     let _activity = state
         .maintenance
         .admit_kind(MaintenanceActivityKind::LoupistMutation)?;
@@ -410,7 +438,7 @@ pub(super) async fn reconnect_loupist_inner(
         .get_loupist_recorded(&request.loupist_id)
         .map_err(map_store)?
         .ok_or_else(|| CommandError::not_found("Loupist"))?;
-    let workspace = selected_workspace(state, Path::new(&request.workspace_path), false)?;
+    let (workspace, _) = selected_workspace(state, Path::new(&request.workspace_path), false)?;
     let mut updated = expected.clone();
     updated.workspace_root = workspace
         .path()
@@ -457,7 +485,7 @@ pub(super) async fn reconnect_loupist_inner(
         }
         return Err(error);
     }
-    profile_summary_at(state, &updated, &workspace).await
+    profile_summary_at(state, &updated, &workspace)
 }
 
 #[tauri::command(rename_all = "snake_case")]
@@ -553,7 +581,7 @@ pub(super) async fn update_profile_inner(
             now_ms(),
         )
         .map_err(map_store)?;
-    profile_summary(state, &profile).await
+    profile_summary(state, &profile)
 }
 
 #[tauri::command(rename_all = "snake_case")]
@@ -565,6 +593,16 @@ pub async fn loupist_profile_update(
 }
 
 pub(crate) async fn create_managed_loupist(
+    state: &AppState,
+    request: LoupistCreateRequest,
+) -> Result<LoupistSummary, CommandError> {
+    off_main_thread(state, move |state| {
+        create_managed_loupist_sync(state, request)
+    })
+    .await
+}
+
+fn create_managed_loupist_sync(
     state: &AppState,
     request: LoupistCreateRequest,
 ) -> Result<LoupistSummary, CommandError> {
@@ -614,6 +652,7 @@ pub(crate) async fn create_managed_loupist(
     let result = create_bound_loupist(
         state,
         workspace,
+        None,
         request.focus,
         None,
         template,
@@ -622,8 +661,7 @@ pub(crate) async fn create_managed_loupist(
             request.avatar.unwrap_or_else(|| "initial".into()),
             request.tone.unwrap_or_default(),
         )),
-    )
-    .await;
+    );
     match result {
         Ok(summary) => {
             // A new Loupist follows nothing yet; its starters follow after creation.
@@ -649,19 +687,23 @@ pub async fn loupist_import(
     request: LoupistImportRequest,
     state: State<'_, AppState>,
 ) -> Result<LoupistSummary, CommandError> {
-    let _activity = state
-        .maintenance
-        .admit_kind(MaintenanceActivityKind::LoupistMutation)?;
-    let workspace = selected_workspace(state.inner(), Path::new(&request.workspace_path), true)?;
-    if state
-        .store
-        .folder_profile(&workspace)
-        .map_err(map_store)?
-        .is_none()
-    {
-        return Err(CommandError::invalid("Choose an existing Loupist folder."));
-    }
-    create_bound_loupist(state.inner(), workspace, None, None, None, None).await
+    off_main_thread(&state, move |state| {
+        let _activity = state
+            .maintenance
+            .admit_kind(MaintenanceActivityKind::LoupistMutation)?;
+        let (workspace, imported) =
+            selected_workspace(state, Path::new(&request.workspace_path), true)?;
+        let imported = match imported {
+            Some(profile) => profile,
+            None => state
+                .store
+                .folder_profile(&workspace)
+                .map_err(map_store)?
+                .ok_or_else(|| CommandError::invalid("Choose an existing Loupist folder."))?,
+        };
+        create_bound_loupist(state, workspace, Some(imported), None, None, None, None)
+    })
+    .await
 }
 
 #[tauri::command(rename_all = "snake_case")]
@@ -946,12 +988,9 @@ mod loupist_profile_tests {
         assert_eq!(stored(&plain), None);
         // The summary the renderer reads carries it under the renderer's id.
         let profile = state.store.get_loupist(&crypto).unwrap().unwrap();
-        let summary = serde_json::to_value(
-            crate::commands::profile_summary(&state, &profile)
-                .await
-                .unwrap(),
-        )
-        .unwrap();
+        let summary =
+            serde_json::to_value(crate::commands::profile_summary(&state, &profile).unwrap())
+                .unwrap();
         assert_eq!(summary["template"], "crypto");
         // An unknown template is refused instead of stored.
         let refused = create_managed_loupist(

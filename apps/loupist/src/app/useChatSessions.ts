@@ -78,13 +78,17 @@ export function useChatSessions(bridge: LoupistBridge) {
     [],
   );
 
+  const updateChatMessage = useCallback((loupistId: string, threadId: string, message: ChatThread["messages"][number]) => {
+    setThreadsForLoupist(loupistId, (current) => current.map((thread) => thread.id === threadId
+      ? { ...thread, messages: thread.messages.map((shown) => shown.id === message.id ? message : shown) }
+      : thread));
+  }, [setThreadsForLoupist]);
+
   // A reply whose save waits on its own: its wait shows on the reply, and its
   // receipt replaces it once the save resolves (in its Chat even off screen).
   const [pendingSaves] = useState(() => new PendingSaves(bridge, (loupistId, threadId, message) => {
     chatRegistryRef.current?.replaceMessage(loupistId, threadId, message);
-    setThreadsForLoupist(loupistId, (current) => current.map((thread) => thread.id === threadId
-      ? { ...thread, messages: thread.messages.map((shown) => shown.id === message.id ? message : shown) }
-      : thread));
+    updateChatMessage(loupistId, threadId, message);
     if (message.memory_update?.status === "applied") {
       handlersRef.current?.onMemoryChanged?.(loupistId);
       void handlersRef.current?.refreshLoupistAvailability(loupistId).catch(() => undefined);
@@ -201,6 +205,7 @@ export function useChatSessions(bridge: LoupistBridge) {
       new ChatSessionRegistry(bridge, {
         onArtifact: publishChatArtifact,
         onMessages: updateChatMessages,
+        onMessage: updateChatMessage,
         onStatus: updateChatStatus,
         onSaving: markChatSaving,
         onTitle: updateChatTitle,

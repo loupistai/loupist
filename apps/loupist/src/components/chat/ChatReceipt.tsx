@@ -61,8 +61,10 @@ type Props = {
 
 type Segment = { key: string; node: ReactNode };
 
-/** What to do after a save that failed for a known cause. A receipt from before causes were recorded says only that it failed. */
+/** Follow-up guidance for terminal saves that the user can ask for again. */
 const nextStep = {
+  failed: "memorySaving.next.askAgain",
+  interrupted: "memorySaving.next.askAgain",
   invalid: "memorySaving.next.invalid",
   store_busy: "memorySaving.next.store_busy",
   storage: "memorySaving.next.storage",

@@ -37,6 +37,7 @@ import type {
   ChatFeedbackRequest,
   ChatFeedback,
   ChatRetryRequest,
+  ChatDeepResearchContinueRequest,
   ChatSendRequest,
   ChatStreamEvent,
   ChatThread,
@@ -369,6 +370,11 @@ export interface LoupistBridge extends CustomConnectionsBridge, AssetBridge, Sha
     request: ChatSendRequest,
     observer: StreamObserver<ChatStreamEvent>,
   ): Promise<{ run_id: string }>;
+  /** Continue an unfinished deep research reply: the host composes the message with the Skill and the same limit. */
+  chatDeepResearchContinue(
+    request: ChatDeepResearchContinueRequest,
+    observer: StreamObserver<ChatStreamEvent>,
+  ): Promise<{ run_id: string }>;
   chatSteer(request: ChatControlRequest): Promise<ChatControlReceipt>;
   chatWatch(request: ChatWatchRequest, observer: StreamObserver<ChatStreamEvent>): Promise<ChatWatchSnapshot | null>;
   chatUnwatch(request: ChatWatchRequest): Promise<void>;
@@ -400,7 +406,7 @@ export interface LoupistBridge extends CustomConnectionsBridge, AssetBridge, Sha
   knowledgeMemoryReset(request: { loupistId: string; confirm: boolean; expected: import("./knowledge").MemoryResetCounts }): Promise<import("./knowledge").MemoryResetCounts>;
   knowledgeMemoryUsage(request: { loupistId: string }): Promise<import("./knowledge").MemoryUsage[]>;
   knowledgeLensRead(request: KnowledgeLensReadRequest): Promise<import("./lens").PageView>;
-  knowledgeLensPagesForNode(request: { loupistId: string; nodeId: string }): Promise<import("./lens").PageSummary[]>;
+  knowledgeLensPagesForNode(request: { loupistId: string; nodeId: string; asOf?: string }): Promise<import("./lens").PageSummary[]>;
   /** Retires one section as the user; the newest history entry of the returned page is the op Undo reverses. */
   memorySectionForget(request: { loupistId: string; recordId: string; key: string }): Promise<import("./lens").PageView>;
   memoryOpUndo(request: { loupistId: string; opId: string }): Promise<import("./lens").PageView>;
@@ -439,4 +445,7 @@ export interface LoupistBridge extends CustomConnectionsBridge, AssetBridge, Sha
   knowledgeJournalSourceRead(
     request: KnowledgeJournalSourceReadRequest,
   ): Promise<JournalSourceRead>;
+  /** The user writes one section in their own words; read the page again after it. A stale `revision` rejects with `conflict`. */
+  lensSectionEdit(request: import("./lens").LensSectionEditRequest): Promise<void>;
+  knowledgeEntityFigures(request: import("./knowledge").EntityFiguresRequest): Promise<import("./knowledge").EntityFigures>;
 }

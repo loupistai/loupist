@@ -14,7 +14,7 @@ const DAY_MS = 86_400_000;
 const SOURCE_GROUP_THRESHOLD = 3;
 
 /** What changed in the Loupist's knowledge, in the rows the What's new drawer lists. A `fact` is a value reported about one name. */
-export type WhatsNewKind = "name" | "relationship" | "fact" | "conflict" | "ended" | "disagree" | "superseded" | "method" | "principle" | "subject" | "idea";
+export type WhatsNewKind = "name" | "relationship" | "fact" | "conflict" | "ended" | "reopened" | "disagree" | "superseded" | "method" | "principle" | "subject" | "idea";
 export type WhatsNewRow = {
   id: string;
   kind: WhatsNewKind;
@@ -159,9 +159,9 @@ export function whatsNewRows(events: readonly GrowthEvent[] | null | undefined, 
         ...(single && a ? { node: gone || a.archived ? undefined : a, category: nodeCategory(a) } : {}) };
       alike.set(key, row);
       rows.push(row);
-    } else if ((growth === "claim_ended" || growth === "claim_conflict") && event.summary.trim()) {
+    } else if ((growth === "claim_ended" || growth === "claim_reopened" || growth === "claim_conflict") && event.summary.trim()) {
       const edge = event.subjectId ? claims.get(event.subjectId) : undefined;
-      const kind = growth === "claim_ended" ? "ended" : "disagree";
+      const kind = growth === "claim_ended" ? "ended" : growth === "claim_reopened" ? "reopened" : "disagree";
       const gone = !edge && !claimsBounded;
       rows.push({ ...base, kind, label: event.summary.trim(), claimId: event.subjectId ?? undefined, edge, gone });
     } else if (growth === "lens_superseded" && event.summary.trim()) {

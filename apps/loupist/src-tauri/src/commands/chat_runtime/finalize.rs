@@ -3,11 +3,66 @@
 //! its Memory transaction, receipts and artifacts) or failed.
 use super::completion::{commit_completed_turn, CompletedTurn};
 use super::launch::{LaunchedChatTurn, PiCacheSeal};
+use super::progress::publish_settled_answer;
 use super::stream::StreamedChatTurn;
 use super::*;
 use crate::{broker::ToolBrokerHandle, chat::activity::ActivityRecorder};
 
 pub(super) async fn finalize_chat_turn(turn: LaunchedChatTurn, streamed: StreamedChatTurn) {
+    let notification = turn
+        .capture
+        .surface
+        .as_ref()
+        .filter(|surface| surface.interactive())
+        .and_then(|_| turn.on_event.deep_research(ChatMessageStatus::Complete))
+        .map(|deep| {
+            (
+                turn.app_state.clone(),
+                turn.loupist_id.clone(),
+                turn.thread_id.clone(),
+                turn.message_id.clone(),
+                deep.outcome == crate::domain::DeepResearchOutcome::Limit,
+            )
+        });
+    settle_chat_turn(turn, streamed).await;
+
+    let Some((state, loupist_id, thread_id, message_id, reached_limit)) = notification else {
+        return;
+    };
+    if state.run_coordinator.is_shutting_down() {
+        return;
+    }
+    let Ok(Some(chat)) = state.store.get_chat(&thread_id) else {
+        return;
+    };
+    let Some(answer) = chat
+        .messages
+        .iter()
+        .find(|message| message.id == message_id && message.deep.is_some())
+        .and_then(|message| {
+            research_notification_text(message.status, reached_limit, &message.content)
+        })
+    else {
+        return;
+    };
+    crate::briefings::desktop::notify_deep_research(&state, &loupist_id, &chat.title, answer).await;
+}
+
+fn research_notification_text(
+    status: ChatMessageStatus,
+    reached_limit: bool,
+    text: &str,
+) -> Option<&str> {
+    let text = text.trim();
+    match status {
+        ChatMessageStatus::Aborted if !reached_limit => None,
+        ChatMessageStatus::Aborted if text == crate::domain::STOPPED_REPLY_CONTENT => Some(""),
+        ChatMessageStatus::Error if text.is_empty() || text == FAILED_CHAT_CONTENT => None,
+        _ => Some(text),
+    }
+}
+
+async fn settle_chat_turn(turn: LaunchedChatTurn, streamed: StreamedChatTurn) {
     // Bound in reverse of the field order. Locals drop in reverse, so once the
     // reply is terminal the link receivers, sink and Stop/steer channels drop
     // before the tool capture, and the run lease (turn resources) after it.
@@ -49,7 +104,8 @@ pub(super) async fn finalize_chat_turn(turn: LaunchedChatTurn, streamed: Streame
         progress_started_at_ms: _,
     } = turn;
     let StreamedChatTurn {
-        content,
+        mut content,
+        has_interrupted_draft,
         mut completed,
         aborted,
         terminal_completion_claimed,
@@ -157,7 +213,7 @@ pub(super) async fn finalize_chat_turn(turn: LaunchedChatTurn, streamed: Streame
             save_started_at_ms,
             progress: &mut progress,
             failure: &mut failure,
-            content,
+            content: std::mem::take(&mut content),
             sealed_cache,
             task_pins: &task_pins,
             task_update_memory,
@@ -183,11 +239,43 @@ pub(super) async fn finalize_chat_turn(turn: LaunchedChatTurn, streamed: Streame
                 ChatFailureKind::Other,
             ));
         }
+        let keep_text = keeps_interrupted_text(on_event.failure_kind());
+        let terminal_completion_claimed = terminal_completion_claimed
+            || (keep_text
+                && matches!(
+                    app_state.claim_run_completion(&task_run_id, RunKind::Chat),
+                    Ok(true)
+                ));
+        if keep_text && terminal_completion_claimed && has_interrupted_draft {
+            if let Some(text) = progress
+                .live_commentary_text()
+                .filter(|text| !text.trim().is_empty())
+            {
+                let settled = if content.is_empty() {
+                    text.to_owned()
+                } else {
+                    format!("\n\n{text}")
+                };
+                content.push_str(&settled);
+                publish_settled_answer(
+                    &on_event,
+                    &task_run_id,
+                    &mut progress,
+                    &mut commentary,
+                    &settled,
+                );
+            }
+        }
         progress.fail_plan();
         let progress_snapshot =
             finish_chat_progress(&on_event, &task_run_id, &mut progress, now_ms(), false);
         if terminal_completion_claimed {
-            let _ = reply.failed(execution_model, progress_snapshot);
+            let text = if keep_text && !content.trim().is_empty() {
+                &content
+            } else {
+                FAILED_CHAT_CONTENT
+            };
+            let _ = reply.failed_with_text(text, execution_model, progress_snapshot);
         } else {
             let _ = reply.failed_with_stop_precedence(execution_model, progress_snapshot);
         }
@@ -408,4 +496,32 @@ async fn connector_authority_still_current(state: &AppState, loupist_id: &str, s
     )
     .await
     .is_ok_and(|result| result.unwrap_or(false))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn settled_research_notifies_for_an_answer_or_limit_and_skips_stop_and_empty_failure() {
+        use ChatMessageStatus::{Aborted, Complete, Error};
+        assert_eq!(
+            research_notification_text(Complete, false, "Report"),
+            Some("Report")
+        );
+        assert_eq!(
+            research_notification_text(Aborted, true, "Findings"),
+            Some("Findings")
+        );
+        assert_eq!(research_notification_text(Aborted, false, "Draft"), None);
+        assert_eq!(research_notification_text(Error, false, "   "), None);
+        assert_eq!(
+            research_notification_text(Error, false, FAILED_CHAT_CONTENT),
+            None
+        );
+        assert_eq!(
+            research_notification_text(Error, false, "Recovered commentary"),
+            Some("Recovered commentary")
+        );
+    }
 }

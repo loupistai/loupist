@@ -7,11 +7,14 @@ import { openApp, selectedLoupistButton } from "../renderApp";
 it("uses shared templates and editable profile fields without a folder or World picker", async () => {
   const bridge = new MockLoupistBridge({ delay_ms: 0 });
   const create = vi.spyOn(bridge, "loupistCreate"); const choose = vi.spyOn(bridge, "loupistChooseFolder");
+  const list = vi.spyOn(bridge, "loupistList");
   const user = userEvent.setup();
-  await openApp(bridge); await user.click(headerAction("New Loupist"));
+  await openApp(bridge);
+  expect(list).toHaveBeenCalledTimes(1);
+  await user.click(headerAction("New Loupist"));
   const dialog = screen.getByRole("dialog", { name: "New Loupist" });
   // The background-reading notice is in the fixed footer with Create, not in the scrolling form.
-  const notice = within(dialog).getByText(/reads it in the background to build its World/);
+  const notice = within(dialog).getByText(/reads saved sources in the background automatically to build its World/);
   expect(notice.parentElement).toBe(within(dialog).getByRole("button", { name: "Create Loupist" }).parentElement);
   expect(notice.closest("[data-slot=dialog-body]")).toBeNull();
   await user.click(within(dialog).getByRole("button", { name: /Dividend income Dividend payers/ }));
@@ -21,6 +24,27 @@ it("uses shared templates and editable profile fields without a folder or World 
   await waitFor(() => expect(create).toHaveBeenCalledWith({ name: "Income research", focus: "Dividend payers and payout safety", avatar: "loupist-03", template: "dividends", tone: "balanced" }));
   expect(choose).not.toHaveBeenCalled();
   await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  expect(list).toHaveBeenCalledTimes(1);
+  expect(selectedLoupistButton()).toHaveTextContent("Income research");
+});
+
+it("keeps the typed name and Custom focus while inspecting a preset in New Loupist", async () => {
+  const bridge = await openApp();
+  const create = vi.spyOn(bridge, "loupistCreate");
+  const user = userEvent.setup();
+  await user.click(headerAction("New Loupist"));
+  const dialog = within(screen.getByRole("dialog", { name: "New Loupist" }));
+  const custom = dialog.getByRole("button", { name: /^Custom/ });
+  await user.click(custom);
+  await user.type(dialog.getByRole("textbox", { name: "Name" }), "Civic research");
+  await user.type(dialog.getByRole("textbox", { name: "Focus" }), "Municipal debt");
+  await user.click(dialog.getByRole("button", { name: /^Dividend income/ }));
+  expect(dialog.getByRole("textbox", { name: "Name" })).toHaveValue("Civic research");
+  expect(dialog.getByRole("textbox", { name: "Focus" })).toHaveValue("Dividend payers and payout safety");
+  await user.click(custom);
+  expect(dialog.getByRole("textbox", { name: "Focus" })).toHaveValue("Municipal debt");
+  await user.click(dialog.getByRole("button", { name: "Create Loupist" }));
+  expect(create).toHaveBeenCalledWith(expect.objectContaining({ template: "custom", name: "Civic research", focus: "Municipal debt" }));
 });
 
 it("offers all ten face colors while creating a Loupist and saves the chosen one", async () => {

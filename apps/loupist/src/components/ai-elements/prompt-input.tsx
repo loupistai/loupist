@@ -169,14 +169,15 @@ export const PromptInputActionAddAttachments = ({
   );
 };
 
-export interface PromptInputMessage {
+export interface PromptInputMessage<TSnapshot = undefined> {
   text: string;
   files: FileUIPart[];
+  snapshot?: TSnapshot;
 }
 
 export type PromptAttachmentDraft = { files: AttachedFile[]; onFilesChanged?: (files: AttachedFile[]) => void };
 
-export type PromptInputProps = Omit<
+export type PromptInputProps<TSnapshot = undefined> = Omit<
   HTMLAttributes<HTMLFormElement>,
   "onSubmit" | "onError"
 > & {
@@ -193,13 +194,15 @@ export type PromptInputProps = Omit<
     code: "max_files" | "max_file_size" | "accept" | "validation" | "submit";
     message: string;
   }) => void;
+  /** Captured synchronously on form submit before awaiting in-flight attachment reads. */
+  captureSnapshot?: (text: string, event: FormEvent<HTMLFormElement>) => TSnapshot;
   onSubmit: (
-    message: PromptInputMessage,
+    message: PromptInputMessage<TSnapshot>,
     event: FormEvent<HTMLFormElement>
   ) => boolean | void | Promise<boolean | void>;
 };
 
-export const PromptInput = ({
+export const PromptInput = <TSnapshot = undefined,>({
   attachmentDraft,
   className,
   accept,
@@ -208,10 +211,11 @@ export const PromptInput = ({
   maxFileSize,
   validateFile,
   onError,
+  captureSnapshot,
   onSubmit,
   children,
   ...props
-}: PromptInputProps) => {
+}: PromptInputProps<TSnapshot>) => {
   useTranslation("chat");
   const inputRef = useRef<HTMLInputElement | null>(null);
   const formRef = useRef<HTMLFormElement | null>(null);
@@ -414,6 +418,7 @@ export const PromptInput = ({
       const form = event.currentTarget;
       const formData = new FormData(form);
       const text = (formData.get("message") as string) || "";
+      const snapshot = captureSnapshot?.(text, event);
 
       try {
         // A file still being read goes with this message: Send waits for it. One that could not be read
@@ -425,7 +430,7 @@ export const PromptInput = ({
           if (!item.url.startsWith("data:")) throw new Error(t("promptInput.couldNotReadAnAttachedFileRemoveItAnd"));
           return item;
         });
-        const accepted = await onSubmit({ files: submitted, text }, event);
+        const accepted = await onSubmit({ files: submitted, text, snapshot }, event);
         if (accepted !== false) {
           // Preserve any files added while this snapshot was being submitted.
           files.forEach((file) => remove(file.id));
@@ -441,7 +446,7 @@ export const PromptInput = ({
         if (mountedRef.current) setIsSubmitting(false);
       }
     },
-    [onSubmit, onError, remove, settleReads]
+    [captureSnapshot, onSubmit, onError, remove, settleReads]
   );
 
   return (

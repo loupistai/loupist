@@ -1,8 +1,8 @@
-"""A fact this Loupist holds about the followed assets in scope that ended or that Sources contradict, or a Lens section that went out of date, since the last check. The first run records where the feed stands. Pass direction (lower or higher) when the user asked about a figure moving one way, such as lowered guidance: an ended fact whose figure and the figure that replaced it compare is then reported only when it moved that way. One whose figures do not compare is still reported, marked direction_unknown, and the run it starts says that the figures did not show the direction."""
+"""A fact this Loupist holds about the followed assets in scope that ended, that is current again after a later Source withdrew its ending (reopened), or that Sources contradict, or a Lens section that went out of date, since the last check. The first run records where the feed stands. Pass direction (lower or higher) when the user asked about a figure moving one way, such as lowered guidance: an ended fact whose figure and the figure that replaced it compare is then reported only when it moved that way. One whose figures do not compare is still reported, marked direction_unknown, and the run it starts says that the figures did not show the direction."""
 import json
 import loupist
 
-KINDS = loupist.args.get("kinds") or ["ended", "conflict", "lens"]
+KINDS = loupist.args.get("kinds") or ["ended", "reopened", "conflict", "lens"]
 DIRECTION = loupist.args.get("direction")
 if DIRECTION not in (None, "lower", "higher"):
     raise ValueError("direction is lower or higher")

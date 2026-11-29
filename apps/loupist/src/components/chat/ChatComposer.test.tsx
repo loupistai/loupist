@@ -99,7 +99,7 @@ describe("ChatComposer input", () => {
     const rows = (group: HTMLElement) => within(group).getAllByRole("option").map(row => row.getAttribute("aria-label"));
     expect(menu.getAllByRole("group").map(group => group.getAttribute("aria-label"))).toEqual(["Memory", "Skills", "Commands"]);
     expect(rows(menu.getByRole("group", { name: "Memory" }))).toEqual(["World", "Lens", "Journal"]);
-    expect(rows(menu.getByRole("group", { name: "Skills" }))).toEqual(["Local review", ...installed.map(skill => skill.name)]);
+    expect(rows(menu.getByRole("group", { name: "Skills" }))).toEqual(["Deep research", "Local review", ...installed.map(skill => skill.name)]);
     expect(rows(menu.getByRole("group", { name: "Commands" }))).toEqual(["/asof"]);
     await user.keyboard("val");
     expect(menu.getByRole("option", { name: "Valuation" })).toBeVisible();
@@ -590,6 +590,35 @@ describe("Chat attachment submission recovery", () => {
     expect(screen.getByText("next.txt")).toBeVisible();
     expect(prompt).toHaveValue("Read the file and a new thought");
     expect(onSend).toHaveBeenCalledOnce();
+  });
+
+  it("freezes text and chips before awaiting delayed attachment reads so later typing and chips stay in the draft", async () => {
+    const user = userEvent.setup();
+    const finishReads = holdReads();
+    const onSend = vi.fn();
+    render(<RunningComposer isRunning={false} onSend={onSend} skills={[{ id: "valuation", name: "Valuation", description: "Check multiples", source: "bundled" }]} />);
+    const message = screen.getByRole("textbox", { name: "Message Loupist" });
+    await user.type(message, "Summarize the attached notes");
+    await user.upload(screen.getByLabelText("Upload files"), new File(["notes"], "notes.txt", { type: "text/plain" }));
+    await user.type(message, "{Enter}");
+    expect(onSend).not.toHaveBeenCalled();
+
+    // While attachment reading is still pending, user types additional text and adds a new Skill chip.
+    await user.type(message, " /val");
+    await user.click(screen.getByRole("option", { name: "Valuation" }));
+    await user.type(message, "next draft thought");
+
+    await finishReads();
+    await waitFor(() => expect(onSend).toHaveBeenCalledOnce());
+    // The submitted request must contain ONLY the frozen text and chips from submission time.
+    expect(onSend).toHaveBeenCalledWith(
+      "Summarize the attached notes",
+      [expect.objectContaining({ filename: "notes.txt", url: expect.stringMatching(/^data:text\/plain;base64,/) })],
+      "Summarize the attached notes",
+    );
+    // The newer text and Skill chip added during the file read survive intact in the composer.
+    expect(message).toHaveValue("Summarize the attached notes next draft thought");
+    expect(screen.getByRole("button", { name: "Remove Valuation" })).toBeVisible();
   });
 });
 

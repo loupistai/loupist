@@ -51,7 +51,7 @@ it("explains what happens to run history and Bot summaries in Korean", async () 
   await i18n.changeLanguage("ko");
   try {
     const { user } = setup(task());
-    await user.click(screen.getByRole("button", { name: "Chip news 더보기" }));
+    await user.click(screen.getByRole("button", { name: "Chip news 더 보기" }));
     await user.click(await screen.findByRole("menuitem", { name: "삭제…" }));
     const dialog = await screen.findByRole("dialog", { name: "“Chip news” 작업을 삭제하시겠습니까?" });
     expect(dialog).toHaveAccessibleDescription(/실행 기록과 .* 함께 삭제됩니다.*이미 봇에 전달된 요약은 남지만 실행으로 가는 링크는 없어집니다\./);
@@ -71,22 +71,19 @@ it("resumes a paused task, keeps the briefing undeletable, and shows a failure w
   expect(calls.scheduledTaskRunNow).not.toHaveBeenCalled();
 });
 
-it("asks before running a held task and deletes a learning program", async () => {
+it("requests one run without an override and keeps the delete confirmation", async () => {
   const allowance = setup(task({ kind: "learning", hold: { reason: "allowance", local_day: "2026-11-25", provider: null } }));
   expect(screen.getByRole("button", { name: "Ask Bot to change" })).toBeVisible();
   expect(screen.queryByRole("combobox", { name: "Posts to" })).toBeNull();
   await allowance.user.click(screen.getByRole("button", { name: "Run now" }));
-  const dialog = await screen.findByRole("dialog", { name: "Run now" });
-  expect(dialog).toHaveAccessibleDescription("This runs beyond today's allowance.");
-  expect(allowance.calls.scheduledTaskRunNow).not.toHaveBeenCalled();
-  await allowance.user.click(within(dialog).getByRole("button", { name: "Run now" }));
-  expect(allowance.calls.scheduledTaskRunNow).toHaveBeenCalledWith({ loupist_id: "loupist", task_id: "task-1", confirm: true });
+  expect(screen.queryByRole("dialog")).toBeNull();
+  expect(allowance.calls.scheduledTaskRunNow).toHaveBeenCalledExactlyOnceWith({ loupist_id: "loupist", task_id: "task-1" });
   await allowance.user.click(screen.getByRole("button", { name: "More actions for Chip news" }));
   await allowance.user.click(await screen.findByRole("menuitem", { name: "Delete…" }));
   expect(await screen.findByRole("dialog", { name: "Delete “Chip news”?" })).toBeVisible();
 });
 
-it("opens the one-run confirmation when the host refuses with ask_first and the task has no hold", async () => {
+it("shows the actual hold when the host refuses the run and does not submit again", async () => {
   const hold = { reason: "allowance" as const, local_day: "2026-11-25", provider: null };
   const runNow = vi.fn(async (request: { confirm?: boolean }) => {
     if (!request.confirm) throw commandError("conflict", "Run now needs confirmation because background work is held.", { action: "ask_first", hold });
@@ -94,14 +91,10 @@ it("opens the one-run confirmation when the host refuses with ask_first and the 
   });
   const { user, onChanged } = setup(task({ kind: "learning" }), { scheduledTaskRunNow: runNow as never });
   await user.click(screen.getByRole("button", { name: "Run now" }));
-  const dialog = await screen.findByRole("dialog", { name: "Run now" });
-  expect(dialog).toHaveAccessibleDescription("This runs beyond today's allowance.");
-  expect(screen.queryByRole("alert")).toBeNull();
-  expect(runNow).toHaveBeenCalledTimes(1);
-  expect(runNow).toHaveBeenLastCalledWith({ loupist_id: "loupist", task_id: "task-1" });
-  await user.click(within(dialog).getByRole("button", { name: "Run now" }));
-  expect(runNow).toHaveBeenLastCalledWith({ loupist_id: "loupist", task_id: "task-1", confirm: true });
-  expect(onChanged).toHaveBeenCalledOnce();
+  expect(await screen.findByRole("alert")).toHaveTextContent("Waiting for tomorrow's allowance");
+  expect(screen.queryByRole("dialog")).toBeNull();
+  expect(runNow).toHaveBeenCalledExactlyOnceWith({ loupist_id: "loupist", task_id: "task-1" });
+  expect(onChanged).not.toHaveBeenCalled();
 });
 
 it("shows a Run now failure that is not a typed refusal", async () => {
@@ -111,12 +104,7 @@ it("shows a Run now failure that is not a typed refusal", async () => {
   expect(screen.queryByRole("dialog", { name: "Run now" })).toBeNull();
 });
 
-it("asks before running a learning program held by the plan limit", async () => {
-  const plan = setup(task({ kind: "learning", hold: { reason: "plan_limit", local_day: "2026-11-25", provider: "openai" } }));
-  await plan.user.click(screen.getByRole("button", { name: "Run now" }));
-  expect(await screen.findByRole("dialog", { name: "Run now" })).toHaveAccessibleDescription("Your AI plan's limit was reached. Runs resume tomorrow.");
-  expect(plan.calls.scheduledTaskRunNow).not.toHaveBeenCalled();
-});
+
 
 it("hands time and prompt changes to Home as a draft", async () => {
   const { onAskHome, user } = setup(task());

@@ -16,7 +16,7 @@ function instant(point: TimePoint | null | undefined) {
 /** A fact whose end is already known. A future end, exact or approximate, is still current. */
 export function validityEnded(claim: Pick<GraphClaim, "invalidAt">, now: number) {
   const end = instant(claim.invalidAt);
-  return end !== undefined && end <= now;
+  return claim.invalidAt?.precision === "unknown" || (end !== undefined && end <= now);
 }
 
 /** Disputed wins over an end date. Withdrawn is its own status. */
@@ -33,6 +33,7 @@ const shown = (point: TimePoint | null | undefined) => point?.value ? dateValue(
 export function validityLine(claim: Pick<GraphClaim, "validAt" | "invalidAt">, t: TFunction<"knowledge">, now: number) {
   const start = shown(claim.validAt);
   const end = shown(claim.invalidAt);
+  if (claim.invalidAt?.precision === "unknown") return start ? t("map.validity.unknownEndWithStart", { start }) : t("map.validity.unknownEnd");
   const future = claim.invalidAt?.value != null && !validityEnded(claim, now);
   if (claim.invalidAt?.approximate && end && !future) {
     return start ? t("map.validity.approximate", { start, end }) : t("map.validity.approximateNoStart", { end });
@@ -44,12 +45,13 @@ export function validityLine(claim: Pick<GraphClaim, "validAt" | "invalidAt">, t
 }
 
 export function publishedLine(claim: Pick<GraphClaim, "publicationTime">, t: TFunction<"knowledge">) {
+  if (claim.publicationTime?.precision === "unknown") return t("map.unknownPublished");
   const date = shown(claim.publicationTime);
   return date ? t("map.published", { date }) : undefined;
 }
 
 export function learnedLine(claim: Pick<GraphClaim, "recordedAtMs">, t: TFunction<"knowledge">) {
-  if (claim.recordedAtMs == null) return undefined;
+  if (claim.recordedAtMs == null) return t("map.unknownLearned");
   return t("map.learned", { date: dateValue(new Date(claim.recordedAtMs).toISOString()) });
 }
 

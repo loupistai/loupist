@@ -95,11 +95,21 @@
   background: color-mix(in oklch, var(--gg-color-focus) 7%, transparent);
 }
 
+.artifact-resize-handle:focus-visible {
+  outline: none !important;
+}
+
 .artifact-resize-handle:hover::after,
 .artifact-resize-handle:focus-visible::after,
 .artifact-panel[data-resizing="true"] .artifact-resize-handle::after {
   background: var(--gg-color-focus);
   box-shadow: 0 0 0 3px color-mix(in oklch, var(--gg-color-focus) 14%, transparent);
+}
+
+@media (forced-colors: active) {
+  .artifact-resize-handle:focus-visible::after {
+    background: CanvasText;
+  }
 }
 
 .artifact-panel[data-placement="bottom"] .artifact-resize-handle {
@@ -664,9 +674,10 @@ button.work-row:hover:not(:disabled) { background: var(--gg-color-bg-hover); }
   font-size: var(--gg-text-caption);
 }
 
-.browser-toolbar input:focus {
-  border-color: var(--gg-color-focus);
-  outline: 2px solid color-mix(in oklch, var(--gg-color-focus) 18%, transparent);
+/* Inset the app-wide focus ring over the resting border so the address bar paints one contour. */
+.browser-toolbar input:focus-visible {
+  border-color: transparent;
+  outline-offset: -2px !important;
 }
 
 .browser-error {
@@ -1063,3 +1074,84 @@ button.work-row:hover:not(:disabled) { background: var(--gg-color-bg-hover); }
 .artifact-chart-shell:not([data-compact]) > .chart-engine-header { grid-row: 1; }
 .artifact-chart-shell:not([data-compact]) > .chart-engine-surface { grid-row: 2; }
 .artifact-chart-shell:not([data-compact]) > .artifact-chart-note { grid-row: 3; }
+
+/* Every index in the panel starts with one row: its count, then its own actions. No row holds only an action. */
+.panel-summary {
+  display: flex;
+  flex: none;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--gg-space-1) var(--gg-space-3);
+  min-height: var(--gg-size-control-md);
+  padding: var(--gg-space-1) var(--gg-space-4);
+  color: var(--gg-color-text-secondary);
+  font-size: var(--gg-text-meta);
+}
+.panel-summary-count { min-width: 0; margin: 0; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.panel-summary-busy { display: inline-flex; align-items: center; gap: var(--gg-space-1); margin-inline-start: var(--gg-space-2); }
+.panel-summary-busy svg { width: 12px; height: 12px; }
+.panel-summary-actions { display: flex; flex-wrap: wrap; align-items: center; gap: var(--gg-space-1); margin-inline-start: auto; }
+.chat-mini-map > .panel-summary { border-bottom: 1px solid var(--gg-color-border-subtle); }
+
+/* The summary row and the filter stay at the top of their list while the rows scroll under them. */
+.panel-index-head { position: sticky; top: 0; z-index: var(--gg-z-sticky); padding-bottom: var(--gg-space-1); background: var(--gg-color-bg-app); }
+.work-list:has(> .panel-index-head) { padding-top: 0; }
+.panel-filter {
+  display: flex;
+  align-items: center;
+  gap: var(--gg-space-2);
+  margin: 0 var(--gg-space-3);
+  padding: 0 var(--gg-space-2);
+  min-height: var(--gg-size-control-md);
+  border: 1px solid var(--gg-color-border-default);
+  border-radius: var(--gg-radius-md);
+  background: var(--gg-color-bg-raised);
+}
+.panel-filter:has(input:focus-visible) {
+  border-color: transparent;
+  outline: 2px solid var(--gg-color-focus);
+  outline-offset: -2px;
+}
+.panel-filter > svg { flex: none; width: 14px; height: 14px; color: var(--gg-color-text-tertiary); }
+.panel-filter input { flex: 1 1 auto; min-width: 0; border: 0; outline: 0; background: transparent; color: var(--gg-color-text-primary); font: inherit; font-size: var(--gg-text-meta); }
+.panel-filter input:focus-visible { outline: none !important; }
+@media (forced-colors: active) {
+  .panel-filter:has(input:focus-visible) { outline-color: CanvasText; }
+}
+.panel-filter input::-webkit-search-cancel-button { display: none; }
+.panel-filter button { display: grid; place-items: center; width: 24px; height: 24px; border: 0; border-radius: var(--gg-radius-sm); background: transparent; color: var(--gg-color-text-secondary); cursor: pointer; }
+.panel-filter button:hover { background: var(--gg-color-bg-hover); }
+.panel-filter button svg { width: 14px; height: 14px; }
+.panel-no-match { margin: var(--gg-space-3) var(--gg-space-4); color: var(--gg-color-text-secondary); font-size: var(--gg-text-meta); overflow-wrap: anywhere; }
+
+/* Sources: one group per answer, headed by its question. */
+.source-index { padding-top: 0; }
+.source-group h3 {
+  display: flex;
+  align-items: baseline;
+  gap: var(--gg-space-3);
+  margin: 0;
+  padding: var(--gg-space-3) var(--gg-space-4) var(--gg-space-1);
+  font-size: var(--gg-text-meta);
+  font-weight: var(--gg-weight-medium);
+  color: var(--gg-color-text-primary);
+}
+.source-group-question { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.source-group h3 small { display: inline-flex; flex: none; align-items: center; gap: var(--gg-space-1); color: var(--gg-color-text-tertiary); font-size: var(--gg-text-caption); font-weight: var(--gg-weight-regular); font-variant-numeric: tabular-nums; }
+.source-group h3 small svg { width: 12px; height: 12px; }
+.source-index-row { align-items: flex-start; min-height: 48px; }
+.source-index-number { flex: none; min-width: 20px; padding-top: 1px; color: var(--gg-color-text-tertiary); font-size: var(--gg-text-meta); font-variant-numeric: tabular-nums; text-align: end; }
+/* A long title wraps to two lines here; the meta line keeps the ellipsis. */
+.source-index-row .work-row-text strong { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; white-space: normal; overflow-wrap: anywhere; }
+.work-row[aria-current="true"] { background: var(--gg-color-bg-selected); box-shadow: inset 2px 0 0 var(--gg-color-accent); }
+
+/* The reader's two trailing actions share the end of the status row. */
+.workspace-status-action ~ .workspace-status-action { margin-left: 0; }
+
+/* "Show in answer": the sentence that cites the source, marked for a moment without touching the answer's markup. */
+::highlight(cited-sentence) { background-color: color-mix(in oklch, var(--gg-color-accent) 24%, transparent); }
+.loupist-citation[data-cited-return] { outline: 2px solid var(--gg-color-accent); outline-offset: 2px; }
+
+/* An empty tab keeps its one action under its text. */
+.workspace-empty { text-align: center; }

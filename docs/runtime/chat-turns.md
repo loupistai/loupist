@@ -161,7 +161,11 @@ For turns using Memory save admission, Chat stores the generated answer, checked
 numbers, and published artifacts before waiting to save Memory. The live saving state
 separates remaining storage work from writing the reply. The save waits in FIFO
 order and takes exclusive admission in the same coordinator step that confirms
-every reader has drained. **Skip saving** ends the wait and keeps the answer
+no other turn of the Loupist holds Memory. A turn holds Memory from its admission
+until its first broker call ends, because setup and launch read with no call open,
+and then only inside a broker call. A turn waiting on the model between calls, such
+as a long deep research reply, does not hold back another conversation's save, and
+its next call can see what that save wrote (`runs/coordinator.rs`). **Skip saving** ends the wait and keeps the answer
 and its outputs. An interactive reply's save then waits on its own, and the reply
 shows its wait and **Skip saving** itself
 ([saves that wait on their own](#saves-that-wait-on-their-own)). The wait
@@ -194,7 +198,7 @@ method worker and World enqueue use the current learning settings.
 
 Chat progress keeps the saving start time, terminal save time when observed,
 time spent waiting for Loupist admission, and the last single blocking
-conversation identified by the coordinator. The live event carries the same
+conversation identified by the coordinator: the one turn that holds Memory. The live event carries the same
 facts as the stored progress. An abrupt quit can leave a saved answer without
 an observed saving end time.
 
@@ -233,8 +237,25 @@ raw credential-bearing payloads. A failed commit keeps a content-free
 [phase and reason category](../dev/diagnostics.md#diagnostics) in the local run log
 and eval trace; the host never copies the raw storage error into that category.
 
+A reply's answer is the text of the assistant messages that end the model's run:
+it stopped and called no tool (`commands/chat_runtime/answer.rs`). Text in a
+message that calls a tool is working text, whatever stop reason the provider
+reported. Pi runs those calls anyway, and an OpenAI-compatible `finish_reason:
+"stop"` beside tool calls reaches the host as `stop` (`pi/response.rs`). That text
+stays a progress note. It never reaches `content`, a settled `delta`, the
+checkpoint, the export or Copy. A steer after a finished answer runs the model
+again. The new answer is appended after a blank line, because the first one was
+already shown as the settled answer. The stream cannot tell answer text written
+before a tool call from working text, so that text stays a note and is never dropped.
+
 Pi's `agent_settled` remains the completion barrier; a visible final text chunk
 alone cannot commit Chat or Memory, bypass Stop, or discard acknowledged steering.
+When a provider disconnect, timeout or output limit interrupts an answer, the
+failed reply keeps the streamed, admitted text on reopen. Text from tool rounds
+and earlier retry attempts stays in progress. The failure receipt reports the
+interruption, and only a completed turn can commit its staged Memory or documents.
+Cold context and `chat_history` use the existing failure placeholder for the
+interrupted answer.
 While saving, the reader can copy the answer and open its citations, figures, files
 and Activity. The status names and opens a single identified blocking conversation.
 Feedback on the saving reply, and edits that would set it aside, wait for its
@@ -257,12 +278,13 @@ normal error, timeout and cancellation handling.
 An interactive Bot or research reply that needs a Memory save and has answer text
 gives its conversation back once the answer checkpoint is stored. The coordinator
 queues the save and releases the thread in one step (`runs/coordinator.rs`): the
-save keeps its FIFO place among the Loupist's writers and keeps waiting for every
-reader, including a new turn of its own conversation. The reply takes its title
+save keeps its FIFO place among the Loupist's writers and waits for every turn that
+holds Memory, including a new turn of its own conversation. The reply takes its title
 with the answer, and its stream ends there with a `completed` event that has no
 receipt. The composer returns to Send, results that waited for the Thread are posted,
-and the next message runs as a normal turn. That turn reads Memory as committed at
-that moment, with the earlier answer in its history and none of its pending changes.
+and the next message runs as a normal turn. That turn's setup and first call read
+Memory as committed at that moment, with the earlier answer in its history and none
+of its pending changes; the earlier save can apply after that call.
 Its own save queues behind the earlier one. Scheduled, hand-off, price-setup and
 host-composed turns keep their thread through the save.
 
@@ -308,10 +330,47 @@ Try again on a later failed or stopped reply proceed. A saving reply is complete
 Try again never regenerates it. The renderer keeps those controls disabled until the
 receipt arrives. **Skip saving** resolves the save at once with the existing
 reason; once the save is already writing, Skip is refused quietly and the receipt
-follows. Quit ends each pending save as interrupted, and a kill leaves each stored
-answer with its interrupted-save receipt; reopening stops only a newer unfinished
-turn. Each pending save holds its activity lease, so the update gate still waits
-for it.
+follows. Quit cancels unfinished turns. A finished reply's pending save can claim
+the writer in FIFO order after its Memory blockers clear, up to the polite quit
+deadline. Saves still waiting at the deadline settle as interrupted. A kill leaves
+each stored answer with its interrupted-save receipt, and reopening stops only a
+newer unfinished turn. Each pending save holds its activity lease, so the update
+gate still waits for it.
+
+### Deep research time budget
+
+Selecting the bundled `deep-research` Skill makes a research session reply the user
+started a deep research reply; Bot, Bot hand-offs and unattended runs never are. Setup freezes a time
+budget into the turn (`deep_research_limit` in `commands/chat_runtime/setup.rs`):
+the request's `deepResearch.minutes`, else Chat defaults `deep_research_minutes`
+(15, 30 or 60; absent is 30). A request may name only those limits. Without the
+Skill, a named limit is ignored and the reply is ordinary. The composer's chip and the `/`
+Skill list select the Skill the same way, with a `$deep-research` mention in the
+prompt, so both reach the same decision.
+
+The turn budget (`runs/budget.rs`) has a time form beside the request form of
+unattended runs. At the limit the host steers Pi once with a `loupist-host-note/1`
+block; its acknowledgement matches no pending guidance, so it never becomes a user
+turn. The run loop asks the budget once per wake (`TurnBudget::step`). At the limit
+plus five minutes the host cancels the reply as an unattended
+budget cancel does (`budget.outcome = cancelled`): the reply is stopped, files stay
+and staged Memory is dropped. The time form never refuses a read.
+
+The stream sends `turn_budget` with `budget {startedAtMs, limitMs}` when such a
+reply starts.
+The stored reply keeps `deep {limitMs, outcome}`, and every message read returns it;
+a reply without it, including every reply stored before it, is ordinary. The
+reply's stored status settles `outcome` in one place (`DeepResearchTurn::settle`):
+`finished` before the note, `limit` after it, `stopped` for Stop, the hard stop or a
+quit, and `failed` for an error, including one before the reply streams. A reply
+settled at startup recovery has no `deep`.
+
+`chat_deep_research_continue` takes the composer's current choices and submits the
+host-composed Continue message for the session's last reply when that is a deep
+research reply that did not finish: `$deep-research` with the interface language's
+sentence, the same limit and the same as-of date. When such a reply ends while the
+main window is not in front, the desktop notification queue receives the session's
+title and the answer's first line (`notify_deep_research` in `briefings/desktop.rs`).
 
 ### Research hand-offs
 
@@ -347,9 +406,10 @@ with the outcome ([Bot](../ui/home-thread.md#home-thread)).
 This app holds a Running hand-off while its Chat run is registered or its live
 lease is alive. The registration keeps the same thread through the wait to save,
 and the terminal sink owns the live lease through delivery. A pass that finds
-a Running row with neither settles it in one transaction. A retained answer
-completes the row and carries any Memory skip reason. If the session kept no
-answer, the hand-off stops as interrupted.
+a Running row with neither settles it in one transaction using the opening
+reply's recorded status. A retained answer carries its Memory skip reason.
+A run that loses its outcome in the same app instance is reported as failed.
+An unfinished run recovered from an earlier instance is reported as interrupted.
 
 Typed Bot hand-offs use Delegated. A verified World link uses the ordinary Session
 surface with its own language context. Neither host-started path offers

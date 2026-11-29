@@ -60,7 +60,10 @@ can supply the preview. A source containing only navigation or numbers can have
 no preview.
 
 Source readers distinguish retention from processing status, show coverage and
-exact passages, and link current World claims. Metadata-only Sources cannot cite
+exact passages, and link current World claims. World building needs a nonempty
+UTF-8 text span of at most 1,000,000 bytes with supported text characters. When
+no span qualifies, the Source keeps its exact bytes and shows that it has no text
+for World building. Metadata-only Sources cannot cite
 absent original bytes. Binary export checks owner, revision and span before
 writing the retained original through a native save dialog.
 
@@ -146,9 +149,19 @@ link is refused at `journal.entities` so the same turn can omit or repair it. Th
 completed-turn transaction checks the links again. The Loupist’s
 own view belongs in research notes, not in the user’s Journal.
 World’s Library has separate Sources, Journal and Notes tabs. Notes lists the
-Loupist’s saved analysis. In Journal, the user can list, create, edit and archive
+Loupist’s saved analysis. The Notes query selects current working notes before
+applying its 40-result limit. A claim filter selects Journal entries with that
+frozen World claim, so combining it with Notes-only returns an empty page.
+Omitting Notes-only or setting it to false keeps mixed search. In Journal, the user can list, create, edit and archive
 entries through `journal_list`, `journal_create`, `journal_update` and
-`journal_archive`. Focusing a field in the Journal form scrolls it clear of the sticky search. Chat uses `journal_save`
+`journal_archive`. An edit uses the revision it began from. If the entry changed,
+**Load latest entry** refreshes that revision and keeps the draft in the form.
+**Apply draft** sends a separate save against the refreshed revision. A check
+reviewed in the meantime keeps its saved values. After archiving, the open reader
+offers **Undo archive**.
+On an asset page, the Thesis card offers the same action for the last reason or
+line archived there. Undo restores the entry to the active list. Focusing a
+field in the Journal form scrolls it clear of the sticky search. Chat uses `journal_save`
 and `journal_review` only. Rust accepts `journal_save` for a judgment the user
 stated in the current turn, and a review only after an exact acknowledged Journal
 read plus acknowledged evidence. The [Journal Skill](../../apps/loupist/agent/skills/journal/SKILL.md)

@@ -23,7 +23,7 @@ it("keeps the research selection while filtering and returns keyboard focus when
   fireEvent.change(screen.getByRole("textbox", { name: "Search notes" }), { target: { value: "missing" } });
   await screen.findByText("No matching research");
   expect(screen.getByText("Saved comparison body")).toBeVisible();
-  expect(search).toHaveBeenLastCalledWith({ loupistId: "loupist-quality", query: "missing" });
+  expect(search).toHaveBeenLastCalledWith({ loupistId: "loupist-quality", query: "missing", notesOnly: true });
   fireEvent.click(screen.getByRole("button", { name: "Clear search" }));
   await screen.findByRole("button", { name: /Scope comparison/ });
   fireEvent.click(screen.getByRole("button", { name: "Close record" }));
@@ -70,7 +70,7 @@ it("finds saved notes and opens notes and journals by their exact stored identif
   render(<ResearchLibrary {...props} />);
   const user = userEvent.setup();
   await user.click(await screen.findByRole("button", { name: /Issuer margin review/ }));
-  expect(search).toHaveBeenCalledWith({ loupistId: "loupist-quality", query: undefined });
+  expect(search).toHaveBeenCalledWith({ loupistId: "loupist-quality", query: undefined, notesOnly: true });
   expect(props.onOpen).toHaveBeenLastCalledWith(expect.objectContaining({ surface: "note", objectId: "note-exact", selection: { kind: "research", recordId: "note-exact" } }));
   await user.click(screen.getByRole("button", { name: /Keep the original thesis/ }));
   expect(props.onOpen).toHaveBeenLastCalledWith(expect.objectContaining({ surface: "note", objectId: "journal-exact", selection: { kind: "journal", journalId: "journal-exact" } }));

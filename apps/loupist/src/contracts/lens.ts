@@ -33,6 +33,11 @@ export type LensLogEntryView = {
   undoesOpId?: string;
 };
 
+/** `lens_section_edit`: `refs` lists the references the user keeps; absent keeps all. */
+export type LensSectionEditRequest = Wire.LensSectionEditRequest;
+/** `SectionView.userEdited`: set while the section's newest op is the user's own edit. */
+export type UserEdited = Wire.UserEdited;
+
 export type PageView = {
   recordId: string;
   revisionId: string;

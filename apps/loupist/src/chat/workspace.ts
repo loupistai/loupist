@@ -48,7 +48,11 @@ export type EvidenceEntry =
   | { key: string; kind: "knowledge"; title: string; location: KnowledgeLocation; sourceOpen?: SourceOpen };
 
 /** The single reader per chat. History lives in memory; evidence bytes are never persisted. */
-export type EvidenceWorkspaceTab = { id: typeof EVIDENCE_TAB_ID; kind: "evidence"; entries: EvidenceEntry[]; index: number };
+export type EvidenceWorkspaceTab = {
+  id: typeof EVIDENCE_TAB_ID; kind: "evidence"; entries: EvidenceEntry[]; index: number;
+  /** "All sources" was chosen: the tab shows its index, and the current entry stays marked there. */
+  list?: true;
+};
 
 export const EVIDENCE_TAB_ID = "evidence";
 export const EVIDENCE_HISTORY_LIMIT = 50;
@@ -104,7 +108,8 @@ const refreshEntry = (previous: EvidenceEntry, next: EvidenceEntry): EvidenceEnt
  * without duplicating it; a new entry drops forward history and keeps the newest 50.
  */
 export function pushEvidenceEntry(tab: EvidenceWorkspaceTab | undefined, entry: EvidenceEntry): EvidenceWorkspaceTab {
-  const base = tab ?? emptyEvidenceTab();
+  // Opening an entry always leaves the index for the reader.
+  const base = tab?.list ? { ...tab, list: undefined } : tab ?? emptyEvidenceTab();
   const existing = base.entries.findIndex((item) => item.key === entry.key);
   if (existing >= 0) {
     const refreshed = refreshEntry(base.entries[existing]!, entry);
@@ -115,6 +120,9 @@ export function pushEvidenceEntry(tab: EvidenceWorkspaceTab | undefined, entry: 
   const entries = [...base.entries.slice(0, base.index + 1), entry].slice(-EVIDENCE_HISTORY_LIMIT);
   return { ...base, entries, index: entries.length - 1 };
 }
+
+/** "All sources": the tab's index, with its current entry kept for the mark and the way back. */
+export const showEvidenceList = (tab: EvidenceWorkspaceTab): EvidenceWorkspaceTab => tab.list ? tab : { ...tab, list: true };
 
 export const moveEvidenceHistory = (tab: EvidenceWorkspaceTab, delta: -1 | 1): EvidenceWorkspaceTab => {
   const index = tab.index + delta;
@@ -146,15 +154,28 @@ export type ChatWorkspaceSession = {
   badges?: string[];
 };
 
+export type FixedTabShown = typeof EVIDENCE_TAB_ID | typeof WORK_TAB_ID | typeof CHAT_MAP_TAB_ID | undefined;
+
+/**
+ * Which fixed tab the panel shows, for the tab bar and the body alike. Sources is the
+ * tab of a panel with nothing chosen; Learned shows only once it is chosen or revealed.
+ */
+export function fixedTabShown(session: ChatWorkspaceSession, learnedActive: boolean): FixedTabShown {
+  if (learnedActive) return CHAT_MAP_TAB_ID;
+  if (session.active_tab_id === WORK_TAB_ID) return WORK_TAB_ID;
+  const active = session.tabs.find((tab) => tab.id === session.active_tab_id);
+  return !active || active.kind === "evidence" ? EVIDENCE_TAB_ID : undefined;
+}
+
 export const workspaceTabButtonId = (tabId: string) => `workspace-tab-${tabId}`;
 
 export const workspaceTabPanelId = (tabId: string) =>
   `workspace-tabpanel-${tabId}`;
 
 export const workspaceTabTitle = (tab: ChatWorkspaceTab) =>
-  tab.kind === "work" ? t("workspaceTabBar.work")
+  tab.kind === "work" ? t("sidePanel.tab.made")
     : tab.kind === "files" ? t("workspace.files")
-      : tab.kind === "evidence" ? t("workspaceTabBar.evidence") : tab.title;
+      : tab.kind === "evidence" ? t("sidePanel.tab.sources") : tab.title;
 
 export const emptyWorkspaceSession = (): ChatWorkspaceSession => ({ tabs: [] });
 

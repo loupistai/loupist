@@ -58,9 +58,10 @@ export function MapToolbar({ nodes, query, onQuery, filters, onFilters, onSelect
   const scopeFolded = useScopeOverflow(bar);
 
   useEffect(() => setIndex(0), [nodes]);
+  const emptyCurrent = empty && !asOf?.date;
   const choose = (node: KnowledgeMapNode) => { onSelect(node); setOpen(false); };
   return <div className="map-toolbar" ref={bar}>
-    <div className="map-search"><SearchIcon aria-hidden="true" /><Input disabled={disabled} role="combobox" aria-label={t("map.searchPlaceholder")} placeholder={t("map.searchPlaceholder")} value={query} aria-expanded={open && !!query.trim()} aria-controls={resultsId} aria-autocomplete="list" aria-activedescendant={open && nodes[index] ? `${resultsId}-${index}` : undefined}
+    <div className="map-search"><SearchIcon aria-hidden="true" /><Input disabled={disabled || emptyCurrent} role="combobox" aria-label={t("map.searchPlaceholder")} placeholder={t("map.searchPlaceholder")} value={query} aria-expanded={open && !!query.trim()} aria-controls={resultsId} aria-autocomplete="list" aria-activedescendant={open && nodes[index] ? `${resultsId}-${index}` : undefined}
       onFocus={() => setOpen(true)} onBlur={(e) => { if (!e.currentTarget.parentElement?.contains(e.relatedTarget)) setOpen(false); }}
       onChange={(e) => { onQuery(e.target.value); setOpen(true); }} onKeyDown={(e) => {
         // Escape closes an open result list first; with none open it reaches the Map (clearing a selection, closing a drawer).
@@ -73,7 +74,7 @@ export function MapToolbar({ nodes, query, onQuery, filters, onFilters, onSelect
         {!nodes.length ? <p role="status">{t("map.noMatch")}</p> : null}
       </div> : null}
     </div>
-    {local ? <LocalControls local={local} disabled={disabled} scopeFolded={scopeFolded} /> : null}
+    {local ? <LocalControls local={local} disabled={disabled || emptyCurrent} scopeFolded={scopeFolded} /> : null}
     {whatsNew ? <Button className="map-toolbar-button" disabled={disabled || empty} variant="ghost" data-map-whats-new aria-expanded={whatsNew.open}
       aria-label={whatsNew.count ? t("map.whatsNewCount", { count: whatsNew.count, formattedCount: formatNumber(whatsNew.count) }) : t("map.whatsNew")} title={t("map.whatsNew")} onClick={whatsNew.onToggle}>
       <HistoryIcon /><span className="map-control-label">{t("map.whatsNew")}</span>
@@ -89,7 +90,7 @@ export function MapToolbar({ nodes, query, onQuery, filters, onFilters, onSelect
       {filtersActive(filters) || overlayId ? <Button disabled={disabled} variant="link" onClick={() => { onFilters(defaultFilters()); onOverlay(undefined); }}>{t("map.clearFilters")}</Button> : null}
     </PopoverContent></Popover>
     <Button className="map-toolbar-button" disabled={disabled} variant="ghost" data-map-library aria-label={t("map.library")} title={t("map.library")} aria-expanded={libraryOpen} onClick={onLibrary}><BookOpenIcon /><span className="map-control-label">{t("map.library")}</span></Button>
-    {asOf ? <WorldAsOfButton control={asOf} disabled={disabled} /> : null}
+    {asOf ? <WorldAsOfButton control={asOf} disabled={disabled || emptyCurrent} /> : null}
     <div className="map-toolbar-spacer" />
     <DropdownMenu>
       <DropdownMenuTrigger asChild><Button className="map-toolbar-button" variant="ghost" data-map-more disabled={disabled || empty} aria-label={t("map.moreActions")} title={t("map.moreActions")}><MoreHorizontalIcon /></Button></DropdownMenuTrigger>

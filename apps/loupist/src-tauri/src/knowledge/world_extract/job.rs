@@ -322,9 +322,9 @@ where
     tokio::pin!(task);
     let mut uncertain = false;
     let mut timed_out = false;
+    let mut embedding_calls = 0;
     let mut blocked = false;
     let mut settings_changed = false;
-    let mut output_failure: Option<String> = None;
     // Calls the pipeline sends together are in flight together; each one's
     // reply goes back on its own channel, so the pipeline reads them in order.
     let mut in_flight = FuturesUnordered::new();
@@ -372,13 +372,14 @@ where
                     // The call is back in the reservation before it leaves the ledger.
                     on_account(-1);
                 }
-                if response.disposition == InferenceDisposition::Uncertain {
-                    if let Some(kind) = graph_inference::model_output_failure(&response) {
-                        output_failure = Some(kind.to_string());
-                    } else {
-                        uncertain = true;
-                        timed_out |= response.body["status"] == "timed_out";
-                    }
+                if !model && response.disposition != InferenceDisposition::NotSent {
+                    embedding_calls += 1;
+                }
+                if response.disposition == InferenceDisposition::Uncertain
+                    && graph_inference::model_output_failure(&response).is_none()
+                {
+                    uncertain = true;
+                    timed_out |= response.body["status"] == "timed_out";
                 }
                 settings_changed |= graph_inference::refused_for_settings(&response);
                 let _ = reply.send(Answered { reply: response, elapsed: received.elapsed() });
@@ -396,13 +397,32 @@ where
         *slot.lock().unwrap_or_else(|error| error.into_inner()) = Some(extracted.resolution);
     }
     let uncertain = uncertain || ran.uncertain;
-    if let Some(kind) = output_failure.clone() {
+    if let Err(Stop::ModelOutput(kind)) = &ran.result {
         return store.transact(|write| {
-            graph_jobs::fail_model_output(write.tx, job_id, &attempt_id, &kind, now_ms)
+            graph_jobs::fail_model_output(write.tx, job_id, &attempt_id, kind, now_ms)
         });
     }
     if blocked {
         return finish(store, settings, job, &attempt_id, true, now_ms);
+    }
+    if timed_out
+        && !suspended(wall_started, started)
+        && !settings_moved(store, job, settings, settings_changed)
+    {
+        let settled = store.transact(|write| {
+            graph_jobs::settle_timed_out_chunk(
+                write,
+                settings,
+                job_id,
+                &attempt_id,
+                embedding_calls,
+                now_ms,
+            )
+        });
+        if let Ok(Some(settled)) = settled {
+            write_timeout_log(job_id, &opened, &settled, started.elapsed());
+            return Ok(settled.job);
+        }
     }
     let extracted = match ran.result {
         Ok(extracted) => extracted,
@@ -412,19 +432,11 @@ where
             });
         }
         Err(_) => {
-            // A refused call says the settings changed. A change that landed
-            // while the last call was in flight shows only in the saved row.
-            let settings_changed = settings_changed
-                || store
-                    .read(|read| graph_jobs::saved_settings(read.tx, &job.loupist_id))
-                    .ok()
-                    .flatten()
-                    .is_some_and(|saved| graph_inference::controls_changed(&saved, settings));
             let end = Unpublished {
                 uncertain,
                 paid: ran.paid,
                 suspended: suspended(wall_started, started),
-                settings_changed,
+                settings_changed: settings_moved(store, job, settings, settings_changed),
                 cause: timed_out.then_some(ReconciliationCause::TimedOut),
             };
             return store.graph_finish_unpublished(settings, job_id, &attempt_id, end, now_ms);
@@ -479,6 +491,7 @@ where
                 now_ms,
                 uncertain,
                 &followed,
+                extracted.reading,
             )?;
             if finished.status == graph_jobs::JOB_COMPLETED {
                 if let Some(revision) = finished.document.sealed_revision_id.as_deref() {
@@ -517,6 +530,23 @@ async fn call_after_permit(
             disposition: InferenceDisposition::Uncertain,
             body: json!({"status": "timed_out"}),
         })
+}
+
+/// Whether the World settings changed under the attempt. A refused call says
+/// so; a change that landed while the last call was in flight shows only in
+/// the saved row.
+fn settings_moved(
+    store: &KnowledgeStore,
+    job: &GraphJobView,
+    settings: &GraphProcessingSettings,
+    refused: bool,
+) -> bool {
+    refused
+        || store
+            .read(|read| graph_jobs::saved_settings(read.tx, &job.loupist_id))
+            .ok()
+            .flatten()
+            .is_some_and(|saved| graph_inference::controls_changed(&saved, settings))
 }
 
 /// Sleep longer than this during an attempt marks it cut short by the host.
@@ -713,6 +743,7 @@ struct Prepared {
 
 struct Extracted {
     claims: Vec<Value>,
+    reading: crate::knowledge::world_episodes::AcceptedReading,
     artifact: String,
     digest: String,
     vectors: HashMap<String, Vec<f32>>,
@@ -920,7 +951,7 @@ fn prepare(
             fact: claim.proposition.clone(),
             episodes,
             valid_at: stored_time(claim.valid_at.as_ref()),
-            invalid_at: stored_time(claim.invalid_at.as_ref()),
+            invalid_at: claim.invalid_at.clone(),
             expired_at: stored_time(claim.expired_at.as_ref()),
             fact_embedding: vectors.claims.get(&claim.id).cloned(),
             assertions,
@@ -931,6 +962,8 @@ fn prepare(
                 .filter(|qualifier| qualifier.key == CONFLICTS_WITH_CLAIM)
                 .map(|qualifier| qualifier.value.clone())
                 .collect(),
+            // A stored claim keeps its figure qualifier through projection.
+            figure: None,
         });
     }
     let mut prior_nodes = HashMap::new();
@@ -1244,6 +1277,7 @@ fn extract(prepared: &Prepared, bridge: &mut Bridge<'_>) -> Result<Extracted, St
         &passages,
         chunk_passage(document),
         &mut figures,
+        &mut projected.asserted,
     );
     // _merge_graph: stored rows, then this episode's projection by id.
     let mut nodes: HashMap<String, Value> = prepared.prior_nodes.clone();
@@ -1339,6 +1373,11 @@ fn extract(prepared: &Prepared, bridge: &mut Bridge<'_>) -> Result<Extracted, St
         }
     }
     Ok(Extracted {
+        reading: crate::knowledge::world_episodes::AcceptedReading {
+            projected_at_ms: recorded_at_ms,
+            claims: projected.asserted,
+            inherited_figures: projected.inherited_figures,
+        },
         claims: projected.claims,
         artifact,
         digest,
@@ -1379,6 +1418,7 @@ fn check_support(
     passages: &[&dyn figure_check::Passage],
     passage: Option<PassageRange>,
     drops: &mut FigureDrops,
+    asserted: &mut std::collections::BTreeSet<String>,
 ) {
     let known = |claim: &Value, item: &Value| {
         claim["adapter_id"]
@@ -1401,7 +1441,8 @@ fn check_support(
             .filter(|(_, item)| item["span_id"] == span && !known(claim, item))
             .map(|(index, _)| index)
             .collect();
-        if added.is_empty() {
+        let id = claim["adapter_id"].as_str().unwrap_or_default().to_owned();
+        if added.is_empty() && !asserted.contains(&id) {
             continue;
         }
         let proposition = claim["proposition"].as_str().unwrap_or_default().to_owned();
@@ -1411,6 +1452,7 @@ fn check_support(
             .expect("evidence was an array");
         if check.verdict == FigureVerdict::Differs {
             if evidence.len() > added.len() {
+                asserted.remove(&id);
                 for index in added.into_iter().rev() {
                     evidence.remove(index);
                 }
@@ -1477,30 +1519,25 @@ fn write_stage_log(
 ) {
     #[cfg(any(debug_assertions, feature = "eval-harness"))]
     {
-        use std::io::Write;
-        let Some(path) = std::env::var_os("LOUPIST_WORLD_STAGE_LOG") else {
-            return;
-        };
-        let Ok(mut file) = std::fs::OpenOptions::new()
-            .create(true)
-            .append(true)
-            .open(path)
-        else {
-            return;
-        };
-        for stage in stages {
-            let mut record = json!({
-                "job": job_id,
-                "kind": stage.kind,
-                "stage": stage.stage,
-                "ms": stage.ms,
-                "usage": stage.usage,
-            });
-            if stage.kind == "embedding" {
-                record["texts"] = json!(stage.texts);
-            }
-            let _ = writeln!(file, "{record}");
-        }
+        let mut records: Vec<Value> = stages
+            .iter()
+            .map(|stage| {
+                let mut record = json!({
+                    "job": job_id,
+                    "kind": stage.kind,
+                    "stage": stage.stage,
+                    "ms": stage.ms,
+                    "usage": stage.usage,
+                });
+                if stage.kind == "embedding" {
+                    record["texts"] = json!(stage.texts);
+                }
+                if stage.timed_out {
+                    record["outcome"] = json!("timed_out");
+                }
+                record
+            })
+            .collect();
         let mut done = json!({
             "job": job_id,
             "kind": "episode",
@@ -1511,11 +1548,70 @@ fn write_stage_log(
         if let Ok(extracted) = result {
             done["claims"] = json!(extracted.claims.len());
         }
-        let _ = writeln!(file, "{done}");
+        records.push(done);
+        append_stage_log(&records);
     }
     #[cfg(not(any(debug_assertions, feature = "eval-harness")))]
     {
         let _ = (job_id, stages, elapsed, result);
+    }
+}
+
+/// What became of a chunk whose call timed out: its index and character
+/// range, the table rows and columns it held, the attempt's time, and whether
+/// it was split (with the halves' ranges) or left out.
+fn write_timeout_log(
+    job_id: &str,
+    document: &JobDocument,
+    settled: &graph_jobs::TimedOutChunk,
+    elapsed: Duration,
+) {
+    #[cfg(any(debug_assertions, feature = "eval-harness"))]
+    {
+        let split = &settled.split;
+        let mut record = json!({
+            "job": job_id,
+            "kind": "chunk",
+            "stage": "timed_out",
+            "outcome": if split.halves.is_some() { "split" } else { "left_out" },
+            "chunk": document.chunk_index,
+            "chars": [document.char_start, document.char_end],
+            "rows": split.rows,
+            "columns": split.columns,
+            "ms": elapsed.as_millis() as u64,
+        });
+        if let Some(halves) = &split.halves {
+            record["halves"] = json!(halves
+                .iter()
+                .map(|half| [half.chars.start, half.chars.end])
+                .collect::<Vec<_>>());
+        }
+        append_stage_log(&[record]);
+    }
+    #[cfg(not(any(debug_assertions, feature = "eval-harness")))]
+    {
+        let _ = (job_id, document, settled, elapsed);
+    }
+}
+
+/// Append records to the evaluation stage log `LOUPIST_WORLD_STAGE_LOG`,
+/// one JSON object a line.
+#[cfg(any(debug_assertions, feature = "eval-harness"))]
+fn append_stage_log(records: &[Value]) {
+    use std::io::Write;
+    let Some(path) = std::env::var_os("LOUPIST_WORLD_STAGE_LOG") else {
+        return;
+    };
+    let Ok(mut file) = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(path)
+    else {
+        return;
+    };
+    // One write a line, so lines of jobs running together never interleave.
+    for record in records {
+        let _ = file.write_all(format!("{record}\n").as_bytes());
     }
 }
 
@@ -1589,6 +1685,7 @@ mod tests {
             assertions: AssertionSources::default(),
             ending: None,
             conflicts: Vec::new(),
+            figure: None,
         }
     }
 
@@ -1631,6 +1728,35 @@ mod tests {
     }
 
     #[test]
+    fn repeated_chunk_checks_its_own_assertion_even_with_an_existing_binding() {
+        let mut claims = vec![
+            claim("same", "Revenue was KRW 123.4 billion.", &["span"]),
+            claim("different", "Revenue was KRW 12.34 billion.", &["span"]),
+        ];
+        let prior: HashMap<_, _> = claims
+            .iter()
+            .map(|c| (c["adapter_id"].as_str().unwrap().to_owned(), c.clone()))
+            .collect();
+        let before = claims.clone();
+        let mut accepted = ["same", "different"].map(str::to_owned).into();
+        check_support(
+            &mut claims,
+            &prior,
+            "span",
+            &[&crate::knowledge::numbers::FigurePassage::new(SOURCE)],
+            Some(PassageRange {
+                chunk_index: 2,
+                char_start: 100,
+                char_end: 150,
+            }),
+            &mut FigureDrops::default(),
+            &mut accepted,
+        );
+        assert_eq!(accepted, ["same".to_owned()].into());
+        assert_eq!(claims, before);
+    }
+
+    #[test]
     fn new_support_stores_its_verdict_and_chunk_and_differing_support_is_not_added() {
         let prior = HashMap::from([
             (
@@ -1667,6 +1793,10 @@ mod tests {
             char_end: 160,
         };
         let mut drops = FigureDrops::default();
+        let mut accepted = claims
+            .iter()
+            .map(|claim| claim["adapter_id"].as_str().unwrap().to_owned())
+            .collect();
         check_support(
             &mut claims,
             &prior,
@@ -1675,6 +1805,13 @@ mod tests {
                 as &dyn figure_check::Passage],
             Some(range),
             &mut drops,
+            &mut accepted,
+        );
+        assert_eq!(
+            accepted,
+            ["clm_margin", "clm_new", "clm_plain"]
+                .map(str::to_owned)
+                .into()
         );
         assert_eq!(drops.count, 1);
         assert_eq!(claims[0]["evidence"], prior["clm_kept"]["evidence"]);

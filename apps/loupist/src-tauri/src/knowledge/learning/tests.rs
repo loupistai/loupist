@@ -3966,6 +3966,7 @@ fn startup_recovers_a_mixed_knowledge_11_outbox_with_pending_subjects() {
             w.tx.execute_batch(
                 "DROP INDEX knowledge_graph_jobs_by_source;
              DROP INDEX knowledge_graph_jobs_by_source_record;
+             DROP TABLE knowledge_world_reading_facts;
              DROP TABLE knowledge_world_episodes;
              ALTER TABLE knowledge_capture_lineage DROP COLUMN allowance_origin;
              UPDATE knowledge_schema SET version = 11;",

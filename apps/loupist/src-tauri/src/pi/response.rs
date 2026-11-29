@@ -8,6 +8,7 @@ use serde_json::Value;
 #[derive(Debug, Default)]
 pub struct AssistantTurnCapture {
     active: bool,
+    has_tool_call: bool,
     streamed_text: String,
     completed_text: Option<String>,
     last_stop_reason: Option<String>,
@@ -58,8 +59,25 @@ impl AssistantTurnCapture {
             return Err("Pi started an assistant message before ending the previous message");
         }
         self.active = true;
+        self.has_tool_call = false;
         self.streamed_text.clear();
         Ok(())
+    }
+
+    pub fn observe_tool_call(&mut self) {
+        self.has_tool_call = true;
+    }
+
+    pub fn has_interrupted_draft(&self) -> bool {
+        use super::provider_failure::ProviderFailure;
+
+        !self.has_tool_call
+            && (self.active
+                || self.last_stop_reason.as_deref() == Some("length")
+                || matches!(
+                    self.provider_failure,
+                    Some(ProviderFailure::Network | ProviderFailure::Timeout)
+                ))
     }
 
     pub fn observe_text_delta(
@@ -91,14 +109,23 @@ impl AssistantTurnCapture {
         if !self.active {
             return Err("Pi ended an assistant message that was not started");
         }
+        let called_tool = calls_tool(message);
+        self.has_tool_call |= called_tool;
         let authoritative = assistant_text(message, max_output_bytes)?;
         if self.streamed_text != authoritative {
             return Err("Pi streamed assistant text did not match message_end");
         }
-        let stop_reason = message
+        let mut stop_reason = message
             .get("stopReason")
             .and_then(Value::as_str)
             .ok_or("Pi assistant message omitted its stop reason")?;
+        // Pi runs a message's tool calls whatever stop reason its provider
+        // reported, and an OpenAI-compatible `finish_reason: "stop"` beside
+        // tool calls reaches it as `stop`. Such a message is a tool round, so
+        // its text is working text, never the answer.
+        if stop_reason == "stop" && called_tool {
+            stop_reason = "toolUse";
+        }
         if !matches!(
             stop_reason,
             "stop" | "length" | "toolUse" | "error" | "aborted"
@@ -166,6 +193,13 @@ impl AssistantTurnCapture {
             .as_deref()
             .ok_or("Pi settled without authoritative assistant text")
     }
+}
+
+fn calls_tool(message: &Value) -> bool {
+    message
+        .get("content")
+        .and_then(Value::as_array)
+        .is_some_and(|blocks| blocks.iter().any(|block| block["type"] == "toolCall"))
 }
 
 fn assistant_text(message: &Value, max_output_bytes: usize) -> Result<String, &'static str> {
@@ -302,6 +336,34 @@ mod tests {
             .unwrap()
             .unwrap();
         assert!(failed.finish_settled().is_err());
+    }
+
+    #[test]
+    fn a_message_that_calls_a_tool_is_a_tool_round_whatever_its_stop_reason() {
+        let mut capture = AssistantTurnCapture::default();
+        capture.observe_message_start(&start()).unwrap();
+        capture.observe_text_delta("Checking.", 64).unwrap();
+        let ended = capture
+            .observe_message_end(
+                &json!({
+                    "type":"message_end",
+                    "message": {
+                        "role":"assistant",
+                        "content":[
+                            {"type":"text","text":"Checking."},
+                            {"type":"toolCall","id":"call-a","name":"world_read","arguments":{}}
+                        ],
+                        "stopReason":"stop"
+                    }
+                }),
+                64,
+            )
+            .unwrap();
+        assert_eq!(ended, Some(AssistantTurnEnd::ToolUse("Checking.".into())));
+        assert_eq!(
+            capture.finish_settled(),
+            Err("Pi settled with an incomplete tool request")
+        );
     }
 
     #[test]

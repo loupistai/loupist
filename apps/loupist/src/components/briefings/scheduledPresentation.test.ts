@@ -1,6 +1,6 @@
 import i18n from "@/i18n";
 import { act } from "@testing-library/react";
-import { allowanceHeader, cadencePhrase, friendlyTimeZone, holdSentence, learnedOutcomeText, learnedThingCount, learningBudgetText, learningCapReached, learningPresetText, learningCostNote, learningDefaultCadence, learningDepthText, learningKeepsText, learningReportText, learningRowOutcome, learningScopeText, metDryRunDays, presetRunsOnCheck, relativeRun, runNowConfirmText, runUndoText, runUsageText, runWording, SCHEDULE_SECTIONS, scheduleSection, scheduledTaskTitle, subjectChipModel, taskKindKey, tellsYouKey, trackDailyState, trackDailyTask, triggerArgumentRows, whenMetSummary } from "./scheduledPresentation";
+import { allowanceHeader, cadencePhrase, friendlyTimeZone, holdSentence, learnedOutcomeText, learnedThingCount, learningBudgetText, learningCapReached, learningPresetText, learningDefaultCadence, learningDepthText, learningKeepsText, learningReportText, learningRowOutcome, learningScopeText, metDryRunDays, presetRunsOnCheck, relativeRun, runUndoText, runUsageText, runWording, SCHEDULE_SECTIONS, scheduleSection, scheduledTaskTitle, subjectChipModel, taskKindKey, tellsYouKey, trackDailyState, trackDailyTask, triggerArgumentRows, whenMetSummary } from "./scheduledPresentation";
 
 it("phrases a Monday through Friday cadence as weekdays", () => {
   expect(cadencePhrase({ kind: "weekly", days: [5, 1, 4, 2, 3], hour: 8, minute: 30, timezone: "Asia/Seoul" })).toMatch(/^Weekdays /);
@@ -82,11 +82,8 @@ it("names allowance, holds, learning outcomes and track-daily states", async () 
   expect(holdSentence("allowance")).toBe("Waiting for tomorrow's allowance");
   expect(holdSentence("daily_allowance")).toBe("Waiting for tomorrow's allowance");
   expect(holdSentence("plan_limit")).toBe("Your AI plan's limit was reached. Runs resume tomorrow.");
-  expect(holdSentence("out_of_credit")).toBe("Your AI plan's limit was reached. Runs resume tomorrow.");
+  expect(holdSentence("out_of_credit")).toBe("This account is out of credit.");
   expect(holdSentence("other")).toBeNull();
-  expect(runNowConfirmText("allowance")).toBe("This runs beyond today's allowance.");
-  expect(runNowConfirmText("plan_limit")).toBe("Your AI plan's limit was reached. Runs resume tomorrow.");
-  expect(runNowConfirmText(null)).toBeNull();
 
   const usage = (outcome: string, status = "succeeded", requests = 12) => runUsageText({ status, quiet: false, budget: { requests, outcome }, usage: { requests } });
   expect(usage("none")).toBe("12 requests · finished");
@@ -102,7 +99,7 @@ it("names allowance, holds, learning outcomes and track-daily states", async () 
   expect(row({ status: "active", latest_run: { status: "running", summary: "Later" } })).toBe("Running…");
   expect(row({ status: "active", hold: { reason: "allowance" }, latest_run: { status: "succeeded", summary: "Saved" } })).toBe("Waiting for tomorrow's allowance");
   expect(row({ status: "active", hold: { reason: "plan_limit" } })).toBe("Your AI plan's limit was reached. Runs resume tomorrow.");
-  expect(row({ status: "active", hold: { reason: "out_of_credit" } })).toBe("Your AI plan's limit was reached. Runs resume tomorrow.");
+  expect(row({ status: "active", hold: { reason: "out_of_credit" } })).toBe("This account is out of credit.");
   expect(learningRowOutcome({ status: "active", latest_run: { status: "succeeded", summary: "Saved" } }, true)).toBe("Waiting for another learning run");
   expect(row({ status: "active", latest_run: { status: "interrupted", budget: { outcome: "cancelled" }, summary: "Partial" } })).toBe("Stopped at its request limit.");
   expect(row({ status: "active", latest_run: { status: "interrupted", budget: { outcome: "refused" } } })).toBe("Stopped at its request limit.");
@@ -129,8 +126,6 @@ it("names allowance, holds, learning outcomes and track-daily states", async () 
   expect(learningReportText("when_new")).toBe("When there is something new");
   expect(learningReportText(undefined)).toBe("When there is something new");
   expect(learningBudgetText({ soft: 8, hard: 12 })).toBe("Up to 12 requests a run, wrapping up near 8.");
-  expect(learningCostNote({ hard: 12 })).toBe("Each run is a model run on your AI account, about 12 requests.");
-  expect(learningCostNote(undefined)).toBe("Each run is a model run on your AI account.");
   expect(learningCapReached("up to 20 learning programs can be active in this Loupist")).toBe(20);
   expect(learningCapReached("up to 7 learning programs can be active in this Loupist")).toBe(7);
   expect(learningCapReached("scheduled task compare-and-swap")).toBeNull();
@@ -156,8 +151,7 @@ it("names allowance, holds, learning outcomes and track-daily states", async () 
   try {
     expect(allowanceHeader(bucket(320, "warning"))?.text).toBe("오늘 허용량의 80%를 사용했습니다");
     expect(allowanceHeader(bucket(400, "reached"))?.text).toBe("내일 허용량을 기다리는 중입니다");
-    expect(holdSentence("out_of_credit")).toBe("AI 요금제 한도에 도달했습니다. 내일 다시 실행합니다.");
-    expect(runNowConfirmText("allowance")).toBe("오늘 허용량을 넘겨 실행합니다.");
+    expect(holdSentence("out_of_credit")).toBe("이 계정의 크레딧이 떨어졌습니다.");
     expect(usage("refused", "interrupted")).toBe("요청 12회 · 요청 한도에서 멈췄습니다");
     expect(row({ status: "active", latest_run: { status: "interrupted", budget: { outcome: "cancelled" } } })).toBe("요청 한도에서 멈췄습니다.");
     expect(learningRowOutcome({ status: "active" }, true)).toBe("다른 학습 실행을 기다리는 중입니다");

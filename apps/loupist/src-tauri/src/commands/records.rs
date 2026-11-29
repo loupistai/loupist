@@ -3,7 +3,7 @@ use tauri::State;
 use uuid::Uuid;
 
 use crate::{
-    app::{AppState, CommandError, QuarantineSource},
+    app::{off_main_thread, AppState, CommandError, QuarantineSource},
     chat::artifacts::{ChatArtifact, ChatArtifactVersion},
     domain::{ChatRole, ChatSession, ChatVersion, MemoryPolicy, MAX_CHAT_VERSIONS},
     fs::loupist_root::profile_workspace,
@@ -30,42 +30,45 @@ pub async fn chat_create(
     request: ChatCreateRequest,
     state: State<'_, AppState>,
 ) -> Result<ChatThreadDto, CommandError> {
-    let _activity = state
-        .maintenance
-        .admit_kind(MaintenanceActivityKind::ChatMutation)?;
-    state.ensure_loupist_available(&request.loupist_id)?;
-    let profile = state
-        .store
-        .get_loupist(&request.loupist_id)
-        .map_err(map_store)?
-        .ok_or_else(|| CommandError::not_found("Loupist"))?;
-    profile_workspace(&profile)?;
-    let title = match request.title {
-        Some(title) => require_text(&title, "chat title", MAX_CHAT_TITLE_BYTES)?,
-        None => "".into(),
-    };
-    let defaults = super::loupist_configuration(&state, &profile.id)?.chat;
-    let timestamp = now_ms();
-    let chat = ChatSession {
-        id: new_id("chat"),
-        loupist_id: profile.id,
-        pi_session_id: Uuid::new_v4().to_string(),
-        pi_session_cache: None,
-        title,
-        title_provisional: false,
-        memory_policy: MemoryPolicy {
-            use_memory: defaults.use_memory,
-            update_memory: defaults.update_memory,
-        },
-        set_aside_memory: Vec::new(),
-        versions: Vec::new(),
-        messages: Vec::new(),
-        created_at_ms: timestamp,
-        updated_at_ms: timestamp,
-        bot_memory: Default::default(),
-    };
-    state.store.create_chat(&chat).map_err(map_store)?;
-    chat_dto_with_memory(&state, &chat)
+    off_main_thread(&state, move |state| {
+        let _activity = state
+            .maintenance
+            .admit_kind(MaintenanceActivityKind::ChatMutation)?;
+        state.ensure_loupist_available(&request.loupist_id)?;
+        let profile = state
+            .store
+            .get_loupist(&request.loupist_id)
+            .map_err(map_store)?
+            .ok_or_else(|| CommandError::not_found("Loupist"))?;
+        profile_workspace(&profile)?;
+        let title = match request.title {
+            Some(title) => require_text(&title, "chat title", MAX_CHAT_TITLE_BYTES)?,
+            None => "".into(),
+        };
+        let defaults = super::loupist_configuration(state, &profile.id)?.chat;
+        let timestamp = now_ms();
+        let chat = ChatSession {
+            id: new_id("chat"),
+            loupist_id: profile.id,
+            pi_session_id: Uuid::new_v4().to_string(),
+            pi_session_cache: None,
+            title,
+            title_provisional: false,
+            memory_policy: MemoryPolicy {
+                use_memory: defaults.use_memory,
+                update_memory: defaults.update_memory,
+            },
+            set_aside_memory: Vec::new(),
+            versions: Vec::new(),
+            messages: Vec::new(),
+            created_at_ms: timestamp,
+            updated_at_ms: timestamp,
+            bot_memory: Default::default(),
+        };
+        state.store.create_chat(&chat).map_err(map_store)?;
+        chat_dto_with_memory(state, &chat)
+    })
+    .await
 }
 
 #[tauri::command(rename_all = "snake_case")]
@@ -73,25 +76,28 @@ pub async fn chat_rename(
     request: ChatRenameRequest,
     state: State<'_, AppState>,
 ) -> Result<ChatThreadDto, CommandError> {
-    let _mutation = state.register_run(
-        new_id("chat-mutation"),
-        request.loupist_id.clone(),
-        RunKind::ChatMutation,
-        RunTarget::ChatThread(request.thread_id.clone()),
-    )?;
-    let expected = artifact_chat(&state, &request.loupist_id, &request.thread_id)?;
-    if crate::chat::home::is_home(&expected) {
-        return Err(CommandError::conflict("the home Thread keeps its name"));
-    }
-    let mut chat = expected.clone();
-    chat.title = require_text(&request.title, "chat title", MAX_CHAT_TITLE_BYTES)?;
-    chat.title_provisional = false;
-    chat.updated_at_ms = now_ms().max(chat.updated_at_ms.saturating_add(1));
-    state
-        .store
-        .replace_chat(&expected, &chat)
-        .map_err(map_store)?;
-    chat_dto_with_memory(&state, &chat)
+    off_main_thread(&state, move |state| {
+        let _mutation = state.register_run(
+            new_id("chat-mutation"),
+            request.loupist_id.clone(),
+            RunKind::ChatMutation,
+            RunTarget::ChatThread(request.thread_id.clone()),
+        )?;
+        let expected = artifact_chat(state, &request.loupist_id, &request.thread_id)?;
+        if crate::chat::home::is_home(&expected) {
+            return Err(CommandError::conflict("the home Thread keeps its name"));
+        }
+        let mut chat = expected.clone();
+        chat.title = require_text(&request.title, "chat title", MAX_CHAT_TITLE_BYTES)?;
+        chat.title_provisional = false;
+        chat.updated_at_ms = now_ms().max(chat.updated_at_ms.saturating_add(1));
+        state
+            .store
+            .replace_chat(&expected, &chat)
+            .map_err(map_store)?;
+        chat_dto_with_memory(state, &chat)
+    })
+    .await
 }
 
 /// Edit forks (X18): editing a sent user message keeps everything before it and
@@ -103,7 +109,7 @@ pub async fn chat_branch(
     request: ChatBranchRequest,
     state: State<'_, AppState>,
 ) -> Result<ChatThreadDto, CommandError> {
-    branch_chat(&state, request)
+    off_main_thread(&state, move |state| branch_chat(state, request)).await
 }
 
 pub(super) fn branch_chat(
@@ -167,7 +173,7 @@ pub async fn chat_version_switch(
     request: ChatVersionSwitchRequest,
     state: State<'_, AppState>,
 ) -> Result<ChatThreadDto, CommandError> {
-    switch_version(&state, request)
+    off_main_thread(&state, move |state| switch_version(state, request)).await
 }
 
 pub(super) fn switch_version(
@@ -372,13 +378,16 @@ pub async fn chat_delete(
     request: ChatDeleteRequest,
     state: State<'_, AppState>,
 ) -> Result<(), CommandError> {
-    delete_chat_session(&state, &request.loupist_id, &request.thread_id, |chat| {
-        if crate::chat::home::is_home(chat) {
-            Err(CommandError::conflict("the home Thread cannot be deleted"))
-        } else {
-            Ok(())
-        }
+    off_main_thread(&state, move |state| {
+        delete_chat_session(state, &request.loupist_id, &request.thread_id, |chat| {
+            if crate::chat::home::is_home(chat) {
+                Err(CommandError::conflict("the home Thread cannot be deleted"))
+            } else {
+                Ok(())
+            }
+        })
     })
+    .await
 }
 
 /// Deletes one Chat with everything that hangs off it: artifacts, hand-offs,

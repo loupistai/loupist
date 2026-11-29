@@ -693,27 +693,67 @@ async fn history_rewrites_wait_for_a_pending_save_and_try_again_still_works_afte
 }
 
 #[tokio::test(start_paused = true)]
-async fn quitting_ends_each_of_two_pending_saves_as_interrupted() {
-    let fixture = Fixture::bot();
-    let reader = fixture.reader();
-    let mut first = fixture.send(0, Stage::Principle, None).await;
-    first.stream_ended().await;
-    let mut second = fixture.send(1, Stage::Principle, None).await;
-    second.stream_ended().await;
+async fn quit_drains_finished_saves_in_order_only_if_the_reader_clears_in_time() {
+    for reader_clears in [true, false] {
+        let fixture = Fixture::bot();
+        let reader = fixture.reader();
+        let coordinator = &fixture.state.run_coordinator;
+        let call = coordinator.begin_chat_tool("reader").await.unwrap();
+        let mut first = fixture.send(0, Stage::Principle, None).await;
+        first.stream_ended().await;
+        let mut second = fixture.send(1, Stage::Principle, None).await;
+        second.stream_ended().await;
 
-    fixture.state.run_coordinator.request_shutdown().unwrap();
-    first.saved().await;
-    second.saved().await;
-    for reply in [&first, &second] {
-        assert_eq!(
-            fixture.receipt(reply).skip_reason,
-            Some(MemorySaveSkipReason::Interrupted)
-        );
-        assert!(fixture.save_finished(reply).is_some());
-        assert!(!fixture.principle_saved(reply));
+        let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(26);
+        coordinator.request_shutdown(deadline).unwrap();
+        assert!(*reader.cancel.borrow());
+        tokio::task::yield_now().await;
+        assert_waiting(&fixture, &first);
+        assert_waiting(&fixture, &second);
+        let call = if reader_clears {
+            drop(call);
+            None
+        } else {
+            Some(call)
+        };
+        let receipt_deadline = if reader_clears {
+            deadline
+        } else {
+            deadline + std::time::Duration::from_secs(1)
+        };
+        tokio::time::timeout_at(receipt_deadline, async {
+            first.saved().await;
+            second.saved().await;
+        })
+        .await
+        .expect("both receipts settle within the quit budget");
+        if reader_clears {
+            assert!(first.resolved_at(&fixture.state) < second.resolved_at(&fixture.state));
+        } else {
+            assert!(tokio::time::Instant::now() >= deadline);
+        }
+        for reply in [&first, &second] {
+            let receipt = fixture.receipt(reply);
+            assert_eq!(fixture.principle_saved(reply), reader_clears);
+            if reader_clears {
+                assert_eq!(receipt.status, MemoryUpdateStatus::Applied);
+                assert_eq!(receipt.changes.len(), 1);
+                assert_eq!(receipt.skip_reason, None);
+            } else {
+                assert_eq!(receipt.skip_reason, Some(MemorySaveSkipReason::Interrupted));
+            }
+            assert!(fixture.save_finished(reply).is_some());
+            assert_eq!(
+                saves::published(&fixture.state, &reply.run_id)
+                    .iter()
+                    .filter(|(_, event)| event.pending.is_none())
+                    .count(),
+                1
+            );
+        }
+        drop((call, reader));
+        coordinator.drain().await.unwrap();
     }
-    drop(reader);
-    fixture.state.run_coordinator.drain().await.unwrap();
 }
 
 #[tokio::test(start_paused = true)]

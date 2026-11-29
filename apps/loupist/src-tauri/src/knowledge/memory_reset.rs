@@ -147,11 +147,18 @@ fn plan(tx: &Transaction<'_>, loupist: &str) -> KnowledgeResult<ResetPlan> {
         let body: super::WorldSnapshotBody = serde_json::from_str(&world)?;
         // Independent user/shared support preserves the relationship. A known
         // owned relationship without evidence is still a Loupist addition.
+        let backed_by_survivor = |claim: &super::GraphClaim, sources: &BTreeSet<String>| {
+            body.temporal
+                .assertions
+                .get(&claim.id)
+                .is_some_and(|a| a.source_ids.iter().any(|id| !sources.contains(id)))
+        };
         refs.claims = body
             .claims
             .iter()
             .filter(|claim| {
                 owned_claims.contains(&claim.id)
+                    && !backed_by_survivor(claim, &refs.sources)
                     && claim
                         .evidence
                         .iter()
@@ -163,6 +170,7 @@ fn plan(tx: &Transaction<'_>, loupist: &str) -> KnowledgeResult<ResetPlan> {
         // that Source would erase user/shared work or make derived reload fail.
         for claim in &body.claims {
             if !refs.claims.contains(&claim.id)
+                && !backed_by_survivor(claim, &refs.sources)
                 && !claim.evidence.is_empty()
                 && claim
                     .evidence

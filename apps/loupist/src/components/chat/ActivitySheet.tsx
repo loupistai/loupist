@@ -1,18 +1,19 @@
 import i18n, { useTranslation } from "@/i18n";
 import { formatNumber, formatTime } from "@/i18n/format";
 import { useCallback, useEffect, useId, useMemo, useRef, useState, type RefObject } from "react";
-import { ArrowUpRightIcon, ChevronDownIcon, ChevronRightIcon, FileIcon, ImageIcon, XIcon } from "lucide-react";
+import { ArrowUpRightIcon, FileIcon, ImageIcon, XIcon } from "lucide-react";
 import "@/styles/activity-sheet.css";
 import { Button } from "../ui/button";
 import { useGo, useOpenProps } from "../navigation/Open";
 import { useChatLightbox } from "./ChatLightbox";
 import { ChatToolResult } from "./ChatToolResult";
 import { ChatActivityDetailView } from "./ChatActivityDetailView";
-import type { ChatExecutionScope } from "./ChatExecutionContext";
+import { ChatExecutionProvider, type ChatExecutionScope } from "./ChatExecutionContext";
+import { TrailGroups } from "./TrailGroups";
 import { LearnedCard } from "./LearnedCard";
 
 import { humanizeToolName } from "../connections/custom/toolTitle";
-import { activityMessages, activityTurn, type ActivityGroup, type ActivityStep, type ActivityTurn, type RailData, type RailFile, type RailUsing } from "../../chat/chatRail";
+import { activityMessages, activityTurn, type ActivityTurn, type RailData, type RailFile, type RailUsing } from "../../chat/chatRail";
 import { answerSourceRow, type AnswerSource } from "../../chat/answerSources";
 import { evidenceProvenance, evidenceTitle } from "../../chat/evidence";
 import { savedSourceFigure, type ChatDestination } from "../../chat/navigation";
@@ -48,7 +49,6 @@ const tabFor = (tab: OpenActivityDetail["tab"]): ActivityTab | undefined =>
 const SHEET_WIDTH = 372;
 const CHAT_MIN_WIDTH = 420;
 const MAX_EARLIER = 6;
-const MAX_TARGETS = 3;
 
 type SheetState = { open: boolean; tab: ActivityTab; messageId: string | null; section: "sources" | null; request: number; figureIndex?: number; pythonEvidenceId?: string };
 
@@ -163,6 +163,8 @@ function OpenSheet({ sheet, loupist, messages, threads, running, rail, bridge, e
   const body = useRef<HTMLDivElement>(null);
   const tabsId = useId();
   const replies = useMemo(() => activityMessages(messages), [messages]);
+  const first = messages[0]?.id;
+  const bot = Boolean(first && threads?.some((thread) => thread.home && thread.messages.some((message) => message.id === first)));
   const pythonReply = sheet.pythonEvidenceId ? replies.find(reply =>
     reply.evidence_refs?.some(evidence => evidence.id === sheet.pythonEvidenceId)) : undefined;
   const pythonDetail = pythonReply?.progress?.items.find(item => item.kind === "tool" &&
@@ -255,7 +257,7 @@ function OpenSheet({ sheet, loupist, messages, threads, running, rail, bridge, e
           onToggle={() => sheet.selectMessage(selected.id)} />}
       {sheet.tab === "activity" && pythonDetail?.kind === "tool" && pythonDetail.detailId && execution
         ? <div className="activity-section" key={request}><ChatActivityDetailView {...execution} detailId={pythonDetail.detailId} /></div> : null}
-      {sheet.tab === "activity" ? <ActivityPanel loupistId={loupist.id} key={selected?.id ?? "none"} message={selected} replies={replies} messages={messages} threads={threads} execution={execution} onSelect={sheet.selectMessage} />
+      {sheet.tab === "activity" ? <ActivityPanel bot={bot} loupistId={loupist.id} key={selected?.id ?? "none"} message={selected} replies={replies} messages={messages} threads={threads} execution={execution} onSelect={sheet.selectMessage} />
         : sheet.tab === "learned" ? <LearnedPanel message={selected} rail={rail} bridge={bridge} loupistId={loupist.id} onShowOnMap={onShowOnMap} onWorldChanged={onWorldChanged} />
         : <UsingPanel rail={rail} onOpenUsing={onOpenUsing} onOpenFile={onOpenFile} onShowOnMap={onShowOnMap} />}
     </div>
@@ -268,8 +270,9 @@ function durationLabel(milliseconds: number) {
   return receiptDuration(milliseconds);
 }
 
-function ActivityPanel({ loupistId, message, replies, messages, threads, execution, onSelect }: {
-  loupistId: string; message: ChatMessage | undefined; replies: readonly ChatMessage[]; messages: readonly ChatMessage[];
+function ActivityPanel({ bot, loupistId, message, replies, messages, threads, execution, onSelect }: {
+  /** Bot draws no steps in its thread, so its sheet holds the trail; a research session's trail is under each answer. */
+  bot: boolean; loupistId: string; message: ChatMessage | undefined; replies: readonly ChatMessage[]; messages: readonly ChatMessage[];
   threads?: readonly ChatThread[];
   execution: ChatExecutionScope | null; onSelect: (messageId: string) => void;
 }) {
@@ -283,12 +286,16 @@ function ActivityPanel({ loupistId, message, replies, messages, threads, executi
         <span>{t("activitySheet.did.title")}</span>
         <span className="activity-section-meta">{message.status === "error" ? failedReplyStatus(message) : t("activitySheet.turn.this", { time: formatTime(turn.atMs) })}{turn.durationMs !== undefined ? ` · ${durationLabel(turn.durationMs)}` : ""}</span>
       </h3>
-      {turn.groups.length || message.progress?.saveActivity ? <ol className="activity-steps" aria-busy={turn.running || undefined}>
-        {turn.groups.map((group) => <StepGroup key={group.key} group={group} execution={execution} />)}
-        {message.progress?.saveActivity ? <SavingStep activity={message.progress.saveActivity} threads={threads} live={Boolean(message.memorySaving)} skipped={Boolean(message.memory_update?.skipReason)} /> : null}
-      </ol> : <p className="activity-empty">{turn.running ? t("activitySheet.did.running") : t("activitySheet.did.empty")}</p>}
+      {!bot ? <p className="activity-empty" data-activity-in-thread="">{t("trail.sheet.inThread")}</p>
+        : turn.stepCount ? <ChatExecutionProvider value={execution}><div className="activity-trail chat-progress" aria-busy={turn.running || undefined}>
+          <TrailGroups trail={turn.trail} variant="sheet" asOf={message.as_of} notes={false} />
+        </div></ChatExecutionProvider>
+        : !message.progress?.saveActivity ? <p className="activity-empty">{turn.running ? t("activitySheet.did.running") : t("activitySheet.did.empty")}</p> : null}
+      {message.progress?.saveActivity ? <ol className="activity-steps">
+        <SavingStep activity={message.progress.saveActivity} threads={threads} live={Boolean(message.memorySaving)} skipped={Boolean(message.memory_update?.skipReason)} />
+      </ol> : null}
     </section>
-    <SourcesSection turn={turn} loupistId={loupistId} />
+    {bot ? <SourcesSection turn={turn} loupistId={loupistId} /> : null}
     <ChecksSection turn={turn} loupistId={loupistId} message={message} />
     {earlier.length ? <section className="activity-section" data-activity-section="earlier">
       <h3><span>{t("activitySheet.turn.earlier")}</span></h3>
@@ -339,87 +346,6 @@ function EarlierReply({ reply, question, onSelect }: { reply: ChatMessage; quest
     </button>
     <time>{formatTime(at)}</time>
   </li>;
-}
-
-/** An empty result is its own outcome: the neutral dot, not the warning. */
-const groupState = (group: ActivityGroup) => group.status === "succeeded" ? "ok"
-  : group.status === "running" ? "running"
-  : group.steps.every((step) => step.empty) ? "empty"
-  : "bad";
-
-/** Up to three things the group read, then "+n". */
-function targetsLine(steps: readonly ActivityStep[]) {
-  const targets = [...new Set(steps.flatMap((step) => step.target ? [step.target] : []))];
-  if (targets.length <= MAX_TARGETS) return targets.join(", ");
-  return `${targets.slice(0, MAX_TARGETS).join(", ")} ${t("ledger.more", { formattedCount: formatNumber(targets.length - MAX_TARGETS) })}`;
-}
-
-function StepGroup({ group, execution }: { group: ActivityGroup; execution: ChatExecutionScope | null }) {
-  useTranslation("chat");
-  const [open, setOpen] = useState(false);
-  const listId = useId();
-  const single = group.steps.length === 1 ? group.steps[0]! : null;
-  const targets = targetsLine(group.steps);
-  return <li className="activity-step" data-state={groupState(group)} data-testid="activity-step-group">
-    <i aria-hidden="true" />
-    <div className="activity-step-copy">
-      <span className="activity-step-title">
-        <span className="activity-step-label">{group.label}</span>
-        {group.steps.length > 1 ? <span className="activity-step-count">{formatNumber(group.steps.length)}</span> : null}
-      </span>
-      {single ? <StepLine step={single} label={group.label} execution={execution} /> : <>
-        {targets ? <small className="activity-step-target" title={targets}>{targets}</small> : null}
-        <button type="button" className="activity-step-expand" data-activity-expand aria-expanded={open} aria-controls={open ? listId : undefined} onClick={() => setOpen(!open)}>
-          {open ? <ChevronDownIcon aria-hidden="true" /> : <ChevronRightIcon aria-hidden="true" />}
-          {open ? t("activitySheet.did.hideEach") : t("activitySheet.did.showEach", { formattedCount: formatNumber(group.steps.length) })}
-        </button>
-        {open ? <ol id={listId} className="activity-step-members">
-          {group.steps.map((step) => <li key={step.id}><StepLine step={step} label={group.label} execution={execution} member /></li>)}
-        </ol> : null}
-      </>}
-    </div>
-    <StepTime status={group.status} durationMs={group.durationMs} />
-  </li>;
-}
-
-function StepTime({ status, durationMs }: { status: ActivityStep["status"]; durationMs?: number }) {
-  useTranslation("chat");
-  if (status === "running") return <time className="activity-step-time" data-running="">{t("activitySheet.did.running")}</time>;
-  return <time className="activity-step-time">{durationMs !== undefined ? durationLabel(durationMs) : ""}</time>;
-}
-
-/**
- * One step's line: what it read (a link when the step opened a page), its sources,
- * the reason it failed, and its command output on request. It carries the
- * `data-progress-*` attributes the native work-progress dump reads.
- */
-function StepLine({ step, label, execution, member = false }: { step: ActivityStep; label: string; execution: ChatExecutionScope | null; member?: boolean }) {
-  useTranslation("chat");
-  const [output, setOutput] = useState(false);
-  const outputId = useId();
-  return <div className="activity-step-line" data-testid="activity-step" data-progress-category={step.category} data-progress-operation={step.operation}
-    data-progress-status={step.status} data-progress-action={label} data-member={member || undefined}>
-    {step.target ? step.href ? <StepTarget href={step.href} target={step.target} /> : <small className="activity-step-target" data-testid="activity-step-target" title={step.target}>{step.target}</small> : null}
-    {member ? <StepTime status={step.status} durationMs={step.durationMs} /> : null}
-    {step.reason ? <p className="activity-step-reason">{step.reason}</p> : null}
-    {!output && step.pythonReads?.length ? <ol className="activity-step-members" aria-label={t("python.reads")}>
-      {step.pythonReads.map(read => <li key={read.id} data-progress-status={read.status}>{read.label}</li>)}
-    </ol> : null}
-    {step.evidence.length ? <ul className="activity-step-sources">{step.evidence.map((evidence) => <li key={evidence.id}><EvidenceLink evidence={evidence} /></li>)}</ul> : null}
-    {step.detailId && execution ? <>
-      <button type="button" className="activity-step-expand" aria-expanded={output} aria-controls={output ? outputId : undefined} onClick={() => setOutput(!output)}>
-        {output ? <ChevronDownIcon aria-hidden="true" /> : <ChevronRightIcon aria-hidden="true" />}{t("chatActivityDetailView.outputLabel")}
-      </button>
-      {output ? <div id={outputId} className="activity-step-output"><ChatActivityDetailView {...execution} detailId={step.detailId} outputRevision={step.outputRevision} /></div> : null}
-    </> : null}
-  </div>;
-}
-
-/** A page a step read opens in the panel browser, or the system browser on Cmd-click. */
-function StepTarget({ href, target }: { href: string; target: string }) {
-  const link = useOpenProps({ kind: "link", url: href });
-  if (!link.available) return <small className="activity-step-target" data-testid="activity-step-target" title={target}>{target}</small>;
-  return <button type="button" className="activity-step-target activity-link" data-testid="activity-step-target" title={target} {...link.props}>{target}</button>;
 }
 
 function EvidenceLink({ evidence, to }: { evidence: ChatEvidenceRef; to?: ChatDestination }) {

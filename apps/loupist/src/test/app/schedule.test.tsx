@@ -48,7 +48,7 @@ async function openScheduleFromResearch(bridge: MockLoupistBridge, user: ReturnT
   await user.click(await mainTab(/Schedule/));
 }
 
-it("offers a built-in briefing, a filings watch and a custom task in the empty Schedule, with the account note after all three", async () => {
+it("offers a built-in briefing, a filings watch and a custom task in the empty Schedule", async () => {
   const bridge = new MockLoupistBridge({ delay_ms: 0 });
   const enable = vi.spyOn(bridge, "briefingSettingsSet");
   const user = userEvent.setup();
@@ -63,12 +63,8 @@ it("offers a built-in briefing, a filings watch and a custom task in the empty S
   const turnOnEvening = actionInCard("Evening briefing", "Turn on");
   const turnOnWatch = actionInCard("Watch for filings and results", "Turn on");
   const askBot = actionInCard("Your own task", "Ask Bot");
-  const note = choices.getByText(/Scheduled runs may incur AI charges/);
-  for (const action of [turnOn, turnOnEvening, turnOnWatch, askBot]) {
-    expect(action.compareDocumentPosition(note) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-  }
-  expect(note.closest("header")).toBeNull();
-  expect(screen.getAllByText(/Scheduled runs may incur AI charges/)).toHaveLength(1);
+  for (const action of [turnOn, turnOnEvening, turnOnWatch, askBot]) expect(action).toBeEnabled();
+  expect(choices.queryByText(/may incur AI charges/)).toBeNull();
   await user.click(turnOn);
   expect(send).not.toHaveBeenCalled();
   expect(enable).toHaveBeenCalledExactlyOnceWith({ loupistId: "loupist-quality", enabled: true });

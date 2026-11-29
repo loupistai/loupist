@@ -79,8 +79,8 @@ pub(crate) fn repair_world(
     loupist_id: &str,
     nodes: &mut Vec<GraphNode>,
     claims: &mut Vec<GraphClaim>,
-) -> KnowledgeResult<Repaired> {
-    let (repaired, merged) = repair(nodes, claims, &mut || first_seen(tx, loupist_id))?;
+) -> KnowledgeResult<BTreeMap<String, String>> {
+    let (_, merged) = repair(nodes, claims, &mut || first_seen(tx, loupist_id))?;
     for (merged, survivor) in &merged {
         tx.execute(
             "UPDATE OR IGNORE knowledge_lens_anchors SET node_id = ?3
@@ -99,7 +99,7 @@ pub(crate) fn repair_world(
         )?;
     }
     retarget_references(tx, loupist_id, &merged)?;
-    Ok(repaired)
+    Ok(merged)
 }
 
 /// Connections, journal entity ids and Lens `world:` links name the survivor.

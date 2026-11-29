@@ -1017,6 +1017,15 @@ fn broker_tool_trace_bounds_redacts_and_marks_truncation() {
 
     for large in [false, true] {
         let capture = Arc::new(ToolTraceCapture::default());
+        let note = |call: &str, name: &str, error: Value| {
+            capture
+                .clone()
+                .begin(Some(call), name, None, None)
+                .finish(Some(error), None);
+        };
+        note("offline", "krx_daily_quote", json!({"code": "offline"}));
+        note("refusal", "read", json!({"code": "protected_path"}));
+        note("cutoff", "kis_read", json!({"code": "as_of_unsupported"}));
         for index in 0..300 {
             capture
                 .clone()
@@ -1038,6 +1047,61 @@ fn broker_tool_trace_bounds_redacts_and_marks_truncation() {
         } else {
             assert_eq!(trace.entries.len(), 256);
         }
+        capture
+            .clone()
+            .begin(
+                None,
+                "thesis_update",
+                Some(crate::domain::THESIS_COMMIT_COMPONENT),
+                Some(&json!({"assetId": "ast_kept"})),
+            )
+            .finish(
+                Some(json!({
+                    "code": "thesis_not_saved",
+                    "reason": "thesis_after_undo",
+                    "assetId": "ast_kept",
+                    "name": "Hanul",
+                })),
+                None,
+            );
+        capture
+            .clone()
+            .begin(
+                Some("later"),
+                "world_read",
+                None,
+                Some(&json!({"text": "later"})),
+            )
+            .finish(None, Some(1));
+        let trace = capture.snapshot();
+        assert!(trace.truncated);
+        assert!(trace.entries.len() <= crate::domain::MAX_TOOL_TRACE_ENTRIES);
+        assert!(serde_json::to_vec(&trace).unwrap().len() <= crate::domain::MAX_TOOL_TRACE_BYTES);
+        assert_eq!(
+            trace.unsaved_theses(),
+            vec![crate::domain::UnsavedThesis {
+                asset_id: "ast_kept".into(),
+                name: "Hanul".into(),
+                reason: "thesis_after_undo".into(),
+            }]
+        );
+        assert!(trace.has_offline_read());
+        let has_code = |wanted: &str| {
+            trace.entries.iter().any(|entry| {
+                entry
+                    .error
+                    .as_ref()
+                    .and_then(|error| error.get("code"))
+                    .and_then(Value::as_str)
+                    == Some(wanted)
+            })
+        };
+        assert!(has_code("protected_path"));
+        assert!(has_code("as_of_unsupported"));
+        assert!(trace
+            .entries
+            .iter()
+            .all(|entry| entry.call_id.as_deref() != Some("later")));
     }
 }
 

@@ -44,5 +44,5 @@ it("says why method learning waits in the Lens learning panel of a method", asyn
   const bridge = new MockLoupistBridge({ delay_ms: 0 });
   const loupistId = (await bridge.loupistList())[0]!.id;
   render(<LensLearningPanel bridge={bridge} loupistId={loupistId} node={{ kind: "lens_method", recordId: "lens-method-x" }} onArchived={vi.fn()} />);
-  expect(await screen.findByText("A method is learned once a second, separate case shows it.")).toBeVisible();
+  expect(await screen.findByText("Loupist learns a method automatically once a second separate case confirms the pattern.")).toBeVisible();
 });

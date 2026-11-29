@@ -21,6 +21,16 @@ it("keeps a source title, a date and a passage from an episode", () => {
   })).toMatchObject({ title: "Later filing", date: "2025-06-01", recordId: "rec-2", spanId: "span-2" });
 });
 
+it("keeps an unknown ending independent of the filing's known publication date", () => {
+  const result = historyEpisode({
+    ...episode("Closing note", "rec-ended", "2026-01-08"),
+    end: { precision: "unknown", value: null, approximate: false },
+  });
+  expect(result?.unknownDate).toBe("end");
+  expect(result?.date).toBeUndefined();
+  expect(result?.title).toBe("Closing note");
+});
+
 it("lists who created, supported and ended a claim without printing claim ids", async () => {
   const history: ClaimHistory = {
     created: episode("First filing", "rec-created", "2024-03-31"),

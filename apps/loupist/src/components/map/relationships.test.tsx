@@ -5,6 +5,7 @@ import i18n from "../../i18n";
 import { MockLoupistBridge } from "../../bridge/mockBridge";
 import type { KnowledgeMap, KnowledgeMapEdge, KnowledgeMapNode } from "../../contracts/knowledge";
 import { MapInspector } from "./MapInspector";
+import { relationName } from "./relations";
 import { hasRelationshipsView, relationshipGroups, strokeWidth } from "./relationships";
 
 const company = (id: string, label: string, degree = 1): KnowledgeMapNode => ({ id, label, kind: "entity", entityKind: "Organization", degree, watched: false });
@@ -140,6 +141,48 @@ it("names each relation in the interface language in both inspector views, one h
     await user.click(screen.getByRole("button", { name: "관계" }));
     expect(within(screen.getByRole("region", { name: "기타" })).getAllByRole("listitem").map((item) => item.textContent))
       .toEqual(expect.arrayContaining(["상장 거래소Nasdaq", "상장 거래소TWSE", "raised prices forCerebras", "소재지Hsinchu"]));
+  } finally {
+    await act(async () => { await i18n.changeLanguage("en"); });
+  }
+});
+
+it.each([
+  ["en", "Relationships", "Ownership", "Other"],
+  ["ko", "관계", "지분·제휴", "기타"],
+])("reads incoming ownership and investment in the stored direction in %s", async (language, relationships, ownership, other) => {
+  const subject = company("northfield", "Northfield Electronics");
+  const directed: KnowledgeMap = {
+    ...map,
+    nodes: [subject, company("harbor", "Harbor Audio"), company("parent", "Summit Holdings"), company("fund", "Riverside Fund"), company("vendor", "Orchard Steel")],
+    edges: [
+      claim("child", "harbor", subject.id, "SUBSIDIARY_OF"),
+      claim("parent", subject.id, "parent", "SUBSIDIARY_OF"),
+      claim("investment", "fund", subject.id, "INVESTED_IN"),
+      claim("price", "vendor", subject.id, "RAISED_PRICES_FOR"),
+    ],
+  };
+  const t = i18n.getFixedT(language, "knowledge");
+  const subsidiary = relationName("SUBSIDIARY_OF", t);
+  const incoming = `→ Northfield Electronics (${subsidiary})`;
+  const investment = `→ Northfield Electronics (${relationName("INVESTED_IN", t)})`;
+  const price = "→ Northfield Electronics (raised prices for)";
+  await act(async () => { await i18n.changeLanguage(language); });
+  try {
+    render(<MapInspector node={subject} map={directed} bridge={new MockLoupistBridge({ delay_ms: 0 })} location={{ loupistId: "loupist", surface: "world" }} providedGraph={{ nodes: [], edges: [] } as never}
+      onClose={vi.fn()} onSelect={vi.fn()} onOpen={vi.fn()} onAsk={vi.fn()} />);
+    expect(within(screen.getByText(incoming).parentElement!).getByRole("button", { name: "Harbor Audio" })).toBeVisible();
+    expect(within(screen.getByText(subsidiary).parentElement!).getByRole("button", { name: "Summit Holdings" })).toBeVisible();
+    expect(within(screen.getByText(investment).parentElement!).getByRole("button", { name: "Riverside Fund" })).toBeVisible();
+    expect(within(screen.getByText(price).parentElement!).getByRole("button", { name: "Orchard Steel" })).toBeVisible();
+
+    await userEvent.setup().click(screen.getByRole("button", { name: relationships }));
+    const rows = within(screen.getByRole("region", { name: ownership })).getAllByRole("listitem");
+    expect(rows.map(row => row.textContent)).toEqual(expect.arrayContaining([
+      `Harbor Audio${incoming}`,
+      `${subsidiary}Summit Holdings`,
+      `Riverside Fund${investment}`,
+    ]));
+    expect(within(screen.getByRole("region", { name: other })).getByRole("listitem")).toHaveTextContent(`Orchard Steel${price}`);
   } finally {
     await act(async () => { await i18n.changeLanguage("en"); });
   }

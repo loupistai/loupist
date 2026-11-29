@@ -23,7 +23,10 @@ use super::world_episodes::ReferenceBasis;
 use crate::util::sha256;
 
 mod chunking;
-use chunking::{chunk_episode, CHUNKER_PARAGRAPHS, CURRENT_CHUNKER};
+pub(crate) use chunking::Split;
+use chunking::{
+    chunk_episode, split_chunk, Chunk, CHUNKER_PARAGRAPHS, CHUNKER_SPLITS, CURRENT_CHUNKER,
+};
 mod worker_output;
 use worker_output::project_artifact;
 #[cfg(test)]
@@ -55,6 +58,7 @@ const EXTRACTION_WAVES: u64 = 5;
 const HOST_INTERRUPTION_RETRIES: u8 = 2;
 /// Attempts that sent no paid call before the job ends without quarantine.
 const UNSENT_RETRIES: u8 = 3;
+const MAX_WORLD_SOURCE_TEXT_BYTES: usize = 1_000_000;
 
 /// One attempt's wall-clock allowance: every model wave at its full limit, and
 /// never less than the local operation budget.
@@ -955,8 +959,7 @@ impl super::KnowledgeWrite<'_> {
                 span_id,
             )?,
         };
-        if !matches!(std::str::from_utf8(&material.bytes), Ok(body) if validate_text(body, 1_000_000, false, "graph source text").is_ok())
-        {
+        if !is_world_source_text(&material.bytes) {
             return Ok(None);
         }
         if world.is_none() {
@@ -1307,7 +1310,7 @@ pub fn accept_episode(
 }
 
 /// [`accept_episode`], cutting a Source span with no job by `new_chunker`.
-fn accept_cut(
+pub(super) fn accept_cut(
     tx: &Transaction<'_>,
     blobs: &BlobStore,
     settings: &GraphProcessingSettings,
@@ -1350,7 +1353,12 @@ fn accept_cut(
     )?;
     let body = String::from_utf8(material.bytes)
         .map_err(|_| KnowledgeError::Invalid("graph episode body must be UTF-8"))?;
-    validate_text(&body, 1_000_000, false, "graph episode body is invalid")?;
+    validate_text(
+        &body,
+        MAX_WORLD_SOURCE_TEXT_BYTES,
+        false,
+        "graph episode body is invalid",
+    )?;
     let generation = generation_for(tx, &request.loupist_id, &request.world_record_id)?;
     if settings
         .quarantined_generations
@@ -2107,7 +2115,9 @@ fn sources_awaiting_world(
 }
 
 /// What the user sees for a Source. A running chunk takes precedence over
-/// later chunks waiting for it. A queued tail after a parked chunk cannot
+/// later chunks waiting for it. A retired chunk, whose text never reached
+/// World, outranks the chunks that completed after it, and a stop the user can
+/// act on outranks a retired chunk. A queued tail after a parked chunk cannot
 /// start on its own, even if a legacy receipt kept it marked queued. A chunk
 /// World read before its Source was known as price data outranks the rest.
 pub(super) fn source_status_job(
@@ -2136,7 +2146,8 @@ pub(super) fn source_status_job(
                SELECT 1 FROM parked WHERE parked.episode_key = source_jobs.episode_key
              )
              ORDER BY (status = 'running') DESC, (status = 'queued') DESC,
-                      (status = 'price_data') ASC, created_at_ms DESC, job_id DESC
+                      (status = 'price_data') ASC, (status = 'completed') ASC,
+                      (status = 'reconciled_without_retry') ASC, created_at_ms DESC, job_id DESC
              LIMIT 1",
             params![loupist_id, record_id],
             |row| row.get::<_, String>(0),
@@ -3143,6 +3154,172 @@ pub fn finish_unpublished(
         },
         now_ms,
     )
+}
+
+/// How a Source chunk cut by [`CHUNKER_SPLITS`] ended after one of its calls
+/// timed out, with what the chunk held, for the stage log.
+#[derive(Debug, Clone)]
+pub(crate) struct TimedOutChunk {
+    pub job: GraphJobView,
+    #[cfg_attr(
+        not(any(debug_assertions, feature = "eval-harness")),
+        allow(
+            dead_code,
+            reason = "the stage log is read only in development and eval builds"
+        )
+    )]
+    pub split: Split,
+}
+
+/// End an attempt in which a call timed out, for a chunk cut by
+/// [`CHUNKER_SPLITS`]. The chunk is never sent again as it was: it becomes its
+/// first half, queued again with the calls it has left, and a new job for its
+/// second half follows it, funded from what the first half leaves. A chunk at
+/// the floor is left out: retired with its cause, so the chunk after it runs on
+/// its unused calls and the Source reports it. The timed-out calls stay spent.
+/// None for any other job, which ends by [`finish_unpublished`].
+pub(crate) fn settle_timed_out_chunk(
+    write: &super::KnowledgeWrite<'_>,
+    settings: &GraphProcessingSettings,
+    job_id: &str,
+    attempt_id: &str,
+    embedding_calls: u32,
+    now_ms: i64,
+) -> KnowledgeResult<Option<TimedOutChunk>> {
+    let tx = write.tx;
+    let job = active_attempt(tx, job_id, attempt_id)?;
+    let document = &job.document;
+    let (Some(binding), Some(start), Some(end)) = (
+        document.source_binding.as_ref(),
+        document.char_start,
+        document.char_end,
+    ) else {
+        return Ok(None);
+    };
+    if document.episode_kind != EPISODE_SPAN
+        || document.chunker != CHUNKER_SPLITS
+        || document.mutation_sent
+    {
+        return Ok(None);
+    }
+    let material = load_revision_span(
+        tx,
+        write.blobs,
+        &job.loupist_id,
+        &binding.source_record_id,
+        &binding.source_revision_id,
+        &binding.span_id,
+    )?;
+    let body = std::str::from_utf8(&material.bytes)
+        .map_err(|_| KnowledgeError::Invalid("graph episode body must be UTF-8"))?;
+    let chunk = Chunk {
+        body: document.body.clone(),
+        context_chars: 0,
+        chars: start..end,
+    };
+    let Some(split) = split_chunk(body, &chunk) else {
+        return Ok(None);
+    };
+    let mut parent = document.clone();
+    clear_lease(&mut parent);
+    let Some([first, second]) = split.halves.clone() else {
+        parent.reconciliation_cause = Some(ReconciliationCause::TimedOut);
+        parent.failure = Some(JobFailure {
+            kind: JobFailureKind::TimedOut,
+            at_ms: now_ms,
+        });
+        if !write_status(tx, job_id, JOB_RUNNING, JOB_RECONCILED, &parent)? {
+            return Err(KnowledgeError::Invalid(
+                "graph job attempt is no longer active",
+            ));
+        }
+        source_job_settled(tx, &job, now_ms)?;
+        return Ok(Some(TimedOutChunk {
+            job: load_job(tx, job_id)?,
+            split,
+        }));
+    };
+    let second_key = dedup_digest(&json!({
+        "splitOf": document.dedup_key,
+        "charStart": second.chars.start,
+        "charEnd": second.chars.end,
+    }))?;
+    let mut follower = parent.clone();
+    follower.episode_key = format!("ep_{}", &second_key[..16]);
+    follower.previous_episode_key = Some(parent.episode_key.clone());
+    follower.dedup_key = second_key.clone();
+    follower.extraction.max_llm_calls = 0;
+    let remaining_embeddings = parent
+        .extraction
+        .max_embedding_calls
+        .saturating_sub(embedding_calls);
+    parent.extraction.max_embedding_calls = share_budget(remaining_embeddings, 2, 0);
+    follower.extraction.max_embedding_calls = share_budget(remaining_embeddings, 2, 1);
+    follower.inference_attempted = false;
+    follower.usage_uncertain = false;
+    follower.interrupted_attempts = 0;
+    follower.host_interruptions = 0;
+    follower.unsent_attempts = 0;
+    follower.user_attempt = false;
+    follower.failure = None;
+    follower.dropped = ExtractionDrops::default();
+    follower.dropped_figures = Vec::new();
+    for (half, part) in [(&mut parent, first), (&mut follower, second)] {
+        if let Some(binding) = half.source_binding.as_mut() {
+            binding.payload_digest = sha256(part.body.as_bytes());
+        }
+        half.body = part.body;
+        half.char_start = Some(part.chars.start);
+        half.char_end = Some(part.chars.end);
+    }
+    // The first half is new input: sent again, it is not the timed-out call.
+    parent.inference_attempted = false;
+    parent.usage_uncertain = false;
+    let mut statement = tx.prepare(
+        "SELECT job_id FROM knowledge_graph_outbox
+         WHERE loupist_id = ?1 AND world_record_id = ?2
+           AND json_extract(payload_json, '$.previousEpisodeKey') = ?3",
+    )?;
+    let next: Vec<String> = statement
+        .query_map(
+            params![job.loupist_id, job.world_record_id, document.episode_key],
+            |row| row.get(0),
+        )?
+        .collect::<Result<_, _>>()?;
+    for next in next {
+        let mut later = load_job(tx, &next)?;
+        later.document.previous_episode_key = Some(follower.episode_key.clone());
+        write_status(tx, &next, &later.status, &later.status, &later.document)?;
+    }
+    let current = saved_settings(tx, &job.loupist_id)?;
+    let settings = current.as_ref().unwrap_or(settings);
+    let status = if settings.enrichment_enabled {
+        requeued(settings, &parent)
+    } else {
+        // Both halves are new input. Re-enabling may redrive these unsent jobs.
+        JOB_CANCELLED
+    };
+    let inserted = insert_job(
+        tx,
+        &job.loupist_id,
+        &job.world_record_id,
+        &job.world_revision_id,
+        &second_key,
+        job.created_at_ms,
+        &follower,
+    )?;
+    if status != JOB_QUEUED {
+        write_status(tx, &inserted.job_id, JOB_QUEUED, status, &follower)?;
+    }
+    if !write_status(tx, job_id, JOB_RUNNING, status, &parent)? {
+        return Err(KnowledgeError::Invalid(
+            "graph job attempt is no longer active",
+        ));
+    }
+    Ok(Some(TimedOutChunk {
+        job: load_job(tx, job_id)?,
+        split,
+    }))
 }
 
 /// A predecessor that will not run again may hand its unused calls to the next chunk.
@@ -4208,6 +4385,18 @@ pub(super) fn text_media_type(media_type: &str) -> bool {
         || media_type.ends_with("+json")
 }
 
+pub(super) fn is_world_source_text(bytes: &[u8]) -> bool {
+    std::str::from_utf8(bytes).is_ok_and(|body| {
+        validate_text(
+            body,
+            MAX_WORLD_SOURCE_TEXT_BYTES,
+            false,
+            "graph source text",
+        )
+        .is_ok()
+    })
+}
+
 /// Waiting work that leaves the queue when its Source is price data: queued,
 /// paused or stopped on its allowance, or ended before any paid call. Running
 /// work, and work that may have published, keep their status.
@@ -4556,7 +4745,7 @@ pub fn publish_and_complete(
         at_ms,
         usage_uncertain,
         followed,
-        false,
+        None,
     )
 }
 
@@ -4571,6 +4760,7 @@ pub(super) fn publish_host_extraction(
     at_ms: i64,
     usage_uncertain: bool,
     followed: &[crate::store::user_context::MapContextItem],
+    reading: super::world_episodes::AcceptedReading,
 ) -> KnowledgeResult<GraphJobView> {
     publish_extraction(
         write,
@@ -4582,7 +4772,7 @@ pub(super) fn publish_host_extraction(
         at_ms,
         usage_uncertain,
         followed,
-        true,
+        Some(reading),
     )
 }
 
@@ -4597,9 +4787,10 @@ fn publish_extraction(
     at_ms: i64,
     usage_uncertain: bool,
     followed: &[crate::store::user_context::MapContextItem],
-    host: bool,
+    reading: Option<super::world_episodes::AcceptedReading>,
 ) -> KnowledgeResult<GraphJobView> {
     use super::model::{SealWorld, WorldSnapshotBody};
+    let host = reading.is_some();
     if sha256(artifact_utf8.as_bytes()) != logical_digest {
         return Err(KnowledgeError::DigestMismatch);
     }
@@ -4639,7 +4830,7 @@ fn publish_extraction(
     }
     let current = super::revision::load_revision(write.tx, &job.world_revision_id)?;
     let previous: WorldSnapshotBody = serde_json::from_str(&current.payload_json)?;
-    let ((mut nodes, mut claims, mut annotations), temporal) =
+    let ((mut nodes, mut claims, mut annotations), mut temporal) =
         project_artifact(artifact_utf8, &previous.nodes, host)?;
     if !host {
         let by_id: std::collections::HashMap<_, _> = previous
@@ -4661,7 +4852,25 @@ fn publish_extraction(
     }
     // Resolution from before identifying codes were held left wrong aliases
     // and duplicate nodes; each publication repairs what it finds.
-    super::entity_codes::repair::repair_world(write.tx, &job.loupist_id, &mut nodes, &mut claims)?;
+    let merged = super::entity_codes::repair::repair_world(
+        write.tx,
+        &job.loupist_id,
+        &mut nodes,
+        &mut claims,
+    )?;
+    if let Some(temporal) = &mut temporal {
+        super::world_episodes::remap_readings(&previous, &claims, temporal, &merged)?;
+    }
+    if let Some(binding) = job.document.source_binding.as_ref().filter(|_| host) {
+        super::world_episodes::keep_unreceipted_support(
+            write.tx,
+            &job.loupist_id,
+            &job.world_record_id,
+            &binding.span_id,
+            &previous,
+            &mut claims,
+        )?;
+    }
     carry_forward_annotations(&previous, &mut annotations);
     let mut spans = evidence_spans(&claims, &annotations);
     spans.extend(
@@ -4701,6 +4910,7 @@ fn publish_extraction(
         source,
         followed,
         episode,
+        reading,
         temporal,
     )?;
     let mut document = job.document.clone();
@@ -4925,7 +5135,7 @@ fn bound_source_catalog(
     ))
 }
 
-fn source_head_for_span(
+pub(super) fn source_head_for_span(
     tx: &Transaction<'_>,
     loupist_id: &str,
     span_id: &str,
@@ -5141,6 +5351,40 @@ impl super::KnowledgeStore {
             GraphJobClaim::Acquired(job) | GraphJobClaim::Existing(job) => Ok(job),
         }
     }
+}
+
+/// e2e builds only: a Source's World job that finished and left `figures` out because
+/// their figures did not match the passage, recorded as [`note_dropped`] and
+/// [`finish_job`] record an extraction's, without a model call. It is queued and
+/// finished in one transaction, so no worker claims it in between.
+#[cfg(feature = "e2e")]
+pub(crate) fn e2e_finished_with_dropped_figures(
+    tx: &Transaction<'_>,
+    blobs: &BlobStore,
+    request: AddToWorld,
+    figures: Vec<DroppedFigure>,
+) -> KnowledgeResult<GraphJobView> {
+    let mut settings = load_settings(tx, &request.loupist_id)?;
+    settings.enrichment_enabled = true;
+    settings.paused = false;
+    for field in [&mut settings.helper_provider, &mut settings.helper_model] {
+        if field.as_deref().unwrap_or("").is_empty() {
+            *field = Some("fixture".into());
+        }
+    }
+    let at_ms = request.at_ms;
+    let job = accept_episode(tx, blobs, &settings, request)?;
+    let mut document = job.document.clone();
+    document.dropped.figure_mismatch = u32::try_from(figures.len()).unwrap_or(u32::MAX);
+    document.dropped_figures = figures.into_iter().take(MAX_DROPPED_FIGURES).collect();
+    if !write_status(tx, &job.job_id, JOB_QUEUED, JOB_COMPLETED, &document)? {
+        return Err(KnowledgeError::Invalid(
+            "the fixture World job was not queued",
+        ));
+    }
+    let job = load_job(tx, &job.job_id)?;
+    source_job_settled(tx, &job, at_ms)?;
+    Ok(job)
 }
 
 #[cfg(test)]

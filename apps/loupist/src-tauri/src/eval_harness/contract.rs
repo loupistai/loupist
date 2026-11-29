@@ -40,6 +40,7 @@ const SEED: &[&str] = &[
     "learning_allowance",
     "asset_links",
     "checks",
+    "corrections",
 ];
 const SOURCE: &[&str] = &[
     "id",
@@ -60,6 +61,8 @@ const TURN: &[&str] = &[
     "replay_price",
     "scheduled",
     "approvals",
+    "skills",
+    "deepResearch",
 ];
 const SCHEDULED: &[&str] = &[
     "kind",
@@ -227,21 +230,15 @@ mod tests {
 
     #[test]
     fn an_unknown_key_fails_by_name_unless_the_suite_marks_it_optional() {
-        let corrections = serde_json::json!({"corrections": [{"entity": "Lindenhof", "action": "add_alias", "alias": "LiMa"}]});
-        let error = load(&suite(corrections.clone(), None))
-            .err()
-            .unwrap()
-            .to_string();
+        let later = serde_json::json!({"later_key": [{"entity": "Lindenhof"}]});
+        let error = load(&suite(later.clone(), None)).err().unwrap().to_string();
         assert!(
-            error.contains("K-1") && error.contains("seed has key corrections"),
+            error.contains("K-1") && error.contains("seed has key later_key"),
             "{error}"
         );
-        let (loaded, optional) = load(&suite(
-            corrections,
-            Some(serde_json::json!(["seed.corrections"])),
-        ))
-        .unwrap();
-        assert_eq!(optional, ["seed.corrections"]);
+        let (loaded, optional) =
+            load(&suite(later, Some(serde_json::json!(["seed.later_key"])))).unwrap();
+        assert_eq!(optional, ["seed.later_key"]);
         assert_eq!(loaded.scenarios.len(), 1);
         // Judge-owned keys need no marker.
         load(&suite(serde_json::json!({}), None)).unwrap();

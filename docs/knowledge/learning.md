@@ -96,6 +96,13 @@ it from the queue. An unanswered request expires after 14 days and is removed
 the next time Bot uses a schedule tool. A research turn that has read
 third-party text cannot forward a learning request.
 
+The research receipt and Bot post show the hand-off title in the interface
+language, and Bot shows the localized follow-up question. Bot uses the source
+reply's matching receipt and the hand-off ID to verify the request boundary
+before replacing the subjects suffix with labels. When it cannot confirm the
+boundary, it shows the stored post verbatim. The request and its subjects stay
+in their original form in the conversation record and in `schedule_list`.
+
 ## What leaves the Mac
 
 The AI provider receives the program brief, permitted tools and their results,

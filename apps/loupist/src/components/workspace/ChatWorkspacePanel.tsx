@@ -31,6 +31,8 @@ import {
   EVIDENCE_TAB_ID,
   WORK_TAB_ID,
   currentEvidenceEntry,
+  fixedTabShown,
+  showEvidenceList,
   updateCurrentEvidenceEntry,
   workTab,
   workWorkspaceTab,
@@ -42,7 +44,9 @@ import {
   type EvidenceWorkspaceTab,
   type WorkspacePlacement,
 } from "../../chat/workspace";
-import type { DockKind } from "../../app/workspaceUiState";
+import { defaultWorkspaceLayout, type DockKind } from "../../app/workspaceUiState";
+import { WorkspaceSources } from "./WorkspaceSources";
+import { citationInAnswer, showCitedSentence } from "./citedSentence";
 import { WorkspaceWorkList, type BuildingWork } from "./WorkspaceWorkList";
 import { WorkVersionBar, WorkVersionMenu } from "./WorkspaceWorkVersions";
 import { evidenceProvenance } from "../../chat/evidence";
@@ -289,18 +293,17 @@ function ScopedChatWorkspacePanel({
     return -1;
   }, [activeBrowserTab, session.tabs]);
   const viewSavedPassage = savedPassageIndex < 0 ? undefined : () => {
-    onUpdateTab(EVIDENCE_TAB_ID, (tab) => tab.kind === "evidence" ? { ...tab, index: savedPassageIndex } : tab);
+    onUpdateTab(EVIDENCE_TAB_ID, (tab) => tab.kind === "evidence" ? { ...tab, index: savedPassageIndex, list: undefined } : tab);
     onSelectTab(EVIDENCE_TAB_ID);
   };
-  // The Work tab is fixed: it may be chosen before it holds an open item.
-  const workChosen = session.active_tab_id === WORK_TAB_ID;
-  // With nothing selected the panel shows the chat map, or the Evidence reader's empty state.
-  const showMap = Boolean(chatMap && (chatMap.active || (!activeTab && !workChosen)));
-  const workSelected = !showMap && workChosen;
+  // One function decides the fixed tab for the tab bar and the body; Sources is the tab of a panel with nothing chosen.
+  const fixedShown = fixedTabShown(session, Boolean(chatMap?.active));
+  const showMap = fixedShown === CHAT_MAP_TAB_ID;
+  const workSelected = fixedShown === WORK_TAB_ID;
   const work = workTab(session);
   const openWork = workSelected && work?.artifact && work.artifactThreadId ? { artifact: work.artifact, threadId: work.artifactThreadId } : undefined;
   const activeEvidenceTab: EvidenceWorkspaceTab | undefined = !showMap && activeTab?.kind === "evidence" ? activeTab : undefined;
-  const evidenceSelected = !showMap && !workSelected && (!activeTab || activeTab.kind === "evidence");
+  const evidenceSelected = fixedShown === EVIDENCE_TAB_ID;
   // Charts read best below the chat, everything else beside it (side-panel.md P7).
   const dockKind: DockKind = openWork?.artifact.kind === "chart" ? "chart" : "reading";
   // Only a change of kind while the panel is in use re-docks: the placement restored at start-up
@@ -313,7 +316,29 @@ function ScopedChatWorkspacePanel({
     if (previous !== null && previous !== dockKind) onDockKind?.(dockKind);
   // eslint-disable-next-line react-hooks/exhaustive-deps -- `onDockKind` is the parent's inline callback; this runs when the content kind changes.
   }, [dockKind, open, overlay]);
-  const evidenceEntryShown = currentEvidenceEntry(activeEvidenceTab);
+  const evidenceEntryCurrent = currentEvidenceEntry(activeEvidenceTab);
+  // "All sources" shows the index and keeps the current entry for its mark and the way back.
+  const evidenceEntryShown = activeEvidenceTab?.list ? undefined : evidenceEntryCurrent;
+  const currentSourceId = evidenceEntryCurrent?.kind === "evidence" ? evidenceEntryCurrent.evidence.id : undefined;
+  const allSourcesRef = useRef<HTMLButtonElement>(null);
+  const [returnToSource, setReturnToSource] = useState(false);
+  const sourceReturned = useCallback(() => setReturnToSource(false), []);
+  // "Show in answer" is offered only while a citation of the shown source is in the conversation on screen.
+  const shownSourceId = evidenceEntryShown?.kind === "evidence" ? evidenceEntryShown.evidence.id : undefined;
+  const [citedInAnswer, setCitedInAnswer] = useState(false);
+  useEffect(() => { setCitedInAnswer(Boolean(open && shownSourceId && citationInAnswer(shownSourceId))); }, [open, shownSourceId, workMessages]);
+  const skipExpandFocusRef = useRef(false);
+  const showInAnswer = () => {
+    if (!shownSourceId) return;
+    if (!overlay && !expanded) { showCitedSentence(shownSourceId, i18n.language); return; }
+    // The sheet or expanded column covers the conversation and holds it inert: leave it first, then mark.
+    if (overlay) onClose();
+    else {
+      skipExpandFocusRef.current = true;
+      setExpanded(false);
+    }
+    window.setTimeout(() => showCitedSentence(shownSourceId, i18n.language), 0);
+  };
   const moveEvidence = (delta: -1 | 1) => {
     if (!activeEvidenceTab) return;
     const target = activeEvidenceTab.index + delta;
@@ -340,7 +365,7 @@ function ScopedChatWorkspacePanel({
     open,
     session,
     activeTab: activeBrowserTab,
-    menuOpen,
+    menuOpen: menuOpen || actionsMenuOpen,
     placement,
     width: renderedWidth,
     height: renderedHeight,
@@ -349,7 +374,7 @@ function ScopedChatWorkspacePanel({
   });
 
   useLayoutEffect(() => {
-    if (!open || overlay) return;
+    if (!open) return;
     const stage = panelRef.current?.closest<HTMLElement>(".app-stage");
     if (!stage) return;
     const fitPanel = () => {
@@ -363,7 +388,9 @@ function ScopedChatWorkspacePanel({
     const observer = new ResizeObserver(fitPanel);
     observer.observe(stage);
     return () => observer.disconnect();
-  }, [open, overlay]);
+  }, [open]);
+  // Under 840px of stage the sheet covers the conversation, so Close says where it leads.
+  const coversStage = overlay && stageSize.width > 0 && stageSize.width < 840;
 
   useEffect(() => {
     if (!open) return;
@@ -381,7 +408,9 @@ function ScopedChatWorkspacePanel({
   // "Back to chat" and Expand as the column opens and closes.
   useEffect(() => {
     if (!expanded) {
-      if (wasExpanded.current) focusForKeyboard(expandButtonRef.current);
+      const skipFocus = skipExpandFocusRef.current;
+      skipExpandFocusRef.current = false;
+      if (wasExpanded.current && !skipFocus) focusForKeyboard(expandButtonRef.current);
       wasExpanded.current = false;
       return;
     }
@@ -524,13 +553,15 @@ function ScopedChatWorkspacePanel({
       aria-labelledby={workspaceTabButtonId(EVIDENCE_TAB_ID)}
     >
       {evidenceEntryShown && activeEvidenceTab ? <div className="workspace-status">
+        <Button ref={allSourcesRef} type="button" variant="ghost" size="sm" data-all-sources onClick={() => { setReturnToSource(true); onUpdateTab(EVIDENCE_TAB_ID, (tab) => tab.kind === "evidence" ? showEvidenceList(tab) : tab); }}><ChevronLeftIcon aria-hidden="true" />{t("sidePanel.sources.all")}</Button>
         <Button type="button" variant="ghost" size="icon-sm" aria-label={t("workspaceEvidence.back")} title={t("workspaceEvidence.back")} disabled={activeEvidenceTab.index <= 0} onClick={() => moveEvidence(-1)}><ChevronLeftIcon /></Button>
         <Button type="button" variant="ghost" size="icon-sm" aria-label={t("workspaceEvidence.forward")} title={t("workspaceEvidence.forward")} disabled={activeEvidenceTab.index >= activeEvidenceTab.entries.length - 1} onClick={() => moveEvidence(1)}><ChevronRightIcon /></Button>
         <span className="workspace-status-text">{evidenceStatus(evidenceEntryShown, loupistName)}</span>
+        {citedInAnswer ? <Button type="button" variant="ghost" size="sm" className="workspace-status-action" data-show-in-answer onClick={showInAnswer}>{t("sidePanel.sources.showInAnswer")}</Button> : null}
         {evidenceEntryShown.kind === "evidence" ? <LivePageButton evidence={evidenceEntryShown.evidence} /> : null}
       </div> : null}
       <div className="workspace-tab-body">
-      {!evidenceEntryShown ? <div className="artifact-empty workspace-empty"><p>{t("chatWorkspacePanel.evidenceEmpty")}</p></div>
+      {!evidenceEntryShown ? <WorkspaceSources messages={workMessages ?? []} loupistId={loupistId} currentEvidenceId={currentSourceId} focusCurrent={returnToSource} onFocused={sourceReturned} />
       : evidenceEntryShown.kind === "evidence" ? <WorkspaceEvidence key={evidenceEntryShown.key} evidence={evidenceEntryShown.evidence} step={evidenceEntryShown.step} onRevealStep={onRevealProgress} />
       : <WorkspaceKnowledgeReader key={`${loupistId}:${evidenceEntryShown.key}`} bridge={bridge} location={evidenceEntryShown.location} sourceOpen={evidenceEntryShown.sourceOpen} onOpen={onOpenKnowledge} onOpenPage={onOpenKnowledgePage} onAsk={onAskKnowledge} onOpenLink={onOpenLink}
         onPatch={(location) => onUpdateTab(EVIDENCE_TAB_ID, (tab) => tab.kind === "evidence" ? updateCurrentEvidenceEntry(tab, (entry) => entry.kind === "knowledge" && entry.key === evidenceEntryShown.key ? { ...entry, location } : entry) : tab)} />}
@@ -644,6 +675,7 @@ function ScopedChatWorkspacePanel({
         data-open-revision={openWork ? String(openWork.artifact.revision) : undefined}
         data-expanded={expanded || undefined}
         data-resizing={resizing || undefined}
+        data-covers-stage={coversStage || undefined}
         style={
           {
             "--artifact-panel-width": `${renderedWidth}px`,
@@ -671,8 +703,14 @@ function ScopedChatWorkspacePanel({
           aria-valuemax={resizeBounds.max}
           aria-valuenow={placement === "side" ? renderedWidth : renderedHeight}
           tabIndex={0}
+          title={t("sidePanel.resetWidth")}
           onPointerDown={startResize}
           onKeyDown={resizeWithKeyboard}
+          onDoubleClick={() => {
+            const initial = defaultWorkspaceLayout();
+            if (placement === "side") onWidthChange(Math.min(initial.width, sideBounds.max));
+            else onHeightChange(Math.min(initial.height, bottomBounds.max));
+          }}
         />
         <WorkspaceTabBar
           session={session}
@@ -690,7 +728,9 @@ function ScopedChatWorkspacePanel({
               <DropdownMenuItem onSelect={() => onPlacementToggle(placement === "side" ? "bottom" : "side", dockKind)}>{placement === "side" ? <PanelBottomIcon aria-hidden="true" /> : <PanelRightIcon aria-hidden="true" />}{t(placement === "side" ? "chatWorkspacePanel.dockBottom" : "chatWorkspacePanel.dockSide")}</DropdownMenuItem>
               {onPinPlacement ? <><DropdownMenuSeparator /><DropdownMenuCheckboxItem checked={placementPinned} onCheckedChange={(checked) => onPinPlacement(checked === true)}>{t(placement === "side" ? "chatWorkspacePanel.alwaysDockSide" : "chatWorkspacePanel.alwaysDockBottom")}</DropdownMenuCheckboxItem></> : null}
             </DropdownMenuContent>
-          </DropdownMenu>}<Button ref={activeLayoutButtonRef} type="button" variant="ghost" size="icon-sm" data-workspace-close aria-label={t("chatWorkspacePanel.closePanel")} title={t("chatWorkspacePanel.closePanel")} onClick={onClose}><XIcon aria-hidden="true" /></Button></>}
+          </DropdownMenu>}{coversStage
+            ? <Button ref={activeLayoutButtonRef} type="button" variant="ghost" size="sm" data-workspace-close data-back-to-chat onClick={onClose}><ArrowLeftIcon aria-hidden="true" />{t("chatWorkspacePanel.backToChat")}</Button>
+            : <Button ref={activeLayoutButtonRef} type="button" variant="ghost" size="icon-sm" data-workspace-close aria-label={t("chatWorkspacePanel.closePanel")} title={t("chatWorkspacePanel.closePanel")} onClick={onClose}><XIcon aria-hidden="true" /></Button>}</>}
         />
         {expanded ? <div className="workspace-expanded-bar">
           <Button ref={backToChatRef} type="button" variant="ghost" onClick={() => setExpanded(false)}><ArrowLeftIcon aria-hidden="true" />{t("chatWorkspacePanel.backToChat")}</Button>

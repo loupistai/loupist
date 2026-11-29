@@ -250,8 +250,58 @@ File selection uses typed `pickFile { title, filters }` intent mapped to Rust
 preference/catalog foundation and its coverage are described in
 [Localization foundation](../dev/ui-qa.md#localization-foundation).
 
+## Deep research
+
+Deep research is a mode of the next message, like a Skill. "Deep research" in the + menu and the Deep research
+entry in the `/` Skill list (listed even before anything is typed) add the `deep-research` Skill's chip. Both read
+one decision (`deepResearchAvailability`): without an AI account the entry stays, disabled, with "Connect an AI
+account to use deep research." under its label. The chip "Deep research · up to 30 min" sits in the mode row. Its
+label opens a menu of 15, 30 and 60 minutes, and × returns the message to an ordinary reply. The label stays one
+line. At the minimum window, and when a localized name is longer than the row, the name ellipsizes and the
+duration, the menu and × stay visible, so the limit does not wrap over the message. The chip starts at
+Settings › Chat defaults "Deep research time limit" (`chat.deep_research_minutes`, one of 15, 30, 60; absent or
+any other value reads as 30).
+
+The chip sends the Skill's `$deep-research` mention, and `deepResearchRequest` adds the request field
+`deep_research {minutes}` exactly when the sent text selects the Skill; a message without the mention carries no
+field. While a reply runs, a deep research message waits in the queue, never as guidance.
+
+While the reply runs, the session header shows elapsed time against the limit ("12:04 of 30 min") from the
+stream's `turn_budget {started_at_ms, limit_ms}`, a thin meter, the reply's current step and Stop. Past the limit
+it reads "Time is up · finishing with what it found" until the host ends the reply. The plan question offers Open
+the plan once the reply has written `outputs/<slug>/plan.md`; it opens the file in the side panel.
+
+A settled reply with a stored `deep {limitMs, outcome}` gets one row under its footer, and a reply without it gets
+none (`deepAfter` decides each row). After a timed research reply completes, the session registry reads its stored
+outcome by message ID and applies it to that reply in the live Chat, even if the user has opened another Chat or
+started a follow-up. While any reply runs the row offers nothing.
+
+| Outcome | Status line | Actions |
+| --- | --- | --- |
+| `finished` | Deep research finished. | The report card (the reply's last Markdown document, moved out of the outputs row), Keep learning about this, Open the plan |
+| `limit` | Deep research reached its {n}-minute limit. | Continue (up to {n} more minutes), Open the plan |
+| `stopped` | Deep research was stopped. | Continue (up to {n} more minutes), Open the plan |
+| `failed` | Deep research didn't finish. | Continue (up to {n} more minutes), Open the plan |
+
+Continue shows on the session's last reply only and calls `chat_deep_research_continue`, which composes the message,
+selects the Skill and keeps the reply's limit and as-of date; the composer sends only its model, level, run options
+and Memory choice. Without an AI account it stays visible, disabled, with the reason under it. Keep learning about
+this asks Bot through the Learn requests path, as Learn about this does, and is disabled with the same reasons (no
+AI account, Memory off). Its request (`keepLearningRequest`) is the lead sentence, the question that started the
+research (the user message before the first of its Continues, without the mention, at most 600 characters) and the
+report's title. Nobody parses the plan, so its subjects and open questions are not in the request yet.
+
+Native selectors, in the order of the journey: `[data-deep-research-item]` (+ menu) or
+`[data-deep-research-skill]` (`/` list), `[data-deep-research-chip]`, `[data-deep-research-minutes]`,
+`[data-deep-research-option="15|30|60"]`, `[data-deep-research-remove]`, the plan question's
+`[data-deep-research-plan]`, `[data-deep-research-header]` with `[data-deep-research-clock]` and
+`[data-deep-research-stop]`, then `[data-deep-research-after][data-outcome]` with
+`[data-deep-research-continue]`, `[data-deep-research-report]` and `[data-deep-research-keep-learning]`, and
+Settings' `[data-deep-research-default="15|30|60"]`.
+
 ## Code
 
+- Deep research: `src/components/chat/deepResearch.ts`, `src/components/chat/DeepResearchControls.tsx`
 - Chat progress: `src-tauri/src/chat/progress.rs`, `src/chat/progressLabels.ts`, `src/chat/chartBlocks.ts`, `src/chat/turnView.ts`, `src/components/chat/TurnLedger.tsx`, `src/components/chat/TurnFooter.tsx`, `src-tauri/src/commands/records.rs`
 
 ## Activity sheet

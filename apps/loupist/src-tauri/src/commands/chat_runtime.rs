@@ -1,8 +1,10 @@
 //! One Chat turn, in phases: `setup` admits the run and appends the user
 //! turn, `launch` starts the broker and Pi, `stream` runs the event loop and
 //! `finalize` (with `completion`) settles Pi and records the terminal reply.
+mod answer;
 mod completion;
 mod controls;
+pub(crate) mod deep_research;
 mod finalize;
 mod launch;
 mod model_gone;
@@ -76,7 +78,8 @@ use super::{
     types::{
         memory_ref_dto, ChatControlModeDto, ChatControlReceiptDto, ChatControlRequestDto,
         ChatPerformanceDto, ChatRunPhase, ChatSendRequest, ChatSessionCacheStatusDto,
-        ChatStreamEvent, ChatWatchRequest, ChatWatchSnapshot, RunStarted,
+        ChatStreamEvent, ChatWatchRequest, ChatWatchSnapshot, InteractiveChatSendRequest,
+        RunStarted,
     },
     MAX_CHAT_OUTPUT_BYTES, MAX_PROMPT_BYTES,
 };
@@ -127,6 +130,7 @@ pub(crate) struct ChatEventSink {
     /// Provider status (W17): each terminal outcome on the run's credential.
     provider_outcome: Option<Arc<ProviderOutcomeCallback>>,
     replaced_model: Arc<std::sync::Mutex<Option<String>>>,
+    deep_research: Arc<std::sync::Mutex<Option<crate::domain::DeepResearchTurn>>>,
 }
 
 type ProviderOutcomeCallback =
@@ -157,6 +161,7 @@ impl ChatEventSink {
             assistant_usage: Arc::default(),
             provider_outcome: None,
             replaced_model: Arc::default(),
+            deep_research: Arc::default(),
         }
     }
 
@@ -429,6 +434,24 @@ impl ChatEventSink {
             .clone()
     }
 
+    fn set_deep_research(&self, turn: crate::domain::DeepResearchTurn) {
+        *self
+            .deep_research
+            .lock()
+            .unwrap_or_else(|error| error.into_inner()) = Some(turn);
+    }
+
+    /// A deep research reply's stored `deep`, settled by the status it is written with.
+    fn deep_research(
+        &self,
+        status: crate::domain::ChatMessageStatus,
+    ) -> Option<crate::domain::ChatDeepResearch> {
+        self.deep_research
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+            .map(|turn| turn.settle(status))
+    }
+
     fn schedule_receipts(&self) -> Vec<crate::scheduled_tasks::types::ScheduleReceipt> {
         self.schedules
             .lock()
@@ -650,7 +673,7 @@ pub async fn chat_steer(
 
 #[tauri::command(rename_all = "snake_case")]
 pub async fn chat_send(
-    request: ChatSendRequest,
+    request: InteractiveChatSendRequest,
     on_event: Channel<ChatStreamEvent>,
     state: State<'_, AppState>,
 ) -> Result<RunStarted, CommandError> {
@@ -700,6 +723,10 @@ pub(crate) struct ChatAdmission {
     pub(crate) untrusted_text: bool,
     /// The scheduled run this turn is; its request is then the task's, not the user's.
     pub(crate) scheduled: Option<crate::domain::ScheduledTurn>,
+    /// A fixture run's recorded start is historical. Its budget still ticks
+    /// from the scheduler's actual admission.
+    #[cfg(feature = "eval-harness")]
+    pub(crate) eval_scheduled_admitted: Option<tokio::time::Instant>,
     /// For a custom scheduled run, how its task's last finished run ended.
     pub(crate) previous_run: Option<crate::scheduled_tasks::types::PreviousRun>,
     pub(crate) trigger: Option<crate::commands::triggers::TriggerContext>,
@@ -737,6 +764,8 @@ impl ChatAdmission {
             controls,
             untrusted_text: false,
             scheduled: None,
+            #[cfg(feature = "eval-harness")]
+            eval_scheduled_admitted: None,
             previous_run: None,
             trigger: None,
             scheduled_followed_ids: None,
@@ -775,11 +804,13 @@ impl ChatStartError {
 /// One execution path for interactive and scheduled Chat turns. The sink owns
 /// presentation delivery; admission, persistence and tool authority stay here.
 pub(crate) async fn send_chat(
-    request: ChatSendRequest,
+    request: impl Into<InteractiveChatSendRequest>,
     on_event: ChatEventSink,
     state: &AppState,
     admission: Option<ChatAdmission>,
 ) -> Result<RunStarted, CommandError> {
+    let request = request.into();
+    let turn = &request.turn;
     let on_event = on_event.with_provider_outcome({
         let state = state.clone();
         move |model, failure| crate::providers::status::record_chat_outcome(&state, model, failure)
@@ -787,10 +818,10 @@ pub(crate) async fn send_chat(
     // Sources this turn saves reach the Map before an older backlog.
     state
         .graph
-        .note_attention(&request.loupist_id, &request.thread_id);
+        .note_attention(&turn.loupist_id, &turn.thread_id);
     let mut record =
-        crate::runs::log::RunLog::new("chat", &request.loupist_id, &request.run_id, now_ms());
-    record.chat_id = Some(request.thread_id.clone());
+        crate::runs::log::RunLog::new("chat", &turn.loupist_id, &turn.run_id, now_ms());
+    record.chat_id = Some(turn.thread_id.clone());
     let (surface, task_id) = chat_usage_surface(
         admission
             .as_ref()
@@ -798,8 +829,8 @@ pub(crate) async fn send_chat(
         admission
             .as_ref()
             .is_some_and(|admission| admission.handoff.is_some()),
-        &request.loupist_id,
-        &request.thread_id,
+        &turn.loupist_id,
+        &turn.thread_id,
     );
     record.surface = Some(surface);
     record.task_id = task_id;
@@ -855,7 +886,7 @@ fn chat_usage_surface(
 /// failure there settles before this command returns; stream and finalize run
 /// on a spawned task that owns the live turn until its reply is terminal.
 async fn send_chat_inner(
-    request: ChatSendRequest,
+    request: InteractiveChatSendRequest,
     on_event: ChatEventSink,
     state: &AppState,
     admission: Option<ChatAdmission>,
@@ -942,10 +973,9 @@ pub struct ChatRetryReceipt {
     as_of: Option<String>,
 }
 
-/// Drops the latest failed or stopped reply and its original user request,
-/// preserving accepted steers, then clears the derived Pi cache. The caller
-/// sends the returned prompt again. Workspace files already written by that
-/// turn stay. Pins are not stored on the message.
+/// Legacy direct retry. Interactive Chat queues the expected exchange on
+/// `chat_send` so its new request commits with the removal. This command
+/// preserves steers and workspace files and clears the derived Pi cache.
 #[tauri::command(async, rename_all = "snake_case")]
 pub fn chat_retry_last(
     request: ChatRetryRequest,
@@ -1031,7 +1061,8 @@ fn classify_turn_failure(error: &CommandError, fallback: ChatFailureKind) -> Cha
         reason if reason.starts_with("Pi stopped before the turn settled") => {
             ChatFailureKind::PiExited
         }
-        "Pi did not emit provider body progress"
+        crate::pi::provider_failure::TIMEOUT
+        | "Pi did not emit provider body progress"
         | "Pi did not finish pre-body compaction"
         | "Pi stopped responding while waiting for the model"
         | CHAT_TOOL_SILENCE_FAILURE

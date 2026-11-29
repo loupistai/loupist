@@ -229,12 +229,16 @@ async fn remounted_root_concurrent_readers_observe_the_recovered_binding() {
             let barrier = barrier.clone();
             std::thread::spawn(move || {
                 barrier.wait();
-                store.get_loupist(&id).unwrap().unwrap()
+                crate::knowledge::count_folder_validations(|| {
+                    store.get_loupist(&id).unwrap().unwrap()
+                })
             })
         })
         .collect();
+    let mut validations = 0;
     for reader in readers {
-        let profile = reader.join().unwrap();
+        let (profile, reads) = reader.join().unwrap();
+        validations += reads;
         assert_eq!(
             profile.root_filesystem_identity,
             current.root_filesystem_identity
@@ -244,6 +248,149 @@ async fn remounted_root_concurrent_readers_observe_the_recovered_binding() {
             current.runtime_filesystem_identity
         );
     }
+    assert_eq!(validations, 1);
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn remount_failure_is_cached_until_an_explicit_reconnect_attempt() {
+    let (temp, root, mut current, recorded) = remounted_root_fixture().await;
+    let database = folder_database(&root);
+    let db = rusqlite::Connection::open(&database).unwrap();
+    db.execute_batch(
+        "CREATE TRIGGER fail_recovery AFTER UPDATE ON loupist_profiles BEGIN
+             INSERT INTO knowledge_research_records(research_id,loupist_id,body_json,record_digest,created_at_ms)
+             VALUES('invalid',NEW.id,'{}','bad-digest',1); END;",
+    )
+    .unwrap();
+    let state = AppState::for_folder_test(temp.path().join("app"));
+    let (listed, validations) =
+        crate::knowledge::count_folder_validations(|| state.store.list_loupists().unwrap());
+    assert_eq!(listed.as_slice(), std::slice::from_ref(&recorded));
+    assert_eq!(validations, 1);
+
+    // Repair the trigger without changing the directory identities. Reads
+    // must use the negative cache until the user takes explicit action.
+    db.execute_batch("DROP TRIGGER fail_recovery").unwrap();
+    drop(db);
+    let (_, validations) = crate::knowledge::count_folder_validations(|| {
+        assert_eq!(
+            state.store.get_loupist(&recorded.id).unwrap().unwrap(),
+            recorded
+        );
+        assert_eq!(
+            state.store.list_loupists().unwrap().as_slice(),
+            std::slice::from_ref(&recorded)
+        );
+    });
+    assert_eq!(validations, 0);
+
+    // Even a reconnect that still encounters a transient lock allows a new
+    // attempt when the folder is available again.
+    current.updated_at_ms = recorded.updated_at_ms + 1;
+    let lock = crate::app::AppInstanceLock::acquire(&root.join(".loupist")).unwrap();
+    assert!(state
+        .store
+        .reconnect_loupist_workspace(&recorded, &current)
+        .is_err());
+    drop(lock);
+    let (recovered, validations) = crate::knowledge::count_folder_validations(|| {
+        state.store.get_loupist(&recorded.id).unwrap().unwrap()
+    });
+    assert_eq!(recovered, current);
+    assert_eq!(validations, 1);
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn creating_a_folder_loupist_does_not_recover_another_registration() {
+    let (temp, _, mut new, recorded) = remounted_root_fixture().await;
+    let root = temp.path().join("new-workspace");
+    fs::create_dir(&root).unwrap();
+    let workspace =
+        crate::fs::loupist_root::BoundLoupistRoot::open_unbound(root.canonicalize().unwrap())
+            .unwrap();
+    new.id = "fixture-new-loupist".into();
+    new.workspace_root = workspace.path().to_str().unwrap().into();
+    new.root_filesystem_identity = workspace.identity();
+    new.runtime_filesystem_identity = None;
+    let state = AppState::for_folder_test(temp.path().join("app"));
+    let (created, validations) =
+        crate::knowledge::count_folder_validations(|| state.store.create_loupist(&new));
+    created.unwrap();
+    assert_eq!(validations, 0);
+    assert_eq!(
+        state.store.get_loupist_recorded(&recorded.id).unwrap(),
+        Some(recorded)
+    );
+    assert_eq!(
+        state.store.get_loupist_recorded(&new.id).unwrap(),
+        Some(new)
+    );
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn remount_still_rejects_an_inconsistent_ordinary_sqlite_index() {
+    let (temp, root, _, recorded) = remounted_root_fixture().await;
+    let db = rusqlite::Connection::open(folder_database(&root)).unwrap();
+    db.execute_batch(
+        "CREATE TABLE probe(data TEXT);
+         INSERT INTO probe VALUES ('lower');
+         CREATE INDEX probe_index ON probe(data);
+         PRAGMA writable_schema=ON;
+         UPDATE sqlite_schema SET sql='CREATE INDEX probe_index ON probe(upper(data))'
+          WHERE name='probe_index';
+         PRAGMA writable_schema=OFF;",
+    )
+    .unwrap();
+    drop(db);
+    let state = AppState::for_folder_test(temp.path().join("app"));
+    assert_eq!(
+        state.store.get_loupist(&recorded.id).unwrap().unwrap(),
+        recorded
+    );
+    assert_recorded_identity(&temp.path().join("app/catalog.sqlite3"), &recorded);
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn remount_recovers_knowledge_twelve_before_the_regular_folder_upgrade() {
+    let (temp, root, mut current, recorded) = remounted_root_fixture().await;
+    let path = folder_database(&root);
+    let db = rusqlite::Connection::open(&path).unwrap();
+    db.execute_batch(
+        "DROP TABLE knowledge_world_reading_facts;
+         ALTER TABLE knowledge_world_episodes DROP COLUMN projection_at_ms;
+         UPDATE knowledge_schema SET version=12;
+         INSERT INTO knowledge_world_episodes(episode_id,loupist_id,world_record_id,job_id,
+           sealed_revision_id,source_record_id,source_revision_id,span_id,changes_json,backfilled,created_at_ms)
+         SELECT 'old-episode',id,'world','job','seal','source','revision','span','{}',1,1
+         FROM loupist_profiles;",
+    )
+    .unwrap();
+    drop(db);
+    let state = AppState::for_folder_test(temp.path().join("app"));
+    current.updated_at_ms = recorded.updated_at_ms + 1;
+    let (recovered, validations) = crate::knowledge::count_folder_validations(|| {
+        state.store.get_loupist(&recorded.id).unwrap().unwrap()
+    });
+    assert_eq!(recovered, current);
+    assert_eq!(validations, 1);
+    assert_eq!(folder_versions(&root).1, 12);
+    assert!(upgrade_backups(&root).is_empty());
+    let connection = state.store.lock_loupist(&recorded.id).unwrap();
+    let saved: Option<i64> = connection
+        .query_row(
+            "SELECT projection_at_ms FROM knowledge_world_episodes WHERE episode_id='old-episode'",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(saved, None);
+    drop(connection);
+    assert_eq!(folder_versions(&root), CURRENT_VERSIONS);
+    assert_eq!(upgrade_backups(&root).len(), 1);
 }
 
 #[cfg(unix)]
@@ -1579,6 +1726,79 @@ async fn a_baseline_folder_is_validated_read_only_and_upgraded_when_imported() {
     assert_eq!(folder_versions(&root), CURRENT_VERSIONS);
     assert_eq!(upgrade_backups(&root).len(), 1);
     assert!(state.store.get_chat(&chat.id).unwrap().is_some());
+}
+
+#[tokio::test]
+async fn knowledge_twelve_folder_is_admitted_read_only_and_preserved_in_upgrade_backup() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().join("research");
+    fs::create_dir(&root).unwrap();
+    let state = AppState::for_folder_test(temp.path().join("app"));
+    let loupist = create_folder_loupist(&state, &root).await.unwrap();
+    delete_loupist_inner(&state, &loupist.id).await.unwrap();
+    let path = folder_database(&root);
+    rusqlite::Connection::open(&path).unwrap().execute_batch(
+        "DROP TABLE knowledge_world_reading_facts;
+         ALTER TABLE knowledge_world_episodes DROP COLUMN projection_at_ms;
+         UPDATE knowledge_schema SET version=12;
+         WITH RECURSIVE history(n) AS (
+             VALUES(1) UNION ALL SELECT n+1 FROM history WHERE n<4096)
+         INSERT INTO knowledge_world_episodes(episode_id,loupist_id,world_record_id,job_id,
+           sealed_revision_id,source_record_id,source_revision_id,span_id,changes_json,backfilled,created_at_ms)
+         SELECT 'old-'||n,id,'world','job-'||n,'seal-'||n,'source','revision','span','{}',1,n
+         FROM loupist_profiles CROSS JOIN history"
+    ).unwrap();
+    let bytes = fs::read(&path).unwrap();
+    let workspace =
+        crate::fs::loupist_root::BoundLoupistRoot::open_unbound(root.canonicalize().unwrap())
+            .unwrap();
+    assert_eq!(
+        state.store.folder_profile(&workspace).unwrap().unwrap().id,
+        loupist.id
+    );
+    assert_eq!(fs::read(&path).unwrap(), bytes);
+    assert!(upgrade_backups(&root).is_empty());
+    let started = std::time::Instant::now();
+    assert_eq!(
+        create_folder_loupist(&state, &root).await.unwrap().id,
+        loupist.id
+    );
+    let migration = started.elapsed();
+    assert_eq!(folder_versions(&root), CURRENT_VERSIONS);
+    let db = rusqlite::Connection::open(&path).unwrap();
+    assert_eq!(
+        db.query_row(
+            "SELECT count(*),count(projection_at_ms) FROM knowledge_world_episodes",
+            [],
+            |r| Ok((r.get::<_, i64>(0)?, r.get::<_, i64>(1)?))
+        )
+        .unwrap(),
+        (4096, 0)
+    );
+    let [backup] = upgrade_backups(&root).try_into().unwrap();
+    eprintln!(
+        "Knowledge 12 folder, 4096 episodes: {} bytes before, {} SQLite bytes after, {} bytes in backup, admission and upgrade {:.1} ms",
+        bytes.len(),
+        db.query_row("SELECT page_size * page_count FROM pragma_page_size, pragma_page_count", [], |r| r.get::<_, i64>(0)).unwrap(),
+        fs::metadata(&backup).unwrap().len(),
+        migration.as_secs_f64() * 1000.0
+    );
+    let original = rusqlite::Connection::open(backup).unwrap();
+    assert_eq!(
+        original
+            .query_row("SELECT version FROM knowledge_schema", [], |r| r
+                .get::<_, i64>(0))
+            .unwrap(),
+        12
+    );
+    assert_eq!(
+        original
+            .query_row("SELECT count(*) FROM knowledge_world_episodes", [], |r| {
+                r.get::<_, i64>(0)
+            })
+            .unwrap(),
+        4096
+    );
 }
 
 /// A folder a newer build saved is its own state, not a moved folder, and it

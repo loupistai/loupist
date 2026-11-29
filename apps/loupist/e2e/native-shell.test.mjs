@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { runInNewContext } from "node:vm";
-import { measureMapDrawProbe, measureMapProbe, openComposerModelMenu, openMapLibrary, openCustomConnections, openLoupistSwitcher, openMainTab, readVisibleMapStats, selectLoupistTemplate, switcherLoupists, waitForNoLayers, waitForRenderedButton } from "./native-shell.mjs";
+import { mapNameCount, measureMapDrawProbe, measureMapProbe, openComposerModelMenu, openMapLibrary, openCustomConnections, openLoupistSwitcher, openMainTab, readVisibleMapStats, removeUntilOnboarding, selectLoupistTemplate, switcherLoupists, waitForNoLayers, waitForRenderedButton } from "./native-shell.mjs";
 
 test("reopening the Loupist switcher activates its trigger during menu exit", async () => {
   let expanded = false;
@@ -89,6 +89,63 @@ test("reading the switcher waits for menu focus and verifies Escape dismissed it
   assert.equal(listed.id, "folder-id");
   assert.equal(listed.name, "Folder");
   assert.equal(escapeEvents, 2);
+});
+
+test("removal follows the selected Loupist when it is second in the switcher", async () => {
+  const names = new Map([["watch", "Watchlist Loupist"], ["div", "Dividend Loupist"]]);
+  let selected = "div";
+  let menuOpen = false;
+  const trigger = "[data-testid=loupist-header-identity]";
+  const menu = {
+    contains: () => true,
+    getClientRects: () => [{}],
+    dispatchEvent: () => { menuOpen = false; return false; },
+  };
+  const browser = {
+    $(selector) {
+      if (selector === "main[data-onboarding]") return {
+        isExisting: async () => !selected, isDisplayed: async () => !selected, getAttribute: async () => "1",
+      };
+      if (selector === trigger) return {
+        getAttribute: async attr => {
+          if (attr === "data-loupist-id") return selected;
+          if (attr === "aria-expanded") return String(menuOpen);
+          if (attr === "aria-haspopup") return "menu";
+        },
+        isDisplayed: async () => true,
+        click: async () => { menuOpen = true; },
+      };
+      assert.equal(selector, ".loupist-switcher-menu");
+      return { waitForExist: async () => assert.equal(menuOpen, false) };
+    },
+    execute: async (callback, selector) => {
+      if (selector === trigger) return "ready";
+      return runInNewContext(`(${callback})(selector)`, {
+        selector,
+        document: {
+          activeElement: menu,
+          querySelector: () => menuOpen ? menu : null,
+          querySelectorAll: () => [...names].map(([id, name]) => ({
+            getAttribute: () => id,
+            querySelector: () => ({ textContent: name }),
+          })),
+        },
+        KeyboardEvent: class {},
+        getComputedStyle: () => ({ visibility: "visible" }),
+      });
+    },
+    waitUntil: async (condition, options) => {
+      for (let attempt = 0; attempt < 2; attempt++) if (await condition()) return true;
+      assert.fail(options.timeoutMsg);
+    },
+  };
+  const removed = [];
+  await removeUntilOnboarding(browser, async () => {
+    removed.push(selected);
+    names.delete(selected);
+    selected = names.keys().next().value;
+  });
+  assert.deepEqual(removed, ["div", "watch"]);
 });
 
 test("an Open button must be rendered and enabled in the requested card", async () => {
@@ -213,6 +270,71 @@ test("map counts come from the visible map after routing, never a retained hidde
     spans = [span("99 names · 88 relationships", { hidden: true }), span(status)];
     assert.equal(await readVisibleMapStats(browser), expected, status);
   }
+});
+
+test("map name count is null for a missing, hidden, or blank status and keeps visible text", async () => {
+  const status = ({ text = "", hidden = false, width = 200, visibility = "visible", inView = true } = {}) => ({
+    textContent: text,
+    visibility,
+    inView,
+    closest: (selector) => {
+      assert.equal(selector, "[hidden], [inert], [aria-hidden='true']");
+      return hidden ? {} : null;
+    },
+    getClientRects: () => width ? [{}] : [],
+  });
+  let nodes = [];
+  const browser = {
+    execute: async (script) => runInNewContext(`(${script})()`, {
+      document: {
+        querySelector: (selector) => {
+          assert.equal(selector, "[data-testid=map-view] [data-testid=map-stats]");
+          return nodes.find((node) => node.inView) ?? null;
+        },
+      },
+      getComputedStyle: (node) => ({ visibility: node.visibility }),
+    }),
+  };
+  const read = async (next) => {
+    nodes = next;
+    return mapNameCount(browser);
+  };
+
+  assert.equal(await read([]), null);
+  assert.equal(await read([status({ width: 0 })]), null, "an empty hidden map status is not visible status");
+  assert.equal(await read([status({ text: " \n\t " })]), null);
+  assert.equal(await read([status({ text: "35 names · 38 relationships", hidden: true })]), null);
+  assert.equal(await read([status({ text: "35 names · 38 relationships", visibility: "hidden" })]), null);
+  assert.equal(await read([status({ text: "9 names · 4 relationships", inView: false })]), null);
+
+  assert.deepEqual(await read([status({ text: "0 names · 0 relationships" })]), {
+    text: "0 names · 0 relationships",
+    names: 0,
+  });
+  assert.deepEqual(await read([status({ text: "  1,375 names · 1,588 relationships  " })]), {
+    text: "1,375 names · 1,588 relationships",
+    names: 1375,
+  });
+  assert.deepEqual(await read([status({ text: "12 of 37 in World around Sealed Hub" })]), {
+    text: "12 of 37 in World around Sealed Hub",
+    names: 37,
+  });
+  assert.deepEqual(await read([status({ text: "1 name · 0 relationships" })]), {
+    text: "1 name · 0 relationships",
+    names: null,
+  });
+  assert.deepEqual(await read([status({ text: "Continuing…" })]), {
+    text: "Continuing…",
+    names: null,
+  });
+  assert.deepEqual(await read([status({ text: "Queued 2 · Skipped 0" })]), {
+    text: "Queued 2 · Skipped 0",
+    names: null,
+  });
+  assert.deepEqual(await read([status({ text: "Re-read 2 sources" })]), {
+    text: "Re-read 2 sources",
+    names: null,
+  });
 });
 
 const origin = "http://127.0.0.1:1430";

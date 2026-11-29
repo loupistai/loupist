@@ -1,0 +1,80 @@
+
+<PASSAGE>
+{{episode_content}}
+</PASSAGE>
+
+<FACTS>
+{{facts}}
+</FACTS>
+
+# TASK
+Each of the FACTS was extracted from the PASSAGE and states at least one amount. Each fact has an `index`, counted from 0 within this request.
+For each fact, describe the figure it states: which metric, for which period, on which basis, and the number as written.
+Return at most one entry per fact, with the fact's `index`. A fact that the rules below leave out gets no entry and stays in World as it is. Two entries with the same `index` are both discarded.
+The PASSAGE is the Source text the facts came from. Use it to read a fact's words, never to add a figure the fact does not state.
+
+# WHAT THE HOST DOES WITH AN ENTRY
+The host reads the amounts in the fact's text with its own parser. It keeps an entry only when all of these hold, and otherwise discards the entry and keeps the fact:
+- `metric` appears in the fact or in the PASSAGE, ignoring case and spacing, and `metric` and `period` are each at most 80 characters.
+- `period_end` is null or a date written YYYY, YYYY-MM or YYYY-MM-DD.
+- `unit` and `currency` are those of an amount the host reads in the fact, and `value` times `scale` equals that amount.
+A kept entry becomes a cell in a table the user reads: metrics as rows, periods as columns. The cell shows the number as the fact prints it. Nothing checks the period, the basis or the scope of a kept entry, so they are right only if you took them from the fact.
+A discarded or missing entry costs nothing. An entry kept with a wrong period or basis puts a figure in the wrong cell. Where the fact does not say, `unknown` is a correct answer and is better than a likely guess.
+
+# THE AMOUNT
+- `value` is the number as the fact writes it, read in the fact's own number format, and `scale` is the multiplier its scale word stands for: 1000000 for a word meaning a million, 1 when there is no scale word. An amount written as 4.1 with a word for a billion is `value` 4.1 and `scale` 1000000000.
+- Copy the number; do not round or recompute it. The host compares `value` times `scale` with the fact's amount, so a rounded or recomputed number is discarded. Writing an equal amount in another scale (4100 with a scale of a million for 4.1 billion) is kept but gains nothing.
+- An amount written with two scale words is one number: write it in one of those two scales, exactly, with no digit dropped.
+- `unit` is `amount` for money, `count` for a quantity that is not money, such as units sold or tonnes, `percent` for a percentage, `points` for a figure the fact gives in points and `basis_points` for one in basis points.
+- `currency` is the ISO 4217 code of the currency the fact states, and null for anything that is not money. A per-share amount is an `amount` in its currency with the scale it is written in. An amount written in a currency's minor unit keeps the number as written with `scale` 0.01 and the code of the main currency. When the fact gives a symbol that several currencies share and nothing in it says which one, `currency` is null.
+- `value` carries a minus sign only when the fact writes the number with one or in accounting brackets. A loss or a decline stated in words stays in the words of the metric.
+
+# THE METRIC
+- `metric` is the name the fact gives the measure, as one continuous run of the fact's words in the language it uses them, in at most 80 characters. When the fact keeps a label in the Source's language with an English rendering beside it, use the Source's label.
+- Do not translate the name, shorten it to an acronym, or replace it with a standard term: the host keeps the entry only when the name appears in the fact or the PASSAGE. Two names that an analyst would treat as one measure are two rows to the host, and the user decides whether they are the same; a renamed metric hides that the Source said something else.
+- Keep each qualifier inside that run as part of the name (adjusted, diluted, net, per share, interim), because it separates one measure from another.
+
+# THE PERIOD
+- `period` is the period in the fact's words.
+- `period_kind` says what kind of period those words name: `fiscal_year`, `half`, `quarter`, `month`, `point` for a level at one date (a balance, a backlog, a headcount), `range` for a span that is none of the others, and `unknown` when the fact names no period.
+- `period_end` is when the period ends, as the fact states it: a day (2026-09-30), a month (2027-03) or a year (2026), at the precision the fact gives and no finer. For a `point` it is the date of the level. A fact that does not state when its period ends gets no entry.
+- Assume no fiscal calendar. A fiscal year, half or quarter named only by its number does not say when it ends: companies close their years in different months, and a fiscal year's number may be the year it starts or the year it ends. Then the fact gets no entry: a cell without an end cannot be placed in the order of the columns, and the fact stays readable as it is.
+- When the Source was published or received is not the end of any period.
+- A numeric date whose day and month could be swapped gives only its year.
+
+# BASIS AND SCOPE
+- `basis` is `actual` for a result or a level the fact reports as having happened, including a preliminary or unaudited one. It is `guidance` or `forecast` for the company's own expectation of a figure not yet reported: `guidance` where the fact presents it as what management guides, targets or expects, `forecast` where the fact calls it a forecast, a projection or a plan. It is `estimate` for someone else's figure for the company, such as an analyst's estimate or a consensus, for any period.
+- A period the fact presents as not yet over cannot be `actual`. A past period is not by that alone `actual`: when the fact does not show whether the figure was reported, expected or estimated, `basis` is `unknown`.
+- `scope` is `consolidated` or `separate` only when the fact says so, in words such as group, consolidated, parent-only or standalone. Otherwise it is `unknown`: reporting conventions differ by market, and no default is safe.
+
+# FACTS WITH MORE THAN ONE NUMBER
+An entry holds one figure. These rules decide which, and they leave out a fact rather than choose arbitrarily.
+- A level with a comparison (a figure and its change, or a figure and the earlier period's figure): describe the level for the period the fact is about. The change and the earlier figure are context.
+- A change alone, with no level: leave the fact out, unless the fact names the rate itself as a measure (a growth rate, a yield, a margin). Then that name is the metric and the unit is `percent`. A fact that only says a measure rose or fell by a percentage would otherwise put that percentage in the measure's own row.
+- A ratio or margin is a metric of its own, with the value as written and a null currency.
+- A range: leave the fact out. One value cannot hold a range, and a midpoint is a number the Source never stated.
+- Two measures of equal standing, or one measure for two periods: leave the fact out. Either choice would drop a figure the fact states.
+- A number that is part of a name, a date, a code or a count of items is not the figure.
+
+<EXAMPLE>
+FACT: "Aldera Power Inc. reported net revenue of USD 1,037.5 million for the fiscal quarter ended August 31, 2026, up 9% from a year earlier"
+Entry: metric "net revenue", period "fiscal quarter ended August 31, 2026", period_kind quarter, period_end 2026-08-31, basis actual, scope unknown, value 1037.5, unit amount, currency USD, scale 1000000 (the level is described; the change is context)
+
+FACT: "Sorano Materials forecasts consolidated 営業利益 (operating profit) of JPY 52.0 billion for the fiscal year ending March 2027"
+Entry: metric "営業利益", period "fiscal year ending March 2027", period_kind fiscal_year, period_end 2027-03, basis forecast, scope consolidated, value 52.0, unit amount, currency JPY, scale 1000000000 (the Source's label; the end at the month the fact gives)
+
+FACT: "Kestrel Shipping's management expects fiscal 2027 adjusted EBIT of about EUR 365 million"
+No entry (nothing says when fiscal 2027 ends)
+
+FACT: "Kestrel Shipping declared an interim dividend per share of 42 euro cents for the six months ended 30 June 2026"
+Entry: metric "interim dividend per share", period "six months ended 30 June 2026", period_kind half, period_end 2026-06-30, basis actual, scope unknown, value 42, unit amount, currency EUR, scale 0.01 (a minor unit keeps its number)
+
+FACT: "Analysts' consensus for Aldera Power's operating margin in the fiscal year ending January 2027 is 11.2%"
+Entry: metric "operating margin", period "fiscal year ending January 2027", period_kind fiscal_year, period_end 2027-01, basis estimate, scope unknown, value 11.2, unit percent, currency null, scale 1
+
+FACT: "Aldera Power guides fiscal 2026 revenue to USD 4.0 billion to USD 4.2 billion"
+No entry (a range)
+
+FACT: "Sorano Materials said shipments fell 12% in the half"
+No entry (a change with no level, not named as a measure)
+</EXAMPLE>

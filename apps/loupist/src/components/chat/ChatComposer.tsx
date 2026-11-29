@@ -59,6 +59,11 @@ import type {
 import { cn } from "@/lib/utils";
 import { ChatModelMenu } from "./ChatModelMenu";
 import { ComposerChipTray, ComposerInlineReferenceControls } from "./ComposerChipTray";
+import { DeepResearchChip, DeepResearchMenuItem, DeepResearchTogglePill } from "./DeepResearchControls";
+import {
+  DEEP_RESEARCH_SKILL_ID, deepResearchAvailability, deepResearchChip, deepResearchMinutes, deepResearchRequest, isDeepResearchChip, selectsDeepResearch,
+  type DeepResearchAvailability, type DeepResearchMinutes, type DeepResearchRequest,
+} from "./deepResearch";
 import { useComposerInlineReferences, type InlineComposerItem } from "./useComposerInlineReferences";
 import { knowledgePinKey } from "../../knowledge/location";
 import { activeTriggerAt, ComposerAssistMenu, ComposerPromptHighlight, type ActiveTrigger, type AssistOption, type ComposerOption, type ComposerSkill } from "./ComposerAssist";
@@ -123,8 +128,11 @@ type Props = {
   modelName?: string;
   noAccount?: boolean;
   onChooseDefault: () => void;
-  onSend: (prompt: string, files: FileUIPart[], draftText?: string) => boolean | void | Promise<boolean | void>;
-  onFollowUp: (text?: string, files?: FileUIPart[], draftText?: string) => boolean | void | Promise<boolean | void>;
+  /** `deepResearch`: the message selects the deep research Skill, with the chip's limit; absent for an ordinary message. */
+  onSend: (prompt: string, files: FileUIPart[], draftText?: string, deepResearch?: DeepResearchRequest, submittedChips?: readonly ComposerChip[]) => boolean | void | Promise<boolean | void>;
+  onFollowUp: (text?: string, files?: FileUIPart[], draftText?: string, deepResearch?: DeepResearchRequest, submittedChips?: readonly ComposerChip[]) => boolean | void | Promise<boolean | void>;
+  /** Settings › Chat defaults `deep_research_minutes`: where the deep research chip starts. */
+  deepResearchDefaultMinutes?: number;
   onAbort: () => void;
   onOpenModelSettings?: () => void;
   /** Rust opens the provider's usage page from the menu's plan line. */
@@ -140,6 +148,12 @@ type Props = {
   onIncomingFilesTaken?: () => void;
   /** A layer over the conversation (the overlaying activity sheet) is open: Esc closes it before it stops a reply. */
   layerOpen?: boolean;
+  /** False while the Loupist's Skill catalog is still loading; avoids clearing a saved Deep research chip prematurely. */
+  skillsLoaded?: boolean;
+  /** Empty non-home Research session: offer a quiet Deep research toggle pill in the composer mode row. */
+  showDeepToggle?: boolean;
+  /** Configuration error that blocks submitting a message even if a model profile is selected. */
+  blockedSendReason?: string;
 };
 
 export type IncomingFiles = { id: number; files: File[] };
@@ -367,7 +381,10 @@ function ComposerAddMenu({
   readClipboardImage,
   evidenceSources,
   onAddKnowledgePin,
+  deepResearch,
 }: {
+  /** "Deep research" for the next message, or disabled with its reason; omitted when the Skill is disabled. */
+  deepResearch?: { availability: DeepResearchAvailability; onSelect: () => void };
   privateChat: boolean;
   onPrivateChatChange: (enabled: boolean) => void;
   onAttachmentError: (message: string | null) => void;
@@ -419,6 +436,10 @@ function ComposerAddMenu({
             {evidenceSources.map((source) => <PromptInputActionMenuItem key={source.key} title={source.label} onSelect={() => onAddKnowledgePin(source.pin)}>
               <LibraryIcon /><span className="composer-add-menu-label">{source.label}</span>
             </PromptInputActionMenuItem>)}
+          </> : null}
+          {deepResearch ? <>
+            <DropdownMenuSeparator />
+            <DeepResearchMenuItem availability={deepResearch.availability} onSelect={deepResearch.onSelect} />
           </> : null}
           <DropdownMenuSeparator />
           <DropdownMenuCheckboxItem className="composer-private-item" data-composer-private checked={privateChat} onCheckedChange={(checked) => onPrivateChatChange(checked === true)}>
@@ -537,6 +558,7 @@ function ComposerTile({
           variant="default"
           type={running ? "button" : "submit"}
           disabled={!running && (empty || !hasModel || submitting)}
+          data-blocked={!running && !hasModel ? "" : undefined}
           aria-disabled={running && stopping ? true : undefined}
           title={!running && !hasModel ? disabledReason : undefined}
           onMouseDown={onPreserveFocus}
@@ -606,13 +628,17 @@ export function ChatComposer({
   incomingFiles,
   onIncomingFilesTaken,
   layerOpen = false,
+  deepResearchDefaultMinutes,
+  skillsLoaded = true,
+  showDeepToggle = false,
+  blockedSendReason,
 }: Props) {
   useTranslation("chat");
   const { userSkills } = useExtensionAvailability();
   const availableSkills = useMemo(() => skills.filter(skill => visibleSkill(skill, userSkills)), [skills, userSkills]);
+  const deepSkillEnabled = availableSkills.some((skill) => skill.id === DEEP_RESEARCH_SKILL_ID);
   const [attachmentError, setAttachmentError] = useState<string | null>(null);
   const [attachmentCount, setAttachmentCount] = useState(0);
-  const hasAttachedContext = attachmentCount > 0 || knowledgePins.length > 0 || Boolean(selectedArtifact) || Boolean(asOf);
   const onFilesChange = useCallback((count: number) => {
     setAttachmentCount(count);
   }, []);
@@ -627,13 +653,29 @@ export function ChatComposer({
   const [localChips, setOwnedChips] = useState<ComposerChip[]>(() => [...(chips ?? [])]);
   // Controlled draft chips are read in the same render as pins/ranges on native restoration.
   const ownedChips = chips ?? localChips;
+  const deepChip = ownedChips.find(isDeepResearchChip);
+  const defaultDeepMinutes = deepResearchMinutes(deepResearchDefaultMinutes);
+  // The chip's limit lives in draft.chips so it survives session switches, async config load and post-send resets.
+  const deepMinutes = deepChip?.minutes !== undefined ? deepResearchMinutes(deepChip.minutes) : defaultDeepMinutes;
+  // Deep research, like files and references, makes Send queue the message rather than guide the reply.
+  const hasAttachedContext = attachmentCount > 0 || knowledgePins.length > 0 || Boolean(selectedArtifact) || Boolean(asOf) || Boolean(deepChip) || selectsDeepResearch(prompt);
   const ownedChipsRef = useRef(ownedChips);
   ownedChipsRef.current = ownedChips;
-  const updateChips = (next: ComposerChip[]) => {
+  const onChipsChangeRef = useRef(onChipsChange);
+  onChipsChangeRef.current = onChipsChange;
+  const updateChips = useCallback((next: ComposerChip[]) => {
     ownedChipsRef.current = next;
     setOwnedChips(next);
-    onChipsChange?.(next);
+    onChipsChangeRef.current?.(next);
+  }, []);
+  const setDeepMinutes = (minutes: DeepResearchMinutes) => {
+    if (!deepChip) return;
+    updateChips(ownedChipsRef.current.map((existing) => (isDeepResearchChip(existing) ? { ...existing, minutes } : existing)));
   };
+  useEffect(() => {
+    if (!skillsLoaded || deepSkillEnabled || !deepChip) return;
+    updateChips(ownedChipsRef.current.filter((existing) => !isDeepResearchChip(existing)));
+  }, [skillsLoaded, deepSkillEnabled, deepChip, updateChips]);
   const [isComposing, setIsComposing] = useState(false);
   /** The `/asof` date panel in the assist menu's frame; `trigger` restores the menu on Escape. */
   const [datePanel, setDatePanel] = useState<{ trigger: ActiveTrigger | null; initial?: string } | null>(null);
@@ -653,15 +695,21 @@ export function ChatComposer({
   const inline = useComposerInlineReferences({ prompt, onPromptChange, items: inlineItems, draft: attachmentDraft, textarea: textareaRef });
 
   const steering = useRef(false);
+  const mountedRef = useRef(true);
   const admittedTimer = useRef<number | null>(null);
   const [guidance, setGuidance] = useState<{ text: string; phase: "pending" | "admitted" } | null>(null);
-  useEffect(() => () => {
-    if (admittedTimer.current !== null) window.clearTimeout(admittedTimer.current);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      if (admittedTimer.current !== null) window.clearTimeout(admittedTimer.current);
+    };
   }, []);
   const selectedModel = models.find(
     (model) => model.id === modelSelection.model_profile_id,
   );
   const accountConnected = noAccount === undefined ? hasAiAccount({ models, providers }) : !noAccount;
+  const deepAvailability = deepResearchAvailability({ accountConnected });
   const canSetAsOf = Boolean(onAsOfChange);
   const assistOptions = useMemo<AssistOption[]>(() => {
     if (!activeTrigger) return [];
@@ -679,7 +727,15 @@ export function ChatComposer({
     }
     const memory: AssistOption[] = [];
     const otherSkills: AssistOption[] = [];
+    // Deep research is a mode, offered only when the deep-research Skill is enabled for this Loupist.
+    const deepName = t("deep.name");
+    const deepDetail = deepAvailability.available ? t("deep.menuDetail") : deepAvailability.reason;
+    const deepOption: AssistOption | null = deepSkillEnabled && rankText(query, [deepName, DEEP_RESEARCH_SKILL_ID, deepDetail]) ? {
+      id: `skill:${DEEP_RESEARCH_SKILL_ID}`, kind: "skill", name: deepName, label: deepName, detail: deepDetail,
+      group: t("chatComposer.skills"), ...(deepAvailability.available ? {} : { disabled: true }),
+    } : null;
     for (const skill of availableSkills) {
+      if (skill.id === DEEP_RESEARCH_SKILL_ID) continue;
       const bundled = skill.source === "bundled";
       const memoryIndex = bundled ? MEMORY_SKILL_IDS.indexOf(skill.id) : -1;
       if (bundled && memoryIndex < 0 && !query.trim()) continue;
@@ -693,6 +749,7 @@ export function ChatComposer({
       if (memoryIndex >= 0) memory[memoryIndex] = option;
       else otherSkills.push(option);
     }
+    if (deepOption) otherSkills.push(deepOption);
     otherSkills.sort((a, b) => rankText(query, [b.name]) - rankText(query, [a.name]) || a.name.localeCompare(b.name, i18n.language));
     const options = memory.filter(Boolean).concat(otherSkills);
     const asof: AssistOption = {
@@ -705,7 +762,7 @@ export function ChatComposer({
     }
     return options;
   // eslint-disable-next-line react-hooks/exhaustive-deps -- the interface language is the recompute trigger; `i18n` itself is not reactive.
-  }, [activeTrigger, contextOptions, availableSkills, canSetAsOf, i18n.language]);
+  }, [activeTrigger, contextOptions, availableSkills, canSetAsOf, deepAvailability.available, deepSkillEnabled, i18n.language]);
 
   useEffect(() => {
     if (activeTrigger?.symbol !== "@" || !canSearchContext) {
@@ -790,8 +847,14 @@ export function ChatComposer({
     updateChips([...ownedChips.filter((existing) => existing.key !== chip.key), chip]);
   };
 
+  /** The + menu's and the Skill list's "Deep research": the chip, at Chat defaults' limit unless it is already there. */
+  const selectDeepResearch = () => {
+    if (!deepSkillEnabled || !deepAvailability.available) return;
+    addChip(deepResearchChip(deepChip?.minutes));
+  };
+
   const selectAssist = (option: AssistOption) => {
-    if (!activeTrigger) return;
+    if (!activeTrigger || option.disabled) return;
     const insertReference = (item: InlineComposerItem) => {
       inline.insert(item, activeTrigger.start, activeTrigger.end);
       setActiveTrigger(null);
@@ -806,7 +869,8 @@ export function ChatComposer({
       const chip: ComposerChip = { key: option.id, kind: option.context?.path ? "file" : "connection", id: option.context?.path ?? option.context?.connectionId ?? option.id.replace(/^plugin:/u, ""), label: option.name };
       addChip(chip); insertReference(chipItem(chip)); return;
     }
-    if (option.kind === "skill") addChip({ key: option.id, kind: "skill", id: option.id.replace(/^skill:/u, ""), label: option.name });
+    if (option.id === `skill:${DEEP_RESEARCH_SKILL_ID}`) selectDeepResearch();
+    else if (option.kind === "skill") addChip({ key: option.id, kind: "skill", id: option.id.replace(/^skill:/u, ""), label: option.name });
     clearTrigger();
   };
 
@@ -1012,9 +1076,18 @@ export function ChatComposer({
         maxFileSize={25 * 1024 * 1024}
         validateFile={validateAttachment}
         onError={({ message }) => setAttachmentError(message)}
-        onSubmit={async ({ text, files }) => {
-          if (sendDisabledReason) return false;
-          const next = composeSubmission(text, ownedChips, inline.references);
+        captureSnapshot={(text) => {
+          const chips = [...ownedChipsRef.current];
+          const next = composeSubmission(text, chips, inline.references);
+          const deepResearch = deepSkillEnabled ? deepResearchRequest(next, deepMinutes) : undefined;
+          return { text, chips, next, deepResearch, sendDisabledReason };
+        }}
+        onSubmit={async ({ text, files, snapshot }) => {
+          const disabledReason = snapshot ? snapshot.sendDisabledReason : sendDisabledReason;
+          if (disabledReason) return false;
+          const submittedText = snapshot ? snapshot.text : text;
+          const submittedChips = snapshot ? snapshot.chips : [...ownedChipsRef.current];
+          const next = snapshot ? snapshot.next : composeSubmission(submittedText, submittedChips, inline.references);
           if (!next && files.length === 0) return false;
           if (
             files.some((file) => file.mediaType.startsWith("image/")) &&
@@ -1024,15 +1097,22 @@ export function ChatComposer({
             return false;
           }
           setAttachmentError(null);
+          const deepResearch = snapshot ? snapshot.deepResearch : (deepSkillEnabled ? deepResearchRequest(next, deepMinutes) : undefined);
+          const extraArgs: [DeepResearchRequest?, (readonly ComposerChip[])?] =
+            submittedChips.length > 0
+              ? [deepResearch, submittedChips]
+              : deepResearch ? [deepResearch] : [];
           if (isRunning) {
-            const queued = await onFollowUp(next, files, text);
+            const queued = await onFollowUp(next, files, submittedText, ...extraArgs);
             keepComposerFocus();
-            if (queued !== false) updateChips([]);
+            if (queued !== false && mountedRef.current) {
+              updateChips(ownedChipsRef.current.filter((chip) => !submittedChips.includes(chip)));
+            }
             return queued !== false;
           }
-          const sent = (await onSend(next, files, text)) !== false;
-          if (sent) {
-            updateChips([]);
+          const sent = (await onSend(next, files, submittedText, ...extraArgs)) !== false;
+          if (sent && mountedRef.current) {
+            updateChips(ownedChipsRef.current.filter((chip) => !submittedChips.includes(chip)));
             // Sent from the tile with the keyboard: the emptied message disables it, so the message takes focus back.
             const focused = document.activeElement;
             if (!focused || focused === document.body || (focused instanceof HTMLElement && focused.closest(".composer-run-actions"))) keepComposerFocus();
@@ -1060,6 +1140,7 @@ export function ChatComposer({
             readClipboardImage={readClipboardImage}
             evidenceSources={evidenceSources}
             onAddKnowledgePin={onAddKnowledgePin}
+            deepResearch={deepSkillEnabled ? { availability: deepAvailability, onSelect: selectDeepResearch } : undefined}
           />
         <PromptInputBody>
           <div
@@ -1134,11 +1215,11 @@ export function ChatComposer({
                 stopping={isStopping}
                 prompt={submission}
                 hasModel={Boolean(
-                  !sendDisabledReason && selectedModel && selectedModel.credential_source !== "missing" &&
+                  !sendDisabledReason && !blockedSendReason && selectedModel && selectedModel.credential_source !== "missing" &&
                   modelSelection.thinking_level,
                 )}
                 disabledReason={
-                  sendDisabledReason ?? (selectedModel?.credential_source === "missing"
+                  sendDisabledReason ?? blockedSendReason ?? (selectedModel?.credential_source === "missing"
                     ? t("chatComposer.connectAModelProvider")
                     : modelSelection.model_profile_id
                     ? t("chatComposer.chooseAThinkingLevel")
@@ -1158,7 +1239,10 @@ export function ChatComposer({
           <button type="button" aria-label={t("chatComposer.privateOff")} onClick={() => { onPrivateChatChange(false); keepComposerFocus(); }}><XIcon aria-hidden="true" /></button>
         </span><p className="composer-private-note">{t("chatComposer.privateStatus")}</p></div> : null}
         <ComposerChipTray
-          chips={ownedChips.filter(chip => chip.kind === "skill")}
+          chips={ownedChips.filter(chip => chip.kind === "skill" && !isDeepResearchChip(chip))}
+          lead={deepChip ? <DeepResearchChip minutes={deepMinutes} onMinutesChange={setDeepMinutes}
+            onRemove={() => { updateChips(ownedChipsRef.current.filter((existing) => !isDeepResearchChip(existing))); keepComposerFocus(); }} />
+            : showDeepToggle && deepSkillEnabled ? <DeepResearchTogglePill availability={deepAvailability} onSelect={() => { selectDeepResearch(); keepComposerFocus(); }} /> : null}
           asOf={asOf}
           onRemoveChip={(chip) => { updateChips(ownedChips.filter((existing) => existing.key !== chip.key)); keepComposerFocus(); }}
           onEditAsOf={() => setDatePanel({ trigger: null, initial: asOf })}

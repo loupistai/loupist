@@ -85,6 +85,6 @@ it("says when nothing is kept and when task usage is empty", async () => {
   api.usageSummary.mockResolvedValue(usage([]));
   render(<StandingSheet open loupistId="loupist-a" bridge={api.bridge} onClose={vi.fn()} />);
   const sheet = await screen.findByRole("dialog", { name: "Standing instructions" });
-  expect(await within(sheet).findByText("Nothing kept yet. Tell the Bot in the conversation.")).toBeVisible();
+  expect(await within(sheet).findByText("Nothing saved yet. Tell the Bot in conversation and it remembers automatically.")).toBeVisible();
   expect(await within(sheet).findByText("No task usage in the last 30 days.")).toBeVisible();
 });

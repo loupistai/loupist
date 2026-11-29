@@ -42,9 +42,9 @@
       "scheduled": "예약 작업",
       "learning": "일일 학습",
       "deep_research": "심층 리서치",
-      "world": "월드 구축",
-      "world_schema": "월드가 추적하는 것 고침",
-      "method_learning": "방법 학습"
+      "world": "월드 구성",
+      "world_schema": "월드 추적 항목 업데이트",
+      "method_learning": "분석 방법 학습"
     },
     "allowance": {
       "title": "허용량",
@@ -149,7 +149,7 @@
   },
   "agentSettings": {
     "performanceGroup": "응답 속도",
-    "performanceDescription": "빠른 응답은 API 키 사용 시 요금이 더 높을 수 있습니다.",
+    "performanceDescription": "빠른 응답을 선택하면 AI 서비스에 우선 처리를 요청합니다.",
     "diagnosticLine": "설정 파일에 문제가 있습니다 ({{line}}번째 줄) — {{message}}",
     "diagnostic": "설정 파일에 문제가 있습니다 — {{message}}",
     "unavailableThinking": "{{level}} (사용 불가)",
@@ -174,7 +174,7 @@
     "savedAppliesToNewResponses": "저장됨 · 새 응답부터 적용됩니다",
     "reload": "새로고침",
     "defaultModel": "기본 모델",
-    "storedModelUnavailable": "지금은 사용할 수 없습니다. 사용할 수 있을 때까지 채팅은 권장 모델을 씁니다.",
+    "storedModelUnavailable": "지금은 사용할 수 없습니다. 다시 연결될 때까지 권장 모델을 사용합니다.",
     "unavailableModel": "사용할 수 없는 모델",
     "reasoningLevel": "추론 수준",
     "useGlobalDefaultReasoningLevel": "전체 기본 추론 수준 사용",
@@ -207,12 +207,12 @@
     "initialRetryDelayMs": "첫 재시도 대기 시간 (ms)",
     "waitThisLongBeforeTheFirstRetry": "처음 다시 시도하기 전에 이만큼 기다립니다.",
     "maximumRetryDelayMs": "최대 재시도 대기 시간 (ms)",
-    "limitHowLongAProviderCanAskThe": "AI 서비스가 에이전트에 요청할 수 있는 최대 대기 시간을 정합니다.",
+    "limitHowLongAProviderCanAskThe": "AI 서비스가 재시도 대기를 요청할 때 기다릴 최대 시간입니다.",
     "loadingChatSettings": "대화 설정 불러오는 중…",
     "preferencesFile": "설정 파일",
     "preferencesFileDescription": "파일 위치와 외부 변경 사항 다시 불러오기",
     "openPreferencesFile": "설정 파일 열기",
-    "privateChatDefaultDescription": "새로 시작하는 대화에서 저장된 기억을 활용하고 새로 알게 된 내용을 기억합니다. 대화 내역은 그대로 남습니다."
+    "privateChatDefaultDescription": "새 대화에서 이전 내용을 자동으로 참고하고 새로 알게 된 내용을 기억합니다. 대화 기록은 항상 저장됩니다."
   },
   "modelSettingsPanel": {
     "loadModelsErrorTitle": "{{provider}} 모델을 불러오지 못했습니다",
@@ -411,11 +411,11 @@
       "chooseModel": "월드 구성 모델을 선택하십시오.",
       "modelUnavailable": "선택한 모델은 월드 구성에 쓸 수 없습니다.",
       "connectProvider": "설정에서 선택한 AI 계정을 연결하십시오.",
-      "isolationUnsupported": "이 AI 서비스는 격리된, 재시도 없는 월드 구성을 지원하지 않습니다.",
+      "isolationUnsupported": "이 AI 서비스는 백그라운드 월드 구성을 지원하지 않습니다.",
       "runtimeMissing": "모델 런타임을 사용할 수 없습니다.",
       "chooseConnectedModel": "연결된 모델 중 사용할 수 있는 모델을 선택하십시오.",
       "notConnected": "설정에서 AI 계정을 연결하십시오.",
-      "accountWaiting": "이 계정은 요청이 통과될 때까지 기다리는 중입니다. 설정 › AI 계정을 확인하십시오."
+      "accountWaiting": "이 계정은 다시 요청할 수 있을 때까지 대기 중입니다. 설정 › AI 계정을 확인하십시오."
     }
   },
   "useAppUpdate": {
@@ -454,7 +454,7 @@
     "settingsForName": "{{name}} 설정",
     "chatPreferences": "대화 기본값",
     "localWorkspace": "내 작업 폴더",
-    "rememberNewChats": "새로 시작하는 대화 기억하기",
+    "rememberNewChats": "새 대화 자동 기억",
     "workspaceCaption": "이 Loupist의 파일이 Mac에 저장되는 위치입니다.",
     "connected": "연결됨",
     "needsAttention": "확인 필요",
@@ -473,7 +473,7 @@
     "retry": "다시 시도",
     "skills": "스킬",
     "manageSkills": "스킬 관리",
-    "optionalResearchAndDocumentWorkflowsEnabledByDefault": "선택해서 사용하는 리서치 및 문서 작업 흐름이며 기본으로 켜져 있습니다. 월드, 렌즈, 저널, 시각화는 항상 사용할 수 있습니다.",
+    "optionalResearchAndDocumentWorkflowsEnabledByDefault": "기본으로 켜져 있는 선택형 리서치·문서 작업 흐름입니다. 월드, 렌즈, 저널, 시각화는 항상 사용할 수 있습니다.",
     "loadingSkills": "스킬 불러오는 중…",
     "noMatchingSkills": "검색한 스킬이 없습니다.",
     "noSkillsAvailable": "사용 가능한 스킬이 없습니다.",
@@ -525,7 +525,7 @@
     "standard": "표준",
     "fast": "빠름",
     "standardDescription": "AI 서비스의 표준 처리 등급을 사용합니다.",
-    "fastDescription": "AI 서비스의 우선 처리 등급을 요청합니다. API 키를 쓰면 비용이 더 들 수 있습니다."
+    "fastDescription": "AI 서비스의 우선 처리 등급을 요청합니다."
   },
   "bundledSkills": {
     "skill-creator": {
@@ -625,12 +625,12 @@
     "description": "Loupist별 프로필, 대화, 학습, 스킬과 연결을 한곳에서 관리합니다.",
     "settings": "설정",
     "settingsFor": "설정: {{name}}",
-    "moreFor": "{{name}} 더보기",
+    "moreFor": "{{name}} 더 보기",
     "removeEllipsis": "제거…"
   },
   "custom": {
     "addButton": "연결 추가",
-    "empty": "회사 IR 데이터 서버나 리서치 도구 같은 나만의 데이터 소스를 연결할 수 있습니다. 읽기 전용 도구만 사용할 수 있습니다.",
+    "empty": "회사 IR 서버나 리서치 도구 같은 나만의 데이터 연결을 추가할 수 있습니다. 읽기 전용 도구만 사용할 수 있습니다.",
     "loupist": "Loupist",
     "chooseLoupist": "도구 권한을 검토할 Loupist를 선택하십시오.",
     "server": "온라인 서버",
@@ -693,8 +693,8 @@
     "approvalFor": "{{tool}} 승인",
     "method": "연결 방식",
     "memory": "기억",
-    "saveToMemory": "결과를 기억에 저장",
-    "memoryCaption": "켜 두면 이 연결의 결과를 기억에 남깁니다.",
+    "saveToMemory": "결과를 자동으로 기억",
+    "memoryCaption": "켜 두면 이 연결에서 읽은 내용을 Loupist가 자동으로 기억합니다.",
     "connection": "연결",
     "enabled": "이 Loupist에서 사용",
     "signInAgain": "다시 로그인",
@@ -737,8 +737,8 @@
     "actions": {
       "sidebar": "사이드바 표시 전환",
       "printChat": "이 대화 인쇄 또는 PDF로 저장",
-      "closeWindow": "윈도우 닫기",
-      "minimize": "윈도우 최소화",
+      "closeWindow": "창 닫기",
+      "minimize": "창 최소화",
       "hideApp": "Loupist 숨기기",
       "quit": "Loupist 종료",
       "zoomIn": "확대",
@@ -761,7 +761,7 @@
     "getKey": "{{provider}}에서 키 받기",
     "keyStays": "키는 이 Mac에만 저장됩니다. 요청은 {{provider}}(으)로 바로 전달됩니다.",
     "replacesChatgpt": "이 Mac의 ChatGPT 로그인을 대신합니다. 언제든 다시 바꿀 수 있습니다.",
-    "keyRejected": "{{provider}}에서 이 키를 받지 않았습니다. 확인한 뒤 다시 시도하십시오.",
+    "keyRejected": "{{provider}}에서 이 키를 거부했습니다. 키를 확인한 뒤 다시 시도하십시오.",
     "localSearching": "이 Mac에서 모델 앱을 찾는 중…",
     "localOff": "{{engine}} 꺼져 있음",
     "localFound": "{{engine}} · 모델 {{formattedCount}}개",
@@ -783,9 +783,9 @@
     "add": "추가",
     "typeIds": "모델 ID 직접 입력",
     "testOk": "연결되었습니다. 모델 {{formattedCount}}개를 찾았습니다.",
-    "testUnreachable": "이 주소에 연결하지 못했습니다. 서버가 실행 중입니까?",
+    "testUnreachable": "이 주소에 연결하지 못했습니다. 서버가 실행 중인지 확인하십시오.",
     "testUnauthorized": "서버에 맞는 키가 필요합니다.",
-    "testTimeout": "서버 응답이 너무 늦습니다.",
+    "testTimeout": "서버 응답 시간이 초과되었습니다.",
     "testNotFound": "서버는 응답했지만 이 경로가 아닙니다. 주소 끝에 /v1을 붙여 보십시오.",
     "testNotFoundPath": "서버가 응답했지만 API 경로를 찾지 못했습니다. 주소와 통신 방식을 확인하십시오.",
     "testWrongDialect": "서버가 다른 방식으로 응답했습니다. 통신 방식을 바꿔 보십시오.",
@@ -827,32 +827,38 @@
     "chatDefault": "대화 기본 모델: {{model}}",
     "changeKey": "키 바꾸기…",
     "reconnectEllipsis": "다시 연결…",
-    "moreActions": "{{label}} 더보기"
+    "moreActions": "{{label}} 더 보기"
   },
   "notifications": {
     "osPermissions": "macOS 알림 권한",
     "openSettings": "시스템 설정 열기",
     "openFailed": "알림 설정을 열 수 없습니다.",
     "defaultTitle": "종류별 기본값",
-    "kind": { "crossedLine": "기준을 넘었을 때", "filings": "공시와 실적", "briefing": "브리핑", "other": "기타 예약 작업", "failures": "실행 실패" },
+    "kind": {
+      "crossedLine": "기준을 넘었을 때",
+      "filings": "공시와 실적",
+      "briefing": "브리핑",
+      "other": "기타 예약 작업",
+      "failures": "실행 실패"
+    },
     "now": "즉시",
     "grouped": "다음 알림에 모아 표시",
     "botOnly": "봇에만 표시",
-      "title": "알림",
-      "keywords": "방해 금지 알림 모아보기 개인정보",
-      "description": "봇이 언제 알림을 보내고 어떤 내용을 표시할지 정합니다.",
-      "quietHours": "알림 쉬는 시간",
-      "quietDescription": "쉬는 시간이 끝날 때까지 알림을 보류합니다.",
-      "start": "시작",
-      "end": "종료",
-      "dailyCap": "하루 알림 한도",
-      "details": "알림에 세부 정보 표시",
-      "detailsDescription": "작업 이름과 결과 미리보기를 표시합니다.",
-      "template": {
+    "title": "알림",
+    "keywords": "방해 금지 알림 모아보기 개인정보",
+    "description": "봇이 언제 알림을 보내고 어떤 내용을 표시할지 정합니다.",
+    "quietHours": "알림 쉬는 시간",
+    "quietDescription": "쉬는 시간이 끝날 때까지 알림을 보류합니다.",
+    "start": "시작",
+    "end": "종료",
+    "dailyCap": "하루 알림 한도",
+    "details": "알림에 세부 정보 표시",
+    "detailsDescription": "작업 이름과 결과 미리보기를 표시합니다.",
+    "template": {
       "lineCrossed": "기준을 넘었습니다",
-        "result": "{{loupist}} · {{task}}",
-        "privateResult": "{{loupist}}: 결과가 도착했습니다",
-        "digest": "{{loupist}}에 결과 {{total}}개"
-      }
+      "result": "{{loupist}} · {{task}}",
+      "privateResult": "{{loupist}}: 결과가 도착했습니다",
+      "digest": "{{loupist}}에 결과 {{total}}개"
     }
+  }
 }

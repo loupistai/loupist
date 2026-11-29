@@ -1,5 +1,5 @@
 use super::*;
-use crate::scheduled_tasks::types::RunStatus;
+use crate::scheduled_tasks::types::{RunStatus, Task, TaskDraft, TaskStatus, TaskTarget};
 #[test]
 fn summary_is_first_prose_paragraph_without_markdown() {
     assert_eq!(
@@ -508,6 +508,32 @@ fn finish_run(
         .unwrap()
 }
 
+fn background_task(state: &AppState, loupist: &str, title: &str) -> Task {
+    state
+        .store
+        .scheduled_task_create(
+            loupist,
+            TaskDraft {
+                title: title.into(),
+                prompt: "Check filings.".into(),
+                schedule: Schedule::Daily {
+                    hour: 9,
+                    minute: 0,
+                    timezone: "UTC".into(),
+                },
+                target: TaskTarget::NewChat,
+                model_profile_id: String::new(),
+                thinking_level: String::new(),
+                run_options: Default::default(),
+                use_memory: true,
+                update_memory: true,
+                status: TaskStatus::Active,
+            },
+            1_000,
+        )
+        .unwrap()
+}
+
 #[test]
 fn evening_edition_includes_only_background_runs_since_the_last_successful_briefing() {
     use crate::scheduled_tasks::types::*;
@@ -543,29 +569,7 @@ fn evening_edition_includes_only_background_runs_since_the_last_successful_brief
     ));
     let still = commands::settings_for(&state, &loupist, BriefingEdition::Morning).unwrap();
     assert_eq!(still.task.unwrap().id, morning_task.id);
-    let watch = state
-        .store
-        .scheduled_task_create(
-            &loupist,
-            TaskDraft {
-                title: "Filings".into(),
-                prompt: "Check filings.".into(),
-                schedule: Schedule::Daily {
-                    hour: 9,
-                    minute: 0,
-                    timezone: "UTC".into(),
-                },
-                target: TaskTarget::NewChat,
-                model_profile_id: String::new(),
-                thinking_level: String::new(),
-                run_options: Default::default(),
-                use_memory: true,
-                update_memory: true,
-                status: TaskStatus::Active,
-            },
-            1_000,
-        )
-        .unwrap();
+    let watch = background_task(&state, &loupist, "Filings");
     state
         .store
         .scheduled_task_set_delivery(
@@ -623,6 +627,109 @@ fn evening_edition_includes_only_background_runs_since_the_last_successful_brief
     assert_eq!(context.background_runs[0].task, "Filings");
     assert_eq!(context.background_runs[0].task_id, watch.id);
     assert_eq!(context.background_runs[0].run_id, during_morning.run_id);
+}
+
+#[test]
+fn briefing_slots_prioritize_reports_over_newer_quiet_runs() {
+    use crate::scheduled_tasks::types::{BriefingEdition, DeliveryTarget};
+    let (_root, state, loupist) = state_fixture();
+    let filings = background_task(&state, &loupist, "Filings");
+    let market = background_task(&state, &loupist, "Market check");
+    let filings = state
+        .store
+        .scheduled_task_set_delivery(
+            &loupist,
+            &filings.id,
+            filings.revision,
+            Some(DeliveryTarget::Briefing),
+            None,
+            1_100,
+        )
+        .unwrap();
+    let earlier = finish_run(
+        &state,
+        &loupist,
+        &filings.id,
+        1_200,
+        1_201,
+        RunStatus::Succeeded,
+    );
+    let later = finish_run(
+        &state,
+        &loupist,
+        &filings.id,
+        1_300,
+        1_301,
+        RunStatus::Succeeded,
+    );
+    let bot = finish_run(
+        &state,
+        &loupist,
+        &market.id,
+        1_400,
+        1_401,
+        RunStatus::Succeeded,
+    );
+    let mut quiet_ids = Vec::new();
+    for index in 0..13 {
+        let task = if index % 2 == 0 { &market } else { &filings };
+        let started = 1_500 + 10 * index;
+        let (claim, ()) = state
+            .store
+            .scheduled_task_claim_with(&loupist, &task.id, started, true, |_| Ok(()))
+            .unwrap()
+            .unwrap();
+        {
+            let mut db = state.store.lock_loupist(&loupist).unwrap();
+            let tx = db.transaction().unwrap();
+            crate::scheduled_tasks::store::mark_quiet(&tx, &loupist, &claim.run.run_id).unwrap();
+            tx.commit().unwrap();
+        }
+        let run = state
+            .store
+            .scheduled_task_finish(
+                &loupist,
+                &claim.run.run_id,
+                RunStatus::Succeeded,
+                None,
+                started + 1,
+            )
+            .unwrap();
+        assert!(run.quiet);
+        quiet_ids.push(run.run_id);
+    }
+    // The current task setting must not override the destination frozen on a run.
+    let current = state
+        .store
+        .scheduled_task_get(&loupist, &filings.id)
+        .unwrap()
+        .unwrap();
+    state
+        .store
+        .scheduled_task_set_delivery(
+            &loupist,
+            &current.id,
+            current.revision,
+            Some(DeliveryTarget::Bot),
+            None,
+            1_900,
+        )
+        .unwrap();
+
+    let (_, context) = build_prompt(&state, &loupist, 2_000, BriefingEdition::Morning).unwrap();
+    let actual: Vec<_> = context
+        .background_runs
+        .into_iter()
+        .map(|run| run.run_id)
+        .collect();
+    let expected: Vec<_> = [later.run_id, earlier.run_id]
+        .into_iter()
+        .chain(quiet_ids.into_iter().rev().take(10))
+        .collect();
+    assert_eq!(actual, expected);
+    let inbox = state.store.inbox_runs(&loupist, None, 20).unwrap();
+    assert_eq!(inbox.len(), 1);
+    assert_eq!(inbox[0].run_id, bot.run_id);
 }
 
 #[test]

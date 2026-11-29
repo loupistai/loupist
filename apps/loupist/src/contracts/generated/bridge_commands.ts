@@ -16,6 +16,7 @@ import type { AttentionItem, NotifyRequest } from "./commands/attention";
 import type { BotMemoryForgetRequest, BotMemoryForgetResponse, BotMemoryListEntry, BotMemoryListRequest, BotMemoryUpdateRequest } from "./commands/bot_memory";
 import type { AskAnswerRequest, OfferRequest } from "./commands/cards";
 import type { ChatRetryReceipt, ChatRetryRequest } from "./commands/chat_runtime";
+import type { ChatDeepResearchContinueRequest } from "./commands/chat_runtime/deep_research";
 import type { ClipboardImage } from "./commands/clipboard";
 import type { PickFileRequest } from "./commands/dialog";
 import type { ExportRequest } from "./commands/export_file";
@@ -25,6 +26,7 @@ import type { JournalSourceReadDto, KnowledgeCatalogDto, KnowledgeCatalogRequest
 import type { FollowedStatusRequest } from "./commands/knowledge/followed";
 import type { JournalArchiveRequest, JournalCreateRequest, JournalListRequest, JournalUpdateRequest } from "./commands/knowledge/journal";
 import type { LensArchiveRequest } from "./commands/knowledge/lens_archive";
+import type { LensSectionEditRequest } from "./commands/knowledge/lens_edit";
 import type { PauseRequest, ResetRequest } from "./commands/knowledge/memory_controls";
 import type { MemoryUsage, MemoryUsageRequest } from "./commands/knowledge/memory_usage";
 import type { MemoryLearningSettingsRequest } from "./commands/knowledge/method_learning";
@@ -40,7 +42,7 @@ import type { QuestionAnswerRequest } from "./commands/questions";
 import type { DeliveryRequest, LearningProgramUndoAllRequest, LearningProgramUpdateRequest, PresetCommand, ProposalDeclineRequest, ProposalVisitRequest, RevisionRequest, RunNowRequest, RunRequest, ScheduledTasksLoupistRequest, StatusRequest, TaskRequest, TriggerGetRequest, TriggerRevertRequest, TriggerReviewRequest, TriggerView } from "./commands/scheduled_tasks";
 import type { PythonReplay, PythonStepReplayRequest, ScriptGetRequest, ScriptSaveRequest, ScriptTestRequest, ScriptsListRequest } from "./commands/scripts";
 import type { SkillCreateRequest, SkillDeleteRequest, SkillImportRequest, SkillReadRequest, SkillSaveRequest } from "./commands/skills";
-import type { ChatArtifactListRequest, ChatArtifactReadRequest, ChatArtifactRestoreRequest, ChatArtifactViewDto, ChatAttachmentReadDto, ChatAttachmentReadRequest, ChatBranchRequest, ChatControlReceiptDto, ChatControlRequestDto, ChatCreateRequest, ChatDeleteRequest, ChatFeedbackRequest, ChatMemorySetAsideRequest, ChatRenameRequest, ChatSaveState, ChatSavesRequest, ChatSendRequest, ChatThreadDto, ChatVersionSwitchRequest, ChatWatchRequest, ChatWatchSnapshot, LoupistArtifactItemDto, LoupistArtifactListRequest, LoupistCreateRequest, LoupistDeleteRequest, LoupistImportRequest, LoupistProfileUpdateRequest, LoupistReconnectRequest, LoupistSummary, LoupistWorkspace, RunStarted } from "./commands/types";
+import type { ChatArtifactListRequest, ChatArtifactReadRequest, ChatArtifactRestoreRequest, ChatArtifactViewDto, ChatAttachmentReadDto, ChatAttachmentReadRequest, ChatBranchRequest, ChatControlReceiptDto, ChatControlRequestDto, ChatCreateRequest, ChatDeleteRequest, ChatFeedbackRequest, ChatMemorySetAsideRequest, ChatRenameRequest, ChatSaveState, ChatSavesRequest, ChatThreadDto, ChatVersionSwitchRequest, ChatWatchRequest, ChatWatchSnapshot, InteractiveChatSendRequest, LoupistArtifactItemDto, LoupistArtifactListRequest, LoupistCreateRequest, LoupistDeleteRequest, LoupistImportRequest, LoupistProfileUpdateRequest, LoupistReconnectRequest, LoupistSummary, LoupistWorkspace, RunStarted } from "./commands/types";
 import type { UsageSummary, UsageSummaryRequest } from "./commands/usage";
 import type { ChatActivityRequest, WorkspacePathRequest } from "./commands/workspace";
 import type { DraftAttachment, DraftIdentity, StoredChatDraft, WorkspaceUiState, WorkspaceUiWriteRequest } from "./commands/workspace_ui";
@@ -63,6 +65,7 @@ import type { ResetCounts } from "./knowledge/memory_reset";
 import type { JournalRecord, RetainedSource, WorkingNote, WorldGraphQuery } from "./knowledge/model";
 import type { Principle } from "./knowledge/principles";
 import type { ProgramUndo } from "./knowledge/program_undo";
+import type { EntityFigures, EntityFiguresRequest } from "./knowledge/world_figures";
 import type { ConnectionView } from "./knowledge/world_followups";
 import type { WorldSchemaView } from "./knowledge/world_schema";
 import type { LoupistCapabilityBindingDto, LoupistCapabilityRequest, MarketplaceConnectorConfigureRequest, MarketplaceConnectorStatusDto, MarketplaceCredentialRequest, MarketplaceCredentialSaveRequest, MarketplaceCredentialStatusDto, MarketplaceSnapshotDto } from "./marketplace/catalog";
@@ -140,8 +143,9 @@ export type BridgeCommands = {
   attention_notify: { request: NotifyRequest, response: boolean },
   chat_abort: { request: never, response: null },
   chat_retry_last: { request: ChatRetryRequest, response: ChatRetryReceipt },
+  chat_deep_research_continue: { request: ChatDeepResearchContinueRequest, response: RunStarted },
   chat_saves: { request: ChatSavesRequest, response: Array<ChatSaveState> },
-  chat_send: { request: ChatSendRequest, response: RunStarted },
+  chat_send: { request: InteractiveChatSendRequest, response: RunStarted },
   chat_steer: { request: ChatControlRequestDto, response: ChatControlReceiptDto },
   chat_unwatch: { request: ChatWatchRequest, response: null },
   chat_watch: { request: ChatWatchRequest, response: ChatWatchSnapshot | null },
@@ -425,4 +429,6 @@ export type BridgeCommands = {
   site_favicon: { request: never, response: string | null },
   world_keep_awake_get: { request: never, response: KeepAwakeStatus },
   world_keep_awake_set: { request: WorldKeepAwakeRequest, response: KeepAwakeStatus },
+  lens_section_edit: { request: LensSectionEditRequest, response: null },
+  knowledge_entity_figures: { request: EntityFiguresRequest, response: EntityFigures },
 };

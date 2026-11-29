@@ -1,4 +1,5 @@
-The *.txt prompt templates in this directory are adapted from graphiti-core 0.30.1
+Except for Loupist’s original structure_figures.system.txt and structure_figures.user.txt,
+the *.txt prompt templates in this directory are adapted from graphiti-core 0.30.1
 (graphiti_core/prompts: extract_nodes.extract_text, extract_nodes.extract_summaries_batch,
 dedupe_nodes.nodes, extract_edges.edge, dedupe_edges.resolve_edge) and modified by Loupist.
 `{{name}}` marks where `world_extract::prompts` inserts the per-call context.

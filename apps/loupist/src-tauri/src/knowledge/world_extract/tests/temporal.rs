@@ -25,6 +25,7 @@ fn assertion(id: &str, fact: &str, start: Option<&str>, end: Option<&str>) -> Ed
         assertions: Default::default(),
         ending: None,
         conflicts: Vec::new(),
+        figure: None,
     }
 }
 

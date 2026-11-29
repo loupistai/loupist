@@ -1,6 +1,6 @@
 import i18n, { useTranslation } from "@/i18n";
 import { formatNumber } from "@/i18n/format";
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import { WorkflowIcon, XIcon } from "lucide-react";
 import type { ComposerChip } from "../../chat/composerChips";
 import { AsOfChip } from "./ComposerAsOf";
@@ -14,8 +14,10 @@ const SHOWN_WHEN_COLLAPSED = 3;
 type TrayItem = { key: string; kind: string; label: string; removeLabel: string; onRemove: () => void };
 
 /** The next message’s Skill modes; object references stay inline in the textarea. */
-export function ComposerChipTray({ chips, asOf, onRemoveChip, onEditAsOf, onRemoveAsOf }: {
+export function ComposerChipTray({ chips, lead, asOf, onRemoveChip, onEditAsOf, onRemoveAsOf }: {
   chips: readonly ComposerChip[];
+  /** A mode with its own chip (deep research, an `<li>`), after the as-of date and before the Skills. */
+  lead?: ReactNode;
   /** The next message's as-of date; its chip is always first (finance-point-in-time.md §2.2). */
   asOf?: string;
   onRemoveChip: (chip: ComposerChip) => void;
@@ -27,11 +29,12 @@ export function ComposerChipTray({ chips, asOf, onRemoveChip, onEditAsOf, onRemo
   const items: TrayItem[] = [
     ...chips.map((chip) => ({ key: chip.key, kind: chip.kind, label: chip.label, removeLabel: t("chatComposer.removeContextChip", { label: chip.label }), onRemove: () => onRemoveChip(chip) })),
   ];
-  if (!items.length && !asOf) return null;
+  if (!items.length && !asOf && !lead) return null;
   const collapsed = !expanded && items.length >= COLLAPSE_AT;
   const shown = collapsed ? items.slice(0, SHOWN_WHEN_COLLAPSED) : items;
   return <ul className="composer-chip-tray" aria-label={t("chatComposer.messageModes")}>
     {asOf ? <AsOfChip asOf={asOf} onEdit={onEditAsOf} onRemove={onRemoveAsOf} /> : null}
+    {lead}
     {shown.map((item) => <li key={item.key} className="composer-chip" data-kind={item.kind} title={item.label}>
       <WorkflowIcon aria-hidden="true" />
       <span>{item.label}</span>

@@ -1,7 +1,7 @@
-import { relationName } from "./relations";
+import { inspectorRelationLabel } from "./relations";
 import { ResearchReader } from "../knowledge/ResearchReader";
 import { ConnectionOrigin } from "../connections/custom/ConnectionOrigin";
-import { useEffect, useRef, useState } from "react";
+import { useContext, useEffect, useRef, useState } from "react";
 import { ArrowLeftIcon, XIcon } from "lucide-react";
 import { LensLearningPanel } from "../knowledge/LensLearningPanel";
 import type { KnowledgeMap, KnowledgeMapEdge, KnowledgeMapNode, PassageRange } from "../../contracts/knowledge";
@@ -16,10 +16,12 @@ import { Button } from "../ui/button";
 import { extensionKindLabel, nodeCategory } from "../../knowledge/mapKinds";
 import { entityLabel, isDrawnRelation } from "../../knowledge/mapItems";
 import { orderEntityClaims } from "./claimFacts";
-import { useInspectorScroll, useMapDetail } from "./useMapData";
+import { useInspectorScroll, useMapDetail, WorldAsOfContext } from "./useMapData";
+import { formatAsOf } from "../../chat/asOf";
 import { InspectorThesis } from "../assets/InspectorThesis";
 import { MapEntityHistory } from "./MapEntityHistory";
 import { MapRelationships } from "./MapRelationships";
+import { FiguresSection } from "./FiguresSection";
 import { hasRelationshipsView } from "./relationships";
 import { isBasePerspective, isLensNode, isStandingPlaceholder, lensDisplayTitle } from "./lensReading";
 import { sharingReleaseVisible } from "../../sharing/releaseVisibility";
@@ -55,13 +57,15 @@ export function MapInspector({ onShowConnections, node, map, bridge, location, o
   const entity = graph?.nodes.find((n) => n.id === node.id);
   const [notes, setNotes] = useState<PageSummary[]>([]);
   const noteScope = node.kind === "entity" ? node.id : undefined;
+  // World's As of date: the notes and the Thesis read as they stood, and nothing here writes.
+  const asOf = useContext(WorldAsOfContext);
   useEffect(() => {
     setNotes([]);
     if (!noteScope) return;
     let live = true;
-    void bridge.knowledgeLensPagesForNode({ loupistId: location.loupistId, nodeId: noteScope }).then(found => { if (live) setNotes(found); }).catch(() => {});
+    void bridge.knowledgeLensPagesForNode({ loupistId: location.loupistId, nodeId: noteScope, ...(asOf ? { asOf } : {}) }).then(found => { if (live) setNotes(found); }).catch(() => {});
     return () => { live = false; };
-  }, [bridge, location.loupistId, noteScope, catalog]);
+  }, [bridge, location.loupistId, noteScope, catalog, asOf]);
   // Facts or Relationships; the choice stays while the user walks from name to name.
   const [view, setView] = useState<"facts" | "relationships">("facts");
   const relationshipsAvailable = hasRelationshipsView(node) && map.edges.some(edge =>
@@ -102,14 +106,14 @@ export function MapInspector({ onShowConnections, node, map, bridge, location, o
   const connected = map.edges.filter((e) => e.source === node.id || e.target === node.id);
   const lenses = connected.filter((e) => e.kind === "applies_to").map((e) => map.nodes.find((n) => n.id === (e.source === node.id ? e.target : e.source))).filter((n): n is KnowledgeMapNode => !!n && n.kind !== "entity");
   // Grouped by the label the reader sees: two stored names with one label are one group.
-  const relationLabel = (edge: KnowledgeMapEdge) => edge.relation ? relationName(edge.relation, t) : "";
+  const relationLabel = (edge: KnowledgeMapEdge) => edge.relation ? inspectorRelationLabel(edge.relation, t, edge.source === node.id ? undefined : name) : "";
   const connections = connected.filter((e) => e.kind === "claim" && isDrawnRelation(e)).sort((a, b) => relationLabel(a).localeCompare(relationLabel(b)));
   const openSource = (spanId: string, passage?: PassageRange) => {
     const target = graph?.sourceTargets?.[spanId];
     if (target) onOpen(sourceTargetLocation(location.loupistId, target, passage));
   };
   if (node.kind === "journal") return <aside className="map-inspector journal-inspector" aria-label={t("journal.entry")}><Button variant="ghost" size="icon-sm" className="map-inspector-close" aria-label={t("map.close")} onClick={onClose}><XIcon /></Button><ResearchReader bridge={bridge} location={{ loupistId: location.loupistId, surface: "note", selection: { kind: "journal", journalId: node.id } }} onOpen={onOpen} onAsk={onAsk} onOpenChat={onOpenChat} onChanged={onChanged} /></aside>;
-  if (node.kind === "lens_principle" && node.recordId) return <PrincipleInspector key={`${location.loupistId}:${node.recordId}`} bridge={bridge} loupistId={location.loupistId} refreshKey={lens?.revisionId ?? node.label} node={node} map={map} onClose={onClose} onSelect={onSelect} onChanged={onChanged} onOpenChat={onOpenChat} />;
+  if (node.kind === "lens_principle" && node.recordId) return <PrincipleInspector key={`${location.loupistId}:${node.recordId}`} bridge={bridge} loupistId={location.loupistId} refreshKey={lens?.revisionId ?? node.label} node={node} map={map} onClose={onClose} onSelect={onSelect} onChanged={onChanged} onOpenChat={onOpenChat} readOnly={!!asOf} />;
   return <aside className="map-inspector" {...scroll} aria-labelledby="map-inspector-title"><Button variant="ghost" size="icon-sm" className="map-inspector-close" aria-label={t("map.close")} onClick={onClose}><XIcon /></Button>
     {trail.length ? <Button variant="ghost" size="sm" className="map-inspector-back" onClick={walkBack}><ArrowLeftIcon />{t("map.back")}</Button> : null}
     {/* The name leads; the kind sits above it in the side column and after it on the bottom sheet's one line. */}
@@ -121,7 +125,7 @@ export function MapInspector({ onShowConnections, node, map, bridge, location, o
     {basePerspective ? <p className="map-base-perspective">{t("principles.perspectiveCaption")}</p> : null}
     <ConnectionOrigin origin={node.origin} />
     <SharedOrigin bridge={bridge} loupistId={location.loupistId} subjectId={node.recordId ?? node.id} onAbout={sharingReleaseVisible() ? () => onOpen({ loupistId: location.loupistId, surface: "lens", recordId: SHARED_SECTION_ITEM }) : undefined} />
-    {node.kind !== "entity" && node.recordId ? <LensLearningPanel key={`${location.loupistId}:${node.recordId}:${lens?.revisionId ?? ""}`} bridge={bridge} loupistId={location.loupistId} node={node} onArchived={() => { onChanged?.(); onClose(); }} /> : null}
+    {node.kind !== "entity" && node.recordId && !asOf ? <LensLearningPanel key={`${location.loupistId}:${node.recordId}:${lens?.revisionId ?? ""}`} bridge={bridge} loupistId={location.loupistId} node={node} onArchived={() => { onChanged?.(); onClose(); }} /> : null}
     {node.kind !== "entity" && lens?.summary && !isStandingPlaceholder(lens.summary) ? <p className="map-lens-applicability">{lens.summary}</p> : null}
     {entity?.aliases.length ? <p className="map-aliases" title={entity.aliases.join(", ")}>{entity.aliases.join(", ")}</p> : null}
     {entity?.description ? <><p className={more ? "" : "map-summary"}>{entity.description}</p><Button variant="link" onClick={() => setMore(!more)}>{t(more ? "map.less" : "map.more")}</Button></> : null}
@@ -143,12 +147,13 @@ export function MapInspector({ onShowConnections, node, map, bridge, location, o
       {(["facts", "relationships"] as const).map((id) => <button key={id} type="button" aria-pressed={view === id} onClick={() => setView(id)}>{t(`map.relationshipsView.${id}`)}</button>)}
     </div> : null}
     {showRelationships ? <MapRelationships map={map} node={node} onSelect={(next) => { onPointRelationship?.(); walk(next); }} onPoint={onPointRelationship} /> : null}
-    {showRelationships ? null : node.kind === "entity" ? <><InspectorThesis bridge={bridge} loupistId={location.loupistId} entityId={node.id} /><h3>{t("map.keyFacts")}</h3>{!graph && !error ? <p role="status">{t("map.loadingFacts")}</p> : null}
+    {showRelationships ? null : node.kind === "entity" ? <><InspectorThesis bridge={bridge} loupistId={location.loupistId} entityId={node.id} asOf={asOf} /><h3>{t("map.keyFacts")}</h3>{!graph && !error ? <p role="status">{t("map.loadingFacts")}</p> : null}
       <ul className="map-facts" aria-label={t("map.keyFacts")}>{claims.map(({ claim }) => <li key={claim.id}><p>{claim.proposition}</p><small>{claim.publicationTime?.value ? dateValue(claim.publicationTime.value) : claim.recordedAtMs ? dateValue(new Date(claim.recordedAtMs).toISOString()) : null}{[...new Set(claim.evidence.map((e) => e.spanId).filter((id): id is string => !!id && !!graph?.sourceTargets?.[id]))].map((spanId) => <Button variant="link" key={spanId} onClick={() => openSource(spanId, claim.evidence.find((e) => e.spanId === spanId && e.passage)?.passage)}>{t("map.openSource")}</Button>)}</small></li>)}</ul>
       {orderedClaims.length > 6 ? <Button variant="link" onClick={() => setAllFacts(value => !value)}>{t(allFacts ? "map.less" : "map.showAllFacts")}</Button> : null}
       {graph && !claims.length ? <p className="map-muted">{t("map.noFacts", { name })}</p> : null}
       <MapEntityHistory bridge={bridge} loupistId={location.loupistId} entityId={node.id} name={name} onOpenClaim={id => onOpen({ ...location, surface: "world", selection: { kind: "claim", id } })} />
-      {notes.length ? <section className="map-notes" aria-label={t("map.notes")}><h3>{t("map.notes")}</h3>
+      <FiguresSection bridge={bridge} loupistId={location.loupistId} subject={{ nodeId: node.id }} onOpen={onOpen} />
+      {notes.length ? <section className="map-notes" aria-label={t("map.notes")}><h3>{t("map.notes")}</h3>{asOf ? <p className="map-muted" data-inspector-as-of>{t("asOf.stood", { date: formatAsOf(asOf, "long") })}</p> : null}
         <ul>{notes.map((note) => <li key={note.recordId}><button type="button" onClick={() => onOpen({ loupistId: location.loupistId, surface: "lens", recordId: note.recordId, objectId: note.recordId, selection: { kind: "lens", recordId: note.recordId } })}>
           <strong>{note.title}</strong><small>{t(`pageReader.kind.${note.kind}`)}</small>{note.summary ? <span>{note.summary}</span> : null}</button></li>)}</ul></section> : null}
       <h3>{t("map.seenThrough")}</h3>{lenses.map((item) => <Button variant="ghost" className="map-connection map-lens-applied" key={item.id} onClick={() => onSelect(item)}><span>{lensDisplayTitle(item, catalogLenses)}</span><small>{t(`pageReader.kind.${item.kind.replace(/^lens_/, "") as "principle" | "perspective" | "method" | "subject" | "idea"}`)}</small></Button>)}{!lenses.length ? <p className="map-muted">{t("map.noLens")}</p> : null}
@@ -158,14 +163,16 @@ export function MapInspector({ onShowConnections, node, map, bridge, location, o
     {connections.length > 8 ? <Button variant="link" onClick={() => setAllConnections(!allConnections)}>{t(allConnections ? "map.less" : "map.more")}</Button> : null}</>}
     <footer>{onShowConnections ? <Button variant="outline" onClick={onShowConnections}>{t("map.showConnections")}</Button> : null}
     {node.kind === "entity" && location.recordId && location.revisionId ? <Button onClick={() => onAsk(pinForNode(location.loupistId, location.recordId!, location.revisionId!, entity ?? { id: node.id, name: node.label, aliases: [], description: "", kind: node.entityKind ?? "", sourceRole: "", properties: {} }))}>{t("map.askAbout")}</Button> : null}
-    {node.kind === "entity" ? <LearnRequest kind="world" subject={name} /> : null}
+    {node.kind === "entity" && !asOf ? <LearnRequest kind="world" subject={name} /> : null}
     <p className="map-disclosure">{t("map.disclosure")}</p></footer>
   </aside>;
 }
 
-function PrincipleInspector({ bridge, loupistId, refreshKey, node, map, onClose, onSelect, onChanged, onOpenChat }: {
+function PrincipleInspector({ bridge, loupistId, refreshKey, node, map, onClose, onSelect, onChanged, onOpenChat, readOnly }: {
   bridge: LoupistBridge; loupistId: string; refreshKey?: string; node: KnowledgeMapNode; map: KnowledgeMap;
   onClose: () => void; onSelect: (node: KnowledgeMapNode) => void; onChanged?: () => void; onOpenChat?: (chatId: string) => void;
+  /** Under World's As of date: no edit, archive or learning actions. */
+  readOnly?: boolean;
 }) {
   const { t, i18n } = useTranslation("knowledge");
   const [principle, setPrinciple] = useState<Principle>();
@@ -198,7 +205,7 @@ function PrincipleInspector({ bridge, loupistId, refreshKey, node, map, onClose,
     <h2 id="principle-inspector-title" tabIndex={-1} ref={title}>{principle?.statement ?? node.label}</h2>
     {error ? <div role="alert">{t(principle ? "principles.error" : "principles.unavailable")}<Button variant="ghost" onClick={() => setReload(value => value + 1)}>{t("principles.retry")}</Button></div> : null}
     {!principle && !error ? <p role="status">{t("principles.loading")}</p> : null}
-    <LensLearningPanel key={`${loupistId}:${node.recordId}:${principle?.revisionId ?? refreshKey ?? ""}`} bridge={bridge} loupistId={loupistId} node={node} onArchived={() => { onChanged?.(); onClose(); }} />
+    {readOnly ? null : <LensLearningPanel key={`${loupistId}:${node.recordId}:${principle?.revisionId ?? refreshKey ?? ""}`} bridge={bridge} loupistId={loupistId} node={node} onArchived={() => { onChanged?.(); onClose(); }} />}
     {principle ? <>
       {editing ? <PrincipleForm bridge={bridge} loupistId={loupistId} principle={principle} onCancel={() => setEditing(false)} onSaved={saved => { setPrinciple(saved); setEditing(false); onChanged?.(); }} /> : <>
         {principle.why ? <section><h3>{t("principles.why")}</h3><p>{principle.why}</p></section> : null}
@@ -207,7 +214,7 @@ function PrincipleInspector({ bridge, loupistId, refreshKey, node, map, onClose,
       <h3>{neighbors.length ? t("map.appliedTo", { count: neighbors.length }) : t("map.notApplied")}</h3>
       {neighbors.map(neighbor => <Button key={neighbor.id} className="map-connection" variant="ghost" onClick={() => onSelect(neighbor)}>{entityLabel(neighbor, i18n.language)}</Button>)}
       <p className="principle-origin">{t(principle.originChatId ? "principles.chatOrigin" : "principles.libraryOrigin", { date: formatDate(principle.createdAtMs) })}{principle.originChatId && onOpenChat ? <Button variant="link" onClick={() => onOpenChat(principle.originChatId!)}>{t("principles.openChat")}</Button> : null}</p>
-      {!editing ? <div className="principle-actions"><Button variant="outline" onClick={() => setEditing(true)}>{t("principles.edit")}</Button><Button variant="ghost" disabled={pending} onClick={() => void archive()}>{t(principle.archived ? "principles.restore" : "principles.archive")}</Button></div> : null}
+      {!editing && !readOnly ? <div className="principle-actions"><Button variant="outline" onClick={() => setEditing(true)}>{t("principles.edit")}</Button><Button variant="ghost" disabled={pending} onClick={() => void archive()}>{t(principle.archived ? "principles.restore" : "principles.archive")}</Button></div> : null}
     </> : null}
   </aside>;
 }

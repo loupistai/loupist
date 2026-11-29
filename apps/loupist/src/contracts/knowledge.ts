@@ -292,6 +292,7 @@ export type KnowledgeResearchSearchRequest = {
   loupistId: string;
   query?: string;
   claimId?: string;
+  notesOnly?: boolean;
 };
 
 export type KnowledgeResearchPage = {
@@ -558,6 +559,10 @@ export type KnowledgeLocation = {
 /** Committed Memory changes; ordered by (atMs, eventId), oldest first. */
 export type GrowthEventKind =
   | "entity_added" | "claim_added" | "claim_disputed" | "claim_withdrawn"
+  /** A World publication ended a claim, made it current again, or found Sources disagreeing. */
+  | "claim_ended" | "claim_reopened" | "claim_conflict"
+  /** A World publication superseded a Lens section that cites an ended claim. */
+  | "lens_superseded"
   | "lens_created" | "lens_revised" | "lens_renamed" | "lens_archived" | "lens_restored"
   /** A World publication disputed, withdrew or dropped a claim a page section cites. */
   | "lens_contested"
@@ -685,3 +690,23 @@ export type LearningReviewFinishedEvent = { loupistId: string; review: LearningR
 
 export type MemoryControls = Wire.MemoryControls;
 export type MemoryResetCounts = { principles: number; pages: number; sections: number; names: number; relationships: number; sources: number };
+
+/**
+ * `knowledge_entity_figures` (worlds.md "Structured figures"): one entity's structured
+ * figures, read through the cutoff projection. The request names exactly one of
+ * `nodeId` and `assetId`.
+ */
+export type EntityFiguresRequest = { loupistId: string; asOf?: string } & (
+  | { nodeId: string; assetId?: never }
+  | { assetId: string; nodeId?: never });
+export type FigurePeriodKind = Wire.FigurePeriodKind;
+export type FigureBasis = Wire.FigureBasis;
+export type FigureScope = Wire.FigureScope;
+/** Whether the cell's support printed its figure in its passage; `unchecked` when no check was stored. */
+export type FigureCheck = Wire.FigureCellCheck;
+/** The claim that ended a cell, with its value when it states one figure. */
+export type FigureReplacement = Wire.FigureReplacement;
+export type FigureCell = Wire.FigureCell;
+/** One row per (metric folded for case and spacing, unit kind, currency, scope, basis). */
+export type FigureRow = Wire.FigureRow;
+export type EntityFigures = Wire.EntityFigures;

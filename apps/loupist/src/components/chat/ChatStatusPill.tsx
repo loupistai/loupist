@@ -1,8 +1,10 @@
 import i18n, { useTranslation } from "@/i18n";
 import { ArrowDownIcon } from "lucide-react";
+import { useState } from "react";
 import type { ChatMessage } from "../../types";
 import { useConversationScroll, useConversationState } from "../ai-elements/conversation";
 import { useExtensionAvailability } from "../../app/extensionAvailability";
+import { isRunningPhase, isSavingPhase, replyPhaseOf, type ReplyPhase } from "../../chat/replyPhase";
 import { clockLabel, useNow } from "../../chat/runStatus";
 import { deriveTurnStatus, useLastActivity } from "../../chat/turnView";
 
@@ -20,16 +22,11 @@ type Props = {
   run?: ChatRunStatus;
 };
 
-/** What the pill says beside its button, by the state of the latest turn (DIRECTION 4.4). */
-function PillLabel({ message, run }: { message: ChatMessage; run?: ChatRunStatus }) {
-  useTranslation("chat");
+/** The live label and the clock of a running reply; the one part of the control that redraws every second. */
+function RunningNews({ message, run }: { message: ChatMessage; run?: ChatRunStatus }) {
   const { customConnections } = useExtensionAvailability();
-  const streaming = message.status === "streaming" && !message.memorySaving;
-  const now = useNow(streaming);
+  const now = useNow(true);
   const lastActivityAt = useLastActivity(message);
-  if (message.status === "error") return <span className="chat-status-pill-label" aria-hidden="true">{t("chatStatusPill.failed")}</span>;
-  if (message.memorySaving) return <span className="chat-status-pill-label" aria-hidden="true">{t("memorySaving.label")}</span>;
-  if (!streaming) return null;
   const { footer } = deriveTurnStatus({ message, customConnections, now, lastActivityAt, stopping: Boolean(run?.stopping), retry: { attempt: 1, offered: false } });
   if (footer.kind !== "live") return null;
   const waiting = footer.line.kind === "waiting";
@@ -41,22 +38,44 @@ function PillLabel({ message, run }: { message: ChatMessage; run?: ChatRunStatus
 }
 
 /**
- * Floats over the bottom of the thread, 12 px above the composer, only while
- * the end of the latest turn is out of view and the reader is not following
- * it: the live label and clock while a reply runs, then "Jump to latest".
- * It never takes the thread's height. Stop stays in the composer.
+ * What is new below, by the phase of the latest reply (docs/ui/chat-answer.md#scroll).
+ * A reply that ended while the reader was away says how it ended; one that was
+ * already settled when the reader scrolled up has no news.
+ */
+function news(phase: ReplyPhase, endedWhileAway: boolean): string | null {
+  if (isSavingPhase(phase)) return t("memorySaving.label");
+  if (phase === "failed") return t("chatStatusPill.failed");
+  if (!endedWhileAway) return null;
+  if (phase === "done") return t("chatStatusPill.answerReady");
+  return phase === "stopped" ? t("chatStatusPill.stopped") : null;
+}
+
+/**
+ * Jump to latest, in the thread's bottom lane: a strip between the thread and
+ * the composer that the thread never scrolls under, so the control covers
+ * nothing. It shows only while the end of the latest turn is out of view and
+ * the reader is not following it, and says what is new below. Stop stays in
+ * the composer.
  */
 export function ChatStatusPill({ message, run }: Props) {
   useTranslation("chat");
   const conversation = useConversationScroll();
   const state = useConversationState();
+  const phase = replyPhaseOf(message);
+  const live = phase !== null && (isRunningPhase(phase) || isSavingPhase(phase));
+  // The latest reply was at work while this thread was open and has ended since: the control says how. Tracked by the
+  // change, not by id, because a reply takes the store's id when it ends.
+  const [seen, setSeen] = useState({ live, ended: false });
+  if (seen.live !== live) setSeen({ live, ended: seen.live && !live });
+  const ended = seen.live !== live ? seen.live && !live : seen.ended;
   if (!conversation || !state?.away) return null;
   const jump = t("chatStatusPill.jumpToLatest");
-  const running = Boolean(run?.running) && message?.status === "streaming";
-  const label = message ? <PillLabel message={message} run={run} /> : null;
+  const running = phase !== null && isRunningPhase(phase);
+  const text = message && phase && !running ? news(phase, ended) : null;
   return (
-    <div className="chat-status-pill" data-running={running || undefined} data-failed={message?.status === "error" || undefined}>
-      {label}
+    <div className="chat-status-pill" data-phase={phase ?? undefined} data-running={running || undefined} data-failed={phase === "failed" || undefined}>
+      {message && running ? <RunningNews message={message} run={run} />
+        : text ? <span className="chat-status-pill-label" aria-hidden="true">{text}</span> : null}
       <button type="button" className="chat-status-pill-jump" aria-label={jump} title={jump} onClick={conversation.jumpToLatest}>
         <ArrowDownIcon aria-hidden="true" />
         <span className="chat-status-pill-jump-label" aria-hidden="true">{jump}</span>

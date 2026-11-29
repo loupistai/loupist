@@ -1,5 +1,4 @@
 import { ChevronsUpDownIcon, PlusIcon, Settings2Icon } from "lucide-react";
-import { useRef } from "react";
 import i18n, { useTranslation } from "@/i18n";
 import { formatNumber } from "@/i18n/format";
 import {
@@ -14,18 +13,18 @@ import { LoupistAvatar } from "./LoupistAvatar";
  * The first thing in the sidebar: the current Loupist's face, name and focus. The row opens
  * the switcher, which lists every Loupist, its settings and New Loupist.
  */
-export function LoupistSwitcher({ loupist, loupists, runningLoupists, unreadCounts, iconOnly, onSelect, onCreate, onSettings }: {
+export function LoupistSwitcher({ loupist, loupists, runningLoupists, unreadCounts, iconOnly, active = false, onSelect, onCreate, onSettings }: {
   loupist: LoupistSummary;
   loupists: LoupistSummary[];
   runningLoupists: ReadonlySet<string>;
   unreadCounts: Record<string, number>;
   iconOnly: boolean;
+  active?: boolean;
   onSelect: (id: string) => void;
   onCreate: () => void;
   onSettings: () => void;
 }) {
   useTranslation();
-  const triggerRef = useRef<HTMLButtonElement>(null);
   const { label, distinction } = loupistIdentity(loupist, loupists);
   const focus = distinction || loupist.philosophy.trim();
   // Unread briefings for the current Loupist show on its Schedule row; the switcher marks the others.
@@ -33,7 +32,7 @@ export function LoupistSwitcher({ loupist, loupists, runningLoupists, unreadCoun
   return <nav className="loupist-header-selector" data-testid="loupist-header-selector" aria-label={i18n.t("app:shell.loupists")}>
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
-        <button ref={triggerRef} type="button" className="loupist-header-identity" data-testid="loupist-header-identity" data-loupist-id={loupist.id}
+        <button type="button" className="loupist-header-identity" data-testid="loupist-header-identity" data-loupist-id={loupist.id} data-active={active || undefined}
           title={i18n.t("app:shell.switchLoupist")} aria-label={iconOnly || distinction ? label : undefined}>
           <span className="loupist-header-avatar">
             <LoupistAvatar loupist={loupist} size={32} busy={runningLoupists.has(loupist.id)} />
@@ -45,25 +44,22 @@ export function LoupistSwitcher({ loupist, loupists, runningLoupists, unreadCoun
           </>}
         </button>
       </DropdownMenuTrigger>
-      <DropdownMenuContent className="loupist-switcher-menu" align="start" side={iconOnly ? "right" : "bottom"}
-        onPointerDownOutside={event => {
-          const { button, ctrlKey, target } = event.detail.originalEvent;
-          // The trigger handles its own toggle even while the closing menu is mounted.
-          if (button === 0 && !ctrlKey && target instanceof Node && triggerRef.current?.contains(target)) {
-            event.preventDefault();
-          }
-        }}>
+      <DropdownMenuContent className="loupist-switcher-menu" align="start" side={iconOnly ? "right" : "bottom"}>
         <DropdownMenuLabel>{i18n.t("app:shell.loupists")}</DropdownMenuLabel>
         <DropdownMenuRadioGroup value={loupist.id}>
           {loupists.map(item => {
             const unread = unreadCounts[item.id] ?? 0;
-            const label = loupistOptionLabel(item, loupists);
+            const { label, distinction } = loupistIdentity(item, loupists);
+            const subtitle = distinction || item.philosophy.trim();
             return <DropdownMenuRadioItem key={item.id} value={item.id} data-loupist-option={item.id}
-              aria-describedby={unread > 0 ? `switcher-unread-${item.id}` : undefined} onSelect={() => onSelect(item.id)}>
+              aria-label={label} aria-describedby={unread > 0 ? `switcher-unread-${item.id}` : undefined} onSelect={() => onSelect(item.id)}>
               <span className="loupist-header-avatar">
                 <LoupistAvatar loupist={item} size={24} busy={runningLoupists.has(item.id)} />
               </span>
-              <span className="loupist-switcher-name" data-duplicate={label !== item.name || undefined}>{label}</span>
+              <span className="loupist-switcher-text">
+                <span className="loupist-switcher-name">{item.name}</span>
+                {subtitle ? <small className="loupist-switcher-subtitle">{subtitle}</small> : null}
+              </span>
               {unread > 0 ? <><span className="shell-unread" aria-hidden="true">{formatNumber(unread)}</span><span className="sr-only" aria-hidden="true" id={`switcher-unread-${item.id}`}>{i18n.t("app:shell.unreadScheduledResults", { count: unread })}</span></> : null}
             </DropdownMenuRadioItem>;
           })}

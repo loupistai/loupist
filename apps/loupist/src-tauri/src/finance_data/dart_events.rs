@@ -933,6 +933,28 @@ pub(super) fn dividend_decision_title(title: &str) -> bool {
     compact.contains("배당") && compact.contains("결정") && !compact.contains("주식배당결정")
 }
 
+/// The newest cash-dividend decision in a notice search, or none when the
+/// search succeeded and listed no such decision. A provider failure stays an error.
+fn dividend_notice_from_search(
+    corp_code: &str,
+    bytes: &[u8],
+) -> Result<Option<(String, NaiveDate, String)>, FinanceDataError> {
+    let root = validate_dart_status_allow_no_data(bytes)?;
+    let Some(list) = root.get("list").and_then(Value::as_array) else {
+        return Ok(None);
+    };
+    Ok(list
+        .iter()
+        .filter_map(Value::as_object)
+        .filter(|row| field(row, "corp_code") == Some(corp_code))
+        .filter_map(|row| {
+            let title = field(row, "report_nm")?;
+            let (rcept_no, filed) = receipt(row).ok()?;
+            dividend_decision_title(title).then(|| (rcept_no, filed, title.to_owned()))
+        })
+        .max_by(|left, right| left.0.cmp(&right.0)))
+}
+
 pub(super) fn normalize_dart_dividends(
     query: &OpenDartDividendsQuery,
     corp_code: &str,
@@ -1437,7 +1459,7 @@ impl FinanceDataService {
         validate_dart_status(&raw.bytes)?;
         let notice = self
             .dividend_notice(&corp_code, query.year, api_key, pacer)
-            .await;
+            .await?;
         normalize_dart_dividends(&query, &corp_code, &raw, notice.as_ref())
     }
 
@@ -1447,42 +1469,30 @@ impl FinanceDataService {
         year: i32,
         api_key: &str,
         pacer: &RequestPacer<'_>,
-    ) -> Option<DividendNotice> {
-        let (start, end) = dividend_notice_dates(year, Utc::now())?;
-        let search = self
-            .dart_url(
-                "list.json",
-                &[
-                    ("corp_code", corp_code.to_owned()),
-                    ("bgn_de", start.format("%Y%m%d").to_string()),
-                    ("end_de", end.format("%Y%m%d").to_string()),
-                    ("last_reprt_at", "N".to_owned()),
-                    ("sort", "date".to_owned()),
-                    ("sort_mth", "desc".to_owned()),
-                    ("page_no", "1".to_owned()),
-                    ("page_count", "100".to_owned()),
-                    ("pblntf_ty", "I".to_owned()),
-                ],
-            )
-            .ok()?;
+    ) -> Result<Option<DividendNotice>, FinanceDataError> {
+        let Some((start, end)) = dividend_notice_dates(year, Utc::now()) else {
+            return Ok(None);
+        };
+        let search = self.dart_url(
+            "list.json",
+            &[
+                ("corp_code", corp_code.to_owned()),
+                ("bgn_de", start.format("%Y%m%d").to_string()),
+                ("end_de", end.format("%Y%m%d").to_string()),
+                ("last_reprt_at", "N".to_owned()),
+                ("sort", "date".to_owned()),
+                ("sort_mth", "desc".to_owned()),
+                ("page_no", "1".to_owned()),
+                ("page_count", "100".to_owned()),
+                ("pblntf_ty", "I".to_owned()),
+            ],
+        )?;
         pacer().await;
-        let raw = self
-            .dart_get(search, api_key, MAX_PROVIDER_BYTES)
-            .await
-            .ok()?;
-        let root = validate_dart_status_allow_no_data(&raw.bytes).ok()?;
-        let (filing_id, filed, title) = root
-            .get("list")
-            .and_then(Value::as_array)?
-            .iter()
-            .filter_map(Value::as_object)
-            .filter(|row| field(row, "corp_code") == Some(corp_code))
-            .filter_map(|row| {
-                let title = field(row, "report_nm")?;
-                let (rcept_no, filed) = receipt(row).ok()?;
-                dividend_decision_title(title).then(|| (rcept_no, filed, title.to_owned()))
-            })
-            .max_by(|a, b| a.0.cmp(&b.0))?;
+        let raw = self.dart_get(search, api_key, MAX_PROVIDER_BYTES).await?;
+        let Some((filing_id, filed, title)) = dividend_notice_from_search(corp_code, &raw.bytes)?
+        else {
+            return Ok(None);
+        };
         pacer().await;
         let text = self
             .opendart_document(&filing_id, api_key)
@@ -1490,12 +1500,12 @@ impl FinanceDataService {
             .ok()
             .and_then(|raw| provider_korea::extract_dart_document(&raw.bytes).ok())
             .map(|(text, _, _)| text);
-        Some(DividendNotice {
+        Ok(Some(DividendNotice {
             filing_id,
             filed,
             title,
             text,
-        })
+        }))
     }
 }
 
@@ -2099,5 +2109,87 @@ mod tests {
         );
         assert!(dividend_decision_title("현금ㆍ현물배당결정"));
         assert!(!dividend_decision_title("주식배당결정"));
+    }
+
+    fn notice_search(status: &str, list: Option<Value>) -> Vec<u8> {
+        let mut body = json!({"status": status, "message": "정상"});
+        if let Some(list) = list {
+            body["list"] = list;
+        }
+        serde_json::to_vec(&body).unwrap()
+    }
+
+    fn filing(corp: &str, title: &str, receipt_no: &str) -> Value {
+        json!({
+            "corp_code": corp,
+            "corp_name": "솔숲식품",
+            "report_nm": title,
+            "rcept_no": receipt_no,
+            "rcept_dt": &receipt_no[..8]
+        })
+    }
+
+    #[test]
+    fn dividend_notice_search_keeps_a_real_notice_and_an_empty_result() {
+        let found = dividend_notice_from_search(
+            "99022100",
+            &notice_search(
+                "000",
+                Some(json!([
+                    filing("99022100", "사업보고서 (2025.12)", "20260310990221"),
+                    filing("99022100", "주식배당결정", "20260220990221"),
+                    filing("99022101", "현금ㆍ현물배당결정", "20260301990221"),
+                    filing("99022100", "현금ㆍ현물배당결정", "20260115990221"),
+                    filing("99022100", "현금ㆍ현물배당결정", "20260205990221"),
+                ])),
+            ),
+        )
+        .unwrap()
+        .unwrap();
+        assert_eq!(found.0, "20260205990221");
+        assert_eq!(found.1, NaiveDate::from_ymd_opt(2026, 2, 5).unwrap());
+        assert_eq!(found.2, "현금ㆍ현물배당결정");
+
+        for empty in [
+            notice_search("013", None),
+            notice_search("013", Some(json!([]))),
+            notice_search(
+                "000",
+                Some(json!([filing(
+                    "99022100",
+                    "사업보고서 (2025.12)",
+                    "20260310990221"
+                )])),
+            ),
+        ] {
+            assert!(
+                dividend_notice_from_search("99022100", &empty)
+                    .unwrap()
+                    .is_none(),
+                "{}",
+                String::from_utf8_lossy(&empty)
+            );
+        }
+        let empty_message = serde_json::to_vec(&json!({
+            "status": "013",
+            "message": "조회된 데이타가 없습니다."
+        }))
+        .unwrap();
+        assert!(dividend_notice_from_search("99022100", &empty_message)
+            .unwrap()
+            .is_none());
+
+        assert!(matches!(
+            dividend_notice_from_search("99022100", &notice_search("020", None)),
+            Err(FinanceDataError::RateLimited(_))
+        ));
+        assert!(matches!(
+            dividend_notice_from_search("99022100", &notice_search("800", None)),
+            Err(FinanceDataError::ProviderMaintenance(_))
+        ));
+        assert!(matches!(
+            dividend_notice_from_search("99022100", b"not-json"),
+            Err(FinanceDataError::InvalidResponse)
+        ));
     }
 }

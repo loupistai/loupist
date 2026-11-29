@@ -876,6 +876,14 @@ impl ChatProgressProjection {
         self.active_commentary.as_deref()
     }
 
+    pub(crate) fn live_commentary_text(&self) -> Option<&str> {
+        let index = self.item_indices.get(self.live_commentary_id()?)?;
+        match &self.progress.items[*index] {
+            ChatProgressItem::Commentary { text, .. } => Some(text),
+            _ => None,
+        }
+    }
+
     pub fn start_assistant_turn(&mut self) {
         self.close_commentary();
     }

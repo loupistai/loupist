@@ -52,10 +52,22 @@ their own on a page where another section cites evidence, and each says how sure
 one page, under the subject's name; when a create is refused because the subject has a page, revise that
 page.
 
-## Replace a principle
+## Replace or tidy a principle
 
 `principle_save` with `replaces_record_id` needs the principle's current
 revision, which the `User principles` context or a `lens_read` delivers.
+
+A principle saved before principles had names has the opening of its
+statement as its title, and often the user's whole message as its statement.
+Asked to tidy one, propose a title and a statement in the language of that
+message and change nothing until the user agrees; nobody asked for their
+saved rule to be rewritten. For a principle, title names the rule in a few
+words and statement says it plainly with the condition it applies under, both
+in the language the user wrote in.
+
+When the item is really about how you work or report, say so. Once the user
+agrees, keep it with `bot_memory` as a preference and tell them to archive
+the old item in Lens, which you cannot do.
 
 ## Review the library
 

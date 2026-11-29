@@ -13,7 +13,7 @@
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
 
-use rusqlite::{params, OptionalExtension, Transaction};
+use rusqlite::{params, Connection, OptionalExtension, Transaction};
 
 use super::super::error::{KnowledgeError, KnowledgeResult};
 use super::super::model::WorldSnapshotBody;
@@ -85,6 +85,42 @@ pub(crate) fn embed_texts(assets: &Path, texts: &[String]) -> KnowledgeResult<Ve
 
 pub(crate) fn ensure(tx: &Transaction<'_>) -> KnowledgeResult<()> {
     tx.execute_batch(DDL)?;
+    Ok(())
+}
+
+/// Remove only the generated FTS5 virtual tables. Authority checks still
+/// run SQLite's full integrity check on the retained database. A missing
+/// stamp makes the next indexed read rebuild from the canonical World.
+pub(in crate::knowledge) fn discard_text_index(
+    connection: &Connection,
+    check_owner: impl Fn(&str) -> KnowledgeResult<()>,
+) -> KnowledgeResult<()> {
+    let mut discarded = false;
+    for definition in DDL.split(';').filter_map(|sql| {
+        sql.trim()
+            .strip_prefix("CREATE VIRTUAL TABLE IF NOT EXISTS ")
+    }) {
+        let name = definition
+            .split_whitespace()
+            .next()
+            .expect("World FTS table name");
+        let sql: Option<String> = connection
+            .query_row(
+                "SELECT sql FROM main.sqlite_schema WHERE type='table' AND name=?1",
+                [name],
+                |row| row.get(0),
+            )
+            .optional()?;
+        if sql.as_deref() == Some(format!("CREATE VIRTUAL TABLE {definition}").as_str()) {
+            check_owner(name)?;
+            connection.execute_batch(&format!("DROP TABLE main.{name}"))?;
+            discarded = true;
+        }
+    }
+    if discarded {
+        check_owner("world_index_state")?;
+        connection.execute("DELETE FROM main.world_index_state", [])?;
+    }
     Ok(())
 }
 

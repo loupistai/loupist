@@ -45,7 +45,8 @@ claim is exempt: it is a value reported about one subject, which it names in bot
 
 Long Sources become bounded episodes retaining the original span as evidence.
 Chunker 2 (`graph_jobs/chunking.rs`) cuts between blocks: a Markdown table, an HTML
-`<table>`, a fenced block, a paragraph. A block that fits one episode stays whole,
+`<table>`, a fenced block, a paragraph. A contiguous run of pipe rows without
+a Markdown header delimiter is prose. A block that fits one episode stays whole,
 except a table of more than 24 data rows, which is cut into the fewest equal runs of at
 most 24 rows: one extraction call over the 84-row, six-period Markdown table of the
 long-table evaluation (402 cells in its first 7,000-character episode) timed out, and
@@ -61,12 +62,65 @@ it states no amount. Repeated context counts toward the episode budget but not t
 character range, which stays a true offset into the Source. Each job stores its
 `chunker` (absent means 1, blank-line paragraphs, then fixed character runs). A Source
 that already has jobs keeps its chunker, so Try again, Continue and Read now reuse its
-chunks. A Source that fits one episode is one episode under both chunkers, whatever its rows.
+chunks. A Source that fits one episode is one episode under every chunker, whatever its rows.
+
+Chunker 3 uses the 24-row cut for a Source with no job. If the preceding chunk
+ends with the table's unit line, the opening table chunk repeats that unit before
+its original header. Repeated context stays outside the recorded Source span.
+Chunker 3 never sends a timed-out chunk again as it was (`split_chunk` in `graph_jobs/chunking.rs`,
+`settle_timed_out_chunk` in `knowledge/graph_jobs.rs`). When a call of a chunk's
+attempt times out, the chunk becomes its first half, and a new job for its second half
+follows it. The cut falls at the piece boundary (a table row, a block, or a line of a
+long block) that halves the chunk's pieces, so every row stays in exactly one half. A
+second half that opens inside a table repeats that table's context, as a continued
+chunk does. The first half queues again on the calls the Source has left; the
+timed-out call stays spent. The second half starts with no calls and is funded from
+what the first leaves, as any next chunk is, so the halves never spend more than the
+Source's allowance. The default is 32 provider calls across the entire Source,
+including the optional Figures stage. Only an explicit eligible retry can fund a
+stopped tail again, and completed chunks keep their results. Each call retains its
+configured time limit of 240 seconds by default and 300 seconds at most.
+A half of fewer than six pieces is not split again. When it times
+out, it is retired as `reconciled_without_retry` with the cause `timed_out`, without
+quarantining the World, and the chunk after it runs on its unused calls. Halves keep
+the chunk index of the chunk they came from and their true character ranges, which is
+why they need their own chunker value. The time limit does not change. A Source cut
+by chunker 1 or 2 keeps the shipped rule for a timeout: the attempt runs once more
+with the same input, and a second timeout quarantines the World (`retry_once`).
+
+Halving was chosen over a budget in cells. A cell budget predicts a call's time from
+the table's shape: the 402-cell episode timed out on one model, and the same cells
+take a different time on another model or with longer cells, so the next wider table
+fails the same way. A timeout is the provider's own answer, so halving adapts to it.
+It costs the timed-out call; the row budget above keeps that rare.
+
+The evaluation stage log (`LOUPIST_WORLD_STAGE_LOG`, in development and evaluation
+builds) records a timed-out call as an `llm` record with `"outcome": "timed_out"` and
+the call's time in `ms`. It records what became of the chunk as a `chunk` record:
+`outcome` (`split` or `left_out`), `chunk` (its index), `chars` (its range), the table
+`rows` and the most `columns` of one row it held, the attempt's `ms`, and for a split
+the `halves`' ranges. A chunk cut by chunker 1 or 2 logs only the `llm` record.
 Each episode runs after the one before it, whose text is its extraction context; once
 that episode completed or can no longer finish, the next one runs.
 A published chunk has an immutable episode with its character range in the original
 span, its exact Source binding and a bounded list of the changes it made. The episode
-and World head commit together. A published reference comes from the Source's
+and World head commit together. Every new reading also records its projection time
+and the full set of accepted facts, including repeats past the visible limits.
+The fact identity includes the claim id, wording, relation, ordered endpoints and
+non-temporal qualifiers. A repeat that reuses a structured figure records the
+proposition separately from the origin-only label unless its input repeats
+the structuring passage. The narrower receipt supports the proposition after
+that label is redacted. These private receipts stay in the folder. After a
+selective Reset an older reading can establish that a Source supported a fact
+without identifying which capture did so. World then shows an unknown historical
+date when the surviving possibilities disagree. A dated view includes the fact
+once every possible capture of a supporting Source qualifies, even when the
+exact passage cannot be cited. A later confirmed repeat leaves earlier
+possibilities open unless the retained receipts account for every omitted slot. A corrected capture supplies its
+current publication date, and the recorded feed retains its episode completion time.
+A surviving claim created in the same projection can establish its projection
+time when a positive binding identifies the only reading of that span on the
+chain from creation. A published reference comes from the Source's
 publication time. Otherwise the reference comes from the capture time. Only published
 assertions set a claim's publication time, and a repeat can move it earlier.
 
@@ -94,7 +148,31 @@ the publication days and witnesses the cutoff knows, so a view as of a date equa
 World that read only the Sources published by then. A stated future end becomes
 effective on its date. The outcome is the same in every ingestion order for one set of
 resolver selections. A restatement that matches a stored claim word for word skips the
-resolver, so it never makes that selection.
+resolver, so it never makes that selection. A Source reset recomputes the surviving
+assertions and pair witnesses before sealing the World. Forgetting the sole
+restater restores the prior ending and its recording time. Another Source that
+explicitly selected the same pair still justifies that selection. Assertion
+Source IDs and publication days include older readings beyond the 32 displayed
+bindings. Reset pins a newly displayed earliest passage to its retained Source,
+so dated reads, citation navigation and the next publication can still resolve
+it. The retained Source inspector also links to current World facts whose exact
+readings fell outside the displayed bindings. A corrected paste uses the publication date in its current Source revision.
+When a new passage would displace an older support omitted from a bounded
+episode receipt, publication keeps that older binding if another displayed
+support has an explicit receipt for its span and, when recorded, its exact
+chunk. The earliest witness, extracting binding and
+incoming passage keep their places in the evidence set. For older Worlds,
+a saved World reading at the omitted episode's sealed revision can confirm
+the accepting episode when the reading shows the same fact and passage.
+The claim ID, wording, relation, ordered endpoints and all non-temporal
+qualifiers must agree, including the structured figure and original relation.
+An unqualified passage requires a single-chunk episode. Another episode for
+the same span with an unknown or competing range prevents attribution unless
+its live seal chain places it after the saved reading. Live
+episode seals must link the saved revision back to the claim’s creation event;
+a gap leaves the accepting episode unproved. Recovery uses the surviving
+capture's current publication date. A reset preserves unrelated
+claims’ recorded time and attribution.
 
 Every World extracts with one shared core vocabulary, listed once in
 `knowledge/world_extract/ontology.rs`: the entity types Organization, Person, Asset,
@@ -115,6 +193,9 @@ specific open name, so the vocabulary guides extraction without closing it.
 `Metric` stays reserved for existing World records, which remain readable, but new measured
 values are claims about their subject. `REPORTS` uses the same subject in both
 endpoint roles, with the exact value, unit, period, basis and status in its text.
+A corrected or restated figure for the same metric, period and basis keeps the earlier
+figure's subject and relation, not the correction's or the document's, so the resolver's
+same-assertion pair can end by the Sources' dates.
 Extraction and publication reject new nodes named as quantities, measurements,
 figures with units or sentences, including under custom kinds. Numeric product
 names, tickers, security maturities, fiscal entities and named events remain valid.
@@ -180,6 +261,63 @@ The bundled `world-change` check takes an optional `direction` (`lower` or
 `higher`): a comparable row is reported only when it moved that way, and a row
 whose figures do not compare is still reported, marked `direction_unknown`.
 Nothing is stored; a check saved on the earlier template keeps its pinned code.
+
+A `reopened` row of `world_changes` is the episode that made an ended claim current
+again. It carries the fields an `ended` row carries, its Source is the restating
+reading, and `withdrew {at, approximate, basis, byClaimId}` is the latest ending of
+that claim read before it (`fill_withdrawn_endings` in `knowledge/world_changes.rs`),
+with `figures` from the ending claim back to this one. Under a cutoff the row comes
+from the replayed episode, so a view before the restatement shows only the ending. The
+kind takes the next cursor rank, and the bundled `world-change` check reports it by
+default; a check saved on the earlier template keeps its pinned code and kinds. A
+sealed World refuses a `reopened_by_span` that is not a span id or not visible to the
+owner, as it refuses `superseded_by_span`.
+
+### Structured figures
+
+After relation resolution, a chunk's new facts whose proposition states a figure (as
+the figure check's reader reads one) are described by one model call per 20 facts
+(`knowledge/world_figures.rs`, prompt `world_extract/prompts/structure_figures.*.txt`,
+reply schema `figure_batch` in `world_extract/schema.rs`). The stage runs last in the
+episode and counts in `max_llm_calls`: a call past the Source's allowance is not sent
+and its facts stay as they are. A malformed figure response keeps its call spent,
+publishes the facts without that batch of figures, and lets the next chunk proceed
+with the remaining allowance. A malformed response at a required stage fails the
+chunk and pauses its followers. Per fact the reply gives `metric` and `period` as
+stated, `period_kind`, `period_end` (`YYYY`, `YYYY-MM` or `YYYY-MM-DD`, or null),
+`basis`, `scope`, and the amount as `value`, `scale`, `unit` and `currency`.
+
+The host keeps a structure only when its value times scale, its unit kind and its
+currency equal a figure the reader reads in the proposition (a `$` admits USD; pence
+are pounds at 10^-2, so `GBX` 18.6 and GBP 0.186 are `18.6p`), its `period_end` is a
+real date or null, and its metric, at most 80 characters, is printed in the fact or
+its passage. Otherwise the structure is discarded and the fact is published as it is.
+When the cited passage names a calendar period or gives the full date range
+for the figure’s period, the host can fill a missing end date or complete a
+partial one. The witness must agree with the proposed calendar period and the
+supplied date components. A matching witness in the fact takes precedence when
+the passage contains several dates. A calendar year written inside a quarter
+or half-year name belongs to that period. If the witnesses still conflict, the host
+keeps the available precision. It retains the Source’s range wording and metric
+labels. A kept structure is stored as the claim's host qualifier `figure`, a JSON object whose
+`value` is the digits as the reader reads them and whose `scale` is the multiplier
+they are stated in, a power of ten (1e8 for 억; absent: unstructured). A later restatement of the claim keeps it.
+A shared pack cannot install a checked figure. Imported claims start without one, and
+adding support to an existing fact preserves the receiving World’s own checked value.
+
+`knowledge_entity_figures {loupistId, nodeId | assetId, asOf?}` and `world_read`
+with `scope: "world"`, `centerNodeId` and `figures: true` return one entity's figures
+through the cutoff projection (an asset resolves to its page's World entity). Rows
+are keyed by the metric folded for case and spacing, the unit kind, currency, scope
+and basis: two spellings of one metric are two rows. Each row's cells are in
+`periodEnd` order and carry the period, value, scale (as a power of ten), claim id,
+the passage the fact was extracted from, that passage’s figure check (`found`, `not_found` or
+`unchecked`) and, for an ended claim, `ended.replacedBy`: the claim that ended it with
+its own value, scale, unit kind and currency when established. The History link
+is available when the replacement amount is unknown. A later supporting passage
+does not acquire the original passage’s labels. A cutoff or reset that removes the extracting passage
+also removes its structured figure. Dated focus and search operate on the names
+and relationships supported by that date.
 
 ### Queue and interruptions
 
@@ -275,26 +413,14 @@ paused" only while the user has paused World building (`source_processing`
 and `knowledge_graph_job` report such a job as `paused`, an exhausted one keeps
 `paused_budget`). Chat reads parked jobs once on opening and offers Refresh status
 without scheduling work.
-Only in `paused_budget` do the Library row, the reader and Chat's save line offer a
-neutral "Try again", which uses one more allowance of model requests for that Source
-as set in World building. This is the only renderer caller of the bridge action
-(`components/knowledge/SourceRetry.tsx`). It is disabled while the host decides,
-shows the host's refusal inline, and on success refreshes the row or reader and
-follows the returned job like other World building progress. The reader's settings
-button continues to manage global processing.
-World's status line also offers "Continue all" for the Sources it counts
-(`ContinueStoppedSources`, bridge action `knowledge_graph_retry_sources`). It asks
-first, naming the count and the most model requests it can use, the Sources times
-the allowance saved when the question opens ("Continue reading 3 Sources? This can
-use up to 96 model requests."); nothing resumes without that click.
-`retry_sources_processing` then runs the single Source retry for each Source the
-question named, in one transaction, and refuses the whole step when the saved
-allowance no longer matches the one it named. A Source that retry refuses (still
-queued after an earlier click, running, uncertain, stopped behind a chunk that
-cannot settle, price data or gone) is skipped and counted. A second click while the
-batch waits therefore funds nothing, and once some Sources finish or stop again the
-line counts only those still stopped. When none of the named Sources can continue,
-the question says so and points to Try again in the Library's Needs attention list.
+The Library, the Source reader and Chat offer **Re-read source** when the recorded stop
+is retryable. A held source offers **Read now**. Either action runs once on activation,
+shows a refusal inline and follows the job that the host returns.
+World offers **Re-read N sources** for eligible records. The click captures the displayed
+selection, refreshes the records and reads the configured allowance. One host transaction
+retries the matching records under that allowance. Changed or missing records stay out of
+the batch. The host returns counts, so partial results show those counts alongside the
+latest available state of each source. A missing refusal reason is identified as unknown.
 Revision and growth-event timestamps reflect extraction completion.
 
 An attempt that publishes nothing ends one of four ways (`finish_unpublished` in
@@ -327,6 +453,9 @@ identity: an old worker cannot record calls or publish after reclamation.
   running at the next start, `recover_interrupted`), or the Mac slept through it
   (the wall clock moved on more than 30 seconds past the monotonic clock). It runs
   again, up to two times, before the rule below.
+- **A call timed out in a chunk cut by chunker 3**: the chunk splits in half, or at
+  the floor is retired, as described under chunking above. The World is not
+  quarantined.
 - **Otherwise** a paid call that was interrupted, timed out or failed runs once more
   (`retry_once`), on the app's next pump or after a restart. A second such attempt
   quarantines its generation and is not retried. A Source is charged at most two
@@ -383,6 +512,9 @@ rebuild cannot loop.
 After recovery, Chat and the Library show why a retired attempt stopped when
 the host recorded the cause: interruption, timeout or unconfirmed model usage.
 When the cause is unavailable, the status says that World building did not finish.
+A Source reads as its retired chunk even when the chunks after it completed, since
+that chunk's text never reached World; a running, queued or stopped chunk the user
+can act on still comes first (`source_status_job`).
 Try again continues a Source's allowance-stopped span under the rules above.
 Only a committed `reconcile_required` receipt may add a generation to quarantine;
 a rolled-back attempt cannot leave a quarantine without a recovery receipt.
@@ -519,7 +651,13 @@ episode fills every typed entity's fields. World stores names, summaries, relati
 names and fact prose in English, retaining original-language metric labels beside
 their English rendering; the original text stays in
 the retained Source and its evidence spans. Research focus, preferred relationship
-names and anchor entities add emphasis on top of the core schema. Editing this guidance retains saved anchor identifiers as identifiers. Publication time,
+names and anchor entities add emphasis on top of the core schema. World building
+settings accept up to 32 preferred relationship names and 200 key companies and
+topics. A save over either limit keeps the draft and shows which list needs shortening.
+In Research guidance, typing a name shows matching followed assets and names from the local
+World overview. Search listings submits the name once. A single listing fills the draft,
+multiple listings show their ticker and venue for selection, and a custom name can always
+be added as typed. Each saved name exposes its aliases and identifiers separately. Publication time,
 observation period and validity remain distinct. Extraction preserves quantitative
 units and basis, directed roles and conflicting attributed reports; source content
 is data, not extraction instructions. A peer table, screen or ranking is evidence

@@ -150,6 +150,8 @@ impl SqliteStore {
             database_path,
             folder_catalog: false,
             folders: Mutex::new(std::collections::HashMap::new()),
+            #[cfg(unix)]
+            remount_attempts: Default::default(),
             lost_holds: Mutex::new(Vec::new()),
         })
     }

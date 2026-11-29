@@ -14,6 +14,12 @@ type RequestCommand = { [C in keyof BridgeCommands]: [BridgeCommands[C]["request
 const request = <T, C extends RequestCommand = RequestCommand>(command: C) =>
   (body: BridgeCommands[C]["request"]) => call<T>(command, { request: body });
 
+/** Follow can still save locally while network-backed price setup is unavailable. */
+const priceRequest = <T>(command: "asset_follow" | "asset_follow_name" | "asset_price_check") =>
+  (body: BridgeCommands[typeof command]["request"]) => call<T>(command, {
+    request: navigator.onLine === false ? { ...body, storedOnly: true } : body,
+  });
+
 const stream = <T, E>(command: string, args: Record<string, unknown>, observer: StreamObserver<E>) => {
   const channel = new Channel<E>();
   channel.onmessage = observer;
@@ -232,6 +238,7 @@ const bridge = (): StrictBridge => ({
     call("artifact_versions", { request: { loupist_id, thread_id, artifact_id } }),
   chatArtifactRestore: (request) => call("artifact_restore", { request }),
   chatSend: (body, observer) => stream("chat_send", { request: body }, observer),
+  chatDeepResearchContinue: (body, observer) => stream("chat_deep_research_continue", { request: body }, observer),
   chatWatch: (body, observer) => stream("chat_watch", { request: body }, observer),
   chatUnwatch: request("chat_unwatch"),
   chatSteer: request("chat_steer"),
@@ -301,11 +308,11 @@ const bridge = (): StrictBridge => ({
 
   assetsList: request("assets_list"),
   assetLookup: request("asset_lookup"),
-  assetFollowName: request("asset_follow_name"),
-  assetFollow: request("asset_follow"),
+  assetFollowName: priceRequest("asset_follow_name"),
+  assetFollow: priceRequest("asset_follow"),
   assetUnfollow: request("asset_unfollow"),
   assetPageGet: request("asset_page_get"),
-  assetPriceCheck: request("asset_price_check"),
+  assetPriceCheck: priceRequest("asset_price_check"),
   assetPriceSeries: request("asset_price_series"),
   watchlistQuotes: request("watchlist_quotes"),
   assetPageSeen: request("asset_page_seen"),
@@ -346,4 +353,6 @@ const bridge = (): StrictBridge => ({
 
   fxDisplay: request("fx_display"),
   onFxChanged: (handler, onListening) => subscribe(BRIDGE_EVENTS.fxChanged, handler, onListening),
+  lensSectionEdit: request("lens_section_edit"),
+  knowledgeEntityFigures: request("knowledge_entity_figures"),
 });

@@ -529,6 +529,10 @@ multiplier (1e8 for 억, 億 and 亿, 1e7 for crore, 0.01 for pence); `unit` is 
 `percent` or `count`. No two cells of one Source have the same amount. `cells` and
 `profile` are grader-only.
 
+The free Loop F fixture supplies each scripted fact’s optional `figure` as a
+`FigureBatch` proposal. It grades the qualifier that World actually sealed after
+checking the proposal, and exercises missing and incorrect structures as grader controls.
+
 `figures-grade.mjs` calls no model and grades one trial. A kept structure is the `figure`
 qualifier of an active claim that cites the scenario's Source. It is right when one
 labelled cell has its amount (value times scale, in its currency, whatever spelling states

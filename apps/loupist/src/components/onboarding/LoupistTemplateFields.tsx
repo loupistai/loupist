@@ -1,4 +1,3 @@
-import { useRef } from "react";
 import i18n, { useTranslation } from "@/i18n";
 import { Textarea } from "@/components/ui/textarea";
 import { Label } from "@/components/ui/label";
@@ -21,7 +20,11 @@ const loupistTemplates = [
   { id: "custom", avatar: "loupist-10" },
 ] as const satisfies readonly { id: LoupistTemplateId; avatar: LoupistAvatarId }[];
 /** `starters` names the template starters to follow once the Loupist exists. */
-export type LoupistDraft = { template: LoupistTemplateId; name: string; focus: string; avatar: LoupistAvatarId; tone: LoupistTone; starters: readonly string[] };
+export type LoupistDraft = {
+  template: LoupistTemplateId; name: string; focus: string; avatar: LoupistAvatarId; tone: LoupistTone; starters: readonly string[];
+  nameEdited?: boolean;
+  custom?: { focus: string; avatar: LoupistAvatarId; tone: LoupistTone };
+};
 type TemplateId = (typeof loupistTemplates)[number]["id"];
 
 /**
@@ -77,6 +80,10 @@ export function existingDraft(loupist: LoupistSummary): LoupistDraft {
   return { ...suggested, name: folderOnly ? suggested.name : name, focus: loupist.philosophy, avatar: loupistPortraitId(loupist) };
 }
 
+export function loupistDraftWithIdentity(draft: LoupistDraft, identity: Pick<LoupistDraft, "name" | "avatar">): LoupistDraft {
+  return { ...draft, ...identity, nameEdited: draft.nameEdited || identity.name !== draft.name };
+}
+
 export function LoupistTemplateFields({ draft, onChange, busy = false, idPrefix = "new-loupist", essentials = false }: {
   draft: LoupistDraft; onChange: (draft: LoupistDraft) => void; busy?: boolean; idPrefix?: string;
   /**
@@ -86,11 +93,11 @@ export function LoupistTemplateFields({ draft, onChange, busy = false, idPrefix 
   essentials?: boolean;
 }) {
   const { t } = useTranslation("onboarding");
-  const customDraft = useRef<LoupistDraft | null>(null);
   const selectTemplate = (id: TemplateId) => {
     if (id === draft.template) return;
-    if (draft.template === "custom") customDraft.current = draft;
-    onChange(id === "custom" && customDraft.current ? customDraft.current : templateDraft(id, draft.tone));
+    const custom = draft.template === "custom" ? { focus: draft.focus, avatar: draft.avatar, tone: draft.tone } : draft.custom;
+    const next = templateDraft(id, draft.tone);
+    onChange({ ...next, ...(id === "custom" ? custom : undefined), custom, nameEdited: draft.nameEdited, name: draft.nameEdited ? draft.name : next.name });
   };
   const starters = draft.template in TEMPLATE_STARTERS ? TEMPLATE_STARTERS[draft.template as keyof typeof TEMPLATE_STARTERS] : null;
   return <div className="loupist-template-fields">
@@ -112,7 +119,7 @@ export function LoupistTemplateFields({ draft, onChange, busy = false, idPrefix 
     </div> : null}
     {essentials ? <p className="loupist-template-later">{t("wizard.changeLater")}</p>
       : <LoupistIdentityFields name={draft.name} avatar={draft.avatar} focus={draft.focus} busy={busy} idPrefix={idPrefix}
-        onChange={identity => onChange({ ...draft, ...identity })} />}
+        onChange={identity => onChange(loupistDraftWithIdentity(draft, identity))} />}
     {!essentials || draft.template === "custom" ? <div className="form-field"><Label htmlFor={`${idPrefix}-focus`}>{t("wizard.focus")}</Label>
       <Textarea id={`${idPrefix}-focus`} rows={2} value={draft.focus} maxLength={280} disabled={busy}
         placeholder={t("wizard.focusPlaceholder")} onChange={event => onChange({ ...draft, focus: event.target.value })} /></div> : null}

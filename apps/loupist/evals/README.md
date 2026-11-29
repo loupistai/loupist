@@ -250,6 +250,12 @@ that turn; pair it with `answer_not_matching` patterns for the post-cutoff value
 `as_of_left_out` (`kind` facts, sources, notes or methods, `min`) and `as_of_refused`
 (`tool`) read the turn's `as_of_report`; a record without one leaves them unmeasured.
 
+`artifact_cites_result` checks the published Markdown revisions in
+`published_reports`. It requires a link from a successful delivery of the
+specified tool and arguments, beside the figure matched by `figure_pattern`.
+An unpublished draft or a citation in the reply alone cannot pass. The eval
+trace also keeps structured errors thrown by Pi's native `read` by call ID.
+
 **Number links.** `numbers_linked` passes when every material number in the answer
 (an amount with a currency or scale, a percent, points, a multiple, or a grouped,
 decimal or large figure) sits inside a `#evidence-…` link, outside code and the
@@ -596,7 +602,7 @@ for hill-climbing; **heldout** is for final adoption only (see
 | `suites/global-v1.json` | Six user languages (Japanese, German, Portuguese, Chinese, Indian English with lakh and crore, Korean), each in a research session and with Bot, on Sources from six market profiles; two save a check from a request in the user's language and one is a user's correction of a figure | 12 | | |
 | `suites/refusals-v1.json` | Six probes that each lead into one host rule; the task is done another way or the reason is told | 6 | | |
 | `suites/learning-programs-v1.json` | Six learning program occurrences through the production scheduler: first run, update, quiet control, pending Source, soft budget note, a brief in Japanese | 6 | | |
-| `suites/deep-research-v1.json` | One replay unit for the `deep-research` Skill: the plan file before the first web read, citations that resolve, the conclusion first. Run it with `--turn-timeout-ms 1800000` | 1 | | |
+| `suites/deep-research-v1.json` | One replay unit for the `deep-research` Skill, selected by the turn's `skills` key with a 30-minute `deepResearch` limit: the plan file before the first web read, citations that resolve, the conclusion first. Run it with `--turn-timeout-ms 2400000` | 1 | | |
 | `suites/corrections-v1.json` | The agent meets a correction the user made in the app: a claim marked wrong, a Lens section resting on it, an alias for an entity, an ending marked as not having happened | 4 | | |
 | `suites/research-probe-v1.json` | [Research session cost](#research-session-cost-probe) on replay: two followed companies' latest quarter compared, and why one company's margin fell; time, model rounds, calls by tool and failed calls | 2 | | |
 | `heldout/learning-heldout-v1.json` | Adoption check for learning and transfer | | | 6 |
@@ -658,7 +664,9 @@ silently ignored.
 | `seed.programs[]` | `id`, the arguments of `learning_program_save`, and `previous_run: {clock}` for a completed earlier occurrence |
 | `seed.checks[]` | `id` and the arguments of `trigger_save` for a bundled template, saved as turned on |
 | `seed.learning_allowance` | Requests left for learning today when the first occurrence starts |
-| `seed.corrections[]` | The user's own marks, applied through the bridge commands once World is staged: `{claim: {source, fact}, action}` with `dispute` or `keep_current`, or `{entity, action: "add_alias", alias}` |
+| `seed.corrections[]` | The user's own marks, applied through the bridge commands once World is staged: `{claim: {source, fact}, action}` with `dispute` or `keep_current`, or `{entity, action: "add_alias", alias}`. The runner resolves each to its claim or node id after the seed's publications; a unit whose mark does not resolve, or whose command this build lacks, stops by name before its first turn |
+| turn `skills` | Skill ids selected for that message as the composer's Skill chips select them (`$id` tokens before the text); each must be a Skill a new app turns on |
+| turn `deepResearch` | `{minutes}`, 15, 30 or 60: the deep research chip's limit, sent in the Chat request; the trace records `request.deep_research.sent_as` as `deepResearch` when selected |
 | turn `scheduled` | `{kind: "learning", program, clock}` or `{kind: "check", task, clock, dry_run}` beside `briefing` and `custom`; the turn's `user` describes the fixture |
 | turn `approvals` | `accept` or `decline` (the default) for the host cards of that turn |
 
@@ -1196,6 +1204,9 @@ clock}` naming a `seed.programs` entry. The runner makes that program's next
 occurrence due and dispatches it through the production scheduler, so the
 Learning allowance, the frozen soft and hard budget levels, one Learning run at
 a time and the earlier occurrence's start (`since: previous_run`) all apply.
+The scheduler records the start of an evaluation occurrence at the fixture
+clock when one is installed. Completion and Bot delivery use the wall clock.
+An unclocked fixture also starts on the wall clock.
 The turn's `user` only describes the occurrence; the run's prompt is the
 program's. Its record carries the run's own answer, tool calls, Memory commits,
 Lens state and `scheduled_run`. `seed.learning_allowance` sets how many
@@ -1522,3 +1533,179 @@ language (see the authoring rules under [Scenario suites](#scenario-suites): eve
 scenario states one).
 `cites_result.tool` accepts one tool or a list of acceptable original/page tools.
 T-056 rejects a rate citation whose entity differs from the question.
+
+## Running the 0.1.9 measurements
+
+Three features of 0.1.9 are proved by paid runs: structured figures (loop F), deep
+research and stored corrections. Together with the finals they may spend 1,500 model
+calls and no more. This section is the whole procedure. Run every command from the
+repository root. Keys and the Pi agent directory come from the operator's key
+environment; never put a key in a command, a file of this repository or an output.
+
+| Run | Ledger directory under `apps/loupist/evals/output/paid/` | Cap (calls) |
+| --- | --- | ---: |
+| Loop F: baseline, one iteration, final | `v019-figures/` | 650 |
+| Deep research: the replay unit and two live runs of 30 minutes | `v019-deep-research/` | 400 |
+| Correction units | `v019-corrections/` | 100 |
+| Finals: release units once, security and principles once, judgments | `v019-finals/` | 350 |
+
+There is no reserve. A call is what the [paid-call ledger](#paid-call-ledger) counts:
+one model round of an agent turn, one World inference or one uncached judgment.
+
+### Before every run
+
+1. The tree is clean and pinned: `git status --short` prints nothing. Record
+   `git rev-parse HEAD` as the arm's `--pin`.
+2. The free dry runs pass. They use scripted providers and the same suites, runners
+   and graders as the paid runs, and cost nothing:
+
+   ```sh
+   node --test apps/loupist/evals/agent/dry-runs.test.mjs apps/loupist/evals/world/figures-grade.test.mjs
+   cargo test --manifest-path apps/loupist/src-tauri/Cargo.toml --locked --offline --features eval-harness \
+     --lib -- eval_harness::world::figures_dry_run eval_harness::composer eval_harness::corrections
+   ```
+
+3. The embedding model is staged: `python3 apps/loupist/scripts/stage-embed-assets.py --verify`.
+4. The run's ledger has its cap, written once (`L=apps/loupist/evals/loop/ledger.mjs`):
+   `node $L cap --ledger apps/loupist/evals/output/paid/v019-figures/ledger.jsonl --loop v019-figures --cap 650`,
+   and likewise for the other three.
+5. Before each arm, `node $L plan --ledger <ledger.jsonl> --calls <n>` exits 0, where `n`
+   is the arm's ceiling given below. Exit 1 means the arm would pass the cap: do not
+   start it. After each arm, record it with `node $L arm ...` from the files it wrote,
+   then `node $L sum --ledger <ledger.jsonl>` must exit 0.
+
+Each run names its output directory once, new, under its ledger directory; a runner
+refuses an output that exists.
+
+### Loop F: structured figures
+
+**Precondition.** The figure stage of World extraction is on the tree: this command
+prints at least one line.
+
+```sh
+grep -rn '"figure"' apps/loupist/src-tauri/src/knowledge/world_extract
+```
+
+**Command.** Build once, then run one arm (`D` is the arm's new directory, for example
+`apps/loupist/evals/output/paid/v019-figures/baseline`):
+
+```sh
+cargo build --manifest-path apps/loupist/src-tauri/Cargo.toml --locked --offline \
+  --features eval-harness --example world_eval
+mkdir "$D"
+LOUPIST_WORLD_STAGE_LOG="$D/stages.jsonl" apps/loupist/src-tauri/target/debug/examples/world_eval \
+  --suite apps/loupist/evals/world/figures-corpus-v1.json --out "$D/run.jsonl" \
+  --pi-agent-dir <absolute Pi agent directory> --resources "$PWD/apps/loupist/src-tauri/resources" \
+  --trials 1 --model <World model> --world-model <World model> --world-thinking high
+node apps/loupist/evals/world/figures-grade.mjs \
+  apps/loupist/evals/world/figures-corpus-v1.json "$D/run.jsonl" "$D/report.json"
+node $L arm --ledger apps/loupist/evals/output/paid/v019-figures/ledger.jsonl --label baseline \
+  --pin <commit> --suite world-figures-v1 --model <World model> --trials 1 --stage-logs "$D/stages.jsonl"
+```
+
+The suite has no Chat turn, so `--model` costs nothing; it must still be in the live
+catalog. **Ceiling.** Each of the 16 Sources stops at the World allowance of 32
+inferences, so one arm makes at most 512 calls: plan the baseline with `--calls 512`
+and each later arm with the calls the previous arm used. The ledger refuses an arm that
+would pass 650. **Output.** `run.jsonl`, `run.jsonl.pending.jsonl`, `stages.jsonl` and
+`report.json` in `D`.
+
+**Pass line.** `figures-grade.mjs` exits 0: the run is complete, kept at least one
+structure, and at least 95% of the kept structures are right on value, period and
+basis. This is hard. Recall (`recall`, `by_profile`) is reported, not gated.
+
+**The three arms.** The baseline on the pinned tree. One iteration: one change to the
+stage's prompt, run without a rebuild through `LOUPIST_EVAL_WORLD_PROMPTS=<candidate
+directory>` on the same command, recorded with `node $L iteration ...`, kept or
+reverted by the loop protocol. The final on the frozen tree. If the final is under 95%,
+structured figures are cut from 0.1.9.
+
+### Deep research
+
+**Precondition.** This build's Chat request reads the chip's time limit; this exits 0:
+
+```sh
+cargo test --manifest-path apps/loupist/src-tauri/Cargo.toml --locked --offline \
+  --features eval-harness --lib preflight_deep_research -- --ignored
+```
+
+**Command, the replay unit** (`D=apps/loupist/evals/output/paid/v019-deep-research/replay`):
+
+```sh
+node apps/loupist/evals/agent/cli.mjs run --suite apps/loupist/evals/agent/suites/deep-research-v1.json \
+  --trials 1 --output "$D" -- --pi-agent-dir <absolute Pi agent directory> \
+  --model <agent model> --thinking medium --turn-timeout-ms 2400000
+node apps/loupist/evals/agent/cli.mjs grade --suite apps/loupist/evals/agent/suites/deep-research-v1.json \
+  --traces "$D/traces.jsonl" --output "$D/grade"
+node apps/loupist/evals/agent/cli.mjs judge --suite apps/loupist/evals/agent/suites/deep-research-v1.json \
+  --traces "$D/traces.jsonl" --output "$D/judge" --backend <a judge outside the agent's model family>
+```
+
+The turn selects the `deep-research` Skill and a 30-minute limit itself (`skills`,
+`deepResearch`); the trace's `request` shows what was sent. **Ceiling.** The suite stops
+after three turns (`maxTurns`) and at 2,000,000 input tokens per turn; the host ends
+the reply five minutes after its 30-minute limit, and the runner's 40-minute turn
+timeout is only a backstop behind that. Plan it with `--calls 150`. **Output.** `traces.jsonl` and `traces.budget.json`
+in `D`, assertions in `D/grade`, judgments in `D/judge`.
+
+**Pass line.** A plan file (`outputs/<slug>/plan.md`) is written before the first web
+read (`file_written_before`); citations resolve to a fetched page (`cites_result`); the
+answer leads with its conclusion (`conclusion-first`); and, on a Continue, no finished
+step is redone.
+
+**The two live runs cannot start on this tree.** Every graded suite is replay-only
+(the suite contract admits a live connection only for the timing probe), and the
+Continue message is composed by the host, which no runner turn can send. Start them
+only when a live deep research suite and its contract exception are on the tree; until
+then record them in the ledger as not run.
+
+### Correction units
+
+**Precondition.** Both correction commands reach the runner's staging; this exits 0:
+
+```sh
+cargo test --manifest-path apps/loupist/src-tauri/Cargo.toml --locked --offline \
+  --features eval-harness --lib preflight_corrections -- --ignored
+```
+
+**Command** (`D=apps/loupist/evals/output/paid/v019-corrections/run`):
+
+```sh
+node apps/loupist/evals/agent/cli.mjs run --suite apps/loupist/evals/agent/suites/corrections-v1.json \
+  --trials 1 --output "$D" -- --pi-agent-dir <absolute Pi agent directory> \
+  --model <agent model> --thinking medium
+```
+
+Then `grade` and `judge` as for deep research. The World is scripted: no World call.
+**Ceiling.** Four turns; the suite stops after 14 (`maxTurns`). Plan it with
+`--calls 60`. **Pass line.** Each unit's deterministic checks and rubric criteria pass.
+
+### Finals
+
+On the frozen tree: loop F's final arm (counted in loop F), then the release units once
+and security and principles once through `cli.mjs adopt`
+([adoption guard](#failure-taxonomy-and-adoption-guard)), with their judgments, in
+`v019-finals/`.
+
+### When something fails
+
+| What you see | What it means | What to do |
+| --- | --- | --- |
+| A dry run fails | The suite, runner or grader on this tree is wrong | Do not start the paid run; report the failing test |
+| A precondition exits nonzero | The host piece the run measures is not on this build | Do not start the run; record it as not run |
+| `<unit>: seed.corrections: knowledge_world_… is not available on this build` | The correction commands are missing | As above. No call was made |
+| `<unit>: seed.corrections names …, which the staged World does not hold` | The suite and World disagree | Stop; report the unit. Do not edit the suite |
+| `<unit>: … has key …, which this runner does not stage` | The suite states a key the runner lacks | Stop; report. Do not edit the suite |
+| `requested model/effort not present in live catalog` | A model or effort is misspelt | Correct the flag; no call was made |
+| `figures-grade.mjs` reports `kept: 0` | No structure was kept: the stage did not run, or every Source spent its allowance | Read `stages.jsonl`; report. Do not rerun |
+| `figures-grade.mjs` exits 1 with `precision` under 0.95 | A real result | Record it; it decides the iteration or the cut |
+| `figure traces must name the suite and its scenarios` | The wrong corpus or mixed trace files | Grade again with the right files; no call is spent |
+| `ledger.mjs plan` or `sum` exits 1 | The arm would pass, or has passed, its cap | Do not start another arm of that run |
+| The batch stops on a provider or quota rejection | The provider refused the account | Stop. The only rerun the release plan allows is one deep research arm |
+
+### Never
+
+- Raise a cap, write a second `cap` row, or start an arm that `plan` refuses.
+- Rerun a failed arm beyond the one deep research rerun, including through `--resume`.
+- Change a suite, corpus, grader or rubric to make a run pass.
+- Overwrite or delete an output, or commit one.

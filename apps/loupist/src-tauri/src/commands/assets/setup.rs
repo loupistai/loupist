@@ -1,4 +1,4 @@
-//! A delegated, bounded Chat for assets that need a saved read.
+//! Direct price reads and a separate queue for delegated setup.
 use std::{
     collections::{BTreeMap, BTreeSet},
     sync::{Arc, Mutex},
@@ -6,6 +6,7 @@ use std::{
 };
 
 use serde_json::json;
+use tokio::sync::Semaphore;
 
 use crate::{
     app::{AppState, CommandError},
@@ -16,10 +17,11 @@ use crate::{
     },
     domain::{ChatSession, MemoryPolicy},
     knowledge::assets::saved_read,
+    runs::coordinator::RunKind,
 };
 
 use super::{
-    changed, replay_current,
+    changed, listed, replay, replay_current,
     wire::{AssetRow, PriceReadState},
     with_assets,
 };
@@ -27,6 +29,7 @@ use super::{
 const PROMPT: &str = include_str!("../../../../agent/prompts/price-setup.md");
 const BURST: Duration = Duration::from_secs(3);
 const MAX_ASSETS: usize = 20;
+const DELEGATED_DEADLINE: Duration = Duration::from_secs(20);
 /// Price-setup sessions are host work, so an asset keeps only its latest two:
 /// the one that set up (or last tried to set up) its current read, and the one
 /// before it to compare against when a read that worked breaks and a new
@@ -34,10 +37,25 @@ const MAX_ASSETS: usize = 20;
 /// older session is an attempt that a later one replaced.
 const SESSIONS_KEPT_PER_ASSET: usize = 2;
 
-#[derive(Clone, Default)]
+#[derive(Clone)]
 pub(crate) struct PriceSetup {
     bursts: Arc<Mutex<BTreeMap<String, Burst>>>,
     pending: Arc<Mutex<BTreeMap<String, BTreeSet<String>>>>,
+    background: Arc<Semaphore>,
+    interactive: Arc<Semaphore>,
+    delegated: Arc<tokio::sync::Mutex<()>>,
+}
+
+impl Default for PriceSetup {
+    fn default() -> Self {
+        Self {
+            bursts: Default::default(),
+            pending: Default::default(),
+            background: Arc::new(Semaphore::new(3)),
+            interactive: Arc::new(Semaphore::new(1)),
+            delegated: Default::default(),
+        }
+    }
 }
 
 #[derive(Default)]
@@ -54,9 +72,24 @@ struct PendingSetup {
 
 impl Drop for PendingSetup {
     fn drop(&mut self) {
+        if self.assets.is_empty() {
+            return;
+        }
+        self.release(|asset| !self.assets.contains(asset));
+    }
+}
+
+impl PendingSetup {
+    fn finish(&mut self, asset: &str) {
+        if self.assets.remove(asset) {
+            self.release(|pending| pending != asset);
+        }
+    }
+
+    fn release(&self, keep: impl FnMut(&String) -> bool) {
         let mut pending = self.setup.pending.lock().unwrap_or_else(|e| e.into_inner());
         if let Some(assets) = pending.get_mut(&self.loupist) {
-            assets.retain(|asset| !self.assets.contains(asset));
+            assets.retain(keep);
             if assets.is_empty() {
                 pending.remove(&self.loupist);
             }
@@ -75,14 +108,23 @@ impl PriceSetup {
             .is_some_and(|assets| assets.contains(asset))
     }
 
-    pub(super) fn queue(&self, state: &AppState, loupist: &str, asset: &str) {
+    pub(super) fn queue(&self, state: &AppState, loupist: &str, asset: &AssetRow) {
+        if listed::has_route(asset) {
+            let state = state.clone();
+            let loupist = loupist.to_owned();
+            let ids = BTreeSet::from([asset.asset_id.clone()]);
+            tauri::async_runtime::spawn(async move {
+                launch_queued(&state, &loupist, &ids).await;
+            });
+            return;
+        }
         let revision = {
             let Ok(mut pending) = self.bursts.lock() else {
                 return;
             };
             let burst = pending.entry(loupist.to_owned()).or_default();
             burst.revision = uuid::Uuid::new_v4();
-            burst.assets.insert(asset.to_owned());
+            burst.assets.insert(asset.asset_id.clone());
             burst.revision
         };
         let state = state.clone();
@@ -101,10 +143,14 @@ impl PriceSetup {
                 }
                 pending.remove(&loupist).expect("checked burst").assets
             };
-            if let Err(error) = launch(&state, &loupist, &assets, false).await {
-                eprintln!("Asset price setup could not start: {}", error.code);
-            }
+            launch_queued(&state, &loupist, &assets).await;
         });
+    }
+}
+
+async fn launch_queued(state: &AppState, loupist: &str, ids: &BTreeSet<String>) {
+    if let Err(error) = launch(state, loupist, ids, false).await {
+        eprintln!("Asset price setup could not start: {}", error.code);
     }
 }
 
@@ -114,9 +160,41 @@ pub(super) async fn launch(
     ids: &BTreeSet<String>,
     retry_failed: bool,
 ) -> Result<(), CommandError> {
+    launch_with_read(state, loupist, ids, retry_failed, |call| async move {
+        replay(state, loupist, &call, Some(900)).await
+    })
+    .await
+}
+
+async fn launch_with_read<F>(
+    state: &AppState,
+    loupist: &str,
+    ids: &BTreeSet<String>,
+    retry_failed: bool,
+    read: impl Fn(super::wire::SavedReadCall) -> F,
+) -> Result<(), CommandError>
+where
+    F: std::future::Future<Output = Result<super::ReplayedPrice, PriceReadState>>,
+{
     // Only what this Loupist still follows gets a setup.
     let rows = state.store.assets_list(loupist, true).map_err(map_store)?;
-    let (reservation, candidates) = {
+    // A page can use a reserved slot even when every background read is busy.
+    // Reserve individual assets only after acquiring a slot so the page can
+    // claim an asset still waiting in the background queue.
+    let mut read_slot = if rows
+        .iter()
+        .any(|row| ids.contains(&row.asset_id) && listed::has_route(row))
+    {
+        let slots = if retry_failed {
+            &state.price_setup.interactive
+        } else {
+            &state.price_setup.background
+        };
+        slots.acquire().await.ok()
+    } else {
+        None
+    };
+    let (mut reservation, candidates) = {
         let mut pending = state
             .price_setup
             .pending
@@ -132,7 +210,7 @@ pub(super) async fn launch(
                 let status = saved_read::load(tx, loupist, &row.asset_id)?
                     .map_or(PriceReadState::None, |saved| saved.read.state);
                 if matches!(status, PriceReadState::None | PriceReadState::Failed) {
-                    candidates.push((row, status));
+                    candidates.push(row.asset_id);
                 }
                 if candidates.len() >= MAX_ASSETS {
                     break;
@@ -143,10 +221,7 @@ pub(super) async fn launch(
         if candidates.is_empty() {
             return Ok(());
         }
-        let assets: BTreeSet<_> = candidates
-            .iter()
-            .map(|(row, _)| row.asset_id.clone())
-            .collect();
+        let assets: BTreeSet<_> = candidates.iter().cloned().collect();
         pending
             .entry(loupist.into())
             .or_default()
@@ -161,19 +236,47 @@ pub(super) async fn launch(
         )
     };
     changed();
+    super::admit(state, loupist)?;
     let mut assets = Vec::new();
-    for (row, status) in candidates {
+    for asset_id in candidates {
+        let Some(row) = state
+            .store
+            .asset_by_id(loupist, &asset_id)
+            .map_err(map_store)?
+            .filter(|row| row.followed_at_ms.is_some())
+        else {
+            reservation.finish(&asset_id);
+            continue;
+        };
+        let status = with_assets(state, loupist, false, |tx| {
+            Ok(saved_read::load(tx, loupist, &asset_id)?
+                .map_or(PriceReadState::None, |saved| saved.read.state))
+        })?;
+        if !matches!(status, PriceReadState::None | PriceReadState::Failed) {
+            reservation.finish(&asset_id);
+            continue;
+        }
+        if status == PriceReadState::None && listed::initialize(state, loupist, &row, &read).await?
+        {
+            reservation.finish(&asset_id);
+            continue;
+        }
         if retry_failed && status == PriceReadState::Failed {
+            // An older saved recipe can still require OpenBB. The explicit
+            // retry concerns one asset and must leave the fast slot available.
+            drop(read_slot.take());
             replay_current(state, loupist, &row.asset_id, None).await?;
             let read = with_assets(state, loupist, false, |tx| {
                 saved_read::load(tx, loupist, &row.asset_id)
             })?;
             if read.is_some_and(|saved| saved.read.state != PriceReadState::Failed) {
+                reservation.finish(&asset_id);
                 continue;
             }
         }
         assets.push(row);
     }
+    drop(read_slot);
     if assets.is_empty() {
         return Ok(());
     }
@@ -219,13 +322,11 @@ pub(super) async fn launch(
         bot_memory: Default::default(),
     };
     let run_id = new_id("price-setup");
-    let mut admission = ChatAdmission::new(state, &run_id, loupist, &chat.id)?;
-    admission.price_setup = true;
-    state.store.create_chat(&chat).map_err(map_store)?;
     let request = ChatSendRequest {
+        deep_research: None,
         run_id: run_id.clone(),
         loupist_id: loupist.into(),
-        thread_id: chat.id,
+        thread_id: chat.id.clone(),
         prompt: setup_request(&language, &assets),
         use_memory: true,
         update_memory: true,
@@ -240,7 +341,31 @@ pub(super) async fn launch(
     };
     let state = state.clone();
     let loupist = loupist.to_owned();
+    let deadline = tokio::time::Instant::now() + DELEGATED_DEADLINE;
     tauri::async_runtime::spawn(async move {
+        let Ok(_delegated) =
+            tokio::time::timeout_at(deadline, state.price_setup.delegated.lock()).await
+        else {
+            drop(reservation);
+            let _ =
+                report_missing_prices(&state, &loupist, &run_id, &assets, &language, None, false);
+            return;
+        };
+        let mut admission = match ChatAdmission::new(&state, &run_id, &loupist, &chat.id) {
+            Ok(admission) => admission,
+            Err(error) => {
+                eprintln!("Asset price setup could not start: {}", error.code);
+                return;
+            }
+        };
+        admission.price_setup = true;
+        if let Err(error) = state.store.create_chat(&chat) {
+            eprintln!(
+                "Asset price setup could not start: {}",
+                map_store(error).code
+            );
+            return;
+        }
         let (terminal, settled) = tokio::sync::oneshot::channel();
         let terminal = Mutex::new(Some(terminal));
         let mut sink = ChatEventSink::new(move |event| {
@@ -258,8 +383,13 @@ pub(super) async fn launch(
         });
         let connect_failed = Arc::new(std::sync::atomic::AtomicBool::new(false));
         sink.price_setup_connect_failed = Some(connect_failed.clone());
-        let reply = match send_chat(request, sink, &state, Some(admission)).await {
-            Ok(_) => match settled.await {
+        let result = tokio::time::timeout_at(deadline, async {
+            send_chat(request, sink, &state, Some(admission)).await?;
+            Ok::<_, CommandError>(settled.await)
+        })
+        .await;
+        let reply = match result {
+            Ok(Ok(event)) => match event {
                 Ok(
                     ChatStreamEvent::Completed { final_text, .. }
                     | ChatStreamEvent::Error {
@@ -271,8 +401,12 @@ pub(super) async fn launch(
                 Ok(ChatStreamEvent::Aborted { .. }) => return,
                 _ => None,
             },
-            Err(error) => {
+            Ok(Err(error)) => {
                 eprintln!("Asset price setup failed: {}", error.code);
+                None
+            }
+            Err(_) => {
+                let _ = state.cancel_run(&run_id, RunKind::Chat).await;
                 None
             }
         };
@@ -614,6 +748,78 @@ mod tests {
         assert!(!state.price_setup.is_running("loupist-a", &asset.asset_id));
         assert!(launch(&state, "loupist-a", &assets, true).await.is_err());
         assert!(!state.price_setup.is_running("loupist-a", &asset.asset_id));
+    }
+
+    #[tokio::test]
+    async fn queued_price_setup_waits_then_rechecks_the_follow() {
+        let root = tempfile::tempdir().unwrap();
+        let state = AppState::for_test(root.path().join("app"));
+        let loupist = "loupist-a";
+        crate::commands::tests::seed_profile(
+            &state.store,
+            &crate::commands::tests::profile(loupist, root.path(), 1),
+        );
+        let asset = state
+            .store
+            .seed_followed_listing(loupist, "AAPL", "US", Some("Apple"))
+            .unwrap();
+        let assets = BTreeSet::from([asset.asset_id.clone()]);
+        let active = state.price_setup.background.acquire_many(3).await.unwrap();
+        let queued = launch(&state, loupist, &assets, false);
+        tokio::pin!(queued);
+        assert!(futures_util::poll!(&mut queued).is_pending());
+        assert!(!state.price_setup.is_running(loupist, &asset.asset_id));
+        state
+            .store
+            .set_asset_followed(loupist, &asset.asset_id, None)
+            .unwrap();
+
+        drop(active);
+        queued.await.unwrap();
+        assert!(!state.price_setup.is_running(loupist, &asset.asset_id));
+    }
+
+    #[tokio::test]
+    async fn an_interactive_read_completes_with_background_and_delegated_slots_occupied() {
+        let root = tempfile::tempdir().unwrap();
+        let state = AppState::for_test(root.path().join("app"));
+        let loupist = "loupist-a";
+        crate::commands::tests::seed_profile(
+            &state.store,
+            &crate::commands::tests::profile(loupist, root.path(), 1),
+        );
+        let asset = state
+            .store
+            .seed_followed_listing(loupist, "AAPL", "US", Some("Apple"))
+            .unwrap();
+        let background = state.price_setup.background.acquire_many(3).await.unwrap();
+        let delegated = state.price_setup.delegated.lock().await;
+        let ids = BTreeSet::from([asset.asset_id.clone()]);
+        let read = launch_with_read(&state, loupist, &ids, true, |_| async {
+            Ok((
+                json!({"currency":"USD","structuredContent":{"results":[{"date":"2026-11-24","close":202.0}]}}),
+                "yfinance".into(),
+                None,
+                crate::datasets::DatasetRef {
+                    dataset_id: "fixture".into(),
+                    revision: 1,
+                    digest: "fixture".into(),
+                },
+            ))
+        });
+        tokio::time::timeout(Duration::from_secs(1), read)
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(!state.price_setup.is_running(loupist, &asset.asset_id));
+        assert!(with_assets(&state, loupist, false, |tx| saved_read::load(
+            tx,
+            loupist,
+            &asset.asset_id
+        ))
+        .unwrap()
+        .is_some());
+        drop((background, delegated));
     }
 
     #[tokio::test]

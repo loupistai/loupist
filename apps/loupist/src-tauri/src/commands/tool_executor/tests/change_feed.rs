@@ -278,6 +278,30 @@ async fn a_cutoff_hides_a_later_ending_and_an_unknown_witness() {
         .unwrap();
     assert_eq!(previous["window"]["since"], at("2026-01-01T00:00:00Z"));
     assert_eq!(previous["first_run"], false);
+    let recorded = at("2026-01-20T12:00:00Z");
+    for (since, expected) in [(recorded, true), (recorded + 1, false)] {
+        let executor = executor_for(
+            &state,
+            Arc::new(ToolCapture {
+                previous_run_started_at_ms: Some(since),
+                ..ToolCapture::default()
+            }),
+        );
+        let boundary = executor
+            .execute(
+                &policy(true, false),
+                ToolMethod::WorldChanges,
+                json!({"since": "previous_run"}),
+            )
+            .await
+            .unwrap();
+        let includes_episode = boundary["changes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|change| change["kind"] == "added" && change["recordedAtMs"] == recorded);
+        assert_eq!(includes_episode, expected, "{boundary}");
+    }
     let capture = Arc::new(ToolCapture {
         previous_run_started_at_ms: Some(at("2026-01-01T00:00:00Z")),
         first_run: true,

@@ -110,8 +110,8 @@
       "point": "{{date}} · {{value}} · {{change}}",
       "keys": "화살표 키로 가격을 하나씩 읽습니다.",
       "failed": "가격 차트를 불러오지 못했습니다.",
-      "loading": "가격 이력을 가져오는 중입니다…",
-      "empty": "저장된 가격 이력이 없습니다. 지금 확인으로 읽습니다.",
+      "loading": "가격 이력을 불러오는 중…",
+      "empty": "저장된 가격 이력이 없습니다. 지금 확인을 누르면 불러옵니다.",
       "short": "지금까지 저장된 가격은 {{number}}개입니다."
     },
     "open": "열기",
@@ -125,7 +125,7 @@
     }
   },
   "saved": {
-    "back": "채팅으로 돌아가기",
+    "back": "대화로 돌아가기",
     "unknown": "티커가 {{ticker}}인 자산을 Loupist가 추적하고 있지 않습니다. 관심 해제 후 삭제되었거나 링크가 다른 종목을 가리켰을 수 있습니다.",
     "ambiguous": "관심 자산 중 티커가 {{ticker}}인 자산이 둘 이상입니다. 관심 자산에서 원하는 자산을 여십시오."
   },
@@ -164,12 +164,13 @@
     "sinceDate": "날짜 이후…",
     "sinceDateLabel": "날짜 이후",
     "ended": "종료",
+    "reopened": "다시 유효",
     "added": "추가",
     "disagreements": "출처 엇갈림",
     "sections": "렌즈 섹션",
     "showAll": "{{formattedCount}}개 모두 보기",
     "empty": "{{date}} 이후 월드에서 바뀐 것이 없습니다.",
-    "pending": "월드가 {{name}} 관련 자료 {{formattedCount}}개를 아직 읽고 있습니다. 더 나타날 수 있습니다.",
+    "pending": "{{name}} 관련 자료 {{formattedCount}}개를 백그라운드에서 읽고 있습니다. 내용이 더 추가될 수 있습니다.",
     "link": "변경을 보려면 {{name}}을(를) 월드 이름과 연결하십시오.",
     "openWorld": "월드 열기",
     "loading": "변경을 불러오는 중…",

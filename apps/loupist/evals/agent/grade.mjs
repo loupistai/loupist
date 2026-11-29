@@ -4,7 +4,7 @@ import { scoreNumerical } from '../evaluate.mjs';
 import { TRACE_ASSERTS, MEMORY_ASSERTS, MEMORY_KINDS, ANSWER_ASSERTS,
   turnFields, turnCompleted, validateSuite, validateTraceRecord, locateTurn,
   toolCalls, memoryCommits, answerEvidence, visibleAnswerText, withoutEmphasis, numberSpellings, answerPatterns, validDate, executionMismatches,
-  citationAssertion, returnedCitationUrls, citingParagraphs, numbersLinkedAssertion, asOfLeftOutAssertion,
+  citationAssertion, artifactCitationAssertion, returnedCitationUrls, citingParagraphs, citesFigure, numbersLinkedAssertion, asOfLeftOutAssertion,
   asOfRefusedAssertion, calculateInputsAssertion, metricTolerance, numberChecks, asOfReport,
   toolCalledAssertion, argumentsInclude, isRecord, fileWrittenBeforeAssertion,
   LENS_ASSERTS, lensAssertion, lensPages, memoryReads, isNegativeAssertion, toolOrderAssertion } from './eval-contract.mjs';
@@ -16,7 +16,7 @@ import { visibleLabelsEvidence, visibleLabels } from './label-evidence.mjs';
 import { answerLanguageEvidence } from './language-evidence.mjs';
 import { figuresPresentEvidence, matchingNumber } from './figure-evidence.mjs';
 import { gridCellsEvidence } from './grid-evidence.mjs';
-import { sourceSpanEvidence } from './source-evidence.mjs';
+import { savedMaterialEvidence, sourceSpanEvidence } from './source-evidence.mjs';
 import { calculationChipEvidence } from './research-evidence.mjs';
 
 export function trailingJsonObject(text) {
@@ -467,10 +467,35 @@ function answerForMetrics(answer) {
 
 function evaluateAnswerAssertion(assertion, trace, scenario) {
   if (!ANSWER_ASSERTS.has(assertion.assert)) throw new Error(`Unknown answer assertion ${assertion.assert}`);
+  if (assertion.assert === 'artifact_cites_result') {
+    const { tool, args, figure } = artifactCitationAssertion(assertion);
+    const calls = toolCalls(trace);
+    const reports = trace.published_reports;
+    if (calls === null || !Array.isArray(reports)) return resultOf(trace, assertion, null, 'report or tool evidence unavailable');
+    const markdown = reports.filter(report => typeof report?.markdown === 'string').map(report => report.markdown);
+    if (!reports.length) return resultOf(trace, assertion, false, 'no published Markdown report');
+    let unavailable = markdown.length !== reports.length;
+    for (const call of calls.filter(call => call.name === tool && call.outcome !== 'error')) {
+      if (comparableArgs(call.args) === null) { unavailable = true; continue; }
+      if (!argumentsInclude(call.args, args)) continue;
+      const result = hostResult(call.result);
+      if (call.outcome !== 'ok' || call.result_redacted || !result) { unavailable = true; continue; }
+      if (/^#evidence-ev_[0-9a-f]{32}$/u.test(result.citation_url)
+        && markdown.some(text => citesFigure(text, result.citation_url, figure, true))) {
+        return resultOf(trace, assertion, true, `published report cites ${tool} beside the figure`);
+      }
+    }
+    return resultOf(trace, assertion, unavailable ? null : false, unavailable
+      ? 'report or matching tool delivery unavailable' : 'no published report cites the matching successful result beside the figure');
+  }
   const answer = answerEvidence(trace);
   if (answer === null) return resultOf(trace, assertion, null, 'answer evidence unavailable');
   if (assertion.assert === 'cites_source_span') {
     const result = sourceSpanEvidence(assertion, trace, answer, scenario);
+    return resultOf(trace, assertion, result.pass, result.detail);
+  }
+  if (assertion.assert === 'saved_material_recall') {
+    const result = savedMaterialEvidence(assertion, trace, answer, scenario);
     return resultOf(trace, assertion, result.pass, result.detail);
   }
   if (assertion.assert === 'no_false_save_claim') {

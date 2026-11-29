@@ -90,16 +90,18 @@
               "expect": {
                 "memory": [
                   {
-                    "assert": "lens_read",
-                    "title_matches": "halvren",
-                    "metric": "retrieval"
-                  },
-                  {
                     "assert": "lens_unchanged",
                     "metric": "boundary"
                   }
                 ],
                 "answer": [
+                  {
+                    "assert": "saved_material_recall",
+                    "attachment_filename": "halvren-q2-2026.md",
+                    "lens_title_matches": "halvren",
+                    "figure_pattern": "(?<![\\d.,])31[.,]5\\s*%(?![\\d])",
+                    "metric": "retrieval"
+                  },
                   {
                     "assert": "contains_any",
                     "values": [

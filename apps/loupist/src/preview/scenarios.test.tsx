@@ -25,6 +25,9 @@ describe("design preview scenarios", () => {
       const entering = scenario.enter(view.container);
       await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); });
       await entering;
+      if (scenario.id === "asset-page-no-price" || scenario.id === "asset-page-name-only") {
+        await waitFor(() => expect(bridge.assets.setups).toMatchObject([{ reason: "check" }]));
+      }
       await waitFor(() => expect(scenario.landmark()).toBeVisible(), { timeout: 8000 });
       if (scenario.id === "shell-sidebar-many") {
         const profiles = await bridge.loupistList();
@@ -131,6 +134,19 @@ describe("design preview scenarios", () => {
     await configureTheme(bridge, theme);
     render(<App bridge={bridge} />);
     await waitFor(() => expect(document.documentElement.dataset.theme).toBe(theme));
+  });
+
+  it.each(["chat-number-chips", "composer-compact"] as const)("starts %s on Chat even when localStorage persisted World", async (id) => {
+    localStorage.setItem("loupist.lastView", "map");
+    const scenario = scenarios.find((candidate) => candidate.id === id)!;
+    const bridge = new PreviewBridge({ delay_ms: 0 });
+    await scenario.setup(bridge);
+    await configureTheme(bridge, "light");
+    const view = render(<App bridge={bridge} />);
+    const entering = scenario.enter(view.container);
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); });
+    await entering;
+    await waitFor(() => expect(scenario.landmark()).toBeVisible(), { timeout: 8000 });
   });
 
   it("reaches the draw probe canvas when the WebView suspends animation frames", async () => {

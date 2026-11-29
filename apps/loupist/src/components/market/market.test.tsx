@@ -12,7 +12,7 @@ describe("PriceText", () => {
     ["en", 162.85, "USD", undefined, "$162.85"],
     ["en", 112400, "KRW", undefined, "₩112,400"],
     ["ko", 112400, "KRW", undefined, "112,400원"],
-    ["ko", 162.85, "USD", undefined, "$162.85"],
+    ["ko", 162.85, "USD", undefined, "US$162.85"],
     ["en", 98420, "USD", 0, "$98,420"],
     ["en", 4.5, undefined, undefined, "4.50"],
   ])("writes a %s price of %s %s in the locale's form", async (locale, value, currency, digits, expected) => {

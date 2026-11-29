@@ -92,3 +92,12 @@ it.each([
     await i18n.changeLanguage("en");
   }
 });
+
+it("omits 'from {{loupist}}' on unread results when there is only one Loupist", async () => {
+  const unread = item({ kind: "unreadResults", loupistId: "g1", loupistName: "workspace", count: 2 });
+  const { rerender } = render(<SidebarProvider><NeedsAttention items={[unread]} loupistCount={1} onOpen={vi.fn()} /></SidebarProvider>);
+  expect(screen.getByRole("button")).toHaveTextContent("2 unread scheduled results");
+  expect(screen.getByRole("button")).not.toHaveTextContent("workspace");
+  rerender(<SidebarProvider><NeedsAttention items={[unread]} loupistCount={2} onOpen={vi.fn()} /></SidebarProvider>);
+  expect(screen.getByRole("button")).toHaveTextContent("2 unread scheduled results from workspace");
+});

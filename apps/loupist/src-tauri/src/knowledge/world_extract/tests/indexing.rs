@@ -67,6 +67,7 @@ fn edge(uuid: &str, source: &str, target: &str, fact: &str, cos: f32) -> Edge {
         assertions: Default::default(),
         ending: None,
         conflicts: Vec::new(),
+        figure: None,
     }
 }
 
@@ -228,4 +229,39 @@ fn the_index_follows_the_sealed_world_and_rebuilds_for_a_new_model() {
     // A vector the caller did not supply fails the whole write.
     let third = body(&[("nod_d", "Delta", "")], &[]);
     assert!(index::sync(&tx, "l", "w", "rev_3", &third, "m2", &HashMap::new()).is_err());
+}
+
+#[test]
+fn discarded_world_text_cache_rebuilds_from_the_sealed_world() {
+    let mut connection = rusqlite::Connection::open_in_memory().unwrap();
+    let tx = connection.transaction().unwrap();
+    let world = body(&[("nod_a", "Acme", "Makes steel.")], &[]);
+    let texts = index::missing_texts(&tx, "l", "w", &world, "m").unwrap();
+    index::sync(&tx, "l", "w", "rev", &world, "m", &vectors_for(&texts)).unwrap();
+    tx.execute(
+        "UPDATE world_index_node_text_content SET c3='corrupted'",
+        [],
+    )
+    .unwrap();
+    let integrity: String = tx
+        .query_row("PRAGMA integrity_check", [], |row| row.get(0))
+        .unwrap();
+    assert_ne!(integrity, "ok");
+
+    index::discard_text_index(&tx, |_| Ok(())).unwrap();
+    let integrity: String = tx
+        .query_row("PRAGMA integrity_check", [], |row| row.get(0))
+        .unwrap();
+    assert_eq!(integrity, "ok");
+    assert_eq!(index::stamp(&tx, "l", "w").unwrap(), None);
+    let texts = index::missing_texts(&tx, "l", "w", &world, "m").unwrap();
+    index::sync(&tx, "l", "w", "rev", &world, "m", &vectors_for(&texts)).unwrap();
+    let indexed: String = tx
+        .query_row(
+            "SELECT name FROM world_index_node_text WHERE world_index_node_text MATCH 'Acme'",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(indexed, "Acme");
 }

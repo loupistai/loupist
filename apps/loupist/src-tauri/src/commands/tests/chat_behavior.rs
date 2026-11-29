@@ -11,6 +11,7 @@ pub(in crate::commands) fn send_request(
     prompt: &str,
 ) -> ChatSendRequest {
     ChatSendRequest {
+        deep_research: None,
         run_id: run_id.into(),
         loupist_id: loupist_id.into(),
         thread_id: thread_id.into(),
@@ -330,7 +331,8 @@ async fn chat_immediate_abort_is_admitted_before_preflight_and_never_starts_pi()
             &profile.id,
             &chat.id,
             "This prompt must never reach Pi.",
-        ),
+        )
+        .into(),
         channel,
         app.state(),
     )
@@ -684,7 +686,8 @@ async fn chat_activity_storage_failure_does_not_persist_a_user_turn() {
             &profile.id,
             &chat.id,
             "This request must fail before it enters the transcript.",
-        ),
+        )
+        .into(),
         Channel::new(|_| Ok(())),
         app.state(),
     )
@@ -1125,7 +1128,7 @@ async fn native_tool_activity_and_redacted_trace_survive_completed_chat_reload()
         Ok(())
     });
     chat_send(
-        send_request("chat-activity", &profile.id, &chat.id, "Read notes.txt."),
+        send_request("chat-activity", &profile.id, &chat.id, "Read notes.txt.").into(),
         channel,
         app.state(),
     )
@@ -1391,7 +1394,9 @@ async fn chat_launch_failure_persists_a_sanitized_terminal_error() {
             "Persist this request before Pi launch fails.",
         )
     };
-    chat_send(request, channel, app.state()).await.unwrap();
+    chat_send(request.into(), channel, app.state())
+        .await
+        .unwrap();
 
     let state = app.state::<AppState>();
     assert_eq!(state.run_coordinator.active_count(), 0);

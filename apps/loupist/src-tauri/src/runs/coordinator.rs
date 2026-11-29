@@ -5,7 +5,7 @@ use std::{
 };
 
 use serde::Serialize;
-use tokio::sync::watch;
+use tokio::{sync::watch, time::Instant};
 
 use crate::{
     app::CommandError,
@@ -92,6 +92,8 @@ struct ActiveRun {
     chat_access: ChatAccess,
     tools_running: usize,
     tools_parked: usize,
+    /// The turn has begun a broker call: its setup reads are behind it.
+    called: bool,
     skip_save: bool,
     /// An interactive reply whose answer is stored and whose save waits on its
     /// own: its conversation is free for the next turn.
@@ -139,12 +141,33 @@ enum ChatAccess {
 }
 
 impl ActiveRun {
+    /// Whether a `MemoryWrite` (a reconnect) is refused: a Chat turn counts
+    /// for its whole run, except at a parked call or a pending cancel.
     fn reads_memory(&self) -> bool {
         match self.spec.kind {
             RunKind::Chat => {
                 self.chat_access == ChatAccess::Reading
                     && (self.tools_running != 0
                         || (self.tools_parked == 0
+                            && self.terminal != TerminalState::CancelRequested))
+            }
+            RunKind::ChatMutation => true,
+            RunKind::MemoryWrite => false,
+        }
+    }
+
+    /// Whether a Chat save waits for this run. A turn holds Memory from its
+    /// registration until its first broker call ends (setup and launch read
+    /// with no call open), then only inside a call: between calls it waits on
+    /// the model, and another conversation's save commits
+    /// (design-notes/memory-save-concurrency.md, step (a)).
+    fn holds_memory_section(&self) -> bool {
+        match self.spec.kind {
+            RunKind::Chat => {
+                self.chat_access == ChatAccess::Reading
+                    && (self.tools_running != 0
+                        || (!self.called
+                            && self.tools_parked == 0
                             && self.terminal != TerminalState::CancelRequested))
             }
             RunKind::ChatMutation => true,
@@ -174,7 +197,7 @@ enum TerminalState {
 struct RunTable {
     runs: HashMap<String, ActiveRun>,
     writer_queues: HashMap<String, VecDeque<String>>,
-    shutting_down: bool,
+    shutdown_deadline: Option<Instant>,
 }
 
 #[derive(Clone, Debug)]
@@ -225,8 +248,30 @@ impl RunTable {
     }
 }
 
+#[cfg(test)]
+thread_local! {
+    static SAVES_IGNORE_READERS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// A deliberately wrong coordinator for the save-order oracle: on this thread,
+/// a save takes the writer at once, ignoring readers and the writer queue.
+#[cfg(test)]
+pub(crate) fn with_saves_ignoring_readers<T>(body: impl FnOnce() -> T) -> T {
+    struct Restore(bool);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            SAVES_IGNORE_READERS.set(self.0);
+        }
+    }
+    let _restore = Restore(SAVES_IGNORE_READERS.replace(true));
+    body()
+}
+
 enum SaveAdmission {
-    Waiting(Option<String>),
+    Waiting {
+        blocker: Option<String>,
+        deadline: Instant,
+    },
     Acquired,
     Skipped(MemorySaveSkipReason),
 }
@@ -340,6 +385,7 @@ impl RunCoordinator {
                             run.tools_parked -= 1;
                         }
                         run.tools_running += 1;
+                        run.called = true;
                         return Ok(());
                     }
                 }
@@ -404,22 +450,23 @@ impl RunCoordinator {
         run_id: &str,
         mut waiting: impl FnMut(Option<String>),
     ) -> Result<Option<MemorySaveSkipReason>, CommandError> {
-        let deadline = tokio::time::Instant::now() + CHAT_SAVE_WAIT;
+        let deadline = Instant::now() + CHAT_SAVE_WAIT;
         let mut changes = self.changes.subscribe();
         let mut reported = None;
         loop {
-            match self.poll_chat_save(run_id, deadline)? {
+            let wake_at = match self.poll_chat_save(run_id, deadline)? {
                 SaveAdmission::Acquired => return Ok(None),
                 SaveAdmission::Skipped(reason) => return Ok(Some(reason)),
-                SaveAdmission::Waiting(blocker) => {
+                SaveAdmission::Waiting { blocker, deadline } => {
                     if Some(&blocker) != reported.as_ref() {
                         waiting(blocker.clone());
                         reported = Some(blocker);
                     }
+                    deadline
                 }
-            }
+            };
             tokio::select! {
-                _ = tokio::time::sleep_until(deadline) => {}
+                _ = tokio::time::sleep_until(wake_at) => {}
                 updated = changes.changed() => {
                     updated.map_err(|_| CommandError::internal("Chat save observation stopped"))?;
                 }
@@ -430,7 +477,7 @@ impl RunCoordinator {
     fn poll_chat_save(
         &self,
         run_id: &str,
-        deadline: tokio::time::Instant,
+        deadline: Instant,
     ) -> Result<SaveAdmission, CommandError> {
         let mut table = self.table()?;
         let run = table
@@ -441,12 +488,16 @@ impl RunCoordinator {
             return Err(CommandError::conflict("Chat save is not pending"));
         }
         let loupist_id = run.spec.loupist_id.clone();
+        let quit = table.shutdown_deadline.filter(|quit| *quit <= deadline);
+        let deadline = quit.unwrap_or(deadline);
         let skip = if run.skip_save {
             Some(MemorySaveSkipReason::User)
-        } else if table.shutting_down {
-            Some(MemorySaveSkipReason::Interrupted)
-        } else if tokio::time::Instant::now() >= deadline {
-            Some(MemorySaveSkipReason::Deadline)
+        } else if Instant::now() >= deadline {
+            Some(if quit.is_some() {
+                MemorySaveSkipReason::Interrupted
+            } else {
+                MemorySaveSkipReason::Deadline
+            })
         } else {
             None
         };
@@ -461,13 +512,24 @@ impl RunCoordinator {
             self.notify_change();
             return Ok(SaveAdmission::Skipped(reason));
         }
+        #[cfg(test)]
+        if SAVES_IGNORE_READERS.get() {
+            table
+                .runs
+                .get_mut(run_id)
+                .expect("same registry lock")
+                .chat_access = ChatAccess::Saving;
+            table.remove_writer(&loupist_id, run_id);
+            return Ok(SaveAdmission::Acquired);
+        }
         let at_front = table
             .writer_queues
             .get(&loupist_id)
             .and_then(|queue| queue.front())
             .is_some_and(|id| id == run_id);
         let mut blockers = table.runs.values().filter(|other| {
-            other.spec.loupist_id == loupist_id && (other.reads_memory() || other.writes_memory())
+            other.spec.loupist_id == loupist_id
+                && (other.holds_memory_section() || other.writes_memory())
         });
         let first = blockers.next();
         if at_front && first.is_none() {
@@ -485,7 +547,7 @@ impl RunCoordinator {
                 RunTarget::ChatThread(id) => Some(id.clone()),
                 RunTarget::MemoryWriteSession(_) => None,
             });
-        Ok(SaveAdmission::Waiting(blocker))
+        Ok(SaveAdmission::Waiting { blocker, deadline })
     }
 
     /// Released saves of a Loupist (optionally one thread) whose receipt is not
@@ -612,6 +674,7 @@ impl RunCoordinator {
                 chat_access: ChatAccess::Reading,
                 tools_running: 0,
                 tools_parked: 0,
+                called: false,
                 skip_save: false,
                 released: None,
                 save_wait: SaveWait::default(),
@@ -755,18 +818,15 @@ impl RunCoordinator {
     }
 
     fn admit_during_shutdown(table: &RunTable) -> Result<(), CommandError> {
-        if table.shutting_down {
+        if table.shutdown_deadline.is_some() {
             return Err(CommandError::conflict("Loupist is closing"));
         }
         Ok(())
     }
 
-    pub(crate) fn request_shutdown(&self) -> Result<(), CommandError> {
-        let mut table = self
-            .inner
-            .lock()
-            .map_err(|_| CommandError::internal("run coordinator lock was poisoned"))?;
-        table.shutting_down = true;
+    pub(crate) fn request_shutdown(&self, polite_deadline: Instant) -> Result<(), CommandError> {
+        let mut table = self.table()?;
+        table.shutdown_deadline.get_or_insert(polite_deadline);
         for run in table.runs.values_mut() {
             if run.spec.kind == RunKind::Chat && run.terminal == TerminalState::Running {
                 run.terminal = TerminalState::CancelRequested;
@@ -782,7 +842,8 @@ impl RunCoordinator {
         self.inner
             .lock()
             .unwrap_or_else(|error| error.into_inner())
-            .shutting_down
+            .shutdown_deadline
+            .is_some()
     }
 
     pub(crate) async fn drain(&self) -> Result<(), CommandError> {
@@ -950,13 +1011,15 @@ mod tests {
         assert_eq!(coordinator.active_count(), 0);
     }
 
-    #[tokio::test]
+    #[tokio::test(start_paused = true)]
     async fn shutdown_stops_chat_admission_and_waits_for_owned_cleanup() {
         let coordinator = RunCoordinator::default();
         let registration = coordinator
             .register(spec("chat-a", RunKind::Chat, "thread-a"), || Ok(()))
             .unwrap();
-        coordinator.request_shutdown().unwrap();
+        coordinator
+            .request_shutdown(Instant::now() + Duration::from_secs(1))
+            .unwrap();
         assert!(*registration.cancel.borrow());
         assert!(!coordinator
             .claim_completion("chat-a", RunKind::Chat)
@@ -1187,35 +1250,121 @@ mod tests {
         assert_eq!(coordinator.active_count(), 0);
     }
 
+    #[tokio::test(start_paused = true)]
+    async fn a_save_waits_for_setup_and_calls_but_not_for_a_turn_waiting_on_the_model() {
+        let coordinator = RunCoordinator::default();
+        let pending = |id| {
+            tokio::time::timeout(
+                Duration::from_millis(1),
+                coordinator.wait_for_chat_save(id, |_| {}),
+            )
+        };
+        let deep = coordinator
+            .register(spec("deep", RunKind::Chat, "deep"), || Ok(()))
+            .unwrap();
+        let saver = coordinator
+            .register(spec("saver", RunKind::Chat, "answer"), || Ok(()))
+            .unwrap();
+        assert!(coordinator
+            .claim_completion("saver", RunKind::Chat)
+            .unwrap());
+        coordinator.queue_chat_save("saver", None).unwrap();
+        // Setup: the turn has not begun a call yet.
+        let mut blocker = None;
+        assert!(tokio::time::timeout(
+            Duration::from_millis(1),
+            coordinator.wait_for_chat_save("saver", |id| blocker = id)
+        )
+        .await
+        .is_err());
+        assert_eq!(blocker.as_deref(), Some("deep"));
+        // Inside its first call.
+        let call = coordinator.begin_chat_tool("deep").await.unwrap();
+        assert!(pending("saver").await.is_err());
+        // Waiting on the model between calls: the save commits.
+        drop(call);
+        assert_eq!(pending("saver").await.unwrap().unwrap(), None);
+        // The turn's next call waits for the save that is writing.
+        assert!(tokio::time::timeout(
+            Duration::from_millis(1),
+            coordinator.begin_chat_tool("deep")
+        )
+        .await
+        .is_err());
+        // A reconnect is still refused while the turn runs.
+        coordinator.finish_chat_save("saver");
+        drop(saver);
+        assert!(coordinator
+            .register(spec("reconnect", RunKind::MemoryWrite, "memory"), || Ok(()))
+            .is_err());
+        // A later save waits again while the turn is inside a call.
+        let next = coordinator
+            .register(spec("next", RunKind::Chat, "next"), || Ok(()))
+            .unwrap();
+        let call = coordinator.begin_chat_tool("deep").await.unwrap();
+        let next_call = coordinator.begin_chat_tool("next").await.unwrap();
+        drop(next_call);
+        assert!(coordinator.claim_completion("next", RunKind::Chat).unwrap());
+        coordinator.queue_chat_save("next", None).unwrap();
+        let mut blocker = None;
+        assert!(tokio::time::timeout(
+            Duration::from_millis(1),
+            coordinator.wait_for_chat_save("next", |id| blocker = id)
+        )
+        .await
+        .is_err());
+        assert_eq!(blocker.as_deref(), Some("deep"));
+        drop(call);
+        assert_eq!(pending("next").await.unwrap().unwrap(), None);
+        coordinator.finish_chat_save("next");
+        drop((deep, next));
+        assert_eq!(coordinator.active_count(), 0);
+    }
+
     #[tokio::test]
-    async fn stop_or_quit_ends_pending_save_before_it_can_claim_the_writer() {
-        for (shutdown, expected) in [
-            (false, MemorySaveSkipReason::User),
-            (true, MemorySaveSkipReason::Interrupted),
-        ] {
-            let coordinator = RunCoordinator::default();
-            let _older = coordinator
-                .register(spec("older", RunKind::Chat, "older"), || Ok(()))
-                .unwrap();
-            let _saver = coordinator
-                .register(spec("saver", RunKind::Chat, "answer"), || Ok(()))
-                .unwrap();
-            assert!(coordinator
-                .claim_completion("saver", RunKind::Chat)
-                .unwrap());
-            coordinator.queue_chat_save("saver", None).unwrap();
-            if shutdown {
-                coordinator.request_shutdown().unwrap();
-            } else {
-                coordinator.cancel("saver", RunKind::Chat).await.unwrap();
-            }
-            assert_eq!(
-                coordinator
-                    .wait_for_chat_save("saver", |_| {})
-                    .await
-                    .unwrap(),
-                Some(expected)
-            );
-        }
+    async fn stop_keeps_its_skip_reason_during_quit_even_when_the_writer_is_free() {
+        let coordinator = RunCoordinator::default();
+        let _saver = coordinator
+            .register(spec("saver", RunKind::Chat, "answer"), || Ok(()))
+            .unwrap();
+        assert!(coordinator
+            .claim_completion("saver", RunKind::Chat)
+            .unwrap());
+        coordinator.queue_chat_save("saver", None).unwrap();
+        coordinator.cancel("saver", RunKind::Chat).await.unwrap();
+        coordinator
+            .request_shutdown(Instant::now() + Duration::from_secs(1))
+            .unwrap();
+        assert_eq!(
+            coordinator
+                .wait_for_chat_save("saver", |_| {})
+                .await
+                .unwrap(),
+            Some(MemorySaveSkipReason::User)
+        );
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn quit_does_not_admit_a_ready_save_at_its_deadline() {
+        let coordinator = RunCoordinator::default();
+        let _saver = coordinator
+            .register(spec("saver", RunKind::Chat, "answer"), || Ok(()))
+            .unwrap();
+        assert!(coordinator
+            .claim_completion("saver", RunKind::Chat)
+            .unwrap());
+        coordinator.queue_chat_save("saver", None).unwrap();
+        let budget = Duration::from_secs(1);
+        coordinator
+            .request_shutdown(Instant::now() + budget)
+            .unwrap();
+        tokio::time::advance(budget).await;
+        assert_eq!(
+            coordinator
+                .wait_for_chat_save("saver", |_| {})
+                .await
+                .unwrap(),
+            Some(MemorySaveSkipReason::Interrupted)
+        );
     }
 }

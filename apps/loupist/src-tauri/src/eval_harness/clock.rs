@@ -1,4 +1,4 @@
-//! Eval-only model clock; host observation windows continue using their own clock.
+//! Eval fixture clock for model time and explicitly dispatched occurrences.
 //! The offset the scenario's RFC 3339 clock states is the user's local offset
 //! (`crate::local_time`), so a recorded scenario sees the same local date on any host.
 use chrono::{DateTime, FixedOffset, Utc};
@@ -37,6 +37,12 @@ pub(crate) fn now() -> DateTime<Utc> {
 /// The scenario's instant at its stated offset, when a scenario clock is installed.
 pub(crate) fn local_now() -> Option<DateTime<FixedOffset>> {
     clocks().read().unwrap().get(&scope()).copied()
+}
+
+/// The fixture instant for a scheduler dispatch. Without a fixture, let the
+/// scheduler sample its wall clock at admission.
+pub(super) fn scheduled_at_ms() -> Option<i64> {
+    local_now().map(|now| now.timestamp_millis())
 }
 /// The scenario clock's stated offset, which stands for the user's time zone.
 pub(crate) fn offset() -> Option<FixedOffset> {

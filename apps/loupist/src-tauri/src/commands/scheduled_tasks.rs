@@ -695,7 +695,7 @@ pub(crate) struct ProposalVisitRequest {
     visit: i64,
 }
 
-#[tauri::command(rename_all = "snake_case")]
+#[tauri::command(async, rename_all = "snake_case")]
 pub(crate) fn scheduled_proposal_set_declined(
     request: ProposalDeclineRequest,
     state: State<'_, AppState>,
@@ -717,7 +717,7 @@ pub(crate) fn scheduled_proposal_set_declined(
     Ok(())
 }
 
-#[tauri::command(rename_all = "snake_case")]
+#[tauri::command(async, rename_all = "snake_case")]
 pub(crate) fn scheduled_proposal_visit_end(
     request: ProposalVisitRequest,
     state: State<'_, AppState>,

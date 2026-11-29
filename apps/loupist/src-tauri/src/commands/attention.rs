@@ -242,15 +242,17 @@ pub(crate) fn window_event(window: &tauri::Window, event: &tauri::WindowEvent) {
 }
 
 pub(crate) async fn collect(state: &AppState) -> Result<Vec<AttentionItem>, CommandError> {
+    crate::app::off_main_thread(state, collect_sync).await
+}
+
+fn collect_sync(state: &AppState) -> Result<Vec<AttentionItem>, CommandError> {
     let now = crate::commands::now_ms();
     let today = chrono::Local::now().date_naive();
     let loupists = state.store.list_loupists().map_err(super::map_store)?;
     let mut items = Vec::new();
-    let permission_count = crate::app::off_main_thread(state, |state| {
-        crate::marketplace::reconcile_credential_presence(state)?;
-        Ok(crate::marketplace::key_permission::entries_needing_permission(state)?.len())
-    })
-    .await?;
+    crate::marketplace::reconcile_credential_presence(state)?;
+    let permission_count =
+        crate::marketplace::key_permission::entries_needing_permission(state)?.len();
     if permission_count > 0 {
         items.push(AttentionItem {
             kind: AttentionKind::SavedKeyPermission,

@@ -282,6 +282,7 @@ pub struct AppState {
     pub(crate) fx_reference: Arc<crate::finance_data::fx::FxService>,
     pub run_coordinator: RunCoordinator,
     exit_shutdown: Arc<tokio::sync::OnceCell<Result<(), CommandError>>>,
+    pub(crate) instance_id: Arc<str>,
     pub(crate) live_handoffs: crate::chat::live::LiveChats,
     pub provider_support: ProviderSupportCoordinator,
     pub(crate) provider_model_cache: ProviderModelDiscoveryCache,
@@ -302,11 +303,8 @@ pub struct AppState {
     pub(crate) sharing: crate::sharing::commands::SharingSession,
 }
 
-/// Runs a command body that may read the keychain on a blocking thread.
-///
-/// A synchronous Tauri command runs on the main thread. Commands that can
-/// wait for a native keychain response are async and hand work to this helper.
-/// The native operation separately bounds the wait for its own item.
+/// Runs synchronous storage or keychain work on the blocking pool, leaving
+/// both the main thread and the async command workers free.
 pub(crate) async fn off_main_thread<T: Send + 'static>(
     state: &AppState,
     work: impl FnOnce(&AppState) -> Result<T, CommandError> + Send + 'static,
@@ -490,6 +488,7 @@ impl AppState {
             finance_data,
             run_coordinator: RunCoordinator::new(maintenance.clone()),
             exit_shutdown: Default::default(),
+            instance_id: uuid::Uuid::new_v4().to_string().into(),
             live_handoffs: Default::default(),
             provider_support,
             provider_model_cache: ProviderModelDiscoveryCache::default(),
@@ -823,8 +822,9 @@ impl AppState {
 
         let started = Instant::now();
         let deadline = started + total_budget;
+        let polite_deadline = (started + polite_budget).into();
         self.scheduled.stop();
-        let cancellation = self.run_coordinator.request_shutdown();
+        let cancellation = self.run_coordinator.request_shutdown(polite_deadline);
         self.provider_support.cancel_oauth();
         self.mcp_pool.close_admission();
         let drain = async {
@@ -839,7 +839,7 @@ impl AppState {
             graph.map_err(|error| CommandError::internal(error.to_string()))
         };
         tokio::pin!(drain);
-        let settled = tokio::time::timeout_at((started + polite_budget).into(), &mut drain).await;
+        let settled = tokio::time::timeout_at(polite_deadline, &mut drain).await;
 
         // This runs even if a supervisor fails or the drain times out. Keep
         // the final part of the original quit budget for group confirmation
@@ -1035,6 +1035,7 @@ impl AppState {
             finance_data,
             run_coordinator: RunCoordinator::new(maintenance.clone()),
             exit_shutdown: Default::default(),
+            instance_id: uuid::Uuid::new_v4().to_string().into(),
             live_handoffs: Default::default(),
             provider_support,
             provider_model_cache: ProviderModelDiscoveryCache::default(),

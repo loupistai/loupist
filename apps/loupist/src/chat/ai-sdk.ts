@@ -12,6 +12,7 @@ import type {
   ChatProgress,
   ChatProgressItem,
   ChatProgressPatch,
+  ChatSendRequest,
   ChatStreamEvent,
   ChatThread,
   ChatWatchRequest,
@@ -42,7 +43,7 @@ const HOST_POST_FIELDS = Object.keys(HOST_POST_KEYS) as (keyof HostPostRecords)[
 // a Rust variant is missing here. An event of any other type is ignored, not fatal.
 const STREAM_EVENT_TYPES: Record<ChatStreamEvent["type"], true> = {
   started: true, memory: true, schedule: true, evidence: true, delta: true, generation_finished: true, title: true,
-  progress: true, progress_patch: true, phase: true, saving: true, memory_update: true, artifact_staged: true, artifact: true, completed: true,
+  progress: true, progress_patch: true, turn_budget: true, phase: true, saving: true, memory_update: true, artifact_staged: true, artifact: true, completed: true,
   aborted: true, error: true, stream_reset: true,
 };
 
@@ -94,6 +95,8 @@ export type LoupistChatMetadata = HostPostRecords & Pick<ChatMessage, "research_
   draft?: ChatMessage["draft"];
   answer_key?: string;
   performance?: ChatPerformance;
+  deep?: ChatMessage["deep"];
+  turn_budget?: ChatMessage["turn_budget"];
 };
 
 export type LoupistChatData = {
@@ -124,6 +127,11 @@ export type TauriChatRequestContext = {
   selected_artifact?: Pick<ChatArtifactRef, "artifact_id" | "revision">;
   /** The composer's as-of date (`YYYY-MM-DD`); Rust enforces it. */
   as_of?: string;
+  replace_last_exchange?: ChatSendRequest["replace_last_exchange"];
+  /** The chip's limit for a message that selects the `deep-research` Skill. */
+  deepResearch?: ChatSendRequest["deepResearch"];
+  /** Continue the session's unfinished deep research: the host composes the message. */
+  deep_research_continue?: boolean;
 };
 
 export type ScheduledStreamConnection = {
@@ -326,6 +334,7 @@ export const toLoupistUIMessage = (message: ChatMessage): LoupistUIMessage => {
       as_of_report: message.as_of_report,
       performance: message.performance,
       feedback: message.feedback,
+      ...(message.deep ? { deep: message.deep } : {}),
     },
     parts: [
       { type: "text", text: message.content, state: "done" },
@@ -458,6 +467,8 @@ export const fromLoupistUIMessage = (message: LoupistUIMessage): ChatMessage => 
     ...(message.metadata?.as_of_report ? { as_of_report: message.metadata.as_of_report } : {}),
     performance: message.metadata?.performance,
     feedback: message.metadata?.feedback,
+    ...(message.metadata?.deep ? { deep: message.metadata.deep } : {}),
+    ...(message.metadata?.turn_budget ? { turn_budget: message.metadata.turn_budget } : {}),
     progress,
     phase: message.metadata?.phase,
     draft: message.metadata?.draft,
@@ -504,8 +515,14 @@ export class TauriChatTransport implements ChatTransport<LoupistUIMessage> {
       throw new Error(t("aiSdk.aMessageOrAttachmentIsRequired"));
     }
 
-    const { onAdmission, privateChat, ...nativeContext } = context;
+    const { onAdmission, privateChat, deep_research_continue, ...nativeContext } = context;
     const runId = `chat-ui-${crypto.randomUUID()}`;
+    if (deep_research_continue) {
+      const { loupist_id, thread_id, model_profile_id, thinking_level, run_options } = context;
+      return this.nativeStream(context, abortSignal, runId, (onEvent) => this.bridge.chatDeepResearchContinue({
+        run_id: runId, loupist_id, thread_id, use_memory: !privateChat, update_memory: !privateChat, model_profile_id, thinking_level, run_options,
+      }, onEvent), onAdmission);
+    }
     return this.nativeStream(context, abortSignal, runId, (onEvent) => this.bridge.chatSend({
       ...nativeContext,
       use_memory: !privateChat,
@@ -736,6 +753,11 @@ export class TauriChatTransport implements ChatTransport<LoupistUIMessage> {
                 publishProgress();
               }
             }
+            return;
+          }
+          // The session header reads a deep research reply's limit from the running reply.
+          if (event.type === "turn_budget") {
+            enqueue({ type: "message-metadata", messageMetadata: { turn_budget: event.budget } });
             return;
           }
           if (event.type === "phase") {

@@ -26,7 +26,7 @@ mod dataset_import;
 mod dataset_tests;
 mod datasets;
 mod discarded_memory;
-pub(super) use discarded_memory::discarded_price_reads;
+pub(super) use discarded_memory::{bounded_discarded_memory, discarded_price_reads};
 mod errors;
 mod evidence;
 pub(in crate::commands) use evidence::evidence_id;

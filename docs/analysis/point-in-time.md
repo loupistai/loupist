@@ -37,6 +37,13 @@ known by then would: the World read and its hits, a claim's lineage, the change 
 Lens page with its section states. One projection decides (`as_of.rs`): a claim's
 evidence, ending, conflicts, status, attribution, assertion time and first reading
 come from the Sources the cutoff knows, and a label never names a Source it does not.
+
+When Reset removes the Source that introduced a claim, its first reading
+comes from the surviving episodes' projection timestamps. A legacy repeat can supply
+its timestamp through a surviving sibling claim created by the same episode.
+If the legacy records cannot prove the timestamp, the claim has no Learned
+timestamp. The recorded-axis change feed still uses the episode's completion time.
+
 A dispute or withdrawal counts when the cutoff knows the Source that wrote it, or on
 the day it was recorded when no Source did (`transition_known`). World stores one such
 event per status change, and today a status changes only when a claim is imported
@@ -56,7 +63,8 @@ then from the replay's seals, where an end that took effect between two readings
 met at the next one; a page made later is left out with `as_of_later`.
 World's As of control ([World as of a date](../ui/map-lens.md#world-as-of-a-date))
 reads through the same cutoff. `asOf` on `knowledge_world_query`, `knowledge_map`,
-`knowledge_world_changes` (a `since` read) and `knowledge_world_claim_history` takes a
+`knowledge_world_changes` (a `since` read), `knowledge_world_claim_history`,
+`knowledge_lens_pages_for_node` and `asset_page_get` (by `entityId` only) takes a
 calendar day from 1990-01-01 to today, as a chat turn's date does (`Cutoff::requested`);
 a later day fails with `as_of_future`. The World view and the claim history are the
 chat reads above; the map runs its unchanged code on the projected snapshot
@@ -64,9 +72,16 @@ chat reads above; the map runs its unchanged code on the projected snapshot
 and both World reads return `asOfReport {facts, sources}`: the relationships with no
 evidence published by then, and the Sources World cites with no evidence that was.
 `WorldGraphQuery.asOf` is the one cutoff field; `publishedBy` was removed.
+The entity inspector's two other reads answer only for a name the projected World holds:
+Lens pages that existed and were not archived by then, about the name then (a subject or
+applied anchor recorded by then, or a `world:` link in the page as the Lens log rolls it
+back), with the summary they had; and the asset page matched to the name with the reasons,
+lines and moves recorded by then, the read the last of those moves set and nothing to undo
+(`commands/knowledge/inspector_as_of.rs`).
 The cutoff oracle (`commands/knowledge/as_of_oracle.rs`) checks every reader against
 that World on generated Worlds; its reader table must name every Memory read tool and
-`knowledge_*` command.
+`knowledge_*` command, and give a cutoff row to every command whose generated request
+takes `asOf`.
 
 Writes: `source_save` keeps only material whose publication date is on or before
 the cutoff; later material fails with `as_of_later` and undated material with an

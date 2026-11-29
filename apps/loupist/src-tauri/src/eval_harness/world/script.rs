@@ -106,6 +106,9 @@ pub(crate) struct Fact {
     pub object: String,
     pub relation: String,
     pub text: String,
+    /// Scripted proposal for this fact when the figure stage requests it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub figure: Option<serde_json::Map<String, Value>>,
     #[serde(default)]
     pub valid_at: Option<String>,
     #[serde(default)]
@@ -737,6 +740,7 @@ impl Responder<'_> {
             }
             "CoreAttributeBatch" => self.attributes(user),
             "SummarizedEntities" => self.summaries(),
+            "FigureBatch" => self.figures(user),
             _ => {
                 return InferenceReply {
                     disposition: InferenceDisposition::NotSent,
@@ -782,6 +786,30 @@ impl Responder<'_> {
             })
             .collect();
         json!({"edges": edges})
+    }
+
+    fn figures(&self, user: &str) -> Value {
+        let batch: Vec<Value> = section(user, "<FACTS>", "</FACTS>")
+            .and_then(|facts| serde_json::from_str(facts).ok())
+            .unwrap_or_default();
+        let mut rows = Vec::new();
+        for item in batch {
+            let Some(text) = item["fact"].as_str() else {
+                continue;
+            };
+            let figure = self
+                .script
+                .facts
+                .iter()
+                .find(|fact| same_text(&fact.text, text))
+                .and_then(|fact| fact.figure.as_ref());
+            if let Some(figure) = figure {
+                let mut row = figure.clone();
+                row.insert("index".into(), item["index"].clone());
+                rows.push(row);
+            }
+        }
+        json!({"figures": rows})
     }
 
     fn resolve_edge(&mut self, user: &str) -> Value {

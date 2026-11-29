@@ -1,3 +1,5 @@
+use serde_json::Value;
+
 use super::*;
 
 /// A perspective page the user filed (one `beliefs` section), for tests that
@@ -1485,7 +1487,8 @@ fn delivered_edge_spans(edge: &serde_json::Value) -> Option<Vec<String>> {
 
 /// The Sources whose text a World result shows, for its label. A delivered
 /// view names its own (projected) evidence; a bare claim hit uses the claim
-/// as the cutoff projects it. A Source the view does not show never labels it.
+/// as the cutoff projects it. Figures also carry their backing claims and
+/// displayed replacements, even when the prose view omits those claims.
 pub(in crate::commands) fn returning_world_sources(
     state: &AppState,
     loupist_id: &str,
@@ -1507,7 +1510,9 @@ pub(in crate::commands) fn returning_world_sources(
         }
         let mut body: crate::knowledge::WorldSnapshotBody =
             serde_json::from_value(revision.payload)?;
-        if let Some(cutoff) = cutoff {
+        let figure_cutoff =
+            as_of::Cutoff::parse(result.pointer("/figures/asOf").and_then(Value::as_str));
+        if let Some(cutoff) = figure_cutoff.or(cutoff) {
             let projected = as_of::world_claims_as_of(&write, loupist_id, revision_id, cutoff)?;
             body.claims = projected.into_values().collect();
         }
@@ -1551,6 +1556,41 @@ pub(in crate::commands) fn returning_world_sources(
                     .map(|evidence| evidence.span_id.clone()),
             ),
         }
+        let cells = result
+            .pointer("/figures/rows")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .filter_map(|row| row["cells"].as_array())
+            .flatten();
+        let mut unresolved = false;
+        let mut figure_claims = std::collections::BTreeSet::new();
+        for cell in cells {
+            unresolved |= cell["passage"].is_null();
+            if let Some(id) = cell["claimId"].as_str() {
+                figure_claims.insert(id);
+            } else {
+                unresolved = true;
+            }
+            if let Some(id) = cell
+                .pointer("/ended/replacedBy/claimId")
+                .and_then(Value::as_str)
+            {
+                figure_claims.insert(id);
+            }
+        }
+        for claim in &body.claims {
+            if figure_claims.remove(claim.id.as_str()) {
+                unresolved |= claim.evidence.is_empty();
+                spans.extend(
+                    claim
+                        .evidence
+                        .iter()
+                        .map(|evidence| evidence.span_id.clone()),
+                );
+            }
+        }
+        unresolved |= !figure_claims.is_empty();
         let spans = spans.into_iter().collect::<Vec<_>>();
         let mut targets = Vec::new();
         for chunk in spans.chunks(256) {
@@ -1560,7 +1600,7 @@ pub(in crate::commands) fn returning_world_sources(
                     .into_values(),
             );
         }
-        let unresolved = targets.len() < spans.len();
+        unresolved |= targets.len() < spans.len();
         Ok((targets, unresolved))
     })
 }

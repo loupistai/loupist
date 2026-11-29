@@ -76,7 +76,7 @@ describe("ChatWorkspacePanel Evidence reader", () => {
     const onMoveEvidence = vi.fn();
     const { open: onOpenLink } = renderWithOpen(<ChatWorkspacePanel {...panelProps(bridge)} loupistName="Quality Compounder" onMoveEvidence={onMoveEvidence}
       session={{ tabs: [evidence], active_tab_id: EVIDENCE_TAB_ID }} />);
-    expect(screen.getAllByRole("tab", { name: /Evidence/ })).toHaveLength(1);
+    expect(screen.getAllByRole("tab", { name: /Sources/ })).toHaveLength(1);
     expect(screen.getByText("Lead times fell")).toBeVisible();
     expect(screen.queryByText("Margin 14.8%")).toBeNull();
     expect(screen.getByText(/^Source · morrow\.example · /)).toBeVisible();
@@ -91,11 +91,11 @@ describe("ChatWorkspacePanel Evidence reader", () => {
     expect(screen.queryByRole("button", { name: "View saved excerpt" })).toBeNull();
   });
 
-  it("shows the Evidence empty state instead of a generic panel when nothing is open", () => {
+  it("shows the Sources empty state on a panel with nothing chosen", () => {
     const bridge = new MockLoupistBridge({ delay_ms: 0 });
     render(<ChatWorkspacePanel {...panelProps(bridge)} session={{ tabs: [], active_tab_id: undefined }} />);
-    expect(screen.getByRole("tab", { name: "Evidence" })).toHaveAttribute("aria-selected", "true");
-    expect(screen.getByText("Click a citation or a name in the answer to read it here.")).toBeVisible();
+    expect(screen.getByRole("tab", { name: "Sources" })).toHaveAttribute("aria-selected", "true");
+    expect(screen.getByText("Pages, filings and data your Loupist reads for an answer appear here.")).toBeVisible();
     expect(screen.queryByText("Open alongside the conversation")).toBeNull();
   });
 
@@ -105,7 +105,7 @@ describe("ChatWorkspacePanel Evidence reader", () => {
     render(<ChatWorkspacePanel {...panelProps(bridge)} onInteract={onInteract}
       session={{ ...panelProps(bridge).session, tabs: [...panelProps(bridge).session.tabs, { id: "browser:a", kind: "browser" as const, url: "", title: "Notes page", loading: false }], badges: ["browser:a"] }} />);
     expect(screen.getByRole("tab", { name: /Notes page/ })).toHaveTextContent("New in Notes page");
-    await userEvent.setup().click(screen.getByRole("tab", { name: "Evidence" }));
+    await userEvent.setup().click(screen.getByRole("tab", { name: "Sources" }));
     expect(onInteract).toHaveBeenCalled();
   });
   it("lets Esc put back an edited web address before it closes the panel", async () => {
@@ -149,7 +149,7 @@ describe("ChatWorkspacePanel Evidence reader", () => {
     await user.click(screen.getByRole("button", { name: "Try again" }));
     expect(await screen.findByRole("heading", { name: "Saved note" })).toBeVisible();
     expect(read).toHaveBeenCalledTimes(2);
-    expect(screen.getAllByRole("tab", { name: "Work" })).toHaveLength(1);
+    expect(screen.getAllByRole("tab", { name: "Charts & files" })).toHaveLength(1);
   });
 });
 
@@ -296,6 +296,7 @@ describe("ChatWorkspacePanel versions", () => {
 
     // The menu lists what Rust keeps, newest first, with dates; the current one is checked.
     await user.click(screen.getByRole("button", { name: "Version 2" }));
+    expect(screen.getByText("Up to 20 versions are kept. The storage limit can leave fewer.")).toBeVisible();
     const items = await screen.findAllByRole("menuitemradio");
     expect(items.map((item) => item.textContent)).toEqual([expect.stringMatching(/^Version 2 · CurrentOct 28/), expect.stringMatching(/^Version 1Oct 27/)]);
     expect(items[0]).toHaveAttribute("aria-checked", "true");
@@ -308,6 +309,7 @@ describe("ChatWorkspacePanel versions", () => {
     screen.getByRole("button", { name: "Restore this version" }).focus();
     await user.keyboard("{Enter}");
     let question = screen.getByRole("group", { name: /^Make version 1 current again\?/ });
+    expect(question).toHaveTextContent("Older versions may become unavailable, including from earlier answers.");
     expect(within(question).getByRole("button", { name: "Restore" })).toHaveFocus();
     await user.keyboard("{Tab}{Enter}");
     expect(screen.queryByRole("group", { name: /^Make version 1/ })).toBeNull();
@@ -392,7 +394,8 @@ describe("ChatWorkspacePanel Expand", () => {
     render(<ChatMapProvider bridge={bridge} loupistId="loupist-quality" chatId="chat" messages={[]} onOpen={vi.fn()}>
       <ChatWorkspacePanel {...panelProps(bridge)} loupistId="loupist-quality" session={{ tabs: [], active_tab_id: undefined }} onClose={onClose} onOpenKnowledgePage={onOpenKnowledgePage} />
     </ChatMapProvider>);
-    expect(await screen.findByRole("button", { name: "Open World →" })).toBeVisible();
+    await user.click(screen.getByRole("tab", { name: "Learned" }));
+    expect(await screen.findByRole("button", { name: /^Open (in )?World$/ })).toBeVisible();
     await user.click(screen.getByRole("button", { name: "Panel menu" }));
     await user.click(await screen.findByRole("menuitem", { name: "Expand" }));
     expect(onOpenKnowledgePage).toHaveBeenCalledExactlyOnceWith({ loupistId: "loupist-quality", surface: "world", selection: undefined });

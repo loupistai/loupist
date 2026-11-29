@@ -1,4 +1,5 @@
 import i18n, { useTranslation } from "../../i18n";
+import { AnchorEntities } from "./AnchorEntities";
 import { Disclosure } from "@/components/ui/disclosure";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Button } from "../ui/button";
@@ -63,17 +64,9 @@ function HeldSource({ bridge, loupistId, row }: { bridge: LoupistBridge; loupist
   return <p role="status">{row.title}: {sourceHoldLine(row.hold)} <Button type="button" variant="ghost" size="xs" disabled={pending} onClick={() => void run()}>{pending ? t("sourceRetry.tryingAgain") : t("sourceWorkspace.readNow")}</Button>{error ? <span role="alert">{error}</span> : null}</p>;
 }
 const KEEP_AWAKE_REFRESH_MS = 5_000;
-
-const serializeAnchors = (anchors: GraphProcessingSettings["anchors"]) => (anchors ?? []).map(anchor => [anchor.name, ...(anchor.aliases ?? []), ...(anchor.identifiers ?? [])].join(" | ")).join("; ");
-function parseAnchors(text: string, saved: GraphProcessingSettings["anchors"]) {
-  return text.split(";").map(line => line.split("|").map(item => item.trim()).filter(Boolean)).filter(parts => parts.length).slice(0, 200).map(parts => {
-    // Preserve identifiers the host already distinguished from aliases. New text
-    // keeps the form's existing alias semantics without reclassifying stored codes.
-    const previous = saved?.find(anchor => anchor.name === parts[0] || anchor.identifiers?.some(identifier => parts.slice(1).includes(identifier)));
-    const identifiers = new Set(previous?.identifiers ?? []);
-    return { name: parts[0], aliases: parts.slice(1).filter(item => !identifiers.has(item)), identifiers: parts.slice(1).filter(item => identifiers.has(item)) };
-  });
-}
+// Match GraphProcessingSettings::validate in the host.
+const MAX_RELATION_HINTS = 32;
+const MAX_ANCHORS = 200;
 
 /** One host choice for every Loupist. It saves at once and never joins the per-Loupist form. */
 function KeepAwakeSetting({ bridge, active }: { bridge: LoupistBridge; active: boolean }) {
@@ -140,7 +133,9 @@ export function WorldProcessingSettings({ bridge, loupistId, active = true, coll
   const [reload, setReload] = useState(0);
   const serial = useRef(0);
   const [relationText, setRelationText] = useState("");
-  const [anchorText, setAnchorText] = useState("");
+  const [anchorQuery, setAnchorQuery] = useState("");
+  const [anchorEditorVersion, setAnchorEditorVersion] = useState(0);
+  const [invalidAnchorSignal, setInvalidAnchorSignal] = useState(0);
   const loupistRef = useRef(loupistId);
   loupistRef.current = loupistId;
   const changedRef = useRef(onChanged);
@@ -158,7 +153,7 @@ export function WorldProcessingSettings({ bridge, loupistId, active = true, coll
       if (loupistRef.current !== loupistId || serial.current !== ticket) return;
       setLoaded({ loupistId, view, draft: view.settings, catalog });
       setRelationText((view.settings.relationHints ?? []).join(", "));
-      setAnchorText(serializeAnchors(view.settings.anchors));
+      setAnchorQuery("");
     }).catch((cause: unknown) => {
       if (loupistRef.current !== loupistId || serial.current !== ticket) return;
       setError(errorMessage(cause, t("worldProcessingSettings.couldNotOpenWorldProcessingSettings")));
@@ -216,25 +211,44 @@ export function WorldProcessingSettings({ bridge, loupistId, active = true, coll
   const selectedModel = models.find((model) => model.id === draft.helperModelProfileId);
   const chosenUnavailable = !following && !!draft.helperModelProfileId && !selectedModel;
   const savedRelations = (view.settings.relationHints ?? []).join(", ");
-  const savedAnchors = serializeAnchors(view.settings.anchors);
-  const changed = JSON.stringify(draft) !== JSON.stringify(view.settings) || relationText !== savedRelations || anchorText !== savedAnchors;
+  const changed = JSON.stringify(draft) !== JSON.stringify(view.settings) || relationText !== savedRelations || !!anchorQuery.trim();
   const edit = (patch: Partial<GraphProcessingSettings>) => {
     setLoaded((previous) => previous?.loupistId === loupistId ? { ...previous, draft: { ...previous.draft, ...patch } } : previous);
     setNote(null);
   };
   const save = (pause?: boolean, patch?: Partial<GraphProcessingSettings>) => {
     if (busy) return;
+    setNote(null);
+    const settings = { ...draft, ...patch };
+    if (pause === undefined) {
+      settings.relationHints = relationText.split(",").map(item => item.trim()).filter(Boolean);
+      if (settings.relationHints.length > MAX_RELATION_HINTS) {
+        setError(t("worldProcessingSettings.relationLimit", { limit: MAX_RELATION_HINTS }));
+        return;
+      }
+      if (anchorQuery.trim()) return;
+      if ((settings.anchors ?? []).some(anchor => !anchor.name.trim())) {
+        setInvalidAnchorSignal(n => n + 1);
+        setError(t("worldProcessingSettings.anchorNameRequired"));
+        return;
+      }
+      if (draft.anchors !== view.settings.anchors && settings.anchors) {
+        settings.anchors = settings.anchors.map(anchor => ({
+          ...anchor,
+          name: anchor.name.trim(),
+          ...(anchor.aliases ? { aliases: anchor.aliases.filter(Boolean) } : {}),
+          ...(anchor.identifiers ? { identifiers: anchor.identifiers.filter(Boolean) } : {}),
+        }));
+      }
+      if ((settings.anchors?.length ?? 0) > MAX_ANCHORS) {
+        setError(t("worldProcessingSettings.anchorLimit", { limit: MAX_ANCHORS }));
+        return;
+      }
+    }
     const ticket = ++serial.current;
     const captured = loupistId;
     setAction(pause === undefined ? "save" : "pause");
-    setNote(null);
     setError(null);
-    const settings = {
-      ...draft,
-      ...patch,
-      relationHints: relationText.split(",").map((item) => item.trim()).filter(Boolean).slice(0, 32),
-      anchors: anchorText === savedAnchors ? view.settings.anchors : parseAnchors(anchorText, view.settings.anchors),
-    };
     const request = pause === undefined
       ? bridge.knowledgeGraphSettingsSet({ loupistId: captured, settings })
       : bridge.knowledgeGraphPause({ loupistId: captured, paused: pause });
@@ -243,7 +257,7 @@ export function WorldProcessingSettings({ bridge, loupistId, active = true, coll
       setLoaded((previous) => previous?.loupistId === captured ? { ...previous, view: saved, draft: pause === undefined ? saved.settings : { ...previous.draft, paused: saved.settings.paused } } : previous);
       if (pause === undefined) {
         setRelationText((saved.settings.relationHints ?? []).join(", "));
-        setAnchorText(serializeAnchors(saved.settings.anchors));
+        setAnchorQuery("");
       }
       setNote(pause === undefined ? t("worldProcessingSettings.worldProcessingSettingsSavedForThisLoupist") : saved.settings.paused ? t("worldProcessingSettings.worldProcessingPaused") : t("worldProcessingSettings.worldProcessingResumed"));
       onChanged();
@@ -273,7 +287,7 @@ export function WorldProcessingSettings({ bridge, loupistId, active = true, coll
   };
 
   const form = <form className="knowledge-processing-form" aria-label={t("worldProcessingSettings.worldProcessingSettings")} onSubmit={(event) => { event.preventDefault(); save(); }}>
-    <p className="knowledge-hint">{t("worldProcessingSettings.processingSendsSavedSourceTextToYourSelectedProviderAnd")}</p>
+    <p className="knowledge-hint">{t("worldProcessingSettings.sourceTextProvider")}</p>
     {/* "World building is off" would repeat the opt-in checkbox right below it, so that state shows no badge. */}
     {view.readiness.status !== "disabled" || view.readiness.modelName || readinessMessage ? <div className="world-processing-status" aria-label={t("worldProcessingSettings.worldProcessingReadiness")}>
       {view.readiness.status === "disabled" ? null : <Badge variant={view.readiness.status === "ready" ? "secondary" : "outline"}>{readinessLabel}</Badge>}
@@ -308,13 +322,11 @@ export function WorldProcessingSettings({ bridge, loupistId, active = true, coll
       <label>{t("worldProcessingSettings.preferredRelationshipNames")}<Input aria-label={t("worldProcessingSettings.preferredRelationshipNames")} value={relationText} onChange={(event) => setRelationText(event.target.value)} />
         <span className="knowledge-hint">{t("worldProcessingSettings.optionalUsedWhenTheyFitNewRelationshipsAreStillKept")}</span>
       </label>
-      <label>{t("worldProcessingSettings.anchorEntities")}<Input aria-label={t("worldProcessingSettings.anchorEntities")} placeholder="Samsung Electronics | 삼성전자 | 005930" value={anchorText} onChange={(event) => setAnchorText(event.target.value)} />
-        <span className="knowledge-hint">{t("worldProcessingSettings.separateEntitiesWithSemicolonsTheFirstNameIsTheMain")}</span>
-      </label>
+      <AnchorEntities key={anchorEditorVersion} bridge={bridge} loupistId={loupistId} anchors={draft.anchors ?? []} query={anchorQuery} setQuery={setAnchorQuery} invalidSignal={invalidAnchorSignal} onChange={anchors => edit({ anchors })} />
       </Disclosure>
       <Disclosure title={t("worldProcessingSettings.advancedLimits")}>
         <div className="knowledge-processing-fields">
-          <label>{t("worldProcessingSettings.maximumModelRequestsPerSource")}<Input aria-label={t("worldProcessingSettings.maximumModelRequestsPerSource")} type="number" min={1} max={64} step={1} required value={draft.maxLlmCalls} onChange={(event) => edit({ maxLlmCalls: Number(event.target.value) })} /><span className="knowledge-hint">{t("worldProcessingSettings.164RequestsMoreRequestsCanIncreaseCost")}</span></label>
+          <label>{t("worldProcessingSettings.maximumModelRequestsPerSource")}<Input aria-label={t("worldProcessingSettings.maximumModelRequestsPerSource")} type="number" min={1} max={64} step={1} required value={draft.maxLlmCalls} onChange={(event) => edit({ maxLlmCalls: Number(event.target.value) })} /><span className="knowledge-hint">{t("worldProcessingSettings.requestRange")}</span></label>
           <label>{t("worldProcessingSettings.timeLimitPerRequestSeconds")}<Input aria-label={t("worldProcessingSettings.timeLimitPerRequestSeconds")} type="number" min={1} max={300} step={1} required value={draft.timeoutMs / 1000} onChange={(event) => edit({ timeoutMs: Number(event.target.value) * 1000 })} /><span className="knowledge-hint">{t("worldProcessingSettings.1300SecondsPerRequest")}</span></label>
           <div className="world-processing-model">
             <span>{t("worldProcessingSettings.fastModelForRoutineChecks")}</span>
@@ -330,9 +342,10 @@ export function WorldProcessingSettings({ bridge, loupistId, active = true, coll
       </Disclosure>
     </fieldset>
     {changed ? <p className="knowledge-hint">{t("worldProcessingSettings.unsavedChangesStatusAboveReflectsTheSavedSettings")}</p> : null}
+    {anchorQuery.trim() ? <p className="knowledge-hint" data-pending-anchor-hint>{t("worldProcessingSettings.pendingAnchorHint", { name: anchorQuery.trim() })}</p> : null}
     <div className="knowledge-inspector-actions">
-      <Button type="submit" variant="outline" disabled={busy || !changed || (draft.enrichmentEnabled && !following && !selectedModel)}>{action === "save" || action === "pause" ? t("worldProcessingSettings.savingSettings") : t("worldProcessingSettings.saveProcessingSettings")}</Button>
-      {changed ? <Button type="button" variant="ghost" disabled={busy} onClick={() => { setLoaded((previous) => previous?.loupistId === loupistId ? { ...previous, draft: previous.view.settings } : previous); setRelationText(savedRelations); setAnchorText(savedAnchors); setError(null); setNote(null); }}>{t("worldProcessingSettings.discardChanges")}</Button> : null}
+      <Button type="submit" variant="outline" disabled={busy || !!anchorQuery.trim() || !changed || (draft.enrichmentEnabled && !following && !selectedModel)}>{action === "save" || action === "pause" ? t("worldProcessingSettings.savingSettings") : t("worldProcessingSettings.saveProcessingSettings")}</Button>
+      {changed ? <Button type="button" variant="ghost" disabled={busy} onClick={() => { setLoaded((previous) => previous?.loupistId === loupistId ? { ...previous, draft: previous.view.settings } : previous); setRelationText(savedRelations); setAnchorQuery(""); setAnchorEditorVersion(n => n + 1); setError(null); setNote(null); }}>{t("worldProcessingSettings.discardChanges")}</Button> : null}
       <Button type="button" variant="ghost" disabled={busy} onClick={() => save(!draft.paused)}>{draft.paused ? t("worldProcessingSettings.resumeProcessing") : t("worldProcessingSettings.pauseProcessing")}</Button>
       <Button type="button" variant="ghost" disabled={busy || changed} onClick={() => setReload((value) => value + 1)}>{t("worldProcessingSettings.refreshStatus")}</Button>
     </div>

@@ -64,6 +64,7 @@ async fn following_commands_and_bot_tiles_act_on_the_requesting_loupist_alone() 
     let by_id = |loupist: &str, asset: &AssetRow| AssetIdRequest {
         loupist_id: loupist.into(),
         asset_id: asset.asset_id.clone(),
+        stored_only: Some(true),
     };
     let page = |loupist: &str, asset: &AssetRow| {
         page_for(
@@ -74,6 +75,7 @@ async fn following_commands_and_bot_tiles_act_on_the_requesting_loupist_alone() 
                 ticker: None,
                 entity_id: None,
                 stored_only: Some(true),
+                as_of: None,
             },
         )
         .unwrap()
@@ -85,6 +87,7 @@ async fn following_commands_and_bot_tiles_act_on_the_requesting_loupist_alone() 
             loupist_id: A.into(),
             name: "Nvidia".into(),
             reference: None,
+            stored_only: Some(true),
         },
     )
     .unwrap();
@@ -109,4 +112,47 @@ async fn following_commands_and_bot_tiles_act_on_the_requesting_loupist_alone() 
     let tiles = watchlist_quotes(app.state(), request(B)).unwrap();
     assert_eq!(tiles.len(), 1);
     assert_eq!(tiles[0].asset_id, nvidia.asset_id);
+}
+
+#[tokio::test]
+async fn stored_only_asset_commands_never_attempt_live_reads() {
+    let root = tempfile::tempdir().unwrap();
+    let state = AppState::for_test(root.path().join("app"));
+    crate::commands::tests::seed_profile(
+        &state.store,
+        &crate::commands::tests::profile(A, &root.path().join(A), 1),
+    );
+    let app = tauri::test::mock_builder()
+        .build(tauri::test::mock_context(tauri::test::noop_assets()))
+        .unwrap();
+    app.manage(state.clone());
+    let asset = state
+        .store
+        .seed_followed_listing(A, "AAPL", "US", Some("Apple"))
+        .unwrap();
+    let page = asset_price_check(
+        app.state(),
+        serde_json::from_value(json!({
+            "loupistId":A,"assetId":asset.asset_id,"storedOnly":true
+        }))
+        .unwrap(),
+    )
+    .await
+    .unwrap();
+    assert!(page.saved_read.is_none());
+    assert!(!page.price_setup_running);
+
+    store_price(&state, A, &asset);
+    let request = json!({"loupistId":A,"assetId":asset.asset_id,"storedOnly":true});
+    let page = asset_page_get(
+        app.state(),
+        serde_json::from_value(request.clone()).unwrap(),
+    )
+    .unwrap();
+    assert_eq!(page.saved_read.unwrap().state, PriceReadState::Ready);
+    let points = asset_price_series(app.state(), serde_json::from_value(request).unwrap())
+        .await
+        .unwrap();
+    assert_eq!(points.len(), 1);
+    assert_eq!(points[0].value, 159.0);
 }

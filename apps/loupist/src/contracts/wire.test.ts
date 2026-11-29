@@ -95,7 +95,9 @@ export type SameShapeContracts = [
   Expect<SameShape<chat.ChatArtifactView, Wire.ChatArtifactViewDto>>,
   Expect<SameShape<chat.ChatControlReceipt, Wire.ChatControlReceiptDto>>,
   Expect<SameShape<chat.ChatProgressPatch, Wire.ChatProgressPatch>>,
-  Expect<SameShape<chat.ChatSendRequest, Wire.ChatSendRequest>>,
+  Expect<SameShape<chat.ChatSendRequest, Wire.InteractiveChatSendRequest>>,
+  Expect<Accepts<chat.ChatSendRequest["deepResearch"], Wire.InteractiveChatSendRequest["deepResearch"]>>,
+  Expect<Equal<chat.ChatDeepResearchContinueRequest, Wire.ChatDeepResearchContinueRequest>>,
   Expect<SameShape<chat.ChatStreamEvent, Wire.ChatStreamEvent>>,
   Expect<SameShape<customConnections.CustomConnection, Wire.CustomConnection>>,
   Expect<SameShape<knowledge.GraphClaim, Wire.GraphClaim>>,
@@ -171,6 +173,8 @@ export type AcceptsContracts = [
   Expect<Accepts<workspace.WorkspacePathRequest, Wire.WorkspacePathRequest>>,
   Expect<Accepts<workspace.WorkspaceUiTab, Wire.WorkspaceUiTab>>,
   Expect<Accepts<knowledge.WorldGraphQuery, Wire.WorldGraphQuery>>,
+  Expect<Accepts<lens.LensSectionEditRequest, Wire.LensSectionEditRequest>>,
+  Expect<Accepts<knowledge.EntityFiguresRequest, Wire.EntityFiguresRequest>>,
 ];
 
 /** Renderer models built from a wire type. */

@@ -313,7 +313,7 @@ export type ChatSaveChangedEvent = Omit<Wire.ChatSaveChangedEvent, "message"> & 
 export type ChatMessage = HostPostRecords & Pick<Wire.ChatMessageDto,
   "id" | "role" | "content" | "created_at" | "research_session_id" | "handoff_note" | "handoff_action" | "scheduled" |
   "tool_refusals" | "failure_kind" | "retry_after_seconds" | "steer" | "offline_reads" |
-  "replaced_model" | "unsaved_theses" | "as_of" | "number_checks" | "as_of_report" | "placeholder"
+  "replaced_model" | "unsaved_theses" | "as_of" | "number_checks" | "as_of_report" | "placeholder" | "deep"
 > & Partial<Pick<Wire.ChatMessageDto, "feedback" | "host_composed">> & {
   status?: Wire.ChatMessageDto["status"] | "streaming";
   memory_refs?: MemoryRef[];
@@ -330,6 +330,8 @@ export type ChatMessage = HostPostRecords & Pick<Wire.ChatMessageDto,
   progress?: ChatProgress;
   /** Live run phase. Not stored with the Chat message. */
   phase?: ChatRunPhase;
+  /** A running deep research reply's `turn_budget` event. Not stored with the Chat message. */
+  turn_budget?: TurnBudget;
   memorySaving?: ChatMemorySaving;
   /**
    * The commentary the host is writing now, how long the answer was when it
@@ -430,6 +432,7 @@ export type ChatKnowledgePin = {
 export type ChatArtifactSelection = Wire.ChatArtifactSelection;
 
 export type ChatRetryRequest = Wire.ChatRetryRequest;
+export type ChatRetryIntent = Wire.ChatRetryIntent;
 
 export type ChatSendRequest = {
   run_id: string;
@@ -447,7 +450,18 @@ export type ChatSendRequest = {
   attachments: ChatAttachmentInput[];
   pins?: ChatKnowledgePin[];
   selected_artifact?: ChatArtifactSelection;
+  replace_last_exchange?: ChatRetryIntent;
+  /** The limit for a request that selects the `deep-research` Skill; absent uses Chat defaults. */
+  deepResearch?: { minutes: DeepResearchMinutes };
 };
+
+export type DeepResearchMinutes = 15 | 30 | 60;
+/** When a deep research reply's clock started and how long it may run (`turn_budget` stream event). */
+export type TurnBudget = Wire.TurnBudget;
+/** A deep research reply's frozen limit and how it ended; absent on an ordinary reply. */
+export type ChatDeepResearch = Wire.ChatDeepResearch;
+/** The composer's current choices for Continue; the host composes the message. */
+export type ChatDeepResearchContinueRequest = Wire.ChatDeepResearchContinueRequest;
 
 export type ChatControlRequest = {
   loupist_id: string;
@@ -489,6 +503,8 @@ export type ChatStreamEvent =
       progress: ChatProgress;
     }
   | { type: "progress_patch"; run_id: string; patch: ChatProgressPatch }
+  /** A deep research reply's frozen time limit, at its start. */
+  | { type: "turn_budget"; run_id: string; budget: TurnBudget }
   | { type: "phase"; run_id: string; phase: ChatRunPhase }
   | Extract<Wire.ChatStreamEvent, { type: "saving" }>
   | {

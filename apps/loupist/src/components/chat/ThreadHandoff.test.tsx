@@ -28,7 +28,8 @@ it("lists the items a finished hand-off could not keep", () => {
   render(<ThreadHandoff message={card({ memorySaveSkip: "failed", discardedMemoryItems: [{ kind: "lens_page", title: "Supply forecast" }] }, "I saved the supply forecast.")} loupistName="Quality" />);
   const article = within(screen.getByRole("article", { name: "Research: Hynix HBM supply" }));
   expect(article.getByText("I saved the supply forecast.")).toBeVisible();
-  expect(article.getByText("Not saved to Memory: saving failed.")).toBeVisible();
+  expect(article.getByText("Saving to Memory failed. The answer was kept.")).toBeVisible();
+  expect(article.getByText("Ask your Loupist to save the items again.")).toBeVisible();
   expect(article.getByText("Anything this answer says it saved or filed was not kept.")).toBeVisible();
   expect(article.getByRole("list", { name: "Not kept" })).toHaveTextContent("Supply forecast");
 });

@@ -1,7 +1,7 @@
 //! Resolve cited immutable spans through the current Source catalogs.
 use std::collections::{BTreeMap, BTreeSet};
 
-use rusqlite::Transaction;
+use rusqlite::{params, Transaction};
 use serde::{Deserialize, Serialize};
 
 use super::authority::{require_record, revision_in_record};
@@ -43,6 +43,7 @@ pub(super) fn related_claims(
     revision_id: &str,
     source_id: &str,
 ) -> KnowledgeResult<Vec<SourceWorldClaim>> {
+    super::memory_controls::require_delivery(tx, loupist_id, record_id)?;
     let record = require_record(tx, loupist_id, record_id)?;
     if record.kind != RecordKind::Source {
         return Err(KnowledgeError::Invalid("record is not a source"));
@@ -69,16 +70,48 @@ pub(super) fn related_claims(
             row.get::<_, String>(2)?,
         ))
     })?;
+    let spans_json = serde_json::to_string(&spans)?;
     let mut result = Vec::new();
     for row in rows {
         let (world_record_id, world_revision_id, payload) = row?;
         let body: WorldSnapshotBody = from_json(&payload)?;
         for claim in body.claims {
-            if claim
+            let inline = claim
                 .evidence
                 .iter()
-                .any(|evidence| spans.contains(&evidence.span_id))
+                .any(|evidence| spans.contains(&evidence.span_id));
+            let assertion = body.temporal.assertions.get(&claim.id);
+            let evicted = if !inline && assertion.is_some_and(|s| s.source_ids.contains(record_id))
             {
+                // Complete membership can outlive a display slot. Bound both
+                // columns of the reading-fact primary key for this Source revision.
+                let (exact, plain) = super::world_episodes::matching_keys(&claim, assertion, true)?;
+                tx.prepare_cached(
+                    "SELECT EXISTS (
+                       SELECT 1 FROM knowledge_world_reading_facts
+                       WHERE fact IN (?1, ?2) AND episode_id IN (
+                         SELECT episode_id FROM knowledge_world_episodes
+                         WHERE loupist_id=?3 AND world_record_id=?4 AND source_record_id=?5
+                           AND projection_at_ms IS NOT NULL
+                           AND span_id IN (SELECT value FROM json_each(?6))
+                       )
+                     )",
+                )?
+                .query_row(
+                    params![
+                        exact,
+                        plain,
+                        loupist_id,
+                        world_record_id,
+                        record_id,
+                        spans_json
+                    ],
+                    |row| row.get::<_, bool>(0),
+                )?
+            } else {
+                false
+            };
+            if inline || evicted {
                 result.push(SourceWorldClaim {
                     world_record_id: world_record_id.clone(),
                     world_revision_id: world_revision_id.clone(),
@@ -91,6 +124,71 @@ pub(super) fn related_claims(
         }
     }
     Ok(result)
+}
+
+/// A dated view can display a proven reading evicted from the current
+/// citation slots. Authenticate every extra span against a live assertion
+/// and its exact sealed episode before traversing the selected World.
+fn accepted_spans(
+    tx: &Transaction<'_>,
+    owner: &str,
+    world: &str,
+    body: &WorldSnapshotBody,
+    missing: &BTreeSet<&str>,
+    removed: &BTreeSet<String>,
+) -> KnowledgeResult<BTreeSet<String>> {
+    let mut events = tx.prepare(
+        "SELECT episode_id,source_record_id,span_id FROM knowledge_world_episodes
+         WHERE loupist_id=?1 AND world_record_id=?2 AND projection_at_ms IS NOT NULL
+           AND span_id IN (SELECT value FROM json_each(?3)) AND source_record_id NOT IN (SELECT value FROM json_each(?4))")?;
+    let rows = events.query_map(
+        rusqlite::params![
+            owner,
+            world,
+            serde_json::to_string(missing)?,
+            serde_json::to_string(removed)?
+        ],
+        |r| {
+            Ok((
+                r.get::<_, String>(0)?,
+                (r.get::<_, String>(1)?, r.get::<_, String>(2)?),
+            ))
+        },
+    )?;
+    let episodes = rows.collect::<Result<BTreeMap<_, _>, _>>()?;
+    let sources: BTreeSet<_> = episodes.values().map(|(s, _)| s.as_str()).collect();
+    let mut pending = missing.clone();
+    let mut accepted = BTreeSet::new();
+    let mut facts = tx.prepare_cached(
+        "SELECT episode_id FROM knowledge_world_reading_facts WHERE fact IN (?1,?2)",
+    )?;
+    for claim in &body.claims {
+        let Some(assertion) = body.temporal.assertions.get(&claim.id) else {
+            continue;
+        };
+        if !assertion
+            .source_ids
+            .iter()
+            .any(|id| sources.contains(id.as_str()))
+        {
+            continue;
+        }
+        let (key, plain) = super::world_episodes::matching_keys(claim, Some(assertion), true)?;
+        for id in facts.query_map(rusqlite::params![key, plain], |r| r.get::<_, String>(0))? {
+            if let Some((source, span)) = episodes.get(&id?) {
+                if assertion.source_ids.contains(source) {
+                    pending.remove(span.as_str());
+                    accepted.insert(source.clone());
+                }
+            }
+        }
+        if pending.is_empty() {
+            return Ok(accepted);
+        }
+    }
+    Err(KnowledgeError::Unauthorized(
+        "span is outside the selected World",
+    ))
 }
 
 pub(super) fn resolve(
@@ -127,16 +225,33 @@ pub(super) fn resolve(
         )
         .chain(body.temporal.witness_spans())
         .collect();
-    if span_ids.iter().any(|span| !cited.contains(span.as_str())) {
-        return Err(KnowledgeError::Unauthorized(
-            "span is outside the selected World",
-        ));
-    }
     let wanted: BTreeSet<_> = span_ids.iter().map(String::as_str).collect();
+    let removed = super::memory_controls::load(tx, loupist_id)?.removed;
+    let missing: BTreeSet<_> = wanted.difference(&cited).copied().collect();
     let mut pending: Vec<EvidenceRevision> = from_json(&world.dependency_json)?;
+    if !missing.is_empty() {
+        if module.head_revision_id.as_deref() != Some(world_revision_id) {
+            return Err(KnowledgeError::Unauthorized(
+                "span is outside the selected World",
+            ));
+        }
+        for source in accepted_spans(tx, loupist_id, world_record_id, &body, &missing, &removed)? {
+            if !pending.iter().any(|d| d.record_id == source) {
+                let kept = super::revision::current_source(tx, loupist_id, &source)?;
+                pending.push(EvidenceRevision {
+                    record_id: source,
+                    revision_digest: kept.revision_digest,
+                    role: super::DependencyRole::WorldSource,
+                });
+            }
+        }
+    }
     let mut visited = BTreeSet::new();
     let mut result = BTreeMap::new();
     while let Some(dependency) = pending.pop() {
+        if removed.contains(&dependency.record_id) {
+            continue;
+        }
         if !visited.insert((
             dependency.record_id.clone(),
             dependency.revision_digest.clone(),

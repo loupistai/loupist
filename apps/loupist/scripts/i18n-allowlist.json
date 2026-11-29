@@ -15,11 +15,6 @@
     "reason": "Lens is a fixed product name; the saved evidence section keeps it unchanged in every locale."
   },
   {
-    "file": "src/components/knowledge/WorldProcessingSettings.tsx",
-    "text": "Samsung Electronics | 삼성전자 | 005930",
-    "reason": "Example entity names, aliases, and ticker show the literal anchor syntax; these are user-data examples, not translated interface copy."
-  },
-  {
     "file": "src/components/workspace/BrowserWorkspaceView.tsx",
     "text": "https://example.com",
     "reason": "A literal example web address is a locator and must retain valid URL syntax in every locale."

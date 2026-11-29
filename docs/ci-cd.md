@@ -163,7 +163,9 @@ workers took 482 s and two took 464 s.
 
 Rust runs three parallel legs on each selected host: `lint` (formatting and both
 Clippy builds), `tests` (all-target tests) and `eval` (headless eval contracts and
-the Python sandbox tests). The Python worker admits one run at a time, so its
+the Python sandbox tests). The eval leg first compiles the test binary with
+`cargo test --no-run`. Compilation and the headless suite each get a separate
+30-minute timeout and log. The Python worker admits one run at a time, so its
 tests form a serial chain of cold module compiles and deliberate timeouts that
 outlasts every other test (about 135 s of a 176 s local run). `check_runner.py`
 skips that chain in `tests` and runs it as `python-sandbox-tests` in the `eval`

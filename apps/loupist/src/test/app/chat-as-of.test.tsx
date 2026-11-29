@@ -91,13 +91,18 @@ describe("as-of answers", () => {
         { id: "quote", kind: "tool", toolName: "kis_read", category: "finance", operation: "read", action: "Read market data", target: "990221", status: "skipped", startedAtMs: 1, finishedAtMs: 2, href: null },
       ] } }} />, { wrapper: TooltipProvider });
     // A refused lookup is not a failure: the receipt says nothing failed and the details stay closed until asked.
-    const summary = screen.getByRole("button", { name: "Worked 50s · 1 step" });
+    const summary = screen.getByRole("button", { name: "1 step · 50s" });
     expect(summary).not.toHaveTextContent(/failed/u);
     expect(summary).toHaveAttribute("aria-expanded", "false");
     fireEvent.click(summary);
     const row = document.querySelector(".chat-progress-row.skipped")!;
-    // The row names the source as a noun and leaves the date to the answer's tag; it leads with the skipped glyph.
-    expect(row).toHaveTextContent("Can't look back to that day · Market data");
+    // The row keeps the anatomy of every step (what it read, then its state) and leaves the date to the answer's tag;
+    // it leads with the skipped glyph and never reads as failed.
+    expect(within(row as HTMLElement).getByTestId("chat-progress-action")).toHaveTextContent("Read market data");
+    expect(within(row as HTMLElement).getByTestId("chat-progress-target")).toHaveTextContent("990221");
+    expect(row.querySelector(".chat-progress-status")).toHaveTextContent("Not available for this date");
+    expect(row).toHaveAttribute("data-trail-state", "skipped");
+    expect(row).not.toHaveTextContent(/failed/iu);
     expect(row.querySelector(".chat-progress-node")).toBe(within(row as HTMLElement).getByLabelText("Not available for this date").parentElement);
     render(<AsOfNote loupistName="Quality" report={{ cutoff: "2026-03-03", refused: [{ tool: "kis_read" }], empty: [{ tool: "krx_daily_quote", target: "990221" }], left_out: { facts: 12, sources: 2, notes: 0, methods: 1 } }} />);
     const note = screen.getByRole("region", { name: "Looked back to Mar 3, 2026." });

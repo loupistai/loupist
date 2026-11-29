@@ -143,11 +143,13 @@ Bot is drawn as a conversation with a person (`data-surface="bot"` on the chat w
 its scroller; research sessions keep the document layout). The Loupist's face and name sit beside
 its messages and its words are bubbles on the left; the user's are accent bubbles on the right.
 While a reply runs, the face turns and one quiet line beside it says what the Loupist is doing and
-for how long ("Reading the quote · NVDA · 4s"); the line and the face open the activity
-sheet at that answer (`loupist:open-activity` on `window`). The line's accessible name is the
+for how long ("Reading the quote · NVDA · 4s"); the line and the face open Chat details
+(the sheet, `ActivitySheet.tsx`) at that answer (`loupist:open-activity` on `window`). There
+the answer's steps are the same [step trail](chat-answer.md#the-step-trail) a research
+session draws under each answer: by kind, with what did not work explained. The line's accessible name is the
 step and "Open activity" without the time, which is for the eye only, so the name holds still
-while focused; the run's start and end are announced once. The thread shows no step count, chips,
-failed attempts or the reply's own notes; those live in the sheet. Once settled, one line counts the
+while focused; the run's start and end are announced once. The thread shows no step count,
+failed attempts or the reply's own notes; the steps live in the sheet. Once settled, one line counts the
 figures checked against their source and the sources used, and opens the sheet at the sources;
 figures that did not match have their own button. A reply that failed as a whole says so in a
 bubble of its own. Days between messages are a small pill; "New since you left" is not shown in Bot.

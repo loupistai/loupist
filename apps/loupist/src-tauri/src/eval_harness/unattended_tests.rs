@@ -405,6 +405,7 @@ mod runtime {
         });
         send_chat(
             ChatSendRequest {
+                deep_research: None,
                 run_id: run_id.into(),
                 loupist_id: loupist.id.clone(),
                 thread_id: handoff.chat_id.clone(),
@@ -537,6 +538,7 @@ mod runtime {
         }));
         send_chat(
             ChatSendRequest {
+                deep_research: None,
                 run_id: run_id.into(),
                 loupist_id: loupist.id.clone(),
                 thread_id: handoff.chat_id.clone(),

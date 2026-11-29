@@ -50,7 +50,7 @@ pub(crate) fn accept(state: &AppState, request: &OfferRequest) -> Result<Task, C
     crate::chat::cards::accept(state, &request.loupist_id, &request.offer_id)
 }
 
-#[tauri::command(rename_all = "snake_case")]
+#[tauri::command(async, rename_all = "snake_case")]
 pub(crate) fn bot_offer_dismiss(
     request: OfferRequest,
     state: State<'_, AppState>,
@@ -59,7 +59,7 @@ pub(crate) fn bot_offer_dismiss(
     crate::chat::cards::dismiss(&state, &request.loupist_id, &request.offer_id)
 }
 
-#[tauri::command(rename_all = "snake_case")]
+#[tauri::command(async, rename_all = "snake_case")]
 pub(crate) fn bot_ask_answer(
     request: AskAnswerRequest,
     state: State<'_, AppState>,

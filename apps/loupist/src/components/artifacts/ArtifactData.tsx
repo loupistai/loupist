@@ -16,8 +16,8 @@ const quotedCell = (value: unknown) => {
 };
 
 /** Tab-separated rows with a header line, ready to paste into a spreadsheet. */
-export const datasetTsv = (dataset: ChartDataset, rows: readonly unknown[][] = dataset.rows) => [
-  dataset.columns.map((column) => column.label), ...rows,
+export const datasetTsv = (dataset: ChartDataset) => [
+  dataset.columns.map((column) => column.label), ...dataset.rows,
 ].map((row) => row.map(quotedCell).join("\t")).join("\n");
 
 export function ArtifactData({ dataset, title, onExport }: {
@@ -31,14 +31,14 @@ export function ArtifactData({ dataset, title, onExport }: {
   const [exportError, setExportError] = useState<string | null>(null);
   const start = page * PAGE_SIZE;
   const rows = useMemo(() => dataset.rows.slice(start, start + PAGE_SIZE), [dataset.rows, start]);
-  const { state: copyState, copy: copyRows, reset } = useCopyFeedback(rows);
+  const { state: copyState, copy: copyRows, reset } = useCopyFeedback(dataset);
   const copied = copyState === "copied";
-  const error = exportError ?? (copyState === "failed" ? t("artifactData.couldNotCopyTheseRowsTryAgain") : null);
+  const error = exportError ?? (copyState === "failed" ? t("artifactData.couldNotCopyData") : null);
   const receipts = dataset.lineage.kind === "from_result"
     ? [dataset.lineage.receipt] : dataset.lineage.kind === "agent_authored" ? dataset.lineage.upstream_receipts : [];
   const copy = async () => {
     setExportError(null);
-    await copyRows(datasetTsv(dataset, rows));
+    await copyRows(datasetTsv(dataset));
   };
   const changePage = (next: number) => { setPage(next); setExportError(null); };
   const saveCsv = async () => {
@@ -72,7 +72,7 @@ export function ArtifactData({ dataset, title, onExport }: {
       </div>
       {error ? <p role="alert">{error}</p> : null}
       <footer className="artifact-data-pagination">
-        <Button size="sm" variant="ghost" onClick={() => void copy()}>{copied ? <CheckIcon /> : <ClipboardIcon />}{copied ? t("artifactData.copied") : t("artifactData.copyRows")}</Button>
+        <Button size="sm" variant="ghost" onClick={() => void copy()}>{copied ? <CheckIcon /> : <ClipboardIcon />}{copied ? t("artifactData.copied") : t("artifactData.copyAllRows")}</Button>
         {onExport ? <Button size="sm" variant="ghost" onClick={() => void saveCsv()}>{t("artifactData.saveCsv")}</Button> : null}
         <span aria-live="polite">{t("artifactData.pageRange", { start: formatNumber(rows.length ? start + 1 : 0), end: formatNumber(start + rows.length), total: formatNumber(dataset.rows.length) }) }</span>
         <Button size="icon-sm" variant="ghost" aria-label={t("artifactData.previousDataRows")} disabled={page === 0} onClick={() => changePage(page - 1)}><ChevronLeftIcon /></Button>

@@ -63,7 +63,7 @@ function approvalConnection(title: string) {
 export const attentionNamesLoupist = (item: AttentionItem) => item.kind !== "checkDue" && item.kind !== "lineCrossed";
 
 /** One sentence that names what waits: the Loupist and the connection, scheduled result or check. */
-export function attentionWhat(item: AttentionRow, threads?: Threads, nowMs = Date.now()) {
+export function attentionWhat(item: AttentionRow, threads?: Threads, nowMs = Date.now(), singleLoupist = false) {
   const loupist = item.loupistName;
   switch (item.kind) {
     case "approval": {
@@ -91,7 +91,9 @@ export function attentionWhat(item: AttentionRow, threads?: Threads, nowMs = Dat
     case "watchQuiet": return t("attention.watchQuiet", { title: item.title });
     case "watchLoud": return t("attention.watchLoud", { title: item.title });
     case "briefingConflict": return t("attention.conflict", { loupist });
-    case "unreadResults": return t("attention.unreadResults", { loupist, count: item.count ?? 1, formattedCount: formatNumber(item.count ?? 1) });
+    case "unreadResults": return singleLoupist
+      ? t("attention.unreadResultsSingle", { count: item.count ?? 1, formattedCount: formatNumber(item.count ?? 1) })
+      : t("attention.unreadResults", { loupist, count: item.count ?? 1, formattedCount: formatNumber(item.count ?? 1) });
     case "triggerFailing": return t("attention.triggerFailing", { title: item.title });
     case "triggerUpdate": return t("attention.triggerUpdate", { title: item.title });
     case "checkDue": {
@@ -107,9 +109,11 @@ export function attentionWhat(item: AttentionRow, threads?: Threads, nowMs = Dat
  * asked the user a question, unread scheduled results and Journal checks coming
  * due, across every Loupist. It is not rendered when nothing waits.
  */
-export function NeedsAttention({ items, threads, onOpen, onMore }: {
+export function NeedsAttention({ items, threads, loupistCount, onOpen, onMore }: {
   items: readonly AttentionItem[];
   threads?: Threads;
+  /** Total Loupists in the workspace; when <= 1, single-Loupist copy omits "from {{loupist}}". */
+  loupistCount?: number;
   onOpen: (item: AttentionItem) => void;
   /** "{n} more" opens the command palette on what needs attention. */
   onMore?: () => void;
@@ -121,13 +125,14 @@ export function NeedsAttention({ items, threads, onOpen, onMore }: {
   const shown = pending.slice(0, MAX_ROWS);
   // Most sentences name their Loupist; a check names its claim, and its Loupist only when there are several.
   const manyLoupists = new Set(pending.map((item) => item.loupistId).filter(Boolean)).size > 1;
+  const singleLoupist = loupistCount !== undefined && loupistCount <= 1;
   const more = pending.length - shown.length;
   return <SidebarGroup className="needs-attention">
     <SidebarGroupLabel>{t("shell.needsAttention")}</SidebarGroupLabel>
     <SidebarGroupContent>
       <ul>
         {shown.map((item) => {
-          const what = attentionWhat(item, threads);
+          const what = attentionWhat(item, threads, undefined, singleLoupist);
           const prefix = !attentionNamesLoupist(item) && manyLoupists;
           return <li key={`${item.kind}:${item.loupistId}:${item.chatId ?? item.recordId ?? ""}`}>
             <button type="button" className="needs-attention-row" data-kind={item.kind} title={attentionNamesLoupist(item) ? what : `${item.loupistName} · ${what}`} onClick={() => onOpen(item)}>

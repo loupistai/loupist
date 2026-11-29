@@ -9,9 +9,9 @@ vi.mock("./mermaidPlugin", () => ({
 }));
 
 vi.mock("@/components/ai-elements/message-response", () => ({
-  MessageResponse: ({ children, mermaidPlugin, holdDiagrams }: { children: ReactNode; mermaidPlugin?: unknown; holdDiagrams?: boolean }) => {
+  MessageResponse: ({ children, mermaidPlugin, holdDiagrams, animated, controls }: { children: ReactNode; mermaidPlugin?: unknown; holdDiagrams?: boolean; animated?: unknown; controls?: unknown }) => {
     if (children === "broken renderer") throw new Error("renderer unavailable");
-    return <div data-mermaid={mermaidPlugin ? "loaded" : "base"} data-hold={holdDiagrams ? "" : undefined} data-testid="response">{children}</div>;
+    return <div data-mermaid={mermaidPlugin ? "loaded" : "base"} data-hold={holdDiagrams ? "" : undefined} data-animated={animated ? "fade" : "off"} data-controls={controls ? "streaming" : "settled"} data-testid="response">{children}</div>;
   },
 }));
 
@@ -64,6 +64,15 @@ it("keeps the base renderer when the deferred plugin cannot load", async () => {
   expect(rendered).toHaveAttribute("data-mermaid", "base");
   // The frame gives way to the code rather than staying empty.
   expect(rendered).not.toHaveAttribute("data-hold");
+});
+
+it("skips the opacity fade while streaming holds stay on", async () => {
+  render(<SafeMessageResponse isAnimating fade={false} text="Fixture checkpoint approved." />);
+  const rendered = await screen.findByTestId("response");
+  expect(rendered).toHaveAttribute("data-animated", "off");
+  expect(rendered).toHaveAttribute("data-controls", "streaming");
+  expect(rendered).toHaveAttribute("data-hold");
+  expect(rendered).toHaveTextContent("Fixture checkpoint approved.");
 });
 
 it("shows a readable projection without Markdown markers while the renderer loads", () => {

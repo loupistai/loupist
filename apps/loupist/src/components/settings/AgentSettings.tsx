@@ -15,6 +15,7 @@ import { Switch } from "../ui/switch";
 import { defaultRunOptions, modelRunSelection, thinkingLabel, runControlLabel, runChoiceLabel, visibleCatalogModels } from "../../lib/modelSelection";
 import { ModelSelectionMenu } from "../models/ModelSelectionMenu";
 import { ProviderPlanLine } from "../models/ProviderPlanLine";
+import { DEEP_RESEARCH_MINUTES, deepResearchMinutes, deepResearchOptionLabel } from "../chat/deepResearch";
 
 /** Conversation context presets: how much recent conversation stays before older turns are summarized. */
 const CONTEXT_PRESETS = [{ id: "standard", keep: 20000 }, { id: "keepMore", keep: 40000 }] as const;
@@ -160,6 +161,14 @@ export function AgentSettings({ bridge, loupists, catalog, scope, onScopeChange,
             checked={snapshot.effective.chat.use_memory && snapshot.effective.chat.update_memory}
             onCheckedChange={(remember) => void update({ chat: { use_memory: remember, update_memory: remember } })}
           />
+        </SettingField>
+        <SettingField {...field("chat.deep_research_minutes", i18n.t("chat:deep.settings.label"), i18n.t("chat:deep.settings.description"))}>
+          <SegmentedControl id="config-chat.deep_research_minutes" className="agent-config-presets" aria-label={i18n.t("chat:deep.settings.label")}
+            aria-describedby="config-description-chat.deep_research_minutes" disabled={disabled}
+            value={String(deepResearchMinutes(snapshot.effective.chat.deep_research_minutes))}
+            onValueChange={(value) => { if (value) void update({ chat: { deep_research_minutes: deepResearchMinutes(Number(value)) } }); }}>
+            {DEEP_RESEARCH_MINUTES.map((minutes) => <SegmentedControlItem key={minutes} value={String(minutes)} data-deep-research-default={minutes}>{deepResearchOptionLabel(minutes)}</SegmentedControlItem>)}
+          </SegmentedControl>
         </SettingField>
         {unavailableOptions.length ? <div className="inline-error config-diagnostics" role="alert"><strong>{optionModel ? i18n.t("settings:agentSettings.unavailableOptionsForModel", { model: optionModel.name }) : i18n.t("settings:agentSettings.unavailableOptions")}</strong><p>{i18n.t("settings:agentSettings.resetTheseOptionsBeforeStartingChatOrChoose")}</p><ul>{unavailableOptions.map(([key], index) => {
           const local = snapshot.explicit?.chat?.run_options?.[key] !== undefined;

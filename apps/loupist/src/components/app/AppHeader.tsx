@@ -61,15 +61,19 @@ export function AppHeader({ tab, loupist, running, title, origin, back = null, o
     window.addEventListener("keydown", key);
     return () => window.removeEventListener("keydown", key);
   }, [onNavigate, onWorkspaceToggle, tab, workspaceOpen]);
+  const sidebarCollapsed = isMobile || state === "collapsed";
   return <header className="app-header" data-tauri-drag-region="deep">
     {isMobile || railWidth || state === "collapsed" ? <SidebarTrigger className="app-header-sidebar-trigger" aria-label={i18n.t("app:macTitlebarControls.showOrHideSidebar")} /> : null}
     {back ? <Button type="button" variant="ghost" size="sm" className="app-header-back" data-page-back onClick={back.onBack}><ArrowLeftIcon aria-hidden="true" />{back.label}</Button> : null}
     {origin ? <div className="app-header-who-text"><strong>{title}</strong>{origin}</div> : title !== null ? <strong className="app-header-title" data-tauri-drag-region="deep">{title}</strong>
-      : loupist ? <div className="app-header-who" data-busy={running || undefined} data-tauri-drag-region="deep">
+      : loupist ? (sidebarCollapsed ? <div className="app-header-who" data-busy={running || undefined} data-tauri-drag-region="deep">
         <LoupistAvatar loupist={loupist} size={36} busy={running} />
         <span className="app-header-who-text"><strong>{loupist.name}</strong>
           {running ? <small>{i18n.t("app:shell.working")}</small> : null}</span>
-      </div> : null}
+      </div> : <div className="app-header-who" data-busy={running || undefined} data-tauri-drag-region="deep">
+        <span className="app-header-who-text"><strong>{i18n.t("app:thread.title")}</strong>
+          {running ? <small>{i18n.t("app:shell.working")}</small> : null}</span>
+      </div>) : null}
     <span className="app-header-space" data-tauri-drag-region="deep" />
     {tab === "chat" && title === null && loupist ? <Button type="button" variant="ghost" size="sm" className="header-standing" data-header-standing
       title={i18n.t("chat:standing.openHint")}

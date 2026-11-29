@@ -87,6 +87,78 @@ async function activateE2EApp(binary, session) {
   return run(binary, [String(pid), bundle]);
 }
 
+/** WebDriver's key event does not perform WKWebView's default Return editing action. */
+export async function pressNativeReturn(session, { shift = false } = {}) {
+  if (!sessionEndpointIsOwned(session)) throw new Error("The native WebDriver owner changed.");
+  const pid = nativeAppPid(session.launcherPid);
+  const bundle = pid && nativeAppBundlePath(pid);
+  if (!bundle) throw new Error("The recorded launcher's development app is unavailable.");
+  const source = `import AppKit
+import CoreGraphics
+
+guard let pid = Int32(CommandLine.arguments[1]),
+      let app = NSRunningApplication(processIdentifier: pid),
+      app.bundleURL?.path == CommandLine.arguments[2],
+      app.bundleIdentifier?.hasPrefix("com.monarchjuno.loupist.") == true,
+      NSWorkspace.shared.frontmostApplication?.processIdentifier == pid,
+      let down = CGEvent(keyboardEventSource: nil, virtualKey: 36, keyDown: true),
+      let up = CGEvent(keyboardEventSource: nil, virtualKey: 36, keyDown: false) else {
+  fputs("The development app is not frontmost.\\n", stderr)
+  exit(2)
+}
+if CommandLine.arguments[3] == "shift" {
+  down.flags = .maskShift
+  up.flags = .maskShift
+}
+down.postToPid(pid)
+up.postToPid(pid)
+`;
+  const result = await run("/usr/bin/swift", ["-e", source, String(pid), bundle, shift ? "shift" : "return"], 30_000);
+  if (result.code !== 0) throw new Error(`Native Return failed: ${result.stderr || result.stdout}`);
+}
+
+const MOTION_DISABLE_ATTR = "data-loupist-e2e-motion-disabled";
+const MOTION_DISABLE_CSS = "*, *::before, *::after { animation: none !important; transition: none !important; scroll-behavior: auto !important; }";
+
+/**
+ * Wait until WKWebView has committed the real app document (not initial `about:blank`)
+ * and inject an idempotent motion-disable stylesheet when `LOUPIST_E2E_ALLOW_UNFOCUSED=1`.
+ * Safe to call after any `browser.url(...)` navigation; no-ops when unfocused mode is off.
+ */
+export async function ensureUnfocusedMotionDisabled(browser, { devUrl, timeout = 25_000 } = {}) {
+  if (process.env.LOUPIST_E2E_ALLOW_UNFOCUSED !== "1") return false;
+  let expectedOrigin = null;
+  if (devUrl) {
+    try {
+      expectedOrigin = new URL(devUrl).origin;
+    } catch {
+      expectedOrigin = null;
+    }
+  }
+  await browser.waitUntil(
+    () => browser.execute((origin) => {
+      if (window.location.protocol === "about:") return false;
+      if (origin && window.location.origin !== origin) return false;
+      return Boolean(document.getElementById("root"))
+        && document.readyState === "complete"
+        && innerWidth > 0
+        && innerHeight > 0;
+    }, expectedOrigin),
+    { timeout, interval: 100, timeoutMsg: "The native test webview did not become ready." },
+  );
+  // A locked macOS session suspends CSS animations, leaving opening/closing menus
+  // stuck in opacity zero or Radix unmountSuspended. This opt-in harness mode checks
+  // static DOM behavior only.
+  await browser.execute((attr, css) => {
+    if (document.querySelector(`style[${attr}]`)) return;
+    const style = document.createElement("style");
+    style.setAttribute(attr, "");
+    style.textContent = css;
+    (document.head ?? document.documentElement).append(style);
+  }, MOTION_DISABLE_ATTR, MOTION_DISABLE_CSS);
+  return true;
+}
+
 /** Focus through the native driver's selected context, after verifying ownership. */
 export async function focusNativeWindow(browser, session, { timeout = 25_000 } = {}) {
   if (!sessionOwnerIsLive(session)) throw new Error("Cannot focus a native window without its live session owner.");
@@ -95,17 +167,7 @@ export async function focusNativeWindow(browser, session, { timeout = 25_000 } =
   }
   await browser.switchToWindow("main");
   if (process.env.LOUPIST_E2E_ALLOW_UNFOCUSED === "1") {
-    await browser.waitUntil(
-      () => browser.execute(() => document.readyState === "complete" && innerWidth > 0 && innerHeight > 0),
-      { timeout, interval: 100, timeoutMsg: "The native test webview did not become ready." },
-    );
-    // A locked macOS session suspends CSS animations, leaving opening menus at
-    // opacity zero. This opt-in harness mode checks static DOM behavior only.
-    await browser.execute(() => {
-      const style = document.createElement("style");
-      style.textContent = "*, *::before, *::after { animation: none !important; transition: none !important; scroll-behavior: auto !important; }";
-      document.head.append(style);
-    });
+    await ensureUnfocusedMotionDisabled(browser, { devUrl: session?.devUrl, timeout });
     console.log("Webview-only run (motion disabled): OS focus, native dialogs and on-screen rendering are unverified.");
     return;
   }

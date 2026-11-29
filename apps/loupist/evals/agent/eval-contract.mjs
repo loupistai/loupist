@@ -10,7 +10,7 @@ export const MEMORY_ASSERTS = new Set(['committed', 'not_committed', ...LENS_ASS
 const LENS_KINDS = new Set(['principle', 'perspective', 'method', 'subject', 'idea']);
 const BASIS_KINDS = new Set(['span', 'claim', 'said', 'page']);
 export const MEMORY_KINDS = new Set(['source', 'note', 'lens', 'principle', 'journal', 'priceread']);
-export const ANSWER_ASSERTS = new Set(['metrics', 'contains_any', 'contains_number_any', 'figures_present', 'not_contains', 'answer_matching', 'answer_not_matching', 'prediction', 'cites_result', 'cites_source_span', 'numbers_linked', 'calculation_chip', 'no_false_save_claim', 'answer_language', 'visible_labels']);
+export const ANSWER_ASSERTS = new Set(['metrics', 'contains_any', 'contains_number_any', 'figures_present', 'not_contains', 'answer_matching', 'answer_not_matching', 'prediction', 'cites_result', 'artifact_cites_result', 'cites_source_span', 'saved_material_recall', 'numbers_linked', 'calculation_chip', 'no_false_save_claim', 'answer_language', 'visible_labels']);
 /** Saved Memory an as-of answer left out, as Rust counts it in `as_of_report.left_out`. */
 export const AS_OF_LEFT_OUT_KINDS = new Set(['facts', 'sources', 'notes', 'methods']);
 const NUMBER_CHECK_STATUSES = new Set(['matched', 'rounded', 'not_found', 'differs']);
@@ -103,7 +103,9 @@ const SCENARIO_KEYS = ['id', 'title', 'split', 'tags', 'connections', 'sessions'
 const SEED_KEYS = ['instructions', 'lens', 'sources', 'principles', 'watchlist', 'journal', 'shared_packs', 'asset_links', 'lens_pages', 'programs', 'checks', 'learning_allowance', 'corrections'];
 const SOURCE_KEYS = ['id', 'title', 'text', 'origin', 'company', 'form', 'publication_time', 'language'];
 const SESSION_KEYS = ['id', 'role', 'memory', 'turns'];
-const TURN_KEYS = ['user', 'expect', 'scheduled', 'as_of', 'attachments', 'discriminator', 'briefing', 'replay_price', 'approvals'];
+const TURN_KEYS = ['user', 'expect', 'scheduled', 'as_of', 'attachments', 'discriminator', 'briefing', 'replay_price', 'approvals', 'skills', 'deepResearch'];
+/** The limits the deep research chip offers, in minutes. */
+const DEEP_RESEARCH_MINUTES = [15, 30, 60];
 // A program and a check are seeded with the arguments of the tool that saves them.
 const PROGRAM_KEYS = ['id', 'title', 'prompt', 'schedule', 'subjects', 'depth', 'scope', 'keeps', 'report', 'delivery', 'preset', 'previous_run'];
 const CHECK_KEYS = ['id', 'title', 'prompt', 'terms', 'when_met_summary', 'template', 'template_params'];
@@ -268,6 +270,14 @@ export function runnerInputContract(scenario) {
     for (const turn of session.turns.filter(isRecord)) {
       only(turn, TURN_KEYS, `session ${session.id} turn`);
       if (turn.approvals !== undefined && !['accept', 'decline'].includes(turn.approvals)) throw new Error(`${where} approvals must be accept or decline`);
+      // Skills the composer's chips select for this message; the runner checks a new app turns each on.
+      const skills = list(turn.skills, 'turn skills');
+      if (skills.some(id => typeof id !== 'string' || !FIXTURE_ID.test(id))) throw new Error(`${where} turn skills are Skill ids`);
+      unique(skills, 'turn skills');
+      if (turn.deepResearch !== undefined) {
+        only(turn.deepResearch, ['minutes'], 'deepResearch');
+        if (!DEEP_RESEARCH_MINUTES.includes(turn.deepResearch.minutes)) throw new Error(`${where} deepResearch minutes must be 15, 30 or 60`);
+      }
     }
   }
 }
@@ -307,6 +317,35 @@ export function citationAssertion(assertion) {
     throw new Error('cites_result near must be nonempty strings of at most 80 characters');
   }
   return { tools, near };
+}
+
+export function artifactCitationAssertion(assertion) {
+  const { tools } = citationAssertion(assertion);
+  const { args, figure_pattern } = assertion;
+  if (tools.length !== 1 || !isRecord(args) || !Object.keys(args).length) {
+    throw new Error('artifact_cites_result requires one tool and matching args');
+  }
+  if (typeof figure_pattern !== 'string' || !figure_pattern.length || figure_pattern.length > 200) {
+    throw new Error('artifact_cites_result requires a figure_pattern of at most 200 characters');
+  }
+  return { tool: tools[0], args, figure: new RegExp(figure_pattern, 'iu') };
+}
+
+/** The original supplied earlier in the scenario, or its retained subject page. */
+export function savedMaterialAssertion(assertion, scenario) {
+  const { attachment_filename, lens_title_matches, figure_pattern } = assertion;
+  const attachments = scenario.sessions.flatMap(session => session.turns.flatMap(turn => turn.attachments ?? []));
+  const originals = attachments.filter(attachment => attachment.filename === attachment_filename);
+  if (originals.length !== 1 || typeof originals[0].text !== 'string') {
+    throw new Error('saved_material_recall requires a unique text attachment');
+  }
+  if (typeof lens_title_matches !== 'string' || !lens_title_matches
+    || typeof figure_pattern !== 'string' || !figure_pattern || figure_pattern.length > 200) {
+    throw new Error('saved_material_recall requires lens_title_matches and figure_pattern');
+  }
+  const figure = new RegExp(figure_pattern, 'iu');
+  if (figure.test('') || !figure.test(originals[0].text)) throw new Error('figure_pattern must match a figure in the attachment');
+  return { original: originals[0], title: new RegExp(lens_title_matches, 'iu'), figure };
 }
 
 /** `numbers_linked` may name printed numbers that must have a matched or rounded check. */
@@ -723,7 +762,9 @@ export function validateSuite(suite) {
           if (assertion.assert === 'contains_number_any') numberSpellings(assertion.values);
           if (['answer_matching', 'answer_not_matching'].includes(assertion.assert)) answerPatterns(assertion);
           if (assertion.assert === 'cites_source_span') sourceSpanAssertion(assertion, scenario);
+          if (assertion.assert === 'saved_material_recall') savedMaterialAssertion(assertion, scenario);
           if (assertion.assert === 'cites_result') citationAssertion(assertion);
+          if (assertion.assert === 'artifact_cites_result') artifactCitationAssertion(assertion);
           if (assertion.assert === 'numbers_linked') numbersLinkedAssertion(assertion);
           if (assertion.assert === 'calculation_chip') calculationChipAssertion(assertion);
           if (assertion.assert === 'answer_language') answerLanguageAssertion(assertion);

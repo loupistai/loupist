@@ -2,8 +2,10 @@ import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { chooseSelectOption } from "@/test/selectOption";
 import i18n from "@/i18n";
-import { formatDay, formatTime } from "@/i18n/format";
+import { formatDay } from "@/i18n/format";
+import { priceAsOf } from "../market/priceAsOf";
 import { MockLoupistBridge } from "../../bridge/mockBridge";
+import { mockSavedRead } from "../../bridge/mock/assets";
 import { commandError } from "../../bridge/mock/commandError";
 import { TooltipProvider } from "../ui/tooltip";
 import type { ChatThread, LoupistSummary } from "../../types";
@@ -28,14 +30,42 @@ async function fixture(asset: AssetFixture, { target, configure }: { target?: Pa
     get: vi.spyOn(bridge, "assetPageGet"), check: vi.spyOn(bridge, "assetPriceCheck"), series: vi.spyOn(bridge, "assetPriceSeries"), seen: vi.spyOn(bridge, "assetPageSeen"),
   };
   const handlers = { onBack: vi.fn(), onAsk: vi.fn(), onOpenChat: vi.fn(), onOpenMap: vi.fn(), onOpenLink: vi.fn(), onOpenSource: vi.fn(), onOpenConnections: vi.fn() };
-  render(<TooltipProvider><AssetPage bridge={bridge} loupist={loupist!} target={{ loupistId: loupist!.id, ...(target ?? { assetId: asset.asset.assetId }) }} threads={threads} {...handlers} /></TooltipProvider>);
-  return { bridge, loupist: loupist!, handlers, spies, user: userEvent.setup() };
+  const pageAt = (target: Partial<AssetPageTarget> = { assetId: asset.asset.assetId }) =>
+    <TooltipProvider><AssetPage bridge={bridge} loupist={loupist!} target={{ loupistId: loupist!.id, ...target }} threads={threads} {...handlers} /></TooltipProvider>;
+  const view = render(pageAt(target));
+  return { bridge, loupist: loupist!, handlers, spies, user: userEvent.setup(), openTarget: (next: Partial<AssetPageTarget>) => view.rerender(pageAt(next)) };
 }
 
 const opened = (name: string) => screen.findByRole("region", { name: i18n.t("assets:page.label", { name }) });
 const quote = (page: HTMLElement) => page.querySelector<HTMLElement>(".asset-quote")!;
 
 afterEach(() => { Reflect.deleteProperty(window.navigator, "onLine"); });
+
+it("restores an archived reason to the asset and keeps Undo available after a failed restore", async () => {
+  const asset = noThesisFixture();
+  const { bridge, loupist, user } = await fixture(asset);
+  const page = await opened("Corvane Systems");
+  const judgment = "Recurring revenue can cover the refinancing";
+  await user.click(within(page).getByRole("button", { name: "Add a reason" }));
+  await user.type(within(page).getByRole("textbox", { name: "Your reason" }), judgment);
+  await user.click(within(page).getByRole("button", { name: "Save entry" }));
+  expect(await within(page).findByText(judgment)).toBeVisible();
+  const [entry] = await bridge.journalList({ loupistId: loupist.id });
+  const request = { loupistId: loupist.id, journalId: entry!.journalId };
+  const archive = vi.spyOn(bridge, "journalArchive");
+  await user.click(within(page).getByRole("button", { name: "More for this item" }));
+  await user.click(await screen.findByRole("menuitem", { name: "Archive" }));
+  await waitFor(() => expect(within(page).queryByText(judgment)).toBeNull());
+  expect(archive).toHaveBeenLastCalledWith({ ...request, archived: true });
+  const undo = within(page).getByRole("button", { name: "Undo archive" });
+  archive.mockRejectedValueOnce(new Error("Workspace is busy"));
+  await user.click(undo);
+  expect(await within(page).findByText("Couldn't restore this entry. Try again.")).toHaveAttribute("role", "alert");
+  await user.click(undo);
+  expect(await within(page).findByText(judgment)).toBeVisible();
+  expect(archive).toHaveBeenLastCalledWith({ ...request, archived: false });
+  expect(undo).not.toBeInTheDocument();
+});
 
 it("shows the stored price as the replayed result states it: value, currency, stated date, provider and its source", async () => {
   const asset = hanulFixture();
@@ -50,7 +80,7 @@ it("shows the stored price as the replayed result states it: value, currency, st
   expect(price).not.toHaveTextContent(/close|intraday/iu);
   // The listing's reference fields, as stored.
   expect(page.querySelector(".asset-page-meta")).toHaveTextContent("HNP·KS·Following");
-  // Opening sends the id alone; the page counts as seen and reads its chart. It never checks on its own.
+  // An existing receipt uses the opening replay and reads its chart.
   expect(spies.get).toHaveBeenCalledWith({ loupistId: loupist.id, assetId: asset.asset.assetId });
   await waitFor(() => expect(spies.seen).toHaveBeenCalledWith({ loupistId: loupist.id, assetId: asset.asset.assetId }));
   await waitFor(() => expect(page.querySelector(".price-chart-line")).not.toBeNull());
@@ -122,7 +152,7 @@ it("words a provider's stated time and draws a year of history points", async ()
   await fixture(asset);
   const page = await opened("NVIDIA CORP");
   const stated = asset.price!.price!.date;
-  expect(quote(page).querySelector("[data-price-date]")).toHaveTextContent(`As of ${formatDay(stated.slice(0, 10))} ${formatTime(Date.parse(stated))} · Yahoo Finance`);
+  expect(quote(page).querySelector("[data-price-date]")).toHaveTextContent(`${priceAsOf(stated)} · Yahoo Finance`);
   const ranges = await within(page).findByRole("group", { name: "Range" });
   expect(within(ranges).getAllByRole("button").map(button => button.textContent)).toEqual(["1W", "1M", "3M", "6M", "1Y"]);
   // A year of points opens at three months.
@@ -193,13 +223,37 @@ it("replays on Check now without reuse and shows what the replay stated", async 
   expect(spies.check).toHaveBeenCalledTimes(1);
 });
 
-it("without a saved read: says so, and Check now starts the Loupist's price setup until a price arrives", async () => {
+it("automatically loads a followed listing's first price and chart", async () => {
   const asset = noThesisFixture();
-  const { bridge, loupist, user } = await fixture(asset);
+  const { bridge, loupist, spies } = await fixture(asset, { configure: bridge => {
+    const getPage = bridge.assetPageGet.bind(bridge);
+    bridge.assetPriceCheck = async request => {
+      expect((await getPage(request)).savedRead).toBeNull();
+      bridge.assets.installPrice(request.loupistId, request.assetId, {
+        price: {
+          value: 18.4, kind: "close", date: "2026-11-18", currency: "USD", currencySource: "result",
+          provider: "yfinance", sourceUrl: "https://finance.yahoo.com/quote/CRVN/history/",
+          dataset: { dataset_id: "test-price", revision: 1, digest: "test" },
+        },
+        savedRead: mockSavedRead("ready", "equity_price_historical", true),
+        points: [{ date: "2026-11-17", value: 18 }, { date: "2026-11-18", value: 18.4 }],
+      });
+      return getPage(request);
+    };
+  } });
   const page = await opened("Corvane Systems");
-  expect(quote(page).querySelector('[data-price-note="none"]')).toHaveTextContent(`No price yet. Select Check now or Find a price to have ${loupist.name} look for a way to read it. If it can't find one, it explains why in Bot.`);
+  await waitFor(() => expect(quote(page)).toHaveTextContent("$18.40"));
+  await waitFor(() => expect(page.querySelector(".price-chart-line")).not.toBeNull());
+  expect(spies.check).toHaveBeenCalledExactlyOnceWith({ loupistId: loupist.id, assetId: asset.asset.assetId });
+  act(() => bridge.assets.finishSetup(loupist.id, asset.asset.assetId));
+  expect(spies.check).toHaveBeenCalledTimes(1);
+});
+
+it("shows the delegated setup status until a followed listing's price arrives", async () => {
+  const asset = noThesisFixture();
+  const { bridge, loupist } = await fixture(asset);
+  const page = await opened("Corvane Systems");
   expect(page.querySelector(".price-chart")).toBeNull();
-  await user.click(within(page).getByRole("button", { name: "Check now" }));
   const note = await waitFor(() => { const element = quote(page).querySelector<HTMLElement>('[data-price-note="setup"]'); expect(element).not.toBeNull(); return element!; });
   expect(note).toHaveTextContent(`${loupist.name} is looking for a way to read the price of Corvane Systems.`);
   expect(within(page).getByRole("button", { name: "Check now" })).toHaveAttribute("aria-disabled", "true");
@@ -207,21 +261,63 @@ it("without a saved read: says so, and Check now starts the Loupist's price setu
   expect(within(note).queryByRole("button")).toBeNull();
   expect(bridge.assets.setups.at(-1)).toEqual({ loupistId: loupist.id, assetIds: [asset.asset.assetId], reason: "check" });
   // The delegated run saved a read; the host's event brings the price and the note goes.
-  bridge.assets.installPrice(loupist.id, asset.asset.assetId, { price: { value: 18.4, date: "2026-11-18", currency: "USD", currencySource: "result", provider: "fmp", sourceUrl: null, dataset: { dataset_id: "test-price", revision: 1, digest: "test" } }, savedRead: (await import("../../bridge/mock/assets")).mockSavedRead("ready") });
+  bridge.assets.installPrice(loupist.id, asset.asset.assetId, { price: { value: 18.4, date: "2026-11-18", currency: "USD", currencySource: "result", provider: "fmp", sourceUrl: null, dataset: { dataset_id: "test-price", revision: 1, digest: "test" } }, savedRead: mockSavedRead("ready") });
   act(() => bridge.assets.finishSetup(loupist.id, asset.asset.assetId));
   await waitFor(() => expect(quote(page)).toHaveTextContent("$18.40"));
   expect(quote(page).querySelector("[data-price-note]")).toBeNull();
   expect(within(page).getByRole("button", { name: "Check now" })).not.toHaveAttribute("aria-disabled");
 });
 
-it("directs a followed asset's Korean empty state to the price actions and Bot", async () => {
+it("keeps the newly opened asset when the previous asset's automatic check finishes", async () => {
+  let finish = () => {};
+  const held = new Promise<void>(resolve => { finish = resolve; });
+  const first = noThesisFixture();
+  const { bridge, loupist, openTarget, spies } = await fixture(first, { configure: bridge => {
+    bridge.assetPriceCheck = async request => {
+      await held;
+      return bridge.assetPageGet(request);
+    };
+  } });
+  const oldPage = await opened("Corvane Systems");
+  await waitFor(() => expect(within(oldPage).getByRole("button", { name: "Check now" })).toHaveAttribute("aria-busy", "true"));
+  expect(spies.check).toHaveBeenCalledExactlyOnceWith({ loupistId: loupist.id, assetId: first.asset.assetId });
+
+  const second = nvidiaFixture();
+  bridge.assets.installAsset(second.asset);
+  bridge.assets.installPrice(loupist.id, second.asset.assetId, second.price!);
+  openTarget({ assetId: second.asset.assetId });
+  const newPage = await opened("NVIDIA CORP");
+  await act(async () => { finish(); });
+  expect(within(newPage).getByRole("button", { name: "Check now" })).not.toHaveAttribute("aria-busy");
+  expect(quote(newPage)).toHaveTextContent("$160.00");
+  expect(oldPage).not.toBeInTheDocument();
+});
+
+it("draws the stored chart even while a separate history refresh is pending", async () => {
+  let finish = () => {};
+  const live = new Promise<[]>((resolve) => { finish = () => resolve([]); });
+  const { spies } = await fixture(nvidiaFixture(), { configure: bridge => {
+    const stored = bridge.assetPriceSeries.bind(bridge);
+    bridge.assetPriceSeries = request => request.storedOnly ? stored(request) : live;
+  } });
+  const page = await opened("NVIDIA CORP");
+  await waitFor(() => expect(page.querySelector(".price-chart-line")).toBeVisible());
+  expect(spies.series.mock.calls.some(([request]) => !request.storedOnly)).toBe(true);
+  await act(async () => { finish(); });
+});
+
+it("offline: keeps a followed listing's Korean empty state without starting a price check", async () => {
+  Object.defineProperty(window.navigator, "onLine", { configurable: true, get: () => false });
   await i18n.changeLanguage("ko");
   try {
-    await fixture(noThesisFixture());
+    const { spies, loupist } = await fixture(noThesisFixture());
     const note = quote(await opened("Corvane Systems")).querySelector('[data-price-note="none"]');
     expect(note).toHaveTextContent("지금 확인 또는 가격 찾기를 누르면");
     expect(note).toHaveTextContent("방법을 찾지 못하면 봇에서 이유를 알려 드립니다.");
     expect(note).not.toHaveTextContent("관심 자산에 추가");
+    expect(spies.check).not.toHaveBeenCalled();
+    expect(spies.get).toHaveBeenCalledWith({ loupistId: loupist.id, assetId: noThesisFixture().asset.assetId, storedOnly: true });
+    expect(spies.series).toHaveBeenCalledWith({ loupistId: loupist.id, assetId: noThesisFixture().asset.assetId, storedOnly: true });
   } finally {
     await i18n.changeLanguage("en");
   }
@@ -316,10 +412,11 @@ it("shows Track daily for an unfollowed asset and says to follow it first", asyn
 });
 
 it("asks the user to follow an unfollowed asset when checking its price", async () => {
-  const asset = hanulFixture();
+  const asset = noThesisFixture();
   asset.asset.followed = false;
-  const { bridge, user } = await fixture(asset);
-  const page = await opened("Hanul Precision");
+  const { bridge, spies, user } = await fixture(asset);
+  const page = await opened("Corvane Systems");
+  expect(spies.check).not.toHaveBeenCalled();
   await user.click(within(page).getByRole("button", { name: "Check now" }));
   expect(await within(quote(page)).findByRole("status")).toHaveTextContent("Follow this asset to check its price.");
   expect(bridge.assets.setups).toHaveLength(0);
@@ -334,14 +431,16 @@ it("keeps the last price when the read's connection is off, and leads to Connect
   expect(handlers.onOpenConnections).toHaveBeenCalledTimes(1);
 });
 
-it("says when the Loupist has no AI account to find a price with", async () => {
-  const { user, loupist } = await fixture(noThesisFixture(), { configure: bridge => {
+it("shows the no-account status after an automatic check and does not retry", async () => {
+  const { bridge, spies, loupist } = await fixture(noThesisFixture(), { configure: bridge => {
     bridge.assetPriceCheck = () => Promise.reject(commandError("provider_unavailable", "No model is connected."));
   } });
   const page = await opened("Corvane Systems");
-  await user.click(within(page).getByRole("button", { name: "Check now" }));
   // The settings page as the sidebar names it.
   expect(await within(page).findByRole("alert")).toHaveTextContent(`${loupist.name} needs an AI account to find a price. Connect one in Settings › AI accounts.`);
+  act(() => bridge.assets.finishSetup(loupist.id, noThesisFixture().asset.assetId));
+  await waitFor(() => expect(spies.get).toHaveBeenCalledTimes(2));
+  expect(spies.check).toHaveBeenCalledTimes(1);
 });
 
 it("offline: shows the stored price and leaves Check now unavailable", async () => {

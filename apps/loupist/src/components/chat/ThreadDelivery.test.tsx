@@ -1,10 +1,11 @@
-import { render, screen, waitFor, within } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import i18n from "@/i18n";
 import { MockLoupistBridge } from "../../bridge/mockBridge";
 import type { ChatMessage } from "../../types";
 import { ChatExecutionProvider } from "./ChatExecutionContext";
 import { ThreadDelivery } from "./ThreadDelivery";
+import { destinations, renderWithOpen } from "../../test/open";
 
 it.each([
   ["en", "Not used: FRED, KRX (macOS permission needed for the saved key)"],
@@ -76,4 +77,37 @@ it("renders a met check's explanation as Markdown, with citations as their plain
   expect(within(explanation).getAllByRole("listitem").map(item => item.textContent)).toEqual(["Notice dated 2026-11-20", "Signed by both parties"]);
   expect(explanation).not.toHaveTextContent(/#evidence|\*\*|\]\(/u);
   expect(explanation.querySelector("a, button")).toBeNull();
+});
+
+describe("a met check's card", () => {
+  const evidence = {
+    id: "ev_0000000000000000000000000000000a", title: "Relatório do 1º trimestre", kind: "original", url: "https://filings.example.test/1t",
+    provider: "Aurelia RI", tool_name: "web_fetch", retrieved_at: "2026-03-17T00:00:00Z", published_at: "2026-03-16",
+    excerpt: "A receita voltou a R$ 1,2 bi.", excerpt_truncated: false, content_sha256: "a".repeat(64), warnings: [],
+  } as NonNullable<ChatMessage["evidence_refs"]>[number];
+  const card = (evidenceRefs?: ChatMessage["evidence_refs"]): ChatMessage => ({
+    id: "trigger-card", role: "assistant", status: "complete", created_at: new Date().toISOString(),
+    content: `Guidance is current again [1](#evidence-${evidence.id}).`,
+    ...(evidenceRefs ? { evidence_refs: evidenceRefs } : {}),
+    delivery: {
+      run_id: "run", task_id: "task", task_title: "World change", task_kind: "custom", status: "succeeded",
+      schedule: null, run_thread_id: "thread", finished_at_ms: Date.now(),
+      trigger: { reading: "Current again: guidance", as_of: "2026-03-20", sources: ["world_changes"], checked_at_ms: Date.now(), explained: true, coalesced: false },
+    },
+  });
+
+  it("opens what met it from the explanation's citations", () => {
+    const { open } = renderWithOpen(<ThreadDelivery message={card([evidence])} loupistName="Research" />);
+    const explanation = document.querySelector("[data-delivery-explanation]") as HTMLElement;
+    const citation = within(explanation).getByRole("button", { name: /Relatório do 1º trimestre|Source 1|filings\.example\.test/ });
+    fireEvent.click(citation);
+    expect(destinations(open).at(-1)).toMatchObject({ kind: "evidence", evidence: { id: evidence.id } });
+  });
+
+  it("reads as before when it was stored without its citations", () => {
+    renderWithOpen(<ThreadDelivery message={card()} loupistName="Research" />);
+    const explanation = document.querySelector("[data-delivery-explanation]") as HTMLElement;
+    expect(explanation).toHaveTextContent("Guidance is current again.");
+    expect(within(explanation).queryByRole("button")).toBeNull();
+  });
 });

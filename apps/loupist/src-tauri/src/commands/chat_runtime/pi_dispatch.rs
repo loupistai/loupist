@@ -1,6 +1,7 @@
 //! Pi RPC handling for one Chat turn. The chat loop keeps select, cancellation,
 //! and the provider watchdog; this module applies one provider payload.
-use super::progress::{emit_chat_phase, publish_settled_answer};
+use super::answer::AnswerStream;
+use super::progress::emit_chat_phase;
 use super::*;
 
 pub(super) enum PiRpcStep {
@@ -83,21 +84,25 @@ pub(super) async fn apply_pi_rpc(turn: PiRpcTurn<'_>, payload: &Value) -> PiRpcS
     let mut arm_commentary = false;
     match payload.get("type").and_then(Value::as_str) {
         Some("message_start") => {
-            if let Err(message) = assistant_capture.observe_message_start(payload) {
-                *failure = Some(message.into());
-                let _ = pi.abort().await;
-                return PiRpcStep::Break;
-            }
-            if payload
-                .get("message")
-                .and_then(|message| message.get("role"))
-                .and_then(Value::as_str)
-                == Some("assistant")
-            {
+            let mut answer = AnswerStream {
+                content,
+                capture: assistant_capture,
+                progress,
+                commentary,
+                announced_phase,
+                on_event,
+                run_id: task_run_id,
+            };
+            match answer.message_started(payload) {
                 // This marker belongs to this assistant message. Narration in
                 // earlier tool-use rounds cannot time the eventual answer.
-                *answer_text_ms = None;
-                progress.start_assistant_turn();
+                Ok(true) => *answer_text_ms = None,
+                Ok(false) => {}
+                Err(message) => {
+                    *failure = Some(message.into());
+                    let _ = pi.abort().await;
+                    return PiRpcStep::Break;
+                }
             }
         }
         Some("loupist_retry_hints") => {
@@ -316,13 +321,10 @@ pub(super) async fn apply_pi_rpc(turn: PiRpcTurn<'_>, payload: &Value) -> PiRpcS
                     );
                 }
                 Some("thinking_end") => {}
+                Some("toolcall_start" | "toolcall_delta" | "toolcall_end") => {
+                    assistant_capture.observe_tool_call();
+                }
                 Some("text_delta") => {
-                    emit_chat_phase(
-                        on_event,
-                        task_run_id,
-                        announced_phase,
-                        ChatRunPhase::Writing,
-                    );
                     if let Some(delta) = assistant_event
                         .and_then(|event| event.get("delta"))
                         .and_then(Value::as_str)
@@ -332,17 +334,30 @@ pub(super) async fn apply_pi_rpc(turn: PiRpcTurn<'_>, payload: &Value) -> PiRpcS
                         if !delta.is_empty() {
                             answer_text_ms.get_or_insert(elapsed);
                         }
-                        if let Err(message) =
-                            assistant_capture.observe_text_delta(delta, MAX_CHAT_OUTPUT_BYTES)
-                        {
-                            *failure = Some(message.into());
-                            let _ = pi.abort().await;
-                            return PiRpcStep::Break;
+                        let mut answer = AnswerStream {
+                            content,
+                            capture: assistant_capture,
+                            progress,
+                            commentary,
+                            announced_phase,
+                            on_event,
+                            run_id: task_run_id,
+                        };
+                        match answer.text_delta(delta) {
+                            Ok(armed) => arm_commentary |= armed,
+                            Err(message) => {
+                                *failure = Some(message.into());
+                                let _ = pi.abort().await;
+                                return PiRpcStep::Break;
+                            }
                         }
-                        progress.append_commentary(delta);
-                        if commentary.note_delta(Instant::now()) {
-                            arm_commentary = true;
-                        }
+                    } else {
+                        emit_chat_phase(
+                            on_event,
+                            task_run_id,
+                            announced_phase,
+                            ChatRunPhase::Writing,
+                        );
                     }
                 }
                 _ => {}
@@ -363,41 +378,21 @@ pub(super) async fn apply_pi_rpc(turn: PiRpcTurn<'_>, payload: &Value) -> PiRpcS
             }
             *token_usage =
                 on_event.observe_assistant_usage(|usage| usage.observe_message_end(payload));
-            let ended = assistant_capture.observe_message_end(payload, MAX_CHAT_OUTPUT_BYTES);
-            // A busy answer counts down from the provider's own hint; any later
-            // message replaces it.
-            on_event.set_retry_after_seconds(assistant_capture.retry_after_seconds());
-            match ended {
-                Ok(Some(AssistantTurnEnd::Stop(authoritative))) => {
-                    let streamed = if content.is_empty() {
-                        authoritative.clone()
-                    } else {
-                        format!("\n\n{authoritative}")
-                    };
-                    content.push_str(&streamed);
-                    emit_chat_phase(
-                        on_event,
-                        task_run_id,
-                        announced_phase,
-                        ChatRunPhase::Writing,
-                    );
-                    // Show the settled answer before removing its live copy,
-                    // so the paragraph does not disappear between events.
-                    publish_settled_answer(on_event, task_run_id, progress, commentary, &streamed);
-                }
-                Ok(Some(AssistantTurnEnd::ToolUse(_))) => {
-                    *answer_text_ms = None;
-                    progress.finish_assistant_turn(false);
-                    publish_progress(on_event, task_run_id, progress, commentary);
-                }
-                Ok(Some(
-                    AssistantTurnEnd::Length | AssistantTurnEnd::Error | AssistantTurnEnd::Aborted,
-                )) => {
-                    *answer_text_ms = None;
-                    progress.finish_assistant_turn(false);
-                    publish_progress(on_event, task_run_id, progress, commentary);
-                }
-                Ok(None) => {}
+            let mut answer = AnswerStream {
+                content,
+                capture: assistant_capture,
+                progress,
+                commentary,
+                announced_phase,
+                on_event,
+                run_id: task_run_id,
+            };
+            match answer.message_ended(payload) {
+                Ok(Some(AssistantTurnEnd::Stop(_)) | None) => {}
+                Ok(Some(AssistantTurnEnd::Length | AssistantTurnEnd::Error))
+                    if answer.capture.has_interrupted_draft() => {}
+                // This message's text was not the answer; it cannot time it.
+                Ok(Some(_)) => *answer_text_ms = None,
                 Err(message) => {
                     *failure = Some(message.into());
                     let _ = pi.abort().await;

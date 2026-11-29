@@ -16,6 +16,32 @@ type LoupistDirectoryDeps = {
   onFolderReconnected?: () => void;
 };
 
+function withoutDeleted(
+  items: readonly LoupistSummary[],
+  deletedIds: ReadonlySet<string>,
+): LoupistSummary[] {
+  return deletedIds.size === 0 ? items as LoupistSummary[] : items.filter((item) => !deletedIds.has(item.id));
+}
+
+/** Merges an older list snapshot with newer local membership changes without dropping additions or resurrecting deletions. */
+function mergeListSnapshot(
+  current: readonly LoupistSummary[],
+  snapshot: readonly LoupistSummary[],
+  deletedIds: ReadonlySet<string>,
+): LoupistSummary[] {
+  const currentById = new Map(current.map((item) => [item.id, item]));
+  const merged = snapshot
+    .filter((item) => !deletedIds.has(item.id))
+    .map((item) => currentById.get(item.id) ?? item);
+  for (const item of current) {
+    // `current` can still hold an id that this session already deleted; a stale
+    // snapshot must not put that Loupist back into the switcher.
+    if (deletedIds.has(item.id) || merged.some((existing) => existing.id === item.id)) continue;
+    merged.push(item);
+  }
+  return merged;
+}
+
 /** Loupist list, selection, and lifecycle actions. */
 export function useLoupistDirectory(
   bridge: LoupistBridge,
@@ -29,6 +55,27 @@ export function useLoupistDirectory(
   const [failedSelectionId, setFailedSelectionId] = useState<string | null>(null);
   const [mutationBusy, setMutationBusy] = useState(false);
   const [mutationError, setMutationError] = useState<string | null>(null);
+  const loupistsRef = useRef(loupists);
+  const selectedLoupistRef = useRef(selectedLoupist);
+  const listRevisionRef = useRef(0);
+  const deletedLoupistIdsRef = useRef(new Set<string>());
+  // A list or selection write that landed before this render can still mention a
+  // deleted id. Drop it before paint so the header cannot show a removed Loupist.
+  const deletedIds = deletedLoupistIdsRef.current;
+  if (deletedIds.size > 0 && loupists.some((item) => deletedIds.has(item.id))) {
+    const visible = loupists.filter((item) => !deletedIds.has(item.id));
+    loupistsRef.current = visible;
+    setLoupists(visible);
+  } else {
+    loupistsRef.current = loupists;
+  }
+  if (selectedLoupist && deletedIds.has(selectedLoupist.id)) {
+    selectedLoupistRef.current = null;
+    setSelectedLoupist(null);
+  } else {
+    selectedLoupistRef.current = selectedLoupist;
+  }
+  const mutationBusyRef = useRef(false);
   const loupistSelectionRequestRef = useRef(0);
   const desiredLoupistIdRef = useRef<string | null>(null);
   const desiredThreadIdRef = useRef<string | undefined>(undefined);
@@ -37,13 +84,22 @@ export function useLoupistDirectory(
 
   const refreshLoupistAvailability = useCallback(
     async (loupistId: string) => {
+      const revision = listRevisionRef.current;
       const next = await bridge.loupistList();
-      const refreshed = next.find((loupist) => loupist.id === loupistId) ?? null;
-      setLoupists(next);
+      if (listRevisionRef.current !== revision) {
+        // A mutation landed while loupistList was in flight; discard the stale snapshot.
+        return loupistsRef.current.find((loupist) => loupist.id === loupistId) ?? null;
+      }
+      const visible = withoutDeleted(next, deletedLoupistIdsRef.current);
+      const refreshed = visible.find((loupist) => loupist.id === loupistId) ?? null;
+      loupistsRef.current = visible;
+      setLoupists(visible);
       if (refreshed && desiredLoupistIdRef.current === loupistId) {
-        setSelectedLoupist((current) =>
-          current?.id === loupistId ? refreshed : current,
-        );
+        setSelectedLoupist((current) => {
+          const updated = current?.id === loupistId ? refreshed : current;
+          selectedLoupistRef.current = updated;
+          return updated;
+        });
       }
       return refreshed;
     },
@@ -52,7 +108,10 @@ export function useLoupistDirectory(
 
   /** Applies a workspace snapshot recovered by the run registry. */
   const applyRecoveredLoupist = useCallback((loupist: LoupistSummary) => {
-    if (desiredLoupistIdRef.current === loupist.id) setSelectedLoupist(loupist);
+    if (desiredLoupistIdRef.current === loupist.id) {
+      selectedLoupistRef.current = loupist;
+      setSelectedLoupist(loupist);
+    }
   }, []);
 
   const selectLoupist = useCallback(
@@ -83,6 +142,7 @@ export function useLoupistDirectory(
         )
           ? (previousActive ?? null)
           : (home ?? nextThreads[0]?.id ?? EMPTY_CHAT_THREAD_ID);
+        selectedLoupistRef.current = workspace.loupist;
         setSelectedLoupist(workspace.loupist);
         hydrateThreadsForLoupist(loupistId, nextThreads);
         setActiveThreadForLoupist(loupistId, nextActive);
@@ -109,19 +169,30 @@ export function useLoupistDirectory(
 
   useEffect(() => {
     let active = true;
+    const revision = listRevisionRef.current;
     void bridge
       .loupistList()
       .then(async (next) => {
         if (!active) return;
-        setLoupists(next);
-        await runRegistry.hydrateActivities(next.map((loupist) => loupist.id));
+        let resolvedList = withoutDeleted(next, deletedLoupistIdsRef.current);
+        if (listRevisionRef.current === revision) {
+          loupistsRef.current = resolvedList;
+          setLoupists(resolvedList);
+        } else {
+          resolvedList = mergeListSnapshot(loupistsRef.current, next, deletedLoupistIdsRef.current);
+          loupistsRef.current = resolvedList;
+          setLoupists((current) => mergeListSnapshot(current, next, deletedLoupistIdsRef.current));
+        }
+        await runRegistry.hydrateActivities(resolvedList.map((loupist) => loupist.id));
         if (!active) return;
+        if (desiredLoupistIdRef.current !== null) return;
+        const currentList = withoutDeleted(loupistsRef.current, deletedLoupistIdsRef.current);
         let last: unknown;
         try { last = JSON.parse(localStorage.getItem("loupist.lastConversation") ?? "null"); } catch { /* Ignore obsolete preferences. */ }
-        const restored = Array.isArray(last) ? next.find(item => item.id === last[0] && item.availability.status === "available") : undefined;
+        const restored = Array.isArray(last) ? currentList.find(item => item.id === last[0] && item.availability.status === "available") : undefined;
         const first = restored ??
-          next.find((loupist) => loupist.availability.status === "available") ??
-          next[0];
+          currentList.find((loupist) => loupist.availability.status === "available") ??
+          currentList[0];
         if (first) await selectLoupist(first.id, restored && Array.isArray(last) && typeof last[1] === "string" ? last[1] : undefined);
         else setLoading(false);
       })
@@ -136,48 +207,51 @@ export function useLoupistDirectory(
   }, [bridge, runRegistry, selectLoupist]);
 
   const addLoupist = async (request: LoupistCreateRequest) => {
+    if (mutationBusy || mutationBusyRef.current) return null;
+    mutationBusyRef.current = true;
     setLoading(true);
     setMutationBusy(true);
     setMutationError(null);
-    let added: LoupistSummary | null = null;
     try {
-      added = await bridge.loupistCreate(request);
-
-      if (added) {
-        const created = added;
-        setLoupists((current) =>
-          current.some((loupist) => loupist.id === created.id)
-            ? current.map((loupist) => (loupist.id === created.id ? created : loupist))
-            : [...current, created],
-        );
-      }
-
-      const next = await bridge.loupistList();
-      setLoupists(next);
-      if (added) await selectLoupist(added.id);
-      else setLoading(false);
-      return added?.id ?? null;
+      const added = await bridge.loupistCreate(request);
+      listRevisionRef.current += 1;
+      deletedLoupistIdsRef.current.delete(added.id);
+      setLoupists((current) => {
+        const updated = current.some((loupist) => loupist.id === added.id)
+          ? current.map((loupist) => (loupist.id === added.id ? added : loupist))
+          : [...current, added];
+        loupistsRef.current = updated;
+        return updated;
+      });
+      await selectLoupist(added.id);
+      return added.id;
     } catch (cause) {
       setMutationError(
-        added
-          ? i18n.t("app:useLoupistDirectory.theAgentWasCreatedButTheAgentList")
-          : errorMessage(cause, i18n.t("app:useLoupistDirectory.couldNotPrepareThisAgent")),
+        errorMessage(cause, i18n.t("app:useLoupistDirectory.couldNotPrepareThisAgent")),
       );
       setLoading(false);
-      return added?.id ?? null;
+      return null;
     } finally {
+      mutationBusyRef.current = false;
       setMutationBusy(false);
     }
   };
 
   const importLoupist = async (request: LoupistImportRequest) => {
-    if (mutationBusy) return false;
+    if (mutationBusy || mutationBusyRef.current) return false;
+    mutationBusyRef.current = true;
     setLoading(true);
     setMutationBusy(true);
     setMutationError(null);
     try {
       const imported = await bridge.loupistImport(request);
-      setLoupists((current) => [...current.filter((loupist) => loupist.id !== imported.id), imported]);
+      listRevisionRef.current += 1;
+      deletedLoupistIdsRef.current.delete(imported.id);
+      setLoupists((current) => {
+        const updated = [...current.filter((loupist) => loupist.id !== imported.id), imported];
+        loupistsRef.current = updated;
+        return updated;
+      });
       await selectLoupist(imported.id);
       return true;
     } catch (cause) {
@@ -185,13 +259,15 @@ export function useLoupistDirectory(
       setLoading(false);
       return false;
     } finally {
+      mutationBusyRef.current = false;
       setMutationBusy(false);
     }
   };
 
   const reconnectLoupist = async (workspace_path: string) => {
-    if (!selectedLoupist || mutationBusy) return false;
+    if (!selectedLoupist || mutationBusy || mutationBusyRef.current) return false;
     const loupistId = selectedLoupist.id;
+    mutationBusyRef.current = true;
     setMutationBusy(true);
     setMutationError(null);
     try {
@@ -200,54 +276,92 @@ export function useLoupistDirectory(
       await removeLoupistSessions(loupistId);
       chat.removeLoupist(loupistId);
       onFolderReconnected?.();
-      setLoupists((current) => current.map((item) => item.id === loupistId ? updated : item));
+      listRevisionRef.current += 1;
+      setLoupists((current) => {
+        const next = current.map((item) => item.id === loupistId ? updated : item);
+        loupistsRef.current = next;
+        return next;
+      });
       if (desiredLoupistIdRef.current === loupistId) await selectLoupist(loupistId, activeThread);
       return true;
     } catch (cause) { setMutationError(errorMessage(cause, i18n.t("app:useLoupistDirectory.couldNotReconnectThisFolder"))); return false; }
-    finally { setMutationBusy(false); }
+    finally { mutationBusyRef.current = false; setMutationBusy(false); }
   };
 
   const deleteLoupist = async () => {
-    if (!selectedLoupist || mutationBusy) return;
+    if (!selectedLoupist || mutationBusy || mutationBusyRef.current) return;
     const loupistAtStart = selectedLoupist;
-    const deletedIndex = loupists.findIndex((loupist) => loupist.id === loupistAtStart.id);
+    mutationBusyRef.current = true;
     setMutationBusy(true);
     setMutationError(null);
     try {
       await bridge.loupistDelete({ loupist_id: loupistAtStart.id });
       await removeLoupistSessions(loupistAtStart.id);
-      const next = loupists.filter((loupist) => loupist.id !== loupistAtStart.id);
-      setLoupists(next);
+      listRevisionRef.current += 1;
+      deletedLoupistIdsRef.current.add(loupistAtStart.id);
+      const currentLoupists = loupistsRef.current;
+      const deletedIndex = currentLoupists.findIndex((loupist) => loupist.id === loupistAtStart.id);
+      const next = currentLoupists.filter((loupist) => loupist.id !== loupistAtStart.id);
+      loupistsRef.current = next;
+      setLoupists((current) => {
+        const filtered = current.filter((loupist) => loupist.id !== loupistAtStart.id);
+        loupistsRef.current = filtered;
+        return filtered;
+      });
       chat.removeLoupist(loupistAtStart.id);
 
-      if (desiredLoupistIdRef.current === loupistAtStart.id) {
-        loupistSelectionRequestRef.current += 1;
-        desiredLoupistIdRef.current = null;
-        setSelectedLoupist(null);
+      // Clear the committed deleted Loupist even if a mid-delete switch to another Loupist failed.
+      // The ref can disagree with state for one render; the updater still drops this id.
+      const selectedId = selectedLoupistRef.current?.id;
+      if (selectedId === loupistAtStart.id) {
+        selectedLoupistRef.current = null;
         closeWorkspace();
       }
+      setSelectedLoupist((current) => {
+        if (current?.id !== loupistAtStart.id) return current;
+        selectedLoupistRef.current = null;
+        return null;
+      });
 
-      const replacement =
-        next[Math.min(deletedIndex, next.length - 1)] ?? next[0];
-      if (replacement) await selectLoupist(replacement.id);
-      else setLoading(false);
+      const desired = desiredLoupistIdRef.current;
+      if (desired === loupistAtStart.id || (desired === null && selectedId === loupistAtStart.id)) {
+        loupistSelectionRequestRef.current += 1;
+        desiredLoupistIdRef.current = null;
+
+        const replacement =
+          next[Math.min(Math.max(deletedIndex, 0), next.length - 1)] ?? next[0];
+        if (replacement) await selectLoupist(replacement.id);
+        else setLoading(false);
+      }
     } catch (cause) {
       setMutationError(errorMessage(cause, i18n.t("app:useLoupistDirectory.couldNotDeleteThisAgent")));
     } finally {
+      mutationBusyRef.current = false;
       setMutationBusy(false);
     }
   };
 
   const updateLoupist = useCallback((updated: LoupistSummary) => {
-    setLoupists((current) =>
-      current.map((loupist) => (loupist.id === updated.id ? updated : loupist)),
-    );
-    if (desiredLoupistIdRef.current === updated.id) setSelectedLoupist(updated);
+    setLoupists((current) => {
+      const next = current.map((loupist) => (loupist.id === updated.id ? updated : loupist));
+      loupistsRef.current = next;
+      return next;
+    });
+    if (desiredLoupistIdRef.current === updated.id) {
+      selectedLoupistRef.current = updated;
+      setSelectedLoupist(updated);
+    }
   }, []);
 
   /** A Loupist Rust created outside this hook (a shared Loupist added as new) joins the list and opens. */
   const adoptLoupist = useCallback((adopted: LoupistSummary) => {
-    setLoupists((current) => [...current.filter((loupist) => loupist.id !== adopted.id), adopted]);
+    listRevisionRef.current += 1;
+    deletedLoupistIdsRef.current.delete(adopted.id);
+    setLoupists((current) => {
+      const next = [...current.filter((loupist) => loupist.id !== adopted.id), adopted];
+      loupistsRef.current = next;
+      return next;
+    });
     return selectLoupist(adopted.id);
   }, [selectLoupist]);
 
@@ -264,18 +378,21 @@ export function useLoupistDirectory(
   }, [selectedLoupist]);
 
   const recordLastModel = useCallback((loupistId: string, profileId: string) => {
-    setSelectedLoupist((current) =>
-      current?.id === loupistId
-        ? { ...current, last_model_profile_id: profileId }
-        : current,
-    );
-    setLoupists((current) =>
-      current.map((loupist) =>
+    setSelectedLoupist((current) => {
+      if (current?.id !== loupistId) return current;
+      const updated = { ...current, last_model_profile_id: profileId };
+      selectedLoupistRef.current = updated;
+      return updated;
+    });
+    setLoupists((current) => {
+      const next = current.map((loupist) =>
         loupist.id === loupistId
           ? { ...loupist, last_model_profile_id: profileId }
           : loupist,
-      ),
-    );
+      );
+      loupistsRef.current = next;
+      return next;
+    });
   }, []);
 
   return {

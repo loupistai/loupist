@@ -9,7 +9,7 @@ const waiting = (reason: LearningWaitReason): LearningState => ({ state: "waitin
 
 it.each<[LearningWaitReason, RegExp]>([
   [{ kind: "off" }, /^Method learning is off for this Loupist\.$/],
-  [{ kind: "no_second_case" }, /^A method is learned once a second, separate case shows it\.$/],
+  [{ kind: "no_second_case" }, /^Loupist learns a method automatically once a second separate case confirms the pattern\.$/],
   [{ kind: "subjects_pending", n: 1 }, /^Waiting for 1 subject to be confirmed in World\.$/],
   [{ kind: "subjects_pending", n: 3 }, /^Waiting for 3 subjects to be confirmed in World\.$/],
   [{ kind: "sources_unread", n: 12 }, /^Waiting for 12 Sources to be read into World\.$/],

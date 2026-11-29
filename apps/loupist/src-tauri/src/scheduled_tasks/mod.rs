@@ -101,6 +101,12 @@ struct LiveRun {
 #[cfg(feature = "eval-harness")]
 pub(crate) type EvalObserver = Arc<dyn Fn(&serde_json::Value) + Send + Sync>;
 
+#[cfg(feature = "eval-harness")]
+struct EvalDispatch {
+    at_ms: Option<i64>,
+    observer: EvalObserver,
+}
+
 struct Inner {
     #[cfg(feature = "eval-harness")]
     eval_observer: Mutex<Option<EvalObserver>>,
@@ -417,6 +423,7 @@ impl ScheduledSupervisor {
         loupist_id: &str,
         task_id: &str,
         manual: bool,
+        at_ms: Option<i64>,
         observer: EvalObserver,
     ) -> Result<Option<Run>, CommandError> {
         self.dispatch_inner(
@@ -424,7 +431,7 @@ impl ScheduledSupervisor {
             loupist_id,
             task_id,
             DispatchMode::without_confirmation(manual),
-            Some(observer),
+            Some(EvalDispatch { at_ms, observer }),
         )
         .await
     }
@@ -435,9 +442,13 @@ impl ScheduledSupervisor {
         loupist_id: &str,
         task_id: &str,
         mode: DispatchMode,
-        #[cfg(feature = "eval-harness")] observer: Option<EvalObserver>,
+        #[cfg(feature = "eval-harness")] evaluation: Option<EvalDispatch>,
     ) -> Result<Option<Run>, CommandError> {
         let key = (loupist_id.to_owned(), task_id.to_owned());
+        #[cfg(feature = "eval-harness")]
+        let fixture_at = evaluation.as_ref().and_then(|eval| eval.at_ms);
+        #[cfg(feature = "eval-harness")]
+        let fixture_admitted = fixture_at.map(|_| tokio::time::Instant::now());
         let mut stopped = self.inner.stop.subscribe();
         let (_activity, now, pending) = {
             let _admission = self.inner.admission.lock().expect("schedule admission");
@@ -455,6 +466,9 @@ impl ScheduledSupervisor {
                 }
                 claims.keys().any(|(owner, _)| owner == loupist_id)
             };
+            #[cfg(feature = "eval-harness")]
+            let now = fixture_at.unwrap_or_else(now_ms);
+            #[cfg(not(feature = "eval-harness"))]
             let now = now_ms();
             let pending = match triggers::prepare_due(
                 state,
@@ -540,6 +554,10 @@ impl ScheduledSupervisor {
             task_title: task.title.clone(),
             task_kind: task.kind.clone(),
         });
+        #[cfg(feature = "eval-harness")]
+        {
+            admission.eval_scheduled_admitted = fixture_admitted;
+        }
         // A custom run is told how its task's last run ended; the briefing has
         // its own since-the-last-briefing facts. The facts are optional
         // context, so a store read that fails leaves them out.
@@ -607,11 +625,12 @@ impl ScheduledSupervisor {
         #[allow(unused_mut)]
         let mut sink = self.chat_event_sink(state, &run);
         #[cfg(feature = "eval-harness")]
-        if observer.is_some() {
-            sink.eval_pi_event = observer;
+        if let Some(evaluation) = evaluation {
+            sink.eval_pi_event = Some(evaluation.observer);
         }
         let (model_profile_id, thinking_level, run_options) = run_settings(state, &task);
         let request = ChatSendRequest {
+            deep_research: None,
             run_id: run_id.clone(),
             loupist_id: loupist_id.to_owned(),
             thread_id: run

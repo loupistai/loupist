@@ -1,4 +1,5 @@
-import { activityTurn, railData } from "./chatRail";
+import { activityTurn, railData, type ActivityTurn } from "./chatRail";
+import type { TrailStep } from "./stepTrail";
 import type { ChatMessage } from "../types";
 import type { GrowthEvent, KnowledgeMap } from "../contracts/knowledge";
 
@@ -70,7 +71,12 @@ describe("activity turn", () => {
     progress: { startedAtMs: 0, finishedAtMs: 9_000, items }, ...extra,
   }) as unknown as ChatMessage;
 
-  it("collapses steps of the same kind into one row with a count, in the order they first ran", () => {
+  const steps = (turn: ActivityTurn) => turn.trail.runs.flatMap((run) => run.groups.flatMap((group) => group.steps));
+  /** What a failed step's row says under it: the cause, then what the stored steps prove about it. */
+  const said = (item: TrailStep) => item.problem ? [item.problem.cause, item.problem.consequence].filter(Boolean).join(" ") : undefined;
+  const problems = (message: ChatMessage) => Object.fromEntries(steps(activityTurn(message)).map((item) => [item.item.id, said(item)]));
+
+  it("gathers steps of the same kind into one group with a count, wherever they ran", () => {
     const turn = activityTurn(reply([
       step("q1", "mcp__openbb__equity_price_quote", { target: "NVDA" }),
       step("c1", "calculate", { category: "compute", operation: "calculate" }),
@@ -80,12 +86,15 @@ describe("activity turn", () => {
       { id: "note", kind: "commentary", text: "Checking the quote" },
     ]));
     expect(turn.stepCount).toBe(4);
-    expect(turn.groups.map((group) => [group.label, group.steps.length, group.durationMs])).toEqual([
-      ["Read current quote", 2, 1_300],
-      // One calculation has no end time, so the row has no total.
-      ["Calculated", 2, undefined],
+    expect(turn.trail.runs).toHaveLength(1);
+    expect(turn.trail.runs[0]!.groups.map((group) => [group.kind, group.label, group.steps.map((item) => item.item.id)])).toEqual([
+      ["data", "Read 2 market data series", ["q1", "q2"]],
+      ["calculation", "Computed 2 times", ["c1", "c2"]],
     ]);
-    expect(turn.groups[0]!.steps.map((item) => item.target)).toEqual(["NVDA", "AMD"]);
+    expect(steps(turn).map((item) => [item.description.verb, item.description.object])).toEqual([
+      ["Read current quote", "NVDA"], ["Read current quote", "AMD"], ["Calculated", undefined], ["Calculated", undefined],
+    ]);
+    expect(turn.trail.counts).toEqual({ steps: 4, read: 2, computed: 2, kept: 0, problems: 0 });
     expect(turn.durationMs).toBe(9_000);
   });
 
@@ -96,30 +105,32 @@ describe("activity turn", () => {
       step("w", "mcp__web_research__lookup", { category: "capability", operation: "search", source: { kind: "connector", name: "Web Research" } }),
       step("x", "mcp__other__mystery_tool", { category: "capability", operation: "generic" }),
     ]));
-    expect(turn.groups.map((group) => group.label)).toEqual(["Prepared data tools", "Read company news", "Used Web Research", "Did a step"]);
-    expect(turn.groups[0]!.steps[0]!.target).toBe("company news, earnings estimates");
-    expect(JSON.stringify(turn.groups)).not.toMatch(/activate|news_company|mystery/u);
+    expect(Object.fromEntries(steps(turn).map((item) => [item.item.id, item.description.verb]))).toEqual({ a: "Prepared data tools", n: "Read company news", w: "Used Web Research", x: "Did a step" });
+    const shown = steps(turn).map(({ description }) => [description.verb, description.object, description.objectTitle, description.detail, description.source]);
+    expect(JSON.stringify([shown, turn.trail.runs.map((run) => run.groups.map((group) => group.label))])).not.toMatch(/activate|news_company|equity_estimates|mystery/u);
   });
 
-  it("marks an empty result and leaves a refused value a failure", () => {
+  it("marks an empty result, which is not a failure, and explains a refused value", () => {
     const turn = activityTurn(reply([
       step("empty", "mcp__openbb__dart_financials", { status: "failed", failureReason: "empty_result" }),
       step("refused", "mcp__openbb__equity_fundamental_metrics", { status: "failed", failureReason: "invalid_input" }),
     ]));
-    expect(turn.groups.map((group) => [group.status, group.steps[0]!.empty, group.steps[0]!.reason])).toEqual([
-      ["failed", true, "The source had nothing for this request. It was not used in the answer."],
-      ["failed", false, "The source did not accept one of the request's values. It was not used in the answer."],
+    expect(steps(turn).map((item) => [item.item.id, item.state, said(item)])).toEqual([
+      ["empty", "empty", undefined],
+      ["refused", "failed", "The source did not accept one of the request's values. The answer does not use this."],
     ]);
+    expect(turn.trail.runs[0]!.groups.map((group) => group.kind)).toEqual(["data", "problem"]);
+    expect(turn.trail.counts.problems).toBe(1);
   });
 
-  it("keeps zero and sub-second times and reads a row's safe failure reason", () => {
+  it("keeps zero and sub-second times and says a source could not be reached", () => {
     const turn = activityTurn(reply([
       step("zero", "calculate", { finishedAtMs: 1000 }),
       step("fast", "calculate", { finishedAtMs: 1040 }),
       step("offline", "web_fetch", { status: "failed", failureReason: "unreachable" }),
     ]));
-    expect(turn.groups[0]!.steps.map(step => step.durationMs)).toEqual([0, 40]);
-    expect(turn.groups[1]!.steps[0]!.reason).toBe("The data provider could not be reached. It was not used in the answer.");
+    expect(steps(turn).map((item) => item.durationMs)).toEqual([0, 40, 400]);
+    expect(problems(reply([step("offline", "web_fetch", { status: "failed", failureReason: "unreachable" })]))).toEqual({ offline: "The source could not be reached. The answer does not use this." });
   });
 
   it("gives web and market-data SEC refusals the contact setup reason", () => {
@@ -129,34 +140,47 @@ describe("activity turn", () => {
       failureReason: "invalid_input",
       refusal: "sec_contact_required",
     }))));
-    expect(turn.groups.map((group) => group.steps[0]!.reason)).toEqual([
-      "SEC contact email. Set up in Data connections.",
-      "SEC contact email. Set up in Data connections.",
+    expect(steps(turn).map((item) => item.problem)).toEqual([
+      { cause: "SEC contact email. Set up in Data connections.", outcome: "rule" },
+      { cause: "SEC contact email. Set up in Data connections.", outcome: "rule" },
     ]);
   });
 
-  it("gives every failed step a row of its own with a short reason", () => {
+  it("lists every failed step under what did not work, with its cause or the rule's own words", () => {
     const turn = activityTurn(reply([
       step("ok", "mcp__openbb__equity_price_quote"),
       step("bad", "mcp__openbb__equity_price_quote", { status: "failed", finishedAtMs: 3_000 }),
       step("file", "read", { category: "files", status: "failed", refusal: "protected_path" }),
       step("conn", "mcp__morrow__read_filings", { category: "capability", status: "failed", source: { kind: "connector", name: "Morrow" } }),
     ], { tool_refusals: [{ connection_id: "c", connection_name: "Morrow", tool_name: "read_filings", reason: "needs_approval" }] }));
-    expect(turn.groups.map((group) => [group.label, group.steps.length, group.status, group.steps[0]!.reason])).toEqual([
-      ["Read current quote", 1, "succeeded", undefined],
-      ["Read current quote", 1, "failed", "It ended with an error. It was not used in the answer."],
-      ["Read a file", 1, "failed", "The path is in the app's private data, so it was not opened."],
-      ["Used Morrow", 1, "failed", "Using this connection needs your OK."],
+    expect(turn.trail.runs[0]!.groups.map((group) => [group.kind, group.label, group.steps.map((item) => item.item.id)])).toEqual([
+      ["data", "Read 1 market data series", ["ok"]],
+      ["problem", "3 steps did not work", ["bad", "file", "conn"]],
     ]);
-    expect(turn.groups[1]!.durationMs).toBe(2_000);
+    expect(steps(turn).map((item) => [item.description.verb, item.state, said(item)])).toEqual([
+      ["Read current quote", "ok", undefined],
+      ["Read current quote", "failed", "It ended with an error. The answer does not use this."],
+      ["Read a file", "refused", "Not allowed: this path is inside the app's private data (credentials, the database, runtime files), which the Loupist never reads or writes."],
+      ["Used Morrow", "failed", "Using this connection needs your OK."],
+    ]);
+    expect(steps(turn)[1]!.durationMs).toBe(2_000);
+  });
+
+  it("says what the stored steps prove about a failure: tried again, a later step of the kind, or unused", () => {
+    const quote = (id: string, extra: Record<string, unknown> = {}) => step(id, "mcp__openbb__equity_price_quote", { target: "NVDA", ...extra });
+    const failed = { status: "failed", failureReason: "timeout" };
+    const outcome = (...items: unknown[]) => steps(activityTurn(reply(items))).find((item) => item.item.id === "bad")?.problem;
+    expect(outcome(quote("bad", failed), quote("again"))).toEqual({ cause: "It took too long and was ended.", outcome: "retried", consequence: "Tried again and it worked." });
+    expect(outcome(quote("bad", failed), quote("other", { target: "AMD" }))).toMatchObject({ outcome: "later", consequence: "A later step of the same kind worked." });
+    expect(outcome(quote("earlier"), quote("bad", failed), step("c", "calculate", { category: "compute", operation: "calculate" }))).toMatchObject({ outcome: "unused", consequence: "The answer does not use this." });
   });
 
   it("says a failed revision of a shown table, chart or document left the earlier version, and keeps other reasons", () => {
     const publish = (id: string, toolName: string, target: string, extra: Record<string, unknown> = {}) =>
       step(id, toolName, { category: "artifact", operation: "publish", target, status: "failed", ...extra });
     const kept = "The change was not applied. The earlier version is shown.";
-    const generic = "It ended with an error. It was not used in the answer.";
-    const reasons = (message: ChatMessage) => activityTurn(message).groups.map((group) => group.steps[0]!.reason);
+    const generic = "It ended with an error. The answer does not use this.";
+    const reasons = (message: ChatMessage) => steps(activityTurn(message)).map(said);
     const ref = (title: string, kind = "grid") => ({ artifact_id: title, revision: 1, kind, title, digest: "a".repeat(64) });
     const view = (title: string) => ({ artifact: { id: title, title, kind: "grid" }, revision: { revision: 1, digest: "a".repeat(64) } });
     // Stored: each publish tool, matched by its trimmed title.
@@ -165,16 +189,19 @@ describe("activity turn", () => {
     ], { artifact_refs: [ref("Payers"), ref("Margin", "chart"), ref("Note", "markdown")] } as Partial<ChatMessage>))).toEqual([kept, kept, kept]);
     // Streaming: the staged draft is what the reply shows.
     expect(reasons(reply([publish("g", "grid_publish", "Payers")], { status: "streaming", staged_artifacts: [view("Payers")] } as unknown as Partial<ChatMessage>))).toEqual([kept]);
-    // A stopped reply shows no staged draft, so its failure keeps today's reason.
+    // A stopped reply shows no staged draft, so its failure keeps the plain cause.
     expect(reasons(reply([publish("g", "grid_publish", "Payers")], { status: "aborted", staged_artifacts: [view("Payers")] } as unknown as Partial<ChatMessage>))).toEqual([generic]);
-    // Nothing of that title is shown, or the step is not a publish: today's reason.
+    // Nothing of that title is shown, or the step is not a publish: the plain cause.
     expect(reasons(reply([publish("g", "grid_publish", "Other"), step("r", "web_fetch", { status: "failed", target: "Payers" })],
       { artifact_refs: [ref("Payers")] } as Partial<ChatMessage>))).toEqual([generic, generic]);
-    // Stopped and safety refusals keep their precedence.
-    expect(reasons(reply([
+    // A stopped step is not a failure, and a safety refusal keeps the rule's own words.
+    const first = steps(activityTurn(reply([
       publish("s", "grid_publish", "Payers", { status: "stopped" }),
       publish("p", "grid_publish", "Payers", { refusal: "untrusted_text_paused" }),
-    ], { artifact_refs: [ref("Payers")] } as Partial<ChatMessage>))).toEqual(["Stopped before it finished.", "Paused by the safety rule after the answer read another site's text."]);
+    ], { artifact_refs: [ref("Payers")] } as Partial<ChatMessage>)));
+    expect(first.map((item) => [item.item.id, item.state, said(item)])).toEqual([
+      ["s", "stopped", undefined], ["p", "paused", "Paused by the safety rule after the answer read another site's text."],
+    ]);
   });
 
   it.each([["grid_publish", "grid"], ["chart_publish", "chart"], ["artifact_publish", "markdown"]] as const)(
@@ -182,20 +209,19 @@ describe("activity turn", () => {
       const publish = (id: string, status: "failed" | "succeeded" | "stopped", extra: Record<string, unknown> = {}) =>
         step(id, toolName, { category: "artifact", operation: "publish", target: "Payers", status, ...extra });
       const kept = "The change was not applied. The earlier version is shown.";
-      const generic = "It ended with an error. It was not used in the answer.";
       const shown = { artifact_refs: [{ artifact_id: "a", revision: 1, kind, title: "Payers", digest: "a".repeat(64) }] } as Partial<ChatMessage>;
-      const reasons = (...items: unknown[]) => Object.fromEntries(activityTurn(reply(items, shown)).groups.flatMap((group) => group.steps).map((item) => [item.id, item.reason]));
-      // Failed, then a publish of the same title succeeded: the card shows that success, so the failure reads as before.
-      expect(reasons(publish("first", "failed"), publish("then", "succeeded"))).toEqual({ first: generic, then: undefined });
+      const reasons = (...items: unknown[]) => problems(reply(items, shown));
+      // Failed, then a publish of the same title succeeded: the card shows that success, so the failure reads as one that was tried again.
+      expect(reasons(publish("first", "failed"), publish("then", "succeeded"))).toEqual({ first: "It ended with an error. Tried again and it worked.", then: undefined });
       // Succeeded, then a revision failed: the earlier version is what the card shows.
       expect(reasons(publish("first", "succeeded"), publish("revise", "failed"))).toEqual({ first: undefined, revise: kept });
       // Two failed revisions after a success: no later success replaced the card, so both say the earlier version stays.
       expect(reasons(publish("first", "succeeded"), publish("a", "failed"), publish("b", "failed"))).toEqual({ first: undefined, a: kept, b: kept });
       // A later success of another title does not count.
       expect(reasons(publish("first", "succeeded"), publish("revise", "failed"), publish("other", "succeeded", { target: "Other" }))).toMatchObject({ revise: kept });
-      // Stopped and safety refusals still come first.
+      // A stopped step has no reason; a safety refusal still comes first.
       expect(reasons(publish("first", "succeeded"), publish("s", "stopped"), publish("p", "failed", { refusal: "untrusted_text_paused" }))).toEqual({
-        first: undefined, s: "Stopped before it finished.", p: "Paused by the safety rule after the answer read another site's text.",
+        first: undefined, s: undefined, p: "Paused by the safety rule after the answer read another site's text.",
       });
     });
 
@@ -206,7 +232,8 @@ describe("activity turn", () => {
       number_checks: [{ link_index: 0, text: "$162.85", evidence_id: "e1", kind: "data", status: "matched" }] as ChatMessage["number_checks"],
     }));
     expect(turn.sources.map((source) => source.evidence.id)).toEqual(["e1"]);
-    expect(turn.groups[0]!.steps[0]!.evidence.map((item) => item.id)).toEqual(["e1"]);
+    expect(steps(turn)[0]!.evidence.map((item) => item.id)).toEqual(["e1"]);
+    expect(steps(turn)[0]!.description).toMatchObject({ kind: "web", object: "Quote", opens: { id: "e1" } });
     expect(turn.checks).toEqual([{ check: expect.objectContaining({ text: "$162.85" }), evidence: expect.objectContaining({ id: "e1" }) }]);
   });
 });

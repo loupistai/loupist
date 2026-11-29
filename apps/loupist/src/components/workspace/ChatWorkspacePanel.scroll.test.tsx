@@ -1,4 +1,4 @@
-import { render, screen, within } from "@testing-library/react";
+import { fireEvent, render, screen, within } from "@testing-library/react";
 import { MockLoupistBridge } from "../../bridge/mockBridge";
 import { EVIDENCE_TAB_ID, WORK_TAB_ID, knowledgeEntry, pushEvidenceEntry, workWorkspaceTab } from "../../chat/workspace";
 import { ChatWorkspacePanel } from "./ChatWorkspacePanel";
@@ -69,6 +69,7 @@ describe("ChatWorkspacePanel tab scroll", () => {
     const props = panelProps(client);
     render(<ChatMapProvider bridge={client} loupistId="loupist" chatId="chat" messages={[]} onOpen={() => {}}><ChatWorkspacePanel {...props} /></ChatMapProvider>);
     const panel = screen.getByRole("complementary", { name: "Side panel" });
+    fireEvent.click(within(panel).getByRole("tab", { name: "Learned" }));
     const body = expectScrollBody(panel);
     expect(body.querySelector(".chat-mini-map")).not.toBeNull();
   });

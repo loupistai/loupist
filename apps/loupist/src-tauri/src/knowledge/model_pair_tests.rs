@@ -98,6 +98,54 @@ fn decide(left: &Side, right: &Side, same: bool, reaffirmed: &[AssertionWitness]
     )
 }
 
+#[test]
+fn legacy_candidate_dates_affect_only_the_unproved_reference_boundary() {
+    let earlier = side("a", &["2026-01-03"]);
+    for (left, right, expected) in [
+        ("2026-01-04", "2026-01-05", None),
+        ("2026-01-06", "2026-01-06", Some("2026-01-06")),
+        ("2026-01-09", "2026-01-10", Some("2026-01-08")),
+    ] {
+        let mut later = side("b", &["2026-01-01", "2026-01-08"]);
+        later.sources.uncertain.insert(
+            "surviving".into(),
+            vec![witness("first", Some(left)), witness("second", Some(right))],
+        );
+        let earliest = later
+            .sources
+            .first_publication(Some(time("2026-01-08")), None)
+            .unwrap();
+        assert_eq!(earliest.value.as_deref(), expected);
+        let unaffected = later
+            .sources
+            .first_publication(Some(time("2026-01-01")), None)
+            .unwrap();
+        assert_eq!(unaffected, time("2026-01-01"));
+        let same = [witness("kept", Some("2026-01-08"))];
+        let PairOutcome::End {
+            left: true,
+            time,
+            restated: Some(restated),
+            ..
+        } = decide(&earlier, &later, true, &same)
+        else {
+            panic!("known ending and reopening")
+        };
+        assert_eq!(time.value.as_deref(), expected);
+        assert_eq!(time.precision == TimePrecision::Unknown, expected.is_none());
+        assert_eq!(restated.lapsed[0].from.value.as_deref(), Some("2026-01-03"));
+        assert_eq!(restated.lapsed[0].to, time);
+        let reopened = Reopened {
+            at: time,
+            by_span: "kept".into(),
+        };
+        let qualifiers = reopening_qualifiers(Some(&reopened), &restated.lapsed);
+        let date = expected.unwrap_or("unknown");
+        assert!(qualifiers.contains(&(REOPENED_AT, date.into())));
+        assert!(qualifiers.contains(&(LAPSED, format!("2026-01-03/{date}"))));
+    }
+}
+
 fn reference(left: bool, at: &str) -> PairOutcome {
     PairOutcome::End {
         left,

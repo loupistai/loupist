@@ -12,7 +12,7 @@ import {
 } from "react";
 import type { ChatArtifactSelection, ChatKnowledgePin, ChatMessage, ChatThread, LoupistBridge } from "../types";
 import { commandErrorCode, errorMessage } from "../lib/errors";
-import { admissionRefusal, type ChatAdmission } from "./submission";
+import { admissionRefusal, type ChatAdmission, type ChatSubmission } from "./submission";
 import { lastTurnMessageIndex } from "./turnMessages";
 import { markActive } from "../app/loupistVisit";
 import {
@@ -201,6 +201,8 @@ export function useLoupistChat({
       pins: ChatKnowledgePin[] = [],
       selectedArtifact?: ChatArtifactSelection,
       asOf?: string,
+      deepResearch?: ChatSubmission["deepResearch"],
+      replaceLastExchange?: ChatSubmission["replaceLastExchange"],
     ): Promise<ChatAdmission> => {
       const capturedEpoch = chatScope.current.epoch;
       const now = new Date().toISOString();
@@ -229,7 +231,23 @@ export function useLoupistChat({
           settled = true;
           admitted = receipt.accepted;
           // A message the host accepted makes this a working visit: Bot's news waits.
-          if (receipt.accepted) markActive(loupistId);
+          if (receipt.accepted) {
+            markActive(loupistId);
+            if (replaceLastExchange) {
+              const { user_message_id, assistant_message_id } = replaceLastExchange;
+              const shown = chat.messages.map(fromLoupistUIMessage);
+              const assistantIndex = shown.findIndex((message) => message.id === assistant_message_id);
+              const userIndex = assistantIndex < 0 ? -1 : lastTurnMessageIndex(shown, assistantIndex);
+              const removed = new Set([user_message_id, assistant_message_id]);
+              // The earlier user card may still have its local SDK id.
+              const shownUser = shown[userIndex];
+              if (shownUser?.role === "user" && !chat.messages[userIndex]?.metadata?.native_message_id) removed.add(shownUser.id);
+              chat.messages = chat.messages.filter((_, index) => !removed.has(shown[index]!.id));
+              setThreads((current) => current.map((thread) => thread.id === threadId
+                ? { ...thread, messages: thread.messages.filter((message) => !removed.has(message.id)) }
+                : thread));
+            }
+          }
           if (!receipt.accepted && mountedRef.current && chatScope.current.chat === chat && chatScope.current.epoch === capturedEpoch) {
             setError(receipt.code === "memory_busy" ? null : receipt.error);
           }
@@ -253,6 +271,9 @@ export function useLoupistChat({
               run_options: runOptions,
               selected_artifact: selectedArtifact,
               ...(asOf ? { as_of: asOf } : {}),
+              ...(replaceLastExchange ? { replace_last_exchange: replaceLastExchange } : {}),
+              ...(deepResearch?.kind === "request" ? { deepResearch: deepResearch.request } : {}),
+              ...(deepResearch?.kind === "continue" ? { deep_research_continue: true } : {}),
               pins: pins.map((pin) => ({
                 kind: pin.kind,
                 recordId: pin.recordId,
@@ -430,14 +451,21 @@ export function useLoupistChat({
     uiMessages.length,
   ]);
 
-  const retryLast = useCallback(async (): Promise<{ prompt: string; files: FileUIPart[]; threadId: string; detached: boolean; asOf?: string } | null> => {
+  const retryLast = useCallback(async (): Promise<{
+    prompt: string;
+    files: FileUIPart[];
+    replaceLastExchange: NonNullable<ChatSubmission["replaceLastExchange"]>;
+    asOf?: string;
+    deepLimitMs?: number;
+  } | null> => {
     const threadId = activeThread?.id;
     const capturedChat = chat;
     const capturedEpoch = chatScope.current.epoch;
     if (!threadId || isRunning || isStopping || retryGuard.current) return null;
     const assistantIndex = lastTurnMessageIndex(messages);
     const assistant = messages[assistantIndex];
-    const request = messages[lastTurnMessageIndex(messages, assistantIndex)];
+    const requestIndex = lastTurnMessageIndex(messages, assistantIndex);
+    const request = messages[requestIndex];
     if (!assistant || assistant.role !== "assistant" || (assistant.status !== "error" && assistant.status !== "aborted")) return null;
     if (!request || request.role !== "user" || (!request.content.trim() && !(request.attachments?.length))) return null;
     const ownsAttempt = () => chatScope.current.chat === capturedChat
@@ -445,53 +473,43 @@ export function useLoupistChat({
       && chatScope.current.threadId === threadId;
     retryGuard.current = true;
     try {
-      const readable = (request.attachments ?? []) as Array<{ id: string; filename: string; media_type: string; url?: string }>;
-      const asFile = (attachment: { filename: string; media_type: string }, url: string): FileUIPart => ({
-        type: "file",
-        mediaType: attachment.media_type,
-        filename: attachment.filename,
-        url,
-      });
-      const files: FileUIPart[] = [];
-      const localOnly = readable.some((attachment) => !attachment.id.startsWith("attachment-"));
-      if (localOnly) {
-        const inline = readable.flatMap((attachment) => attachment.url?.startsWith("data:") ? [asFile(attachment, attachment.url)] : []);
-        if (inline.length === readable.length) files.push(...inline);
-        else {
-          const workspace = await bridge.loupistSelect(loupistId);
-          const stored = workspace.threads.find((thread) => thread.id === threadId)?.messages ?? [];
-          const storedAssistantIndex = lastTurnMessageIndex(stored);
-          const storedAssistant = stored[storedAssistantIndex];
-          const storedUser = stored[lastTurnMessageIndex(stored, storedAssistantIndex)];
-          if (!storedAssistant || storedAssistant.role !== "assistant" || (storedAssistant.status !== "error" && storedAssistant.status !== "aborted") || storedUser?.role !== "user") {
-            throw new Error(t("useLoupistChat.theAttachedFilesFromThatRequestCouldNotBe"));
-          }
-          for (const attachment of storedUser.attachments ?? []) {
-            const read = await bridge.chatAttachmentRead(loupistId, threadId, storedUser.id, attachment.id);
-            files.push(asFile(attachment, read.data_url));
-          }
-        }
-      } else {
-        for (const attachment of readable) {
-          const url = attachment.url?.startsWith("data:")
-            ? attachment.url
-            : (await bridge.chatAttachmentRead(loupistId, threadId, request.id, attachment.id)).data_url;
-          files.push(asFile(attachment, url));
-        }
+      // The SDK can still show a local user id. Read the saved pair by its
+      // assistant id so the queued intent always names the SQLite exchange.
+      const workspace = await bridge.loupistSelect(loupistId);
+      const stored = workspace.threads.find((thread) => thread.id === threadId)?.messages ?? [];
+      const storedAssistantIndex = lastTurnMessageIndex(stored);
+      const storedAssistant = stored[storedAssistantIndex];
+      const storedUser = stored[lastTurnMessageIndex(stored, storedAssistantIndex)];
+      const nativeUserId = uiMessages[requestIndex]?.metadata?.native_message_id;
+      if (storedAssistant?.id !== assistant.id || storedUser?.role !== "user"
+        || (storedAssistant.status !== "error" && storedAssistant.status !== "aborted")
+        || (nativeUserId !== undefined && nativeUserId !== storedUser.id)
+        || storedUser.content.trim() !== request.content.trim()) {
+        throw new Error(t("useLoupistChat.couldNotTryThatResponseAgain"));
       }
-      const receipt = await bridge.chatRetryLast({ loupist_id: loupistId, thread_id: threadId });
-      markActive(loupistId);
-      const removed = new Set([request.id, assistant.id]);
-      capturedChat.messages = capturedChat.messages.filter(message => !removed.has(message.metadata?.native_message_id ?? message.id));
-      setThreads((current) => current.map((thread) => thread.id === threadId ? { ...thread, messages: thread.messages.filter(message => !removed.has(message.id)) } : thread));
-      return { prompt: receipt.prompt, files, threadId, detached: !ownsAttempt(), ...(receipt.as_of ? { asOf: receipt.as_of } : {}) };
+      const files: FileUIPart[] = [];
+      for (const attachment of storedUser.attachments ?? []) {
+        const inline = (attachment as typeof attachment & { url?: string }).url;
+        const url = inline?.startsWith("data:") ? inline
+          : (await bridge.chatAttachmentRead(loupistId, threadId, storedUser.id, attachment.id)).data_url;
+        files.push({ type: "file", mediaType: attachment.media_type, filename: attachment.filename, url });
+      }
+      if (!ownsAttempt()) return null;
+      const deepLimitMs = assistant.deep?.limitMs ?? assistant.turn_budget?.limitMs;
+      return {
+        prompt: storedUser.content,
+        files,
+        replaceLastExchange: { user_message_id: storedUser.id, assistant_message_id: storedAssistant.id },
+        ...(storedUser.as_of ? { asOf: storedUser.as_of } : {}),
+        ...(deepLimitMs ? { deepLimitMs } : {}),
+      };
     } catch (cause) {
       if (ownsAttempt()) setError(errorMessage(cause, t("useLoupistChat.couldNotTryThatResponseAgain")));
       return null;
     } finally {
       retryGuard.current = false;
     }
-  }, [activeThread?.id, bridge, chat, loupistId, isRunning, isStopping, messages, setThreads]);
+  }, [activeThread?.id, bridge, chat, loupistId, isRunning, isStopping, messages, uiMessages]);
 
   /**
    * Shows a thread the host just rewrote (an edit fork or another version,

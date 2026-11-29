@@ -55,32 +55,15 @@
 }
 .activity-step[data-state="ok"] > i { background: var(--gg-color-accent-ink); }
 .activity-step[data-state="bad"] > i { background: var(--gg-color-warning); }
-.activity-step[data-state="empty"] > i { background: var(--gg-color-text-disabled); }
 .activity-step[data-state="running"] > i { background: var(--gg-color-accent-ink); animation: activity-pulse 1.4s ease-out infinite; }
 .activity-step-copy { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
-.activity-step-title { display: flex; align-items: baseline; gap: 6px; min-width: 0; }
 .activity-step-label { min-width: 0; overflow-wrap: anywhere; }
-.activity-step-count {
-  flex: none; min-width: 18px; padding: 0 6px; border-radius: var(--gg-radius-full); background: var(--gg-color-bg-sunken);
-  color: var(--gg-color-text-secondary); font-size: var(--gg-text-caption); font-weight: var(--gg-weight-semibold); font-variant-numeric: tabular-nums; line-height: 18px; text-align: center;
-}
-.activity-step-line { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px var(--gg-space-2); min-width: 0; }
-.activity-step-line[data-member] { justify-content: space-between; }
 .activity-step-target { display: block; min-width: 0; overflow: hidden; color: var(--gg-color-text-tertiary); font-size: var(--gg-text-meta); text-overflow: ellipsis; white-space: nowrap; }
-.activity-step-line[data-member] .activity-step-target { flex: 1 1 0; }
-button.activity-step-target { padding: 0; border: 0; background: none; font: inherit; font-size: var(--gg-text-meta); text-align: left; cursor: pointer; }
-.activity-step-reason { flex-basis: 100%; margin: 0; color: var(--gg-color-text-secondary); font-size: var(--gg-text-meta); line-height: 1.45; }
 .activity-step-time { color: var(--gg-color-text-tertiary); font-size: var(--gg-text-meta); font-variant-numeric: tabular-nums; white-space: nowrap; }
 .activity-step-time[data-running] { color: var(--gg-color-accent-ink); }
-.activity-step-expand {
-  display: inline-flex; align-items: center; gap: 2px; align-self: flex-start; min-height: 24px; padding: 0; border: 0; background: none;
-  color: var(--gg-color-text-secondary); font: inherit; font-size: var(--gg-text-meta); cursor: pointer;
-}
-.activity-step-expand:hover { color: var(--gg-color-text-primary); }
-.activity-step-expand svg { width: 14px; height: 14px; }
-.activity-step-members { display: flex; flex-direction: column; gap: var(--gg-space-1); margin: 2px 0 0; padding: 0 0 0 var(--gg-space-2); border-left: 1px solid var(--gg-color-border-subtle); list-style: none; }
-.activity-step-sources { display: flex; flex-basis: 100%; flex-wrap: wrap; gap: 2px var(--gg-space-2); margin: 0; padding: 0; list-style: none; font-size: var(--gg-text-meta); }
-.activity-step-output { flex-basis: 100%; min-width: 0; max-height: 320px; overflow: auto; font-size: var(--gg-text-meta); }
+/* Bot's trail in the sheet: the same groups the session draws under an answer. */
+.activity-trail { font-size: var(--gg-text-meta); }
+.activity-trail .trail-groups { gap: var(--gg-space-1); }
 /* WebKit's button does not stretch the items of a column (its default is not `stretch`), so a long
    question took its full width, ran under the time and off the sheet (X-015); stretch it explicitly. */
 .activity-earlier-row { display: flex; flex-direction: column; align-items: stretch; min-width: 0; padding: 0; border: 0; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }

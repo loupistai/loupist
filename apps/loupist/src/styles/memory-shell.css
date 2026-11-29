@@ -28,6 +28,23 @@
   align-items: center;
   gap: var(--gg-space-2);
 }
+.memory-workspace-state {
+  display: flex;
+  align-items: center;
+  gap: var(--gg-space-2);
+  margin: 0;
+  padding: var(--gg-space-6) var(--gg-space-7);
+  color: var(--gg-color-text-secondary);
+  font-size: var(--gg-text-meta);
+  line-height: var(--gg-leading-meta);
+}
+.research-library > .memory-loading-inline {
+  margin: 0;
+  padding: var(--gg-space-4);
+  color: var(--gg-color-text-secondary);
+  font-size: var(--gg-text-meta);
+  line-height: var(--gg-leading-meta);
+}
 .memory-meta-row {
   display: flex;
   flex-wrap: wrap;

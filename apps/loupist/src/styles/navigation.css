@@ -25,10 +25,11 @@ html[data-desktop-platform="macos"] .settings-navigation .navigation-toolbar { d
 /* Another Loupist has unread results. */
 .loupist-switcher-unread { position: absolute; top: -1px; right: -1px; width: 9px; height: 9px; border: 2px solid var(--gg-color-bg-sidebar); border-radius: var(--gg-radius-full); background: var(--gg-color-accent); }
 .loupist-switcher-menu { min-width: 248px; max-width: min(320px, calc(100vw - var(--gg-space-6))); }
-.loupist-switcher-menu [data-loupist-option] { gap: var(--gg-space-2); }
-.loupist-switcher-name { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-
-.loupist-switcher-name[data-duplicate] { white-space: normal; overflow-wrap: anywhere; }
+.loupist-switcher-menu [data-loupist-option] { gap: var(--gg-space-2); align-items: center; }
+.loupist-switcher-menu [data-loupist-option] .loupist-header-avatar { flex: none; }
+.loupist-switcher-text { display: grid; flex: 1 1 auto; min-width: 0; line-height: 1.25; }
+.loupist-switcher-name { overflow: hidden; font-size: var(--gg-text-control); font-weight: var(--gg-weight-medium); text-overflow: ellipsis; white-space: nowrap; }
+.loupist-switcher-subtitle { overflow: hidden; color: var(--gg-color-text-tertiary); font-size: var(--gg-text-caption); font-weight: var(--gg-weight-regular); text-overflow: ellipsis; white-space: nowrap; }
 
 /* Search: a quiet field-shaped button that opens the command palette. */
 .navigation-command { display: flex; width: 100%; min-width: 0; align-items: center; justify-content: flex-start; gap: 10px; height: 34px; padding-inline: 10px; border-radius: 9px; color: var(--gg-color-text-tertiary); font-size: var(--gg-text-control); font-weight: var(--gg-weight-regular); }

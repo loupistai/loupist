@@ -121,9 +121,9 @@ export const selectedLoupistButton = () => document.querySelector<HTMLButtonElem
 
 /** The chat's materials open from the activity sheet's In use tab, as a person opens them. */
 export async function openChatMaterials(user: ReturnType<typeof userEvent.setup>) {
-  const activity = headerAction("Activity");
+  const activity = headerAction("Chat details");
   if (activity.getAttribute("aria-pressed") !== "true") await user.click(activity);
-  const sheet = await screen.findByRole("complementary", { name: "Activity" });
+  const sheet = await screen.findByRole("complementary", { name: "Chat details" });
   await user.click(within(sheet).getByRole("tab", { name: "In use" }));
   const materials = within(sheet).getByRole("button", { name: "Open chat materials" });
   await user.click(materials);
@@ -134,7 +134,7 @@ export function headerAction(name: string) {
   const switcher = name === "New Loupist" || name === "Loupist settings";
   if (switcher) return within(openLoupistSwitcher()).getByRole("menuitem", { name });
   // The page header's one conversation action opens the activity sheet.
-  if (name === "Activity") return screen.getByRole("button", { name: "Activity" });
+  if (name === "Chat details") return screen.getByRole("button", { name: "Chat details" });
   // Map and Lens are sidebar destinations.
   return within(document.querySelector<HTMLElement>(`[data-sidebar-place="${name === "World" ? "map" : "lens"}"]`)!).getByRole("button");
 }

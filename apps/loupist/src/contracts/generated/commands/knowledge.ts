@@ -55,7 +55,15 @@ export type KnowledgeJournalSourceReadRequest = {
   receiptId: string,
 };
 
-export type KnowledgeLensPagesForNodeRequest = { loupistId: string, nodeId: string };
+export type KnowledgeLensPagesForNodeRequest = {
+  loupistId: string,
+  nodeId: string,
+  /**
+   * The notes as they stood at the end of this day (`YYYY-MM-DD`), as the
+   * World query's `asOf` reads World; a later day fails with `as_of_future`.
+   */
+  asOf?: string,
+};
 
 export type KnowledgeLensReadRequest = {
   loupistId: string,
@@ -119,6 +127,7 @@ export type KnowledgeResearchSearchRequest = {
   loupistId: string,
   query?: string | null,
   claimId?: string | null,
+  notesOnly?: boolean | null,
 };
 
 export type KnowledgeSourceFile = { mediaType: string, fileName: string, bytesBase64: string };

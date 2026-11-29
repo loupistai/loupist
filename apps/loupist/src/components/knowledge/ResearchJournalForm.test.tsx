@@ -27,6 +27,22 @@ it("creates a user's judgment without a check or confidence", async () => {
   expect(create).toHaveBeenCalledWith({ loupistId: "loupist-quality", judgment: "Margins could recover", reasoning: "", check: null, entities: [] });
 });
 
+it("asks the user to check the fields for validation errors and offers a normal retry", async () => {
+  const bridge = new MockLoupistBridge({ delay_ms: 0 });
+  vi.spyOn(bridge, "journalCreate").mockRejectedValueOnce({ code: "journal_check_date" });
+  const onSaved = vi.fn();
+  render(<ResearchJournalForm bridge={bridge} loupistId="loupist-quality" onSaved={onSaved} onCancel={vi.fn()} />);
+  const judgment = screen.getByRole("textbox", { name: "What do you think?" });
+  fireEvent.change(judgment, { target: { value: "Margins could recover" } });
+  const save = screen.getByRole("button", { name: "Save entry" });
+  fireEvent.click(save);
+  expect(await screen.findByRole("alert")).toHaveTextContent("Check the fields and try again.");
+  expect(judgment).toHaveValue("Margins could recover");
+  expect(screen.queryByRole("button", { name: "Load latest entry" })).toBeNull();
+  fireEvent.click(save);
+  await vi.waitFor(() => expect(onSaved).toHaveBeenCalledOnce());
+});
+
 it("saves an optional check without inferring confidence and edits the same entry", async () => {
   const bridge = new MockLoupistBridge({ delay_ms: 0 });
   const entry = await bridge.journalCreate({ loupistId: "loupist-quality", judgment: "Margins could recover", check: { claim: "Gross margin exceeds 55%", metric: "Gross margin", direction: "above", threshold: 55, unit: "%", byDate: "2027-03-31" } });
@@ -51,4 +67,24 @@ it("submits the configured direction and confidence with the check", async () =>
   await chooseSelectOption(user, screen.getByRole("combobox", { name: "Confidence (optional)" }), "60%");
   await user.click(screen.getByRole("button", { name: "Save entry" }));
   expect(update).toHaveBeenCalledWith(expect.objectContaining({ check: expect.objectContaining({ direction: "below", confidence: 60 }) }));
+});
+
+it("applies draft text without rewriting a check reviewed since the edit began", async () => {
+  const bridge = new MockLoupistBridge({ delay_ms: 0 });
+  const entry = await bridge.knowledgeJournalRead({ loupistId: "loupist-quality", journalId: "journal-http" });
+  const latest: typeof entry = { ...entry, updatedAtMs: entry.updatedAtMs + 1, outcome: { result: "came_true", observed: 42, observedAt: "2026-12-31" } };
+  vi.spyOn(bridge, "knowledgeJournalRead").mockResolvedValueOnce(latest);
+  const update = vi.spyOn(bridge, "journalUpdate").mockRejectedValueOnce({ code: "conflict" }).mockResolvedValueOnce(latest);
+  const onSaved = vi.fn();
+  render(<ResearchJournalForm bridge={bridge} loupistId={entry.loupistId} entry={entry} onSaved={onSaved} onCancel={vi.fn()} />);
+  fireEvent.change(screen.getByRole("textbox", { name: "What do you think?" }), { target: { value: "Updated judgment" } });
+  fireEvent.change(screen.getByRole("spinbutton", { name: "Threshold" }), { target: { value: "45" } });
+  fireEvent.click(screen.getByRole("button", { name: "Save entry" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Load latest entry" }));
+  const apply = await screen.findByRole("button", { name: "Apply draft" });
+  expect(screen.getByRole("status")).toHaveTextContent("This check has been reviewed.");
+  expect(screen.getByRole("region", { name: "Check" })).toHaveTextContent(entry.check!.claim);
+  fireEvent.click(apply);
+  await vi.waitFor(() => expect(onSaved).toHaveBeenCalledOnce());
+  expect(update).toHaveBeenLastCalledWith(expect.objectContaining({ judgment: "Updated judgment", check: latest.check, expectedUpdatedAtMs: latest.updatedAtMs }));
 });

@@ -1,0 +1,245 @@
+//! The figure stage (design 9.8): one call each 20 new facts that state a
+//! figure, counted in the Source's allowance and skipped once it is spent.
+
+use std::cell::RefCell;
+
+use serde_json::{json, Value};
+
+use crate::knowledge::graph_inference::{InferenceDisposition, InferenceReply};
+use crate::knowledge::world_extract::bridge::{Bridge, BridgeConfig, Stop};
+use crate::knowledge::world_extract::ontology::merged_schema;
+use crate::knowledge::world_extract::pipeline::{Edge, Episode, Graph, Harness, Node};
+use crate::knowledge::world_extract::search::MemoryClaimText;
+use crate::knowledge::world_extract::text;
+use crate::knowledge::world_figures::{Basis, FigureUnit, PeriodKind};
+
+const CONTENT: &str = "Kestrel Shipping ASA, results for the quarter ended 30 September 2026.";
+
+fn config(max_llm_calls: u32) -> BridgeConfig {
+    BridgeConfig {
+        scope: json!({}),
+        operation_id: "job".into(),
+        profile: "p".into(),
+        fast_profile: "fast".into(),
+        timeout_ms: 1_000,
+        max_llm_calls,
+        max_embedding_calls: 8,
+    }
+}
+
+fn node() -> Node {
+    Node {
+        uuid: "nod-kestrel".into(),
+        name: "Kestrel Shipping".into(),
+        labels: vec!["Entity".into(), "Organization".into()],
+        summary: String::new(),
+        attributes: Vec::new(),
+        name_embedding: None,
+        spellings: Vec::new(),
+    }
+}
+
+fn edge(index: usize, fact: String) -> Edge {
+    Edge {
+        uuid: format!("edge-{index}"),
+        source: "nod-kestrel".into(),
+        target: "nod-kestrel".into(),
+        name: "REPORTS".into(),
+        fact,
+        episodes: vec!["ep".into()],
+        valid_at: None,
+        invalid_at: None,
+        expired_at: None,
+        fact_embedding: None,
+        assertions: Default::default(),
+        ending: None,
+        conflicts: Vec::new(),
+        figure: None,
+    }
+}
+
+/// A fact with a figure: freight revenue of NOK `n`.5 million.
+fn revenue(n: usize) -> String {
+    format!("Kestrel Shipping reported freight revenue of NOK {n}.5 million.")
+}
+
+/// Replies to a figure call with a structure for each fact it lists, read
+/// from the fact's own text; every other call answers nothing.
+fn structures(request: &Value, scale: f64) -> Value {
+    let user = request["messages"][1]["content"].as_str().unwrap();
+    let start = user.find("<FACTS>").unwrap() + "<FACTS>".len();
+    let end = user.find("</FACTS>").unwrap();
+    let facts: Vec<Value> = serde_json::from_str(user[start..end].trim()).unwrap();
+    let rows: Vec<Value> = facts
+        .iter()
+        .map(|fact| {
+            let text = fact["fact"].as_str().unwrap();
+            let value: f64 = text
+                .split("NOK ")
+                .nth(1)
+                .and_then(|rest| rest.split(' ').next())
+                .unwrap()
+                .parse()
+                .unwrap();
+            json!({
+                "index": fact["index"], "metric": "freight revenue", "period": "quarter ended 30 September 2026",
+                "period_kind": "quarter", "period_end": "2026-09-30", "basis": "actual", "scope": "consolidated",
+                "value": value, "scale": scale, "unit": "amount", "currency": "NOK",
+            })
+        })
+        .collect();
+    json!({ "figures": rows })
+}
+
+fn completed(value: Value) -> InferenceReply {
+    InferenceReply {
+        disposition: InferenceDisposition::Completed,
+        body: json!({"status": "ok", "json_object": value, "usage": {"certainty": "accounted"}}),
+    }
+}
+
+struct Stage {
+    figures: Vec<Option<crate::knowledge::world_figures::Figure>>,
+    calls: Vec<usize>,
+    result: Result<(), Stop>,
+}
+
+/// Runs the stage over `facts` with `allowance` calls left, the model
+/// answering each figure call with `reply`.
+fn run(facts: &[String], allowance: u32, reply: impl Fn(&Value) -> InferenceReply) -> Stage {
+    let calls = RefCell::new(Vec::new());
+    let mut infer = |request: Value| {
+        assert_eq!(request["response_schema"]["title"], "FigureBatch");
+        assert_eq!(request["stage"], "figures");
+        // The figure stage uses the extraction profile, not the fast one.
+        assert_eq!(request["model_profile"], "p");
+        let user = request["messages"][1]["content"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        assert!(user.contains(CONTENT), "{user}");
+        assert!(!user.contains("{{"), "{user}");
+        calls.borrow_mut().push(user.matches("\"fact\"").count());
+        reply(&request)
+    };
+    let mut bridge = Bridge::new(config(allowance), &mut infer);
+    let schema = merged_schema(&Default::default());
+    let text = MemoryClaimText::new(std::iter::empty()).unwrap();
+    let episode = Episode {
+        key: "ep".into(),
+        content: CONTENT.into(),
+        valid_at: text::from_isoformat("2026-11-01T00:00:00+00:00").unwrap(),
+        source: None,
+    };
+    let mut harness = Harness::new(
+        &mut bridge,
+        &schema,
+        episode,
+        Vec::new(),
+        String::new(),
+        Graph::default(),
+        &text,
+    );
+    harness.add_node(node());
+    let indices: Vec<usize> = facts
+        .iter()
+        .enumerate()
+        .map(|(index, fact)| harness.add_edge(edge(index, fact.clone())))
+        .collect();
+    let result = harness.structure_figures(&indices);
+    let figures = indices
+        .iter()
+        .map(|index| harness.edge(*index).figure.clone())
+        .collect();
+    drop(harness);
+    Stage {
+        figures,
+        calls: calls.into_inner(),
+        result,
+    }
+}
+
+#[test]
+fn new_facts_with_figures_are_described_twenty_a_call() {
+    let mut facts: Vec<String> = (0..25).map(revenue).collect();
+    facts.insert(
+        3,
+        "Kestrel Shipping charters vessels to Fjord Lines.".into(),
+    );
+    let stage = run(&facts, 8, |request| completed(structures(request, 1e6)));
+    stage.result.unwrap();
+    // The fact with no figure is not sent; 25 facts are two calls.
+    assert_eq!(stage.calls, vec![20, 5]);
+    assert!(stage.figures[3].is_none());
+    let kept: Vec<_> = stage.figures.iter().flatten().collect();
+    assert_eq!(kept.len(), 25);
+    let first = stage.figures[0].as_ref().unwrap();
+    assert_eq!(
+        (
+            first.metric.as_str(),
+            first.period_kind,
+            first.basis,
+            first.unit
+        ),
+        (
+            "freight revenue",
+            PeriodKind::Quarter,
+            Basis::Actual,
+            FigureUnit::Amount
+        )
+    );
+    assert_eq!(
+        (first.value.as_str(), first.scale, first.currency.as_deref()),
+        ("0.5", 1e6, Some("NOK"))
+    );
+    assert_eq!(stage.figures[26 - 1].as_ref().unwrap().value, "24.5");
+}
+
+#[test]
+fn a_structure_whose_amount_the_host_does_not_read_is_discarded_and_the_fact_kept() {
+    let facts: Vec<String> = (0..3).map(revenue).collect();
+    let stage = run(&facts, 8, |request| completed(structures(request, 1e9)));
+    stage.result.unwrap();
+    assert_eq!(stage.calls, vec![3]);
+    assert!(stage.figures.iter().all(Option::is_none));
+}
+
+#[test]
+fn the_stage_is_skipped_once_the_allowance_is_spent() {
+    let facts: Vec<String> = (0..25).map(revenue).collect();
+    let spent = run(&facts, 0, |_| unreachable!("no call past the allowance"));
+    spent.result.unwrap();
+    assert!(spent.calls.is_empty());
+    assert!(spent.figures.iter().all(Option::is_none));
+    // One call left: the first twenty facts are described, the rest stay as they are.
+    let one = run(&facts, 1, |request| completed(structures(request, 1e6)));
+    one.result.unwrap();
+    assert_eq!(one.calls, vec![20]);
+    assert_eq!(one.figures.iter().flatten().count(), 20);
+    assert!(one.figures[20..].iter().all(Option::is_none));
+}
+
+#[test]
+fn an_unreadable_reply_keeps_its_facts_unstructured() {
+    let facts: Vec<String> = (0..2).map(revenue).collect();
+    for reply in [
+        json!({"figures": "none"}),
+        json!({}),
+        // A row naming a fact another row names is left out with it.
+        json!({"figures": [
+            {"index": 0, "metric": "freight revenue", "period": "Q3", "period_kind": "quarter", "period_end": null, "basis": "actual", "scope": "unknown", "value": 0.5, "scale": 1e6, "unit": "amount", "currency": "NOK"},
+            {"index": 0, "metric": "freight revenue", "period": "Q3", "period_kind": "quarter", "period_end": null, "basis": "actual", "scope": "unknown", "value": 0.5, "scale": 1e6, "unit": "amount", "currency": "NOK"},
+            {"index": 1, "metric": "freight revenue", "period": "Q3", "period_kind": "season", "period_end": null, "basis": "actual", "scope": "unknown", "value": 1.5, "scale": 1e6, "unit": "amount", "currency": "NOK"},
+        ]}),
+    ] {
+        let stage = run(&facts, 8, |_| completed(reply.clone()));
+        stage.result.unwrap();
+        assert!(stage.figures.iter().all(Option::is_none), "{reply}");
+    }
+    // An unconfirmed paid call stops the episode as every other stage's does.
+    let uncertain = run(&facts, 8, |_| InferenceReply {
+        disposition: InferenceDisposition::Uncertain,
+        body: json!({"status": "uncertain"}),
+    });
+    assert_eq!(uncertain.result, Err(Stop::Uncertain));
+}

@@ -10,7 +10,7 @@
 /* A folded action stays mounted for its state and width, out of the row and out of sight. */
 .map-toolbar [data-overflowed=true] { position:absolute; top:0; left:0; visibility:hidden; pointer-events:none; }
 /* Last to give way, the scope segment folds into the Around menu, and Around reads just the focal name ("TSMC ▾"). */
-.map-toolbar-button.map-around[data-scope-folded=true] { max-width:120px; }
+.map-toolbar-button.map-around[data-scope-folded=true] { max-width:clamp(148px, 28cqw, 220px); }
 .map-toolbar-button.map-around[data-scope-folded=true] .map-around-label { display:none; }
 .map-toolbar-button.map-around[data-scope-folded=true] .map-around-name { display:inline; }
 .map-more-menu { min-width:200px; }
@@ -33,7 +33,8 @@
 .map-status-stack .map-stats { display:flex; flex-wrap:wrap; align-items:baseline; white-space:normal; overflow:visible; text-overflow:clip; }
 .map-status-stack .map-stats > * { min-width:0; overflow-wrap:anywhere; }
 /* The joining dot is spaced like the " · " inside the counts, about a space each side. */
-.map-status-stack .map-stats > :is(strong, span):has(~ span)::after { content:"·"; margin-inline:var(--gg-space-1); font-weight:var(--gg-weight-regular); color:var(--gg-color-text-secondary); }
+.map-status-stack .map-stats > :is(strong, span):has(~ :is(span, div, button))::after { content:"·"; margin-inline:var(--gg-space-1); font-weight:var(--gg-weight-regular); color:var(--gg-color-text-secondary); }
+.map-status-stack .map-stats:has(ul, details) { border-radius:var(--gg-radius-md); padding:var(--gg-space-2) var(--gg-space-3); }
 .map-view[data-hide-map-stats] .map-stats, .map-body[data-hide-map-stats] .map-stats { visibility:hidden; }
 .map-stats small { display:block; color:var(--gg-color-text-secondary); }
 .map-stats button { height:auto; min-height:var(--gg-size-control-sm); padding:0 0 0 var(--gg-space-2); font-size:inherit; }
@@ -103,8 +104,8 @@
 .map-relationship-arrow line { stroke:var(--gg-color-map-edge-active); stroke-width:1.5; }
 .map-relationship-arrow path { fill:var(--gg-color-map-edge-active); }
 .map-relationship-focal { justify-self:center; max-width:100%; padding:var(--gg-space-1) var(--gg-space-3); border:1.5px solid var(--gg-color-border-strong); border-radius:var(--gg-radius-md); color:var(--gg-color-text-primary); font-size:var(--gg-text-control); font-weight:var(--gg-weight-semibold); text-align:center; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
-.map-relationship-relation { margin-right:var(--gg-space-2); color:var(--gg-color-text-secondary); font-size:var(--gg-text-meta); }
-.map-relationship-group li { display:flex; flex-wrap:wrap; align-items:center; }
+.map-relationship-relation { color:var(--gg-color-text-secondary); font-size:var(--gg-text-meta); }
+.map-relationship-group li { display:flex; flex-wrap:wrap; align-items:center; column-gap:var(--gg-space-2); }
 .map-relationship-group li.map-relationship-lenses { gap:var(--gg-space-1); }
 .map-relationship-lenses .map-relationship-relation { margin-right:var(--gg-space-1); }
 .map-relationship-more { margin-top:var(--gg-space-1); padding:0; border:0; background:transparent; color:var(--gg-color-accent-ink); font:inherit; font-size:var(--gg-text-meta); cursor:pointer; }
@@ -119,7 +120,7 @@
 .map-list { position:absolute; inset:56px 0 0; overflow:auto; padding:12px; }.map-list table { width:100%; text-align:left; font-size:var(--gg-text-meta); }.map-list caption { text-align:left; padding:8px; }.map-list th,.map-list td { padding:4px 8px; border-bottom:1px solid var(--gg-color-border-subtle); }.map-list button { white-space:normal; text-align:left; height:auto; }
 .map-probe { position:absolute; bottom:8px; right:8px; padding:4px; background:var(--gg-color-bg-raised); font-size:var(--gg-text-caption); pointer-events:none; }
 .map-view :focus-visible { outline:2px solid var(--gg-color-focus); outline-offset:2px; }
-@container map (max-width:900px) { .map-control-label { display:none; }.map-toolbar { gap:4px; }.map-toolbar-button { width:var(--gg-size-control-md); padding:var(--gg-space-1); }.map-inspector { position:absolute; inset:auto 0 0; height:60%; width:auto; z-index:var(--gg-z-panel); border-left:0; border-top:1px solid var(--gg-color-border-subtle); box-shadow:var(--gg-shadow-sm); }.map-search { flex:1; width:auto; min-width:120px; max-width:420px; }.map-toolbar-spacer { flex:0; } }
+@container map (max-width:900px) { .map-control-label { display:none; }.map-toolbar { gap:4px; }.map-toolbar-button { width:var(--gg-size-control-md); padding:var(--gg-space-1); }.map-inspector { position:absolute; inset:auto 0 0; height:60%; width:auto; z-index:var(--gg-z-panel); border-left:0; border-top:1px solid var(--gg-color-border-subtle); box-shadow:var(--gg-shadow-sm); }.map-search { flex:1; width:auto; min-width:120px; max-width:420px; }.map-toolbar-spacer { flex:1; } }
 @keyframes map-inspector-in { from { opacity:0; } to { opacity:1; } }
 @keyframes map-spin { to { transform:rotate(360deg); } } @keyframes map-shimmer { to { opacity:.02; } }
 @media (prefers-reduced-motion:reduce) { .map-inspector,.map-skeleton { animation:none; } .map-updating i { display:none; } }
@@ -202,12 +203,8 @@
 
 /* The Chat map shares the canvas while retaining a compact, independent scope. */
 .chat-mini-map { display:flex; flex-direction:column; height:100%; min-height:0; }
-.chat-mini-map-header { display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:4px; padding:8px; border-bottom:1px solid var(--gg-color-border-default); }
-.chat-mini-map-header button { white-space:normal; height:auto; min-height:32px; text-align:start; }
 .chat-mini-map-body { position:relative; flex:1; min-height:160px; overflow:hidden; }
-.chat-mini-map-body > .map-stats { position:absolute; top:10px; left:10px; max-width:calc(100% - 20px); pointer-events:none; }
-.chat-mini-map-body > .map-list { inset:0; height:100%; overflow:auto; padding-top:48px; }
-.chat-mini-map-body .map-empty { padding:24px; }
+.chat-mini-map-body > .map-list { inset:0; height:100%; overflow:auto; }
 .map-replay-bar { flex:none; height:56px; display:flex; align-items:center; gap:var(--gg-space-3); padding:0 var(--gg-space-4); background:var(--gg-color-bg-raised); border-top:1px solid var(--gg-color-border-subtle); animation:map-replay-in 180ms var(--gg-ease-out); }
 .map-replay-bar button { height:32px; min-width:32px; padding:4px 8px; }
 .map-replay-scrubber { appearance:none; min-width:48px; flex:1; height:4px; border-radius:var(--gg-radius-full); cursor:pointer; }
@@ -217,7 +214,7 @@
 .map-replay-speeds { display:flex; gap:2px; }
 .map-replay-speeds [aria-pressed=true] { background:var(--gg-color-bg-selected); }
 .map-view { container-type:inline-size; container-name:map; position:relative; }
-.map-recording,.map-export-error { position:absolute; z-index:var(--gg-z-modal,100); top:56px; right:16px; display:flex; align-items:center; gap:var(--gg-space-3); padding:var(--gg-space-3); border-radius:var(--gg-radius-md); background:var(--gg-color-bg-raised); box-shadow:var(--gg-shadow-sm); font-size:var(--gg-text-meta); max-width:calc(100% - 32px); }
+.map-recording,.map-export-error { position:absolute; z-index:var(--gg-z-toast); top:56px; right:16px; display:flex; align-items:center; gap:var(--gg-space-3); padding:var(--gg-space-3); border-radius:var(--gg-radius-md); background:var(--gg-color-bg-raised); box-shadow:var(--gg-shadow-sm); font-size:var(--gg-text-meta); max-width:calc(100% - 32px); }
 .map-view.is-recording .map-body { pointer-events:none; }
 @keyframes map-replay-in { from { transform:translateY(8px); opacity:0; } to { transform:translateY(0); opacity:1; } }
 @container map (max-width:900px) { .map-replay-bar { gap:6px; padding:0 8px; }.map-replay-date { max-width:155px; overflow:hidden; text-overflow:ellipsis; }.map-replay-bar button { padding:4px; }.map-replay-speeds { gap:0; } }
@@ -324,7 +321,7 @@
 .map-around-menu h3 { margin:var(--gg-space-2) var(--gg-space-2) var(--gg-space-1); color:var(--gg-color-text-tertiary); font-size:var(--gg-text-caption); font-weight:var(--gg-weight-medium); }
 .map-around-menu section + button { margin-top:var(--gg-space-1); border-top:1px solid var(--gg-color-border-subtle); border-radius:0; }
 @container map (max-width:900px) {
-  .map-toolbar-button.map-around { width:auto; max-width:120px; padding:0 var(--gg-space-2); }
+  .map-toolbar-button.map-around { width:auto; max-width:clamp(148px, 28cqw, 220px); padding:0 var(--gg-space-2); }
   .map-toolbar-button.map-around .map-around-label, .map-scope-segment { display:none; }
   .map-toolbar-button.map-around .map-around-name { display:inline; }
   .map-toolbar-button[data-map-whats-new] { position:relative; }
@@ -454,3 +451,6 @@
 
 /* A cited passage whose figures World could not find (plan 4.1). */
 .map-figure-check { margin: var(--gg-space-1) 0 0; color: var(--gg-color-text-secondary); font-size: var(--gg-text-meta); }
+
+.map-status-stack .map-stats:empty { display: none; }
+.source-retry-results { max-height: 12em; overflow: auto; margin: var(--gg-space-1) 0 0; padding-inline-start: var(--gg-space-4); }

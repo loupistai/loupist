@@ -43,4 +43,4 @@
 .standing-usage, .standing-usage ul, .standing-usage-line { align-items: flex-start; text-align: start; }
 .standing-usage-line { justify-content: flex-start; }
 .standing-usage-line span:last-child { color: var(--gg-color-text-secondary); font-size: var(--gg-text-meta); }
-.standing-error { margin: 0; color: var(--gg-color-danger, var(--gg-color-text-primary)); }
+.standing-error { margin: 0; color: var(--gg-color-negative); }

@@ -1,4 +1,5 @@
 //! Typed asset intent and saved-read replay without a model.
+mod listed;
 pub(crate) mod setup;
 #[cfg(test)]
 mod tests;
@@ -83,6 +84,15 @@ pub(crate) fn follows_changed(state: &AppState) {
     changed();
 }
 
+fn live_price_reads(stored_only: Option<bool>) -> bool {
+    // Credential-free native suites use fictional assets and scripted models.
+    #[cfg(feature = "e2e")]
+    if std::env::var("LOUPIST_E2E_PROVIDER_READY").as_deref() == Ok("1") {
+        return false;
+    }
+    !stored_only.unwrap_or(false)
+}
+
 #[tauri::command(async)]
 pub fn assets_list(
     state: State<'_, AppState>,
@@ -121,9 +131,9 @@ pub fn asset_follow_name(
         )
         .map_err(map_context_error)?;
     follows_changed(&state);
-    state
-        .price_setup
-        .queue(&state, &request.loupist_id, &asset.asset_id);
+    if live_price_reads(request.stored_only) {
+        state.price_setup.queue(&state, &request.loupist_id, &asset);
+    }
     Ok(asset)
 }
 
@@ -139,9 +149,9 @@ pub fn asset_follow(
         .map_err(map_context_error)?
         .ok_or_else(|| CommandError::not_found("asset"))?;
     follows_changed(&state);
-    state
-        .price_setup
-        .queue(&state, &request.loupist_id, &asset.asset_id);
+    if live_price_reads(request.stored_only) {
+        state.price_setup.queue(&state, &request.loupist_id, &asset);
+    }
     Ok(asset)
 }
 
@@ -258,12 +268,20 @@ pub fn asset_page_get(
         if request.asset_id.is_some() || request.ticker.is_some() {
             return Err(CommandError::invalid("Supply one asset lookup key."));
         }
-        return page_by_entity(&state, &request.loupist_id, entity_id);
+        return page_by_entity(
+            &state,
+            &request.loupist_id,
+            entity_id,
+            request.as_of.as_deref(),
+        );
+    }
+    if request.as_of.is_some() {
+        return Err(CommandError::invalid("asOf reads a page by entityId."));
     }
     let loupist = request.loupist_id.clone();
-    let stored_only = request.stored_only.unwrap_or(false);
+    let live = live_price_reads(request.stored_only);
     let page = page_for(&state, request)?;
-    if !stored_only && !page.price_setup_running && page.saved_read.is_some() {
+    if live && !page.price_setup_running && page.saved_read.is_some() {
         let app = state.inner().clone();
         let asset = page.asset.asset_id.clone();
         tauri::async_runtime::spawn(async move {
@@ -273,12 +291,24 @@ pub fn asset_page_get(
     Ok(page)
 }
 
-fn page_by_entity(
+/// The page of the asset matched to a World name, today or as it stood at the
+/// end of `as_of`, as the World query's `asOf` reads World.
+pub(in crate::commands) fn page_by_entity(
     state: &AppState,
     loupist_id: &str,
     entity_id: &str,
+    as_of: Option<&str>,
 ) -> Result<ThinAssetPageView, CommandError> {
     admit(state, loupist_id)?;
+    let cutoff = crate::commands::knowledge::as_of::Cutoff::requested(as_of)?;
+    // Under a date a name the cutoff projection does not know has no read.
+    if let Some(cutoff) = cutoff {
+        if !crate::commands::knowledge::inspector_as_of::node_known_by(
+            state, loupist_id, entity_id, cutoff,
+        )? {
+            return Err(map_assets(KnowledgeError::NotFound));
+        }
+    }
     let catalog = state
         .store
         .assets_list(loupist_id, false)
@@ -295,7 +325,10 @@ fn page_by_entity(
                 .cloned()
                 .unwrap_or_else(|| copied_asset(page.clone()));
             if assets::match_entity(&world, &asset, &page).as_deref() == Some(entity_id) {
-                let view = assets::stored_page_view(tx, loupist_id, asset)?;
+                let view = match cutoff {
+                    Some(cutoff) => assets::dated_page_view(tx, loupist_id, asset, cutoff.0)?,
+                    None => assets::stored_page_view(tx, loupist_id, asset)?,
+                };
                 if view.read.is_some() {
                     return Ok(view);
                 }
@@ -303,7 +336,12 @@ fn page_by_entity(
         }
         Err(KnowledgeError::NotFound)
     })?;
-    Ok(with_price_setup(state, loupist_id, page))
+    // Price state and the feed since the last read are today's.
+    Ok(if cutoff.is_some() {
+        page
+    } else {
+        with_price_setup(state, loupist_id, page)
+    })
 }
 
 #[tauri::command]
@@ -318,9 +356,13 @@ pub async fn asset_price_check(
         ticker: None,
         entity_id: None,
         stored_only: None,
+        as_of: None,
     };
     let page = page_for(&state, open())?;
-    if page.asset.followed_at_ms.is_none() || page.price_setup_running {
+    if !live_price_reads(request.stored_only)
+        || page.asset.followed_at_ms.is_none()
+        || page.price_setup_running
+    {
         return Ok(page);
     }
     if page
@@ -349,7 +391,7 @@ pub async fn asset_price_series(
     admit(&state, &request.loupist_id)?;
     let loupist = &request.loupist_id;
     let asset = &request.asset_id;
-    let stored = if request.stored_only.unwrap_or(false) {
+    let stored = if !live_price_reads(request.stored_only) {
         None
     } else {
         with_assets(&state, loupist, false, |tx| {
@@ -417,33 +459,56 @@ pub(crate) async fn replay_current(
         .map_err(map_context_error)?
         .and_then(|row| row.reference)
         .map(|reference| reference.fields);
-    let result = match replay(state, loupist, &stored.read.current, max_age).await {
-        Ok((payload, provider, source_url, dataset)) => saved_read::price(
-            &payload,
-            &stored.read.current.fields,
-            provider,
-            source_url,
-            dataset,
+    let result = replay(state, loupist, &stored.read.current, max_age).await;
+    let points = result.as_ref().ok().and_then(|(payload, _, _, _)| {
+        let history = stored.read.history.as_ref()?;
+        (history == &stored.read.current)
+            .then(|| saved_read::history(payload, &history.fields).ok())
+            .flatten()
+    });
+    let result = result.and_then(|result| {
+        project_price(
+            result,
+            &stored.read.current,
+            stored.read.quoted_currency.as_deref(),
+            listing.as_ref(),
         )
-        .map(|mut price| {
-            // The same completion as the save, so an older read without a
-            // currency gains one on its next repeat.
-            saved_read::complete_currency(
-                &mut price,
-                stored.read.quoted_currency.as_deref(),
-                listing.as_ref(),
-            );
-            price
-        })
-        .map_err(|_| PriceReadState::Failed),
-        Err(status) => Err(status),
-    };
+        .map_err(|_| PriceReadState::Failed)
+    });
     if with_assets(state, loupist, true, |tx| {
-        saved_read::settle(tx, loupist, asset, &stored, result)
+        let changed = saved_read::settle(tx, loupist, asset, &stored, result)?;
+        if let Some(points) = points {
+            saved_read::settle_history(tx, loupist, asset, &stored, &points)?;
+        }
+        Ok(changed)
     })? {
         changed();
     }
     Ok(())
+}
+
+type ReplayedPrice = (
+    serde_json::Value,
+    String,
+    Option<String>,
+    crate::datasets::DatasetRef,
+);
+
+fn project_price(
+    (payload, provider, source_url, dataset): ReplayedPrice,
+    call: &SavedReadCall,
+    quoted_currency: Option<&str>,
+    listing: Option<&AssetReferenceFields>,
+) -> KnowledgeResult<AssetStoredPrice> {
+    let source_url = source_url.or_else(|| listed::source_url(call));
+    let mut price = saved_read::price(&payload, &call.fields, provider, source_url, dataset)?;
+    let korean_listing = listed::korean_listing(call);
+    saved_read::complete_currency(
+        &mut price,
+        quoted_currency,
+        korean_listing.as_ref().or(listing),
+    );
+    Ok(price)
 }
 
 async fn replay(
@@ -451,15 +516,10 @@ async fn replay(
     loupist: &str,
     call: &SavedReadCall,
     max_age: Option<u64>,
-) -> Result<
-    (
-        serde_json::Value,
-        String,
-        Option<String>,
-        crate::datasets::DatasetRef,
-    ),
-    PriceReadState,
-> {
+) -> Result<ReplayedPrice, PriceReadState> {
+    if listed::fast_symbol(call).is_some() {
+        return listed::read(state, loupist, call, max_age).await;
+    }
     let capability_ids = super::capture_chat_connector_authority(state, loupist)
         .map_err(|_| PriceReadState::NeedsConnection)?
         .capability_ids
@@ -512,6 +572,7 @@ pub fn asset_entity_set(
             ticker: None,
             entity_id: None,
             stored_only: None,
+            as_of: None,
         },
     )?;
     with_assets(&state, &request.loupist_id, true, |tx| {
@@ -548,6 +609,7 @@ pub fn asset_verdict_undo(
             ticker: None,
             entity_id: None,
             stored_only: None,
+            as_of: None,
         },
     )?;
     with_assets(&state, &request.loupist_id, true, |tx| {

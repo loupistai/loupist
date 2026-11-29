@@ -4,7 +4,7 @@ import { formatNumber } from "../../i18n/format";
 import type { KnowledgeMap, KnowledgeMapNode } from "../../contracts/knowledge";
 import { nodeCategory } from "../../knowledge/mapKinds";
 import { entityLabel } from "../../knowledge/mapItems";
-import { relationName } from "./relations";
+import { inspectorRelationLabel } from "./relations";
 import { relationshipGroups, strokeWidth, type RelationshipGroup, type RelationshipRow } from "./relationships";
 
 const PER_GROUP = 6;
@@ -66,12 +66,17 @@ export function MapRelationships({ map, node, onSelect, onPoint }: { map: Knowle
   const other = useFold(byId("other"));
   if (!groups.length) return <p className="map-muted">{t("map.relationshipsView.none")}</p>;
   const flow = byId("suppliers") || byId("customers");
+  const name = entityLabel(node, i18n.language);
   const listed = (id: "ownership" | "other", fold: ReturnType<typeof useFold>) => {
     const group = byId(id);
     if (!group) return null;
     return <section className="map-relationship-group" aria-label={t(`map.relationshipsView.${id}`)}>
       <h4>{t(`map.relationshipsView.${id}`)}</h4>
-      <ul>{fold.rows.filter((row) => !row.lens).map((row) => <li key={row.edge.id}><span className="map-relationship-relation">{relationName(row.relation, t)}</span><Chip row={row} onSelect={onSelect} onPoint={onPoint} /></li>)}
+      <ul>{fold.rows.filter((row) => !row.lens).map((row) => {
+        const label = <span className="map-relationship-relation">{inspectorRelationLabel(row.relation, t, row.outgoing ? undefined : name)}</span>;
+        const chip = <Chip row={row} onSelect={onSelect} onPoint={onPoint} />;
+        return <li key={row.edge.id}>{row.outgoing ? <>{label}{chip}</> : <>{chip}{label}</>}</li>;
+      })}
         {/* The Lens entries the name is seen through share one line. */}
         {fold.rows.some((row) => row.lens) ? <li className="map-relationship-lenses"><span className="map-relationship-relation">{t("map.seenThrough")}</span>
           {fold.rows.filter((row) => row.lens).map((row) => <Chip key={row.edge.id} row={row} onSelect={onSelect} onPoint={onPoint} />)}</li> : null}</ul>
@@ -87,15 +92,15 @@ export function MapRelationships({ map, node, onSelect, onPoint }: { map: Knowle
         and the arrows always meet the box. */}
     {flow ? <section className="map-relationship-flow" aria-label={`${t("map.relationshipsView.suppliers")} · ${t("map.relationshipsView.customers")}`}>
       {byId("suppliers") ? <div className="map-relationship-side">
-        <h4>{t("map.relationshipsView.suppliersOf", { name: entityLabel(node, i18n.language) })}</h4>
+        <h4>{t("map.relationshipsView.suppliersOf", { name })}</h4>
         <ul>{suppliers.rows.map((row) => <li key={row.edge.id}><Chip row={row} group={byId("suppliers")} onSelect={onSelect} onPoint={onPoint} /></li>)}</ul>
         <More count={suppliers.more} onClick={suppliers.expand} />
         <FlowArrow />
       </div> : null}
-      <div className="map-relationship-focal" aria-current="true" title={entityLabel(node, i18n.language)}>{entityLabel(node, i18n.language)}</div>
+      <div className="map-relationship-focal" aria-current="true" title={name}>{name}</div>
       {byId("customers") ? <div className="map-relationship-side is-customers">
         <FlowArrow />
-        <h4>{t("map.relationshipsView.customersOf", { name: entityLabel(node, i18n.language) })}</h4>
+        <h4>{t("map.relationshipsView.customersOf", { name })}</h4>
         <ul>{customers.rows.map((row) => <li key={row.edge.id}><Chip row={row} group={byId("customers")} onSelect={onSelect} onPoint={onPoint} /></li>)}</ul>
         <More count={customers.more} onClick={customers.expand} />
       </div> : null}

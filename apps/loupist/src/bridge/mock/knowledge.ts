@@ -764,9 +764,14 @@ export const knowledgeLensRead = async (state: MockBridgeState, request: Knowled
   return readPage(store, lens);
 };
 
-export const knowledgeLensPagesForNode = async (state: MockBridgeState, request: { loupistId: string; nodeId: string }): Promise<PageSummary[]> => {
+export const knowledgeLensPagesForNode = async (state: MockBridgeState, request: { loupistId: string; nodeId: string; asOf?: string }): Promise<PageSummary[]> => {
   await shortPause(state);
-  return ensure(state, request.loupistId).lenses
+  checkAsOf(request.asOf);
+  const store = ensure(state, request.loupistId);
+  // Under a date: a name the prefix World holds, and pages that existed by then.
+  if (request.asOf && !graphAsOf(store, store.owned, request.asOf).graph.nodes.some(node => node.id === request.nodeId)) return [];
+  return store.lenses
+    .filter((lens) => !request.asOf || localDay(lens.createdAtMs) <= request.asOf)
     .filter((lens) => !lens.archived && lens.anchors.some((anchor) => anchor.nodeId === request.nodeId))
     .map((lens) => ({ recordId: lens.recordId, title: lens.title, kind: lens.kind, summary: pageSummary(lens) }));
 };
@@ -924,8 +929,10 @@ export const knowledgeResearchSearch = async (
   await shortPause(state);
   const store = ensure(state, request.loupistId);
   const needle = request.query?.trim().toLocaleLowerCase("en-US") ?? "";
+  const claimId = request.claimId?.trim() ? request.claimId : undefined;
   const records = store.research.filter((record) => {
-    if (request.claimId && !record.inputs.some((input) => input.objectId === request.claimId)) {
+    if (request.notesOnly && record.journal) return false;
+    if (claimId && (!record.journal || !record.inputs.some((input) => input.kind === "world_claim" && input.objectId === claimId))) {
       return false;
     }
     if (!needle) return true;
@@ -933,7 +940,7 @@ export const knowledgeResearchSearch = async (
       .toLocaleLowerCase("en-US")
       .includes(needle);
   });
-  return { loupistId: request.loupistId, records: clone(records) };
+  return { loupistId: request.loupistId, records: clone(records.slice(0, 40)) };
 };
 
 const defaultSettings = (): GraphProcessingSettings => ({
@@ -1392,6 +1399,28 @@ export async function knowledgeLensArchive(state: MockBridgeState, request: { lo
   if (Boolean(lens.archived) === request.archived) return;
   lens.archived = request.archived;
   store.growth.push(growthEvent(request.loupistId, lens.recordId, request.archived ? "lens_archived" : "lens_restored", lens.title, { actor: "user", beforeSummary: request.archived ? "active" : "archived", afterSummary: request.archived ? "archived" : "active" }));
+}
+
+/** The user's own text over one section, as `lens_section_edit` files it. */
+export async function lensSectionEdit(state: MockBridgeState, request: import("../../contracts/lens").LensSectionEditRequest): Promise<void> {
+  await shortPause(state);
+  const store = ensure(state, request.loupistId);
+  const page = store.lenses.find((item) => item.recordId === request.recordId);
+  if (!page || page.body.kind === "principle") throw commandError("not_found", "knowledge record not found");
+  if (page.archived) throw commandError("invalid", "restore this page before editing it");
+  if (page.revisionId !== request.revision) throw commandError("conflict", "revision conflict");
+  const before = page.body.sections.find((item) => item.key === request.sectionKey);
+  if (!before) throw commandError("not_found", "knowledge record not found");
+  const kept = request.refs ?? before.basis.refs;
+  if (kept.some((ref) => !before.basis.refs.some((cited) => JSON.stringify(cited) === JSON.stringify(ref)))) throw commandError("invalid", "a section keeps only references it already cites");
+  if (request.markdown === before.markdown && kept.length === before.basis.refs.length) return;
+  const now = Date.now();
+  const refs = before.basis.refs.filter((cited) => kept.some((ref) => JSON.stringify(ref) === JSON.stringify(cited)));
+  const after: SectionView = { ...before, markdown: request.markdown, basis: { ...before.basis, refs }, digest: makeId("digest"), origin: "user", updatedAtMs: now, userEdited: { atMs: now } };
+  page.body.sections = page.body.sections.map((item) => item.key === request.sectionKey ? after : item);
+  page.updatedAtMs = now;
+  page.revisionId = makeId("rev");
+  store.log.push({ recordId: request.recordId, before, after, entry: { opId: makeId("op"), op: "put", outcome: "replaced", key: request.sectionKey, sectionHeading: before.heading, origin: "user", createdAtMs: now } });
 }
 
 function validateJournal(input: JournalInput) {

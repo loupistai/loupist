@@ -33,7 +33,7 @@ it("keeps a routine set up from a sentence paused until the user turns it on", a
   render(view());
   const card = await screen.findByRole("article", { name: "Scheduled task: Compare inventory days" });
   expect(await within(card).findByText("Waiting for your OK")).toBeVisible();
-  expect(within(card).getByText("Scheduled runs may incur AI charges.")).toBeVisible();
+  expect(within(card).queryByText(/may incur AI charges/)).toBeNull();
   await expect(bridge.scheduledTaskRunNow({ loupist_id: loupistId, task_id: task.id })).rejects.toThrow("waiting for approval");
   await user.click(within(card).getByRole("button", { name: "Turn on" }));
   expect(await within(card).findByText("Active")).toBeVisible();
@@ -176,9 +176,9 @@ function learningReceipt(task: ReturnType<typeof learningTask>): ScheduleReceipt
 }
 
 it.each([
-  ["with a budget", { budget: { soft: 8, hard: 12 } }, "about 12 requests"],
-  ["without a budget", { budget: undefined }, "Each run is a model run on your AI account."],
-] as const)("proposes a learning program %s", async (_label, patch, cost) => {
+  ["with a budget", { budget: { soft: 8, hard: 12 } }],
+  ["without a budget", { budget: undefined }],
+] as const)("proposes a learning program %s", async (_label, patch) => {
   const bridge = new MockLoupistBridge({ delay_ms: 0 });
   const saved = learningTask(patch);
   bridge.installScheduledTask(saved as never);
@@ -192,9 +192,7 @@ it.each([
   expect(within(card).getByRole("button", { name: "Show all" })).toBeVisible();
   expect(within(card).getByText("First run starts when you turn it on")).toBeVisible();
   expect(within(card).getByText("Semiconductors")).toBeVisible();
-  expect(within(card).getByText(cost === "about 12 requests" ? /about 12 requests/ : cost)).toBeVisible();
-  if (cost === "about 12 requests") expect(within(card).getByText(/about 12 requests/)).not.toHaveTextContent("undefined");
-  else expect(within(card).getByText(cost)).not.toHaveTextContent("about");
+  expect(within(card).queryByText(/Each run is a model run/)).toBeNull();
   await userEvent.setup().click(within(card).getByRole("button", { name: "Turn on" }));
   expect(confirm).toHaveBeenCalledWith({ loupist_id: loupistId, task_id: "learn-1", expected_revision: 3 });
   expect(await within(card).findByText("On · first run started")).toBeVisible();

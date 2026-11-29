@@ -63,8 +63,9 @@ number begins with is dated by the later of the two; a wider gap is refused.
   by share class and basis for that fiscal year and the two before, plus `record_date`
   (배당기준일) from the newest cash-dividend decision notice filed from November of that
   year through April of the next: `found` with the date, `in_notice` when the notice
-  text did not yield it, or `no_notice`. Under a cutoff a later notice counts as
-  `no_notice`.
+  text did not yield it, or `no_notice` when the search succeeds and lists no
+  cash-dividend decision. A failed notice search is that provider error, not
+  `no_notice`. Under a cutoff a later notice counts as `no_notice`.
 
 Under an `as_of` cutoff, Rust bounds bundled OpenBB reads in
 `apps/loupist/src-tauri/src/commands/tool_executor/mcp_host/point_in_time.rs`.

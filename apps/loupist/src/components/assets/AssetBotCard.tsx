@@ -54,7 +54,7 @@ export function AssetBotCard({ bridge, loupistId, assetId, hasLines, name, follo
       const task = subjectTasks.find(candidate => candidate.preset === preset && candidate.subjects?.length === 1);
       return <div className="asset-bot-watch" key={preset}>
         <div><strong>{label}</strong>{task && <div className="briefings-meta">{cadenceLabel(task.schedule)}</div>}
-          {presetRunsOnCheck(preset) ? <div className="briefings-meta">{t("schedule.check.noModelUntilMet")}</div> : null}</div>
+          {presetRunsOnCheck(preset) ? <div className="briefings-meta">{t("schedule.check.whenMatched")}</div> : null}</div>
         <Switch aria-label={label} checked={task?.status === "active"} disabled={!tasks || busy !== null || task?.awaiting_confirmation}
           onCheckedChange={active => {
             setBusy(preset); setError(false);
@@ -99,7 +99,6 @@ export function AssetBotCard({ bridge, loupistId, assetId, hasLines, name, follo
           }}>{t("schedule.turnOn")}</Button>
           : go && <Button size="sm" variant="ghost" onClick={() => go({ kind: "schedule", taskId: task.id })}>{t("schedule.open")}</Button>}
       </div>)}
-    {presets.some(item => !presetRunsOnCheck(item.preset)) ? <p className="briefings-meta">{t("schedule.watchCost")}</p> : null}
     {error && <p role="alert" className="inline-error">{t("schedule.statusFailed")}</p>}
   </section>;
 }

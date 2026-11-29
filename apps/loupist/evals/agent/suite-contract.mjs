@@ -6,7 +6,7 @@ import { fileURLToPath } from 'node:url';
 const here = dirname(fileURLToPath(import.meta.url));
 const catalogPath = join(here, '../../agent/tool-catalog.json');
 
-import { TRACE_ASSERTS, MEMORY_ASSERTS, MEMORY_KINDS, LENS_ASSERTS, lensAssertion, ANSWER_ASSERTS, answerPatterns, numberSpellings, figureSpellings, citationAssertion, sourceSpanAssertion, validDate,
+import { TRACE_ASSERTS, MEMORY_ASSERTS, MEMORY_KINDS, LENS_ASSERTS, lensAssertion, ANSWER_ASSERTS, answerPatterns, numberSpellings, figureSpellings, citationAssertion, artifactCitationAssertion, sourceSpanAssertion, savedMaterialAssertion, validDate,
   numbersLinkedAssertion, asOfLeftOutAssertion, asOfRefusedAssertion, calculateInputsAssertion, gridCellsAssertion, metricTolerance,
   toolCalledAssertion, calculationChipAssertion, skillReadAssertion, toolOrderAssertion,
   answerLanguageAssertion, visibleLabelsAssertion, scheduledFixture, runnerInputContract, fileWrittenBeforeAssertion } from './eval-contract.mjs';
@@ -267,9 +267,15 @@ export function assertScenarioContract(scenario, { suite, label = suite, seenIds
           } else if (item.assert === 'cites_source_span') {
             const { figure } = sourceSpanAssertion(item, scenario);
             assert.doesNotMatch(userCorpus(scenario), figure, `${where} cited figure leaked into user inputs`);
+          } else if (item.assert === 'saved_material_recall') {
+            const { figure } = savedMaterialAssertion(item, scenario);
+            assert.doesNotMatch(turn.user, figure, `${where} cited figure leaked into the recall question`);
           } else if (item.assert === 'cites_result') {
             const { tools } = citationAssertion(item);
             for (const tool of tools) assert.ok(toolNames.has(tool), `${where} unknown tool ${tool}`);
+          } else if (item.assert === 'artifact_cites_result') {
+            const { tool } = artifactCitationAssertion(item);
+            assert.ok(toolNames.has(tool), `${where} unknown tool ${tool}`);
           } else if (item.assert === 'numbers_linked') {
             numbersLinkedAssertion(item);
           } else if (item.assert === 'calculation_chip') {

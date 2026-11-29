@@ -1,4 +1,4 @@
-//! Host read of the World change feed. Claim rows go through [`super::as_of::world_view_as_of`].
+//! Host read of the World change feed. Claim rows use the World cutoff projection.
 use std::collections::{BTreeMap, BTreeSet};
 
 use chrono::NaiveDate;
@@ -12,8 +12,7 @@ use crate::app::{AppState, CommandError};
 use crate::commands::assets::wire::SinceReadBlock;
 use crate::knowledge::{
     world_changes::{self, AboutRef, Axis, ChangeKind, Collected, FeedQuery, Since},
-    GraphClaim, GraphCoverage, GraphEdge, IndexingState, KnowledgeError, KnowledgeResult,
-    KnowledgeWrite, QueryScan, TimePoint, WorldGraphView,
+    GraphClaim, KnowledgeError, KnowledgeResult, KnowledgeWrite, TimePoint,
 };
 
 pub(in crate::commands) struct ChangeRead {
@@ -41,6 +40,21 @@ pub(in crate::commands) fn read_lineage(
                 claim_id,
                 cutoff,
             );
+        }
+        if !crate::knowledge::memory_controls::load(tx, loupist_id)?
+            .removed
+            .is_empty()
+        {
+            if let Some(head) = world_changes::world_head_revision(tx, loupist_id)? {
+                return super::as_of::lineage_as_of(
+                    &KnowledgeWrite::bind(tx, blobs),
+                    tx,
+                    loupist_id,
+                    &head,
+                    claim_id,
+                    None,
+                );
+            }
         }
         world_changes::claim_lineage(tx, loupist_id, claim_id).map(Some)
     })
@@ -130,7 +144,12 @@ pub(in crate::commands) fn read_changes(
             query.cutoff,
             world_changes::world_head_revision(tx, loupist_id)?,
         ) {
-            (Some(day), Some(revision_id)) => {
+            (day, Some(revision_id))
+                if day.is_some()
+                    || !crate::knowledge::memory_controls::load(tx, loupist_id)?
+                        .removed
+                        .is_empty() =>
+            {
                 let write = KnowledgeWrite::bind(tx, blobs);
                 Some(
                     super::as_of::episodes_as_of(
@@ -138,7 +157,7 @@ pub(in crate::commands) fn read_changes(
                         tx,
                         loupist_id,
                         &revision_id,
-                        Cutoff(day),
+                        day.map(Cutoff),
                     )?
                     .1,
                 )
@@ -212,43 +231,11 @@ fn project(
     if collected.claims.is_empty() || collected.revision_id.is_empty() {
         return Ok(());
     }
-    let mut view = WorldGraphView {
-        source_targets: Default::default(),
-        record_id: collected.world_record_id.clone(),
-        revision_id: collected.revision_id.clone(),
-        revision_digest: collected.revision_digest.clone(),
-        nodes: Vec::new(),
-        edges: collected
-            .claims
-            .values()
-            .map(|claim| {
-                let (ended, end) = world_changes::ended_fields(claim);
-                GraphEdge {
-                    id: claim.id.clone(),
-                    relation: claim.relation.clone(),
-                    endpoints: claim.endpoints.clone(),
-                    status: claim.status,
-                    claim: claim.clone(),
-                    ended: ended.then_some(true),
-                    end,
-                }
-            })
-            .collect(),
-        next_cursor: None,
-        coverage: GraphCoverage::SealedSnapshot,
-        indexing_state: IndexingState::SnapshotOnly,
-        truncated: false,
-        scan: QueryScan {
-            strategy: "change_feed".into(),
-            nodes_scanned: 0,
-            claims_scanned: u32::try_from(collected.claims.len()).unwrap_or(u32::MAX),
-        },
-    };
-    super::as_of::world_view_as_of(write, loupist_id, &mut view, None, cutoff)?;
-    collected.claims = view
-        .edges
+    let projected =
+        super::as_of::world_claims_as_of(write, loupist_id, &collected.revision_id, cutoff)?;
+    collected.claims = projected
         .into_iter()
-        .map(|edge| (edge.claim.id.clone(), edge.claim))
+        .filter(|(id, _)| collected.claims.contains_key(id))
         .collect();
     Ok(())
 }
@@ -674,7 +661,7 @@ fn read_since_request(
             let kind = ChangeKind::parse(name).ok_or_else(|| {
                 CommandError::new(
                     "invalid",
-                    "added, supported, ended, conflict, disputed, withdrawn, or lens",
+                    "added, supported, ended, reopened, conflict, disputed, withdrawn, or lens",
                 )
             })?;
             set.insert(kind);

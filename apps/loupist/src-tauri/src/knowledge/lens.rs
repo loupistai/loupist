@@ -17,8 +17,8 @@ use super::lens_page::{
     apply_with_sections, links, op_texts, private_reference, section_digest, text_forbidden,
     world_link_ids, AnchorInput, ApplyContext, Basis, BasisChip, BasisRef, FiledOp, FiledPage,
     FilingOrigin, IdeaState, IdeaStatus, LensBody, LensKind, LensOp, OpOutcome, Origin, PageDelta,
-    PageKind, PageSection, PageTarget, SectionFiling, SectionKey, SectionRole, SectionState,
-    TextField, TextRefusal,
+    PageKind, PageSection, PageTarget, SectionEdit, SectionFiling, SectionKey, SectionRole,
+    SectionState, TextField, TextRefusal,
 };
 use super::model::{
     mint_id, validate_knowledge_id, validate_loupist_id, validate_time, ClaimStatus, GraphClaim,
@@ -1182,7 +1182,17 @@ fn file_impl(
                 })
                 .collect()
         };
+        let protected = match (&record, origin) {
+            (
+                Some(id),
+                FilingOrigin::Turn {
+                    unattended: true, ..
+                },
+            ) => user_edits(tx, id, None)?.into_keys().collect(),
+            _ => BTreeSet::new(),
+        };
         let ctx = ApplyContext {
+            protected,
             origin: origin.section_origin(),
             at_ms,
             forgotten: match &record {
@@ -1841,6 +1851,15 @@ pub struct LensLogEntry {
     pub undoes_op_id: Option<String>,
 }
 
+/// The user's own edit of a section, while it is the section's newest op.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[serde(rename_all = "camelCase")]
+pub struct UserEdited {
+    #[cfg_attr(test, ts(type = "number"))]
+    pub at_ms: i64,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(test, derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
@@ -1871,6 +1890,10 @@ pub struct SectionView {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(test, ts(optional))]
     pub learned: Option<super::learned_marks::LearnedMark>,
+    /// Set while the section's newest op is the user's own edit.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
+    pub user_edited: Option<UserEdited>,
 }
 
 impl SectionView {
@@ -1899,6 +1922,7 @@ impl SectionView {
             claim_ids,
             updated_at_ms: section.updated_at_ms,
             learned: None,
+            user_edited: None,
         }
     }
 }
@@ -1965,6 +1989,21 @@ impl LensBodyView {
                 idea: idea.clone(),
             },
         }
+    }
+
+    fn with_user_edits(mut self, edits: &BTreeMap<String, i64>) -> Self {
+        if let Self::Perspective { sections, .. }
+        | Self::Method { sections, .. }
+        | Self::Subject { sections, .. }
+        | Self::Idea { sections, .. } = &mut self
+        {
+            for section in sections {
+                section.user_edited = edits
+                    .get(section.key.as_str())
+                    .map(|at_ms| UserEdited { at_ms: *at_ms });
+            }
+        }
+        self
     }
 
     pub fn sections(&self) -> &[SectionView] {
@@ -2422,9 +2461,11 @@ fn read_page_with_state(
         learned,
         created_at_ms,
         updated_at_ms,
-        body: LensBodyView::of(&loaded.body).with_learned(super::learned_marks::learned_marks(
-            tx, loupist_id, record_id,
-        )?),
+        body: LensBodyView::of(&loaded.body)
+            .with_learned(super::learned_marks::learned_marks(
+                tx, loupist_id, record_id,
+            )?)
+            .with_user_edits(&user_edits(tx, record_id, as_of)?),
         suggested_sections: super::lens_page::suggested_sections(loaded.kind)
             .iter()
             .map(|key| (*key).to_owned())
@@ -2591,6 +2632,166 @@ pub(super) fn history(
     Ok(rows.collect::<Result<Vec<_>, _>>()?)
 }
 
+/// Sections whose newest op, up to `until_ms` when given, is the user's own
+/// put, with its time. The user's undo, forget or retire is not an edit, so
+/// undoing an edit clears it.
+pub(super) fn user_edits(
+    connection: &Connection,
+    record_id: &str,
+    until_ms: Option<i64>,
+) -> KnowledgeResult<BTreeMap<String, i64>> {
+    let mut statement = connection.prepare(
+        "WITH newest AS (
+             SELECT section_key, origin, op_json ->> '$.op' AS op, created_at_ms,
+                    ROW_NUMBER() OVER (PARTITION BY section_key ORDER BY rowid DESC) AS position
+             FROM knowledge_lens_log
+             WHERE record_id = ?1 AND section_key IS NOT NULL
+               AND outcome IN ('added', 'replaced', 'retired')
+               AND (?2 IS NULL OR created_at_ms <= ?2)
+               AND undoes_op_id IS NULL
+               AND NOT EXISTS (
+                 SELECT 1 FROM knowledge_lens_log AS inverse
+                 WHERE inverse.undoes_op_id = knowledge_lens_log.op_id
+                   AND inverse.outcome IN ('added', 'replaced', 'retired')
+                   AND (?2 IS NULL OR inverse.created_at_ms <= ?2)
+               )
+         )
+         SELECT section_key, created_at_ms FROM newest
+         WHERE position = 1 AND origin = 'user' AND op = 'put'",
+    )?;
+    let rows = statement.query_map(params![record_id, until_ms], |row| {
+        Ok((row.get::<_, String>(0)?, row.get::<_, i64>(1)?))
+    })?;
+    Ok(rows.collect::<Result<_, _>>()?)
+}
+
+/// Writes the user's text over one section through the one page writer, as a
+/// user put: the section becomes the user's, keeps its heading, role, date and
+/// uncertainty, and the state rule runs on the references it keeps.
+pub(super) fn edit_section(
+    tx: &Transaction<'_>,
+    loupist_id: &str,
+    edit: &SectionEdit,
+    at_ms: i64,
+) -> KnowledgeResult<()> {
+    validate_loupist_id(loupist_id)?;
+    let target = PageTarget::Existing {
+        record_id: edit.record_id.clone(),
+    };
+    if inactive_target(tx, loupist_id, &target)?.is_some() {
+        return Err(KnowledgeError::Invalid(
+            "restore this page before editing it",
+        ));
+    }
+    let loaded = load(tx, loupist_id, &edit.record_id)?;
+    require_edit(&loaded.record, loupist_id)?;
+    let head = loaded.record.head_revision_id.clone();
+    if head.as_deref() != Some(edit.revision.as_str()) {
+        return Err(KnowledgeError::RevisionConflict {
+            expected: Some(edit.revision.clone()),
+            actual: head,
+        });
+    }
+    let key = SectionKey::new(&edit.section_key)?;
+    let section = loaded
+        .body
+        .page()
+        .and_then(|page| page.section(&key))
+        .ok_or(KnowledgeError::NotFound)?;
+    let refs = match &edit.refs {
+        None => section.basis.refs.clone(),
+        Some(kept) => {
+            if kept.iter().any(|kept| !section.basis.refs.contains(kept)) {
+                return Err(KnowledgeError::Invalid(
+                    "a section keeps only references it already cites",
+                ));
+            }
+            section
+                .basis
+                .refs
+                .iter()
+                .filter(|cited| kept.contains(cited))
+                .cloned()
+                .collect()
+        }
+    };
+    let op = LensOp::Put {
+        key: key.clone(),
+        heading: section.heading.clone(),
+        markdown: edit.markdown.clone(),
+        basis: Basis {
+            refs,
+            uncertainty: section.basis.uncertainty.clone(),
+        },
+        expected: Some(section_digest(section)),
+    };
+    let filing = BTreeMap::from([(
+        0,
+        SectionFiling {
+            role: section.role,
+            as_of: section.as_of.clone(),
+            restored_origin: None,
+        },
+    )]);
+    let filed = file_impl(
+        tx,
+        loupist_id,
+        &FilingOrigin::User {
+            chat_id: None,
+            message_id: None,
+        },
+        vec![PageDelta {
+            target,
+            ops: vec![op],
+        }],
+        at_ms,
+        FilingWrite {
+            undoes_op_id: None,
+            sections: Some(&[filing]),
+            admit: true,
+        },
+    )?;
+    match filed
+        .first()
+        .and_then(|page| page.outcomes.first())
+        .map(|op| &op.outcome)
+    {
+        Some(OpOutcome::Replaced { .. } | OpOutcome::AlreadyKnown { .. }) => Ok(()),
+        Some(OpOutcome::RefusedBasis { .. }) => Err(KnowledgeError::Invalid(
+            "this section needs at least one reference",
+        )),
+        Some(OpOutcome::RefusedText) => Err(KnowledgeError::LensBodyForbidden),
+        Some(OpOutcome::SkippedStale { .. }) => Err(KnowledgeError::RevisionConflict {
+            expected: Some(edit.revision.clone()),
+            actual: None,
+        }),
+        _ => Err(KnowledgeError::Invalid("this section cannot be edited")),
+    }
+}
+
+impl super::KnowledgeWrite<'_> {
+    /// The user's edit of one section; see `edit_section`.
+    pub fn edit_lens_section(
+        &self,
+        loupist_id: &str,
+        edit: &SectionEdit,
+        at_ms: i64,
+    ) -> KnowledgeResult<()> {
+        edit_section(self.tx, loupist_id, edit, at_ms)
+    }
+
+    /// Keys of the sections of a page whose newest op is the user's own edit.
+    pub fn lens_user_edited_sections(
+        &self,
+        loupist_id: &str,
+        record_id: &str,
+    ) -> KnowledgeResult<BTreeSet<String>> {
+        validate_loupist_id(loupist_id)?;
+        lens_kind(self.tx, loupist_id, record_id)?;
+        Ok(user_edits(self.tx, record_id, None)?.into_keys().collect())
+    }
+}
+
 struct LogRow {
     record_id: String,
     op: LensOp,
@@ -2740,6 +2941,7 @@ fn undo_one(
             SectionFiling {
                 role: section.role,
                 as_of: section.as_of,
+                restored_origin: Some(section.origin),
             },
         );
         Ok::<_, KnowledgeError>(LensOp::Put {
@@ -3245,6 +3447,67 @@ pub(super) fn pages_for_node(
     Ok(pages)
 }
 
+/// [`pages_for_node`] as it stood at `until_ms` (the end of a cutoff day): a
+/// page that existed then and was not archived by then, about the node then
+/// (a subject or applied anchor recorded by then, or a `world:` link in the
+/// page as the Lens log rolls it back), with the summary it had. A principle
+/// applies as it is today. The caller decides that the node itself was known.
+pub(super) fn pages_for_node_as_of(
+    tx: &Transaction<'_>,
+    loupist_id: &str,
+    node_id: &str,
+    until_ms: i64,
+) -> KnowledgeResult<Vec<PageSummary>> {
+    let mut statement = tx.prepare(
+        "SELECT m.record_id, m.title, m.kind, m.archived_at_ms, r.created_at_ms,
+            EXISTS(SELECT 1 FROM knowledge_lens_anchors a WHERE a.record_id = m.record_id
+                AND a.loupist_id = ?1 AND a.node_id = ?2
+                AND (m.kind = 'principle' OR (a.role IN ('subject', 'applied') AND a.created_at_ms <= ?3)))
+         FROM knowledge_lens_metadata m JOIN knowledge_records r ON r.record_id = m.record_id
+         WHERE m.loupist_id = ?1 AND r.owner_loupist_id = ?1
+         ORDER BY m.updated_at_ms DESC, m.record_id",
+    )?;
+    let rows = statement
+        .query_map(params![loupist_id, node_id, until_ms], |row| {
+            Ok((
+                row.get::<_, String>(0)?,
+                row.get::<_, String>(1)?,
+                row.get::<_, String>(2)?,
+                row.get::<_, Option<i64>>(3)?,
+                row.get::<_, i64>(4)?,
+                row.get::<_, bool>(5)?,
+            ))
+        })?
+        .collect::<Result<Vec<_>, _>>()?;
+    drop(statement);
+    let removed = super::memory_controls::load(tx, loupist_id)?.removed;
+    let mut pages = Vec::new();
+    for (record_id, title, kind, archived_at_ms, created_at_ms, anchored) in rows {
+        let Some(kind) = LensKind::parse(&kind) else {
+            continue;
+        };
+        let today = kind == LensKind::Principle;
+        let archived = archived_at_ms.is_some_and(|at| today || at <= until_ms);
+        if removed.contains(&record_id) || archived || (!today && created_at_ms > until_ms) {
+            continue;
+        }
+        let mut body = load(tx, loupist_id, &record_id)?.body;
+        if !today {
+            page_as_of(tx, &record_id, &mut body, until_ms)?;
+        }
+        if !anchored && (today || !links(&body).1.contains(node_id)) {
+            continue;
+        }
+        pages.push(PageSummary {
+            record_id,
+            title,
+            kind,
+            summary: body.summary(),
+        });
+    }
+    Ok(pages)
+}
+
 /// One line of the Lens index: what a turn sees of a page before reading it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct IndexEntry {
@@ -3413,6 +3676,10 @@ pub(super) fn lens_listing(
     )?;
     Ok((updated_at_ms, archived_at_ms.is_some(), learned))
 }
+
+#[cfg(test)]
+#[path = "lens/section_edit_tests.rs"]
+mod section_edit_tests;
 
 #[cfg(test)]
 mod tests {
@@ -5103,6 +5370,39 @@ mod tests {
     }
 
     #[test]
+    fn undo_restores_user_edit_protection_at_the_right_history_cutoff() {
+        let (_directory, store) = store();
+        let filed = file_in(
+            &store,
+            &user(),
+            vec![create_subject("Northwind", vec![put("base", "mine", None)])],
+            100,
+        );
+        let id = &filed[0].record_id;
+        let current = digest(&read(&store, id), "base");
+        file_in(
+            &store,
+            &turn("edit"),
+            vec![existing(id, vec![put("base", "agent", Some(current))])],
+            200,
+        );
+        assert_eq!(
+            store
+                .transact(|write| write.undo_message(LOUPIST, "edit", 300))
+                .unwrap(),
+            MessageUndo { undone: 1, kept: 0 },
+        );
+        store
+            .read(|write| {
+                assert!(user_edits(write.tx, id, Some(250))?.is_empty());
+                assert_eq!(user_edits(write.tx, id, Some(300))?.get("base"), Some(&100));
+                assert_eq!(user_edits(write.tx, id, None)?.get("base"), Some(&100));
+                Ok(())
+            })
+            .unwrap();
+    }
+
+    #[test]
     fn undoing_the_newer_run_first_lets_the_older_run_restore_the_same_section() {
         let (_directory, store) = store();
         let filed = file_in(
@@ -5132,6 +5432,8 @@ mod tests {
             section_markdown(&read(&store, &id), "base").as_deref(),
             Some("first run")
         );
+        let page = read(&store, &id);
+        assert_eq!(page.body.sections()[0].origin, Origin::Loupist);
         let older = store
             .transact(|write| write.undo_message(LOUPIST, "run-1", 500))
             .unwrap();

@@ -16,6 +16,7 @@ import {
   CHAT_MAP_TAB_ID,
   EVIDENCE_TAB_ID,
   WORK_TAB_ID,
+  fixedTabShown,
   workspaceTabButtonId,
   workspaceTabPanelId,
   workspaceTabTitle,
@@ -86,13 +87,13 @@ export function WorkspaceTabBar({
     return () => document.removeEventListener("pointerdown", dismiss);
   }, [menuOpen, onMenuOpenChange]);
 
-  // Fixed tabs first (Map, Evidence, Work), then the closable readers in the order they opened.
+  // Fixed tabs first, in the order of the questions they answer (Sources, Charts & files, Learned), then the closable readers in the order they opened.
   const closable = session.tabs.filter((tab) => tab.kind !== "evidence" && tab.kind !== "work");
-  const tabIds = [...(chatMap ? [CHAT_MAP_TAB_ID] : []), EVIDENCE_TAB_ID, WORK_TAB_ID, ...closable.map((tab) => tab.id)];
-  const workChosen = session.active_tab_id === WORK_TAB_ID;
-  const mapSelected = Boolean(chatMap && (chatMap.active || (!activeTab && !workChosen)));
-  const workSelected = !mapSelected && workChosen;
-  const evidenceSelected = !mapSelected && !workSelected && (activeTab?.kind === "evidence" || !activeTab);
+  const tabIds = [EVIDENCE_TAB_ID, WORK_TAB_ID, ...(chatMap ? [CHAT_MAP_TAB_ID] : []), ...closable.map((tab) => tab.id)];
+  const fixedShown = fixedTabShown(session, Boolean(chatMap?.active));
+  const mapSelected = fixedShown === CHAT_MAP_TAB_ID;
+  const workSelected = fixedShown === WORK_TAB_ID;
+  const evidenceSelected = fixedShown === EVIDENCE_TAB_ID;
   const badged = (tabId: string) => session.badges?.includes(tabId) ?? false;
 
   const moveTabFocus = (event: KeyboardEvent, tabId: string) => {
@@ -151,8 +152,9 @@ export function WorkspaceTabBar({
     observer?.observe(list);
     return () => { list.removeEventListener("scroll", mark); observer?.disconnect(); };
   }, [tabIds.length]);
-  const evidenceTitle = t("workspaceTabBar.evidence");
-  const workTitle = t("workspaceTabBar.work");
+  const evidenceTitle = t("sidePanel.tab.sources");
+  const workTitle = t("sidePanel.tab.made");
+  const learnedTitle = t("sidePanel.tab.learned");
 
   const moveMenuFocus = (event: KeyboardEvent<HTMLDetailsElement>) => {
     if (event.key === "Escape" && menuOpen) {
@@ -185,7 +187,6 @@ export function WorkspaceTabBar({
         style={{ gridTemplateColumns: `repeat(${tabIds.length}, max-content)` }}
       >
         <div className="workspace-tab-list" role="tablist" aria-label={t("workspaceTabBar.panelTabs")}>
-        {chatMap ? <div className="workspace-tab workspace-tab-fixed" style={{ gridColumn: 1 }} data-active={mapSelected || undefined}><button id={workspaceTabButtonId(CHAT_MAP_TAB_ID)} type="button" role="tab" aria-selected={mapSelected} aria-controls={workspaceTabPanelId(CHAT_MAP_TAB_ID)} tabIndex={mapSelected ? 0 : -1} onClick={() => chatMap.select()} onKeyDown={event => moveTabFocus(event, CHAT_MAP_TAB_ID)}><span>{t("workspaceTabBar.map")}</span>{chatMap.badged ? <NewContentBadge title={t("workspaceTabBar.map")} /> : null}</button></div> : null}
         <div className="workspace-tab workspace-tab-fixed" style={{ gridColumn: tabIds.indexOf(EVIDENCE_TAB_ID) + 1 }} data-active={evidenceSelected || undefined}>
           <button id={workspaceTabButtonId(EVIDENCE_TAB_ID)} type="button" role="tab" aria-selected={evidenceSelected} aria-controls={workspaceTabPanelId(EVIDENCE_TAB_ID)} tabIndex={evidenceSelected ? 0 : -1}
             onClick={() => { chatMap?.deselect(); onSelectTab(EVIDENCE_TAB_ID); }} onKeyDown={event => moveTabFocus(event, EVIDENCE_TAB_ID)}>
@@ -200,6 +201,7 @@ export function WorkspaceTabBar({
             {badged(WORK_TAB_ID) && !workSelected ? <NewContentBadge title={workTitle} /> : null}
           </button>
         </div>
+        {chatMap ? <div className="workspace-tab workspace-tab-fixed" style={{ gridColumn: tabIds.indexOf(CHAT_MAP_TAB_ID) + 1 }} data-active={mapSelected || undefined}><button id={workspaceTabButtonId(CHAT_MAP_TAB_ID)} type="button" role="tab" aria-selected={mapSelected} aria-controls={workspaceTabPanelId(CHAT_MAP_TAB_ID)} tabIndex={mapSelected ? 0 : -1} onClick={() => chatMap.select()} onKeyDown={event => moveTabFocus(event, CHAT_MAP_TAB_ID)}><span>{learnedTitle}</span>{chatMap.badged ? <NewContentBadge title={learnedTitle} /> : null}</button></div> : null}
         {closable.map((tab) => {
           const title = workspaceTabTitle(tab);
           const selected = !mapSelected && tab.id === activeTab?.id;

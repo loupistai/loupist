@@ -350,6 +350,13 @@ unchanged. A later split, missing split information, or a non-daily interval
 returns the supported adjustments `splits_only` and `splits_and_dividends`.
 TMX is never described as generally preferred.
 
+The asset host can read Yahoo Finance's daily chart for a verified US or Korean
+listing through the existing Market data grant. The installed runtime manifest
+and the grant must both permit the fixed Yahoo host. This path reuses the host
+HTTPS client and saves the close and the chart together, without leasing a
+sidecar. A chart request has a 2.8-second deadline. A missing venue requires a
+matching listing name in the response.
+
 Sequential turns with matching Loupist/authority can reuse a warm OpenBB process.
 The host resets its tools to the control surface before reuse; concurrent turns
 lease separate processes. Credentials arrive through private bootstrap, and the

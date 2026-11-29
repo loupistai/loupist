@@ -1189,7 +1189,7 @@ pub(crate) fn since_read(
                 continue;
             }
             let relevant = match event.kind.as_str() {
-                "claim_added" | "claim_ended" | "claim_conflict" => {
+                "claim_added" | "claim_ended" | "claim_reopened" | "claim_conflict" => {
                     event
                         .subject_id
                         .as_deref()
@@ -1263,6 +1263,42 @@ fn since_read_counts_all_scoped_changes_and_keeps_eight_newest() {
     assert_eq!(changes.rows[7].at_ms, 7);
 }
 
+#[cfg(test)]
+#[test]
+fn since_read_counts_a_reopened_claim_of_the_page() {
+    use super::growth::{GrowthEvent, WorldGrowthPublication};
+    let store = crate::store::SqliteStore::open_in_memory().unwrap();
+    let mut connection = store.lock().unwrap();
+    let tx = connection.transaction().unwrap();
+    tx.execute(
+        "INSERT INTO knowledge_asset_pages
+         (loupist_id, asset_id, display_name, entity_id, created_at_ms, revision)
+         VALUES ('owner', 'asset', 'Asset', 'entity', 1, 1)",
+        [],
+    )
+    .unwrap();
+    tx.execute(
+        "INSERT INTO knowledge_asset_moves
+         (move_id, loupist_id, asset_id, to_verdict, fact_date, reason, evidence_json, actor, at_ms)
+         VALUES ('move', 'owner', 'asset', 'unsupported', '2026-03-01', '', '[]', 'user', 4)",
+        [],
+    )
+    .unwrap();
+    for (at, kind) in [(5, "claim_ended"), (6, "claim_reopened")] {
+        let mut event = GrowthEvent::new("owner", "world", at, kind, "processing", "change");
+        event.publication = Some(WorldGrowthPublication {
+            revision_id: "rev".into(),
+            source: None,
+            fact_subject_id: Some("entity".into()),
+        });
+        event.insert(&tx).unwrap();
+    }
+    let changes = since_read(&tx, "owner", "asset").unwrap().unwrap();
+    assert_eq!(changes.counts.get("claim_ended"), Some(&1));
+    assert_eq!(changes.counts.get("claim_reopened"), Some(&1));
+    assert_eq!(changes.rows[0].kind, "claim_reopened");
+}
+
 fn read_since(
     page: &PageRecord,
     reasons: &[JournalRecord],
@@ -1298,6 +1334,17 @@ pub(crate) fn stored_page_view(
     asset: AssetRow,
 ) -> KnowledgeResult<ThinAssetPageView> {
     page_view_at(tx, loupist_id, asset, None, false)
+}
+
+/// The stored page as it stood at the end of `as_of`: the reasons, lines and
+/// moves recorded by then and the read they set.
+pub(crate) fn dated_page_view(
+    tx: &Transaction<'_>,
+    loupist_id: &str,
+    asset: AssetRow,
+    as_of: NaiveDate,
+) -> KnowledgeResult<ThinAssetPageView> {
+    page_view_at(tx, loupist_id, asset, Some(as_of), false)
 }
 
 fn page_view_at(
@@ -1447,16 +1494,23 @@ fn page_view_at(
             })
         })
         .collect::<KnowledgeResult<Vec<_>>>()?;
-    let verdict = as_of
-        .is_none()
-        .then(|| effective_verdict(&page, &reasons))
-        .flatten();
+    // Under a date the read stands where the last move recorded by then set
+    // it, as the page's verdict follows its last move; nothing can be undone.
+    let dated = as_of.map(|_| PageRecord {
+        // Historical pages are read-only. A live revision counts later writes.
+        revision: 0,
+        verdict: history.last().map(|item| item.to),
+        verdict_move_id: history.last().map(|item| item.move_id.clone()),
+        ..page.clone()
+    });
+    let page = dated.as_ref().unwrap_or(&page);
+    let verdict = effective_verdict(page, &reasons);
     let read = verdict.map(|verdict| {
-        let (since, started) = read_since(&page, &reasons, &history);
+        let (since, started) = read_since(page, &reasons, &history);
         let latest_move = history.last().cloned();
         let undo_move_id = latest_move
             .as_ref()
-            .filter(|item| item.actor == "loupist" && !item.undone)
+            .filter(|item| as_of.is_none() && item.actor == "loupist" && !item.undone)
             .map(|item| item.move_id.clone());
         ReadView {
             verdict,

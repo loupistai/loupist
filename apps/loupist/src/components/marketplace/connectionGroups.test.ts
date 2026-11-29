@@ -21,7 +21,7 @@ it("groups providers by key, filings and market data, then the rest, with a coun
   expect(connectionGroups([], entries).map(group => group.id)).toEqual(["keyless", "filings", "more"]);
   expect(connectionGroups([], entries).map(group => group.label)).toEqual(["Works without a key", "Filings and market data", "More providers"]);
   await i18n.changeLanguage("ko");
-  expect(connectionGroups([], entries).map(group => group.label)).toEqual(["키 없이 사용", "공시와 시장 데이터", "추가 제공자"]);
+  expect(connectionGroups([], entries).map(group => group.label)).toEqual(["키 없이 사용", "공시와 시장 데이터", "기타 제공처"]);
 });
 
 it("orders a group by followed markets, featured, then filings, market data and name", () => {

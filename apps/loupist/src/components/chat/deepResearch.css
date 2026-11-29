@@ -1,0 +1,61 @@
+/* Deep research: the composer chip, the running header and the after-turn row. */
+.composer-deep-item-copy { display: grid; gap: calc(var(--gg-space-1) / 2); min-width: 0; }
+.composer-deep-item-copy small { color: var(--gg-color-text-secondary); font-size: var(--gg-text-caption); white-space: normal; }
+
+.composer-deep-toggle-item { display: inline-flex; }
+.composer-deep-toggle {
+  display: inline-flex; align-items: center; gap: var(--gg-space-1);
+  height: var(--gg-space-6); padding: 0 var(--gg-space-2);
+  border: 1px solid var(--gg-color-border-subtle); border-radius: var(--gg-radius-full);
+  background: transparent; color: var(--gg-color-text-secondary);
+  font-size: var(--gg-text-meta); font-weight: var(--gg-weight-regular); cursor: pointer;
+}
+.composer-deep-toggle > svg { inline-size: var(--gg-space-3); block-size: var(--gg-space-3); flex: none; }
+.composer-deep-toggle:hover:not(:disabled) { color: var(--gg-color-text-primary); background: var(--gg-color-bg-hover); border-color: var(--gg-color-border-default); }
+.composer-deep-toggle:disabled { opacity: 0.48; cursor: not-allowed; }
+
+/* `.composer-chip button` is the 18px remove control. This label opens the time-limit menu, so it
+   keeps its own size: one line, the localized name ellipsizes, and the duration stays visible. */
+.composer-deep-chip { flex: 0 1 auto; width: max-content; max-width: 100%; min-width: 0; }
+.composer-deep-chip .composer-deep-label {
+  display: inline-flex; align-items: center; justify-content: flex-start; gap: var(--gg-space-1);
+  flex: 1 1 auto; width: auto; height: auto; min-width: 0; max-width: 100%;
+  border: 0; border-radius: 0; background: transparent; padding: 0; color: inherit; font: inherit; cursor: pointer;
+}
+.composer-deep-chip .composer-deep-label:hover { background: transparent; color: var(--gg-color-text-primary); }
+.composer-deep-chip .composer-deep-label svg { flex: none; }
+.composer-deep-chip .composer-deep-label svg:last-child { inline-size: var(--gg-space-3); block-size: var(--gg-space-3); opacity: 0.7; }
+/* Two-span flex truncation: the localized name ellipsizes while the duration never wraps or clips. */
+.composer-deep-copy { display: inline-flex; align-items: center; flex: 1 1 auto; min-width: 0; }
+.composer-deep-name { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.composer-deep-duration { flex: none; white-space: pre; }
+.composer-deep-chip > button[data-deep-research-remove] { flex: none; }
+
+.deep-research-header { display: grid; gap: var(--gg-space-1); padding: var(--gg-space-2) var(--gg-space-3); border-block-end: 1px solid var(--gg-color-border-subtle); }
+.deep-research-header-row { display: flex; align-items: center; gap: var(--gg-space-2); min-width: 0; }
+.deep-research-header-row > svg { inline-size: var(--gg-space-4); block-size: var(--gg-space-4); flex: none; }
+.deep-research-header-title { font-weight: var(--gg-weight-semibold); }
+.deep-research-header-status { display: inline-flex; flex-wrap: wrap; align-items: center; gap: var(--gg-space-2); min-width: 0; margin-inline-end: auto; }
+.deep-research-header-clock { color: var(--gg-color-text-secondary); font-variant-numeric: tabular-nums; }
+.deep-research-header-waiting { color: var(--gg-color-accent-ink); font-size: var(--gg-text-meta); font-weight: var(--gg-weight-medium); }
+.deep-research-header-meter { block-size: 2px; background: var(--gg-color-border-subtle); border-radius: 1px; overflow: hidden; }
+.deep-research-header-meter > span { display: block; block-size: 100%; background: var(--gg-color-accent); transition: inline-size 1s linear; }
+.deep-research-header[data-over-limit] .deep-research-header-meter > span { background: var(--gg-color-text-secondary); }
+.deep-research-stop[disabled] { opacity: 0.55; }
+.deep-research-header-step { margin: 0; color: var(--gg-color-text-secondary); font-size: var(--gg-text-meta); overflow-wrap: anywhere; }
+/* The plan question's link sits under the question's options. */
+.deep-research-plan-link { justify-self: start; margin-block-start: var(--gg-space-1); }
+
+.deep-research-after { display: grid; gap: var(--gg-space-2); margin-block-start: var(--gg-space-3); }
+.deep-research-after-status { color: var(--gg-color-text-secondary); font-size: var(--gg-text-control); margin: 0; }
+.deep-research-report { display: flex; align-items: center; gap: var(--gg-space-2); padding: var(--gg-space-2) var(--gg-space-3); border: 1px solid var(--gg-color-border-subtle); border-radius: var(--gg-radius-md); }
+.deep-research-report > svg { inline-size: var(--gg-space-4); block-size: var(--gg-space-4); flex: none; }
+.deep-research-report-copy { display: grid; min-width: 0; margin-inline-end: auto; }
+.deep-research-report-kicker { color: var(--gg-color-text-secondary); font-size: var(--gg-text-caption); }
+.deep-research-after-actions { display: flex; flex-wrap: wrap; align-items: center; gap: var(--gg-space-2); }
+.deep-research-continue-detail { opacity: 0.8; font-weight: var(--gg-weight-regular); }
+.deep-research-blocked { color: var(--gg-color-text-secondary); font-size: var(--gg-text-caption); flex-basis: 100%; }
+
+@media (prefers-reduced-motion: reduce) {
+  .deep-research-header-meter > span { transition: none; }
+}

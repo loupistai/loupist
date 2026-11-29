@@ -180,7 +180,7 @@ export function useChatViewModel({
     skillPreferences: snapshot?.effective.skills,
     memoryDefaults: snapshot?.effective.chat,
     configurationReady: selectionReady && Boolean(snapshot) && !configuration.error && !snapshot?.diagnostics.length,
-    configurationError: selectionError ?? configuration.error ?? (snapshot?.diagnostics.length ? i18n.t("app:app.correctTheConfigurationFileInSettingsChat") : snapshot && resolved?.unavailable_reason && resolved.unavailable_reason !== "no_connected_account" && !chosen ? i18n.t("app:app.theConfiguredChatDefaultsAreUnavailableFor") : undefined),
+    configurationError: selectionError ?? configuration.error ?? (snapshot?.diagnostics.length ? i18n.t("app:app.correctTheConfigurationFileInSettingsChat") : snapshot && !model.needsVisibleModels && resolved?.unavailable_reason && resolved.unavailable_reason !== "no_connected_account" && !chosen ? i18n.t("app:app.theConfiguredChatDefaultsAreUnavailableFor") : undefined),
     onModelSelectionChange: changeSelectedModel,
     modelName: chosen ? undefined : resolved?.model?.name,
     modelIsDefault: !chosen && Boolean(resolved?.is_default),

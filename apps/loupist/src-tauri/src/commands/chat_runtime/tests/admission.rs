@@ -1,12 +1,128 @@
 use super::*;
 use crate::{
     commands::tests::{chat, chat_behavior::send_request, profile, seed_profile},
+    domain::{ChatMessageStatus, ChatRetryIntent},
     finance_credentials::{self, test_store, KeychainReadStatus},
     providers::{
         catalog::{ConfiguredModel, ModelCatalog, ModelRunControl, ModelRunControlChoice},
         status::{self, CredentialKind, Trigger},
     },
 };
+
+fn stopped_exchange(fixture: &AdmissionFixture) -> crate::domain::ChatSession {
+    let mut stopped = chat("chat-retry-admission", &fixture.profile.id, 1);
+    let mut question =
+        crate::test_fixtures::chat_message("question", ChatRole::User, "Compare margins");
+    question.as_of = Some("2026-10-01".into());
+    let mut steer =
+        crate::test_fixtures::chat_message("steer", ChatRole::User, "Use annual filings");
+    steer.steer = true;
+    let mut reply =
+        crate::test_fixtures::chat_message("stopped", ChatRole::Assistant, "Gross margin rose.");
+    reply.status = ChatMessageStatus::Aborted;
+    stopped.messages = vec![question, steer, reply];
+    fixture.state.store.create_chat(&stopped).unwrap();
+    stopped
+}
+
+fn retry_request(
+    fixture: &AdmissionFixture,
+    chat: &crate::domain::ChatSession,
+    model: &str,
+) -> crate::commands::types::InteractiveChatSendRequest {
+    let mut turn = fixture.request("retry-atomic", &chat.id, model);
+    turn.prompt.clone_from(&chat.messages[0].content);
+    turn.as_of.clone_from(&chat.messages[0].as_of);
+    crate::commands::types::InteractiveChatSendRequest {
+        turn,
+        replace_last_exchange: Some(ChatRetryIntent {
+            user_message_id: "question".into(),
+            assistant_message_id: "stopped".into(),
+        }),
+    }
+}
+
+#[test]
+fn refused_retry_and_stale_pair_leave_the_saved_exchange_intact() {
+    let fixture = AdmissionFixture::new();
+    let stopped = stopped_exchange(&fixture);
+    let request = retry_request(&fixture, &stopped, "missing-model");
+    let refuse = |request| {
+        assert!(setup::admit_chat_turn(
+            request,
+            ChatEventSink::new(|_| panic!("a refused retry emitted an event")),
+            &fixture.state,
+            None,
+        )
+        .is_err());
+        assert_eq!(
+            fixture.state.store.get_chat(&stopped.id).unwrap().unwrap(),
+            stopped
+        );
+    };
+    refuse(request);
+    fixture.connect(&[("openai-codex", Some("fixture"))]);
+    let mut stale = retry_request(&fixture, &stopped, "openai-codex/fixture");
+    stale
+        .replace_last_exchange
+        .as_mut()
+        .unwrap()
+        .assistant_message_id = "an-old-answer".into();
+    refuse(stale);
+}
+
+#[test]
+fn retry_started_acknowledges_the_atomic_replacement_in_sqlite() {
+    let fixture = AdmissionFixture::new();
+    fixture.connect(&[("openai-codex", Some("fixture"))]);
+    let stopped = stopped_exchange(&fixture);
+    let request = retry_request(&fixture, &stopped, "openai-codex/fixture");
+    let store = fixture.state.store.clone();
+    let chat_id = stopped.id.clone();
+    let old = stopped.messages.clone();
+    let started = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let observed = started.clone();
+    let sink = ChatEventSink::new(move |event| {
+        if matches!(event, ChatStreamEvent::Started { .. }) {
+            let saved = store.get_chat(&chat_id).unwrap().unwrap();
+            let [steer, replacement] = saved.messages.as_slice() else {
+                panic!("the saved exchange must be replaced at admission");
+            };
+            assert_eq!(steer, &old[1]);
+            assert_eq!(replacement.role, ChatRole::User);
+            assert_ne!(replacement.id, old[0].id);
+            assert_eq!(replacement.content, old[0].content);
+            assert_eq!(replacement.as_of, old[0].as_of);
+            observed.store(true, std::sync::atomic::Ordering::SeqCst);
+        }
+        Ok(())
+    });
+    let admission = setup::admit_chat_turn(request, sink, &fixture.state, None).unwrap();
+    assert!(matches!(admission, ControlFlow::Continue(_)));
+    assert!(started.load(std::sync::atomic::Ordering::SeqCst));
+}
+
+#[test]
+fn interactive_send_keeps_the_flat_strict_wire_with_an_optional_retry() {
+    use crate::commands::types::InteractiveChatSendRequest;
+    let mut wire = json!({
+        "run_id": "chat-wire", "loupist_id": "loupist-wire", "thread_id": "thread-wire",
+        "prompt": "Compare margins", "use_memory": true, "update_memory": true,
+        "model_profile_id": "", "thinking_level": "", "run_options": {}, "attachments": [],
+    });
+    let send = serde_json::from_value::<InteractiveChatSendRequest>(wire.clone()).unwrap();
+    assert!(send.replace_last_exchange.is_none());
+    wire["replace_last_exchange"] =
+        json!({"user_message_id": "question", "assistant_message_id": "stopped"});
+    let send = serde_json::from_value::<InteractiveChatSendRequest>(wire.clone()).unwrap();
+    assert_eq!(send.turn.prompt, "Compare margins");
+    assert_eq!(
+        send.replace_last_exchange.unwrap().assistant_message_id,
+        "stopped"
+    );
+    wire["unexpected"] = json!(true);
+    assert!(serde_json::from_value::<InteractiveChatSendRequest>(wire).is_err());
+}
 
 struct AdmissionFixture {
     root: tempfile::TempDir,

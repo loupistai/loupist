@@ -57,6 +57,23 @@ it("never lets the renderer choose the acknowledged notice version", async () =>
   expect(invoke).toHaveBeenLastCalledWith("notice_acknowledge", undefined);
 });
 
+it("carries offline intent when following or checking an asset from the native bridge", async () => {
+  const online = vi.spyOn(navigator, "onLine", "get").mockReturnValue(false);
+  try {
+    const bridge = createLoupistBridge();
+    const asset = { loupistId: "a", assetId: "ast_0123456789abcdef" };
+    await bridge.assetFollow(asset);
+    expect(invoke).toHaveBeenLastCalledWith("asset_follow", { request: { ...asset, storedOnly: true } });
+    await bridge.assetPriceCheck(asset);
+    expect(invoke).toHaveBeenLastCalledWith("asset_price_check", { request: { ...asset, storedOnly: true } });
+    const name = { loupistId: "a", name: "NVIDIA", reference: { ticker: "NVDA", exchange: "US" } };
+    await bridge.assetFollowName(name);
+    expect(invoke).toHaveBeenLastCalledWith("asset_follow_name", { request: { ...name, storedOnly: true } });
+  } finally {
+    online.mockRestore();
+  }
+});
+
 it("passes Track daily as a typed scheduled preset", async () => {
   const bridge = createLoupistBridge();
   const request = { loupistId: "a", preset: "asset-daily", subjects: [{ asset: "ast_123" }] } as const;

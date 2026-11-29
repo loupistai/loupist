@@ -21,6 +21,8 @@ export function learnBlock(catalog: ModelCatalog | null | undefined, memory: { u
 type LearnRequests = { block: LearnBlock; ask: (text: string) => void };
 const LearnRequestContext = createContext<LearnRequests | null>(null);
 export const LearnRequestProvider = LearnRequestContext.Provider;
+/** The app's Learn requests: Bot's block reason and the request to send it; null where no app provides them. */
+export const useLearnRequests = () => useContext(LearnRequestContext);
 
 /**
  * "Learn about this" (World inspector) and "Keep this page current" (a Lens subject page):

@@ -64,19 +64,20 @@ describe("ArtifactContent", () => {
     expect(await screen.findByRole("button", { name: "Copied" })).toBeVisible();
     expect(writeText).toHaveBeenLastCalledWith("# Research note\n\nSaved findings.");
   });
-  it("pages and copies native chart rows without asking the agent, resets on a revision, and selects a compact reference", async () => {
+  it("pages chart data but copies all rows and resets the view on a new revision", async () => {
     const user = userEvent.setup();
     const onAsk = vi.fn();
     const writeText = vi.spyOn(navigator.clipboard, "writeText").mockResolvedValue();
-    const view = { ...chartView, chart_dataset: { ...chartDataset, rows: Array.from({ length: 60 }, (_, i) => [`2026-08-${i + 1}`, i]) } };
+    const rows = Array.from({ length: 60 }, (_, i) => [new Date(Date.UTC(2026, 7, i + 1)).toISOString().slice(0, 10), i]);
+    const view = { ...chartView, chart_dataset: { ...chartDataset, rows } };
     const { rerender } = render(<ArtifactContent view={view} theme="light" onAsk={onAsk} />);
     await user.click(screen.getByRole("tab", { name: "Data" }));
     expect(within(screen.getByRole("table")).getAllByRole("row")).toHaveLength(26);
     await user.click(screen.getByRole("button", { name: "Next data rows" }));
     expect(screen.getByText("26–50 of 60")).toBeVisible();
-    await user.click(screen.getByRole("button", { name: "Copy rows" }));
-    expect(writeText.mock.calls[0]?.[0]).toContain("2026-08-26\t25");
-    expect(writeText.mock.calls[0]?.[0]).not.toContain("2026-08-1\t0");
+    await user.click(screen.getByRole("button", { name: "Copy all rows" }));
+    expect(writeText).toHaveBeenCalledExactlyOnceWith(["Date\tClose", ...rows.map(row => row.join("\t"))].join("\n"));
+    expect(screen.getByText("26–50 of 60")).toBeVisible();
     expect(onAsk).not.toHaveBeenCalled();
     await user.click(screen.getByRole("button", { name: "Ask about this" }));
     expect(onAsk).toHaveBeenCalledWith({ artifact_id: "artifact-1", revision: 1, kind: "chart", title: "KOSPI chart", digest: "b".repeat(64) });

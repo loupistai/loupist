@@ -23,6 +23,7 @@
 .page-section-tools .message-sources .source-row-static > span:last-child { display: grid; min-width: 0; }
 /* Forget stops competing: quiet, and shown only on the section a person is on (and on keyboard focus). */
 .page-section-tools .page-forget { margin-inline-start: auto; color: var(--gg-color-text-tertiary); font-weight: var(--gg-weight-regular); font-size: var(--gg-text-meta); opacity: 0; }
+.page-section-tools .page-forget + .page-forget { margin-inline-start: 0; }
 .page-section:is(:hover, :focus-within) .page-forget, .page-forget:focus-visible { opacity: 1; }
 .page-section [data-streamdown="paragraph"] { margin-block: 0 var(--gg-space-2); line-height: 1.75; }
 .page-section p { margin: 0; }
@@ -67,3 +68,7 @@ button.page-chip:hover { border-color: var(--gg-color-border-strong); color: var
 .learned-actions { display: flex; flex: none; gap: var(--gg-space-1); }
 .learned-card li[data-forgotten] strong { text-decoration: line-through; color: var(--gg-color-text-tertiary); }
 .learned-error { margin: 0; color: var(--gg-color-negative); font-size: var(--gg-text-meta); }
+
+.section-conflict { display: grid; gap: var(--gg-space-3); min-width: 0; padding: var(--gg-space-3); border: 1px solid var(--gg-color-border-subtle); border-radius: var(--gg-radius-md); background: var(--gg-color-bg-sunken); }
+.section-conflict pre { white-space: pre-wrap; overflow-wrap: anywhere; margin: var(--gg-space-1) 0; }
+.section-conflict-actions { display: flex; flex-wrap: wrap; gap: var(--gg-space-2); margin-top: var(--gg-space-2); }

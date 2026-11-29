@@ -11,6 +11,7 @@ import { TriggerCard } from "./TriggerCard";
 import { LearningProgramCard } from "./LearningProgramCard";
 import { BotScheduleTasks } from "./BotScheduleTasks";
 import { useChatExecution } from "./ChatExecutionContext";
+import { isLearningHandoffQuestion } from "../../chat/learningHandoff";
 
 const t = i18n.getFixedT(null, "chat");
 
@@ -37,7 +38,7 @@ export function MessageSchedules({ receipts, onChangeDraft }: {
   return <div className="message-schedules" aria-label={t("messageSchedules.scheduledTasks")}>
     {receipts.map((receipt) => "question" in receipt ? <article className="message-schedule" key={receipt.task_id}>
       <button type="button" className="message-schedule-open" disabled={!onOpen} onClick={() => onOpen?.(receipt.task_id)}>
-        <strong>{receipt.title}</strong><span>{t("messageSchedules.needsTime")}</span><ChevronRightIcon aria-hidden="true" />
+        <strong>{isLearningHandoffQuestion(receipt) ? t("learningHandoff.title") : receipt.title}</strong><span>{t("messageSchedules.needsTime")}</span><ChevronRightIcon aria-hidden="true" />
       </button></article> : scope?.surface === "bot"
       ? <BotTaskCard key={receipt.task_id} receipt={receipt} onChangeDraft={onChangeDraft} onChanged={refresh} task={currentTask(receipt.task_id)} onOpen={onOpen} />
       : receipt.action === "created" && receipt.awaiting_confirmation
@@ -209,7 +210,6 @@ function ProposalCard({ receipt, onOpen, awaiting, onChanged, onChangeDraft, dec
   }
   return <ScheduleCard receipt={receipt} onOpen={onOpen} status={t("messageSchedules.awaiting")}>
     {(receipt.report || receipt.terms) && <WatchTerms receipt={receipt} />}
-    <p className="message-schedule-spending">{i18n.t("briefings:schedule.spending")}</p>
     {scope ? <div className="message-schedule-actions">
       <Button type="button" size="sm" disabled={busy} onClick={() => void act("confirm")}>{t("messageSchedules.turnOn")}</Button>
       {onChangeDraft && <Button type="button" size="sm" variant="ghost" disabled={busy} onClick={() => onChangeDraft(i18n.t("briefings:schedule.changePrompt", { title: receipt.title }))}>{i18n.t("briefings:schedule.changeAsk")}</Button>}

@@ -8,6 +8,7 @@
 mod bridge;
 pub(crate) mod hints;
 mod index;
+pub(in crate::knowledge) use index::discard_text_index;
 mod job;
 pub(super) mod ontology;
 mod pipeline;
@@ -127,3 +128,6 @@ pub(crate) fn query_world(
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+pub(crate) use tests::jobs::repeat_filed_fact;

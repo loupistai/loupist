@@ -70,17 +70,17 @@ describe("WorkspaceTabBar", () => {
     expect(screen.getByRole("tab", { name: "First page" })).toHaveFocus();
     await user.keyboard("{Delete}");
     // Evidence is a fixed tab: it takes focus and cannot be closed.
-    const evidence = screen.getByRole("tab", { name: "Evidence" });
+    const evidence = screen.getByRole("tab", { name: "Sources" });
     expect(evidence).toHaveFocus();
     await user.keyboard("{Delete}");
     expect(evidence).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Close Evidence tab" })).toBeNull();
   });
 
-  it("puts Evidence and Work first and marks a tab that received content instead of switching to it", () => {
+  it("puts Sources and Charts & files first and marks a tab that received content instead of switching to it", () => {
     render(<WorkspaceTabBar session={{ tabs, active_tab_id: "one", badges: ["two"] }} activeTab={tabs[0]} menuOpen={false}
       onMenuOpenChange={vi.fn()} onSelectTab={vi.fn()} onCloseTab={vi.fn()} onNewBrowser={vi.fn()} />);
-    expect(screen.getAllByRole("tab").map((tab) => tab.textContent)).toEqual(["Evidence", "Work", "First page", "Second pageNew in Second page"]);
+    expect(screen.getAllByRole("tab").map((tab) => tab.textContent)).toEqual(["Sources", "Charts & files", "First page", "Second pageNew in Second page"]);
     expect(screen.getByRole("tab", { name: "First page" })).toHaveAttribute("aria-selected", "true");
     expect(document.querySelectorAll(".workspace-tab-badge")).toHaveLength(1);
   });

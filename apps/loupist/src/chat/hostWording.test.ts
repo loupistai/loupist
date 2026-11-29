@@ -32,7 +32,8 @@ describe("text the renderer chooses around host steps", () => {
       source: { kind: "connector", name: "Web Research" }, target: "Web Research · Samsung results", startedAtMs: 0, finishedAtMs: 1, href: null } as const;
     const message = { id: "m", role: "assistant", status: "complete", content: "", created_at: "2026-11-17T00:00:00Z",
       progress: { startedAtMs: 0, finishedAtMs: 1, items: [step] } } as unknown as ChatMessage;
-    expect(activityTurn(message).groups[0]!.steps[0]!.target).toBe("웹 리서치 · Samsung results");
+    // The connection is named once, by its display name; the host's copy of it at the head of the target is not repeated.
+    expect(activityTurn(message).trail.runs[0]!.groups[0]!.steps[0]!.description).toMatchObject({ verb: "웹 검색함", source: "웹 리서치", object: "Samsung results" });
     expect(railData({ messages: [message], chatId: "c", language: "ko" }).using.map((item) => item.label)).toEqual(["웹 리서치"]);
     // The live line and a step link take the catalog's words, not the host's English.
     expect(actionLabel({ ...step, toolName: "asset_page_read", status: "running", action: "Read the asset page" })).not.toMatch(/[A-Za-z]{3}/u);

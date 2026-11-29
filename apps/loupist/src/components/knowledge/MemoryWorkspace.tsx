@@ -4,6 +4,7 @@ import type { GraphCamera, LoupistSummary, LoupistBridge, KnowledgeLocation, Kno
 import type { KnowledgeNavigation } from "../../knowledge/location";
 import type { MapCatalog } from "../../app/useMapCatalog";
 import { Button } from "../ui/button";
+import { Spinner } from "../ui/spinner";
 import { MapView } from "../map/MapView";
 import { AddSourceDialog } from "./SourceWorkspace";
 export type MemoryWorkspaceProps = {
@@ -41,8 +42,8 @@ export function MemoryWorkspace({ bridge, loupist, active = true, mapVisit, navi
   // eslint-disable-next-line react-hooks/exhaustive-deps -- `resolvedMap` is rebuilt each render; its record and revision are what the patch compares.
   }, [active, current, location, resolvedMap.recordId, resolvedMap.revisionId, onPatch]);
   return <section className="memory-workspace map-workspace" aria-label={t("map.title")}>
-    {error ? <div role="alert">{error}<Button variant="outline" onClick={changed}>{t("map.retry")}</Button></div> : null}
-    {!current && !error ? <p role="status">{t("map.loading")}</p> : null}
+    {error ? <div className="memory-workspace-state" role="alert">{error}<Button variant="outline" onClick={changed}>{t("map.retry")}</Button></div> : null}
+    {!current && !error ? <p className="memory-workspace-state memory-loading-inline" role="status"><Spinner aria-hidden="true" role={undefined} />{t("map.loading")}</p> : null}
     {current ? <MapView key={mapVisit?.key} initialAnchor={mapVisit?.anchor} onOpenChat={onOpenChat} bridge={bridge} catalog={current} worldProcessing={processing} location={resolvedMap} readerLocation={["source", "note"].includes(location.surface) ? location : undefined} active={active} refreshKey={refreshKey} onPatch={onPatch} onReaderPatch={onPatch} onOpen={onOpen} onBack={navigation.past.length ? onBack : undefined} onAsk={onAsk} onAskInChat={onAskInChat} onAddSource={() => setAdding(true)} onChanged={changed} onManageProcessing={onManageProcessing} onManageProviders={onManageProviders} onUseRecommendedModel={onUseRecommendedModel} onOpenLink={onOpenLink} onExplainDisagreement={onExplainDisagreement} onCorrectClaim={onCorrectClaim} /> : null}
     <AddSourceDialog key={loupist.id} bridge={bridge} loupistId={loupist.id} open={adding} onOpenChange={setAdding} onSaved={next => { setAdding(false); changed(); onOpen(next); }} />
   </section>;

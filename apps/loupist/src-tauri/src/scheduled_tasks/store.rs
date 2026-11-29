@@ -1394,10 +1394,10 @@ impl SqliteStore {
             RunAllowance::Held(hold) => {
                 if !manual {
                     snapshot.hold = Some(hold.clone());
-                    if matches!(snapshot.schedule, Schedule::Once { .. }) {
-                        snapshot.status = TaskStatus::Completed;
-                        snapshot.next_run_at_ms = None;
-                    } else {
+                    // A one-time task has no later slot. It stays active and
+                    // due until this pre-admission hold clears, then one claim
+                    // admits it. A run that already started is unchanged.
+                    if !matches!(snapshot.schedule, Schedule::Once { .. }) {
                         snapshot.next_run_at_ms = next_run_after(&snapshot.schedule, now)?;
                     }
                     let revision = snapshot.revision;
@@ -1911,8 +1911,10 @@ fn claim_in<T>(
     update_task(connection, &mut task, snapshot.revision)?;
     connection.execute("INSERT INTO scheduled_task_runs(id,task_id,loupist_id,task_revision,thread_id,run_id,status,scheduled_for_ms,started_at_ms,finished_at_ms,data_json,task_snapshot_json) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,NULL,?10,?11)",
         params![run.id,run.task_id,run.loupist_id,run.task_revision as i64,run.thread_id,run.run_id,run.status.as_str(),run.scheduled_for_ms,run.started_at_ms,serde_json::to_string(&run)?,snapshot_json])?;
+    // The cap stays. An unread inbox report outranks quiet history; the
+    // rank is the inbox predicate plus the stored read time.
     let released = connection
-        .prepare("DELETE FROM scheduled_task_runs WHERE task_id=?1 AND id NOT IN (SELECT id FROM scheduled_task_runs WHERE task_id=?1 ORDER BY (status='running') DESC,started_at_ms DESC,rowid DESC LIMIT ?2) RETURNING thread_id")?
+        .prepare(&format!("DELETE FROM scheduled_task_runs WHERE task_id=?1 AND id NOT IN (SELECT id FROM scheduled_task_runs WHERE task_id=?1 ORDER BY (status='running') DESC,(status<>'running' AND json_extract(data_json,'$.read_at_ms') IS NULL AND {INBOX_VISIBLE}) DESC,started_at_ms DESC,rowid DESC LIMIT ?2) RETURNING thread_id"))?
         .query_map(params![id, MAX_RUN_HISTORY as i64], |row| {
             row.get::<_, Option<String>>(0)
         })?
@@ -2111,13 +2113,24 @@ fn finish_run(
             )?.query_map(params![task.id, super::USER_STOPPED, super::APP_QUIT, super::LEGACY_INTERRUPTED, neutral_json], |row| row.get::<_, String>(0))?
                 .collect::<Result<Vec<_>, _>>()?
                 .into_iter().take_while(|status| status != "succeeded").count();
+            // Keep a distinct, already-scheduled occurrence. The terminal
+            // reason alone cannot prove the finished slot is safe to replay.
+            let keep_successor = matches!(
+                (status, run.error.as_deref()),
+                (
+                    RunStatus::Interrupted,
+                    Some(super::APP_QUIT | super::UNEXPECTED_INTERRUPTION)
+                ) | (RunStatus::Failed, Some(super::UNREACHABLE))
+            ) && task
+                .next_run_at_ms
+                .is_some_and(|next| next > run.started_at_ms.max(run.scheduled_for_ms));
             if account_required
                 || (failures >= 3 && !neutral_failure)
                 || run.error.as_deref().is_some_and(requires_setup)
             {
                 task.status = TaskStatus::Paused;
                 task.next_run_at_ms = None;
-            } else {
+            } else if !keep_successor {
                 task.next_run_at_ms = if run.trigger.is_some() {
                     next_trigger_slot(&task, now)?
                 } else {

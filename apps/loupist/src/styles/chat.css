@@ -98,11 +98,8 @@
 /* A turn reads down the column in the order it happened: notes, one ledger, cards, questions, then the answer. */
 .message.assistant > [data-turn-item] + [data-turn-item] { margin-top: var(--gg-space-3); }
 .turn-block > :is(.chat-artifact-block, .grid-card) { margin-top: 0; }
-/* A note is the answer's own text, one step back; it eases there in place when a tool call follows. */
-.message.assistant .message-content { transition: color var(--gg-motion-settle) var(--gg-ease-out); }
+/* A note is the answer's own text, one step back. The colour changes at once, as the step that follows it arrives: nothing in a running reply animates colour. */
 .message-content.message-narration { color: var(--gg-color-text-secondary); }
-.chat-work-sources { display: grid; gap: var(--gg-space-1); list-style: none; margin: 0; padding: 0; }
-.chat-work-sources button { text-align: start; font: inherit; color: var(--gg-color-accent); overflow-wrap: anywhere; }
 /* The empty Chat's landing: the Loupist's morning message, written like an answer. No cards, no section labels. */
 .morning-message { color: var(--gg-color-text-primary); font-size: var(--gg-text-reading); line-height: var(--gg-leading-reading); }
 .morning-lead { margin: 0 0 var(--gg-space-2); }
@@ -642,15 +639,6 @@ svg foreignObject .katex:has(> math) {
   color: var(--gg-color-text-tertiary);
   font-size: var(--gg-text-meta);
   white-space: nowrap;
-}
-
-.chat-plan-steps {
-  min-width: 0;
-  display: grid;
-  gap: 2px;
-  margin-left: var(--gg-space-2);
-  padding-left: var(--gg-space-4);
-  border-left: 1px solid var(--gg-color-border-subtle);
 }
 
 .chat-progress-copy {
@@ -1208,7 +1196,7 @@ button.chat-progress-names:hover { text-decoration: underline; }
 
 .message-attachment > button:hover {
   color: var(--gg-color-text-primary);
-  background: var(--gg-color-text-secondary);
+  background: var(--gg-color-bg-hover);
 }
 
 .message-attachment > button svg {
@@ -1244,11 +1232,6 @@ button.chat-progress-names:hover { text-decoration: underline; }
 .chat-command-line { margin: 0; color: var(--gg-color-text-secondary); font-size: var(--gg-text-caption); }
 .chat-command-line code, .chat-command pre { font: var(--gg-space-3)/1.6 var(--gg-font-mono); }
 .chat-command pre { min-width: 0; max-height: 240px; margin: 0; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; color: var(--gg-color-text-secondary); }
-.chat-progress-memory { min-width: 0; color: var(--gg-color-text-secondary); font-size: var(--gg-text-caption); }
-.chat-progress-memory summary { cursor: pointer; }
-.chat-progress-memory ul { display: grid; gap: 10px; max-height: 240px; overflow: auto; margin: var(--gg-space-2) 0 0; padding-left: 18px; }
-.chat-progress-memory strong { color: var(--gg-color-text-secondary); font-weight: var(--gg-weight-medium); }
-.chat-progress-memory p { margin: var(--gg-space-1) 0 0; white-space: pre-wrap; overflow-wrap: anywhere; }
 .chat-tool-output { margin-left: 23px; display: grid; gap: 10px; }
 .chat-tool-output pre { min-width: 0; max-height: 280px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; padding: var(--gg-space-3); border-radius: var(--gg-radius-xs); background: var(--gg-color-bg-sunken); font: 11px/1.65 var(--gg-font-mono); }
 .chat-tool-output summary { cursor: pointer; color: var(--gg-color-text-secondary); font-size: var(--gg-text-caption); }
@@ -1268,13 +1251,11 @@ button.chat-progress-names:hover { text-decoration: underline; }
 @keyframes turn-rise-in { from { opacity: 0; transform: translateY(var(--gg-shift-enter)); } }
 @keyframes turn-tick-in { from { opacity: 0; transform: translateY(var(--gg-shift-tick)); } }
 @keyframes turn-tick-out { to { opacity: 0; transform: translateY(calc(-1 * var(--gg-shift-tick))); } }
-@keyframes turn-sheen { 0% { background-position: 100% 0; } 58%, 100% { background-position: 0% 0; } }
 /* Reduced motion: every entrance appears, the replaced line swaps, and the label stands still in the primary colour. */
 @media (prefers-reduced-motion: reduce) {
   .turn-ledger-chevron { transition: none; }
-  .turn-live[data-sheen] .turn-live-label { animation: none; background: none; color: var(--gg-color-text-primary); }
   .turn-tick-out { display: none; }
-  :is(.turn-live, .turn-ledger-chips)[data-leaving] { display: none; }
+  .turn-live[data-leaving] { display: none; }
   /* A leaving card is hidden at once but keeps its room until it is removed, inside the turn's held height. */
   .turn-block[data-leaving] { visibility: hidden; }
 }
@@ -1293,9 +1274,6 @@ div.message-action-bar > .message-actions { margin-top: 0; }
 .turn-footer > :is(.turn-live, div.message-action-bar) { grid-area: 1 / 1; min-width: 0; }
 .turn-footer > .chat-guiding { grid-area: 2 / 1; }
 .turn-footer > div.message-action-bar { margin-top: 0; }
-.turn-footer[data-state="saving"] { row-gap: var(--gg-space-2); }
-.turn-footer[data-state="saving"] > div.message-action-bar { grid-area: 2 / 1; }
-.turn-live[data-kind="saving"] { white-space: normal; }
 .turn-live[data-kind="saving"] a { text-decoration: underline; }
 .turn-live-skip { flex: none; min-height: var(--gg-size-control-sm); padding: 0 10px; border: 1px solid var(--gg-color-border-default); border-radius: var(--gg-radius-xs); background: transparent; color: var(--gg-color-text-primary); font: inherit; cursor: pointer; }
 .turn-live-skip:hover:not(:disabled) { background: var(--gg-color-bg-hover); }
@@ -1324,15 +1302,6 @@ div.message-action-bar > .message-actions { margin-top: 0; }
 .turn-live-more { flex: none; height: 18px; padding: 0 6px; border: 1px solid var(--gg-color-border-subtle); border-radius: var(--gg-radius-full); color: var(--gg-color-text-tertiary); font-size: var(--gg-text-caption); line-height: 16px; font-variant-numeric: tabular-nums; }
 .turn-live-clock { flex: none; color: var(--gg-color-text-tertiary); font-size: var(--gg-text-meta); font-variant-numeric: tabular-nums; }
 .turn-live-clock::before { content: "·"; margin-inline-end: var(--gg-space-2); }
-/* The one loop in a turn: a sheen passes over the label, then rests (1.4 s sweep, 1 s rest). Its lowest point is the resting colour. */
-.turn-live[data-sheen] .turn-live-label {
-  background: linear-gradient(100deg, var(--gg-color-text-secondary) 0 38%, var(--gg-color-text-primary) 50%, var(--gg-color-text-secondary) 62% 100%);
-  background-size: 300% 100%;
-  -webkit-background-clip: text;
-  background-clip: text;
-  color: transparent;
-  animation: turn-sheen var(--gg-motion-sheen) linear infinite;
-}
 /* The optimistic shell fades in under the question, a moment after it. */
 .message.assistant[data-entering] { animation: turn-fade-in var(--gg-motion-normal) var(--gg-ease-out) var(--gg-motion-fast) both; }
 .message.user[data-entering] { animation: turn-rise-in var(--gg-motion-normal) var(--gg-ease-out) both; }
@@ -1340,7 +1309,7 @@ div.message-action-bar > .message-actions { margin-top: 0; }
 /* A line of text replaced in place: the old one leaves upward as the new one rises in. */
 .turn-tick { display: inline-grid; min-width: 0; }
 .turn-tick > * { grid-area: 1 / 1; min-width: 0; }
-.turn-tick-in[data-replaced] { animation: turn-tick-in var(--gg-motion-normal) var(--gg-ease-out) 60ms both; }
+.turn-tick-in[data-replaced] { animation: turn-tick-in var(--gg-motion-normal) var(--gg-ease-out) var(--gg-motion-tick-delay) both; }
 .turn-tick-out { pointer-events: none; animation: turn-tick-out var(--gg-motion-fast) var(--gg-ease-in) both; }
 
 /* The ledger: one line per turn. What was gathered while it ran; a receipt once it settles; the disclosure for every step. */
@@ -1348,25 +1317,43 @@ div.message-action-bar > .message-actions { margin-top: 0; }
 .turn-ledger-chevron { flex: none; width: var(--gg-space-3); height: var(--gg-space-3); transition: transform var(--gg-motion-fast) var(--gg-ease-out); }
 .turn-ledger-toggle[aria-expanded="true"] .turn-ledger-chevron { transform: rotate(90deg); }
 .turn-ledger-text { flex: 0 1 auto; font-variant-numeric: tabular-nums; }
-/* A failed attempt that was retried is a fact, not an alarm: never red. */
-.turn-ledger-failed { color: var(--gg-color-text-secondary); }
-.turn-ledger-chips { display: inline-flex; align-items: center; gap: var(--gg-space-1); min-width: 0; overflow: hidden; }
-.turn-ledger-chips[data-leaving] { animation: turn-fade-out var(--gg-motion-fast) var(--gg-ease-in) both; }
-.turn-ledger-chip { flex: none; display: inline-flex; align-items: center; gap: var(--gg-space-1); height: 20px; max-width: 150px; padding: 0 6px 0 var(--gg-space-1); border-radius: var(--gg-radius-xs); background: var(--gg-color-bg-hover); color: var(--gg-color-text-secondary); font-size: var(--gg-text-caption); line-height: 20px; }
-.turn-ledger-toggle:hover .turn-ledger-chip { background: var(--gg-color-bg-selected); }
-.turn-ledger-chip > svg, .turn-ledger-chip .source-favicon { flex: none; width: 12px; height: 12px; color: var(--gg-color-text-tertiary); }
-.turn-ledger-chip-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.turn-ledger-chip-count { color: var(--gg-color-text-tertiary); font-variant-numeric: tabular-nums; }
-.turn-ledger-more { flex: none; color: var(--gg-color-text-tertiary); font-size: var(--gg-text-caption); font-variant-numeric: tabular-nums; }
-/* The first five chips show and the rest are counted; three in a turn narrower than 560 px. Chips never reorder or scroll. */
-.turn-ledger-chip:nth-child(n + 6) { display: none; }
-.turn-ledger-more[data-k="3"] { display: none; }
-/* token-exception: breakpoint; vars unsupported in query conditions */
-@container turn (max-width: 560px) {
-  .turn-ledger-chip:nth-child(n + 4) { display: none; }
-  .turn-ledger-more[data-k="3"] { display: inline; }
-  .turn-ledger-more[data-k="5"] { display: none; }
-}
+/* The collapsed line wraps at narrow widths; it is never cut. */
+.turn-ledger-toggle { align-items: flex-start; }
+.turn-ledger-toggle .turn-ledger-chevron { margin-top: 5px; }
+.turn-ledger-text.chat-progress-heading { overflow: visible; white-space: normal; text-overflow: clip; overflow-wrap: anywhere; }
+
+/* The step trail: steps by kind, each group a nested disclosure (docs/ui/chat-answer.md#the-step-trail). */
+.trail-groups { min-width: 0; display: grid; gap: 2px; }
+.trail-group, .trail-run { min-width: 0; }
+.trail-fold { max-width: 100%; min-height: var(--gg-size-control-sm); display: inline-flex; align-items: flex-start; gap: var(--gg-space-2); margin-left: -2px; padding: 3px var(--gg-space-2) 3px 2px; border: 0; border-radius: var(--gg-radius-xs); background: transparent; color: var(--gg-color-text-secondary); font: inherit; text-align: left; cursor: pointer; }
+.trail-fold:hover { color: var(--gg-color-text-primary); background: var(--gg-color-bg-hover); }
+.trail-fold-chevron { flex: none; width: var(--gg-space-3); height: var(--gg-space-3); margin-top: 3px; transition: transform var(--gg-motion-fast) var(--gg-ease-out); }
+.trail-fold[aria-expanded="true"] .trail-fold-chevron { transform: rotate(90deg); }
+.trail-fold-label { min-width: 0; overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
+.trail-fold .chat-progress-node { flex: none; margin-top: 1px; }
+.trail-fold-now { flex: none; color: var(--gg-color-text-primary); }
+.trail-fold-now::before { content: "· "; color: var(--gg-color-text-tertiary); }
+.trail-group[data-running] > .trail-fold .trail-fold-label { color: var(--gg-color-text-primary); }
+.trail-run > .trail-fold .trail-fold-label { color: var(--gg-color-text-primary); }
+.trail-group-items, .trail-run-items { min-width: 0; display: grid; gap: 2px; margin: 2px 0 var(--gg-space-1) 7px; padding-left: var(--gg-space-4); border-left: 1px solid var(--gg-color-border-subtle); }
+.trail-group-items[hidden], .trail-run-items[hidden], .trail-row[hidden] { display: none; }
+.trail-group[data-single] { padding-left: calc(var(--gg-space-3) + var(--gg-space-2)); }
+.trail-group[data-single] > .trail-row { min-height: var(--gg-size-control-sm); padding: 3px 0; }
+/* One anatomy for every kind: glyph, verb, object, quiet detail, state. A row wraps; nothing is cut. */
+.trail-row { align-items: start; }
+.trail-row .chat-progress-node { margin-top: 2px; }
+.trail-row .chat-progress-node .source-favicon { width: 13px; height: 13px; }
+.trail-row .chat-progress-target { overflow: visible; white-space: normal; text-overflow: clip; overflow-wrap: anywhere; color: var(--gg-color-text-primary); }
+.trail-row[data-progress-status="succeeded"] .chat-progress-target { color: var(--gg-color-text-primary); }
+.trail-row-detail { min-width: 0; color: var(--gg-color-text-tertiary); overflow-wrap: anywhere; }
+.trail-row .chat-progress-action[data-quiet] { order: 9; color: var(--gg-color-text-tertiary); }
+.trail-row-children { grid-column: 2 / -1; margin: 0; padding: 0; list-style: none; color: var(--gg-color-text-tertiary); }
+.trail-show-all { justify-self: start; min-height: var(--gg-size-control-sm); padding: 0 var(--gg-space-2); border: 0; border-radius: var(--gg-radius-xs); background: transparent; color: var(--gg-color-text-secondary); font: inherit; text-decoration: underline; text-underline-offset: 3px; cursor: pointer; }
+.trail-show-all:hover { color: var(--gg-color-text-primary); }
+.trail-bare { margin: 0; padding: 3px 0; color: var(--gg-color-text-tertiary); }
+.trail-consulted { display: grid; gap: var(--gg-space-2); margin: 0; padding: 0; list-style: none; }
+.trail-consulted strong { color: var(--gg-color-text-primary); font-weight: 500; }
+.trail-consulted p { margin: 2px 0 0; overflow-wrap: anywhere; }
 .message.assistant { container: turn / inline-size; }
 /* A running row is in the primary colour; a failed or stopped step says so in words, not in red. */
 .chat-progress-duration { color: var(--gg-color-text-tertiary); font-variant-numeric: tabular-nums; }
@@ -1376,9 +1363,9 @@ div.message-action-bar > .message-actions { margin-top: 0; }
 .chat-progress-note { align-items: start; }
 .chat-progress-note-text { margin: 0; color: var(--gg-color-text-secondary); overflow-wrap: anywhere; }
 
-/* Blocks that arrive while the reader watches: the ledger fades in, chips, cards and questions rise in. */
+/* Blocks that arrive while the reader watches: the ledger fades in, cards and questions rise in. */
 .turn-ledger[data-enter] { animation: turn-fade-in var(--gg-motion-normal) var(--gg-ease-out) both; }
-.turn-ledger-chip[data-enter], .turn-block[data-enter] { animation: turn-rise-in var(--gg-motion-normal) var(--gg-ease-out) both; }
+.turn-block[data-enter] { animation: turn-rise-in var(--gg-motion-normal) var(--gg-ease-out) both; }
 /* A card the stopped reply takes away (preparing or filled) fades out where it stood, then is removed. */
 .turn-block[data-leaving] { pointer-events: none; animation: turn-fade-out var(--gg-motion-fast) var(--gg-ease-in) both; }
 /* The outline trigger keeps its 28 px target without growing the 24 px row it arrives in at commit. */
@@ -1399,8 +1386,8 @@ div.message-action-bar > .message-actions { margin-top: 0; }
 .message-diagram-pending > i { border-bottom: 1px solid var(--gg-color-border-subtle); }
 .message-diagram-pending > i:last-child { border-bottom: 0; }
 .message-content [data-streamdown="mermaid-block"] { min-height: 240px; }
-/* Headings and tables arrive whole, with one fade. */
-.message.assistant .message-content[data-streaming] :is([data-streamdown^="heading-"], [data-streamdown="table-wrapper"]) { animation: turn-fade-in var(--gg-motion-word) var(--gg-ease-out) both; }
+/* Headings and tables arrive whole, with one fade. `data-streaming` stays while the host sends; the fade itself waits for `data-fade`, so a display that is not painting never starts them at opacity zero. */
+.message.assistant .message-content[data-streaming][data-fade] :is([data-streamdown^="heading-"], [data-streamdown="table-wrapper"]) { animation: turn-fade-in var(--gg-motion-word) var(--gg-ease-out) both; }
 /* The receipt shares the row with Sources and Copy; its lists open below the line. */
 .message-action-bar > .memory-row { flex: 1 1 auto; min-width: 0; margin-top: 0; }
 .message-action-bar > .memory-row[data-expanded="true"] { flex-basis: 100%; }
@@ -1613,16 +1600,8 @@ article[data-turn-message] > .turn-footer .message-action-bar > .message-actions
 .message-sources[open] > summary { border-bottom: 1px solid var(--gg-color-border-subtle); }
 .message-sources > ol { margin: 0; padding: 6px var(--gg-space-3); max-height: var(--gg-size-mini-map); overflow-y: auto; overscroll-behavior: contain; }
 .message-sources[open] { flex: 1 0 100%; }
-/* The thread's bottom edge: a zero-height dock the pill and the "more below" fade hang from, so neither takes the thread's height. */
-.conversation-dock { position: relative; flex: 0 0 auto; height: 0; z-index: var(--gg-z-sticky); }
-.conversation-more-below { position: absolute; left: 0; right: 0; bottom: 0; height: var(--gg-space-7); background: linear-gradient(to top, var(--gg-color-bg-app), transparent); opacity: 0; pointer-events: none; transition: opacity var(--gg-motion-normal) var(--gg-ease-out); }
-.conversation-more-below[data-on] { opacity: 1; }
-/* Run status pill: overlays the bottom of the thread, 12 px above the composer, while the end of the reply is out of view. */
+/* The jump control's pill; its lane, its place and its motion are in reply-motion.css. */
 .chat-status-pill {
-  position: absolute;
-  left: 50%;
-  bottom: var(--gg-space-3);
-  transform: translateX(-50%);
   width: max-content;
   max-width: calc(100% - var(--gg-space-8));
   min-height: var(--gg-size-control-md);
@@ -1631,15 +1610,12 @@ article[data-turn-message] > .turn-footer .message-action-bar > .message-actions
   align-items: center;
   gap: var(--gg-space-2);
   padding: 2px 2px 2px var(--gg-space-3);
-  /* A strong edge and a lifted shadow keep the pill legible over a message bubble of a similar fill. */
-  border: 1px solid var(--gg-color-border-strong);
+  border: 1px solid var(--gg-color-border-default);
   border-radius: var(--gg-radius-full);
   color: var(--gg-color-text-secondary);
   background: var(--gg-color-bg-raised);
-  box-shadow: var(--gg-shadow-md);
   font-size: var(--gg-text-control);
   white-space: nowrap;
-  animation: chat-status-pill-in var(--gg-motion-normal) var(--gg-ease-out);
 }
 .chat-status-pill:not(:has(.chat-status-pill-label)) { padding-left: 2px; }
 .chat-status-pill-label[data-tone="you"] { display: inline-flex; align-items: center; gap: 6px; color: var(--gg-color-accent-ink); }
@@ -1670,9 +1646,6 @@ article[data-turn-message] > .turn-footer .message-action-bar > .message-actions
 }
 .chat-status-pill-jump:hover { background: var(--gg-color-bg-hover); }
 .chat-status-pill-jump svg { width: 16px; height: 16px; }
-@keyframes chat-status-pill-in {
-  from { opacity: 0; transform: translate(-50%, var(--gg-shift-enter)); }
-}
 /* token-exception: breakpoint; vars unsupported in query conditions */
 @container chat-reading (max-width: 760px) {
   .chat-status-pill-jump { width: var(--gg-size-control-sm); padding: 0; justify-content: center; }
@@ -1948,8 +1921,6 @@ button.sent-image { cursor: zoom-in; }
 /* 28. Edit stays under the newest question; earlier questions reveal it on hover or focus, in reserved space. */
 .message.user:not([data-latest]) .message-action-bar { opacity: 0; }
 .message.user:not([data-latest]):is(:hover, :focus-within) .message-action-bar { opacity: 1; }
-/* 34. Scheduled work says it uses the AI account, before its buttons. */
-.message-schedule-spending { margin: 0; padding: 0 var(--gg-space-4); color: var(--gg-color-text-secondary); font-size: var(--gg-text-meta); line-height: var(--gg-leading-meta); }
 .learning-program-kicker { display: block; margin-bottom: 2px; color: var(--gg-color-text-tertiary); font-size: var(--gg-text-meta); }
 .learning-program-card .schedule-section-label, .learning-program-card .schedule-subject-chips, .learning-program-card .schedule-learning-fields { margin-left: 0; margin-right: 0; padding-inline: var(--gg-space-4); }
 .learning-program-card .message-schedule-actions, .learning-program-card .schedule-learn-brief { margin-inline: var(--gg-space-4); }
@@ -1958,7 +1929,7 @@ button.sent-image { cursor: zoom-in; }
 
 /* 25. Chart card actions match the table card: text-only, folded into "…" at the same width. */
 .chat-artifact-block-more { display: none; flex: none; margin-left: auto; }
-@media (max-width: 720px) {
+@container chat-artifact (max-width: 640px) {
   /* Open in side panel stays; the text actions fold into the … menu. */
   .chat-artifact-block-actions > :not(.open-in-panel) { display: none; }
   .chat-artifact-block-more { display: block; }

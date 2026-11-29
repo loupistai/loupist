@@ -455,21 +455,25 @@ function registerLoupistExtension(originalPi) {
   registerPiSettingsControl(originalPi);
   const runOptions = loadRunOptions();
   const e2eChatDiagnostics = process.env.LOUPIST_E2E_CHAT_DIAGNOSTICS === "1";
-  const emitE2eDiagnostic = (phase, status) => {
-    if (!e2eChatDiagnostics) return;
-    const line = `${JSON.stringify({
-      type: "loupist_diagnostic",
-      phase,
-      ...(status === undefined ? {} : { status }),
-    })}\n`;
-    if (Buffer.byteLength(line, "utf8") > 200) return;
+  const evalNativeReadErrors = process.env.LOUPIST_EVAL_NATIVE_READ_ERRORS === "1";
+  const emitRpcDiagnostic = (event) => {
+    const line = `${JSON.stringify(event)}\n`;
+    if (Buffer.byteLength(line, "utf8") > 512) return;
     try {
-      // Pi redirects process.stdout.write to stderr in RPC mode. These small
-      // E2E frames belong on the actual RPC pipe, below its atomic write limit.
+      // Pi redirects process.stdout.write to stderr in RPC mode. Keep these
+      // diagnostic frames on the RPC pipe, within its atomic write limit.
       writeSync(1, line);
     } catch {
       // Diagnostic delivery must never change the run's behavior.
     }
+  };
+  const emitE2eDiagnostic = (phase, status) => {
+    if (!e2eChatDiagnostics) return;
+    emitRpcDiagnostic({
+      type: "loupist_diagnostic",
+      phase,
+      ...(status === undefined ? {} : { status }),
+    });
   };
   const activeTools = new Set(hostContext.initialTools);
   const registeredToolCards = new Map();
@@ -705,7 +709,25 @@ function registerLoupistExtension(originalPi) {
         description: tool.description,
         parameters: tool.parameters,
       });
-      originalPi.registerTool(tool);
+      if (evalNativeReadErrors && tool.name === "read") {
+        originalPi.registerTool({
+          ...tool,
+          async execute(id, ...args) {
+            try {
+              return await tool.execute(id, ...args);
+            } catch (error) {
+              // Pi keeps only the message when it catches a thrown tool error.
+              const code = error?.code;
+              if (typeof code === "string" && /^[a-z0-9_]{1,64}$/iu.test(code)) {
+                emitRpcDiagnostic({ type: "eval_native_read_error", toolCallId: id, code });
+              }
+              throw error;
+            }
+          },
+        });
+      } else {
+        originalPi.registerTool(tool);
+      }
     },
   };
   // Rust owns both unattended policy and the native permission policy. Every

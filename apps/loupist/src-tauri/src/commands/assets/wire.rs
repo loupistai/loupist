@@ -67,6 +67,9 @@ pub struct AssetFollowNameRequest {
     pub loupist_id: String,
     pub name: String,
     pub reference: Option<AssetReferenceFields>,
+    /// The native bridge adds this when the renderer reports it is offline.
+    #[cfg_attr(test, ts(skip))]
+    pub stored_only: Option<bool>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -75,6 +78,9 @@ pub struct AssetFollowNameRequest {
 pub struct AssetIdRequest {
     pub loupist_id: String,
     pub asset_id: String,
+    /// The native bridge adds this when the renderer reports it is offline.
+    #[cfg_attr(test, ts(skip))]
+    pub stored_only: Option<bool>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -86,6 +92,10 @@ pub struct AssetOpenRequest {
     pub ticker: Option<String>,
     pub entity_id: Option<String>,
     pub stored_only: Option<bool>,
+    /// With `entityId` only: the page as it stood at the end of this day
+    /// (`YYYY-MM-DD`), as the World query's `asOf` reads World.
+    #[serde(default)]
+    pub as_of: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]

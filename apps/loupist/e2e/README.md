@@ -254,6 +254,9 @@ before stopping the recorded tree, which exercises cleanup with a missing path.
 Run from `apps/loupist/e2e/`. Isolated runners use `--no-watch`, the
 `com.monarchjuno.loupist.e2e` identifier, private session receipts and
 temporary state, so they never rewrite a development or persistent profile.
+Their private Vite server ignores file changes so a slow host operation can
+finish in the same open reader. Named live profiles keep file watching for
+interactive development.
 
 | Command | Coverage |
 | --- | --- |
@@ -261,13 +264,16 @@ temporary state, so they never rewrite a development or persistent profile.
 | `npm run test:native:full` | The core smoke plus connection filtering, appearance, updates, rejected retired commands and the minimum window |
 | `npm run test:native:release` | The core smoke on the [release renderer](#release-renderer): the built pages under the shipped Content-Security-Policy; any violation fails it |
 | `npm run test:persistence:release` | The persistence launches on one release-renderer build; the run fails on any reported violation |
-| `npm run test:persistence` | Five launches. **Seed**: fresh app data plus the knowledge fixture; through the UI it creates a Loupist, a Chat (Look back from a Journal entry, then rename the session), a Source and Journal entry in World Library, a principle in Lens, two new assets followed by name through Following's "Follow '{text}' as typed" (no listing search, so nothing leaves the Mac; one then unfollowed with its row's Stop following, the other opened, where the page says it has no price yet and a reason is saved), Loupist instructions, global and per-Loupist Chat defaults, the theme, and the display currency (KRW, written to the global `config.toml` without any rate read). Typing the exact name of a fixture asset opens its page and leaves one follow. **Restart**: the same app data shows all of it, with the notice acknowledgment, language and theme applied without setting them again and the display currency still selected; the typed asset is a Following row (found by its `data-row-key`) marked "Name only", the unfollowed one stays gone, the created Loupist's Following lists neither it nor the fixture asset (follows are per Loupist), and its page opens from the row with the reason and the no-price line. **Copy** and **fork**: a fresh app opens a copy of the Loupist folder; its Chats, Library, World, principle, revised method with Then/Now history, frozen Journal inputs, instructions, the typed asset's reason (in the Library's Journal) and Loupist preferences follow the copy, while its follows (kept by the old app for this Loupist), the other Loupist, global settings and the notice stay with the old app data. **Reconnect**: the fork's folder is put at the copy's registered path; the copy's app reports the folder unavailable, reconnects it through Reconnect folder, and finds the reason. A saved price read needs a model turn and is not covered here. |
+| `npm run test:case -- <case> [--repeat <n>]` | One [native case](#writing-a-case) on fresh app data, relaunched when the case has a restart phase; `--repeat` runs it n times in a row and prints each run's time. |
+| `npm run test:persistence` | Five launches, then every [native case](#writing-a-case) once. **Seed**: fresh app data plus the knowledge fixture; through the UI it creates a Loupist, a Chat (Look back from a Journal entry, then rename the session), a Source and Journal entry in World Library, a principle in Lens, two new assets followed by name through Following's "Follow '{text}' as typed" (no listing search, so nothing leaves the Mac; one then unfollowed with its row's Stop following, the other opened, where the page says it has no price yet and a reason is saved), Loupist instructions, global and per-Loupist Chat defaults, the theme, and the display currency (KRW, written to the global `config.toml` without any rate read). Typing the exact name of a fixture asset opens its page and leaves one follow. **Restart**: the same app data shows all of it, with the notice acknowledgment, language and theme applied without setting them again and the display currency still selected; the typed asset is a Following row (found by its `data-row-key`) marked "Name only", the unfollowed one stays gone, the created Loupist's Following lists neither it nor the fixture asset (follows are per Loupist), and its page opens from the row with the reason and the no-price line. **Copy** and **fork**: a fresh app opens a copy of the Loupist folder; its Chats, Library, World, principle, revised method with Then/Now history, frozen Journal inputs, instructions, the typed asset's reason (in the Library's Journal) and Loupist preferences follow the copy, while its follows (kept by the old app for this Loupist), the other Loupist, global settings and the notice stay with the old app data. **Reconnect**: the fork's folder is put at the copy's registered path; the copy's app reports the folder unavailable, reconnects it through Reconnect folder, and finds the reason. A saved price read needs a model turn and is not covered here. |
 
 The Loupist switcher helpers read the trigger's expanded state and wait for
 open menu content. A selection or Escape can leave the menu in the DOM during
 its exit animation. Helpers that select a Loupist or dismiss the menu wait
 for it to unmount before returning. The switch timing still ends when the
-header reports the new Loupist.
+header reports the new Loupist. Before removing a Loupist in Settings, the
+smoke records the selected header ID. It checks that ID disappears from the
+switcher or, after the last removal, that onboarding opens.
 
 On macOS Apple Silicon the smoke also attaches an image and a CSV through the composer's file input
 (what the + menu's Files… chooser fills; `native-attachments.mjs`), checks that the tray decodes the image
@@ -320,9 +326,64 @@ Linux runs the same commands; see [Run native suites on Linux](#run-native-suite
 | `LOUPIST_E2E_STARTUP_TIMEOUT_MS` | Startup wait for isolated suites and `up.sh`/`run-dev-app.sh`, default five minutes. A failed new `up.sh` launch stops its detached process group. |
 | `LOUPIST_E2E_PROVIDER_READY=1` | Set by the credential-free smoke and persistence suites. An `e2e` build marks ChatGPT (the `openai` provider) ready without a secret or network call. The knowledge fixture can list local scripted models. |
 | `LOUPIST_E2E_KNOWLEDGE_SEED=1` | Set by persistence for its first launch, and by the smoke on macOS Apple Silicon for its hand-off journey: on fresh app data an `e2e` build adds a sealed World, a Source, a Lens method and a saved Chat turn with its research note and Journal entry to the first Loupist. |
+| `LOUPIST_E2E_SCENARIOS` | Comma-separated scenario names (`ended-fact`, `dropped-figures`, `entity-figures`) the knowledge seed adds at launch, dated from the fixture clock. `e2e_fixture` returns what each seeded. |
 | `LOUPIST_E2E_SLOW_HANDOFF=1` | Set by the smoke on macOS Apple Silicon. On a macOS Apple Silicon debug `e2e` build, runs only host-started sessions using the **Fixture research model** (`e2e-link-research`) against a scripted Pi child. No provider credentials or network are used for that turn. |
-| `LOUPIST_E2E_RELEASE_LEARNING=1` | Set during persistence seed on macOS Apple Silicon. The **Fixture learning model** (`e2e-release-learning`) scripts a Bot proposal and a scheduled run through the real broker. The restart checks the saved program, finished run and Lens Undo. |
+| `LOUPIST_E2E_RELEASE_LEARNING=1` | Set during persistence seed on macOS Apple Silicon, and by the `met-check` case. The **Fixture learning model** (`e2e-release-learning`) scripts a Bot proposal, a scheduled run and a met check's run through the real broker. The restart checks the saved program, finished run and Lens Undo. |
+| `LOUPIST_E2E_NATIVE_CHAT=1` | The **Fixture chat model** (`e2e-native-chat`) scripts interactive Chat, Deep Research and its Bot handoff on macOS Apple Silicon. It uses no provider credential or network. |
 | `LOUPIST_E2E_PICK_FILE` | An absolute existing file that `pick_file` returns in an `e2e` build. |
+
+## Writing a case
+
+A native case is one journey on its own fresh app data: a module under `cases/`,
+registered in `cases/index.mjs`, that names its launch variables and its phases
+(`seed`, then `restart` when the journey must survive a relaunch on the same app
+data). `run-native-case.sh` launches the app for each phase; `test:persistence`
+ends by running every case once. A new case follows these rules before it lands:
+
+- **Waits.** Wait only through the shared helpers: `displayed`, `childWithText`,
+  `waitForText`, `waitForTextGone`, `waitForHost` and `waitForResponsive`
+  (`webdriver-helpers.mjs`), and `waitForShell`, `openMainTab`, `dialogByTitle`,
+  `clickControl`, `pressControl` (a Radix menu or select, opened as a mouse does)
+  and `testProposedCheck` (a check's dry run, to its end) (`native-shell.mjs`).
+  Wait for the host's record of the event (`waitForHost` on a run, an evaluation or
+  a saved task) or for the element the event draws; never for focus, hover, a
+  tooltip, an animation or a fixed pause. Open a menu on a page that has just
+  rendered only after `waitForResponsive`. A step that fails once is not a flake
+  until its log has been read; fix the wait on its event instead of raising the
+  timeout. A wait a case needs and no helper has goes into the shared helpers.
+- **State.** Seed only through the host. The `e2e` fixture seeds fresh app data at
+  launch (`LOUPIST_E2E_KNOWLEDGE_SEED`, plus the named scenarios in
+  `LOUPIST_E2E_SCENARIOS`, set in the case's `env`), and the `e2e_fixture` command
+  seeds a named scenario later (`{ loupistId, seed }`), as production code would
+  write it. Seed at launch what the window reads only when it opens (World's
+  Library), and later what a step must see arrive. Everything else goes through the
+  app's screens or the commands its bridge sends. A case never writes the app's
+  databases, `config.toml`, workspace folders or local storage itself.
+- **Dates.** Take dates from the fixture clock. `e2e_fixture` returns `clock`
+  (`nowMs`, and `today`, the host's local day) and dates what it seeds from it; a
+  case compares what the app shows with those values or with dates the host
+  returned. A case writes no calendar date and derives none from the suite's clock.
+- **Landing.** Three consecutive passes on this Mac before it lands:
+  `npm --prefix apps/loupist/e2e run test:case -- <case> --repeat 3` runs it that
+  many times on fresh app data each time, prints each run's time and stops at the
+  first failure. `--list` names the cases; `--all` runs each once. A run during
+  which WebDriver requests time out (the web view stops answering, as it does at a
+  load average far above the core count) proves nothing either way: read the load,
+  and run again once it has dropped.
+
+| Case | Journey |
+| --- | --- |
+| `met-check` | macOS Apple Silicon (the scripted run). Fact changes on a followed asset is tested and turned on in Schedule, and Run now records where the feed stands. `e2e_fixture` (`seed: "ended-fact"`) publishes a Source dated today that ends a fact about that asset, and Run now meets the check: one run with the **Fixture learning model**, which reads the change again and cites its Source; Bot's post with the check's reading, its date and the data it read, then the run's explanation; Open shows the result, and its citation opens the Source at the passage in Evidence; the desktop notification is queued (`e2e_fixture` returns the queue, which an e2e build never hands to the OS). After a relaunch the post, the run and the met evaluation remain. Clicking the system notification stays in the release acceptance. |
+| `answer-print` | The answer menu's Print on the knowledge fixture's saved answer: at `window.print` (the native panel the case stands in for) only the print sheet shows, with the answer and the AI notice and no controls, under the answer's title; `afterprint` removes the sheet and restores the window title. Saving the PDF stays in the release acceptance. |
+| `learning-off` | Loupist settings › Learning: the daily learning allowance refuses 5 (below one learning update) with its bound and keeps the saved value, then saves 0 and says learning runs are off. After a relaunch the field still reads 0 and says so, and the Loupist's configuration holds 0. |
+| `facts-left-out` | At launch the fixture adds a Source in Portuguese (amounts in BRL) whose World job finished and left out two facts whose figures are off by a magnitude (`LOUPIST_E2E_SCENARIOS=dropped-figures`). World's Library says on the Source's row that 2 facts were left out, and the Source reader says so beside its passage and lists each fact with the figure it stated. The figure check itself is the extraction's, covered by its Rust tests. |
+| `program-edit` | macOS Apple Silicon (the scripted first run). Track daily on a followed asset saves a learning program, and its first run finishes with the **Fixture learning model**. In Schedule the program editor (Edit) sets the depth to Deep and the time to another offered clock time, and Save closes it. After a relaunch the program's page shows the same Depth and When, and the editor opens on Deep and the saved time. |
+| `deep-research-defaults` | Save 60 minutes in Chat defaults, relaunch, and see 60 in the Deep Research chip. Change the default to 15 and verify it in a new draft. |
+| `lens-section-edit` | Edit Steps on the fixture Lens method, relaunch to see the saved text and Edited by you, and use Undo to recover the earlier text and authorship. |
+| `deep-research-continue` | macOS Apple Silicon. In English and Korean, choose a 15-minute chip, open the scripted plan, approve Start, Stop, and Continue in the same research session. Continue reads the saved checkpoint and finishes with a report. Keep learning carries the original question and report title to Bot. The localized Continue text and the stored limit and outcome survive relaunch. The Korean answer and both copy actions exclude a working note that stays in the timeline. |
+| `claim-feedback` | Open a saved World claim from Lens and choose Tell Loupist this is wrong. Chat shows the quoted claim in its unsent draft. The saved Chat messages, World revision, claim and history stay the same. |
+| `entity-figures` | Open a World entity's Figures at two widths, scroll twelve periods past the sticky metric column, open the latest cell's exact Source passage, and select the earlier as-of date. The reader shows the earlier figures at both widths and reads the Notes and Thesis at that date. |
+| `composer-keyboard` | macOS Apple Silicon. Shift+Enter inserts a tenth line without sending. The controls hold their bottom position as the editor grows, and Enter sends all ten lines as one saved message. |
 
 For a live hand-off journey, start `run-app.sh` with isolated, fresh state and
 `LOUPIST_E2E_PROVIDER_READY=1 LOUPIST_E2E_KNOWLEDGE_SEED=1 LOUPIST_E2E_SLOW_HANDOFF=1`.

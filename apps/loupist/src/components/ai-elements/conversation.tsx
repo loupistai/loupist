@@ -1,4 +1,6 @@
 import { cn } from "@/lib/utils";
+import { followsEnd, keepsPlace, makesRoom, offersJump, onLayout, useFollowRule } from "@/chat/followRule";
+import { MOTION, prefersReducedMotion } from "@/chat/motion";
 import {
   createContext,
   type ComponentProps,
@@ -49,7 +51,7 @@ const TALL_QUESTION = 0.4;
 const PROSE_LINE = 0.4;
 /** Room kept under a card or a question for the live line. */
 const LIVE_LINE_ROOM_PX = 56;
-const GLIDE_MS = 240;
+const GLIDE_MS = MOTION.settle;
 /** Following moves this share of the remaining distance each frame. */
 const FOLLOW_SHARE = 0.18;
 const AWAY_PX = 12;
@@ -59,7 +61,7 @@ const differs = (a: number, b: number) => Math.abs(a - b) >= 1;
 /** A scroll event this soon after reader input is the reader's. */
 const INPUT_WINDOW_MS = 300;
 
-const reducedMotion = () => typeof window !== "undefined" && !!window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
+const reducedMotion = prefersReducedMotion;
 
 type Box = { top: number; bottom: number; height: number };
 type ReadingAnchor = { block: HTMLElement; top: number };
@@ -91,9 +93,6 @@ export function roomDelta(kind: "prose" | "card", block: Box, view: Box): number
       : block.bottom + LIVE_LINE_ROOM_PX - view.bottom;
   return delta > 4 ? delta : 0;
 }
-
-/** The pill shows while the end of the turn is more than 12 px below the fold and the reader is not following. */
-export const pillVisible = (endBelowFold: number, following: boolean) => endBelowFold > AWAY_PX && !following;
 
 export type ConversationProps = ComponentProps<"div"> & {
   /** Controls drawn over the bottom of the thread, sharing its scroll state; they never take its height. */
@@ -172,10 +171,8 @@ export const Conversation = ({
   ...props
 }: ConversationProps) => {
   const scrollRef = useRef<HTMLDivElement>(null);
-  const mode = useRef<"bottom" | "anchored">("bottom");
-  // The reader scrolled since the question was sent: blocks no longer make room.
-  const touched = useRef(false);
-  const following = useRef(false);
+  // Whether the page may move by itself; every decision below asks this rule (`followRule.ts`).
+  const rule = useFollowRule();
   const lastInput = useRef(-Infinity);
   const lastTop = useRef(0);
   const ownScroll = useRef<number | undefined>(undefined);
@@ -212,9 +209,9 @@ export const Conversation = ({
 
   const rememberPosition = useCallback((element: HTMLElement) => {
     lastTop.current = element.scrollTop;
-    anchors.current = mode.current === "anchored" && !following.current ? readingAnchors(element) : [];
+    anchors.current = keepsPlace(rule.state) ? readingAnchors(element) : [];
     markScrolled(element);
-  }, []);
+  }, [rule]);
 
   // Read status in a separate frame from the placement that may write layout.
   const measure = useCallback(() => {
@@ -227,13 +224,13 @@ export const Conversation = ({
       const footers = latestTurn(element)?.querySelectorAll<HTMLElement>(".turn-footer");
       const end = footers?.length ? footers[footers.length - 1]!.getBoundingClientRect().bottom - view.bottom
         : element.scrollHeight - element.clientHeight - element.scrollTop;
-      const next = { away: pillVisible(end, following.current), moreBelow: end > AWAY_PX };
+      const next = { away: offersJump(rule.state, end, AWAY_PX), moreBelow: end > AWAY_PX };
       if (next.away !== stateRef.current.away || next.moreBelow !== stateRef.current.moreBelow) {
         stateRef.current = next;
         setState(next);
       }
     });
-  }, []);
+  }, [rule]);
 
   const stopGlide = useCallback(() => {
     if (glide.current !== undefined) cancelAnimationFrame(glide.current);
@@ -313,7 +310,7 @@ export const Conversation = ({
   const followFrame = useCallback(() => {
     follow.current = undefined;
     const element = scrollRef.current;
-    if (!element || !following.current || !laidOut(element)) return;
+    if (!element || !followsEnd(rule.state) || !laidOut(element)) return;
     const remaining = element.scrollHeight - element.clientHeight - element.scrollTop;
     if (remaining < 1) return;
     // WKWebView can drop steps below a whole pixel. If it clamps even this step, wait for a layout change.
@@ -322,7 +319,7 @@ export const Conversation = ({
     rememberPosition(element);
     measure();
     follow.current = requestAnimationFrame(followFrame);
-  }, [measure, rememberPosition, writeScroll]);
+  }, [measure, rememberPosition, rule, writeScroll]);
 
   const queueFollow = useCallback(() => {
     if (follow.current === undefined) follow.current = requestAnimationFrame(followFrame);
@@ -358,13 +355,14 @@ export const Conversation = ({
 
     const wasAtEnd = before && before.extent - before.height - lastTop.current <= BOTTOM_TOLERANCE_PX;
     const displaced = element.scrollTop < lastTop.current - BOTTOM_TOLERANCE_PX;
-    if (mode.current === "bottom" || following.current && (wasAtEnd || displaced || resized || !runningRef.current || returned)) {
+    const move = onLayout(rule.state, { wasAtEnd: Boolean(wasAtEnd), displaced, resized, returned, running: runningRef.current });
+    if (move === "to-end") {
       toBottom();
     } else if (anchorWhenShown.current) {
       writeScroll(element, lastTop.current);
       rememberPosition(element);
       anchorQuestion();
-    } else if (!following.current && (before || returned)) {
+    } else if (move === "keep-place" && (before || returned)) {
       // If the block itself got shorter, keep at least its last line in the viewport.
       const anchorTop = anchor && box ? Math.max(anchor.top, view.top + 2 - box.height) : null;
       const target = Math.max(0, lastTop.current + delta + (anchor && anchorTop !== null ? anchor.top - anchorTop : 0));
@@ -380,43 +378,43 @@ export const Conversation = ({
     anchorWhenShown.current = false;
     // Reserve writes can change the extent. Use the resulting layout only as the baseline for the next pass.
     viewport.current = readViewport(element);
-    if (following.current && element.scrollHeight - element.clientHeight - element.scrollTop > BOTTOM_TOLERANCE_PX) queueFollow();
+    if (followsEnd(rule.state) && element.scrollHeight - element.clientHeight - element.scrollTop > BOTTOM_TOLERANCE_PX) queueFollow();
     return true;
-  }, [anchorQuestion, glideTo, queueFollow, readLayoutChange, rememberPosition, reserve, stopGlide, toBottom, writeScroll]);
+  }, [anchorQuestion, glideTo, queueFollow, readLayoutChange, rememberPosition, reserve, rule, stopGlide, toBottom, writeScroll]);
 
+  /** The rule began to follow the end: start moving toward it. */
   const startFollowing = useCallback(() => {
-    following.current = true;
     anchors.current = [];
     stopGlide();
     queueFollow();
     measure();
   }, [measure, queueFollow, stopGlide]);
 
+  /** The rule no longer follows the end: stop moving. */
   const stopFollowing = useCallback(() => {
-    following.current = false;
     if (follow.current !== undefined) cancelAnimationFrame(follow.current);
     follow.current = undefined;
     measure();
   }, [measure]);
 
   const jumpToLatest = useCallback(() => {
-    mode.current = "anchored";
+    rule.send({ type: "jump" });
     startFollowing();
-  }, [startFollowing]);
+  }, [rule, startFollowing]);
   const holdScrollPosition = useCallback(() => {
-    if (mode.current === "bottom") mode.current = "anchored";
+    rule.send({ type: "hold" });
     stopFollowing();
     const element = scrollRef.current;
     if (element && laidOut(element)) rememberPosition(element);
-  }, [rememberPosition, stopFollowing]);
+  }, [rememberPosition, rule, stopFollowing]);
   const blockAppended = useCallback((block: HTMLElement, kind: "prose" | "card") => {
     const element = scrollRef.current;
-    if (!element || mode.current !== "anchored" || touched.current || following.current) return;
+    if (!element || !makesRoom(rule.state)) return;
     const delta = roomDelta(kind, layoutBox(block, element), element.getBoundingClientRect());
     if (!delta) return;
     reserve(delta);
     glideBy(delta);
-  }, [glideBy, reserve]);
+  }, [glideBy, reserve, rule]);
 
   // Context above the thread usually changes in the same commit as the thread (an answer, the reply's commit):
   // correct before that frame is drawn, not a frame later when the resize is observed.
@@ -449,9 +447,8 @@ export const Conversation = ({
       markScrolled(element);
       return;
     }
+    rule.send({ type: "opened", running: runningRef.current });
     if (runningRef.current) {
-      mode.current = "anchored";
-      touched.current = true;
       if (!laidOut(element)) { unseen.current = true; anchorWhenShown.current = true; return; }
       const turn = latestTurn(element);
       const question = turn?.querySelector<HTMLElement>(".message.user");
@@ -471,12 +468,11 @@ export const Conversation = ({
     if (!element || lastResetKey.current === scrollResetKey) return;
     lastResetKey.current = scrollResetKey;
     if (!autoScroll) return;
-    mode.current = "anchored";
-    touched.current = false;
+    rule.send({ type: "sent" });
     stopFollowing();
     if (!laidOut(element)) { unseen.current = true; anchorWhenShown.current = true; return; }
     anchorQuestion();
-  }, [anchorQuestion, autoScroll, scrollResetKey, stopFollowing]);
+  }, [anchorQuestion, autoScroll, rule, scrollResetKey, stopFollowing]);
 
   // Images, tables and late renderers change height after their commit: a thread opened at its end stays there,
   // a followed reply keeps following, and anything else stays put.
@@ -509,10 +505,15 @@ export const Conversation = ({
   const noteInput = useCallback((upward: boolean) => {
     if (!autoScroll) return;
     lastInput.current = performance.now();
-    touched.current = true;
     stopGlide();
-    if (upward && (following.current || mode.current === "bottom")) holdScrollPosition();
-  }, [autoScroll, holdScrollPosition, stopGlide]);
+    const held = followsEnd(rule.state) || rule.state === "pinned";
+    rule.send({ type: "input", upward });
+    if (upward && held) {
+      stopFollowing();
+      const element = scrollRef.current;
+      if (element && laidOut(element)) rememberPosition(element);
+    }
+  }, [autoScroll, rememberPosition, rule, stopFollowing, stopGlide]);
 
   const handleScroll = useCallback((event: UIEvent<HTMLDivElement>) => {
     const element = event.currentTarget;
@@ -530,22 +531,18 @@ export const Conversation = ({
     const movedUp = moved && element.scrollTop < lastTop.current;
     const reader = performance.now() - lastInput.current < INPUT_WINDOW_MS
       || moved && glide.current === undefined && follow.current === undefined;
-    if (reader && moved) touched.current = true;
     const atBottom = element.scrollHeight - element.clientHeight - element.scrollTop <= BOTTOM_TOLERANCE_PX;
-    if (reader && movedUp) {
-      if (following.current) stopFollowing();
-      if (mode.current === "bottom") mode.current = "anchored";
+    if (reader) {
+      // Up by any amount releases; the very end resumes; leaving the end of a pinned thread unpins it.
+      const followed = followsEnd(rule.state);
+      rule.send({ type: "scrolled", up: movedUp, atEnd: atBottom, running: runningRef.current });
+      if (followed && !followsEnd(rule.state)) stopFollowing();
+      else if (!followed && followsEnd(rule.state)) startFollowing();
     }
-    if (reader && atBottom && !following.current && !movedUp) {
-      if (runningRef.current) startFollowing();
-      else mode.current = "bottom";
-    }
-    // A reader who leaves the end of a thread opened there is no longer pinned to it.
-    if (mode.current === "bottom" && !atBottom && reader) mode.current = "anchored";
     rememberPosition(element);
     measure();
     onScroll?.(event);
-  }, [autoScroll, measure, onScroll, queueLayout, readLayoutChange, rememberPosition, startFollowing, stopFollowing]);
+  }, [autoScroll, measure, onScroll, queueLayout, readLayoutChange, rememberPosition, rule, startFollowing, stopFollowing]);
 
   const actions = useMemo(() => ({ jumpToLatest, holdScrollPosition, blockAppended }), [jumpToLatest, holdScrollPosition, blockAppended]);
 
@@ -560,10 +557,11 @@ export const Conversation = ({
         onTouchMoveCapture={() => noteInput(false)}
         onPointerMoveCapture={(event) => { if (event.buttons) noteInput(false); }}
         onKeyDownCapture={(event) => {
-          if (event.key === "End" && runningRef.current) { touched.current = true; jumpToLatest(); return; }
+          if (event.key === "End" && runningRef.current) { jumpToLatest(); return; }
           noteInput(["ArrowUp", "PageUp", "Home"].includes(event.key));
         }}
         role={role}
+        data-docked={footer ? "" : undefined}
         {...props}
       >
         {children}

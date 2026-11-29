@@ -40,7 +40,7 @@ const MapCanvas = lazy(() => import("./MapCanvas"));
 
 export type MapViewProps = {
   initialAnchor?: string;
-  bridge: LoupistBridge; catalog: KnowledgeCatalog; location: KnowledgeLocation; active?: boolean; refreshKey?: unknown; worldProcessing?: WorldProcessing;
+  bridge: LoupistBridge; catalog: KnowledgeCatalog; location: KnowledgeLocation; active?: boolean; refreshKey?: number; worldProcessing?: WorldProcessing;
   onPatch: (location: KnowledgeLocation) => void; onOpen: (location: KnowledgeLocation) => void; onAsk: (pin: KnowledgePin, threadId?: string) => void;
   readerLocation?: KnowledgeLocation; onReaderPatch?: (location: KnowledgeLocation) => void; onBack?: () => void; onChanged?: () => void; onManageProcessing?: () => void; onManageProviders?: () => void; onOpenLink?: (url: string) => void | Promise<void>;
   /** Present while a chosen World model is unavailable: go back to Recommended. */
@@ -285,7 +285,7 @@ function WorldView({ initialAnchor, bridge, catalog, location: savedLocation, ac
     if ((row.kind === "name" || row.kind === "fact") && row.node) { changeFocal(row.node.id); selectOnly(row.node); return; }
     // A new name a bounded overview left out opens from its id, as a link to it would.
     if (row.kind === "name" && row.nameId) { changeFocal(row.nameId); return; }
-    if ((row.kind === "relationship" || row.kind === "fact" || row.kind === "conflict" || row.kind === "ended" || row.kind === "disagree") && row.edge && row.claimId) {
+    if ((row.kind === "relationship" || row.kind === "fact" || row.kind === "conflict" || row.kind === "ended" || row.kind === "reopened" || row.kind === "disagree") && row.edge && row.claimId) {
       const ends = [row.edge.source, row.edge.target].map((id) => map?.nodes.find((node) => node.id === id)).filter((node): node is KnowledgeMapNode => Boolean(node));
       const anchor = ends.find((node) => !isMetricNode(node)) ?? ends[0];
       if (anchor) changeFocal(anchor.id);
@@ -364,8 +364,6 @@ function WorldView({ initialAnchor, bridge, catalog, location: savedLocation, ac
       : activity.reason === "model_unavailable" ? onUseRecommendedModel && { label: t("worldProcessingSettings.useTheRecommendedModel"), run: onUseRecommendedModel } : undefined;
   const processingStatus = activity.kind === "waiting" ? <>
     <span>{waitingLabel(activity)}</span>
-    {activity.stopped?.length ? <ContinueStoppedSources bridge={bridge} loupistId={location.loupistId} recordIds={activity.stopped} onContinued={onChanged} /> : null}
-    {waitingAction ? <Button variant="link" onClick={waitingAction.run}>{waitingAction.label}</Button> : null}
   </>
     : activity.kind === "building" && (!replay.active || replay.playing) ? <span className="map-updating"><i />{t("map.updating")}</span> : null;
   const focalName = focal ? entityLabel(focal, i18n.language) : "";
@@ -401,7 +399,7 @@ function WorldView({ initialAnchor, bridge, catalog, location: savedLocation, ac
         {missingDetail.error && !selected ? <div className="map-error" role="alert">{t("map.detailError")}<Button variant="ghost" onClick={missingDetail.retry}>{t("map.retry")}</Button></div> : null}
         {data.error ? <div className="map-error" role="alert">{t("map.error")}<Button variant="ghost" onClick={data.retry}>{t("map.retry")}</Button></div> : null}
         <div className="map-status-stack">
-          {showStats || processingStatus ? <div className="map-stats" data-testid="map-stats" role="status">
+          <div className="map-stats" data-testid="map-stats" role="status">
             {showStats && (data.loading && !map ? t("map.loading") : <>
               <span title={boundedNames || local?.capped ? t("map.searchForOthers") : undefined}>{localStats ?? stats}</span>
               {localStats && weekly > 0 ? <span className="map-growth" title={t("map.weeklyTip")}>{t("map.weeklyNames", { count: weekly, formattedCount: formatNumber(weekly) })}</span> : null}
@@ -409,7 +407,9 @@ function WorldView({ initialAnchor, bridge, catalog, location: savedLocation, ac
               {filtersActive(filters) ? <Button variant="link" onClick={() => { setFilters(defaultFilters()); setOverlayId(undefined); }}>{t("map.clearFilters")}</Button> : null}
             </>)}
             {processingStatus}
-          </div> : null}
+            <ContinueStoppedSources key={location.loupistId} bridge={bridge} loupistId={location.loupistId} records={catalog.sources} onContinued={onChanged} />
+            {waitingAction && <Button variant="link" onClick={waitingAction.run}>{waitingAction.label}</Button>}
+          </div>
           {overlay && !emptyLens ? <div className="map-overlay-pill" role="status" data-lens-applied={overlay.id}><span><span className="map-overlay-title">{t("map.viewingThrough", { title: overlayTitle })}</span><small>{overlayOutsideScope ? t("map.overlayOutsideScope") : t("map.overlayLines")}</small></span><div className="map-applied-names" aria-label={t("map.appliedNames")}>{appliedEntities.map(node => <button type="button" key={node.id} onClick={() => select(node)}>{entityLabel(node, i18n.language)}</button>)}</div>{overlayOutsideScope ? <Button variant="link" onClick={() => setScope("all")}>{t("map.showWholeMap")}</Button> : null}<Button size="icon-sm" variant="ghost" aria-label={t("map.exitOverlay")} title={t("map.exitOverlay")} onClick={() => setOverlayId(undefined)}><XIcon /></Button></div> : null}{picking ? <p className="map-pick-hint" role="status">{t("map.pickHint")}</p> : null}{noNeighbors && focal ? <div className="map-no-neighbors" role="status"><p>{t("map.noNeighbors", { name: focalName })}</p><Button variant="outline" size="sm" onClick={onAskInChat} disabled={!onAskInChat}>{t("map.askInChat")}</Button></div> : null}</div>
         {data.loading && !map ? <div className="map-skeleton" /> : map && !hasWorldNodes && asOf ? <div className="map-empty" data-testid="map-empty"><p>{t("asOf.empty", { date: formatAsOf(asOf, "long") })}</p></div> : map && !hasWorldNodes ? <div className="map-empty" data-testid="map-empty"><h2>{t("map.emptyTitle")}</h2><p>{t("map.emptyBody")}</p><div><Button onClick={onAskInChat} disabled={!onAskInChat}>{t("map.askInChat")}</Button>{onAddSource ? <Button variant="outline" onClick={onAddSource}>{t("map.addSource")}</Button> : null}</div></div> : map ? <>
           {list ? <MapList nodes={replayed.nodes} edges={replayed.edges} onSelect={select} onClaim={(id) => onPatch({ ...location, selection: { kind: "claim", id } })} /> : <CanvasBoundary onError={() => setCanvasFailed(true)}><Suspense fallback={<div className="map-skeleton" />}><MapCanvas learnedIds={learnedIds} learningGlowIds={learningGlowIds} replayAt={replay.active ? replay.time : undefined} key={location.loupistId} scopeKey={`${location.loupistId}:${map.worldRevisionId}:${viewKey}`} nodes={positioned} edges={edges} selectedId={selectedId} focalId={local ? focalId : undefined} overlayIds={overlayHighlight ?? highlightIds} highlightIds={highlightIds ?? cursorIds} emphasisEdgeId={pointedEdge} controls={controls} onSelect={select} onClear={clear} stats={stats} dataArrivedAt={data.arrivedAt} reserveLegend={!list} /></Suspense></CanvasBoundary>}
@@ -419,7 +419,7 @@ function WorldView({ initialAnchor, bridge, catalog, location: savedLocation, ac
           {!list ? <MapLegend open={legendOpen} lead={showMapHint} nodes={replayed.nodes} conflicts={conflicts > 0} lensLines={!!overlayHighlight} onOpenChange={(open) => { setLegendChoice(open); rememberLegendOpen(open); }} /> : null}
         </> : null}
       </div>
-      {libraryOpen ? <MapLibrary key={`${location.loupistId}:library`} bridge={bridge} catalog={catalog} worldProcessing={processing} location={readerLocation ?? location} onOpen={next => { onOpen(next); if ((toolbar.current?.clientWidth ?? 0) > 0 && toolbar.current!.clientWidth <= 900) setLibraryOpen(false); }} onAsk={onAsk} onChanged={onChanged} onClose={() => setLibraryOpen(false)} onAddSource={onAddSource} onManageProcessing={onManageProcessing} onManageProviders={onManageProviders} /> : null}
+      {libraryOpen ? <MapLibrary key={`${location.loupistId}:library`} bridge={bridge} refreshKey={refreshKey} catalog={catalog} worldProcessing={processing} location={readerLocation ?? location} onOpen={next => { onOpen(next); if ((toolbar.current?.clientWidth ?? 0) > 0 && toolbar.current!.clientWidth <= 900) setLibraryOpen(false); }} onAsk={onAsk} onChanged={onChanged} onClose={() => setLibraryOpen(false)} onAddSource={onAddSource} onManageProcessing={onManageProcessing} onManageProviders={onManageProviders} /> : null}
       {whatsNewOpen && !asOf ? <MapWhatsNew key={`${location.loupistId}:whats-new`} bridge={bridge} loupistId={location.loupistId} map={map} onRevisionChange={data.retry} lastSeenAtMs={visit.lastSeenAtMs} nowMs={visit.nowMs} sources={catalog.sources} onOpenRow={openWhatsNewRow} onOpenSource={openWhatsNewSource} onReplay={replayThese} onClose={closeWhatsNew} /> : null}
       {reading ? <MapReader key={`${location.loupistId}:${reading.surface}`} bridge={bridge} catalog={catalog} worldProcessing={processing} location={reading} onOpen={onOpen} onPatch={onReaderPatch} onAsk={onAsk} onChanged={onChanged} onClose={clear} onBack={onBack} onOpenLink={onOpenLink} onManageProcessing={onManageProcessing} onManageProviders={onManageProviders} /> : null}
       {selectedClaimId ? <MapClaimInspector bridge={bridge} location={location} claimId={selectedClaimId} onClose={clear} onOpen={onOpen} onAsk={onAsk} onCorrect={onCorrectClaim} onRevisionChange={data.retry} /> : null}

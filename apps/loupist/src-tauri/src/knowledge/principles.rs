@@ -329,7 +329,7 @@ pub fn principles_context(principles: &[Principle]) -> (String, Vec<Principle>) 
             + notice.chars().count()
             > 6000
         {
-            break;
+            continue;
         }
         lines.push(line);
         selected.push((*principle).clone());
@@ -477,6 +477,59 @@ mod tests {
         assert!(shown.len() < 30);
         assert!(!text.contains(&big[0].record_id));
         assert!(text.chars().count() <= 6000);
+    }
+
+    fn principle_at(id: &str, statement: &str, updated_at_ms: i64, archived: bool) -> Principle {
+        Principle {
+            record_id: id.into(),
+            revision_id: format!("rev-{id}"),
+            loupist_id: "g".into(),
+            statement: statement.into(),
+            why: None,
+            example: None,
+            origin: "settings".into(),
+            origin_chat_id: None,
+            origin_message_id: None,
+            created_at_ms: updated_at_ms,
+            updated_at_ms,
+            archived,
+        }
+    }
+
+    #[test]
+    fn an_oversized_principle_does_not_block_a_later_shorter_one() {
+        let huge = "원".repeat(7_000);
+        let principles = vec![
+            principle_at("new", "Prefer cash flow to earnings", 30, false),
+            principle_at("huge", &huge, 20, false),
+            principle_at("old", "Read the filing before the headline", 10, false),
+            principle_at("hidden", "Archived rule stays out", 40, true),
+        ];
+        let (text, shown) = principles_context(&principles);
+        assert!(text.chars().count() <= 6000);
+        assert_eq!(
+            shown
+                .iter()
+                .map(|principle| principle.record_id.as_str())
+                .collect::<Vec<_>>(),
+            vec!["new", "old"]
+        );
+        assert!(text.contains("Prefer cash flow to earnings"));
+        assert!(text.contains("Read the filing before the headline"));
+        assert!(text.find("Prefer cash flow").unwrap() < text.find("Read the filing").unwrap());
+        assert!(!text.contains(&huge));
+        assert!(!text.contains("Archived rule stays out"));
+        assert!(text.contains("1 more principles are saved; use lens_search to find them."));
+
+        let leading = vec![
+            principle_at("huge", &huge, 30, false),
+            principle_at("short", "Keep a cash reserve", 10, false),
+        ];
+        let (text, shown) = principles_context(&leading);
+        assert_eq!(shown.len(), 1);
+        assert_eq!(shown[0].statement, "Keep a cash reserve");
+        assert!(text.chars().count() <= 6000);
+        assert!(!text.contains(&huge));
     }
     #[test]
     fn principle_rollback_and_file_copy_round_trip() {

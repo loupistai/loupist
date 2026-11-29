@@ -52,14 +52,16 @@ function useMapCaption() {
   }, []);
   return slot;
 }
-export function LearningToasts({ notifications, onView }: { notifications: ReturnType<typeof useLearningNotifications>; onView: (loupistId: string, recordId: string) => void | Promise<void> }) {
+export function LearningToasts({ notifications, onView }: { notifications: ReturnType<typeof useLearningNotifications>; onView: (loupistId: string, recordId: string) => boolean | void | Promise<boolean | void> }) {
   const { t } = useTranslation("knowledge");
   const caption = useMapCaption();
   const [busy, setBusy] = useState<string>();
   const [error, setError] = useState<string>();
   const view = async (item: typeof notifications.toasts[number]) => {
     setBusy(item.review.reviewId); setError(undefined);
-    try { await onView(item.loupistId, item.review.lensRecordId!); notifications.dismiss(item.review.reviewId); }
+    try {
+      if (await onView(item.loupistId, item.review.lensRecordId!) !== false) notifications.dismiss(item.review.reviewId);
+    }
     catch { setError(item.review.reviewId); }
     finally { setBusy(undefined); }
   };

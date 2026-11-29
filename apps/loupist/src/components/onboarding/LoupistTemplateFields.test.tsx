@@ -61,8 +61,11 @@ it("restores the Custom draft after comparing presets until the form closes", as
   await user.type(screen.getByLabelText("Name"), "Chip margins");
   await user.type(screen.getByLabelText("Focus"), "Foundry earnings");
   await user.click(custom());
-  await user.click(screen.getByRole("button", { name: /^Semiconductors/ }));
-  expect(screen.getByLabelText("Name")).not.toHaveValue("Chip margins");
+  const semiconductors = screen.getByRole("button", { name: /^Semiconductors/ });
+  await user.click(semiconductors);
+  expect(semiconductors).toHaveAttribute("aria-pressed", "true");
+  expect(screen.getByLabelText("Name")).toHaveValue("Chip margins");
+  expect(screen.getByLabelText("Focus")).toHaveValue("Chips, memory, foundries and equipment");
   await user.click(screen.getByRole("button", { name: /^Crypto/ }));
   await user.click(custom());
   expect(screen.getByLabelText("Name")).toHaveValue("Chip margins");

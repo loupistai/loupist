@@ -36,6 +36,8 @@ function ExactResearchReader({ bridge, location, onOpen, onAsk, refreshKey = 0, 
   const journalId = location.selection?.kind === "journal" ? location.selection.journalId : undefined;
   const [editing, setEditing] = useState(false);
   const [archiving, setArchiving] = useState(false);
+  const [justArchived, setJustArchived] = useState(false);
+  const [archiveError, setArchiveError] = useState<"archive" | "restore" | null>(null);
   const [note, setNote] = useState<WorkingNote | null>(null);
   const [journal, setJournal] = useState<JournalRecord | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -69,7 +71,7 @@ function ExactResearchReader({ bridge, location, onOpen, onAsk, refreshKey = 0, 
         const next = await bridge.knowledgeJournalRead({ loupistId: location.loupistId, journalId: journalId! });
         if (!current) return;
         if (next.journalId !== journalId) throw new Error(t("researchReader.theRequestedJournalWasNotReturned"));
-        setJournal(next);
+        setJournal(current => current && current.updatedAtMs > next.updatedAtMs ? current : next);
       }
     };
     void read().catch((cause: unknown) => { if (current) setError(errorMessage(cause, t("researchReader.couldNotOpenTheSavedRecord"))); })
@@ -79,12 +81,12 @@ function ExactResearchReader({ bridge, location, onOpen, onAsk, refreshKey = 0, 
   }, [bridge, location.loupistId, noteId, journalId, refreshKey, reload]);
 
   useEffect(() => {
-    if (note || journal) {
+    if (!editing && (note || journal)) {
       readerPanel.current?.focus({ preventScroll: true });
       if (readyCallback.current) readyCallback.current();
       else readerPanel.current?.scrollIntoView({ block: "start" });
     }
-  }, [note, journal]);
+  }, [editing, note, journal]);
   useEffect(() => {
     if (receipt) {
       receiptPanel.current?.focus({ preventScroll: true });
@@ -112,6 +114,22 @@ function ExactResearchReader({ bridge, location, onOpen, onAsk, refreshKey = 0, 
     } finally { if (generation === receiptGeneration.current) setOpeningReceipt(false); }
   };
   const markdown = (text: string) => <SafeMessageResponse text={text} isAnimating={false} />;
+  const setArchived = async (archived: boolean) => {
+    if (!journal || archiving) return;
+    setArchiving(true);
+    setArchiveError(null);
+    let entry: JournalRecord;
+    try {
+      entry = await bridge.journalArchive({ loupistId: location.loupistId, journalId: journal.journalId, archived });
+    } catch {
+      setArchiveError(archived ? "archive" : "restore");
+      return;
+    } finally { setArchiving(false); }
+    setJournal(entry);
+    setJustArchived(archived);
+    onChanged?.();
+    if (!archived && !justArchived) onOpen({ loupistId: location.loupistId, surface: "note" });
+  };
 
   return <section className="knowledge-research-reader" aria-label={t("researchReader.savedResearchReader")}>
     {error && <div role="alert"><p>{error}</p><Button variant="outline" onClick={() => setReload((value) => value + 1)}>{t("researchReader.retrySavedRecord")}</Button></div>}
@@ -127,13 +145,21 @@ function ExactResearchReader({ bridge, location, onOpen, onAsk, refreshKey = 0, 
     </article>}
     {journal && <article ref={readerPanel} tabIndex={-1} className="knowledge-reading knowledge-journal" data-testid="knowledge-journal" aria-label={t("researchReader.recordedJournal")}>
       <header className="research-document-head"><div className="memory-meta-row"><Badge variant="outline">{t("journal.entry")}</Badge><time dateTime={new Date(journal.createdAtMs).toISOString()}>{formatDateTime(journal.createdAtMs)}</time></div><h2>{journal.judgment}</h2></header>
-      {editing ? <ResearchJournalForm bridge={bridge} loupistId={location.loupistId} entry={journal} onCancel={() => setEditing(false)} onSaved={entry => { setJournal(entry); setEditing(false); onChanged?.(); }} /> : <>
+      {journal.archived && !editing ? <div className="journal-actions">
+        <span role="status">{t("journal.archived")}</span>
+        <Button variant="ghost" disabled={archiving} onClick={() => void setArchived(false)}>{t(justArchived ? "journal.undoArchive" : "journal.restore")}</Button>
+      </div> : null}
+      {archiveError ? <p role="alert">{t(archiveError === "archive" ? "journal.archiveError" : "journal.restoreError")}</p> : null}
+      {editing ? <ResearchJournalForm bridge={bridge} loupistId={location.loupistId} entry={journal} onReloaded={setJournal} onCancel={() => setEditing(false)} onSaved={entry => { setJournal(entry); setEditing(false); onChanged?.(); }} /> : <>
         <JournalThenNow entry={journal} onOpenSource={(source) => openReference(sourceReference(source))} />
         {journal.reasoning ? <section aria-label={t("journal.why")}><h3>{t("journal.why")}</h3>{markdown(journal.reasoning)}</section> : null}
         <ResearchJournalCheck entry={journal} />
         {journal.entities.length ? <section aria-label={t("journal.entities")}><h3>{t("journal.entities")}</h3>{journal.entities.map(id => { const world = journal.inputs.worlds.find(w => w.nodes.some(n => n.id === id)); const node = world?.nodes.find(n => n.id === id); return <Button key={id} variant="link" onClick={() => onOpen({ loupistId: location.loupistId, surface: "world", recordId: world?.recordId, revisionId: world?.revisionId, selection: { kind: "node", id } })}>{node?.name ?? t("journal.unknownEntity")}</Button>; })}</section> : null}
         {journal.originChatId && (onAsk || onOpenChat) ? <Button className="journal-origin-chat" variant="link" onClick={() => { if (onOpenChat) onOpenChat(journal.originChatId!); else onAsk?.({ kind: "journal", loupistId: location.loupistId, objectId: journal.journalId, label: journal.judgment }, journal.originChatId!); }}>{t("journal.openChat")}</Button> : null}
-        <div className="journal-actions"><Button variant="outline" onClick={() => setEditing(true)}>{t("journal.edit")}</Button><Button variant="ghost" disabled={archiving} onClick={() => { setArchiving(true); void bridge.journalArchive({ loupistId: location.loupistId, journalId: journal.journalId, archived: !journal.archived }).then(() => { onChanged?.(); onOpen({ loupistId: location.loupistId, surface: "note" }); }).catch(() => setError(t("journal.saveError"))).finally(() => setArchiving(false)); }}>{t(journal.archived ? "journal.restore" : "journal.archive")}</Button></div>
+        {!justArchived ? <div className="journal-actions">
+          <Button variant="outline" disabled={archiving} onClick={() => { setArchiveError(null); setEditing(true); }}>{t("journal.edit")}</Button>
+          {!journal.archived ? <Button variant="ghost" disabled={archiving} onClick={() => void setArchived(true)}>{t("journal.archive")}</Button> : null}
+        </div> : null}
       </>}
       <SavedInputs inputs={journal.inputs} openReference={openReference} markdown={markdown} onReadReceipt={(id, trigger) => void readReceipt(id, trigger)} openingReceipt={openingReceipt ? requestedReceipt : null} />
       {openingReceipt && <p role="status">{t("researchReader.openingTheSourceSavedWithThisJournal")}</p>}

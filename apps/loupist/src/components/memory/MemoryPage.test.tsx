@@ -1,6 +1,8 @@
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MockLoupistBridge } from "../../bridge/mockBridge";
+import type { GrowthEvent, GrowthEventsPage, GrowthEventsQuery, LearningReviewFinishedEvent } from "../../contracts/knowledge";
+import type { MockBridgeState } from "../../bridge/mock/state";
 import { TooltipProvider } from "../ui/tooltip";
 import type { ChatThread, LoupistSummary } from "../../types";
 import { MemoryPage } from "./MemoryPage";
@@ -52,6 +54,21 @@ it("says learning is paused when nothing new is saved, and Resume turns both swi
   expect(screen.queryByRole("switch", { name: "Remember new conversations" })).toBeNull();
   const config = await bridge.configRead({ scope: { kind: "project", loupistId: loupist.id } });
   expect(config.effective.chat.use_memory && config.effective.chat.update_memory).toBe(true);
+});
+
+it("shows each learning input limit in History alongside an ordinary deferral", async () => {
+  const { bridge, view, user } = await fixture();
+  vi.spyOn(bridge, "learningReviewList").mockResolvedValue([
+    { reviewId: "principles", status: "deferred", reason: "principles_exceed_input_limit", evidenceCount: 0, createdAtMs: 3 },
+    { reviewId: "methods", status: "deferred", reason: "methods_exceed_input_limit", evidenceCount: 0, createdAtMs: 2 },
+    { reviewId: "no-pattern", status: "deferred", reason: "no_reusable_pattern", evidenceCount: 0, createdAtMs: 1 },
+  ]);
+  render(view());
+  await user.click(await screen.findByRole("tab", { name: /History/ }));
+  expect(await screen.findByRole("button", { name: /saved principles exceed the input limit/ })).toBeVisible();
+  await user.click(screen.getByRole("button", { name: /saved methods exceed the input limit/ }));
+  expect(screen.getByRole("article", { name: /saved methods exceed the input limit/ })).toBeVisible();
+  expect(screen.getAllByRole("button", { name: /Nothing worth keeping/ })).toHaveLength(1);
 });
 
 it("shows the reset audit in History without treating it as an archived method", async () => {
@@ -236,7 +253,7 @@ it("offers + Add principle on an empty Lens and opens the principle it saves", a
   for (const principle of await bridge.principleList({ loupistId: loupist.id })) await bridge.principleArchive({ loupistId: loupist.id, recordId: principle.recordId, archived: true });
   render(view());
   const page = await screen.findByRole("region", { name: /’s Lens$/ });
-  await within(page).findByText(/Nothing here yet/);
+  await within(page).findByText(/Loupist fills this in automatically/);
   // Nothing to search yet.
   expect(within(page).queryByRole("searchbox")).toBeNull();
   await user.click(within(page).getByRole("button", { name: "+ Add principle" }));
@@ -274,4 +291,103 @@ it("edits and archives a principle, and keeps View Markdown in More for one sent
   expect(within(reread).getByText("View Markdown").closest("details")?.querySelector("summary")).toHaveTextContent("View Markdown");
   await user.click(within(reread).getByRole("button", { name: "Archive" }));
   await waitFor(() => expect(archive).toHaveBeenCalledWith({ loupistId: loupist.id, recordId, archived: true }));
+});
+
+const growthEvent = (loupistId: string, index: number, kind: GrowthEvent["kind"], extra: Partial<GrowthEvent> = {}): GrowthEvent => ({
+  eventId: `growth-${String(index).padStart(5, "0")}`, loupistId, atMs: Date.UTC(2026, 0, 1) + index * 60_000, kind, actor: "loupist",
+  recordId: null, subjectId: `node-${index}`, originChatId: null, originMessageId: null, summary: "", beforeSummary: null, afterSummary: null, ...extra,
+});
+
+async function hostGrowth(bridge: MockLoupistBridge, loupistId: string, growth: GrowthEvent[]) {
+  const { knowledgeGrowthEvents } = await import("../../bridge/mock/knowledge");
+  const state = (bridge as unknown as { state: MockBridgeState }).state;
+  await knowledgeGrowthEvents(state, { loupistId });
+  (state.knowledgeStores[loupistId] as { growth: GrowthEvent[] }).growth = growth;
+  return { state, knowledgeGrowthEvents };
+}
+
+it("shows the newest History and the Lens pages it changed once the record takes more than one page", async () => {
+  const { bridge, loupist, view, user } = await fixture();
+  const total = 6_201;
+  const events = Array.from({ length: total }, (_, index) => growthEvent(loupist.id, index, "entity_added"));
+  const windowStart = total - 500;
+  events[0] = growthEvent(loupist.id, 0, "lens_created", { recordId: "lens-idea-quic", summary: "QUIC" });
+  events[windowStart] = growthEvent(loupist.id, windowStart, "lens_revised", { recordId: "decoy-oldest" });
+  for (let offset = 1; offset <= 19; offset += 1) events[windowStart + offset] = growthEvent(loupist.id, windowStart + offset, "lens_revised", { recordId: `decoy-${offset}` });
+  events[total - 2] = growthEvent(loupist.id, total - 2, "schema_extended", { summary: "Shipping routes", recordId: null, subjectId: null });
+  events[total - 1] = growthEvent(loupist.id, total - 1, "lens_revised", { recordId: "lens-subject-tcp", summary: "TCP" });
+  const { state, knowledgeGrowthEvents } = await hostGrowth(bridge, loupist.id, events);
+  const readGrowth = vi.fn((request: GrowthEventsQuery) => knowledgeGrowthEvents(state, request));
+  bridge.knowledgeGrowthEvents = readGrowth;
+  const readLens = vi.spyOn(bridge, "knowledgeLensRead");
+  render(view());
+  await user.click(await screen.findByRole("tab", { name: /History/ }));
+  expect(await screen.findByRole("button", { name: /The World now also tracks Shipping routes/ })).toBeVisible();
+  expect(screen.getByRole("button", { name: /Added “Overview” on TCP/ })).toBeVisible();
+  expect(screen.queryByRole("button", { name: /on QUIC could displace/ })).toBeNull();
+  expect(readGrowth).toHaveBeenCalledTimes(2);
+  expect(readGrowth.mock.calls[0]![0]).toEqual(expect.objectContaining({ limit: 5000 }));
+  expect(readGrowth.mock.calls[0]![0].cursor).toBeUndefined();
+  expect(readGrowth.mock.calls[1]![0].cursor).toEqual(expect.any(String));
+  const attached = readLens.mock.calls.map(call => call[0].recordId);
+  expect(attached).toContain("lens-subject-tcp");
+  expect(attached).toContain("decoy-19");
+  expect(attached).not.toContain("decoy-oldest");
+  expect(attached).not.toContain("lens-idea-quic");
+  await user.click(screen.getByRole("tab", { name: /Pages/ }));
+  expect(await screen.findByRole("button", { name: /^TCP, Topic/ })).toBeVisible();
+});
+
+it.each(["repeated cursor", "rejected page"] as const)("does not treat a %s as the latest History, and leaves the rest of Lens usable", async (failure) => {
+  const { bridge, loupist, view, user } = await fixture();
+  const events = Array.from({ length: 5001 }, (_, index) => growthEvent(loupist.id, index, "entity_added"));
+  events[4999] = growthEvent(loupist.id, 4999, "schema_extended", { summary: "Partial vocabulary", recordId: null, subjectId: null });
+  events[5000] = growthEvent(loupist.id, 5000, "schema_extended", { summary: "Shipping routes", recordId: null, subjectId: null });
+  const { state, knowledgeGrowthEvents } = await hostGrowth(bridge, loupist.id, events);
+  let calls = 0;
+  bridge.knowledgeGrowthEvents = async request => {
+    calls += 1;
+    const page = await knowledgeGrowthEvents(state, request);
+    if (!request.cursor) return page;
+    if (failure === "rejected page") throw new Error("growth event cursor is invalid");
+    return { ...page, nextCursor: request.cursor };
+  };
+  render(view());
+  expect(await screen.findByRole("button", { name: /^TCP, Topic/ })).toBeVisible();
+  expect(screen.queryByText("Couldn’t load the Lens.")).toBeNull();
+  await user.click(screen.getByRole("tab", { name: /History/ }));
+  expect(await screen.findByRole("button", { name: /You taught a principle: Check operating cash flow/ })).toBeVisible();
+  expect(screen.queryByText(/Partial vocabulary|Shipping routes/)).toBeNull();
+  expect(calls).toBe(2);
+});
+
+it("drops a growth page that arrives after History has been read again", async () => {
+  const { bridge, loupist, view, user } = await fixture();
+  const total = 6_201;
+  const events = Array.from({ length: total }, (_, index) => growthEvent(loupist.id, index, "entity_added"));
+  events[total - 1] = growthEvent(loupist.id, total - 1, "schema_extended", { summary: "Shipping routes", recordId: null, subjectId: null });
+  const { state, knowledgeGrowthEvents } = await hostGrowth(bridge, loupist.id, events);
+  let sawCursor = false;
+  let releaseStale: ((page: GrowthEventsPage) => void) | undefined;
+  bridge.knowledgeGrowthEvents = request => {
+    const page = knowledgeGrowthEvents(state, request);
+    if (!request.cursor || sawCursor) return page;
+    sawCursor = true;
+    return new Promise(resolve => { releaseStale = resolve; });
+  };
+  let finished: ((event: LearningReviewFinishedEvent) => void) | undefined;
+  vi.spyOn(bridge, "onLearningReviewFinished").mockImplementation(handler => { finished = handler; return () => {}; });
+  render(view());
+  await waitFor(() => expect(sawCursor).toBe(true));
+  await act(async () => {
+    finished!({ loupistId: loupist.id, review: { reviewId: "again", status: "deferred", reason: "no_reusable_pattern", evidenceCount: 0, createdAtMs: 1 } });
+  });
+  expect(await screen.findByRole("button", { name: /^TCP, Topic/ })).toBeVisible();
+  await user.click(screen.getByRole("tab", { name: /History/ }));
+  expect(await screen.findByRole("button", { name: /The World now also tracks Shipping routes/ })).toBeVisible();
+  if (!releaseStale) throw new Error("the first cursor page was not still in flight");
+  const stalePage = releaseStale;
+  await act(async () => { stalePage({ events: [growthEvent(loupist.id, 9_999, "schema_extended", { summary: "Stale vocabulary", recordId: null, subjectId: null })], nextCursor: null }); });
+  expect(screen.getByRole("button", { name: /The World now also tracks Shipping routes/ })).toBeVisible();
+  expect(screen.queryByText(/Stale vocabulary/)).toBeNull();
 });

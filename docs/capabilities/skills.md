@@ -31,8 +31,10 @@ scope until the user turns it on. Settings imports Skills directly. The included
 [Scoped configuration](../runtime/storage-authority.md#scoped-configuration).
 
 The bundled `deep-research` Skill is on by default. It asks the user to approve a
-written research plan, records progress in that plan, and publishes a cited report
-that covers the evidence for and against the conclusion.
+written research plan in `outputs/<slug>/plan.md`, records progress in that plan as
+its checkpoint, and publishes a cited report that covers the evidence for and
+against the conclusion. Selecting it is the deep research mode: the reply gets a
+[time budget](../runtime/chat-turns.md#deep-research-time-budget).
 
 The host seals the bundled `learning` Skill into each
 [learning program](../knowledge/learning.md) run. Its instructions are also

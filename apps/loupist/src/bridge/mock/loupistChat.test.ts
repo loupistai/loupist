@@ -54,7 +54,7 @@ it("scopes retained hand-off links and preserves the first accepted settings acr
   home.messages.push({ id: "link-pending", role: "assistant", status: "streaming", host_composed: true,
     content: "Pending link.", created_at: "2026-11-01T00:00:00Z", link: { ...link, connectionId: "link-pending" } });
   const catalog = initialModelCatalog();
-  const defaults = () => ({ model_profile_id: null, thinking_level: null, run_options: {}, use_memory: true, update_memory: true });
+  const defaults = () => ({ model_profile_id: null, thinking_level: null, run_options: {}, use_memory: true, update_memory: true, deep_research_minutes: 30 as const });
   const request = {
     loupistId, connectionId: "link-owned", modelProfileId: "model-test", thinkingLevel: "low",
     runOptions: { performance: "fast" }, useMemory: false, updateMemory: false,

@@ -285,6 +285,8 @@ impl SectionRole {
 pub(crate) struct SectionFiling {
     pub role: Option<SectionRole>,
     pub as_of: Option<String>,
+    /// The author of the section an undo restores.
+    pub restored_origin: Option<Origin>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -299,6 +301,8 @@ pub struct PageSection {
     pub role: Option<SectionRole>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub as_of: Option<String>,
+    /// Who wrote the section's text. A page stored without it was filed by the agent.
+    #[serde(default = "agent_origin")]
     pub origin: Origin,
     #[serde(default = "current_state")]
     pub state: SectionState,
@@ -307,6 +311,10 @@ pub struct PageSection {
 
 fn current_state() -> SectionState {
     SectionState::Current
+}
+
+fn agent_origin() -> Origin {
+    Origin::Loupist
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -851,6 +859,8 @@ impl OpOutcome {
 }
 
 pub struct ApplyContext {
+    /// Latest user edits at commit, for an unattended turn.
+    pub protected: BTreeSet<String>,
     pub origin: Origin,
     pub at_ms: i64,
     /// Keys the user retired on this page and did not re-add.
@@ -886,6 +896,14 @@ pub(super) fn apply_with_sections<'a>(
     for (op, filing) in ops {
         op.validate()?;
         let outcome = match op {
+            op if op
+                .key()
+                .is_some_and(|key| ctx.protected.contains(key.as_str())) =>
+            {
+                OpOutcome::SkippedStale {
+                    key: op.key().cloned(),
+                }
+            }
             LensOp::Put {
                 key,
                 heading,
@@ -910,7 +928,9 @@ pub(super) fn apply_with_sections<'a>(
                         basis: basis.clone(),
                         role,
                         as_of: filing.and_then(|filing| filing.as_of.clone()),
-                        origin: ctx.origin,
+                        origin: filing
+                            .and_then(|filing| filing.restored_origin)
+                            .unwrap_or(ctx.origin),
                         state: written_state(basis, &ctx.fallen_claims, ctx.at_ms),
                         updated_at_ms: ctx.at_ms,
                     };
@@ -1287,6 +1307,18 @@ impl FilingOrigin {
     }
 }
 
+/// The user's edit of one section: `lens_section_edit`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SectionEdit {
+    pub record_id: String,
+    pub section_key: String,
+    pub markdown: String,
+    /// The references the user keeps, each one the section cites; None keeps all.
+    pub refs: Option<Vec<BasisRef>>,
+    /// The page revision the user edited.
+    pub revision: String,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct FiledOp {
@@ -1319,6 +1351,27 @@ impl FiledPage {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_section_stored_without_an_origin_reads_as_filed_by_the_agent() {
+        let payload = serde_json::json!({
+            "summary": "Ferroluz Componentes",
+            "sections": [{
+                "key": "facts",
+                "heading": "Facts",
+                "markdown": "Ventas de 2025 en Lisboa y Monterrey.",
+                "updatedAtMs": 40,
+            }]
+        });
+        let body = LensBody::from_payload(LensKind::Subject, payload).unwrap();
+        assert_eq!(body.page().unwrap().sections[0].origin, Origin::Loupist);
+        let encoded = body.to_payload().unwrap();
+        assert_eq!(encoded["sections"][0]["origin"], "loupist");
+        assert_eq!(
+            LensBody::from_payload(LensKind::Subject, encoded).unwrap(),
+            body
+        );
+    }
+
     #[test]
     fn older_page_defaults_and_superseded_section_round_trip() {
         let mut payload = serde_json::json!({
@@ -1384,6 +1437,7 @@ mod tests {
 
     fn ctx(origin: Origin) -> ApplyContext {
         ApplyContext {
+            protected: BTreeSet::new(),
             origin,
             at_ms: 10,
             forgotten: BTreeSet::new(),

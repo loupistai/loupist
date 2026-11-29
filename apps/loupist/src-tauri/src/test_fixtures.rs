@@ -69,6 +69,7 @@ pub(crate) fn create_folder_loupist(
 
 pub(crate) fn chat_message(id: &str, role: ChatRole, content: &str) -> ChatMessage {
     ChatMessage {
+        deep: None,
         tool_refusals: Vec::new(),
         feedback: None,
         id: id.into(),

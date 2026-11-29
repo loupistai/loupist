@@ -22,6 +22,7 @@ import { ShareSheet } from "../sharing/ShareSheet";
 import { pinForLens } from "../../knowledge/location";
 import { LearnedMark } from "../knowledge/LearnedMark";
 import { LearnRequest } from "../briefings/LearnRequest";
+import { SectionEditedMark, SectionEditor } from "./SectionEditor";
 import "@/styles/page-reader.css";
 
 const WORLD_LINK = /\]\(world:([^)\s]+)\)/gu;
@@ -73,7 +74,7 @@ function SupersededChip({ bridge, loupistId, claimId, fetch, onOpen }: {
     void bridge.knowledgeWorldClaimHistory({ loupistId, claimId }).then(history => {
       if (!live) return;
       const episode = historyEpisode(history.ended);
-      setLabel(supersededChipLabel({ end: episode?.date, source: episode?.title }));
+      setLabel(supersededChipLabel({ end: episode?.date, unknownEnd: episode?.unknownDate === "end", source: episode?.title }));
     }).catch(() => { if (live) setLabel(t("pageReader.superseded")); });
     return () => { live = false; };
   }, [bridge, loupistId, claimId, fetch, t]);
@@ -91,6 +92,8 @@ export function PageReader({ bridge, loupistId, recordId, catalog, toolbar, usag
   const [forgot, setForgot] = useState<{ opId: string; heading: string } | null>(null);
   const [allHistory, setAllHistory] = useState(false);
   const [shareOpen, setShareOpen] = useState(false);
+  const [editing, setEditing] = useState<string | null>(null);
+  const deletedView = useRef<PageView | null>(null);
   const showSharing = sharingReleaseVisible();
   const generation = useRef(0);
   const heading = useRef<HTMLHeadingElement>(null);
@@ -99,7 +102,7 @@ export function PageReader({ bridge, loupistId, recordId, catalog, toolbar, usag
 
   useEffect(() => {
     const ticket = ++generation.current;
-    setPage(null); setLoadError(null); setActionError(null); setForgot(null); setAllHistory(false);
+    setPage(null); setLoadError(null); setActionError(null); setForgot(null); setAllHistory(false); setEditing(null);
     void bridge.knowledgeLensRead({ loupistId, recordId }).then(view => {
       if (ticket !== generation.current) return;
       setPage(view);
@@ -123,6 +126,28 @@ export function PageReader({ bridge, loupistId, recordId, catalog, toolbar, usag
     } catch (cause) { setActionError(errorMessage(cause, t("pageReader.actionError"))); }
     finally { setBusy(false); }
   }, [busy, onChanged, t]);
+
+  /** Reads the page again in place, keeping it on screen (and an open editor's draft) until the newer view arrives. */
+  const refresh = async (saved = false, silentError = false) => {
+    const ticket = generation.current;
+    try {
+      const view = await bridge.knowledgeLensRead({ loupistId, recordId });
+      if (ticket !== generation.current || pageRef.current?.recordId !== view.recordId) return;
+      if (!saved && editing && (view.body.kind === "principle" || !view.body.sections.some(item => item.key === editing))) {
+        deletedView.current = view;
+      } else {
+        deletedView.current = null;
+        setPage(view);
+      }
+      setActionError(null);
+      return view;
+    } catch (cause) {
+      if (ticket !== generation.current) return;
+      const message = errorMessage(cause, t("pageReader.loadError"));
+      if (saved) setLoadError(message);
+      else if (!silentError) setActionError(message);
+    }
+  };
 
   const sections = useMemo(() => page && page.body.kind !== "principle" ? page.body.sections.map(section => ({ ...section, heading: displaySectionHeading(section.key, section.heading) })) : [], [page]);
   const rewritten = useMemo(() => {
@@ -183,6 +208,9 @@ export function PageReader({ bridge, loupistId, recordId, catalog, toolbar, usag
   };
   const changed = page.history.filter(entry => ["added", "replaced", "retired", "summarized", "status_set"].includes(entry.outcome));
   const shownHistory = allHistory ? changed : changed.slice(0, 5);
+  // Undo reverses a section's newest change; an older one is behind a later change, and an undo is undone by redoing.
+  const undoable = (entry: LensLogEntryView) => !!entry.key && !entry.undoesOpId && !page.history.some(other => other.undoesOpId === entry.opId)
+    && changed.find(other => other.key === entry.key)?.opId === entry.opId;
   const anchors = page.anchors.filter((anchor, index, all) => all.findIndex(other => other.nodeId === anchor.nodeId && other.name === anchor.name) === index);
   const idea = body.kind === "idea" ? body.idea : null;
 
@@ -201,7 +229,7 @@ export function PageReader({ bridge, loupistId, recordId, catalog, toolbar, usag
       {body.kind !== "principle" && body.summary ? <p className="page-reader-summary">{body.summary}</p> : null}
     </header>
     {actionError ? <Alert variant="destructive"><AlertDescription>{actionError}</AlertDescription></Alert> : null}
-    {forgot ? <p className="page-forgot" role="status">{t("pageReader.forgot", { heading: forgot.heading })}<Button variant="link" size="sm" disabled={busy} onClick={() => undo(forgot.opId)}>{t("pageReader.undo")}</Button></p> : null}
+    {forgot ? <p className="page-forgot" role="status">{t("pageReader.forgot", { heading: forgot.heading })}<Button variant="link" size="sm" disabled={busy || editing !== null} onClick={() => undo(forgot.opId)}>{t("pageReader.undo")}</Button></p> : null}
     {body.kind === "principle" ? <div className="page-sections">
       <p className="page-principle-statement">{body.statement}</p>
       {body.why ? <section className="page-section"><h3>{t("pageReader.why")}</h3><p>{body.why}</p></section> : null}
@@ -215,17 +243,20 @@ export function PageReader({ bridge, loupistId, recordId, catalog, toolbar, usag
         {role ? <p className="page-section-role">{role}</p> : null}
         {section.heading.trim() && <h3>{section.heading}</h3>}
         {section.asOf ? <p className="page-as-of">{t("pageReader.asOf", { date: dateValue(section.asOf) })}</p> : null}
+        {editing === section.key ? <SectionEditor bridge={bridge} loupistId={loupistId} page={page} section={section} catalog={catalog} onSaved={async () => { if (await refresh(true)) setEditing(null); onChanged?.(); }} onCancel={() => { if (deletedView.current) setPage(deletedView.current); deletedView.current = null; setActionError(null); setEditing(null); }} onStale={() => refresh(false, true)} /> : <>
         <PageLinks onLens={openLens}><SafeMessageResponse text={rewritten.texts[index] ?? section.markdown} isAnimating={false} /></PageLinks>
         {section.chip === "view" && section.basis.uncertainty ? <p className="page-uncertainty">{t("pageReader.uncertainty", { text: section.basis.uncertainty })}</p> : null}
         <div className="page-section-tools">
           <SectionSources refs={section.basis.refs.filter(ref => ref.kind === "span")} catalog={catalog} loupistId={loupistId} onOpen={onOpen} />
           {section.chip === "view" ? <span className="page-chip" data-chip="view">{t("pageReader.chip.view")}</span> : null}
           <LearnedMark learned={section.learned} />
+          <SectionEditedMark section={section} />
           {section.basis.refs.filter(ref => ref.kind !== "span").map((ref, index) => chip(ref, index, section))}
           {section.contested ? <button type="button" className="page-contested" disabled={!section.contestedClaimIds[0]} onClick={() => section.contestedClaimIds[0] && openClaim(section.contestedClaimIds[0])}><TriangleAlertIcon aria-hidden="true" />{t("pageReader.contested")}</button> : null}
           {state === "superseded" ? <SupersededChip bridge={bridge} loupistId={loupistId} claimId={section.claimIds?.[0]} fetch={supersededIndex < 16} onOpen={openClaim} /> : null}
-          {page.archived ? null : <Button variant="ghost" size="sm" className="page-forget" disabled={busy} aria-label={section.heading.trim() ? t("pageReader.forgetSection", { heading: section.heading }) : t("pageReader.forget")} onClick={() => forget(section)}>{t("pageReader.forget")}</Button>}
-        </div>
+          {page.archived ? null : <Button variant="ghost" size="sm" className="page-forget" data-section-edit disabled={busy || editing !== null} aria-label={section.heading.trim() ? t("corrections.section.editSection", { heading: section.heading }) : t("corrections.section.edit")} onClick={() => { deletedView.current = null; setEditing(section.key); }}>{t("corrections.section.edit")}</Button>}
+          {page.archived ? null : <Button variant="ghost" size="sm" className="page-forget" disabled={busy || editing !== null} aria-label={section.heading.trim() ? t("pageReader.forgetSection", { heading: section.heading }) : t("pageReader.forget")} onClick={() => forget(section)}>{t("pageReader.forget")}</Button>}
+        </div></>}
       </section>; })}
       {!sections.length ? <p className="knowledge-hint">{t(page.kind === "perspective" ? "pageReader.emptyPerspective" : "pageReader.emptyPage")}</p> : null}
     </div>}
@@ -238,7 +269,7 @@ export function PageReader({ bridge, loupistId, recordId, catalog, toolbar, usag
       {page.backlinks.length ? <><h3>{t("pageReader.backlinks")}</h3><ul className="page-chips">{page.backlinks.map(link => <li key={link.recordId}><button type="button" className="page-chip" data-chip="page" onClick={() => onOpenPage(link.recordId)}>{link.title}</button></li>)}</ul></> : null}
     </section> : null}
     {changed.length ? <section className="page-history" data-testid="page-history" aria-label={t("pageReader.history.label")}><h3>{t("pageReader.history.label")}</h3>
-      <ul>{shownHistory.map(entry => <li key={entry.opId}><span>{entryText(entry)}</span><time>{formatDate(entry.createdAtMs, { year: undefined, month: "short", day: "numeric" })}</time></li>)}</ul>
+      <ul>{shownHistory.map(entry => <li key={entry.opId}><span>{entryText(entry)}</span><time>{formatDate(entry.createdAtMs, { year: undefined, month: "short", day: "numeric" })}</time>{undoable(entry) && !page.archived ? <Button variant="link" size="sm" data-history-undo={entry.opId} aria-label={t("corrections.section.undoChange", { change: entryText(entry) })} disabled={busy || editing !== null} onClick={() => undo(entry.opId)}>{t("corrections.undo")}</Button> : null}</li>)}</ul>
       {changed.length > 5 ? <Button variant="link" size="sm" aria-expanded={allHistory} onClick={() => setAllHistory(value => !value)}>{allHistory ? t("pageReader.history.less") : t("pageReader.history.more", { count: changed.length - 5, formattedCount: formatNumber(changed.length - 5) })}</Button> : null}
     </section> : null}
     <div className="page-reader-actions">

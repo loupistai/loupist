@@ -88,7 +88,7 @@ async fn commit_turn_in(
                 chat_id: chat_id.into(),
                 message_id: message_id.into(),
                 user_message_id: Some("user-1".into()),
-                unattended: false,
+                unattended: capture.unattended_run_id.is_some(),
             },
             now_ms(),
             &filings,
@@ -1599,4 +1599,173 @@ async fn a_check_section_may_state_another_figure_and_a_derived_one_files_as_not
         .flat_map(|change| &change.outcomes)
         .any(|outcome| outcome.key.as_deref() == Some("results")
             && matches!(outcome.outcome.as_str(), "added" | "replaced")));
+}
+
+#[tokio::test]
+async fn an_unattended_run_leaves_a_section_the_user_edited_and_a_turn_may_replace_it() {
+    use crate::knowledge::lens_page::{Basis, LensOp, PageDelta, PageKind, PageTarget, SectionKey};
+    let temporary = tempfile::tempdir().unwrap();
+    let state = AppState::for_persistent_test(temporary.path().join("app"));
+    seed_loupist(&state, &temporary, "loupist-a");
+    state
+        .store
+        .create_chat(&chat("chat-a", "loupist-a", 1))
+        .unwrap();
+    let section = |key: &str, markdown: &str| LensOp::Put {
+        key: SectionKey::new(key).unwrap(),
+        heading: key.into(),
+        markdown: markdown.into(),
+        basis: Basis::default(),
+        expected: None,
+    };
+    let filed = knowledge(&state)
+        .transact(|write| {
+            write.file(
+                "loupist-a",
+                &crate::knowledge::test_support::turn_origin("chat-a", "assistant-0"),
+                vec![PageDelta {
+                    target: PageTarget::Create {
+                        kind: PageKind::Perspective,
+                        title: "Standing view".into(),
+                        anchors: Vec::new(),
+                    },
+                    ops: vec![
+                        section("beliefs", "Cash conversion matters in every market."),
+                        section("avoid", "Single-quarter extrapolation."),
+                    ],
+                }],
+                1_000,
+            )
+        })
+        .unwrap();
+    let record_id = filed[0].record_id.clone();
+    knowledge(&state)
+        .transact(|write| {
+            write.edit_lens_section(
+                "loupist-a",
+                &crate::knowledge::lens_page::SectionEdit {
+                    record_id: record_id.clone(),
+                    section_key: "beliefs".into(),
+                    markdown: "Free cash flow, in the reporting currency, over two years.".into(),
+                    refs: None,
+                    revision: filed[0].revision_id.clone(),
+                },
+                2_000,
+            )
+        })
+        .unwrap();
+    let digests = |delivered: &Value| -> std::collections::BTreeMap<String, String> {
+        delivered["body"]["sections"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|s| {
+                (
+                    s["key"].as_str().unwrap().to_owned(),
+                    s["digest"].as_str().unwrap().to_owned(),
+                )
+            })
+            .collect()
+    };
+    let replace = |key: &str, digest: &str| {
+        json!({"pages": [{"page": {"recordId": record_id}, "ops": [
+            {"op": "put", "key": key, "heading": key, "markdown": "The agent's newer wording.", "expected": digest}
+        ]}], "rationale": "A newer read of the same filings."})
+    };
+    let unattended = executor_for(
+        &state,
+        Arc::new(ToolCapture {
+            unattended_run_id: Some("run-1".into()),
+            ..ToolCapture::default()
+        }),
+    );
+    let read = unattended
+        .lens_read(&policy(true, true), json!({"recordId": record_id}), "read")
+        .await
+        .unwrap();
+    unattended.capture.commit_delivery("read").await;
+    let delivered: Value = serde_json::from_str(read["text"].as_str().unwrap()).unwrap();
+    assert!(delivered["body"]["sections"][0]["userEdited"]["atMs"].is_number());
+    let seen = digests(&delivered);
+    let refused = unattended
+        .stage_lens_file(
+            &policy(true, true),
+            replace("beliefs", &seen["beliefs"]),
+            "edit",
+        )
+        .await
+        .unwrap_err();
+    assert!(refused.to_string().contains("user_edited"), "{refused}");
+    assert_eq!(field_of(refused), "pages[0].ops[0].key");
+    let retire = json!({"pages": [{"page": {"recordId": record_id}, "ops": [
+        {"op": "retire", "key": "beliefs", "expected": seen["beliefs"], "why": "Superseded."}
+    ]}], "rationale": "A newer read."});
+    let refused = unattended
+        .stage_lens_file(&policy(true, true), retire, "retire")
+        .await
+        .unwrap_err();
+    assert!(refused.to_string().contains("user_edited"), "{refused}");
+    unattended
+        .stage_lens_file(
+            &policy(true, true),
+            replace("avoid", &seen["avoid"]),
+            "other",
+        )
+        .await
+        .expect("a section the agent wrote stays the run's to revise");
+
+    unattended.capture.commit_delivery("other").await;
+    // Restore the exact digest the unattended turn saw, with two user edits.
+    for (at_ms, markdown) in [
+        (3_000, "A temporarily different view."),
+        (4_000, "Single-quarter extrapolation."),
+    ] {
+        knowledge(&state)
+            .transact(|write| {
+                let revision = write
+                    .owned_record("loupist-a", &record_id)?
+                    .revision_id
+                    .unwrap();
+                write.edit_lens_section(
+                    "loupist-a",
+                    &crate::knowledge::lens_page::SectionEdit {
+                        record_id: record_id.clone(),
+                        section_key: "avoid".into(),
+                        markdown: markdown.into(),
+                        refs: None,
+                        revision,
+                    },
+                    at_ms,
+                )
+            })
+            .unwrap();
+    }
+    let changes = commit_turn(&state, &unattended.capture, "assistant-race").await;
+    assert_eq!(changes[0].outcomes[0].outcome, "skipped_stale");
+    drop(unattended);
+    state.close_for_restart_test();
+    let reopened = AppState::for_persistent_test(temporary.path().join("app"));
+    let interactive = executor_for(&reopened, turn_capture());
+    let reopened_read = interactive
+        .lens_read(&policy(true, true), json!({"recordId": record_id}), "read")
+        .await
+        .unwrap();
+    let body: Value = serde_json::from_str(reopened_read["text"].as_str().unwrap()).unwrap();
+    let section = body["body"]["sections"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|section| section["key"] == "avoid")
+        .unwrap();
+    assert_eq!(section["markdown"], "Single-quarter extrapolation.");
+    assert_eq!(section["userEdited"]["atMs"], 4_000);
+    interactive.capture.commit_delivery("read").await;
+    interactive
+        .stage_lens_file(
+            &policy(true, true),
+            replace("beliefs", &seen["beliefs"]),
+            "edit",
+        )
+        .await
+        .expect("an interactive turn may replace the user's section");
 }

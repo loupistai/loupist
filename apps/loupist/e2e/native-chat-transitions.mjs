@@ -150,7 +150,7 @@ export async function verifyChatTransitions(browser, { open, capture, cases }) {
 
     const advance = (event) => browser.execute(event => window.dispatchEvent(new Event(event)), event);
     await advance("preview:save-layout-answer");
-    await waitFor(browser, () => !!document.querySelector('[data-turn-latest] .turn-footer[data-state="saving"]'));
+    await waitFor(browser, () => !!document.querySelector('[data-turn-latest] article[data-phase="saving"] .reply-saving'));
     assertPosition(await record(`${name}-saving`), before, { end });
     await advance("preview:complete-layout-answer");
     await waitFor(browser, () => !!document.querySelector('[data-message-id="layout-complete"] .turn-footer[data-state="settled"]')

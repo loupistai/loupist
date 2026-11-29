@@ -1,0 +1,1 @@
+You describe the figures that extracted facts state, for a table of metrics by period. Copy each number, metric name and period as the fact states it, answer unknown where the fact does not say, and leave out a fact that does not state when its period ends.

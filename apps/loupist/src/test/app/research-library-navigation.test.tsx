@@ -28,7 +28,7 @@ it.each(["Chat", "Lens"])("opens an exact research note inline and restores it a
   await user.click(await screen.findByRole("button", { name: "Library" }));
   await user.click(await screen.findByRole("tab", { name: "Notes" }));
   await user.type(screen.getByRole("textbox", { name: "Search notes" }), "margin");
-  await waitFor(() => expect(search).toHaveBeenLastCalledWith({ loupistId: loupist.id, query: "margin" }));
+  await waitFor(() => expect(search).toHaveBeenLastCalledWith({ loupistId: loupist.id, query: "margin", notesOnly: true }));
   await user.click(await within(screen.getByRole("list", { name: "Saved research" })).findByRole("button", { name: /Quarterly margin review/ }));
   expect(await screen.findByRole("article", { name: "Saved research note" })).toHaveTextContent(note.markdown);
   expect(exactRead).toHaveBeenCalledExactlyOnceWith({ loupistId: loupist.id, noteId: note.researchId });

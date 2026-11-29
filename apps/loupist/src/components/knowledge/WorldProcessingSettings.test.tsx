@@ -333,13 +333,49 @@ it("saves guidance-only edits, preserves anchor identifiers, and discards all gu
   await user.click(screen.getByRole("button", { name: "Save processing settings" }));
   await waitFor(() => expect(save).toHaveBeenCalledWith(expect.objectContaining({ settings: expect.objectContaining({ relationHints: ["supplies", "owns"], anchors }) })));
   await screen.findByText("World building settings saved for this Loupist.");
-  await user.type(screen.getByLabelText("Key companies and topics"), "; Acme");
+  await user.type(screen.getByLabelText("Key companies and topics"), "Acme");
+  await user.click(screen.getByRole("button", { name: "Use “Acme” as typed" }));
   await user.click(screen.getByRole("button", { name: "Save processing settings" }));
   await waitFor(() => expect(save).toHaveBeenLastCalledWith(expect.objectContaining({ settings: expect.objectContaining({ anchors: [...anchors, { name: "Acme", aliases: [], identifiers: [] }] }) })));
   await screen.findByText("World building settings saved for this Loupist.");
-  await user.type(screen.getByLabelText("Key companies and topics"), " | Another alias");
+  await user.type(screen.getByLabelText("Key companies and topics"), "Unsaved name");
   await user.click(screen.getByRole("button", { name: "Discard changes" }));
-  expect(screen.getByLabelText("Key companies and topics")).toHaveValue("Samsung | 삼성 | 005930; Acme");
+  expect(screen.getByLabelText("Key companies and topics")).toHaveValue("");
+  expect(screen.getByText("Samsung")).toBeVisible();
+  expect(screen.getByText("Acme")).toBeVisible();
+});
+
+it("keeps an over-limit relationship draft and saves the full list at the limit", async () => {
+  const label = "Preferred relationship names", limit = 32, separator = ", ";
+  const error = "Use no more than 32 preferred relationship names.";
+  const errorKo = "선호하는 관계 이름은 32개까지 입력할 수 있습니다.";
+  const props = setup();
+  const save = vi.spyOn(props.bridge, "knowledgeGraphSettingsSet");
+  render(<WorldProcessingSettings {...props} />);
+  const user = userEvent.setup();
+  await user.click(await screen.findByText("Research guidance"));
+  const input = screen.getByRole("textbox", { name: label });
+  const button = screen.getByRole("button", { name: "Save processing settings" });
+  const items = Array.from({ length: limit }, (_, index) => `Entry ${index + 1}`);
+  const atLimit = items.join(separator);
+  const overLimit = `${atLimit}${separator}One more`;
+  fireEvent.change(input, { target: { value: overLimit } });
+  await user.click(button);
+  expect(screen.getByRole("alert")).toHaveTextContent(error);
+  await inKorean(async () => {
+    await user.click(button);
+    expect(screen.getByRole("alert")).toHaveTextContent(errorKo);
+  });
+  expect(input).toHaveValue(overLimit);
+  expect(save).not.toHaveBeenCalled();
+  expect(props.onChanged).not.toHaveBeenCalled();
+
+  fireEvent.change(input, { target: { value: `${atLimit}${separator}` } });
+  await user.click(button);
+  expect(await screen.findByText("World building settings saved for this Loupist.")).toBeVisible();
+  expect(save).toHaveBeenCalledExactlyOnceWith({ loupistId: props.loupistId, settings: expect.objectContaining({ relationHints: items }) });
+  expect(input).toHaveValue(atLimit);
+  expect(screen.queryByRole("alert")).toBeNull();
 });
 
 const keepAwakeLabel = "Keep this Mac awake while World is being built";
@@ -415,4 +451,63 @@ it("offers Read now for a Source waiting on a plan limit", async () => {
   expect(await screen.findByText(/Your AI plan's limit was reached/)).toBeVisible();
   await userEvent.setup().click(screen.getByRole("button", { name: "Read now" }));
   await waitFor(() => expect(retry).toHaveBeenCalledWith({ loupistId: props.loupistId, recordId: source.recordId }));
+});
+
+it("resolves a listing by name and lets me pick between similar names without changing saved aliases or identifiers", async () => {
+  const props = setup();
+  const saved = await props.bridge.knowledgeGraphSettingsGet({ loupistId: props.loupistId });
+  const existing = { name: "A;B", aliases: ["A | B"], identifiers: ["007"] };
+  await props.bridge.knowledgeGraphSettingsSet({ loupistId: props.loupistId, settings: { ...saved.settings, anchors: [existing] } });
+  const candidate = { name: "Northwind", figi: "FIG-A", ticker: "NWA", exchange: "US", securityType: null, marketSector: null };
+  const lookup = vi.spyOn(props.bridge, "assetLookup").mockResolvedValueOnce({ candidates: [candidate], savedKeyUnread: false }).mockResolvedValueOnce({
+    candidates: [{ ...candidate, name: "Eastwind", figi: "FIG-B", ticker: "EWB" }, { ...candidate, name: "Eastwind", figi: "FIG-C", ticker: "EWC" }], savedKeyUnread: false,
+  });
+  const save = vi.spyOn(props.bridge, "knowledgeGraphSettingsSet");
+  const user = userEvent.setup();
+  render(<WorldProcessingSettings {...props} />);
+  await user.click(await screen.findByText("Research guidance"));
+  const input = screen.getByRole("textbox", { name: "Key companies and topics" });
+  await user.type(input, "Northwind");
+  expect(lookup).not.toHaveBeenCalled();
+  await user.click(screen.getByRole("button", { name: "Search listings" }));
+  await screen.findByText("Northwind");
+  await user.type(input, "Eastwind");
+  await user.click(screen.getByRole("button", { name: "Search listings" }));
+  await user.click(await screen.findByRole("button", { name: /Eastwind.*EWC/ }));
+  await user.click(screen.getByRole("button", { name: "Save processing settings" }));
+  expect(save).toHaveBeenCalledExactlyOnceWith({ loupistId: props.loupistId, settings: {
+    ...saved.settings, anchors: [existing, { name: "Northwind", aliases: [], identifiers: ["NWA", "FIG-A"] }, { name: "Eastwind", aliases: [], identifiers: ["EWC", "FIG-C"] }],
+  } });
+});
+
+it("keeps the pending name at the 200-anchor limit in both languages", async () => {
+  const props = setup();
+  const saved = await props.bridge.knowledgeGraphSettingsGet({ loupistId: props.loupistId });
+  const anchors = Array.from({ length: 200 }, (_, i) => ({ name: `Topic ${i}` }));
+  vi.spyOn(props.bridge, "knowledgeGraphSettingsGet").mockResolvedValue({ ...saved, settings: { ...saved.settings, anchors } });
+  const save = vi.spyOn(props.bridge, "knowledgeGraphSettingsSet");
+  const user = userEvent.setup();
+  render(<WorldProcessingSettings {...props} />);
+  await user.click(await screen.findByText("Research guidance"));
+  const input = screen.getByRole("textbox", { name: "Key companies and topics" });
+  fireEvent.change(input, { target: { value: "New topic" } });
+  await user.click(screen.getByRole("button", { name: "Use “New topic” as typed" }));
+  expect(screen.getByRole("alert")).toHaveTextContent("Use no more than 200 entries");
+  await inKorean(async () => expect(screen.getByRole("alert")).toHaveTextContent("핵심 기업·주제는 200개까지"));
+  expect(input).toHaveValue("New topic");
+  expect(save).not.toHaveBeenCalled();
+  await user.click(screen.getByRole("button", { name: "Remove Topic 0" }));
+  await user.click(screen.getByRole("button", { name: "Use “New topic” as typed" }));
+  await user.click(screen.getByRole("button", { name: "Save processing settings" }));
+  expect(save.mock.lastCall?.[0].settings.anchors).toEqual([...anchors.slice(1), { name: "New topic", aliases: [], identifiers: [] }]);
+});
+
+it("explains why Save is disabled while text sits in Key companies and topics", async () => {
+  const props = setup();
+  const user = userEvent.setup();
+  render(<WorldProcessingSettings {...props} />);
+  await user.click(await screen.findByText("Research guidance"));
+  await user.type(screen.getByRole("textbox", { name: "Key companies and topics" }), "Nordlys");
+  expect(screen.getByRole("button", { name: "Save processing settings" })).toBeDisabled();
+  expect(screen.getByText(/Add or clear “Nordlys”/)).toBeVisible();
 });

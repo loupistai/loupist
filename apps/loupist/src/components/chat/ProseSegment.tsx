@@ -74,8 +74,8 @@ export const ProseSegment = memo(function ProseSegment({ text, streaming, tone, 
   return (
     <Message from="assistant" className="max-w-full" data-turn-item="prose">
       <MessageContent ref={content} className={`message-content overflow-visible${tone === "note" && short ? " message-narration" : ""}`}
-        data-tone={tone} data-streaming={(arrived && paced.animating) || undefined}>
-        <SafeMessageResponse text={visible} isAnimating={paced.animating} fade={arrived} numberChecks={checks} workspacePath={workspacePath} />
+        data-tone={tone} data-streaming={(arrived && paced.animating) || undefined} data-fade={(arrived && paced.fade) || undefined}>
+        <SafeMessageResponse text={visible} isAnimating={paced.animating} fade={arrived && paced.fade} numberChecks={checks} workspacePath={workspacePath} />
         {pending === "table" ? <div className="message-table-pending" aria-hidden="true"><i /><i /><i /></div> : null}
       </MessageContent>
     </Message>

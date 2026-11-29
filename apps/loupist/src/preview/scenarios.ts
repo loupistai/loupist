@@ -21,6 +21,7 @@ import { chatScenarios } from "./scenarios/chat";
 import { botScenarios } from "./scenarios/bot";
 import { chatRunScenarios } from "./scenarios/chatRun";
 import { activitySheetScenarios } from "./scenarios/activitySheet";
+import { stepTrailScenarios } from "./scenarios/stepTrail";
 import { chatReadingScenarios } from "./scenarios/chatReading";
 import { panelScenarios } from "./scenarios/panel";
 import { mapScenarios } from "./scenarios/map";
@@ -47,6 +48,7 @@ export const scenarios: readonly PreviewScenario[] = [
   ...botScenarios,
   ...chatRunScenarios,
   ...activitySheetScenarios,
+  ...stepTrailScenarios,
   ...chatReadingScenarios,
   ...memoryScenarios,
   ...panelScenarios,

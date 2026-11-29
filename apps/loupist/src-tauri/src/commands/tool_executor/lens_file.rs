@@ -16,6 +16,9 @@ use crate::knowledge::lens_page::{
 };
 use crate::{app::CommandErrorCode, broker::BrokerRefusalReason};
 
+/// The refusal an unattended run reads for a section the user edited.
+pub(super) const USER_EDITED: &str = "user_edited: the user edited this Lens section themselves, so an unattended run leaves it as they wrote it, and nothing in this call was filed. File what you found under another section key or leave it in the run's result, and say that this section was kept as the user wrote it.";
+
 /// Pages one turn may file across its `lens_file` calls.
 const MAX_TURN_PAGES: usize = 8;
 /// Ops one turn may file across its `lens_file` calls.
@@ -345,6 +348,14 @@ impl AppToolExecutor {
                     ));
                 }
             }
+            if handles.unattended {
+                if let Some(record_id) = screen.existing.as_ref().or(match &delta.target {
+                    PageTarget::Existing { record_id } => Some(record_id),
+                    PageTarget::Create { .. } => None,
+                }) {
+                    self.refuse_user_edited(loupist_id, index, delta, record_id)?;
+                }
+            }
             let Some(record_id) = screen.existing else {
                 if matches!(delta.target, PageTarget::Create { .. })
                     && !delta
@@ -373,6 +384,34 @@ impl AppToolExecutor {
             }
         }
         Ok(())
+    }
+
+    /// An unattended run leaves a section whose newest op is the user's own
+    /// edit as the user wrote it. Only an interactive turn may replace it.
+    fn refuse_user_edited(
+        &self,
+        loupist_id: &str,
+        page: usize,
+        delta: &PageDelta,
+        record_id: &str,
+    ) -> Result<(), BrokerError> {
+        let edited =
+            crate::knowledge::KnowledgeStore::for_loupist(self.state.store.clone(), loupist_id)
+                .and_then(|store| {
+                    store.read(|read| read.lens_user_edited_sections(loupist_id, record_id))
+                })
+                .map_err(|_| BrokerError::Execution("Lens is unavailable".into()))?;
+        match delta
+            .ops
+            .iter()
+            .position(|op| op.key().is_some_and(|key| edited.contains(key.as_str())))
+        {
+            Some(op) => Err(BrokerError::invalid(
+                format!("pages[{page}].ops[{op}].key"),
+                USER_EDITED,
+            )),
+            None => Ok(()),
+        }
     }
 
     /// Reserves this call's pages and ops against the turn's budget under one
@@ -681,6 +720,7 @@ fn resolve(
                         SectionFiling {
                             role,
                             as_of: Some(as_of),
+                            restored_origin: None,
                         },
                     );
                     let cited = basis

@@ -2,7 +2,7 @@ import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { commandError } from "@/bridge/mock/commandError";
 import i18n from "@/i18n";
-import type { LoupistBridge, ScheduledTask } from "@/types";
+import type { LearningProgramUpdateRequest, LoupistBridge, ScheduledTask } from "@/types";
 import { LearningProgramEditor } from "./LearningProgramEditor";
 
 const program = (patch: Partial<ScheduledTask> = {}): ScheduledTask => ({
@@ -93,6 +93,45 @@ it("says what is wrong before Save: an over-long brief and more than eight subje
   const name = screen.getByRole("textbox", { name: "Add a name" });
   for (const subject of ["Ningbo", "Rotterdam", "Santos", "Mombasa", "Busan", "Valparaíso", "Gdańsk"]) await user.type(name, `${subject}{Enter}`);
   expect(within(screen.getByRole("group", { name: "About" })).getByRole("alert")).toHaveTextContent("Choose up to 8 subjects.");
+});
+
+it("keeps a typed edit when a run only advances the revision, and reloads a real program edit", async () => {
+  let attempts = 0;
+  const task = program();
+  const run = setup(task, {
+    learningProgramUpdate: vi.fn(async (request: LearningProgramUpdateRequest) => {
+      attempts += 1;
+      if (attempts === 1) throw commandError("stale_revision", "changed");
+      return program({ ...task, revision: request.revision + 1, title: request.patch.title ?? task.title });
+    }),
+    scheduledTaskGet: vi.fn(async () => program({ revision: 8, last_run_at_ms: 1_700_000_000_000 })),
+  });
+  const title = screen.getByRole("textbox", { name: "Title" });
+  await run.user.clear(title);
+  await run.user.type(title, "Rioja exports 2027");
+  await run.user.click(save());
+  expect(await screen.findByText(/This program changed\. Reload/)).toBeVisible();
+  await run.user.click(screen.getByRole("button", { name: "Reload" }));
+  expect(await screen.findByDisplayValue("Rioja exports 2027")).toBeEnabled();
+  expect(screen.queryByText(/This program changed/)).toBeNull();
+  await run.user.click(save());
+  expect(run.calls.learningProgramUpdate).toHaveBeenLastCalledWith({
+    loupistId: "loupist-a", taskId: "learn-rioja", revision: 8, patch: { title: "Rioja exports 2027" },
+  });
+  run.view.unmount();
+
+  const edited = setup(program(), {
+    learningProgramUpdate: vi.fn(async () => { throw commandError("stale_revision", "changed"); }),
+    scheduledTaskGet: vi.fn(async () => program({ revision: 9, prompt: "Someone else changed what to learn." })),
+  });
+  await edited.user.click(screen.getByRole("radio", { name: "Light" }));
+  await edited.user.click(save());
+  expect(await screen.findByText(/This program changed\. Reload/)).toBeVisible();
+  await edited.user.click(screen.getByRole("button", { name: "Reload" }));
+  expect(await screen.findByDisplayValue("Someone else changed what to learn.")).toBeEnabled();
+  expect(screen.getByRole("radio", { name: "Standard" })).toBeChecked();
+  expect(screen.getByRole("textbox", { name: "Title" })).toHaveValue("Exportaciones de vino de Rioja");
+  expect(screen.queryByText(/This program changed/)).toBeNull();
 });
 
 it("says the program changed when the revision is stale, and reloads it", async () => {

@@ -126,7 +126,7 @@ function TriggerReview({ trigger, bridge, loupistId, taskId, revision, schedule,
     </div>}
     {scores && scores.compared > 0 && <p>{t("schedule.check.scores", { previousMet: scores.previous_met, nextMet: scores.next_met, compared: scores.compared })}</p>}
     {notComparable > 0 && <p>{t("schedule.check.notComparable", { count: notComparable })}</p>}
-    <p>{t("schedule.check.cost")}</p>
+    <p>{t("schedule.check.dailyRunLimit")}</p>
     {trigger.state === "failing" && trigger.last?.error && <p role="status">{t("schedule.check.stopped", { title: trigger.summary, error: trigger.last.error })}</p>}
     {trigger.last?.outcome === "no_data" && <p role="status">{t("schedule.check.couldNotRead", { time: new Date(trigger.last.at_ms).toLocaleTimeString() })}</p>}
     {trigger.last?.outcome === "rate_limited" && <p role="status">{t("schedule.check.waitingRate")}</p>}

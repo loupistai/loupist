@@ -75,7 +75,7 @@ it("names the relations a pack tracks as World does, once per label", async () =
   expect(within(page).getByText("Tracks fabs, equipment makers · supplies, listed on, lists on, raised prices for")).toBeVisible();
   await act(async () => { await i18n.changeLanguage("ko"); });
   try {
-    expect(within(page).getByText("다루는 것: fabs, equipment makers · 공급, 상장 거래소, raised prices for")).toBeVisible();
+    expect(within(page).getByText("다루는 것: fabs, equipment makers · 공급 대상, 상장 거래소, raised prices for")).toBeVisible();
   } finally {
     await act(async () => { await i18n.changeLanguage("en"); });
   }

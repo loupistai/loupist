@@ -4,6 +4,51 @@ use crate::runs::log::UsageSurface;
 use crate::scheduled_tasks::allowance::{admit_world_attempt, Limits, WorldOrigin};
 use crate::store::model_usage::{fixture_row, ModelUsageFailure, ModelUsageKind, ModelUsageStatus};
 
+#[cfg(unix)]
+#[test]
+fn graph_allowance_reloads_an_in_place_limit_reduction() {
+    use std::os::fd::AsRawFd;
+
+    let (directory, store) = super::open();
+    let path = directory.path().join("config.toml");
+    let config = b"background_daily_requests = 40\nworld_chat_daily_requests = 48\n";
+    std::fs::write(&path, config).unwrap();
+    let file = std::fs::File::options()
+        .read(true)
+        .write(true)
+        .open(path)
+        .unwrap();
+    // A second write to an already dirty mapped page can leave even ctime unchanged.
+    // SAFETY: the private fixture file stays open at its original size while mapped.
+    let mapping = unsafe {
+        libc::mmap(
+            std::ptr::null_mut(),
+            config.len(),
+            libc::PROT_READ | libc::PROT_WRITE,
+            libc::MAP_SHARED,
+            file.as_raw_fd(),
+            0,
+        )
+    };
+    assert_ne!(mapping, libc::MAP_FAILED);
+    let expected = [(40, 48), (40, 40), (40, 64), (32, 40)];
+    let observed = expected.map(|(background, world_chat)| {
+        let edit = format!(
+            "background_daily_requests = {background}\nworld_chat_daily_requests = {world_chat}\n"
+        );
+        assert_eq!(edit.len(), config.len());
+        for (index, byte) in edit.bytes().enumerate() {
+            // SAFETY: every offset is inside the live writable mapping.
+            unsafe { mapping.cast::<u8>().add(index).write_volatile(byte) };
+        }
+        let limits = allowance_limits(&store.connection);
+        (limits.background, limits.world_chat)
+    });
+    // SAFETY: all writes and reads have finished.
+    assert_eq!(unsafe { libc::munmap(mapping, config.len()) }, 0);
+    assert_eq!(observed, expected);
+}
+
 struct Case {
     #[allow(dead_code)]
     directory: tempfile::TempDir,

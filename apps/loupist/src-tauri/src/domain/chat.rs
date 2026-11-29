@@ -693,6 +693,55 @@ pub struct ChatMessage {
     /// What an as-of answer could not use, written when it finished.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub as_of_report: Option<crate::domain::AsOfReport>,
+    /// A deep research reply's frozen limit and how it ended. Absent on an
+    /// ordinary reply, including every reply stored before this field.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub deep: Option<ChatDeepResearch>,
+}
+
+/// How a deep research reply ended (docs/runtime/chat-turns.md#deep-research-time-budget).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[serde(rename_all = "snake_case")]
+pub enum DeepResearchOutcome {
+    /// Completed before its time limit.
+    Finished,
+    /// Completed after the host's time-limit note.
+    Limit,
+    /// Stopped by the user, the hard stop at the limit plus grace, or a quit.
+    Stopped,
+    Failed,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ChatDeepResearch {
+    pub limit_ms: u64,
+    pub outcome: DeepResearchOutcome,
+}
+
+/// A deep research turn while it runs: its limit, and whether the reply was
+/// told it reached that limit. The reply's stored status settles the outcome.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct DeepResearchTurn {
+    pub limit_ms: u64,
+    pub reached_limit: bool,
+}
+
+impl DeepResearchTurn {
+    /// The one place a deep research reply's outcome is decided.
+    pub fn settle(self, status: ChatMessageStatus) -> ChatDeepResearch {
+        ChatDeepResearch {
+            limit_ms: self.limit_ms,
+            outcome: match status {
+                ChatMessageStatus::Complete if self.reached_limit => DeepResearchOutcome::Limit,
+                ChatMessageStatus::Complete => DeepResearchOutcome::Finished,
+                ChatMessageStatus::Aborted => DeepResearchOutcome::Stopped,
+                ChatMessageStatus::Error => DeepResearchOutcome::Failed,
+            },
+        }
+    }
 }
 
 /// One crossed line on an asset page, posted once into the home Thread. Built
@@ -1155,6 +1204,7 @@ impl ChatMessage {
             ask: None,
             number_checks: Vec::new(),
             as_of_report: None,
+            deep: None,
         })
     }
 
@@ -1284,17 +1334,80 @@ impl ChatToolTrace {
     }
 
     pub fn push(&mut self, entry: ChatToolTraceEntry) {
-        if self.truncated {
+        let thesis_note = actionable_thesis_note(&entry);
+        // The cutoff still drops ordinary diagnostics. A thesis receipt is
+        // written after those calls, so it may evict one instead of vanishing.
+        if self.truncated && !thesis_note {
             return;
         }
         self.entries.push(entry);
-        if self.entries.len() > MAX_TOOL_TRACE_ENTRIES
-            || serde_json::to_vec(self).map_or(true, |json| json.len() > MAX_TOOL_TRACE_BYTES)
-        {
-            self.entries.pop();
-            self.truncated = true;
+        if !self.exceeds_bounds() {
+            return;
         }
+        if thesis_note {
+            while self.exceeds_bounds() {
+                let end = self.entries.len() - 1;
+                let Some(index) = self.entries[..end]
+                    .iter()
+                    .position(|entry| !pinned_trace_evidence(entry))
+                else {
+                    self.entries.pop();
+                    self.truncated = true;
+                    return;
+                };
+                self.entries.remove(index);
+            }
+        } else {
+            self.entries.pop();
+        }
+        self.truncated = true;
     }
+
+    fn exceeds_bounds(&self) -> bool {
+        self.entries.len() > MAX_TOOL_TRACE_ENTRIES
+            || serde_json::to_vec(self).map_or(true, |json| json.len() > MAX_TOOL_TRACE_BYTES)
+    }
+}
+
+/// A thesis update the commit recorded as not saved, with the asset and name
+/// the receipt can show.
+fn actionable_thesis_note(entry: &ChatToolTraceEntry) -> bool {
+    if entry.component.as_deref() != Some(THESIS_COMMIT_COMPONENT) {
+        return false;
+    }
+    let Some(error) = entry.error.as_ref() else {
+        return false;
+    };
+    let text = |key: &str| {
+        error
+            .get(key)
+            .and_then(serde_json::Value::as_str)
+            .is_some_and(|value| !value.is_empty())
+    };
+    text("assetId") && text("name")
+}
+
+/// Evidence already in the trace that overflow must not discard: an unsaved
+/// thesis, an offline read, a host refusal, or an as-of cutoff mark.
+fn pinned_trace_evidence(entry: &ChatToolTraceEntry) -> bool {
+    if actionable_thesis_note(entry) {
+        return true;
+    }
+    matches!(
+        entry
+            .error
+            .as_ref()
+            .and_then(|error| error.get("code"))
+            .and_then(serde_json::Value::as_str),
+        Some(
+            "offline"
+                | "protected_path"
+                | "outside_workspace"
+                | "untrusted_text_paused"
+                | "as_of_unsupported"
+                | "as_of_empty"
+        )
+    )
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -1701,18 +1814,35 @@ pub fn prepare_chat_retry(
     chat: &ChatSession,
     now_ms: i64,
 ) -> Result<(String, ChatSession), DomainError> {
+    prepare_chat_retry_matching(chat, now_ms, None)
+        .map(|(user, session)| (user.content.clone(), session))
+}
+
+/// The exact exchange the renderer selected before queueing the retry.
+#[derive(Clone, Debug, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[serde(deny_unknown_fields)]
+pub struct ChatRetryIntent {
+    pub user_message_id: String,
+    pub assistant_message_id: String,
+}
+
+pub(crate) fn prepare_chat_retry_matching<'a>(
+    chat: &'a ChatSession,
+    now_ms: i64,
+    expected: Option<&ChatRetryIntent>,
+) -> Result<(&'a ChatMessage, ChatSession), DomainError> {
     if now_ms < 0 {
         return Err(DomainError::Invalid("chat retry time is invalid"));
     }
-    let mut session = chat.clone();
-    let assistant_index = session
+    let assistant_index = chat
         .messages
         .iter()
         .rposition(|message| !message.steer && !message.is_bot_post())
         .ok_or(DomainError::Invalid(
             "only the latest failed or stopped reply can be tried again",
         ))?;
-    let assistant = session.messages.remove(assistant_index);
+    let assistant = &chat.messages[assistant_index];
     if assistant.role != ChatRole::Assistant
         || !matches!(
             assistant.status,
@@ -1728,13 +1858,20 @@ pub fn prepare_chat_retry(
             "a failed reply cannot be removed after it saved Memory or a document",
         ));
     }
-    let request_index = session.messages[..assistant_index]
+    let request_index = chat.messages[..assistant_index]
         .iter()
         .rposition(|message| !message.steer && !message.is_bot_post())
         .ok_or(DomainError::Invalid(
             "only the latest failed or stopped reply can be tried again",
         ))?;
-    let user = session.messages.remove(request_index);
+    let user = &chat.messages[request_index];
+    if expected.is_some_and(|expected| {
+        expected.user_message_id != user.id || expected.assistant_message_id != assistant.id
+    }) {
+        return Err(DomainError::Invalid(
+            "only the latest failed or stopped reply can be tried again",
+        ));
+    }
     if user.handoff_note.is_some() || user.handoff_action.is_some() {
         return Err(DomainError::Invalid(
             "Ask again to start a new turn after a stopped hand-off",
@@ -1753,11 +1890,13 @@ pub fn prepare_chat_retry(
             "only the latest failed or stopped reply can be tried again",
         ));
     }
-    let prompt = user.content;
+    let mut session = chat.clone();
+    session.messages.remove(assistant_index);
+    session.messages.remove(request_index);
     session.pi_session_cache = None;
     session.updated_at_ms = now_ms.max(chat.updated_at_ms);
     session.validate()?;
-    Ok((prompt, session))
+    Ok((user, session))
 }
 
 /// Digest-bound derived Pi JSONL cache for one Chat thread.

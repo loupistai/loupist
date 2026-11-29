@@ -160,7 +160,7 @@ load still waiting.
 Scheduled work reuses ordinary Chat admission, execution and persistence. The task view and schedule tools resolve the requested model against the current catalog when read. An unset task keeps following the host default, including after an account change. The tool receipt names the current model profile or gives its unavailability reason. New briefings keep an unset Chat model unset. A saved
 definition has title, prompt, schedule, target, model/reasoning options and separate
 Memory read/save flags. Supported schedules are once, interval, daily and weekly;
-daily/weekly use IANA time zones. A run can target a new Chat per run, the task's
+daily/weekly use IANA time zones. A wall time inside a forward gap runs at the first valid instant of that local day; a repeated hour runs at its earlier instant; a local date with no valid instant is skipped. A run can target a new Chat per run, the task's
 own continuing Chat, or an existing Chat. Your Loupist manages schedules in Bot.
 
 Run sessions. A fresh task (`new_chat`) gets a new Chat for every run. A
@@ -258,9 +258,8 @@ the app restarts.
 Usage shows a warning at 80% and shows when the allowance has been reached.
 An elapsed slot held by the allowance or a provider limit appears on the task.
 It produces no run receipt or Bot post and leaves the failure streak intact.
-The hold clears at the start of a run or on the next local day. Run now needs
-explicit confirmation to start one occurrence while held. It keeps the task's
-per-run request and time limits. The provider still enforces its own limits.
+The hold clears at the start of a run or on the next local day. The interface sends one ordinary Run now request and displays the host’s hold
+if admission is refused. The per-run request and time limits also apply.
 
 Missed recurring occurrences coalesce into one due run. Startup marks unfinished
 runs interrupted; a failure in one Loupist's recovery is skipped so other
@@ -269,7 +268,11 @@ and its run id is logged once per app process; other orphans in that Loupist sti
 recover. Recovery opens a write transaction only when it finds an
 orphaned run. A failed recurring task or unexpected interruption stays active for
 its next occurrence; three consecutive failures pause it, and success resets the
-streak. User Stops and graceful app-quit interruptions neither count nor reset it.
+streak. When a recurring run ends because of quit, lost connectivity or an
+unexpected interruption, an existing next occurrence after that run's start
+keeps its time, even if it is already due. This occurrence goes through the
+usual admission and trigger checks. The interrupted occurrence stays consumed.
+User Stops and graceful app-quit interruptions neither count nor reset the streak.
 Old receipts with the ambiguous quit/crash message are also neutral; new orphan
 recovery explicitly records an unexpected interruption and still counts.
 Resume and every definition edit start a fresh failure window, persisted in the
@@ -309,7 +312,9 @@ device time zone. Morning rows written before editions stay morning. At run time
 the date and the start of the latest successful briefing across both editions,
 both at the user's UTC offset, and the elapsed time since then. Growth and
 background results use that same lower bound, so results that finish while a
-briefing is running can appear in the next one. Rust also supplies the followed names and reference
+briefing is running can appear in the next one. The 12 background slots take
+reports delivered to the briefing first, then quiet checks. Each group is ordered
+newest first. Rust also supplies the followed names and reference
 fields with saved-read state, principles, up to 40 World growth summaries, and up
 to five due Journal pointers. The briefing context keeps up to 20 disputed
 entity IDs for the World filter. The unattended agent chooses its own data reads
@@ -354,7 +359,11 @@ handling.
 
 ### Watch definitions and delivery
 
-Watch metadata lives with the task definition in its existing JSON record. The store validates the eight-subject and one-line terms limits and caps active watches at 20 per Loupist. A proposal stays paused until the user confirms the revision displayed on the card. The activation transaction rejects a stale revision. Run now uses the same approval guard as the due poll. A recurring watch becomes due as soon as it is created active or confirmed. A one-time follow-up keeps its appointed time.
+Watch metadata lives with the task definition in its existing JSON record. The store validates the eight-subject and one-line terms limits and caps active watches at 20 per Loupist. A proposal stays paused until the user confirms the revision displayed on the card. The activation transaction rejects a stale revision. Run now uses the same approval guard as the due poll. A recurring watch with When met reporting and no check script becomes due
+when it is created active or confirmed. An approved scripted check first
+evaluates at the next scheduled slot within its active hours. Use Run now
+to evaluate the approved script manually. A one-time follow-up keeps its
+appointed time.
 
 Each run freezes the task definition it used. Its report policy controls quiet delivery, and its delivery destination controls whether the result enters the Bot inbox. A provider transport failure recorded as `unreachable` stays in run history and leaves the pause streak unchanged. Counted failures in one streak update one Bot card.
 

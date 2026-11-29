@@ -338,6 +338,163 @@ pub(crate) fn attribute_batch(fields: &[(String, String)]) -> Py {
     )
 }
 
+fn enum_field(name: &str, values: &[&str]) -> (String, Py) {
+    (
+        name.into(),
+        Py::dict([
+            ("enum", Py::strings(values.iter().copied())),
+            ("title", Py::str(field_title(name))),
+            ("type", Py::str("string")),
+        ]),
+    )
+}
+
+fn number_field(name: &str, description: &str) -> (String, Py) {
+    (
+        name.into(),
+        Py::dict([
+            ("description", Py::str(description)),
+            ("title", Py::str(field_title(name))),
+            ("type", Py::str("number")),
+        ]),
+    )
+}
+
+fn optional_string(name: &str, description: &str) -> (String, Py) {
+    let (name, field) = optional_string_field(name, description);
+    let Py::Dict(items) = field else {
+        unreachable!("a field is a dict")
+    };
+    // Nullable but required: the stage reads an explicit null as "not stated".
+    (
+        name,
+        Py::Dict(
+            items
+                .into_iter()
+                .filter(|(key, _)| key != "default")
+                .collect(),
+        ),
+    )
+}
+
+/// The figure stage's reply (design 9.8). The prompt
+/// (`prompts/structure_figures.{system,user}.txt`) fills two slots:
+/// `{{episode_content}}`, the chunk text, and `{{facts}}`, a JSON list of
+/// `{"index": n, "fact": proposition}` of at most
+/// [`crate::knowledge::world_figures::MAX_FACTS_PER_CALL`] facts. The reply is
+/// `{"figures": [row]}` with at most one row per fact index:
+/// `index`, `metric` (as stated, at most 80 characters), `period` (as stated),
+/// `period_kind`, `period_end` (`YYYY`, `YYYY-MM` or `YYYY-MM-DD`, or null),
+/// `basis`, `scope`, `value` (the number as printed, without its scale word),
+/// `scale` (the multiplier of the scale word, 1 without one), `unit` and
+/// `currency` (an ISO 4217 code, or null). A fact with no row stays
+/// unstructured.
+pub(crate) fn figure_batch() -> Py {
+    use crate::knowledge::world_figures::{Basis, FigureUnit, PeriodKind, Scope};
+    let row = model(
+        "FigureRow",
+        vec![
+            integer_field("index", Some("index of the fact in FACTS")),
+            string_field("metric", "The measured item exactly as the passage names it"),
+            string_field("period", "The period exactly as the passage names it"),
+            enum_field("period_kind", PeriodKind::NAMES),
+            optional_string(
+                "period_end",
+                "Last day of the period at the precision the passage gives: YYYY, YYYY-MM or YYYY-MM-DD; null when it does not give one",
+            ),
+            enum_field("basis", Basis::NAMES),
+            enum_field("scope", Scope::NAMES),
+            number_field("value", "The number as printed, without its scale word"),
+            number_field("scale", "The multiplier of the printed scale word; 1 without one"),
+            enum_field("unit", FigureUnit::NAMES),
+            optional_string("currency", "ISO 4217 code of the amount's currency; null for none"),
+        ],
+        &[
+            "index",
+            "metric",
+            "period",
+            "period_kind",
+            "period_end",
+            "basis",
+            "scope",
+            "value",
+            "scale",
+            "unit",
+            "currency",
+        ],
+        true,
+        Vec::new(),
+    );
+    model(
+        "FigureBatch",
+        vec![model_list_field("figures", "FigureRow", None)],
+        &["figures"],
+        true,
+        vec![("FigureRow".into(), row)],
+    )
+}
+
+use crate::knowledge::world_figures::FigureProposal;
+
+fn lax_number(value: &Value) -> Result<f64, Invalid> {
+    let number = match value {
+        Value::Number(number) => number.as_f64(),
+        Value::String(text) => text.trim().parse::<f64>().ok(),
+        _ => None,
+    };
+    number
+        .filter(|number| number.is_finite())
+        .ok_or(Invalid("number is invalid"))
+}
+
+fn named<T: serde::de::DeserializeOwned>(value: &Value) -> Result<T, Invalid> {
+    serde_json::from_value(value.clone()).map_err(|_| Invalid("value is not allowed"))
+}
+
+fn nullable_str(value: &Value) -> Result<Option<String>, Invalid> {
+    match value {
+        Value::Null => Ok(None),
+        other => lax_str(other).map(Some),
+    }
+}
+
+fn figure_row(item: &Value, facts: usize) -> Result<FigureProposal, Invalid> {
+    let index = usize::try_from(lax_int(field(item, "index")?)?)
+        .ok()
+        .filter(|index| *index < facts)
+        .ok_or(Invalid("index is out of range"))?;
+    Ok(FigureProposal {
+        index,
+        metric: lax_str(field(item, "metric")?)?,
+        period: lax_str(field(item, "period")?)?,
+        period_kind: named(field(item, "period_kind")?)?,
+        period_end: nullable_str(field(item, "period_end")?)?,
+        basis: named(field(item, "basis")?)?,
+        scope: named(field(item, "scope")?)?,
+        value: lax_number(field(item, "value")?)?,
+        scale: lax_number(field(item, "scale")?)?,
+        unit: named(field(item, "unit")?)?,
+        currency: nullable_str(field(item, "currency")?)?,
+    })
+}
+
+/// The readable rows of a figure reply over `facts` facts. A row that does
+/// not read, or names a fact another row also names, is left out: that fact
+/// stays unstructured and the others keep theirs.
+pub(crate) fn parse_figure_batch(value: &Value, facts: usize) -> Vec<FigureProposal> {
+    let Ok(items) = field(value, "figures").and_then(objects) else {
+        return Vec::new();
+    };
+    let rows: Vec<FigureProposal> = items
+        .iter()
+        .filter_map(|item| figure_row(item, facts).ok())
+        .collect();
+    rows.iter()
+        .filter(|row| rows.iter().filter(|other| other.index == row.index).count() == 1)
+        .cloned()
+        .collect()
+}
+
 // --- Parsing ------------------------------------------------------------------
 
 /// A model result Pydantic would reject. The worker reported it as a failed

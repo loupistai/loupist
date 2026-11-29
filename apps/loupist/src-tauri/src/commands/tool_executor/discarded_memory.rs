@@ -27,19 +27,13 @@ fn title_excerpt(title: &str, limit: usize) -> String {
 
 impl Items {
     fn push(&mut self, kind: Kind, title: &str) {
-        if self.0.len() == MAX_DISCARDED_MEMORY_ITEMS {
-            return;
-        }
         let title = title_excerpt(title, MAX_DISCARDED_MEMORY_TITLE_CHARS);
         if !title.is_empty() {
-            let item = DiscardedMemoryItem {
+            self.0.push(DiscardedMemoryItem {
                 kind,
                 title,
                 reason: None,
-            };
-            if !self.0.contains(&item) {
-                self.0.push(item);
-            }
+            });
         }
     }
 
@@ -104,6 +98,37 @@ impl Items {
     }
 }
 
+pub(in crate::commands) fn bounded_discarded_memory(
+    candidates: impl IntoIterator<Item = DiscardedMemoryItem>,
+) -> Option<Vec<DiscardedMemoryItem>> {
+    let mut items: Vec<DiscardedMemoryItem> = Vec::new();
+    for item in candidates {
+        if items
+            .iter()
+            .any(|kept| kept.kind == item.kind && kept.title == item.title)
+        {
+            continue;
+        }
+        if items.len() == MAX_DISCARDED_MEMORY_ITEMS {
+            if items.iter().any(|kept| kept.kind == item.kind) {
+                continue;
+            }
+            // Make room for a new kind by dropping the latest item whose
+            // kind already has an earlier entry. Keep the rest in order.
+            let Some((index, _)) = items.iter().enumerate().rfind(|(index, kept)| {
+                items[..*index]
+                    .iter()
+                    .any(|earlier| earlier.kind == kept.kind)
+            }) else {
+                continue;
+            };
+            items.remove(index);
+        }
+        items.push(item);
+    }
+    (!items.is_empty()).then_some(items)
+}
+
 pub(in crate::commands) fn discarded_price_reads<'a>(
     titles: impl IntoIterator<Item = &'a str>,
 ) -> Option<Vec<DiscardedMemoryItem>> {
@@ -111,7 +136,7 @@ pub(in crate::commands) fn discarded_price_reads<'a>(
     for title in titles {
         items.push(Kind::PriceRead, title);
     }
-    (!items.0.is_empty()).then_some(items.0)
+    bounded_discarded_memory(items.0)
 }
 
 impl ToolCapture {
@@ -119,6 +144,14 @@ impl ToolCapture {
         &self,
         reads: &[StagedKnowledgeRead],
     ) -> Option<Vec<DiscardedMemoryItem>> {
+        bounded_discarded_memory(self.discarded_memory_candidates(reads, true))
+    }
+
+    pub(in crate::commands) fn discarded_memory_candidates(
+        &self,
+        reads: &[StagedKnowledgeRead],
+        include_setup_preset: bool,
+    ) -> Vec<DiscardedMemoryItem> {
         let mut items = Items::default();
         if let Ok(research) = self.staged_research.try_lock() {
             if let Some(research) = research.as_ref() {
@@ -184,7 +217,7 @@ impl ToolCapture {
                 if let Some(focus) = &setup.focus {
                     items.push(Kind::ResearchFocus, focus);
                 }
-                if let Some(preset) = setup.preset {
+                if let Some(preset) = setup.preset.filter(|_| include_setup_preset) {
                     items.push(Kind::WorldVocabulary, preset.as_str());
                 }
                 for asset in setup.follow.iter().chain(&setup.unfollow) {
@@ -213,7 +246,7 @@ impl ToolCapture {
                 items.push(Kind::ResearchHandoff, &handoff.request.title);
             }
         }
-        (!items.0.is_empty()).then_some(items.0)
+        items.0
     }
 }
 
@@ -299,18 +332,49 @@ mod tests {
         let long = format!("거래량\n{}", "가".repeat(200));
         items.push(Kind::Note, &long);
         items.push(Kind::Note, &long);
-        assert_eq!(items.0.len(), 1);
+        let items = bounded_discarded_memory(items.0).unwrap();
+        assert_eq!(items.len(), 1);
         assert_eq!(
-            items.0[0].title.chars().count(),
+            items[0].title.chars().count(),
             MAX_DISCARDED_MEMORY_TITLE_CHARS
         );
-        assert!(items.0[0].title.ends_with('…'));
-        assert!(!items.0[0].title.contains('\n'));
+        assert!(items[0].title.ends_with('…'));
+        assert!(!items[0].title.contains('\n'));
+    }
+
+    #[test]
+    fn a_full_receipt_keeps_each_kind_and_the_earliest_titles_that_fit() {
+        let mut candidates = Items::default();
         for number in 0..64 {
-            items.push(Kind::Source, &format!("Source {number}"));
+            candidates.push(Kind::LensSection, &format!("Section {number}"));
         }
-        assert_eq!(items.0.len(), MAX_DISCARDED_MEMORY_ITEMS);
-        assert!(crate::domain::validate_discarded_memory_items(Some(&items.0), true).is_ok());
-        assert!(crate::domain::validate_discarded_memory_items(Some(&items.0), false).is_err());
+        let late_kinds = [
+            Kind::Note,
+            Kind::JournalEntry,
+            Kind::Source,
+            Kind::LensPage,
+            Kind::Principle,
+            Kind::Method,
+            Kind::WorldVocabulary,
+            Kind::Thesis,
+            Kind::PriceRead,
+            Kind::Watchlist,
+            Kind::ResearchFocus,
+            Kind::BotMemory,
+            Kind::ResearchHandoff,
+        ];
+        for kind in late_kinds {
+            candidates.push(kind, "Title");
+            candidates.push(kind, "Title");
+        }
+        let items = bounded_discarded_memory(candidates.0).unwrap();
+        assert_eq!(items.len(), MAX_DISCARDED_MEMORY_ITEMS);
+        assert_eq!(items[18].title, "Section 18");
+        assert_eq!(
+            items[19..].iter().map(|item| item.kind).collect::<Vec<_>>(),
+            late_kinds
+        );
+        assert!(crate::domain::validate_discarded_memory_items(Some(&items), true).is_ok());
+        assert!(crate::domain::validate_discarded_memory_items(Some(&items), false).is_err());
     }
 }

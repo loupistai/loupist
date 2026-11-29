@@ -9,15 +9,25 @@ use super::growth::{WorldGrowthPublication, WorldGrowthSource};
 use super::model::{
     mint_id, validate_knowledge_id, validate_loupist_id, validate_text, validate_time,
     validate_time_point, validate_token, DependencyRole, EvidenceRevision, GraphClaim,
-    GraphCoverage, GraphEdge, GraphNode, IndexingState, QueryScan, RecordKind, SealWorld,
-    WorldGraphQuery, WorldGraphView, WorldRevision, WorldSnapshotBody, WorldTemporal,
-    CONFLICTS_WITH_CLAIM, END_BASIS, MAX_WORLD_CLAIMS, MAX_WORLD_NODES, SUPERSEDED_BY_CLAIM,
-    SUPERSEDED_BY_SPAN,
+    GraphCoverage, GraphEdge, GraphNode, IndexingState, Qualifier, QueryScan, RecordKind,
+    SealWorld, WorldGraphQuery, WorldGraphView, WorldRevision, WorldSnapshotBody, WorldTemporal,
+    CONFLICTS_WITH_CLAIM, END_BASIS, MAX_WORLD_CLAIMS, MAX_WORLD_NODES, REOPENED_BY_SPAN,
+    SUPERSEDED_BY_CLAIM, SUPERSEDED_BY_SPAN,
 };
 use super::revision::{normalize_dependencies, publish_revision, visible_by_digest};
 use super::world_episodes::WorldEpisode;
 use super::world_filter::{filter as filter_world, WorldFilters};
 use crate::store::user_context::MapContextItem;
+
+/// Qualifiers whose value is the span of a Source: checked as an id when a
+/// World is sealed and, like evidence, visible to the owner.
+const SPAN_QUALIFIERS: [&str; 2] = [SUPERSEDED_BY_SPAN, REOPENED_BY_SPAN];
+
+fn span_qualifiers(claim: &GraphClaim) -> impl Iterator<Item = &str> {
+    SPAN_QUALIFIERS
+        .into_iter()
+        .filter_map(|key| claim.qualifier(key))
+}
 
 pub(super) fn seal_world(
     tx: &Transaction<'_>,
@@ -33,6 +43,7 @@ struct PublicationOrigin<'a> {
     source: Option<WorldGrowthSource>,
     other: Option<serde_json::Value>,
     episode: Option<WorldEpisode>,
+    reading: Option<super::world_episodes::AcceptedReading>,
     temporal: Option<WorldTemporal>,
 }
 
@@ -66,6 +77,7 @@ pub(super) fn seal_world_from_source(
     source: Option<WorldGrowthSource>,
     followed: &[MapContextItem],
     episode: WorldEpisode,
+    reading: Option<super::world_episodes::AcceptedReading>,
     temporal: Option<WorldTemporal>,
 ) -> KnowledgeResult<WorldRevision> {
     seal_world_with_origin(
@@ -77,6 +89,7 @@ pub(super) fn seal_world_from_source(
             message_id,
             source,
             episode: Some(episode),
+            reading,
             temporal,
             other: None,
         },
@@ -91,6 +104,7 @@ pub(super) fn seal_world_with_provenance(
     request: SealWorld,
     actor: &str,
     origin: Option<serde_json::Value>,
+    temporal: Option<WorldTemporal>,
 ) -> KnowledgeResult<WorldRevision> {
     seal_world_with_origin(
         tx,
@@ -98,6 +112,7 @@ pub(super) fn seal_world_with_provenance(
         actor,
         PublicationOrigin {
             other: origin,
+            temporal,
             ..PublicationOrigin::default()
         },
         &[],
@@ -139,14 +154,32 @@ fn seal_world_with_origin(
         let prior: std::collections::BTreeMap<_, _> = previous
             .iter()
             .flat_map(|body| &body.claims)
-            .map(|claim| (&claim.id, &claim.qualifiers))
+            .map(|claim| (claim.id.as_str(), claim))
             .collect();
         for claim in &mut request.claims {
-            let qualifiers = prior.get(&claim.id);
+            let existing = prior.get(claim.id.as_str()).copied();
+            let local_figure = existing
+                .filter(|prior| {
+                    prior.proposition == claim.proposition
+                        && prior.relation == claim.relation
+                        && prior.endpoints == claim.endpoints
+                })
+                .and_then(|prior| prior.qualifier(super::world_figures::FIGURE));
             claim.qualifiers.retain(|item| {
+                if item.key == super::world_figures::FIGURE {
+                    return Some(item.value.as_str()) == local_figure;
+                }
                 !super::model::is_temporal_qualifier(&item.key)
-                    || qualifiers.is_some_and(|previous| previous.contains(item))
+                    || existing.is_some_and(|prior| prior.qualifiers.contains(item))
             });
+            if let Some(value) =
+                local_figure.filter(|_| claim.qualifier(super::world_figures::FIGURE).is_none())
+            {
+                claim.qualifiers.push(Qualifier {
+                    key: super::world_figures::FIGURE.into(),
+                    value: value.to_owned(),
+                });
+            }
         }
     }
     let mut temporal = origin.temporal.take().unwrap_or_else(|| {
@@ -205,7 +238,11 @@ fn seal_world_with_origin(
     if let Some(mut episode) = origin.episode {
         episode.sealed_revision_id = published.revision_id.clone();
         episode.changes = changes;
-        super::world_episodes::insert(tx, &episode)?;
+        super::world_episodes::insert_reading(
+            tx,
+            &episode,
+            origin.reading.as_ref().map(|r| (r, &body)),
+        )?;
     }
     super::world_followups::after_seal(
         tx,
@@ -243,13 +280,26 @@ fn seal_world_with_origin(
 }
 
 pub(super) fn query_world(
-    tx: &Transaction<'_>,
+    write: &super::KnowledgeWrite<'_>,
     query: WorldGraphQuery,
 ) -> KnowledgeResult<WorldGraphView> {
     let (node_limit, edge_limit, byte_limit) = query.limits()?;
     world_filters(&query).validate()?;
-    let (digest, body) =
-        authorized_snapshot(tx, &query.loupist_id, &query.record_id, &query.revision_id)?;
+    let (digest, mut body) = authorized_snapshot(
+        write.tx,
+        &query.loupist_id,
+        &query.record_id,
+        &query.revision_id,
+    )?;
+    if let Some(cutoff) = crate::commands::knowledge::as_of::Cutoff::parse(query.as_of.as_deref()) {
+        crate::commands::knowledge::as_of::project_snapshot(
+            write,
+            &query.loupist_id,
+            &query.revision_id,
+            cutoff,
+            &mut body,
+        )?;
+    }
     if query.center_node_id.is_some() && query.center_claim_id.is_some() {
         return Err(KnowledgeError::Invalid(
             "choose a node or a relationship focus",
@@ -333,16 +383,15 @@ fn page_claims(
     };
     if let Some(center) = &query.center_node_id {
         validate_token(center, 128, "node id is invalid")?;
-        let node = body
-            .nodes
-            .iter()
-            .find(|node| &node.id == center)
-            .ok_or(KnowledgeError::NotFound)?;
-        nodes_by_id.insert(node.id.as_str(), node);
+        if let Some(node) = body.nodes.iter().find(|node| &node.id == center) {
+            nodes_by_id.insert(node.id.as_str(), node);
+        } else if query.as_of.is_none() {
+            return Err(KnowledgeError::NotFound);
+        }
     }
     if let Some(center) = &query.center_claim_id {
         validate_token(center, 128, "claim id is invalid")?;
-        if !body.claims.iter().any(|claim| &claim.id == center) {
+        if query.as_of.is_none() && !body.claims.iter().any(|claim| &claim.id == center) {
             return Err(KnowledgeError::NotFound);
         }
     }
@@ -359,8 +408,12 @@ fn page_claims(
         claims.retain(|claim| claim.id.as_str() > last);
     }
     let mut chosen_nodes = std::collections::BTreeMap::new();
-    if let Some(center) = &query.center_node_id {
-        chosen_nodes.insert(center.as_str(), nodes_by_id[center.as_str()]);
+    if let Some(node) = query
+        .center_node_id
+        .as_deref()
+        .and_then(|id| nodes_by_id.get(id))
+    {
+        chosen_nodes.insert(node.id.as_str(), *node);
     }
     let mut chosen_edges = Vec::new();
     for claim in &claims {
@@ -380,7 +433,7 @@ fn page_claims(
             break;
         }
         let mut trial_edges = chosen_edges.clone();
-        trial_edges.push(edge_from_claim(claim));
+        trial_edges.push(edge_from_claim(claim, query.as_of.is_some()));
         let would_truncate = claims.len() > chosen_edges.len() + 1;
         let cursor = if would_truncate {
             Some(encode_cursor(
@@ -414,6 +467,7 @@ fn page_claims(
     let mut node_cursor = None;
     if chosen_edges.is_empty()
         && query.center_node_id.is_none()
+        && query.center_claim_id.is_none()
         && (!query.search.is_empty() || !query.kinds.is_empty())
     {
         let mut ids: Vec<_> = nodes_by_id.keys().copied().collect();
@@ -498,15 +552,20 @@ fn page_claims(
     ))
 }
 
-fn edge_from_claim(claim: &GraphClaim) -> GraphEdge {
-    let (ended, end) = super::world_changes::ended_fields(claim);
+fn edge_from_claim(claim: &GraphClaim, projected: bool) -> GraphEdge {
+    let (ended, end) = if projected {
+        crate::commands::knowledge::as_of::projected_end_fields(claim)
+    } else {
+        let (ended, end) = super::world_changes::ended_fields(claim);
+        (ended.then_some(true), end)
+    };
     GraphEdge {
         id: claim.id.clone(),
         relation: claim.relation.clone(),
         endpoints: claim.endpoints.clone(),
         status: claim.status,
         claim: claim.clone(),
-        ended: ended.then_some(true),
+        ended,
         end,
     }
 }
@@ -612,7 +671,22 @@ pub(super) fn normalize_world(mut body: WorldSnapshotBody) -> KnowledgeResult<Wo
         let mut conflicts = BTreeSet::new();
         for qualifier in &claim.qualifiers {
             validate_token(&qualifier.key, 64, "qualifier key is invalid")?;
-            validate_text(&qualifier.value, 512, true, "qualifier value is invalid")?;
+            let max_bytes = if qualifier.key == super::world_figures::FIGURE {
+                super::world_figures::FIGURE_QUALIFIER_MAX_BYTES
+            } else {
+                512
+            };
+            validate_text(
+                &qualifier.value,
+                max_bytes,
+                true,
+                "qualifier value is invalid",
+            )?;
+            if qualifier.key == super::world_figures::FIGURE
+                && super::world_figures::Figure::from_qualifier(&qualifier.value).is_none()
+            {
+                return Err(KnowledgeError::Invalid("figure qualifier is invalid"));
+            }
             match qualifier.key.as_str() {
                 CONFLICTS_WITH_CLAIM => {
                     validate_token(&qualifier.value, 128, "conflicting claim is invalid")?;
@@ -626,7 +700,9 @@ pub(super) fn normalize_world(mut body: WorldSnapshotBody) -> KnowledgeResult<Wo
                     }
                     continue;
                 }
-                SUPERSEDED_BY_SPAN => validate_knowledge_id(&qualifier.value, "spn")?,
+                key if SPAN_QUALIFIERS.contains(&key) => {
+                    validate_knowledge_id(&qualifier.value, "spn")?
+                }
                 SUPERSEDED_BY_CLAIM => {
                     validate_token(&qualifier.value, 128, "ending claim is invalid")?
                 }
@@ -777,7 +853,7 @@ pub(super) fn authorize_spans(
             .evidence
             .iter()
             .map(|item| item.span_id.as_str())
-            .chain(claim.qualifier(SUPERSEDED_BY_SPAN))
+            .chain(span_qualifiers(claim))
         {
             if authorized.insert(span) {
                 super::source::require_any_visible_span(tx, loupist_id, span)?;
@@ -892,4 +968,178 @@ fn canonical_property(value: &serde_json::Value) -> KnowledgeResult<serde_json::
         return Err(KnowledgeError::Invalid("node properties are invalid"));
     }
     from_json(&canonical)
+}
+
+#[cfg(test)]
+mod span_qualifier_tests {
+    use super::super::*;
+
+    const AT: i64 = 1_700_000_000_000;
+
+    fn claim(qualifiers: Vec<Qualifier>) -> GraphClaim {
+        GraphClaim {
+            id: "x".into(),
+            proposition: "Aurelia Tecnologia reports Q1 revenue".into(),
+            attribution: "filing".into(),
+            relation: "reports".into(),
+            endpoints: vec![ClaimEndpoint {
+                node_id: "firm".into(),
+                role: "subject".into(),
+            }],
+            qualifiers,
+            evidence: Vec::new(),
+            status: ClaimStatus::Active,
+            recorded_at_ms: Some(AT),
+            publication_time: None,
+            effective_time: None,
+            valid_at: None,
+            invalid_at: None,
+            expired_at: None,
+        }
+    }
+
+    fn seal(store: &KnowledgeStore, record: &str, span: &str) -> KnowledgeResult<WorldRevision> {
+        store.seal_world(SealWorld {
+            loupist_id: "loupist-a".into(),
+            record_id: record.into(),
+            expected_revision_id: None,
+            at_ms: AT,
+            nodes: vec![GraphNode {
+                id: "firm".into(),
+                name: "Aurelia Tecnologia".into(),
+                aliases: Vec::new(),
+                description: String::new(),
+                kind: "company".into(),
+                source_role: "subject".into(),
+                properties: Default::default(),
+            }],
+            claims: vec![claim(vec![
+                Qualifier {
+                    key: REOPENED_AT.into(),
+                    value: "2026-03-16".into(),
+                },
+                Qualifier {
+                    key: REOPENED_BY_SPAN.into(),
+                    value: span.into(),
+                },
+            ])],
+            annotations: Vec::new(),
+            dependencies: Vec::new(),
+        })
+    }
+
+    #[test]
+    fn a_world_seal_keeps_a_long_korean_and_japanese_figure() {
+        use super::super::world_figures::{
+            self, Basis, FigureProposal, FigureUnit, PeriodKind, Scope,
+        };
+
+        let metric = "연결기준영업이익".repeat(10);
+        let period = "通期連結決算対象期間".repeat(8);
+        let proposition = format!("{metric} was EUR 1.5 million.");
+        let proposal = FigureProposal {
+            index: 0,
+            metric,
+            period,
+            period_kind: PeriodKind::FiscalYear,
+            period_end: Some("2025".into()),
+            basis: Basis::Actual,
+            scope: Scope::Consolidated,
+            value: 1.5,
+            scale: 1_000_000.0,
+            unit: FigureUnit::Amount,
+            currency: Some("EUR".into()),
+        };
+        let figure = world_figures::keep(&proposition, &proposition, &proposal).unwrap();
+        let value = figure.to_qualifier();
+        assert!(value.len() > 512, "{} bytes", value.len());
+
+        let directory = tempfile::tempdir().unwrap();
+        let store = KnowledgeStore::open(directory.path().join("knowledge.sqlite")).unwrap();
+        let record = store
+            .create_record(CreateRecord {
+                loupist_id: "loupist-a".into(),
+                kind: RecordKind::World,
+                title: "World".into(),
+                at_ms: AT,
+            })
+            .unwrap();
+        let mut report = claim(vec![Qualifier {
+            key: world_figures::FIGURE.into(),
+            value: value.clone(),
+        }]);
+        report.proposition = proposition;
+        store
+            .seal_world(SealWorld {
+                loupist_id: "loupist-a".into(),
+                record_id: record.record_id,
+                expected_revision_id: None,
+                at_ms: AT,
+                nodes: vec![GraphNode {
+                    id: "firm".into(),
+                    name: "Aurelia Tecnologia".into(),
+                    aliases: Vec::new(),
+                    description: String::new(),
+                    kind: "company".into(),
+                    source_role: "subject".into(),
+                    properties: Default::default(),
+                }],
+                claims: vec![report],
+                annotations: Vec::new(),
+                dependencies: Vec::new(),
+            })
+            .unwrap();
+    }
+
+    /// `reopened_by_span` names a Source span as `superseded_by_span` does: a
+    /// malformed id and a span the owner cannot see are refused.
+    #[test]
+    fn a_reopening_span_is_checked_as_the_other_span_references_are() {
+        let directory = tempfile::tempdir().unwrap();
+        let store = KnowledgeStore::open(directory.path().join("knowledge.sqlite")).unwrap();
+        let record = store
+            .create_record(CreateRecord {
+                loupist_id: "loupist-a".into(),
+                kind: RecordKind::World,
+                title: "World".into(),
+                at_ms: AT,
+            })
+            .unwrap();
+        assert!(matches!(
+            seal(&store, &record.record_id, "not a span"),
+            Err(KnowledgeError::Invalid(_))
+        ));
+        let unknown = mint_id("spn");
+        assert!(seal(&store, &record.record_id, &unknown).is_err());
+        let source = store
+            .retain_new_source(RetainNewSource {
+                origin: None,
+                loupist_id: "loupist-a".into(),
+                at_ms: AT,
+                title: "Relatório trimestral".into(),
+                source_class: SourceClass::PublisherDocument,
+                origin_locator: "https://filings.example.test/q1".into(),
+                provider_identity: "fixture".into(),
+                authorship: Authorship::Publisher,
+                coverage: Coverage::IncludedFull,
+                origin_chat_id: None,
+                request_ref: None,
+                declared_digest: None,
+                publication_time: None,
+                material: Some(RetainMaterial {
+                    media_type: "text/plain".into(),
+                    role: RepresentationRole::Original,
+                    document_id: "q1".into(),
+                    parser_version: None,
+                    parent_representation_id: None,
+                    input_span_ids: Vec::new(),
+                    bytes: b"Receita do 1T".to_vec(),
+                    selector: Selector::ByteRange { start: 0, end: 13 },
+                    context_note: "range".into(),
+                }),
+            })
+            .unwrap();
+        let span = source.span_id.unwrap();
+        seal(&store, &record.record_id, &span).expect("a visible span is kept");
+    }
 }

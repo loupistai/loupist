@@ -8,6 +8,7 @@ import { PageReader } from "../../components/memory/PageReader";
 import { ResearchReader } from "../../components/knowledge/ResearchReader";
 import { initialKnowledgeNavigation, openKnowledgeLocation, patchKnowledgeLocation } from "../../knowledge/location";
 import type { LoupistSummary, LoupistBridge, KnowledgeLocation, KnowledgePin } from "../../types";
+import { mainTab, openApp } from "../renderApp";
 
 const firstLoupist = async (bridge: MockLoupistBridge) => ({ ...(await bridge.loupistList())[0]!, record_count: 0 });
 const journal = (journalId: string) => ({ loupistId: "loupist-quality", surface: "note" as const, selection: { kind: "journal" as const, journalId } });
@@ -25,6 +26,29 @@ function SourceHarness({ bridge, loupist, onAsk }: { bridge: LoupistBridge; loup
 }
 
 describe("Loupist · Memory reading", () => {
+  it("offers Undo in the World Journal and restores the entry to the active list", async () => {
+    const bridge = new MockLoupistBridge({ delay_ms: 0 });
+    const user = userEvent.setup();
+    const entry = await bridge.journalCreate({ loupistId: "loupist-quality", judgment: "Refinancing remains likely" });
+    const archive = vi.spyOn(bridge, "journalArchive");
+    const { loupistId, journalId } = entry;
+    await openApp(bridge);
+    await user.click(await mainTab(/World/));
+    await user.click(await screen.findByRole("button", { name: "Library" }));
+    await user.click(screen.getByRole("tab", { name: "Journal" }));
+    const row = { name: new RegExp(entry.judgment) };
+    await user.click(await screen.findByRole("button", row));
+    const reader = within(await screen.findByRole("article", { name: "Journal entry" }));
+    await user.click(reader.getByRole("button", { name: "Archive" }));
+    const undo = await reader.findByRole("button", { name: "Undo archive" });
+    expect(archive).toHaveBeenLastCalledWith({ loupistId, journalId, archived: true });
+    await waitFor(() => expect(screen.queryByRole("button", row)).toBeNull());
+    await user.click(undo);
+    expect(await screen.findByRole("button", row)).toBeVisible();
+    expect(archive).toHaveBeenLastCalledWith({ loupistId, journalId, archived: false });
+    expect(reader.getByRole("button", { name: "Archive" })).toBeVisible();
+  });
+
   it("retries a failed page read", async () => {
     const user = userEvent.setup();
     const bridge = new MockLoupistBridge({ delay_ms: 0 });

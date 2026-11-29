@@ -1,7 +1,7 @@
 import i18n from "@/i18n";
 import type { ChatMessage, ChatProgressItem } from "../types";
 import { evidenceFixture } from "../test/evidenceFixtures";
-import { deriveTurnStatus, deriveTurnView, isShortNote, receiptDuration, type TurnInput, type TurnView } from "./turnView";
+import { answerText, deriveTurnStatus, deriveTurnView, isShortNote, receiptDuration, type TurnInput, type TurnView } from "./turnView";
 
 const start = Date.UTC(2026, 9, 31, 9, 0, 0);
 const now = start + 12_000;
@@ -162,12 +162,12 @@ describe("the live line", () => {
   it("agrees with the cheap status the pill redraws every second", () => {
     const msg = message({ phase: "tool", progress: { startedAtMs: start, items: [search, reading], finishedAtMs: null } });
     const turn = view(msg);
-    expect(deriveTurnStatus({ message: msg, now, lastActivityAt: now, stopping: false, retry: { attempt: 1, offered: false } })).toEqual({ state: turn.state, footer: turn.footer });
+    expect(deriveTurnStatus({ message: msg, now, lastActivityAt: now, stopping: false, retry: { attempt: 1, offered: false } })).toEqual({ phase: turn.phase, state: turn.state, footer: turn.footer });
   });
 
-  it("announces the label and target while live, and the receipt once settled", () => {
+  it("announces the label and target while live, and the trail's line once settled", () => {
     expect(view(message({ phase: "tool", progress: { startedAtMs: start, items: [reading], finishedAtMs: null } })).announce).toBe("Reading a web source · Q3 review · hanul.example");
-    expect(view(message({ status: "complete", content: "Done.", progress: { startedAtMs: start, finishedAtMs: start + 30_000, items: [search] } })).announce).toBe("Worked 30s · 1 step");
+    expect(view(message({ status: "complete", content: "Done.", progress: { startedAtMs: start, finishedAtMs: start + 30_000, items: [search] } })).announce).toBe("1 step · 30s");
   });
 });
 
@@ -179,31 +179,35 @@ describe("the ledger", () => {
     // The ledger stands where the first step happened; a short note gives its place to the next text.
     expect(keys(turn)).toEqual(["prose:n0", "ledger:activity", "prose:answer"]);
     expect(ledger(turn)?.progress.items.map((item) => item.id)).toEqual(["n0", "a", "b", "n1", "c", "n2", "d", "e"]);
+    // Only notes replaced on the page appear in the trail's Notes group; n0 stayed on the page.
+    expect(ledger(turn)?.trail.notes.map((item) => item.id)).toEqual(["n1", "n2"]);
   });
 
-  it("leaves an empty result out of the failed-attempt count and keeps a refused value in it", () => {
+  it("leaves an empty result out of what did not work and keeps a refused value in it", () => {
     const empty = step("empty", { status: "failed", failureReason: "empty_result", toolName: "dart_financials", category: "finance", operation: "read" });
     const refused = step("refused", { status: "failed", failureReason: "invalid_input" });
     const only = view(message({ status: "complete", content: "The report is not filed.", progress: { startedAtMs: start, finishedAtMs: start + 2_000, items: [empty] } }));
-    expect(ledger(only)?.ledger.failed).toBeNull();
-    expect(only.announce).toBe("Worked 2s · 1 step");
+    expect(ledger(only)?.trail.counts).toMatchObject({ steps: 1, read: 0, problems: 0 });
+    expect(only.announce).toBe("1 step · 2s");
     const done = view(message({ status: "complete", content: "The report is not filed.", progress: { startedAtMs: start, finishedAtMs: start + 2_000, items: [empty, refused] } }));
-    expect(ledger(done)?.ledger.failed).toBe("1 failed attempt");
-    expect(done.announce).toBe("Worked 2s · 2 steps · 1 failed attempt");
+    expect(ledger(done)?.trail.counts).toMatchObject({ steps: 2, problems: 1 });
+    expect(done.announce).toBe("2 steps · 1 did not work · 2s");
   });
 
-  it("counts steps while running, appends failed attempts in plain words, and becomes the receipt", () => {
+  it("says the same parts while running and once settled, with the duration only at the end", () => {
     const failed = step("f", { status: "failed" });
     const running = view(message({ phase: "tool", progress: { startedAtMs: start, items: [search, failed, reading], finishedAtMs: null } }));
-    expect(ledger(running)).toMatchObject({ live: true, ledger: { text: "3 steps", failed: "1 failed attempt", settled: false } });
+    expect(ledger(running)).toMatchObject({ live: true, ledger: { text: "3 steps · 1 did not work", settled: false } });
     const evidence = [evidenceFixture({ id: `ev_${"a".repeat(32)}`, url: "https://hanul.example/q3" })];
     const done = view(message({ status: "complete", content: "Done.", evidence_refs: evidence, progress: { startedAtMs: start, finishedAtMs: start + 72_000, items: [search, failed, read] } }));
-    expect(ledger(done)).toMatchObject({ live: false, ledger: { text: "Worked 1m 12s · 3 steps · 1 source", failed: "1 failed attempt", settled: true } });
+    // The answer's source count is the footer's Sources (n), not part of this line.
+    expect(ledger(done)?.live).toBe(false);
+    expect(ledger(done)?.ledger).toEqual({ text: "1 read · 1 did not work · 1m 12s", settled: true });
   });
 
-  it("says how long a stopped reply worked and counts only the steps that finished", () => {
+  it("ends a stopped reply's line with how long it worked", () => {
     const stopped = view(message({ status: "aborted", content: "Margin fell", progress: { startedAtMs: start, finishedAtMs: start + 12_000, items: [search, { ...reading, status: "stopped" }] } }));
-    expect(ledger(stopped)?.ledger.text).toBe("Stopped after 12s · 1 step");
+    expect(ledger(stopped)?.ledger.text).toBe("2 steps · stopped after 12s");
   });
 
   it("counts steps while a plan item is active: the plan is not a progress bar", () => {
@@ -215,7 +219,7 @@ describe("the ledger", () => {
     expect(ledger(view(message({ phase: "tool", progress: { startedAtMs: start, plan, items: [search], finishedAtMs: null } })))?.ledger.text).toBe("1 step");
   });
 
-  it("gathers what the answer can cite as chips, in arrival order, counting repeats", () => {
+  it("gathers the turn's steps by kind in a fixed order, wherever they happened, and counts them on the line", () => {
     const site = (id: string) => evidenceFixture({ id, url: "https://dart.fss.or.kr/filing" });
     const statements = step("fin", { toolName: "dart_financials", category: "finance", operation: "read" });
     const notes = step("mem", { toolName: "world_read", category: "memory", operation: "read" });
@@ -223,23 +227,19 @@ describe("the ledger", () => {
     const first = step("s1", { toolName: "web_fetch", operation: "read", resultIds: ["e1"] });
     const second = step("s2", { toolName: "web_fetch", operation: "read", resultIds: ["e2"] });
     const turn = view(message({ phase: "tool", evidence_refs: [site("e1"), { ...site("e2"), title: "Another filing" }], progress: { startedAtMs: start, items: [notes, first, statements, second, python, { ...statements, id: "fin2", status: "failed" }], finishedAtMs: null } }));
-    expect(ledger(turn)?.ledger.chips.map((chip) => [chip.kind, chip.label, chip.count])).toEqual([
-      ["memory", "Saved notes", 1], ["source", "dart.fss.or.kr", 2], ["data", "Financial statements", 1], ["calculation", "Calculations", 1],
+    expect(ledger(turn)?.trail.runs).toHaveLength(1);
+    expect(ledger(turn)?.trail.runs[0]?.groups.map((group) => [group.kind, group.steps.map((member) => member.item.id)])).toEqual([
+      ["data", ["fin"]], ["web", ["s1", "s2"]], ["memory", ["mem"]], ["calculation", ["py"]], ["problem", ["fin2"]],
     ]);
+    expect(ledger(turn)?.ledger.text).toBe("4 read · 1 computed · 1 did not work");
   });
 
-  it("shows a World Bank result as a source chip", () => {
-    const source = evidenceFixture({ tool_name: "worldbank_series", provider: "world-bank.indicators" });
-    const read = step("series", { toolName: source.tool_name, category: "finance", operation: "read", resultIds: [source.id] });
-    const turn = view(message({ phase: "tool", evidence_refs: [source], progress: { startedAtMs: start, items: [read], finishedAtMs: null } }));
-    expect(ledger(turn)?.ledger.chips).toMatchObject([{ kind: "source", label: "World Bank Indicators" }]);
-  });
-
-  it("gives no chip to loading a research tool, which reads nothing the answer can cite", () => {
+  it("does not count loading a research tool as a read: it reads nothing the answer can cite", () => {
     const load = step("load", { toolName: "capability_load", category: "finance", operation: "read", action: "Prepared a research tool" });
     const statements = step("fin", { toolName: "dart_financials", category: "finance", operation: "read" });
     const turn = view(message({ phase: "tool", progress: { startedAtMs: start, items: [load, statements], finishedAtMs: null } }));
-    expect(ledger(turn)?.ledger.chips.map((chip) => chip.label)).toEqual(["Financial statements"]);
+    expect(ledger(turn)?.trail.runs[0]?.groups.map((group) => group.kind)).toEqual(["data", "setup"]);
+    expect(ledger(turn)?.ledger.text).toBe("1 read");
   });
 
   it("never opens by itself and has no alarm state", () => {
@@ -320,7 +320,7 @@ describe("segments, in the order they happened", () => {
     expect(keys(asked)).toEqual(["ledger:activity", "question:question:q"]);
     const answered = view(message({ status: "complete", content: "Done.", progress: { startedAtMs: start, finishedAtMs: start + 1, items: [search, { ...ask, status: "succeeded" }, step("after")], questions: [{ ...waiting, state: "answered", answer: { choice: 1 } }] } }));
     expect(keys(answered)).toEqual(["ledger:activity", "question:question:q", "prose:answer"]);
-    expect(ledger(answered)?.ledger.text).toBe("Worked 1s · 2 steps");
+    expect(ledger(answered)?.ledger.text).toBe("2 steps · 1s");
   });
 
   it("places an approval after the step that waits for it", () => {
@@ -364,13 +364,13 @@ describe("segments, in the order they happened", () => {
     expect(ledger(turn)).toMatchObject({ sources });
   });
 
-  it("counts in the receipt the sources the footer lists, including one no step's results name", () => {
+  it("keeps with the ledger the sources the footer lists, including one no step's results name, and leaves their count to the footer", () => {
     const linked = evidenceFixture({ id: "linked", url: "https://hanul.example/q3", title: "Q3 review" });
     const unlinked = evidenceFixture({ id: "unlinked", url: "https://hanul.example/ir", title: "IR deck" });
     const fetch = step("fetch", { operation: "read", resultIds: ["linked"] });
     const turn = view(message({ status: "complete", content: "Done.", evidence_refs: [linked, unlinked], progress: { startedAtMs: start, finishedAtMs: start + 100, items: [fetch] } }));
     expect(turn.footer).toMatchObject({ kind: "settled", sources: [{ evidence: linked }, { evidence: unlinked }] });
-    expect(ledger(turn)).toMatchObject({ sources: [{ evidence: linked }, { evidence: unlinked }], ledger: { text: "Worked 1s · 1 step · 2 sources" } });
+    expect(ledger(turn)).toMatchObject({ sources: [{ evidence: linked }, { evidence: unlinked }], ledger: { text: "1 step · 1s" } });
   });
 });
 
@@ -392,9 +392,86 @@ describe("endings", () => {
 
   it("hides the failure placeholder, keeps a partial answer, and says what was kept", () => {
     expect(prose(view(message({ status: "error", content: "Response could not be completed.", placeholder: true, failure_kind: "other" })))).toEqual([]);
-    const partial = view(message({ status: "error", content: "The observed revenue increased.", failure_kind: "other" }));
-    expect(prose(partial)).toMatchObject([{ text: "The observed revenue increased.", tone: "answer", streaming: false }]);
-    expect(partial.footer).toMatchObject({ copyText: "The observed revenue increased.", runState: { kind: "failed", kept: true } });
+    for (const failure of ["output_limit", "offline", "provider_timeout"] as const) {
+      const partial = view(message({ status: "error", content: "The observed revenue increased.", failure_kind: failure }));
+      expect(prose(partial)).toMatchObject([{ text: "The observed revenue increased.", tone: "answer", streaming: false }]);
+      expect(partial.footer).toMatchObject({ copyText: "The observed revenue increased.", runState: { kind: "failed", failure, kept: true } });
+    }
     expect(view(message({ status: "error", content: "x", placeholder: true, failure_kind: "other" })).footer).toMatchObject({ runState: { kept: false } });
+  });
+});
+
+describe("the answer's text", () => {
+  const fragmentText = "English names likely.";
+  const fragment = note("n7", fragmentText);
+  const answer = "매출은 전년 대비 12% 늘었습니다.";
+  const calculate = (id: string) => step(id, { toolName: "calculate", category: "compute", operation: "calculate", action: "Calculated" });
+
+  it("draws and copies the final message as the answer; working text between tool calls stays in the timeline", () => {
+    const items = [search, fragment, calculate("c1"), calculate("c2")];
+    // Live: the fragment closed when its tool call followed; the final message is written after it.
+    const live = view(message({ phase: "writing", answer_key: "commentary-9", draft: writing("commentary-9"),
+      progress: { startedAtMs: start, items: [...items, { ...draft, text: answer }], finishedAtMs: null } }));
+    expect(prose(live).map((segment) => [segment.tone, segment.text])).toEqual([["answer", answer]]);
+    const done = view(message({ status: "complete", content: answer, progress: { startedAtMs: start, finishedAtMs: start + 9_000, items } }));
+    expect(prose(done).map((segment) => [segment.tone, segment.text])).toEqual([["answer", answer]]);
+    expect(ledger(done)?.progress.items.map((item) => item.id)).toContain("n7");
+    expect(done.footer).toMatchObject({ copyText: answer });
+  });
+
+  // An earlier build stored the fragment in `content`, joined to the answer by a blank line. The stored
+  // message keeps no place for its tool calls inside that text (the note was removed when it settled),
+  // so a paragraph the model wrote cannot be told from a fragment: the reply shows as stored.
+  it("shows an older reply as it was stored", () => {
+    const stored = `${fragmentText}\n\n${answer}`;
+    const older = view(message({ status: "complete", content: stored, progress: { startedAtMs: start, finishedAtMs: start + 9_000, items: [search, calculate("c1")] } }));
+    expect(prose(older).map((segment) => segment.text)).toEqual([stored]);
+    expect(older.footer).toMatchObject({ copyText: stored });
+  });
+
+  it("leaves the host's stop marker and failure placeholder out of the answer", () => {
+    expect(answerText(message({ status: "aborted", content: "Die Umsätze stiegen um 4 %.\n\nResponse stopped." }))).toBe("Die Umsätze stiegen um 4 %.");
+    expect(answerText(message({ status: "aborted", content: "Response stopped." }))).toBe("");
+    expect(answerText(message({ status: "error", content: "Response could not be completed.", placeholder: true }))).toBe("");
+    expect(answerText(message({ status: "complete", content: answer }))).toBe(answer);
+  });
+
+  it("never duplicates a commentary note in both the trail and the page, mid-stream or once settled", () => {
+    const koreanNote = "확인한 자료에서는 AI 인프라의 강세와 소비자 기기의 약세가 뚜렷하게 갈립니다. 결론의 범위를 구분하겠습니다.";
+    const midStream = view(message({
+      phase: "tool",
+      progress: { startedAtMs: start, finishedAtMs: null, items: [search, note("n-ko", koreanNote), reading] },
+    }));
+    // Mid-stream: the note is on the page below the trail, so it must NOT also appear in trail.notes.
+    expect(prose(midStream).map((segment) => [segment.tone, segment.text])).toEqual([["note", koreanNote]]);
+    expect(ledger(midStream)?.trail.notes).toEqual([]);
+
+    // Once the final answer replaces that short note on the page, it moves into trail.notes (still rendered once).
+    const settled = view(message({
+      status: "complete",
+      content: answer,
+      progress: { startedAtMs: start, finishedAtMs: start + 5_000, items: [search, note("n-ko", koreanNote), read] },
+    }));
+    expect(prose(settled).map((segment) => [segment.tone, segment.text])).toEqual([["answer", answer]]);
+    expect(ledger(settled)?.trail.notes.map((item) => item.id)).toEqual(["n-ko"]);
+
+    // If a trailing commentary item's text already equals the answer body (e.g. settled without `settles`), render it only once as the answer.
+    const matchingBody = view(message({
+      status: "streaming",
+      phase: "thinking",
+      content: koreanNote,
+      progress: { startedAtMs: start, finishedAtMs: null, items: [search, note("n-same", koreanNote)] },
+    }));
+    expect(prose(matchingBody).map((segment) => [segment.tone, segment.text])).toEqual([["answer", koreanNote]]);
+    expect(ledger(matchingBody)?.trail.notes).toEqual([]);
+
+    // A distinct earlier note followed by a tool call must NOT be dropped from the timeline even if its text matches the final answer.
+    const earlierBeforeTool = view(message({
+      status: "complete",
+      content: koreanNote,
+      progress: { startedAtMs: start, finishedAtMs: start + 5_000, items: [search, note("n-before-tool", koreanNote), read] },
+    }));
+    expect(prose(earlierBeforeTool).map((segment) => [segment.tone, segment.text])).toEqual([["answer", koreanNote]]);
+    expect(ledger(earlierBeforeTool)?.trail.notes.map((item) => item.id)).toEqual(["n-before-tool"]);
   });
 });

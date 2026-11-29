@@ -1,5 +1,42 @@
 # Changelog
 
+## 0.1.9 - 2026-11-29
+
+**Memory upgrade.** Loupist 0.1.9 upgrades Memory storage to Knowledge 13 and saves a backup beside each database before upgrading it. Loupist 0.1.8 cannot open a profile that 0.1.9 has opened.
+
+- See prices and 1-year charts automatically when you follow a listed asset or open its asset page, using a direct verified Market data lookup so Following rows and charts populate quickly without blocking background work.
+- Run dedicated Deep Research sessions from the composer with a configurable default duration in Settings (saved across restarts), plan review, live elapsed clock, Stop and Continue controls in English and Korean, desktop completion notifications, and Keep learning hand-off to the Bot.
+- Browse structured **Figures** on an entity in World with a sticky metric column, cell-to-Source passage lookup, point-in-time (`as of`) view, CJK figure support, period disambiguation, and cross-currency restatement display.
+- Read research alongside a redesigned Side Panel (**Sources**, **Charts & files**, and **Learned**) with citation highlighting, clearer streaming step trails without duplicated progress text, and automatic hand-off from Bot to a dedicated research session when deeper work starts.
+- Edit a Lens section yourself and undo the edit from its reader, with your authorship recorded on the saved section.
+- Find recent Lens activity when History has more than 500 events, and filter saved research notes in the Library even when many Journal entries match the same search.
+- Undo a Journal archive from an open asset or Journal reader, and keep unsaved Journal, learning program, profile, and new-Loupist drafts when another update arrives while you edit.
+- Keep an assessment's reasoning, linked names, and confidence when editing it, and read conflict notices that name the asset-page update behind the conflict.
+- Open a forwarded learning request in Bot with its subjects written as names when the source post can be verified, with localized English or Korean hand-off cards.
+- Keep the part of an answer you already saw when the model reaches its output limit or a connection drops, and retry offline turns atomically without losing the previous exchange across restarts.
+- Give a completed answer's queued Memory save a brief chance to finish when you quit, see when a save was interrupted and what to do next, and see representative items when a Memory receipt reaches its display limit.
+- Give the next due watch or briefing its own scheduled run after an interruption, keep a one-time task due when delayed, retain unread scheduled reports ahead of quiet history, prioritize briefing background slots, and schedule across daylight-saving jumps at the first valid local time.
+- Split a timed-out Source section into smaller sections when enough rows or blocks remain, keep original bytes for a Source without readable text, and show section timeout or request-limit status in the Library.
+- Read company relationship directions from either name in the World inspector, distinguish similar currency symbols with local timestamps, copy every row of a saved dataset across pages, and see character/version limits before saving or restoring.
+- Keep shorter principles available when one full principle exceeds remaining context space, and route working preferences to Bot cleanly.
+- Fixed: eliminated sustained background CPU spikes and New Loupist hangs on macOS by moving folder validation and database commands off the main thread and avoiding redundant directory reloads.
+- Fixed: menus, command palette, modals, and sheets now stay above the embedded native browser view without occlusion, and removed Loupists clear cleanly from the switcher.
+- Fixed: polished English and Korean interface copy across all screens, removed AI-cost advisory prompts, and resolved double focus rings and unpadded loading states.
+
+How this release was measured. Pre-freeze paid baselines ran on GPT-6.2 Sol (medium effort, fast tier) and GPT-6.2 Astra (fast tier): structured Figures (B+host) completed 16 of 16 Sources at 100% precision (56/56) and 94.83% distinct label recall (55/58, 64 calls); same-metric restatement and temporal controls (F4 B) passed 7 of 7 units (65 calls); Deep Research replay (DR-001) passed all 8 deterministic assertions and both Astra rubrics (14 requests + 2 judgments); saved-script proposal (P-006 A) passed all 4 assertions (7 requests). On the shipping macOS arm64 tree, the full affected gate (including 3,530+ Vitest tests, Rust library tests, and Clippy), the 2,000-seed oracle suites (as_of 89/89, taint 13/13, allowance 9/9, identity 6/6 — 117/117 passed, 0 failed), the 21-step native smoke suite, and the real WKWebView persistence suite (including English/Korean Deep Research Continue, Lens section edit/undo, entity Figures, claim feedback, and offline retry) passed.
+
+### Known limits
+
+- A corrected figure can appear as a disagreement between Sources while the earlier fact stays open.
+- World reads long tables in sections and shows when a section timed out. A very wide table can still time out in part.
+- Each Source has its own limit on World model requests. A Source that reaches the limit pauses and shows **Try again** to give it another allowance.
+
+### Planned follow-ups
+
+- Stored corrections to World facts and entity matches move to the upcoming storage release. **Tell Loupist this is wrong** still opens an editable draft from a fact and its evidence.
+- Resuming a failed Memory save after a restart and per-item pending-save recovery move to the storage release.
+- Normalized World storage and the refreshed Lens page layout follow in the storage release.
+
 ## 0.1.8 - 2026-11-28
 
 **Memory upgrade.** Loupist 0.1.8 upgrades Memory storage to Knowledge 12 and saves a backup beside each database before upgrading it. Loupist 0.1.7 cannot open a profile that 0.1.8 has opened.

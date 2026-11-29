@@ -36,7 +36,7 @@ sign-in code in the provider extension.
 
 ## Shared providers and World processing
 
-Settings › AI accounts owns shared sign-ins, keys and the model catalog. It is the first Settings destination, followed by Usage, Loupists, Data connections, Chat defaults and Skills, then General (menu-bar residence, the AI notice and a privacy summary), Appearance, Keyboard and Updates. An unset Chat model follows the host’s recommended model. The catalog and scoped Settings snapshots identify the concrete choice before a turn starts. Response speed (Standard or Fast) sits under Advanced and says Fast may cost more on API keys.
+Settings › AI accounts owns shared sign-ins, keys and the model catalog. It is the first Settings destination, followed by Usage, Loupists, Data connections, Chat defaults and Skills, then General (menu-bar residence, the AI notice and a privacy summary), Appearance, Keyboard and Updates. An unset Chat model follows the host’s recommended model. The catalog and scoped Settings snapshots identify the concrete choice before a turn starts. Response speed (Standard or Fast) sits under Advanced, where Fast selects the provider’s priority service tier.
 Its Add a provider sheet and onboarding share one list of ways to connect
 (`components/settings/ProviderWays.tsx`, featured rows from the provider
 manifest); the sheet adds Pi's other key providers

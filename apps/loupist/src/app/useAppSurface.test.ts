@@ -55,3 +55,9 @@ it("opens World and Lens as full pages and reads the destination keys from one l
   expect(destinationForKey("5")?.page).toBe("schedule");
   expect(destinationForKey("0")).toBeUndefined();
 });
+
+it.each(["following", "map", "lens", "schedule"] as const)("restores %s tab from localStorage on launch", (savedTab) => {
+  localStorage.setItem("loupist.lastView", savedTab);
+  const { result } = renderHook(() => useAppSurface());
+  expect(result.current.surface.tab).toBe(savedTab);
+});

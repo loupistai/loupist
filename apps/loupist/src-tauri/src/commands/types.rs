@@ -161,6 +161,10 @@ pub struct ChatMessageDto {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[cfg_attr(test, ts(optional))]
     pub replaced_model: Option<String>,
+    /// A deep research reply's limit and outcome; absent on an ordinary reply.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
+    pub deep: Option<crate::domain::ChatDeepResearch>,
     #[serde(skip_serializing_if = "Option::is_none")]
     #[cfg_attr(test, ts(optional))]
     pub alert: Option<crate::domain::HomeAlert>,
@@ -468,6 +472,62 @@ pub struct ChatSendRequest {
     pub pins: Vec<ChatKnowledgePin>,
     #[serde(default)]
     pub selected_artifact: Option<ChatArtifactSelection>,
+    /// The deep research limit chosen for this request. It applies only when
+    /// the request selects the `deep-research` Skill; absent uses Chat defaults.
+    #[serde(default, rename = "deepResearch")]
+    pub deep_research: Option<ChatDeepResearchRequest>,
+}
+
+/// An interactive send can replace a stopped exchange at admission.
+#[derive(Clone, Debug)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(optional_fields = nullable))]
+pub struct InteractiveChatSendRequest {
+    #[cfg_attr(test, ts(flatten))]
+    pub turn: ChatSendRequest,
+    pub replace_last_exchange: Option<crate::domain::ChatRetryIntent>,
+}
+
+impl<'de> Deserialize<'de> for InteractiveChatSendRequest {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        // Keep the original flat wire and let ChatSendRequest reject unknown fields.
+        let mut fields = serde_json::Map::deserialize(deserializer)?;
+        let replace_last_exchange = fields
+            .remove("replace_last_exchange")
+            .map_or(Ok(None), serde_json::from_value)
+            .map_err(serde::de::Error::custom)?;
+        let turn = serde_json::from_value(serde_json::Value::Object(fields))
+            .map_err(serde::de::Error::custom)?;
+        Ok(Self {
+            turn,
+            replace_last_exchange,
+        })
+    }
+}
+
+impl From<ChatSendRequest> for InteractiveChatSendRequest {
+    fn from(turn: ChatSendRequest) -> Self {
+        Self {
+            turn,
+            replace_last_exchange: None,
+        }
+    }
+}
+
+/// When a deep research reply's clock started and how long it may run.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[serde(rename_all = "camelCase")]
+pub struct TurnBudget {
+    pub started_at_ms: i64,
+    pub limit_ms: u64,
+}
+
+#[derive(Clone, Copy, Debug, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[serde(deny_unknown_fields)]
+pub struct ChatDeepResearchRequest {
+    /// 15, 30 or 60.
+    pub minutes: u32,
 }
 
 #[derive(Clone, Debug, Deserialize)]
@@ -714,6 +774,12 @@ pub enum ChatStreamEvent {
         run_id: String,
         patch: ChatProgressPatch,
     },
+    /// A deep research reply's frozen time limit, sent when the reply
+    /// starts so the session header shows elapsed time against it.
+    TurnBudget {
+        run_id: String,
+        budget: TurnBudget,
+    },
     /// Transient run phase. Not stored on the Chat message.
     Phase {
         run_id: String,
@@ -954,6 +1020,7 @@ pub(crate) fn chat_dto(chat: &ChatSession) -> Result<ChatThreadDto, CommandError
                 retry_after_seconds: message.retry_after_seconds,
                 delivery: message.delivery.clone(),
                 replaced_model: message.replaced_model.clone(),
+                deep: message.deep,
                 alert: message.alert.clone(),
 
                 vocabulary: message.vocabulary.clone(),
@@ -985,7 +1052,7 @@ pub(crate) fn chat_dto(chat: &ChatSession) -> Result<ChatThreadDto, CommandError
                 id: message.id.clone(),
                 role,
                 content: content.to_owned(),
-                // Stored failed replies carry only the placeholder text.
+                // The placeholder stands in for a failure with no retained answer.
                 placeholder: role == ChatMessageRoleDto::Assistant
                     && message.status == ChatMessageStatus::Error
                     && message.content == super::chat_runtime::FAILED_CHAT_CONTENT,

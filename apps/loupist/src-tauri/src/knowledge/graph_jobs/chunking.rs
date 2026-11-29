@@ -4,8 +4,10 @@
 //! characters. Version 2 cuts between blocks (a Markdown table, an HTML
 //! `<table>`, a fenced block, a paragraph), never inside a table row, cuts a
 //! table into runs of at most [`TABLE_CHUNK_ROWS`] rows, and opens each
-//! continuation of a table with its header and unit line. A job
-//! stores the version that cut it, so a Source keeps one cut for its life.
+//! continuation of a table with its header and unit line. Version 3 cuts as
+//! version 2, and a chunk whose call timed out is replaced by its halves
+//! ([`split_chunk`]). A job stores the version that cut it, so a Source keeps
+//! one cut for its life.
 
 use super::{KnowledgeError, KnowledgeResult, EPISODE_CHUNK_CHARS};
 use crate::knowledge::numbers::{names_currency, unambiguous_currency_markers, Unit};
@@ -13,8 +15,11 @@ use std::ops::Range;
 
 pub(crate) const CHUNKER_PARAGRAPHS: u32 = 1;
 pub(crate) const CHUNKER_BLOCKS: u32 = 2;
+/// Version 2's cut, and a chunk whose call timed out is replaced by its two
+/// halves ([`split_chunk`]). Two jobs can then share a chunk index.
+pub(crate) const CHUNKER_SPLITS: u32 = 3;
 /// The version a Source with no job is cut with.
-pub(crate) const CURRENT_CHUNKER: u32 = CHUNKER_BLOCKS;
+pub(crate) const CURRENT_CHUNKER: u32 = CHUNKER_SPLITS;
 
 /// Repeated context never exceeds this many characters.
 const CONTEXT_CHARS: usize = 600;
@@ -55,7 +60,7 @@ pub(crate) fn chunk_episode(body: &str, version: u32) -> KnowledgeResult<Vec<Chu
     } else {
         match version {
             CHUNKER_PARAGRAPHS => paragraphs(body),
-            CHUNKER_BLOCKS => blocks(body),
+            CHUNKER_BLOCKS | CHUNKER_SPLITS => blocks(body, version),
             _ => {
                 return Err(KnowledgeError::Invalid(
                     "graph episode was cut by an unknown chunker",
@@ -112,17 +117,30 @@ fn paragraphs(body: &str) -> Vec<Cut> {
 /// the open chunk and continues piece by piece, a table between rows. A
 /// table of more than [`TABLE_CHUNK_ROWS`] rows is cut into the fewest equal
 /// runs of rows within that bound.
-fn blocks(body: &str) -> Vec<Cut> {
+fn blocks(body: &str, version: u32) -> Vec<Cut> {
     let mut packer = Packer::default();
-    for block in parse_blocks(body) {
+    for block in parse_blocks(body, pipe_line) {
         let chars = body[block.bytes.clone()].chars().count();
         let rows = block.table.as_ref().map_or(0, |_| block.pieces.len());
+        // The first row carries its header. When the unit is in the preceding
+        // chunk, the new chunker repeats only that unit ahead of the header.
+        let opening_unit = block
+            .table
+            .as_ref()
+            .filter(|_| version == CHUNKER_SPLITS)
+            .and_then(|table| unit_context(body, table));
         if chars <= EPISODE_CHUNK_CHARS && rows <= TABLE_CHUNK_ROWS {
             if !packer.fits(chars) {
                 packer.flush();
             }
-            packer.push(block.bytes, chars);
-            continue;
+            let prefix = opening_unit.as_deref().filter(|_| packer.bytes.is_none());
+            if chars + prefix.map_or(0, |text| text.chars().count()) <= EPISODE_CHUNK_CHARS {
+                if let Some(prefix) = prefix {
+                    packer.open_with(prefix.to_owned(), prefix.chars().count());
+                }
+                packer.push(block.bytes, chars);
+                continue;
+            }
         }
         let context = block.table.as_ref().and_then(|table| context(body, table));
         let context_chars = context.as_ref().map_or(0, |text| text.chars().count());
@@ -148,6 +166,14 @@ fn blocks(body: &str) -> Vec<Cut> {
                     .filter(|_| index > 0 && context_chars + chars <= EPISODE_CHUNK_CHARS)
                 {
                     packer.open_with(context.clone(), context_chars);
+                }
+            }
+            if index == 0 && packer.bytes.is_none() {
+                if let Some(prefix) = opening_unit.as_deref() {
+                    let prefix_chars = prefix.chars().count();
+                    if prefix_chars + chars <= EPISODE_CHUNK_CHARS {
+                        packer.open_with(prefix.to_owned(), prefix_chars);
+                    }
                 }
             }
             packer.push(piece, chars);
@@ -246,7 +272,7 @@ fn lines(body: &str) -> Vec<Range<usize>> {
         .collect()
 }
 
-fn parse_blocks(body: &str) -> Vec<Block> {
+fn parse_blocks(body: &str, mut is_pipe: impl FnMut(&str) -> bool) -> Vec<Block> {
     let text = Text {
         body,
         lower: body.to_ascii_lowercase(),
@@ -256,12 +282,26 @@ fn parse_blocks(body: &str) -> Vec<Block> {
     let mut prose: Option<usize> = None;
     let mut index = 0;
     while index < lines.len() {
-        let found = fenced(body, &lines, index)
-            .or_else(|| markdown_table(body, &lines, index))
-            .or_else(|| html_table(&text, &lines, index));
+        let mut next_line = index + 1;
+        let found = if is_pipe(&body[lines[index].clone()]) {
+            let mut delimiter = None;
+            while let Some(row) = lines.get(next_line) {
+                let line = &body[row.clone()];
+                if !is_pipe(line) {
+                    break;
+                }
+                if delimiter.is_none() && delimiter_row(line) {
+                    delimiter = Some(next_line - index);
+                }
+                next_line += 1;
+            }
+            delimiter.map(|at| (markdown_table(&lines[index..next_line], at), next_line))
+        } else {
+            fenced(body, &lines, index).or_else(|| html_table(&text, &lines, index))
+        };
         let Some((block, next)) = found else {
             prose.get_or_insert(lines[index].start);
-            index += 1;
+            index = next_line;
             continue;
         };
         if let Some(start) = prose.take() {
@@ -354,29 +394,20 @@ fn delimiter_row(text: &str) -> bool {
 /// Consecutive lines that start with `|`, with a delimiter row under at
 /// least one header row. Each body row is a piece; the header and
 /// delimiter travel with the first.
-fn markdown_table(body: &str, lines: &[Range<usize>], index: usize) -> Option<(Block, usize)> {
-    let run = lines[index..]
-        .iter()
-        .take_while(|line| pipe_line(&body[(*line).clone()]))
-        .count();
-    let delimiter = (1..run).find(|at| delimiter_row(&body[lines[index + at].clone()]))?;
-    let table = &lines[index..index + run];
+fn markdown_table(table: &[Range<usize>], delimiter: usize) -> Block {
     let header = table[0].start..table[delimiter].end;
-    let bytes = table[0].start..table[run - 1].end;
-    Some((
-        Block {
-            pieces: row_pieces(
-                bytes.clone(),
-                table[delimiter + 1..].iter().map(|row| row.end),
-            ),
-            table: Some(Table {
-                start: header.start,
-                header,
-            }),
-            bytes,
-        },
-        index + run,
-    ))
+    let bytes = table[0].start..table[table.len() - 1].end;
+    Block {
+        pieces: row_pieces(
+            bytes.clone(),
+            table[delimiter + 1..].iter().map(|row| row.end),
+        ),
+        table: Some(Table {
+            start: header.start,
+            header,
+        }),
+        bytes,
+    }
 }
 
 /// The Source with an ASCII-lowercase copy for tag search (same byte offsets).
@@ -566,18 +597,18 @@ fn unit_line(body: &str, start: usize) -> Option<&str> {
         .find_map(unit_sentence)
 }
 
+fn unit_context(body: &str, table: &Table) -> Option<String> {
+    let line = unit_line(body, table.start)?;
+    let prefix = format!("{CONTEXT_MARKER}{}\n", line.trim_end_matches(['\r', '\n']));
+    (prefix.chars().count() <= CONTEXT_CHARS).then_some(prefix)
+}
+
 /// What a continuation chunk of `table` repeats: the marker, the unit line
 /// and the header, within [`CONTEXT_CHARS`]. The unit line comes first; a
 /// header that does not fit is left out whole.
 fn context(body: &str, table: &Table) -> Option<String> {
-    let mut context = CONTEXT_MARKER.to_string();
+    let mut context = unit_context(body, table).unwrap_or_else(|| CONTEXT_MARKER.to_string());
     let budget = |text: &str| text.chars().count() <= CONTEXT_CHARS;
-    if let Some(line) = unit_line(body, table.start) {
-        let mut candidate = context.clone() + line.trim_end_matches(['\r', '\n']) + "\n";
-        if budget(&candidate) {
-            std::mem::swap(&mut context, &mut candidate);
-        }
-    }
     let header = &body[table.header.clone()];
     let mut candidate = context.clone() + header;
     if !header.ends_with('\n') {
@@ -587,6 +618,132 @@ fn context(body: &str, table: &Table) -> Option<String> {
         context = candidate;
     }
     (context.len() > CONTEXT_MARKER.len()).then_some(context)
+}
+
+/// A half holds at least this many pieces (table rows, blocks or lines), so a
+/// chunk of fewer than twice as many is not split again.
+const MIN_PART_PIECES: usize = 3;
+
+/// What a chunk whose call timed out holds, and the halves that replace it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(
+    not(any(test, debug_assertions, feature = "eval-harness")),
+    allow(dead_code, reason = "rows and columns are read only by the stage log")
+)]
+pub(crate) struct Split {
+    /// Table rows in the chunk's Source text.
+    pub rows: usize,
+    /// The most cells of one of those rows.
+    pub columns: usize,
+    /// None at the floor: fewer than twice [`MIN_PART_PIECES`] pieces.
+    pub halves: Option<[Chunk; 2]>,
+}
+
+/// Cut `chunk` of `body` in two at the piece boundary that halves its pieces:
+/// never inside a table row, so every row stays in exactly one half. The first
+/// half keeps the chunk's repeated context; a second half that opens inside a
+/// table repeats that table's context as a continued chunk does. Ranges stay
+/// true offsets into `body`. None when `chunk` is not a chunk of `body`.
+pub(crate) fn split_chunk(body: &str, chunk: &Chunk) -> Option<Split> {
+    let start = byte_at(body, chunk.chars.start)?;
+    let end = byte_at(body, chunk.chars.end)?;
+    let text = body.get(start..end)?;
+    let own = chunk.body.strip_suffix(text)?;
+    let blocks = parse_blocks(body, pipe_line);
+    let pieces: Vec<(Range<usize>, Option<&Table>)> = blocks
+        .iter()
+        .flat_map(|block| {
+            block
+                .pieces
+                .iter()
+                .map(move |piece| (piece.clone(), block.table.as_ref()))
+        })
+        .filter(|(piece, _)| piece.end > start && piece.start < end)
+        .collect();
+    let rows: Vec<&str> = pieces
+        .iter()
+        .filter(|(_, table)| table.is_some())
+        .map(|(piece, _)| &body[piece.start.max(start)..piece.end.min(end)])
+        .collect();
+    let mut split = Split {
+        rows: rows.len(),
+        columns: rows.iter().map(|row| row_cells(row)).max().unwrap_or(0),
+        halves: None,
+    };
+    let cuts: Vec<&(Range<usize>, Option<&Table>)> = pieces
+        .iter()
+        .filter(|(piece, _)| piece.start > start)
+        .collect();
+    if cuts.len() + 1 < 2 * MIN_PART_PIECES {
+        return Some(split);
+    }
+    let (piece, table) = cuts[cuts.len().div_ceil(2) - 1];
+    let cut = piece.start;
+    let middle = chunk.chars.start + body[start..cut].chars().count() as u32;
+    let second = &body[cut..end];
+    let repeated = table
+        .and_then(|table| {
+            if piece.start == table.start {
+                unit_context(body, table)
+            } else {
+                context(body, table)
+            }
+        })
+        .filter(|repeated| repeated.chars().count() + second.chars().count() <= EPISODE_CHUNK_CHARS)
+        .unwrap_or_default();
+    split.halves = Some([
+        Chunk {
+            body: own.to_string() + &body[start..cut],
+            context_chars: own.chars().count(),
+            chars: chunk.chars.start..middle,
+        },
+        Chunk {
+            context_chars: repeated.chars().count(),
+            body: repeated + second,
+            chars: middle..chunk.chars.end,
+        },
+    ]);
+    Some(split)
+}
+
+/// The byte offset of character `at` of `body`; its length at the end.
+fn byte_at(body: &str, at: u32) -> Option<usize> {
+    body.char_indices()
+        .map(|(byte, _)| byte)
+        .chain(std::iter::once(body.len()))
+        .nth(at as usize)
+}
+
+/// The cells of a table row: its `<td>` and `<th>` cells, or the cells of its
+/// widest Markdown line other than the delimiter.
+fn row_cells(row: &str) -> usize {
+    let lower = row.to_ascii_lowercase();
+    let tags = ["<td", "<th"]
+        .iter()
+        .map(|tag| {
+            lower
+                .match_indices(tag)
+                .filter(|(at, _)| {
+                    lower
+                        .as_bytes()
+                        .get(at + tag.len())
+                        .is_some_and(|b| b.is_ascii_whitespace() || *b == b'>')
+                })
+                .count()
+        })
+        .sum::<usize>();
+    if tags > 0 {
+        return tags;
+    }
+    row.lines()
+        .filter(|line| pipe_line(line) && !delimiter_row(line))
+        .map(|line| {
+            let line = line.trim();
+            let line = line.strip_prefix('|').unwrap_or(line);
+            line.strip_suffix('|').unwrap_or(line).split('|').count()
+        })
+        .max()
+        .unwrap_or(0)
 }
 
 #[cfg(test)]
@@ -829,14 +986,52 @@ mod tests {
         );
     }
 
-    #[test]
-    fn version_two_never_splits_a_row_and_repeats_its_table_context() {
-        let seeds = std::env::var("LOUPIST_CHUNK_SEED")
+    fn seeds() -> Range<u64> {
+        std::env::var("LOUPIST_CHUNK_SEED")
             .ok()
             .and_then(|seed| seed.parse::<u64>().ok())
-            .map_or(0..300, |seed| seed..seed + 1);
+            .map_or(0..300, |seed| seed..seed + 1)
+    }
+
+    /// No row within the budget is split, and a chunk that opens on a row
+    /// repeats its table's context. Returns the chunks that do.
+    fn rows_whole_and_continued(generated: &Generated, chunks: &[Chunk], seed: u64) -> usize {
         let mut continued = 0;
-        for seed in seeds {
+        for (row, table) in &generated.rows {
+            let row_chars = row.end - row.start;
+            for chunk in &chunks[1..] {
+                let cut = chunk.chars.start as usize;
+                if row_chars <= EPISODE_CHUNK_CHARS {
+                    assert!(
+                        cut <= row.start || cut >= row.end,
+                        "seed {seed}: row {row:?} split at {cut}"
+                    );
+                }
+                // A continuation that opens on this row repeats its table's context.
+                let expected = &generated.contexts[*table];
+                if cut == row.start {
+                    if let Some(context) = expected
+                        .as_ref()
+                        .filter(|context| chars(context) + row_chars <= EPISODE_CHUNK_CHARS)
+                    {
+                        assert!(
+                            chunk.body.starts_with(context.as_str()),
+                            "seed {seed}: chunk at {cut} lacks its context\n{context:?}\n{:?}",
+                            chunk.body.chars().take(300).collect::<String>()
+                        );
+                        assert_eq!(chunk.context_chars, chars(context), "seed {seed}");
+                        continued += 1;
+                    }
+                }
+            }
+        }
+        continued
+    }
+
+    #[test]
+    fn version_two_never_splits_a_row_and_repeats_its_table_context() {
+        let mut continued = 0;
+        for seed in seeds() {
             let generated = generate(seed);
             let body = &generated.body;
             let chunks = chunk_episode(body, CHUNKER_BLOCKS).unwrap();
@@ -846,34 +1041,10 @@ mod tests {
                 &chunk_episode(body, CHUNKER_PARAGRAPHS).unwrap(),
                 seed,
             );
-            for (row, table) in &generated.rows {
-                let row_chars = row.end - row.start;
-                for chunk in &chunks[1..] {
-                    let cut = chunk.chars.start as usize;
-                    if row_chars <= EPISODE_CHUNK_CHARS {
-                        assert!(
-                            cut <= row.start || cut >= row.end,
-                            "seed {seed}: row {row:?} split at {cut}"
-                        );
-                    }
-                    // A continuation that opens on this row repeats its table's context.
-                    let expected = &generated.contexts[*table];
-                    if cut == row.start {
-                        if let Some(context) = expected
-                            .as_ref()
-                            .filter(|context| chars(context) + row_chars <= EPISODE_CHUNK_CHARS)
-                        {
-                            assert!(
-                                chunk.body.starts_with(context.as_str()),
-                                "seed {seed}: chunk at {cut} lacks its context\n{context:?}\n{:?}",
-                                chunk.body.chars().take(300).collect::<String>()
-                            );
-                            assert_eq!(chunk.context_chars, chars(context), "seed {seed}");
-                            continued += 1;
-                        }
-                    }
-                }
-            }
+            let current = chunk_episode(body, CHUNKER_SPLITS).unwrap();
+            exact(body, &current, seed);
+            rows_whole_and_continued(&generated, &current, seed);
+            continued += rows_whole_and_continued(&generated, &chunks, seed);
             for chunk in &chunks {
                 let range = chunk.chars.start as usize..chunk.chars.end as usize;
                 // A Source within the budget stays one chunk.
@@ -903,6 +1074,80 @@ mod tests {
         assert!(continued > 0, "the corpus continues some table");
     }
 
+    /// Any split history keeps every row exactly once, in order, within one
+    /// chunk, and every chunk that opens on a row repeats its table's context.
+    #[test]
+    fn halves_of_any_split_history_keep_every_row_once_and_in_order() {
+        let mut splits = 0;
+        let mut floors = 0;
+        for seed in seeds() {
+            let generated = generate(seed);
+            let body = &generated.body;
+            let mut chunks = chunk_episode(body, CHUNKER_SPLITS).unwrap();
+            let mut rng = Seeded(seed ^ 0x5eed);
+            for _ in 0..rng.below(24) {
+                let at = rng.below(chunks.len());
+                let split = split_chunk(body, &chunks[at])
+                    .unwrap_or_else(|| panic!("seed {seed}: chunk {at} is a chunk of its body"));
+                let Some([first, second]) = split.halves else {
+                    floors += 1;
+                    continue;
+                };
+                assert!(
+                    first.body.chars().count() < chunks[at].body.chars().count(),
+                    "seed {seed}: the first half is smaller"
+                );
+                chunks.splice(at..=at, [first, second]);
+                splits += 1;
+                exact(body, &chunks, seed);
+            }
+            rows_whole_and_continued(&generated, &chunks, seed);
+            // The rows of all chunks, in order, are the rows of the body.
+            let mut last = 0;
+            for (row, _) in &generated.rows {
+                let holder = chunks
+                    .iter()
+                    .position(|chunk| {
+                        (chunk.chars.start as usize) <= row.start
+                            && row.start < chunk.chars.end as usize
+                    })
+                    .unwrap_or_else(|| panic!("seed {seed}: row {row:?} is in no chunk"));
+                assert!(holder >= last, "seed {seed}: row {row:?} is out of order");
+                last = holder;
+            }
+        }
+        assert!(
+            splits > 0 && floors > 0,
+            "the corpus splits and reaches the floor"
+        );
+    }
+
+    #[test]
+    fn a_split_table_chunk_keeps_its_header_on_both_halves_until_the_floor() {
+        let body = long_table_source("LONG-IN-MARKDOWN");
+        let chunks = chunk_episode(&body, CHUNKER_SPLITS).unwrap();
+        let header = |chunk: &Chunk| chunk.body.contains("|---") || chunk.body.contains("| ---");
+        let mut part = chunks[1].clone();
+        let mut halves = 0;
+        loop {
+            let split = split_chunk(&body, &part).unwrap();
+            assert!(split.columns > 1);
+            let Some([first, second]) = split.halves else {
+                assert!(split.rows < 2 * MIN_PART_PIECES, "{split:?}");
+                break;
+            };
+            assert!(header(&first) && header(&second), "{first:?}\n{second:?}");
+            assert!(second.body.starts_with(CONTEXT_MARKER));
+            assert_eq!(first.chars.end, second.chars.start);
+            halves += 1;
+            part = second;
+        }
+        assert!(
+            halves >= 2,
+            "a shipping-size table chunk splits repeatedly to the floor"
+        );
+    }
+
     #[test]
     fn a_source_within_the_budget_is_one_identical_chunk_under_both_versions() {
         let body = format!(
@@ -914,7 +1159,7 @@ mod tests {
         assert_eq!(one, chunk_episode(&body, CHUNKER_BLOCKS).unwrap());
         assert_eq!(one.len(), 1);
         assert_eq!(one[0].body, body);
-        assert!(chunk_episode(&"x".repeat(EPISODE_CHUNK_CHARS + 1), 3).is_err());
+        assert!(chunk_episode(&"x".repeat(EPISODE_CHUNK_CHARS + 1), 4).is_err());
     }
 
     #[test]
@@ -983,6 +1228,51 @@ mod tests {
             let mut found = rows.clone();
             found[0] -= header;
             assert_eq!(found, expected, "{id}");
+        }
+    }
+
+    #[test]
+    fn a_headerless_pipe_export_is_inspected_once_and_split_as_prose() {
+        let row = "| Hanul | Revenue | 2025 Q1 | 15,000 |\n";
+        for rows in [10_000, 20_000] {
+            let body = row.repeat(rows);
+            let mut inspected = 0;
+            let blocks = parse_blocks(&body, |line| {
+                inspected += 1;
+                pipe_line(line)
+            });
+            assert_eq!(inspected, rows);
+            assert_eq!(blocks.len(), 1);
+            assert!(blocks[0].table.is_none());
+            assert_eq!(blocks[0].pieces.len(), rows);
+            let chunks = chunk_episode(&body, CHUNKER_SPLITS).unwrap();
+            exact(&body, &chunks, 0);
+            assert!(chunks.iter().all(|chunk| chunk.context_chars == 0));
+        }
+    }
+
+    #[test]
+    fn markdown_table_keeps_its_exact_source_cuts_and_repeated_header() {
+        let body = long_table_source("LONG-IN-MARKDOWN");
+        let lines: Vec<_> = body.split_inclusive('\n').collect();
+        let header = lines[6..8].concat();
+        let context = format!("{CONTEXT_MARKER}All amounts are in ₹ crore.\n{header}");
+        for version in [CHUNKER_BLOCKS, CHUNKER_SPLITS] {
+            let actual = chunk_episode(&body, version).unwrap();
+            let mut start = 0;
+            let expected = [0..29, 29..50, 50..71, 71..94].map(|range| {
+                let text = lines[range].concat();
+                let end = start + text.chars().count() as u32;
+                let prefix = if start == 0 { "" } else { &context };
+                let chunk = Chunk {
+                    body: format!("{prefix}{text}"),
+                    context_chars: prefix.chars().count(),
+                    chars: start..end,
+                };
+                start = end;
+                chunk
+            });
+            assert_eq!(actual, expected);
         }
     }
 

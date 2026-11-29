@@ -17,6 +17,7 @@ pub(crate) struct PiTrace {
     calls: Vec<ToolCall>,
     starts: BTreeMap<String, (usize, Instant)>,
     native_reads: BTreeMap<String, Value>,
+    native_read_errors: BTreeMap<String, String>,
     pub usage_seen: bool,
     round_usage: Vec<RoundUsage>,
     compaction_requests: u64,
@@ -182,6 +183,20 @@ impl PiTrace {
                 }
                 if self.failure_reason.is_none() {
                     self.failure_reason = event["reason"].as_str().map(safe_error_text);
+                }
+            }
+            Some("eval_native_read_error") => {
+                if let (Some(id), Some(code)) =
+                    (event["toolCallId"].as_str(), event["code"].as_str())
+                {
+                    if !id.is_empty()
+                        && id.len() <= 256
+                        && !code.is_empty()
+                        && code.len() <= 64
+                        && code.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
+                    {
+                        self.native_read_errors.insert(id.into(), code.into());
+                    }
                 }
             }
             Some("tool_execution_start") => {
@@ -490,8 +505,49 @@ fn tool_calls(stored: Option<&ChatToolTrace>, pi: &PiTrace) -> Vec<ToolCall> {
             .as_ref()
             .and_then(|id| pi.native_reads.get(id))
             .cloned();
+        if call.outcome == Some(ToolTraceOutcome::Error) && call.error_code.is_none() {
+            call.error_code = call
+                .call_id
+                .as_ref()
+                .and_then(|id| pi.native_read_errors.get(id))
+                .map(|code| json!(code));
+        }
     }
     calls
+}
+
+/// Read the exact Markdown revisions the assistant committed with this reply.
+pub(super) fn published_reports(
+    state: &crate::app::AppState,
+    chat: &crate::domain::ChatSession,
+    message: &ChatMessage,
+) -> super::Result<Value> {
+    use crate::chat::artifacts::{ChatArtifactKind, ChatArtifactPayload};
+    let mut reports = Vec::new();
+    for reference in &message.artifact_refs {
+        if reference.kind != ChatArtifactKind::Markdown {
+            continue;
+        }
+        let snapshot = state
+            .store
+            .read_chat_artifact(&reference.artifact_id, Some(reference.revision))?;
+        let markdown = snapshot
+            .filter(|snapshot| {
+                snapshot.artifact.chat_session_id == chat.id
+                    && snapshot.revision.source_message_id == message.id
+                    && snapshot.revision.digest == reference.digest
+            })
+            .and_then(|snapshot| match snapshot.revision.payload {
+                ChatArtifactPayload::Markdown { markdown, .. } => Some(markdown),
+                _ => None,
+            })
+            .map(|markdown| bounded_value(&json!(markdown), MAX_EVAL_RESULT_BYTES))
+            .filter(|markdown| markdown.as_str().is_some_and(|text| text != "[redacted]"));
+        reports.push(json!({
+            "artifact_id": reference.artifact_id, "revision": reference.revision, "markdown": markdown,
+        }));
+    }
+    Ok(json!(reports))
 }
 pub(crate) fn persisted(message: &ChatMessage, pi: &PiTrace) -> Value {
     let commits = message.memory_update.as_ref().map(|update| update.changes.iter().map(|change| {
@@ -996,6 +1052,33 @@ mod tests {
         );
         assert_eq!(calls[1]["native_authorization"]["class"], "Workspace");
         assert!(calls[2].get("native_authorization").is_none());
+    }
+
+    #[test]
+    fn native_read_error_evidence_requires_a_failed_read_with_the_same_call_id() {
+        let mut pi = PiTrace::default();
+        for (id, name, failed) in [
+            ("failed", "read", true),
+            ("missing", "read", true),
+            ("success", "read", false),
+            ("other", "write", true),
+        ] {
+            pi.observe(&json!({"type":"tool_execution_start", "toolCallId":id, "toolName":name}));
+            if id != "missing" {
+                pi.observe(
+                    &json!({"type":"eval_native_read_error", "toolCallId":id, "code":"ENOENT"}),
+                );
+            }
+            pi.observe(&json!({"type":"tool_execution_end", "toolCallId":id, "isError":failed, "result":{"content":[{"type":"text","text":"ENOENT: no such file"}]}}));
+        }
+        let calls = json!(tool_calls(None, &pi));
+        assert_eq!(calls[0]["outcome"], "error");
+        assert_eq!(calls[0]["error_code"], "ENOENT");
+        assert_eq!(calls[1]["outcome"], "error");
+        assert!(calls[1]["error_code"].is_null());
+        assert_eq!(calls[2]["outcome"], "ok");
+        assert!(calls[2]["error_code"].is_null());
+        assert!(calls[3]["error_code"].is_null());
     }
 
     #[test]

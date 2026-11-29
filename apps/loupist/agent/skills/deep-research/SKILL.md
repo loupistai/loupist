@@ -26,6 +26,17 @@ and date of each source. When a plan for the question already exists, resume
 from it: skip the finished steps, and read again whatever the report will
 cite, because a citation can only point at a read made in this reply.
 
+## Time limit
+
+The reply runs within a time limit the user chose, and the host stops it five
+minutes after that limit. Size the plan to the limit, with the report's time
+in it: a plan that cannot finish ends as notes without a report. The host says
+once when the limit is reached. From that note on, open no new question:
+record in `plan.md` where each step stands and what it found, then publish
+the report with what is established and say in it what is not. A run the user
+continues starts from the plan file: its finished steps stand, and the work
+goes on from the first step that is not finished.
+
 ## Evidence
 
 For each conclusion taking shape, look for the strongest evidence against it

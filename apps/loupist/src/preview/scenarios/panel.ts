@@ -110,6 +110,69 @@ async function workListFixture(bridge: PreviewBridge) {
     created_at_ms: at - index * 86_400_000, updated_at_ms: at - index * 86_400_000 }));
 }
 
+/** Fictional issuers from several markets, so a long Sources list is not one language or one filing regime. */
+const sourceCatalog = [
+  ["Hanul Precision · 3분기 영업 보고", "hanul.example"], ["Morrow Components · supplier capacity survey", "morrow.example"],
+  ["Lindqvist Verkstad · delårsrapport", "lindqvist.example"], ["Aceros del Sur · informe trimestral", "acerosdelsur.example"],
+  ["田辺精工 · 決算短信", "tanabe-seiko.example"], ["Baumann Präzision · Zwischenbericht", "baumann.example"],
+] as const;
+
+/** Twelve answers with five sources each: the Sources index at sixty rows, with the filter and "Show earlier answers". */
+async function manySourcesFixture(bridge: PreviewBridge) {
+  await citedAnswerFixture(bridge, false, false);
+  const select = bridge.loupistSelect.bind(bridge);
+  bridge.loupistSelect = async loupistId => {
+    const workspace = await select(loupistId);
+    const thread = workspace.threads[0];
+    const answer = thread?.messages.find(item => item.id === "preview-answer");
+    const evidence = answer?.evidence_refs?.[0];
+    if (!thread || !answer || !evidence || thread.messages.some(item => item.id === "preview-earlier-answer-0")) return workspace;
+    const ko = previewKo();
+    const source = (turn: number, index: number) => {
+      const [title, host] = sourceCatalog[(turn + index) % sourceCatalog.length]!;
+      return { ...evidence, id: `ev_${String(turn).padStart(2, "0")}${String(index).padStart(2, "0")}${"d".repeat(28)}`, title: `${title} (${turn + 1}.${index + 1})`, url: `https://${host}/reports/${turn}-${index}`, provider: host, excerpt_match: undefined, excerpt: title };
+    };
+    const earlier = Array.from({ length: 11 }, (_, turn) => [
+      { id: `preview-earlier-question-${turn}`, role: "user" as const, content: ko ? `${turn + 1}번째 질문: 공급업체 마진은 어떻게 움직였습니까?` : `Question ${turn + 1}: how did supplier margins move?`, created_at: answer.created_at },
+      { ...answer, id: `preview-earlier-answer-${turn}`, content: ko ? "요약한 답변입니다." : "A short answer.", evidence_refs: Array.from({ length: 5 }, (_, index) => source(turn, index)), memory_refs: [], number_checks: undefined, progress: undefined, memory_update: undefined },
+    ]).flat();
+    answer.evidence_refs = [evidence, ...Array.from({ length: 4 }, (_, index) => source(11, index))];
+    thread.messages = [...earlier, ...thread.messages];
+    return workspace;
+  };
+}
+
+/** Twelve outputs of every kind: the Charts & files summary row with its filter. */
+async function manyOutputsFixture(bridge: PreviewBridge) {
+  await prepareFixture(bridge, "answer");
+  const at = Date.parse("2026-10-28T00:00:00Z");
+  const titles = ["Margin vs utilization", "한울정밀 3분기 메모", "Supplier lead times", "Dividend coverage memo", "Lindqvist orderingång", "受注残高の推移", "Aceros del Sur: costes", "Peer margin table", "Capex plan", "Inventory days", "FX sensitivity", "Baumann Auftragseingang"];
+  bridge.chatArtifactList = async (_loupistId, threadId) => titles.map((title, index) => ({
+    id: `work-${index}`, title, kind: (["chart", "markdown", "grid"] as const)[index % 3]!, chat_session_id: threadId, current_revision: 1 + index % 3,
+    created_at_ms: at - index * 86_400_000, updated_at_ms: at - index * 86_400_000,
+  }));
+}
+
+/** Two hundred names in this chat's World: the Learned tab opens as a list. */
+async function manyNamesFixture(bridge: PreviewBridge) {
+  await prepareFixture(bridge, "answer");
+  const readMap = bridge.knowledgeMap.bind(bridge);
+  bridge.knowledgeMap = async request => {
+    const map = await readMap(request);
+    map.nodes = Array.from({ length: 200 }, (_, index) => ({ id: `chat-node-${index}`, kind: "entity", label: `${sourceCatalog[index % sourceCatalog.length]![0].split(" · ")[0]} ${Math.floor(index / sourceCatalog.length) + 1}`, entityKind: "Organization", degree: 1 + index % 4, watched: false }));
+    map.edges = Array.from({ length: 199 }, (_, index) => ({ id: `chat-edge-${index}`, kind: "claim", source: "chat-node-0", target: `chat-node-${index + 1}`, relation: "related_to", status: "active" }));
+    map.worldRevisionId = "side-panel-learned-full";
+    return map;
+  };
+  bridge.knowledgeGrowthEvents = async () => ({ events: Array.from({ length: 200 }, (_, index) => chatGrowth(index, "preview-answer", Date.now() - 60_000)), nextCursor: null });
+}
+
+const openSources = async (root: HTMLElement) => {
+  await until(() => root.querySelector("textarea[data-chat-composer]"), "Chat did not initialize");
+  await selectPanel("materials");
+  await click("#workspace-tab-evidence");
+};
+
 /** The side panel: sources, evidence, the Work list, docking and delivered files. */
 /**
  * A retained quarterly table too wide for the docked panel, opened at its cited figure in a far
@@ -209,13 +272,13 @@ export const panelScenarios: PreviewScenario[] = [
     await until(badgedTab, "New work did not mark its tab", 20_000);
   }), setup: bridge => citedAnswerFixture(bridge, false, false) },
   ...["chat-mini-map", "chat-mini-map-empty"].map((id): PreviewScenario => ({
-    ...base(id, "World for this chat", () => select(".chat-mini-map .map-empty") ?? (mapCanvas() ? select(".chat-mini-map .map-canvas") : null), async root => {
+    ...base(id, "Learned: the names this chat left in World", () => select('.chat-mini-map [data-testid="map-empty"]') ?? (mapCanvas() ? select(".chat-mini-map .map-canvas") : null), async root => {
       if (id === "chat-mini-map") await click('.chat-receipt [data-receipt="names"] button', root);
       else {
         await selectPanel("materials");
         await click("#workspace-tab-chat-map", root);
       }
-      await until(() => select(".chat-mini-map .map-empty") ?? (mapCanvas() ? select(".chat-mini-map .map-canvas") : null), "World for this chat did not load");
+      await until(() => select('.chat-mini-map [data-testid="map-empty"]') ?? (mapCanvas() ? select(".chat-mini-map .map-canvas") : null), "World for this chat did not load");
       if (hasLayout()) for (let frame = 0; frame < 3; frame++) await new Promise(requestAnimationFrame);
     }),
     setup: async bridge => {
@@ -267,7 +330,43 @@ export const panelScenarios: PreviewScenario[] = [
     // The dotted Lens line closes the view; bring it into the inspector's scroll.
     (await until(() => select(".map-relationship-lenses"), "The Lens line did not render")).scrollIntoView({ block: "nearest" });
   }), setup: async (bridge) => { await prepareFixture(bridge); localViewMap(bridge, { lens: true }); } },
-  { ...base("panel-charts-list", "The Work tab lists the Loupist's charts and documents", () => select(".work-list .work-row"), async (root) => {
+  // The side panel's design states (docs/ui/workspace-panel.md#panel-design): empty, a running reply, and full.
+  { ...base("side-panel-empty", "A new conversation's panel says what Sources will hold", () => select(".workspace-evidence-tab .workspace-empty"), openSources) },
+  { ...base("side-panel-sources-full", "Sixty sources grouped by answer, with the filter", () => select(".source-index .panel-filter") && select(".source-index-row"), openSources), setup: manySourcesFixture },
+  { ...base("side-panel-sources-marked", "All sources marks the source just read", () => select('.source-index-row[aria-current="true"]'), async root => {
+    await click(".loupist-citation", root);
+    await until(() => select(".workspace-evidence"), "The cited passage did not open");
+    await click("[data-all-sources]");
+  }), setup: manySourcesFixture },
+  // The thread list receives a turn only when it ends, so this fixture stores the running reply as the shell must pass it to the panel.
+  { ...base("side-panel-sources-running", "A running reply's sources arrive in the first group", () => select(".source-group h3 small svg") && select(".source-index-row"), openSources), setup: async bridge => {
+    await citedAnswerFixture(bridge, true, false);
+    const select = bridge.loupistSelect.bind(bridge);
+    bridge.loupistSelect = async loupistId => {
+      const workspace = await select(loupistId);
+      const thread = workspace.threads[0];
+      const answer = thread?.messages.find(item => item.id === "preview-answer");
+      if (!thread || !answer || thread.messages.some(item => item.id === "preview-running-answer")) return workspace;
+      const ko = previewKo();
+      thread.messages = [...thread.messages,
+        { id: "preview-running-question", role: "user", content: ko ? "두 공급업체의 리드타임을 비교해 주십시오." : "Compare lead times at the two suppliers.", created_at: answer.created_at },
+        { ...answer, id: "preview-running-answer", content: "", status: "streaming" as never, memory_refs: [], number_checks: undefined, memory_update: undefined, progress: undefined,
+          evidence_refs: sourceCatalog.slice(1, 4).map(([title, host], index) => ({ ...answer.evidence_refs![0]!, id: `ev_${"e".repeat(31)}${index}`, title, url: `https://${host}/reports/running-${index}`, provider: host, excerpt: title, excerpt_match: undefined })) },
+      ];
+      return workspace;
+    };
+  } },
+  { ...base("side-panel-made-full", "Twelve charts, tables and documents with the filter", () => select(".work-list .panel-filter") && select(".work-list .work-row"), async root => {
+    await until(() => root.querySelector("textarea[data-chat-composer]"), "Chat did not initialize");
+    await selectPanel("materials");
+    await click("#workspace-tab-work");
+  }), setup: manyOutputsFixture },
+  { ...base("side-panel-learned-full", "Two hundred names open Learned as a list", () => select(".chat-mini-map .map-list"), async root => {
+    await until(() => root.querySelector("textarea[data-chat-composer]"), "Chat did not initialize");
+    await selectPanel("materials");
+    await click("#workspace-tab-chat-map");
+  }), setup: manyNamesFixture },
+  { ...base("panel-charts-list", "Charts & files lists the Loupist's charts and documents", () => select(".work-list .work-row"), async (root) => {
     await until(() => root.querySelector("textarea[data-chat-composer]"), "Chat did not initialize");
     await selectPanel("materials");
     await click("#workspace-tab-work");

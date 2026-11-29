@@ -1,7 +1,7 @@
 import { act, fireEvent, render, screen } from "@testing-library/react";
 import { memo, Suspense, useEffect, type ReactNode } from "react";
 import { ChatStatusPill } from "../chat/ChatStatusPill";
-import { anchorDelta, Conversation, ConversationContent, pillVisible, roomDelta, useConversationScroll } from "./conversation";
+import { anchorDelta, Conversation, ConversationContent, roomDelta, useConversationScroll } from "./conversation";
 
 // Every connected observer hears a resize, in the order they were connected, as the browser delivers them.
 const observers = new Set<() => void>();
@@ -40,12 +40,6 @@ describe("where the page goes", () => {
     expect(roomDelta("card", { top: 200, bottom: 440, height: 240 }, view)).toBe(96);
     expect(roomDelta("card", { top: 200, bottom: 700, height: 500 }, view)).toBe(184);
     expect(roomDelta("card", { top: 20, bottom: 60, height: 40 }, view)).toBe(0);
-  });
-
-  it("shows the pill only while the end is more than 12 px below the fold and the reader is not following", () => {
-    expect(pillVisible(13, false)).toBe(true);
-    expect(pillVisible(12, false)).toBe(false);
-    expect(pillVisible(200, true)).toBe(false);
   });
 });
 
@@ -473,7 +467,7 @@ describe("anchored reading", () => {
   });
 });
 
-it("draws the pill over the thread in a dock that takes no height, and updates it without rerendering consumers of scroll actions", () => {
+it("draws the jump control in the dock under the thread, and updates it without rerendering consumers of scroll actions", () => {
   const renders = vi.fn();
   const Actions = memo(function Actions() {
     renders();

@@ -15,11 +15,12 @@ use super::*;
 use crate::knowledge::graph_inference::{InferenceDisposition, InferenceReply};
 
 mod entity_names;
+mod figures;
 mod identity_codes;
 #[path = "../entity_codes/oracle.rs"]
 mod identity_oracle;
 mod indexing;
-mod jobs;
+pub(super) mod jobs;
 mod reliability;
 mod temporal;
 
@@ -183,6 +184,7 @@ fn edge(value: &Value) -> Edge {
         assertions: Default::default(),
         ending: None,
         conflicts: Vec::new(),
+        figure: None,
     }
 }
 

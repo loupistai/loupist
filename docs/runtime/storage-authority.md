@@ -60,7 +60,8 @@ independently created, renamed and deleted Chats.
 
 The Loupist settings page edits name, focus, avatar, tone and instructions through
 `loupist_profile_update`. Rust persists the profile; names are independent of folder
-names. Instructions and the focus are injected on every Chat turn, including Memory
+names. Leaving the page with unsaved profile edits asks whether to keep editing
+or discard them. Saving clears the prompt. Instructions and the focus are injected on every Chat turn, including Memory
 off and Briefings, and are bounded again at delivery (4,000 and 280 characters). See
 [context assembly](../agent/context.md#context-assembly-and-bounds). Native
 workspace instruction files still follow the [workspace contract](chat-turns.md#local-workspace-execution).
@@ -129,7 +130,7 @@ features or the agent.
 The global `catalog.sqlite3` and every folder's `loupist.sqlite3` share one schema
 (`initialize_schema` in `store/schema.rs`) and one upgrade ladder
 (`store/upgrade.rs`). The store schema is version 14 (`PRAGMA user_version`), the
-Knowledge schema version 12 (`knowledge_schema`) and the Knowledge format version 1.
+Knowledge schema version 13 (`knowledge_schema`) and the Knowledge format version 1.
 A fresh database is created at the current versions.
 
 The global `app_settings` entry `default_model:<loupist_id>` records the last
@@ -242,6 +243,13 @@ captures keep none.
 Knowledge 11 records the World revision and, where a Source job published it,
 the Source's identity on growth events. Existing events keep their original
 rows and have no recorded publication.
+
+Knowledge 13 adds the projection millisecond and the accepted fact set to each new
+World episode. Membership is inserted before its episode in the same transaction.
+The episode closes the set to further inserts. A null millisecond identifies older coverage. A recorded millisecond
+with no facts identifies a complete empty reading. Opening Knowledge 12 takes the
+usual pre-upgrade backup and retains its history. Builds supporting Knowledge 12
+refuse an upgraded folder, including a restored copy, before writing to it.
 
 Knowledge 12 adds immutable World episode records. The upgrade recovers a
 partial row for each completed Source job with a valid binding and a unique
@@ -397,6 +405,9 @@ one. Change them only this way:
   artifacts and deletion journals compare the stored text with the re-encoded
   record, so there an older build's write conflicts and the record stays as the
   newer build left it.
+- A stored Chat that decodes but exceeds a current limit can be deliberately
+  deleted by its owner or replaced with a valid new state. Both operations
+  still require the old stored bytes to match.
 - A new enum value needs a fallback older builds already have.
   `ChatFailureKind::Other` and `ChatToolRefusalReason::Other` show a generic
   failure or refusal. `TaskKind::Unknown` keeps the stored name: the task is
@@ -495,11 +506,11 @@ Loupist version wrote: a connector or connector field it no longer declares, or 
 Skill it now keeps always on. Such a setting is ignored and reported as a warning
 (`warnings`); its text stays in the file and saves and runs continue. A save
 request may name only settings this version has. Saves check revisions and preserve
-comments; admission checks the file and freezes the effective settings. Parsed
-configuration is cached by path and scope, modification time, length and filesystem
-identity (including Unix change time). Each hit still opens the file without
-following a link; external replacement, deletion and writes invalidate the cache.
-The process keeps at most 64 parsed files.
+comments; admission checks the file and freezes the effective settings. Each read opens
+the scoped file without following a link and reads up to the 256 KiB limit.
+The parse is reused only for the same path, scope and SHA-256 revision of the
+bytes read. A missing file has its own revision. The process keeps up to 64
+cached entries.
 After a save the renderer tells its other views through the
 `loupist-configuration-changed` window event. A committed change to the global
 display currency also emits `fx-changed` across all windows. Edits made outside

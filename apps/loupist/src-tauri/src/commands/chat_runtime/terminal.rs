@@ -161,6 +161,23 @@ pub(in crate::commands) fn recovered_canonical_completion(
 }
 
 pub(in crate::commands) const FAILED_CHAT_CONTENT: &str = "Response could not be completed.";
+
+pub(super) fn keeps_interrupted_text(kind: ChatFailureKind) -> bool {
+    matches!(
+        kind,
+        ChatFailureKind::OutputLimit | ChatFailureKind::Offline | ChatFailureKind::ProviderTimeout
+    )
+}
+
+pub(in crate::commands) fn interrupted_reply_placeholder(
+    message: &ChatMessage,
+) -> Option<&'static str> {
+    (message.role == ChatRole::Assistant
+        && message.status == ChatMessageStatus::Error
+        && message.failure_kind.is_some_and(keeps_interrupted_text))
+    .then_some(FAILED_CHAT_CONTENT)
+}
+
 #[derive(Clone, Copy)]
 pub(super) enum ChatTerminalStatus {
     Aborted,
@@ -218,6 +235,7 @@ pub(super) fn persist_and_emit_terminal_chat(
                 .then(|| on_event.failure_kind()),
             retry_after_seconds: on_event.retry_after_seconds(),
             replaced_model: on_event.replaced_model(),
+            deep: on_event.deep_research(status),
             memory_refs: memory_trace.refs.clone(),
             observed_exact_count: memory_trace.observed_exact_count,
             refs_truncated: memory_trace.refs_truncated,
@@ -311,6 +329,7 @@ pub(super) fn persist_and_emit_failed_chat(
     run_id: &str,
     thread_id: &str,
     message_id: &str,
+    content: &str,
     memory_revision: Option<String>,
     execution_model: ExecutionModelLock,
     agent_harness: AgentHarnessSnapshot,
@@ -322,7 +341,7 @@ pub(super) fn persist_and_emit_failed_chat(
         run_id,
         thread_id,
         message_id,
-        FAILED_CHAT_CONTENT.into(),
+        content.to_owned(),
         empty_memory_trace()?,
         memory_revision,
         execution_model,
@@ -339,6 +358,7 @@ pub(super) fn persist_or_emit_failed_chat(
     run_id: &str,
     thread_id: &str,
     message_id: &str,
+    content: &str,
     memory_revision: Option<String>,
     execution_model: ExecutionModelLock,
     agent_harness: AgentHarnessSnapshot,
@@ -350,6 +370,7 @@ pub(super) fn persist_or_emit_failed_chat(
         run_id,
         thread_id,
         message_id,
+        content,
         memory_revision,
         execution_model.clone(),
         agent_harness.clone(),
@@ -367,8 +388,8 @@ pub(super) fn persist_or_emit_failed_chat(
                 run_id: run_id.to_owned(),
                 message: FAILED_CHAT_CONTENT.into(),
                 message_id: message_id.to_owned(),
-                final_text: FAILED_CHAT_CONTENT.into(),
-                placeholder: true,
+                final_text: content.to_owned(),
+                placeholder: content == FAILED_CHAT_CONTENT,
                 created_at: iso_time(now_ms()).unwrap_or_default(),
                 execution_model: Box::new(execution_model),
                 agent_harness: Box::new(agent_harness),
@@ -437,6 +458,7 @@ pub(in crate::commands) fn persist_or_emit_failed_chat_with_stop_precedence(
         run_id,
         thread_id,
         message_id,
+        FAILED_CHAT_CONTENT,
         memory_revision,
         execution_model,
         agent_harness,
@@ -526,12 +548,22 @@ impl TerminalReply<'_> {
         execution_model: ExecutionModelLock,
         progress: Option<ChatProgress>,
     ) -> RunStarted {
+        self.failed_with_text(FAILED_CHAT_CONTENT, execution_model, progress)
+    }
+
+    pub fn failed_with_text(
+        &self,
+        content: &str,
+        execution_model: ExecutionModelLock,
+        progress: Option<ChatProgress>,
+    ) -> RunStarted {
         persist_or_emit_failed_chat(
             self.state.store.as_ref(),
             self.on_event,
             self.run_id,
             self.thread_id,
             self.message_id,
+            content,
             self.memory_revision.clone(),
             execution_model,
             self.harness.clone(),

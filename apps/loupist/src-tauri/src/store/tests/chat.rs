@@ -144,6 +144,129 @@ fn a_chat_another_version_wrote_opens_and_this_build_never_overwrites_it() {
 }
 
 #[test]
+fn a_legacy_chat_over_the_limit_can_be_replaced_or_deleted_by_its_owner() {
+    use crate::{
+        app::AppState, commands::records::delete_chat_session, domain::MAX_SET_ASIDE_MEMORY,
+        store::to_json, test_fixtures::create_folder_loupist,
+    };
+    use rusqlite::params;
+
+    let root = tempfile::tempdir().unwrap();
+    let app_data = root.path().join("app");
+    let state = AppState::for_folder_test(app_data.clone());
+    let owner = "loupist-1";
+    let foreign = "loupist-2";
+    for loupist in [owner, foreign] {
+        create_folder_loupist(&state.store, loupist, &root.path().join(loupist));
+    }
+    let legacy = |id| ChatSession {
+        set_aside_memory: (0..=MAX_SET_ASIDE_MEMORY)
+            .map(|i| format!("note-{i}"))
+            .collect(),
+        ..chat_session(id, owner)
+    };
+    let seed = |chat: &ChatSession| {
+        state
+            .store
+            .create_chat(&chat_session(&chat.id, owner))
+            .unwrap();
+        state
+            .store
+            .lock_loupist(owner)
+            .unwrap()
+            .execute(
+                "UPDATE chat_sessions SET data_json = ?2 WHERE id = ?1",
+                params![chat.id, to_json(chat).unwrap()],
+            )
+            .unwrap();
+    };
+    let to_replace = legacy("legacy-replace");
+    let to_delete = legacy("legacy-delete");
+    assert!(matches!(
+        state.store.create_chat(&to_replace),
+        Err(StoreError::Invalid(_))
+    ));
+    seed(&to_replace);
+    seed(&to_delete);
+    state.close_for_restart_test();
+
+    let state = AppState::for_folder_test(app_data.clone());
+    let store = &state.store;
+    let expected = store
+        .get_chat_in_loupist(owner, &to_replace.id)
+        .unwrap()
+        .unwrap();
+    assert_eq!(expected, to_replace);
+    let mut valid = expected.clone();
+    valid.updated_at_ms += 1;
+    assert!(matches!(
+        store.replace_chat(&expected, &valid),
+        Err(StoreError::Invalid(_))
+    ));
+    valid.set_aside_memory.truncate(MAX_SET_ASIDE_MEMORY);
+    assert!(matches!(
+        store.replace_chat(
+            &ChatSession {
+                loupist_id: foreign.into(),
+                ..expected.clone()
+            },
+            &valid
+        ),
+        Err(StoreError::Conflict(_))
+    ));
+
+    // Same typed record and timestamp, but the stored image changed.
+    let original = stored_chat_json(store, &expected.id);
+    let different_bytes = format!("{original} ");
+    let set_bytes = |bytes: &str| {
+        store
+            .lock_loupist(owner)
+            .unwrap()
+            .execute(
+                "UPDATE chat_sessions SET data_json = ?2 WHERE id = ?1",
+                params![expected.id, bytes],
+            )
+            .unwrap();
+    };
+    set_bytes(&different_bytes);
+    assert_eq!(
+        store.get_chat(&expected.id).unwrap().as_ref(),
+        Some(&expected)
+    );
+    assert!(matches!(
+        store.replace_chat(&expected, &valid),
+        Err(StoreError::Conflict(_))
+    ));
+    assert!(matches!(
+        store.delete_chat(&expected),
+        Err(StoreError::Conflict(_))
+    ));
+    assert_eq!(stored_chat_json(store, &expected.id), different_bytes);
+    set_bytes(&original);
+    store.replace_chat(&expected, &valid).unwrap();
+
+    let original = stored_chat_json(store, &to_delete.id);
+    assert_eq!(
+        store.get_chat(&to_delete.id).unwrap().as_ref(),
+        Some(&to_delete)
+    );
+    assert_eq!(
+        delete_chat_session(&state, foreign, &to_delete.id, |_| Ok(()))
+            .unwrap_err()
+            .code,
+        "conflict"
+    );
+    assert_eq!(stored_chat_json(store, &to_delete.id), original);
+    delete_chat_session(&state, owner, &to_delete.id, |_| Ok(())).unwrap();
+    assert!(store.list_deletion_journals().unwrap().is_empty());
+    state.close_for_restart_test();
+
+    let restarted = AppState::for_folder_test(app_data);
+    assert_eq!(restarted.store.get_chat(&valid.id).unwrap(), Some(valid));
+    assert!(restarted.store.get_chat(&to_delete.id).unwrap().is_none());
+}
+
+#[test]
 fn dropping_pi_caches_on_reconnect_or_import_keeps_every_chat_writable() {
     let store = SqliteStore::open_in_memory().unwrap();
     seed_loupist(&store, &loupist());

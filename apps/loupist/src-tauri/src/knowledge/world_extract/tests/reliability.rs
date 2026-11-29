@@ -65,6 +65,7 @@ fn edge(uuid: &str, source: &str, target: &str, fact: &str) -> Edge {
         assertions: Default::default(),
         ending: None,
         conflicts: Vec::new(),
+        figure: None,
     }
 }
 

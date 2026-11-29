@@ -36,6 +36,11 @@ export type AssetOpenRequest = {
   ticker?: string | null,
   entityId?: string | null,
   storedOnly?: boolean | null,
+  /**
+   * With `entityId` only: the page as it stood at the end of this day
+   * (`YYYY-MM-DD`), as the World query's `asOf` reads World.
+   */
+  asOf?: string | null,
 };
 
 export type AssetPricePoint = { value: number, date: string };

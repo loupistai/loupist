@@ -29,6 +29,7 @@ function page(overrides: Record<string, unknown> = {}): AssetPage {
       changes: [
         ...Array.from({ length: 9 }, (_, index) => row("ended", `Ended fact ${index + 1}`, index)),
         row("added", "A supplier was added."),
+        row("reopened", "The original supply agreement is current again."),
         row("conflict", "Two filings name different shares."),
       ],
     },
@@ -56,6 +57,9 @@ it("lists what changed since the latest move and opens the passage", async () =>
   expect(within(block).getByRole("region", { name: "Disagreements" })).toHaveTextContent("Two filings name different shares.");
   await user.click(within(block).getByRole("button", { name: "added source" }));
   expect(onOpenSource).toHaveBeenCalledWith("rec-added");
+  const reopened = within(block).getByRole("region", { name: "Current again" });
+  await user.click(within(reopened).getByRole("button", { name: "reopened source" }));
+  expect(onOpenSource).toHaveBeenLastCalledWith("rec-reopened");
 });
 
 it("reads another window from the change feed, including Lens sections still being read", async () => {

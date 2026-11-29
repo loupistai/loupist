@@ -39,6 +39,7 @@ export type ChatSessionHandlers = {
     messages: ChatThread["messages"],
     preserveRecency?: boolean,
   ) => void;
+  onMessage?: (loupistId: string, threadId: string, message: ChatThread["messages"][number]) => void;
   onStatus: (
     loupistId: string,
     threadId: string,
@@ -82,6 +83,7 @@ export class ChatSessionRegistry {
   #lifecycleGeneration = 0;
   readonly #scheduledRuns = new Map<string, Promise<void>>();
   readonly #scheduledThreads = new Set<string>();
+  readonly #refreshingDeep = new Set<string>();
 
   constructor(
     bridge: LoupistBridge,
@@ -120,13 +122,25 @@ export class ChatSessionRegistry {
       onError: () => {
         if (!this.#disposed) {
           this.handlers.onStatus(loupistId, threadId, chat.status);
+          const last = chat.lastMessage;
+          if (last?.role === "assistant" && last.metadata?.turn_budget && !last.metadata.deep) {
+            void this.#refreshDeepOutcome(chat, loupistId, threadId, last.id, last.metadata.native_message_id);
+          }
         }
       },
-      onFinish: ({ messages }) => {
+      onFinish: ({ message, messages }) => {
         if (!this.#disposed) {
           const settled = messages.map(fromLoupistUIMessage);
           if (this.#scheduledThreads.has(key)) this.handlers.onMessages(loupistId, threadId, settled, true);
           else this.handlers.onMessages(loupistId, threadId, settled);
+          const metadata = message.metadata;
+          if (
+            (metadata?.status === "complete" || metadata?.status === "error" || metadata?.status === "aborted") &&
+            metadata.turn_budget &&
+            !metadata.deep
+          ) {
+            void this.#refreshDeepOutcome(chat, loupistId, threadId, message.id, metadata.native_message_id);
+          }
         }
       },
     });
@@ -212,7 +226,10 @@ export class ChatSessionRegistry {
       report("attaching");
       const connection = await this.#transport.prepareHosted({ loupist_id: loupistId, thread_id: threadId, subscription_id: crypto.randomUUID() })
         .catch(() => undefined);
-      if (connection === null && !released) await this.#readStored(loupistId, threadId);
+      if (connection === null && !released) {
+        const stored = await this.#readStoredThread(loupistId, threadId);
+        if (stored && !this.#disposed) this.handlers.onAttachedThread?.(this.reconcile(stored));
+      }
       if (!connection) return report("idle");
       // A refresh may have rewritten the idle Chat meanwhile; the snapshot replaces it anyway.
       if (released || this.#disposed || this.get(loupistId, threadId) !== chat || isActiveChatStatus(chat.status)) {
@@ -250,13 +267,86 @@ export class ChatSessionRegistry {
     };
   }
 
-  async #readStored(loupistId: string, threadId: string) {
+  async #readStoredThread(loupistId: string, threadId: string) {
+    const workspace = await this.#bridge.loupistSelect(loupistId).catch(() => undefined);
+    return workspace?.threads.find((thread) => thread.id === threadId);
+  }
+
+  /** The completion, error, or abort event omits `deep`; the stored reply carries its deep outcome. */
+  async #refreshDeepOutcome(
+    chat: Chat<LoupistUIMessage>,
+    loupistId: string,
+    threadId: string,
+    uiMessageId: string,
+    nativeMessageId?: string,
+  ) {
+    const refreshKey = `${loupistId}\0${threadId}\0${uiMessageId}`;
+    if (this.#refreshingDeep.has(refreshKey)) return;
+    this.#refreshingDeep.add(refreshKey);
     try {
-      const workspace = await this.#bridge.loupistSelect(loupistId);
-      const stored = workspace.threads.find((thread) => thread.id === threadId);
-      if (stored && !this.#disposed) this.handlers.onAttachedThread?.(this.reconcile(stored));
-    } catch {
-      // The next workspace refresh reads it again.
+      const thread = await this.#readStoredThread(loupistId, threadId);
+      if (this.#disposed || this.get(loupistId, threadId) !== chat || !thread) return;
+      const targetId = nativeMessageId ?? uiMessageId;
+      const targetIndex = chat.messages.findIndex((shown) => (shown.metadata?.native_message_id ?? shown.id) === targetId);
+      if (targetIndex === -1) return;
+      const shownTarget = chat.messages[targetIndex]!;
+      const shownStatus = shownTarget.metadata?.status;
+      if ((shownStatus !== "complete" && shownStatus !== "error" && shownStatus !== "aborted") || shownTarget.metadata?.deep) return;
+      let stored: ChatThread["messages"][number] | undefined;
+      if (nativeMessageId) {
+        stored = thread.messages.find((message) => message.id === nativeMessageId);
+      } else {
+        const candidate = thread.messages[targetIndex];
+        const prevShown = targetIndex > 0 ? chat.messages[targetIndex - 1] : undefined;
+        const prevStored = targetIndex > 0 ? thread.messages[targetIndex - 1] : undefined;
+        const claimedIds = new Set<string>();
+        for (let index = 0; index < chat.messages.length; index += 1) {
+          if (index === targetIndex) continue;
+          const other = chat.messages[index]!;
+          if (other.metadata?.native_message_id) claimedIds.add(other.metadata.native_message_id);
+          claimedIds.add(other.id);
+        }
+        const precedingMatches = Boolean(
+          prevShown &&
+          prevStored &&
+          prevShown.role === "user" &&
+          prevStored.role === "user" &&
+          (!prevShown.metadata?.native_message_id || prevStored.id === prevShown.metadata.native_message_id) &&
+          fromLoupistUIMessage(prevShown).content.trim() === prevStored.content.trim(),
+        );
+        if (
+          candidate &&
+          candidate.role === "assistant" &&
+          !candidate.host_composed &&
+          candidate.status === shownStatus &&
+          candidate.deep &&
+          !claimedIds.has(candidate.id) &&
+          precedingMatches
+        ) {
+          stored = candidate;
+        }
+      }
+      if (!stored?.deep) return;
+      const deep = stored.deep;
+      // Only add the outcome: the reply's save or a later turn may have changed while the read was pending.
+      const updated = this.#updateMessage(chat, targetId, (shown) => {
+        const status = shown.metadata?.status;
+        if ((status !== "complete" && status !== "error" && status !== "aborted") || shown.metadata?.deep) return shown;
+        return {
+          ...shown,
+          metadata: {
+            ...shown.metadata,
+            native_message_id: shown.metadata?.native_message_id ?? stored.id,
+            deep,
+          },
+        };
+      });
+      if (updated) {
+        if (nativeMessageId) this.handlers.onMessage?.(loupistId, threadId, fromLoupistUIMessage(updated));
+        else this.handlers.onMessages(loupistId, threadId, chat.messages.map(fromLoupistUIMessage), true);
+      }
+    } finally {
+      this.#refreshingDeep.delete(refreshKey);
     }
   }
 
@@ -317,15 +407,24 @@ export class ChatSessionRegistry {
   replaceMessage(loupistId: string, threadId: string, message: ChatThread["messages"][number]) {
     const chat = this.get(loupistId, threadId);
     if (!chat) return;
-    let replaced = false;
-    const messages = chat.messages.map((shown) => {
-      if ((shown.metadata?.native_message_id ?? shown.id) !== message.id) return shown;
-      replaced = true;
+    this.#updateMessage(chat, message.id, (shown) => {
       const stored = toLoupistUIMessage(message);
       const answerKey = shown.metadata?.answer_key;
       return { ...stored, id: shown.id, metadata: { ...stored.metadata, ...(answerKey ? { answer_key: answerKey } : {}) } };
     });
-    if (replaced) chat.messages = messages;
+  }
+
+  #updateMessage(chat: Chat<LoupistUIMessage>, messageId: string, update: (shown: LoupistUIMessage) => LoupistUIMessage) {
+    const messages = chat.messages;
+    const index = messages.findIndex((shown) => (shown.metadata?.native_message_id ?? shown.id) === messageId);
+    if (index === -1) return;
+    const shown = messages[index];
+    const updated = update(shown);
+    if (updated === shown) return;
+    const next = messages.slice();
+    next[index] = updated;
+    chat.messages = next;
+    return updated;
   }
 
   remove(loupistId: string, threadId: string) {

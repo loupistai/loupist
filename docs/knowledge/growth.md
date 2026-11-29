@@ -41,6 +41,9 @@ use the publication's existing limits and truncation counts. The host also
 reconciles previously published endings when their effective dates arrive. It
 records a `claim_ended` event at evaluation time and makes that transition and
 any Lens changes available to checks resuming the recorded change feed.
+A publication that makes an ended claim current again records `claim_reopened`.
+The asset page's since-read counts it with the page's claim changes, and What's new
+lists it as "Current again: …" beside the ending it follows (`whatsNew.ts`).
 
 ## Saving one completed turn
 
@@ -71,8 +74,9 @@ A staged Source returns `saveRef`; job lookup before commit reports
 turns publish none of these staged changes. A completed answer whose save is
 skipped also publishes none of its staged Memory; one that kept part of its
 turn publishes only that part (below). The receipt records the
-reason and up to 32 distinct discarded item kinds and titles. It takes these
+reason and up to 32 distinct discarded items. It takes their kinds and titles
 from acknowledged writes still staged when the host checkpoints the answer.
+When the list fills, it keeps at least one title of each discarded kind.
 Titles are limited to 160 characters. The receipt keeps those titles across
 a reopen or interrupted save, including on scheduled and hand-off deliveries.
 Native file writes and `run_python`
@@ -93,7 +97,8 @@ commit is tried again after 1 and then 3 seconds: three attempts, about 34 secon
 at most. An attempt that failed after its receipt was written, at the final write
 or COMMIT, is not tried again; the store is read to learn whether it landed. A
 setup preset lands with setup, so leaving World vocabulary out never lists it. The receipt tells the truth either way: a partial save lists the kept
-changes as saved and each left-out item under Not kept with its cause; a save that
+changes as saved and up to 32 left-out items under Not kept with their causes.
+The same per-kind rule applies to this list. A save that
 fails after its last attempt is skipped with the cause of that attempt. The run
 log keeps the first failure only when something was left out.
 

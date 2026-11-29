@@ -204,6 +204,8 @@ describe("Loupist shell navigation", () => {
     const menu = openLoupistSwitcher();
     for (const focus of ["Chip prices", "Oil demand"]) {
       const option = within(menu).getByRole("menuitemradio", { name: `Research · ${focus}` });
+      expect(option.querySelector(".loupist-switcher-name")).toHaveTextContent("Research");
+      expect(option.querySelector(".loupist-switcher-subtitle")).toHaveTextContent(focus);
       expect(option).toHaveTextContent(focus);
     }
     await user.keyboard("{Escape}");
@@ -219,6 +221,33 @@ describe("Loupist shell navigation", () => {
       const settings = await screen.findByRole("button", { name: `Settings: Research · ${focus}` });
       expect(settings.closest("li")).toHaveTextContent(focus);
     }
+  });
+
+  it("keeps switcher menu items on a 2-line name + muted subtitle hierarchy even with duplicate names and long descriptions", async () => {
+    const bridge = new MockLoupistBridge({ delay_ms: 0 });
+    const longFocusA = "네프콘에서 반도체 섹터 전문 글을 쓰기 위한 리서치. 한국과 글로벌 반도체 공급망 및 HBM 업황을 추적합니다.";
+    const longFocusB = "미국 대형 기술 기업과 클라우드 인프라 자본지출, AI 데이터센터 수요 변화를 장기 관점으로 추적합니다.";
+    await bridge.loupistProfileUpdate({ loupistId: "loupist-quality", name: "테크 Loupist", focus: longFocusA });
+    await bridge.loupistProfileUpdate({ loupistId: "loupist-value", name: "테크 Loupist", focus: longFocusB });
+    await openApp(bridge);
+    const menu = openLoupistSwitcher();
+    const dupA = menu.querySelector<HTMLElement>('[data-loupist-option="loupist-quality"]')!;
+    const dupB = menu.querySelector<HTMLElement>('[data-loupist-option="loupist-value"]')!;
+    for (const option of [dupA, dupB]) {
+      const nameEl = option.querySelector(".loupist-switcher-name");
+      const subtitleEl = option.querySelector(".loupist-switcher-subtitle");
+      expect(nameEl?.textContent).toBe("테크 Loupist");
+      expect(nameEl?.textContent).not.toContain("·");
+      expect(nameEl).not.toHaveAttribute("data-duplicate");
+      expect(subtitleEl).toBeTruthy();
+      expect(subtitleEl?.textContent?.length).toBeGreaterThan(0);
+    }
+    expect(dupA.querySelector(".loupist-switcher-subtitle")?.textContent).toContain("네프콘에서 반도체");
+    expect(dupB.querySelector(".loupist-switcher-subtitle")?.textContent).toContain("미국 대형 기술");
+    // Unique-named Loupist keeps its accessible radio name as the plain name while showing its subtitle.
+    const unique = within(menu).getByRole("menuitemradio", { name: "Cycle Reader" });
+    expect(unique.querySelector(".loupist-switcher-name")?.textContent).toBe("Cycle Reader");
+    expect(unique.querySelector(".loupist-switcher-subtitle")?.textContent?.length).toBeGreaterThan(0);
   });
 
   it("opens World and Lens as full pages: the open one is the current row, and Bot leaves it", async () => {

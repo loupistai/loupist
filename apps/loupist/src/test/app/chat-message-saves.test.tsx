@@ -146,7 +146,7 @@ it("shows a save still waiting after the conversation is opened again, until its
   const card = within((await screen.findByText("Margins fell on input costs.")).closest("article")!);
   await waitFor(() => expect(card.getByRole("status")).toHaveTextContent(`Saving to Memory · waiting for “${BLOCKER}” to finish`));
   // The receipt a quit would leave stays hidden while the save still waits.
-  expect(card.queryByText("Not saved to Memory: Loupist quit before saving finished.")).toBeNull();
+  expect(card.queryByText(/Saving to Memory was interrupted/)).toBeNull();
   expect(card.getByRole("button", { name: "Skip saving" })).toBeEnabled();
   // Editing the request before it waits for the save.
   expect(screen.getByRole("button", { name: "Edit message" })).toBeDisabled();

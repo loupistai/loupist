@@ -38,6 +38,28 @@ it("offers the presets after connecting and creates the Loupist from the chosen 
   expect(create).toHaveBeenCalledWith(expect.objectContaining({ template: "semiconductors", name: "Chip Loupist" }));
 });
 
+it("keeps the name and Custom focus when going back to inspect another template", async () => {
+  const bridge = await fresh();
+  const create = vi.spyOn(bridge, "loupistCreate");
+  const user = await start(bridge);
+  const next = () => user.click(screen.getByRole("button", { name: "Continue" }));
+  const back = () => user.click(screen.getByRole("button", { name: "Back" }));
+  const choose = (name: RegExp) => user.click(screen.getByRole("button", { name }));
+  await choose(/^Custom/);
+  await user.type(screen.getByRole("textbox", { name: "Focus" }), "Municipal debt");
+  await next();
+  await user.type(screen.getByRole("textbox", { name: "Name" }), "Civic research");
+  await back();
+  await choose(/^Semiconductors/);
+  await next();
+  expect(screen.getByRole("textbox", { name: "Name" })).toHaveValue("Civic research");
+  await back();
+  await choose(/^Custom/);
+  expect(screen.getByRole("textbox", { name: "Focus" })).toHaveValue("Municipal debt");
+  await createLoupist(user);
+  expect(create).toHaveBeenCalledWith(expect.objectContaining({ template: "custom", name: "Civic research", focus: "Municipal debt" }));
+});
+
 it("moves focus to each new step's heading, forward and back", async () => {
   const user = await start(await fresh(false));
   expect(screen.getByRole("heading", { name: "Connect your AI account" })).toHaveFocus();
@@ -150,7 +172,7 @@ it("lets a user without an AI account look around first, and goes back between s
   await user.click(screen.getByRole("button", { name: "Look around first" }));
   expect(screen.getByRole("heading", { name: "Create your first Loupist" })).toBeVisible();
   await user.click(screen.getByRole("button", { name: "Continue" }));
-  expect(screen.getByText(/reads it in the background to build its World/)).toBeVisible();
+  expect(screen.getByText(/reads saved sources in the background automatically to build its World/)).toBeVisible();
   await user.click(screen.getByRole("button", { name: "Back" }));
   expect(screen.getByRole("heading", { name: "Create your first Loupist" })).toBeVisible();
   await user.click(screen.getByRole("button", { name: "Back" }));

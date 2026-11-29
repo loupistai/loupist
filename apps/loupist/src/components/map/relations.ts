@@ -31,3 +31,9 @@ export function relationName(relation: string, t: TFunction<"knowledge">): strin
   if (Object.hasOwn(resources.en.knowledge.customRelations, key)) return t(`customRelations.${key as CustomRelation}`);
   return key.toLowerCase().replaceAll("_", " ");
 }
+
+/** The inspector lists a counterpart. For an incoming edge, name the focal node as the target. */
+export function inspectorRelationLabel(relation: string, t: TFunction<"knowledge">, incomingTo?: string): string {
+  const label = relationName(relation, t);
+  return incomingTo ? t("map.relationshipsView.incoming", { name: incomingTo, relation: label }) : label;
+}

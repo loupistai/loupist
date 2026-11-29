@@ -1,4 +1,4 @@
-use chrono::{Datelike, LocalResult, TimeZone, Utc};
+use chrono::{Datelike, Duration, LocalResult, NaiveDateTime, TimeZone, Utc};
 use chrono_tz::Tz;
 
 use crate::store::StoreResult;
@@ -51,8 +51,9 @@ pub fn validate_schedule(schedule: &Schedule) -> StoreResult<()> {
     Ok(())
 }
 
-/// The next occurrence is strictly later than `after_ms`. Calendar recurrences
-/// skip nonexistent local times and use only the first instant in a DST fold.
+/// The next occurrence is strictly later than `after_ms`. A forward gap uses
+/// the first valid instant on that local day. A fold uses its earlier instant.
+/// A local date with no valid instant is skipped.
 pub fn next_run_after(schedule: &Schedule, after_ms: i64) -> StoreResult<Option<i64>> {
     validate_schedule(schedule)?;
     let after = Utc
@@ -84,8 +85,10 @@ pub fn next_run_after(schedule: &Schedule, after_ms: i64) -> StoreResult<Option<
                 .parse()
                 .map_err(|_| invalid("scheduled timezone is invalid"))?;
             let mut date = after.with_timezone(&timezone).date_naive();
-            // A daily/weekly wall time can disappear on a transition day. This
-            // bound also covers IANA date-line changes that skip an entire day.
+            // A forward gap resolves on this local day. A date the zone skips,
+            // or a wall time with no later valid instant that day, waits for
+            // the next date. The bound also covers an IANA change that removes
+            // a civil day.
             for _ in 0..370 {
                 let included = match schedule {
                     Schedule::Weekly { days, .. } => {
@@ -98,9 +101,8 @@ pub fn next_run_after(schedule: &Schedule, after_ms: i64) -> StoreResult<Option<
                         .and_hms_opt(u32::from(*hour), u32::from(*minute), 0)
                         .ok_or_else(|| invalid("scheduled local time is invalid"))?;
                     let instant = match timezone.from_local_datetime(&local) {
-                        LocalResult::Single(value) => Some(value),
-                        LocalResult::Ambiguous(first, second) => Some(first.min(second)),
-                        LocalResult::None => None,
+                        LocalResult::None => first_valid_after_gap(timezone, local),
+                        resolved => earlier_instant(resolved),
                     };
                     if let Some(next) = instant
                         .map(|value| value.timestamp_millis())
@@ -118,4 +120,49 @@ pub fn next_run_after(schedule: &Schedule, after_ms: i64) -> StoreResult<Option<
             ))
         }
     }
+}
+
+fn earlier_instant(resolved: LocalResult<chrono::DateTime<Tz>>) -> Option<chrono::DateTime<Tz>> {
+    match resolved {
+        LocalResult::Single(value) => Some(value),
+        LocalResult::Ambiguous(first, second) => Some(first.min(second)),
+        LocalResult::None => None,
+    }
+}
+
+/// The earliest civil time after `missing` that this zone observes on that date.
+fn first_valid_after_gap(timezone: Tz, missing: NaiveDateTime) -> Option<chrono::DateTime<Tz>> {
+    let date = missing.date();
+    let end = date.and_hms_opt(23, 59, 59)?;
+    let mut low = missing.checked_add_signed(Duration::seconds(1))?;
+    if low.date() != date {
+        return None;
+    }
+    let mut high = end;
+    let mut found = None;
+    while low <= high {
+        let mid = low.checked_add_signed(Duration::seconds((high - low).num_seconds() / 2))?;
+        match timezone.from_local_datetime(&mid) {
+            LocalResult::None => {
+                let next = mid.checked_add_signed(Duration::seconds(1))?;
+                if next.date() != date {
+                    break;
+                }
+                low = next;
+            }
+            resolved => {
+                found = earlier_instant(resolved);
+                if mid == low {
+                    break;
+                }
+                match mid.checked_sub_signed(Duration::seconds(1)) {
+                    Some(previous) if previous >= low && previous.date() == date => {
+                        high = previous;
+                    }
+                    _ => break,
+                }
+            }
+        }
+    }
+    found.filter(|instant| instant.naive_local().date() == date)
 }

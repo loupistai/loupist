@@ -1777,6 +1777,8 @@ fn warnings_for(state: &AppState, loupist_id: &str) -> Vec<String> {
 
 /// Second desk's own World: Hanul by ticker, the same supply fact, another
 /// 2025 margin, and the Source behind them in the World's evidence closure.
+const LOCAL_MARGIN_FIGURE: &str = r#"{"metric":"operating margin","period":"2025","period_kind":"fiscal_year","period_end":"2025","basis":"actual","scope":"unknown","value":"21","scale":1,"unit":"percent","currency":null}"#;
+
 fn second_desk(state: &AppState, b: &str) {
     knowledge(state, b, |write| {
         let web = retain_as(
@@ -1796,7 +1798,7 @@ fn second_desk(state: &AppState, b: &str) {
             title: "World".into(),
             at_ms: AT,
         })?;
-        let margin = GraphClaim {
+        let mut margin = GraphClaim {
             qualifiers: reported("21%"),
             ..claim(
                 "own-margin",
@@ -1807,6 +1809,10 @@ fn second_desk(state: &AppState, b: &str) {
                 &[&span],
             )
         };
+        margin.qualifiers.push(Qualifier {
+            key: "figure".into(),
+            value: LOCAL_MARGIN_FIGURE.into(),
+        });
         write.seal_world(SealWorld {
             loupist_id: b.into(),
             record_id: world.record_id,
@@ -1886,7 +1892,17 @@ const MAP_ONLY: AddSections = AddSections {
 async fn a_merge_supports_identical_claims_and_shows_a_differing_value_without_touching_yours() {
     let temp = tempfile::tempdir().unwrap();
     let state = AppState::for_folder_test(temp.path().join("app"));
-    let staged = map_pack(&state, temp.path(), &[]).await;
+    let mut staged = map_pack(&state, temp.path(), &[]).await;
+    let reported = std::sync::Arc::make_mut(&mut staged)
+        .parsed
+        .claims
+        .iter_mut()
+        .find(|claim| claim.relation == "REPORTS")
+        .unwrap();
+    reported.qualifiers.push(pack::QualifierRecord {
+        key: "figure".into(),
+        value: r#"{"metric":"operating margin","period":"2025","period_kind":"fiscal_year","period_end":"2025","basis":"actual","scope":"unknown","value":"89","scale":1,"unit":"percent","currency":null}"#.into(),
+    });
     let b = loupist(&state, "Second desk").await;
     second_desk(&state, &b);
     let row = commands::add::import_row(&staged, ImportMode::Merge, AT);
@@ -1918,12 +1934,14 @@ async fn a_merge_supports_identical_claims_and_shows_a_differing_value_without_t
         .find(|c| c.id == "own-margin")
         .unwrap();
     assert_eq!(own.status, ClaimStatus::Active);
+    assert_eq!(own.qualifier("figure"), Some(LOCAL_MARGIN_FIGURE));
     let theirs = snapshot
         .claims
         .iter()
         .find(|c| c.relation == "REPORTS" && c.id != "own-margin")
         .unwrap();
     assert_eq!(theirs.status, ClaimStatus::Disputed);
+    assert!(theirs.qualifier("figure").is_none());
     assert!(
         theirs
             .qualifiers

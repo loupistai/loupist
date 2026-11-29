@@ -111,7 +111,8 @@ function holdCause(value: unknown): unknown {
 
 /** The one line for a Source waiting on an allowance or a plan limit. */
 export function sourceHoldLine(hold: SourceHold) {
-  return hold === "plan_limit" || hold === "out_of_credit"
+  if (hold === "out_of_credit") return i18n.t("settings:usage.allowance.outOfCreditUnnamed");
+  return hold === "plan_limit"
     ? i18n.t("knowledge:sourceWorkspace.planLimitReading")
     : i18n.t("knowledge:sourceWorkspace.waitingForTomorrow");
 }

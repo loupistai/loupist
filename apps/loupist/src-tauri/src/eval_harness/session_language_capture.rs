@@ -3,6 +3,92 @@
 use super::*;
 
 #[tokio::test]
+async fn deep_research_captures_committed_report_and_native_read_error_code() {
+    let suite: Suite = serde_json::from_str(include_str!(
+        "../../../evals/agent/suites/deep-research-v1.json"
+    ))
+    .unwrap();
+    let scenario = &suite.scenarios[0];
+    let session = &scenario.sessions[0];
+    let _clock = clock::install(scenario.clock.as_deref()).unwrap();
+    let root = tempfile::tempdir_in("/tmp").unwrap();
+    let workspace = root.path().join("workspace");
+    fs::create_dir(&workspace).unwrap();
+    fs::write(workspace.join("existing.txt"), "Readable fixture.").unwrap();
+    let mut state = AppState::for_eval(root.path().join("app"));
+    super::tests::scripted(&mut state, root.path());
+    let node = std::env::split_paths(&std::env::var_os("PATH").unwrap())
+        .map(|dir| dir.join("node"))
+        .find(|path| path.is_absolute() && path.is_file())
+        .expect("Node from the worktree");
+    let manifest = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let module = manifest.join("src/eval_harness/session_language_capture.mjs");
+    fs::write(
+        root.path().join("session-language-capture.json"),
+        json!([node, module]).to_string(),
+    )
+    .unwrap();
+    fs::write(
+        root.path().join("deep-research-script.json"),
+        json!({"survey":"https://fictional.example/deep-research/fluid-equipment-association-survey"})
+            .to_string(),
+    )
+    .unwrap();
+    let replay: replay::Replay = serde_json::from_slice(
+        &fs::read(
+            manifest
+                .join("../evals/agent/suites")
+                .join(scenario.replay.as_ref().unwrap()),
+        )
+        .unwrap(),
+    )
+    .unwrap();
+    let _replay = replay.install(&state.credential_environment).unwrap();
+    let mut catalog = state.model_catalog().unwrap();
+    catalog.models[0].provider = "custom-faux".into();
+    state.set_model_catalog(catalog).unwrap();
+    let loupist = crate::commands::loupist::create_folder_loupist(&state, &workspace)
+        .await
+        .unwrap();
+    enable_connections(&state, &loupist.id, &scenario.connections).unwrap();
+    let chat = new_chat(&state, &loupist.id, "Scripted deep research").unwrap();
+    let record = run_turn(
+        &state,
+        &chat,
+        session,
+        &session.turns[0],
+        "fixture",
+        "medium",
+        60_000,
+    )
+    .await
+    .unwrap();
+    assert_eq!(record["status"], "completed", "{record}");
+    let calls = record["tool_calls"].as_array().unwrap();
+    assert_eq!(calls[0]["name"], "read");
+    assert_eq!(calls[0]["outcome"], "ok");
+    assert!(calls[0]["error_code"].is_null());
+    assert_eq!(calls[1]["name"], "read");
+    assert_eq!(calls[1]["outcome"], "error");
+    assert_eq!(calls[1]["error_code"], "ENOENT");
+    let survey = calls[2]["result"]["details"]["citation_url"]
+        .as_str()
+        .unwrap();
+    let reports = record["published_reports"].as_array().unwrap();
+    assert_eq!(reports.len(), 1);
+    assert_eq!(
+        reports[0]["artifact_id"],
+        calls[3]["result"]["details"]["artifact"]["artifact_id"]
+    );
+    assert!(reports[0]["markdown"]
+        .as_str()
+        .unwrap()
+        .contains(&format!("[31%]({survey})")));
+    assert!(!record["answer"].as_str().unwrap().contains("31%"));
+    state.shutdown().await.unwrap();
+}
+
+#[tokio::test]
 async fn learning_script_exercises_context_omission_quiet_commit_and_budget_stop() {
     use crate::scheduled_tasks::types::*;
 

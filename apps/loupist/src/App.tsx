@@ -29,7 +29,7 @@ import { LegacyHoldingsNotice } from "./components/app/LegacyHoldingsNotice";
 import { AppNavigation, useSidebarOpen } from "./components/app/AppNavigation";
 import { workspaceOverlayMedia } from "./components/workspace/useWorkspacePanelResize";
 import { ResearchReader } from "./components/knowledge/ResearchReader";
-import { Dialog, DialogContent, DialogTitle } from "./components/ui/dialog";
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "./components/ui/dialog";
 import { Button } from "./components/ui/button";
 import { ChatMapProvider } from "./components/workspace/ChatMapContext";
 import { OpenEvidenceProvider } from "./components/chat/OpenEvidence";
@@ -81,7 +81,7 @@ import { useAppShortcuts } from "./app/useAppShortcuts";
 import { GLOBAL_KEYS, shortcutFor, tabShortcut } from "./app/shortcuts";
 import { chatMarkdown, exportFileName, utf8Bytes } from "./chat/exportChat";
 import { printChat } from "./components/print/printDocuments";
-import { errorMessage } from "./lib/errors";
+import { commandErrorCode, errorMessage } from "./lib/errors";
 import { CommandPalette, type PaletteAction, type PaletteGroup } from "./components/app/CommandPalette";
 import { titledExport } from "./lib/exportTitle";
 import { usePersistedChatDraft } from "./app/usePersistedChatDraft";
@@ -125,8 +125,34 @@ function AppContent({ bridge: providedBridge }: { bridge?: LoupistBridge }) {
   const [bridge] = useState(() => providedBridge ?? createLoupistBridge());
   const appUpdate = useAppUpdate(bridge);
   const workspace = useWorkspacePanel(bridge);
-  const { surface, dispatch: dispatchSurface, navigationEpoch: surfaceNavigationEpoch, setTab, goTo } = useAppSurface();
+  const { surface, dispatch: dispatchSurface, navigationEpoch: surfaceNavigationEpoch, setTab: setSurfaceTab, goTo } = useAppSurface();
+  const profileDirty = useRef(false);
+  const profileLeaveFocus = useRef<HTMLElement | null>(null);
+  const pendingProfileLeave = useRef<{ leave: () => void; cancel?: () => void; restoreFocus?: HTMLElement | null } | null>(null);
+  const [confirmProfileLeave, setConfirmProfileLeave] = useState(false);
+  const onProfileDirtyChange = useCallback((dirty: boolean) => { profileDirty.current = dirty; }, []);
+  const guardProfileLeave = useCallback((leave: () => void, cancel?: () => void, restoreFocus?: HTMLElement | null) => {
+    if (pendingProfileLeave.current) { cancel?.(); return; }
+    if (!profileDirty.current) { leave(); return; }
+    profileLeaveFocus.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    pendingProfileLeave.current = { leave, cancel, restoreFocus };
+    setConfirmProfileLeave(true);
+  }, []);
+  const cancelProfileLeave = () => {
+    pendingProfileLeave.current?.cancel?.();
+    pendingProfileLeave.current = null;
+    setConfirmProfileLeave(false);
+  };
+  const setTab = useCallback((next: AppTab) => guardProfileLeave(() => setSurfaceTab(next)), [guardProfileLeave, setSurfaceTab]);
   const { tab } = surface;
+  const surfaceKey = `${tab}:${Boolean(surface.loupistSettings)}:${surface.assetPage?.key ?? ""}:${surface.gallery}:${Boolean(surface.packReview)}`;
+  const mountedSurface = useRef<string | null>(null);
+  useEffect(() => {
+    if (mountedSurface.current === null) { mountedSurface.current = surfaceKey; return; }
+    if (mountedSurface.current === surfaceKey) return;
+    mountedSurface.current = surfaceKey;
+    window.dispatchEvent(new CustomEvent("loupist:surface-change"));
+  }, [surfaceKey]);
   /** Bot's "Add assets to follow" opens Following with its search field focused; any other way in leaves focus where it is. */
   const [followingSearchFocus, setFollowingSearchFocus] = useState(false);
   useEffect(() => { if (tab !== "following") setFollowingSearchFocus(false); }, [tab]);
@@ -177,6 +203,7 @@ function AppContent({ bridge: providedBridge }: { bridge?: LoupistBridge }) {
   const refreshKnowledge = useCallback(() => setKnowledgeRefresh((value) => value + 1), []);
 
   const dialogs = useAppDialogs();
+  const openCreateLoupist = () => guardProfileLeave(dialogs.openCreateLoupist);
   const sidebar = useSidebarOpen();
   const model = useModelCatalog(bridge);
   const chat = useChatSessions(bridge);
@@ -237,7 +264,11 @@ function AppContent({ bridge: providedBridge }: { bridge?: LoupistBridge }) {
   useEffect(() => {
     if (loupistSettingsTargetId && !loupists.some(item => item.id === loupistSettingsTargetId)) dispatchSurface({ type: "closeLoupistSettings" });
   }, [loupists, loupistSettingsTargetId, dispatchSurface]);
-  const openLoupistSettingsFor = async (id: string, remove = false, section?: LoupistSettingsSection) => {
+  const openLoupistSettingsFor = (id: string, remove = false, section?: LoupistSettingsSection) => {
+    if (!remove && id === loupistSettingsTargetId && section === surface.loupistSettings?.section) return;
+    guardProfileLeave(() => { void openLoupistSettings(id, remove, section); });
+  };
+  const openLoupistSettings = async (id: string, remove: boolean, section?: LoupistSettingsSection) => {
     loupistSettingsReturnFocus.current = document.activeElement?.closest("[role=menu]") ? document.querySelector(".loupist-header-identity") : document.activeElement instanceof HTMLElement ? document.activeElement : null;
     if (id !== selectedLoupist?.id || loupist.loading) {
       const opened = await loupist.selectLoupist(id);
@@ -252,16 +283,16 @@ function AppContent({ bridge: providedBridge }: { bridge?: LoupistBridge }) {
   const fileWrites = useRef(Promise.resolve());
 
   /** Opens app-wide Settings and remembers where to return. */
-  const openSettings = useCallback((section?: SettingsSection, target: { entryId?: string | null } = {}) => {
+  const openSettings = useCallback((section?: SettingsSection, target: { entryId?: string | null } = {}) => guardProfileLeave(() => {
     if (section) setSettingsSection(availableSettingsSection(section, userSkills));
     if (target.entryId !== undefined) setMarketplaceEntryId(target.entryId);
     if (tab !== "settings") settingsReturnTabRef.current = tab;
     setTab("settings");
-  }, [tab, setTab, userSkills]);
-  const openModelSettings = useCallback((target?: ConnectSheetTarget) => {
+  }), [guardProfileLeave, tab, setTab, userSkills]);
+  const openModelSettings = useCallback((target?: ConnectSheetTarget) => guardProfileLeave(() => {
     setModelConnectTarget(target ?? null);
     openSettings("model");
-  }, [openSettings]);
+  }), [guardProfileLeave, openSettings]);
   const consumeModelConnectTarget = useCallback(() => setModelConnectTarget(null), []);
   const [briefingToast, setBriefingToast] = useState<string | null>(null);
   useEffect(() => { if (briefingToast) { const timer = setTimeout(() => setBriefingToast(null), 8000); return () => clearTimeout(timer); } }, [briefingToast]);
@@ -281,12 +312,12 @@ function AppContent({ bridge: providedBridge }: { bridge?: LoupistBridge }) {
   useLoupistVisit(selectedLoupist?.id ?? null, tab !== "settings" && !onboardingActive, closeProposalVisit);
   const inboxCounts = useInboxCounts(bridge, loupists.map(loupist => loupist.id).join(","));
   const [inboxFocus, setInboxFocus] = useState<{ loupistId: string; runId: string | null; run?: ScheduledRun } | null>(null);
-  useEffect(() => bridge.onInboxOpen(event => {
+  useEffect(() => bridge.onInboxOpen(event => guardProfileLeave(() => {
     void (async () => {
       if (event.loupistId !== selectedLoupist?.id && !await selectLoupist(event.loupistId)) return;
       setInboxFocus(event); setTab("schedule");
     })();
-  }), [bridge, selectLoupist, loupists, selectedLoupist?.id, setTab]);
+  })), [bridge, guardProfileLeave, selectLoupist, loupists, selectedLoupist?.id, setTab]);
   const [scheduledFocus, setScheduledFocus] = useState<{ loupistId: string; taskId: string } | null>(null);
   const showChat = useCallback(() => {
     setMemoryPage(null);
@@ -306,7 +337,7 @@ function AppContent({ bridge: providedBridge }: { bridge?: LoupistBridge }) {
   }, []);
   /** Destinations from the native View menu, keyboard shortcuts, sidebar and palette. */
   const homeLoupistId = selectedLoupist?.id;
-  const navigate = useCallback((destination: AppDestinationId) => {
+  const navigate = useCallback((destination: AppDestinationId) => guardProfileLeave(() => {
     setMemoryPage(null);
     dispatchSurface({ type: "closeAssetPage" });
     // ⌘1 is Home: the Loupist's home Thread (`home-{id}` on the host), not the last topic Chat.
@@ -318,12 +349,12 @@ function AppContent({ bridge: providedBridge }: { bridge?: LoupistBridge }) {
       if (!mapSurface || mapSurface === "home" || mapSurface === "lens") patchMap(overview);
     }
     goTo(destination);
-  }, [dispatchSurface, goTo, homeLoupistId, mapSurface, patchMap, setActiveThreadForLoupist, startMapVisit]);
-  const startChatFor = useCallback((loupistId: string) => {
+  }), [guardProfileLeave, dispatchSurface, goTo, homeLoupistId, mapSurface, patchMap, setActiveThreadForLoupist, startMapVisit]);
+  const startChatFor = useCallback((loupistId: string) => guardProfileLeave(() => {
     pendingComposerFocus.current = chatSessionKey(loupistId, EMPTY_CHAT_THREAD_ID);
     showChat();
     void openDraftChatForLoupist(loupistId);
-  }, [showChat, openDraftChatForLoupist]);
+  }), [guardProfileLeave, showChat, openDraftChatForLoupist]);
   const startNewChat = useCallback(() => { if (selectedLoupist) startChatFor(selectedLoupist.id); }, [selectedLoupist, startChatFor]);
   const shellMenuReady = model.resolved && noticeAcknowledgedVersion !== null && !loupist.loading && !onboardingActive && !needsOnboarding;
   const canCreateChat = selectedLoupist?.availability.status === "available";
@@ -359,11 +390,11 @@ function AppContent({ bridge: providedBridge }: { bridge?: LoupistBridge }) {
   const closeAssetPage = () => dispatchSurface({ type: "closeAssetPage" });
   const assetPageKey = assetPage?.key;
   const nameAssetPage = useCallback((name: string) => { if (assetPageKey !== undefined) dispatchSurface({ type: "nameAssetPage", key: assetPageKey, name }); }, [assetPageKey, dispatchSurface]);
-  const openAssetPage = useCallback((target: AssetPageTarget) => {
+  const openAssetPage = useCallback((target: AssetPageTarget) => guardProfileLeave(() => {
     if (target.loupistId !== selectedLoupistId) return;
     setMemoryPage(null);
     dispatchSurface({ type: "openAssetPage", page: { ...target, key: Date.now() } });
-  }, [selectedLoupistId, dispatchSurface]);
+  }), [guardProfileLeave, selectedLoupistId, dispatchSurface]);
   const { clear: clearDeepLink } = deepLinks;
   const openPackReview = useCallback((result: PackOpenResult, use = false) => {
     setPackLinkOpen(false);
@@ -556,7 +587,10 @@ function AppContent({ bridge: providedBridge }: { bridge?: LoupistBridge }) {
     }
     setPendingLearningLocation(undefined);
   }, [pendingLearningLocation, selectedLoupistId, openMemory, openLens, startMapVisit]);
-  const openLearnedMethod = async (loupistId: string, recordId: string) => {
+  const openLearnedMethod = (loupistId: string, recordId: string) => new Promise<boolean>((resolve, reject) => {
+    guardProfileLeave(() => { void showLearnedMethod(loupistId, recordId).then(() => resolve(true), reject); }, () => resolve(false));
+  });
+  const showLearnedMethod = async (loupistId: string, recordId: string) => {
     if (loupistId !== selectedLoupistId && !await loupist.selectLoupist(loupistId)) throw new Error("Loupist unavailable");
     setNoteReaderOpen(false); setMemoryPage(null); dispatchSurface({ type: "closeAssetPage" });
     setPendingLearningLocation({ loupistId, surface: "lens", recordId });
@@ -718,14 +752,21 @@ function AppContent({ bridge: providedBridge }: { bridge?: LoupistBridge }) {
   }, [attention, bridge, visibleChatKey]);
   // Export a chat (X9) from the loaded messages: Markdown through the Rust save dialog, or the
   // same transcript through the print dialog, where macOS offers Save as PDF.
+  // A closed dialog resolves empty or rejects as cancelled and stays quiet. A real rejection
+  // uses the toast, which is on screen; the thread dialogs are closed and only they read
+  // the rename and delete error. Profile leave keeps its own confirmation.
+  const reportChatFileFailure = (cause: unknown, fallback: string) => {
+    if (commandErrorCode(cause) === "cancelled") return;
+    setBriefingToast(errorMessage(cause, fallback));
+  };
   const exportThread = (thread: ChatThread, format: "md" | "pdf" = "md") => {
     const loupistName = loupists.find((item) => item.id === thread.loupist_id)?.name ?? "";
     if (format === "pdf") {
-      void printChat(thread, loupistName).catch((cause) => threadActions.setMutationError(errorMessage(cause, i18n.t("app:app.couldNotPrint"))));
+      void printChat(thread, loupistName).catch((cause) => reportChatFileFailure(cause, i18n.t("app:app.couldNotPrint")));
       return;
     }
     void bridge.exportSave(titledExport({ suggestedName: `${exportFileName(thread.title)}.md`, kind: "md" as const, bytes: utf8Bytes(chatMarkdown(thread, loupistName)) }))
-      .catch((cause) => threadActions.setMutationError(errorMessage(cause, i18n.t("app:app.couldNotExport"))));
+      .then((saved) => { if (saved == null) return; }, (cause) => reportChatFileFailure(cause, i18n.t("app:app.couldNotExport")));
   };
   const activeExportThread = threads.find((thread) => thread.id === activeThreadId && thread.messages.length > 0);
   const sidebarCanToggle = useIsMobile() || tab !== "settings";
@@ -739,7 +780,7 @@ function AppContent({ bridge: providedBridge }: { bridge?: LoupistBridge }) {
     if (!shellMenuReady) return;
     if (action === "settings") openSettings();
     else if (action === "new-chat" && canCreateChat) startNewChat();
-    else if (action === "new-loupist") dialogs.openCreateLoupist();
+    else if (action === "new-loupist") openCreateLoupist();
     else if (isAppDestination(action) && canCreateChat) navigate(action);
     else if (action === "check-updates") openSettings("updates");
     else if (action === "print-chat" && activeExportThread) exportThread(activeExportThread, "pdf");
@@ -754,7 +795,7 @@ function AppContent({ bridge: providedBridge }: { bridge?: LoupistBridge }) {
       { id: "export-chat", label: i18n.t("app:palette.actions.exportChat"), run: () => exportThread(activeExportThread) },
       { id: "print-chat", label: i18n.t("app:palette.actions.printChat"), run: () => exportThread(activeExportThread, "pdf") },
     ] : []),
-    ...(selectedLoupist ? [{ id: "new-journal-entry", label: i18n.t("app:palette.actions.newJournalEntry"), run: () => { requestLibrary(bridge, selectedLoupist.id, "journal", { journalNew: true }); navigate("map"); } }] : []),
+    ...(selectedLoupist ? [{ id: "new-journal-entry", label: i18n.t("app:palette.actions.newJournalEntry"), run: () => guardProfileLeave(() => { requestLibrary(bridge, selectedLoupist.id, "journal", { journalNew: true }); navigate("map"); }) }] : []),
     { id: "settings", label: i18n.t("app:palette.actions.settings"), keys: shortcutFor("settings"), run: () => openSettings() },
     { id: "keyboard", label: i18n.t("app:palette.actions.keyboard"), run: () => openSettings("keyboard") },
   ];
@@ -803,6 +844,7 @@ function AppContent({ bridge: providedBridge }: { bridge?: LoupistBridge }) {
     }
     setTab("schedule");
   };
+  const openAttentionFromNavigation = (item: AttentionItem) => guardProfileLeave(() => { void openAttention(item); });
   workspace.visibleRef.current = {
     loupistId: selectedLoupistId,
     threadId: effectiveThreadId,
@@ -959,11 +1001,13 @@ function AppContent({ bridge: providedBridge }: { bridge?: LoupistBridge }) {
         <div className="app-body">
         <AppNavigation
           tab={tab}
+          covered={view.covered}
+          loupistSettingsOpen={view.loupistSettingsOpen}
           loupists={loupists}
           runningLoupists={runningLoupists}
           unreadCounts={inboxCounts}
-          onSelectLoupist={id => { selectLoupistFromNavigation(id, chat.threadsByLoupist[id]?.find(thread => thread.home)?.id ?? `home-${id}`); showChat(); }}
-          onCreateLoupist={dialogs.openCreateLoupist}
+          onSelectLoupist={id => guardProfileLeave(() => { selectLoupistFromNavigation(id, chat.threadsByLoupist[id]?.find(thread => thread.home)?.id ?? `home-${id}`); showChat(); })}
+          onCreateLoupist={openCreateLoupist}
           onLoupistSettings={() => { if (selectedLoupistId) void openLoupistSettingsFor(selectedLoupistId); }}
           scheduleUnread={selectedLoupist ? inboxCounts[selectedLoupist.id] ?? 0 : 0}
           scheduleRunning={scheduled.runningTitles}
@@ -975,7 +1019,7 @@ function AppContent({ bridge: providedBridge }: { bridge?: LoupistBridge }) {
           activeThreadId={view.chatVisible ? activeThreadId : null}
           attention={attention}
           finishedThreadKeys={finishedRuns.finishedKeys}
-          onOpenAttention={(item) => void openAttention(item)}
+          onOpenAttention={openAttentionFromNavigation}
           runningThreadKeys={runningThreadKeys}
           savingThreadKeys={chat.savingThreadKeys}
           draftThreadKeys={drafts.unsentKeys()}
@@ -985,8 +1029,8 @@ function AppContent({ bridge: providedBridge }: { bridge?: LoupistBridge }) {
           onTabChange={(nextTab) => { if (nextTab === "settings") openSettings(); else setTab(nextTab); }}
           onSearch={openPalette}
           onMoreAttention={() => setPalette({ open: true, focus: "attention" })}
-          onSettingsSectionChange={(section, target) => { setSettingTarget(target); dispatchSurface({ type: "closeLoupistSettings" }); setMarketplaceEntryId(null); setSettingsSection(availableSettingsSection(section, userSkills)); }}
-          onExitSettings={() => { if (settingsReturnLoupistRef.current) selectLoupistFromNavigation(settingsReturnLoupistRef.current); setTab(settingsReturnTabRef.current); }}
+          onSettingsSectionChange={(section, target) => guardProfileLeave(() => { setSettingTarget(target); dispatchSurface({ type: "closeLoupistSettings" }); setMarketplaceEntryId(null); setSettingsSection(availableSettingsSection(section, userSkills)); })}
+          onExitSettings={() => guardProfileLeave(() => { if (settingsReturnLoupistRef.current) selectLoupistFromNavigation(settingsReturnLoupistRef.current); setTab(settingsReturnTabRef.current); })}
           onCreateThread={startChatFor}
           onRenameThread={(thread) => {
             threadActions.setMutationError(null);
@@ -997,10 +1041,10 @@ function AppContent({ bridge: providedBridge }: { bridge?: LoupistBridge }) {
             dialogs.setThreadToDelete(thread);
           }}
           onExportThread={exportThread}
-          onSelectThread={(thread) => {
+          onSelectThread={(thread) => guardProfileLeave(() => {
             selectLoupistFromNavigation(thread.loupist_id, thread.id);
             showChat();
-          }}
+          })}
         />
 
         <SidebarInset className="app-frame">
@@ -1024,7 +1068,7 @@ function AppContent({ bridge: providedBridge }: { bridge?: LoupistBridge }) {
           {loupist.error && selectedLoupist && !loupist.loading ? (
             <section className="app-selection-error" role="alert" aria-label={loupist.failedSelectionId ? i18n.t("app:app.loupistSelectionFailed") : i18n.t("app:app.workspaceError")}>
               <p>{loupist.error}</p>
-              {loupist.failedSelectionId ? <button type="button" className="ghost-button" onClick={() => void loupist.retrySelection()}>{i18n.t("app:app.tryAgain")}</button> : null}
+              {loupist.failedSelectionId ? <button type="button" className="ghost-button" onClick={() => guardProfileLeave(() => { void loupist.retrySelection(); })}>{i18n.t("app:app.tryAgain")}</button> : null}
               <button type="button" className="ghost-button" onClick={loupist.keepCurrentLoupist}>{loupist.failedSelectionId ? i18n.t("app:app.keepCurrentLoupist") : i18n.t("app:app.dismiss")}</button>
             </section>
           ) : null}
@@ -1056,7 +1100,13 @@ function AppContent({ bridge: providedBridge }: { bridge?: LoupistBridge }) {
                       catalog={model.catalog}
                       onChanged={refreshKnowledge}
                       initialSection={surface.loupistSettings.section}
-                      onBack={() => { dispatchSurface({ type: "closeLoupistSettings" }); requestAnimationFrame(() => loupistSettingsReturnFocus.current?.focus()); }}
+                      onBack={() => guardProfileLeave(() => {
+                        dispatchSurface({ type: "closeLoupistSettings" });
+                        requestAnimationFrame(() => {
+                          if (document.activeElement === document.body) loupistSettingsReturnFocus.current?.focus();
+                        });
+                      }, undefined, loupistSettingsReturnFocus.current)}
+                      onProfileDirtyChange={onProfileDirtyChange}
                       onManageProviders={() => openSettings("model")}
                       onDraftSkill={draftSkill}
                       initialRemove={surface.loupistSettings.remove}
@@ -1172,7 +1222,7 @@ function AppContent({ bridge: providedBridge }: { bridge?: LoupistBridge }) {
                     inert={tab !== "chat"}
                   >
                     {chatViewProps ? <ChatView key={selectedLoupist.id} {...chatViewProps} pendingSend={botRequest?.loupistId === selectedLoupist.id ? botRequest : undefined}
-                      onPendingSendDone={id => setBotRequest(current => current?.id === id ? null : current)} attentionItems={attention} onOpenAttention={item => void openAttention(item)} /> : null}
+                      onPendingSendDone={id => setBotRequest(current => current?.id === id ? null : current)} attentionItems={attention} onOpenAttention={openAttentionFromNavigation} /> : null}
                   </div>
                   {tab === "following" ? <div className="app-panel following-route" id="main-panel-following" aria-labelledby="current-location">
                     <FollowingPage key={selectedLoupist.id} bridge={bridge} loupist={selectedLoupist} focusSearch={followingSearchFocus} onAskInChat={askInChat} onOpenTask={openScheduledTask} onOpenConnections={connectionId => openSettings("connections", { entryId: connectionId })} />
@@ -1337,6 +1387,32 @@ function AppContent({ bridge: providedBridge }: { bridge?: LoupistBridge }) {
         </Dialog>
 
         {appDialogs}
+        <Dialog open={confirmProfileLeave} onOpenChange={open => { if (!open) cancelProfileLeave(); }}>
+          <DialogContent size="sm" onCloseAutoFocus={event => {
+            event.preventDefault();
+            const target = profileLeaveFocus.current;
+            if (target) (target.isConnected && target !== document.body ? target : document.getElementById("loupist-profile-name"))?.focus();
+            profileLeaveFocus.current = null;
+          }}>
+            <DialogHeader>
+              <DialogTitle>{i18n.t("app:loupistProfile.leaveTitle")}</DialogTitle>
+              <DialogDescription>{i18n.t("app:loupistProfile.leaveBody")}</DialogDescription>
+            </DialogHeader>
+            <DialogFooter>
+              <Button variant="outline" onClick={cancelProfileLeave}>{i18n.t("app:loupistProfile.keepEditing")}</Button>
+              <Button variant="destructive" onClick={() => {
+                const pending = pendingProfileLeave.current;
+                pendingProfileLeave.current = null;
+                profileDirty.current = false;
+                const returnFocus = pending?.restoreFocus;
+                profileLeaveFocus.current = returnFocus && returnFocus.isConnected && returnFocus !== document.body ? returnFocus : null;
+                setConfirmProfileLeave(false);
+                dispatchSurface({ type: "closeLoupistSettings" });
+                pending?.leave();
+              }}>{i18n.t("app:loupistProfile.discard")}</Button>
+            </DialogFooter>
+          </DialogContent>
+        </Dialog>
         {sharingVisible ? <PackLinkDialog bridge={bridge} open={packLinkOpen} onOpenChange={setPackLinkOpen} onOpened={result => openPackReview(result)} /> : null}
         {sharingVisible ? <DeepLinkConfirm bridge={bridge} source={packReview ? null : deepLinks.link} onClose={deepLinks.clear} onOpened={result => openPackReview(result)} /> : null}
         <CommandPalette
@@ -1349,11 +1425,11 @@ function AppContent({ bridge: providedBridge }: { bridge?: LoupistBridge }) {
           threadsByLoupist={chat.threadsByLoupist}
           attention={attention}
           actions={paletteActions}
-          onOpenAttention={(item) => void openAttention(item)}
-          onOpenThread={(loupistId, threadId) => { selectLoupistFromNavigation(loupistId, threadId); setTab("chat"); }}
-          onOpenMapNode={(loupistId, node) => openPaletteMapNode(loupistId, node)}
-          onOpenPrinciple={(loupistId, recordId) => openPalettePrinciple(loupistId, recordId)}
-          onOpenBriefing={(loupistId, runId) => { if (loupistId !== selectedLoupistId) selectLoupistFromNavigation(loupistId); setInboxFocus({ loupistId, runId }); setTab("schedule"); }}
+          onOpenAttention={openAttentionFromNavigation}
+          onOpenThread={(loupistId, threadId) => guardProfileLeave(() => { selectLoupistFromNavigation(loupistId, threadId); setTab("chat"); })}
+          onOpenMapNode={(loupistId, node) => guardProfileLeave(() => openPaletteMapNode(loupistId, node))}
+          onOpenPrinciple={(loupistId, recordId) => guardProfileLeave(() => openPalettePrinciple(loupistId, recordId))}
+          onOpenBriefing={(loupistId, runId) => guardProfileLeave(() => { if (loupistId !== selectedLoupistId) selectLoupistFromNavigation(loupistId); setInboxFocus({ loupistId, runId }); setTab("schedule"); })}
         />
       </SidebarProvider>
       </SourceFaviconProvider>

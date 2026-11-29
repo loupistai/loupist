@@ -9,7 +9,7 @@
 
 use std::{
     cmp::Reverse,
-    collections::BTreeMap,
+    collections::{BTreeMap, BTreeSet},
     fs::File,
     io::{Read, Seek, SeekFrom, Write},
     os::fd::OwnedFd,
@@ -346,9 +346,10 @@ impl Prepared {
             return Ok(report);
         }
         let snap = open_dir(&self.staging.path().join("workspace"))?;
-        for name in &self.writable {
-            if report.truncated || report.changed.len() >= MAX_WRITEBACK_FILES {
-                report.truncated = true;
+        let mut writable: Vec<_> = self.writable.iter().collect();
+        writable.sort_unstable();
+        for name in writable {
+            if report.truncated {
                 break;
             }
             sync_writable(name, &host, &snap, self, &mut report)?;
@@ -442,36 +443,35 @@ fn sync_dir(
         }
         return Ok(());
     }
-    let mut seen = BTreeMap::<String, ()>::new();
+    // Sort before copying anything from this directory. If its entries
+    // don't fit in the remaining walk budget, avoid an arbitrary subset.
+    let mut seen = BTreeSet::new();
     let entries =
         Dir::read_from(snap_dir).map_err(|_| PythonError::failed("workspace writeback failed"))?;
     for entry in entries {
         let entry = entry.map_err(|_| PythonError::failed("workspace writeback failed"))?;
-        report.visited += 1;
-        if report.visited > MAX_TREE_ENTRIES {
+        if report.visited == MAX_TREE_ENTRIES {
             report.truncated = true;
             return Ok(());
         }
+        report.visited += 1;
         let Ok(name) = entry.file_name().to_str() else {
             continue;
         };
         if name == "." || name == ".." || name.starts_with('.') || name.contains(['/', '\\']) {
             continue;
         }
-        if report.truncated
-            || report.visited >= MAX_TREE_ENTRIES
-            || report.changed.len() >= MAX_WRITEBACK_FILES
-            || report.artifacts.iter().map(|item| item.bytes).sum::<u64>() >= MAX_WRITEBACK_BYTES
-        {
-            report.truncated = true;
+        seen.insert(name.to_owned());
+    }
+    for name in &seen {
+        if report.truncated {
             return Ok(());
         }
-        seen.insert(name.to_owned(), ());
         let path = join_relative(relative, name);
         if !writeback_allowed(&path, prepared, report) {
             continue;
         }
-        let meta = match statat(snap_dir, name, AtFlags::SYMLINK_NOFOLLOW) {
+        let meta = match statat(snap_dir, name.as_str(), AtFlags::SYMLINK_NOFOLLOW) {
             Ok(meta) => meta,
             Err(_) => continue,
         };
@@ -496,7 +496,7 @@ fn sync_dir(
         let Some(rest) = path.strip_prefix(&format!("{relative}/")) else {
             continue;
         };
-        if !rest.contains('/') && !seen.contains_key(rest) {
+        if !rest.contains('/') && !seen.contains(rest) {
             report.conflicts.push(Conflict {
                 path: path.into(),
                 reason: "directory_removed",
@@ -504,14 +504,13 @@ fn sync_dir(
         }
     }
     for (path, stamp) in &prepared.files {
-        if report.truncated || report.changed.len() >= MAX_WRITEBACK_FILES {
-            report.truncated |= report.changed.len() >= MAX_WRITEBACK_FILES;
+        if report.truncated {
             break;
         }
         let Some(rest) = path.strip_prefix(&format!("{relative}/")) else {
             continue;
         };
-        if rest.contains('/') || seen.contains_key(rest) {
+        if rest.contains('/') || seen.contains(rest) {
             continue;
         }
         if writeback_allowed(path, prepared, report)
@@ -667,7 +666,7 @@ fn write_file(
                 });
                 return Ok(());
             }
-            if !write_fits(bytes.len() as u64, report) {
+            if !change_fits(bytes.len() as u64, report) {
                 return Ok(());
             }
             tag_output()?;
@@ -742,7 +741,7 @@ fn write_file(
             if host_hash == snap_hash {
                 return Ok(());
             }
-            if !write_fits(bytes.len() as u64, report) {
+            if !change_fits(bytes.len() as u64, report) {
                 return Ok(());
             }
             tag_output()?;
@@ -760,9 +759,11 @@ fn write_file(
     Ok(())
 }
 
-fn write_fits(bytes: u64, report: &mut WriteReport) -> bool {
+fn change_fits(bytes: u64, report: &mut WriteReport) -> bool {
     let used = report.artifacts.iter().map(|item| item.bytes).sum::<u64>();
-    if used.saturating_add(bytes) > MAX_WRITEBACK_BYTES {
+    if report.changed.len() >= MAX_WRITEBACK_FILES
+        || used.saturating_add(bytes) > MAX_WRITEBACK_BYTES
+    {
         report.truncated = true;
         false
     } else {
@@ -912,8 +913,10 @@ fn delete_if_unchanged(
         });
         return Ok(());
     }
-    unlinkat(host_dir, name, AtFlags::empty()).ok();
-    report.changed.push(path.to_owned());
+    if change_fits(0, report) {
+        unlinkat(host_dir, name, AtFlags::empty()).ok();
+        report.changed.push(path.to_owned());
+    }
     Ok(())
 }
 

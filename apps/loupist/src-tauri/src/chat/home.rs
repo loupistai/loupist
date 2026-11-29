@@ -134,25 +134,19 @@ pub(crate) fn delivery_message(state: &AppState, run: &Run) -> Result<ChatMessag
         .map(|tool| tool.name.clone())
         .collect::<Vec<_>>();
     let evidence = if run.status == RunStatus::Succeeded {
-        run.thread_id
-            .as_ref()
-            .zip(run.message_id.as_ref())
-            .and_then(|(thread, id)| {
-                state
-                    .store
-                    .get_chat(thread)
-                    .ok()
-                    .flatten()
-                    .and_then(|chat| {
-                        all_messages(&chat)
-                            .find(|answer| &answer.id == id)
-                            .map(result_evidence)
-                    })
-            })
+        run.thread_id.as_ref().and_then(|thread| {
+            state
+                .store
+                .get_chat(thread)
+                .ok()
+                .flatten()
+                .and_then(|chat| run_answer(&chat, run).map(result_evidence))
+        })
     } else {
         None
     };
     Ok(ChatMessage {
+        deep: None,
         tool_refusals: Vec::new(),
         feedback: None,
         id: new_id("delivery"),
@@ -226,6 +220,38 @@ pub(crate) fn delivery_message(state: &AppState, run: &Run) -> Result<ChatMessag
     })
 }
 
+/// The run's answer in its Thread, the one `retain_run_result` recorded.
+fn run_answer<'a>(chat: &'a ChatSession, run: &Run) -> Option<&'a ChatMessage> {
+    let id = run.message_id.as_ref()?;
+    all_messages(chat).find(|answer| &answer.id == id)
+}
+
+/// The citations of the run's answer, for the card that shows its explanation.
+fn run_answer_evidence_in(
+    connection: &Connection,
+    run: &Run,
+) -> StoreResult<Vec<crate::domain::ChatEvidenceRef>> {
+    let Some(thread) = &run.thread_id else {
+        return Ok(Vec::new());
+    };
+    let json: Option<String> = connection
+        .query_row(
+            "SELECT data_json FROM chat_sessions WHERE id=?1 AND loupist_id=?2",
+            params![thread, run.loupist_id],
+            |row| row.get(0),
+        )
+        .optional()?;
+    let Some(chat) = json
+        .map(|data| serde_json::from_str::<ChatSession>(&data))
+        .transpose()?
+    else {
+        return Ok(Vec::new());
+    };
+    Ok(run_answer(&chat, run)
+        .map(|answer| answer.evidence_refs.clone())
+        .unwrap_or_default())
+}
+
 fn result_evidence(answer: &ChatMessage) -> HomeResultEvidence {
     let checked = answer
         .number_checks
@@ -277,6 +303,7 @@ pub(crate) fn alert_message(
         .unwrap_or_default();
     let source = alert.evidence.first();
     Ok(ChatMessage {
+        deep: None,
         tool_refusals: Vec::new(),
         feedback: None,
         id: new_id("alert"),
@@ -348,6 +375,7 @@ pub(crate) fn host_message(
     created_at_ms: i64,
 ) -> Result<ChatMessage, CommandError> {
     Ok(ChatMessage {
+        deep: None,
         tool_refusals: Vec::new(),
         feedback: None,
         id: new_id(prefix),
@@ -899,6 +927,13 @@ pub(crate) fn finish_trigger_card_in(
         return Ok(());
     };
     let id = trigger_card_id(&run.task_id, run.scheduled_for_ms);
+    let explained = run.status == RunStatus::Succeeded && !run.quiet;
+    // The explanation's citations open what met the check.
+    let evidence_refs = if explained {
+        run_answer_evidence_in(connection, run)?
+    } else {
+        Vec::new()
+    };
     let mut changed = false;
     for message in home
         .messages
@@ -922,11 +957,12 @@ pub(crate) fn finish_trigger_card_in(
         };
         delivery.status = run.status;
         delivery.finished_at_ms = run.finished_at_ms.unwrap_or(now);
-        check.explained = run.status == RunStatus::Succeeded && !run.quiet;
+        check.explained = explained;
         check.reason = if check.explained {
             if !explanation.is_empty() {
                 message.content = explanation.to_owned();
             }
+            message.evidence_refs.clone_from(&evidence_refs);
             None
         } else {
             Some("The explanation did not finish.".into())
@@ -937,4 +973,146 @@ pub(crate) fn finish_trigger_card_in(
         save_home_in(connection, home, now)?;
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod trigger_card_tests {
+    use super::*;
+    use crate::domain::{ChatEvidenceKind, ChatEvidenceRef};
+    use crate::scheduled_tasks::types::TaskKind;
+
+    const LOUPIST: &str = "loupist-a";
+
+    fn citation() -> ChatEvidenceRef {
+        ChatEvidenceRef {
+            id: format!("ev_{:032x}", 7),
+            title: "Bilan semestriel".into(),
+            kind: ChatEvidenceKind::Original,
+            url: Some("https://filings.example.test/h1".into()),
+            provider: None,
+            tool_name: "world_read".into(),
+            user_provided: false,
+            calc_operation: None,
+            read_ref: None,
+            retrieved_at: "2026-03-17T00:00:00Z".into(),
+            published_at: Some("2026-03-16".into()),
+            as_of: None,
+            coverage: None,
+            excerpt: "Le chiffre d'affaires est revu à la hausse.".into(),
+            excerpt_match: None,
+            excerpt_truncated: false,
+            content_sha256: "a".repeat(64),
+            warnings: Vec::new(),
+            dataset_ref: None,
+            model_delivery: None,
+            upstream_evidence_ids: Vec::new(),
+        }
+    }
+
+    fn run(status: RunStatus, quiet: bool) -> Run {
+        Run {
+            usage: None,
+            budget: None,
+            failure_streak: None,
+            first_run: false,
+            discarded_memory_items: None,
+            memory_save_skip: None,
+            briefing_context: None,
+            kind: TaskKind::Custom,
+            read_at_ms: None,
+            summary: "Guidance is current again.".into(),
+            quiet,
+            message_id: Some("answer".into()),
+            skipped_tools: Vec::new(),
+            undo: None,
+            id: "row".into(),
+            task_id: "task".into(),
+            loupist_id: LOUPIST.into(),
+            task_revision: 1,
+            task_title: "World change".into(),
+            thread_id: Some("run-thread".into()),
+            run_id: "run".into(),
+            scheduled_for_ms: 1_000,
+            started_at_ms: 1_000,
+            finished_at_ms: Some(2_000),
+            status,
+            error: None,
+            trigger: None,
+            provider: None,
+        }
+    }
+
+    /// The home card of the run's occurrence after `finish_trigger_card_in`.
+    fn finished_card(run: &Run) -> ChatMessage {
+        let root = tempfile::tempdir().unwrap();
+        let state = AppState::for_test(root.path().join("app"));
+        crate::test_fixtures::create_folder_loupist(&state.store, LOUPIST, root.path());
+        state
+            .store
+            .create_chat(&crate::test_fixtures::chat_session(
+                &home_thread_id(LOUPIST),
+                LOUPIST,
+            ))
+            .unwrap();
+        let mut thread = crate::test_fixtures::chat_session("run-thread", LOUPIST);
+        thread.messages.push(ChatMessage {
+            evidence_refs: vec![citation()],
+            ..crate::test_fixtures::chat_message(
+                "answer",
+                ChatRole::Assistant,
+                "Guidance is current again [1](#evidence-ev_00000000000000000000000000000007).",
+            )
+        });
+        state.store.create_chat(&thread).unwrap();
+        let mut card = host_message("trigger", "Reopened: guidance".into(), 1_000).unwrap();
+        card.id = trigger_card_id(&run.task_id, run.scheduled_for_ms);
+        card.delivery = Some(HomeDelivery {
+            first_run: false,
+            evidence: None,
+            failure_streak: None,
+            run_id: run.run_id.clone(),
+            task_id: run.task_id.clone(),
+            task_title: run.task_title.clone(),
+            task_kind: run.kind.clone(),
+            schedule: None,
+            run_thread_id: run.thread_id.clone(),
+            status: RunStatus::Running,
+            memory_save_skip: None,
+            discarded_memory_items: None,
+            finished_at_ms: 1_000,
+            skipped_saved_keys: None,
+            learned: None,
+            trigger: Some(crate::domain::HomeTrigger {
+                reading: "Reopened: guidance".into(),
+                as_of: "2026-03-20".into(),
+                sources: Vec::new(),
+                checked_at_ms: 1_000,
+                explained: false,
+                reason: None,
+                coalesced: false,
+            }),
+        });
+        let connection = state.store.lock_loupist(LOUPIST).unwrap();
+        insert_trigger_card_in(&connection, LOUPIST, card.clone(), Some(run), None, 1_500).unwrap();
+        finish_trigger_card_in(&connection, run, "Guidance is current again.", 2_000).unwrap();
+        let home = home_in(&connection, LOUPIST).unwrap().unwrap();
+        home.messages
+            .into_iter()
+            .find(|message| message.id == card.id)
+            .unwrap()
+    }
+
+    #[test]
+    fn an_explained_card_carries_the_answer_citations() {
+        let card = finished_card(&run(RunStatus::Succeeded, false));
+        assert!(card.delivery.unwrap().trigger.unwrap().explained);
+        assert_eq!(card.evidence_refs, vec![citation()]);
+    }
+
+    #[test]
+    fn a_card_that_was_not_explained_carries_no_citation() {
+        let card = finished_card(&run(RunStatus::Failed, false));
+        assert!(!card.delivery.unwrap().trigger.unwrap().explained);
+        assert!(card.evidence_refs.is_empty());
+    }
 }

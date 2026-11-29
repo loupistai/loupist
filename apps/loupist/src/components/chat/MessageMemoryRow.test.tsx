@@ -15,19 +15,19 @@ import { useChatMap } from "../workspace/ChatMapContext";
 vi.mock("../workspace/ChatMapContext", () => ({ useChatMap: vi.fn(() => null) }));
 
 const askAgain = ["Ask again in this conversation to read and keep them again.", "이 대화에서 다시 요청하면 자료를 다시 읽고 보관합니다."] as const;
-// A failure with a recorded cause also says what to do; one from before causes were recorded keeps its old text.
+const askToSaveAgain = ["Ask your Loupist to save the items again.", "Loupist에게 해당 항목을 다시 저장해 달라고 요청하십시오."] as const;
 const skipReasons: Array<[MemorySaveSkipReason, string, string, (readonly [string, string])?]> = [
-  ["user", "you skipped saving.", "저장을 건너뛰었습니다."],
-  ["deadline", "another conversation was still running after 10 minutes.", "10분이 지나도 다른 대화가 끝나지 않았습니다."],
-  ["interrupted", "Loupist quit before saving finished.", "저장이 끝나기 전에 Loupist가 종료되었습니다."],
-  ["failed", "saving failed.", "저장에 실패했습니다."],
-  ["policy_changed", "Memory was reset while this answer was being written.", "답변을 작성하는 동안 메모리가 초기화되었습니다."],
-  ["invalid", "Loupist refused something this answer tried to keep, so nothing from it was saved.", "이 답변이 보관하려던 항목을 Loupist가 거부하여 아무것도 저장되지 않았습니다.",
+  ["user", "Not saved to Memory: you skipped saving.", "메모리에 저장하지 않음: 저장을 건너뛰었습니다."],
+  ["deadline", "Not saved to Memory: another conversation was still running after 10 minutes.", "메모리에 저장하지 않음: 10분이 지나도 다른 대화가 끝나지 않았습니다."],
+  ["interrupted", "Saving to Memory was interrupted when Loupist closed. The answer was kept.", "Loupist가 종료되면서 메모리 저장이 중단됐습니다. 답변은 보관했습니다.", askToSaveAgain],
+  ["failed", "Saving to Memory failed. The answer was kept.", "메모리 저장에 실패했습니다. 답변은 보관했습니다.", askToSaveAgain],
+  ["policy_changed", "Not saved to Memory: Memory was reset while this answer was being written.", "메모리에 저장하지 않음: 답변을 작성하는 동안 메모리가 초기화되었습니다."],
+  ["invalid", "Not saved to Memory: Loupist refused something this answer tried to keep, so nothing from it was saved.", "메모리에 저장하지 않음: 이 답변이 보관하려던 항목을 Loupist가 거부하여 아무것도 저장되지 않았습니다.",
     ["Ask again in this conversation to read and keep them again. If it fails again, keep fewer items in one answer.", "이 대화에서 다시 요청하면 자료를 다시 읽고 보관합니다. 다시 실패하면 한 답변에서 보관할 항목을 줄이십시오."]],
-  ["store_busy", "Loupist was busy saving other work and could not finish this save in time.", "다른 저장 작업으로 Loupist가 바빠 제시간에 저장을 마치지 못했습니다.", askAgain],
-  ["storage", "Loupist could not write to this Loupist’s data.", "Loupist가 이 Loupist의 데이터에 쓰지 못했습니다.",
+  ["store_busy", "Not saved to Memory: Loupist was busy saving other work and could not finish this save in time.", "메모리에 저장하지 않음: 다른 저장 작업으로 Loupist가 바빠 제시간에 저장을 마치지 못했습니다.", askAgain],
+  ["storage", "Not saved to Memory: Loupist could not write to this Loupist’s data.", "메모리에 저장하지 않음: Loupist가 이 Loupist의 데이터에 쓰지 못했습니다.",
     ["Check that the disk has free space and the Loupist folder is available, then ask again in this conversation.", "디스크 여유 공간과 Loupist 폴더를 확인한 뒤 이 대화에서 다시 요청하십시오."]],
-  ["conflict", "this conversation or Memory changed while the answer was being saved.", "저장하는 동안 이 대화나 메모리가 바뀌었습니다.", askAgain],
+  ["conflict", "Not saved to Memory: this conversation or Memory changed while the answer was being saved.", "메모리에 저장하지 않음: 저장하는 동안 이 대화나 메모리가 바뀌었습니다.", askAgain],
 ];
 
 it.each(skipReasons.flatMap(([reason, en, ko, next]) => [false, true].map(staged => ({ reason, en, ko, next, staged }))))(
@@ -62,9 +62,9 @@ it.each(skipReasons.flatMap(([reason, en, ko, next]) => [false, true].map(staged
         expect(within(receipt).queryByRole("list", { name: heading })).toBeNull();
       }
     };
-    assertReceipt(`Not saved to Memory: ${en}`, "Anything this answer says it saved or filed was not kept.", "Not kept", ["Note", "Source", "Lens page", "Journal entry", "Principle"], next?.[0]);
+    assertReceipt(en, "Anything this answer says it saved or filed was not kept.", "Not kept", ["Note", "Source", "Lens page", "Journal entry", "Principle"], next?.[0]);
     await act(async () => { await i18n.changeLanguage("ko"); });
-    assertReceipt(`메모리에 저장하지 않음: ${ko}`, "이 답변에서 저장하거나 기록했다고 한 내용은 보관되지 않았습니다.", "보관되지 않음", ["메모", "출처", "렌즈 페이지", "저널 항목", "원칙"], next?.[1]);
+    assertReceipt(ko, "이 답변에서 저장하거나 기록했다고 한 내용은 보관되지 않았습니다.", "보관되지 않음", ["메모", "출처", "렌즈 페이지", "저널 항목", "원칙"], next?.[1]);
   } finally {
     unmount();
     await i18n.changeLanguage("en");
@@ -96,7 +96,7 @@ describe("the relation this answer added", () => {
     await act(async () => { await i18n.changeLanguage("ko"); });
     try {
       show([claim("real", "tsmc", "nvda", "PROVIDES_FUNDING_TO")]);
-      expect(document.querySelector(".answer-map-preview")).toHaveTextContent("TSMC자금 제공NVDA");
+      expect(document.querySelector(".answer-map-preview")).toHaveTextContent("TSMC자금 지원 대상NVDA");
     } finally {
       await act(async () => { await i18n.changeLanguage("en"); });
     }

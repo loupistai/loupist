@@ -1,7 +1,7 @@
 import i18n from "@/i18n";
 import { commandErrorCode, errorMessage, type CommandErrorCode } from "../lib/errors";
 import type { FileUIPart } from "ai";
-import type { ChatArtifactSelection, ChatKnowledgePin } from "../types";
+import type { ChatArtifactSelection, ChatKnowledgePin, ChatSendRequest } from "../types";
 
 /** Captured when the user sends or queues; later composer changes cannot alter it. */
 export type ChatSubmission = {
@@ -15,8 +15,11 @@ export type ChatSubmission = {
   files: FileUIPart[];
   pins: ChatKnowledgePin[];
   selectedArtifact?: ChatArtifactSelection;
+  replaceLastExchange?: NonNullable<ChatSendRequest["replace_last_exchange"]>;
   /** The as-of date this message was sent with; queued messages keep theirs. */
   asOf?: string;
+  /** The message selects deep research with this limit, or is Continue, whose text the host composes. */
+  deepResearch?: { kind: "request"; request: NonNullable<ChatSendRequest["deepResearch"]> } | { kind: "continue" };
 };
 
 export type ChatAdmission =

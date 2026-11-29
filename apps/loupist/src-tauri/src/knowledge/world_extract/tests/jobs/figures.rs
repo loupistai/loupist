@@ -135,6 +135,56 @@ fn a_differing_figure_adds_no_support_to_the_claim_it_repeats() {
 }
 
 #[test]
+fn a_duplicate_decision_cannot_grant_membership_for_a_different_magnitude() {
+    let mut fixture = Fixture::new();
+    let script = Arc::new(Mutex::new(Script::default()));
+    let old = reported("KRW 12.34 billion");
+    let new = reported("KRW 123.4 billion");
+    for (round, fact) in [&old, &new].into_iter().enumerate() {
+        {
+            let mut s = script.lock().unwrap();
+            s.reply("ExtractedEntities", entities(&["Hanbit Materials"]));
+            s.reply("ExtractedEdges",json!({"edges":[relation("Hanbit Materials", "Hanbit Materials", "REPORTS", fact)]}));
+            s.reply("CoreAttributeBatch", json!({"entities":[]}));
+            if round == 1 {
+                s.reply(
+                    "EdgeDuplicate",
+                    json!({"duplicate_facts":[0],"contradicted_facts":[]}),
+                );
+            }
+        }
+        let job = fixture.queue("Yearly figure", fact);
+        let finished = drive(&mut fixture, &job, &script, "fixture");
+        assert_eq!(finished.status, graph_jobs::JOB_COMPLETED);
+        if round == 1 {
+            let called = script.lock().unwrap().calls.clone();
+            assert!(
+                called.iter().any(|call| call == "EdgeDuplicate"),
+                "{called:?}"
+            );
+            assert_eq!(finished.document.dropped.figure_mismatch, 1, "{called:?}");
+            let body = fixture.body();
+            let original = body.claims.iter().find(|c| c.proposition == old).unwrap();
+            let source = &job
+                .document
+                .source_binding
+                .as_ref()
+                .unwrap()
+                .source_record_id;
+            assert!(!body.temporal.assertions[&original.id]
+                .source_ids
+                .contains(source));
+            let rows = reading_rows(&fixture.store);
+            let key =
+                hex::encode_upper(crate::knowledge::world_episodes::fact_key(original).unwrap());
+            assert!(!rows
+                .iter()
+                .any(|r| r["job"] == job.job_id && r["fact"] == key));
+        }
+    }
+}
+
+#[test]
 fn an_as_of_read_hides_the_figure_check_with_the_evidence_it_hides() {
     use crate::commands::knowledge::as_of::{claim_as_of, Cutoff};
     use crate::knowledge::GraphClaim;

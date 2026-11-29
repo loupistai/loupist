@@ -120,6 +120,47 @@ export function createWebdriverHelpers(browser, options = {}) {
     );
   }
 
+  /**
+   * Waits for the host's own record of an event (a run that finished, a check that
+   * was met) instead of a guessed delay or a transient screen state. `read` asks
+   * the host; the wait returns the first value `accept` takes, and a timeout says
+   * what the host last returned.
+   */
+  async function waitForHost(read, accept, { timeout = defaultTimeout, message = "The host did not reach the expected state" } = {}) {
+    let last;
+    let found;
+    try {
+      await browser.waitUntil(async () => {
+        last = await read();
+        found = accept(last);
+        return Boolean(found);
+      }, { timeout, interval: Math.max(interval, 250) });
+    } catch (error) {
+      throw new Error(`${message}; the host last returned ${JSON.stringify(last)?.slice(0, 2_000)}`, { cause: error });
+    }
+    return found === true ? last : found;
+  }
+
+  /**
+   * Waits until the page runs a script within `budget` ms twice in a row. A renderer
+   * still busy after a navigation (a new Chat's first render, its saved reads) can
+   * apply input late or after a re-render, so a menu opened meanwhile can close again.
+   * The probe is a timer, not a frame: an occluded window pauses frames.
+   */
+  async function waitForResponsive({ budget = 500, timeout = 60_000 } = {}) {
+    const deadline = Date.now() + timeout;
+    let quick = 0;
+    let last = null;
+    while (Date.now() < deadline) {
+      const started = Date.now();
+      await browser.execute(() => new Promise((resolve) => setTimeout(() => resolve(true), 0)));
+      last = Date.now() - started;
+      quick = last <= budget ? quick + 1 : 0;
+      if (quick === 2) return last;
+    }
+    throw new Error(`The page stayed busy for ${timeout} ms; its last script took ${last} ms`);
+  }
+
   return {
     bodyText,
     displayed,
@@ -128,6 +169,8 @@ export function createWebdriverHelpers(browser, options = {}) {
     waitForText,
     waitForTextGone,
     waitForAppReady,
+    waitForHost,
+    waitForResponsive,
   };
 }
 

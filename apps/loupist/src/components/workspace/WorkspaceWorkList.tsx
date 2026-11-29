@@ -7,6 +7,7 @@ import { Button } from "@/components/ui/button";
 import { Spinner } from "@/components/ui/spinner";
 import { isEmptyChatThreadId } from "../../app/emptyChat";
 import type { ChatMessage, ChatArtifact, LoupistBridge } from "../../types";
+import { FILTER_FROM, PanelFilter, PanelIndexHead, PanelSummary } from "./PanelSummary";
 
 const t = i18n.getFixedT(null, "chat");
 /** The list shows this many rows, then "Show older" for the next page. */
@@ -58,6 +59,7 @@ export function WorkspaceWorkList({ bridge, loupistId, threadId, messages, onOpe
 }) {
   useTranslation("chat");
   const [limit, setLimit] = useState(WORK_PAGE);
+  const [query, setQuery] = useState("");
   const [load, setLoad] = useState<Load>({ status: "loading", items: [] });
   const [attempt, setAttempt] = useState(0);
   const [opening, setOpening] = useState<string | null>(null);
@@ -90,6 +92,8 @@ export function WorkspaceWorkList({ bridge, loupistId, threadId, messages, onOpe
   }, [messages]);
   const rows = [...files, ...load.items.map(artifact => ({ kind: "artifact" as const, artifact, updated: artifact.updated_at_ms }))]
     .sort((a, b) => b.updated - a.updated);
+  const needle = query.trim().toLocaleLowerCase();
+  const shownRows = needle ? rows.filter((row) => (row.kind === "file" ? row.path : row.artifact.title).toLocaleLowerCase().includes(needle)) : rows;
   const loadError = load.status === "failed" ? <div className="artifact-panel-state" role="alert">
     <strong>{t("chatWorkspacePanel.couldNotLoadSavedWork")}</strong>
     <Button type="button" variant="outline" size="sm" onClick={() => setAttempt((value) => value + 1)}>{t("chatWorkspacePanel.tryAgain")}</Button>
@@ -107,14 +111,16 @@ export function WorkspaceWorkList({ bridge, loupistId, threadId, messages, onOpe
   return <div className="work-list">
     {loadError}
     {openError ? <p className="work-error" role="alert">{t("chatWorkspacePanel.couldNotOpenThisItem")}</p> : null}
-    <p className="work-status">{[
+    <PanelIndexHead><PanelSummary>{needle ? t("sidePanel.made.filtered", { shown: formatNumber(shownRows.length), total: formatNumber(rows.length) }) : [
       files.length ? t("workList.files", { count: files.length, formattedCount: formatNumber(files.length) }) : "",
       charts ? t("workList.charts", { count: charts, formattedCount: formatNumber(charts) }) : "",
       tables ? t("workList.tables", { count: tables, formattedCount: formatNumber(tables) }) : "",
       documents ? t("workList.documents", { count: documents, formattedCount: formatNumber(documents) }) : "",
-    ].filter(Boolean).join(" · ")}</p>
+    ].filter(Boolean).join(" · ")}</PanelSummary>
+    {rows.length > FILTER_FROM ? <PanelFilter label={t("sidePanel.filter.made")} value={query} onChange={setQuery} /> : null}</PanelIndexHead>
+    {needle && !shownRows.length ? <p className="panel-no-match" role="status">{t("sidePanel.made.noMatch", { query: query.trim() })}</p> : null}
     <ul ref={listRef} aria-label={t("workList.label")}>
-      {building.map((item) => <li key={item.key}>
+      {(needle ? [] : building).map((item) => <li key={item.key}>
         <div className="work-row" data-state="building" role="status">
           <ChartNoAxesCombinedIcon aria-hidden="true" />
           <span className="work-row-text">
@@ -123,7 +129,7 @@ export function WorkspaceWorkList({ bridge, loupistId, threadId, messages, onOpe
           </span>
         </div>
       </li>)}
-      {rows.slice(0, limit).map((item) => {
+      {shownRows.slice(0, limit).map((item) => {
         if (item.kind === "file") return <li key={`file:${item.path}`}>
           <button type="button" className="work-row" onClick={() => onOpenFile?.(item.path)}>
             <FileTextIcon aria-hidden="true" />
@@ -147,6 +153,6 @@ export function WorkspaceWorkList({ bridge, loupistId, threadId, messages, onOpe
         </li>;
       })}
     </ul>
-    {rows.length > limit ? <Button type="button" variant="ghost" size="sm" className="work-more" disabled={load.status === "loading"} onClick={() => setLimit((value) => value + WORK_PAGE)}>{t("workList.showOlder")}</Button> : null}
+    {shownRows.length > limit ? <Button type="button" variant="ghost" size="sm" className="work-more" disabled={load.status === "loading"} onClick={() => setLimit((value) => value + WORK_PAGE)}>{t("workList.showOlder")}</Button> : null}
   </div>;
 }

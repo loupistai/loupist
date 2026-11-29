@@ -137,6 +137,32 @@ describe("Sidebar · a spinner on chats with a reply running", () => {
     expect(await screen.findByRole("article", { name: `Research: ${HANDOFF}` })).toHaveAttribute("data-status", ending.status);
   });
 
+  it("drafts the followed asset's thesis in Bot while its delegated research keeps running", async () => {
+    const user = userEvent.setup();
+    const bridge = new MockLoupistBridge({ delay_ms: 0 });
+    bridge.assets.installAsset({ name: "Test Semiconductor", followedBy: ["loupist-quality"] });
+    const host = handoffHost(bridge);
+    const abort = vi.spyOn(bridge, "chatAbort");
+    const send = vi.spyOn(bridge, "chatSend");
+    render(<App bridge={bridge} />);
+    await openChat("Bot");
+    await host.card({ status: "running" });
+    await running(HANDOFF);
+
+    await user.click(document.querySelector<HTMLButtonElement>('[data-sidebar-place="following"] button')!);
+    await user.click(await screen.findByText("Test Semiconductor", { selector: ".following-name" }));
+    await user.click(await screen.findByRole("button", { name: "Work it out in Chat" }));
+    expect(await screen.findByRole("textbox", { name: "Message Loupist" })).toHaveValue(
+      "Help me write down why I follow Test Semiconductor and what would change my mind.",
+    );
+    await running(HANDOFF);
+    expect(abort).not.toHaveBeenCalled();
+    expect(send).not.toHaveBeenCalled();
+    expect(screen.queryByRole("article", { name: `Research: ${HANDOFF}` })).toBeNull();
+    await host.card({ status: "done" });
+    expect(await screen.findByRole("article", { name: `Research: ${HANDOFF}` })).toHaveAttribute("data-status", "done");
+  });
+
   it("keeps a joined hand-off spinning past the host's report until the stream's last event", async () => {
     const bridge = new MockLoupistBridge({ delay_ms: 0 });
     const host = handoffHost(bridge);

@@ -1,4 +1,4 @@
-import { LoupistTemplateFields, existingDraft, templateDraft, type LoupistDraft } from "./LoupistTemplateFields";
+import { LoupistTemplateFields, existingDraft, loupistDraftWithIdentity, templateDraft, type LoupistDraft } from "./LoupistTemplateFields";
 import { LoupistIdentityFields } from "./LoupistIdentityFields";
 import { NoticeCard } from "./Notice";
 import { useEffect, useRef, useState } from "react";
@@ -107,7 +107,7 @@ export function Onboarding({ bridge, catalog, onCatalogChange, onCreate, onCompl
       <Button data-onboarding-next disabled={saving || busy} onClick={() => setStep(4)}>{t("wizard.next")}</Button>
     </section> : <section className="onboarding-step" data-step={step}>{back(existing ? (alreadyConnected ? 1 : 2) : 3)}<h1 tabIndex={-1}>{t("wizard.nameTitle")}</h1><p>{t("wizard.nameLead")}</p>
       <LoupistIdentityFields id={existing?.id} name={draft.name} avatar={draft.avatar} focus={draft.focus} busy={saving || busy} idPrefix="onboarding"
-        onChange={identity => { setDraft(current => ({ ...current, ...identity })); setRenameError(null); }} />
+        onChange={identity => { setDraft(current => loupistDraftWithIdentity(current, identity)); setRenameError(null); }} />
       <Button data-onboarding-create disabled={!draft.name.trim() || saving || busy} onClick={() => void finish()}>{t(saving ? (existing ? "wizard.saving" : "wizard.creating") : existing ? "wizard.saveName" : "wizard.create")}</Button>
       {existing ? null : <p className="onboarding-spending" data-background-reading>{t("wizard.backgroundReading")}</p>}
     </section>}

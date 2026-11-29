@@ -154,10 +154,28 @@ button.schedule-subject-chip { cursor: pointer; }
   padding: var(--gg-space-2) var(--gg-space-7);
 }
 .schedule-header p { margin: 0; }
+.schedule-loading {
+  display: flex;
+  align-items: center;
+  gap: var(--gg-space-2);
+  margin: 0;
+  padding: var(--gg-space-6) var(--gg-space-4);
+  color: var(--gg-color-text-secondary);
+  font-size: var(--gg-text-meta);
+  line-height: var(--gg-leading-meta);
+}
+.briefings-reader .schedule-loading { padding-inline: 0; }
+.schedule-view > .briefings-error {
+  box-sizing: border-box;
+  width: 100%;
+  max-width: calc(var(--gg-size-chat-column) + 2 * var(--gg-space-7));
+  margin: 0 auto;
+  padding: var(--gg-space-3) var(--gg-space-7);
+}
 .schedule-empty {
   width: min(calc(100% - 2 * var(--gg-space-5)), var(--gg-size-chat-column));
   margin-inline: auto;
-  padding-block: 25vh var(--gg-space-5);
+  padding-block: clamp(var(--gg-space-6), 10vh, 96px) var(--gg-space-5);
 }
 .schedule-empty h2 { margin: 0; font-size: var(--gg-text-heading); font-weight: var(--gg-weight-semibold); }
 .schedule-empty > p { margin: var(--gg-space-2) 0 0; color: var(--gg-color-text-secondary); }
@@ -182,10 +200,10 @@ button.schedule-subject-chip { cursor: pointer; }
 .schedule-footer { margin: 0; padding: var(--gg-space-3) var(--gg-space-4) 0; border-top: 1px solid var(--gg-color-border-subtle); }
 .schedule-task-row .schedule-task-summary { padding-right: calc(var(--gg-space-3) + 20px); }
 /* The built-in briefing while it is off: Off and Turn on take the chevron's place at the row's end, centred together. */
-.schedule-task[data-schedule-briefing="off"] .schedule-task-row { align-items: center; }
+.schedule-task[data-status="off"] .schedule-task-row { align-items: center; }
 .schedule-task-off { display: flex; flex: none; align-items: center; gap: var(--gg-space-2); }
-.schedule-task[data-schedule-briefing="off"] .schedule-task-summary { min-width: 0; padding-right: 0; }
-.schedule-task[data-schedule-briefing="off"] div.schedule-task-summary { cursor: default; }
+.schedule-task[data-status="off"] .schedule-task-summary { min-width: 0; padding-right: 0; }
+.schedule-task[data-status="off"] div.schedule-task-summary { cursor: default; }
 .schedule-task-turn-on { flex: none; }
 .schedule-task > .schedule-task-error { margin: 0; padding: 0 var(--gg-space-3) var(--gg-space-3) var(--gg-space-4); }
 
@@ -209,7 +227,7 @@ button.schedule-subject-chip { cursor: pointer; }
 }
 
 .schedule-delivery dt {
-  color: var(--muted-foreground);
+  color: var(--gg-color-text-secondary);
 }
 
 .schedule-delivery dd {

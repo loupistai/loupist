@@ -9,6 +9,12 @@ export function principleErrorCode(error: unknown) {
   return commandErrorCode(error) ?? "";
 }
 
+const STATEMENT_MAX = 280;
+const NOTE_MAX = 500;
+const COUNTER_LEAD = 40;
+const clip = (value: string, max: number) => [...value].slice(0, max).join("");
+const showsCounter = (count: number, max: number) => count >= max - COUNTER_LEAD;
+
 export function PrincipleForm({ bridge, loupistId, principle, onSaved, onCancel }: {
   bridge: LoupistBridge; loupistId: string; principle?: Principle;
   onSaved: (principle: Principle) => void; onCancel: () => void;
@@ -35,7 +41,9 @@ export function PrincipleForm({ bridge, loupistId, principle, onSaved, onCancel 
     return () => observer.disconnect();
   }, []);
   const count = [...statement].length;
-  const valid = [...statement.trim()].length > 0 && count <= 280 && [...why].length <= 500 && [...example].length <= 500;
+  const whyCount = [...why].length;
+  const exampleCount = [...example].length;
+  const valid = [...statement.trim()].length > 0 && count <= STATEMENT_MAX && whyCount <= NOTE_MAX && exampleCount <= NOTE_MAX;
   const conflict = error === "conflict" || error === "revision_conflict";
   async function save() {
     if (!valid || busy.current || conflict) return;
@@ -55,18 +63,20 @@ export function PrincipleForm({ bridge, loupistId, principle, onSaved, onCancel 
     try {
       const fresh = (await bridge.principleList({ loupistId, includeArchived: true })).find(item => item.recordId === current.recordId);
       if (!fresh) throw new Error("Missing principle");
-      setCurrent(fresh); setStatement(fresh.statement); setWhy(fresh.why ?? ""); setExample(fresh.example ?? ""); setFailure("");
+      setCurrent(fresh); setFailure("");
     } catch { setFailure("revision_conflict"); }
     finally { busy.current = false; setPending(false); }
   }
   return <form ref={formRef} className="principle-form" data-testid="principle-form" aria-label={t(current ? "principles.edit" : "principles.add")} onFocus={event => { if (event.target instanceof HTMLElement) event.target.scrollIntoView({ block: "nearest" }); }} onSubmit={event => { event.preventDefault(); void save(); }}>
     <label htmlFor={`${id}-statement`}>{t("principles.statement")}</label>
-    <textarea id={`${id}-statement`} rows={2} value={statement} onChange={event => setStatement([...event.target.value].slice(0, 280).join(""))} disabled={pending} autoFocus aria-describedby={count >= 240 ? `${id}-count` : undefined} />
-    {count >= 240 ? <small id={`${id}-count`}>{t("principles.counter", { current: formatNumber(count), max: formatNumber(280) })}</small> : null}
+    <textarea id={`${id}-statement`} rows={2} value={statement} onChange={event => setStatement(clip(event.target.value, STATEMENT_MAX))} disabled={pending} autoFocus aria-describedby={showsCounter(count, STATEMENT_MAX) ? `${id}-count` : undefined} />
+    {showsCounter(count, STATEMENT_MAX) ? <small id={`${id}-count`}>{t("principles.counter", { current: formatNumber(count), max: formatNumber(STATEMENT_MAX) })}</small> : null}
     <label htmlFor={`${id}-why`}>{t("principles.why")}</label>
-    <textarea id={`${id}-why`} rows={2} value={why} onChange={event => setWhy([...event.target.value].slice(0, 500).join(""))} disabled={pending} placeholder={t("principles.whyPlaceholder")} />
+    <textarea id={`${id}-why`} rows={2} value={why} onChange={event => setWhy(clip(event.target.value, NOTE_MAX))} disabled={pending} placeholder={t("principles.whyPlaceholder")} aria-describedby={showsCounter(whyCount, NOTE_MAX) ? `${id}-why-count` : undefined} />
+    {showsCounter(whyCount, NOTE_MAX) ? <small id={`${id}-why-count`}>{t("principles.counter", { current: formatNumber(whyCount), max: formatNumber(NOTE_MAX) })}</small> : null}
     <label htmlFor={`${id}-example`}>{t("principles.example")}</label>
-    <textarea id={`${id}-example`} rows={2} value={example} onChange={event => setExample([...event.target.value].slice(0, 500).join(""))} disabled={pending} placeholder={t("principles.examplePlaceholder")} />
+    <textarea id={`${id}-example`} rows={2} value={example} onChange={event => setExample(clip(event.target.value, NOTE_MAX))} disabled={pending} placeholder={t("principles.examplePlaceholder")} aria-describedby={showsCounter(exampleCount, NOTE_MAX) ? `${id}-example-count` : undefined} />
+    {showsCounter(exampleCount, NOTE_MAX) ? <small id={`${id}-example-count`}>{t("principles.counter", { current: formatNumber(exampleCount), max: formatNumber(NOTE_MAX) })}</small> : null}
     <div className="principle-actions"><Button type="submit" disabled={!valid || pending || conflict}>{t("principles.save")}</Button><Button type="button" variant="ghost" disabled={pending} onClick={onCancel}>{t("principles.cancel")}</Button></div>
     {error ? <div role="alert"><p>{t(conflict ? "principles.conflict" : error === "duplicate_principle" ? "principles.duplicate" : "principles.error")}</p>{conflict ? <Button type="button" variant="ghost" disabled={pending} onClick={() => void reload()}>{t("principles.reload")}</Button> : error !== "duplicate_principle" ? <Button type="button" variant="ghost" disabled={pending || !valid} onClick={() => void save()}>{t("principles.retry")}</Button> : null}</div> : null}
   </form>;

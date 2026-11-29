@@ -54,7 +54,7 @@ export function ResearchLibrary({ bridge, location, query, onQueryChange, refres
     let active = true;
     setLoading(true); setError(null);
     const timer = setTimeout(() => {
-      void Promise.all([bridge.knowledgeResearchSearch({ loupistId: location.loupistId, query: query.trim() || undefined }), bridge.journalList({ loupistId: location.loupistId })]).then(([page, entries]) => {
+      void Promise.all([bridge.knowledgeResearchSearch({ loupistId: location.loupistId, query: query.trim() || undefined, notesOnly: true }), bridge.journalList({ loupistId: location.loupistId })]).then(([page, entries]) => {
         if (!active) return;
         if (page.loupistId !== location.loupistId) throw new Error(t("researchLibrary.theRequestedLoupistSResearchWasNotReturned"));
         setRecords(page.records.filter(record => !record.journal)); setJournals(entries);

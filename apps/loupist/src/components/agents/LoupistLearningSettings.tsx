@@ -35,7 +35,7 @@ export function LoupistLearningSettings({ bridge, loupistId, onChanged }: {
     finally { setBusy(false); }
   };
   return <div className="loupist-learning-settings">
-    <label className="loupist-learning-switch"><span>{t("memoryPage.about.learnMethods")}<small className="learning-meta">{t("memoryPage.about.learnMethodsHint")}</small></span>
+    <label className="loupist-learning-switch"><span>{t("memoryPage.about.learnMethods")}</span>
       <Switch checked={enabled ?? false} disabled={busy || enabled === null} onCheckedChange={value => void save(value)} />
     </label>
     {error ? <div role="alert" className="inline-error">{error}<Button variant="ghost" size="sm" disabled={busy} onClick={() => setRetry(value => value + 1)}>{t("memoryPage.retry")}</Button></div> : null}

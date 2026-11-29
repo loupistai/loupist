@@ -4,7 +4,7 @@ import type { AssetPageTarget } from "../contracts/assets";
 import type { PackOpenResult } from "../contracts/sharing";
 import { APP_DESTINATIONS, type AppDestinationId, type AppTab } from "./navigation";
 
-const LAST_VIEW_KEY = "loupist.lastView";
+export const LAST_VIEW_KEY = "loupist.lastView";
 
 export type AssetPageLayer = AssetPageTarget & { key: number };
 
@@ -75,13 +75,18 @@ export function surfaceView(surface: AppSurface, selectedLoupistId: string | nul
   };
 }
 
-const initialSurface = (): AppSurface => ({
-  tab: localStorage.getItem(LAST_VIEW_KEY) === "schedule" ? "schedule" : "chat",
-  loupistSettings: null,
-  assetPage: null,
-  gallery: false,
-  packReview: null,
-});
+const RESTORABLE_TABS: ReadonlySet<string> = new Set(["following", "map", "lens", "schedule"]);
+
+const initialSurface = (): AppSurface => {
+  const saved = localStorage.getItem(LAST_VIEW_KEY);
+  return {
+    tab: saved && RESTORABLE_TABS.has(saved) ? (saved as AppTab) : "chat",
+    loupistSettings: null,
+    assetPage: null,
+    gallery: false,
+    packReview: null,
+  };
+};
 
 /**
  * The shell's page and layers. Every navigation moves the epoch, so a hand-off

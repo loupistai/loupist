@@ -2,6 +2,7 @@
 // Timings that decide a budget are read inside the page so a WebDriver
 // round trip is not part of the measurement.
 import { randomUUID } from "node:crypto";
+import { ensureUnfocusedMotionDisabled } from "./native-window-focus.mjs";
 
 /** Read the name and relationship counts from the visible World status.
  * The persistence suite selects English. Weekly and disagreement counts can
@@ -306,6 +307,21 @@ export async function switcherLoupists(browser) {
   return loupists;
 }
 
+export async function removeUntilOnboarding(browser, removeSelected) {
+  for (let guard = 0; guard < 6; guard += 1) {
+    if ((await onboardingStep(browser)) === "1") return;
+    // Settings acts on the header identity; the menu lists Loupists in directory order.
+    const removedId = await browser.$(loupistSwitcherTrigger).getAttribute("data-loupist-id");
+    if (!removedId) throw new Error("Missing selected Loupist ID before removal");
+    await removeSelected();
+    await browser.waitUntil(async () => (await onboardingStep(browser)) === "1"
+      || !(await switcherLoupists(browser)).some(item => item.id === removedId), {
+      timeout: 15_000, timeoutMsg: `Removed Loupist stayed in the switcher: ${removedId}`,
+    });
+  }
+  await waitForOnboardingStep(browser, 1, 20_000);
+}
+
 /** Opens Loupist settings or New Loupist from the switcher. */
 export async function loupistSwitcherAction(browser, action) {
   await openLoupistSwitcher(browser);
@@ -375,6 +391,7 @@ export async function waitForShell(browser, timeout = 30_000) {
     },
     { timeout, interval: 150, timeoutMsg: "The Chat/World/Briefings shell did not open" },
   );
+  await ensureUnfocusedMotionDisabled(browser, { timeout });
 }
 
 export async function pageTiming(browser) {
@@ -469,11 +486,19 @@ export async function measureLoupistSwitch(browser, title) {
   return browser.execute(() => window.__loupistSwitchMeasure);
 }
 
+/** Visible World status on the map page, or null when that line is missing, hidden, or blank.
+ * A shown zero and any other visible sentence stay. The count is the number before
+ * "names" or "in World", as in "1,375 names" and "12 of 37 in World around …". */
 export async function mapNameCount(browser) {
-  const stats = await browser.$("[data-testid=map-stats]");
-  if (!(await stats.isExisting())) return null;
-  const text = (await stats.getText()).replace(/\s+/g, " ");
-  // "37 on the map · …" on the whole Map; "12 of 37 on the map around …" around one company.
+  const text = await browser.execute(() => {
+    const element = document.querySelector("[data-testid=map-view] [data-testid=map-stats]");
+    if (!element || element.closest("[hidden], [inert], [aria-hidden='true']")) return null;
+    if (element.getClientRects().length === 0 || getComputedStyle(element).visibility !== "visible") return null;
+    const raw = element.innerText ?? element.textContent ?? "";
+    const visible = raw.replace(/\s+/g, " ").trim();
+    return visible || null;
+  });
+  if (!text) return null;
   const match = text.match(/([\d,]+)\s+(?:in World|names)/);
   return {
     text,
@@ -552,6 +577,7 @@ async function measurePreviewMapProbe(browser, devUrl, scenario, mode, timeout, 
     },
   );
   if (snapshot?.previewError) throw new Error(`The ${scenario} preview failed: ${snapshot.previewError}`);
+  await ensureUnfocusedMotionDisabled(browser, { devUrl, timeout });
   return { ...parsed, canvas: snapshot.canvas, firstPaintMs: snapshot.firstPaintMs, url };
 }
 
@@ -587,4 +613,24 @@ export async function testProposedCheck(browser, { loupistId, task, hang = 300_0
   }, { timeout: hang, interval: 500, timeoutMsg: `Test now never returned (${hang} ms)` });
   if (!tested?.trigger?.proposal_test) throw new Error(`Test now failed after ${Date.now() - started} ms: ${refused}`);
   return { task: tested, ms: Date.now() - started };
+}
+
+/**
+ * Opens a Radix menu or select the way a mouse does: a pointerdown on its trigger, which
+ * also dismisses the trigger's tooltip, then the trigger's own expanded state. The pinned
+ * driver's click sends no pointerdown, and clickControl's keyboard fallback focuses the
+ * trigger, which opens a tooltip beside the menu; answer-print lost its menu that way.
+ */
+export async function pressControl(browser, selector, timeout = 10_000) {
+  const pressed = await browser.execute((sel) => {
+    const trigger = document.querySelector(sel);
+    if (!(trigger instanceof HTMLElement)) return false;
+    trigger.scrollIntoView({ block: "nearest" });
+    trigger.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, cancelable: true, button: 0, buttons: 1, pointerType: "mouse", isPrimary: true }));
+    return true;
+  }, selector);
+  if (!pressed) throw new Error(`Control was not in the page: ${selector}`);
+  await browser.waitUntil(async () => (await browser.$(selector).getAttribute("aria-expanded")) === "true", {
+    timeout, interval: 100, timeoutMsg: `Popup did not open: ${selector}`,
+  });
 }

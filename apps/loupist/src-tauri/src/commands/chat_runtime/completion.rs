@@ -102,28 +102,6 @@ fn checkpoint_save_activity(
     })
 }
 
-/// The receipt's items not kept, with Bot memory when some of the reply's Bot
-/// memory changes no longer applied (`settle_reply_after`).
-fn with_left_out_bot_memory(
-    items: Option<Vec<crate::domain::DiscardedMemoryItem>>,
-    left_out: usize,
-) -> Option<Vec<crate::domain::DiscardedMemoryItem>> {
-    if left_out == 0 {
-        return items;
-    }
-    let mut items = items.unwrap_or_default();
-    // Bot memory entries have bodies and no titles, as in a skipped save's list.
-    let bot = crate::domain::DiscardedMemoryItem {
-        kind: crate::domain::DiscardedMemoryKind::BotMemory,
-        title: "Bot".into(),
-        reason: None,
-    };
-    if items.len() < crate::domain::MAX_DISCARDED_MEMORY_ITEMS && !items.contains(&bot) {
-        items.push(bot);
-    }
-    Some(items)
-}
-
 /// Pauses before a Memory commit is tried again after the store was busy or
 /// failed: at most three attempts, about 34 seconds in all with the save
 /// budget of each.
@@ -182,32 +160,25 @@ impl LeftOut {
     fn listed(
         &self,
         items: Option<Vec<crate::domain::DiscardedMemoryItem>>,
-        staged: Option<&[crate::domain::DiscardedMemoryItem]>,
+        bot_memory_left_out: usize,
+        staged: &[crate::domain::DiscardedMemoryItem],
     ) -> Option<Vec<crate::domain::DiscardedMemoryItem>> {
+        // Bot memory entries have bodies and no titles, as in a skipped save.
+        let bot = (bot_memory_left_out > 0).then(|| crate::domain::DiscardedMemoryItem {
+            kind: crate::domain::DiscardedMemoryKind::BotMemory,
+            title: "Bot".into(),
+            reason: None,
+        });
         let left = staged
-            .unwrap_or_default()
             .iter()
             .filter(|item| stage_of(item.kind).is_some_and(|stage| self.has(stage)))
-            .collect::<Vec<_>>();
-        if left.is_empty() {
-            return items;
-        }
-        let mut items = items.unwrap_or_default();
-        for item in left {
-            if items.len() == crate::domain::MAX_DISCARDED_MEMORY_ITEMS {
-                break;
-            }
-            if !items
-                .iter()
-                .any(|kept| kept.kind == item.kind && kept.title == item.title)
-            {
-                items.push(crate::domain::DiscardedMemoryItem {
-                    reason: Some(MemorySaveSkipReason::Invalid),
-                    ..item.clone()
-                });
-            }
-        }
-        Some(items)
+            .map(|item| crate::domain::DiscardedMemoryItem {
+                reason: Some(MemorySaveSkipReason::Invalid),
+                ..item.clone()
+            });
+        crate::commands::tool_executor::bounded_discarded_memory(
+            items.into_iter().flatten().chain(bot).chain(left),
+        )
     }
 }
 
@@ -705,6 +676,7 @@ pub(super) async fn commit_completed_turn(turn: CompletedTurn<'_>) -> ControlFlo
         progress_snapshot.save_activity = (!direct_completion).then(|| activity.clone());
         let progress_snapshot = Some(progress_snapshot);
         let mut completed_message = ChatMessage {
+            deep: on_event.deep_research(ChatMessageStatus::Complete),
             tool_refusals: on_event.tool_refusals(),
             performance: None,
             feedback: None,
@@ -1053,21 +1025,7 @@ pub(super) async fn commit_completed_turn(turn: CompletedTurn<'_>) -> ControlFlo
         // store is tried again after a pause. A landed commit never reruns.
         // What a left-out stage did not keep. A setup preset is listed as World
         // vocabulary but lands with setup, which is never left out.
-        let staged_preset = saved_setup
-            .as_ref()
-            .and_then(|setup| setup.preset)
-            .map(|preset| preset.as_str());
-        let staged_items = capture
-            .discarded_memory_items(&citation_reads)
-            .map(|items| {
-                items
-                    .into_iter()
-                    .filter(|item| {
-                        item.kind != crate::domain::DiscardedMemoryKind::WorldVocabulary
-                            || Some(item.title.as_str()) != staged_preset
-                    })
-                    .collect::<Vec<_>>()
-            });
+        let staged_items = capture.discarded_memory_candidates(&citation_reads, false);
         let base_message = completed_message.clone();
         let base_content = content.clone();
         let base_failure_kind = on_event.failure_kind();
@@ -1477,11 +1435,9 @@ pub(super) async fn commit_completed_turn(turn: CompletedTurn<'_>) -> ControlFlo
                                     changes,
                                     skipped_kinds,
                                     left_out.listed(
-                                        with_left_out_bot_memory(
-                                            discarded_prices.clone(),
-                                            bot_memory_left_out,
-                                        ),
-                                        staged_items.as_deref(),
+                                        discarded_prices.clone(),
+                                        bot_memory_left_out,
+                                        &staged_items,
                                     ),
                                     setup,
                                     Some(performance),
@@ -1664,6 +1620,42 @@ pub(super) async fn commit_completed_turn(turn: CompletedTurn<'_>) -> ControlFlo
 mod commit_failure_tests {
     use super::*;
     use crate::{runs::log::CommitReason, store::StoreError};
+
+    #[test]
+    fn partial_receipt_bounds_only_the_items_that_were_left_out() {
+        use crate::domain::{DiscardedMemoryItem, DiscardedMemoryKind as Kind};
+        let entries = |kind, prefix| {
+            (0..40).map(move |n| DiscardedMemoryItem {
+                kind,
+                title: format!("{prefix} {n}"),
+                reason: None,
+            })
+        };
+        let staged: Vec<_> = entries(Kind::LensSection, "Kept section")
+            .chain(entries(Kind::Source, "Left-out source"))
+            .chain([DiscardedMemoryItem {
+                kind: Kind::Thesis,
+                title: "Left-out thesis".into(),
+                reason: None,
+            }])
+            .collect();
+        let prices = crate::commands::tool_executor::discarded_price_reads(["Unavailable asset"]);
+        let mut left_out = LeftOut::default();
+        assert!(left_out.leave_out(CommitStage::Research));
+        assert!(left_out.leave_out(CommitStage::Assets));
+
+        let items = left_out.listed(prices, 2, &staged).unwrap();
+        assert_eq!(items.len(), crate::domain::MAX_DISCARDED_MEMORY_ITEMS);
+        assert_eq!(items[0].kind, Kind::PriceRead);
+        assert_eq!(items[1].kind, Kind::BotMemory);
+        assert_eq!(items[1].reason, None);
+        assert_eq!(items[30].title, "Left-out source 28");
+        assert_eq!(items[31].kind, Kind::Thesis);
+        assert!(items[2..].iter().all(|item| {
+            matches!(item.kind, Kind::Source | Kind::Thesis)
+                && item.reason == Some(MemorySaveSkipReason::Invalid)
+        }));
+    }
 
     #[test]
     fn a_refused_receipt_is_logged_as_invalid_input_and_a_store_wait_not_as_storage() {

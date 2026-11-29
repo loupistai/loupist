@@ -8,7 +8,7 @@ import { ActivitySheet, OPEN_ACTIVITY_EVENT, useActivitySheet } from "./Activity
 import { ChatLightboxProvider } from "./ChatLightbox";
 import { MOCK_LOUPISTS } from "../../bridge/mock/fixtures";
 import type { RailData } from "../../chat/chatRail";
-import type { ChatMessage, LoupistBridge } from "../../types";
+import type { ChatMessage, ChatThread, LoupistBridge } from "../../types";
 
 const step = (id: string, toolName: string, extra: Record<string, unknown> = {}) => ({
   id, kind: "tool", toolName, category: "finance", operation: "read", action: "Read", target: "NVDA", href: null,
@@ -34,15 +34,19 @@ const rail: RailData = {
   learningPending: false, needs: [], waiting: [], questions: [], hasCards: true,
 };
 
-function Harness({ data = rail, messages = [question, first, { ...question, id: "q2" }, second], onShowOnMap = vi.fn(), onOpenFile = vi.fn(), onOpenUsing = vi.fn() }: {
-  data?: RailData; messages?: ChatMessage[]; onShowOnMap?: (ids?: ReadonlySet<string>) => void; onOpenFile?: (path: string) => void; onOpenUsing?: () => void;
+/** Bot's home thread holding these messages: there the sheet draws the reply's steps and sources. */
+const homeThread = (messages: ChatMessage[]): ChatThread[] => [{ id: "home", loupist_id: MOCK_LOUPISTS[0]!.id, home: true, title: "Bot", updated_at: "2026-10-28T00:06:00Z", use_memory: true, update_memory: true, messages }];
+
+function Harness({ data = rail, messages = [question, first, { ...question, id: "q2" }, second], home = true, onShowOnMap = vi.fn(), onOpenFile = vi.fn(), onOpenUsing = vi.fn() }: {
+  data?: RailData; messages?: ChatMessage[]; /** False for a research session, whose steps are under each answer. */ home?: boolean;
+  onShowOnMap?: (ids?: ReadonlySet<string>) => void; onOpenFile?: (path: string) => void; onOpenUsing?: () => void;
 }) {
   const sheet = useActivitySheet(true);
   return <ChatLightboxProvider messages={messages} onRead={async () => ""}>
     <section ref={sheet.layoutRef} className="chat-layout">
       <button type="button" data-header-activity onClick={() => window.dispatchEvent(new CustomEvent(OPEN_ACTIVITY_EVENT, { detail: { toggle: true } }))}>Activity</button>
       <textarea aria-label="Composer" />
-      <ActivitySheet sheet={sheet} loupist={MOCK_LOUPISTS[0]!} messages={messages} running={false} rail={data} bridge={{} as LoupistBridge} execution={null}
+      <ActivitySheet sheet={sheet} loupist={MOCK_LOUPISTS[0]!} messages={messages} threads={home ? homeThread(messages) : undefined} running={false} rail={data} bridge={{} as LoupistBridge} execution={null}
         onOpenUsing={onOpenUsing} onOpenFile={onOpenFile} onShowOnMap={onShowOnMap} />
     </section>
   </ChatLightboxProvider>;
@@ -132,8 +136,8 @@ it("never opens by itself, then opens on the event at the latest answer and clos
   render(<Harness />);
   expect(screen.queryByTestId("activity-sheet")).toBeNull();
   openActivity();
-  const sheet = screen.getByRole("complementary", { name: "Activity" });
-  expect(within(sheet).getByRole("tab", { name: "Activity" })).toHaveAttribute("aria-selected", "true");
+  const sheet = screen.getByRole("complementary", { name: "Chat details" });
+  expect(within(sheet).getByRole("tab", { name: "This answer" })).toHaveAttribute("aria-selected", "true");
   expect(sheet).toHaveTextContent("Searched the web");
   expect(document.querySelector("[data-header-activity]")).toHaveAttribute("aria-pressed", "true");
   fireEvent.keyDown(window, { key: "Escape" });
@@ -141,7 +145,7 @@ it("never opens by itself, then opens on the event at the latest answer and clos
   expect(document.querySelector("[data-header-activity]")).toHaveAttribute("aria-pressed", "false");
 });
 
-it("updates chart and artifact result links and their step headings when the interface language changes", async () => {
+it("updates chart and artifact results, their step rows and their group when the interface language changes", async () => {
   const chart = evidenceFixture({ id: "chart-result", kind: "derived", tool_name: "chart_query", title: "chart query" });
   const artifact = evidenceFixture({ id: "artifact-result", kind: "derived", tool_name: "artifact_read", title: "artifact read" });
   const message = {
@@ -156,11 +160,17 @@ it("updates chart and artifact result links and their step headings when the int
   try {
     openActivity();
     const sheet = within(screen.getByTestId("activity-sheet"));
-    expect(sheet.getByRole("button", { name: "chart data" })).toBeVisible();
-    expect(sheet.getByRole("button", { name: "conversation document" })).toBeVisible();
+    // Two steps of one kind are one group; it opens to the steps.
+    await userEvent.setup().click(sheet.getByRole("button", { name: "Looked at 2 files and documents", expanded: false }));
+    expect(sheet.getAllByTestId("activity-step").map((row) => row.getAttribute("data-progress-action"))).toEqual(["Read chart data", "Read a Chat document"]);
+    await userEvent.setup().click(sheet.getByRole("button", { name: "Inspect Read chart data" }));
+    await userEvent.setup().click(sheet.getByRole("button", { name: "Inspect Read a Chat document" }));
+    // A step with a retained result opens it in place, under its row, named in the interface language.
+    const results = () => [...screen.getByTestId("activity-sheet").querySelectorAll(".chat-result-toggle > span")].map((title) => title.textContent);
+    expect(results()).toEqual(["chart data", "conversation document"]);
     await act(async () => { await i18n.changeLanguage("ko"); });
-    expect(sheet.getByRole("button", { name: "차트 데이터" })).toBeVisible();
-    expect(sheet.getByRole("button", { name: "대화 문서" })).toBeVisible();
+    expect(results()).toEqual(["차트 데이터", "대화 문서"]);
+    expect(sheet.getByRole("button", { name: "파일과 문서 2개 확인함", expanded: true })).toBeVisible();
     expect(sheet.getByText("차트 데이터 읽음")).toBeVisible();
     expect(sheet.getByText("대화 문서 읽음")).toBeVisible();
   } finally {
@@ -173,13 +183,13 @@ it("moves between tabs with the arrows, Home and End", async () => {
   const user = userEvent.setup();
   render(<Harness />);
   openActivity();
-  const sheet = screen.getByRole("complementary", { name: "Activity" });
-  within(sheet).getByRole("tab", { name: "Activity" }).focus();
+  const sheet = screen.getByRole("complementary", { name: "Chat details" });
+  within(sheet).getByRole("tab", { name: "This answer" }).focus();
   await user.keyboard("{End}");
   expect(within(sheet).getByRole("tab", { name: "In use" })).toHaveFocus();
   expect(within(sheet).getByRole("tab", { name: "In use" })).toHaveAttribute("aria-selected", "true");
   await user.keyboard("{Home}");
-  expect(within(sheet).getByRole("tab", { name: "Activity" })).toHaveFocus();
+  expect(within(sheet).getByRole("tab", { name: "This answer" })).toHaveFocus();
   await user.keyboard("{ArrowLeft}");
   expect(within(sheet).getByRole("tab", { name: "In use" })).toHaveAttribute("aria-selected", "true");
 });
@@ -203,7 +213,7 @@ it("heads files only when the chat has some", async () => {
   expect(screen.getByTestId("activity-sheet").querySelector("[data-activity-section=files]")).toBeNull();
 });
 
-it("does not count an empty result as a failed run in the activity header, and does not paint it as one", async () => {
+it("does not count an empty result as a step that did not work, and does not paint it as one", async () => {
   const message = {
     ...first,
     id: "empty-mix",
@@ -218,40 +228,54 @@ it("does not count an empty result as a failed run in the activity header, and d
   const sheet = screen.getByTestId("activity-sheet");
   const header = sheet.querySelector("header")!;
   const section = sheet.querySelector("[data-activity-section=steps] h3")!;
-  const groups = within(sheet).getAllByTestId("activity-step-group");
-  expect(groups.map((group) => group.getAttribute("data-state"))).toEqual(["empty", "bad"]);
-  expect(header).not.toHaveTextContent(/2 failed|실행 2건 실패/);
-  expect(section).not.toHaveTextContent(/2 failed|실행 2건 실패/);
-  expect(groups[0]).toHaveTextContent("The source had nothing for this request. It was not used in the answer.");
-  expect(groups[1]).toHaveTextContent("The source did not accept one of the request's values. It was not used in the answer.");
+  const rows = within(sheet).getAllByTestId("activity-step");
+  // The empty read stays in its own kind and says "No result"; only the refused value did not work.
+  expect(rows.map((row) => [row.getAttribute("data-trail-state"), row.closest("[data-trail-kind]")?.getAttribute("data-trail-kind")])).toEqual([["empty", "data"], ["failed", "problem"]]);
+  expect(header).not.toHaveTextContent(/2 failed|did not work|실행 2건 실패/);
+  expect(section).not.toHaveTextContent(/2 failed|did not work|실행 2건 실패/);
+  expect(rows[0]).toHaveTextContent("No result");
+  expect(rows[0]).not.toHaveTextContent("Failed");
+  expect(rows[0]!.querySelector(".chat-progress-failed-detail")).toBeNull();
+  expect(rows[1]).toHaveTextContent("The source did not accept one of the request's values. The answer does not use this.");
   await act(async () => { await i18n.changeLanguage("ko"); });
   try {
     expect(header).not.toHaveTextContent("실행 2건 실패");
     expect(section).not.toHaveTextContent("실행 2건 실패");
-    expect(groups[0]).toHaveTextContent("자료 제공처에 이 요청에 해당하는 내용이 없었습니다. 답변에 사용하지 않았습니다.");
-    expect(groups[0]).toHaveAttribute("data-state", "empty");
-    expect(groups[1]).toHaveAttribute("data-state", "bad");
+    const translated = within(sheet).getAllByTestId("activity-step");
+    expect(translated[0]).toHaveTextContent("결과 없음");
+    expect(translated[0]).toHaveAttribute("data-trail-state", "empty");
+    expect(translated[1]).toHaveAttribute("data-trail-state", "failed");
+    expect(translated[1]).toHaveTextContent("자료 제공처가 요청 값 중 하나를 받아들이지 않았습니다. 답변은 이 결과를 사용하지 않습니다.");
   } finally {
     view.unmount();
     await i18n.changeLanguage("en");
   }
 });
 
-it("selects the asked-for answer: same-kind steps collapse with a count, failures keep their reason, sources and checks open", async () => {
+it("selects the asked-for answer in Bot: steps of one kind are a group with a count, a failure explains itself, sources and checks open", async () => {
   const user = userEvent.setup();
   render(<Harness />);
   openActivity({ messageId: "a1", tab: "sources" });
   const sheet = screen.getByTestId("activity-sheet");
-  const groups = within(sheet).getAllByTestId("activity-step-group");
-  expect(groups.map((group) => group.querySelector(".activity-step-label")?.textContent)).toEqual(["Read current quote", "Read earnings estimates"]);
-  expect(groups[0]).toHaveTextContent("2");
-  expect(groups[0]).toHaveTextContent("NVDA, AMD");
-  expect(groups[0]).toHaveTextContent("0.8s");
-  expect(groups[1]).toHaveAttribute("data-state", "bad");
-  expect(groups[1]).toHaveTextContent("It ended with an error. It was not used in the answer.");
-  expect(groups[1]).toHaveTextContent("2.0s");
-  await user.click(within(groups[0]!).getByRole("button", { name: "Show each of 2" }));
-  expect(within(groups[0]!).getAllByTestId("activity-step").map((row) => row.textContent)).toEqual(["NVDA0.4s", "AMD0.4s"]);
+  const trail = sheet.querySelector<HTMLElement>("[data-activity-section=steps] [data-trail]")!;
+  // Two quotes are one closed group; the one failed read is a plain row with its cause and what it meant for the answer.
+  const group = within(trail).getByRole("button", { name: "Read 2 market data series", expanded: false });
+  expect(group).toHaveAttribute("data-activity-expand");
+  expect(group).toHaveAttribute("data-trail-group");
+  expect(within(trail).getAllByRole("button", { expanded: false })).toEqual([group]);
+  const failed = trail.querySelector<HTMLElement>("[data-trail-kind=problem] [data-testid=activity-step]")!;
+  expect(failed).toHaveAttribute("data-progress-action", "Read earnings estimates");
+  expect(failed).toHaveAttribute("data-trail-state", "failed");
+  expect(failed).toBeVisible();
+  expect(failed).toHaveTextContent("It ended with an error. The answer does not use this.");
+  // The group's rows are in the document for the native dump and hidden until it opens.
+  const quotes = () => within(trail).getAllByTestId("activity-step").filter((row) => row.getAttribute("data-progress-action") === "Read current quote");
+  expect(quotes()).toHaveLength(2);
+  for (const row of quotes()) expect(row).not.toBeVisible();
+  await user.click(group);
+  expect(group).toHaveAttribute("aria-expanded", "true");
+  for (const row of quotes()) expect(row).toBeVisible();
+  expect(quotes().map((row) => within(row).getByTestId("activity-step-target").textContent)).toEqual(["NVDA", "AMD"]);
   // The source is listed under "What it read" and named again beside the figure it backs.
   expect(within(sheet.querySelector("[data-activity-section=sources]") as HTMLElement).getByText("NVDA quote")).toBeInTheDocument();
   expect(within(sheet.querySelector("[data-activity-section=checks]") as HTMLElement).getByText("NVDA quote")).toBeInTheDocument();
@@ -265,6 +289,18 @@ it("selects the asked-for answer: same-kind steps collapse with a count, failure
   expect(earlier).toHaveAccessibleName(expect.stringContaining(question));
   await user.click(earlier);
   expect(sheet).toHaveTextContent("Searched the web");
+});
+
+it("in a research session says the steps are under the answer, and keeps checks and earlier answers", () => {
+  render(<Harness home={false} />);
+  openActivity({ messageId: "a1" });
+  const sheet = screen.getByTestId("activity-sheet");
+  expect(sheet.querySelector("[data-activity-in-thread]")).toHaveTextContent("The steps of this answer are under the answer in the chat.");
+  expect(within(sheet).queryAllByTestId("activity-step")).toEqual([]);
+  expect(sheet.querySelector("[data-trail]")).toBeNull();
+  expect(sheet.querySelector("[data-activity-section=sources]")).toBeNull();
+  expect(sheet.querySelector("[data-activity-section=checks]")).toHaveTextContent("$162.85Matches");
+  expect(within(sheet.querySelector("[data-activity-section=earlier]") as HTMLElement).getByRole("button", { name: /How is NVIDIA doing/ })).toBeVisible();
 });
 
 it("keeps what was learned and what is in use behind their tabs, with World and the chat's materials one click away", async () => {

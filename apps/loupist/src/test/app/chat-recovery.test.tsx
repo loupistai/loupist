@@ -72,7 +72,8 @@ it("keeps a delivered answer and the interrupted Memory receipt without offering
   }]);
   await openChat();
   expect(await screen.findByText("Cash flow rose.")).toBeVisible();
-  expect(screen.getByText("Not saved to Memory: Loupist quit before saving finished.")).toBeVisible();
+  expect(screen.getByText("Saving to Memory was interrupted when Loupist closed. The answer was kept.")).toBeVisible();
+  expect(screen.getByText("Ask your Loupist to save the items again.")).toBeVisible();
   expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
   expect(await responseAnnouncement("Response complete.")).toBeInTheDocument();
 });

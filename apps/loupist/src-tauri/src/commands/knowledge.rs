@@ -1,5 +1,6 @@
 pub(crate) mod as_of;
 mod chat_reads;
+pub(crate) mod entity_figures;
 mod evidence_origin;
 pub(in crate::commands) use evidence_origin::{
     project_artifact_memory, project_chat_memory, retained_web_payload, saved_source_text,
@@ -7,6 +8,7 @@ pub(in crate::commands) use evidence_origin::{
 pub(crate) mod followed;
 pub(crate) mod journal;
 pub(crate) mod lens_archive;
+pub(crate) mod lens_edit;
 pub(crate) mod memory_controls;
 pub(crate) mod memory_usage;
 pub(crate) mod method_learning;
@@ -31,6 +33,7 @@ pub(super) use selected_references::{
 };
 mod learning;
 pub(super) use learning::*;
+pub(crate) mod inspector_as_of;
 pub(crate) mod working_notes;
 use serde::{Deserialize, Serialize};
 use tauri::State;
@@ -233,6 +236,11 @@ pub struct KnowledgeLensReadRequest {
 pub struct KnowledgeLensPagesForNodeRequest {
     pub loupist_id: String,
     pub node_id: String,
+    /// The notes as they stood at the end of this day (`YYYY-MM-DD`), as the
+    /// World query's `asOf` reads World; a later day fails with `as_of_future`.
+    #[serde(default)]
+    #[cfg_attr(test, ts(optional))]
+    pub as_of: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -283,6 +291,7 @@ pub struct KnowledgeResearchSearchRequest {
     pub loupist_id: String,
     pub query: Option<String>,
     pub claim_id: Option<String>,
+    pub notes_only: Option<bool>,
 }
 
 #[derive(Debug, Serialize)]
@@ -489,11 +498,7 @@ pub fn knowledge_lens_pages_for_node(
     request: KnowledgeLensPagesForNodeRequest,
     state: State<'_, AppState>,
 ) -> Result<Vec<crate::knowledge::PageSummary>, CommandError> {
-    admit(&state, &request.loupist_id)?;
-    with_loupist_knowledge(&state, &request.loupist_id.clone(), |tx, blobs| {
-        crate::knowledge::KnowledgeWrite::bind(tx, blobs)
-            .pages_for_node(&request.loupist_id, &request.node_id)
-    })
+    inspector_as_of::lens_pages_for_node(state.inner(), request)
 }
 
 fn connection_set_status(
@@ -1334,22 +1339,6 @@ fn world_view_with_sources(
     let (_, _, byte_limit) = query.limits()?;
     for _ in 0..16 {
         let mut view = write.query_world(query.clone())?;
-        if let Some(cutoff) = as_of::Cutoff::parse(query.as_of.as_deref()) {
-            // Under an as-of cutoff a name's summary may carry later facts, and
-            // a relationship shows its status and evidence as they were then.
-            for node in &mut view.nodes {
-                node.description.clear();
-                node.aliases.clear();
-                node.properties.clear();
-            }
-            as_of::world_view_as_of(
-                write,
-                &query.loupist_id,
-                &mut view,
-                query.center_node_id.as_deref(),
-                cutoff,
-            )?;
-        }
         let spans = view
             .edges
             .iter()
@@ -1820,12 +1809,14 @@ pub(crate) fn research_search(
     admit(state, &request.loupist_id)?;
     let query = request.query.unwrap_or_default();
     let claim_id = request.claim_id.filter(|claim| !claim.trim().is_empty());
+    let notes_only = request.notes_only.unwrap_or_default();
     let page = with_loupist_knowledge(state, &request.loupist_id.clone(), |tx, blobs| {
         crate::knowledge::KnowledgeWrite::bind(tx, blobs).research_history_without_later_notes(
             &request.loupist_id,
             &query,
             claim_id.as_deref(),
             Some(40),
+            notes_only,
         )
     })?;
     let loupist_id = page.loupist_id.clone();
@@ -2379,7 +2370,7 @@ mod table_preview_tests {
 }
 
 #[cfg(feature = "e2e")]
-mod e2e_fixture;
+pub(crate) mod e2e_fixture;
 #[cfg(feature = "e2e")]
 pub(crate) use e2e_fixture::seed_e2e_knowledge_fixture;
 
@@ -2387,5 +2378,9 @@ pub(crate) use e2e_fixture::seed_e2e_knowledge_fixture;
 pub(in crate::commands) mod as_of_oracle;
 #[cfg(test)]
 mod memory_tests;
+#[cfg(test)]
+mod research_search_tests;
+#[cfg(test)]
+mod save_order_oracle;
 #[cfg(test)]
 mod selected_reference_tests;

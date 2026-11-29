@@ -139,8 +139,12 @@
 /* Ask: an accent-soft card with a message field and suggested questions. */
 .asset-ask-box { border-color: transparent; background: var(--gg-color-accent-soft); box-shadow: none; }
 .asset-ask-field { display: flex; align-items: center; gap: var(--gg-space-2); height: 40px; padding: 0 5px 0 var(--gg-space-4); border: 1px solid var(--gg-color-border-subtle); border-radius: var(--gg-radius-full); background: var(--gg-color-bg-raised); }
-.asset-ask-field:focus-within { border-color: var(--gg-color-accent-line); }
+.asset-ask-field:has(input:focus-visible) { border-color: transparent; outline: 2px solid var(--gg-color-focus); outline-offset: -2px; }
 .asset-ask-field input { flex: 1; min-width: 0; height: 100%; padding: 0; border: 0; outline: none; background: transparent; color: var(--gg-color-text-primary); font: inherit; font-size: var(--gg-text-body); }
+.asset-ask-field input:focus-visible { outline: none !important; }
+@media (forced-colors: active) {
+  .asset-ask-field:has(input:focus-visible) { outline-color: CanvasText; }
+}
 .asset-ask-field input::placeholder { color: var(--gg-color-text-tertiary); }
 .asset-ask-field button { display: grid; flex: none; place-items: center; width: 30px; height: 30px; padding: 0; border: 0; border-radius: var(--gg-radius-full); background: var(--gg-color-accent); color: var(--gg-color-text-on-accent); cursor: pointer; }
 .asset-ask-field button:hover { background: var(--gg-color-accent-hover); }

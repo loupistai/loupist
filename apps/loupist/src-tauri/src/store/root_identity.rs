@@ -7,6 +7,11 @@ use crate::domain::LoupistProfile;
 use super::{StoreError, StoreResult};
 #[cfg(unix)]
 use crate::{domain::RootFilesystemIdentity, fs::loupist_root::BoundLoupistRoot};
+#[cfg(unix)]
+use std::{
+    collections::{HashMap, HashSet},
+    sync::{Arc, Mutex},
+};
 
 #[cfg(unix)]
 fn birth_matches(
@@ -31,39 +36,87 @@ fn birth_matches(
     }
 }
 
+#[cfg(unix)]
+type FailedRemounts = Mutex<HashSet<(RootFilesystemIdentity, RootFilesystemIdentity)>>;
+
+/// Only readers of the same remounted profile wait for its recovery. Binding
+/// changes use the same gate when clearing failures or replacing the profile.
+#[cfg(unix)]
+#[derive(Default)]
+pub(super) struct RemountAttempts(Mutex<HashMap<String, Arc<FailedRemounts>>>);
+
+#[cfg(unix)]
+impl RemountAttempts {
+    pub(super) fn for_profile(&self, id: &str) -> StoreResult<Arc<FailedRemounts>> {
+        Ok(super::lock_store(&self.0)?
+            .entry(id.to_owned())
+            .or_default()
+            .clone())
+    }
+}
+
 impl SqliteStore {
     pub(super) fn recover_remounted_profile(&self, profile: LoupistProfile) -> LoupistProfile {
         #[cfg(unix)]
         if self.folder_catalog {
-            if let Some(recorded) = &profile.root_filesystem_identity {
-                if let Ok(root) =
-                    BoundLoupistRoot::open_unbound(profile.workspace_root.clone().into())
-                {
-                    let actual = root.identity().expect("Unix root identity");
-                    if actual.device != recorded.device
-                        && actual.inode == recorded.inode
-                        && birth_matches(&actual, recorded, profile.updated_at_ms)
-                    {
-                        match self.persist_remounted_profile(&profile, &root) {
-                            Ok(updated) => return updated,
-                            Err(_) => {
-                                // A concurrent reader may have completed this recovery.
-                                if let Ok(Some(current)) = self.get_loupist_recorded(&profile.id) {
-                                    if current.root_filesystem_identity.as_ref() == Some(&actual) {
-                                        return current;
-                                    }
-                                }
-                                eprintln!(
-                                    "Loupist could not verify a remounted folder for {}",
-                                    profile.id
-                                );
-                            }
-                        }
-                    }
-                }
+            if let Ok(Some(current)) = self.try_remounted_profile(&profile) {
+                return current;
             }
         }
         profile
+    }
+
+    #[cfg(unix)]
+    fn try_remounted_profile(
+        &self,
+        profile: &LoupistProfile,
+    ) -> StoreResult<Option<LoupistProfile>> {
+        let Some(recorded) = profile.root_filesystem_identity.as_ref() else {
+            return Ok(None);
+        };
+        let Ok(root) = BoundLoupistRoot::open_unbound(profile.workspace_root.clone().into()) else {
+            return Ok(None);
+        };
+        let actual = root.identity().expect("Unix root identity");
+        if actual.device == recorded.device
+            || actual.inode != recorded.inode
+            || !birth_matches(&actual, recorded, profile.updated_at_ms)
+        {
+            return Ok(None);
+        }
+
+        let attempts = self.remount_attempts.for_profile(&profile.id)?;
+        let mut failures = super::lock_store(&attempts)?;
+        let Some(current) = self.get_loupist_recorded(&profile.id)? else {
+            return Ok(None);
+        };
+        // A queued caller may have read the catalog before recovery or a
+        // reconnect changed its binding. The stale path cannot authorize a write.
+        if current.workspace_root != profile.workspace_root
+            || current.root_filesystem_identity.as_ref() != Some(recorded)
+        {
+            return Ok(Some(current));
+        }
+        if !birth_matches(&actual, recorded, current.updated_at_ms) {
+            return Ok(Some(current));
+        }
+        let key = (recorded.clone(), actual);
+        if failures.contains(&key) {
+            return Ok(Some(current));
+        }
+        match self.persist_remounted_profile(&current, &root) {
+            Ok(updated) => Ok(Some(updated)),
+            Err(_) => {
+                failures.insert(key);
+                eprintln!(
+                    "Loupist could not verify a remounted folder for {}",
+                    profile.id
+                );
+                // The identity transaction can commit even if restoring the
+                // connection's journal mode subsequently fails.
+                self.get_loupist_recorded(&profile.id)
+            }
+        }
     }
 
     #[cfg(unix)]
@@ -78,17 +131,15 @@ impl SqliteStore {
         use std::path::Path;
 
         expected.validate().map_err(invalid)?;
-        let folders = self.folders.lock().map_err(|_| StoreError::LockPoisoned)?;
-        if folders.contains_key(&expected.id) {
+        if super::lock_store(&self.folders)?.contains_key(&expected.id) {
             return Err(StoreError::Conflict("Loupist storage is already bound"));
         }
         let dir = root.path().join(".loupist");
         let data_root = BoundLoupistRoot::open_unbound(dir.clone()).map_err(invalid)?;
+        let _folder_lock = crate::app::AppInstanceLock::acquire(&dir).map_err(invalid)?;
+        // The instance lock prevents an in-process folder open while the
+        // recovery gate excludes registration changes to this profile.
         let mut database = AdmittedDatabase::open(dir.join("loupist.sqlite3"))?;
-        // This connection owns the SQLite descriptor throughout admission and
-        // commit. The folder stays main; only the catalog is attached to it.
-        crate::knowledge::validate_folder_connection(&database.connection, &dir)
-            .map_err(invalid)?;
         let local = super::loupist_profile_in(&database.connection, &expected.id)?;
         let actual_root = root.identity().expect("Unix root identity");
         if let Some(saved) = &expected.root_filesystem_identity {
@@ -114,10 +165,6 @@ impl SqliteStore {
                 "Loupist folder root creation time changed",
             ));
         }
-        #[cfg(test)]
-        run_after_admission_hook();
-        database.ensure_same_file()?;
-        let _folder_lock = crate::app::AppInstanceLock::acquire(&dir).map_err(invalid)?;
         let catalog_path = self
             .database_path()
             .ok_or(StoreError::Conflict("Loupist catalog has no path"))?;
@@ -159,6 +206,9 @@ impl SqliteStore {
         updated_local.runtime_filesystem_identity = updated.runtime_filesystem_identity.clone();
         updated_local.updated_at_ms = local.updated_at_ms.saturating_add(1);
 
+        #[cfg(test)]
+        run_after_admission_hook();
+        database.ensure_same_file()?;
         let catalog = self.lock()?;
         // Both on-disk databases need rollback journals for SQLite's atomic
         // super-journal commit. The catalog mutex excludes its other callers.
@@ -193,8 +243,9 @@ impl SqliteStore {
                 let transaction = database
                     .connection
                     .transaction_with_behavior(TransactionBehavior::Deferred)?;
-                crate::knowledge::validate_folder_connection(&transaction, &dir)
-                    .map_err(invalid)?;
+                // Check schema compatibility once in the retained snapshot.
+                // Legacy folders dry-run their upgrade on only one copy.
+                crate::knowledge::admit_folder_schema(&transaction).map_err(invalid)?;
                 let saved: String = transaction.query_row(
                     "SELECT data_json FROM main.loupist_profiles",
                     [],
@@ -219,7 +270,12 @@ impl SqliteStore {
                         ));
                     }
                 }
-                crate::knowledge::validate_folder_rows(&transaction, &dir).map_err(invalid)?;
+                crate::knowledge::validate_remounted_folder(&transaction, &dir).map_err(invalid)?;
+                if super::loupist_profile_in(&transaction, &expected.id)? != updated_local {
+                    return Err(StoreError::Conflict(
+                        "Loupist folder changed its profile during recovery",
+                    ));
+                }
                 profile_workspace(&updated).map_err(invalid)?;
                 let reopened_data = BoundLoupistRoot::open_unbound(dir.clone()).map_err(invalid)?;
                 if reopened_data.identity() != data_root.identity() {

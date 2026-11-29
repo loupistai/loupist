@@ -171,6 +171,7 @@ PYTHON_SANDBOX_TESTS = ("python_run::tests::",)
 
 def rust_plan(install=False):
     skipped = " ".join(f"--skip {name}" for name in PYTHON_SANDBOX_TESTS)
+    eval_lib = "test --locked --features eval-harness --lib"
     steps = [
         embed_assets_step("embed-assets-verify", "--verify"),
         step("format", cargo("fmt -- --check")),
@@ -183,16 +184,12 @@ def rust_plan(install=False):
             ),
         ),
         step("tests", cargo(f"test --locked --all-targets -- {skipped}")),
-        step(
-            "headless-eval-contracts",
-            cargo("test --locked --features eval-harness --lib eval_harness::"),
-        ),
+        # A cold build and the macOS eval suite each need their own step timeout.
+        step("headless-eval-build", cargo(f"{eval_lib} --no-run")),
+        step("headless-eval-contracts", cargo(f"{eval_lib} eval_harness::")),
         step(
             "python-sandbox-tests",
-            cargo(
-                "test --locked --features eval-harness --lib -- "
-                + " ".join(PYTHON_SANDBOX_TESTS)
-            ),
+            cargo(f"{eval_lib} -- " + " ".join(PYTHON_SANDBOX_TESTS)),
         ),
         python_runtime_step("python-runtime-verify", "--verify"),
     ]

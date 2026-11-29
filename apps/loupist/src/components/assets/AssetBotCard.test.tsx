@@ -1,4 +1,5 @@
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import i18n from "@/i18n";
 import { expect, it, vi } from "vitest";
 import { MockLoupistBridge } from "../../bridge/mockBridge";
 import type { PresetCommand } from "../../contracts/generated";
@@ -6,15 +7,19 @@ import { OpenProvider } from "../navigation/Open";
 import { AssetBotCard } from "./AssetBotCard";
 import type { ScheduledTaskListItem } from "@/types";
 
-it("says a trigger preset runs no model until the check is met, and a model-run preset keeps its charge line", () => {
-  const bridge = new MockLoupistBridge({ delay_ms: 0 });
-  render(<AssetBotCard bridge={bridge} loupistId="loupist-quality" assetId="asset-test" hasLines />);
-  expect(screen.getByText("Checks may incur AI charges.")).toBeVisible();
-  expect(screen.getAllByText("No model runs until the check is met.")).toHaveLength(2);
-  expect(screen.getByRole("switch", { name: "Price moves" })).toBeVisible();
-  expect(screen.getByRole("switch", { name: "Fact changes" })).toBeVisible();
-  const fact = screen.getByRole("switch", { name: "Fact changes" }).closest(".asset-bot-watch")!;
-  expect(fact).toHaveTextContent("No model runs until the check is met.");
+it.each([
+  ["en", "Price moves", "Runs when the check matches.", "Checks may incur AI charges."],
+  ["ko", "가격 변동", "조건에 맞으면 실행합니다.", "AI 요금"],
+])("shows the watch condition and omits the routine charge note in %s", async (language, label, condition, oldNotice) => {
+  const original = i18n.language;
+  await i18n.changeLanguage(language);
+  try {
+    const bridge = new MockLoupistBridge({ delay_ms: 0 });
+    render(<AssetBotCard bridge={bridge} loupistId="loupist-quality" assetId="asset-test" hasLines />);
+    expect(screen.getByRole("switch", { name: label })).toBeVisible();
+    expect(screen.getAllByText(condition)).toHaveLength(2);
+    expect(screen.queryByText(oldNotice, { exact: false })).toBeNull();
+  } finally { await i18n.changeLanguage(original); }
 });
 
 it("starts the filings preset for this asset and reflects the host's saved status", async () => {
@@ -37,7 +42,7 @@ it("starts the filings preset for this asset and reflects the host's saved statu
 });
 
 it.each([
-  { state: "off", task: null, line: "Learns about Northwind each weekday before your briefing, on your AI account." },
+  { state: "off", task: null, line: "Learns about Northwind each weekday before your briefing." },
   { state: "on", task: { status: "active", latest_run: { status: "succeeded", summary: "Filing landed." } }, line: "Filing landed." },
   { state: "running", task: { status: "active", latest_run: { status: "running", summary: "" } }, line: "Running…" },
   { state: "waiting", task: { status: "active", hold: { reason: "allowance" }, latest_run: { status: "succeeded", summary: "Earlier" } }, line: "Waiting for tomorrow's allowance" },

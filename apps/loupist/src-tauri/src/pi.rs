@@ -358,6 +358,8 @@ impl PiLaunchConfig {
         }
         #[cfg(feature = "e2e")]
         env.insert("LOUPIST_E2E_CHAT_DIAGNOSTICS".into(), "1".into());
+        #[cfg(feature = "eval-harness")]
+        env.insert("LOUPIST_EVAL_NATIVE_READ_ERRORS".into(), "1".into());
         env
     }
 }
@@ -578,7 +580,7 @@ fn e2e_provider_failure_category(message: &str) -> &'static str {
         | ProviderFailure::RateLimited => "rate_limit",
         ProviderFailure::PlanNotEligible | ProviderFailure::NeedsReconnect => "auth_rejected",
         ProviderFailure::ModelGone => "model_unsupported",
-        ProviderFailure::Network => "transport",
+        ProviderFailure::Network | ProviderFailure::Timeout => "transport",
         ProviderFailure::Unavailable => "provider_unavailable",
         ProviderFailure::ContextTooLong => "context_too_long",
         ProviderFailure::Other => "unknown",

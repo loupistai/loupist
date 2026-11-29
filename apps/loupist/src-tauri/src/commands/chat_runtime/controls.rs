@@ -34,6 +34,7 @@ fn append_control_message(
     let message_id = new_id("message");
     let mut chat = expected.clone();
     chat.messages.push(ChatMessage {
+        deep: None,
         tool_refusals: Vec::new(),
         performance: None,
         feedback: None,

@@ -1,4 +1,5 @@
 use super::*;
+use std::time::SystemTime;
 
 fn directory() -> tempfile::TempDir {
     tempfile::tempdir().unwrap()
@@ -305,6 +306,7 @@ fn invalid_file_reports_location_and_blocks_execution_without_clobbering() {
     ] {
         write(project.path(), invalid);
         let snapshot = read_scope(global.path(), Some(project.path()), scope()).unwrap();
+        assert_eq!(snapshot.revision, digest(invalid.as_bytes()));
         assert!(snapshot.explicit.is_none(), "{invalid}");
         assert_eq!(snapshot.diagnostics.len(), 1, "{invalid}");
         assert!(snapshot.diagnostics[0].line.is_some(), "{invalid}");
@@ -326,6 +328,12 @@ fn invalid_file_reports_location_and_blocks_execution_without_clobbering() {
             invalid
         );
     }
+    let repaired = "[pi.retry]\nmax_retries = 2\n";
+    write(project.path(), repaired);
+    let snapshot = read_scope(global.path(), Some(project.path()), scope()).unwrap();
+    assert_eq!(snapshot.revision, digest(repaired.as_bytes()));
+    assert!(snapshot.diagnostics.is_empty());
+    assert_eq!(snapshot.effective.pi.retry.max_retries, 2);
 }
 
 #[test]
@@ -708,6 +716,91 @@ fn chat_memory_defaults_inherit_and_do_not_require_read_permission_to_save() {
 }
 
 #[test]
+fn deep_research_minutes_default_to_thirty_inherit_and_accept_only_the_offered_limits() {
+    let global = directory();
+    let project = directory();
+    let initial = read_scope(global.path(), None, ConfigScope::Global).unwrap();
+    assert_eq!(initial.effective.chat.deep_research_minutes, 30);
+    update(
+        global.path(),
+        None,
+        ConfigScope::Global,
+        patch("[chat]\ndeep_research_minutes = 60"),
+        vec![],
+    );
+    update(
+        global.path(),
+        Some(project.path()),
+        scope(),
+        patch("[chat]\ndeep_research_minutes = 15"),
+        vec![],
+    );
+    let result = read_scope(global.path(), Some(project.path()), scope()).unwrap();
+    assert_eq!(result.effective.chat.deep_research_minutes, 15);
+    assert_eq!(result.sources["chat.deep_research_minutes"], "project");
+    update(
+        global.path(),
+        Some(project.path()),
+        scope(),
+        ConfigDocument::default(),
+        vec![vec!["chat".into(), "deep_research_minutes".into()]],
+    );
+    let result = read_scope(global.path(), Some(project.path()), scope()).unwrap();
+    assert_eq!(result.effective.chat.deep_research_minutes, 60);
+    assert_eq!(result.sources["chat.deep_research_minutes"], "global");
+    for minutes in [0, 10, 45, 90] {
+        let config = patch(&format!("[chat]\ndeep_research_minutes = {minutes}"));
+        assert!(validate(&config, &scope()).is_err(), "{minutes} minutes");
+    }
+}
+
+#[test]
+fn unsupported_research_minutes_in_toml_resolve_to_thirty() {
+    let global = directory();
+    let project = directory();
+    write(global.path(), "[chat]\ndeep_research_minutes = 60\n");
+    write(
+        project.path(),
+        "[chat]\ndeep_research_minutes = 45\nuse_memory = false\n",
+    );
+    let config = read_scope(global.path(), Some(project.path()), scope()).unwrap();
+    assert_eq!(config.effective.chat.deep_research_minutes, 30);
+    assert_eq!(config.sources["chat.deep_research_minutes"], "project");
+    assert!(!config.effective.chat.use_memory);
+    assert!(config.diagnostics.is_empty());
+
+    write(
+        project.path(),
+        "[chat]\ndeep_research_minutes = -1\nuse_memory = false\n",
+    );
+    let config = read_scope(global.path(), Some(project.path()), scope()).unwrap();
+    assert_eq!(config.effective.chat.deep_research_minutes, 30);
+    assert!(config.diagnostics.is_empty());
+
+    write(
+        project.path(),
+        "[chat]\ndeep_research_minutes = 'custom'\nuse_memory = false\n",
+    );
+    let config = read_scope(global.path(), Some(project.path()), scope()).unwrap();
+    assert_eq!(config.effective.chat.deep_research_minutes, 30);
+    assert!(config.diagnostics.is_empty());
+
+    // An unrelated settings save should still work and preserve hand-edited TOML.
+    let changed = update(
+        global.path(),
+        Some(project.path()),
+        scope(),
+        patch("[chat]\nuse_memory = true"),
+        vec![],
+    );
+    assert!(changed.effective.chat.use_memory);
+    assert_eq!(changed.effective.chat.deep_research_minutes, 30);
+    assert!(std::fs::read_to_string(project.path().join(FILE_NAME))
+        .unwrap()
+        .contains("= 'custom'"));
+}
+
+#[test]
 fn appearance_language_is_global_only_validated_and_unsets_to_system() {
     let global = directory();
     let initial = read_scope(global.path(), None, ConfigScope::Global).unwrap();
@@ -871,7 +964,6 @@ fn cached_configuration_refreshes_on_external_write_replacement_and_removal() {
         .set_times(std::fs::FileTimes::new().set_modified(at + std::time::Duration::from_secs(1)))
         .unwrap();
     assert!(resolve(root.path(), None).unwrap().chat.use_memory);
-    // Same mtime and byte count, different inode: do not reuse the old parse.
     let replacement = root.path().join("replacement");
     std::fs::write(&replacement, "[chat]\nuse_memory = false\n").unwrap();
     File::options()
@@ -883,7 +975,13 @@ fn cached_configuration_refreshes_on_external_write_replacement_and_removal() {
     std::fs::rename(replacement, &path).unwrap();
     assert!(!resolve(root.path(), None).unwrap().chat.use_memory);
     std::fs::remove_file(&path).unwrap();
-    assert!(resolve(root.path(), None).unwrap().chat.use_memory);
+    let missing = read_scope(root.path(), None, ConfigScope::Global).unwrap();
+    assert!(missing.effective.chat.use_memory);
+    assert_eq!(missing.revision, "missing");
+    write(root.path(), "");
+    let empty = read_scope(root.path(), None, ConfigScope::Global).unwrap();
+    assert!(empty.diagnostics.is_empty());
+    assert_eq!(empty.revision, digest(b""));
 }
 
 #[test]

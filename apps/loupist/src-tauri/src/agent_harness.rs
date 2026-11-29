@@ -33,6 +33,8 @@ pub const FUND_COMPARE_SKILL_ID: &str = "fund-compare";
 pub const WHY_IT_MOVED_SKILL_ID: &str = "why-it-moved";
 pub const TRIGGERS_SKILL_ID: &str = "triggers";
 pub const GOAL_MATH_SKILL_ID: &str = "goal-math";
+/// Selecting this Skill makes the reply a deep research reply with a time budget.
+pub const DEEP_RESEARCH_SKILL_ID: &str = "deep-research";
 
 pub const PDF_SKILL_ID: &str = "pdf";
 pub const DOCUMENTS_SKILL_ID: &str = "word-documents";

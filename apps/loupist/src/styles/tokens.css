@@ -172,12 +172,17 @@
   --gg-motion-fast: 120ms;
   --gg-motion-normal: 180ms;
   --gg-motion-slow: 280ms;
-  /* The in-progress reply (docs/ui/chat-answer.md#motion): one word or block, the colour or card settling, controls arriving together, one sheen cycle. */
+  /* The running reply (docs/ui/chat-answer.md#quality-bar; mirrored for scripts in src/chat/motion.ts): one word or block,
+     a glide or a card settling, controls arriving together, the new line waiting for the old, the least time a live label
+     stays, a finished step's label before Thinking, one breath of the live label. */
   --gg-motion-word: 220ms;
   --gg-motion-word-stagger: 20ms;
   --gg-motion-settle: 240ms;
   --gg-motion-stagger: 30ms;
-  --gg-motion-sheen: 2400ms;
+  --gg-motion-tick-delay: 60ms;
+  --gg-motion-dwell: 600ms;
+  --gg-motion-hold: 800ms;
+  --gg-motion-breath: 2400ms;
   --gg-motion-map-enter: 600ms;
   --gg-motion-map-stagger: 40ms;
   --gg-ease-out: cubic-bezier(0.2, 0, 0, 1);
@@ -435,7 +440,8 @@ button:disabled { cursor: not-allowed; opacity: 0.48; }
     --gg-motion-word-stagger: 0ms;
     --gg-motion-settle: 0ms;
     --gg-motion-stagger: 0ms;
-    --gg-motion-sheen: 0ms;
+    --gg-motion-tick-delay: 0ms;
+    --gg-motion-breath: 0ms;
     --gg-motion-map-enter: 0ms;
     --gg-motion-map-stagger: 0ms;
   }

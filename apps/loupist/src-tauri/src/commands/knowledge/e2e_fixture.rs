@@ -186,6 +186,7 @@ pub(crate) fn seed_e2e_knowledge_fixture(state: &AppState) -> Result<(), Command
     let message =
         |id: &str, role, created_at_ms| -> Result<crate::domain::ChatMessage, CommandError> {
             Ok(crate::domain::ChatMessage {
+                deep: None,
                 tool_refusals: Vec::new(),
                 performance: None,
                 feedback: None,
@@ -338,7 +339,32 @@ pub(crate) fn seed_e2e_knowledge_fixture(state: &AppState) -> Result<(), Command
         })
         .map_err(|error| CommandError::internal(error.to_string()))?;
     seed_handoff_fixture(state, &loupist_id)?;
+    seed_launch_scenarios(state, &loupist_id)?;
     if persistence {
+        use crate::domain::{ChatMessageStatus, ChatRole};
+
+        state
+            .store
+            .create_chat(&crate::domain::ChatSession {
+                id: "chat-offline-retry".into(),
+                pi_session_id: "123e4567-e89b-42d3-a456-426614174011".into(),
+                title: "Offline retry fixture".into(),
+                messages: vec![
+                    crate::domain::ChatMessage {
+                        content: "Compare the two reported margins.".into(),
+                        ..message("offline-retry-question", ChatRole::User, 6)?
+                    },
+                    crate::domain::ChatMessage {
+                        content: "The reported gross margin rose.".into(),
+                        status: ChatMessageStatus::Aborted,
+                        ..message("offline-retry-answer", ChatRole::Assistant, 7)?
+                    },
+                ],
+                created_at_ms: 6,
+                updated_at_ms: 7,
+                ..original
+            })
+            .map_err(crate::commands::map_store)?;
         seed_persistence_usage(&state.store, &loupist_id, now_ms())
             .map_err(crate::commands::map_store)?;
     }
@@ -502,6 +528,13 @@ fn seed_handoff_fixture(state: &AppState, loupist_id: &str) -> Result<(), Comman
         learning.name = "Fixture learning model".into();
         learning.model = "loupist-e2e-release-learning".into();
         models.push(learning);
+    }
+    if crate::commands::handoff_fixture::native_chat() {
+        let mut chat = models[0].clone();
+        chat.id = crate::commands::handoff_fixture::CHAT_MODEL_PROFILE.into();
+        chat.name = "Fixture chat model".into();
+        chat.model = "loupist-e2e-native-chat".into();
+        models.push(chat);
     }
     state.replace_provider_models("openai", models)?;
     let home = ensure_home_thread(state, loupist_id)?;
@@ -1197,4 +1230,817 @@ fn fixture_claims(span_id: &str) -> Vec<crate::knowledge::GraphClaim> {
     }];
     claims.extend([ended, ending, high, low]);
     claims
+}
+
+/// The e2e fixture's clock. A scenario seeded after launch dates everything it
+/// writes from this one reading, and returns it, so a native case compares the
+/// host's dates instead of computing its own (`e2e/README.md`, Writing a case).
+#[derive(Debug, Clone, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct FixtureClock {
+    now_ms: i64,
+    /// The local calendar day the host's checks and replays use, `YYYY-MM-DD`.
+    today: String,
+}
+
+fn fixture_clock() -> FixtureClock {
+    let now_ms = now_ms();
+    let today = crate::local_time::date_at_ms(now_ms)
+        .unwrap_or_else(crate::local_time::today)
+        .format("%Y-%m-%d")
+        .to_string();
+    FixtureClock { now_ms, today }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub(crate) enum FixtureSeed {
+    /// A Source published today ends a fact the knowledge fixture's World holds
+    /// about a followed asset, as a World job would record it.
+    EndedFact,
+    /// A Source in Portuguese whose World job finished and left out two facts
+    /// whose amounts are off by a magnitude from the passage.
+    DroppedFigures,
+    /// Twelve structured reporting periods, the latest published today.
+    EntityFigures,
+}
+
+#[derive(Debug, serde::Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub(crate) struct FixtureRequest {
+    loupist_id: String,
+    #[serde(default)]
+    seed: Option<FixtureSeed>,
+}
+
+/// e2e builds only: what a native case seeds after launch, and what it reads
+/// back that no screen shows. Without `seed` it only reads. It always returns
+/// the fixture clock, the scenarios seeded at launch, and the desktop
+/// notification queue, which an e2e build never hands to the operating system.
+#[tauri::command(async)]
+pub(crate) fn e2e_fixture(
+    request: FixtureRequest,
+    state: tauri::State<'_, AppState>,
+) -> Result<serde_json::Value, CommandError> {
+    fixture_report(&state, request)
+}
+
+/// Scenarios seeded with the knowledge fixture at launch, before the window first
+/// reads the Loupist, with what each returned.
+static LAUNCH_SEEDED: std::sync::Mutex<Vec<serde_json::Value>> = std::sync::Mutex::new(Vec::new());
+
+/// `LOUPIST_E2E_SCENARIOS`: comma-separated [`FixtureSeed`] names a case seeds at
+/// launch, for state the window only reads when it opens (World's Library).
+fn seed_launch_scenarios(state: &AppState, loupist_id: &str) -> Result<(), CommandError> {
+    let Ok(names) = std::env::var("LOUPIST_E2E_SCENARIOS") else {
+        return Ok(());
+    };
+    let clock = fixture_clock();
+    for name in names
+        .split(',')
+        .map(str::trim)
+        .filter(|name| !name.is_empty())
+    {
+        let seed: FixtureSeed = serde_json::from_value(serde_json::Value::String(name.into()))
+            .map_err(|_| CommandError::invalid(format!("unknown e2e scenario {name}")))?;
+        let seeded = seed_scenario(state, loupist_id, seed, &clock)?;
+        LAUNCH_SEEDED
+            .lock()
+            .map_err(|_| CommandError::internal("the e2e scenario record is poisoned"))?
+            .push(serde_json::json!({"seed": name, "clock": clock, "seeded": seeded}));
+    }
+    Ok(())
+}
+
+fn seed_scenario(
+    state: &AppState,
+    loupist_id: &str,
+    seed: FixtureSeed,
+    clock: &FixtureClock,
+) -> Result<serde_json::Value, CommandError> {
+    match seed {
+        FixtureSeed::EndedFact => publish_ended_fact(state, loupist_id, clock),
+        FixtureSeed::DroppedFigures => publish_dropped_figures(state, loupist_id, clock),
+        FixtureSeed::EntityFigures => publish_entity_figures(state, loupist_id, clock),
+    }
+}
+
+fn fixture_report(
+    state: &AppState,
+    request: FixtureRequest,
+) -> Result<serde_json::Value, CommandError> {
+    let clock = fixture_clock();
+    let seeded = request
+        .seed
+        .map(|seed| seed_scenario(state, &request.loupist_id, seed, &clock))
+        .transpose()?;
+    let notifications = state
+        .store
+        .desktop_notification_queue()
+        .map_err(crate::commands::map_store)?;
+    let launch = LAUNCH_SEEDED
+        .lock()
+        .map_err(|_| CommandError::internal("the e2e scenario record is poisoned"))?
+        .clone();
+    Ok(serde_json::json!({
+        "clock": clock,
+        "seeded": seeded,
+        "launch": launch,
+        "notifications": notifications,
+    }))
+}
+
+const ENDED_FACT_SOURCE: &str = "Lamppost Test Works supply notice";
+const ENDED_FACT_CLAIM: &str = "fixture-check-supply";
+const ENDED_FACT_BY: &str = "fixture-check-ending";
+
+fn publish_ended_fact(
+    state: &AppState,
+    loupist_id: &str,
+    clock: &FixtureClock,
+) -> Result<serde_json::Value, CommandError> {
+    use crate::knowledge::world_episodes::{
+        EndBasis, EpisodeChanges, EpisodeEnd, EpisodeModel, ReferenceBasis, WorldEpisode,
+    };
+    use crate::knowledge::{
+        Authorship, DependencyRole, EvidenceRevision, RepresentationRole, RetainMaterial,
+        RetainNewSource, SealWorld, TimePoint, TimePrecision, WorldSnapshotBody,
+    };
+
+    let supplied = "Lamppost Test Works supplied the battery plant.";
+    let text = format!(
+        "Lamppost Test Works ended its battery plant supply agreement on {}.",
+        clock.today
+    );
+    let day = TimePoint {
+        precision: TimePrecision::Date,
+        value: Some(clock.today.clone()),
+        approximate: false,
+    };
+    with_loupist_knowledge(state, loupist_id, |tx, blobs| {
+        let write = crate::knowledge::KnowledgeWrite::bind(tx, blobs);
+        let world = write
+            .list_records(loupist_id)?
+            .into_iter()
+            .find(|record| record.kind == RecordKind::World)
+            .ok_or(crate::knowledge::KnowledgeError::NotFound)?;
+        let head_id = world
+            .revision_id
+            .clone()
+            .ok_or(crate::knowledge::KnowledgeError::NotFound)?;
+        let head = write.get_revision(loupist_id, &head_id)?;
+        let mut body: WorldSnapshotBody = serde_json::from_value(head.payload)?;
+        if body.claims.iter().any(|claim| claim.id == ENDED_FACT_CLAIM) {
+            return Err(crate::knowledge::KnowledgeError::Invalid(
+                "the ended fact is already seeded",
+            ));
+        }
+        let bytes = text.clone().into_bytes();
+        let end = bytes.len() as u64;
+        let source = write.retain_new_source(RetainNewSource {
+            origin: None,
+            loupist_id: loupist_id.into(),
+            at_ms: clock.now_ms,
+            title: ENDED_FACT_SOURCE.into(),
+            source_class: crate::knowledge::SourceClass::UserStatement,
+            origin_locator: "fixture:check-notice".into(),
+            provider_identity: "eval-fixture".into(),
+            authorship: Authorship::User,
+            coverage: Coverage::IncludedFull,
+            origin_chat_id: None,
+            request_ref: None,
+            declared_digest: None,
+            publication_time: Some(day.clone()),
+            material: Some(RetainMaterial {
+                media_type: "text/plain".into(),
+                role: RepresentationRole::Original,
+                document_id: "fixture-check-notice".into(),
+                parser_version: None,
+                parent_representation_id: None,
+                input_span_ids: Vec::new(),
+                selector: crate::knowledge::Selector::ByteRange { start: 0, end },
+                context_note: "Exact fixture notice".into(),
+                bytes,
+            }),
+        })?;
+        let span_id = source
+            .span_id
+            .clone()
+            .ok_or(crate::knowledge::KnowledgeError::NotFound)?;
+        let mut ended = fixture_claim(ENDED_FACT_CLAIM, supplied, "SUPPLIED", &span_id);
+        ended.recorded_at_ms = Some(clock.now_ms);
+        ended.invalid_at = Some(day.clone());
+        ended.qualifiers = vec![
+            crate::knowledge::Qualifier {
+                key: crate::knowledge::END_BASIS.into(),
+                value: "stated".into(),
+            },
+            crate::knowledge::Qualifier {
+                key: crate::knowledge::SUPERSEDED_BY_CLAIM.into(),
+                value: ENDED_FACT_BY.into(),
+            },
+        ];
+        let mut ending = fixture_claim(
+            ENDED_FACT_BY,
+            "Lamppost Test Works ended its battery plant supply agreement.",
+            "ENDED",
+            &span_id,
+        );
+        ending.recorded_at_ms = Some(clock.now_ms);
+        body.claims.extend([ended, ending]);
+        let mut dependencies = head.dependencies;
+        dependencies.push(EvidenceRevision {
+            record_id: source.record_id.clone(),
+            revision_digest: source.revision_digest.clone(),
+            role: DependencyRole::WorldSource,
+        });
+        let sealed = write.seal_world(SealWorld {
+            loupist_id: loupist_id.into(),
+            record_id: world.record_id.clone(),
+            expected_revision_id: Some(head_id.clone()),
+            at_ms: clock.now_ms,
+            nodes: body.nodes,
+            claims: body.claims,
+            annotations: body.annotations,
+            dependencies,
+        })?;
+        write.insert_world_episode(&WorldEpisode {
+            episode_id: "fixture-check-ended".into(),
+            loupist_id: loupist_id.into(),
+            world_record_id: world.record_id,
+            job_id: "job-fixture-check-ended".into(),
+            sealed_revision_id: sealed.revision_id,
+            previous_revision_id: Some(head_id),
+            source_record_id: source.record_id.clone(),
+            source_revision_id: source.revision_id.clone(),
+            span_id,
+            chunk_index: Some(0),
+            chunk_count: Some(1),
+            char_start: Some(0),
+            char_end: Some(text.chars().count() as u32),
+            reference_time: Some(clock.today.clone()),
+            reference_basis: Some(ReferenceBasis::Published),
+            publication_time: Some(day.clone()),
+            model: Some(EpisodeModel {
+                model_profile: "fixture".into(),
+                thinking_level: "low".into(),
+            }),
+            changes: EpisodeChanges {
+                created: vec![ENDED_FACT_BY.into()],
+                ended: vec![EpisodeEnd {
+                    claim: ENDED_FACT_CLAIM.into(),
+                    by: Some(ENDED_FACT_BY.into()),
+                    end: day,
+                    basis: EndBasis::Stated,
+                }],
+                ..EpisodeChanges::default()
+            },
+            backfilled: false,
+            created_at_ms: clock.now_ms,
+        })?;
+        Ok(serde_json::json!({
+            "sourceRecordId": source.record_id,
+            "sourceTitle": ENDED_FACT_SOURCE,
+            "statement": supplied,
+            "passage": text,
+            "publishedOn": clock.today,
+        }))
+    })
+}
+
+const DROPPED_SOURCE: &str = "Serra Azul Têxteis 2025 results";
+
+fn publish_dropped_figures(
+    state: &AppState,
+    loupist_id: &str,
+    clock: &FixtureClock,
+) -> Result<serde_json::Value, CommandError> {
+    use crate::knowledge::{
+        AddToWorld, Authorship, DroppedFigure, RepresentationRole, RetainMaterial, RetainNewSource,
+        TimePoint, TimePrecision,
+    };
+
+    let passage = "A Serra Azul Têxteis registrou receita líquida de R$ 1.234 milhões em 2025 \
+                   e lucro operacional de R$ 98 milhões.";
+    let left_out = [
+        (
+            "Serra Azul Têxteis reported 2025 net revenue of BRL 12.34 billion.",
+            "BRL 12.34 billion",
+        ),
+        (
+            "Serra Azul Têxteis reported 2025 operating profit of BRL 9.8 billion.",
+            "BRL 9.8 billion",
+        ),
+    ];
+    with_loupist_knowledge(state, loupist_id, |tx, blobs| {
+        let write = crate::knowledge::KnowledgeWrite::bind(tx, blobs);
+        let world = write
+            .list_records(loupist_id)?
+            .into_iter()
+            .find(|record| record.kind == RecordKind::World)
+            .ok_or(crate::knowledge::KnowledgeError::NotFound)?;
+        let bytes = passage.as_bytes().to_vec();
+        let end = bytes.len() as u64;
+        let source = write.retain_new_source(RetainNewSource {
+            origin: None,
+            loupist_id: loupist_id.into(),
+            at_ms: clock.now_ms,
+            title: DROPPED_SOURCE.into(),
+            source_class: crate::knowledge::SourceClass::UserStatement,
+            origin_locator: "fixture:dropped-figures".into(),
+            provider_identity: "eval-fixture".into(),
+            authorship: Authorship::User,
+            coverage: Coverage::IncludedFull,
+            origin_chat_id: None,
+            request_ref: None,
+            declared_digest: None,
+            publication_time: Some(TimePoint {
+                precision: TimePrecision::Date,
+                value: Some(clock.today.clone()),
+                approximate: false,
+            }),
+            material: Some(RetainMaterial {
+                media_type: "text/plain".into(),
+                role: RepresentationRole::Original,
+                document_id: "fixture-dropped-figures".into(),
+                parser_version: None,
+                parent_representation_id: None,
+                input_span_ids: Vec::new(),
+                selector: crate::knowledge::Selector::ByteRange { start: 0, end },
+                context_note: "Exact fixture results".into(),
+                bytes,
+            }),
+        })?;
+        let job = crate::knowledge::e2e_finished_with_dropped_figures(
+            tx,
+            blobs,
+            AddToWorld {
+                loupist_id: loupist_id.into(),
+                world_record_id: world.record_id,
+                world_revision_id: world
+                    .revision_id
+                    .ok_or(crate::knowledge::KnowledgeError::NotFound)?,
+                source_record_id: source.record_id.clone(),
+                source_revision_id: source.revision_id.clone(),
+                span_id: source
+                    .span_id
+                    .ok_or(crate::knowledge::KnowledgeError::NotFound)?,
+                at_ms: clock.now_ms,
+                binding_role: "extracted_from".into(),
+            },
+            left_out
+                .iter()
+                .map(|(proposition, stated)| DroppedFigure {
+                    proposition: (*proposition).into(),
+                    stated: (*stated).into(),
+                    passage: None,
+                })
+                .collect(),
+        )?;
+        Ok(serde_json::json!({
+            "sourceRecordId": source.record_id,
+            "sourceTitle": DROPPED_SOURCE,
+            "jobId": job.job_id,
+            "passage": passage,
+            "leftOut": left_out
+                .iter()
+                .map(|(proposition, stated)| serde_json::json!({"proposition": proposition, "stated": stated}))
+                .collect::<Vec<_>>(),
+        }))
+    })
+}
+
+fn publish_entity_figures(
+    state: &AppState,
+    loupist_id: &str,
+    clock: &FixtureClock,
+) -> Result<serde_json::Value, CommandError> {
+    use crate::knowledge::assets;
+    use crate::knowledge::lens_page::{
+        AnchorInput, FilingOrigin, LensOp, PageDelta, PageKind, PageTarget,
+    };
+    use crate::knowledge::world_figures::{Basis, Figure, FigureUnit, PeriodKind, Scope, FIGURE};
+    use crate::knowledge::{
+        Authorship, DependencyRole, EvidenceFigure, EvidenceRevision, RepresentationRole,
+        RetainMaterial, RetainNewSource, SealWorld, TimePoint, TimePrecision, WorldSnapshotBody,
+    };
+
+    let today =
+        chrono::NaiveDate::parse_from_str(&clock.today, "%Y-%m-%d").map_err(map_internal)?;
+    let earlier = today - chrono::Days::new(1);
+    let earlier_ms = clock.now_ms - 86_400_000;
+    let asset = state
+        .store
+        .seed_followed_listing(loupist_id, "LMPST", "US", Some("Lamppost Test Works"))
+        .map_err(crate::commands::map_store)?;
+    let node_id = "fixture-lamp";
+    with_loupist_knowledge(state, loupist_id, |tx, blobs| {
+        let write = crate::knowledge::KnowledgeWrite::bind(tx, blobs);
+        let world = write
+            .list_records(loupist_id)?
+            .into_iter()
+            .find(|record| record.kind == RecordKind::World)
+            .ok_or(KnowledgeError::NotFound)?;
+        let head_id = world.revision_id.ok_or(KnowledgeError::NotFound)?;
+        let head = write.get_revision(loupist_id, &head_id)?;
+        let mut body: WorldSnapshotBody = serde_json::from_value(head.payload)?;
+        let mut dependencies = head.dependencies;
+        let mut cases = Vec::new();
+        for offset in (0..12).rev() {
+            let period = (today - chrono::Days::new(offset)).to_string();
+            let day = TimePoint {
+                precision: TimePrecision::Date,
+                value: Some(period.clone()),
+                approximate: false,
+            };
+            let value = 24 - offset;
+            let claim_id = format!("fixture-figure-{value}");
+            let proposition =
+                format!("Lamppost Test Works recorded {value}% utilization on {period}.");
+            let passage = if offset == 11 {
+                format!("Lamppost Test Works reported utilization on {period}.")
+            } else {
+                proposition.clone()
+            };
+            let recorded_at = clock.now_ms - offset as i64 * 86_400_000;
+            let source = write.retain_new_source(RetainNewSource {
+                origin: None,
+                loupist_id: loupist_id.into(),
+                at_ms: recorded_at,
+                title: format!("Lamppost utilization {period}"),
+                source_class: crate::knowledge::SourceClass::UserStatement,
+                origin_locator: format!("fixture:figures:{period}"),
+                provider_identity: "eval-fixture".into(),
+                authorship: Authorship::User,
+                coverage: Coverage::IncludedFull,
+                origin_chat_id: None,
+                request_ref: None,
+                declared_digest: None,
+                publication_time: Some(day.clone()),
+                material: Some(RetainMaterial {
+                    media_type: "text/plain".into(),
+                    role: RepresentationRole::Original,
+                    document_id: format!("fixture-figures-{period}"),
+                    parser_version: None,
+                    parent_representation_id: None,
+                    input_span_ids: Vec::new(),
+                    selector: crate::knowledge::Selector::ByteRange {
+                        start: 0,
+                        end: passage.len() as u64,
+                    },
+                    context_note: "Exact fixture passage".into(),
+                    bytes: passage.as_bytes().to_vec(),
+                }),
+            })?;
+            let span_id = source.span_id.ok_or(KnowledgeError::NotFound)?;
+            let mut claim = fixture_claim(&claim_id, &proposition, "REPORTS", &span_id);
+            claim.recorded_at_ms = Some(recorded_at);
+            claim.publication_time = Some(day);
+            claim.evidence[0].figure_check = Some(if offset == 11 {
+                EvidenceFigure::NotFound
+            } else {
+                EvidenceFigure::Matched
+            });
+            claim.qualifiers.push(crate::knowledge::Qualifier {
+                key: FIGURE.into(),
+                value: Figure {
+                    metric: "Utilization".into(),
+                    period: period.clone(),
+                    period_kind: PeriodKind::Point,
+                    period_end: Some(period.clone()),
+                    basis: Basis::Actual,
+                    scope: Scope::Unknown,
+                    value: value.to_string(),
+                    scale: 1.0,
+                    unit: FigureUnit::Percent,
+                    currency: None,
+                }
+                .to_qualifier(),
+            });
+            body.claims.push(claim);
+            dependencies.push(EvidenceRevision {
+                record_id: source.record_id.clone(),
+                revision_digest: source.revision_digest,
+                role: DependencyRole::WorldSource,
+            });
+            cases.push(serde_json::json!({
+                "claimId": claim_id, "period": period, "value": value.to_string(), "passage": passage,
+                "recordId": source.record_id, "sourceId": source.source_id, "spanId": span_id,
+            }));
+        }
+        write.seal_world(SealWorld {
+            loupist_id: loupist_id.into(),
+            record_id: world.record_id,
+            expected_revision_id: Some(head_id),
+            at_ms: clock.now_ms,
+            nodes: body.nodes,
+            claims: body.claims,
+            annotations: body.annotations,
+            dependencies,
+        })?;
+        assets::ensure_asset_page(tx, loupist_id, &asset, earlier_ms)?;
+        assets::set_entity(tx, loupist_id, &asset.asset_id, Some(node_id))?;
+        crate::knowledge::journal::create(
+            tx,
+            loupist_id,
+            crate::knowledge::journal::JournalInput {
+                judgment: "Compare utilization across the reported periods.".into(),
+                reasoning: String::new(),
+                entities: Vec::new(),
+                check: None,
+                thesis: Some(assets::JournalThesis {
+                    asset_id: asset.asset_id.clone(),
+                    role: assets::ThesisRole::Reason,
+                }),
+            },
+            earlier_ms,
+        )?;
+        let origin = FilingOrigin::User {
+            chat_id: None,
+            message_id: None,
+        };
+        let note = write.file(
+            loupist_id,
+            &origin,
+            vec![PageDelta {
+                target: PageTarget::Create {
+                    kind: PageKind::Idea,
+                    title: "Utilization notes".into(),
+                    anchors: vec![AnchorInput::Name {
+                        name: "Lamppost Test Works".into(),
+                    }],
+                },
+                ops: vec![LensOp::Summary {
+                    text: "Eleven periods filed.".into(),
+                }],
+            }],
+            earlier_ms,
+        )?;
+        write.file(
+            loupist_id,
+            &origin,
+            vec![PageDelta {
+                target: PageTarget::Existing {
+                    record_id: note[0].record_id.clone(),
+                },
+                ops: vec![LensOp::Summary {
+                    text: "Twelve periods filed.".into(),
+                }],
+            }],
+            clock.now_ms,
+        )?;
+        Ok(
+            serde_json::json!({"nodeId":node_id, "assetId":asset.asset_id, "earlier":earlier.to_string(), "cells":cases}),
+        )
+    })
+}
+
+/// A fixture claim between Lamppost Test Works and the battery node, bound to one span.
+fn fixture_claim(
+    id: &str,
+    proposition: &str,
+    relation: &str,
+    span_id: &str,
+) -> crate::knowledge::GraphClaim {
+    let mut claim = fixture_claims(span_id)
+        .into_iter()
+        .next()
+        .expect("the fixture World has claims");
+    claim.id = id.into();
+    claim.proposition = proposition.into();
+    claim.relation = relation.into();
+    claim.endpoints = vec![
+        crate::knowledge::ClaimEndpoint {
+            node_id: "fixture-lamp".into(),
+            role: "source".into(),
+        },
+        crate::knowledge::ClaimEndpoint {
+            node_id: "battery".into(),
+            role: "target".into(),
+        },
+    ];
+    claim
+}
+
+#[cfg(test)]
+mod fixture_command_tests {
+    use super::*;
+    use crate::knowledge::world_changes::{collect, finish, Axis, FeedQuery, Since};
+
+    /// The fixture's sealed World, on its own: no change feed yet.
+    fn seal_world(state: &AppState, loupist_id: &str) {
+        use crate::knowledge::{
+            Authorship, DependencyRole, EvidenceRevision, RepresentationRole, RetainMaterial,
+            RetainNewSource, SealWorld,
+        };
+        with_loupist_knowledge(state, loupist_id, |tx, blobs| {
+            let write = crate::knowledge::KnowledgeWrite::bind(tx, blobs);
+            let bytes = b"sealed-world-anchor sentence".to_vec();
+            let end = bytes.len() as u64;
+            let source = write.retain_new_source(RetainNewSource {
+                origin: None,
+                loupist_id: loupist_id.into(),
+                at_ms: 1_700_000_000_010,
+                title: "Sealed note".into(),
+                source_class: crate::knowledge::SourceClass::UserStatement,
+                origin_locator: "fixture:sealed".into(),
+                provider_identity: "eval-fixture".into(),
+                authorship: Authorship::User,
+                coverage: Coverage::IncludedFull,
+                origin_chat_id: None,
+                request_ref: None,
+                declared_digest: None,
+                publication_time: None,
+                material: Some(RetainMaterial {
+                    media_type: "text/plain".into(),
+                    role: RepresentationRole::Original,
+                    document_id: "sealed-note".into(),
+                    parser_version: None,
+                    parent_representation_id: None,
+                    input_span_ids: Vec::new(),
+                    selector: crate::knowledge::Selector::ByteRange { start: 0, end },
+                    context_note: "Exact sealed note".into(),
+                    bytes,
+                }),
+            })?;
+            let world = write.create_record(CreateRecord {
+                loupist_id: loupist_id.into(),
+                kind: RecordKind::World,
+                title: "Sealed world".into(),
+                at_ms: 1_700_000_000_020,
+            })?;
+            write.seal_world(SealWorld {
+                loupist_id: loupist_id.into(),
+                record_id: world.record_id,
+                expected_revision_id: None,
+                at_ms: 1_700_000_000_030,
+                nodes: fixture_nodes(),
+                claims: fixture_claims(source.span_id.as_deref().unwrap_or_default()),
+                annotations: Vec::new(),
+                dependencies: vec![EvidenceRevision {
+                    record_id: source.record_id,
+                    revision_digest: source.revision_digest,
+                    role: DependencyRole::WorldSource,
+                }],
+            })?;
+            Ok(())
+        })
+        .unwrap();
+    }
+
+    /// What a check's `world_changes` read returns since the start of `day`.
+    fn changes_since(state: &AppState, loupist_id: &str, day: &str) -> Vec<serde_json::Value> {
+        with_loupist_knowledge(state, loupist_id, |tx, _| {
+            let collected = collect(
+                tx,
+                &FeedQuery {
+                    loupist_id: loupist_id.into(),
+                    since: Since::Date(
+                        chrono::NaiveDate::parse_from_str(day, "%Y-%m-%d").expect("a day"),
+                    ),
+                    axis: Axis::Recorded,
+                    axis_explicit: false,
+                    about: Vec::new(),
+                    kinds: None,
+                    limit: 50,
+                    first_run: false,
+                    cutoff: None,
+                },
+            )?;
+            Ok(finish(collected).body["changes"]
+                .as_array()
+                .cloned()
+                .unwrap_or_default())
+        })
+        .unwrap()
+    }
+
+    #[test]
+    fn entity_figures_fixture_projects_a_prior_table_with_the_original_passages() {
+        let root = tempfile::tempdir().unwrap();
+        let state = AppState::for_test(root.path().join("app"));
+        let loupist_id = "loupist-a";
+        crate::test_fixtures::create_folder_loupist(
+            &state.store,
+            loupist_id,
+            &root.path().join("workspace"),
+        );
+        seal_world(&state, loupist_id);
+        let seeded = publish_entity_figures(&state, loupist_id, &fixture_clock()).unwrap();
+        let earlier = seeded["earlier"].as_str().unwrap();
+        let read = |node_id: Option<&str>, asset_id: Option<&str>, as_of: Option<&str>| {
+            super::super::entity_figures::entity_figures(
+                &state,
+                crate::knowledge::world_figures::EntityFiguresRequest {
+                    loupist_id: loupist_id.into(),
+                    node_id: node_id.map(str::to_owned),
+                    asset_id: asset_id.map(str::to_owned),
+                    as_of: as_of.map(str::to_owned),
+                },
+            )
+            .unwrap()
+        };
+        let current = read(Some("fixture-lamp"), None, None);
+        let prior = read(Some("fixture-lamp"), None, Some(earlier));
+        assert_eq!(read(None, seeded["assetId"].as_str(), Some(earlier)), prior);
+        let cells = &current.rows[0].cells;
+        assert_eq!(cells.len(), 12);
+        assert_eq!(cells[11].claim_id, "fixture-figure-24");
+        assert_eq!(
+            cells[11].passage.as_ref().unwrap().span_id,
+            seeded["cells"][11]["spanId"].as_str().unwrap()
+        );
+        assert_eq!(prior.rows[0].cells, cells[..11]);
+        let notes = super::super::inspector_as_of::lens_pages_for_node(
+            &state,
+            super::super::KnowledgeLensPagesForNodeRequest {
+                loupist_id: loupist_id.into(),
+                node_id: "fixture-lamp".into(),
+                as_of: Some(earlier.into()),
+            },
+        )
+        .unwrap();
+        assert_eq!(notes[0].summary, "Eleven periods filed.");
+    }
+
+    #[test]
+    fn an_ended_fact_seeded_at_the_fixture_clock_is_a_new_change_dated_today() {
+        let root = tempfile::tempdir().unwrap();
+        let state = AppState::for_test(root.path().join("app"));
+        let loupist_id = "loupist-a";
+        crate::test_fixtures::create_folder_loupist(
+            &state.store,
+            loupist_id,
+            &root.path().join("workspace"),
+        );
+        seal_world(&state, loupist_id);
+        let clock = fixture_clock();
+        assert!(changes_since(&state, loupist_id, &clock.today).is_empty());
+
+        let report = fixture_report(
+            &state,
+            FixtureRequest {
+                loupist_id: loupist_id.into(),
+                seed: Some(FixtureSeed::EndedFact),
+            },
+        )
+        .unwrap();
+        assert_eq!(report["seeded"]["publishedOn"], report["clock"]["today"]);
+        assert_eq!(report["notifications"]["pending"], serde_json::json!([]));
+        let rows = changes_since(&state, loupist_id, &clock.today);
+        let ended = rows
+            .iter()
+            .find(|row| row["claimId"] == ENDED_FACT_CLAIM)
+            .unwrap_or_else(|| panic!("no seeded ending in {rows:#?}"));
+        assert_eq!(ended["kind"], "ended");
+        assert_eq!(ended["source"]["publicationTime"]["value"], clock.today);
+        assert_eq!(
+            ended["source"]["readArgs"]["recordId"],
+            report["seeded"]["sourceRecordId"]
+        );
+        assert!(
+            publish_ended_fact(&state, loupist_id, &clock).is_err(),
+            "a second seed must not add a second ending"
+        );
+    }
+
+    #[test]
+    fn a_dropped_figures_seed_is_a_finished_world_job_of_its_source_with_its_examples() {
+        let root = tempfile::tempdir().unwrap();
+        let state = AppState::for_test(root.path().join("app"));
+        let loupist_id = "loupist-a";
+        crate::test_fixtures::create_folder_loupist(
+            &state.store,
+            loupist_id,
+            &root.path().join("workspace"),
+        );
+        seal_world(&state, loupist_id);
+        let report = fixture_report(
+            &state,
+            FixtureRequest {
+                loupist_id: loupist_id.into(),
+                seed: Some(FixtureSeed::DroppedFigures),
+            },
+        )
+        .unwrap();
+        let seeded = &report["seeded"];
+        let job = with_loupist_knowledge(&state, loupist_id, |tx, _| {
+            crate::knowledge::get_job(tx, loupist_id, seeded["jobId"].as_str().unwrap())
+        })
+        .unwrap();
+        let view = serde_json::to_value(&job).unwrap();
+        assert_eq!(view["status"], "completed");
+        assert_eq!(view["dropped"], serde_json::json!({"figureMismatch": 2}));
+        assert_eq!(
+            view["droppedFigures"][0]["stated"],
+            seeded["leftOut"][0]["stated"]
+        );
+        let processing = with_loupist_knowledge(&state, loupist_id, |tx, blobs| {
+            crate::knowledge::KnowledgeWrite::bind(tx, blobs)
+                .source_processing(loupist_id, seeded["sourceRecordId"].as_str().unwrap())
+        })
+        .unwrap();
+        assert_eq!(processing.job_id.as_deref(), Some(job.job_id.as_str()));
+        assert_eq!(processing.status, "completed");
+    }
 }

@@ -31,12 +31,14 @@ pub(crate) fn validate_folder(directory: &Path) -> KnowledgeResult<()> {
     validate_folder_connection(&connection, directory)
 }
 
-/// Validate the caller's retained SQLite file and transaction, without reopening
-/// its pathname. Recovery repeats this after reserving its transaction snapshot.
-pub(crate) fn validate_folder_connection(
-    connection: &Connection,
-    directory: &Path,
-) -> KnowledgeResult<()> {
+fn validate_folder_connection(connection: &Connection, directory: &Path) -> KnowledgeResult<()> {
+    let upgraded = admit_folder_schema(connection)?;
+    validate_folder_rows(upgraded.as_ref().unwrap_or(connection), directory, false)
+}
+
+/// Check the versioned schema on the caller's snapshot. A legacy folder
+/// needs one dry-run upgrade, with its writes isolated to the copy.
+pub(crate) fn admit_folder_schema(connection: &Connection) -> KnowledgeResult<Option<Connection>> {
     let version: i64 = connection.query_row("PRAGMA user_version", [], |row| row.get(0))?;
     let application_id: i64 =
         connection.query_row("PRAGMA application_id", [], |row| row.get(0))?;
@@ -54,21 +56,20 @@ pub(crate) fn validate_folder_connection(
         ));
     }
     let unsupported = |_| KnowledgeError::Invalid("Loupist folder schema is unsupported");
-    let upgraded;
-    let connection = match crate::store::schema_standing(connection).map_err(unsupported)? {
-        Standing::Current => connection,
+    let upgraded = match crate::store::schema_standing(connection).map_err(unsupported)? {
+        Standing::Current => None,
         Standing::Earlier => return Err(KnowledgeError::EarlierVersion),
         Standing::Newer => return Err(KnowledgeError::NewerVersion),
         // Admission stays read-only: it validates an upgraded in-memory copy;
         // registration then upgrades the folder itself, after a backup.
-        Standing::Upgradable => {
-            upgraded = crate::store::upgraded_copy(connection)
-                .map_err(|_| KnowledgeError::Invalid("Loupist folder could not be upgraded"))?;
-            &upgraded
-        }
+        Standing::Upgradable => Some(
+            crate::store::upgraded_copy(connection)
+                .map_err(|_| KnowledgeError::Invalid("Loupist folder could not be upgraded"))?,
+        ),
     };
-    let tables = folder_tables(connection)?;
-    match schema::inspect_knowledge(connection, &tables)? {
+    let current = upgraded.as_ref().unwrap_or(connection);
+    let tables = folder_tables(current)?;
+    match schema::inspect_knowledge(current, &tables)? {
         schema::SchemaState::Current => {}
         _ => {
             return Err(KnowledgeError::Invalid(
@@ -76,16 +77,26 @@ pub(crate) fn validate_folder_connection(
             ))
         }
     }
-    validate_folder_rows(connection, directory)
+    Ok(upgraded)
 }
 
-/// Recheck all admitted records after identity writes, including any changes a
-/// saved SQL trigger made. Schema admission happened before these DML writes.
-pub(crate) fn validate_folder_rows(
-    connection: &Connection,
+/// Validate the final folder state, including writes from any saved trigger,
+/// inside the same transaction as the identity change.
+#[cfg(unix)]
+pub(crate) fn validate_remounted_folder(
+    transaction: &rusqlite::Transaction<'_>,
     directory: &Path,
 ) -> KnowledgeResult<()> {
-    let tables = folder_tables(connection)?;
+    validate_folder_rows(transaction, directory, true)
+}
+
+fn validate_folder_rows(
+    connection: &Connection,
+    directory: &Path,
+    remount: bool,
+) -> KnowledgeResult<()> {
+    #[cfg(all(test, unix))]
+    VALIDATION_COUNT.with(|count| count.set(count.get() + 1));
     let profiles = {
         let mut statement = connection
             .prepare("SELECT id, workspace_root, updated_at_ms, data_json FROM loupist_profiles")?;
@@ -119,40 +130,30 @@ pub(crate) fn validate_folder_rows(
             "Loupist profile metadata is inconsistent",
         ));
     }
+    if remount {
+        // Check ownership even for derived text. Any effects of clearing the
+        // cache must precede validation of the rest of the snapshot.
+        super::world_extract::discard_text_index(connection, |table| {
+            validate_table_owner(connection, table, loupist_id)
+        })?;
+    }
     // Knowledge's private records intentionally lack profile foreign keys;
     // enforce single-Loupist ownership when admitting a portable folder.
-    for table in &tables {
-        let quoted = format!("\"{}\"", table.replace('"', "\"\""));
-        let mut columns = connection.prepare(&format!("PRAGMA table_info({quoted})"))?;
-        let names = columns
-            .query_map([], |r| r.get::<_, String>(1))?
-            .collect::<Result<Vec<_>, _>>()?;
-        for owner in ["loupist_id", "owner_loupist_id"] {
-            if names.iter().any(|name| name == owner) {
-                let foreign: bool = connection.query_row(
-                    &format!("SELECT EXISTS(SELECT 1 FROM {quoted} WHERE {owner}<>?1)"),
-                    [loupist_id],
-                    |r| r.get(0),
-                )?;
-                if foreign {
-                    return Err(KnowledgeError::Invalid(
-                        "Loupist folder contains another Loupist's records",
-                    ));
-                }
-            }
-        }
+    for table in folder_tables(connection)? {
+        validate_table_owner(connection, &table, loupist_id)?;
     }
     super::graph_jobs::validate_saved_settings(connection)?;
     crate::scheduled_tasks::store::validate_saved_tasks(connection)
         .map_err(|_| KnowledgeError::Invalid("saved scheduled tasks are invalid"))?;
-    let integrity: String = connection.query_row("PRAGMA integrity_check", [], |row| row.get(0))?;
+    let integrity: String =
+        connection.query_row("PRAGMA main.integrity_check", [], |row| row.get(0))?;
     if integrity != "ok" {
         return Err(KnowledgeError::Invalid(
             "Loupist folder database is corrupt",
         ));
     }
     if connection
-        .prepare("PRAGMA foreign_key_check")?
+        .prepare("PRAGMA main.foreign_key_check")?
         .query([])?
         .next()?
         .is_some()
@@ -194,6 +195,33 @@ pub(crate) fn validate_folder_rows(
         .collect::<Result<Vec<_>, _>>()?;
     for (digest, length) in rows {
         read_retained_snapshot_blob(directory, &digest, length)?;
+    }
+    Ok(())
+}
+
+fn validate_table_owner(
+    connection: &Connection,
+    table: &str,
+    loupist_id: &str,
+) -> KnowledgeResult<()> {
+    let quoted = format!("\"{}\"", table.replace('"', "\"\""));
+    let mut columns = connection.prepare(&format!("PRAGMA main.table_info({quoted})"))?;
+    let names = columns
+        .query_map([], |r| r.get::<_, String>(1))?
+        .collect::<Result<Vec<_>, _>>()?;
+    for owner in ["loupist_id", "owner_loupist_id"] {
+        if names.iter().any(|name| name == owner) {
+            let foreign: bool = connection.query_row(
+                &format!("SELECT EXISTS(SELECT 1 FROM main.{quoted} WHERE {owner}<>?1)"),
+                [loupist_id],
+                |r| r.get(0),
+            )?;
+            if foreign {
+                return Err(KnowledgeError::Invalid(
+                    "Loupist folder contains another Loupist's records",
+                ));
+            }
+        }
     }
     Ok(())
 }
@@ -260,4 +288,16 @@ fn read_snapshot_blob(path: &Path) -> KnowledgeResult<Vec<u8>> {
         }
         Err(error) => Err(error.into()),
     }
+}
+
+#[cfg(all(test, unix))]
+thread_local! {
+    static VALIDATION_COUNT: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+#[cfg(all(test, unix))]
+pub(crate) fn count_folder_validations<T>(work: impl FnOnce() -> T) -> (T, usize) {
+    let before = VALIDATION_COUNT.with(std::cell::Cell::get);
+    let result = work();
+    (result, VALIDATION_COUNT.with(std::cell::Cell::get) - before)
 }

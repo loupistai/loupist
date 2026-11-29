@@ -1,0 +1,153 @@
+import { useCallback, useContext, useEffect, useRef, useState, type ReactNode } from "react";
+import i18n, { useTranslation } from "../../i18n";
+import type { EntityFigures, EntityFiguresRequest, FigureCell, FigureRow, KnowledgeLocation, LoupistBridge } from "../../types";
+import { currencyName } from "../../i18n/format";
+import { formatAsOf } from "../../chat/asOf";
+import { Button } from "../ui/button";
+import { figureGrid, figureValueText } from "./figureGrid";
+import { WorldAsOfContext } from "./useMapData";
+import "./figures.css";
+
+/** Under this long, a read shows nothing rather than flash a loading line. */
+const LOADING_DELAY_MS = 300;
+
+type Subject = { nodeId: string } | { assetId: string };
+
+/**
+ * An entity's structured figures: metrics as rows, periods as columns in
+ * `periodEnd` order. A cell opens its passage; an ended cell shows what replaced
+ * it and its claim's history. Rows are the host's: the table never merges two
+ * spellings of a metric. Under the World's as-of date the host reads the
+ * figures through that cutoff, and the section states the date.
+ */
+export function FiguresSection({ bridge, loupistId, subject, onOpen, onOpenHistory, className, level = 3, children }: {
+  bridge: LoupistBridge;
+  loupistId: string;
+  subject: Subject;
+  onOpen: (location: KnowledgeLocation) => void;
+  /** The claim's history; without it the claim opens in the World, where its history is. */
+  onOpenHistory?: (claimId: string) => void;
+  className?: string;
+  /** The heading level where the section sits: 3 in the inspector, 2 for a page card. */
+  level?: 2 | 3;
+  /** Shown under the table, inside the section. */
+  children?: ReactNode;
+}) {
+  const { t } = useTranslation("knowledge");
+  const asOf = useContext(WorldAsOfContext);
+  const [view, setView] = useState<EntityFigures | "loading" | "error">("loading");
+  const [waited, setWaited] = useState(false);
+  const [attempt, setAttempt] = useState(0);
+  const subjectId = "nodeId" in subject ? subject.nodeId : subject.assetId;
+  const byNode = "nodeId" in subject;
+  useEffect(() => {
+    let live = true;
+    setView("loading");
+    setWaited(false);
+    const timer = window.setTimeout(() => { if (live) setWaited(true); }, LOADING_DELAY_MS);
+    const request: EntityFiguresRequest = byNode
+      ? { loupistId, nodeId: subjectId, ...(asOf ? { asOf } : {}) }
+      : { loupistId, assetId: subjectId, ...(asOf ? { asOf } : {}) };
+    // A bridge without this read (an older host, a partial test double) shows the error, not a crash.
+    void Promise.resolve().then(() => bridge.knowledgeEntityFigures(request))
+      .then(next => { if (live) setView(next); })
+      .catch(() => { if (live) setView("error"); });
+    return () => { live = false; window.clearTimeout(timer); };
+  }, [bridge, loupistId, subjectId, byNode, asOf, attempt]);
+
+  const Heading = level === 2 ? "h2" : "h3";
+  const heading = <Heading>{t("figures.title")}</Heading>;
+  const sectionClass = className ? `figures ${className}` : "figures";
+  if (view === "loading") return waited ? <section className={sectionClass} aria-label={t("figures.title")} aria-busy="true">{heading}<p role="status">{t("figures.loading")}</p></section> : null;
+  if (view === "error") return <section className={sectionClass} aria-label={t("figures.title")}>{heading}
+    <p role="alert">{t("figures.error")} <Button type="button" variant="outline" size="sm" onClick={() => setAttempt(value => value + 1)}>{t("figures.retry")}</Button></p>
+  </section>;
+  const openClaim = (claimId: string) => onOpenHistory
+    ? onOpenHistory(claimId)
+    : onOpen({ loupistId, surface: "world", selection: { kind: "claim", id: claimId } });
+  return <section className={sectionClass} aria-label={t("figures.title")}>
+    {heading}
+    {view.asOf ? <p className="figures-as-of" data-figures-as-of>{t("figures.asOf", { date: formatAsOf(view.asOf, "long") })}</p> : null}
+    {view.rows.length ? <FiguresTable rows={view.rows} loupistId={loupistId} onOpen={onOpen} onOpenClaim={openClaim} />
+      : <p className="map-muted">{view.asOf ? t("figures.emptyBy", { date: formatAsOf(view.asOf, "long") }) : t("figures.empty")}</p>}
+    {children}
+  </section>;
+}
+
+function FiguresTable({ rows, loupistId, onOpen, onOpenClaim }: {
+  rows: readonly FigureRow[]; loupistId: string;
+  onOpen: (location: KnowledgeLocation) => void; onOpenClaim: (claimId: string) => void;
+}) {
+  const { t } = useTranslation("knowledge");
+  const grid = figureGrid(rows);
+  const scroller = useRef<HTMLDivElement>(null);
+  const [scrollCue, setScrollCue] = useState({ scrolled: false, overflowRight: false });
+  const syncScrollCue = useCallback(() => {
+    const node = scroller.current;
+    if (!node) return;
+    const scrolled = node.scrollLeft > 1;
+    const overflowRight = node.scrollWidth - node.clientWidth - node.scrollLeft > 1;
+    setScrollCue((prev) => prev.scrolled === scrolled && prev.overflowRight === overflowRight ? prev : { scrolled, overflowRight });
+  }, []);
+  useEffect(() => {
+    syncScrollCue();
+    const node = scroller.current;
+    if (!node || typeof ResizeObserver === "undefined") return undefined;
+    const observer = new ResizeObserver(syncScrollCue);
+    observer.observe(node);
+    return () => observer.disconnect();
+  }, [rows, syncScrollCue]);
+  return <div ref={scroller} className="figures-scroll" role="region" aria-label={t("figures.table")} tabIndex={0}
+    data-scrolled={scrollCue.scrolled || undefined} data-overflow-right={scrollCue.overflowRight || undefined} onScroll={syncScrollCue}>
+    <table>
+      <thead><tr>
+        <th scope="col">{t("figures.metric")}</th>
+        {grid.columns.map(column => <th scope="col" key={column.key}>{column.labels.join(" · ")}</th>)}
+      </tr></thead>
+      <tbody>{rows.map((row, rowIndex) => <tr key={row.key}>
+        <th scope="row"><span className="figures-metric">{row.metric}</span>{rowNote(row) ? <small>{rowNote(row)}</small> : null}</th>
+        {grid.slots[rowIndex]!.map((slot, columnIndex) => <td key={grid.columns[columnIndex]!.key}>
+          {slot.map(cell => <FigureCellView key={cell.claimId} row={row} cell={cell} loupistId={loupistId} onOpen={onOpen} onOpenClaim={onOpenClaim} />)}
+        </td>)}
+      </tr>)}</tbody>
+    </table>
+  </div>;
+}
+
+/** What tells two rows of one metric apart: currency, scope and basis, when the Source states them. */
+function rowNote(row: FigureRow) {
+  return [
+    row.currency ? currencyName(row.currency) : "",
+    row.scope === "unknown" ? "" : i18n.t(`knowledge:figures.scope.${row.scope}`),
+    row.basis === "actual" || row.basis === "unknown" ? "" : i18n.t(`knowledge:figures.basis.${row.basis}`),
+  ].filter(Boolean).join(" · ");
+}
+
+function FigureCellView({ row, cell, loupistId, onOpen, onOpenClaim }: {
+  row: FigureRow; cell: FigureCell; loupistId: string;
+  onOpen: (location: KnowledgeLocation) => void; onOpenClaim: (claimId: string) => void;
+}) {
+  const { t } = useTranslation("knowledge");
+  const value = figureValueText(row, cell);
+  const replacement = cell.ended?.replacedBy;
+  const replacementValue = replacement?.value != null && replacement.scale != null && replacement.unitKind
+    && (replacement.unitKind !== "amount" || replacement.currency)
+    ? figureValueText({ unitKind: replacement.unitKind, currency: replacement.currency ?? null }, { value: replacement.value, scale: replacement.scale })
+    : undefined;
+  const passage = cell.passage;
+  const notFound = cell.figureCheck === "not_found" ? i18n.t("chat:figureWarning.replay.retainedPassage") : undefined;
+  const text = <span className="figures-value gg-num" data-ended={cell.ended ? "" : undefined}>{value}</span>;
+  return <div className="figures-cell">
+    {passage ? <button type="button" className="figures-open"
+      aria-label={t("figures.openPassage", { metric: row.metric, period: cell.period, value })}
+      onClick={() => onOpen({ loupistId, surface: "source", recordId: passage.recordId, revisionId: passage.revisionId, objectId: passage.sourceId,
+        selection: { kind: "source", sourceId: passage.sourceId, spanId: passage.spanId, worldRecordId: passage.worldRecordId, worldRevisionId: passage.worldRevisionId } })}>
+      {text}
+    </button> : text}
+    {notFound ? <small className="figures-note" data-figure-check="not_found">{notFound}</small> : null}
+    {cell.ended ? <small className="figures-ended">
+      {replacementValue !== undefined ? t("figures.replacedBy", { value: replacementValue }) : t("figures.ended")}
+      {" "}<Button type="button" variant="link" size="sm" aria-label={t("figures.historyOf", { metric: row.metric, period: cell.period })} onClick={() => onOpenClaim(cell.claimId)}>{t("figures.history")}</Button>
+    </small> : null}
+  </div>;
+}

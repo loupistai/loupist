@@ -137,6 +137,9 @@ async function openSheet(tab: "activity" | "learned" | "using" = "activity") {
   if (tab !== "activity") await click(`[data-activity-tab="${tab}"]`);
 }
 
+/** A step a safety rule refused, with the rule's own explanation under its row in the answer's trail. */
+const REFUSED_STEP = '.turn-ledger [data-trail-state="refused"] .chat-progress-failed-detail';
+
 /** The activity sheet, images, printing and attachments. */
 export const activitySheetScenarios: PreviewScenario[] = [
   // Step 5 of the redesign: how a reply was made lives in one sheet behind the Loupist's face.
@@ -156,12 +159,12 @@ export const activitySheetScenarios: PreviewScenario[] = [
     earlierTurns(bridge);
   } },
   { ...base("activity-sheet-revision-failed", "A table revision that failed: the sheet says the earlier version is still shown",
-    () => [...document.querySelectorAll(".activity-sheet .activity-step-reason")].find(visible) ?? null, () => openSheet()), setup: async bridge => {
+    () => select('.activity-sheet [data-trail-kind="problem"] .chat-progress-failed-detail'), () => openSheet()), setup: async bridge => {
     await prepareFixture(bridge, "answer");
     revisedTableAnswer(bridge);
   } },
   { ...base("activity-sheet-steps-open", "A collapsed kind of step opened to each of its runs",
-    () => select(".activity-step-members"), async () => {
+    () => select('.activity-sheet .trail-group[data-open="true"] [data-testid="activity-step"]'), async () => {
       await openSheet();
       const expand = await until(() => [...document.querySelectorAll<HTMLButtonElement>("[data-activity-expand]")].find(visible) ?? null, "No collapsed step");
       expand.click();
@@ -289,10 +292,14 @@ export const activitySheetScenarios: PreviewScenario[] = [
     } else chip.focus();
   }), setup: (bridge) => prepareFixture(bridge, "answer") },
   // A protected-path refusal explains itself in the step, with no override.
-  { ...base("chat-step-paused", "A private app path stays closed", () => select(".chat-step-paused"), async root => {
+  { ...base("chat-step-paused", "A private app path stays closed", () => select(REFUSED_STEP), async root => {
     const summary = await until(() => root.querySelector("button[data-research-summary]"), "Source review did not render");
     if (summary.getAttribute("aria-expanded") !== "true") await click("button[data-research-summary]", root);
-    await centerOn(".chat-step-paused")();
+    // The refused step is listed under what did not work: a plain row alone, a closed group beside others.
+    const refused = await until(() => root.querySelector(REFUSED_STEP), "The refused step did not render");
+    const fold = refused.closest(".trail-group")?.querySelector<HTMLElement>(":scope > [data-trail-group]");
+    if (fold && fold.getAttribute("aria-expanded") !== "true") fold.click();
+    await centerOn(REFUSED_STEP)();
   }), setup: async (bridge) => {
     await prepareFixture(bridge, "answer");
     const original = bridge.loupistSelect.bind(bridge);

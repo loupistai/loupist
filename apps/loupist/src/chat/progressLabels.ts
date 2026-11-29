@@ -1,5 +1,7 @@
 import i18n from "@/i18n";
 import { resources } from "@/i18n";
+import { connectionText } from "@/lib/connectionCopy";
+import type { ChatProgressItem } from "../types";
 
 /** Tool names come from the catalog at runtime, so the key is not one of the typed literals. */
 const tDynamic = i18n.getFixedT(null, "chat") as unknown as (key: string, options?: Record<string, unknown>) => string;
@@ -60,4 +62,24 @@ export function knownActivityLabel(tool: string | undefined, form: "running" | "
   if (catalog) return catalog;
   const noun = readNounFor(name);
   if (noun) return tDynamic(`readStep.${form}`, { read: noun });
+}
+
+type ActionItem = Extract<ChatProgressItem, { kind: "tool" | "system" }>;
+
+/**
+ * The one function that names a step, for the trail, the live line and Bot's sheet:
+ * the catalog's localized words, a bundled read's noun, then a sentence (the
+ * connection by its display name, or what kind of step it was). `fallback` says the
+ * tool has no label of its own. The host's English and a tool's name never show.
+ */
+export function stepVerb(item: ActionItem, form: "running" | "done" = item.status === "running" ? "running" : "done"): { text: string; fallback: boolean } {
+  if (item.kind === "system") {
+    if (item.operation === "compact") return { text: tDynamic(item.status === "running" ? "conversationReview.running" : item.status === "succeeded" ? "conversationReview.done" : "conversationReview.incomplete"), fallback: false };
+    return { text: tDynamic(`activitySheet.step.operation.${item.operation}`), fallback: false };
+  }
+  const known = knownActivityLabel(item.toolName, form);
+  if (known) return { text: known, fallback: false };
+  const connection = item.source?.kind === "connector" ? connectionText(item.source.name.trim()) : "";
+  if (connection) return { text: tDynamic(form === "running" ? "activitySheet.step.runningConnection" : "activitySheet.step.usedConnection", { name: connection }), fallback: true };
+  return { text: form === "running" ? tDynamic("trail.working") : tDynamic(`activitySheet.step.operation.${item.operation}`), fallback: true };
 }

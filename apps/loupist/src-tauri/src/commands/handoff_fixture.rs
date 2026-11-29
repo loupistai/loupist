@@ -2,6 +2,11 @@ use crate::app::{AppState, CommandError, PiArtifacts};
 
 pub(crate) const MODEL_PROFILE: &str = "e2e-link-research";
 pub(crate) const LEARNING_MODEL_PROFILE: &str = "e2e-release-learning";
+pub(crate) const CHAT_MODEL_PROFILE: &str = "e2e-native-chat";
+
+pub(crate) fn native_chat() -> bool {
+    std::env::var("LOUPIST_E2E_NATIVE_CHAT").as_deref() == Ok("1")
+}
 
 fn slow_handoff() -> bool {
     std::env::var_os("LOUPIST_E2E_SLOW_HANDOFF").as_deref() == Some(std::ffi::OsStr::new("1"))
@@ -16,7 +21,7 @@ fn directory(state: &AppState) -> std::path::PathBuf {
 }
 
 pub(crate) fn prepare(state: &AppState) -> Result<(), CommandError> {
-    if !slow_handoff() && !release_learning() {
+    if !slow_handoff() && !release_learning() && !native_chat() {
         return Ok(());
     }
     #[cfg(all(target_os = "macos", target_arch = "aarch64", debug_assertions))]
@@ -45,6 +50,7 @@ pub(crate) fn select(
 ) -> Result<PiArtifacts, CommandError> {
     if (model_profile_id == MODEL_PROFILE && slow_handoff() && host_handoff)
         || (model_profile_id == LEARNING_MODEL_PROFILE && release_learning())
+        || (model_profile_id == CHAT_MODEL_PROFILE && native_chat())
     {
         let directory = directory(state);
         artifacts.executable = directory.join("fixture-pi");

@@ -26,6 +26,8 @@ pub enum ProviderFailure {
     NeedsReconnect,
     /// The provider could not be reached.
     Network,
+    /// The provider stopped sending data before the reply finished.
+    Timeout,
     /// The provider answered with a server error or said it is overloaded.
     Unavailable,
     /// The conversation no longer fits the model's context window.
@@ -42,6 +44,7 @@ pub const MODEL_GONE: &str = "Pi provider turn failed: model gone";
 pub const RATE_LIMITED: &str = "Pi provider turn failed: rate limited";
 pub const NEEDS_RECONNECT: &str = "Pi provider turn failed: needs reconnect";
 pub const NETWORK: &str = "Pi provider turn failed: network";
+pub const TIMEOUT: &str = "Pi provider turn failed: timeout";
 pub const UNAVAILABLE: &str = "Pi provider turn failed: provider unavailable";
 pub const CONTEXT_TOO_LONG: &str = "Pi provider turn failed: context too long";
 pub const OTHER: &str = "Pi provider turn failed";
@@ -150,9 +153,12 @@ impl ProviderFailure {
             ])
         {
             Self::Unavailable
+        } else if any(&["websocket idle timeout after", "request timed out after"]) {
+            Self::Timeout
         } else if any(&[
             "fetch failed",
             "network error",
+            "network_error",
             "network request failed",
             "connection error",
             "connection refused",
@@ -164,6 +170,9 @@ impl ProviderFailure {
             "getaddrinfo",
             "etimedout",
             "socket hang up",
+            "websocket closed",
+            "websocket stream closed before response.completed",
+            "stream ended without finish_reason",
             "offline",
         ]) {
             Self::Network
@@ -181,6 +190,7 @@ impl ProviderFailure {
             Self::RateLimited => RATE_LIMITED,
             Self::NeedsReconnect => NEEDS_RECONNECT,
             Self::Network => NETWORK,
+            Self::Timeout => TIMEOUT,
             Self::Unavailable => UNAVAILABLE,
             Self::ContextTooLong => CONTEXT_TOO_LONG,
             Self::Other => OTHER,

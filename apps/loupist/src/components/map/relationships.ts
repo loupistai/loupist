@@ -4,7 +4,7 @@ import { nodeCategory } from "../../knowledge/mapKinds";
 /** Groups of the inspector's Relationships view (map spec §2.3), in display order. */
 export type RelationshipGroupId = "peers" | "suppliers" | "customers" | "ownership" | "other";
 /** `lens`: a Lens entry the focal name is seen through (an `applies_to` edge), drawn dotted. */
-export type RelationshipRow = { edge: KnowledgeMapEdge; node: KnowledgeMapNode; relation: string; lens: boolean };
+export type RelationshipRow = { edge: KnowledgeMapEdge; node: KnowledgeMapNode; relation: string; outgoing: boolean; lens: boolean };
 export type RelationshipGroup = { id: RelationshipGroupId; rows: RelationshipRow[] };
 
 const OWNERSHIP = new Set(["OWNS", "SUBSIDIARY_OF", "ACQUIRED", "INVESTED_IN", "PARTNERS_WITH"]);
@@ -37,14 +37,15 @@ export function relationshipGroups(map: KnowledgeMap, focalId: string): Relation
   for (const edge of map.edges) {
     const lens = edge.kind === "applies_to" && edge.target === focalId && edge.source !== focalId;
     if (!lens && (edge.kind !== "claim" || (edge.source !== focalId && edge.target !== focalId) || edge.source === edge.target)) continue;
-    const node = nodes.get(edge.source === focalId ? edge.target : edge.source);
+    const outgoing = edge.source === focalId;
+    const node = nodes.get(outgoing ? edge.target : edge.source);
     if (!node) continue;
     const group = lens ? "other" : relationshipGroup(edge, focalId);
     // One row per counterpart and role; the strongest claim represents it.
     const key = `${lens ? "lens" : group}:${node.id}`;
     if (seen.has(key)) continue;
     seen.add(key);
-    groups.set(group, [...(groups.get(group) ?? []), { edge, node, relation: lens ? "" : (edge.relation ?? "").toUpperCase(), lens }]);
+    groups.set(group, [...(groups.get(group) ?? []), { edge, node, relation: lens ? "" : (edge.relation ?? "").toUpperCase(), outgoing, lens }]);
   }
   return ORDER.flatMap((id) => {
     const rows = groups.get(id);

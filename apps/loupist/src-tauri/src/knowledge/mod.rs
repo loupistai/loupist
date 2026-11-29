@@ -12,7 +12,11 @@ use rusqlite::{Connection, Transaction, TransactionBehavior};
 pub mod assets;
 mod authority;
 mod folder;
-pub(crate) use folder::{validate_folder, validate_folder_connection, validate_folder_rows};
+#[cfg(all(test, unix))]
+pub(crate) use folder::count_folder_validations;
+pub(crate) use folder::validate_folder;
+#[cfg(unix)]
+pub(crate) use folder::{admit_folder_schema, validate_remounted_folder};
 mod blob;
 mod canonical;
 mod catalog;
@@ -67,7 +71,7 @@ mod present;
 pub(crate) mod price_data;
 mod research;
 mod revision;
-mod schema;
+pub(crate) mod schema;
 mod search_embeddings;
 mod search_index;
 pub use search_index::{
@@ -82,6 +86,7 @@ mod time;
 mod worker;
 mod world;
 pub(crate) mod world_extract;
+pub(crate) mod world_figures;
 mod world_followups;
 pub(crate) use world_followups::{
     connection_in_loupist, mark_shown as connections_mark_shown, reconcile_due_endings,
@@ -108,8 +113,12 @@ pub(crate) use followed::{
     FOLLOWED_PROVIDER, UNKNOWN_MARKET,
 };
 pub(crate) use graph_jobs::pause_copied_processing;
+#[cfg(all(feature = "e2e", not(test)))]
+pub(crate) use graph_jobs::AddToWorld;
 #[cfg(any(test, feature = "eval-harness"))]
 pub use graph_jobs::SealedWorldIndex;
+#[cfg(feature = "e2e")]
+pub(crate) use graph_jobs::{e2e_finished_with_dropped_figures, DroppedFigure};
 pub use graph_jobs::{
     get_job, get_processing_job, list_jobs, load_settings, pause_processing, recover_world,
     recovery_status, resume_processing, retry_admitted_source, retry_sources_processing,
@@ -682,7 +691,7 @@ impl<'a> KnowledgeWrite<'a> {
     }
 
     pub fn query_world(&self, query: WorldGraphQuery) -> KnowledgeResult<WorldGraphView> {
-        world::query_world(self.tx, query)
+        world::query_world(self, query)
     }
 
     pub fn file(
@@ -797,6 +806,15 @@ impl<'a> KnowledgeWrite<'a> {
         node_id: &str,
     ) -> KnowledgeResult<Vec<PageSummary>> {
         lens::pages_for_node(self.tx, loupist_id, node_id)
+    }
+
+    pub fn pages_for_node_as_of(
+        &self,
+        loupist_id: &str,
+        node_id: &str,
+        until_ms: i64,
+    ) -> KnowledgeResult<Vec<PageSummary>> {
+        lens::pages_for_node_as_of(self.tx, loupist_id, node_id, until_ms)
     }
 
     pub fn lens_index(&self, loupist_id: &str) -> KnowledgeResult<Vec<IndexEntry>> {
@@ -973,8 +991,11 @@ impl<'a> KnowledgeWrite<'a> {
         query: &str,
         claim_id: Option<&str>,
         limit: Option<u32>,
+        notes_only: bool,
     ) -> KnowledgeResult<ResearchSearch> {
-        research::research_history_without_later_notes(self.tx, loupist_id, query, claim_id, limit)
+        research::research_history_without_later_notes(
+            self.tx, loupist_id, query, claim_id, limit, notes_only,
+        )
     }
 
     pub fn journal_due(
@@ -1047,6 +1068,12 @@ pub fn erase_loupist_private(tx: &Transaction<'_>, loupist_id: &str) -> Knowledg
 }
 
 fn erase_guarded_rows(tx: &Transaction<'_>, loupist_id: &str) -> KnowledgeResult<u32> {
+    tx.execute(
+        "DELETE FROM knowledge_world_reading_facts WHERE episode_id IN (
+             SELECT episode_id FROM knowledge_world_episodes WHERE loupist_id = ?1
+         )",
+        [loupist_id],
+    )?;
     tx.execute(
         "DELETE FROM knowledge_world_episodes WHERE loupist_id = ?1",
         [loupist_id],
@@ -1230,50 +1257,54 @@ impl KnowledgeWrite<'_> {
                 hold: None,
             });
         }
-        let mut text_span = None;
+        let mut content_status = Some("no_text");
         if let Some(revision_id) = record.revision_id {
             let revision = self.get_revision(loupist_id, &revision_id)?;
             let payload: SourceRecordPayload = serde_json::from_value(revision.payload)?;
-            text_span = payload
+            let text_spans = payload
                 .source
                 .captures
                 .iter()
                 .flat_map(|capture| &capture.representations)
                 .filter(|rep| graph_jobs::text_media_type(&rep.media_type))
-                .find_map(|rep| rep.spans.first())
-                .map(|span| (revision_id, span.span_id.clone()));
-        }
-        // Price data reads as such whatever World building is set to do. A span
-        // that cannot be read here is not called price data.
-        let price_data = match &text_span {
-            Some((revision_id, span_id)) => {
-                match source::load_revision_span(
+                .flat_map(|rep| &rep.spans);
+            for span in text_spans {
+                let Ok(material) = source::load_revision_span(
                     self.tx,
                     self.blobs,
                     loupist_id,
                     record_id,
-                    revision_id,
-                    span_id,
-                ) {
-                    Ok(material) => price_data::stored_price_data(self.tx, loupist_id, &material)?,
-                    Err(_) => false,
+                    &revision_id,
+                    &span.span_id,
+                ) else {
+                    // A read error does not establish whether text is usable.
+                    content_status = None;
+                    break;
+                };
+                if price_data::stored_price_data(self.tx, loupist_id, &material)? {
+                    content_status = Some(graph_jobs::JOB_PRICE_DATA);
+                    break;
+                }
+                if graph_jobs::is_world_source_text(&material.bytes) {
+                    content_status = None;
+                    break;
                 }
             }
-            None => false,
-        };
-        let settings = graph_jobs::load_settings(self.tx, loupist_id)?;
-        let status = if text_span.is_none() {
-            "no_text"
-        } else if price_data {
-            graph_jobs::JOB_PRICE_DATA
-        } else if !settings.enrichment_enabled {
-            "disabled"
-        } else if settings.helper_model.is_none() {
-            "not_configured"
-        } else if settings.paused {
-            "paused"
-        } else {
-            "saved"
+        }
+        let status = match content_status {
+            Some(status) => status,
+            None => {
+                let settings = graph_jobs::load_settings(self.tx, loupist_id)?;
+                if !settings.enrichment_enabled {
+                    "disabled"
+                } else if settings.helper_model.is_none() {
+                    "not_configured"
+                } else if settings.paused {
+                    "paused"
+                } else {
+                    "saved"
+                }
+            }
         };
         Ok(SourceProcessing {
             job_id: None,

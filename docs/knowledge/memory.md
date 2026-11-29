@@ -29,7 +29,10 @@ the dated “Written at your request” link to the originating user message (pl
 World chips, `lens:` links open the page, and the reader lists links, backlinks, the
 names the page is anchored to and its last changes. Pause in answers (Resume in answers once paused; a paused page stays but is left out of future answers) and Archive stay on the page.
 A principle keeps its statement, why and example. **History** shows growth events,
-Lens edits and completed method reviews, newest first. "Filed after: {chat}" for a page a chat filed, sections
+Lens edits and completed method reviews, newest first. Growth events are read oldest
+first through the existing cursor; History keeps the newest 500 and attaches the
+newest 20 Lens pages those events created or revised. A scan that stops before the
+last page leaves those events out. "Filed after: {chat}" for a page a chat filed, sections
 you forgot or brought back, principles taught, names added to World and changes to what
 World tracks. The standing conversation reads as Bot here and in the chat list under each page. A principle labels this list "Read in".
 
@@ -51,7 +54,9 @@ keeps (a user retire, so the Loupist cannot refile that key), with the summary
 cleared when the log shows the Loupist wrote it last (counted with the sections). User-created pages,
 shared items, manually saved Sources, Journal, what you follow and
 [Bot memory](../ui/home-thread.md#bot-memory) (tool `bot_memory`) stay. Relationships with independent user/shared support and names still
-used by preserved relationships stay. A Source also stays if it is the sole basis
+used by preserved relationships stay. Reset checks the full set of asserting Sources,
+including support outside the 32 displayed passages. When the only surviving
+support was outside the display, its confirmed passage becomes citeable. A Source also stays if it is the sole basis
 of a protected user/shared/unknown-authored relationship. Immutable removed Sources and Lens records
 are hidden, and removed Lens titles are released for reuse. Pending extraction of
 removed Sources is cancelled and the derived World index reloads through the same

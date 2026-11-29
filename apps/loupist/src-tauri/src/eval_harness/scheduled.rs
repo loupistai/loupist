@@ -186,8 +186,8 @@ pub(super) fn spend_learning_allowance(
     loupist_id: &str,
     model: &str,
     left: u32,
+    now: i64,
 ) -> Result<()> {
-    let now = now_ms();
     let remaining = {
         let admission = crate::scheduled_tasks::allowance::Admission::prepare(&state.store, None)?;
         admission
@@ -294,7 +294,7 @@ pub(super) async fn seed_checks(
             .trigger
             .as_ref()
             .ok_or("a saved check has no trigger")?;
-        crate::commands::triggers::approve(
+        let approved = crate::commands::triggers::approve(
             state,
             loupist_id,
             &task.id,
@@ -314,6 +314,7 @@ pub(super) async fn seed_checks(
                 test.unwrap_or_default()
             )
         })?;
+        date_at_clock(state, approved)?;
     }
     Ok(())
 }
@@ -350,6 +351,10 @@ impl Fixture {
     /// The occurrence's clock, when it states one.
     pub(super) fn clock(&self) -> Option<&str> {
         self.clock.as_deref()
+    }
+
+    pub(super) fn learning_clock(&self) -> Option<&str> {
+        self.clock().filter(|_| self.kind == Kind::Learning)
     }
 }
 
@@ -530,8 +535,15 @@ pub(super) async fn run(
     let started = chrono::Utc::now().to_rfc3339();
     let clock = Instant::now();
     let loupist = &home.loupist_id;
-    let now = now_ms();
-    let due = now + 1;
+    let fixture_at = super::clock::scheduled_at_ms();
+    let now = fixture_at.unwrap_or_else(now_ms);
+    // A fresh one-off task needs a due time after its creation. A fixed clock
+    // already represents the due instant, so it cannot wait for the next tick.
+    let (created_at, due) = if fixture_at.is_some() {
+        (now - 1, now)
+    } else {
+        (now, now + 1)
+    };
     let task = if fixture.kind == Kind::Check {
         // The saved check is due now, so the scheduler evaluates it as it would
         // a due occurrence; only a met check starts a run.
@@ -643,7 +655,7 @@ pub(super) async fn run(
                 status: TaskStatus::Active,
             },
             kind,
-            now,
+            created_at,
         )?
     };
     let captured = Arc::new(Mutex::new(observation::TurnObservation::default()));
@@ -652,6 +664,7 @@ pub(super) async fn run(
     let launched_run_id = std::sync::OnceLock::new();
     let execution = async {
         while !fixture.run_existing
+            && fixture_at.is_none()
             && !matches!(fixture.kind, Kind::Learning | Kind::Check)
             && now_ms() < due
         {
@@ -664,6 +677,7 @@ pub(super) async fn run(
                 loupist,
                 &task.id,
                 fixture.run_existing,
+                fixture_at,
                 Arc::new(move |event| {
                     let _ = &lifetime;
                     callback.lock().unwrap().observe(event);

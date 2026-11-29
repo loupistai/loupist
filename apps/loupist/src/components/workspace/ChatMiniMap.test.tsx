@@ -27,13 +27,16 @@ it('opens the local World from its answer chip, highlights every added node, and
  render(<ChatMapProvider bridge={bridge} loupistId="loupist" chatId="chat" messages={[answer]} onOpen={onOpen}><Surface onOpenFull={onOpenFull} /></ChatMapProvider>);
  fireEvent.click(await screen.findByRole('button', { name: /Show 3 new in World/ }));
  expect(onOpen).toHaveBeenCalledOnce();
- expect(screen.getByRole('tab', { name: 'World for this chat' })).toHaveAttribute('aria-selected', 'true');
+ expect(screen.getByRole('tab', { name: 'Learned' })).toHaveAttribute('aria-selected', 'true');
  expect(await screen.findByRole('img')).toHaveAttribute('data-highlight', 'a,b,c');
- fireEvent.click(screen.getByRole('button', { name: 'List view' }));
+ // The count, the view switch and "Open in World" share the summary row: no action has a row of its own.
+ const summary = screen.getByTestId('map-stats').closest('.panel-summary')!;
+ expect(summary).toHaveTextContent('3 names · 1 relationship');
+ fireEvent.click(screen.getByRole('radio', { name: 'List' }));
  expect(screen.getByRole('table', { name: 'List view' })).toBeVisible();
- // The toggle keeps its name; pressed says the list is showing.
- expect(screen.getByRole('button', { name: 'List view' })).toHaveAttribute('aria-pressed', 'true');
- fireEvent.click(screen.getByRole('button', { name: 'Open World →' }));
+ expect(screen.getByRole('radio', { name: 'List' })).toBeChecked();
+ expect(summary).toContainElement(screen.getByRole('button', { name: 'Open in World' }));
+ fireEvent.click(screen.getByRole('button', { name: 'Open in World' }));
  expect(onOpenFull).toHaveBeenCalledWith({ loupistId: 'loupist', surface: 'world', selection: undefined });
 });
 it('counts no relationship for a value a name reports about itself', async () => {
@@ -49,19 +52,22 @@ it('keeps other chats and answers out of the chip and resets immediately on a ch
  const view = render(<ChatMapProvider {...props}><Surface /></ChatMapProvider>);
  await waitFor(() => expect(bridge.knowledgeGrowthEvents).toHaveBeenCalled());
  expect(screen.queryByRole('button', { name: /in World/ })).toBeNull();
- fireEvent.click(screen.getByRole('tab', { name: 'World for this chat' }));
+ fireEvent.click(screen.getByRole('tab', { name: 'Learned' }));
  await screen.findByRole('img');
  view.rerender(<ChatMapProvider {...props} chatId="empty"><Surface /></ChatMapProvider>);
  expect(screen.queryByRole('img')).toBeNull();
- fireEvent.click(screen.getByRole('tab', { name: 'World for this chat' }));
- expect(await screen.findByText('Companies and topics from this chat appear here.')).toBeVisible();
+ fireEvent.click(screen.getByRole('tab', { name: 'Learned' }));
+ const empty = (await screen.findByText('Nothing learned from this conversation yet. Names and facts your Loupist saves appear here.')).parentElement!;
+ // An empty tab has no summary row; its one action sits under its text.
+ expect(empty.querySelector('button')).toHaveTextContent('Open World');
+ expect(document.querySelector('.panel-summary')).toBeNull();
 });
 it('retries failed requests and reads every growth-event page before filtering the chat', async () => {
  const bridge = setup();
  vi.mocked(bridge.knowledgeMap).mockRejectedValueOnce(new Error('offline'));
  vi.mocked(bridge.knowledgeGrowthEvents).mockResolvedValueOnce({ events: [event('a', 'other')], nextCursor: 'next' }).mockResolvedValue({ events: [event('b')], nextCursor: null });
  render(<ChatMapProvider bridge={bridge} loupistId="loupist" chatId="chat" messages={[answer]} onOpen={vi.fn()}><Surface /></ChatMapProvider>);
- fireEvent.click(screen.getByRole('tab', { name: 'World for this chat' }));
+ fireEvent.click(screen.getByRole('tab', { name: 'Learned' }));
  expect(await screen.findByRole('alert')).toBeVisible();
  fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
  expect(await screen.findByRole('button', { name: /Show 1 new in World/ })).toBeVisible();
@@ -134,7 +140,7 @@ it('marks World tab at a chat\'s first names when the panel is busy, and only on
  vi.mocked(bridge.knowledgeGrowthEvents).mockResolvedValue({ events: [event('a')], nextCursor: null });
  view.rerender(<ChatMapProvider {...props} refreshKey={1}><Surface /></ChatMapProvider>);
  await waitFor(() => expect(onFirstNames).toHaveBeenCalledOnce());
- expect(await screen.findByText('New in World for this chat')).toBeInTheDocument();
+ expect(await screen.findByText('New in Learned')).toBeInTheDocument();
  vi.mocked(bridge.knowledgeGrowthEvents).mockResolvedValue({ events: [event('a'), event('b')], nextCursor: null });
  view.rerender(<ChatMapProvider {...props} refreshKey={2}><Surface /></ChatMapProvider>);
  await waitFor(() => expect(bridge.knowledgeGrowthEvents).toHaveBeenCalledTimes(3));

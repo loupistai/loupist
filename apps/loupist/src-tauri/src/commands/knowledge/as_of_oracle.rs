@@ -25,6 +25,8 @@
 //! `LOUPIST_ORACLE_SEED` runs one seed. A failure prints every failing seed
 //! with the World it generated. `LOUPIST_ORACLE_DATES_ONLY=1` generates no
 //! near-midnight instants, to see what a run finds beside them.
+//! `LOUPIST_ORACLE_RESTATED=1` also restates some pairs marked the same
+//! assertion (master plan 9.10), so the feed's `reopened` rows are generated.
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
@@ -37,6 +39,7 @@ use crate::commands::tool_executor::{AckedPayload, AppToolExecutor, ToolCapture}
 use crate::knowledge::world_episodes::{
     EpisodeChanges, EpisodeModel, ReferenceBasis, WorldEpisode,
 };
+use crate::knowledge::world_figures::{Basis, Figure, FigureUnit, PeriodKind, Scope, FIGURE};
 use crate::knowledge::{
     decide_pair, ending_order, reopening_qualifiers, witness_order, Assertion, AssertionLink,
     AssertionSources, AssertionWitness, Authorship, BindingRole, ClaimEndpoint, ClaimStatus,
@@ -203,6 +206,7 @@ pub(in crate::commands) struct SourceSpec {
 
 #[derive(Clone, Debug)]
 pub(in crate::commands) struct ClaimSpec {
+    figure: Option<Figure>,
     pub id: String,
     pub relation: String,
     pub endpoints: [usize; 2],
@@ -266,6 +270,10 @@ pub(in crate::commands) struct Spec {
     pub reset: Option<usize>,
     pub recaptures: Vec<Recapture>,
     pub cutoffs: Vec<NaiveDate>,
+    /// Each structured figure's metric names the canary of the Source that
+    /// first asserted its claim (the taint oracle's figure route). Off, a
+    /// label is the claim's own, as the cutoff oracle compares it.
+    pub figure_label_canary: bool,
 }
 
 /// Fictional companies and people from several markets and languages.
@@ -381,6 +389,33 @@ pub(in crate::commands) fn source(
     }
 }
 
+/// The structured figure every generated claim carries, a function of the
+/// claim alone (two metrics, so a name's figures make more than one row).
+fn oracle_figure(spec: &Spec, index: usize, first: usize) -> Figure {
+    let metric = if index.is_multiple_of(2) {
+        "Ledger revenue"
+    } else {
+        "Ledger net income"
+    };
+    let metric = if spec.figure_label_canary {
+        format!("{metric} {}", spec.sources[first].canary)
+    } else {
+        metric.to_owned()
+    };
+    Figure {
+        metric,
+        period: format!("Q{} 2026", 1 + index % 4),
+        period_kind: PeriodKind::Quarter,
+        period_end: Some(format!("2026-{:02}-28", 1 + index % 12)),
+        basis: Basis::Actual,
+        scope: Scope::Consolidated,
+        value: format!("{}.5", index + 1),
+        scale: 1e6,
+        unit: FigureUnit::Amount,
+        currency: Some("EUR".into()),
+    }
+}
+
 /// A claim between `endpoints` (indices into [`fixed_nodes`]).
 pub(in crate::commands) fn claim(
     id: &str,
@@ -389,6 +424,7 @@ pub(in crate::commands) fn claim(
 ) -> ClaimSpec {
     let nodes = fixed_nodes();
     ClaimSpec {
+        figure: None,
         id: id.into(),
         relation: "CFO_OF".into(),
         endpoints,
@@ -415,10 +451,18 @@ impl Spec {
             reset: None,
             recaptures: Vec::new(),
             cutoffs: Vec::new(),
+            figure_label_canary: false,
         }
     }
 
     pub(in crate::commands) fn generate(seed: u64) -> Self {
+        Self::generate_with_restatements(
+            seed,
+            std::env::var("LOUPIST_ORACLE_RESTATED").is_ok_and(|v| v == "1"),
+        )
+    }
+
+    fn generate_with_restatements(seed: u64, restatements: bool) -> Self {
         let mut rng = Rng::new(seed);
         let mut nodes = Vec::new();
         let company_count = 2 + rng.below(2);
@@ -542,6 +586,7 @@ impl Spec {
                 (by, date(&day.to_string()))
             });
             claims.push(ClaimSpec {
+                figure: None,
                 id: format!("cl{index}"),
                 proposition: format!(
                     "{} {} {} ({SEARCH_WORD} {index})",
@@ -585,6 +630,9 @@ impl Spec {
                     also_same_by: Vec::new(),
                 });
             }
+        }
+        if restatements {
+            reopen_restated_pairs(seed, &sources, &mut claims, &mut links);
         }
         let mut statuses = Vec::new();
         if rng.chance(1, 3) {
@@ -737,6 +785,7 @@ impl Spec {
             reset,
             recaptures: Vec::new(),
             cutoffs: cutoffs.into_iter().collect(),
+            figure_label_canary: false,
         }
     }
 
@@ -902,40 +951,42 @@ pub(in crate::commands) fn knowledge(state: &AppState) -> KnowledgeStore {
 }
 
 fn retain(store: &KnowledgeStore, source: &SourceSpec) -> RetainedSource {
+    store.retain_new_source(filing_request(source)).unwrap()
+}
+
+fn filing_request(source: &SourceSpec) -> RetainNewSource {
     let bytes = source.text.clone().into_bytes();
     let end = bytes.len() as u64;
-    store
-        .retain_new_source(RetainNewSource {
-            origin: None,
-            loupist_id: LOUPIST.into(),
-            at_ms: source.received_at_ms,
-            title: source.title.clone(),
-            source_class: if source.authorship == Authorship::User {
-                SourceClass::UserStatement
-            } else {
-                SourceClass::PublisherDocument
-            },
-            origin_locator: source.url.clone(),
-            provider_identity: "fixture".into(),
-            authorship: source.authorship,
-            coverage: Coverage::IncludedFull,
-            origin_chat_id: None,
-            request_ref: None,
-            declared_digest: None,
-            material: Some(RetainMaterial {
-                media_type: "text/plain".into(),
-                role: RepresentationRole::Original,
-                document_id: source.canary.clone(),
-                parser_version: None,
-                parent_representation_id: None,
-                input_span_ids: Vec::new(),
-                selector: Selector::ByteRange { start: 0, end },
-                context_note: source.title.clone(),
-                bytes,
-            }),
-            publication_time: source.publication.clone(),
-        })
-        .unwrap()
+    RetainNewSource {
+        origin: None,
+        loupist_id: LOUPIST.into(),
+        at_ms: source.received_at_ms,
+        title: source.title.clone(),
+        source_class: if source.authorship == Authorship::User {
+            SourceClass::UserStatement
+        } else {
+            SourceClass::PublisherDocument
+        },
+        origin_locator: source.url.clone(),
+        provider_identity: "fixture".into(),
+        authorship: source.authorship,
+        coverage: Coverage::IncludedFull,
+        origin_chat_id: None,
+        request_ref: None,
+        declared_digest: None,
+        material: Some(RetainMaterial {
+            media_type: "text/plain".into(),
+            role: RepresentationRole::Original,
+            document_id: source.canary.clone(),
+            parser_version: None,
+            parent_representation_id: None,
+            input_span_ids: Vec::new(),
+            selector: Selector::ByteRange { start: 0, end },
+            context_note: source.title.clone(),
+            bytes,
+        }),
+        publication_time: source.publication.clone(),
+    }
 }
 
 /// What one World revision holds after reading the Sources in `read`.
@@ -971,12 +1022,15 @@ fn snapshot(
     let mut assertions = BTreeMap::new();
     let mut present = BTreeMap::new();
     for (index, claim) in spec.claims.iter().enumerate() {
-        let by: Vec<usize> = claim
+        let mut by: Vec<usize> = claim
             .asserted_by
             .iter()
             .copied()
             .filter(|source| known.contains(source))
             .collect();
+        if spec.figure_label_canary {
+            by.sort_by_key(|source| read.iter().position(|index| index == source));
+        }
         if by.is_empty() {
             continue;
         }
@@ -1013,9 +1067,6 @@ fn snapshot(
         if !present.contains_key(&link.left) || !present.contains_key(&link.right) {
             continue;
         }
-        if !known.contains(&link.selected_by) {
-            continue;
-        }
         let same: Vec<AssertionWitness> = link
             .same_by
             .iter()
@@ -1023,11 +1074,18 @@ fn snapshot(
             .filter(|by| known.contains(by))
             .map(|by| witness(spec, retained, *by))
             .collect();
+        let selector = if known.contains(&link.selected_by) {
+            witness(spec, retained, link.selected_by)
+        } else if let Some(selection) = same.iter().min_by(|a, b| witness_order(a, b)) {
+            selection.clone()
+        } else {
+            continue;
+        };
         let mut stored = AssertionLink {
             left: spec.claims[link.left].id.clone(),
             right: spec.claims[link.right].id.clone(),
             same_assertion: !same.is_empty(),
-            selected_by: Some(witness(spec, retained, link.selected_by)),
+            selected_by: Some(selector),
             same_assertion_by: same.iter().min_by(|a, b| witness_order(a, b)).cloned(),
             reaffirmed_by: Vec::new(),
         };
@@ -1129,6 +1187,19 @@ fn snapshot(
                 value,
             });
         }
+        // The structuring episode supplies the labels. Other witnesses to the
+        // same proposition only add support.
+        let origin = spec_claim.asserted_by[0];
+        if known.contains(&origin) {
+            qualifiers.push(Qualifier {
+                key: FIGURE.into(),
+                value: spec_claim
+                    .figure
+                    .clone()
+                    .unwrap_or_else(|| oracle_figure(spec, *index, origin))
+                    .to_qualifier(),
+            });
+        }
         let before = previous.get(&spec_claim.id);
         let unchanged = before.is_some_and(|old| {
             old.invalid_at.as_ref() == ending.map(|end| &end.time)
@@ -1159,9 +1230,15 @@ fn snapshot(
             qualifiers,
             evidence: by
                 .iter()
-                .map(|source| EvidenceBinding {
+                .enumerate()
+                .filter(|(i, _)| *i == 0 || by.len() - i <= 31)
+                .map(|(_, source)| EvidenceBinding {
                     span_id: retained[source].span_id.clone().unwrap(),
-                    role: BindingRole::ExtractedFrom,
+                    role: if *source == origin {
+                        BindingRole::ExtractedFrom
+                    } else {
+                        BindingRole::Supports
+                    },
                     attribution: author(*source).into(),
                     figure_check: spec.sources[*source]
                         .figure_not_found
@@ -1184,9 +1261,65 @@ fn snapshot(
     }
 }
 
+fn forget_source(state: &AppState, source: &RetainedSource, only_it: BTreeSet<String>, at_ms: i64) {
+    let refs = crate::knowledge::shared_pack::ImportRefs {
+        nodes: BTreeSet::new(),
+        claims: only_it,
+        spans: BTreeSet::from([source.span_id.clone().unwrap()]),
+        sources: BTreeSet::from([source.record_id.clone()]),
+        preserve_other_claims: true,
+    };
+    super::with_loupist_knowledge(state, LOUPIST, |tx, blobs| {
+        crate::knowledge::shared_pack::remove_world_additions(
+            tx,
+            blobs,
+            LOUPIST,
+            &refs,
+            at_ms,
+            "user",
+            Some(json!({"kind": "memory_reset"})),
+        )?;
+        let mut controls = crate::knowledge::memory_controls::load(tx, LOUPIST)?;
+        controls.removed.extend(refs.sources.iter().cloned());
+        crate::knowledge::memory_controls::save(tx, LOUPIST, &controls)
+    })
+    .unwrap();
+}
+
 pub(in crate::commands) fn build(spec: &Spec, plan: &Plan) -> Built {
+    build_with_store(spec, plan, AppState::for_test)
+}
+
+fn build_with_store(
+    spec: &Spec,
+    plan: &Plan,
+    create_state: fn(std::path::PathBuf) -> AppState,
+) -> Built {
+    build_with_readings(spec, plan, create_state, true, |store, index, _| {
+        retain(store, &spec.sources[index])
+    })
+}
+
+fn build_with_readings(
+    spec: &Spec,
+    plan: &Plan,
+    create_state: fn(std::path::PathBuf) -> AppState,
+    retain_upfront: bool,
+    capture: impl Fn(&KnowledgeStore, usize, &BTreeMap<usize, RetainedSource>) -> RetainedSource,
+) -> Built {
+    build_reading_epoch(spec, plan, create_state, retain_upfront, None, capture)
+}
+
+fn build_reading_epoch(
+    spec: &Spec,
+    plan: &Plan,
+    create_state: fn(std::path::PathBuf) -> AppState,
+    retain_upfront: bool,
+    projected: Option<&dyn Fn(usize, i64) -> (i64, bool)>,
+    capture: impl Fn(&KnowledgeStore, usize, &BTreeMap<usize, RetainedSource>) -> RetainedSource,
+) -> Built {
     let dir = tempfile::tempdir().unwrap();
-    let state = AppState::for_test(dir.path().join("app"));
+    let state = create_state(dir.path().join("app"));
     let workspace = dir.path().join("workspace");
     std::fs::create_dir_all(&workspace).unwrap();
     crate::commands::tests::seed_profile(
@@ -1199,8 +1332,10 @@ pub(in crate::commands) fn build(spec: &Spec, plan: &Plan) -> Built {
         .unwrap();
     let store = knowledge(&state);
     let mut retained = BTreeMap::new();
-    for (index, _) in &plan.ingest {
-        retained.insert(*index, retain(&store, &spec.sources[*index]));
+    if retain_upfront {
+        for (index, _) in &plan.ingest {
+            retained.insert(*index, capture(&store, *index, &retained));
+        }
     }
     // A World starts sealed and empty, before it reads anything.
     let (world, empty) = store
@@ -1235,6 +1370,9 @@ pub(in crate::commands) fn build(spec: &Spec, plan: &Plan) -> Built {
             lens = file_lens(spec, &store, &previous, &read, &retained, lens_at);
             lens_pending = None;
         }
+        if !retain_upfront {
+            retained.insert(*index, capture(&store, *index, &retained));
+        }
         read.push(*index);
         for status in spec
             .statuses
@@ -1247,7 +1385,25 @@ pub(in crate::commands) fn build(spec: &Spec, plan: &Plan) -> Built {
                 statuses.insert(status.claim, status.status);
             }
         }
-        let snapshot = snapshot(spec, &retained, &read, &previous, *at_ms, &statuses);
+        let mut snapshot = snapshot(spec, &retained, &read, &previous, *at_ms, &statuses);
+        let reading = projected.and_then(|clock| {
+            let (projected_at_ms, complete) = clock(*index, *at_ms);
+            for c in &mut snapshot.claims {
+                if !previous.contains_key(&c.id) {
+                    c.recorded_at_ms = Some(projected_at_ms);
+                }
+            }
+            complete.then(|| crate::knowledge::world_episodes::AcceptedReading {
+                inherited_figures: Default::default(),
+                projected_at_ms,
+                claims: spec
+                    .claims
+                    .iter()
+                    .filter(|c| c.asserted_by.contains(index))
+                    .map(|c| c.id.clone())
+                    .collect(),
+            })
+        });
         let mut node_ids = BTreeSet::new();
         for claim in &snapshot.claims {
             node_ids.extend(claim.endpoints.iter().map(|end| end.node_id.clone()));
@@ -1297,14 +1453,16 @@ pub(in crate::commands) fn build(spec: &Spec, plan: &Plan) -> Built {
             backfilled: false,
             created_at_ms: *at_ms,
         };
-        let dependencies = read
-            .iter()
-            .map(|source| EvidenceRevision {
-                record_id: retained[source].record_id.clone(),
-                revision_digest: retained[source].revision_digest.clone(),
+        let mut dependencies = Vec::new();
+        for i in &read {
+            let s = &retained[i];
+            dependencies.retain(|d: &EvidenceRevision| d.record_id != s.record_id);
+            dependencies.push(EvidenceRevision {
+                record_id: s.record_id.clone(),
+                revision_digest: s.revision_digest.clone(),
                 role: DependencyRole::WorldSource,
-            })
-            .collect();
+            });
+        }
         let claims = snapshot.claims.clone();
         let revision = store
             .transact(|write| {
@@ -1328,6 +1486,7 @@ pub(in crate::commands) fn build(spec: &Spec, plan: &Plan) -> Built {
                     &source_spec.title,
                     episode,
                     snapshot.temporal,
+                    reading,
                 )
             })
             .unwrap_or_else(|error| panic!("seed {} publication failed: {error}", spec.seed));
@@ -1401,28 +1560,7 @@ pub(in crate::commands) fn build(spec: &Spec, plan: &Plan) -> Built {
             .max()
             .unwrap_or(0)
             + 3_600_000;
-        let refs = crate::knowledge::shared_pack::ImportRefs {
-            nodes: BTreeSet::new(),
-            claims: only_it,
-            spans: BTreeSet::from([span]),
-            sources: BTreeSet::from([retained[&index].record_id.clone()]),
-            preserve_other_claims: true,
-        };
-        super::with_loupist_knowledge(&state, LOUPIST, |tx, blobs| {
-            crate::knowledge::shared_pack::remove_world_additions(
-                tx,
-                blobs,
-                LOUPIST,
-                &refs,
-                at_ms,
-                "user",
-                Some(json!({"kind": "memory_reset"})),
-            )?;
-            let mut controls = crate::knowledge::memory_controls::load(tx, LOUPIST)?;
-            controls.removed.extend(refs.sources.iter().cloned());
-            crate::knowledge::memory_controls::save(tx, LOUPIST, &controls)
-        })
-        .unwrap_or_else(|error| panic!("seed {} reset failed: {error:?}", spec.seed));
+        forget_source(&state, &retained[&index], only_it, at_ms);
         head = super::with_loupist_knowledge(&state, LOUPIST, |tx, _| {
             crate::knowledge::world_changes::world_head_revision(tx, LOUPIST)
         })
@@ -1682,6 +1820,7 @@ pub(in crate::commands) const READERS: &[ReaderRow] = &[
     ReaderRow { name: "world_changes.between", entry: "world_changes", how: Covered::Cutoff },
     ReaderRow { name: "world_changes.receipt", entry: "world_changes", how: Covered::Cutoff },
     ReaderRow { name: "world_changes.claim_ended.figures", entry: "world_changes", how: Covered::Same("world_changes.recorded") },
+    ReaderRow { name: "world_changes.reopened", entry: "world_changes", how: Covered::Same("world_changes.recorded") },
     ReaderRow { name: "asset_page_read.sinceRead", entry: "asset_page_read", how: Covered::Cutoff },
     ReaderRow { name: "lens_read.sections", entry: "lens_read", how: Covered::Cutoff },
     ReaderRow { name: "lens_search.hits", entry: "lens_search", how: Covered::Cutoff },
@@ -1721,6 +1860,11 @@ pub(in crate::commands) const READERS: &[ReaderRow] = &[
     ReaderRow { name: "knowledge_source_export", entry: "knowledge_source_export", how: Covered::Outside("writes a Source copy the user asked for") },
     ReaderRow { name: "knowledge writes", entry: "knowledge_connection_dismiss knowledge_graph_pause knowledge_graph_recover knowledge_graph_retry_source knowledge_graph_retry_sources knowledge_graph_settings_set knowledge_lens_archive knowledge_lens_pause knowledge_memory_reset knowledge_source_retain", how: Covered::Outside("writes: no read of World") },
     ReaderRow { name: "knowledge_fixture", entry: "knowledge_fixture", how: Covered::Outside("e2e seed") },
+    ReaderRow { name: "knowledge_lens_pages_for_node.asOf", entry: "knowledge_lens_pages_for_node", how: Covered::Cutoff },
+    ReaderRow { name: "asset_page_get.asOf", entry: "asset_page_get", how: Covered::Cutoff },
+    ReaderRow { name: "world_read.figures", entry: "world_read", how: Covered::Cutoff },
+    ReaderRow { name: "knowledge_entity_figures.asOf", entry: "knowledge_entity_figures", how: Covered::Cutoff },
+    ReaderRow { name: "knowledge_entity_figures", entry: "knowledge_entity_figures", how: Covered::Current },
 ];
 
 // ---------------------------------------------------------------------------
@@ -1984,6 +2128,22 @@ fn read_all(spec: &Spec, built: &Built, cutoff: NaiveDate) -> Vec<(String, Answe
             ),
         ));
     }
+    for node in &spec.nodes {
+        let read = run_tool(
+            built,
+            Some(cutoff),
+            ToolMethod::WorldRead,
+            json!({"scope": "world", "recordId": world, "centerNodeId": node.id, "figures": true}),
+        );
+        assert!(
+            read.result["figures"]["rows"].is_array(),
+            "{} at {cutoff}: {}",
+            node.id,
+            read.result
+        );
+        assert_eq!(read.receipts.len(), 1, "{} at {cutoff}", node.id);
+        answers.push((format!("world_read.figures {}", node.id), read));
+    }
     let mut search = run_tool(
         built,
         Some(cutoff),
@@ -2088,11 +2248,24 @@ fn renderer_reads(built: &Built, cutoff: Option<NaiveDate>) -> Vec<(String, Answ
         .unwrap(),
     )
     .map(|view| serde_json::to_value(view).unwrap());
-    vec![
+    let mut reads = vec![
         ("knowledge_world_query.asOf".to_owned(), answer(view)),
         ("knowledge_map.asOf".to_owned(), answer(map)),
         ("knowledge_world_changes.asOf".to_owned(), answer(changes)),
-    ]
+    ];
+    for node in fixed_nodes() {
+        let figures = super::entity_figures::entity_figures(
+            &built.state,
+            serde_json::from_value(json!({"loupistId": LOUPIST, "nodeId": node.id, "asOf": as_of}))
+                .unwrap(),
+        )
+        .map(|figures| serde_json::to_value(figures).unwrap());
+        reads.push((
+            format!("knowledge_entity_figures.asOf {}", node.id),
+            answer(figures),
+        ));
+    }
+    reads
 }
 
 fn sort_hits(result: &mut Value) {
@@ -2147,24 +2320,46 @@ fn compare(spec: &Spec, cutoff: NaiveDate, full: &Built, prefix: &Built) -> Resu
     }
 }
 
+fn build_with_complete_readings(spec: &Spec, plan: &Plan) -> Built {
+    build_reading_epoch(
+        spec,
+        plan,
+        AppState::for_test,
+        true,
+        Some(&|_, seal| (seal - 1, true)),
+        |store, index, _| retain(store, &spec.sources[index]),
+    )
+}
+
+/// Use the same complete reading receipts as current World publications.
+/// A legacy repeat without its own projection tick cannot stand in for one
+/// side of this exact comparison after Reset forgets the original creator.
+fn compare_prefix_worlds(mut spec: Spec) -> Result<(), String> {
+    // The source that creates the claim is also the origin of its figure.
+    // Use the same origin in the prefix, even if that Source is absent there.
+    for claim in &mut spec.claims {
+        claim
+            .asserted_by
+            .sort_by_key(|index| (spec.sources[*index].ingest_at_ms, *index));
+    }
+    let full = build_with_complete_readings(&spec, &spec.plan());
+    let mut differences = Vec::new();
+    for cutoff in &spec.cutoffs {
+        let prefix = build_with_complete_readings(&spec, &spec.prefix_plan(*cutoff));
+        if let Err(found) = compare(&spec, *cutoff, &full, &prefix) {
+            differences.push(found);
+        }
+    }
+    if differences.is_empty() {
+        Ok(())
+    } else {
+        Err(differences.join("\n"))
+    }
+}
+
 #[test]
 fn p1_every_reader_under_a_cutoff_equals_the_prefix_world() {
-    for_each_seed("p1", |seed| {
-        let spec = Spec::generate(seed);
-        let full = build(&spec, &spec.plan());
-        let mut differences = Vec::new();
-        for cutoff in &spec.cutoffs {
-            let prefix = build(&spec, &spec.prefix_plan(*cutoff));
-            if let Err(found) = compare(&spec, *cutoff, &full, &prefix) {
-                differences.push(found);
-            }
-        }
-        if differences.is_empty() {
-            Ok(())
-        } else {
-            Err(differences.join("\n"))
-        }
-    });
+    for_each_seed("p1", |seed| compare_prefix_worlds(Spec::generate(seed)));
 }
 
 /// P6: what a renderer read under a cutoff reports as left out is what the
@@ -2802,6 +2997,10 @@ fn the_reader_table_names_every_memory_read() {
         "knowledge_map.asOf",
         "knowledge_world_changes.asOf",
         "knowledge_world_claim_history.asOf",
+        "knowledge_lens_pages_for_node.asOf",
+        "asset_page_get.asOf",
+        "world_read.figures",
+        "knowledge_entity_figures.asOf",
     ];
     for row in READERS
         .iter()
@@ -2811,6 +3010,779 @@ fn the_reader_table_names_every_memory_read() {
             exercised.contains(&row.name),
             "{} has no property run",
             row.name
+        );
+    }
+}
+
+// ---------------------------------------------------------------------------
+// The entity inspector under World's As of date
+// ---------------------------------------------------------------------------
+
+/// What the entity inspector shows about one name besides World: a note filed
+/// and later rewritten and an asset page with one reason and one move, each recorded on a day of its own. From a stream of
+/// its own, so the Worlds of earlier seeds stay as they were.
+#[derive(Clone, Debug)]
+pub(in crate::commands) struct InspectorSpec {
+    /// Index into the spec's nodes.
+    pub node: usize,
+    pub filed_at_ms: i64,
+    pub revised_at_ms: i64,
+    pub archived_at_ms: Option<i64>,
+    pub reason_at_ms: i64,
+    pub moved_at_ms: i64,
+    /// The move's fact date: its evidence's latest date.
+    pub fact_day: NaiveDate,
+}
+
+const NOTE_TITLE: &str = "Cadena de suministro";
+const FIRST_SUMMARY: &str = "Erste Lesart: ein einziger Großkunde.";
+const REVISED_SUMMARY: &str = "Zweite Lesart: drei Großkunden.";
+
+impl InspectorSpec {
+    fn generate(seed: u64, nodes: usize) -> Option<Self> {
+        let mut rng = Rng::new(seed ^ 0x1a5e_c70f);
+        if !rng.chance(3, 4) {
+            return None;
+        }
+        let day = 86_400_000;
+        let at = |rng: &mut Rng| {
+            local_ms(
+                base_day() + Duration::days(rng.below(120) as i64),
+                8 + rng.below(12) as u32,
+                0,
+            )
+        };
+        let node = rng.below(nodes);
+        let filed_at_ms = at(&mut rng);
+        let revised_at_ms = filed_at_ms + (1 + rng.below(40) as i64) * day;
+        let archived_at_ms = rng
+            .chance(1, 3)
+            .then(|| revised_at_ms + (1 + rng.below(30) as i64) * day);
+        let reason_at_ms = at(&mut rng);
+        let moved_at_ms = reason_at_ms + rng.below(40) as i64 * day + 3_600_000;
+        let fact_day = crate::local_time::date_at_ms(moved_at_ms).unwrap()
+            - Duration::days(rng.below(5) as i64);
+        Some(Self {
+            node,
+            filed_at_ms,
+            revised_at_ms,
+            archived_at_ms,
+            reason_at_ms,
+            moved_at_ms,
+            fact_day,
+        })
+    }
+
+    fn describe(&self, spec: &Spec) -> String {
+        let day = |ms: i64| {
+            crate::local_time::date_at_ms(ms)
+                .map(|day| day.to_string())
+                .unwrap_or_default()
+        };
+        format!(
+            "inspector {} note {} revised {} archived {:?} reason {} moved {} fact {}",
+            spec.nodes[self.node].id,
+            day(self.filed_at_ms),
+            day(self.revised_at_ms),
+            self.archived_at_ms.map(day),
+            day(self.reason_at_ms),
+            day(self.moved_at_ms),
+            self.fact_day
+        )
+    }
+}
+
+/// Files the inspector's complete history for the named reader controls.
+fn file_inspector(
+    spec: &Spec,
+    inspector: &InspectorSpec,
+    state: &AppState,
+) -> Vec<(String, String)> {
+    file_inspector_until(spec, inspector, state, i64::MAX, None)
+}
+
+fn file_inspector_until(
+    spec: &Spec,
+    inspector: &InspectorSpec,
+    state: &AppState,
+    until: i64,
+    undo_at: Option<i64>,
+) -> Vec<(String, String)> {
+    use crate::knowledge::assets::{self, AssetEvidence, ThesisUpdate, Verdict};
+    use crate::knowledge::lens_page::{
+        AnchorInput, FilingOrigin, LensOp, PageDelta, PageKind, PageTarget,
+    };
+    let node = &spec.nodes[inspector.node];
+    let store = knowledge(state);
+    let origin = FilingOrigin::User {
+        chat_id: None,
+        message_id: None,
+    };
+    let file = |target: PageTarget, ops: Vec<LensOp>, at_ms: i64| {
+        store
+            .transact(|write| write.file(LOUPIST, &origin, vec![PageDelta { target, ops }], at_ms))
+            .unwrap_or_else(|error| panic!("seed {} inspector note failed: {error}", spec.seed))
+            .into_iter()
+            .next()
+            .expect("a filed page")
+            .record_id
+    };
+    let mut names = Vec::new();
+    if inspector.filed_at_ms <= until {
+        let note = file(
+            PageTarget::Create {
+                kind: PageKind::Idea,
+                title: NOTE_TITLE.into(),
+                anchors: vec![AnchorInput::Name {
+                    name: node.name.clone(),
+                }],
+            },
+            vec![LensOp::Summary {
+                text: FIRST_SUMMARY.into(),
+            }],
+            inspector.filed_at_ms,
+        );
+        if inspector.revised_at_ms <= until {
+            file(
+                PageTarget::Existing {
+                    record_id: note.clone(),
+                },
+                vec![LensOp::Summary {
+                    text: REVISED_SUMMARY.into(),
+                }],
+                inspector.revised_at_ms,
+            );
+        }
+        if let Some(at_ms) = inspector.archived_at_ms.filter(|at| *at <= until) {
+            store
+                .transact(|write| {
+                    write.set_lens_archived(
+                        LOUPIST,
+                        &note,
+                        true,
+                        "Rewritten elsewhere.",
+                        at_ms,
+                        "user",
+                    )
+                })
+                .unwrap_or_else(|error| panic!("seed {} archive failed: {error}", spec.seed));
+        }
+        names.push((note, "N".into()));
+    }
+    if inspector.reason_at_ms > until {
+        return names;
+    }
+    let asset = crate::commands::assets::wire::AssetRow {
+        asset_id: assets::asset_id("HALV", "XOSL"),
+        name: "Halvørsen Marine ASA".into(),
+        reference: None,
+        followed_at_ms: None,
+        created_at_ms: inspector.reason_at_ms,
+    };
+    super::with_loupist_knowledge(state, LOUPIST, |tx, _| {
+        assets::ensure_asset_page(tx, LOUPIST, &asset, inspector.reason_at_ms)?;
+        assets::set_entity(tx, LOUPIST, &asset.asset_id, Some(&node.id))?;
+        let reason = crate::knowledge::journal::create(
+            tx,
+            LOUPIST,
+            crate::knowledge::journal::JournalInput {
+                judgment: "Orders hold while one shipyard takes most of the output.".into(),
+                reasoning: String::new(),
+                entities: Vec::new(),
+                check: None,
+                thesis: Some(crate::knowledge::assets::JournalThesis {
+                    asset_id: asset.asset_id.clone(),
+                    role: crate::knowledge::assets::ThesisRole::Reason,
+                }),
+            },
+            inspector.reason_at_ms,
+        )?;
+        names.push((reason.journal_id, "R".into()));
+        if inspector.moved_at_ms > until {
+            return Ok(());
+        }
+        let applied = assets::apply_update(
+            tx,
+            LOUPIST,
+            &ThesisUpdate {
+                asset_id: asset.asset_id.clone(),
+                to: Some(Verdict::Weakening),
+                reason: Some("The yard's order book fell by a third in the quarter.".into()),
+                reason_id: None,
+                line: None,
+                evidence: vec![AssetEvidence {
+                    tool: "web_read".into(),
+                    title: "Kvartalsrapport".into(),
+                    date: Some(inspector.fact_day.to_string()),
+                    ..AssetEvidence::default()
+                }],
+                fact_date: inspector.fact_day,
+            },
+            None,
+            inspector.moved_at_ms,
+        )?;
+        let moved = applied
+            .moved
+            .expect("fixture moved from holding to weakening");
+        if let Some(at) = undo_at.filter(|at| *at <= until) {
+            let page = assets::undo(tx, LOUPIST, &asset.asset_id, &moved.move_id, at)?;
+            names.push((page.verdict_move_id.unwrap(), "U".into()));
+        }
+        names.push((moved.move_id, "M".into()));
+        Ok(())
+    })
+    .unwrap_or_else(|error| panic!("seed {} Thesis failed: {error:?}", spec.seed));
+    names
+}
+
+/// The entity inspector's two reads beside World, for every name: its Lens
+/// notes and its Thesis read, under World's As of date or today.
+fn inspector_reads(spec: &Spec, built: &Built, cutoff: Option<NaiveDate>) -> Vec<(String, Answer)> {
+    let as_of = cutoff.map(|day| day.to_string());
+    let answer = |result: Result<Value, crate::app::CommandError>| Answer {
+        result: result.unwrap_or_else(|error| json!({"error": error.code.as_str()})),
+        receipts: Vec::new(),
+        staged: String::new(),
+    };
+    let mut answers = Vec::new();
+    for node in &spec.nodes {
+        let notes = super::inspector_as_of::lens_pages_for_node(
+            &built.state,
+            serde_json::from_value(json!({"loupistId": LOUPIST, "nodeId": node.id, "asOf": as_of}))
+                .unwrap(),
+        )
+        .map(|notes| serde_json::to_value(notes).unwrap());
+        answers.push((
+            format!("knowledge_lens_pages_for_node.asOf {}", node.id),
+            answer(notes),
+        ));
+        let thesis = crate::commands::assets::page_by_entity(
+            &built.state,
+            LOUPIST,
+            &node.id,
+            as_of.as_deref(),
+        )
+        .map(|page| serde_json::to_value(page).unwrap());
+        answers.push((format!("asset_page_get.asOf {}", node.id), answer(thesis)));
+    }
+    answers
+}
+
+/// P8, the inspector's rows: the prefix only files operations recorded by the
+/// cutoff. Both reads of the complete history under that cutoff equal the
+/// prefix World's (P1), and show them as the spec recorded them by then, for
+/// a name the prefix World holds: a note filed or a reason written later is
+/// absent, a note archived by then is gone, a rewrite or a move recorded later
+/// is not yet there. Its own Worlds, so the other readers' stay as they were.
+#[test]
+fn p8_the_inspector_reads_notes_and_thesis_as_they_stood() {
+    for_each_seed("p8", |seed| {
+        let spec = Spec::generate(seed);
+        let Some(inspector) = InspectorSpec::generate(seed, spec.nodes.len()) else {
+            return Ok(());
+        };
+        let undo_at = inspector.moved_at_ms + 2 * 86_400_000;
+        let filed = |plan: &Plan, until| {
+            let mut built = build(&spec, plan);
+            built.names.extend(file_inspector_until(
+                &spec,
+                &inspector,
+                &built.state,
+                until,
+                Some(undo_at),
+            ));
+            built
+                .names
+                .sort_by(|a, b| b.0.len().cmp(&a.0.len()).then(a.0.cmp(&b.0)));
+            built
+        };
+        let full = filed(&spec.plan(), i64::MAX);
+        let node = &spec.nodes[inspector.node];
+        let mut differences = Vec::new();
+        for cutoff in &spec.cutoffs {
+            let end = super::as_of::Cutoff(*cutoff).end_ms();
+            let plan = spec.prefix_plan(*cutoff);
+            let held = spec.claims.iter().any(|claim| {
+                claim.endpoints.contains(&inspector.node)
+                    && claim
+                        .asserted_by
+                        .iter()
+                        .any(|s| Some(*s) != plan.reset && plan.ingest.iter().any(|(i, _)| i == s))
+            });
+            let prefix = filed(&plan, end);
+            let answers = inspector_reads(&spec, &full, Some(*cutoff));
+            for ((name, a), (_, b)) in
+                answers
+                    .iter()
+                    .zip(inspector_reads(&spec, &prefix, Some(*cutoff)))
+            {
+                let x = normalize(&a.result, &full.names);
+                let y = normalize(&b.result, &prefix.names);
+                if let Some(difference) = first_difference(&x, &y, "") {
+                    differences.push(format!("P1 {name} at cutoff {cutoff}: {difference}"));
+                }
+            }
+            let by =
+                |at_ms: i64| crate::local_time::date_at_ms(at_ms).is_some_and(|day| day <= *cutoff);
+            let mut expected = BTreeMap::new();
+            if held
+                && inspector.filed_at_ms <= end
+                && inspector.archived_at_ms.is_none_or(|at| at > end)
+            {
+                let summary = if inspector.revised_at_ms <= end {
+                    REVISED_SUMMARY
+                } else {
+                    FIRST_SUMMARY
+                };
+                expected.insert(NOTE_TITLE.to_owned(), summary.to_owned());
+            }
+            let verdict = (held && by(inspector.reason_at_ms)).then(|| {
+                if by(inspector.moved_at_ms) && !by(undo_at) && inspector.fact_day <= *cutoff {
+                    "weakening"
+                } else {
+                    "holding"
+                }
+            });
+            let notes: BTreeMap<String, String> = answers
+                .iter()
+                .find(|(name, _)| {
+                    *name == format!("knowledge_lens_pages_for_node.asOf {}", node.id)
+                })
+                .and_then(|(_, answer)| answer.result.as_array().cloned())
+                .unwrap_or_default()
+                .iter()
+                .map(|page| {
+                    (
+                        page["title"].as_str().unwrap_or_default().to_owned(),
+                        page["summary"].as_str().unwrap_or_default().to_owned(),
+                    )
+                })
+                .collect();
+            let shown = answers
+                .iter()
+                .find(|(name, _)| *name == format!("asset_page_get.asOf {}", node.id))
+                .and_then(|(_, answer)| {
+                    answer
+                        .result
+                        .pointer("/read/verdict")
+                        .and_then(Value::as_str)
+                        .map(str::to_owned)
+                });
+            if notes != expected {
+                differences.push(format!(
+                    "P8 notes at {cutoff}: {notes:?}, expected {expected:?}"
+                ));
+            }
+            if shown.as_deref() != verdict {
+                differences.push(format!(
+                    "P8 Thesis at {cutoff}: {shown:?}, expected {verdict:?}"
+                ));
+            }
+        }
+        if differences.is_empty() {
+            Ok(())
+        } else {
+            Err(format!(
+                "{}\n{}",
+                differences.join("\n"),
+                inspector.describe(&spec)
+            ))
+        }
+    });
+}
+
+/// A command whose request takes `asOf` reads under a cutoff, so it has a row
+/// `<command>.asOf` the properties run. From the generated bridge contracts.
+#[test]
+fn every_as_of_request_has_a_cutoff_row() {
+    let generated =
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../src/contracts/generated");
+    let mut types = BTreeMap::new();
+    let mut pending = vec![generated.clone()];
+    while let Some(dir) = pending.pop() {
+        for entry in std::fs::read_dir(&dir).unwrap() {
+            let path = entry.unwrap().path();
+            if path.is_dir() {
+                pending.push(path);
+                continue;
+            }
+            let text = std::fs::read_to_string(&path).unwrap();
+            for (start, _) in text.match_indices("export type ") {
+                let rest = &text[start + "export type ".len()..];
+                let name: String = rest
+                    .chars()
+                    .take_while(|ch| ch.is_alphanumeric() || *ch == '_')
+                    .collect();
+                let body = rest.split("};").next().unwrap_or_default();
+                let takes = body.lines().any(|line| {
+                    line.trim_start().starts_with("asOf?:")
+                        || line.trim_start().starts_with("asOf:")
+                });
+                types.insert(name, takes);
+            }
+        }
+    }
+    let commands = std::fs::read_to_string(generated.join("bridge_commands.ts")).unwrap();
+    let mut missing = Vec::new();
+    let mut command = None;
+    for line in commands.lines() {
+        let line = line.trim();
+        if let Some((name, rest)) = line.split_once(": {") {
+            command = Some(name.to_owned());
+            if !rest.contains("request:") {
+                continue;
+            }
+        }
+        let Some(request) = line.split("request: ").nth(1) else {
+            continue;
+        };
+        let request: String = request
+            .chars()
+            .take_while(|ch| ch.is_alphanumeric() || *ch == '_')
+            .collect();
+        let name = command.clone().unwrap_or_default();
+        if types.get(&request) == Some(&true)
+            && !READERS
+                .iter()
+                .any(|row| row.name == format!("{name}.asOf") && matches!(row.how, Covered::Cutoff))
+        {
+            missing.push(name);
+        }
+    }
+    assert!(
+        missing.is_empty(),
+        "commands taking asOf with no cutoff row: {missing:?}"
+    );
+}
+
+/// The entity inspector's reads under a date, one named case each.
+#[cfg(test)]
+mod inspector_findings {
+    use super::*;
+
+    fn day(value: &str) -> NaiveDate {
+        NaiveDate::parse_from_str(value, "%Y-%m-%d").unwrap()
+    }
+
+    /// One January filing that names `node-c0` and `node-p0`.
+    fn january() -> (Spec, Built) {
+        let spec = Spec::manual(
+            vec![source(
+                "janfiling",
+                Authorship::Publisher,
+                Some("2026-01-15"),
+                "2026-01-16",
+            )],
+            vec![claim("cfo", [2, 0], &[0])],
+        );
+        let built = build(&spec, &spec.plan());
+        (spec, built)
+    }
+
+    fn notes(built: &Built, node: &str, as_of: Option<&str>) -> Result<Vec<String>, String> {
+        super::super::inspector_as_of::lens_pages_for_node(
+            &built.state,
+            serde_json::from_value(json!({"loupistId": LOUPIST, "nodeId": node, "asOf": as_of}))
+                .unwrap(),
+        )
+        .map(|pages| pages.into_iter().map(|page| page.title).collect())
+        .map_err(|error| error.code.as_str().to_owned())
+    }
+
+    fn thesis(built: &Built, node: &str, as_of: Option<&str>) -> Result<Value, String> {
+        crate::commands::assets::page_by_entity(&built.state, LOUPIST, node, as_of)
+            .map(|page| serde_json::to_value(page).unwrap())
+            .map_err(|error| error.code.as_str().to_owned())
+    }
+
+    fn inspector(node: usize) -> InspectorSpec {
+        InspectorSpec {
+            node,
+            filed_at_ms: local_ms(day("2026-02-10"), 9, 0),
+            revised_at_ms: local_ms(day("2026-03-10"), 9, 0),
+            archived_at_ms: None,
+            reason_at_ms: local_ms(day("2026-02-01"), 9, 0),
+            moved_at_ms: local_ms(day("2026-03-05"), 9, 0),
+            fact_day: day("2026-03-04"),
+        }
+    }
+
+    /// A note about a name only through a `world:` link in its text reads as
+    /// the page stood: there from its filing day, absent the day before.
+    #[test]
+    fn a_note_that_only_links_the_name_is_there_from_its_filing_day() {
+        use crate::knowledge::lens_page::{
+            Basis, BasisRef, FilingOrigin, LensOp, PageDelta, PageKind, PageTarget, SectionKey,
+        };
+        let (_, built) = january();
+        knowledge(&built.state)
+            .transact(|write| {
+                write.file(
+                    LOUPIST,
+                    &FilingOrigin::User {
+                        chat_id: None,
+                        message_id: None,
+                    },
+                    vec![PageDelta {
+                        target: PageTarget::Create {
+                            kind: PageKind::Idea,
+                            title: "Hypothèse de marge".into(),
+                            anchors: Vec::new(),
+                        },
+                        ops: vec![LensOp::Put {
+                            key: SectionKey::new("notes").unwrap(),
+                            heading: "Notes".into(),
+                            markdown: format!("Voir [{}](world:node-c0).", COMPANIES[0]),
+                            basis: Basis {
+                                refs: vec![BasisRef::Claim {
+                                    claim_id: "cfo".into(),
+                                }],
+                                uncertainty: None,
+                            },
+                            expected: None,
+                        }],
+                    }],
+                    local_ms(day("2026-03-01"), 9, 0),
+                )
+            })
+            .unwrap();
+        assert_eq!(
+            notes(&built, "node-c0", None).unwrap(),
+            ["Hypothèse de marge"]
+        );
+        assert_eq!(
+            notes(&built, "node-c0", Some("2026-03-01")).unwrap(),
+            ["Hypothèse de marge"]
+        );
+        assert!(notes(&built, "node-c0", Some("2026-02-28"))
+            .unwrap()
+            .is_empty());
+        assert!(notes(&built, "node-p0", Some("2026-03-01"))
+            .unwrap()
+            .is_empty());
+    }
+
+    /// Before the first Source names it, a name has no notes and no Thesis,
+    /// although both were recorded by then.
+    #[test]
+    fn a_name_no_source_had_named_by_then_has_no_notes_or_thesis() {
+        let spec = Spec::manual(
+            vec![source(
+                "marfiling",
+                Authorship::Publisher,
+                Some("2026-03-20"),
+                "2026-03-21",
+            )],
+            vec![claim("cfo", [2, 0], &[0])],
+        );
+        let built = build(&spec, &spec.plan());
+        file_inspector(&spec, &inspector(0), &built.state);
+        assert_eq!(notes(&built, "node-c0", None).unwrap(), [NOTE_TITLE]);
+        assert!(notes(&built, "node-c0", Some("2026-03-12"))
+            .unwrap()
+            .is_empty());
+        assert_eq!(
+            thesis(&built, "node-c0", Some("2026-03-12")).unwrap_err(),
+            "not_found"
+        );
+        assert_eq!(
+            notes(&built, "node-c0", Some("2026-03-20")).unwrap(),
+            [NOTE_TITLE]
+        );
+        assert_eq!(
+            thesis(&built, "node-c0", Some("2026-03-20")).unwrap()["read"]["verdict"],
+            "weakening"
+        );
+    }
+
+    /// A move undone after the date stands under it, and nothing can be undone
+    /// there; today the page is back where it started.
+    #[test]
+    fn a_move_undone_after_the_date_stands_under_it() {
+        let (spec, built) = january();
+        file_inspector(&spec, &inspector(0), &built.state);
+        let before = thesis(&built, "node-c0", Some("2026-03-04")).unwrap();
+        assert_eq!(before["read"]["verdict"], "holding");
+        assert!(before["history"].as_array().unwrap().is_empty());
+        let asset = before["asset"]["assetId"].as_str().unwrap().to_owned();
+        let move_id = thesis(&built, "node-c0", None).unwrap()["read"]["undoMoveId"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        super::super::with_loupist_knowledge(&built.state, LOUPIST, |tx, _| {
+            crate::knowledge::assets::undo(
+                tx,
+                LOUPIST,
+                &asset,
+                &move_id,
+                local_ms(day("2026-04-02"), 9, 0),
+            )
+        })
+        .unwrap();
+        let march = thesis(&built, "node-c0", Some("2026-03-20")).unwrap();
+        assert_eq!(march["read"]["verdict"], "weakening", "{march}");
+        assert_eq!(march["read"]["since"], "2026-03-04");
+        assert!(march["read"].get("undoMoveId").is_none());
+        assert_eq!(march["history"][0]["undone"], false);
+        assert!(march.get("sinceRead").is_none());
+        assert_eq!(
+            thesis(&built, "node-c0", None).unwrap()["read"]["verdict"],
+            "holding"
+        );
+    }
+
+    #[test]
+    fn inspector_operations_show_their_ids_and_evidence_from_their_recorded_days() {
+        let (spec, full) = january();
+        let inputs = inspector(0);
+        let undo = local_ms(day("2026-04-02"), 9, 0);
+        let names = file_inspector_until(&spec, &inputs, &full.state, i64::MAX, Some(undo));
+        let id = |tag| names.iter().find(|(_, t)| t == tag).unwrap().0.clone();
+        for (date, summary) in [
+            ("2026-02-09", None),
+            ("2026-02-10", Some(FIRST_SUMMARY)),
+            ("2026-03-09", Some(FIRST_SUMMARY)),
+            ("2026-03-10", Some(REVISED_SUMMARY)),
+        ] {
+            for (node, filed) in [("node-c0", summary), ("node-p0", None)] {
+                let pages = super::super::inspector_as_of::lens_pages_for_node(
+                    &full.state,
+                    serde_json::from_value(json!({"loupistId":LOUPIST,"nodeId":node,"asOf":date}))
+                        .unwrap(),
+                )
+                .unwrap();
+                assert_eq!(pages.len(), usize::from(filed.is_some()));
+                if let Some(text) = filed {
+                    assert_eq!(pages[0].record_id, id("N"));
+                    assert_eq!(pages[0].title, NOTE_TITLE);
+                    assert_eq!(pages[0].summary, text);
+                }
+            }
+        }
+        for (date, has_reason, has_move, undone) in [
+            ("2026-01-31", false, false, false),
+            ("2026-02-01", true, false, false),
+            ("2026-03-04", true, false, false),
+            ("2026-03-05", true, true, false),
+            ("2026-04-01", true, true, false),
+            ("2026-04-02", true, true, true),
+        ] {
+            let result = thesis(&full, "node-c0", Some(date));
+            if !has_reason {
+                assert_eq!(result.unwrap_err(), "not_found");
+                continue;
+            }
+            let page = result.unwrap();
+            assert_eq!(
+                page["reasons"],
+                json!([{"journalId":id("R"),"text":"Orders hold while one shipyard takes most of the output.",
+                "createdAtMs":inputs.reason_at_ms,"updatedAtMs":inputs.reason_at_ms}])
+            );
+            let history = page["history"].as_array().unwrap();
+            assert_eq!(history.len(), usize::from(has_move) + usize::from(undone));
+            if has_move {
+                let row = history.last().unwrap();
+                assert_eq!(row["moveId"], id("M"));
+                assert_eq!(
+                    row["reason"],
+                    "The yard's order book fell by a third in the quarter."
+                );
+                assert_eq!(
+                    row["evidence"],
+                    json!([{"tool":"web_read","title":"Kvartalsrapport","date":"2026-03-04"}])
+                );
+                assert_eq!(row["undone"], undone);
+            }
+            if undone {
+                assert_eq!(history[0]["moveId"], id("U"));
+                assert_eq!(history[0]["undoesMoveId"], id("M"));
+                assert_eq!(history[0]["from"], "weakening");
+                assert_eq!(history[0]["to"], "holding");
+                assert_eq!(history[0]["evidence"], json!([]));
+            }
+        }
+    }
+
+    #[test]
+    fn lens_reads_replay_the_user_edit_and_undo_on_their_filing_days() {
+        let mut spec = january().0;
+        spec.lens = Some(LensSpec {
+            at_ms: local_ms(day("2026-01-20"), 9, 0),
+            sections: vec![("evidence-for".into(), vec![0])],
+            spans: vec![],
+            quote: Some("Initial filing.".into()),
+            by_turn: true,
+        });
+        let built = build(&spec, &spec.plan());
+        let store = knowledge(&built.state);
+        let id = built.lens.as_ref().unwrap();
+        let edit = local_ms(day("2026-02-02"), 9, 0);
+        let undo = local_ms(day("2026-02-05"), 9, 0);
+        store
+            .transact(|write| {
+                let page = write.read_page(LOUPIST, id)?;
+                write.edit_lens_section(
+                    LOUPIST,
+                    &crate::knowledge::lens_page::SectionEdit {
+                        record_id: id.clone(),
+                        section_key: "evidence-for".into(),
+                        markdown: "User revision.".into(),
+                        refs: None,
+                        revision: page.revision_id,
+                    },
+                    edit,
+                )?;
+                let edited = write.read_page(LOUPIST, id)?;
+                write.undo_op(LOUPIST, &edited.history[0].op_id, undo)?;
+                Ok(())
+            })
+            .unwrap();
+        for (date, text, at) in [
+            ("2026-02-01", "Initial filing.", None),
+            ("2026-02-02", "User revision.", Some(edit)),
+            ("2026-02-04", "User revision.", Some(edit)),
+            ("2026-02-05", "Initial filing.", None),
+        ] {
+            let answer = run_tool(
+                &built,
+                Some(day(date)),
+                ToolMethod::LensRead,
+                json!({"recordId":id}),
+            );
+            let delivered = answer.result["text"]
+                .as_str()
+                .unwrap_or_else(|| panic!("lens_read on {date}: {}", answer.result));
+            let page = store
+                .read(|write| {
+                    write.read_lens_page_as_of(
+                        LOUPIST,
+                        id,
+                        super::super::as_of::Cutoff(day(date)).end_ms(),
+                        None,
+                    )
+                })
+                .unwrap();
+            for body in [normalize(&json!(delivered), &built.names), json!(page)] {
+                let section = &body["body"]["sections"][0];
+                assert_eq!(section["markdown"], text, "{date}: {body}");
+                assert_eq!(section["userEdited"]["atMs"], json!(at));
+            }
+        }
+    }
+
+    /// A date later than today is the World query's typed refusal on both reads.
+    #[test]
+    fn a_future_date_is_refused_on_both_reads() {
+        let (spec, built) = january();
+        file_inspector(&spec, &inspector(0), &built.state);
+        let tomorrow = crate::local_time::today().succ_opt().unwrap().to_string();
+        assert_eq!(
+            notes(&built, "node-c0", Some(&tomorrow)).unwrap_err(),
+            "as_of_future"
+        );
+        assert_eq!(
+            thesis(&built, "node-c0", Some(&tomorrow)).unwrap_err(),
+            "as_of_future"
         );
     }
 }
@@ -4441,3 +5413,1119 @@ mod findings {
         );
     }
 }
+
+/// Generator support for the feed's `reopened` rows (master plan 9.10), from
+/// its own stream so the Worlds of earlier seeds keep their sources and
+/// claims: some pairs marked the same assertion are restated, the earlier side
+/// asserted again by a Source published after every day of the other side,
+/// and that Source marks the pair again (its witness) or does not (a conflict).
+///
+/// The seeded suites enable this stream with `LOUPIST_ORACLE_RESTATED=1`.
+/// The ordinary reopening regression exercises it directly.
+fn reopen_restated_pairs(
+    seed: u64,
+    sources: &[SourceSpec],
+    claims: &mut [ClaimSpec],
+    links: &mut [LinkSpec],
+) {
+    let mut rng = Rng::new(seed ^ 0x0e0b_e4ed);
+    let day = |index: usize| sources[index].publication.as_ref().and_then(reference_day);
+    for link in links.iter_mut() {
+        if link.same_by.is_none() || !rng.chance(1, 2) {
+            continue;
+        }
+        let (left, right) = (link.left, link.right);
+        let last = |claim: &ClaimSpec| claim.asserted_by.iter().filter_map(|by| day(*by)).max();
+        let (earlier, later) = match (last(&claims[left]), last(&claims[right])) {
+            (Some(a), Some(b)) if a < b => (left, b),
+            (Some(a), Some(b)) if b < a => (right, a),
+            _ => continue,
+        };
+        let restaters: Vec<usize> = (0..sources.len())
+            .filter(|index| {
+                day(*index).is_some_and(|published| published > later)
+                    && !claims[earlier].asserted_by.contains(index)
+            })
+            .collect();
+        if restaters.is_empty() {
+            continue;
+        }
+        let restater = restaters[rng.below(restaters.len())];
+        claims[earlier].asserted_by.push(restater);
+        if rng.chance(2, 3) {
+            link.also_same_by.push(restater);
+        }
+    }
+}
+
+/// The change feed's `reopened` row (master plan 9.10): a February
+/// restatement ends a January claim and a March Source reopens it.
+#[cfg(test)]
+mod reopened_rows {
+    use super::*;
+
+    pub(super) fn day(value: &str) -> NaiveDate {
+        NaiveDate::parse_from_str(value, "%Y-%m-%d").unwrap()
+    }
+
+    /// X in January, the incompatible Y in February, X again in March; the
+    /// March Source marked the pair the same assertion again.
+    fn restated() -> Spec {
+        let publisher = |canary: &str, published: &str, read: &str| {
+            source(canary, Authorship::Publisher, Some(published), read)
+        };
+        let mut spec = Spec::manual(
+            vec![
+                publisher("janxq", "2026-01-12", "2026-01-13"),
+                publisher("febyq", "2026-02-09", "2026-02-10"),
+                publisher("marxq", "2026-03-16", "2026-03-17"),
+            ],
+            vec![claim("x", [2, 0], &[0, 2]), claim("y", [3, 0], &[1])],
+        );
+        for (i, amount) in ["10", "20"].into_iter().enumerate() {
+            let figure = Figure {
+                metric: "Ledger revenue".into(),
+                period: "FY 2025".into(),
+                period_kind: PeriodKind::FiscalYear,
+                period_end: Some("2025-12-31".into()),
+                value: amount.into(),
+                ..oracle_figure(&spec, i, i)
+            };
+            spec.claims[i].figure = Some(figure);
+            spec.claims[i].proposition = format!(
+                "The ledger {} revenue was EUR {amount} million.",
+                spec.claims[i].id
+            );
+        }
+        spec.sources[1].figure_not_found = true;
+        spec.links.push(LinkSpec {
+            left: 0,
+            right: 1,
+            selected_by: 1,
+            same_by: Some(1),
+            also_same_by: vec![2],
+        });
+        spec
+    }
+
+    #[test]
+    fn a_focused_figure_read_dates_its_delivered_and_staged_names() {
+        let mut spec = restated();
+        spec.claims[1].asserted_by = vec![2];
+        spec.nodes[3].name = "March-only synthetic witness".into();
+        let built = build(&spec, &spec.plan());
+        for (index, present) in [(2, true), (3, false)] {
+            let node = &spec.nodes[index];
+            let answer = run_tool(
+                &built,
+                Some(day("2026-02-28")),
+                ToolMethod::WorldRead,
+                json!({"scope":"world", "recordId":built.world, "centerNodeId":node.id, "figures":true}),
+            );
+            assert!(
+                answer.result["figures"]["rows"].is_array(),
+                "{}",
+                answer.result
+            );
+            assert_eq!(answer.receipts.len(), 1);
+            assert_eq!(
+                answer.result["text"].as_str().unwrap().contains(&node.name),
+                present
+            );
+            assert_eq!(answer.receipts[0].to_string().contains(&node.name), present);
+            assert_eq!(answer.staged.contains(&node.name), present);
+        }
+    }
+
+    #[test]
+    fn figures_for_asset_node_and_focused_read_match_the_filed_cells() {
+        let spec = restated();
+        let built = build(&spec, &spec.plan());
+        let asset = findings::follow(&built);
+        let revision = knowledge(&built.state)
+            .read(|write| write.owned_record(LOUPIST, &built.world))
+            .unwrap()
+            .revision_id
+            .unwrap();
+        let cell = |id, amount, source: usize, check, ended: Value| {
+            let source = &built.sources[&source];
+            json!({"claimId":id, "value":amount, "scale":6, "period":"FY 2025",
+                "periodKind":"fiscal_year","periodEnd":"2025-12-31", "figureCheck":check,"ended":ended,
+                "passage":{"worldRecordId":built.world,"worldRevisionId":revision,
+                    "recordId":source.record_id,"revisionId":source.revision_id,
+                    "sourceId":source.source_id,"spanId":source.span_id}})
+        };
+        let january = cell("x", "10", 0, "unchecked", Value::Null);
+        let ended = cell(
+            "x",
+            "10",
+            0,
+            "unchecked",
+            json!({"replacedBy":{"claimId":"y","value":"20","scale":6,"unitKind":"amount","currency":"EUR"}}),
+        );
+        let february = cell("y", "20", 1, "not_found", Value::Null);
+        for (date, expected) in [
+            ("2026-02-08", vec![january]),
+            ("2026-02-09", vec![ended, february]),
+        ] {
+            let request = |node: Option<&str>, asset: Option<&str>| {
+                let table = super::super::entity_figures::entity_figures(
+                    &built.state,
+                    serde_json::from_value(
+                        json!({"loupistId":LOUPIST,"nodeId":node,"assetId":asset,"asOf":date}),
+                    )
+                    .unwrap(),
+                )
+                .unwrap();
+                serde_json::to_value(table).unwrap()
+            };
+            let tool = run_tool(
+                &built,
+                Some(day(date)),
+                ToolMethod::WorldRead,
+                json!({"scope":"world","recordId":built.world,"centerNodeId":"node-c0","figures":true}),
+            );
+            for table in [
+                request(Some("node-c0"), None),
+                request(None, Some(&asset)),
+                tool.result["figures"].clone(),
+            ] {
+                assert_eq!(table["asOf"], date);
+                let rows = table["rows"].as_array().unwrap();
+                assert_eq!(rows.len(), 1);
+                assert_eq!(rows[0]["metric"], "Ledger revenue");
+                assert_eq!(rows[0]["cells"].as_array().unwrap(), &expected);
+            }
+        }
+        super::super::with_loupist_knowledge(&built.state, LOUPIST, |tx, _| {
+            crate::knowledge::assets::set_entity(tx, LOUPIST, &asset, None)
+        })
+        .unwrap();
+        let empty = super::super::entity_figures::entity_figures(
+            &built.state,
+            serde_json::from_value(
+                json!({"loupistId":LOUPIST,"assetId":asset,"asOf":"2026-02-09"}),
+            )
+            .unwrap(),
+        )
+        .unwrap();
+        assert!(empty.rows.is_empty());
+    }
+
+    #[test]
+    fn the_restatement_generator_delivers_a_reopened_row() {
+        for seed in 0..500 {
+            let spec = Spec::generate_with_restatements(seed, true);
+            if !spec.links.iter().any(|link| !link.also_same_by.is_empty()) {
+                continue;
+            }
+            let built = build(&spec, &spec.plan());
+            let answer = feed(&built, None, "recorded");
+            assert!(answer.result["changes"].is_array(), "{}", answer.result);
+            if answer.result["changes"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|row| row["kind"] == "reopened")
+            {
+                return;
+            }
+        }
+        panic!("no generated reopening reached the recorded feed");
+    }
+
+    #[test]
+    fn forgetting_the_only_restater_matches_an_unread_filing_and_pages_the_remaining_events() {
+        let mut spec = restated();
+        spec.claims.push(claim("independent", [2, 1], &[0]));
+        let all = build(&spec, &spec.plan());
+        spec.reset = Some(2);
+        let reset = build(&spec, &spec.plan());
+        let mut never = spec.plan();
+        never.ingest.retain(|(i, _)| *i != 2);
+        never.reset = None;
+        let fresh = build(&spec, &never);
+        for id in ["x", "y", "independent"] {
+            let history = |b: &Built| {
+                let read = run_tool(
+                    b,
+                    None,
+                    ToolMethod::WorldRead,
+                    json!({"scope":"world","recordId":b.world,"centerClaimId":id,"history":true}),
+                );
+                assert!(read.result["lineage"].is_object(), "{}", read.result);
+                assert_eq!(read.receipts.len(), 1);
+                let mut result = normalize(
+                    &json!([read.result["lineage"], read.receipts[0]["edges"]]),
+                    &b.names,
+                );
+                // Qualifiers are key/value pairs; chronology belongs to lineage.
+                for edge in result[1].as_array_mut().unwrap() {
+                    edge["claim"]["qualifiers"]
+                        .as_array_mut()
+                        .unwrap()
+                        .sort_by_key(Value::to_string);
+                }
+                result
+            };
+            let actual = history(&reset);
+            assert_eq!(actual, history(&fresh), "{id}");
+            let claim = &actual[1][0]["claim"];
+            assert_eq!(claim["id"], id);
+            assert_eq!(claim["status"], "active");
+            assert_eq!(claim["evidence"].as_array().unwrap().len(), 1);
+            if id == "x" {
+                assert_eq!(claim["invalidAt"]["value"], "2026-02-09");
+                assert_eq!(actual[0]["endedByClaimId"], "y");
+            } else {
+                assert!(claim["invalidAt"].is_null());
+            }
+            assert!(!actual.to_string().contains("marxq"));
+        }
+        for axis in ["recorded", "published"] {
+            for (b, cutoff, restated) in [
+                (&all, Some("2026-02-28"), false),
+                (&all, Some("2026-03-15"), false),
+                (&all, Some("2026-03-16"), axis == "published"),
+                (&all, Some("2026-03-17"), true),
+                (&reset, None, false),
+                (&fresh, None, false),
+            ] {
+                let mut since = json!("2026-01-01");
+                let events = if restated {
+                    vec![("ended", "x", 1), ("ended", "y", 2), ("reopened", "x", 2)]
+                } else {
+                    vec![("ended", "x", 1)]
+                };
+                for (index, (kind, id, source)) in events.iter().enumerate() {
+                    let page = run_tool(
+                        b,
+                        cutoff.map(day),
+                        ToolMethod::WorldChanges,
+                        json!({"since":since,"axis":axis,"kinds":["ended","reopened"],"limit":1}),
+                    );
+                    let rows = page.result["changes"].as_array().unwrap();
+                    assert_eq!(rows.len(), 1);
+                    assert_eq!(rows[0]["kind"], *kind);
+                    assert_eq!(rows[0]["claimId"], *id);
+                    assert_eq!(
+                        rows[0]["source"]["readArgs"]["spanId"],
+                        b.sources[source].span_id.as_deref().unwrap()
+                    );
+                    let mut totals = BTreeMap::new();
+                    for (kind, _, _) in &events[index..] {
+                        *totals.entry(kind).or_insert(0) += 1;
+                    }
+                    assert_eq!(
+                        page.result["totals"],
+                        json!(totals),
+                        "{axis} {cutoff:?} {index}: {}",
+                        page.result
+                    );
+                    assert_eq!(page.result["capped"], index + 1 < events.len());
+                    since = page.result["next"].clone();
+                }
+            }
+        }
+    }
+
+    pub(super) fn restart(mut b: Built) -> Built {
+        b.state.close_for_restart_test();
+        b.state = AppState::for_persistent_test(b._dir.path().join("app"));
+        b
+    }
+
+    pub(super) fn persisted(
+        b: &Built,
+    ) -> (
+        crate::knowledge::RecordRevision,
+        crate::knowledge::WorldSnapshotBody,
+    ) {
+        let store = knowledge(&b.state);
+        let head = store
+            .read(|w| w.owned_record(LOUPIST, &b.world))
+            .unwrap()
+            .revision_id
+            .unwrap();
+        let revision = store.get_revision(LOUPIST, &head).unwrap();
+        let body = serde_json::from_value(revision.payload.clone()).unwrap();
+        (revision, body)
+    }
+
+    #[test]
+    fn two_resets_keep_the_individual_days_and_ids_of_capped_support_after_reopen() {
+        let days: Vec<String> = (0..40)
+            .map(|n| (day("2026-01-01") + Duration::days(n)).to_string())
+            .collect();
+        let all_indices: Vec<_> = (0..40).collect();
+        let spec = Spec::manual(
+            days.iter()
+                .enumerate()
+                .map(|(i, d)| source(&format!("filing{i}"), Authorship::Publisher, Some(d), d))
+                .collect(),
+            vec![claim("x", [2, 0], &all_indices)],
+        );
+        let all = build(&spec, &spec.plan());
+        assert_eq!(persisted(&all).1.claims[0].evidence.len(), 32);
+        for order in [[38, 4], [4, 38], [0, 38]] {
+            let mut b = build_with_store(&spec, &spec.plan(), AppState::for_persistent_test);
+            let mut remaining = all_indices.clone();
+            for (step, source) in order.into_iter().enumerate() {
+                remaining.retain(|i| *i != source);
+                forget_source(
+                    &b.state,
+                    &b.sources[&source],
+                    BTreeSet::new(),
+                    local_ms(day("2026-03-01"), 9, 0) + step as i64,
+                );
+                b = restart(b);
+                let mut plan = spec.plan();
+                plan.ingest.retain(|(i, _)| remaining.contains(i));
+                let fresh = build(&spec, &plan);
+                for world in [&b, &fresh] {
+                    let (_, body) = persisted(world);
+                    let stored = &body.temporal.assertions["x"];
+                    assert_eq!(
+                        stored.source_ids,
+                        remaining
+                            .iter()
+                            .map(|i| world.sources[i].record_id.clone())
+                            .collect()
+                    );
+                    assert_eq!(
+                        stored.days,
+                        remaining
+                            .iter()
+                            .map(|i| date(&days[*i]))
+                            .collect::<Vec<_>>()
+                    );
+                    assert_eq!(
+                        stored.witness.as_ref().unwrap().span,
+                        *world.sources[&remaining[0]].span_id.as_ref().unwrap()
+                    );
+                    if remaining[0] == 1 {
+                        let answer = run_tool(
+                            world,
+                            Some(day("2026-01-02")),
+                            ToolMethod::WorldRead,
+                            json!({"scope":"world","recordId":world.world,"centerClaimId":"x"}),
+                        );
+                        let x = &answer.receipts[0]["edges"][0]["claim"];
+                        assert_eq!(x["id"], "x");
+                        assert_eq!(
+                            x["evidence"][0]["spanId"],
+                            world.sources[&1].span_id.as_ref().unwrap().as_str()
+                        );
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn another_selection_keeps_the_pair_and_ending_when_the_first_selector_is_forgotten() {
+        let mut spec = restated();
+        spec.claims[0].asserted_by = vec![0];
+        spec.claims[1].asserted_by = vec![1, 2];
+        spec.reset = Some(1);
+        let reset = restart(build_with_store(
+            &spec,
+            &spec.plan(),
+            AppState::for_persistent_test,
+        ));
+        let mut plan = spec.plan();
+        plan.ingest.retain(|(i, _)| *i != 1);
+        plan.reset = None;
+        let fresh = build(&spec, &plan);
+        let store = knowledge(&reset.state);
+        let recovery = store
+            .graph_jobs(LOUPIST)
+            .unwrap()
+            .into_iter()
+            .find(|job| job.document.episode_kind == "world_recovery")
+            .unwrap();
+        let mut settings = crate::knowledge::GraphProcessingSettings {
+            enrichment_enabled: true,
+            ..Default::default()
+        };
+        let completed = tokio::runtime::Runtime::new()
+            .unwrap()
+            .block_on(crate::knowledge::world_extract::drive_job(
+                &store,
+                &mut settings,
+                &recovery.job_id,
+                "missing",
+                local_ms(day("2026-04-01"), 9, 0),
+                &[],
+                &crate::knowledge::staged_embed_assets(),
+                |_| async { panic!("rebuilding a reset World requested inference") },
+            ))
+            .unwrap();
+        assert_eq!(completed.status, "completed");
+        for b in [&reset, &fresh] {
+            let (_, body) = persisted(b);
+            assert_eq!(body.temporal.links.len(), 1);
+            let pair = &body.temporal.links[0];
+            let span = b.sources[&2].span_id.as_deref().unwrap();
+            assert_eq!(pair.selected_by.as_ref().unwrap().span, span);
+            assert_eq!(pair.same_assertion_by.as_ref().unwrap().span, span);
+            assert!(pair.same_assertion);
+            let x = body.claims.iter().find(|c| c.id == "x").unwrap();
+            assert_eq!(
+                x.invalid_at.as_ref().unwrap().value.as_deref(),
+                Some("2026-03-16")
+            );
+            assert_eq!(x.qualifier(SUPERSEDED_BY_SPAN), Some(span));
+            assert_eq!(x.qualifier(SUPERSEDED_BY_CLAIM), Some("y"));
+        }
+    }
+
+    #[test]
+    fn forgetting_an_unrelated_source_preserves_an_older_claim_and_its_unresolved_figure() {
+        let mut spec = restated();
+        spec.links.clear();
+        spec.claims[0].asserted_by = vec![0, 1];
+        spec.claims[1].asserted_by = vec![2];
+        let b = build_with_store(&spec, &spec.plan(), AppState::for_persistent_test);
+        let (rev, mut body) = persisted(&b);
+        let x = body.claims.iter_mut().find(|c| c.id == "x").unwrap();
+        x.attribution = "Filed independently".into();
+        x.recorded_at_ms = Some(local_ms(day("2026-02-10"), 15, 0));
+        for evidence in &mut x.evidence {
+            evidence.role = BindingRole::Supports;
+        }
+        let expected = x.clone();
+        assert!(expected.qualifier(FIGURE).is_some());
+        knowledge(&b.state)
+            .seal_world(SealWorld {
+                loupist_id: LOUPIST.into(),
+                record_id: b.world.clone(),
+                expected_revision_id: Some(rev.revision_id),
+                at_ms: local_ms(day("2026-03-18"), 9, 0),
+                nodes: body.nodes,
+                claims: body.claims,
+                annotations: body.annotations,
+                dependencies: rev.dependencies,
+            })
+            .unwrap();
+        forget_source(
+            &b.state,
+            &b.sources[&2],
+            BTreeSet::from(["y".into()]),
+            local_ms(day("2026-03-19"), 9, 0),
+        );
+        assert_eq!(persisted(&restart(b)).1.claims, vec![expected]);
+    }
+
+    #[test]
+    fn two_captures_with_truncated_episodes_support_only_the_established_day_after_reset() {
+        check_truncated_support(true);
+    }
+
+    #[test]
+    fn a_truncated_episode_still_supports_the_first_later_day_after_reset() {
+        check_truncated_support(false);
+    }
+
+    fn check_truncated_support(shared_catalog: bool) {
+        let days: Vec<_> = (0..40)
+            .map(|n| (day("2026-01-01") + Duration::days(n)).to_string())
+            .collect();
+        let mut claims: Vec<_> = (0..256)
+            .map(|n| claim(&format!("aux{n}"), [2, 1], &[0, 3, 4]))
+            .collect();
+        claims.push(claim("b_only", [2, 1], &[0, 4]));
+        claims.push(claim(
+            "x",
+            [2, 0],
+            &(0..40).filter(|n| !matches!(n, 2 | 4)).collect::<Vec<_>>(),
+        ));
+        claims.push(claim("y", [3, 0], &[2]));
+        let mut spec = Spec::manual(
+            days.iter()
+                .enumerate()
+                .map(|(i, d)| source(&format!("filing{i}"), Authorship::Publisher, Some(d), d))
+                .collect(),
+            claims,
+        );
+        spec.links.push(LinkSpec {
+            left: 257,
+            right: 258,
+            selected_by: 2,
+            same_by: Some(2),
+            also_same_by: vec![39],
+        });
+        let b = build_with_readings(
+            &spec,
+            &spec.plan(),
+            AppState::for_persistent_test,
+            false,
+            |store, i, read| {
+                if shared_catalog && i == 4 {
+                    let first = &read[&3];
+                    store
+                        .retain_source(filing_request(&spec.sources[i]).into_capture(
+                            first.record_id.clone(),
+                            Some(first.revision_id.clone()),
+                            Some(first.source_id.clone()),
+                        ))
+                        .unwrap()
+                } else {
+                    retain(store, &spec.sources[i])
+                }
+            },
+        );
+        assert_eq!(
+            b.sources[&3].record_id == b.sources[&4].record_id,
+            shared_catalog
+        );
+        assert_ne!(b.sources[&3].span_id, b.sources[&4].span_id);
+        let episodes = super::super::with_loupist_knowledge(&b.state, LOUPIST, |tx, _| {
+            crate::knowledge::world_episodes::by_source(tx, LOUPIST, &b.sources[&3].record_id)
+        })
+        .unwrap();
+        assert_eq!(episodes.len(), if shared_catalog { 2 } else { 1 });
+        for ep in episodes {
+            assert_eq!(ep.changes.truncated.get("supported"), Some(&1));
+            assert!(!ep.changes.supported.iter().any(|id| id == "x"));
+        }
+        forget_source(
+            &b.state,
+            &b.sources[&38],
+            BTreeSet::new(),
+            local_ms(day("2026-03-01"), 10, 0),
+        );
+        let b = restart(b);
+        let stored = persisted(&b).1;
+        let expected: Vec<_> = days
+            .iter()
+            .enumerate()
+            .filter(|(n, _)| !matches!(n, 2 | 4 | 38))
+            .map(|(_, d)| date(d))
+            .collect();
+        assert_eq!(stored.temporal.assertions["x"].days, expected);
+        let answer = run_tool(
+            &b,
+            Some(day("2026-03-01")),
+            ToolMethod::WorldRead,
+            json!({"scope":"world","recordId":b.world,"centerClaimId":"y"}),
+        );
+        assert_eq!(answer.receipts.len(), 1, "{}", answer.result);
+        let y = &answer.receipts[0]["edges"][0]["claim"];
+        assert_eq!(y["id"], "y");
+        assert_eq!(y["invalidAt"]["value"], "2026-01-04");
+    }
+
+    #[test]
+    fn ambiguous_truncated_readings_preserve_joint_days_without_attributing_a_passage() {
+        // Both possible histories leave exactly the same bounded summaries and
+        // assertion Source/day sets. Only the hidden assignments of X and Z differ.
+        let mut inputs = Vec::new();
+        let mut controls = Vec::new();
+        for swap in [false, true] {
+            let days: Vec<_> = (0..40)
+                .map(|i| {
+                    (day("2026-01-01")
+                        + Duration::days(match i {
+                            5 => 3,
+                            6 => 4,
+                            _ => i,
+                        }))
+                    .to_string()
+                })
+                .collect();
+            let mut sources: Vec<_> = days
+                .iter()
+                .enumerate()
+                .map(|(i, d)| source(&format!("filing{i}"), Authorship::Publisher, Some(d), d))
+                .collect();
+            for (i, s) in sources.iter_mut().enumerate() {
+                s.ingest_at_ms = local_ms(day("2026-03-01"), 10, 0) + i as i64;
+            }
+            let mut claims: Vec<_> = (0..256)
+                .map(|i| claim(&format!("aux{i}"), [2, 1], &[0, 3, 4, 5, 6]))
+                .collect();
+            let (x_s, x_r) = if swap { (4, 5) } else { (3, 6) };
+            let x_sources = (0..40)
+                .filter(|i| !matches!(i, 2..=6) || *i == x_s || *i == x_r)
+                .collect::<Vec<_>>();
+            claims.push(claim("x", [2, 0], &x_sources));
+            claims.push(claim("y", [3, 0], &[2]));
+            claims.push(claim("z", [2, 1], &[0, 7 - x_s, 11 - x_r]));
+            let mut spec = Spec::manual(sources, claims);
+            spec.links.push(LinkSpec {
+                left: 256,
+                right: 257,
+                selected_by: 2,
+                same_by: Some(2),
+                also_same_by: vec![39],
+            });
+            let build = |plan: &Plan| {
+                build_with_readings(
+                    &spec,
+                    plan,
+                    AppState::for_persistent_test,
+                    false,
+                    |store, i, read| {
+                        if matches!(i, 4 | 6) {
+                            let first = &read[&(i - 1)];
+                            store
+                                .retain_source(filing_request(&spec.sources[i]).into_capture(
+                                    first.record_id.clone(),
+                                    Some(first.revision_id.clone()),
+                                    Some(first.source_id.clone()),
+                                ))
+                                .unwrap()
+                        } else {
+                            retain(store, &spec.sources[i])
+                        }
+                    },
+                )
+            };
+            let b = build(&spec.plan());
+            let observe = |w: &Built| {
+                let (_, body) = persisted(w);
+                let claim = body.claims.iter().find(|c| c.id == "x").unwrap();
+                let mut readings = Vec::new();
+                for i in [3, 5] {
+                    let source = &w.sources[&i];
+                    assert!(body.temporal.assertions["x"]
+                        .source_ids
+                        .contains(&source.record_id));
+                    let episodes =
+                        super::super::with_loupist_knowledge(&w.state, LOUPIST, |tx, _| {
+                            crate::knowledge::world_episodes::by_source(
+                                tx,
+                                LOUPIST,
+                                &source.record_id,
+                            )
+                        })
+                        .unwrap();
+                    assert_eq!(episodes.len(), 2);
+                    for ep in episodes {
+                        assert!(claim.evidence.iter().all(|b| b.span_id != ep.span_id));
+                        assert_eq!(ep.changes.truncated.get("supported"), Some(&1));
+                        assert!(!ep.changes.supported.contains(&"x".into()));
+                        readings.push(json!([
+                            ep.publication_time,
+                            ep.changes.supported,
+                            ep.changes.truncated
+                        ]));
+                    }
+                }
+                json!([body.temporal.assertions["x"].days, readings])
+            };
+            inputs.push(observe(&b));
+            forget_source(
+                &b.state,
+                &b.sources[&38],
+                BTreeSet::new(),
+                local_ms(day("2026-04-01"), 10, 0),
+            );
+            let b = restart(b);
+            let (_, body) = persisted(&b);
+            assert!(body.temporal.assertions["x"]
+                .days
+                .contains(&date("2026-01-04")));
+            assert!(body.temporal.assertions["x"]
+                .days
+                .contains(&date("2026-01-05")));
+            let read = |w: &Built| {
+                let answer = run_tool(
+                    w,
+                    Some(day("2026-04-01")),
+                    ToolMethod::WorldRead,
+                    json!({"scope":"world","recordId":w.world,"centerClaimId":"y"}),
+                );
+                answer.receipts[0]["edges"][0]["claim"]["invalidAt"]["value"].clone()
+            };
+            assert_eq!(read(&b), "2026-01-04");
+            let mut plan = spec.plan();
+            plan.ingest.retain(|(i, _)| !matches!(i, 5 | 6 | 38));
+            controls.push(read(&build(&plan)));
+        }
+        assert_eq!(inputs[0], inputs[1]);
+        assert_eq!(controls, [json!("2026-01-04"), json!("2026-01-05")]);
+    }
+
+    #[test]
+    fn forgetting_a_supporter_does_not_backdate_a_claim_to_a_different_chunk() {
+        let spec = Spec::manual(
+            vec![source(
+                "first",
+                Authorship::Publisher,
+                Some("2026-01-01"),
+                "2026-01-02",
+            )],
+            vec![claim("y", [2, 0], &[0])],
+        );
+        let b = build_with_store(&spec, &spec.plan(), AppState::for_persistent_test);
+        let a = &b.sources[&0];
+        let store = knowledge(&b.state);
+        let supporter = retain(
+            &store,
+            &source(
+                "support",
+                Authorship::Publisher,
+                Some("2026-02-01"),
+                "2026-02-02",
+            ),
+        );
+        let first = super::super::with_loupist_knowledge(&b.state, LOUPIST, |tx, _| {
+            crate::knowledge::world_episodes::by_source(tx, LOUPIST, &a.record_id)
+        })
+        .unwrap()
+        .remove(0);
+        let t2 = first.created_at_ms + 1000;
+        let mut x = persisted(&b).1.claims.remove(0);
+        x.id = "x".into();
+        x.proposition = "Second chunk of the same filing".into();
+        x.recorded_at_ms = Some(t2);
+        for (i, src, t) in [
+            (1, a, t2),
+            (2, &supporter, local_ms(day("2026-02-02"), 11, 0)),
+        ] {
+            let (rev, mut body) = persisted(&b);
+            let mut dependencies = rev.dependencies;
+            if i == 1 {
+                body.temporal
+                    .assertions
+                    .insert("x".into(), body.temporal.assertions["y"].clone());
+                body.claims.push(x.clone());
+            } else {
+                let x = body.claims.iter_mut().find(|c| c.id == "x").unwrap();
+                x.evidence.push(EvidenceBinding {
+                    span_id: src.span_id.clone().unwrap(),
+                    role: BindingRole::Supports,
+                    attribution: "publisher".into(),
+                    figure_check: None,
+                    passage: None,
+                });
+                let assertions = body.temporal.assertions.get_mut("x").unwrap();
+                assertions.source_ids.insert(src.record_id.clone());
+                assertions.add_day(&date("2026-02-01"));
+                dependencies.push(EvidenceRevision {
+                    record_id: src.record_id.clone(),
+                    revision_digest: src.revision_digest.clone(),
+                    role: DependencyRole::WorldSource,
+                });
+            }
+            let episode = WorldEpisode {
+                episode_id: format!("eps_chunk_{i}"),
+                job_id: format!("job-chunk-{i}"),
+                created_at_ms: t,
+                source_record_id: src.record_id.clone(),
+                source_revision_id: src.revision_id.clone(),
+                span_id: src.span_id.clone().unwrap(),
+                chunk_index: Some(if i == 1 { 1 } else { 0 }),
+                chunk_count: Some(if i == 1 { 2 } else { 1 }),
+                previous_revision_id: Some(rev.revision_id.clone()),
+                ..first.clone()
+            };
+            store
+                .transact(|w| {
+                    w.publish_world_from_source(
+                        SealWorld {
+                            loupist_id: LOUPIST.into(),
+                            record_id: b.world.clone(),
+                            expected_revision_id: Some(rev.revision_id),
+                            at_ms: t,
+                            nodes: body.nodes,
+                            claims: body.claims,
+                            annotations: body.annotations,
+                            dependencies,
+                        },
+                        src,
+                        "Synthetic filing",
+                        episode,
+                        body.temporal,
+                        None,
+                    )
+                })
+                .unwrap();
+        }
+        forget_source(
+            &b.state,
+            &supporter,
+            BTreeSet::new(),
+            local_ms(day("2026-03-01"), 10, 0),
+        );
+        drop(store);
+        let b = restart(b);
+        assert_eq!(
+            persisted(&b)
+                .1
+                .claims
+                .iter()
+                .find(|c| c.id == "x")
+                .unwrap()
+                .recorded_at_ms,
+            Some(t2)
+        );
+        let answer = run_tool(
+            &b,
+            Some(day("2026-03-01")),
+            ToolMethod::WorldRead,
+            json!({"scope":"world","recordId":b.world,"centerClaimId":"x"}),
+        );
+        assert_eq!(answer.receipts[0]["edges"][0]["claim"]["recordedAtMs"], t2);
+    }
+
+    #[test]
+    fn capped_paste_uses_its_corrected_publication_in_dated_world() {
+        let mut sources: Vec<_> = (0..32)
+            .map(|i| {
+                source(
+                    &format!("late{i}"),
+                    Authorship::Publisher,
+                    Some("2026-04-01"),
+                    "2026-04-02",
+                )
+            })
+            .collect();
+        sources[0] = source(
+            "January_canary",
+            Authorship::User,
+            Some("2026-01-09"),
+            "2026-01-10",
+        );
+        let spec = Spec::manual(
+            sources,
+            vec![claim("x", [2, 0], &(0..32).collect::<Vec<_>>())],
+        );
+        let save = |store: &KnowledgeStore, when: &str, corrected: bool| {
+            let mut req = filing_request(&spec.sources[0]);
+            req.source_class = SourceClass::UserProvided;
+            req.origin_chat_id = Some(SESSION.into());
+            req.publication_time = Some(date(when));
+            req.provider_identity = "user".into();
+            let origin = crate::knowledge::ProvidedOrigin {
+                chat_id: SESSION.into(),
+                message_id: if corrected { "corrected" } else { "original" }.into(),
+                pasted_at_ms: req.at_ms,
+                stated_publisher: None,
+                stated_url: None,
+            };
+            store
+                .transact(|w| {
+                    w.retain_new_source_with_origin(
+                        req,
+                        "reply",
+                        crate::knowledge::JobOrigin::Chat,
+                        Some(&origin),
+                    )
+                })
+                .unwrap()
+        };
+        let b = build_with_readings(
+            &spec,
+            &spec.plan(),
+            AppState::for_persistent_test,
+            false,
+            |s, i, _| {
+                if i == 0 {
+                    save(s, "2026-01-09", false)
+                } else {
+                    retain(s, &spec.sources[i])
+                }
+            },
+        );
+        let view = |world: &Built, when: &str| {
+            run_tool(
+                world,
+                Some(day(when)),
+                ToolMethod::WorldRead,
+                json!({"scope":"world","recordId":world.world}),
+            )
+        };
+        let span = b.sources[&0].span_id.as_ref().unwrap().clone();
+        assert!(view(&b, "2026-02-01").staged.contains(&span));
+        let changed = save(&knowledge(&b.state), "2026-03-09", true);
+        assert_eq!(changed.span_id, b.sources[&0].span_id);
+        assert_ne!(changed.revision_id, b.sources[&0].revision_id);
+        let verify = |world: &Built| {
+            let feb = view(world, "2026-02-01");
+            assert!(!feb.staged.contains(&span));
+            assert!(feb
+                .receipts
+                .iter()
+                .all(|r| r["edges"].as_array().is_none_or(Vec::is_empty)));
+            let mar = view(world, "2026-03-10");
+            assert!(mar.staged.contains(&span));
+            assert_eq!(
+                mar.receipts[0]["edges"][0]["claim"]["publicationTime"]["value"],
+                "2026-03-09"
+            );
+        };
+        verify(&b);
+        forget_source(
+            &b.state,
+            &b.sources[&31],
+            BTreeSet::new(),
+            local_ms(day("2026-05-01"), 10, 0),
+        );
+        verify(&restart(b));
+    }
+
+    fn x_rows(answer: &Answer) -> Vec<Value> {
+        answer.result["changes"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter(|row| row["claimId"] == "x")
+            .cloned()
+            .collect()
+    }
+
+    fn kinds(answer: &Answer) -> Vec<Value> {
+        x_rows(answer)
+            .iter()
+            .map(|row| row["kind"].clone())
+            .collect()
+    }
+
+    fn feed(built: &Built, cutoff: Option<&str>, axis: &str) -> Answer {
+        run_tool(
+            built,
+            cutoff.map(day),
+            ToolMethod::WorldChanges,
+            json!({"since": "2026-01-01", "axis": axis, "kinds": ["ended", "reopened"]}),
+        )
+    }
+
+    #[test]
+    fn the_feed_shows_the_ending_then_the_reopening_with_the_ending_it_withdrew() {
+        let spec = restated();
+        let built = build(&spec, &spec.plan());
+        for axis in ["recorded", "published"] {
+            let answer = feed(&built, None, axis);
+            assert_eq!(
+                kinds(&answer),
+                [json!("ended"), json!("reopened")],
+                "{axis}: {}",
+                answer.result
+            );
+            let rows = x_rows(&answer);
+            let reopened = &rows[1];
+            assert_eq!(
+                reopened["withdrew"]["at"]["value"], "2026-02-09",
+                "{reopened}"
+            );
+            assert_eq!(reopened["withdrew"]["byClaimId"], "y", "{reopened}");
+            assert_eq!(reopened["withdrew"]["basis"], "reference");
+            assert_eq!(reopened["withdrew"]["approximate"], true);
+            for (row, from, to, direction) in [
+                (&rows[0], "10 million", "20 million", "higher"),
+                (reopened, "20 million", "10 million", "lower"),
+            ] {
+                assert_eq!(
+                    row["figures"],
+                    json!({"from":from,"to":to,"comparable":true,"direction":direction})
+                );
+            }
+            assert!(reopened["ending"].is_null(), "{reopened}");
+            assert!(reopened["invalidAt"].is_null(), "X is current: {reopened}");
+            assert_eq!(
+                reopened["source"]["publicationTime"]["value"], "2026-03-16",
+                "{reopened}"
+            );
+            assert_eq!(answer.result["totals"]["reopened"], 1, "{}", answer.result);
+        }
+    }
+
+    #[test]
+    fn a_cutoff_before_the_restatement_shows_only_the_ending() {
+        let spec = restated();
+        let built = build(&spec, &spec.plan());
+        for axis in ["recorded", "published"] {
+            let february = feed(&built, Some("2026-03-01"), axis);
+            assert_eq!(
+                kinds(&february),
+                [json!("ended")],
+                "{axis}: {}",
+                february.result
+            );
+            let april = feed(&built, Some("2026-04-01"), axis);
+            assert_eq!(
+                kinds(&april),
+                [json!("ended"), json!("reopened")],
+                "{axis}: {}",
+                april.result
+            );
+        }
+    }
+
+    /// The bundled `world-change` check follows the asset of X's company and
+    /// is met once when X ends and once when it is reopened.
+    #[tokio::test]
+    async fn a_world_change_check_fires_once_for_the_ending_and_once_for_the_reopening() {
+        let spec = restated();
+        let built = build(&spec, &spec.plan());
+        let asset = findings::follow(&built);
+        let _worker = crate::python_run::PYTHON_WORKER_TEST_LOCK.lock().await;
+        let executor = executor(&built);
+        let code = crate::commands::triggers::template_source("world-change").unwrap();
+        let allowed = ["followed", "world_changes"].map(|name| {
+            crate::scheduled_tasks::types::TriggerToolGrant {
+                name: name.into(),
+                provider: None,
+            }
+        });
+        let mut state = json!({});
+        let mut fired = Vec::new();
+        for today in [
+            "2026-01-20",
+            "2026-02-05",
+            "2026-02-15",
+            "2026-03-01",
+            "2026-03-20",
+            "2026-04-10",
+        ] {
+            let output = executor
+                .run_check(crate::commands::tool_executor::CheckRun {
+                    code: &code,
+                    after_outside_text: false,
+                    use_memory: true,
+                    args: json!({"asset_ids": [asset]}).as_object().unwrap().clone(),
+                    state: state.clone(),
+                    now: format!("{today}T23:59:59Z"),
+                    as_of: Some(today.to_owned()),
+                    stale_after_days: crate::scheduled_tasks::trigger::DEFAULT_STALE_AFTER_DAYS,
+                    allowed: &allowed,
+                    discover_providers: true,
+                    replay: None,
+                    max_rounds: 3,
+                    max_calls: 24,
+                })
+                .await
+                .unwrap();
+            if output.outcome == crate::scheduled_tasks::types::TriggerOutcome::Met {
+                let kinds: Vec<String> = output.evidence["rows"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter(|row| {
+                        row["statement"]
+                            .as_str()
+                            .is_some_and(|text| text.contains("ledger x"))
+                    })
+                    .filter_map(|row| row["kind"].as_str().map(str::to_owned))
+                    .collect();
+                fired.push((today, kinds));
+            }
+            if output.outcome.updates_state() {
+                state = output.state;
+            }
+        }
+        assert_eq!(
+            fired,
+            [
+                ("2026-02-15", vec!["ended".to_owned()]),
+                ("2026-03-20", vec!["reopened".to_owned()]),
+            ],
+            "{fired:?}"
+        );
+    }
+}
+
+mod passage_reset;

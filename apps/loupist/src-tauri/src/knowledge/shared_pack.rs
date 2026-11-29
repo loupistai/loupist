@@ -215,31 +215,39 @@ pub(crate) fn export_snapshot(
         .collect();
     let mut statement = tx.prepare(
         "SELECT p.span_id, s.record_id, s.title, s.source_class, s.origin_locator,
-                s.provider_identity, s.origin_json IS NOT NULL, c.publication_time_json,
+                s.provider_identity, s.origin_json IS NOT NULL, capture.value -> 'publicationTime',
                 c.authorship
          FROM knowledge_source_spans p
          JOIN knowledge_sources s ON s.record_id = p.record_id
          JOIN knowledge_records r ON r.record_id = s.record_id
          JOIN knowledge_source_captures c ON c.record_id = p.record_id AND c.capture_id = p.capture_id
-         WHERE r.owner_loupist_id = ?1",
+         JOIN knowledge_record_heads h ON h.record_id=s.record_id
+         JOIN knowledge_record_revisions v ON v.revision_id=h.revision_id
+         JOIN json_each(v.payload_json,'$.source.captures') capture
+           ON capture.value ->> 'captureId'=p.capture_id
+         WHERE r.owner_loupist_id = ?1 AND s.record_id NOT IN (SELECT value FROM json_each(?2))",
     )?;
-    let rows = statement.query_map([loupist_id], |row| {
-        Ok((
-            row.get::<_, String>(0)?,
-            SpanSource {
-                record_id: row.get(1)?,
-                title: row.get(2)?,
-                source_class: row.get(3)?,
-                origin_locator: row.get(4)?,
-                provider_identity: row.get(5)?,
-                custom_origin: row.get(6)?,
-                authorship: row.get(8)?,
-                publication_time: row
-                    .get::<_, Option<String>>(7)?
-                    .and_then(|json| serde_json::from_str(&json).ok()),
-            },
-        ))
-    })?;
+    let controls = super::memory_controls::load(tx, loupist_id)?;
+    let rows = statement.query_map(
+        params![loupist_id, serde_json::to_string(&controls.removed)?],
+        |row| {
+            Ok((
+                row.get::<_, String>(0)?,
+                SpanSource {
+                    record_id: row.get(1)?,
+                    title: row.get(2)?,
+                    source_class: row.get(3)?,
+                    origin_locator: row.get(4)?,
+                    provider_identity: row.get(5)?,
+                    custom_origin: row.get(6)?,
+                    authorship: row.get(8)?,
+                    publication_time: row
+                        .get::<_, Option<String>>(7)?
+                        .and_then(|json| serde_json::from_str(&json).ok()),
+                },
+            ))
+        },
+    )?;
     for row in rows {
         let (span, source) = row?;
         snapshot.spans.insert(span, source);
@@ -823,6 +831,7 @@ pub(crate) fn import_world(
         },
         "import",
         Some(origin),
+        None,
     )?;
     super::graph_jobs::reload_world(tx, blobs, loupist_id, input.at_ms)?;
     Ok(imported)
@@ -884,18 +893,28 @@ pub(crate) fn remove_world_additions(
     let previous = super::revision::load_revision(tx, &head)?;
     let mut body: WorldSnapshotBody = serde_json::from_str(&previous.payload_json)?;
     let before_claims = body.claims.len();
-    let mut support_removed = false;
+    let original_spans: BTreeSet<String> = body
+        .claims
+        .iter()
+        .flat_map(|c| c.evidence.iter().map(|b| b.span_id.clone()))
+        .chain(body.temporal.witness_spans().map(str::to_owned))
+        .collect();
+    let mut support_removed = body
+        .temporal
+        .assertions
+        .values()
+        .any(|s| !s.source_ids.is_disjoint(&refs.sources));
     body.claims.retain_mut(|claim| {
         if added_claims.contains(&claim.id) {
             return false;
         }
-        let had_evidence = !claim.evidence.is_empty();
-        let before = claim.evidence.len();
-        claim
+        let retained = claim
             .evidence
-            .retain(|binding| !spans.contains(&binding.span_id));
-        support_removed |= claim.evidence.len() != before;
-        refs.preserve_other_claims || !(had_evidence && claim.evidence.is_empty())
+            .iter()
+            .filter(|binding| !spans.contains(&binding.span_id))
+            .count();
+        support_removed |= retained < claim.evidence.len();
+        refs.preserve_other_claims || claim.evidence.is_empty() || retained > 0
     });
     let used: BTreeSet<String> = body
         .claims
@@ -918,12 +937,40 @@ pub(crate) fn remove_world_additions(
         &head,
         &mut body,
         spans,
+        &refs.sources,
     )?;
     let mut dependencies: Vec<EvidenceRevision> = serde_json::from_str(&previous.dependency_json)?;
     let before_dependencies = dependencies.len();
     dependencies.retain(|dependency| !refs.sources.contains(&dependency.record_id));
     if removed == (0, 0) && !support_removed && dependencies.len() == before_dependencies {
         return Ok(removed);
+    }
+    // Pasted-source corrections replace the catalog revision in place.
+    // Resealing uses the same current Source heads as ordinary publication.
+    for dependency in &mut dependencies {
+        if dependency.role == DependencyRole::WorldSource {
+            dependency.revision_digest =
+                super::revision::current_source(tx, loupist_id, &dependency.record_id)?
+                    .revision_digest;
+        }
+    }
+    // The old head need not pin a Source whose passage was outside the
+    // display cap. Seal each newly cited passage against its current catalog.
+    let cited: BTreeSet<&str> = body
+        .claims
+        .iter()
+        .flat_map(|c| c.evidence.iter().map(|b| b.span_id.as_str()))
+        .chain(body.temporal.witness_spans())
+        .collect();
+    for span in cited.into_iter().filter(|s| !original_spans.contains(*s)) {
+        let (record_id, revision_digest) =
+            super::graph_jobs::source_head_for_span(tx, loupist_id, span)?;
+        dependencies.retain(|d| d.record_id != record_id || d.role != DependencyRole::WorldSource);
+        dependencies.push(EvidenceRevision {
+            record_id,
+            revision_digest,
+            role: DependencyRole::WorldSource,
+        });
     }
     super::world::seal_world_with_provenance(
         tx,
@@ -939,6 +986,7 @@ pub(crate) fn remove_world_additions(
         },
         actor,
         origin,
+        Some(body.temporal),
     )?;
     super::graph_jobs::reload_world(tx, blobs, loupist_id, at_ms)?;
     Ok(removed)

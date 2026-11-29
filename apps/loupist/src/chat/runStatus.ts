@@ -2,7 +2,7 @@ import i18n from "@/i18n";
 import { formatNumber } from "@/i18n/format";
 import { useEffect, useRef, useState } from "react";
 import type { ChatProgressItem } from "../types";
-import { catalogStepLabel, readStepLabel } from "./progressLabels";
+import { stepVerb } from "./progressLabels";
 
 const t = i18n.getFixedT(null, "chat");
 
@@ -36,21 +36,11 @@ export const emptyResult = (item: ActionItem) =>
 
 /**
  * A step's own words: running while it runs, paused when refused, its action
- * afterwards. A tool the catalog knows takes the catalog's localized label;
- * the host's wording stands only for a tool the catalog does not have.
+ * afterwards, as `stepVerb` names it. The host's wording never shows.
  */
 export const actionLabel = (item: ActionItem) => {
-  if (item.kind === "system" && item.operation === "compact") {
-    return t(item.status === "running" ? "conversationReview.running" : item.status === "succeeded" ? "conversationReview.done" : "conversationReview.incomplete");
-  }
   if (item.kind === "tool" && item.status === "failed" && item.refusal === "untrusted_text_paused") return t("chatProgressTimeline.paused.status");
-  const running = item.status === "running";
-  const catalog = item.kind === "tool" ? catalogStepLabel(item.toolName, running ? "running" : "done") : undefined;
-  if (catalog) return catalog;
-  const read = item.kind === "tool" && item.operation === "read" ? readStepLabel(item.toolName, running ? "running" : "done") : undefined;
-  if (read) return read;
-  const raw = running && item.kind === "tool" && item.running ? item.running : item.action;
-  return scrubIdentifiers(raw) || item.action;
+  return stepVerb(item).text;
 };
 
 const isInternalIdentifier = (value: string) =>

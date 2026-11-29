@@ -182,8 +182,9 @@
   transition: background-color var(--gg-motion-fast) var(--gg-ease-out), color var(--gg-motion-fast) var(--gg-ease-out), opacity var(--gg-motion-fast) var(--gg-ease-out), box-shadow var(--gg-motion-fast) var(--gg-ease-out);
 }
 .composer .composer-tile:hover:not(:disabled) { background: var(--gg-color-accent-hover); color: var(--gg-color-text-on-accent); }
-/* An empty message keeps the accent tile (the prototype); it only ignores presses. */
+/* An empty message keeps the accent tile (the prototype); a blocked composer dims clearly. */
 .composer .composer-submit:disabled { opacity: 1; cursor: default; }
+.composer .composer-submit:disabled[data-blocked] { opacity: 0.42; cursor: not-allowed; }
 .composer-tile-icon { position: absolute; inset: 0; display: grid; place-items: center; pointer-events: none; transition: opacity var(--gg-motion-fast) var(--gg-ease-out), transform var(--gg-motion-fast) var(--gg-ease-out); }
 .composer-tile-icon > svg { width: 18px; height: 18px; }
 .composer-tile-icon[data-icon="stop"] > svg { width: 14px; height: 14px; fill: currentColor; }
@@ -249,6 +250,7 @@
 .composer-chip > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .composer-chip small { color: var(--gg-color-text-secondary); font-size: var(--gg-text-caption); font-weight: var(--gg-weight-regular); white-space: nowrap; }
 .composer-chip[data-kind="context"] > svg { color: var(--gg-color-text-secondary); }
+/* 18px is the remove control. A menu label in the chip (as-of, deep research) overrides width and height. */
 .composer-chip button { display: inline-flex; align-items: center; justify-content: center; width: 18px; height: 18px; padding: 0; border: 0; border-radius: var(--gg-radius-full); background: transparent; color: var(--gg-color-text-secondary); }
 .composer-chip button svg { width: var(--gg-space-3); height: var(--gg-space-3); }
 .composer-chip button:hover { color: var(--gg-color-text-primary); background: var(--gg-color-bg-selected); }

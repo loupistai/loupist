@@ -9,18 +9,20 @@ afterEach(async () => { await act(async () => { await i18n.changeLanguage("en");
 const header = (props: Partial<Parameters<typeof AppHeader>[0]> = {}) => render(<SidebarProvider><AppHeader tab="chat" loupist={MOCK_LOUPISTS[0]!} running={false} title={null}
   onNavigate={vi.fn()} materials={null} workspaceOpen={false} workspacePlacement="side" onWorkspaceToggle={vi.fn()} onWorkspaceSplit={vi.fn()} {...props} /></SidebarProvider>);
 
-it("names the Loupist on Bot and says when it is working", () => {
+it("shows Bot without duplicating the Loupist name when sidebar is expanded, and shows avatar + name when collapsed", () => {
   const opened = vi.fn();
   window.addEventListener("loupist:open-standing", opened);
   const { rerender } = header();
   const banner = screen.getByRole("banner");
-  expect(banner).toHaveTextContent(MOCK_LOUPISTS[0]!.name);
+  expect(banner).toHaveTextContent("Bot");
+  expect(banner).not.toHaveTextContent(MOCK_LOUPISTS[0]!.name);
   expect(banner.querySelector("h1")).toBeNull();
-  fireEvent.click(screen.getByRole("button", { name: "Standing" }));
+  fireEvent.click(screen.getByRole("button", { name: "Standing rules" }));
   expect(opened).toHaveBeenCalledOnce();
   window.removeEventListener("loupist:open-standing", opened);
-  rerender(<SidebarProvider><AppHeader tab="chat" loupist={MOCK_LOUPISTS[0]!} running title={null}
+  rerender(<SidebarProvider open={false}><AppHeader tab="chat" loupist={MOCK_LOUPISTS[0]!} running title={null}
     onNavigate={vi.fn()} materials={null} workspaceOpen={false} workspacePlacement="side" onWorkspaceToggle={vi.fn()} onWorkspaceSplit={vi.fn()} /></SidebarProvider>);
+  expect(banner).toHaveTextContent(MOCK_LOUPISTS[0]!.name);
   expect(banner).toHaveTextContent("Working");
 });
 
@@ -32,7 +34,7 @@ it("shows a page title instead of the Loupist, and one activity control that tog
   const banner = screen.getByRole("banner");
   expect(banner).toHaveTextContent("Capital allocation checklist");
   expect(banner).not.toHaveTextContent(MOCK_LOUPISTS[0]!.name);
-  fireEvent.click(screen.getByRole("button", { name: "Activity" }));
+  fireEvent.click(screen.getByRole("button", { name: "Chat details" }));
   expect(opened).toHaveBeenCalledOnce();
   expect((opened.mock.calls[0]![0] as CustomEvent).detail).toEqual({ toggle: true });
   expect(onToggle).not.toHaveBeenCalled();

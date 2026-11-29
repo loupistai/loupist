@@ -99,6 +99,48 @@ describe("a note as the reply's last action", () => {
     expect(screen.getByLabelText("Response status")).not.toHaveTextContent("compare margins");
   });
 
+  it("does not duplicate an on-page streaming note inside the expanded step trail, and moves it there once replaced", async () => {
+    const koreanNote = "확인한 자료에서는 AI 인프라의 강세와 소비자 기기의 약세가 뚜렷하게 갈립니다. 결론의 범위를 구분하겠습니다.";
+    const streamingNote = answer({
+      status: "streaming",
+      content: "",
+      phase: "tool",
+      progress: {
+        startedAtMs: 1,
+        finishedAtMs: null,
+        items: [
+          { id: "read", kind: "tool", toolName: "web_fetch", category: "web", operation: "read", action: "Read a web source", status: "succeeded", target: null, href: null, startedAtMs: 1, finishedAtMs: 2 },
+          { id: "note-ko", kind: "commentary", text: koreanNote },
+          { id: "calc", kind: "tool", toolName: "calculate", category: "compute", operation: "calculate", action: "Calculated", status: "running", target: null, href: null, startedAtMs: 3, finishedAtMs: null },
+        ],
+      },
+    });
+    const { view, ...props } = renderAnswer(streamingNote);
+    await user().click(screen.getByTestId("chat-progress-toggle"));
+    const article = view.container.querySelector("article")!;
+    // While the note is on the page below the trail, the trail does not show a duplicate Notes row.
+    expect(article.querySelector('[data-trail-kind="notes"]')).toBeNull();
+    expect(screen.getAllByText(koreanNote)).toHaveLength(1);
+
+    // Once the final answer replaces the short note on the page, the note moves into the trail's Notes group.
+    view.rerender(<TooltipProvider><ChatMessageCard {...props} message={answer({
+      status: "complete",
+      content: "최종 결론입니다.",
+      progress: {
+        startedAtMs: 1,
+        finishedAtMs: 5,
+        items: [
+          { id: "read", kind: "tool", toolName: "web_fetch", category: "web", operation: "read", action: "Read a web source", status: "succeeded", target: null, href: null, startedAtMs: 1, finishedAtMs: 2 },
+          { id: "note-ko", kind: "commentary", text: koreanNote },
+          { id: "calc", kind: "tool", toolName: "calculate", category: "compute", operation: "calculate", action: "Calculated", status: "succeeded", target: null, href: null, startedAtMs: 3, finishedAtMs: 4 },
+        ],
+      },
+    })} /></TooltipProvider>);
+    expect(article.querySelector('[data-trail-kind="notes"]')).not.toBeNull();
+    expect(screen.getAllByText(koreanNote)).toHaveLength(1);
+    expect(screen.getByText("최종 결론입니다.")).toBeVisible();
+  });
+
   it("is named on Bot's working line, which does not show the note", () => {
     renderWithOpen(<TooltipProvider><ChatSurfaceProvider value={{ kind: "bot", loupist: { id: "loupist-a", name: "Lumi" } }}>
       <ChatMessageCard message={between("streaming")} loupistId="loupist-a" chatId="chat-a" loupistName="Lumi" onReadAttachment={vi.fn()} />
@@ -120,14 +162,14 @@ it.each([false, true])("keeps one stable research summary from first call to set
   // One ledger line: the step count while it runs, even with a plan, the receipt once the run settles; the live line names the step.
   const digest = screen.getByRole("button", { name: "1 step" });
   expect(digest).toHaveAttribute("aria-expanded", "false");
-  expect(screen.getByLabelText("Response status")).toHaveTextContent("Reading file");
+  expect(screen.getByLabelText("Response status")).toHaveTextContent("Working on a step");
   expect(within(digest.closest<HTMLElement>("section")!).queryByText("q1.csv")).toBeNull();
   if (expanded) await user().click(digest);
   const both = [{ ...first, status: "succeeded" as const }, second];
   view.rerender(<TooltipProvider><ChatMessageCard {...props} message={message("streaming", both)} /></TooltipProvider>);
-  expect(screen.getByRole("button", { name: "2 steps" })).toBe(digest);
+  expect(screen.getByRole("button", { name: "1 read" })).toBe(digest);
   view.rerender(<TooltipProvider><ChatMessageCard {...props} message={message("complete", both.map(item => ({ ...item, status: "succeeded" })))} /></TooltipProvider>);
-  expect(screen.getByRole("button", { name: /2 steps/ })).toBe(digest);
+  expect(screen.getByRole("button", { name: /2 read/ })).toBe(digest);
   expect(digest).toHaveAttribute("aria-expanded", String(expanded));
   if (!expanded) {
     expect(screen.queryByText("q2.csv")).toBeNull();
@@ -154,7 +196,7 @@ it("foregrounds the source of a settled multi-stage answer and opens it without 
   } }), { bridge });
   const digest = within(screen.getByLabelText("Work progress"));
   const toggle = digest.getByRole("button");
-  expect(toggle).toHaveAccessibleName("Worked 1s · 2 steps · 1 source");
+  expect(toggle).toHaveAccessibleName("1 read · 1 computed · 1s");
   expect(screen.getByText("Operating cash flow increased.")).toBeVisible();
   expect(digest.queryByText("Reconcile the change")).toBeNull();
   expect(digest.queryByText("private-analysis.sh")).toBeNull();
@@ -807,7 +849,7 @@ describe("the in-progress reply", () => {
     expect(stopped).toHaveAttribute("data-kind", "stopped");
     expect(stopped).toHaveTextContent("Stopped · kept 1 step");
     expect(within(stopped).getByRole("button", { name: "Try again" })).toBeVisible();
-    expect(screen.getByRole("button", { name: "Stopped after 12s · 1 step" })).toBeVisible();
+    expect(screen.getByRole("button", { name: "1 step · stopped after 12s" })).toBeVisible();
     cleanup();
     renderAnswer(answer({ status: "error", failure_kind: "other", content: "Margin fell while", progress: { startedAtMs: 0, finishedAtMs: 12_000, items: steps } }), { onRetry: vi.fn() });
     expect(screen.getByRole("alert")).toHaveTextContent("The steps and the text so far were kept.");

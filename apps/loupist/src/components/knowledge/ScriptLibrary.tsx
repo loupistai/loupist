@@ -7,6 +7,7 @@ import type { ScheduledTaskListItem } from "../../contracts/scheduled";
 import type { PythonStep, ScriptDraft, ScriptSummary, ScriptVersion } from "../../contracts/generated";
 import { useGo } from "../navigation/Open";
 import { Button } from "../ui/button";
+import { Spinner } from "../ui/spinner";
 import { folded, oneReading, scriptOutcome, scriptReads, scriptTask } from "./scriptCard";
 import { CopyTextButton } from "../ui/copy-text-button";
 import { Input } from "../ui/input";
@@ -52,7 +53,7 @@ export function ScriptLibrary({ bridge, loupistId, query, onQueryChange }: Props
     <div className="research-library-controls">
       <Input aria-label={t("scripts.search")} placeholder={t("scripts.search")} value={query} maxLength={200} onChange={event => onQueryChange(event.target.value)} />
     </div>
-    {error ? <p role="alert">{error}</p> : scripts === undefined ? <p role="status">{t("scripts.loading")}</p> : <>
+    {error ? <p role="alert">{error}</p> : scripts === undefined ? <p className="memory-loading-inline" role="status"><Spinner aria-hidden="true" role={undefined} />{t("scripts.loading")}</p> : <>
       {!scripts.length ? <p>{t(query ? "scripts.noMatches" : "scripts.empty")}</p> : null}
       <ul>{scripts.map(script => {
         const { name, version, metadata, usedBy } = script;

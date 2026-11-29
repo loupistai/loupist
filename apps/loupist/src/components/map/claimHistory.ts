@@ -3,6 +3,7 @@ import type { TimePoint } from "../../contracts/knowledge";
 export type HistoryEpisode = {
   title?: string;
   date?: string;
+  unknownDate?: "end" | "publication";
   recordId?: string;
   revisionId?: string;
   spanId?: string;
@@ -29,9 +30,12 @@ export function historyEpisode(value: unknown): HistoryEpisode | undefined {
   if (!row) return undefined;
   const args = objectOf(row.readArgs);
   const end = dated(row.end);
+  const unknownEnd = objectOf(row.end)?.precision === "unknown";
+  const unknownPublication = !end && objectOf(row.publicationTime)?.precision === "unknown";
   return {
     title: text(row.sourceTitle),
-    date: end ?? dated(row.publicationTime),
+    date: unknownEnd ? undefined : end ?? dated(row.publicationTime),
+    unknownDate: unknownEnd ? "end" : unknownPublication ? "publication" : undefined,
     recordId: text(args?.recordId),
     revisionId: text(args?.revisionId),
     spanId: text(args?.spanId),

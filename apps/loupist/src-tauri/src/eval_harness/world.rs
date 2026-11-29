@@ -1,6 +1,8 @@
 //! Opt-in live World evaluations. All writable state, including the derived World index, belongs
 //! to a disposable trial; only the existing Pi authentication directory is reused.
 mod checkpoint;
+#[cfg(test)]
+mod figures_dry_run;
 mod lens_seed;
 pub mod scale;
 pub(crate) mod script;

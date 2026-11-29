@@ -485,6 +485,25 @@ fn journal_freezes_acknowledged_inputs_after_world_and_lens_updates() {
     assert_eq!(pinned[0].journal_id.as_deref(), Some(journal_id.as_str()));
     assert!(by_claim("loupist-a", "claim-new").is_empty());
     assert!(by_claim("loupist-b", "claim-old").is_empty());
+    store
+        .read(|read| {
+            let desktop = |notes_only| {
+                read.research_history_without_later_notes(
+                    "loupist-a",
+                    "",
+                    Some("claim-old"),
+                    Some(40),
+                    notes_only,
+                )
+            };
+            assert_eq!(
+                desktop(false)?.hits[0].journal_id.as_deref(),
+                Some(journal_id.as_str())
+            );
+            assert!(desktop(true)?.hits.is_empty());
+            Ok(())
+        })
+        .unwrap();
 
     store
         .transact(|write| {
@@ -973,6 +992,26 @@ fn world_source_links_resolve_both_directions_for_the_owner_only() {
         })
     };
     let first = related("loupist-a", &sources[0].revision_id).unwrap();
+    // Inline backlinks never consult the separate reading membership table.
+    let inline = store
+        .transact(|write| {
+            write.tx.execute_batch(
+                "ALTER TABLE knowledge_world_reading_facts RENAME TO hidden_readings",
+            )?;
+            let source = &sources[0];
+            let claims = write.source_related_claims(
+                "loupist-a",
+                &source.record_id,
+                &source.revision_id,
+                &source.source_id,
+            )?;
+            write.tx.execute_batch(
+                "ALTER TABLE hidden_readings RENAME TO knowledge_world_reading_facts",
+            )?;
+            Ok(claims)
+        })
+        .unwrap();
+    assert_eq!(inline, first);
     assert_eq!(first.len(), 2);
     assert!(first[0].is_relationship);
     assert!(!first[1].is_relationship);

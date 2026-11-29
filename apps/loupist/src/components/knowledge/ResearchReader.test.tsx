@@ -40,6 +40,78 @@ it("opens an exact journal inline with source, World, and Lens revision links", 
   expect(props.onAsk).toHaveBeenCalledWith(expect.objectContaining({ kind: "journal", loupistId: "loupist-quality", objectId: "journal-http" }), "chat-quality-1");
 });
 
+it("keeps a stale draft through reload and applies it only on a separate save against the latest entry", async () => {
+  const props = { ...setup(), location: journalLocation, onChanged: vi.fn() };
+  const request = { loupistId: props.location.loupistId, journalId: "journal-http" };
+  const read = vi.spyOn(props.bridge, "knowledgeJournalRead");
+  const initial = await props.bridge.knowledgeJournalRead(request);
+  const view = render(<ResearchReader {...props} />);
+  fireEvent.click(await screen.findByRole("button", { name: "Edit" }));
+  const draft = within(screen.getByRole("form", { name: "Edit journal entry" }));
+  const judgment = draft.getByRole("textbox", { name: "What do you think?" });
+  const reasoning = draft.getByRole("textbox", { name: "Why? (optional)" });
+  const threshold = draft.getByRole("spinbutton", { name: "Threshold" });
+  fireEvent.change(judgment, { target: { value: "My draft judgment" } });
+  fireEvent.change(reasoning, { target: { value: "My draft reasoning" } });
+  fireEvent.change(threshold, { target: { value: "45" } });
+
+  const latest = await props.bridge.journalUpdate({ ...request, expectedUpdatedAtMs: initial.updatedAtMs, judgment: "New saved judgment", reasoning: "New saved reasoning", check: initial.check, entities: [] });
+  const update = vi.spyOn(props.bridge, "journalUpdate");
+  view.rerender(<ResearchReader {...props} refreshKey={1} />);
+  expect(await screen.findByRole("heading", { name: latest.judgment })).toBeVisible();
+  fireEvent.click(draft.getByRole("button", { name: "Save entry" }));
+  expect(await draft.findByRole("alert")).toHaveTextContent("This entry changed while you were editing.");
+  expect(update).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ expectedUpdatedAtMs: initial.updatedAtMs }));
+  expect(await props.bridge.knowledgeJournalRead(request)).toEqual(latest);
+
+  read.mockRejectedValueOnce(new Error("Read unavailable"));
+  fireEvent.click(draft.getByRole("button", { name: "Load latest entry" }));
+  await waitFor(() => expect(draft.getByRole("alert")).toHaveTextContent("Couldn't load the latest entry. Your draft is still here."));
+  expect(judgment).toHaveValue("My draft judgment");
+  expect(reasoning).toHaveValue("My draft reasoning");
+  fireEvent.submit(screen.getByRole("form", { name: "Edit journal entry" }));
+  expect(update).toHaveBeenCalledTimes(1);
+
+  fireEvent.click(draft.getByRole("button", { name: "Load latest entry" }));
+  const apply = await draft.findByRole("button", { name: "Apply draft" });
+  expect(judgment).toHaveValue("My draft judgment");
+  expect(reasoning).toHaveValue("My draft reasoning");
+  expect(threshold).toHaveValue(45);
+  expect(update).toHaveBeenCalledTimes(1);
+  expect(await props.bridge.knowledgeJournalRead(request)).toEqual(latest);
+  expect(props.onChanged).not.toHaveBeenCalled();
+
+  fireEvent.click(apply);
+  expect(await screen.findByRole("heading", { name: "My draft judgment" })).toBeVisible();
+  expect(update).toHaveBeenLastCalledWith({ ...request, expectedUpdatedAtMs: latest.updatedAtMs, judgment: "My draft judgment", reasoning: "My draft reasoning", check: { ...initial.check, threshold: 45 }, entities: latest.entities });
+  expect(await props.bridge.knowledgeJournalRead(request)).toMatchObject({ judgment: "My draft judgment", reasoning: "My draft reasoning", check: { threshold: 45 } });
+  expect(props.onChanged).toHaveBeenCalledOnce();
+});
+
+it("reports archive and restore failures separately and keeps Undo after a failed restore", async () => {
+  const props = { ...setup(), location: journalLocation, onChanged: vi.fn() };
+  const archive = vi.spyOn(props.bridge, "journalArchive").mockRejectedValueOnce(new Error("Archive failed"));
+  render(<ResearchReader {...props} />);
+  fireEvent.click(await screen.findByRole("button", { name: "Archive" }));
+  expect(await screen.findByRole("alert")).toHaveTextContent("Couldn't archive this entry.");
+  expect(screen.queryByRole("button", { name: "Undo archive" })).toBeNull();
+  expect(props.onChanged).not.toHaveBeenCalled();
+
+  fireEvent.click(screen.getByRole("button", { name: "Archive" }));
+  const undo = await screen.findByRole("button", { name: "Undo archive" });
+  archive.mockRejectedValueOnce(new Error("Restore failed"));
+  fireEvent.click(undo);
+  expect(await screen.findByRole("alert")).toHaveTextContent("Couldn't restore this entry.");
+  expect(undo).toBeEnabled();
+  expect(props.onChanged).toHaveBeenCalledOnce();
+
+  fireEvent.click(undo);
+  expect(await screen.findByRole("button", { name: "Archive" })).toBeVisible();
+  expect(screen.queryByRole("alert")).toBeNull();
+  expect(props.onOpen).not.toHaveBeenCalled();
+  expect(props.onChanged).toHaveBeenCalledTimes(2);
+});
+
 it("retries the same note identity and focuses its restored reader", async () => {
   const props = setup();
   const read = vi.spyOn(props.bridge, "knowledgeWorkingNoteRead").mockRejectedValueOnce(new Error("Read unavailable")).mockResolvedValue(note);

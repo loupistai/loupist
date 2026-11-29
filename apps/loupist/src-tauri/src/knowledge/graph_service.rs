@@ -599,19 +599,18 @@ impl Inner {
             if self.stopped.load(Ordering::SeqCst) {
                 break;
             }
-            let next_learning = self
-                .store
-                .for_each_readable_database(|_, connection| {
-                    let tx = connection.transaction()?;
-                    super::learning::next_wake_at(&tx, checked_at)
-                        .map_err(|e| crate::store::StoreError::Invalid(e.to_string()))
-                })
-                .ok()
-                .and_then(|deadlines| deadlines.into_iter().flatten().min());
-            // A held account's next probe also wakes the loop (providers spec §3.1).
-            // A probe that is already due was offered to the last pump.
-            let next_probe =
-                crate::providers::status::next_probe_at(&self.store).filter(|at| *at > now_ms());
+            let inner = self.clone();
+            let next_storage = match tokio::task::spawn_blocking(move || {
+                inner.next_store_wake(checked_at)
+            })
+            .await
+            {
+                Ok(next) => next,
+                Err(error) => {
+                    eprintln!("Could not read World deadlines: {error}");
+                    break;
+                }
+            };
             // While the Mac is kept awake, notice a switch to battery power.
             let next_power = self
                 .keep_awake
@@ -619,28 +618,13 @@ impl Inner {
                 .map(|interval| now_ms().saturating_add(interval.as_millis() as i64));
             // Held jobs stay queued. Local midnight is when the allowance starts again.
             let next_midnight = next_local_midnight_ms(now_ms());
-            let next_ending = match self.store.for_each_database(|_, connection| {
-                let tx = connection.transaction()?;
-                let next = super::world_followups::reconcile_worlds(&tx, now_ms())
-                    .map_err(|error| crate::store::StoreError::Invalid(error.to_string()))?;
-                tx.commit()?;
-                Ok(next)
-            }) {
-                Ok(deadlines) => deadlines.into_iter().flatten().min(),
-                Err(error) => {
-                    eprintln!("Could not reconcile World endings: {error}");
-                    None
-                }
-            };
-            let next_learning = next_learning
+            let next_wake = next_storage
                 .into_iter()
-                .chain(next_probe)
                 .chain(next_power)
                 .chain(next_midnight)
-                .chain(next_ending)
                 .min();
             let deadline = async {
-                if let Some(at) = next_learning {
+                if let Some(at) = next_wake {
                     tokio::time::sleep(std::time::Duration::from_millis(
                         at.saturating_sub(now_ms()).max(0) as u64,
                     ))
@@ -685,13 +669,58 @@ impl Inner {
                 let inner = self.clone();
                 reviews.spawn(async move { inner.pump_reviews().await });
             }
-            if let Err(error) = self.step() {
-                eprintln!("Could not select World work: {error}");
-            }
-            if !self.stopped.load(Ordering::SeqCst) {
-                self.update_keep_awake();
+            let inner = self.clone();
+            match tokio::task::spawn_blocking(move || {
+                if let Err(error) = inner.step() {
+                    eprintln!("Could not select World work: {error}");
+                }
+                if !inner.stopped.load(Ordering::SeqCst) {
+                    inner.update_keep_awake();
+                }
+            })
+            .await
+            {
+                Ok(()) => {}
+                Err(error) => {
+                    eprintln!("World selection worker stopped: {error}");
+                    break;
+                }
             }
         }
+    }
+
+    fn next_store_wake(&self, checked_at: i64) -> Option<i64> {
+        let next_learning = self
+            .store
+            .for_each_readable_database(|_, connection| {
+                let tx = connection.transaction()?;
+                super::learning::next_wake_at(&tx, checked_at)
+                    .map_err(|e| crate::store::StoreError::Invalid(e.to_string()))
+            })
+            .ok()
+            .and_then(|deadlines| deadlines.into_iter().flatten().min());
+        // A held account's next probe also wakes the loop (providers spec §3.1).
+        // A probe that is already due was offered to the last pump.
+        let next_probe =
+            crate::providers::status::next_probe_at(&self.store).filter(|at| *at > now_ms());
+        let next_ending = match self.store.for_each_database(|_, connection| {
+            let tx = connection.transaction()?;
+            let next = super::world_followups::reconcile_worlds(&tx, now_ms())
+                .map_err(|error| crate::store::StoreError::Invalid(error.to_string()))?;
+            tx.commit()?;
+            Ok(next)
+        }) {
+            Ok(deadlines) => deadlines.into_iter().flatten().min(),
+            Err(error) => {
+                eprintln!("Could not reconcile World endings: {error}");
+                None
+            }
+        };
+        next_learning
+            .into_iter()
+            .chain(next_probe)
+            .chain(next_ending)
+            .min()
     }
 
     /// Keep the Mac awake while World jobs run; a queue that cannot move on its

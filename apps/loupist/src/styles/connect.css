@@ -109,6 +109,10 @@
 .connect-model[data-disabled] { cursor: default; }
 .connect-model:has(input:focus-visible) { outline: 2px solid var(--gg-color-focus); outline-offset: 2px; }
 .connect-model input { flex: none; margin: 3px 0 0; accent-color: var(--gg-color-accent); }
+.connect-model input:focus-visible { outline: none !important; }
+@media (forced-colors: active) {
+  .connect-model:has(input:focus-visible) { outline-color: CanvasText; }
+}
 .connect-model-copy { display: grid; min-width: 0; }
 .connect-model-name { overflow-wrap: anywhere; color: var(--gg-color-text-primary); font-size: var(--gg-text-body); line-height: var(--gg-leading-body); }
 .connect-model[data-disabled] .connect-model-name { color: var(--gg-color-text-secondary); }

@@ -32,6 +32,46 @@ export type MemorySegment = "pages" | "history";
 const SEGMENTS: readonly MemorySegment[] = ["pages", "history"];
 const KIND_ORDER: readonly LensKind[] = ["perspective", "principle", "method", "subject", "idea"];
 const day = (ms: number) => formatDate(ms, { year: undefined, month: "short", day: "numeric" });
+/** History keeps this many of the newest growth events. The host pages oldest first. */
+const HISTORY_EVENTS = 500;
+const GROWTH_PAGE = 5000;
+/** At most this many pages (200,000 events). A longer record is not treated as finished. */
+const MAX_GROWTH_PAGES = 40;
+
+/**
+ * The newest growth events, still in the host's oldest-first order. One page is the
+ * oldest slice, so this follows the existing cursor and retains only the tail.
+ * A cancelled read, a cursor that does not advance, or a scan that hits the page
+ * cap returns nothing: those events are not the latest.
+ */
+async function newestGrowthEvents(bridge: LoupistBridge, loupistId: string, live: () => boolean, keep = HISTORY_EVENTS): Promise<GrowthEvent[]> {
+  let retained: GrowthEvent[] = [];
+  let cursor: string | undefined;
+  for (let page = 0; page < MAX_GROWTH_PAGES; page += 1) {
+    if (!live()) return [];
+    const result = await bridge.knowledgeGrowthEvents({ loupistId, limit: GROWTH_PAGE, ...(cursor ? { cursor } : {}) });
+    if (!live()) return [];
+    const next = result.nextCursor;
+    if (!next) return retained.concat(result.events).slice(-keep);
+    if (next === cursor || result.events.length === 0) return [];
+    retained = retained.concat(result.events).slice(-keep);
+    cursor = next;
+  }
+  return [];
+}
+
+/** Lens pages named by the newest create or revise events, at most `limit`. */
+function latestTouchedLenses(events: readonly GrowthEvent[], limit = 20): string[] {
+  const touched: string[] = [];
+  const seen = new Set<string>();
+  for (let index = events.length - 1; index >= 0 && touched.length < limit; index -= 1) {
+    const event = events[index]!;
+    if ((event.kind !== "lens_revised" && event.kind !== "lens_created") || !event.recordId || seen.has(event.recordId)) continue;
+    seen.add(event.recordId);
+    touched.push(event.recordId);
+  }
+  return touched;
+}
 
 type Item = {
   kind: LensKind;
@@ -110,14 +150,15 @@ export function MemoryPage({ bridge, loupist, threads, initialItem, onOpenChat, 
       bridge.knowledgeCatalog({ loupistId }),
       bridge.knowledgeMemoryUsage({ loupistId }).catch(() => []),
       bridge.learningReviewList({ loupistId, limit: 50 }).catch(() => []),
-      bridge.knowledgeGrowthEvents({ loupistId, limit: 500 }).then(page => page.events).catch(() => []),
+      newestGrowthEvents(bridge, loupistId, () => live).catch(() => []),
       bridge.memoryLearningSettingsGet({ loupistId }).then(settings => settings.learnMethods).catch(() => null),
       bridge.packSuggestions({ loupistId }).catch(() => []),
       bridge.packList({ loupistId }).catch(() => []),
       bridge.githubAccount().then(account => account.indexConfigured).catch(() => false),
       bridge.knowledgeMemoryControls({ loupistId }),
     ]).then(async ([principles, catalog, usage, reviews, events, learnMethods, suggestions, imports, indexConfigured, controls]) => {
-      const touched = [...new Set(events.filter(event => (event.kind === "lens_revised" || event.kind === "lens_created") && event.recordId).map(event => event.recordId!))].slice(0, 20);
+      if (!live) return;
+      const touched = latestTouchedLenses(events);
       const pages = await Promise.all(touched.map(recordId => bridge.knowledgeLensRead({ loupistId, recordId }).catch(() => null)));
       if (!live) return;
       setData({
@@ -424,7 +465,11 @@ function historyRows(data: Data, threads: readonly ChatThread[]): HistoryRow[] {
   for (const review of data.reviews) {
     const title = review.lensRecordId ? titles.get(review.lensRecordId) : undefined;
     if (review.status === "created" || review.status === "refined") rows.push({ key: review.reviewId, atMs: review.createdAtMs, text: title ? t("memoryPage.history.learnedMethod", { title }) : t("memoryPage.history.learnedUntitled"), itemId: title ? review.lensRecordId ?? undefined : undefined });
-    else if (review.status === "deferred") rows.push({ key: review.reviewId, atMs: review.createdAtMs, text: t("memoryPage.history.nothing") });
+    else if (review.status === "deferred") {
+      const label = review.reason === "principles_exceed_input_limit" ? "principlesInputLimit"
+        : review.reason === "methods_exceed_input_limit" ? "methodsInputLimit" : "nothing";
+      rows.push({ key: review.reviewId, atMs: review.createdAtMs, text: t(`memoryPage.history.${label}`) });
+    }
     else if (review.status === "failed") rows.push({ key: review.reviewId, atMs: review.createdAtMs, text: t("memoryPage.history.failed"), failed: true });
   }
   for (const principle of data.principles) rows.push({ key: `principle:${principle.recordId}`, atMs: principle.createdAtMs, text: t("memoryPage.history.taught", { statement: principle.statement }), itemId: principle.recordId });

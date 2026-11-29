@@ -35,9 +35,9 @@ describe("Loupist · Chat memory", () => {
       vi.spyOn(bridge, "knowledgeGrowthEvents").mockResolvedValue({ events: [], nextCursor: null });
       await openApp(bridge);
       // Nothing floats over the conversation: the review shows once the sheet is opened.
-      expect(screen.queryByRole("complementary", { name: "Activity" })).toBeNull();
-      fireEvent.click(screen.getByRole("button", { name: "Activity" }));
-      const sheet = await screen.findByRole("complementary", { name: "Activity" });
+      expect(screen.queryByRole("complementary", { name: "Chat details" })).toBeNull();
+      fireEvent.click(screen.getByRole("button", { name: "Chat details" }));
+      const sheet = await screen.findByRole("complementary", { name: "Chat details" });
       fireEvent.click(within(sheet).getByRole("tab", { name: "Learned" }));
       const processing = () => screen.queryByText("Reviewing sources…");
       await waitFor(() => expect(processing()).toBeVisible());

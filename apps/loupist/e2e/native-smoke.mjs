@@ -26,6 +26,7 @@ import {
   preferEnglish,
   scrub,
   selectedLoupistTitle,
+  removeUntilOnboarding,
   switcherLoupists,
   selectLoupistTemplate,
   waitForOnboardingStep,
@@ -115,32 +116,20 @@ async function visibleLoupistTitles() {
   return (await switcherLoupists(browser)).map((item) => item.name);
 }
 
-async function removeUntilOnboarding() {
-  for (let guard = 0; guard < 6; guard += 1) {
-    if ((await onboardingStep(browser)) === "1") return;
-    const [removed] = await visibleLoupistTitles();
-    if (!removed) break;
-    // The host refuses to remove a Loupist while one of its runs is active.
-    await waitForNoRuns(browser);
-    await loupistSwitcherAction(browser, "settings");
-    const sheet = await displayed("[data-testid=loupist-settings-page]");
-    await clickButton("Remove Loupist", sheet);
-    const dialog = await dialogByTitle(browser, "Remove Loupist?");
-    await clickButton("Remove Loupist", dialog);
-    // A refused removal keeps the dialog open over the header with its reason; report that, not the header.
-    await browser.waitUntil(async () => !(await dialog.isExisting().catch(() => false)) || !(await dialog.isDisplayed().catch(() => false)), {
-      timeout: 30_000, interval: 150,
-    }).catch(async (error) => {
-      throw new Error(`Remove Loupist did not finish: ${await dialog.getText().catch(() => "")}`, { cause: error });
-    });
-    // Settings opened for a Loupist that is still in the header close when the
-    // refreshed list drops it.
-    await browser.waitUntil(async () => (await onboardingStep(browser)) === "1"
-      || !(await visibleLoupistTitles()).includes(removed), {
-      timeout: 15_000, timeoutMsg: `Removed Loupist stayed in the header: ${removed}`,
-    });
-  }
-  await waitForOnboardingStep(browser, 1, 20_000);
+async function removeSelectedLoupist() {
+  // The host refuses to remove a Loupist while one of its runs is active.
+  await waitForNoRuns(browser);
+  await loupistSwitcherAction(browser, "settings");
+  const sheet = await displayed("[data-testid=loupist-settings-page]");
+  await clickButton("Remove Loupist", sheet);
+  const dialog = await dialogByTitle(browser, "Remove Loupist?");
+  await clickButton("Remove Loupist", dialog);
+  // A refused removal keeps the dialog open over the header with its reason; report that, not the header.
+  await browser.waitUntil(async () => !(await dialog.isExisting().catch(() => false)) || !(await dialog.isDisplayed().catch(() => false)), {
+    timeout: 30_000, interval: 150,
+  }).catch(async (error) => {
+    throw new Error(`Remove Loupist did not finish: ${await dialog.getText().catch(() => "")}`, { cause: error });
+  });
 }
 
 // A hand-off Bot runs on its own (`LOUPIST_E2E_SLOW_HANDOFF`, macOS Apple Silicon debug builds;
@@ -348,7 +337,7 @@ try {
 
   await step("English interface and a clear onboarding start", async () => {
     await preferEnglish(browser);
-    await removeUntilOnboarding();
+    await removeUntilOnboarding(browser, removeSelectedLoupist);
     await waitForOnboardingStep(browser, 1, 60_000);
     await waitForText(await displayed("main[data-onboarding]"), "Watch. Remember. Explain.");
     await displayed("[data-onboarding-start]");
@@ -712,7 +701,7 @@ try {
   await step("removing the last Loupist returns to onboarding", async () => {
     await clickButton("Back").catch(() => {});
     await waitForShell(browser);
-    await removeUntilOnboarding();
+    await removeUntilOnboarding(browser, removeSelectedLoupist);
     await waitForText(await displayed("main[data-onboarding]"), "Get started");
     await capture("onboarding-after-remove");
   });
@@ -748,17 +737,36 @@ try {
   // WebKit drops some text-decoration shorthands that Chromium accepts, which once left number
   // chips with no visible underline in the app while every jsdom and Chrome check passed.
   await step("number chips are underlined in the native WebView", async () => {
-    await browser.url(`${String(session.devUrl).replace(/\/$/, "")}/preview.html?scenario=chat-number-chips`);
+    const url = `${String(session.devUrl).replace(/\/$/, "")}/preview.html?scenario=chat-number-chips`;
+    await browser.execute(() => { document.documentElement.dataset.previewReady = "stale"; });
+    await browser.url(url);
     let decoration = null;
     await browser.waitUntil(async () => {
-      decoration = await browser.execute(() => {
-        const chip = document.querySelector("article.message.assistant button[data-testid=number-chip]");
-        if (!chip) return null;
+      const state = await browser.execute((expected) => {
+        if (location.href !== expected) return { ready: false };
+        const { previewReady, previewError } = document.documentElement.dataset;
+        if (previewReady === "error") return { error: previewError || "Preview failed" };
+        if (previewReady !== "true") return { ready: false };
+        const chips = [...document.querySelectorAll("article.message.assistant button[data-testid=number-chip]")];
+        const chip = chips.find((node) => {
+          if (node.closest('[hidden], [aria-hidden="true"], [inert]')) return false;
+          const rect = node.getBoundingClientRect();
+          if (rect.width <= 0 || rect.height <= 0) return false;
+          for (let current = node; current; current = current.parentElement) {
+            const style = getComputedStyle(current);
+            if (style.display === "none" || style.visibility === "hidden" || style.opacity === "0") return false;
+          }
+          return true;
+        });
+        if (!chip) return { ready: false };
         const style = getComputedStyle(chip);
-        return { line: style.textDecorationLine, style: style.textDecorationStyle };
-      });
-      return decoration !== null;
-    }, { timeout: 60_000, interval: 250, timeoutMsg: "The number-chip preview did not render a chip" });
+        return { ready: true, line: style.textDecorationLine, style: style.textDecorationStyle };
+      }, url);
+      if (state?.error) throw new Error(`The number-chip preview failed: ${state.error}`);
+      if (!state?.ready) return false;
+      decoration = { line: state.line, style: state.style };
+      return true;
+    }, { timeout: 60_000, interval: 250, timeoutMsg: "The number-chip preview did not render a visible chip" });
     assert.match(decoration.line, /underline/, `Number chips have no underline in WebKit: ${JSON.stringify(decoration)}`);
     assert.equal(decoration.style, "dotted", `Number chips lost their dotted underline: ${JSON.stringify(decoration)}`);
     await capture("number-chip-underline");

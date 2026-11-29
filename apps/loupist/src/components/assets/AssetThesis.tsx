@@ -22,14 +22,14 @@ const LONG_SENTENCE = 220;
 
 type Editing = { kind: "reason"; entry?: AssetReason } | { kind: "line"; entry?: AssetLine } | null;
 
-function ItemMenu({ label, onEdit, onArchive, lookBack }: { label: string; onEdit: () => void; onArchive: () => void; lookBack?: { label: string; onSelect: () => void } }) {
+function ItemMenu({ label, onEdit, onArchive, archiveBusy, lookBack }: { label: string; onEdit: () => void; onArchive: () => void; archiveBusy: boolean; lookBack?: { label: string; onSelect: () => void } }) {
   return <DropdownMenu>
     <DropdownMenuTrigger asChild>
       <Button type="button" variant="ghost" size="icon-sm" className="asset-item-menu" aria-label={label}><EllipsisIcon aria-hidden="true" /></Button>
     </DropdownMenuTrigger>
     <DropdownMenuContent align="end">
       <DropdownMenuItem onSelect={onEdit}>{tJournal("journal.edit")}</DropdownMenuItem>
-      <DropdownMenuItem onSelect={onArchive}>{tJournal("journal.archive")}</DropdownMenuItem>
+      <DropdownMenuItem disabled={archiveBusy} onSelect={onArchive}>{tJournal("journal.archive")}</DropdownMenuItem>
       {lookBack ? <DropdownMenuItem onSelect={lookBack.onSelect}>{lookBack.label}</DropdownMenuItem> : null}
     </DropdownMenuContent>
   </DropdownMenu>;
@@ -62,8 +62,17 @@ function ThesisForm({ bridge, loupistId, page, editing, onDone, onCancel }: {
     const judgment = editing.kind === "line" ? claim : text;
     try {
       const entry = editing.entry;
-      if (entry) await bridge.journalUpdate({ loupistId, journalId: entry.journalId, expectedUpdatedAtMs: entry.updatedAtMs, judgment, check, thesis });
-      else await bridge.journalCreate({ loupistId, judgment, check, thesis });
+      if (entry) {
+        // The asset form does not edit the Journal's why, linked names or confidence. A newer save wins unchanged.
+        const saved = await bridge.knowledgeJournalRead({ loupistId, journalId: entry.journalId });
+        if (saved.updatedAtMs !== entry.updatedAtMs) throw new Error("conflict");
+        const confidence = saved.check?.confidence;
+        await bridge.journalUpdate({
+          loupistId, journalId: entry.journalId, expectedUpdatedAtMs: entry.updatedAtMs, judgment, thesis,
+          reasoning: saved.reasoning, entities: saved.entities,
+          check: check ? { ...check, ...(confidence === undefined ? {} : { confidence }) } : saved.check ?? null,
+        });
+      } else await bridge.journalCreate({ loupistId, judgment, check, thesis });
       onDone();
     } catch { setError(true); }
     finally { setBusy(false); }
@@ -116,16 +125,21 @@ export function AssetThesis({ bridge, loupistId, loupistName, page, name, thread
   const lookBack = useLookBack();
   const [editing, setEditing] = useState<Editing>(null);
   const [expanded, setExpanded] = useState(false);
-  const [archiveFailed, setArchiveFailed] = useState(false);
+  const [archivedEntry, setArchivedEntry] = useState<string | null>(null);
+  const [archiveBusy, setArchiveBusy] = useState(false);
+  const [archiveError, setArchiveError] = useState<"archive" | "restore" | null>(null);
   const titleId = useId();
   const read = page.read;
   const chatTitle = (chatId?: string) => chatId ? threads.find(thread => thread.id === chatId)?.title : undefined;
-  const archive = async (journalId: string) => {
-    setArchiveFailed(false);
+  const setArchived = async (journalId: string, archived: boolean) => {
+    setArchiveBusy(true);
+    setArchiveError(null);
     try {
-      await bridge.journalArchive({ loupistId, journalId, archived: true });
+      await bridge.journalArchive({ loupistId, journalId, archived });
+      setArchivedEntry(archived ? journalId : null);
       onChanged();
-    } catch { setArchiveFailed(true); }
+    } catch { setArchiveError(archived ? "archive" : "restore"); }
+    finally { setArchiveBusy(false); }
   };
   const finish = () => { setEditing(null); onChanged(); };
   const form = (kind: "reason" | "line") => editing?.kind === kind && !editing.entry
@@ -153,7 +167,10 @@ export function AssetThesis({ bridge, loupistId, loupistName, page, name, thread
       <h2 id={titleId} className="asset-section-label">{t("thesis.title")}</h2>
       {read?.latestMove ? <span className="asset-read-label"><span>{t("thesis.read", { loupist: loupistName })}</span><VerdictChip verdict={read.verdict} loupist={loupistName} /></span> : null}
     </div>
-    {archiveFailed ? <p role="alert">{t("error.archive")}</p> : null}
+    {archiveError ? <p role="alert">{archiveError === "archive" ? t("error.archive") : tJournal("journal.restoreError")}</p> : null}
+    {archivedEntry ? <div><span role="status">{tJournal("journal.archived")}</span>{" "}
+      <Button type="button" variant="link" size="sm" disabled={archiveBusy} onClick={() => void setArchived(archivedEntry, false)}>{tJournal("journal.undoArchive")}</Button>
+    </div> : null}
     {/* "Thesis" and "line" are explained once, here; without a thesis the invitation below says it. */}
     {read || page.reasons.length ? <p className="asset-thesis-hint">{t("thesis.hint")}</p> : null}
     {read ? <>
@@ -186,7 +203,7 @@ export function AssetThesis({ bridge, loupistId, loupistName, page, name, thread
                 {reason.lastMove ? <> · <span className="asset-reason-move" data-verdict={reason.lastMove.to}>{verdictLabel(reason.lastMove.to)} {shortDay(reason.lastMove.factDate)}</span> <SourceChips evidence={reason.lastMove.evidence} numbers={numbers} onOpen={onOpenEvidence} /></> : null}
               </p>
             </div>
-            <ItemMenu label={t("page.options")} onEdit={() => setEditing({ kind: "reason", entry: reason })} onArchive={() => void archive(reason.journalId)}
+            <ItemMenu label={t("page.options")} onEdit={() => setEditing({ kind: "reason", entry: reason })} archiveBusy={archiveBusy} onArchive={() => void setArchived(reason.journalId, true)}
               lookBack={lookBack ? { label: tJournal("journal.lookBackMenu", { date: formatAsOf(localDayOf(reason.createdAtMs)) }), onSelect: () => lookBack({ loupistId, journalId: reason.journalId, judgment: reason.text, createdAtMs: reason.createdAtMs }) } : undefined} />
           </li>)}
       </ol>
@@ -211,7 +228,7 @@ export function AssetThesis({ bridge, loupistId, loupistName, page, name, thread
                 {line.last ? <> <SourceChips evidence={line.last.evidence} numbers={numbers} onOpen={onOpenEvidence} /></> : null}
               </p>
             </div>
-            <ItemMenu label={t("page.options")} onEdit={() => setEditing({ kind: "line", entry: line })} onArchive={() => void archive(line.journalId)} />
+            <ItemMenu label={t("page.options")} onEdit={() => setEditing({ kind: "line", entry: line })} archiveBusy={archiveBusy} onArchive={() => void setArchived(line.journalId, true)} />
           </li>)}
       </ul>
       {form("line")}

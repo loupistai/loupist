@@ -14,6 +14,7 @@
     "test:native:release": "./run-native-smoke.sh --release-renderer",
     "test:persistence:release": "./run-native-persistence.sh --release-renderer",
     "test:persistence": "./run-native-persistence.sh",
+    "test:case": "./run-native-case.sh",
     "verify-security": "node verify-security.mjs"
   },
   "devDependencies": {

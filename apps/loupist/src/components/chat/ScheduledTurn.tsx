@@ -5,7 +5,7 @@ import { formatTime } from "@/i18n/format";
 import { Disclosure } from "../ui/disclosure";
 import { Spinner } from "../ui/spinner";
 import { useGo } from "../navigation/Open";
-import { scheduledTaskTitle } from "../briefings/scheduledPresentation";
+import { runNowRefusal, scheduledTaskTitle } from "../briefings/scheduledPresentation";
 import type { ChatMessage, LoupistBridge, ScheduledTurn as ScheduledRequest } from "../../types";
 
 const t = i18n.getFixedT(null, "chat");
@@ -42,6 +42,7 @@ export function ScheduledTurn({ message }: { message: ChatMessage }) {
 export function RunScheduledAgain({ bridge, loupistId, request }: { bridge: LoupistBridge; loupistId: string; request: ScheduledRequest }) {
   useTranslation("briefings");
   const go = useGo();
+  const [refusal, setRefusal] = useState<string | null>(null);
   const [state, setState] = useState<"starting" | "failed" | null>(null);
   const run = async () => {
     setState("starting");
@@ -49,12 +50,12 @@ export function RunScheduledAgain({ bridge, loupistId, request }: { bridge: Loup
       await bridge.scheduledTaskRunNow({ loupist_id: loupistId, task_id: request.task_id });
       setState(null);
       go?.({ kind: "schedule", taskId: request.task_id });
-    } catch { setState("failed"); }
+    } catch (cause) { setRefusal(runNowRefusal(cause)); setState("failed"); }
   };
   return <>
-    <button type="button" data-scheduled-run-again disabled={state === "starting"} title={tSchedule("schedule.runNowCost")} onClick={() => void run()}>
+    <button type="button" data-scheduled-run-again disabled={state === "starting"} onClick={() => void run()}>
       {state === "starting" ? <Spinner /> : null}{tSchedule("schedule.runNow")}
     </button>
-    {state === "failed" ? <p className="inline-error" role="alert">{tSchedule("schedule.runNowFailed")}</p> : null}
+    {state === "failed" ? <p className="inline-error" role="alert">{refusal ?? tSchedule("schedule.runNowFailed")}</p> : null}
   </>;
 }

@@ -54,6 +54,11 @@ for line in sys.stdin:
             if model == "gone-model":
                 (root / "app" / "config.toml").write_text(appearance.read_text())
         respond(request, {})
+        scripted = root / "prompt-events.json"
+        if scripted.exists():
+            for event in json.loads(scripted.read_text()):
+                emit(event)
+            continue
         emit({"type": "message_start", "message": {"role": "assistant"}})
         if (root / "rate-limited").exists():
             emit({"type": "message_end", "message": {

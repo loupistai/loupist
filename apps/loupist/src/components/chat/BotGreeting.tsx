@@ -126,7 +126,7 @@ export function BotGreeting({ bridge, loupistId, loupist, onAsk, accountConnecte
       const hasWatch = [...(tasks?.values() ?? [])].some(task => task.preset === "filings-and-results" &&
         task.subjects?.some(subject => "asset" in subject && subject.asset === lead.key));
       if (accountConnected && tasks && !hasWatch) cards.push({
-        key: "watch", label: i18n.t("briefings:schedule.filings"), hint: i18n.t("briefings:schedule.watchCost"),
+        key: "watch", label: i18n.t("briefings:schedule.filings"),
         run: () => {
           if (watchState === "busy") return;
           setWatchState("busy");

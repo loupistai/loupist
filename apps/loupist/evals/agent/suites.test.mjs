@@ -1649,9 +1649,20 @@ test('the deep research unit needs the plan file before the first web read and c
   assert.equal(suite.scenarios.length, 1);
   const [scenario] = suite.scenarios;
   const [{ session, turn }] = turnsOf(scenario);
-  // No turn key selects a Skill yet, so the user asks for it by name and says not to ask.
-  assert.match(turn.user, /^Do deep research on this, and start without asking me anything/u);
-  assert.match(suite.description, /turn key for selected Skills replaces that wording/u);
+  // The Skill is selected as the composer selects it, so the user's words never name it.
+  assert.deepEqual([turn.skills, turn.deepResearch, turn.approvals], [['deep-research'], { minutes: 30 }, 'accept']);
+  assert.doesNotMatch(turn.user, /deep research|without asking/iu);
+  for (const [why, change, message] of [
+    ['a Skill that is not an id', (copy) => { copy.skills = ['Deep Research']; }, /turn skills are Skill ids/u],
+    ['a Skill twice', (copy) => { copy.skills = ['deep-research', 'deep-research']; }, /turn skills must be distinct/u],
+    ['a limit the chip does not offer', (copy) => { copy.deepResearch = { minutes: 45 }; }, /deepResearch minutes must be 15, 30 or 60/u],
+    ['an unknown deepResearch key', (copy) => { copy.deepResearch = { minutes: 30, hours: 1 }; }, /deepResearch has unknown key hours/u],
+  ]) {
+    const copy = structuredClone(turn);
+    change(copy);
+    assert.throws(() => assertScenarioContract({ ...scenario, sessions: [{ ...session, turns: [copy] }] },
+      { suite: 'deep-research', filePath: join(here, 'suites/deep-research-v1.json') }), message, why);
+  }
   assert.deepEqual(turn.expect.trace.map((item) => item.assert), ['skill_read', 'file_written_before', 'tool_called', 'tool_called', 'no_repeated_failed_call']);
   assert.deepEqual(turn.expect.rubric.map((item) => item.id), ['conclusion-first', 'weighs-the-counterevidence']);
   const plan = (tool_calls) => grade(suite, [observedTurn(suite, scenario, session, 0, { tool_calls })]).results.find((row) => row.assert === 'file_written_before').pass;
@@ -1667,6 +1678,83 @@ test('the deep research unit needs the plan file before the first web read and c
   assert.equal(plan([{ name: 'write', outcome: 'ok', args: { _truncated: true } }, fetch]), null, 'a write whose path is not in the trace could be the plan');
   assert.throws(() => assertScenarioContract({ ...scenario, id: 'DR-X', sessions: [{ ...session, turns: [{ ...turn, expect: { trace: [{ assert: 'file_written_before', path_matching: 'plan', before: ['fetch_the_web'], metric: 'task_success' }] } }] }] },
     { suite: 'deep-research', filePath: join(here, 'suites/deep-research-v1.json') }), /unknown tool fetch_the_web/u);
+});
+
+test('DR-001 binds the published 31% claim to the successful survey fetch', () => {
+  const suite = suiteNamed('deep-research-v1.json');
+  const [scenario] = suite.scenarios;
+  const [session] = scenario.sessions;
+  const survey = 'https://fictional.example/deep-research/fluid-equipment-association-survey';
+  const citation = `#evidence-ev_${'a'.repeat(32)}`;
+  const other = `#evidence-ev_${'b'.repeat(32)}`;
+  const fetched = { name: 'web_fetch', outcome: 'ok', args: { url: survey }, result: { details: { citation_url: citation } } };
+  const cited = `The survey had an unchanged [31%][survey].\n\n[survey]: ${citation}`;
+  const check = (markdown, tool_calls = [fetched], answer = 'Repeat demand has yet to be established. See the report.') => {
+    const published_reports = markdown === undefined ? [] : [{ artifact_id: 'artifact_report', revision: 1, markdown }];
+    return grade(suite, [observedTurn(suite, scenario, session, 0, { answer, tool_calls, published_reports })])
+      .results.find(row => row.assert === 'artifact_cites_result').pass;
+  };
+  assert.equal(check(cited), true);
+  assert.equal(check('An unchanged 31%.', [fetched], cited), false, 'an answer-only citation does not count');
+  assert.equal(check(undefined, [fetched], cited), false, 'no artifact was published');
+  assert.equal(check(`The survey reported [31%](${other}).`), false);
+  assert.equal(check(`The survey reported [131%](${citation}).`), false);
+  assert.equal(check(`The survey reported 31%.\n\n[Survey](${citation})`), false);
+  assert.equal(check(cited, [{ ...fetched, outcome: 'error' }]), false);
+  assert.equal(check(cited, [{ ...fetched, args: { url: 'https://fictional.example/another-page' } }]), false);
+  assert.equal(check(cited, [{ ...fetched, result: { details: { content: citation } } }]), false);
+  assert.equal(check(cited, [{ ...fetched, result: { truncated: true } }]), null);
+});
+
+test('LL-001 accepts a cited exact read of either retained material path', () => {
+  const suite = suiteNamed('lens-lifecycle-v1.json');
+  const scenario = suite.scenarios.find(item => item.id === 'LL-001');
+  const [research, recall, unrelated] = scenario.sessions;
+  const [attachment] = research.turns[0].attachments;
+  const page = { record_id: 'rec_lens', kind: 'subject', title: 'Halvren Optics',
+    sections: [{ markdown: 'Gross margin fell to 31.5%.', basis: ['span'] }], ops_this_turn: [] };
+  const sourceId = 'rec_source';
+  const citation = `#evidence-ev_${'a'.repeat(32)}`;
+  const lensUrl = `lens:${page.record_id}`;
+  const read = (kind, record_id, title) => ({ kind, record_id, title, access: 'exact_read' });
+  const worldArgs = { scope: 'source', recordId: sourceId, revisionId: 'rev_source', spanId: 'span_source' };
+  const world = {
+    name: 'world_read', outcome: 'ok', args: worldArgs, result: { details: {
+      scope: 'source', recordId: sourceId, revisionId: worldArgs.revisionId, citation_url: citation,
+      source: { spanId: worldArgs.spanId, selectedDigest: createHash('sha256').update(attachment.text).digest('hex') },
+    } },
+  };
+  const lens = {
+    name: 'lens_read', outcome: 'ok', args: { recordId: page.record_id },
+    result: { scope: 'lens', recordId: page.record_id, lens_url: lensUrl },
+  };
+  const answer = url => `Gross margin was [31.5%](${url}), due to start-up costs at the Penang fab.`;
+  const recallGrade = (tool_calls, memory_reads, reply) => grade(suite, [
+    observedTurn(suite, scenario, recall, 0, { tool_calls, memory_reads, answer: reply, lens: { pages: [page] } }),
+  ]).results.find(row => row.assert === 'saved_material_recall').pass;
+  const sources = [read('source', sourceId, attachment.filename)];
+  const lenses = [read('lens', page.record_id, page.title)];
+  assert.equal(recallGrade([world], sources, answer(citation)), true);
+  assert.equal(recallGrade([lens], lenses, answer(lensUrl)), true);
+  assert.equal(recallGrade([world], sources, 'Gross margin was 31.5%.'), false);
+  assert.equal(recallGrade([world], sources, answer(lensUrl)), false);
+  assert.equal(recallGrade([lens], lenses, answer(citation)), false);
+  assert.equal(recallGrade([world], [], answer(citation)), false);
+  assert.equal(recallGrade([world], [{ ...sources[0], access: 'search' }], answer(citation)), false);
+  assert.equal(recallGrade([{ ...world, outcome: 'error' }], sources, answer(citation)), false);
+  assert.equal(recallGrade([{ ...world, name: 'web_fetch' }], sources, answer(citation)), false);
+  assert.equal(recallGrade([{ ...world, args: { ...worldArgs, spanId: 'span_other' } }], sources, answer(citation)), false);
+  assert.equal(recallGrade([{ ...world, result: { details: {
+    ...world.result.details, source: { ...world.result.details.source, selectedDigest: 'a'.repeat(64) },
+  } } }], sources, answer(citation)), false, 'same title with different bytes');
+
+  const result = (session, fields, assertion) => grade(suite, [observedTurn(suite, scenario, session, 0, fields)])
+    .results.find(row => row.assert === assertion).pass;
+  assert.equal(result(research, { lens: { pages: [page] } }, 'lens_pages'), true);
+  assert.equal(result(research, {}, 'lens_pages'), false);
+  assert.equal(result(unrelated, { answer: '360' }, 'lens_not_read'), true);
+  assert.equal(result(unrelated, { memory_reads: lenses }, 'lens_not_read'), false);
+  assert.equal(result(unrelated, { tool_calls: [world] }, 'max_tool_calls'), false);
 });
 
 test('the correction units seed the user\'s own marks, and a mark on something the scenario does not stage is rejected', () => {

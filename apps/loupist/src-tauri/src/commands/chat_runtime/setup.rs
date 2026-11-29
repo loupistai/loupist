@@ -24,6 +24,8 @@ pub(super) struct PreparedChatTurn {
     pub runtime_policy_sha256: String,
     pub runtime_surface_sha256: String,
     pub appearance: crate::scoped_config::ResolvedAppearanceConfig,
+    /// Chat defaults' deep research limit, read with the rest of this turn's configuration.
+    pub deep_research_minutes: u32,
 }
 
 impl PreparedChatTurn {
@@ -120,6 +122,7 @@ impl PreparedChatTurn {
             runtime_policy_sha256,
             runtime_surface_sha256,
             appearance: config.appearance,
+            deep_research_minutes: config.chat.deep_research_minutes,
             context,
         })
     }
@@ -280,21 +283,64 @@ pub(in crate::commands) fn validate_turn_as_of(as_of: Option<&str>) -> Result<()
     crate::commands::knowledge::as_of::Cutoff::requested(as_of).map(|_| ())
 }
 
+pub(in crate::commands) fn validate_deep_research(
+    request: Option<crate::commands::types::ChatDeepResearchRequest>,
+) -> Result<(), CommandError> {
+    match request {
+        Some(request) if !crate::runs::budget::valid_deep_research_minutes(request.minutes) => Err(
+            CommandError::invalid("deepResearch.minutes must be 15, 30 or 60"),
+        ),
+        _ => Ok(()),
+    }
+}
+
+/// The one decision that makes a turn a deep research reply: a research
+/// session reply the user started (not Bot, not a hand-off, not an unattended
+/// run) whose selected Skills include the bundled `deep-research` Skill,
+/// enabled for this turn. Its limit is the request's, else Chat defaults'
+/// (docs/runtime/chat-turns.md#deep-research-time-budget).
+pub(super) fn deep_research_limit(
+    surface: &ChatSurface,
+    host_handoff: bool,
+    selected_skill_names: &[String],
+    enabled_skill_ids: &[String],
+    request: Option<crate::commands::types::ChatDeepResearchRequest>,
+    default_minutes: u32,
+    started_at_ms: i64,
+) -> Option<crate::runs::budget::TimeLimit> {
+    let id = agent_harness::DEEP_RESEARCH_SKILL_ID;
+    (*surface == ChatSurface::Session
+        && !host_handoff
+        && selected_skill_names.iter().any(|name| name == id)
+        && enabled_skill_ids.iter().any(|enabled| enabled == id))
+    .then(|| {
+        crate::runs::budget::TimeLimit::freeze(
+            request.map(|request| request.minutes),
+            default_minutes,
+            tokio::time::Instant::now(),
+            started_at_ms,
+        )
+    })
+}
+
 /// `Err` returns before the user turn is appended. `Break` means the user
 /// turn is durable and its reply already ended (failed, or stopped first).
 pub(super) fn admit_chat_turn(
-    request: ChatSendRequest,
+    request: impl Into<InteractiveChatSendRequest>,
     on_event: ChatEventSink,
     state: &AppState,
     admission: Option<ChatAdmission>,
 ) -> Result<ControlFlow<RunStarted, AdmittedChatTurn>, ChatStartError> {
     let mut phase = ChatStartPhase::Request;
-    prepare_chat_turn(request, on_event, state, admission, &mut phase)
+    prepare_chat_turn(request.into(), on_event, state, admission, &mut phase)
         .map_err(|error| ChatStartError { phase, error })
 }
 
 fn prepare_chat_turn(
-    mut request: ChatSendRequest,
+    InteractiveChatSendRequest {
+        turn: mut request,
+        replace_last_exchange,
+    }: InteractiveChatSendRequest,
     mut on_event: ChatEventSink,
     state: &AppState,
     admission: Option<ChatAdmission>,
@@ -306,6 +352,9 @@ fn prepare_chat_turn(
     #[cfg(feature = "eval-harness")]
     let pi_agent_data_dir = state.pi_agent_data_dir()?;
     let interactive = admission.is_none();
+    if replace_last_exchange.is_some() && !interactive {
+        return Err(CommandError::invalid("Chat admission binding changed"));
+    }
     let chat_started_at = Instant::now();
     on_event.tool_trace = Arc::default();
     let run_id = validated_chat_run_id(&request.run_id)?;
@@ -362,6 +411,7 @@ fn prepare_chat_turn(
         )));
     }
     validate_turn_as_of(request.as_of.as_deref())?;
+    validate_deep_research(request.deep_research)?;
     let prepared_attachments = prepare_chat_attachments(&request.attachments)?;
     if prompt.is_empty() && prepared_attachments.is_empty() {
         return Err(CommandError::invalid(
@@ -481,6 +531,7 @@ fn prepare_chat_turn(
         runtime_policy_sha256,
         runtime_surface_sha256,
         appearance,
+        deep_research_minutes,
     } = setup::PreparedChatTurn::resolve(
         state,
         &request,
@@ -537,14 +588,43 @@ fn prepare_chat_turn(
                     context.explicit_skill_names.push("learning".into());
                 }
             }
-            let elapsed = now_ms().saturating_sub(run.started_at_ms).max(0) as u64;
+            let wall_elapsed =
+                || Duration::from_millis(now_ms().saturating_sub(run.started_at_ms).max(0) as u64);
+            #[cfg(feature = "eval-harness")]
+            let elapsed = admission
+                .eval_scheduled_admitted
+                .map_or_else(wall_elapsed, |admitted| admitted.elapsed());
+            #[cfg(not(feature = "eval-harness"))]
+            let elapsed = wall_elapsed();
             context.agent_runtime.budget = Some(budget);
             run_lease.budget = Some(crate::runs::budget::BudgetLease::bind(
                 &profile.id,
                 &request.thread_id,
                 budget,
-                std::time::Duration::from_millis(elapsed),
+                elapsed,
                 learning,
+            ));
+        }
+    }
+    if run_lease.budget.is_none() {
+        if let Some(limit) = deep_research_limit(
+            &context.surface,
+            host_handoff,
+            &context.explicit_skill_names,
+            &context.agent_harness.skill_ids,
+            request.deep_research,
+            deep_research_minutes,
+            progress_started_at_ms,
+        ) {
+            // From here every way this reply ends stores its `deep`.
+            on_event.set_deep_research(crate::domain::DeepResearchTurn {
+                limit_ms: limit.limit_ms(),
+                reached_limit: false,
+            });
+            run_lease.budget = Some(crate::runs::budget::BudgetLease::bind_time(
+                &profile.id,
+                &request.thread_id,
+                limit,
             ));
         }
     }
@@ -602,6 +682,17 @@ fn prepare_chat_turn(
             "chat thread does not belong to the selected Loupist",
         ));
     }
+    let expected_chat = chat.clone();
+    if let Some(retry) = &replace_last_exchange {
+        let (user, replacement) =
+            crate::domain::prepare_chat_retry_matching(&expected_chat, now_ms(), Some(retry))
+                .map_err(|error| CommandError::invalid(error.to_string()))?;
+        if user.content.trim() != prompt || user.as_of != request.as_of {
+            return Err(CommandError::conflict("Chat compare-and-swap"));
+        }
+        super::saves::ensure_saves_kept(state, &profile.id, &chat.id, Some(&replacement))?;
+        chat = replacement;
+    }
     let selected_artifact = crate::commands::artifact_context::selected_artifact_hint(
         state.store.as_ref(),
         &chat.id,
@@ -614,7 +705,6 @@ fn prepare_chat_turn(
             .as_ref()
             .is_some_and(|note| note.untrusted_id.is_some())
     });
-    let expected_chat = chat.clone();
     *phase = ChatStartPhase::WorkspaceContext;
     crate::commands::knowledge::validate_selected_references(&request.pins)?;
     let cutoff = crate::commands::knowledge::as_of::Cutoff::parse(request.as_of.as_deref());
@@ -786,6 +876,7 @@ fn prepare_chat_turn(
         &prepared_attachments,
     )?;
     chat.messages.push(ChatMessage {
+        deep: None,
         tool_refusals: Vec::new(),
         performance: None,
         feedback: None,
@@ -848,7 +939,17 @@ fn prepare_chat_turn(
     if !scheduled_custom {
         chat.updated_at_ms = timestamp;
     }
-    if let Err(error) = super::saves::append_after_receipts(state, &expected_chat, &mut chat) {
+    let saved = if replace_last_exchange.is_some() {
+        // Commit the removal and the new request as one exact SQLite CAS.
+        // A concurrent receipt invalidates the snapshot before it can be removed.
+        state
+            .store
+            .replace_chat(&expected_chat, &chat)
+            .map_err(map_store)
+    } else {
+        super::saves::append_after_receipts(state, &expected_chat, &mut chat)
+    };
+    if let Err(error) = saved {
         if let Some(pending) = pending_attachments {
             pending.rollback()?;
         }
@@ -1017,4 +1118,82 @@ fn host_home() -> Option<PathBuf> {
     std::env::var_os(variable)
         .filter(|value| !value.is_empty())
         .map(PathBuf::from)
+}
+
+#[cfg(test)]
+mod deep_research_tests {
+    use super::*;
+    use crate::commands::types::ChatDeepResearchRequest;
+
+    fn names(names: &[&str]) -> Vec<String> {
+        names.iter().map(|name| (*name).to_owned()).collect()
+    }
+
+    #[test]
+    fn only_a_session_reply_that_selects_the_enabled_skill_gets_a_time_budget() {
+        let enabled = names(&["research", "deep-research"]);
+        // The composer's chip and the `/` Skill list both put the Skill's
+        // mention in the prompt; the request's Skill list is read from it.
+        let selected =
+            agent_harness::explicit_skill_names("$deep-research ¿Cómo cambió la oferta de litio?");
+        let limit =
+            |surface: ChatSurface, handoff, selected: &[String], enabled: &[String], request| {
+                deep_research_limit(&surface, handoff, selected, enabled, request, 30, 7)
+                    .map(|limit| (limit.limit_ms(), limit.started_at_ms))
+            };
+        let session = || ChatSurface::Session;
+        assert_eq!(
+            limit(session(), false, &selected, &enabled, None),
+            Some((1_800_000, 7))
+        );
+        assert_eq!(
+            limit(
+                session(),
+                false,
+                &selected,
+                &enabled,
+                Some(ChatDeepResearchRequest { minutes: 15 })
+            ),
+            Some((900_000, 7))
+        );
+        // An ordinary reply, even one that names a limit, has no time budget.
+        let ordinary = agent_harness::explicit_skill_names("$research 리튬 공급");
+        assert_eq!(
+            limit(
+                session(),
+                false,
+                &ordinary,
+                &enabled,
+                Some(ChatDeepResearchRequest { minutes: 60 })
+            ),
+            None
+        );
+        assert_eq!(
+            limit(session(), false, &selected, &names(&["research"]), None),
+            None
+        );
+        // Bot, a hand-off and every unattended run stay ordinary (9.4 "Out").
+        for surface in [
+            ChatSurface::Bot,
+            ChatSurface::Scheduled,
+            ChatSurface::PriceSetup,
+            ChatSurface::Delegated {
+                handoff_id: "handoff-1".into(),
+            },
+        ] {
+            assert_eq!(limit(surface, false, &selected, &enabled, None), None);
+        }
+        assert_eq!(limit(session(), true, &selected, &enabled, None), None);
+    }
+
+    #[test]
+    fn a_request_may_name_only_an_offered_limit() {
+        assert!(validate_deep_research(None).is_ok());
+        for minutes in [15, 30, 60] {
+            assert!(validate_deep_research(Some(ChatDeepResearchRequest { minutes })).is_ok());
+        }
+        for minutes in [0, 20, 120] {
+            assert!(validate_deep_research(Some(ChatDeepResearchRequest { minutes })).is_err());
+        }
+    }
 }

@@ -41,6 +41,7 @@ export function WorkVersionMenu({ bridge, loupistId, threadId, view, triggerRef,
   const load = () => {
     const id = ++request.current;
     setFailed(false);
+    setVersions(null);
     bridge.chatArtifactVersions(loupistId, threadId, view.artifact.id).then(
       (next) => { if (id === request.current) setVersions(next); },
       () => { if (id === request.current) setFailed(true); },
@@ -54,6 +55,7 @@ export function WorkVersionMenu({ bridge, loupistId, threadId, view, triggerRef,
     </DropdownMenuTrigger>
     <DropdownMenuContent align="start" collisionPadding={8} className="work-version-menu" data-input={modality}>
       <DropdownMenuLabel>{t("workVersions.label")}</DropdownMenuLabel>
+      <p className="work-version-menu-state">{t("workVersions.retention")}</p>
       {failed ? <p className="work-version-menu-state" role="alert">{t("workVersions.couldNotLoad")}</p>
         : !versions ? <p className="work-version-menu-state" role="status"><Spinner />{t("workVersions.loading")}</p>
         : <DropdownMenuRadioGroup value={String(view.revision.revision)} onValueChange={(value) => onChoose(Number(value) === current ? null : Number(value))}>
@@ -74,7 +76,7 @@ export function WorkVersionMenu({ bridge, loupistId, threadId, view, triggerRef,
 
 /**
  * Under the status row while an earlier version is shown: it is read-only, and "Restore this version" asks once
- * before Rust appends it as the newest revision. Answers keep the revisions they showed.
+ * before Rust appends it as the newest revision, subject to the same history limits.
  */
 export function WorkVersionBar({ bridge, loupistId, threadId, view, onBack, onRestored }: Scope & {
   view: ChatArtifactView;

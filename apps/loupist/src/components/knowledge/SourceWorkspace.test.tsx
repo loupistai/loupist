@@ -195,7 +195,7 @@ it("refreshes exact source relationships and processing errors without losing th
 
 it.each([
   ["en", false, "Facts from this Source", "Relationships", "supplies to"],
-  ["ko", true, "이 출처에서 추출한 사실", "관계", "공급"],
+  ["ko", true, "이 출처에서 추출한 사실", "관계", "공급 대상"],
 ] as const)("counts facts and distinct-name links separately in the %s Source reader", async (language, readerOnly, facts, relationships, relation) => {
   const props = await fixture();
   const originalRead = props.bridge.knowledgeSourceRead.bind(props.bridge);
@@ -457,7 +457,7 @@ it("names every stopped Source and offers Try again only when that stop can run 
   for (const item of cases) {
     const row = (await screen.findByRole("button", { name: new RegExp(item.title) })).closest("li")!;
     expect(row).toHaveTextContent(item.line);
-    expect(within(row).queryByRole("button", { name: "Try again" }) !== null).toBe(item.retry);
+    expect(within(row).queryByRole("button", { name: "Re-read source" }) !== null).toBe(item.retry);
     expect(within(row).queryByRole("button", { name: "Read now" }) !== null).toBe(item.readNow === true);
   }
   expect(screen.getByRole("button", { name: /World full/ }).closest("li")).not.toHaveTextContent("one more allowance");
@@ -471,10 +471,10 @@ describe("Try again for a Source whose World building paused at its allowance", 
     const props = await fixture();
     render(<SourceWorkspace {...props} catalog={stoppedCatalog(props, ["paused", "paused_budget", "failed_before_mutation", "queued", "completed", "interrupted", "timed_out", "usage_uncertain", "reconciled_without_retry"])} location={{ loupistId: props.location.loupistId, surface: "source" }} />);
     await screen.findByRole("button", { name: /Report 0/ });
-    expect(screen.getAllByRole("button", { name: "Try again" })).toHaveLength(1);
+    expect(screen.getAllByRole("button", { name: "Re-read source" })).toHaveLength(1);
     const item = screen.getByRole("button", { name: /Report 1/ }).closest("li")!;
-    expect(within(item).getByRole("button", { name: "Try again" })).toBeVisible();
-    expect(item).toHaveTextContent("Uses one more allowance of model requests per source, as set in World building.");
+    expect(within(item).getByRole("button", { name: "Re-read source" })).toBeVisible();
+    expect(item).not.toHaveTextContent("Uses one more allowance of model requests per source, as set in World building.");
     expect(screen.getByRole("button", { name: "Report 4" })).not.toHaveTextContent(/World building|World updated/);
     expect(screen.getByRole("button", { name: /Report 5/ })).toHaveTextContent("World building was interrupted");
     expect(screen.getByRole("button", { name: /Report 6/ })).toHaveTextContent("World building timed out");
@@ -487,12 +487,12 @@ describe("Try again for a Source whose World building paused at its allowance", 
     let refuse!: (cause: Error) => void;
     const retry = vi.spyOn(props.bridge, "knowledgeGraphRetrySource").mockReturnValueOnce(new Promise((_, reject) => { refuse = reject; }));
     render(<SourceWorkspace {...props} catalog={stoppedCatalog(props, ["paused", "paused_budget"])} location={{ loupistId: props.location.loupistId, surface: "source" }} />);
-    await userEvent.setup().click(await screen.findByRole("button", { name: "Try again" }));
+    await userEvent.setup().click(await screen.findByRole("button", { name: "Re-read source" }));
     expect(retry).toHaveBeenCalledWith({ loupistId: props.location.loupistId, recordId: "source-1" });
     expect(screen.getByRole("button", { name: "Trying again…" })).toBeDisabled();
     await act(async () => refuse(new Error("enable World building with a sufficient allowance before retrying")));
     expect(screen.getByRole("alert")).toHaveTextContent("enable World building with a sufficient allowance before retrying");
-    expect(screen.getByRole("button", { name: "Try again" })).toBeEnabled();
+    expect(screen.getByRole("button", { name: "Re-read source" })).toBeEnabled();
     expect(props.onChanged).not.toHaveBeenCalled();
   });
 
@@ -503,7 +503,7 @@ describe("Try again for a Source whose World building paused at its allowance", 
     vi.useFakeTimers();
     try {
       render(<SourceWorkspace {...props} catalog={stoppedCatalog(props, ["paused_budget"])} location={{ loupistId: props.location.loupistId, surface: "source" }} />);
-      await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Try again" })); });
+      await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Re-read source" })); });
       expect(props.onChanged).toHaveBeenCalledOnce();
       await act(async () => vi.advanceTimersByTimeAsync(2500));
       expect(read).toHaveBeenCalledWith({ loupistId: props.location.loupistId, jobId: "job-1" });
@@ -530,10 +530,10 @@ describe("Try again for a Source whose World building paused at its allowance", 
     expect(status.querySelector("[data-slot=spinner]")).toBeNull();
     await userEvent.setup().click(within(reader).getByRole("button", { name: "World building settings" }));
     expect(onManageProcessing).toHaveBeenCalledOnce();
-    await userEvent.setup().click(within(reader).getByRole("button", { name: "Try again" }));
+    await userEvent.setup().click(within(reader).getByRole("button", { name: "Re-read source" }));
     expect(retry).toHaveBeenCalledWith({ loupistId: props.location.loupistId, recordId: props.location.recordId });
     expect(await within(reader).findByText("World is updating")).toBeVisible();
-    expect(within(reader).queryByRole("button", { name: "Try again" })).toBeNull();
+    expect(within(reader).queryByRole("button", { name: "Re-read source" })).toBeNull();
     expect(props.onChanged).toHaveBeenCalled();
   });
 
@@ -558,7 +558,7 @@ describe("Try again for a Source whose World building paused at its allowance", 
     vi.spyOn(props.bridge, "knowledgeSourceRead").mockImplementation(async (request) => ({ ...await originalRead(request), processing: { jobId: "job-1", status: "paused", error: null } }));
     render(<SourceWorkspace {...props} readerOnly />);
     await screen.findByRole("article", { name: "Source reader" });
-    expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Re-read source" })).toBeNull();
   });
 });
 

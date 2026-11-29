@@ -9,8 +9,8 @@ import { WorldAsOfContext } from "./useMapData";
 
 /** Rows per page of the feed. */
 export const HISTORY_PAGE = 20;
-/** The feed kinds History lists: what was added, what ended, and where Sources disagree. */
-const HISTORY_KINDS = ["added", "ended", "conflict", "disputed"];
+/** The feed kinds History lists: what was added, what ended or became current again, and where Sources disagree. */
+const HISTORY_KINDS = ["added", "ended", "reopened", "conflict", "disputed"];
 
 export type HistoryRow = ChangeRow & { claimId?: string };
 
@@ -62,7 +62,15 @@ export function MapEntityHistory({ bridge, loupistId, entityId, name, onOpenClai
   }, [bridge, loupistId, entityId, asOf, key, page.cursor, page.attempt]);
 
   const date = (row: HistoryRow) => row.published ? t("asOf.history.published", { date: dateValue(row.published) }) : t("asOf.history.undated");
-  const kind = (row: HistoryRow) => t(row.group === "ended" ? "asOf.history.ended" : row.group === "disagreement" ? "asOf.history.disagreement" : "asOf.history.added");
+  const kind = (row: HistoryRow) => t(
+    row.group === "ended"
+      ? "asOf.history.ended"
+      : row.group === "reopened"
+        ? "asOf.history.reopened"
+        : row.group === "disagreement"
+          ? "asOf.history.disagreement"
+          : "asOf.history.added",
+  );
   return <section className="map-entity-history" aria-label={t("asOf.history.title")} data-map-history>
     <h3>{t("asOf.history.title")}</h3>
     {current.rows.length ? <ul>{current.rows.map(row => <li key={row.id}>

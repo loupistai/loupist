@@ -62,7 +62,9 @@ export function ClaimHistoryPanel({ bridge, location, claimId, onOpen }: {
   const line = (value: unknown) => {
     const episode = historyEpisode(value);
     if (!episode) return null;
-    const date = episode.date ? dateValue(episode.date) : "";
+    const date = episode.unknownDate === "end" ? t("map.validity.unknownEnd")
+      : episode.unknownDate === "publication" ? t("map.unknownPublished")
+      : episode.date ? dateValue(episode.date) : "";
     return <li>{episode.recordId ? <Button type="button" variant="link" onClick={() => openSource(episode)}>{episode.title || t("map.openSource")}</Button> : <span>{episode.title}</span>}{date ? ` · ${date}` : ""}</li>;
   };
   const supported = history && history !== "loading" && history !== "error" ? history.supported : [];

@@ -27,7 +27,7 @@ describe("tool progress labels", () => {
     expect(catalogStepLabel("dataset_describe", "done")).toBe("분석 데이터 살펴봄");
     // The host's own wording ("Reading hanul.example") never reaches a Korean live line for a catalog tool.
     expect(catalogStepLabel("web_fetch", "running")).toBe("웹 자료 읽는 중");
-    // Without a catalog entry the host's words stand (the caller keeps them).
+    // Without a catalog entry there is no label here; `stepVerb` then falls back to a sentence.
     expect(catalogStepLabel("capability_load_unknown", "done")).toBeUndefined();
     expect(catalogStepLabel(undefined, "done")).toBeUndefined();
     expect(catalogStepLabel("constructor", "done")).toBeUndefined();
@@ -42,8 +42,15 @@ describe("tool progress labels", () => {
     await i18n.changeLanguage("ko");
     expect(actionLabel(step("running"))).toBe("손익계산서 읽는 중");
     expect(actionLabel(step("succeeded"))).toBe("손익계산서 읽음");
-    // A tool without a known noun keeps the host's wording.
-    expect(actionLabel({ ...step("running"), toolName: "mcp__acme__widget_read", running: "Reading widgets" })).toBe("Reading widgets");
+    // A tool without a known noun gets a sentence in the interface language: its connection by
+    // display name, else what kind of step it was. The host's English never shows.
+    const unknown = (status: "running" | "succeeded") => ({ ...step(status), toolName: "mcp__acme__widget_read", action: "Read widgets", running: "Reading widgets" });
+    const connected = (status: "running" | "succeeded") => ({ ...unknown(status), source: { kind: "connector" as const, name: "Acme Research" } });
+    expect([actionLabel(unknown("running")), actionLabel(unknown("succeeded"))]).toEqual(["단계 진행 중", "자료 읽음"]);
+    expect([actionLabel(connected("running")), actionLabel(connected("succeeded"))].join(" ")).not.toMatch(/widget/iu);
+    await i18n.changeLanguage("en");
+    expect([actionLabel(unknown("running")), actionLabel(unknown("succeeded"))]).toEqual(["Working on a step", "Read data"]);
+    expect([actionLabel(connected("running")), actionLabel(connected("succeeded"))]).toEqual(["Using Acme Research", "Used Acme Research"]);
   });
 
   it("titles a market-data read by the Activity sheet's noun when the as-of table has none", async () => {

@@ -648,6 +648,138 @@ fn allowance_hold_survives_restart_and_expires_without_filing_a_run() {
 }
 
 #[test]
+fn a_held_one_time_task_stays_due_and_runs_once_after_the_allowance_clears() {
+    use super::{
+        allowance::{Admission, HoldReason, Limits},
+        store::{ClaimScope, LaunchAllowance},
+    };
+
+    let store = fixture();
+    let owner = "loupist-a";
+    let due = at("2027-01-12T21:00:00Z");
+    let mut once = draft();
+    once.schedule = Schedule::Once { at_ms: due };
+    let task = store
+        .scheduled_task_create(owner, once, due - 60_000)
+        .unwrap();
+    let tight = Limits {
+        background: 4,
+        ..Limits::default()
+    };
+    let remaining = |limits: Limits, now: i64| {
+        let admission = Admission::prepare(&store, Some(owner)).unwrap();
+        let connection = store.lock_loupist(owner).unwrap();
+        admission
+            .state(Some(&connection), limits, now)
+            .unwrap()
+            .background_remaining()
+    };
+    let usage_rows = || {
+        store
+            .lock()
+            .unwrap()
+            .query_row("SELECT count(*) FROM model_usage", [], |row| row.get(0))
+            .unwrap_or(0)
+    };
+    let before_remaining = remaining(tight, due);
+    let before_usage = usage_rows();
+    let allowance = LaunchAllowance {
+        admission: Admission::prepare(&store, Some(owner)).unwrap(),
+        limits: tight,
+        provider: None,
+        confirmed: false,
+    };
+    let held = store
+        .scheduled_task_claim(
+            owner,
+            &task.id,
+            due,
+            false,
+            ClaimScope::Unscoped,
+            Some(&allowance),
+            |_| -> crate::store::StoreResult<()> { panic!("a hold must not admit a run") },
+        )
+        .unwrap();
+    assert!(matches!(held, Err(hold) if hold.reason == HoldReason::Allowance));
+    drop(allowance);
+    let saved = store.scheduled_task_get(owner, &task.id).unwrap().unwrap();
+    assert_eq!(saved.status, TaskStatus::Active);
+    assert_eq!(saved.next_run_at_ms, Some(due));
+    assert!(saved.hold.is_some());
+    assert!(store
+        .scheduled_task_runs(owner, &task.id)
+        .unwrap()
+        .is_empty());
+    assert!(store.list_chats_for_loupist(owner).unwrap().is_empty());
+    assert_eq!(remaining(tight, due), before_remaining);
+    assert_eq!(usage_rows(), before_usage);
+    let tomorrow = due + 86_400_000;
+    store.scheduled_tasks_due(tomorrow, 10).unwrap();
+    let ready = store.scheduled_task_get(owner, &task.id).unwrap().unwrap();
+    assert_eq!(ready.status, TaskStatus::Active);
+    assert_eq!(ready.next_run_at_ms, Some(due));
+    assert!(ready.hold.is_none());
+    let open = Limits {
+        background: 32,
+        ..Limits::default()
+    };
+    let open_remaining = remaining(open, tomorrow);
+    let allowance = LaunchAllowance {
+        admission: Admission::prepare(&store, Some(owner)).unwrap(),
+        limits: open,
+        provider: None,
+        confirmed: false,
+    };
+    let (claim, _) = store
+        .scheduled_task_claim(
+            owner,
+            &task.id,
+            tomorrow,
+            false,
+            ClaimScope::Unscoped,
+            Some(&allowance),
+            |_| Ok(()),
+        )
+        .unwrap()
+        .unwrap()
+        .unwrap();
+    drop(allowance);
+    assert!(claim.run.budget.unwrap().requests > 0);
+    assert!(remaining(open, tomorrow) < open_remaining);
+    let completed = store.scheduled_task_get(owner, &task.id).unwrap().unwrap();
+    assert_eq!(completed.status, TaskStatus::Completed);
+    assert_eq!(completed.next_run_at_ms, None);
+    store
+        .scheduled_task_finish(
+            owner,
+            &claim.run.run_id,
+            RunStatus::Succeeded,
+            None,
+            tomorrow + 1,
+        )
+        .unwrap();
+    assert!(store
+        .scheduled_task_claim(
+            owner,
+            &task.id,
+            tomorrow + 2,
+            false,
+            ClaimScope::Unscoped,
+            None,
+            |_| -> crate::store::StoreResult<()> {
+                panic!("a completed one-time task must not run again")
+            },
+        )
+        .unwrap()
+        .unwrap()
+        .is_none());
+    let runs = store.scheduled_task_runs(owner, &task.id).unwrap();
+    assert_eq!(runs.len(), 1);
+    assert_eq!(runs[0].status, RunStatus::Succeeded);
+    assert_eq!(runs[0].run_id, claim.run.run_id);
+}
+
+#[test]
 fn legacy_paused_rows_need_approval_unless_an_active_snapshot_proves_it() {
     let store = fixture();
     let owner = "loupist-a";
@@ -698,7 +830,7 @@ fn legacy_paused_rows_need_approval_unless_an_active_snapshot_proves_it() {
 }
 
 #[test]
-fn recurrences_are_strict_timezone_aware_and_skip_dst_gaps_and_folds() {
+fn recurrences_are_strict_timezone_aware_and_resolve_dst_gaps_and_folds() {
     let daily = |hour, minute, timezone: &str| Schedule::Daily {
         hour,
         minute,
@@ -724,12 +856,70 @@ fn recurrences_are_strict_timezone_aware_and_skip_dst_gaps_and_folds() {
             Some("2026-10-12T00:00:00Z"),
         ),
         (Schedule::Once { at_ms: at(sunday) }, at(sunday), None),
-        // A nonexistent local time is skipped; a repeated one runs once.
+        // A forward gap runs at the first valid instant that local day.
         (
             daily(2, 30, new_york),
             at("2026-03-08T05:00:00Z"),
+            Some("2026-03-08T07:00:00Z"),
+        ),
+        (
+            daily(2, 30, new_york),
+            at("2026-03-07T05:00:00Z"),
+            Some("2026-03-07T07:30:00Z"),
+        ),
+        (
+            daily(2, 30, new_york),
+            at("2026-03-08T07:00:00Z"),
             Some("2026-03-09T06:30:00Z"),
         ),
+        (
+            daily(2, 30, "Europe/Berlin"),
+            at("2026-03-29T00:00:00Z"),
+            Some("2026-03-29T01:00:00Z"),
+        ),
+        (
+            daily(2, 30, "Europe/Berlin"),
+            at("2026-03-28T00:00:00Z"),
+            Some("2026-03-28T01:30:00Z"),
+        ),
+        (
+            Schedule::Weekly {
+                days: vec![0],
+                hour: 2,
+                minute: 30,
+                timezone: new_york.into(),
+            },
+            at("2026-03-08T05:00:00Z"),
+            Some("2026-03-08T07:00:00Z"),
+        ),
+        // Santiago's midnight jump: 00:15 runs at 01:00 that day.
+        (
+            daily(0, 15, "America/Santiago"),
+            at("2026-09-04T12:00:00Z"),
+            Some("2026-09-05T04:15:00Z"),
+        ),
+        (
+            daily(0, 15, "America/Santiago"),
+            at("2026-09-05T04:15:00Z"),
+            Some("2026-09-06T04:00:00Z"),
+        ),
+        (
+            daily(0, 15, "America/Santiago"),
+            at("2026-09-06T04:00:00Z"),
+            Some("2026-09-07T03:15:00Z"),
+        ),
+        // Pacific/Apia has no 2011-12-30.
+        (
+            daily(9, 0, "Pacific/Apia"),
+            at("2011-12-29T18:00:00Z"),
+            Some("2011-12-29T19:00:00Z"),
+        ),
+        (
+            daily(9, 0, "Pacific/Apia"),
+            at("2011-12-29T19:00:00Z"),
+            Some("2011-12-30T19:00:00Z"),
+        ),
+        // A repeated local time runs at its earlier instant.
         (
             daily(1, 30, new_york),
             at("2026-11-01T04:00:00Z"),
@@ -1454,6 +1644,118 @@ fn run_history_is_bounded_and_task_limit_is_enforced() {
         .is_err());
 }
 
+fn record_quiet(store: &SqliteStore, run_id: &str) {
+    let connection = store.lock_loupist("loupist-a").unwrap();
+    let changed = connection
+        .execute(
+            "UPDATE scheduled_task_runs SET data_json=json_set(data_json,'$.quiet',json('true')) WHERE run_id=?1",
+            [run_id],
+        )
+        .unwrap();
+    assert_eq!(changed, 1);
+}
+
+fn finish_quiet(store: &SqliteStore, run: &Run, at: i64) {
+    mark_quiet(store, "loupist-a", &run.run_id);
+    store
+        .scheduled_task_finish("loupist-a", &run.run_id, RunStatus::Succeeded, None, at)
+        .unwrap();
+}
+
+#[test]
+fn quiet_only_history_stays_inside_the_run_cap() {
+    let store = fixture();
+    let task = store
+        .scheduled_task_create("loupist-a", draft(), 1)
+        .unwrap();
+    let first = claim_task(&store, "loupist-a", &task.id, 2, true)
+        .unwrap()
+        .unwrap()
+        .run;
+    store
+        .scheduled_task_finish("loupist-a", &first.run_id, RunStatus::Succeeded, None, 3)
+        .unwrap();
+    // The first run cannot be marked quiet through the guard. This stores the
+    // same quiet flag the trim reads, so the overflow has no unread report.
+    record_quiet(&store, &first.run_id);
+    let mut newest = first.run_id.clone();
+    for index in 1..=MAX_RUN_HISTORY {
+        let run = claim_task(&store, "loupist-a", &task.id, 10 + index as i64, true)
+            .unwrap()
+            .unwrap()
+            .run;
+        newest = run.run_id.clone();
+        finish_quiet(&store, &run, 10 + index as i64 + 1);
+    }
+    let history = store.scheduled_task_runs("loupist-a", &task.id).unwrap();
+    assert_eq!(history.len(), MAX_RUN_HISTORY);
+    assert!(history.iter().all(|run| run.quiet));
+    assert!(history.iter().all(|run| run.run_id != first.run_id));
+    assert_eq!(history[0].run_id, newest);
+    assert_eq!(store.inbox_unread_count("loupist-a").unwrap(), 0);
+}
+
+#[test]
+fn quiet_history_does_not_displace_an_unread_report_or_its_session() {
+    let store = fixture();
+    let task = store
+        .scheduled_task_create("loupist-a", draft(), 1)
+        .unwrap();
+    let report = claim_task(&store, "loupist-a", &task.id, 2, true)
+        .unwrap()
+        .unwrap();
+    let report_thread = report.run.thread_id.clone().unwrap();
+    store
+        .scheduled_task_finish(
+            "loupist-a",
+            &report.run.run_id,
+            RunStatus::Succeeded,
+            None,
+            3,
+        )
+        .unwrap();
+    let mut released = Vec::new();
+    for index in 1..=MAX_RUN_HISTORY {
+        let claim = claim_task(&store, "loupist-a", &task.id, 10 + index as i64, true)
+            .unwrap()
+            .unwrap();
+        if !claim.released.is_empty() {
+            released = claim.released.clone();
+        }
+        finish_quiet(&store, &claim.run, 10 + index as i64 + 1);
+    }
+    let history = store.scheduled_task_runs("loupist-a", &task.id).unwrap();
+    assert_eq!(history.len(), MAX_RUN_HISTORY);
+    assert!(history.iter().any(|run| run.run_id == report.run.run_id));
+    assert!(history
+        .iter()
+        .find(|run| run.run_id == report.run.run_id)
+        .is_some_and(|run| !run.quiet && run.read_at_ms.is_none()));
+    let inbox = store.inbox_runs("loupist-a", None, 10).unwrap();
+    assert_eq!(inbox.len(), 1);
+    assert_eq!(inbox[0].run_id, report.run.run_id);
+    assert_eq!(store.inbox_unread_count("loupist-a").unwrap(), 1);
+    assert!(!released.contains(&report_thread));
+    assert!(released.iter().all(|thread| thread != &report_thread));
+    assert!(store.get_chat(&report_thread).unwrap().is_some());
+    assert!(store
+        .scheduled_released_sessions("loupist-a", Some(std::slice::from_ref(&report_thread)))
+        .unwrap()
+        .is_empty());
+    let releasable = store
+        .scheduled_released_sessions("loupist-a", Some(&released))
+        .unwrap();
+    assert_eq!(releasable, released);
+    let saved = store
+        .scheduled_task_get("loupist-a", &task.id)
+        .unwrap()
+        .unwrap();
+    let sessions = store
+        .scheduled_task_delete("loupist-a", &task.id, saved.revision)
+        .unwrap();
+    assert!(sessions.contains(&report_thread));
+}
+
 #[test]
 fn dedicated_schedules_keep_separate_sessions_across_runs_and_mode_changes() {
     let store = fixture();
@@ -2082,41 +2384,85 @@ fn crash_recovery_stops_the_session_and_the_receipt_of_an_interrupted_scheduled_
     let state = AppState::for_folder_test(app_data.clone());
     let id = "loupist-a";
     crate::test_fixtures::create_folder_loupist(&state.store, id, &root.path().join("workspace"));
-    let task = state.store.scheduled_task_create(id, draft(), 100).unwrap();
-    let run = claim_task(&state.store, id, &task.id, 200, true)
+    let monday = at("2026-11-23T07:00:00Z");
+    let tuesday = at("2026-11-24T07:00:00Z");
+    let reopened = at("2026-11-25T12:00:00Z");
+    let task = state
+        .store
+        .scheduled_task_create(
+            id,
+            TaskDraft {
+                schedule: Schedule::Daily {
+                    hour: 7,
+                    minute: 0,
+                    timezone: "UTC".into(),
+                },
+                ..draft()
+            },
+            monday - 1,
+        )
+        .unwrap();
+    let run = claim_task(&state.store, id, &task.id, monday, false)
         .unwrap()
         .unwrap()
         .run;
-    let thread_id = run.thread_id.unwrap();
-    let expected = state.store.get_chat(&thread_id).unwrap().unwrap();
+    let thread_id = run.thread_id.as_deref().unwrap();
+    let expected = state.store.get_chat(thread_id).unwrap().unwrap();
     let mut chat = expected.clone();
     let mut request = crate::test_fixtures::chat_message("opening", ChatRole::User, &task.prompt);
     request.scheduled = Some(ScheduledTurn {
-        task_id: task.id,
+        task_id: task.id.clone(),
         run_id: run.run_id.clone(),
         task_title: task.title,
         task_kind: TaskKind::Custom,
     });
     chat.messages.push(request.clone());
     state.store.replace_chat(&expected, &chat).unwrap();
+    assert_eq!(
+        state.store.scheduled_task_run_get(id, &run.run_id).unwrap(),
+        Some(run.clone()),
+        "the receipt alone looks the same after Chat work starts"
+    );
     state.close_for_restart_test();
 
     let state = AppState::for_folder_test(app_data);
-    assert_eq!(state.store.scheduled_tasks_recover_running(300).unwrap(), 1);
-    assert_eq!(state.store.scheduled_tasks_recover_running(400).unwrap(), 0);
-    let recovered = state.store.get_chat(&thread_id).unwrap().unwrap();
+    assert_eq!(
+        state
+            .store
+            .scheduled_tasks_recover_running(reopened)
+            .unwrap(),
+        1
+    );
+    assert_eq!(
+        state
+            .store
+            .scheduled_tasks_recover_running(reopened)
+            .unwrap(),
+        0
+    );
+    let recovered = state.store.get_chat(thread_id).unwrap().unwrap();
     assert_eq!(recovered.messages.len(), 2);
     assert_eq!(recovered.messages[0], request);
     assert_eq!(recovered.messages[1].status, ChatMessageStatus::Aborted);
-    assert!(crate::domain::prepare_chat_retry(&recovered, 400).is_err());
+    assert!(crate::domain::prepare_chat_retry(&recovered, reopened).is_err());
     let receipt = state
         .store
         .scheduled_task_run_get(id, &run.run_id)
         .unwrap()
         .unwrap();
     assert_eq!(receipt.status, RunStatus::Interrupted);
+    assert_eq!(receipt.scheduled_for_ms, monday);
     assert_eq!(receipt.message_id, None);
     assert_eq!(state.store.inbox_unread_count(id).unwrap(), 1);
+    let successor = claim_task(&state.store, id, &task.id, reopened, false)
+        .unwrap()
+        .unwrap()
+        .run;
+    assert_eq!(successor.scheduled_for_ms, tuesday);
+    assert_ne!(successor.run_id, receipt.run_id);
+    assert!(claim_task(&state.store, id, &task.id, reopened, false)
+        .unwrap()
+        .is_none());
 }
 
 #[test]

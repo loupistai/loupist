@@ -14,7 +14,7 @@ import { renderWithOpen, destinations } from "../test/open";
 import { evidenceFixture } from "../test/evidenceFixtures";
 
 const actions = vi.hoisted(() => ({
-  submit: vi.fn(), steer: vi.fn(), commitSteers: vi.fn(), abort: vi.fn(),
+  submit: vi.fn(), steer: vi.fn(), commitSteers: vi.fn(), abort: vi.fn(), retryLast: vi.fn(),
 }));
 
 vi.mock("../chat/useLoupistChat", () => ({
@@ -39,7 +39,175 @@ function viewProps(messages: ChatMessage[], extra: Partial<ComponentProps<typeof
     ...extra,
   };
 }
+
+describe("a learning request forwarded to Bot", () => {
+  // jsdom exposes Crypto without SubtleCrypto. Use the test host's implementation
+  // without bringing Node globals into the renderer's TypeScript configuration.
+  let webcrypto: Crypto;
+  const loupistId = MOCK_LOUPISTS[0]!.id;
+  const at = "2026-11-28T00:00:00Z";
+  const title = "Learning program request";
+  const question = "Shall I draft a learning program for this? Say how often it should run if you have a preference; nothing runs until you turn it on.";
+  const request = "  Follow *shipping rates*.\nKeep the route between Busan and Rotterdam.  ";
+  const subjects = '[{"name":"Drewry World Container Index"},{"asset":"asset-maersk"}]';
+  const subjectPrefix = "\n\nSubjects for the program: ";
+
+  async function fixture(original: string, suffix = "", sourceId = "message-source") {
+    const hash = await webcrypto.subtle.digest("SHA-256", new TextEncoder().encode(`${loupistId}\0${sourceId}\0${original}`));
+    const id = `bot-learning-${Array.from(new Uint8Array(hash).slice(0, 16), byte => byte.toString(16).padStart(2, "0")).join("")}`;
+    const receipt = Object.freeze({ task_id: id, title, question });
+    const post: ChatMessage = Object.freeze({ id, role: "assistant", status: "complete", host_composed: true, created_at: at,
+      content: `${original}${suffix}\n\n${question}` });
+    const source: ChatMessage = { id: sourceId, role: "assistant", status: "complete", created_at: at,
+      content: "I sent your request to Bot.", schedule_receipts: [receipt] };
+    return { post, source };
+  }
+
+  function show(posts: ChatMessage[], sources: ChatMessage[], bot = true) {
+    const props = viewProps(posts);
+    const session = { ...props.threads[0]!, messages: sources };
+    const home = { ...props.threads[0]!, id: `home-${loupistId}`, home: true };
+    const bridge = props.bridge as MockLoupistBridge;
+    vi.spyOn(bridge, "assetsList").mockResolvedValue([
+      { assetId: "asset-maersk", name: "Maersk", reference: null, followedAtMs: 0, createdAtMs: 0 },
+    ]);
+    const view = render(<TooltipProvider><ChatView {...props} activeThreadId={bot ? home.id : session.id} threads={[home, session]} /></TooltipProvider>);
+    return (post: ChatMessage) => view.container.querySelector<HTMLElement>(`[data-message-id="${post.id}"] .message-content`)!;
+  }
+
+  beforeEach(async () => {
+    ({ webcrypto } = await vi.importActual<{ webcrypto: Crypto }>("node:crypto"));
+    vi.stubGlobal("crypto", webcrypto);
+  });
+  afterEach(async () => {
+    vi.unstubAllGlobals();
+    await act(() => i18n.changeLanguage("en"));
+  });
+
+  it.each([
+    { language: "en", title, question, named: "Subjects for the program: Drewry World Container Index and Maersk" },
+    { language: "ko", title: "학습 프로그램 요청",
+      question: "이 요청으로 학습 프로그램 초안을 작성할지 알려 주십시오. 원하는 실행 주기가 있으면 함께 말씀해 주십시오. 직접 켜기 전에는 아무것도 실행되지 않습니다.",
+      named: "프로그램 대상: Drewry World Container Index 및 Maersk" },
+  ])("reads the forwarded request and its subjects in $language while copying the stored bytes", async expected => {
+    await act(() => i18n.changeLanguage(expected.language));
+    const named = await fixture(request, subjectPrefix + subjects);
+    const plain = await fixture("Keep learning about credit spreads.", "", "message-plain");
+    const post = show([named.post, plain.post], [named.source, plain.source]);
+    await waitFor(() => expect(within(post(named.post)).getByText(expected.named)).toBeVisible());
+    for (const message of [named.post, plain.post]) {
+      expect(within(post(message)).getByText(expected.title)).toBeVisible();
+      expect(within(post(message)).getByText(expected.question)).toBeVisible();
+    }
+    expect(post(named.post).querySelector("p")?.textContent).toBe(request);
+    expect(post(named.post)).not.toHaveTextContent(subjects);
+    expect(post(plain.post).querySelectorAll("p")).toHaveLength(2);
+
+    const reader = userEvent.setup({ skipHover: true });
+    const write = vi.spyOn(navigator.clipboard, "writeText").mockResolvedValue(undefined);
+    const card = within(post(named.post).closest("article")!);
+    await reader.click(card.getByRole("button", { name: i18n.t("chat:chatMessageCard.copyAnswer") }));
+    expect(write).toHaveBeenCalledExactlyOnceWith(`${request}${subjectPrefix}${subjects}\n\n${question}`);
+    expect(named.source.schedule_receipts).toEqual([{ task_id: named.post.id, title, question }]);
+  });
+
+  it("localizes only the typed receipt title for a learning hand-off in research", async () => {
+    await act(() => i18n.changeLanguage("ko"));
+    const { source } = await fixture(request);
+    const unrelated = { ...source, id: "ordinary-schedule", schedule_receipts: [{ task_id: "bot-handoff-schedule", title, question }] };
+    show([], [source, unrelated], false);
+    const receipts = screen.getAllByText("봇에서 답변");
+    expect(receipts).toHaveLength(2);
+    expect(screen.getByText("학습 프로그램 요청")).toBeVisible();
+    expect(screen.getByText(title)).toBeVisible();
+  });
+
+  it("preserves malformed, unverified, and unrelated posts and keeps a subject-shaped part of the request", async () => {
+    await act(() => i18n.changeLanguage("ko"));
+    const malformed = await fixture("Old request.", `${subjectPrefix}[{"name":7}]`);
+    const unverified = await fixture("Request whose originating chat was removed.", subjectPrefix + subjects, "message-removed");
+    const ambiguous = await fixture(`Keep this example verbatim.${subjectPrefix}${subjects}`, "", "message-example");
+    const legacy = { ...(await fixture("Old question.")).post, content: "  *Old request.*\n\nShall I draft a learning program for this?" };
+    const other: ChatMessage = { ...malformed.post, id: "bot-handoff-schedule", content: `Which weekday should I use?\n\n${question}` };
+    const post = show([malformed.post, unverified.post, ambiguous.post, legacy, other], [malformed.source, ambiguous.source]);
+    await waitFor(() => expect(within(post(ambiguous.post)).getByText("학습 프로그램 요청")).toBeVisible());
+    expect(post(ambiguous.post).querySelector("p")?.textContent).toBe(`Keep this example verbatim.${subjectPrefix}${subjects}`);
+    expect(post(ambiguous.post).querySelectorAll("p")).toHaveLength(2);
+    expect(post(malformed.post).textContent).toBe(malformed.post.content);
+    expect(post(unverified.post).textContent).toBe(unverified.post.content);
+    expect(post(legacy).textContent).toBe(legacy.content);
+    expect(await within(post(other)).findByText("Which weekday should I use?")).toBeVisible();
+    expect(within(post(other)).getByText(question)).toBeVisible();
+  });
+});
+
 const composer = () => screen.getByRole("textbox", { name: "Message Loupist" }) as HTMLTextAreaElement;
+
+it.each([false, true])("queues a retry while offline and keeps the saved exchange (reload: %s)", async (reload) => {
+  const props = viewProps([
+    { id: "question", role: "user", content: "Compare margins", created_at: "2026-11-01T00:00:00Z" },
+    { id: "stopped", role: "assistant", content: "Gross margin increased", status: "aborted", created_at: "2026-11-01T00:00:02Z" },
+  ]);
+  props.modelCatalog = await props.bridge.modelCatalogGet();
+  props.modelSelection.model_profile_id = "model-test";
+  const online = vi.spyOn(navigator, "onLine", "get").mockReturnValue(true);
+  const pair = { user_message_id: "question", assistant_message_id: "stopped" };
+  actions.retryLast.mockReset().mockResolvedValue({ prompt: "Compare margins", files: [], replaceLastExchange: pair });
+  actions.submit.mockResolvedValue({ accepted: true, runId: "new-run" });
+  const legacyRetry = vi.spyOn(props.bridge, "chatRetryLast");
+  const show = () => render(<TooltipProvider><ChatView {...props} /></TooltipProvider>);
+  try {
+    const view = show();
+    const retry = await screen.findByRole("button", { name: "Try again" });
+    // The old render still reports online when the retry is clicked.
+    online.mockReturnValue(false);
+    await userEvent.click(retry);
+    expect(await screen.findByText("Waiting to send until you're back online.")).toBeVisible();
+    expect(actions.submit).not.toHaveBeenCalled();
+    expect(legacyRetry).not.toHaveBeenCalled();
+    act(() => { window.dispatchEvent(new Event("offline")); });
+    expect(screen.getByRole("button", { name: "Try again" })).toBeVisible();
+    expect(screen.getByText("Gross margin increased")).toBeVisible();
+    if (reload) {
+      view.unmount();
+      show();
+      expect(await screen.findByText("Compare margins")).toBeVisible();
+      expect(screen.getByText("Gross margin increased")).toBeVisible();
+    }
+    online.mockReturnValue(true);
+    act(() => { window.dispatchEvent(new Event("online")); });
+    if (reload) expect(actions.submit).not.toHaveBeenCalled();
+    else {
+      await waitFor(() => expect(actions.submit).toHaveBeenCalledOnce());
+      expect(actions.submit.mock.calls[0]?.[11]).toEqual(pair);
+    }
+  } finally {
+    online.mockRestore();
+  }
+});
+
+it("retries the stopped exchange without applying an open edit", async () => {
+  const props = viewProps([
+    { id: "earlier", role: "user", content: "Use annual reports", created_at: "2026-10-31T00:00:00Z" },
+    { id: "earlier-reply", role: "assistant", content: "Annual reports selected", status: "complete", created_at: "2026-10-31T00:00:02Z" },
+    { id: "question", role: "user", content: "Compare margins", created_at: "2026-11-01T00:00:00Z" },
+    { id: "stopped", role: "assistant", content: "Gross margin increased", status: "aborted", created_at: "2026-11-01T00:00:02Z" },
+  ]);
+  props.modelCatalog = await props.bridge.modelCatalogGet();
+  props.modelSelection.model_profile_id = "model-test";
+  const pair = { user_message_id: "question", assistant_message_id: "stopped" };
+  actions.retryLast.mockReset().mockResolvedValue({ prompt: "Compare margins", files: [], replaceLastExchange: pair });
+  actions.submit.mockResolvedValue({ accepted: true, runId: "new-run" });
+  const branch = vi.spyOn(props.bridge, "chatBranch");
+  render(<TooltipProvider><ChatView {...props} /></TooltipProvider>);
+  await userEvent.click(screen.getAllByRole("button", { name: "Edit message" })[0]!);
+  expect(composer()).toHaveValue("Use annual reports");
+  await userEvent.click(screen.getByRole("button", { name: "Try again" }));
+  await waitFor(() => expect(actions.submit).toHaveBeenCalledOnce());
+  expect(actions.submit.mock.calls[0]?.[11]).toEqual(pair);
+  expect(branch).not.toHaveBeenCalled();
+  expect(composer()).toHaveValue("Use annual reports");
+});
 
 it("does not draw a running session when the one just opened is not in the list yet", () => {
   const props = viewProps([{ id: "running-request", role: "user", status: "streaming", content: "Still working on the first session", created_at: "2026-10-03T00:00:00Z" }]);
@@ -397,7 +565,7 @@ it("opens standing instructions from the header event on the home thread", async
   expect(screen.queryByRole("dialog", { name: "Standing instructions" })).toBeNull();
   act(() => { window.dispatchEvent(new CustomEvent("loupist:open-standing")); });
   expect(await screen.findByRole("dialog", { name: "Standing instructions" })).toBeVisible();
-  expect(await screen.findByText("Nothing kept yet. Tell the Bot in the conversation.")).toBeVisible();
+  expect(await screen.findByText("Nothing saved yet. Tell the Bot in conversation and it remembers automatically.")).toBeVisible();
 });
 
 describe("a request another surface sends to Bot (plan 4.4)", () => {
@@ -429,4 +597,34 @@ describe("a request another surface sends to Bot (plan 4.4)", () => {
     await act(async () => { await Promise.resolve(); });
     expect(actions.submit).not.toHaveBeenCalled();
   });
+});
+
+it("keeps Send retryable after a transient configuration read failure in the same mounted Chat", async () => {
+  actions.submit.mockResolvedValue({ accepted: true });
+  const base = viewProps([]);
+  const catalog = await base.bridge.modelCatalogGet();
+  const resolveSelection = vi.fn()
+    .mockRejectedValueOnce(new Error("Temporary config read error"))
+    .mockResolvedValueOnce({ model_profile_id: "model-test", thinking_level: "low", run_options: {} });
+  const user = userEvent.setup();
+  render(<TooltipProvider><ChatView
+    {...base}
+    modelCatalog={catalog}
+    modelSelection={{ model_profile_id: "model-test", thinking_level: "low", run_options: {} }}
+    modelIsDefault={false}
+    onResolveModelSelection={resolveSelection}
+  /></TooltipProvider>);
+  const input = screen.getByRole("textbox", { name: "Message Loupist" });
+  await user.type(input, "Check Q4 margins");
+  const sendButton = screen.getByRole("button", { name: "Send" });
+  expect(sendButton).toBeEnabled();
+  await user.click(sendButton);
+  expect(await screen.findByRole("alert")).toHaveTextContent("Temporary config read error");
+  expect(actions.submit).not.toHaveBeenCalled();
+  // The transient failure must leave Send enabled so retrying in the same Chat succeeds.
+  expect(sendButton).toBeEnabled();
+  await user.click(sendButton);
+  await waitFor(() => expect(actions.submit).toHaveBeenCalledOnce());
+  expect(actions.submit.mock.calls[0]![1]).toBe("Check Q4 margins");
+  await waitFor(() => expect(screen.queryByText("Temporary config read error")).toBeNull());
 });

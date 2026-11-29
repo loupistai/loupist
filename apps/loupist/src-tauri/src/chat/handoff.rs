@@ -382,6 +382,9 @@ pub(crate) struct Handoff {
     pub memory_save_skip: Option<crate::domain::MemorySaveSkipReason>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub discarded_memory_items: Option<Vec<crate::domain::DiscardedMemoryItem>>,
+    /// The host that claimed this row. Older rows predate the current instance.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    run_owner: Option<String>,
     pub run_id: Option<String>,
     pub message_id: Option<String>,
     pub error: Option<String>,
@@ -869,6 +872,7 @@ fn commit(
         status: HandoffStatus::Created,
         memory_save_skip: None,
         discarded_memory_items: None,
+        run_owner: None,
         run_id: None,
         message_id: None,
         error: None,
@@ -1084,6 +1088,7 @@ fn claim(
     });
     row.status = HandoffStatus::Running;
     row.run_id = Some(run_id.to_owned());
+    row.run_owner = Some(state.instance_id.to_string());
     row.started_at_ms = Some(now_ms());
     save(&transaction, &row).map_err(map_store)?;
     transaction.commit().map_err(map_internal)?;
@@ -1171,13 +1176,13 @@ fn record(handoff: &mut Handoff, outcome: Outcome, now: i64) {
             handoff.stop_reason = reason;
         }
     }
+    handoff.run_owner = None;
     handoff.finished_at_ms = Some(now);
 }
 
 /// Settles a Running row whose run this app no longer holds: the app quit while
-/// it ran, or its run ended without reporting. An answer the session already
-/// committed is that run's result, so the row is Done with it; otherwise the
-/// run was interrupted. A row a sink settled meanwhile keeps its outcome.
+/// it ran, or its run ended without reporting. Recover the opening turn's
+/// outcome. A row a sink settled meanwhile keeps its outcome.
 fn settle_unheld(
     state: &AppState,
     loupist_id: &str,
@@ -1195,16 +1200,28 @@ fn settle_unheld(
         return Ok(());
     }
     let session = stored_chat(&transaction, loupist_id, &handoff.chat_id).map_err(map_store)?;
-    let outcome = match session.as_ref().and_then(committed_answer) {
-        Some(reply) => Outcome::Done(
-            Some(reply.id.clone()),
-            reply.memory_update.as_ref().and_then(|update| {
-                update
-                    .skip_reason
-                    .map(|reason| (reason, update.discarded_memory_items.clone()))
-            }),
-        ),
-        None => Outcome::Stopped(Some(HandoffStopReason::Interrupted)),
+    let reply = session.as_ref().and_then(opening_reply);
+    let app_stopped = handoff.run_owner.as_deref() != Some(&state.instance_id)
+        || state.run_coordinator.is_shutting_down();
+    let outcome = match reply {
+        Some(reply) => match reply.status {
+            ChatMessageStatus::Complete => Outcome::Done(
+                Some(reply.id.clone()),
+                reply.memory_update.as_ref().and_then(|update| {
+                    update
+                        .skip_reason
+                        .map(|reason| (reason, update.discarded_memory_items.clone()))
+                }),
+            ),
+            ChatMessageStatus::Error => Outcome::Failed(None),
+            // Folder recovery appends a stopped placeholder without a model.
+            ChatMessageStatus::Aborted => Outcome::Stopped(
+                (app_stopped && reply.execution_model.is_none())
+                    .then_some(HandoffStopReason::Interrupted),
+            ),
+        },
+        None if app_stopped => Outcome::Stopped(Some(HandoffStopReason::Interrupted)),
+        None => Outcome::Failed(None),
     };
     record(&mut handoff, outcome, now);
     save(&transaction, &handoff).map_err(map_store)?;
@@ -1212,10 +1229,10 @@ fn settle_unheld(
     Ok(())
 }
 
-/// The run's answer, when the session committed one: the reply that follows the
+/// The stored outcome of the opening turn: the reply that follows the
 /// session's opening request (the message carrying the hand-off note), past any
-/// guidance sent while it ran. A stopped or failed reply is no answer.
-fn committed_answer(session: &ChatSession) -> Option<&ChatMessage> {
+/// guidance sent while it ran.
+fn opening_reply(session: &ChatSession) -> Option<&ChatMessage> {
     let mut after_request = session
         .messages
         .iter()
@@ -1223,9 +1240,7 @@ fn committed_answer(session: &ChatSession) -> Option<&ChatMessage> {
     after_request.next()?;
     after_request
         .find(|message| !(message.role == ChatRole::User && message.steer))
-        .filter(|reply| {
-            reply.role == ChatRole::Assistant && reply.status == ChatMessageStatus::Complete
-        })
+        .filter(|reply| reply.role == ChatRole::Assistant)
 }
 
 enum Outcome {
@@ -1348,6 +1363,7 @@ async fn launch(state: &AppState, handoff: &Handoff) -> Result<bool, CommandErro
         })
     };
     let request = ChatSendRequest {
+        deep_research: None,
         run_id,
         loupist_id: handoff.loupist_id.clone(),
         thread_id: handoff.chat_id.clone(),
@@ -1801,6 +1817,28 @@ mod tests {
     }
 
     #[test]
+    fn delivery_after_a_lost_terminal_event_while_the_app_is_open() {
+        let id = "live-handoff";
+        let (_root, state) = state_with_loupist(id);
+        let row = commit_standalone(&state, id, &staged_fixture("lost-event")).unwrap();
+        let (admission, _) = claim_fixture(&state, &row, "lost-event");
+        let lease = state.live_handoffs.start(id, &row.chat_id, "lost-event");
+        append_session(&state, &row, vec![]);
+        let deliver = || super::super::home::deliver_finished_runs(&state, id).unwrap();
+        assert_eq!(deliver(), 0);
+        drop(admission);
+        assert_eq!(deliver(), 0);
+        drop(lease);
+
+        assert_eq!(deliver(), 1);
+        let cards = bot_cards(&state, id);
+        let result = cards[0].handoff.as_ref().unwrap();
+        assert_eq!(result.status, HandoffStatus::Failed);
+        assert_eq!(result.stop_reason, None);
+        assert_eq!(deliver(), 0);
+    }
+
+    #[test]
     fn crash_recovery_settles_each_handoff_and_its_session_from_the_durable_reply() {
         let id = "loupist-restart-answer";
         let root = tempfile::tempdir().unwrap();
@@ -1878,16 +1916,12 @@ mod tests {
         );
         assert_eq!((done.stop_reason, done.error.as_deref()), (None, None));
         assert_eq!(done.discarded_memory_items, items);
-        for row in [&unanswered, &failed] {
-            let stopped = get(row);
-            assert_eq!(stopped.status, HandoffStatus::Stopped);
-            assert_eq!(stopped.stop_reason, Some(HandoffStopReason::Interrupted));
-            assert_eq!(
-                stopped.error.as_deref(),
-                Some("The app stopped before the session finished")
-            );
-            assert!(stopped.message_id.is_none());
-        }
+        let stopped = get(&unanswered);
+        assert_eq!(stopped.status, HandoffStatus::Stopped);
+        assert_eq!(stopped.stop_reason, Some(HandoffStopReason::Interrupted));
+        assert!(stopped.message_id.is_none());
+        assert_eq!(get(&failed).status, HandoffStatus::Failed);
+        assert_eq!(get(&failed).stop_reason, None);
         let cards = bot_cards(&state, id);
         let card = |row: &Handoff| {
             cards

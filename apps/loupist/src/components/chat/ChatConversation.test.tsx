@@ -1,12 +1,17 @@
 import { Chat } from "@ai-sdk/react";
-import { act, render, screen, waitFor } from "@testing-library/react";
+import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import i18n from "@/i18n";
+import { formatDateTime } from "@/i18n/format";
 import { MockLoupistBridge } from "../../bridge/mockBridge";
 import { mockAssetId } from "../../bridge/mock/assets";
 import { TauriChatTransport, toLoupistUIMessage, type LoupistUIMessage } from "../../chat/ai-sdk";
 import { useLoupistChat } from "../../chat/useLoupistChat";
-import type { ChatMessage } from "../../types";
+import type { ChatMessage, ChatThread, ScheduledTaskListItem } from "../../types";
+import { renderWithOpen } from "../../test/open";
+import { scheduledRunFixture } from "../../test/scheduledFixtures";
 import { ChatConversation } from "./ChatConversation";
+import { ChatExecutionProvider } from "./ChatExecutionContext";
 import { SafeMessageResponse } from "./SafeMessageResponse";
 import * as composerMentions from "../../chat/composerMentions";
 
@@ -16,6 +21,106 @@ const followedRow = (assetId: string, name: string) => ({ assetId, name, referen
 vi.mock("./SafeMessageResponse", () => ({
   SafeMessageResponse: vi.fn(({ text }: { text: string }) => <p>{text}</p>),
 }));
+
+it.each([
+  ["en", "The AI service couldn't complete this run.", "The AI service received too many requests.", "This run couldn't finish.", "Next run", "Run now"],
+  ["ko", "AI 서비스가 이번 실행을 완료하지 못했습니다.", "AI 서비스에 너무 많은 요청이 전달되었습니다.", "이번 실행을 끝내지 못했습니다.", "다음 실행", "지금 실행"],
+])("shows each scheduled card's own recorded failure and the next scheduled time in %s", async (language, providerError, rateLimited, generic, nextLabel, runNowLabel) => {
+  await i18n.changeLanguage(language);
+  try {
+    const bridge = new MockLoupistBridge({ delay_ms: 0 });
+    const loupistId = "loupist-quality";
+    const taskId = "inventory-task";
+    const threadId = "continuing-run-chat";
+    const title = "Inventory check";
+    const nextAt = Date.parse("2026-12-07T00:00:00Z");
+    const rawError = "401 unauthorized sk-fixture-private";
+    const schedule = { kind: "weekly", days: [1], hour: 9, minute: 0, timezone: "Asia/Seoul" } as const;
+    const finishedAt = (day: number) => Date.UTC(2026, 10, day, 0, 1);
+    const task: ScheduledTaskListItem = {
+      id: taskId, loupist_id: loupistId, title, kind: "custom", revision: 3, status: "active",
+      created_at_ms: 0, updated_at_ms: 0, last_run_at_ms: finishedAt(24), last_error: rawError,
+      session_thread_id: null, next_run_at_ms: nextAt, awaiting_confirmation: false, prompt: "Check inventory.",
+      schedule: { ...schedule, days: [...schedule.days] }, target: { kind: "existing_chat", thread_id: threadId },
+      model_profile_id: "", thinking_level: "", run_options: {}, use_memory: true, update_memory: false,
+      latest_run: scheduledRunFixture({ task_id: taskId, run_id: "newer", status: "failed", error: rawError }),
+    };
+    const list = vi.spyOn(bridge, "scheduledTasksList").mockResolvedValue([task]);
+    const retry = vi.spyOn(bridge, "scheduledTaskRunNow").mockResolvedValue(task.latest_run!);
+    const select = vi.spyOn(bridge, "loupistSelect");
+    const history = vi.spyOn(bridge, "scheduledTaskRuns");
+    const card = (run: string, day: number, source = threadId, id = taskId): ChatMessage => ({
+      id: `card-${run}`, role: "assistant", status: "complete", content: rawError, host_composed: true,
+      created_at: new Date(finishedAt(day)).toISOString(),
+      delivery: {
+        run_id: run, task_id: id, task_title: title, task_kind: "custom", status: "failed",
+        schedule: task.schedule, run_thread_id: source, finished_at_ms: finishedAt(day),
+      },
+    });
+    const turn = (run: string, day: number, failure_kind?: ChatMessage["failure_kind"], id = taskId): ChatMessage[] => [{
+      id: `question-${run}`, role: "user", status: "complete", content: "Check inventory.",
+      created_at: new Date(finishedAt(day) - 2000).toISOString(),
+      scheduled: { run_id: run, task_id: id, task_title: title, task_kind: "custom" },
+    }, {
+      id: `answer-${run}`, role: "assistant", status: "error", content: rawError, failure_kind,
+      created_at: new Date(finishedAt(day) - 1000).toISOString(),
+    }];
+    const threads: ChatThread[] = [{
+      id: threadId, loupist_id: loupistId, title, home: false, updated_at: new Date(finishedAt(25)).toISOString(),
+      use_memory: true, update_memory: false,
+      messages: [
+        ...turn("older", 23, "provider_error"),
+        ...turn("newer", 24, "rate_limited"),
+        ...turn("legacy", 25, "other"),
+        ...turn("wrong-task", 25, "provider_error", "other-task"),
+        ...turn("later-answer", 26, "provider_error"),
+      ],
+    }];
+    const messages = [
+      card("older", 23), card("newer", 24), card("legacy", 25), card("removed", 25, "removed-thread"),
+      card("wrong-task", 25), card("later-answer", 25), card("deleted-task", 25, "removed-thread", "deleted-task"),
+    ];
+    const conversation = (threads: ChatThread[]) => (
+      <ChatExecutionProvider value={{ bridge, loupistId, threadId: "bot", surface: "bot", theme: "light", active: true }}>
+        <ChatConversation loupistId={loupistId} loupistName="Research" bridge={bridge} home threads={threads}
+          messages={messages} messageKeys={messages.map(message => message.id)} onSuggestion={vi.fn()} onReadAttachment={vi.fn()} />
+      </ChatExecutionProvider>
+    );
+    const { rerender, open } = renderWithOpen(conversation(threads));
+    const post = (run: string) => within(document.querySelector<HTMLElement>(`[data-delivery-run="${run}"]`)!);
+    expect(post("older").getByText(providerError)).toBeVisible();
+    expect(post("newer").getByText(rateLimited)).toBeVisible();
+    for (const run of ["legacy", "removed", "wrong-task", "later-answer", "deleted-task"]) {
+      expect(post(run).getByText(generic)).toBeVisible();
+    }
+    expect(await post("older").findByText(`${nextLabel} ${formatDateTime(nextAt)}`)).toBeVisible();
+    expect(post("newer").getByText(`${nextLabel} ${formatDateTime(nextAt)}`)).toBeVisible();
+    expect(post("deleted-task").queryByText(new RegExp(nextLabel))).toBeNull();
+    expect(screen.queryByText(rawError)).toBeNull();
+    expect(list).toHaveBeenCalledWith({ loupist_id: loupistId });
+    expect(history).not.toHaveBeenCalled();
+    expect(select).not.toHaveBeenCalled();
+    expect(retry).not.toHaveBeenCalled();
+    await userEvent.setup().click(post("older").getByRole("button", { name: runNowLabel }));
+    expect(retry).toHaveBeenCalledExactlyOnceWith({ loupist_id: loupistId, task_id: taskId });
+
+    retry.mockClear().mockRejectedValueOnce({ code: "conflict", detail: { action: "ask_first", hold: { reason: "allowance" } } });
+    await userEvent.click(post("newer").getByRole("button", { name: runNowLabel }));
+    expect(await post("newer").findByRole("alert")).toHaveTextContent(language === "ko" ? "내일 허용량을 기다리는 중입니다" : "Waiting for tomorrow's allowance");
+    expect(retry).toHaveBeenCalledExactlyOnceWith({ loupist_id: loupistId, task_id: taskId });
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(post("older").getByText(providerError)).toBeVisible();
+    expect(post("newer").getByText(rateLimited)).toBeVisible();
+    expect(post("newer").getByText(`${nextLabel} ${formatDateTime(nextAt)}`)).toBeVisible();
+
+    rerender(conversation(threads.map(thread => ({ ...thread, loupist_id: "other-loupist" }))));
+    expect(post("older").getByText(generic)).toBeVisible();
+    expect(post("newer").getByText(generic)).toBeVisible();
+    expect(open).not.toHaveBeenCalled();
+  } finally {
+    await i18n.changeLanguage("en");
+  }
+});
 
 it("updates the live reply without rendering saved answers again, and can edit any sent message (X18)", async () => {
   const bridge = new MockLoupistBridge({ delay_ms: 0 });

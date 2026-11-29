@@ -9,7 +9,7 @@ use super::error::KnowledgeResult;
 #[cfg(test)]
 use crate::fs::artifact_trust::ensure_private_directory;
 
-pub const KNOWLEDGE_SCHEMA_VERSION: i64 = 12;
+pub const KNOWLEDGE_SCHEMA_VERSION: i64 = 13;
 pub const KNOWLEDGE_FORMAT_VERSION: u32 = 1;
 
 const EXPECTED_TABLES: &[&str] = &[
@@ -51,6 +51,7 @@ const EXPECTED_TABLES: &[&str] = &[
     "knowledge_turns",
     "knowledge_world_deliveries",
     "knowledge_world_episodes",
+    "knowledge_world_reading_facts",
     "knowledge_world_snapshots",
 ];
 
@@ -151,6 +152,23 @@ fn knowledge_version(connection: &Connection) -> KnowledgeResult<Option<i64>> {
         )
         .optional()?)
 }
+
+pub(crate) const WORLD_READING_DDL: &str = "
+    ALTER TABLE knowledge_world_episodes ADD COLUMN projection_at_ms INTEGER
+        CHECK(projection_at_ms IS NULL OR (backfilled=0 AND projection_at_ms>=0));
+    CREATE TABLE knowledge_world_reading_facts (
+        episode_id TEXT NOT NULL REFERENCES knowledge_world_episodes(episode_id) ON DELETE CASCADE DEFERRABLE INITIALLY DEFERRED,
+        fact BLOB NOT NULL CHECK(length(fact)=32),
+        PRIMARY KEY (fact, episode_id)
+    ) WITHOUT ROWID, STRICT;
+    CREATE TRIGGER knowledge_world_reading_facts_before_seal BEFORE INSERT ON knowledge_world_reading_facts
+    WHEN EXISTS (SELECT 1 FROM knowledge_world_episodes WHERE episode_id=NEW.episode_id)
+    BEGIN SELECT RAISE(ABORT,'reading already sealed'); END;
+    CREATE TRIGGER knowledge_world_reading_facts_no_update BEFORE UPDATE ON knowledge_world_reading_facts
+    BEGIN SELECT RAISE(ABORT,'immutable'); END;
+    CREATE TRIGGER knowledge_world_reading_facts_no_delete BEFORE DELETE ON knowledge_world_reading_facts
+    BEGIN SELECT RAISE(ABORT,'immutable') WHERE NOT EXISTS
+        (SELECT 1 FROM knowledge_erasure WHERE id=1 AND armed=1); END;";
 
 fn schema_sql() -> String {
     let mut sql = String::from(
@@ -584,6 +602,7 @@ fn schema_sql() -> String {
             ON knowledge_world_episodes (loupist_id, created_at_ms);
         "#,
     );
+    sql.push_str(WORLD_READING_DDL);
     sql.push_str(&format!(
         "INSERT INTO knowledge_schema (id, version) VALUES (1, {KNOWLEDGE_SCHEMA_VERSION});"
     ));

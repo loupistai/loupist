@@ -29,7 +29,7 @@ export function BotStandingStrip({ tasks, accountConnected, loupist }: {
   const latest = running?.latest_run;
   const now = useNow(Boolean(latest));
   const first = running ?? offline ?? paused[0] ?? failures[0] ?? quiet[0] ?? watches[0] ?? briefing ?? active[0];
-  if (!tasks && accountConnected !== false) return null;
+  if (accountConnected !== false && (!tasks || !first)) return null;
   const details = [
     watches.length > 0 && t("standing.watches", { count: watches.length }),
     briefing?.next_run_at_ms != null && t("standing.briefing", { time: formatTime(briefing.next_run_at_ms) }),
@@ -40,7 +40,7 @@ export function BotStandingStrip({ tasks, accountConnected, loupist }: {
     : running ? t("standing.running", { title: scheduledTaskTitle(running.kind, running.title), elapsed: elapsedLabel(Math.max(0, now - (latest?.started_at_ms ?? now))) })
     : offline?.latest_run ? t("standing.offline", { time: formatTime(offline.latest_run.scheduled_for_ms) })
     : quietToday && !failures.length && !paused.length ? t("standing.quiet", { count: quiet.length })
-    : details || (active.length ? t("schedule.summary", { count: active.length, formattedCount: active.length }) : t("standing.empty"));
+    : details || t("schedule.summary", { count: active.length, formattedCount: active.length });
   return <div className="bot-standing-strip" data-warning={Boolean(offline || paused.length || failures.length) || undefined}>
     {running && <LoupistAvatar loupist={loupist} size={18} busy />}
     <span role="status">{line}</span>

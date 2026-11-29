@@ -194,6 +194,7 @@ fn due_journal_reviews(
 
 /// Runs since the previous briefing that were not posted in Bot: quiet checks
 /// and anything delivered to the briefing rather than the conversation.
+/// Reports destined for the briefing take the available slots before quiet checks.
 fn background_runs(
     state: &AppState,
     loupist_id: &str,
@@ -219,7 +220,8 @@ fn background_runs(
                  coalesce(json_extract(data_json,'$.quiet'),0)
                  OR coalesce(json_extract(task_snapshot_json,'$.delivery.to'),'bot')='briefing'
                )
-             ORDER BY finished_at_ms DESC, run_id DESC
+             ORDER BY coalesce(json_extract(data_json,'$.quiet'),0),
+                      finished_at_ms DESC, run_id DESC
              LIMIT 12",
         )
         .map_err(|error| CommandError::internal(error.to_string()))?;

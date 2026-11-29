@@ -24,15 +24,20 @@ export function BotNeedsYou({ items, bridge, onOpen, onAsk, loupistId }: {
   const [deleting, setDeleting] = useState<AttentionItem | null>(null);
   const settled = useSettledAttention();
   const waiting = items.filter((item) => !settled.has(attentionItemKey(item)));
-  const { tasks } = useBotScheduleTasks(bridge, loupistId, items.some(item => item.kind === "proposal") ? "proposals" : "");
+  const needsTasks = items.some(item => item.kind === "proposal" || item.kind === "triggerFailing");
+  const { tasks } = useBotScheduleTasks(bridge, loupistId, needsTasks ? "bot-needs-you" : "");
   const collapsed = waiting.length > 3 && !expanded;
   if (waiting.length === 0) return null;
-  const act = async (item: AttentionItem, action: "discard" | "resume" | "delete" | "confirm", proposal?: ScheduledTaskListItem) => {
-    const identity = proposal
-      ? { loupist_id: proposal.loupist_id, task_id: proposal.id }
-      : item.recordId ? { loupist_id: item.loupistId, task_id: item.recordId } : undefined;
-    if (!identity || busy) return;
-    setBusy(identity.task_id);
+  const act = async (
+    item: AttentionItem,
+    action: "discard" | "resume" | "delete" | "confirm" | "revert" | "pause" | "offerAccept" | "offerDismiss" | "notifyQuietly",
+    proposal?: ScheduledTaskListItem,
+  ) => {
+    const taskId = proposal?.id ?? item.recordId;
+    const ownerId = proposal?.loupist_id ?? item.loupistId;
+    if (!taskId || busy) return;
+    const identity = { loupist_id: ownerId, task_id: taskId };
+    setBusy(taskId);
     setFailed(false);
     try {
       if (action === "confirm") {
@@ -43,11 +48,24 @@ export function BotNeedsYou({ items, bridge, onOpen, onAsk, loupistId }: {
         if (visit) await bridge.scheduledProposalSetDeclined({ ...identity, visit: visit.openedAtMs, declined: true });
         else await bridge.scheduledTaskDiscard(identity);
       }
+      else if (action === "offerAccept") {
+        await bridge.botOfferAccept({ loupistId: ownerId, offerId: taskId });
+      }
+      else if (action === "offerDismiss") {
+        await bridge.botOfferDismiss({ loupistId: ownerId, offerId: taskId });
+      }
       else {
         const task = await bridge.scheduledTaskGet(identity);
         if (!task) return;
         const revision = { ...identity, expected_revision: task.revision };
         if (action === "resume") await bridge.scheduledTaskSetStatus({ ...revision, status: "active" });
+        else if (action === "pause") await bridge.scheduledTaskSetStatus({ ...revision, status: "paused" });
+        else if (action === "notifyQuietly") await bridge.scheduledTaskSetDelivery({ loupistId: ownerId, taskId, expectedRevision: task.revision, notify: "digest" });
+        else if (action === "revert") {
+          const prior = task.trigger?.approved_versions.at(-2);
+          if (!prior) return;
+          await bridge.scheduledTriggerRevert({ loupistId: ownerId, taskId, toVersion: prior.version });
+        }
         else {
           await bridge.scheduledTaskDelete(revision);
           setDeleting(null);
@@ -65,45 +83,26 @@ export function BotNeedsYou({ items, bridge, onOpen, onAsk, loupistId }: {
     {waiting.length > 3 ? <button type="button" className="morning-link" aria-expanded={!collapsed} onClick={() => setExpanded(!expanded)}>{heading}</button> : <strong>{heading}</strong>}
     {!collapsed && <ul>{waiting.map(item => {
       const proposal = item.kind === "proposal" && item.recordId ? tasks?.get(item.recordId) : undefined;
+      const failingTask = item.kind === "triggerFailing" && item.recordId ? tasks?.get(item.recordId) : undefined;
+      const failingError = failingTask?.trigger?.last?.error || failingTask?.last_error || item.title;
+      const canRevert = (failingTask?.trigger?.approved_versions.length ?? 0) >= 2;
       return <li key={`${item.kind}:${item.recordId ?? item.chatId ?? item.title}`}>
       <span>{attentionWhat(proposal ? { ...item, title: scheduledTaskTitle(proposal.kind, proposal.title) } : item)}</span>
       {item.kind === "triggerFailing" ? <div className="bot-needs-you-actions">
-        <Button size="sm" onClick={() => onAsk(t("schedule.check.stopped", { title: item.title, error: item.title }))}>{t("schedule.check.askFix")}</Button>
-        <Button size="sm" variant="ghost" disabled={busy !== null} onClick={() => {
-          if (!item.recordId) return;
-          setBusy(item.recordId);
-          void bridge.scheduledTaskGet({ loupist_id: item.loupistId, task_id: item.recordId }).then(async task => {
-            const prior = task?.trigger?.approved_versions.at(-2);
-            if (task && prior) await bridge.scheduledTriggerRevert({ loupistId: item.loupistId, taskId: item.recordId!, toVersion: prior.version });
-          }).finally(() => setBusy(null));
-        }}>{t("schedule.check.revert")}</Button>
-        <Button size="sm" variant="ghost" disabled={busy !== null || !item.recordId} onClick={() => {
-          if (!item.recordId) return;
-          setBusy(item.recordId);
-          void bridge.scheduledTaskGet({ loupist_id: item.loupistId, task_id: item.recordId }).then(async task => {
-            if (!task) return;
-            await bridge.scheduledTaskSetStatus({ loupist_id: item.loupistId, task_id: item.recordId!, expected_revision: task.revision, status: "paused" });
-          }).finally(() => setBusy(null));
-        }}>{t("schedule.pause")}</Button>
+        <Button size="sm" onClick={() => onAsk(t("schedule.check.stopped", { title: item.title, error: failingError }))}>{t("schedule.check.askFix")}</Button>
+        {canRevert ? <Button size="sm" variant="ghost" disabled={busy !== null} onClick={() => void act(item, "revert")}>{t("schedule.check.revert")}</Button> : null}
+        <Button size="sm" variant="ghost" disabled={busy !== null || !item.recordId} onClick={() => void act(item, "pause")}>{t("schedule.pause")}</Button>
       </div> : item.kind === "triggerUpdate" ? <div className="bot-needs-you-actions">
         <Button size="sm" variant="ghost" onClick={() => onOpen(item)}>{t("schedule.turnOn")}</Button>
       </div> : item.kind === "offer" && item.recordId ? <div className="bot-needs-you-actions">
         {item.dueDate
           ? <Button size="sm" variant="ghost" onClick={() => onOpen(item)}>{t("schedule.open")}</Button>
-          : <Button size="sm" disabled={busy !== null} onClick={() => void bridge.botOfferAccept({ loupistId: item.loupistId, offerId: item.recordId! }).catch(() => setFailed(true))}>{t("schedule.turnOn")}</Button>}
-        <Button size="sm" variant="ghost" disabled={busy !== null} onClick={() => void bridge.botOfferDismiss({ loupistId: item.loupistId, offerId: item.recordId! }).catch(() => setFailed(true))}>{t("standing.notNow")}</Button>
+          : <Button size="sm" disabled={busy !== null} onClick={() => void act(item, "offerAccept")}>{t("schedule.turnOn")}</Button>}
+        <Button size="sm" variant="ghost" disabled={busy !== null} onClick={() => void act(item, "offerDismiss")}>{t("standing.notNow")}</Button>
       </div> : item.kind === "watchQuiet" && item.recordId ? <div className="bot-needs-you-actions">
-        <Button size="sm" disabled={busy !== null} onClick={() => void (async () => {
-          const task = await bridge.scheduledTaskGet({ loupist_id: item.loupistId, task_id: item.recordId! });
-          if (!task) return;
-          await bridge.scheduledTaskSetStatus({ loupist_id: item.loupistId, task_id: item.recordId!, expected_revision: task.revision, status: "paused" });
-        })().catch(() => setFailed(true))}>{t("schedule.pause")}</Button>
+        <Button size="sm" disabled={busy !== null} onClick={() => void act(item, "pause")}>{t("schedule.pause")}</Button>
       </div> : item.kind === "watchLoud" && item.recordId ? <div className="bot-needs-you-actions">
-        <Button size="sm" disabled={busy !== null} onClick={() => void (async () => {
-          const task = await bridge.scheduledTaskGet({ loupist_id: item.loupistId, task_id: item.recordId! });
-          if (!task) return;
-          await bridge.scheduledTaskSetDelivery({ loupistId: item.loupistId, taskId: item.recordId!, expectedRevision: task.revision, notify: "digest" });
-        })().catch(() => setFailed(true))}>{t("standing.notifyQuietly")}</Button>
+        <Button size="sm" disabled={busy !== null} onClick={() => void act(item, "notifyQuietly")}>{t("standing.notifyQuietly")}</Button>
       </div> : item.kind === "proposal" && proposal && (proposal.trigger || proposal.preset === "price-move") && !proposal.replaces
         ? <Button size="sm" variant="ghost" onClick={() => onOpen(item)}>{t("schedule.open")}</Button>
         : item.kind === "proposal" ? <div className="bot-needs-you-actions">

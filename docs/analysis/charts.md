@@ -90,7 +90,8 @@ revision number); omission reads current content. Historical `chart_query` reads
 must follow an exact `artifact_read`. `artifact_restore` requires the current
 revision the caller saw and appends the selected content as a new current revision;
 it keeps the original producer and records `restored_from_revision_id`. Existing
-answers and retained revisions remain unchanged. Ask on an older chart selects
+answers still reference their original version, which may become unavailable when
+history is pruned. Ask on an older chart selects
 that revision; edits require the current revision to have been read or published
 in this turn. Model reads resolve delivered drafts before storage, including their
 dataset and lineage; an explicit earlier revision still reads retained history.
@@ -102,6 +103,9 @@ increments its revision number once.
 `chart_query` pages the current draft or stored chart data at up to 200 rows and 32 KiB per window,
 using `next_offset` for continuation. Ask Loupist selects an exact artifact revision;
 opening, scrolling or copying its data does not add it to model context.
+The chart's Data tab previews 25 rows at a time. **Copy all rows** copies the shown
+revision's entire dataset as TSV with column labels. **Save as CSV…** exports the
+same dataset to a file.
 
 The Files reader previews supported raster images, SVG, CSV/TSV tables and Markdown. A
 complete SVG read (within the reader's 256 KiB bound) previews as an image, with a

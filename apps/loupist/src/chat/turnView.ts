@@ -6,7 +6,6 @@ import type {
   ChatEvidenceRef,
   ChatFailureKind,
   ChatMessage,
-  ChatPlan,
   ChatProgress,
   ChatProgressItem,
   ChatQuestion,
@@ -14,10 +13,10 @@ import type {
   NumberCheck,
 } from "../types";
 import { answerSources, type AnswerSource } from "./answerSources";
-import { citationSources, evidenceProvenance, sourceIdentityLabel } from "./evidence";
 import { exactMemoryReads, isInlineWorkEvidence } from "./memoryActivity";
-import { readNoun } from "./progressLabels";
-import { actionLabel, emptyResult, isActionItem, visibleTarget, withoutIdentifiers } from "./runStatus";
+import { deriveReplyPhase, isSavingPhase, type ReplyPhaseView } from "./replyPhase";
+import { actionLabel, isActionItem, visibleTarget, withoutIdentifiers } from "./runStatus";
+import { buildTrail, isTrailStep, stepGlyph, trailDuration, trailSummary, type TrailGlyph, type TrailView } from "./stepTrail";
 
 const t = i18n.getFixedT(null, "chat");
 
@@ -65,7 +64,7 @@ export type TurnState =
 export type ProseTone = "answer" | "note";
 
 /** The glyph before the live label and before a step in the timeline (DIRECTION 6.3). */
-export type StepGlyph = "chart" | "table" | "search" | "calculate" | "finance" | "memory" | "web" | "files" | "artifact" | "capability" | "compute" | "system";
+export type StepGlyph = TrailGlyph;
 export type LiveGlyph = StepGlyph | "phase" | "writing" | "stopping" | "waiting";
 
 /** The one present-tense line of a running turn. */
@@ -91,16 +90,10 @@ export type LiveLine = {
   besideNote?: LiveLine;
 };
 
-/** What the answer can cite: a site read, a data series, saved notes, calculations. */
-export type LedgerChip = { key: string; kind: "source" | "data" | "memory" | "calculation"; label: string; count: number; evidence?: ChatEvidenceRef };
-
 export type LedgerView = {
-  /** The step count while running; the receipt once settled. */
+  /** The trail's collapsed line: what was read, computed and kept, what did not work, and how long it took once settled. */
   text: string;
-  /** " · 1 failed attempt", in both states; never an alarm. An empty result is not one. */
-  failed: string | null;
   settled: boolean;
-  chips: LedgerChip[];
 };
 
 export type TurnSegment =
@@ -109,7 +102,9 @@ export type TurnSegment =
       kind: "ledger";
       key: string;
       ledger: LedgerView;
-      /** Every counted step and note of the turn, in order; the plan and approvals for the timeline. */
+      /** The steps by kind, apart by attempt, with what did not work explained. */
+      trail: TrailView;
+      /** Every counted step and note of the turn, in order; the plan and approvals. */
       progress: ChatProgress;
       /** Calculations and queries whose result opens inline under the step. */
       evidence: ChatEvidenceRef[];
@@ -142,14 +137,28 @@ export type TurnFooter =
       runState: RunState | null;
     };
 
-export type TurnStatus = { state: TurnState; footer: TurnFooter };
+export type TurnStatus = {
+  /** The reply's phase, from the one machine (`replyPhase.ts`); `state` and the footer follow it. */
+  phase: ReplyPhaseView;
+  state: TurnState;
+  footer: TurnFooter;
+};
 export type TurnView = TurnStatus & { segments: TurnSegment[]; announce: string };
 
 type Ledger = Extract<TurnSegment, { kind: "ledger" }>;
 
-/** What a stopped reply kept (S4): finished steps and any text so far. */
-export function visibleMessageContent(message: ChatMessage): string {
-  if (message.role !== "assistant" || message.status !== "aborted") return message.content;
+/**
+ * A message's answer text: the one place that decides it, for the live answer, a
+ * stored or reopened reply, Copy, Copy as Markdown, the Chat export and print.
+ * Rust stores only the model's final messages as `content`; working text between
+ * tool calls is progress, never here. The host's markers are not answer: a stopped
+ * reply's "Response stopped." (S4: it keeps its steps and any text so far) and a
+ * failed reply's placeholder, which the run state explains instead.
+ */
+export function answerText(message: ChatMessage): string {
+  if (message.role !== "assistant") return message.content;
+  if (isFailurePlaceholder(message)) return "";
+  if (message.status !== "aborted") return message.content;
   const content = message.content.trimEnd();
   if (content === "Response stopped.") return "";
   return content.replace(/\r?\n(?:\r?\n)*Response stopped\.$/u, "").trimEnd();
@@ -159,15 +168,14 @@ export function visibleMessageContent(message: ChatMessage): string {
  * The host's terminal placeholder, explained by the run state instead of shown as prose.
  * Rust marks it, for stored replies too (`ChatMessageDto.placeholder`).
  */
-const isFailurePlaceholder = (message: ChatMessage) =>
-  message.role === "assistant" && message.status === "error" && message.placeholder === true;
+function isFailurePlaceholder(message: ChatMessage) {
+  return message.role === "assistant" && message.status === "error" && message.placeholder === true;
+}
 
 const startedAt = (message: ChatMessage) => message.progress?.startedAtMs ?? Date.parse(message.created_at);
 
-/** The plan and the question line stand for these steps; they are not counted and have no row. */
-const HIDDEN_TOOLS = new Set(["plan_update", "ask_user"]);
-const isCounted = (item: ChatProgressItem): item is ActionItem =>
-  isActionItem(item) && !(item.kind === "tool" && (item.origin === "python" || (item.toolName && HIDDEN_TOOLS.has(item.toolName))));
+/** The plan and the question line stand for their steps; they are not counted and have no row. */
+const isCounted = isTrailStep;
 const isCardTool = (tool: string | undefined): tool is "chart_publish" | "grid_publish" => tool === "chart_publish" || tool === "grid_publish";
 
 /** Changes whenever the host reports a step, phase, plan or approval change. */
@@ -190,125 +198,10 @@ export function useLastActivity(message: ChatMessage | undefined): number {
   return changed.at;
 }
 
-/** A step Rust refused because the answer had read third-party text (`untrusted_text_paused`). */
-export const pausedByRule = (item: ActionItem) =>
-  item.kind === "tool" && item.status === "failed" && item.refusal === "untrusted_text_paused";
-
-/** The rule a failed step was refused under, when Rust named one. */
-export const refusedByRule = (item: ActionItem) =>
-  item.kind === "tool" && item.status === "failed" ? item.refusal : undefined;
-
-/**
- * Steps that started while a plan item was active nest under that item, in
- * activation order; steps before the first activation stay in the flat list.
- */
-export const planSections = (plan: ChatPlan | undefined, items: ChatProgressItem[]) => {
-  const nested = new Map<string, ChatProgressItem[]>();
-  if (!plan) return { nested, rest: items };
-  const windows = plan.items
-    .flatMap((item) => item.activatedAtMs === undefined ? [] : [{ id: item.id, start: item.activatedAtMs }])
-    .sort((left, right) => left.start - right.start);
-  const owner = (at?: number) => {
-    let found: string | undefined;
-    if (at === undefined) return found;
-    for (const window of windows) {
-      if (at < window.start) break;
-      found = window.id;
-    }
-    return found;
-  };
-  const rest: ChatProgressItem[] = [];
-  for (const item of items) {
-    const id = item.kind !== "commentary" ? owner(item.startedAtMs) : undefined;
-    if (!id) rest.push(item);
-    else {
-      const steps = nested.get(id);
-      if (steps) steps.push(item);
-      else nested.set(id, [item]);
-    }
-  }
-  return { nested, rest };
-};
-
-/** One rule for the live line, the chips and the timeline (DIRECTION 6.3). */
-export function stepGlyph(item: ActionItem): StepGlyph {
-  const tool = item.kind === "tool" ? item.toolName : undefined;
-  if (tool === "chart_publish") return "chart";
-  if (tool === "grid_publish") return "table";
-  if (item.operation === "search") return "search";
-  if (item.operation === "calculate" || tool === "run_python") return "calculate";
-  return item.category;
-}
+export { stepGlyph };
 
 /** "34s", "1m 12s" (KO "34초", "1분 12초"). */
-export function receiptDuration(milliseconds: number): string {
-  const total = Math.max(1, Math.round(milliseconds / 1_000));
-  if (total < 60) return t("ledger.seconds", { s: formatNumber(total) });
-  return t("ledger.minutes", { m: formatNumber(Math.floor(total / 60)), s: formatNumber(total % 60) });
-}
-
-const capitalized = (value: string) => value.charAt(0).toLocaleUpperCase(i18n.language) + value.slice(1);
-
-/**
- * What the answer can cite, in the order it arrived: each distinct site a step
- * read, data series, saved notes and calculations. A step whose result is a
- * citation source gets the source chip only. Repeats count beside the label.
- */
-function ledgerChips(actions: ActionItem[], evidenceById: Map<string, ChatEvidenceRef>): LedgerChip[] {
-  const chips = new Map<string, LedgerChip>();
-  const add = (chip: Omit<LedgerChip, "count">) => {
-    const existing = chips.get(chip.label);
-    if (existing) existing.count += 1;
-    else chips.set(chip.label, { ...chip, count: 1 });
-  };
-  for (const item of actions) {
-    if (item.status !== "succeeded" || item.kind !== "tool") continue;
-    const attached = (item.resultIds ?? []).flatMap(id => evidenceById.get(id) ?? []);
-    const citations = new Set(citationSources(attached).map(source => source.id));
-    const sources = attached.filter(source => source.memory_origin || citations.has(source.id));
-    if (sources.length) {
-      for (const source of sources) {
-        // Saved notes read through a citation are the notes, never a product name.
-        if (source.memory_origin) {
-          const origin = evidenceProvenance(source);
-          add({ key: `source:${source.id}`, kind: "source", label: origin.attribution || origin.route || origin.name, evidence: source });
-        } else if (source.tool_name.startsWith("world_")) add({ key: `memory:${item.id}`, kind: "memory", label: capitalized(readNoun("world_read")) });
-        else add({ key: `source:${source.id}`, kind: "source", label: sourceIdentityLabel(source), evidence: source });
-      }
-      continue;
-    }
-    const tool = item.toolName ?? "";
-    // Loading a research tool reads nothing the answer can cite.
-    if (tool === "capability_load") continue;
-    if (item.operation === "calculate" || tool === "run_python") add({ key: `calculation:${item.id}`, kind: "calculation", label: capitalized(readNoun("calculate")) });
-    else if (item.category === "memory" && item.operation === "read") add({ key: `memory:${item.id}`, kind: "memory", label: capitalized(readNoun(tool)) });
-    else if (item.category === "finance" && item.operation === "read") add({ key: `data:${item.id}`, kind: "data", label: capitalized(readNoun(tool)) });
-  }
-  return [...chips.values()];
-}
-
-function ledgerView(ledger: Ledger, state: TurnState, running: boolean, durationMs: number | undefined, evidenceRefs: readonly ChatEvidenceRef[]): LedgerView {
-  const actions = ledger.progress.items.filter(isCounted);
-  const failedCount = actions.filter((item) => item.status === "failed" && !pausedByRule(item) && !emptyResult(item)).length;
-  const failed = failedCount > 0 ? t("turn.research.failedAttempt", { count: failedCount }) : null;
-  const evidenceById = new Map(evidenceRefs.map((item) => [item.id, item]));
-  const chips = ledgerChips(actions, evidenceById);
-  const steps = (count: number) => count > 0 ? t("ledger.steps", { count, formattedCount: formatNumber(count) }) : "";
-  if (running) {
-    // The plan is not a progress bar: it stays in the expanded ledger, never in this line.
-    const text = steps(actions.length) || t("chatProgressTimeline.consultedNotes", { count: ledger.memoryReads.length, formattedCount: formatNumber(ledger.memoryReads.length) });
-    return { text, failed, settled: false, chips };
-  }
-  const stopped = state.kind === "stopped";
-  const counted = stopped ? actions.filter((item) => item.status === "succeeded").length : actions.length;
-  const lead = durationMs === undefined ? "" : stopped
-    ? t("ledger.stoppedAfter", { duration: receiptDuration(durationMs) })
-    : t("ledger.worked", { duration: receiptDuration(durationMs) });
-  const sources = ledger.sources.length ? t("ledger.sources", { count: ledger.sources.length, formattedCount: formatNumber(ledger.sources.length) }) : "";
-  const text = [lead, steps(counted), sources].filter(Boolean).join(" · ")
-    || t("chatProgressTimeline.consultedNotes", { count: ledger.memoryReads.length, formattedCount: formatNumber(ledger.memoryReads.length) });
-  return { text, failed, settled: true, chips };
-}
+export const receiptDuration = trailDuration;
 
 function keptByStop(message: ChatMessage, content: string): Extract<TurnState, { kind: "stopped" }>["kept"] {
   const items = message.progress?.items ?? [];
@@ -336,19 +229,17 @@ function stoppedLabel(kept: Extract<TurnState, { kind: "stopped" }>["kept"], ite
   }
 }
 
-function deriveState({ message, stopping, retry, holding, customConnections }: TurnInput, content: string): TurnState {
-  const progress = message.progress;
-  if (message.status === "error") {
+/** The turn's state, as the phase names it (`replyPhase.ts` decides the phase; nothing here reads the status again). */
+function deriveState({ message, retry }: TurnInput, content: string, { phase, stopping, needsYou }: ReplyPhaseView): TurnState {
+  if (phase === "failed") {
     const retryPending = message.failure_kind === "rate_limited" && retry.offered && retry.attempt <= BUSY_RETRY_SECONDS.length;
     return { kind: "failed", failure: message.failure_kind ?? "other", retryPending };
   }
-  if (message.status === "aborted") return { kind: "stopped", kept: keptByStop(message, content) };
-  if (message.memorySaving) return { kind: "saving" };
-  if (message.status !== "streaming" && !holding) return { kind: "complete" };
+  if (phase === "stopped") return { kind: "stopped", kept: keptByStop(message, content) };
+  if (isSavingPhase(phase)) return { kind: "saving" };
+  if (phase === "done") return { kind: "complete" };
   if (stopping) return { kind: "stopping" };
-  if ((customConnections && (progress?.approvals ?? []).some((approval) => approval.state === "waiting"))
-    || (progress?.questions ?? []).some((question) => question.state === "waiting")) return { kind: "awaiting_approval" };
-  return { kind: "running" };
+  return needsYou ? { kind: "awaiting_approval" } : { kind: "running" };
 }
 
 /** A URL as a short readable name: its host, without "www.". Nothing when it has none. */
@@ -419,9 +310,15 @@ const batchKey = (item: ActionItem) => item.kind === "tool" ? `tool:${item.toolN
  */
 function lastAction(items: readonly ChatProgressItem[], message: ChatMessage, content: string) {
   const { draft } = message;
-  // The answer's own draft, once its settled text has grown the answer, is not a note.
-  const noteOf = (item: Extract<ChatProgressItem, { kind: "commentary" }>) =>
-    item.id === draft?.id && draft.settled && content.length > draft.answerLength ? "" : lastSentence(withoutIdentifiers(item.text));
+  const trimmedContent = content.trim();
+  const trailingDraft = items.at(-1)?.kind === "commentary" ? items.at(-1) : undefined;
+  // The answer's own draft, once its settled text has grown or a trailing commentary mirrors the answer, is not a note.
+  const noteOf = (item: Extract<ChatProgressItem, { kind: "commentary" }>) => {
+    if (item.id === draft?.id && draft.settled && content.length > draft.answerLength) return "";
+    const cleaned = withoutIdentifiers(item.text);
+    if (item === trailingDraft && trimmedContent && cleaned.trim() === trimmedContent) return "";
+    return lastSentence(cleaned);
+  };
   for (let index = items.length - 1; index >= 0; index -= 1) {
     const item = items[index]!;
     if (item.kind === "commentary") {
@@ -449,7 +346,7 @@ function lastAction(items: readonly ChatProgressItem[], message: ChatMessage, co
 }
 
 /** The live line's state table (DIRECTION 4.3); the first match wins. Dwell and the 800 ms hold are the line's own. */
-function liveLine(state: TurnState, { message, now, lastActivityAt, holding }: TurnInput, content: string): LiveLine {
+function liveLine(state: TurnState, { message, now, lastActivityAt, holding }: TurnInput, content: string, phase: ReplyPhaseView): LiveLine {
   const line = (kind: LiveLine["kind"], glyph: LiveGlyph, label: string, extra: Partial<LiveLine> = {}): LiveLine => {
     const target = extra.target ?? null;
     return { kind, glyph, label, target, more: extra.more ?? 0, sheen: extra.sheen ?? true, key: `${label}|${target ?? ""}` };
@@ -464,7 +361,7 @@ function liveLine(state: TurnState, { message, now, lastActivityAt, holding }: T
     const target = stalled ? t("turn.stillWorking") : visibleTarget(newest.target) ?? null;
     return line("step", stepGlyph(newest), actionLabel(newest), { target, more: running.length - 1 });
   }
-  if (holding || message.phase === "writing") return line("writing", "writing", t("turn.writing"));
+  if (phase.phase === "writing") return line("writing", "writing", t("turn.writing"));
   // An accurate last action and the clock; a long model round leaves it as it is.
   const last = lastAction(items, message, content);
   if (last?.kind === "note") {
@@ -476,7 +373,7 @@ function liveLine(state: TurnState, { message, now, lastActivityAt, holding }: T
     return line("batch", stepGlyph(last.item), last.count > 1 ? t("turn.batch", { label, count: last.count, formattedCount: formatNumber(last.count) }) : label);
   }
   if (stalled) return line("still", "phase", t("turn.stillWorking"));
-  if (!message.phase && !items.length && !content) return line("starting", "phase", t("turn.starting"));
+  if (phase.phase === "waiting" && !message.phase) return line("starting", "phase", t("turn.starting"));
   return line("thinking", "phase", t("turn.thinking"));
 }
 
@@ -486,30 +383,31 @@ function runState(state: TurnState, { message, retry }: TurnInput, content: stri
   const retryInSeconds = state.retryPending ? message.retry_after_seconds ?? BUSY_RETRY_SECONDS[retry.attempt - 1] ?? BUSY_RETRY_SECONDS[0] : undefined;
   const kept = state.failure !== "store_failed" && (
     (message.progress?.items ?? []).some((item) => isCounted(item) && item.status === "succeeded")
-    || Boolean(content.trim() && !isFailurePlaceholder(message))
+    || Boolean(content.trim())
   );
   return { kind: "failed", failure: state.failure, retryInSeconds, kept };
 }
 
 function status(input: TurnInput) {
   const { message } = input;
-  const content = visibleMessageContent(message);
-  const state = deriveState(input, content);
+  const content = answerText(message);
+  const phase = deriveReplyPhase(input);
+  const state = deriveState(input, content, phase);
   const footer: TurnFooter = state.kind === "complete" || state.kind === "saving" || state.kind === "stopped" || state.kind === "failed"
     ? {
         kind: "settled",
         sources: answerSources(message),
-        copyText: content && !isFailurePlaceholder(message) ? content : null,
+        copyText: content || null,
         runState: runState(state, input, content),
       }
-    : { kind: "live", line: liveLine(state, input, content), sinceMs: startedAt(message) };
-  return { state, footer, content };
+    : { kind: "live", line: liveLine(state, input, content, phase), sinceMs: startedAt(message) };
+  return { phase, state, footer, content };
 }
 
 /** The state and footer alone, for a reader that redraws every second (the status pill). */
 export function deriveTurnStatus(input: TurnInput): TurnStatus {
-  const { state, footer } = status(input);
-  return { state, footer };
+  const { phase, state, footer } = status(input);
+  return { phase, state, footer };
 }
 
 /** A note is short when it is one paragraph under 280 characters: no blank line, heading, list, quote, table or fence. */
@@ -529,11 +427,11 @@ export const isShortNote = (text: string) => {
  */
 export function deriveTurnView(input: TurnInput): TurnView {
   const { message } = input;
-  const { state, footer, content } = status(input);
+  const { phase, state, footer, content } = status(input);
   const progress = message.progress;
   const startedAtMs = startedAt(message);
   const items = progress?.items ?? [];
-  const streaming = message.status === "streaming" && state.kind !== "saving";
+  const streaming = phase.running && message.status === "streaming";
   const running = footer.kind === "live";
   const evidenceRefs = message.evidence_refs ?? [];
   const lastItem = items.at(-1);
@@ -543,7 +441,13 @@ export function deriveTurnView(input: TurnInput): TurnView {
   // unsettled (a tool call followed, or the final text came another way) and
   // any older commentary stay notes, wherever a removal leaves them.
   const { draft, answer_key: answerKey } = message;
-  const settledCopy = (item: ChatProgressItem) => item.id === draft?.id && draft.settled && content.length > draft.answerLength;
+  const trimmedContent = content.trim();
+  const trailingDraft = lastItem?.kind === "commentary" ? lastItem : undefined;
+  const settledCopy = (item: ChatProgressItem) =>
+    item.kind === "commentary" && (
+      (item.id === draft?.id && draft.settled && content.length > draft.answerLength) ||
+      (item === trailingDraft && Boolean(trimmedContent) && withoutIdentifiers(item.text).trim() === trimmedContent)
+    );
   const liveDraft = streaming && message.phase === "writing" && lastItem?.kind === "commentary" && lastItem.id === draft?.id && !settledCopy(lastItem)
     ? lastItem : undefined;
 
@@ -562,7 +466,8 @@ export function deriveTurnView(input: TurnInput): TurnView {
     ledger = {
       kind: "ledger",
       key: "activity",
-      ledger: { text: "", failed: null, settled: false, chips: [] },
+      ledger: { text: "", settled: false },
+      trail: { runs: [], notes: [], counts: { steps: 0, read: 0, computed: 0, kept: 0, problems: 0 } },
       progress: { startedAtMs, finishedAtMs: progress?.finishedAtMs ?? null, items: timeline },
       evidence: [], sources: [], memoryReads: [], live: running,
     };
@@ -586,7 +491,8 @@ export function deriveTurnView(input: TurnInput): TurnView {
     if (item.kind === "commentary") {
       const text = withoutIdentifiers(item.text);
       if (item === liveDraft) {
-        pushProse({ kind: "prose", key: answerKey ?? item.id, text: content ? `${content}\n\n${text}` : text, tone: "answer", streaming: true });
+        const combined = !trimmedContent ? text : text.trim() && trimmedContent !== text.trim() ? `${content}\n\n${text}` : content;
+        pushProse({ kind: "prose", key: answerKey ?? item.id, text: combined, tone: "answer", streaming: true });
       } else if (!settledCopy(item) && text.trim()) {
         // Every note is listed in the timeline, whether it stays on the page or gives its place.
         timeline.push(item);
@@ -615,26 +521,33 @@ export function deriveTurnView(input: TurnInput): TurnView {
   // A question or approval no step names is appended where it was asked: the end of the turn so far.
   for (const question of questions) if (!placed.has(question.requestId)) segments.push({ kind: "question", key: `question:${question.requestId}`, question });
   for (const approval of approvals) if (!placed.has(approval.requestId)) segments.push({ kind: "approval", key: `approval:${approval.requestId}`, approval });
+  if (!liveDraft && content) {
+    pushProse({ kind: "prose", key: answerKey ?? "answer", text: content, tone: "answer", streaming, checks: message.number_checks });
+  }
   if (ledger) {
     // The turn's numbered sources, the list the footer's Sources (n) and the activity sheet show,
     // so the receipt counts the same thing; a source no step's results name is still one the answer cites.
     ledger.sources = footer.kind === "settled" ? footer.sources : answerSources(message);
     ledger.evidence = evidenceRefs.filter((result) => isInlineWorkEvidence(result, message.memory_refs));
     const durationMs = progress?.finishedAtMs != null ? progress.finishedAtMs - startedAtMs : message.performance?.totalMs;
-    ledger.ledger = ledgerView(ledger, state, running || state.kind === "saving", durationMs, evidenceRefs);
-  }
-  if (!liveDraft && content && !isFailurePlaceholder(message)) {
-    pushProse({ kind: "prose", key: answerKey ?? "answer", text: content, tone: "answer", streaming, checks: message.number_checks });
+    // Notes still shown on the page stay out of the trail's Notes group so the same paragraph never
+    // renders twice back-to-back; notes replaced by later text move into the trail (chat-answer.md).
+    const onPageNotes = new Set(segments.flatMap((segment) => segment.kind === "prose" && segment.tone === "note" ? [segment.key] : []));
+    ledger.trail = buildTrail(message, timeline.filter((item) => item.kind !== "commentary" || !onPageNotes.has(item.id)));
+    const live = running || state.kind === "saving";
+    const text = trailSummary(ledger.trail, live ? { kind: "running" } : { kind: state.kind === "stopped" ? "stopped" : "settled", durationMs })
+      || t("chatProgressTimeline.consultedNotes", { count: ledger.memoryReads.length, formattedCount: formatNumber(ledger.memoryReads.length) });
+    ledger.ledger = { text, settled: !live };
   }
 
   const announce = footer.kind === "live"
     ? [footer.line.label, footer.line.target].filter(Boolean).join(" · ")
-    : ledger ? [ledger.ledger.text, ledger.ledger.failed].filter(Boolean).join(" · ") : "";
+    : ledger ? ledger.ledger.text : "";
   // Copy takes every piece of prose the page shows, in order: notes that stayed on the page, then the answer.
   // A short note that gave its place to the text after it is read in the timeline, not on the page.
   // Each piece is copied as written: its outer indentation can be Markdown (code, a nested list).
   const settled = footer.kind === "settled"
     ? { ...footer, copyText: segments.flatMap((segment) => segment.kind === "prose" && segment.text.trim() ? [segment.text] : []).join("\n\n") || null }
     : footer;
-  return { state, segments, footer: settled, announce };
+  return { phase, state, segments, footer: settled, announce };
 }

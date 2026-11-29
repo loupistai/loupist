@@ -309,11 +309,7 @@ pub(super) fn world_diff(
                 ));
             }
         }
-        if let Some(end) = claim
-            .invalid_at
-            .as_ref()
-            .filter(|end| end.at_or_before(&at))
-        {
+        if let Some(end) = claim.invalid_at.as_ref().filter(|_| claim.has_ended(&at)) {
             if previous.is_none_or(|old| !old.has_ended(&at)) {
                 let by = claim.qualifier(SUPERSEDED_BY_CLAIM);
                 episode.ended.push(EpisodeEnd {

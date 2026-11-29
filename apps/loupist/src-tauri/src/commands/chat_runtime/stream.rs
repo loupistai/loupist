@@ -7,6 +7,7 @@ use super::*;
 /// Stream → finalize: what the event loop observed about the reply.
 pub(super) struct StreamedChatTurn {
     pub content: String,
+    pub has_interrupted_draft: bool,
     pub completed: bool,
     pub aborted: bool,
     pub terminal_completion_claimed: bool,
@@ -73,6 +74,12 @@ pub(super) async fn stream_chat_turn(turn: &mut LaunchedChatTurn) -> StreamedCha
         |budget| budget.deadline(),
     ));
     tokio::pin!(budget_timer);
+    if let Some(limit) = budget.as_ref().and_then(|budget| budget.time_limit()) {
+        let _ = on_event.send(ChatStreamEvent::TurnBudget {
+            run_id: task_run_id.clone(),
+            budget: limit.turn_budget(),
+        });
+    }
     let mut progress = carried_progress.take().unwrap_or_else(|| {
         let mut progress = ChatProgressProjection::new(progress_started_at_ms);
         progress.set_asset_names(asset_names(app_state, profile_id));
@@ -92,12 +99,15 @@ pub(super) async fn stream_chat_turn(turn: &mut LaunchedChatTurn) -> StreamedCha
     tokio::pin!(commentary_flush);
     loop {
         if let Some(budget) = &budget {
-            let now = Instant::now();
-            if budget.exhausted(now)
-                && (assistant_capture.finish_settled().is_err() || now >= budget.deadline())
-                && !*cancel.borrow()
-            {
-                budget.mark_cancelled();
+            let step = budget.step(Instant::now(), *cancel.borrow(), || {
+                assistant_capture.finish_settled().is_err()
+            });
+            if step.note && !step.cancel {
+                // A host note, not user guidance: its acknowledgement matches
+                // no pending control, so it is never stored as a user turn.
+                let _ = pi.steer(&crate::runs::budget::time_limit_note()).await;
+            }
+            if step.cancel {
                 let _ = app_state
                     .cancel_run(task_run_id, crate::runs::coordinator::RunKind::Chat)
                     .await;
@@ -341,7 +351,16 @@ pub(super) async fn stream_chat_turn(turn: &mut LaunchedChatTurn) -> StreamedCha
             ChatLoopInput::WatchdogElapsed => unreachable!("normalized before dispatch"),
         }
     }
-    if let Some(budget) = &budget {
+    if let Some(limit) = budget.as_ref().and_then(|budget| budget.time_limit()) {
+        let reached_limit = budget
+            .as_ref()
+            .is_some_and(|budget| budget.reached_time_limit());
+        on_event.set_deep_research(crate::domain::DeepResearchTurn {
+            limit_ms: limit.limit_ms(),
+            reached_limit,
+        });
+    }
+    if let Some(budget) = budget.as_ref().filter(|budget| budget.scheduled()) {
         let _ = crate::store::bounded_chat_save(|| {
             app_state.store.scheduled_run_set_budget_outcome(
                 profile_id,
@@ -352,6 +371,7 @@ pub(super) async fn stream_chat_turn(turn: &mut LaunchedChatTurn) -> StreamedCha
     }
     StreamedChatTurn {
         content,
+        has_interrupted_draft: assistant_capture.has_interrupted_draft(),
         completed,
         aborted,
         terminal_completion_claimed,

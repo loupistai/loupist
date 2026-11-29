@@ -185,7 +185,7 @@ jobs:
             runtime: "true"
             cache: verify
           - leg: eval
-            steps: headless-eval-contracts,python-sandbox-tests
+            steps: headless-eval-build,headless-eval-contracts,python-sandbox-tests
             runtime: "true"
             cache: verify
     runs-on: ubuntu-24.04
@@ -387,7 +387,7 @@ jobs:
             runtime: "true"
             cache: verify
           - leg: eval
-            steps: headless-eval-contracts,python-sandbox-tests
+            steps: headless-eval-build,headless-eval-contracts,python-sandbox-tests
             runtime: "true"
             cache: verify
     runs-on: macos-15

@@ -245,7 +245,7 @@ it("tries a failed run again by running its task now, then shows that task", asy
   expect(await screen.findByRole("article", { name: "Chip news" })).toBeVisible();
 });
 
-it("confirms a failed run when the host refuses with ask_first", async () => {
+it("shows the hold on a refused rerun and never overrides it", async () => {
   const user = userEvent.setup();
   const bridge = new MockLoupistBridge({ delay_ms: 0 });
   const failed: ScheduledRun = { ...running, status: "failed", finished_at_ms: Date.now(), error: "connect ECONNREFUSED", thread_id: null };
@@ -261,11 +261,9 @@ it("confirms a failed run when the host refuses with ask_first", async () => {
 
   const failure = await screen.findByRole("alert");
   await user.click(within(failure).getByRole("button", { name: "Run now" }));
-  const dialog = await screen.findByRole("dialog", { name: "Run now" });
-  expect(dialog).toHaveAccessibleDescription("This runs beyond today's allowance.");
-  expect(within(failure).queryByText("Couldn't start this task. Try again.")).toBeNull();
-  await user.click(within(dialog).getByRole("button", { name: "Run now" }));
-  expect(runNow).toHaveBeenLastCalledWith({ loupist_id: loupist.id, task_id: "task-1", confirm: true });
+  expect(await within(failure).findByText("Waiting for tomorrow's allowance")).toBeVisible();
+  expect(screen.queryByRole("dialog")).toBeNull();
+  expect(runNow).toHaveBeenCalledExactlyOnceWith({ loupist_id: loupist.id, task_id: "task-1" });
 });
 
 it("opens Bot from the Schedule footer", async () => {
@@ -410,15 +408,15 @@ it("keeps briefings, checks and scheduled research in that order, including a br
   render(<ScheduleView bridge={bridge} loupist={loupist} theme="light" open={vi.fn()} onOpenChat={vi.fn()} />);
 
   const headings = (await screen.findAllByRole("heading", { level: 3 })).filter(heading => heading.querySelector(".schedule-section-name"));
-  expect(headings.map(heading => heading.querySelector(".schedule-section-name")?.textContent)).toEqual(["Briefings", "Checks", "Scheduled research"]);
-  expect(headings.map(heading => heading.querySelector(".schedule-section-count")?.textContent)).toEqual(["2", "1", "1"]);
+  expect(headings.map(heading => heading.querySelector(".schedule-section-name")?.textContent)).toEqual(["Checks", "Scheduled research"]);
+  expect(headings.map(heading => heading.querySelector(".schedule-section-count")?.textContent)).toEqual(["1", "1"]);
   const list = document.querySelector(".schedule-tasks")!;
   const at = (text: string) => list.textContent?.indexOf(text) ?? -1;
-  expect(at("Briefings")).toBeLessThan(at("Followed assets on weekday mornings."));
-  expect(at("Followed assets on weekday mornings.")).toBeLessThan(at("Checks"));
   expect(at("Checks")).toBeLessThan(at("Price check"));
   expect(at("Price check")).toBeLessThan(at("Scheduled research"));
   expect(at("Scheduled research")).toBeLessThan(at("Chip news"));
+  const available = document.querySelector("[data-schedule-available-briefings]")!;
+  expect(within(available as HTMLElement).getByText("Followed assets on weekday mornings.")).toBeVisible();
   const off = document.querySelector<HTMLElement>("[data-schedule-briefing='off']")!;
   expect(within(off).getAllByText("Built in")).toHaveLength(1);
   expect(within(off).queryByText("Built in.")).toBeNull();
@@ -493,7 +491,7 @@ it("lists a learning program after scheduled research and reads its run", async 
   expect(allowance).toBeTruthy();
   expect(allowance).not.toHaveAttribute("data-tone", "warning");
   const names = (await screen.findAllByRole("heading", { level: 3 })).flatMap(heading => heading.querySelector(".schedule-section-name")?.textContent ?? []);
-  expect(names).toEqual(["Briefings", "Checks", "Learning"]);
+  expect(names).toEqual(["Checks", "Learning"]);
   const list = document.querySelector(".schedule-tasks")!;
   expect(list.textContent?.indexOf("Checks")).toBeLessThan(list.textContent?.indexOf("Learning") ?? -1);
   expect(screen.queryByRole("heading", { name: "Scheduled research" })).toBeNull();
@@ -574,4 +572,14 @@ it("says a learning program is waiting when the app-wide learning slot is taken"
   const row = (await screen.findByRole("button", { name: /Harbor each weekday/ })).closest("li")!;
   await waitFor(() => expect(row).toHaveTextContent("Waiting for another learning run"));
   expect(row).not.toHaveTextContent("Chip demand held up.");
+});
+
+it("renders the loading state inside the padded schedule column", () => {
+  const bridge = new MockLoupistBridge({ delay_ms: 0 });
+  vi.spyOn(bridge, "briefingSettingsGet").mockReturnValue(new Promise(() => {}));
+  vi.spyOn(bridge, "scheduledTasksList").mockReturnValue(new Promise(() => {}));
+  const { container } = render(<ScheduleView bridge={bridge} loupist={loupist} theme="light" open={vi.fn()} onOpenChat={vi.fn()} />);
+  const status = screen.getByRole("status");
+  expect(status).toHaveClass("schedule-loading");
+  expect(status.closest(".briefings-layout .schedule-list")).toBe(container.querySelector(".briefings-layout .schedule-list"));
 });

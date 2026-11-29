@@ -67,14 +67,22 @@ it("keeps map growth as plain text where no map is available", () => {
   expect(screen.getByRole("navigation")).toHaveTextContent("·2 names added to World");
 });
 
-it("says a read the answer changed was not saved when Rust could not keep it", () => {
+it("explains why the assessment the answer claimed to change wasn't saved, in both languages", async () => {
   // The message as Rust returns it: the commit recorded the update as not saved.
   const message = { id: "answer", role: "assistant", content: "Moved Hanul Precision to Weakening.", created_at: "2026-10-28T00:00:00Z", status: "complete",
     unsaved_theses: [{ assetId: "ast_0123456789abcdef", name: "Hanul Precision", reason: "thesis_after_undo" }] } as unknown as import("../../types").ChatMessage;
   const receipt = chatReceipt(message);
   expect(receipt.empty).toBe(false);
   render(<ChatReceipt receipt={receipt} showNothingNew={false} listId="list" listExpanded={false} usedListId="used" usedExpanded={false} onToggleUsed={vi.fn()} onSaved={vi.fn()} {...panels} />);
-  expect(screen.getByRole("navigation", { name: "What this answer used and saved" })).toHaveTextContent("Hanul Precision: read not changed (the page changed first)");
+  const line = screen.getByRole("navigation", { name: "What this answer used and saved" });
+  expect(line).toHaveTextContent("Hanul Precision: The new assessment wasn't saved because the asset page changed during this reply.");
+  expect(within(line).queryByRole("button")).not.toBeInTheDocument();
+  await act(async () => { await i18n.changeLanguage("ko"); });
+  try {
+    expect(line).toHaveTextContent("Hanul Precision: 답변 중에 자산 페이지가 변경되어 새 판단을 저장하지 못했습니다.");
+  } finally {
+    await act(async () => { await i18n.changeLanguage("en"); });
+  }
 });
 
 it("says a kind the answer asked for was not added when World gained that name first", () => {

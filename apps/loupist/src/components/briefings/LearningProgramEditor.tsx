@@ -100,7 +100,13 @@ export function LearningProgramEditor({ bridge, task, names, open, onOpenChange,
     setReloading(true);
     try {
       const fresh = await bridge.scheduledTaskGet({ loupist_id: base.loupist_id, task_id: base.id });
-      if (fresh) { setBase(fresh); setDraft(programDraft(fresh)); setStale(false); setRefused({}); onSaved(fresh); }
+      if (fresh) {
+        // A run only advances the revision. A real program edit still replaces the draft.
+        const meaningful = !patchIsEmpty(programPatch(base, programDraft(fresh)));
+        setBase(fresh);
+        if (meaningful) setDraft(programDraft(fresh));
+        setStale(false); setRefused({}); onSaved(fresh);
+      }
     } catch { setFailed(true); }
     finally { setReloading(false); }
   };

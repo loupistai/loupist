@@ -47,7 +47,7 @@ pub(crate) fn reopening_qualifiers(
     let Some(reopened) = reopened else {
         return Vec::new();
     };
-    let value = |time: &TimePoint| time.value.clone().unwrap_or_default();
+    let value = |time: &TimePoint| time.value.clone().unwrap_or_else(|| "unknown".into());
     let mut result = vec![
         (REOPENED_AT, value(&reopened.at)),
         (REOPENED_BY_SPAN, reopened.by_span.clone()),
@@ -418,6 +418,11 @@ impl TimePoint {
             value,
             approximate: false,
         }
+    }
+    /// An explicit unknown validity end means the ending is established and
+    /// only its date is unavailable. An absent end remains open.
+    pub(crate) fn end_reached(&self, at: &Self) -> bool {
+        self.precision == TimePrecision::Unknown || self.at_or_before(at)
     }
     /// No order when either time is unknown or both occupy the same bucket.
     pub fn compare_at_common_precision(&self, other: &Self) -> Option<Ordering> {
@@ -858,7 +863,7 @@ impl GraphClaim {
     pub fn has_ended(&self, at: &TimePoint) -> bool {
         self.invalid_at
             .as_ref()
-            .is_some_and(|end| end.at_or_before(at))
+            .is_some_and(|end| end.end_reached(at))
     }
 
     pub fn qualifier(&self, key: &str) -> Option<&str> {
@@ -915,6 +920,7 @@ impl WorldTemporal {
             link.selected_by
                 .iter()
                 .chain(&link.same_assertion_by)
+                .chain(&link.reaffirmed_by)
                 .map(|witness| witness.span.as_str())
         }))
     }
@@ -957,6 +963,18 @@ impl AssertionLink {
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase", deny_unknown_fields)]
 pub(crate) struct AssertionSources {
+    /// Candidate passages for a surviving legacy Source whose exact reading
+    /// was omitted from every receipt. None of these is a citation by itself.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub uncertain: BTreeMap<String, Vec<AssertionWitness>>,
+    /// Reset re-evaluated the learned tick from surviving readings. Its
+    /// optional value on the claim is either proved or explicitly unknown.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub recording_recovered: bool,
+    /// A verified endpoint merge or erasure of an origin-only figure label
+    /// can change the surviving representation of an accepted fact.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reading_identity: Option<ReadingIdentity>,
     pub source_ids: BTreeSet<String>,
     pub witness: Option<AssertionWitness>,
     pub stated: Option<StatedEnd>,
@@ -972,6 +990,13 @@ pub(crate) struct AssertionSources {
     /// latest [`MAX_LAPSED`] kept.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub lapsed: Vec<Lapse>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub(crate) struct ReadingIdentity {
+    pub original: [u8; 32],
+    pub current: [u8; 32],
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -1118,11 +1143,44 @@ pub(crate) fn decide_pair(
     {
         return PairOutcome::Conflict;
     }
-    reference_outcome(
+    let mut outcome = reference_outcome(
         &left.assertions.days(),
         &right.assertions.days(),
         selection.reaffirmed_by,
-    )
+    );
+    if let PairOutcome::End {
+        left: ends_left,
+        time,
+        restated,
+        ..
+    } = &mut outcome
+    {
+        let (earlier, later) = if *ends_left {
+            (&left, &right)
+        } else {
+            (&right, &left)
+        };
+        // The boundary is the first later assertion after the earlier side's
+        // last day. Each unresolved Source asserted the fact at least once.
+        // It can move the boundary only inside that interval.
+        if !later.assertions.uncertain.is_empty() {
+            let threshold = earlier.assertions.days().last().copied();
+            let original = time.clone();
+            *time = later
+                .assertions
+                .first_publication(Some(time.clone()), threshold)
+                .expect("the known reference day is a candidate");
+            time.approximate = time.precision != TimePrecision::Unknown;
+            if let Some(repeat) = restated {
+                for lapse in &mut repeat.lapsed {
+                    if lapse.to == original {
+                        lapse.to = time.clone();
+                    }
+                }
+            }
+        }
+    }
+    outcome
 }
 
 /// Same-assertion pairs without explicit dates, by publication day.
@@ -1470,6 +1528,64 @@ impl Ending {
 impl AssertionSources {
     pub(crate) fn publication(&self) -> Option<&TimePoint> {
         self.witness.as_ref()?.publication.as_ref()
+    }
+
+    /// Each unresolved Source asserted the fact, but its bounded receipts
+    /// cannot choose a passage. Combine the earliest possible and guaranteed
+    /// dates across Sources without naming an unproved capture.
+    pub(crate) fn first_publication(
+        &self,
+        proved: Option<TimePoint>,
+        after: Option<&TimePoint>,
+    ) -> Option<TimePoint> {
+        if self.uncertain.is_empty() {
+            return proved;
+        }
+        let mut lower = proved.clone();
+        let mut upper = proved;
+        let earlier = |bound: &mut Option<TimePoint>, day: &TimePoint| {
+            if bound.as_ref().is_none_or(|b| time_order(day, b).is_lt()) {
+                *bound = Some(day.clone());
+            }
+        };
+        for alternatives in self.uncertain.values() {
+            let dates: Vec<_> = alternatives
+                .iter()
+                .filter_map(|w| w.publication.as_ref())
+                .filter(|day| {
+                    day_key(day).is_some()
+                        && after.is_none_or(|t| day_order(t, day) == Some(Ordering::Less))
+                })
+                .collect();
+            for day in &dates {
+                earlier(&mut lower, day);
+            }
+            if dates.len() == alternatives.len() {
+                if let Some(latest) = dates.into_iter().max_by(|a, b| time_order(a, b)) {
+                    earlier(&mut upper, latest);
+                }
+            }
+        }
+        let lower = lower?;
+        if let Some(upper) = upper {
+            if lower.value == upper.value && lower.precision == upper.precision {
+                return Some(lower);
+            }
+            if let Some(day) =
+                day_key(&lower).filter(|d| Some(*d) == day_key(&upper) && d.len() == 10)
+            {
+                return Some(TimePoint {
+                    precision: TimePrecision::Date,
+                    value: Some(day.to_owned()),
+                    approximate: false,
+                });
+            }
+        }
+        Some(TimePoint {
+            precision: TimePrecision::Unknown,
+            value: None,
+            approximate: false,
+        })
     }
 
     /// The publication days that assert it, earliest first.

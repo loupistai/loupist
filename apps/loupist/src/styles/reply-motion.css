@@ -1,0 +1,79 @@
+/*
+ * How a reply moves while it runs (docs/ui/chat-answer.md#while-a-reply-runs).
+ * Only opacity and transform animate here, every time is a token from tokens.css,
+ * and each rule has its reduced-motion form at the end of the file. The classes
+ * are a contract: a component that shows part of a running reply applies them
+ * and carries no motion of its own.
+ */
+@keyframes reply-fade-in { from { opacity: 0; } }
+@keyframes reply-fade-out { to { opacity: 0; } }
+@keyframes reply-rise-in { from { opacity: 0; transform: translateY(var(--gg-shift-enter)); } }
+@keyframes reply-tick-in { from { opacity: 0; transform: translateY(var(--gg-shift-tick)); } }
+@keyframes reply-tick-out { to { opacity: 0; transform: translateY(calc(-1 * var(--gg-shift-tick))); } }
+@keyframes reply-breath { 0%, 58%, 100% { opacity: 1; } 29% { opacity: 0.5; } }
+
+/* The live label breathes while the reply works: the one loop in a turn. It stands still when it waits for the reader. */
+.turn-live[data-sheen] .turn-live-label { animation: reply-breath var(--gg-motion-breath) var(--gg-ease-in-out) infinite; }
+
+/*
+ * The step trail's contract.
+ * .reply-row[data-enter]   a row that mounted while the reader watched: it fades in and rises. Rows are only appended.
+ * .reply-fold[data-enter]  a counted group that took a single row's place (a repeated step): its line fades in where
+ *                          the row was, without rising, because nothing moved.
+ * .reply-count             a number replaced in place (a group's "×3", the collapsed "12 steps"): two digits of room,
+ *                          tabular figures; the old value leaves upward as the new one rises in (ReplyCount).
+ * .reply-swap              a glyph or control replaced in place by cross-fade; its box keeps its size.
+ */
+.reply-row[data-enter] { animation: reply-rise-in var(--gg-motion-normal) var(--gg-ease-out) both; }
+.reply-fold[data-enter] > button { animation: reply-fade-in var(--gg-motion-normal) var(--gg-ease-out) both; }
+.reply-count { display: inline-grid; min-width: 2ch; font-variant-numeric: tabular-nums; }
+.reply-count > * { grid-area: 1 / 1; min-width: 0; }
+.reply-count > [data-in][data-replaced] { animation: reply-tick-in var(--gg-motion-normal) var(--gg-ease-out) var(--gg-motion-tick-delay) both; }
+.reply-count > [data-out] { pointer-events: none; animation: reply-tick-out var(--gg-motion-fast) var(--gg-ease-in) both; }
+.reply-swap { display: inline-grid; }
+.reply-swap > * { grid-area: 1 / 1; }
+.reply-swap > [data-in][data-replaced] { animation: reply-fade-in var(--gg-motion-normal) var(--gg-ease-out) both; }
+.reply-swap > [data-out] { pointer-events: none; animation: reply-fade-out var(--gg-motion-fast) var(--gg-ease-in) both; }
+/* A long expanded trail skips the layout of rows outside the viewport; each keeps one line of room until it is drawn. */
+.reply-row:not(:focus-within) { content-visibility: auto; contain-intrinsic-block-size: auto var(--gg-size-control-sm); }
+
+/*
+ * The thread's bottom lane: a strip between the thread and the composer, outside the scroller. The jump
+ * control sits in it, so it covers no text, step or card, and its arriving or leaving changes no layout. The thread gives
+ * the lane its bottom padding. The control hangs 4 px under the thread's edge, so it keeps 16 px or more from the composer.
+ */
+.conversation-dock { position: relative; flex: 0 0 auto; display: grid; justify-items: center; align-items: start; height: calc(var(--gg-size-control-md) + var(--gg-space-3)); padding-top: var(--gg-space-1); z-index: var(--gg-z-sticky); background: var(--gg-color-bg-app); }
+.message-scroll[data-docked] > .conversation-content { padding-bottom: 0; }
+/* More is below: a fade on the thread's last lines, above the lane. */
+.conversation-more-below { position: absolute; inset: auto 0 100% 0; height: var(--gg-space-7); background: linear-gradient(to top, var(--gg-color-bg-app), transparent); opacity: 0; pointer-events: none; transition: opacity var(--gg-motion-normal) var(--gg-ease-out); }
+.conversation-more-below[data-on] { opacity: 1; }
+.chat-status-pill { animation: reply-rise-in var(--gg-motion-normal) var(--gg-ease-out) both; }
+
+/*
+ * Saving, and the end. The saving line takes the receipt's place in the settled row and keeps it: the text is replaced in
+ * place, and the receipt fades in where the line was. A reply that was seen saving keeps that room when the receipt says
+ * nothing, so Copy stays where it is.
+ */
+.reply-save-slot { display: contents; }
+.reply-save-slot > .memory-row { flex: 1 1 auto; min-width: 0; margin-top: 0; }
+.reply-save-slot > .memory-row[data-expanded="true"] { flex-basis: 100%; }
+.reply-save-slot[data-held] { display: flex; flex: 1 1 auto; min-width: 0; }
+.reply-save-slot[data-held]:has(> .memory-row[data-expanded="true"]) { flex-basis: 100%; }
+.reply-save-slot[data-held]:not([data-saving]) > .memory-row { animation: reply-fade-in var(--gg-motion-normal) var(--gg-ease-out) both; }
+/* The receipt's links change colour as it fills in; the global control transition would fade that, so here colour changes at once. */
+.reply-save-slot :is(button, a) { transition-property: opacity, transform; }
+.reply-saving { flex: 1 1 auto; min-width: 0; }
+.reply-saving[data-enter] { animation: reply-fade-in var(--gg-motion-normal) var(--gg-ease-out) both; }
+.reply-saving-text { flex: 0 1 auto; min-width: 0; }
+.reply-saving-text .turn-live-label { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+
+/*
+ * Reduced motion, designed: an arrival is an appearance, a replaced value is swapped, the live label stands still in the
+ * primary colour while its clock shows the reply is alive, and the jump control appears where it is.
+ */
+@media (prefers-reduced-motion: reduce) {
+  .turn-live[data-sheen] .turn-live-label { animation: none; color: var(--gg-color-text-primary); }
+  :is(.reply-count, .reply-swap) > [data-out] { display: none; }
+  :is(.reply-count, .reply-swap) > [data-in], .reply-row[data-enter], .reply-fold[data-enter] > button, .reply-saving[data-enter], .chat-status-pill,
+  .reply-save-slot[data-held]:not([data-saving]) > .memory-row { animation: none; }
+}

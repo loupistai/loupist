@@ -61,6 +61,12 @@ const NEW_LOUPIST = "Persistence Loupist";
 const CHAT = "Persistence chat";
 // Saved by the knowledge fixture (LOUPIST_E2E_KNOWLEDGE_SEED) in the seed launch.
 const FIXTURE = { chat: "Authoring chat", reply: "The sealed note was read.", source: "Sealed note", note: "Sealed research note", journal: "Keep the sealed note.", method: "Desk method" };
+const OFFLINE_RETRY = {
+  chat: "Offline retry fixture",
+  question: "Compare the two reported margins.",
+  answer: "The reported gross margin rose.",
+  answerSelector: '#main-panel-chat [data-message-id="offline-retry-answer"]',
+};
 const SOURCE = { title: "Persistence source", text: "persistence-anchor sentence: delivered margins beat guidance." };
 const PRINCIPLE = { statement: "Compare guidance with delivered results before trusting it." };
 const JOURNAL = { judgment: "Margins stay above guidance through next year.", reasoning: "Recorded by the persistence suite." };
@@ -231,6 +237,35 @@ async function verifyChats() {
     && (await browser.$$("#main-panel-chat [data-message-id]")).length === 0, {
     timeout: 10_000, timeoutMsg: "The empty saved Chat did not open",
   });
+}
+
+async function verifyOfflineRetryExchange() {
+  await openMainTab(browser, "chat");
+  await openChat(OFFLINE_RETRY.chat);
+  const chat = await displayed("#main-panel-chat");
+  await waitForText(chat, OFFLINE_RETRY.question);
+  await waitForText(chat, OFFLINE_RETRY.answer);
+}
+
+async function tryRetryWhileOffline() {
+  await browser.execute(() => {
+    Object.defineProperty(navigator, "onLine", { configurable: true, value: true });
+    window.dispatchEvent(new Event("online"));
+  });
+  await verifyOfflineRetryExchange();
+  await waitForRenderedButton(browser, OFFLINE_RETRY.answerSelector, "Try again");
+  // Click the previously rendered action as the browser loses its connection.
+  assert.equal(await browser.execute((selector) => {
+    const retry = document.querySelector(`${selector} .message-run-state button`);
+    if (!retry) return false;
+    Object.defineProperty(navigator, "onLine", { configurable: true, value: false });
+    retry.click();
+    window.dispatchEvent(new Event("offline"));
+    return true;
+  }, OFFLINE_RETRY.answerSelector), true);
+  await displayed("#main-panel-chat .chat-offline-banner");
+  await displayed("#main-panel-chat .chat-pending-heading");
+  await waitForRenderedButton(browser, OFFLINE_RETRY.answerSelector, "Try again");
 }
 
 // Research hand-offs ------------------------------------------------------------
@@ -565,7 +600,7 @@ function host(command, request) {
   return browser.execute((name, payload) => window.__TAURI_INTERNALS__.invoke(name, { request: payload }), command, request);
 }
 
-async function verifyDailyProgram(loupistId, { seed, taskId, runId } = {}) {
+async function verifyDailyProgram(loupistId, { seed, taskId } = {}) {
   const scope = { kind: "global" };
   const config = await host("config_read", { scope });
   if (seed) await host("config_update", { scope, expectedRevision: config.revision, set: { background_daily_requests: 0 } });
@@ -595,26 +630,15 @@ async function verifyDailyProgram(loupistId, { seed, taskId, runId } = {}) {
   const detail = await openLearningTask(task.id, task.title);
   const request = { loupist_id: loupistId, task_id: task.id };
   const runs = await host("scheduled_task_runs", request);
-  assert.deepEqual(runs.map(run => ({ id: run.run_id, status: run.status })), runId ? [{ id: runId, status: "succeeded" }] : []);
+  assert.deepEqual(runs, []);
   if (seed) {
     await (await detail.$("[data-schedule-run-now]")).click();
-    const dialog = await dialogByTitle(browser, "Run now");
-    await waitForText(dialog, "This runs beyond today's allowance.");
+    await waitForText(await detail.$('[role="alert"]'), "Waiting for tomorrow's allowance");
+    assert.equal(await browser.$('[role="dialog"]').isDisplayed(), false);
     assert.deepEqual(await host("scheduled_task_runs", request), []);
-    if (scriptedLearning) {
-      assert.equal(task.model_profile_id, LEARNING.modelId, "The exception must use the offline fixture");
-      await clickButton("Run now", dialog);
-      await waitGone(dialog, "The one-run confirmation did not close");
-      const run = await waitForLearningRun(request);
-      await displayed(`button[data-schedule-run=${JSON.stringify(run.run_id)}]`);
-      runId = run.run_id;
-    } else {
-      await clickButton("Cancel", dialog);
-      await waitGone(dialog, "The one-run confirmation did not close");
-    }
   }
   await clickButton("← Schedule", detail);
-  return { taskId: task.id, runId };
+  return { taskId: task.id };
 }
 
 async function openLearningTask(taskId, title = LEARNING.program) {
@@ -1288,6 +1312,7 @@ async function seed() {
     assert.equal(research?.totals.requests, 37, "The catalog did not report the seeded Research usage");
     record.usageRequests = await usageRequests(total => total === usage.totals.requests);
   });
+  await step("Try again queues the stopped exchange while offline", tryRetryWhileOffline);
   await writeFile(recordPath, `${JSON.stringify(record, null, 2)}\n`);
   report.record = record;
 }
@@ -1316,6 +1341,7 @@ async function verify(record, { copied }) {
     await selectLoupist(FOLDER_LOUPIST);
     await verifyChats();
   });
+  await step("the stopped exchange survives the offline retry and app relaunch", verifyOfflineRetryExchange);
   // The launch stops nothing again and starts nothing in its place.
   await step("the stopped hand-off, the hand-off sessions' first messages and the link's session after the launch", () => verifyHandoffs(record));
   await step("World keeps its World and Journal nodes", async () => {
@@ -1326,7 +1352,7 @@ async function verify(record, { copied }) {
   await step("the Superseded section, ended claim and episodes survive the launch", verifyEndedSupply);
   if (!copied) {
     await step("the asset keeps its reason and Since this read feed", () => verifySinceRead({ seed: false }));
-    await step("the restarted app keeps the Track daily program, run and allowance", () => verifyDailyProgram(record.folderLoupistId, record.daily));
+    await step("the restarted app keeps the Track daily program and exhausted allowance", () => verifyDailyProgram(record.folderLoupistId, record.daily));
     if (record.learning) await step("the learning program, its run and its Undo survive restart", () => verifyLearningAfterRestart(record.folderLoupistId, record.learning));
   }
   await step(copied ? "the copied folder keeps the typed asset's reason; its follow stays with the original app" : "the typed asset is listed by name in its own Loupist only and its page keeps the reason",
