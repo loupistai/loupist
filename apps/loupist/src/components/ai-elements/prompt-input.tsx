@@ -45,23 +45,15 @@ import {
 
 const t = i18n.getFixedT(null, "chat");
 
-// ============================================================================
-// Helpers
-// ============================================================================
-
 /**
  * The file's bytes as a data: URL. The app's Content-Security-Policy allows `data:` images and no
  * `blob:` source, so an object URL could neither preview an image nor be fetched back on send
  * (docs/runtime/permissions.md#renderer-content-security-policy).
  */
 const readFileDataUrl = (blob: Blob): Promise<string | null> => {
-    // FileReader uses callback-based API, wrapping in Promise is necessary
-    // oxlint-disable-next-line eslint-plugin-promise(avoid-new)
     return new Promise((resolve) => {
       const reader = new FileReader();
-      // oxlint-disable-next-line eslint-plugin-unicorn(prefer-add-event-listener)
       reader.onload = () => resolve(typeof reader.result === "string" ? reader.result : null);
-      // oxlint-disable-next-line eslint-plugin-unicorn(prefer-add-event-listener)
       reader.onerror = () => resolve(null);
       reader.onabort = () => resolve(null);
       reader.readAsDataURL(blob);
@@ -128,10 +120,6 @@ export interface AttachmentsContext {
   openFileDialog: () => void;
 }
 
-// ============================================================================
-// Component Context & Hooks
-// ============================================================================
-
 const LocalAttachmentsContext = createContext<AttachmentsContext | null>(null);
 
 export const usePromptInputAttachments = () => {
@@ -175,19 +163,24 @@ export interface PromptInputMessage<TSnapshot = undefined> {
   snapshot?: TSnapshot;
 }
 
-export type PromptAttachmentDraft = { files: AttachedFile[]; onFilesChanged?: (files: AttachedFile[]) => void };
+export type PromptAttachmentDraft = {
+  files: AttachedFile[];
+  onFilesChanged?: (files: AttachedFile[]) => void;
+  /** Follows draft adoption and outlives this input, so a late receipt writes the current thread. */
+  filesOwner?: {
+    identity: { loupist_id: string; thread_id: string };
+    write: (files: AttachedFile[]) => void;
+  };
+};
 
 export type PromptInputProps<TSnapshot = undefined> = Omit<
   HTMLAttributes<HTMLFormElement>,
   "onSubmit" | "onError"
 > & {
-  // e.g., "image/*" or leave undefined for any
   attachmentDraft?: PromptAttachmentDraft;
   accept?: string;
   multiple?: boolean;
-  // Minimal constraints
   maxFiles?: number;
-  // bytes
   maxFileSize?: number;
   validateFile?: (file: File) => string | undefined;
   onError?: (err: {
@@ -425,6 +418,9 @@ export const PromptInput = <TSnapshot = undefined,>({
         // or did not fit already said so, and the message stays for the user to send again.
         if (!(await settleReads())) return;
         const files = filesRef.current;
+        // Captured for this submit. The owner's key follows adoption after this input unmounts.
+        const owningDraft = attachmentDraft;
+        const writeOwnedFiles = owningDraft?.filesOwner?.write ?? owningDraft?.onFilesChanged;
         // Each file was read into a data: URL when it was added (or restored as one with the draft).
         const submitted: FileUIPart[] = files.map(({ id: _id, ...item }) => {
           if (!item.url.startsWith("data:")) throw new Error(t("promptInput.couldNotReadAnAttachedFileRemoveItAnd"));
@@ -432,9 +428,21 @@ export const PromptInput = <TSnapshot = undefined,>({
         });
         const accepted = await onSubmit({ files: submitted, text, snapshot }, event);
         if (accepted !== false) {
-          // Preserve any files added while this snapshot was being submitted.
-          files.forEach((file) => remove(file.id));
-          if (new FormData(form).get("message") === text) form.reset();
+          // A text-only send removes nothing. Replacing the array or writing [] would
+          // discard a saved attachment whose read is still in flight.
+          const submittedIds = new Set(files.map((file) => file.id));
+          if (files.length > 0 && owningDraft && writeOwnedFiles) {
+            if (owningDraft.files.some((file) => submittedIds.has(file.id))) {
+              const remaining = owningDraft.files.filter((file) => !submittedIds.has(file.id));
+              owningDraft.files = remaining;
+              writeOwnedFiles(remaining);
+              filesRef.current = remaining;
+              if (mountedRef.current) setFiles(remaining);
+            }
+          } else if (files.length > 0) {
+            files.forEach((file) => remove(file.id));
+          }
+          if (mountedRef.current && new FormData(form).get("message") === text) form.reset();
         }
       } catch {
         if (mountedRef.current) onError?.({
@@ -446,7 +454,7 @@ export const PromptInput = <TSnapshot = undefined,>({
         if (mountedRef.current) setIsSubmitting(false);
       }
     },
-    [captureSnapshot, onSubmit, onError, remove, settleReads]
+    [attachmentDraft, captureSnapshot, onSubmit, onError, remove, settleReads]
   );
 
   return (
@@ -500,14 +508,12 @@ export const PromptInputTextarea = ({
 
   const handleKeyDown: KeyboardEventHandler<HTMLTextAreaElement> = useCallback(
     (e) => {
-      // Call the external onKeyDown handler first
       if (attachments.isSubmitting) {
         if (e.key === "Enter" && !e.shiftKey && !isComposing && !e.nativeEvent.isComposing) e.preventDefault();
         return;
       }
       onKeyDown?.(e);
 
-      // If the external handler prevented default, don't run internal logic
       if (e.defaultPrevented) {
         return;
       }
@@ -521,7 +527,6 @@ export const PromptInputTextarea = ({
         }
         e.preventDefault();
 
-        // Check if the submit button is disabled before submitting
         const { form } = e.currentTarget;
         const submitButton = form?.querySelector(
           'button[type="submit"]'
@@ -533,7 +538,6 @@ export const PromptInputTextarea = ({
         form?.requestSubmit();
       }
 
-      // Remove last attachment when Backspace is pressed and textarea is empty
       if (
         e.key === "Backspace" &&
         e.currentTarget.value === "" &&
@@ -715,7 +719,4 @@ export const PromptInputActionMenuItem = ({
 }: PromptInputActionMenuItemProps) => (
   <DropdownMenuItem className={cn(className)} {...props} />
 );
-
-// Note: Actions that perform side-effects (like opening a file dialog)
-// are provided in opt-in modules (e.g., prompt-input-attachments).
 

@@ -1,5 +1,7 @@
 # Changelog
 
+## 0.1.10 - Unreleased
+
 ## 0.1.9 - 2026-11-29
 
 **Memory upgrade.** Loupist 0.1.9 upgrades Memory storage to Knowledge 13 and saves a backup beside each database before upgrading it. Loupist 0.1.8 cannot open a profile that 0.1.9 has opened.

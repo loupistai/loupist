@@ -18,6 +18,7 @@ import json
 import os
 from pathlib import Path
 import platform
+import re
 import runpy
 import shutil
 import signal
@@ -167,10 +168,86 @@ def embed_assets_step(name, flag):
 # This filter keeps the longer sandbox tests in the eval leg. Tests in other
 # modules share the same test-side lock when running in the same process.
 PYTHON_SANDBOX_TESTS = ("python_run::tests::",)
+MACOS_HEAVY_TESTS = (
+    "commands::knowledge::as_of_oracle::",
+    "commands::knowledge::save_order_oracle::",
+)
+ALL_TARGET_TESTS = "test --locked --all-targets"
 
 
-def rust_plan(install=False):
-    skipped = " ".join(f"--skip {name}" for name in PYTHON_SANDBOX_TESTS)
+def test_filters(partition=None):
+    filters = list(MACOS_HEAVY_TESTS) if partition == "heavy" else []
+    excluded = PYTHON_SANDBOX_TESTS
+    if partition == "complement":
+        excluded += MACOS_HEAVY_TESTS
+    for prefix in excluded:
+        filters.extend(("--skip", prefix))
+    return filters
+
+
+def libtest_catalog(output):
+    target = None
+    catalog = set()
+    for line in output.splitlines():
+        if re.fullmatch(
+            r"\s*Running (?:unittests |tests/|benches/|examples/).+ \(.+\)", line
+        ):
+            target = line.strip()
+        if line.endswith((": test", ": benchmark")):
+            entry = (target, line.rsplit(": ", 1)[0])
+            if target is None or entry in catalog:
+                raise ValueError(f"unbound or duplicate test registration: {entry}")
+            catalog.add(entry)
+    return catalog
+
+
+def verify_macos_test_catalog():
+    catalogs = []
+    for filters in (
+        [],
+        test_filters(),
+        test_filters("heavy"),
+        test_filters("complement"),
+    ):
+        result = subprocess.run(
+            [
+                *cargo(f"{ALL_TARGET_TESTS} --color never --"),
+                "--list",
+                "--format=terse",
+                *filters,
+            ],
+            check=True,
+            cwd=APP,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            text=True,
+        )
+        catalogs.append(libtest_catalog(result.stdout))
+    verify_test_partition(*catalogs)
+    print(
+        "Rust test catalog counts (all, default, heavy, complement):",
+        ", ".join(str(len(catalog)) for catalog in catalogs),
+    )
+
+
+def verify_test_partition(all_tests, default, heavy, complement):
+    sandbox = {
+        entry for entry in all_tests if entry[1].startswith(PYTHON_SANDBOX_TESTS)
+    }
+    if not sandbox or default != all_tests - sandbox:
+        raise ValueError("Rust default catalog does not match the sandbox exclusion")
+    if (
+        not heavy
+        or not complement
+        or heavy & complement
+        or heavy | complement != default
+    ):
+        raise ValueError(
+            "macOS Rust test shards must be nonempty, disjoint and exhaustive"
+        )
+
+
+def rust_plan(install=False, partition=None):
     eval_lib = "test --locked --features eval-harness --lib"
     steps = [
         embed_assets_step("embed-assets-verify", "--verify"),
@@ -183,7 +260,8 @@ def rust_plan(install=False):
                 "clippy --locked --all-targets --no-default-features --features e2e -- -D warnings"
             ),
         ),
-        step("tests", cargo(f"test --locked --all-targets -- {skipped}")),
+        step("tests-build", cargo(f"{ALL_TARGET_TESTS} --no-run")),
+        step("tests", [*cargo(f"{ALL_TARGET_TESTS} --"), *test_filters(partition)]),
         # A cold build and the macOS eval suite each need their own step timeout.
         step("headless-eval-build", cargo(f"{eval_lib} --no-run")),
         step("headless-eval-contracts", cargo(f"{eval_lib} eval_harness::")),
@@ -193,6 +271,22 @@ def rust_plan(install=False):
         ),
         python_runtime_step("python-runtime-verify", "--verify"),
     ]
+    if partition:
+        test_index = next(
+            index for index, item in enumerate(steps) if item["name"] == "tests"
+        )
+        steps.insert(
+            test_index,
+            step(
+                "tests-catalog",
+                [
+                    sys.executable,
+                    "-c",
+                    "from check_runner import verify_macos_test_catalog; verify_macos_test_catalog()",
+                ],
+                APP / "scripts",
+            ),
+        )
     if install:
         steps.insert(0, python_runtime_step("install-python-runtime", "--ensure"))
         steps.insert(1, embed_assets_step("install-embed-assets", "--ensure"))
@@ -753,6 +847,11 @@ def main(argv=None):
         "--shard",
         help="run one Vitest shard, such as 1/2, in the renderer-tests step",
     )
+    parser.add_argument(
+        "--rust-test-partition",
+        choices=("heavy", "complement"),
+        help="select a macOS CI partition of the all-target Rust tests",
+    )
     parser.add_argument("--output", type=Path, default=APP / "output/checks")
     args = parser.parse_args(argv)
     if os.name != "posix":
@@ -763,12 +862,23 @@ def main(argv=None):
         parser.error("git is required for source evidence")
     if args.affected and args.scope != "all":
         parser.error("--affected narrows the all scope; drop the named scope")
+    if args.rust_test_partition and (
+        args.scope != "rust"
+        or sys.platform != "darwin"
+        or os.environ.get("GITHUB_ACTIONS") != "true"
+        or args.setup_only
+    ):
+        parser.error(
+            "--rust-test-partition requires the macOS GitHub Actions Rust scope"
+        )
     install = args.install or args.setup_only
     if args.affected:
         scopes = [REPOSITORY, *affected_scopes(args.base)]
     else:
         scopes = list(SCOPES) if args.scope == "all" else [args.scope]
     plans = {scope: plan(scope, install) for scope in scopes}
+    if args.rust_test_partition:
+        plans["rust"] = rust_plan(install, args.rust_test_partition)
     if args.affected and install and "rust" in scopes:
         # Rust host tests run the locked Node and OpenBB installs, as CI's legs do.
         for needed in ("web", "python"):

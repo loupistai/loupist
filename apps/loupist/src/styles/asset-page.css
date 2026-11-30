@@ -17,8 +17,7 @@
 .asset-page-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 0 var(--gg-space-2); margin: 2px 0 0; color: var(--gg-color-text-tertiary); font-size: var(--gg-text-control); line-height: var(--gg-leading-control); }
 .asset-page-meta [data-slot="button"] { height: var(--gg-size-control-xs); padding: 0 var(--gg-space-2); color: inherit; font-size: inherit; }
 /* The class menu and Follow keep their hit area but sit at the same gap as the other meta items. */
-.asset-page-meta .asset-class-trigger, .asset-page-meta .asset-meta-action { margin-inline: calc(-1 * var(--gg-space-2)); }
-.asset-page-meta .asset-class-trigger { gap: var(--gg-space-1); }
+.asset-page-meta .asset-meta-action { margin-inline: calc(-1 * var(--gg-space-2)); }
 .asset-page-actions { display: flex; flex-wrap: wrap; align-items: center; gap: var(--gg-space-2); margin-inline-start: auto; }
 .asset-page-actions > span { display: inline-flex; }
 .asset-page-actions [data-slot="button"] { height: var(--gg-size-control-lg); padding-inline: var(--gg-space-3); border-radius: var(--gg-radius-md); font-size: var(--gg-text-control); font-weight: var(--gg-weight-semibold); }
@@ -171,11 +170,6 @@
 .asset-page-header + .asset-page-error { margin-top: var(--gg-space-6); }
 .asset-page-error p { margin: 0; }
 .asset-page-notice { margin: var(--gg-space-8) 0 0; color: var(--gg-color-text-tertiary); font-size: var(--gg-text-caption); text-align: center; }
-
-.asset-hold { display: grid; gap: var(--gg-space-2); max-width: var(--gg-size-reading-column); margin: var(--gg-space-4) 0 0; padding: var(--gg-space-3) var(--gg-space-4); border: 1px solid var(--gg-color-warning); border-radius: var(--gg-radius-lg); background: var(--gg-color-warning-soft); }
-.asset-hold p { margin: 0; font-size: var(--gg-text-body); line-height: var(--gg-leading-body); }
-.asset-details[data-slot="sheet-content"] { width: min(100%, calc(var(--gg-size-dialog-md) - var(--gg-space-8) * 2)); max-width: none; }
-.asset-details [data-slot="sheet-title"] { padding-inline-end: var(--gg-space-7); }
 
 /* A saved link the host could not place: what it named, today's candidates, an explicit Open each. */
 .asset-unresolved { max-width: var(--gg-size-reading-column); margin-top: var(--gg-space-6); }

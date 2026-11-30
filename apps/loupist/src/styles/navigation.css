@@ -135,6 +135,7 @@ button.needs-attention-more:hover { color: var(--gg-color-text-primary); }
 [data-collapsible="icon"] .loupist-chat-button > .thread-running { width: var(--gg-space-2); height: var(--gg-space-2); stroke-width: 3; }
 /* The rail keeps the unread count as a dot inside the button's rounded corner, so the icon stays centred and whole. */
 [data-collapsible="icon"] .loupist-chat-button .shell-unread { position: absolute; top: 4px; right: 4px; width: 6px; min-width: 6px; height: 6px; padding: 0; margin: 0; overflow: hidden; color: transparent; }
+[data-collapsible="icon"] #main-tab-settings > .shell-update-dot { display: block; position: absolute; top: var(--gg-space-1); right: var(--gg-space-1); width: 6px; height: 6px; margin: 0; }
 [data-collapsible="icon"] .needs-attention { display: none; }
 
 /*

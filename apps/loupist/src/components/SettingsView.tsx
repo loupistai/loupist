@@ -151,7 +151,7 @@ function SettingsPage({
         {section === "notifications" ? <NotificationsSettings bridge={bridge} /> : null}
 
         {section === "updates" ? (
-          <UpdateSettingsCard status={update.status} phase={update.phase} error={update.error} onCheck={update.checkForUpdates} onInstall={update.installUpdate} />
+          <UpdateSettingsCard status={update.status} phase={update.phase} error={update.error} onCheck={update.checkForUpdates} onInstall={update.installUpdate} onOpenExternalUrl={(url) => bridge.openExternalUrl(url)} />
         ) : null}
 
       </div>

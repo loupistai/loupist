@@ -1,5 +1,6 @@
+import type { DraftAttachment } from "../../contracts/workspace";
 import { headerAction } from "../renderApp";
-import { render, screen, waitFor, within } from "@testing-library/react";
+import { act, render, screen, waitFor, within } from "@testing-library/react";
 import { App } from "../../App";
 import { MockLoupistBridge } from "../../bridge/mockBridge";
 import { mockAssetId } from "../../bridge/mock/assets";
@@ -86,5 +87,168 @@ describe("Loupist · New Chat", () => {
     expect(composer()).toHaveValue("Keep this question");
     await user.type(composer(), " /");
     expect(screen.queryByRole("option", { name: "Manage skills and connections" })).toBeNull();
+  });
+
+  it("keeps a stored attachment when its read finishes after the first send creates the chat", async () => {
+    const user = userEvent.setup();
+    const bridge = new MockLoupistBridge({ delay_ms: 0 });
+    const empty = { loupist_id: "loupist-quality", thread_id: "__empty-chat__" };
+    await bridge.chatDraftFilesWrite(empty, [{ id: "stored-file", filename: "stored.txt", mediaType: "text/plain", url: "data:text/plain;base64,aGk=" }]);
+    const nativeRead = bridge.chatDraftFilesRead.bind(bridge);
+    let release!: () => void;
+    let markStarted!: () => void;
+    const releaseRead = new Promise<void>((resolve) => { release = resolve; });
+    const started = new Promise<void>((resolve) => { markStarted = resolve; });
+    vi.spyOn(bridge, "chatDraftFilesRead").mockImplementation(async (identity) => {
+      if (identity.thread_id !== empty.thread_id) return nativeRead(identity);
+      const files = await nativeRead(identity);
+      markStarted();
+      await releaseRead;
+      return files;
+    });
+    const outgoing = vi.spyOn(bridge, "chatSend");
+    await openApp(bridge);
+    await user.click(newChatButton());
+    await started;
+    await user.type(composer(), "Text before the restored files load");
+    await user.click(screen.getByRole("button", { name: "Send" }));
+    await waitFor(() => expect(outgoing).toHaveBeenCalledOnce());
+    expect(outgoing.mock.calls[0]?.[0].attachments ?? []).toHaveLength(0);
+    const saved = { ...empty, thread_id: outgoing.mock.calls[0]![0].thread_id };
+    await act(async () => { release(); });
+    await waitFor(async () => expect(await nativeRead(empty)).toEqual([]));
+    expect((await nativeRead(saved)).map((file) => file.filename)).toEqual(["stored.txt"]);
+    expect(screen.getByRole("button", { name: "Remove stored.txt" })).toBeVisible();
+  });
+
+  it("moves a newer attachment despite an earlier failed empty-draft read", async () => {
+    const user = userEvent.setup();
+    const bridge = new MockLoupistBridge({ delay_ms: 0 });
+    const empty = { loupist_id: "loupist-quality", thread_id: "__empty-chat__" };
+    const nativeRead = bridge.chatDraftFilesRead.bind(bridge);
+    let failed = false;
+    let markSeen!: () => void;
+    const seenRead = new Promise<void>((resolve) => { markSeen = resolve; });
+    vi.spyOn(bridge, "chatDraftFilesRead").mockImplementation(async (identity) => {
+      if (identity.thread_id !== empty.thread_id || failed) return nativeRead(identity);
+      failed = true;
+      markSeen();
+      throw new Error("temporary source read failure");
+    });
+    let releaseCreate!: () => void;
+    const gateCreate = new Promise<void>((resolve) => { releaseCreate = resolve; });
+    const nativeCreate = bridge.chatCreate.bind(bridge);
+    const create = vi.spyOn(bridge, "chatCreate").mockImplementationOnce(async (request) => {
+      await gateCreate;
+      return nativeCreate(request);
+    });
+    const outgoing = vi.spyOn(bridge, "chatSend");
+    await openApp(bridge);
+    await user.click(newChatButton());
+    await seenRead;
+    await user.type(composer(), "Create the thread");
+    await user.click(screen.getByRole("button", { name: "Send" }));
+    await waitFor(() => expect(create).toHaveBeenCalledOnce());
+    await user.upload(screen.getByLabelText("Upload files"), new File(["data"], "next-turn.txt", { type: "text/plain" }));
+    await screen.findByRole("button", { name: "Remove next-turn.txt" });
+    await waitFor(async () => expect((await nativeRead(empty)).map((file) => file.filename)).toEqual(["next-turn.txt"]));
+    await act(async () => { releaseCreate(); });
+    await waitFor(() => expect(outgoing).toHaveBeenCalledOnce());
+    const saved = { ...empty, thread_id: outgoing.mock.calls[0]![0].thread_id };
+    expect(outgoing.mock.calls[0]?.[0].attachments ?? []).toHaveLength(0);
+    expect(screen.getByRole("button", { name: "Remove next-turn.txt" })).toBeVisible();
+    expect({
+      saved: (await nativeRead(saved)).map((file) => file.filename),
+      empty: (await nativeRead(empty)).map((file) => file.filename),
+    }).toEqual({ saved: ["next-turn.txt"], empty: [] });
+  });
+
+  it("recovers a pre-existing attachment on promotion after a single source read failure", async () => {
+    const user = userEvent.setup();
+    const bridge = new MockLoupistBridge({ delay_ms: 0 });
+    const empty = { loupist_id: "loupist-quality", thread_id: "__empty-chat__" };
+    const stored = { id: "restored", filename: "stored.txt", mediaType: "text/plain", url: "data:text/plain;base64,aGk=" };
+    await bridge.chatDraftFilesWrite(empty, [stored]);
+    const nativeRead = bridge.chatDraftFilesRead.bind(bridge);
+    let failed = false;
+    const read = vi.spyOn(bridge, "chatDraftFilesRead").mockImplementation(async (identity) => {
+      if (identity.thread_id === empty.thread_id && !failed) {
+        failed = true;
+        throw new Error("one transient source read failure");
+      }
+      return nativeRead(identity);
+    });
+    const outgoing = vi.spyOn(bridge, "chatSend");
+    await openApp(bridge);
+    await user.click(newChatButton());
+    await waitFor(() => expect(failed).toBe(true));
+    await user.type(composer(), "First text only");
+    await user.click(screen.getByRole("button", { name: "Send" }));
+    await waitFor(() => expect(outgoing).toHaveBeenCalledOnce());
+    const saved = { ...empty, thread_id: outgoing.mock.calls[0]![0].thread_id };
+    expect(outgoing.mock.calls[0]?.[0].attachments ?? []).toEqual([]);
+    await waitFor(() => expect(read.mock.calls.some(([identity]) => identity.thread_id === saved.thread_id)).toBe(true));
+    const visibleInSaved = Boolean(screen.queryByRole("button", { name: "Remove stored.txt" }));
+    await user.click(newChatButton());
+    await waitFor(() => expect(read.mock.calls.filter(([identity]) => identity.thread_id === empty.thread_id).length).toBeGreaterThanOrEqual(2));
+    await act(async () => {});
+    expect({
+      saved: (await nativeRead(saved)).map((file) => file.filename),
+      empty: (await nativeRead(empty)).map((file) => file.filename),
+      visibleInSaved,
+      visibleOnFresh: Boolean(screen.queryByRole("button", { name: "Remove stored.txt" })),
+    }).toEqual({ saved: ["stored.txt"], empty: [], visibleInSaved: true, visibleOnFresh: false });
+  });
+
+  it.each(["successful retry", "failed retry"])("keeps later edits with the correct chat and the fresh chat empty after a %s", async (mode) => {
+    const user = userEvent.setup();
+    const bridge = new MockLoupistBridge({ delay_ms: 0 });
+    const empty = { loupist_id: "loupist-quality", thread_id: "__empty-chat__" };
+    const stored = { id: "restored", filename: "original.txt", mediaType: "text/plain", url: "data:text/plain;base64,aGk=" };
+    await bridge.chatDraftFilesWrite(empty, [stored]);
+    const nativeRead = bridge.chatDraftFilesRead.bind(bridge);
+    let releaseRetry!: (files: DraftAttachment[]) => void;
+    let rejectRetry!: (reason: unknown) => void;
+    const retry = new Promise<DraftAttachment[]>((resolve, reject) => { releaseRetry = resolve; rejectRetry = reject; });
+    let emptyReads = 0;
+    const read = vi.spyOn(bridge, "chatDraftFilesRead").mockImplementation(async (identity) => {
+      if (identity.thread_id === empty.thread_id) {
+        emptyReads += 1;
+        if (emptyReads === 1) throw new Error("first read failed");
+        if (emptyReads === 2) return retry;
+      }
+      return nativeRead(identity);
+    });
+    const outgoing = vi.spyOn(bridge, "chatSend");
+    await openApp(bridge);
+    await user.click(newChatButton());
+    await waitFor(() => expect(emptyReads).toBe(1));
+    await user.type(composer(), "First text only");
+    await user.click(screen.getByRole("button", { name: "Send" }));
+    await waitFor(() => expect(outgoing).toHaveBeenCalledOnce());
+    await waitFor(() => expect(emptyReads).toBe(2));
+    const saved = { ...empty, thread_id: outgoing.mock.calls[0]![0].thread_id };
+    await user.upload(screen.getByLabelText("Upload files"), new File(["new"], "new.txt", { type: "text/plain" }));
+    await screen.findByRole("button", { name: "Remove new.txt" });
+    await act(async () => {
+      if (mode === "successful retry") releaseRetry([stored]);
+      else rejectRetry(new Error("second read failed"));
+    });
+    await waitFor(async () => expect((await nativeRead(saved)).map((file) => file.filename)).toEqual(["new.txt"]));
+    const warned = Boolean(screen.queryByText("Could not save draft attachments on this Mac."));
+    await user.click(newChatButton());
+    await waitFor(() => expect(read.mock.calls.filter(([identity]) => identity.thread_id === empty.thread_id).length).toBeGreaterThanOrEqual(3));
+    await act(async () => {});
+    const tray = Boolean(screen.queryByRole("button", { name: "Remove original.txt" }));
+    const persistedEmpty = (await nativeRead(empty)).map((file) => file.filename);
+    const persistedSaved = (await nativeRead(saved)).map((file) => file.filename);
+    await user.type(composer(), "Ask an unrelated question");
+    await user.click(screen.getByRole("button", { name: "Send" }));
+    await waitFor(() => expect(outgoing).toHaveBeenCalledTimes(2));
+    const attachedToDifferentChat = outgoing.mock.calls[1]![0].attachments?.map((file) => file.filename) ?? [];
+    expect(outgoing.mock.calls[1]![0].thread_id).not.toBe(saved.thread_id);
+    expect({ warned, freshFile: tray, empty: persistedEmpty, saved: persistedSaved, attachedToDifferentChat }).toEqual({
+      warned: false, freshFile: false, empty: [], saved: ["new.txt"], attachedToDifferentChat: [],
+    });
   });
 });

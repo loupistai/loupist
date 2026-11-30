@@ -12,7 +12,7 @@ on:
         type: boolean
         default: true
       run_full_ci:
-        description: Also repeat full source and native CI during a dry run
+        description: Repeat full source and native CI even when reusable evidence exists
         type: boolean
         default: false
 
@@ -36,6 +36,8 @@ jobs:
     outputs:
       dry_run: ${{ steps.identity.outputs.dry_run }}
       release_tag: ${{ steps.identity.outputs.release_tag }}
+      repeat_full: ${{ steps.coverage.outputs.repeat_full }}
+      full_main_verified: ${{ steps.coverage.outputs.full_main_verified }}
       signing_mode: ${{ steps.profile.outputs.signing_mode }}
       channel: ${{ steps.profile.outputs.channel }}
       certificate_sha1: ${{ steps.profile.outputs.certificate_sha1 }}
@@ -130,39 +132,22 @@ jobs:
           [[ "$MACOS_BUNDLE_VERSION" =~ ^[1-9][0-9]*$ ]]
           echo "value=$MACOS_BUNDLE_VERSION" >> "$GITHUB_OUTPUT"
 
-      - name: Require exact source commit to have passed protected CI
-        if: steps.identity.outputs.dry_run != 'true'
+      - id: coverage
+        name: Require protected-main provenance and decide full CI reuse
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
+          DRY_RUN: ${{ steps.identity.outputs.dry_run }}
+          FORCE_FULL: ${{ github.event_name == 'workflow_dispatch' && inputs.run_full_ci }}
+          SOURCE_COMMIT: ${{ steps.identity.outputs.source_commit }}
         run: |
           set -euo pipefail
-          SOURCE_COMMIT="$(git rev-parse HEAD)"
-          git fetch --no-tags origin main
-          git merge-base --is-ancestor "$SOURCE_COMMIT" origin/main
-          gh api --paginate \
-            --header "Accept: application/vnd.github+json" \
-            --header "X-GitHub-Api-Version: 2022-11-28" \
-            "/repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs?head_sha=$SOURCE_COMMIT&status=completed&per_page=100" \
-            --jq '.workflow_runs[] | [.id, .path, .head_sha, .status, .conclusion, .head_repository.full_name, .repository.full_name, .event, .head_branch] | @tsv' \
-            > "$RUNNER_TEMP/ci-runs.tsv"
-          VERIFIED_RUN_ID="$(
-            awk -F '\t' -v sha="$SOURCE_COMMIT" -v repository="$GITHUB_REPOSITORY" '
-              $2 == ".github/workflows/ci.yml" &&
-              $3 == sha &&
-              $4 == "completed" &&
-              $5 == "success" &&
-              $6 == repository &&
-              $7 == repository &&
-              $8 == "push" &&
-              $9 == "main" { print $1; exit }
-            ' "$RUNNER_TEMP/ci-runs.tsv"
-          )"
-          test -n "$VERIFIED_RUN_ID" || {
-            echo "release source commit has no successful exact-SHA ci.yml run" >&2
-            exit 1
-          }
-          echo "verified exact-source CI run $VERIFIED_RUN_ID"
+          if [[ "$DRY_RUN" != true ]]; then
+            git fetch --no-tags origin main
+            git merge-base --is-ancestor "$SOURCE_COMMIT" origin/main
+          fi
+          python3 apps/loupist/scripts/release_ci_proof.py \
+            --sha "$SOURCE_COMMIT" --dry-run "$DRY_RUN" --force "$FORCE_FULL" >> "$GITHUB_OUTPUT"
 
       - name: Require ordered candidates and recorded burned tags
         if: steps.identity.outputs.dry_run != 'true' && steps.identity.outputs.prerelease == 'true'
@@ -228,7 +213,7 @@ jobs:
 
   full-ci:
     name: Full release validation
-    if: needs.validate.outputs.dry_run != 'true' || inputs.run_full_ci
+    if: needs.validate.outputs.repeat_full == 'true'
     needs: validate
     uses: ./.github/workflows/ci.yml
     with:
@@ -238,7 +223,13 @@ jobs:
     timeout-minutes: 240
     name: macOS arm64 release build
     needs: [validate, full-ci]
-    if: always() && needs.validate.result == 'success' && (needs.full-ci.result == 'success' || (needs.validate.outputs.dry_run == 'true' && needs.full-ci.result == 'skipped'))
+    if: >-
+      !cancelled() && needs.validate.result == 'success' &&
+      (needs.validate.outputs.dry_run == 'true' || needs.validate.outputs.dry_run == 'false') &&
+      (needs.validate.outputs.full_main_verified == 'true' || needs.validate.outputs.full_main_verified == 'false') &&
+      ((needs.validate.outputs.repeat_full == 'true' && needs.full-ci.result == 'success') ||
+       (needs.validate.outputs.repeat_full == 'false' && needs.full-ci.result == 'skipped' &&
+        (needs.validate.outputs.dry_run == 'true' || needs.validate.outputs.full_main_verified == 'true')))
     runs-on: macos-15
     environment: ${{ needs.validate.outputs.dry_run == 'true' && 'release-dry-run' || 'release' }}
     env:
@@ -695,5 +686,18 @@ jobs:
             test "$(gh release view "${{ needs.validate.outputs.release_tag }}" --json isDraft,isPrerelease --jq '[.isDraft, .isPrerelease] | @tsv')" = $'false\ttrue'
             apps/loupist/scripts/verify-published-release.sh "${{ needs.validate.outputs.release_tag }}"
           else
-            test "$(gh release view "${{ needs.validate.outputs.release_tag }}" --json isDraft --jq .isDraft)" = true
+            gh api --paginate --slurp "/repos/$GITHUB_REPOSITORY/releases?per_page=100" \
+              > "$RUNNER_TEMP/staged-releases.json"
+            STAGED_RELEASE_ID="$(jq -er --arg tag "$GITHUB_REF_NAME" '
+              flatten | map(select(.tag_name == $tag)) |
+              select(length == 1) | .[0] |
+              select(.draft == true and .prerelease == false and .published_at == null) | .id
+            ' "$RUNNER_TEMP/staged-releases.json")"
+            [[ "$STAGED_RELEASE_ID" =~ ^[1-9][0-9]*$ ]]
+            {
+              echo "Staged stable draft $GITHUB_REF_NAME"
+              echo
+              printf -- '- `release_run_id` · %s\n' "$GITHUB_RUN_ID"
+              printf -- '- `candidate_release_id` · %s\n' "$STAGED_RELEASE_ID"
+            } >> "$GITHUB_STEP_SUMMARY"
           fi

@@ -17,7 +17,8 @@ The release workflow also runs `apps/loupist/scripts/check-market-calendar.mjs`:
 tag is refused while `market-calendar.json` lacks the current year for an exchange.
 Add each exchange's holidays only from its own published calendar.
 
-Release, qualification, and promotion each use a non-cancelling serialized queue.
+Release builds and stable publication each use a separate global, non-cancelling
+queue. Qualification is queued per candidate.
 `GITHUB_RUN_NUMBER` is a lower bound for the macOS `CFBundleVersion`, and the
 release workflow takes the larger of that number and one more than the highest
 `RELEASE-METADATA.json` counter among up to 1,000 releases its read-only token
@@ -47,9 +48,10 @@ read-only check with `apps/loupist/scripts/verify-published-release.sh TAG`.
    a signed and notarized build of this version before the stable draft exists.
    Run product acceptance on the draft as the first install and run of that build.
    See [Candidate update qualification](#candidate-update-qualification).
-4. Promote the qualified stable draft with `promote-release.yml`. Approve
-   promotion in the `stable-release` environment. Promotion publishes the
-   verified draft as Latest using its existing files.
+4. Review the qualification receipt in the same run and approve the
+   `stable-release` job. Promotion publishes the verified draft as Latest using
+   its existing files. This is the third normal approval, after signing and
+   draft staging.
 
 ## Signing modes and rehearsal
 
@@ -107,8 +109,10 @@ nothing. Metadata mode `dry-run-ephemeral` is accepted only with the explicit
 `verify-release-assets.py --allow-dry-run` flag and cannot be qualified/promoted.
 Tag identity, RC sequencing, changelog and exact-commit CI gates are skipped only
 for rehearsal. Version consistency, market calendar, resource/configuration checks
-and build-number allocation still run. A normal tag run repeats full CI; rehearsal
-does so only when requested. A dry run must be green before the first tag, and
+and build-number allocation still run. Real releases reuse successful full
+coverage certified by the exact protected-main CI attempt. Scoped or older green
+runs without that evidence trigger full same-commit CI. A dispatch can force full
+CI with `run_full_ci=true`. Rehearsal repeats CI only when requested. A dry run must be green before the first tag, and
 after workflow, staging or Tauri configuration changes.
 
 For a tag whose push started nothing, dispatch the existing tag explicitly:
@@ -205,13 +209,24 @@ developer's daily-use machine or on a production network.
    [Storage and downgrades](#storage-and-downgrades)). An unsupported older
    database must still be present and unchanged. Capture durable,
    credential-free HTTPS evidence for the macOS candidate.
-6. Dispatch `release-qualification.yml` from the draft's `vX.Y.Z` tag with that
-   tag as `candidate_tag`, the installed `predecessor_tag`, the macOS
-   update-evidence URL, product-acceptance URL, candidate-set digest,
-   `update_check`, `product_acceptance`, and `unperformed_checks`. Approve the
-   `release-qualification` environment. Its receipt seals the exact tested
-   asset set. Use its successful run ID to dispatch `promote-release.yml` from
-   that same tag.
+6. Copy `release_run_id` and `candidate_release_id` from the publish job summary
+   on the successful Loupist Release run that staged the draft. Dispatch
+   `release-qualification.yml` from the draft tag with those IDs, the installed
+   predecessor, and the macOS evidence, digest, methods and disclosure. macOS
+   preflight uses the assembled artifact retained by that staging run. Review
+   its same-attempt receipt in the summary before approving `stable-release`.
+7. After the 14-day assembled artifact expires, the workflow offers the
+   protected recovery job. Approve `release-qualification` to let its Ubuntu job
+   verify and transfer the live draft to macOS. The final approval still rechecks
+   the live draft. A failed artifact or attestation check stops the workflow.
+   If a failed-job retry would reuse a receipt or recovery download from an
+   earlier attempt, rerun all jobs or dispatch the same immutable tag again.
+
+Before merging the workflow migration, finish any already-staged draft using
+its original tag's qualification and separate promotion workflows. Use the
+successful qualification run ID when dispatching `promote-release.yml` from
+that tag. GitHub requires the dispatch workflow to be present on the default
+branch. [Workflow dispatch](https://docs.github.com/en/actions/reference/workflows-and-actions/workflow-syntax#onworkflow_dispatch)
 
 Qualification schema 2 records the channel and signing mode, method and result
 (`passed` or `not_performed`) for each check, evidence URLs, the sealed candidate
@@ -239,9 +254,9 @@ For Beta promotion the current draft title must end in `(Beta)` and its body mus
 contain the whole explanation line, allowing whitespace normalization and the
 `- Not checked:` presentation prefix; a substring does not qualify. RC notes say
 they are unqualified candidates and contain no acceptance placeholders.
-Edit the stable draft notes before qualification and
-promotion. Neither workflow replaces the candidate bytes. Their first end-to-end
-execution requires a real draft and cannot be established by the build rehearsal.
+Edit the stable draft notes before qualification and promotion. The promotion
+job publishes the existing candidate bytes. End-to-end verification requires a
+real draft and an approved promotion.
 
 For direct Beta qualification, resolve Latest before the update check and keep
 the tag you installed in `predecessor`.
@@ -259,6 +274,7 @@ omitted, and put that same line in the Beta draft notes.
 ```sh
 gh workflow run release-qualification.yml --repo "$repo" --ref "$tag" \
   -f "candidate_tag=$tag" -f "predecessor_tag=$predecessor" \
+  -f "release_run_id=$release_run_id" -f "candidate_release_id=$candidate_release_id" \
   -f "macos_candidate_set_sha256=$digest" \
   -f update_check=candidate-in-virtual-machine \
   -f "macos_update_evidence_url=$update_evidence_url" \
@@ -267,15 +283,10 @@ gh workflow run release-qualification.yml --repo "$repo" --ref "$tag" \
   -f 'unperformed_checks=None.'
 ```
 
-After approval and a successful qualification, set `qualification_run_id` to
-that run's ID and request promotion.
+When the preflight passes, the same run waits for the stable approval. Its
+receipt stays available for 90 days.
 
-```sh
-gh workflow run promote-release.yml --repo "$repo" --ref "$tag" \
-  -f "candidate_tag=$tag" -f "qualification_run_id=$qualification_run_id"
-```
-
-The public download link is `releases/latest/download/Loupist-macOS-arm64.dmg`; do not advertise a Windows installer. The app feed is `https://github.com/loupistai/loupist/releases/latest/download/latest.json`. Install and restart need explicit user confirmation: a native alert attached as a sheet to the Loupist window (brought forward first), worded in the interface language from the renderer's `confirmation` text while the host bounds it and appends the versions line itself; the Updates page says to answer it there. The offer's release date reaches the renderer as RFC 3339 and shows as a local date. A release build sets `requireSignedVersion`, and the app treats any other updater configuration as unsupported. The signature's trusted comment has to carry the same version as `latest.json`. A rewritten feed cannot pair a new version number with an older signed package.
+The public download link is `releases/latest/download/Loupist-macOS-arm64.dmg`; do not advertise a Windows installer. The app feed is `https://github.com/loupistai/loupist/releases/latest/download/latest.json`. `generate-update-manifest.py` fills that feed's `notes` from the opening bullets of the matching `## <version> - ...` changelog section, as plain text, at most five lines and 800 characters. A missing section, or one with no bullets, keeps `Loupist <version>`. Install and restart need explicit user confirmation: a native alert attached as a sheet to the Loupist window (brought forward first), worded in the interface language from the renderer's `confirmation` text while the host bounds it and appends the versions line itself; the Updates page says to answer it there. The offer's release date reaches the renderer as RFC 3339 and shows as a local date. A release build sets `requireSignedVersion`, and the app treats any other updater configuration as unsupported. The signature's trusted comment has to carry the same version as `latest.json`. A rewritten feed cannot pair a new version number with an older signed package.
 
 Replace a bad stable release with a higher patch; do not downgrade storage or silently roll back.
 

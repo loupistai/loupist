@@ -7,6 +7,7 @@ import hashlib
 import json
 import os
 import runpy
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -20,6 +21,7 @@ from release_asset_contract import (  # noqa: E402
     download_aliases,
     updater_artifact_names,
 )
+from test_release_workflow_shell import QUALIFICATION, shell_step  # noqa: E402
 
 SCRIPTS = Path(__file__).resolve().parent
 VERSION = "0.0.1"
@@ -314,11 +316,175 @@ class ReleaseAssetsContractTest(unittest.TestCase):
         self.refused("product acceptance candidate-set digest", *verify)
 
     def test_promotion_requires_the_candidate_tag_workflow_ref(self) -> None:
-        workflow = SCRIPTS.parents[2] / ".github/workflows/promote-release.yml"
-        text = workflow.read_text()
+        text = QUALIFICATION.split("\n  promote:\n", 1)[1]
         self.assertIn('test "$GITHUB_REF_TYPE" = tag', text)
         self.assertIn('test "$GITHUB_REF_NAME" = "$CANDIDATE_TAG"', text)
         self.assertIn('git rev-parse "$GITHUB_SHA^{commit}"', text)
+
+    @unittest.skipUnless(shutil.which("jq"), "jq is installed on Actions runners")
+    def test_promotion_publishes_only_the_verified_live_draft(self) -> None:
+        assets = self.assemble()
+        profile = json.loads(self.profile.read_text())
+        profile["channel"] = "beta"
+        write_json(self.profile, profile)
+        local_app = self.root / "apps/loupist"
+        local_app.mkdir(parents=True)
+        (local_app / "scripts").symlink_to(SCRIPTS)
+        shutil.copyfile(self.profile, local_app / "release-profile.json")
+        receipts = self.root / "qualification"
+        meta = assets / "RELEASE-METADATA.json"
+        self.script(
+            "release-qualification.py",
+            "write",
+            *QUALIFY,
+            "--previous-tag",
+            f"{TAG}-rc.1",
+            "--release-metadata",
+            meta,
+            "--macos-candidate-set-sha256",
+            sha256(assets / "SHA256SUMS"),
+            "--macos-evidence-url",
+            "https://example.com/update",
+            "--macos-product-acceptance-evidence-url",
+            "https://example.com/acceptance",
+            "--unperformed-checks",
+            "None.",
+            "--output",
+            receipts / "qualification.json",
+        )
+        draft = {
+            "id": 99,
+            "tag_name": TAG,
+            "draft": True,
+            "prerelease": False,
+            "published_at": None,
+            "name": "Loupist 0.0.1 (Beta)",
+            "body": "- Not checked: None.",
+            "assets": [
+                {
+                    "name": path.name,
+                    "state": "uploaded",
+                    "size": path.stat().st_size,
+                    "digest": f"sha256:{sha256(path)}",
+                }
+                for path in assets.iterdir()
+            ],
+        }
+        predecessor = {
+            "tag_name": f"{TAG}-rc.1",
+            "draft": False,
+            "published_at": "2026-08-24T00:00:00Z",
+        }
+        fake_bin = self.root / "bin"
+        fake_bin.mkdir()
+        (fake_bin / "gh").write_text(
+            """#!/bin/bash
+set -eu
+case "$*" in
+  *'/releases?per_page=100') cat "$RUNNER_TEMP/releases.fixture" ;;
+  'release download '*) cp -R "$RUNNER_TEMP/release-assets" candidate-assets
+    case "$SCENARIO" in
+      modified) echo changed >> candidate-assets/latest.json ;;
+      missing) rm candidate-assets/latest.json ;;
+      extra) touch candidate-assets/extra ;;
+    esac ;;
+  'attestation verify '*) test "$SCENARIO" != denied-provenance ;;
+  'api --include '*'/releases/latest')
+    if [[ "$SCENARIO" == unauthorized ]]; then
+      printf 'HTTP/2 403 Forbidden\\n'; exit 1
+    fi
+    printf 'HTTP/2 404 Not Found\\n'; exit 1 ;;
+  'api '*'/releases/99') cat "$RUNNER_TEMP/draft.fixture" ;;
+  'api --method PATCH /repos/loupistai/loupist/releases/99 -F draft=false -f make_latest=true')
+    touch "$RUNNER_TEMP/mutated"
+    cat "$RUNNER_TEMP/published.fixture" ;;
+  'release verify '*|'release verify-asset '*) test -e "$RUNNER_TEMP/mutated" ;;
+  'api '*'/releases/latest --jq '*) printf '99\\tv0.0.1\\ttrue\\n' ;;
+  *) echo "Unexpected gh command: $*" >&2; exit 2 ;;
+esac
+"""
+        )
+        (fake_bin / "curl").write_text(
+            '#!/bin/bash\ncp "$RUNNER_TEMP/release-assets/latest.json" "${@: -1}"\n'
+        )
+        for command in fake_bin.iterdir():
+            command.chmod(0o755)
+        script = shell_step(
+            QUALIFICATION, "Verify the live draft and publish the qualified bytes"
+        )
+        write_json(
+            self.root / "published.fixture",
+            {**draft, "draft": False, "published_at": "2026-08-25T00:00:00Z"},
+        )
+        expected_failures = (
+            "modified",
+            "missing",
+            "extra",
+            "denied-provenance",
+            "retired-predecessor",
+            "unauthorized",
+            "changed-omissions",
+            "wrong-release",
+            "already-published",
+            "live-digest-changed",
+        )
+        summary = self.root / "summary"
+        for scenario in (*expected_failures, "qualified"):
+            with self.subTest(scenario=scenario):
+                current = dict(draft)
+                prior = dict(predecessor)
+                if scenario == "wrong-release":
+                    current["id"] = 100
+                if scenario == "changed-omissions":
+                    current["body"] = "- Not checked: Update omitted."
+                if scenario == "already-published":
+                    current["draft"] = False
+                if scenario == "retired-predecessor":
+                    prior["draft"] = True
+                if scenario == "live-digest-changed":
+                    current["assets"] = [
+                        {**asset, "digest": "sha256:" + "0" * 64}
+                        for asset in draft["assets"]
+                    ]
+                write_json(self.root / "releases.fixture", [[prior], [current]])
+                write_json(self.root / "draft.fixture", current)
+                result = subprocess.run(
+                    ["bash", "-c", script],
+                    cwd=self.root,
+                    capture_output=True,
+                    text=True,
+                    env={
+                        **os.environ,
+                        "PATH": f"{fake_bin}{os.pathsep}{os.environ['PATH']}",
+                        "RUNNER_TEMP": str(self.root),
+                        "GITHUB_STEP_SUMMARY": str(summary),
+                        "GITHUB_REPOSITORY": REPOSITORY,
+                        "GITHUB_RUN_ID": "100",
+                        "GITHUB_RUN_ATTEMPT": "2",
+                        "CANDIDATE_TAG": TAG,
+                        "SOURCE_COMMIT": COMMIT,
+                        "RELEASE_ID": "99",
+                        "RELEASE_VERSION": VERSION,
+                        "RELEASE_RUN_ID": "42",
+                        "SCENARIO": scenario,
+                        "PREDECESSOR_TAG": f"{TAG}-rc.1",
+                    },
+                )
+                accepted = scenario == "qualified"
+                self.assertEqual(result.returncode == 0, accepted, result.stderr)
+                self.assertEqual(
+                    (self.root / "mutated").exists(), accepted, result.stderr
+                )
+                if accepted:
+                    self.assertEqual(result.stderr, "")
+                    receipt = (receipts / "qualification.json").read_text()
+                    self.assertIn(f"```json\n{receipt}```\n", summary.read_text())
+                    self.assertEqual(
+                        json.loads(receipt)["qualification_workflow_run_id"], "100"
+                    )
+                candidate = self.root / "candidate-assets"
+                if candidate.exists():
+                    shutil.rmtree(candidate)
 
     def test_stable_qualification_sequence_requires_latest_after_first_release(
         self,

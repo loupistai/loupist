@@ -363,6 +363,8 @@
   },
   "updateSettingsCard": {
     "downloadProgress": "Downloading and verifying the update… {{progress}}",
+    "downloadBytesMb": "{{downloaded}} / {{total}} MB",
+    "downloadBytesKb": "{{downloaded}} / {{total}} KB",
     "availableVersionNotice": "Loupist {{version}} is available",
     "released": "Released <0>{{date}}</0>",
     "checkingForUpdates": "Checking for updates…",
@@ -404,7 +406,17 @@
       "other": "Work in progress"
     },
     "waitingForWork_one": "Waiting for {{formattedCount}} thing to finish",
-    "waitingForWork_other": "Waiting for {{formattedCount}} things to finish"
+    "waitingForWork_other": "Waiting for {{formattedCount}} things to finish",
+    "whatsNew": "What’s new",
+    "viewReleaseNotes": "View release notes",
+    "blockerWithCount": "{{label}} ({{formattedCount}})",
+    "versionComparison": "Current version {{current}}, available version {{available}}",
+    "retryAfterWork": "Try installing again once active work finishes.",
+    "notification": {
+      "regionLabel": "Update available",
+      "title": "Loupist {{version}} available",
+      "later": "Later"
+    }
   },
   "worldSettings": {
     "loupist": "Loupist",

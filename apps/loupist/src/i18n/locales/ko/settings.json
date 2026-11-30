@@ -358,6 +358,8 @@
   },
   "updateSettingsCard": {
     "downloadProgress": "업데이트 다운로드 및 확인 중… {{progress}}",
+    "downloadBytesMb": "{{downloaded}} / {{total}} MB",
+    "downloadBytesKb": "{{downloaded}} / {{total}} KB",
     "availableVersionNotice": "Loupist {{version}} 업데이트가 있습니다",
     "released": "출시일 <0>{{date}}</0>",
     "checkingForUpdates": "업데이트 확인 중…",
@@ -399,7 +401,17 @@
       "other": "작업 진행 중"
     },
     "waitingForWork_one": "작업 {{formattedCount}}개가 끝나기를 기다리는 중입니다",
-    "waitingForWork_other": "작업 {{formattedCount}}개가 끝나기를 기다리는 중입니다"
+    "waitingForWork_other": "작업 {{formattedCount}}개가 끝나기를 기다리는 중입니다",
+    "whatsNew": "업데이트 내용",
+    "viewReleaseNotes": "릴리스 노트 보기",
+    "blockerWithCount": "{{label}} ({{formattedCount}})",
+    "versionComparison": "현재 버전 {{current}}, 새 버전 {{available}}",
+    "retryAfterWork": "진행 중인 작업이 끝나면 다시 설치를 시도하십시오.",
+    "notification": {
+      "regionLabel": "업데이트 가능",
+      "title": "Loupist {{version}} 업데이트 가능",
+      "later": "나중에"
+    }
   },
   "worldSettings": {
     "loupist": "Loupist",

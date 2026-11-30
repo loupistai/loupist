@@ -117,6 +117,13 @@ type AppDialogsProps = {
   onBrowseGallery?: () => void;
   /** Follows one picked template starter, by name, in the Loupist New Loupist just created. */
   onFollowStarter?: (loupistId: string, name: string) => Promise<void>;
+  /** Unsaved Loupist profile: keep editing or discard. Same dialog the shell used to render beside these. */
+  profileLeave?: {
+    open: boolean;
+    onCancel: () => void;
+    onDiscard: () => void;
+    onCloseAutoFocus: (event: { preventDefault: () => void }) => void;
+  };
 };
 
 export function AppDialogs({
@@ -136,6 +143,7 @@ export function AppDialogs({
   onUseLinkOrFile,
   onBrowseGallery,
   onFollowStarter,
+  profileLeave,
 }: AppDialogsProps) {
   useTranslation();
   const { userSkills } = useExtensionAvailability();
@@ -353,6 +361,18 @@ export function AppDialogs({
           </DialogFooter>
         </DialogContent>
       </Dialog>
+      {profileLeave ? <Dialog open={profileLeave.open} onOpenChange={open => { if (!open) profileLeave.onCancel(); }}>
+        <DialogContent size="sm" onCloseAutoFocus={profileLeave.onCloseAutoFocus}>
+          <DialogHeader>
+            <DialogTitle>{i18n.t("app:loupistProfile.leaveTitle")}</DialogTitle>
+            <DialogDescription>{i18n.t("app:loupistProfile.leaveBody")}</DialogDescription>
+          </DialogHeader>
+          <DialogFooter>
+            <Button variant="outline" onClick={profileLeave.onCancel}>{i18n.t("app:loupistProfile.keepEditing")}</Button>
+            <Button variant="destructive" onClick={profileLeave.onDiscard}>{i18n.t("app:loupistProfile.discard")}</Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog> : null}
     </>
   );
 }

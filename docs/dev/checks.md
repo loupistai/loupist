@@ -22,7 +22,9 @@ one scope without reinstalling dependencies. Web and harness checks reject npm
 inventories that differ from the checked-in locks. `check:harness` runs the
 credential-free Pi/eval contracts also included in web. `npm run check` runs all
 three scopes one after another (web → python → rust). Rust includes feature-gated
-headless contracts without paid calls.
+headless contracts without paid calls. The Rust check has separate all-target
+build and test steps, `tests-build` and `tests`. The local and Linux test command
+runs as one partition. macOS CI alone splits execution into two shards.
 
 The web scope's `node-contracts` step includes root `scripts/*.test.mjs` contracts.
 The `boundaries` step enforces renderer import boundaries with

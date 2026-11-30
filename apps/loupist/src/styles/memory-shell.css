@@ -67,13 +67,6 @@
   border-radius: var(--gg-radius-md);
   background: var(--gg-color-bg-hover);
 }
-.memory-rail-icon {
-  width: var(--gg-space-4);
-  height: var(--gg-space-4);
-  flex: none;
-  margin-top: 2px;
-  color: var(--gg-color-text-secondary);
-}
 .memory-rail-copy {
   display: grid;
   gap: 2px;

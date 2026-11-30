@@ -9,7 +9,6 @@ import {
   Suspense,
   useCallback,
   useEffect,
-  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -27,34 +26,26 @@ import { AppHeader } from "./components/app/AppHeader";
 import { LoupistAvailabilityBoundary } from "./components/app/LoupistAvailabilityBoundary";
 import { LegacyHoldingsNotice } from "./components/app/LegacyHoldingsNotice";
 import { AppNavigation, useSidebarOpen } from "./components/app/AppNavigation";
-import { workspaceOverlayMedia } from "./components/workspace/useWorkspacePanelResize";
 import { ResearchReader } from "./components/knowledge/ResearchReader";
-import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "./components/ui/dialog";
+import { Dialog, DialogContent, DialogTitle } from "./components/ui/dialog";
 import { Button } from "./components/ui/button";
 import { ChatMapProvider } from "./components/workspace/ChatMapContext";
 import { OpenEvidenceProvider } from "./components/chat/OpenEvidence";
 import { ChatWorkspacePanel } from "./components/workspace/ChatWorkspacePanel";
 import { ViewBoundary } from "./components/app/ViewBoundary";
 import { useAppUpdate } from "./components/settings/useAppUpdate";
+import { UpdateNotificationCard } from "./components/updates/UpdateNotificationCard";
+import { isNativeBrowserVisible } from "./components/updates/updateHelpers";
 import { SidebarInset, SidebarProvider } from "@/components/ui/sidebar";
 import { Spinner } from "@/components/ui/spinner";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { SourceFaviconProvider } from "./components/chat/SourceFavicon";
 import type {
   ChatThread,
-  ScheduledRun,
   LoupistBridge,
-  KnowledgePin,
-  KnowledgeSourceSelectionRequest,
-  KnowledgeLocation,
-  KnowledgeMapNode,
-  GraphCamera,
-  ConfigScope,
 } from "./types";
-import { quoteChip } from "./chat/composerChips";
 import { chartBlocks, gridBlocks } from "./chat/chartBlocks";
 import { QuoteAsk } from "./components/chat/QuoteAsk";
-import { chatComposer, focusComposerAtEnd } from "./components/chat/focusComposer";
 import { useAttention, useFinishedWhileHidden, splitChatKey } from "./app/useAttention";
 import type { AttentionItem } from "./contracts/attention";
 import { notifyConfigurationChanged, useConfiguration } from "./app/useConfiguration";
@@ -62,16 +53,16 @@ import { ExtensionAvailabilityProvider, extensionAvailability } from "./app/exte
 import { useLanguage } from "./i18n/useLanguage";
 import { useTheme } from "./app/useTheme";
 import { DisplayFxProvider, useDisplayFx } from "./app/useDisplayFx";
-import { APP_DESTINATIONS, APP_PAGES, availableSettingsSection, settingsSections, isAppDestination, type AppDestinationId, type AppTab, type SettingsSection } from "./app/navigation";
-import { surfaceView, useAppSurface } from "./app/useAppSurface";
+import { APP_DESTINATIONS, APP_PAGES, settingsSections, isAppDestination } from "./app/navigation";
+import { surfaceView } from "./app/useAppSurface";
+import { useShellNavigation } from "./app/useShellNavigation";
+import { useChatHandoffs } from "./app/useChatHandoffs";
 import { useChatViewModel } from "./app/useChatViewModel";
 import { chatSessionKey } from "./chat/sessionRegistry";
 import { emptyWorkspaceSession } from "./chat/workspace";
 import { EMPTY_CHAT_THREAD_ID, isEmptyChatThreadId } from "./app/emptyChat";
 import { AppDialogs, useAppDialogs } from "./app/AppDialogs";
 import { useChatSessions } from "./app/useChatSessions";
-import { sameKnowledgeTarget } from "./knowledge/location";
-import { useKnowledgeNavigation } from "./app/useKnowledgeNavigation";
 import { useMapCatalog } from "./app/useMapCatalog";
 import { useLoupistDirectory } from "./app/useLoupistDirectory";
 import { useModelCatalog } from "./app/useModelCatalog";
@@ -85,27 +76,24 @@ import { commandErrorCode, errorMessage } from "./lib/errors";
 import { CommandPalette, type PaletteAction, type PaletteGroup } from "./components/app/CommandPalette";
 import { titledExport } from "./lib/exportTitle";
 import { usePersistedChatDraft } from "./app/usePersistedChatDraft";
+import { usePersistedDraftFiles } from "./app/usePersistedDraftFiles";
+import { useOnboardingGate } from "./app/useOnboardingGate";
+import { useProfileLeaveGuard } from "./app/useProfileLeaveGuard";
 import { useChatDrafts } from "./app/useChatDrafts";
 import { useFileDropGuard } from "./app/useFileDropGuard";
 import { useScheduledRuns } from "./app/useScheduledRuns";
 import { menuLanguage, useNativeMenu } from "./app/useNativeMenu";
 import { useIsMobile } from "./hooks/use-mobile";
 import { useLoupistVisit } from "./app/loupistVisit";
-import type { ConnectSheetTarget } from "./components/settings/ConnectSheet";
-import type { AssetPageTarget } from "./contracts/assets";
 import { AssetPageOpenerProvider } from "./components/assets/assetOpener";
-import type { SettingResult } from "./components/settings/settingSearch";
 import { RequestTurnProvider } from "./components/memory/requestTurn";
-import { LookBackProvider, lookBackDraft, type LookBackEntry } from "./components/knowledge/lookBack";
+import { LookBackProvider } from "./components/knowledge/lookBack";
 import { FixMemoryProvider } from "./components/memory/fixMemory";
-import { SHARED_SECTION_ITEM } from "./components/sharing/SharedPacks";
 import { sharingReleaseVisible } from "./sharing/releaseVisibility";
 import { PackLinkDialog } from "./components/sharing/PackLinkDialog";
 import { learnBlock, LearnRequestProvider } from "./components/briefings/LearnRequest";
 import { DeepLinkConfirm, useDeepLinks } from "./components/sharing/DeepLinkConfirm";
-import type { PackAddResult, PackOpenResult } from "./contracts/sharing";
 
-import type { LoupistSettingsSection } from "./components/agents/LoupistSettings";
 const LoupistSettings = lazy(() => import("./components/agents/LoupistSettings").then(module => ({ default: module.LoupistSettings })));
 const MemoryPage = lazy(() => import("./components/memory/MemoryPage").then(module => ({ default: module.MemoryPage })));
 const AssetPage = lazy(() => import("./components/assets/AssetPage").then(module => ({ default: module.AssetPage })));
@@ -125,61 +113,15 @@ function AppContent({ bridge: providedBridge }: { bridge?: LoupistBridge }) {
   const [bridge] = useState(() => providedBridge ?? createLoupistBridge());
   const appUpdate = useAppUpdate(bridge);
   const workspace = useWorkspacePanel(bridge);
-  const { surface, dispatch: dispatchSurface, navigationEpoch: surfaceNavigationEpoch, setTab: setSurfaceTab, goTo } = useAppSurface();
-  const profileDirty = useRef(false);
-  const profileLeaveFocus = useRef<HTMLElement | null>(null);
-  const pendingProfileLeave = useRef<{ leave: () => void; cancel?: () => void; restoreFocus?: HTMLElement | null } | null>(null);
-  const [confirmProfileLeave, setConfirmProfileLeave] = useState(false);
-  const onProfileDirtyChange = useCallback((dirty: boolean) => { profileDirty.current = dirty; }, []);
-  const guardProfileLeave = useCallback((leave: () => void, cancel?: () => void, restoreFocus?: HTMLElement | null) => {
-    if (pendingProfileLeave.current) { cancel?.(); return; }
-    if (!profileDirty.current) { leave(); return; }
-    profileLeaveFocus.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
-    pendingProfileLeave.current = { leave, cancel, restoreFocus };
-    setConfirmProfileLeave(true);
-  }, []);
-  const cancelProfileLeave = () => {
-    pendingProfileLeave.current?.cancel?.();
-    pendingProfileLeave.current = null;
-    setConfirmProfileLeave(false);
-  };
-  const setTab = useCallback((next: AppTab) => guardProfileLeave(() => setSurfaceTab(next)), [guardProfileLeave, setSurfaceTab]);
-  const { tab } = surface;
-  const surfaceKey = `${tab}:${Boolean(surface.loupistSettings)}:${surface.assetPage?.key ?? ""}:${surface.gallery}:${Boolean(surface.packReview)}`;
-  const mountedSurface = useRef<string | null>(null);
-  useEffect(() => {
-    if (mountedSurface.current === null) { mountedSurface.current = surfaceKey; return; }
-    if (mountedSurface.current === surfaceKey) return;
-    mountedSurface.current = surfaceKey;
-    window.dispatchEvent(new CustomEvent("loupist:surface-change"));
-  }, [surfaceKey]);
-  /** Bot's "Add assets to follow" opens Following with its search field focused; any other way in leaves focus where it is. */
-  const [followingSearchFocus, setFollowingSearchFocus] = useState(false);
-  useEffect(() => { if (tab !== "following") setFollowingSearchFocus(false); }, [tab]);
-  const [noteTrail, setNoteTrail] = useState<KnowledgeLocation[]>([]);
-  const [noteReaderOpen, setNoteReaderOpen] = useState(false);
-  // Settings opens on General; Loupists are reached from the sidebar's switcher.
-  const [selectedSettingsSection, setSettingsSection] =
-    useState<SettingsSection>("general");
-  const [settingsQuery, setSettingsQuery] = useState("");
-  const [settingTarget, setSettingTarget] = useState<SettingResult>();
-  const [indexedSettings, setIndexedSettings] = useState<Partial<Record<SettingsSection, SettingResult[]>>>({});
-  useEffect(() => {
-    if (tab === "settings") return;
-    setSettingsQuery("");
-    setSettingTarget(undefined);
-    setIndexedSettings(previous => Object.keys(previous).length ? {} : previous);
-  }, [tab]);
-  const indexSettings = useCallback((section: SettingsSection, entries: SettingResult[]) => {
-    setIndexedSettings(previous => ({ ...previous, [section]: entries }));
-  }, []);
-  const loupistSettingsReturnFocus = useRef<HTMLElement | null>(null);
-  /** "What {Loupist} knows" in the Lens panel, optionally opened on one principle or method. */
-  const [memoryPage, setMemoryPage] = useState<{ loupistId: string; item?: string; key: number } | null>(null);
-  const [permissionNoticeRequest, setPermissionNoticeRequest] = useState(0);
-  const [marketplaceEntryId, setMarketplaceEntryId] = useState<string | null>(null);
-  /** A connect sheet a Chat error asked for; Settings › Models opens it once. */
-  const [modelConnectTarget, setModelConnectTarget] = useState<ConnectSheetTarget | null>(null);
+  const closeLoupistSettingsRef = useRef<() => void>(() => {});
+  const {
+    onProfileDirtyChange,
+    guardProfileLeave,
+    cancelProfileLeave,
+    confirmProfileLeave,
+    confirmDiscard,
+    onDialogCloseAutoFocus,
+  } = useProfileLeaveGuard(() => closeLoupistSettingsRef.current());
   const {
     preference: theme,
     resolved: resolvedTheme,
@@ -188,17 +130,9 @@ function AppContent({ bridge: providedBridge }: { bridge?: LoupistBridge }) {
   } = useTheme(bridge);
   const extensions = useMemo(() => extensionAvailability(appearanceConfiguration.snapshot), [appearanceConfiguration.snapshot]);
   const { userSkills, customConnections } = extensions;
-  const settingsSection = availableSettingsSection(selectedSettingsSection, userSkills);
-  useEffect(() => {
-    if (settingsSection !== selectedSettingsSection) setSettingsSection(settingsSection);
-  }, [settingsSection, selectedSettingsSection]);
   const { preference: language, resolved: interfaceLanguage, setPreference: setLanguage } = useLanguage(appearanceConfiguration);
-  const settingsReturnLoupistRef = useRef<string | null>(null);
-  const settingsReturnTabRef = useRef<AppTab>("chat");
   const drafts = useChatDrafts();
-  const { refresh: refreshDrafts, get: getDraft, addPin: addDraftPin } = drafts;
-  const pendingComposerFocus = useRef<string | null>(null);
-  const pendingChatMessage = useRef<{ loupistId: string; threadId: string; messageId: string; epoch: number } | null>(null);
+  const { refresh: refreshDrafts } = drafts;
   const [knowledgeRefresh, setKnowledgeRefresh] = useState(0);
   const refreshKnowledge = useCallback(() => setKnowledgeRefresh((value) => value + 1), []);
 
@@ -225,79 +159,49 @@ function AppContent({ bridge: providedBridge }: { bridge?: LoupistBridge }) {
     applyRecoveredLoupist: loupist.applyRecoveredLoupist,
     onMemoryChanged: refreshKnowledge,
   };
-  const { loupists, selectedLoupist, adoptLoupist, selectLoupist } = loupist;
-  const [onboardingActive, setOnboardingActive] = useState(false);
-  const [noticeAcknowledgedVersion, setNoticeAcknowledgedVersion] = useState<number | null>(null);
-  useEffect(() => {
-    let active = true;
-    void bridge.noticeSettingsGet().then(settings => {
-      if (active) setNoticeAcknowledgedVersion(settings.notice_acknowledged_version);
-    }).catch(() => { if (active) setNoticeAcknowledgedVersion(0); });
-    return () => { active = false; };
-  }, [bridge]);
-  const [onboardingFinished, setOnboardingFinished] = useState(false);
-  // A new profile has a default Loupist before onboarding finishes. After the
-  // notice has been accepted, losing the last AI account must not hide saved research.
-  // Finishing onboarding ends the first run even when saving the acknowledgment fails.
-  const needsOnboarding = model.resolved && noticeAcknowledgedVersion !== null && !loupist.loading && !loupist.error
-    && (loupists.length === 0 || (model.needsProviderSetup && noticeAcknowledgedVersion === 0 && !onboardingFinished));
-  // Onboarding opens when it becomes needed and stays open until it finishes, even when
-  // connecting an account or creating the Loupist clears the need on the way. This is
-  // set while rendering, not in an effect: without an AI account, creating the Loupist
-  // makes onboarding needed again until the notice is saved, and the effect of that
-  // commit could run after finishOnboarding and reopen the name step.
-  const [onboardingNeeded, setOnboardingNeeded] = useState(false);
-  if (needsOnboarding !== onboardingNeeded) {
-    setOnboardingNeeded(needsOnboarding);
-    if (needsOnboarding) setOnboardingActive(true);
-  }
-  const finishOnboarding = useCallback(async () => {
-    setOnboardingFinished(true);
-    // A failed save leaves the shell notice gate active, where the user can retry.
-    await bridge.noticeAcknowledge().then(settings => setNoticeAcknowledgedVersion(settings.notice_acknowledged_version)).catch(() => {});
-    setOnboardingActive(false);
-    if (selectedLoupist) setActiveThreadForLoupist(selectedLoupist.id, `home-${selectedLoupist.id}`);
-    setTab("chat");
-  }, [bridge, setTab, selectedLoupist, setActiveThreadForLoupist]);
-  useEffect(() => { if (tab !== "settings") settingsReturnLoupistRef.current = selectedLoupist?.id ?? null; }, [tab, selectedLoupist?.id]);
-  const loupistSettingsTargetId = surface.loupistSettings?.loupistId;
-  useEffect(() => {
-    if (loupistSettingsTargetId && !loupists.some(item => item.id === loupistSettingsTargetId)) dispatchSurface({ type: "closeLoupistSettings" });
-  }, [loupists, loupistSettingsTargetId, dispatchSurface]);
-  const openLoupistSettingsFor = (id: string, remove = false, section?: LoupistSettingsSection) => {
-    if (!remove && id === loupistSettingsTargetId && section === surface.loupistSettings?.section) return;
-    guardProfileLeave(() => { void openLoupistSettings(id, remove, section); });
-  };
-  const openLoupistSettings = async (id: string, remove: boolean, section?: LoupistSettingsSection) => {
-    loupistSettingsReturnFocus.current = document.activeElement?.closest("[role=menu]") ? document.querySelector(".loupist-header-identity") : document.activeElement instanceof HTMLElement ? document.activeElement : null;
-    if (id !== selectedLoupist?.id || loupist.loading) {
-      const opened = await loupist.selectLoupist(id);
-      if (!opened) return;
-    }
-    dispatchSurface({ type: "openLoupistSettings", loupistId: id, section, remove });
-  };
-  const skillDraftLoupist = selectedLoupist;
+  const { loupists, selectedLoupist, selectLoupist } = loupist;
+  const [packLinkOpen, setPackLinkOpen] = useState(false);
+  const closePackLink = useCallback(() => setPackLinkOpen(false), []);
+  const clearDeepLinkRef = useRef<() => void>(() => {});
+  const clearDeepLink = useCallback(() => { clearDeepLinkRef.current(); }, []);
+  const {
+    surface, dispatchSurface, navigationEpoch: surfaceNavigationEpoch, setTab, tab,
+    followingSearchFocus, setFollowingSearchFocus,
+    noteTrail, setNoteTrail, setNoteReaderOpen, noteLocation,
+    settingsQuery, setSettingsQuery, settingTarget, setSettingTarget, indexedSettings, setIndexedSettings, settingsSection, indexSettings, setSettingsSection,
+    marketplaceEntryId, setMarketplaceEntryId, permissionNoticeRequest, modelConnectTarget, consumeModelConnectTarget,
+    openSettings, openModelSettings, loupistSettingsReturnFocus, memoryPage, setMemoryPage,
+    inboxFocus, setInboxFocus, scheduledFocus, setScheduledFocus, showChat, mapVisit, memory, lens,
+    navigate, pageFromChat, assetPage, closeAssetPage, nameAssetPage, openAssetPage, openPackReview, landSharedLoupist,
+    openKnowledgePage, backKnowledgePage, openLearnedMethod, openLoupistSettingsFor, selectLoupistFromNavigation,
+    openPaletteMapNode, openPalettePrinciple, openPaletteThread, openBriefing, openAttention, changeSettingsSection, exitSettings,
+  } = useShellNavigation({
+    bridge, guardProfileLeave, userSkills, customConnections, loupist, chat, refreshKnowledge, clearDeepLink, closePackLink,
+  });
+  closeLoupistSettingsRef.current = () => dispatchSurface({ type: "closeLoupistSettings" });
+  const {
+    onboardingActive,
+    noticeAcknowledgedVersion,
+    needsOnboarding,
+    shellMenuReady,
+    finishOnboarding,
+  } = useOnboardingGate({
+    bridge,
+    modelResolved: model.resolved,
+    needsProviderSetup: model.needsProviderSetup,
+    loupistLoading: loupist.loading,
+    loupistError: loupist.error,
+    loupistCount: loupists.length,
+    selectedLoupistId: selectedLoupist?.id ?? null,
+    setActiveThreadForLoupist,
+    setTab,
+  });
   const configuration = useConfiguration(bridge, selectedLoupist ? { kind: "project", loupistId: selectedLoupist.id } : { kind: "global" });
 
   const draftWrites = useRef(Promise.resolve());
   const fileWrites = useRef(Promise.resolve());
-
-  /** Opens app-wide Settings and remembers where to return. */
-  const openSettings = useCallback((section?: SettingsSection, target: { entryId?: string | null } = {}) => guardProfileLeave(() => {
-    if (section) setSettingsSection(availableSettingsSection(section, userSkills));
-    if (target.entryId !== undefined) setMarketplaceEntryId(target.entryId);
-    if (tab !== "settings") settingsReturnTabRef.current = tab;
-    setTab("settings");
-  }), [guardProfileLeave, tab, setTab, userSkills]);
-  const openModelSettings = useCallback((target?: ConnectSheetTarget) => guardProfileLeave(() => {
-    setModelConnectTarget(target ?? null);
-    openSettings("model");
-  }), [guardProfileLeave, openSettings]);
-  const consumeModelConnectTarget = useCallback(() => setModelConnectTarget(null), []);
   const [briefingToast, setBriefingToast] = useState<string | null>(null);
   useEffect(() => { if (briefingToast) { const timer = setTimeout(() => setBriefingToast(null), 8000); return () => clearTimeout(timer); } }, [briefingToast]);
-  /** Sharing (W19.4, W19.8): the link/file dialog, the review page and held deep links. */
-  const [packLinkOpen, setPackLinkOpen] = useState(false);
   /** W19.6: the community Gallery and the pack review are surface layers; Use from a card focuses Add. */
   const { packReview } = surface;
   const [indexConfigured, setIndexConfigured] = useState(false);
@@ -305,125 +209,27 @@ function AppContent({ bridge: providedBridge }: { bridge?: LoupistBridge }) {
   // Only the sharing entry points use the answer, and reading it touches the credential store.
   useEffect(() => { if (sharingVisible) void bridge.githubAccount().then(account => setIndexConfigured(account.indexConfigured)).catch(() => undefined); }, [bridge, sharingVisible]);
   const deepLinks = useDeepLinks(bridge, model.resolved && !loupist.loading && !loupist.error && !onboardingActive && !needsOnboarding, setBriefingToast);
+  clearDeepLinkRef.current = deepLinks.clear;
   // The morning message reads "last seen" per Loupist; leaving a Loupist (or Settings) records the visit.
   const closeProposalVisit = useCallback((loupist_id: string, visit: number) => {
     void bridge.scheduledProposalVisitEnd({ loupist_id, visit }).catch(() => undefined);
   }, [bridge]);
   useLoupistVisit(selectedLoupist?.id ?? null, tab !== "settings" && !onboardingActive, closeProposalVisit);
   const inboxCounts = useInboxCounts(bridge, loupists.map(loupist => loupist.id).join(","));
-  const [inboxFocus, setInboxFocus] = useState<{ loupistId: string; runId: string | null; run?: ScheduledRun } | null>(null);
-  useEffect(() => bridge.onInboxOpen(event => guardProfileLeave(() => {
-    void (async () => {
-      if (event.loupistId !== selectedLoupist?.id && !await selectLoupist(event.loupistId)) return;
-      setInboxFocus(event); setTab("schedule");
-    })();
-  })), [bridge, guardProfileLeave, selectLoupist, loupists, selectedLoupist?.id, setTab]);
-  const [scheduledFocus, setScheduledFocus] = useState<{ loupistId: string; taskId: string } | null>(null);
-  const showChat = useCallback(() => {
-    setMemoryPage(null);
-    dispatchSurface({ type: "closeLayers" });
-    setNoteReaderOpen(false);
-    setTab("chat");
-  }, [dispatchSurface, setTab]);
   const selectedLoupistId = selectedLoupist?.id ?? null;
   const mapCatalog = useMapCatalog(bridge, selectedLoupist?.availability.status === "available" ? selectedLoupistId : null, knowledgeRefresh);
-  const memory = useKnowledgeNavigation(selectedLoupistId, tab === "map");
-  const patchMap = memory.patch;
-  const mapSurface = memory.navigation?.current.surface;
-  const [mapVisit, setMapVisit] = useState<{ key: number; loupistId?: string; anchor?: string }>({ key: 0 });
-  const startMapVisit = useCallback((location: KnowledgeLocation) => {
-    const anchor = location.selection?.kind === "node" ? location.selection.id : undefined;
-    setMapVisit(previous => ({ key: previous.key + 1, loupistId: location.loupistId, anchor }));
-  }, []);
-  /** Destinations from the native View menu, keyboard shortcuts, sidebar and palette. */
-  const homeLoupistId = selectedLoupist?.id;
-  const navigate = useCallback((destination: AppDestinationId) => guardProfileLeave(() => {
-    setMemoryPage(null);
-    dispatchSurface({ type: "closeAssetPage" });
-    // ⌘1 is Home: the Loupist's home Thread (`home-{id}` on the host), not the last topic Chat.
-    if (destination === "chat" && homeLoupistId) setActiveThreadForLoupist(homeLoupistId, `home-${homeLoupistId}`);
-    if (destination === "map" && homeLoupistId) {
-      const overview: KnowledgeLocation = { loupistId: homeLoupistId, surface: "world" };
-      startMapVisit(overview);
-      // Scope belongs to this visit; the graph inspector, list and Library keep their locations.
-      if (!mapSurface || mapSurface === "home" || mapSurface === "lens") patchMap(overview);
-    }
-    goTo(destination);
-  }), [guardProfileLeave, dispatchSurface, goTo, homeLoupistId, mapSurface, patchMap, setActiveThreadForLoupist, startMapVisit]);
-  const startChatFor = useCallback((loupistId: string) => guardProfileLeave(() => {
-    pendingComposerFocus.current = chatSessionKey(loupistId, EMPTY_CHAT_THREAD_ID);
-    showChat();
-    void openDraftChatForLoupist(loupistId);
-  }), [guardProfileLeave, showChat, openDraftChatForLoupist]);
-  const startNewChat = useCallback(() => { if (selectedLoupist) startChatFor(selectedLoupist.id); }, [selectedLoupist, startChatFor]);
-  const shellMenuReady = model.resolved && noticeAcknowledgedVersion !== null && !loupist.loading && !onboardingActive && !needsOnboarding;
   const canCreateChat = selectedLoupist?.availability.status === "available";
   // ⌘K and the sidebar search open the command palette (X7); "{n} more" opens it on what needs attention.
   const [palette, setPalette] = useState<{ open: boolean; focus?: PaletteGroup }>({ open: false });
   const openPalette = useCallback(() => setPalette({ open: true }), []);
-  useAppShortcuts({ onSettings: openSettings, onNewChat: startNewChat, onPalette: openPalette,
-    canCreateChat, enabled: shellMenuReady });
-
   // One display-currency query per window, for the open Loupist whose storage is available.
   const displayFx = useDisplayFx(bridge, selectedLoupist?.availability.status === "available" ? selectedLoupist.id : null, appearanceConfiguration);
   const scheduled = useScheduledRuns(bridge, selectedLoupistId, chat);
-  const lens = useKnowledgeNavigation(selectedLoupistId, tab === "lens");
-  const { open: openMemory, back: backMemory, navigation: memoryNavigation } = memory;
-  const { open: openLens } = lens;
   const { refreshThreads } = scheduled;
-  const noteLocation = noteReaderOpen && noteTrail.at(-1)?.loupistId === selectedLoupistId ? noteTrail.at(-1) : undefined;
-  useEffect(() => { setNoteTrail([]); setNoteReaderOpen(false); }, [selectedLoupistId]);
-  useEffect(() => { dispatchSurface({ type: "keepAssetPageFor", loupistId: selectedLoupistId }); }, [selectedLoupistId, dispatchSurface]);
-  useEffect(() => { setMemoryPage(current => current && current.loupistId !== selectedLoupistId ? null : current); }, [selectedLoupistId]);
   const view = surfaceView(surface, selectedLoupistId);
-  const [pageFromChat, setPageFromChat] = useState(false);
-  const priorTab = useRef(tab);
-  useEffect(() => {
-    const prior = priorTab.current;
-    priorTab.current = tab;
-    if (prior === "map" && tab !== "map") setMapVisit(previous => ({ key: previous.key + 1 }));
-    if (tab !== "map" && tab !== "lens") setPageFromChat(false);
-    else if (prior === "chat") setPageFromChat(true);
-    else if (prior !== "map" && prior !== "lens") setPageFromChat(false);
-  }, [tab]);
-  const { assetPage } = surface;
-  const closeAssetPage = () => dispatchSurface({ type: "closeAssetPage" });
-  const assetPageKey = assetPage?.key;
-  const nameAssetPage = useCallback((name: string) => { if (assetPageKey !== undefined) dispatchSurface({ type: "nameAssetPage", key: assetPageKey, name }); }, [assetPageKey, dispatchSurface]);
-  const openAssetPage = useCallback((target: AssetPageTarget) => guardProfileLeave(() => {
-    if (target.loupistId !== selectedLoupistId) return;
-    setMemoryPage(null);
-    dispatchSurface({ type: "openAssetPage", page: { ...target, key: Date.now() } });
-  }), [guardProfileLeave, selectedLoupistId, dispatchSurface]);
-  const { clear: clearDeepLink } = deepLinks;
-  const openPackReview = useCallback((result: PackOpenResult, use = false) => {
-    setPackLinkOpen(false);
-    clearDeepLink();
-    setMemoryPage(null);
-    dispatchSurface({ type: "openPackReview", result, use });
-  }, [clearDeepLink, dispatchSurface]);
-  /** A shared Loupist was added: that Loupist opens on "What {Loupist} knows" with its suggestions on top. */
-  const landSharedLoupist = useCallback(async ({ loupistId }: PackAddResult) => {
-    dispatchSurface({ type: "closePackReview" });
-    dispatchSurface({ type: "closeGallery" });
-    if (loupistId !== selectedLoupistId) {
-      const added = (await bridge.loupistList().catch(() => [])).find(item => item.id === loupistId);
-      const opened = added ? await adoptLoupist(added) : await selectLoupist(loupistId);
-      if (!opened) return;
-    }
-    setTab("lens");
-    setMemoryPage(current => ({ loupistId, key: (current?.key ?? 0) + 1 }));
-    refreshKnowledge();
-  }, [bridge, adoptLoupist, selectLoupist, selectedLoupistId, dispatchSurface, setTab, refreshKnowledge]);
-  const openWhatItKnows = useCallback((item?: string) => {
-    if (!selectedLoupistId) return;
-    dispatchSurface({ type: "closeLayers" });
-    setMemoryPage(current => ({ loupistId: selectedLoupistId, item, key: (current?.key ?? 0) + 1 }));
-    setTab("lens");
-  }, [selectedLoupistId, dispatchSurface, setTab]);
-  const threads = (
+  const threads = useMemo(() => (
     selectedLoupistId ? (chat.threadsByLoupist[selectedLoupistId] ?? []) : []
-  ).filter((thread) => !isEmptyChatThreadId(thread.id));
+  ).filter((thread) => !isEmptyChatThreadId(thread.id)), [chat.threadsByLoupist, selectedLoupistId]);
   const activeThreadId = selectedLoupistId
     ? (chat.activeThreadIds[selectedLoupistId] ?? null)
     : null;
@@ -451,54 +257,9 @@ function AppContent({ bridge: providedBridge }: { bridge?: LoupistBridge }) {
     selectedLoupistId && workspaceThreadId
       ? chatSessionKey(selectedLoupistId, workspaceThreadId)
       : null;
-  // A handoff is complete when its Chat is committed, even if the native
-  // webview is not producing animation frames. Keep the request until it mounts.
-  useLayoutEffect(() => {
-    if (tab !== "chat" || !effectiveChatKey || pendingComposerFocus.current !== effectiveChatKey) return;
-    if (focusComposerAtEnd(document.querySelector<HTMLTextAreaElement>("#main-panel-chat textarea[data-chat-composer]"))) pendingComposerFocus.current = null;
-  });
-  useLayoutEffect(() => {
-    const target = pendingChatMessage.current;
-    if (!target) return;
-    if (target.epoch !== surfaceNavigationEpoch.current) { pendingChatMessage.current = null; return; }
-    if (tab !== "chat" || selectedLoupistId !== target.loupistId || effectiveThreadId !== target.threadId) return;
-    const message = document.querySelector<HTMLElement>(`#main-panel-chat [data-message-id="${CSS.escape(target.messageId)}"]`);
-    if (message) { message.scrollIntoView({ block: "center" }); pendingChatMessage.current = null; }
-  });
-  const requestTurn = (messageId: string) => {
-    if (!selectedLoupistId) return;
-    for (const thread of threads) {
-      const message = thread.messages.find(item => item.id === messageId && item.role === "user");
-      if (message) return { date: message.created_at, open: () => {
-        chat.setActiveThreadForLoupist(selectedLoupistId, thread.id);
-        setTab("chat");
-        pendingChatMessage.current = { loupistId: selectedLoupistId, threadId: thread.id, messageId, epoch: surfaceNavigationEpoch.current };
-      } };
-    }
-  };
   const activeDraft = effectiveChatKey ? drafts.get(effectiveChatKey) : null;
 
-  useEffect(() => {
-    if (!activeDraft || !selectedLoupistId || !effectiveThreadId) return;
-    const identity = { loupist_id: selectedLoupistId, thread_id: effectiveThreadId };
-    const initialFiles = activeDraft.files;
-    let current = true;
-    if (!initialFiles.length) void fileWrites.current.then(() => bridge.chatDraftFilesRead(identity)).then(files => {
-      if (current && activeDraft.files === initialFiles && files.length) {
-        activeDraft.files = files.map(file => ({ ...file, type: "file" as const }));
-        refreshDrafts();
-      }
-    }).catch(() => {});
-    activeDraft.onFilesChanged = files => {
-      // The tray holds each file as the data: URL it read when the file was added. Commit snapshots in edit order.
-      const value = files.map(file => ({ id: file.id, filename: file.filename ?? "attachment", mediaType: file.mediaType, url: file.url }));
-      fileWrites.current = fileWrites.current.then(async () => {
-        if (value.some(file => !file.url.startsWith("data:"))) throw new Error("draft_attachment_unreadable");
-        await bridge.chatDraftFilesWrite(identity, value);
-      }).catch(() => { if (current) setBriefingToast(i18n.t("chat:messageSchedules.draftFilesFailed")); });
-    };
-    return () => { current = false; delete activeDraft.onFilesChanged; };
-  }, [bridge, activeDraft, selectedLoupistId, effectiveThreadId, refreshDrafts]);
+  usePersistedDraftFiles(bridge, activeDraft, selectedLoupistId, effectiveThreadId, refreshDrafts, fileWrites, setBriefingToast);
 
   usePersistedChatDraft(bridge, activeDraft, effectiveChatKey, selectedLoupistId, effectiveThreadId,
     effectiveChatKey ? workspace.selectedArtifacts[effectiveChatKey] : undefined, workspace.selectArtifactForChat,
@@ -509,210 +270,21 @@ function AppContent({ bridge: providedBridge }: { bridge?: LoupistBridge }) {
     }
   }, [selectedLoupistId, effectiveThreadId, loupist.loading]);
 
-  const quoteReaderSelection = useCallback(async (sourceId: string, text: string, retained?: KnowledgeSourceSelectionRequest) => {
-    if (!activeDraft) return;
-    const epoch = surfaceNavigationEpoch.current;
-    if (retained) {
-      if (retained.source.loupistId !== selectedLoupistId) return;
-      const pin = await bridge.knowledgeSourceSelectionResolve(retained);
-      if (epoch !== surfaceNavigationEpoch.current) return;
-      drafts.addPin(activeDraft, pin);
-    } else {
-      const chip = quoteChip(sourceId, text);
-      activeDraft.chips = [...(activeDraft.chips ?? []).filter((existing) => existing.key !== chip.key), chip];
-    }
-    if (window.matchMedia(workspaceOverlayMedia).matches) closeWorkspace();
-    pendingComposerFocus.current = effectiveChatKey;
-    drafts.refresh();
-    // The overlay restores its opener during cleanup, after layout effects.
-    // Complete this explicit handoff once that cleanup has finished.
-    requestAnimationFrame(() => {
-      if (epoch === surfaceNavigationEpoch.current) focusComposerAtEnd(document.querySelector<HTMLTextAreaElement>("#main-panel-chat textarea[data-chat-composer]"));
-    });
-  }, [activeDraft, drafts, bridge, selectedLoupistId, effectiveChatKey, closeWorkspace, surfaceNavigationEpoch]);
-  const [botReceipt, setBotReceipt] = useState<{ loupistId: string; taskId: string } | null>(null);
-  const openScheduledTask = useCallback((taskId: string, handoffReceipt = false) => {
-    if (!selectedLoupist) return;
-    const homeId = `home-${selectedLoupist.id}`;
-    if (handoffReceipt && activeThreadId !== homeId) {
-      setBotReceipt({ loupistId: selectedLoupist.id, taskId });
-      setActiveThreadForLoupist(selectedLoupist.id, homeId);
-      void refreshThreads(selectedLoupist.id).catch(() => {});
-      setTab("chat");
-      return;
-    }
-    setScheduledFocus({ loupistId: selectedLoupist.id, taskId });
-    setTab("schedule");
-  }, [selectedLoupist, activeThreadId, setActiveThreadForLoupist, refreshThreads, setTab]);
-  useEffect(() => {
-    if (!botReceipt || botReceipt.loupistId !== selectedLoupistId || activeThreadId !== `home-${selectedLoupistId}`) return;
-    const receipt = document.querySelector(`[data-message-id="${CSS.escape(botReceipt.taskId)}"]`);
-    if (receipt) { receipt.scrollIntoView({ block: "center" }); setBotReceipt(null); return; }
-    if (tab !== "chat") return;
-    const timer = setTimeout(() => void refreshThreads(botReceipt.loupistId).catch(() => setBotReceipt(null)), 2000);
-    return () => clearTimeout(timer);
-  }, [botReceipt, selectedLoupistId, activeThreadId, threads, tab, refreshThreads]);
-  const openKnowledgePage = useCallback((next: KnowledgeLocation, camera?: GraphCamera) => {
-    if (next.loupistId !== selectedLoupistId) return;
-    if (next.surface === "lens") {
-      if (next.recordId === SHARED_SECTION_ITEM) { openWhatItKnows(sharingReleaseVisible() ? next.recordId : undefined); return; }
-      setMemoryPage(null); setNoteReaderOpen(false); dispatchSurface({ type: "closeAssetPage" });
-      openLens(next); setTab("lens"); return;
-    }
-    if (next.surface === "note" && tab === "map" && !noteReaderOpen && !memoryPage) {
-      setNoteTrail([]);
-      openMemory(next, camera);
-      return;
-    }
-    if (next.surface === "note") {
-      setNoteTrail((current) => [...(noteReaderOpen ? current.filter((item) => item.loupistId === next.loupistId) : []), next]);
-      setNoteReaderOpen(true);
-      return;
-    }
-    if (noteLocation) openMemory(noteLocation, camera);
-    setNoteReaderOpen(false);
-    setMemoryPage(null);
-    if (next.surface === "world") startMapVisit(next);
-    openMemory(next, camera);
-    setTab("map");
-  }, [openMemory, openLens, startMapVisit, setTab, dispatchSurface, selectedLoupistId, noteReaderOpen, noteLocation, openWhatItKnows, memoryPage, tab]);
-  const learningNotifications = useLearningNotifications(bridge, tab === "map" ? selectedLoupistId ?? undefined : undefined, refreshKnowledge);
-  const [pendingLearningLocation, setPendingLearningLocation] = useState<KnowledgeLocation>();
-  useEffect(() => {
-    if (!pendingLearningLocation || pendingLearningLocation.loupistId !== selectedLoupistId) return;
-    if (pendingLearningLocation.surface === "lens") openLens(pendingLearningLocation);
-    else {
-      if (pendingLearningLocation.surface === "world") startMapVisit(pendingLearningLocation);
-      openMemory(pendingLearningLocation);
-    }
-    setPendingLearningLocation(undefined);
-  }, [pendingLearningLocation, selectedLoupistId, openMemory, openLens, startMapVisit]);
-  const openLearnedMethod = (loupistId: string, recordId: string) => new Promise<boolean>((resolve, reject) => {
-    guardProfileLeave(() => { void showLearnedMethod(loupistId, recordId).then(() => resolve(true), reject); }, () => resolve(false));
+  const {
+    quoteReaderSelection, addKnowledgeToChat, fixMemory, lookBack, explainDisagreement, askInChat, correctClaim,
+    askBot, askFile, askArtifact, draftSkill, openScheduledTask, requestTurn, botRequest, setBotRequest,
+    rememberChatMessage, startChatFor, focusOpenChat,
+  } = useChatHandoffs({
+    bridge, tab, setTab, dispatchSurface, navigationEpoch: surfaceNavigationEpoch, showChat, guardProfileLeave,
+    setMemoryPage, setNoteReaderOpen, setNoteTrail, setScheduledFocus, closeWorkspace,
+    selectedLoupistId, selectedLoupist, threads, activeThreadId, effectiveThreadId, effectiveChatKey, activeDraft, drafts,
+    setActiveThreadForLoupist, openDraftChatForLoupist, createThreadForLoupist, refreshThreads,
+    selectArtifactForChat: workspace.selectArtifactForChat, userSkills, setBriefingToast,
   });
-  const showLearnedMethod = async (loupistId: string, recordId: string) => {
-    if (loupistId !== selectedLoupistId && !await loupist.selectLoupist(loupistId)) throw new Error("Loupist unavailable");
-    setNoteReaderOpen(false); setMemoryPage(null); dispatchSurface({ type: "closeAssetPage" });
-    setPendingLearningLocation({ loupistId, surface: "lens", recordId });
-    setTab("lens");
-  };
-  const backKnowledgePage = useCallback(() => {
-    const previous = memoryNavigation?.past.at(-1);
-    if (!previous) return;
-    if (previous.surface === "note" && noteTrail.some((note) => sameKnowledgeTarget(note, previous))) {
-      backMemory();
-      backMemory();
-      if (noteTrail.at(-1) !== previous) setNoteTrail([previous]);
-      setNoteReaderOpen(true);
-      const origin = memoryNavigation?.past.at(-2);
-      if (origin) setTab("map");
-      return;
-    }
-    backMemory();
-    setTab("map");
-  }, [backMemory, memoryNavigation, noteTrail, setTab]);
-  const addKnowledgeToChat = useCallback((pin: KnowledgePin, threadId?: string, options?: { correct?: boolean }) => {
-    if (!selectedLoupistId) return;
-    setNoteTrail([]);
-    setNoteReaderOpen(false);
-    if (window.matchMedia(workspaceOverlayMedia).matches) closeWorkspace();
-    const targetThreadId = threadId
-      ? threads.find((thread) => thread.id === threadId)?.id ?? EMPTY_CHAT_THREAD_ID
-      : pin.kind === "lens" ? `home-${selectedLoupistId}` : effectiveThreadId ?? EMPTY_CHAT_THREAD_ID;
-    pendingComposerFocus.current = chatSessionKey(selectedLoupistId, targetThreadId);
-    const draft = getDraft(chatSessionKey(selectedLoupistId, targetThreadId));
-    addDraftPin(draft, pin);
-    if (pin.kind === "lens") {
-      const question = options?.correct ? i18n.t("app:app.correctThis") : i18n.t("app:app.discussThisLensWhatShouldWeRevise", { label: pin.label });
-      if (!draft.prompt.includes(question)) draft.prompt = [draft.prompt.trimEnd(), question].filter(Boolean).join("\n\n");
-    }
-    if (isEmptyChatThreadId(targetThreadId)) void openDraftChatForLoupist(selectedLoupistId);
-    else setActiveThreadForLoupist(selectedLoupistId, targetThreadId);
-    setTab("chat");
-  }, [selectedLoupistId, threads, effectiveThreadId, getDraft, addDraftPin, openDraftChatForLoupist, setActiveThreadForLoupist, closeWorkspace, setTab]);
-  const fixMemory = useCallback((pin: KnowledgePin) => addKnowledgeToChat(pin, undefined, { correct: true }), [addKnowledgeToChat]);
-  /**
-   * Look back (finance-point-in-time.md §2.5): a new topic Chat whose composer
-   * holds the entry's as-of date, its journal pin and the question. Never sends.
-   */
-  const lookBack = useCallback((entry: LookBackEntry) => {
-    const loupistId = entry.loupistId;
-    const draft = lookBackDraft(entry);
-    void createThreadForLoupist(loupistId, draft.title).then((created) => {
-      if (!created) return;
-      const key = chatSessionKey(loupistId, created.id);
-      const target = drafts.get(key);
-      target.asOf = draft.asOf;
-      target.prompt = draft.prompt;
-      drafts.addPin(target, draft.pin);
-      pendingComposerFocus.current = key;
-      setMemoryPage(null);
-      dispatchSurface({ type: "closeAssetPage" });
-      setNoteReaderOpen(false);
-      if (window.matchMedia(workspaceOverlayMedia).matches) closeWorkspace();
-      setActiveThreadForLoupist(loupistId, created.id);
-      setTab("chat");
-    });
-  }, [createThreadForLoupist, drafts, setActiveThreadForLoupist, closeWorkspace, dispatchSurface, setTab]);
-  /**
-   * Explain the disagreement (finance-korea-retail-disagreement.md §2.3): a new
-   * topic Chat whose composer holds the entity and relation chips and the
-   * question. Never sends.
-   */
-  const explainDisagreement = useCallback((pins: KnowledgePin[]) => {
-    const loupistId = pins[0]?.loupistId;
-    if (!loupistId) return;
-    void createThreadForLoupist(loupistId, pins[0]!.label).then((created) => {
-      if (!created) return;
-      const key = chatSessionKey(loupistId, created.id);
-      const target = drafts.get(key);
-      target.prompt = i18n.t("chat:conflict.askPrompt");
-      for (const pin of pins) drafts.addPin(target, pin);
-      pendingComposerFocus.current = key;
-      setMemoryPage(null);
-      dispatchSurface({ type: "closeAssetPage" });
-      setNoteReaderOpen(false);
-      if (window.matchMedia(workspaceOverlayMedia).matches) closeWorkspace();
-      setActiveThreadForLoupist(loupistId, created.id);
-      setTab("chat");
-    });
-  }, [createThreadForLoupist, drafts, setActiveThreadForLoupist, closeWorkspace, dispatchSurface, setTab]);
-  /** Puts text into the current Chat's composer (never sends), as the morning questions do. */
-  const askInChat = useCallback((text: string, threadId = effectiveThreadId) => {
-    if (!selectedLoupistId) return;
-    const targetThreadId = threadId ?? EMPTY_CHAT_THREAD_ID;
-    pendingComposerFocus.current = chatSessionKey(selectedLoupistId, targetThreadId);
-    const draft = drafts.get(chatSessionKey(selectedLoupistId, targetThreadId));
-    if (!draft.prompt.includes(text.trim())) draft.prompt = [draft.prompt.trimEnd(), text].filter(Boolean).join(draft.prompt.trim() ? "\n\n" : "");
-    drafts.refresh();
-    if (isEmptyChatThreadId(targetThreadId)) void openDraftChatForLoupist(selectedLoupistId);
-    else setActiveThreadForLoupist(selectedLoupistId, targetThreadId);
-    setTab("chat");
-  }, [selectedLoupistId, effectiveThreadId, drafts, openDraftChatForLoupist, setActiveThreadForLoupist, setTab]);
-  /**
-   * "Tell Loupist this is wrong" (plan 4.6): the correction goes into the current research
-   * session's composer, or a new one's when the current Chat is Bot or none. Never sends.
-   */
-  const correctClaim = useCallback((text: string) => {
-    const session = threads.find((thread) => thread.id === effectiveThreadId && !thread.home);
-    askInChat(text, session?.id ?? EMPTY_CHAT_THREAD_ID);
-  }, [threads, effectiveThreadId, askInChat]);
-  /**
-   * The Learn entry points (plan 4.4): Bot receives the request as the user's message and the
-   * user lands on Bot, where its proposal card arrives. ChatView sends it once Bot is open and idle.
-   */
-  const [botRequest, setBotRequest] = useState<{ id: number; loupistId: string; threadId: string; text: string } | null>(null);
-  const askBot = useCallback((text: string) => {
-    if (!selectedLoupistId) return;
-    const threadId = `home-${selectedLoupistId}`;
-    setBotRequest({ id: Date.now(), loupistId: selectedLoupistId, threadId, text });
-    setMemoryPage(null);
-    dispatchSurface({ type: "closeAssetPage" });
-    setNoteReaderOpen(false);
-    if (window.matchMedia(workspaceOverlayMedia).matches) closeWorkspace();
-    setActiveThreadForLoupist(selectedLoupistId, threadId);
-    setTab("chat");
-  }, [selectedLoupistId, dispatchSurface, closeWorkspace, setActiveThreadForLoupist, setTab]);
+  const startNewChat = useCallback(() => { if (selectedLoupist) startChatFor(selectedLoupist.id); }, [selectedLoupist, startChatFor]);
+  useAppShortcuts({ onSettings: openSettings, onNewChat: startNewChat, onPalette: openPalette, canCreateChat, enabled: shellMenuReady });
+
+  const learningNotifications = useLearningNotifications(bridge, tab === "map" ? selectedLoupistId ?? undefined : undefined, refreshKnowledge);
   const learnRequests = useMemo(() => ({ block: learnBlock(model.catalog, configuration.snapshot?.effective.chat), ask: askBot }), [model.catalog, configuration.snapshot, askBot]);
   // The Work tab lists charts the visible chat is still building, and re-reads when it publishes.
   const workspaceMessages = threads.find((thread) => thread.id === workspaceThreadId)?.messages;
@@ -813,37 +385,6 @@ function AppContent({ bridge: providedBridge }: { bridge?: LoupistBridge }) {
     i18n.on("languageChanged", sync);
     return () => { i18n.off("languageChanged", sync); };
   }, [bridge]);
-  const openAttention = async (item: AttentionItem) => {
-    if (item.kind === "savedKeyPermission") {
-      setPermissionNoticeRequest((value) => value + 1);
-      openSettings("connections", { entryId: null });
-      return;
-    }
-    if (item.kind === "approval" && !customConnections) return;
-    if (item.kind === "lineCrossed" && item.recordId) {
-      if (item.loupistId !== selectedLoupistId && !await loupist.selectLoupist(item.loupistId)) return;
-      setMemoryPage(null);
-      dispatchSurface({ type: "openAssetPage", page: { loupistId: item.loupistId, assetId: item.recordId, name: item.title, key: Date.now() } });
-      return;
-    }
-    // An approval or a question is answered in its chat.
-    if ((item.kind === "approval" || item.kind === "question" || item.kind === "offer" || item.kind === "ask") && item.chatId) {
-      selectLoupistFromNavigation(item.loupistId, item.chatId);
-      setTab("chat");
-      return;
-    }
-    if (item.kind === "checkDue" && item.recordId) {
-      if (item.loupistId !== selectedLoupistId && !await loupist.selectLoupist(item.loupistId)) return;
-      setPendingLearningLocation({ loupistId: item.loupistId, surface: "note", objectId: item.recordId, selection: { kind: "journal", journalId: item.recordId } });
-      setTab("map");
-      return;
-    }
-    selectLoupistFromNavigation(item.loupistId);
-    if ((item.kind === "proposal" || item.kind === "taskPaused") && item.recordId) {
-      setScheduledFocus({ loupistId: item.loupistId, taskId: item.recordId });
-    }
-    setTab("schedule");
-  };
   const openAttentionFromNavigation = (item: AttentionItem) => guardProfileLeave(() => { void openAttention(item); });
   workspace.visibleRef.current = {
     loupistId: selectedLoupistId,
@@ -883,56 +424,6 @@ function AppContent({ bridge: providedBridge }: { bridge?: LoupistBridge }) {
     const url = how?.external || (!view.chatVisible && to.kind === "link") ? externalUrl(to) : null;
     return url ? openBrowserLink(url) : appOpen(to, how);
   }, [view.chatVisible, appOpen, openBrowserLink]);
-  const selectLoupistFromNavigation = (loupistId: string, threadId?: string) => {
-    dispatchSurface({ type: "closeLoupistSettings" });
-    if (loupistId === selectedLoupistId && !loupist.loading) {
-      loupist.keepCurrentLoupist();
-      if (threadId) chat.setActiveThreadForLoupist(loupistId, threadId);
-      return;
-    }
-    void loupist.selectLoupist(loupistId, threadId);
-  };
-
-  // The palette finds names and principles in every Loupist (shell spec X7); another Loupist's
-  // result switches to it first and opens once it is selected.
-  const openPaletteMapNode = (loupistId: string, node: KnowledgeMapNode) => {
-    const location: KnowledgeLocation = { loupistId, surface: "world", recordId: node.recordId, objectId: node.id, selection: { kind: "node", id: node.id } };
-    if (loupistId === selectedLoupistId) { openKnowledgePage(location); return; }
-    selectLoupistFromNavigation(loupistId);
-    setNoteReaderOpen(false); setMemoryPage(null);
-    setPendingLearningLocation(location);
-    setTab("map");
-  };
-  const openPalettePrinciple = (loupistId: string, recordId: string) => {
-    if (loupistId === selectedLoupistId) { openWhatItKnows(recordId); return; }
-    selectLoupistFromNavigation(loupistId);
-    setMemoryPage({ loupistId, item: recordId, key: Date.now() });
-    setTab("lens");
-  };
-
-  const draftSkill = userSkills && skillDraftLoupist?.availability.status === "available" ? async (scope: ConfigScope, brief: string) => {
-    const loupistId = scope.kind === "project" ? scope.loupistId : skillDraftLoupist.id;
-    const config = await bridge.configRead({ scope });
-    if (!extensionAvailability(config).userSkills) return;
-    if (config.effective.skills["skill-creator"]?.enabled !== true) {
-      await bridge.configUpdate({
-        scope,
-        expectedRevision: config.revision,
-        set: { skills: { "skill-creator": { enabled: true } } },
-        unset: [],
-      });
-      notifyConfigurationChanged();
-      setBriefingToast(i18n.t(scope.kind === "global" ? "app:app.skillCreatorTurnedOnForAllLoupists" : "app:app.skillCreatorTurnedOnForThisLoupist"));
-    }
-    await threadActions.openDraftChatForLoupist(loupistId);
-    const draft = drafts.get(chatSessionKey(loupistId, EMPTY_CHAT_THREAD_ID));
-    const request = scope.kind === "global"
-      ? brief ? i18n.t("app:app.skillDraftGlobal", { skill: "$skill-creator", brief }) : i18n.t("app:app.skillDraftGlobalEmpty", { skill: "$skill-creator" })
-      : brief ? i18n.t("app:app.skillDraftLoupist", { skill: "$skill-creator", brief }) : i18n.t("app:app.skillDraftLoupistEmpty", { skill: "$skill-creator" });
-    draft.prompt = [draft.prompt.trimEnd(), request].filter(Boolean).join("\n\n");
-    drafts.refresh(); setTab("chat");
-  } : undefined;
-
   const chatViewProps = useChatViewModel({
     bridge, active: view.chatActive, theme: resolvedTheme, selectedLoupist, activeChat, recoveredChat, threads, activeThreadId,
     effectiveThreadId, persistedThreadId, effectiveChatKey, activeDraft, progressFocus,
@@ -958,6 +449,12 @@ function AppContent({ bridge: providedBridge }: { bridge?: LoupistBridge }) {
   } : null;
   const appDialogs = <AppDialogs
           dialogs={dialogs}
+          profileLeave={{
+            open: confirmProfileLeave,
+            onCancel: cancelProfileLeave,
+            onDiscard: confirmDiscard,
+            onCloseAutoFocus: onDialogCloseAutoFocus,
+          }}
           onFollowStarter={async (loupistId, name) => { await bridge.assetFollowName({ loupistId, name }); }}
           selectedLoupistName={selectedLoupist?.name}
           currentWorkspacePath={selectedLoupist?.workspace_path}
@@ -998,6 +495,24 @@ function AppContent({ bridge: providedBridge }: { bridge?: LoupistBridge }) {
         {briefingToast && <div className="briefings-toast" role="status">{briefingToast}</div>}
         {failedUrl ? <div className="external-link-toast"><ExternalLinkError url={failedUrl} /></div> : null}
         <LearningToasts notifications={learningNotifications} onView={openLearnedMethod} />
+        <UpdateNotificationCard
+          status={appUpdate.status}
+          phase={appUpdate.phase}
+          error={appUpdate.error}
+          hidden={
+            (tab === "settings" && settingsSection === "updates") ||
+            Boolean(briefingToast) ||
+            Boolean(failedUrl) ||
+            learningNotifications.toasts.some((item) => Boolean(item.title)) ||
+            isNativeBrowserVisible(
+              Boolean(selectedLoupist && workspaceThreadId && !loupist.loading && view.chatVisible && workspace.open),
+              workspaceSession.tabs,
+              workspaceSession.active_tab_id,
+            )
+          }
+          onInstall={appUpdate.installUpdate}
+          onOpenExternalUrl={openBrowser}
+        />
         <div className="app-body">
         <AppNavigation
           tab={tab}
@@ -1025,12 +540,12 @@ function AppContent({ bridge: providedBridge }: { bridge?: LoupistBridge }) {
           draftThreadKeys={drafts.unsentKeys()}
           settingsQuery={settingsQuery} onSettingsQuery={value => { setSettingsQuery(value); setSettingTarget(undefined); if (!value.trim()) setIndexedSettings({}); }}
           indexedSettings={indexedSettings} settingsSection={settingsSection}
-          updateAvailable={Boolean(appUpdate.status?.offer)}
+          updateAvailable={Boolean(appUpdate.status?.supported && appUpdate.status.offer)}
           onTabChange={(nextTab) => { if (nextTab === "settings") openSettings(); else setTab(nextTab); }}
           onSearch={openPalette}
           onMoreAttention={() => setPalette({ open: true, focus: "attention" })}
-          onSettingsSectionChange={(section, target) => guardProfileLeave(() => { setSettingTarget(target); dispatchSurface({ type: "closeLoupistSettings" }); setMarketplaceEntryId(null); setSettingsSection(availableSettingsSection(section, userSkills)); })}
-          onExitSettings={() => guardProfileLeave(() => { if (settingsReturnLoupistRef.current) selectLoupistFromNavigation(settingsReturnLoupistRef.current); setTab(settingsReturnTabRef.current); })}
+          onSettingsSectionChange={changeSettingsSection}
+          onExitSettings={exitSettings}
           onCreateThread={startChatFor}
           onRenameThread={(thread) => {
             threadActions.setMutationError(null);
@@ -1248,7 +763,7 @@ function AppContent({ bridge: providedBridge }: { bridge?: LoupistBridge }) {
                         if (loupist.desiredLoupistIdRef.current !== loupistId || surfaceNavigationEpoch.current !== surfaceEpoch || (chat.activeThreadEpochsRef.current[loupistId] ?? 0) !== threadEpoch) return true;
                         chat.setActiveThreadForLoupist(loupistId, item.threadId);
                         setTab("chat");
-                        if (item.messageId) pendingChatMessage.current = { loupistId, threadId: item.threadId, messageId: item.messageId, epoch: surfaceNavigationEpoch.current };
+                        if (item.messageId) rememberChatMessage({ loupistId, threadId: item.threadId, messageId: item.messageId, epoch: surfaceNavigationEpoch.current });
                         return true;
                       }} />
                   </div> : null}
@@ -1268,7 +783,7 @@ function AppContent({ bridge: providedBridge }: { bridge?: LoupistBridge }) {
                         onAsk={addKnowledgeToChat}
                         onExplainDisagreement={explainDisagreement}
                         onCorrectClaim={correctClaim}
-                        onAskInChat={() => { pendingComposerFocus.current = effectiveChatKey; setTab("chat"); }}
+                        onAskInChat={focusOpenChat}
                         onOpenLink={openLink}
                         onManageProviders={() => openSettings("model")}
                         onManageProcessing={() => { void openLoupistSettingsFor(selectedLoupist.id, false, "world"); }}
@@ -1299,19 +814,7 @@ function AppContent({ bridge: providedBridge }: { bridge?: LoupistBridge }) {
                   workspacePath={selectedLoupist.workspace_path}
                   onRevealProgress={setProgressFocus}
                   onOpenFiles={(path) => workspace.openFiles(selectedLoupist.id, workspaceThreadId, path)}
-                  onAskFile={(file) => {
-                    if (!effectiveChatKey) return;
-                    setTab("chat");
-                    const draft = drafts.get(effectiveChatKey);
-                    const chips = draft.chips ?? [];
-                    if (!chips.some(chip => chip.kind === "file" && chip.id === file.path)) {
-                      draft.chips = [...chips, { key: `file:${file.path}`, kind: "file", id: file.path, label: file.path.split("/").at(-1) || file.path }];
-                    }
-                    drafts.refresh();
-                    if (window.matchMedia(workspaceOverlayMedia).matches) workspace.close();
-                    pendingComposerFocus.current = effectiveChatKey;
-                    requestAnimationFrame(() => focusComposerAtEnd(chatComposer()));
-                  }}
+                  onAskFile={askFile}
                   workMessages={workspaceMessages}
                   buildingWork={buildingWork}
                   workRefreshKey={workRefreshKey}
@@ -1350,13 +853,7 @@ function AppContent({ bridge: providedBridge }: { bridge?: LoupistBridge }) {
                       artifactThreadId,
                     )
                   }
-                  onAskArtifact={(artifact) => {
-                    if (!effectiveChatKey) return;
-                    setTab("chat");
-                    pendingComposerFocus.current = effectiveChatKey;
-                    workspace.selectArtifactForChat(effectiveChatKey, artifact);
-                    if (window.matchMedia(workspaceOverlayMedia).matches) workspace.close();
-                  }}
+                  onAskArtifact={askArtifact}
                   askArtifactDisabled={activeChat?.status === "streaming" || activeChat?.status === "submitted" || Boolean(recoveredChat)}
                   onOpenKnowledge={(location) => {
                     if (location.surface === "world") openKnowledgePage(location);
@@ -1387,32 +884,6 @@ function AppContent({ bridge: providedBridge }: { bridge?: LoupistBridge }) {
         </Dialog>
 
         {appDialogs}
-        <Dialog open={confirmProfileLeave} onOpenChange={open => { if (!open) cancelProfileLeave(); }}>
-          <DialogContent size="sm" onCloseAutoFocus={event => {
-            event.preventDefault();
-            const target = profileLeaveFocus.current;
-            if (target) (target.isConnected && target !== document.body ? target : document.getElementById("loupist-profile-name"))?.focus();
-            profileLeaveFocus.current = null;
-          }}>
-            <DialogHeader>
-              <DialogTitle>{i18n.t("app:loupistProfile.leaveTitle")}</DialogTitle>
-              <DialogDescription>{i18n.t("app:loupistProfile.leaveBody")}</DialogDescription>
-            </DialogHeader>
-            <DialogFooter>
-              <Button variant="outline" onClick={cancelProfileLeave}>{i18n.t("app:loupistProfile.keepEditing")}</Button>
-              <Button variant="destructive" onClick={() => {
-                const pending = pendingProfileLeave.current;
-                pendingProfileLeave.current = null;
-                profileDirty.current = false;
-                const returnFocus = pending?.restoreFocus;
-                profileLeaveFocus.current = returnFocus && returnFocus.isConnected && returnFocus !== document.body ? returnFocus : null;
-                setConfirmProfileLeave(false);
-                dispatchSurface({ type: "closeLoupistSettings" });
-                pending?.leave();
-              }}>{i18n.t("app:loupistProfile.discard")}</Button>
-            </DialogFooter>
-          </DialogContent>
-        </Dialog>
         {sharingVisible ? <PackLinkDialog bridge={bridge} open={packLinkOpen} onOpenChange={setPackLinkOpen} onOpened={result => openPackReview(result)} /> : null}
         {sharingVisible ? <DeepLinkConfirm bridge={bridge} source={packReview ? null : deepLinks.link} onClose={deepLinks.clear} onOpened={result => openPackReview(result)} /> : null}
         <CommandPalette
@@ -1426,10 +897,10 @@ function AppContent({ bridge: providedBridge }: { bridge?: LoupistBridge }) {
           attention={attention}
           actions={paletteActions}
           onOpenAttention={openAttentionFromNavigation}
-          onOpenThread={(loupistId, threadId) => guardProfileLeave(() => { selectLoupistFromNavigation(loupistId, threadId); setTab("chat"); })}
-          onOpenMapNode={(loupistId, node) => guardProfileLeave(() => openPaletteMapNode(loupistId, node))}
-          onOpenPrinciple={(loupistId, recordId) => guardProfileLeave(() => openPalettePrinciple(loupistId, recordId))}
-          onOpenBriefing={(loupistId, runId) => guardProfileLeave(() => { if (loupistId !== selectedLoupistId) selectLoupistFromNavigation(loupistId); setInboxFocus({ loupistId, runId }); setTab("schedule"); })}
+          onOpenThread={(loupistId, threadId) => guardProfileLeave(() => { void openPaletteThread(loupistId, threadId); })}
+          onOpenMapNode={(loupistId, node) => guardProfileLeave(() => { void openPaletteMapNode(loupistId, node); })}
+          onOpenPrinciple={(loupistId, recordId) => guardProfileLeave(() => { void openPalettePrinciple(loupistId, recordId); })}
+          onOpenBriefing={(loupistId, runId) => guardProfileLeave(() => { void openBriefing(loupistId, runId); })}
         />
       </SidebarProvider>
       </SourceFaviconProvider>

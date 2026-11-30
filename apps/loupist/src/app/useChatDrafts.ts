@@ -1,16 +1,36 @@
-import { useCallback, useRef, useState } from "react";
+import { useCallback, useRef, useState, type MutableRefObject } from "react";
 import type { FileUIPart } from "ai";
 import { createChatDraftSession, type ChatDraftSession } from "../chat/draftSession";
-import type { KnowledgePin } from "../types";
+import type { KnowledgePin, LoupistBridge } from "../types";
 import { sameKnowledgePin } from "../knowledge/location";
 import type { ComposerChip } from "../chat/composerChips";
 import type { ComposerInlineReference } from "../chat/composerInlineReferences";
+
+export type DraftFilesOwner = {
+  /** Persistence key. Draft adoption moves this from the empty chat to the saved thread. */
+  identity: { loupist_id: string; thread_id: string };
+  write: (files: ChatDraft["files"]) => void;
+  /** False after the visit unmounts. A write already in flight still persists. */
+  mounted: boolean;
+  writes: MutableRefObject<Promise<void>>;
+  bridge: LoupistBridge;
+  report: (message: string) => void;
+  /** Tray array the in-flight read started from. A later edit replaces that array. */
+  hydrationBaseline?: ChatDraft["files"];
+  /**
+   * Source read for this visit. Promotion copies this promise before awaiting it.
+   * Clearing the field does not drop that copy. A rejection stays until the tray changes.
+   */
+  pendingRead?: Promise<Awaited<ReturnType<LoupistBridge["chatDraftFilesRead"]>>>;
+};
 
 export type ChatDraft = {
   prompt: string;
   pins: KnowledgePin[];
   files: (FileUIPart & { id: string })[];
   onFilesChanged?: (files: ChatDraft["files"]) => void;
+  /** Survives unmount so an in-flight send writes the draft's current thread. */
+  filesOwner?: DraftFilesOwner;
   chips?: ComposerChip[];
   /** Plain textarea reference ranges; retained with this draft across view switches. */
   inlineReferences?: ComposerInlineReference[];

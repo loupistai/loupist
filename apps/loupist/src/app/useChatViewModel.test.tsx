@@ -1,8 +1,13 @@
+import { useRef } from "react";
 import { act, renderHook, waitFor } from "@testing-library/react";
 import { useChatViewModel } from "./useChatViewModel";
+import { useChatDrafts } from "./useChatDrafts";
+import { usePersistedDraftFiles } from "./usePersistedDraftFiles";
 import { useModelCatalog } from "./useModelCatalog";
+import { EMPTY_CHAT_THREAD_ID, emptyChatThread } from "./emptyChat";
+import { chatSessionKey } from "../chat/sessionRegistry";
 import { MockLoupistBridge } from "../bridge/mockBridge";
-import type { ModelRunSelection } from "../types";
+import type { ChatThread, LoupistBridge, ModelRunSelection } from "../types";
 
 type Input = Parameters<typeof useChatViewModel>[0];
 /** The chat's own key: model choices are kept per chat. */
@@ -88,6 +93,57 @@ it("never sends a composer pick the latest configuration hides: the Loupist's de
   expect(result.current!.modelSelection).toMatchObject({ thinking_level: "medium" });
   expect(await result.current!.onResolveModelSelection!()).toMatchObject({ model_profile_id: "", thinking_level: "high", auto: true });
   expect(resetSelection).toHaveBeenCalledExactlyOnceWith(CHAT);
+});
+
+it("persists an attachment added during the first send on the saved thread and clears the empty draft", async () => {
+  let resolveCreated: (thread: ChatThread | null) => void = () => {};
+  const createThreadForLoupist = vi.fn((_loupistId: string, _title?: string) => new Promise<ChatThread | null>((resolve) => { resolveCreated = resolve; }));
+  const write = vi.fn(async (_identity: { loupist_id: string; thread_id: string }, _files: { id: string; filename: string }[]) => undefined);
+  const bridge = {
+    chatDraftFilesRead: vi.fn(async () => []),
+    chatDraftFilesWrite: write,
+    chatDraftWrite: vi.fn(async () => undefined),
+  } as unknown as LoupistBridge;
+  const kept = { id: "kept.txt", type: "file" as const, mediaType: "text/plain", url: "data:text/plain,kept", filename: "kept.txt" };
+  const { result } = renderHook(() => {
+    const drafts = useChatDrafts();
+    const fileWrites = useRef(Promise.resolve());
+    const draftWrites = useRef(Promise.resolve());
+    const props = input(false);
+    const emptyKey = chatSessionKey("loupist-a", EMPTY_CHAT_THREAD_ID);
+    usePersistedDraftFiles(bridge, drafts.get(emptyKey), "loupist-a", EMPTY_CHAT_THREAD_ID, drafts.refresh, fileWrites, () => {});
+    const view = useChatViewModel({
+      ...props,
+      bridge,
+      drafts,
+      fileWrites,
+      draftWrites,
+      threadActions: { createThreadForLoupist, renameThread: vi.fn() },
+      model: { ...props.model, moveSelection: vi.fn(), saveSent: vi.fn(async () => undefined) },
+      active: true,
+      selectedLoupist: { ...props.selectedLoupist!, availability: { status: "available" } },
+    });
+    return { view, drafts, fileWrites };
+  });
+  const emptyKey = chatSessionKey("loupist-a", EMPTY_CHAT_THREAD_ID);
+  expect(result.current.drafts.get(emptyKey).onFilesChanged).toBeTypeOf("function");
+  const pending = result.current.view!.onCreateThread();
+  const empty = result.current.drafts.get(emptyKey);
+  act(() => {
+    empty.files = [kept];
+    empty.onFilesChanged?.(empty.files);
+  });
+  await act(async () => {
+    resolveCreated({ ...emptyChatThread("loupist-a"), id: "thread-saved", title: "Saved" });
+    await pending;
+    await result.current.fileWrites.current;
+  });
+  const savedAt = write.mock.calls.findIndex((call) => call[0]?.thread_id === "thread-saved");
+  const clearAt = write.mock.calls.findIndex((call) => call[0]?.thread_id === EMPTY_CHAT_THREAD_ID && call[1].length === 0);
+  expect(savedAt).toBeGreaterThanOrEqual(0);
+  expect(clearAt).toBeGreaterThan(savedAt);
+  expect(write.mock.calls[savedAt]?.[1].map((file) => file.filename)).toEqual(["kept.txt"]);
+  expect(write.mock.calls.filter((call) => call[0]?.thread_id === EMPTY_CHAT_THREAD_ID).at(-1)?.[1]).toEqual([]);
 });
 
 it("suppresses duplicate configurationError when needsVisibleModels is true", () => {

@@ -134,10 +134,9 @@ fn release_workflows_pin_actions_and_identity() {
     let release = text(".github/workflows/release.yml");
     let ci = text(".github/workflows/ci.yml");
     let qualification = text(".github/workflows/release-qualification.yml");
-    let promotion = text(".github/workflows/promote-release.yml");
     let setup = text(".github/actions/setup-toolchains/action.yml");
     assert!(release.contains("test \"$GITHUB_REPOSITORY\" = \"loupistai/loupist\""));
-    for workflow in [&release, &ci, &qualification, &promotion, &setup] {
+    for workflow in [&release, &ci, &qualification, &setup] {
         for line in workflow.lines().map(str::trim) {
             let Some(action) = line.strip_prefix("uses: ") else {
                 continue;
@@ -167,7 +166,8 @@ fn release_workflows_pin_actions_and_identity() {
         );
     }
 
-    assert!(promotion.contains("environment: stable-release"));
+    assert!(qualification.contains("environment: stable-release"));
+    assert!(qualification.contains("environment: release-qualification"));
 
     let stage_pi_macos = text("apps/loupist/scripts/stage-pi-macos-arm64.sh");
     let stage_pi_windows = text("apps/loupist/scripts/stage-pi-windows-x64.ps1");

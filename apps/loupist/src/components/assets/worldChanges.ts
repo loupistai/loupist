@@ -26,8 +26,6 @@ export type ChangeGroups = {
   lens: ChangeRow[];
 };
 
-const GROUPS = ["ended", "reopened", "added", "disagreement", "lens"] as const;
-
 function objectOf(value: unknown): Record<string, unknown> | undefined {
   return value && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : undefined;
 }
@@ -114,5 +112,3 @@ export function changeLine(row: ChangeRow, t: TFunction<"knowledge">, publishedL
   const validity = validityLine({ validAt: row.validAt, invalidAt: row.invalidAt }, t, now);
   return row.published ? `${validity} · ${publishedLabel(dateValue(row.published))}` : validity;
 }
-
-export const groupOrder = GROUPS;

@@ -17,6 +17,68 @@ from unittest.mock import patch
 import check_runner as checks
 
 
+class RustPartitionTests(unittest.TestCase):
+    def test_build_and_execution_keep_the_same_cargo_targets(self):
+        def command(partition, name):
+            return next(
+                item["command"]
+                for item in checks.rust_plan(partition=partition)
+                if item["name"] == name
+            )
+
+        build = command(None, "tests-build")
+        self.assertEqual(build[-3:], ["--locked", "--all-targets", "--no-run"])
+        sandbox = ["--skip", *checks.PYTHON_SANDBOX_TESTS]
+        self.assertEqual(command(None, "tests"), [*build[:-1], "--", *sandbox])
+        self.assertEqual(
+            command("heavy", "tests"),
+            [*build[:-1], "--", *checks.MACOS_HEAVY_TESTS, *sandbox],
+        )
+        self.assertEqual(
+            command("complement", "tests"),
+            [
+                *build[:-1],
+                "--",
+                *sandbox,
+                "--skip",
+                checks.MACOS_HEAVY_TESTS[0],
+                "--skip",
+                checks.MACOS_HEAVY_TESTS[1],
+            ],
+        )
+        self.assertEqual(
+            command(None, "python-sandbox-tests")[-2:],
+            ["--", *checks.PYTHON_SANDBOX_TESTS],
+        )
+
+    def test_catalog_requires_exact_target_and_name_including_ignored_registrations(
+        self,
+    ):
+        lib = "Running unittests src/lib.rs (target/debug/deps/app-1)"
+        integration = "Running tests/debug.rs (target/debug/deps/app-2)"
+        heavy_name = checks.MACOS_HEAVY_TESTS[0] + "ignored_oracle"
+        sandbox_name = checks.PYTHON_SANDBOX_TESTS[0] + "worker"
+        heavy = checks.libtest_catalog(f"{lib}\n{heavy_name}: test\n")
+        complement = checks.libtest_catalog(
+            f"{lib}\nshared_name: test\n{integration}\nshared_name: test\n"
+        )
+        sandbox = checks.libtest_catalog(f"{lib}\n{sandbox_name}: test\n")
+        self.assertEqual(len(complement), 2)
+        default = heavy | complement
+        full = default | sandbox
+        checks.verify_test_partition(full, default, heavy, complement)
+        for bad in (
+            set(),
+            complement - {(integration, "shared_name")},
+            complement | heavy,
+            complement | sandbox,
+        ):
+            with self.subTest(bad=bad), self.assertRaises(ValueError):
+                checks.verify_test_partition(full, default, heavy, bad)
+        with self.assertRaises(ValueError):
+            checks.verify_test_partition(full, full, heavy, complement | sandbox)
+
+
 def touch(path):
     return f"from pathlib import Path; Path({str(path)!r}).touch()"
 

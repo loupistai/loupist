@@ -1,6 +1,7 @@
-import { act, renderHook } from "@testing-library/react";
+import { act, fireEvent, render, renderHook, screen } from "@testing-library/react";
 import { MockLoupistBridge } from "../../bridge/mockBridge";
-import type { UpdateState } from "../../types";
+import type { UpdateInstallResult, UpdateState } from "../../types";
+import { UpdateSettingsCard } from "./UpdateSettingsCard";
 import { useAppUpdate } from "./useAppUpdate";
 
 const idle: UpdateState = {
@@ -13,6 +14,11 @@ const deferred = <T,>() => {
   const promise = new Promise<T>(done => { resolve = done; });
   return { promise, resolve };
 };
+
+function InitiatingWindow({ bridge }: { bridge: MockLoupistBridge }) {
+  const update = useAppUpdate(bridge);
+  return <UpdateSettingsCard {...update} onCheck={update.checkForUpdates} onInstall={update.installUpdate} />;
+}
 
 describe("update request lifecycle", () => {
   it("does not let an earlier status response erase a newer checked offer", async () => {
@@ -61,6 +67,81 @@ describe("update request lifecycle", () => {
       await act(async () => { await vi.advanceTimersByTimeAsync(15_000); });
       expect(result.current.error).toBeNull();
       expect(result.current.status?.last_checked_at_ms).toBe(20);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("shows download progress while install is pending and ignores a stale pre-install poll", async () => {
+    vi.useFakeTimers();
+    try {
+      const bridge = new MockLoupistBridge({ delay_ms: 0 });
+      const offer = { offer_id: "offer-1", version: "0.0.2", notes: null, published_at: null };
+      const available = { ...idle, offer };
+      const stalePoll = deferred<UpdateState>();
+      const install = deferred<UpdateInstallResult>();
+      const status = vi.spyOn(bridge, "updateStatus");
+      status.mockResolvedValueOnce(available);
+      vi.spyOn(bridge, "updateInstall").mockReturnValue(install.promise);
+
+      const { unmount } = render(<InitiatingWindow bridge={bridge} />);
+      await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+      expect(screen.getByRole("button", { name: "Install and restart" })).toBeEnabled();
+
+      status.mockReturnValueOnce(stalePoll.promise);
+      await act(async () => { await vi.advanceTimersByTimeAsync(15_000); });
+      expect(status).toHaveBeenCalledTimes(2);
+
+      await act(async () => {
+        fireEvent.click(screen.getByRole("button", { name: "Install and restart" }));
+      });
+      expect(screen.getByText("Confirm in the dialog that just opened.")).toBeVisible();
+      expect(screen.queryByRole("progressbar")).not.toBeInTheDocument();
+
+      await act(async () => {
+        stalePoll.resolve({
+          ...idle,
+          phase: "idle",
+          offer: { offer_id: "stale-offer", version: "9.9.9", notes: null, published_at: null },
+          blockers: [{ id: "stale-run", kind: "chat", label: "stale" }],
+        });
+      });
+      expect(screen.getByText("Confirm in the dialog that just opened.")).toBeVisible();
+      expect(screen.getByText("Loupist 0.0.2 is available")).toBeVisible();
+      expect(screen.queryByText("Loupist 9.9.9 is available")).not.toBeInTheDocument();
+      expect(screen.queryByText("A reply in progress")).not.toBeInTheDocument();
+      expect(screen.queryByRole("progressbar")).not.toBeInTheDocument();
+
+      status.mockResolvedValue({
+        ...available,
+        phase: "downloading",
+        downloaded_bytes: 2000,
+        total_bytes: 4000,
+      });
+      await act(async () => { await vi.advanceTimersByTimeAsync(250); });
+      const bar = screen.getByRole("progressbar");
+      expect(bar).toHaveAttribute("aria-valuenow", "50");
+      expect(bar.querySelector(".update-progress-fill")).toHaveStyle({ width: "50%" });
+      expect(screen.getByText("Downloading and verifying the update… 50%")).toBeVisible();
+      expect(screen.queryByText("Confirm in the dialog that just opened.")).not.toBeInTheDocument();
+
+      status.mockResolvedValue({ ...available, phase: "idle", downloaded_bytes: 0, total_bytes: null });
+      await act(async () => { await vi.advanceTimersByTimeAsync(250); });
+      expect(screen.getByRole("progressbar")).toHaveAttribute("aria-valuenow", "50");
+      expect(screen.getByText("Downloading and verifying the update… 50%")).toBeVisible();
+
+      const callsWhileInstalling = status.mock.calls.length;
+      await act(async () => { install.resolve({ outcome: "cancelled", blockers: [] }); });
+      await act(async () => { await vi.advanceTimersByTimeAsync(250); });
+      expect(status.mock.calls.length).toBe(callsWhileInstalling);
+      expect(screen.queryByRole("progressbar")).not.toBeInTheDocument();
+
+      await act(async () => { await vi.advanceTimersByTimeAsync(15_000); });
+      expect(status.mock.calls.length).toBe(callsWhileInstalling + 1);
+      const callsBeforeUnmount = status.mock.calls.length;
+      unmount();
+      await act(async () => { await vi.advanceTimersByTimeAsync(15_000); });
+      expect(status.mock.calls.length).toBe(callsBeforeUnmount);
     } finally {
       vi.useRealTimers();
     }

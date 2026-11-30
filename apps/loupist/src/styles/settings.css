@@ -39,8 +39,7 @@
   border: 1px solid var(--gg-color-border-subtle); border-radius: var(--gg-radius-md); background: var(--gg-color-bg-raised); box-shadow: none;
 }
 .settings-stack > [data-slot="card"] { padding-block: var(--gg-space-6); gap: var(--gg-space-6); }
-.settings-stack > [data-slot="card"] > [data-slot="card-header"], .settings-stack > [data-slot="card"] > [data-slot="card-content"] { padding-inline: var(--gg-space-6); }
-.settings-stack [data-slot="card-description"] { line-height: 1.6; font-size: var(--gg-text-control); margin-top: var(--gg-space-1); }
+.settings-stack > [data-slot="card"] > [data-slot="card-content"] { padding-inline: var(--gg-space-6); }
 .settings-section { padding: var(--gg-space-6); }
 .settings-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--gg-space-4); padding: var(--gg-space-5); border: 1px solid var(--gg-color-border-default); border-radius: var(--gg-radius-md); background: var(--gg-color-bg-raised); }
 .settings-row strong { display: block; font-size: var(--gg-text-body); font-weight: var(--gg-weight-semibold); }
@@ -100,110 +99,7 @@
 .agent-config-file code { overflow-wrap: anywhere; font-size: var(--gg-text-meta); color: var(--gg-color-text-secondary); }
 .agent-config-file > div { display: flex; gap: var(--gg-space-2); flex-wrap: wrap; }
 .config-diagnostics { overflow-wrap: anywhere; }
-.update-card-content {
-  display: grid;
-  gap: 18px;
-}
 
-.update-version-grid {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 10px;
-  margin: 0;
-}
-
-.update-version-grid > div {
-  display: grid;
-  gap: 3px;
-  padding: var(--gg-space-3) 14px;
-  border: 1px solid var(--gg-color-border-subtle);
-  border-radius: var(--gg-radius-md);
-  background: var(--gg-color-bg-hover);
-}
-
-.update-version-grid dt {
-  color: var(--gg-color-text-secondary);
-  font-size: var(--gg-text-meta);
-}
-
-.update-version-grid dd {
-  margin: 0;
-  color: var(--gg-color-text-primary);
-  font-size: var(--gg-text-body);
-  font-weight: var(--gg-weight-semibold);
-}
-
-.update-summary {
-  display: flex;
-  align-items: flex-start;
-  gap: 10px;
-  color: var(--gg-color-text-primary);
-}
-
-.update-summary > svg {
-  width: 18px;
-  height: 18px;
-  flex: 0 0 auto;
-  margin-top: 1px;
-  color: var(--gg-color-text-primary);
-}
-
-.update-summary-warning > svg {
-  color: var(--gg-color-negative);
-}
-
-.update-summary strong,
-.update-release h3 {
-  font-size: var(--gg-text-body);
-  font-weight: var(--gg-weight-semibold);
-}
-
-.update-summary p,
-.update-release p,
-.update-placeholder,
-.update-progress {
-  margin: 3px 0 0;
-  color: var(--gg-color-text-secondary);
-  font-size: var(--gg-text-control);
-  line-height: 1.5;
-}
-
-.update-release {
-  display: grid;
-  gap: var(--gg-space-4);
-}
-
-.update-release section {
-  padding: 14px;
-  border: 1px solid var(--gg-color-border-subtle);
-  border-radius: var(--gg-radius-md);
-}
-
-.update-release h3 {
-  margin: 0 0 6px;
-}
-
-.update-release section p {
-  margin: 0;
-  white-space: pre-wrap;
-}
-
-.update-actions {
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: flex-end;
-  gap: var(--gg-space-2);
-}
-
-.update-spin {
-  animation: update-spin calc(var(--gg-motion-slow) * 3.214) linear infinite;
-}
-
-@keyframes update-spin {
-  to {
-    transform: rotate(360deg);
-  }
-}
 
 
 /* Connected accounts are summaries first; model management stays close by. */
@@ -281,17 +177,16 @@
 @media (max-width: 760px) {
   .settings-heading { margin-bottom: var(--gg-space-6); }
   .settings-section, .agent-config-group, .agent-config-file { padding: 18px; }
-  .settings-stack > [data-slot="card"] > [data-slot="card-header"], .settings-stack > [data-slot="card"] > [data-slot="card-content"] { padding-inline: 18px; }
+  .settings-stack > [data-slot="card"] > [data-slot="card-content"] { padding-inline: 18px; }
   .theme-preview { height: 104px; gap: var(--gg-space-2); }
   .theme-grid { gap: 10px; }
   .theme-option-label { flex-wrap: wrap; }
 }
 /* token-exception: breakpoint; vars unsupported in query conditions */
 @media (max-width: 520px) {
-  .theme-grid, .update-version-grid { grid-template-columns: 1fr; }
+  .theme-grid { grid-template-columns: 1fr; }
   .theme-preview { height: 120px; }
 }
-@media (prefers-reduced-motion: reduce) { .update-spin { animation: none; } }
 
 /* Settings › Keyboard (X8): read-only shortcut table. */
 .keyboard-table { width: 100%; border-collapse: collapse; font-size: var(--gg-text-control); }

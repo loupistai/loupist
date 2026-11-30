@@ -131,7 +131,7 @@
     "makeYourWorkspaceFeelAtHome": "Choose the theme, the language and how prices are shown.",
     "updates": "Updates",
     "versionReleaseInstallDownload": "version release install download",
-    "keepLoupistUpToDate": "Check here for new versions. Nothing installs until you approve it.",
+    "keepLoupistUpToDate": "Loupist checks for new versions automatically. You decide when to install.",
     "keyboard": "Keyboard",
     "keyboardKeywords": "shortcuts keys hotkeys command palette",
     "keyboardDescription": "Shortcuts for working without the mouse."

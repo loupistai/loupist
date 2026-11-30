@@ -1,6 +1,6 @@
 import i18n from "@/i18n";
 import { readUIMessageStream } from "ai";
-import { applyChatProgressPatch, applyChatProgressSnapshot, fromLoupistUIMessage, fromStoreKeepingAnswers, TauriChatTransport, toLoupistUIMessage } from "./ai-sdk";
+import { applyChatProgressPatch, applyChatProgressSnapshot, fromLoupistUIMessage, fromStoreKeepingAnswers, pruneSettledCommentary, TauriChatTransport, toLoupistUIMessage } from "./ai-sdk";
 import type { LoupistUIMessage } from "./ai-sdk";
 import type { ChatArtifactView, ChatMessage, ChatSendRequest, ChatStreamEvent, LoupistBridge } from "../types";
 import { GRID_SCHEMA } from "../contracts/chat";
@@ -41,6 +41,25 @@ describe("incremental chat progress", () => {
     const replacement = { startedAtMs: 10, finishedAtMs: 30, items: [] };
     expect(applyChatProgressSnapshot(initial, replacement, 3)).toEqual({ sequence: 3, progress: replacement });
     expect(applyChatProgressSnapshot(initial, replacement, 0)).toBe(initial);
+  });
+
+  it("keeps a trailing append for settled commentary from discarding the rest of the patch", () => {
+    const note = { id: "commentary-2", kind: "commentary" as const, text: "Checked " };
+    const published = applyChatProgressPatch(initial, { sequence: 1, upsertItems: [note] });
+    const settled = pruneSettledCommentary(published, note.id);
+    expect(settled?.sequence).toBe(1);
+    expect(settled?.progress.items).toEqual([tool]);
+    const succeeded = { ...tool, status: "succeeded" as const };
+    const patched = applyChatProgressPatch(settled, {
+      sequence: 2,
+      appendText: [{ id: note.id, text: "the filing." }],
+      upsertItems: [succeeded],
+      finishedAtMs: 40,
+    });
+    expect(patched?.sequence).toBe(2);
+    expect(patched?.progress.finishedAtMs).toBe(40);
+    expect(patched?.progress.items).toEqual([succeeded]);
+    expect(applyChatProgressPatch(patched, { sequence: 3, appendText: [{ id: "commentary-9", text: "lost" }] })).toBe(patched);
   });
 });
 
@@ -138,6 +157,29 @@ describe("native stream transport", () => {
     const stream = await chat.sendMessages({ ...request, body, abortSignal: controller.signal });
     void project(stream as ReadableStream<never>).catch(() => undefined);
     await vi.waitFor(() => expect(onTitle).toHaveBeenCalledExactlyOnceWith("loupist-a", "chat-a", "Read this."));
+  });
+
+  it("drops a host delta after the reader cancels without aborting the run", async () => {
+    let emit: (event: ChatStreamEvent) => void = () => {};
+    let runId = "";
+    const chatAbort = vi.fn(async () => undefined);
+    const chat = new TauriChatTransport({
+      chatSend: vi.fn(async (sent: ChatSendRequest, onEvent: (event: ChatStreamEvent) => void) => {
+        emit = onEvent;
+        runId = sent.run_id;
+        onEvent({ type: "started", run_id: sent.run_id });
+        onEvent({ type: "delta", text: "Hello", run_id: sent.run_id });
+        return { run_id: sent.run_id };
+      }),
+      chatAbort,
+    } as unknown as LoupistBridge);
+    const stream = await chat.sendMessages({ ...request, body });
+    const reader = stream.getReader();
+    const first = await reader.read();
+    expect(first.done).toBe(false);
+    await reader.cancel();
+    expect(() => emit({ type: "delta", text: " later", run_id: runId })).not.toThrow();
+    expect(chatAbort).not.toHaveBeenCalled();
   });
 
   it("shows one answer under one key in every projection while a draft settles, then a second turn joins it", async () => {

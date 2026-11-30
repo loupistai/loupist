@@ -129,7 +129,6 @@
 .map-workspace .map-empty h2 { font-size:var(--gg-text-heading); }.map-workspace .map-empty p { margin:12px 0 20px; }
 
 .map-legend:not([open]) { border-radius:var(--gg-radius-full); }
-.map-legend-lines, .map-legend-unlinked { margin:0; padding:0 var(--gg-space-3) var(--gg-space-3); color:var(--gg-color-text-secondary); overflow-wrap:anywhere; }
 .map-hint-row { flex:none; display:grid; gap:var(--gg-space-2); padding:var(--gg-space-2) var(--gg-space-3); background:var(--gg-color-bg-app); }
 .map-hint-row[data-map-caption]:not(:has(.map-lens-banner, .learning-toast)) { display:none; }
 .map-hint-row .learning-toasts { position:static; right:auto; bottom:auto; width:100%; max-width:none; z-index:auto; }
@@ -165,7 +164,6 @@
 .map-library h2 { font-size:var(--gg-text-heading); }
 .map-library > [data-slot=tabs] { flex:1; min-height:0; gap:0; }
 .map-library-tabbar { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:var(--gg-space-2); padding-inline:var(--gg-space-4); }
-.map-library-archive { padding:0; }
 .map-library [data-slot=tabs-list] { margin:0; width:auto; max-width:100%; height:auto; justify-content:flex-start; padding-inline:0; }
 .map-library [data-slot=tabs-trigger] { white-space:normal; min-height:var(--gg-size-control-md); font-size:var(--gg-text-meta); }
 .map-library [role=tabpanel] { min-height:0; overflow:auto; display:flex; flex-direction:column; background:transparent; }
@@ -178,14 +176,11 @@
 .map-reader .knowledge-reading { flex:1; min-height:0; width:100%; padding:var(--gg-space-4); overflow:auto; }
 .map-reader .knowledge-read-head { display:block; }
 .map-reader .knowledge-read-head h2 { font-size:var(--gg-text-heading); }
-.map-reader .knowledge-read-head button,.map-reader .knowledge-inspector-actions button,.map-reader .lens-reading-tools button { white-space:normal; height:auto; }
-.map-reader .lens-brief dl { grid-template-columns:1fr; }
+.map-reader .knowledge-read-head button,.map-reader .knowledge-inspector-actions button { white-space:normal; height:auto; }
 .map-reader > .knowledge-journal { padding:var(--gg-space-4); overflow:auto; }
 .map-lens-applicability { display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; overflow:hidden; }
 .map-inspector [tabindex="-1"]:focus:not(:focus-visible) { outline:none; box-shadow:none; }
 .map-inspector [tabindex="-1"]:focus-visible { outline:2px solid var(--gg-color-focus); outline-offset:2px; }
-
-.map-reader .lens-brief dl > div { grid-template-columns:1fr; gap:var(--gg-space-2); }
 
 /* Override the global important keyboard ring only for pointer/programmatic reader focus. */
 .map-view[data-keyboard-focus="false"] .map-inspector [tabindex="-1"]:focus-visible { outline:none !important; box-shadow:none; }

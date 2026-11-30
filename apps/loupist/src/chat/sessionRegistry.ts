@@ -14,6 +14,7 @@ import {
   type HostedStreamConnection,
   type LoupistUIMessage,
 } from "./ai-sdk";
+import { disposeRateLimitAttempts } from "./rateLimitAttempts";
 
 /** A session view's join of a host-started run: subscribing, streaming into the Chat, or not joined. */
 export type HostedWatchPhase = "attaching" | "live" | "idle";
@@ -432,6 +433,7 @@ export class ChatSessionRegistry {
     const entry = this.#entries.get(key);
     if (!entry) return;
     entry.unsubscribeStatus();
+    disposeRateLimitAttempts(entry.chat);
     this.#entries.delete(key);
     this.handlers.onStatus(loupistId, threadId, "ready");
   }
@@ -445,7 +447,10 @@ export class ChatSessionRegistry {
   dispose() {
     this.#lifecycleGeneration += 1;
     this.#disposed = true;
-    for (const entry of this.#entries.values()) entry.unsubscribeStatus();
+    for (const entry of this.#entries.values()) {
+      entry.unsubscribeStatus();
+      disposeRateLimitAttempts(entry.chat);
+    }
     this.#entries.clear();
     this.#scheduledRuns.clear();
   }

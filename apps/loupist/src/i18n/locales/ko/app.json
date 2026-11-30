@@ -132,7 +132,7 @@
     "makeYourWorkspaceFeelAtHome": "테마, 언어, 가격 표시 방식을 선택합니다.",
     "updates": "업데이트",
     "versionReleaseInstallDownload": "버전 출시 설치 다운로드",
-    "keepLoupistUpToDate": "여기서 새 버전을 확인합니다. 승인하기 전에는 설치되지 않습니다.",
+    "keepLoupistUpToDate": "Loupist가 새 버전을 자동으로 확인합니다. 설치 시점은 직접 결정합니다.",
     "keyboard": "키보드",
     "keyboardKeywords": "단축키 키보드 명령 팔레트",
     "keyboardDescription": "마우스 없이 작업하는 단축키입니다."

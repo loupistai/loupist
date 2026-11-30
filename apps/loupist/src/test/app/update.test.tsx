@@ -1,4 +1,4 @@
-import { act, render, renderHook, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, renderHook, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import i18n from "@/i18n";
 import { MockLoupistBridge } from "../../bridge/mockBridge";
@@ -30,6 +30,14 @@ const openUpdates = async (status: UpdateState) => {
 };
 
 describe("Loupist · Updates", () => {
+  beforeEach(() => {
+    window.sessionStorage.clear();
+  });
+
+  afterEach(() => {
+    window.sessionStorage.clear();
+  });
+
   it("does not call the app up to date before a successful check", async () => {
     await openUpdates({ ...current, last_checked_at_ms: null });
     await screen.findByRole("button", { name: "Check for updates" });
@@ -135,5 +143,112 @@ describe("Loupist · Updates", () => {
   it("renders native download progress", async () => {
     await openUpdates({ ...available, phase: "downloading", downloaded_bytes: 50, total_bytes: 100 });
     expect(await screen.findByText("Downloading and verifying the update… 50%")).toBeVisible();
+  });
+
+  it("opens GitHub release notes from Settings -> Updates", async () => {
+    const { user, bridge } = await openUpdates(available);
+    const external = vi.spyOn(bridge, "openExternalUrl").mockResolvedValue(undefined);
+    await user.click(await screen.findByRole("button", { name: "View release notes" }));
+    expect(external).toHaveBeenCalledWith("https://github.com/loupistai/loupist/releases/tag/v1.1.0");
+  });
+
+  it("shows the bottom-right update card on detected updates, hides it on Settings -> Updates, and keeps the sidebar dot on Later", async () => {
+    const user = userEvent.setup();
+    const bridge = new MockLoupistBridge({ delay_ms: 0 });
+    vi.spyOn(bridge, "updateStatus").mockResolvedValue(available);
+    const install = vi.spyOn(bridge, "updateInstall").mockResolvedValue({ outcome: "cancelled", blockers: [] });
+    await openApp(bridge);
+
+    const card = await screen.findByTestId("update-notification-card");
+    expect(card).toBeVisible();
+    expect(card).toHaveTextContent("Loupist 1.1.0 available");
+
+    // Clicking Install from the floating card uses the exact same safe confirmation contract.
+    await user.click(screen.getByRole("button", { name: "Install and restart" }));
+    await waitFor(() => expect(install).toHaveBeenCalledWith({
+      offer_id: OFFER_ID,
+      confirmation: {
+        title: "Install Loupist update",
+        message: "Update Loupist from 0.0.1 to 1.1.0? Active work has been checked. Loupist will download the signed update, install it and restart right away.",
+        install: "Install and restart",
+        cancel: "Not now",
+      },
+    }));
+
+    // Visiting Settings -> Updates hides the floating card while Settings shows the full card.
+    await user.click(await mainTab(/Settings/));
+    await user.click(await screen.findByRole("button", { name: /^Updates/ }));
+    expect(screen.queryByTestId("update-notification-card")).not.toBeInTheDocument();
+
+    // Returning to the workspace shows the floating card until Later is clicked, which keeps the sidebar indicator.
+    await user.click(screen.getByRole("button", { name: "Back" }));
+    expect(await screen.findByTestId("update-notification-card")).toBeVisible();
+    await user.click(screen.getByRole("button", { name: "Later" }));
+    expect(screen.queryByTestId("update-notification-card")).not.toBeInTheDocument();
+    const settingsTab = await mainTab(/Settings/);
+    expect(settingsTab.querySelector(".shell-update-dot")).toBeTruthy();
+  });
+
+  it("keeps the floating update card hidden when no update is offered", async () => {
+    const bridge = new MockLoupistBridge({ delay_ms: 0 });
+    vi.spyOn(bridge, "updateStatus").mockResolvedValue(current);
+    await openApp(bridge);
+    expect(screen.queryByTestId("update-notification-card")).not.toBeInTheDocument();
+  });
+
+  it("defers the floating update card while a loaded native browser tab stays visible after a navigation error", async () => {
+    const user = userEvent.setup();
+    const bridge = new MockLoupistBridge({ delay_ms: 0 });
+    vi.spyOn(bridge, "updateStatus").mockResolvedValue(available);
+    const open = vi.spyOn(bridge, "browserTabOpen");
+    vi.spyOn(bridge, "browserTabNavigate").mockRejectedValueOnce(new Error("Navigation failed"));
+    await openApp(bridge);
+
+    expect(await screen.findByTestId("update-notification-card")).toBeVisible();
+
+    fireEvent.change(screen.getByRole("textbox", { name: "Message Loupist" }), {
+      target: { value: "Read [Example source](https://example.com/report)" },
+    });
+    await user.click(screen.getByRole("button", { name: "Send" }));
+    await screen.findByText("Response complete.");
+    await user.click(await screen.findByRole("link", { name: /Example source/ }));
+
+    const workspace = await screen.findByLabelText("Side panel");
+    await waitFor(() => expect(open).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(screen.queryByTestId("update-notification-card")).not.toBeInTheDocument());
+
+    // Trigger a navigation error while the loaded native child WebView remains mounted.
+    const address = within(workspace).getByRole("textbox", { name: "Web address" });
+    await user.clear(address);
+    await user.type(address, "https://example.org/broken");
+    await user.click(within(workspace).getByRole("button", { name: "Open" }));
+    expect(await within(workspace).findByRole("alert")).toBeVisible();
+    expect(screen.queryByTestId("update-notification-card")).not.toBeInTheDocument();
+
+    // Closing the side panel hides the native child and allows the floating card to reappear.
+    await user.click(within(workspace).getByRole("button", { name: "Close panel" }));
+    expect(await screen.findByTestId("update-notification-card")).toBeVisible();
+  });
+
+  it("defers the floating update card while a bottom-right learning notification is visible so they never overlap", async () => {
+    const user = userEvent.setup();
+    const bridge = new MockLoupistBridge({ delay_ms: 0 });
+    vi.spyOn(bridge, "updateStatus").mockResolvedValue(available);
+    const subscribe = vi.spyOn(bridge, "onLearningReviewFinished");
+    await openApp(bridge);
+
+    expect(await screen.findByTestId("update-notification-card")).toBeVisible();
+
+    act(() => subscribe.mock.lastCall?.[0]({
+      loupistId: "loupist-value",
+      review: { reviewId: "method-ready", status: "created", lensRecordId: "lens-compare-accounts", evidenceCount: 2, createdAtMs: Date.now() },
+    }));
+
+    const dismissLearning = await screen.findByRole("button", { name: "Dismiss" });
+    expect(dismissLearning).toBeVisible();
+    expect(screen.queryByTestId("update-notification-card")).not.toBeInTheDocument();
+
+    await user.click(dismissLearning);
+    expect(await screen.findByTestId("update-notification-card")).toBeVisible();
   });
 });

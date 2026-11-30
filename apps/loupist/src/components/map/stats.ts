@@ -3,14 +3,6 @@ import { formatNumber } from "../../i18n/format";
 
 const WEEK_MS = 7 * 86_400_000;
 
-/** "6 names · 1 relationship": each count takes its own plural form. */
-export function mapStatsText(t: TFunction<"knowledge">, names: number, links: number) {
-  return t("map.stats", {
-    names: t("map.statsNames", { count: names, formattedCount: formatNumber(names) }),
-    links: t("map.statsLinks", { count: links, formattedCount: formatNumber(links) }),
-  });
-}
-
 /** Projected entities first seen in the last seven days, never above the entity total. */
 export function weeklyNameCount(entities: readonly { firstSeenAtMs?: number }[], nowMs: number, total: number) {
   const since = nowMs - WEEK_MS;

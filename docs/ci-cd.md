@@ -44,8 +44,8 @@ sidecar contracts together rather than proposing incompatible individual majors.
 CodeQL default setup analyzes Actions, JavaScript/TypeScript and Python on GitHub.
 Rust is checked by the Rust CI job's formatting, Clippy and behavior/security tests.
 
-Release, qualification and promotion must be enabled by the maintainer after
-signing setup and the read-only audit, before pushing the first tag. A disabled
+The release and stable qualification workflows must be enabled by the
+maintainer after signing setup and the read-only audit, before pushing the first tag. A disabled
 workflow does not run when a tag is pushed. CI package smokes publish only
 short-lived workflow evidence, not GitHub Releases or update manifests.
 
@@ -97,8 +97,8 @@ changed paths. They never wait for a macOS runner. Linux WebKitGTK UI validation
 is available on demand for cloud-development changes; it is not repeated on every
 PR and main push. The `main` push run, manual
 `workflow_dispatch` and the release call also run the macOS Rust contracts, native
-interaction and package smoke for the selected scopes. To run the macOS jobs on a
-branch before merging, use `gh workflow run ci.yml --ref <branch>`; a dispatch runs
+interaction and package smoke for the selected scopes. Use a pre-merge macOS
+dispatch for changes with macOS risk or for a diagnostic rehearsal. Run `gh workflow run ci.yml --ref <branch>`; a dispatch runs
 all source and macOS checks. Add `-f linux_native=true` to also exercise Linux
 WebKitGTK interaction and persistence under Xvfb. Every run's first job runs
 `check.sh repository`: guide links, scope regression tests, cloud setup syntax,
@@ -138,8 +138,8 @@ fails on any other result,
 including `cancelled` and `abandoned`. A newer pull-request or `main` push cancels
 the older run. A `main` run classifies every change since the last successful
 `main` push run, so a cancelled run's changes stay in scope, and a burst of merges
-runs the macOS jobs once. Manual `workflow_dispatch` and release validation always run
-all source and macOS checks; only the explicit dispatch option adds Linux GUI validation. When GitHub cannot assign a macOS runner, the job ends cancelled and
+runs the macOS jobs once. Manual `workflow_dispatch` and a full release validation
+call run all source and macOS checks; only the explicit dispatch option adds Linux GUI validation. When GitHub cannot assign a macOS runner, the job ends cancelled and
 the `main` run fails; rerun it with `gh run rerun <run-id> --failed`.
 Actions are pinned to commit SHAs. Toolchain pins:
 Node 26.13.0 LTS (root `.nvmrc`), Rust 1.97.1, uv 0.11.2,
@@ -148,8 +148,8 @@ the same pin. npm caching is explicit and disabled in signing/publication jobs.
 
 Source jobs use the same bounded check runner as local development, with a
 60-minute job limit and per-command timeouts. The Rust `tests` leg on Linux and
-macOS passes `--timeout 3600` and its job limit is 90 minutes, so the lib suite
-can finish on the macOS runner. Native and package jobs also have
+macOS has separate 60-minute command deadlines for the all-target build
+and test execution. Each tests job has a 90-minute total limit. Native and package jobs also have
 a 60-minute job limit. Their receipts and logs upload on
 success or failure and expire after seven days. The web gate includes agent and
 World evaluator regression tests; Rust also checks the `eval-harness` contracts.
@@ -161,9 +161,13 @@ setup and the sharded renderer step. Raising
 Vitest workers does not help on the 4-vCPU runner: with the same 1593 tests, four
 workers took 482 s and two took 464 s.
 
-Rust runs three parallel legs on each selected host: `lint` (formatting and both
-Clippy builds), `tests` (all-target tests) and `eval` (headless eval contracts and
-the Python sandbox tests). The eval leg first compiles the test binary with
+Rust runs `lint` (formatting and both Clippy builds), all-target tests and
+`eval` (headless eval contracts and Python sandbox tests) in parallel. On macOS,
+`tests-heavy` runs the knowledge as-of and save-order oracle suites.
+`tests-complement` runs the remaining targets, including the credential integration
+test. Each shard compiles locally and retains its own receipt. CI compares actual
+libtest lists by target and exact name, including ignored registrations, to check
+nonempty, disjoint and exhaustive coverage after the sandbox exclusion. The eval leg first compiles the test binary with
 `cargo test --no-run`. Compilation and the headless suite each get a separate
 30-minute timeout and log. The Python worker admits one run at a time, so its
 tests form a serial chain of cold module compiles and deliberate timeouts that
@@ -174,8 +178,8 @@ and the two legs finish in similar time.
 Tests that use the app's Python worker share a test lock so an unrelated test
 cannot take the worker slot between rounds of a tool call.
 Lint installs only Rust; the other legs install locked Node and OpenBB dependencies
-for host integration tests. The plans still execute every Rust step exactly once
-on each host. `check.sh rust --only <steps>` runs the same parts locally. Rust
+for host integration tests. Every host keeps the complete default test coverage
+and the separate eval and sandbox filters. `check.sh rust --only <steps>` runs the same parts locally. Rust
 caches include the Python worker workspace when it exists, so its Wasmtime
 dependencies are not rebuilt from scratch by each runtime consumer. Ubuntu installs
 Tauri's GTK/WebKitGTK development libraries; the [Linux development
@@ -212,8 +216,9 @@ embedding model from its own cache before staging, keyed on the OS and the hashe
 of `src/knowledge/embed_assets/pin.json`, its `NOTICE`, `stage-embed-assets.py` and
 `check_embed_assets.py`, with no fallback keys. `stage-embed-assets.py --ensure`
 then checks every restored file against the pins and downloads the 265 MB upstream
-model only on a miss or a mismatch. The Linux and macOS `tests` legs save the key
-after staging, on main pushes only. The macOS native and package jobs carry the
+model only on a miss or a mismatch. The Linux `tests` leg and macOS `tests-heavy` shard save the key after staging,
+on main pushes only. The heavy shard is the sole macOS writer of the shared Rust
+test and uv caches. The macOS native and package jobs carry the
 model in their runtime cache above, and signed release jobs download it afresh.
 [GitHub cache access rules](https://docs.github.com/en/actions/reference/workflows-and-actions/dependency-caching)
 and the [Rust cache key contract](https://github.com/Swatinem/rust-cache#example-usage)
@@ -235,11 +240,14 @@ no provider or connector credentials; the live release journeys
 (`npm run test:live-journeys` in `apps/loupist/e2e/`) are a pre-release
 acceptance step rather than CI input.
 
-A release tag is accepted only from a `main` commit whose scoped `ci.yml` push
-run succeeded. Before signing, the tag workflow calls the same-commit `ci.yml`
-with `full: true`: all source, native and unsigned package checks must pass.
-This reusable workflow receives no signing or provider secrets. A green
-documentation-only push is therefore insufficient to sign a release.
+A release tag requires a successful protected `main` push run of `ci.yml` at
+the exact commit. The source aggregate emits `Certify full release coverage v1`
+only when a main push selects every release scope and all required checks pass.
+The release validator verifies the successful step in the unique aggregate job
+of that run attempt. Without that proof, including on a green documentation-only
+push, it calls the same-commit `ci.yml` with `full: true` before signing. The
+call receives no signing or provider secrets. `run_full_ci=true` forces a new
+full check on dispatch and signing then requires that call to succeed.
 Dry runs skip the tag-only source gates and repeat full CI only on request;
 [rehearsal and signing modes](release.md#signing-modes-and-rehearsal) owns that path.
 Assembly has a read-only token and no environment: it verifies updater signatures
@@ -257,8 +265,15 @@ signing partition list is set explicitly. The Developer ID import validates the
 configured common name, team and certificate chain before staging. The signed
 build verifies the runtime, timestamps and entitlements throughout the bundle.
 It validates notarization tickets on the DMG and on both the mounted and
-updater-extracted app. Qualification repeats the package and ticket checks
-against the attested draft. Publication is
+updater-extracted app. Read-only qualification repeats the package and ticket
+checks on the attested assembled artifact from the successful staging run. Its
+macOS job retains the receipt for 90 days and shows the tested digest and
+evidence before the final `stable-release` approval. Promotion downloads the
+live draft afresh on Ubuntu, binds it to the same-attempt receipt and rechecks
+the attestations, current predecessor and draft before publishing by release ID.
+The stable publication queue is global. The separate `release-qualification`
+environment supplies the approval for recovery after the producer artifact
+expires. Publication is
 skipped in dry runs; otherwise a second `release` approval gates the write token,
 verification against the configured updater public key, attestations and release
 creation. The signing report is an artifact because GitHub can suppress secret-like
@@ -271,7 +286,7 @@ Silicon. Asset and qualification verifiers require this exact platform set.
 
 The only required check is `Source and product contracts`, owned by GitHub Actions,
 with no bypass. Pull requests never report `Native macOS interaction`,
-`Package smoke (aarch64-apple-darwin)`, `Rust lint/tests/eval (macOS)`,
+`Package smoke (aarch64-apple-darwin)`, the macOS Rust lint, test shards and eval jobs,
 `Native Linux interaction (WebKitGTK)`, so no `main` ruleset or legacy branch protection may require them. The
 read-only release audit flags them.
 

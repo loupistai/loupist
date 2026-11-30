@@ -80,7 +80,7 @@ export function useChatViewModel({
   const chosen = choice === undefined ? carriedChoice : choice ?? undefined;
   const modelSelection = chosen ? resolveExplicitSelection(model.catalog, chosen) : modelRunSelection(resolved);
   const { createThreadForLoupist } = threadActions;
-  const { adopt } = drafts;
+  const { adopt, get: getDraft, refresh: refreshDraft } = drafts;
   const { moveSelection } = model;
   // The new chat's choice as shown: what was picked in it, its Default row, or what it started from.
   const draftChoice = choice === null ? null : chosen;
@@ -89,14 +89,67 @@ export function useChatViewModel({
       if (!selectedLoupist) return null;
       const created = await createThreadForLoupist(selectedLoupist.id);
       if (created) {
-        moveSelection(chatSessionKey(selectedLoupist.id, EMPTY_CHAT_THREAD_ID), chatSessionKey(selectedLoupist.id, created.id), draftChoice);
-        fileWrites.current = fileWrites.current.then(() => bridge.chatDraftFilesWrite({ loupist_id: selectedLoupist.id, thread_id: EMPTY_CHAT_THREAD_ID }, [])).catch(() => {});
-        adopt(chatSessionKey(selectedLoupist.id, EMPTY_CHAT_THREAD_ID), chatSessionKey(selectedLoupist.id, created.id));
-        draftWrites.current = draftWrites.current.then(() => bridge.chatDraftWrite({ loupist_id: selectedLoupist.id, thread_id: EMPTY_CHAT_THREAD_ID }, { prompt: "" })).catch(() => {});
+        const loupistId = selectedLoupist.id;
+        const savedId = { loupist_id: loupistId, thread_id: created.id };
+        const emptyId = { loupist_id: loupistId, thread_id: EMPTY_CHAT_THREAD_ID };
+        moveSelection(chatSessionKey(loupistId, EMPTY_CHAT_THREAD_ID), chatSessionKey(loupistId, created.id), draftChoice);
+        adopt(chatSessionKey(loupistId, EMPTY_CHAT_THREAD_ID), chatSessionKey(loupistId, created.id));
+        const adopted = getDraft(chatSessionKey(loupistId, created.id));
+        // The empty draft's read may still be in flight. Wait for it and for edits
+        // already queued, keep whichever tray is newer, write that to the saved
+        // thread, and only then clear the empty key.
+        const owner = adopted.filesOwner;
+        // Copied before any await. Dropping these fields on the owner later does not cancel this transfer.
+        const pendingRead = owner?.pendingRead;
+        const baseline = owner?.hydrationBaseline;
+        if (owner) owner.identity = savedId;
+        fileWrites.current = fileWrites.current.then(async () => {
+          let loaded: Awaited<ReturnType<LoupistBridge["chatDraftFilesRead"]>> = [];
+          let readFailed = false;
+          if (pendingRead) {
+            try {
+              loaded = await pendingRead;
+            } catch {
+              readFailed = true;
+            }
+          }
+          const superseded = () => baseline !== undefined && adopted.files !== baseline;
+          // The first read can fail before the user edits. Retry inside this transfer.
+          // The new thread mounts while that read is outstanding, so yield once before
+          // replacing the tray. An edit during the retry replaces the recovered list.
+          if (readFailed && !superseded()) {
+            await new Promise((resolve) => { window.setTimeout(resolve, 0); });
+            if (!superseded()) {
+              try {
+                loaded = await bridge.chatDraftFilesRead(emptyId);
+                readFailed = false;
+              } catch {
+                // An edit during the retry is the tray to keep. An unknown source stays put.
+                if (!superseded()) {
+                  owner?.report(i18n.t("chat:messageSchedules.draftFilesFailed"));
+                  return;
+                }
+              }
+            }
+          }
+          if (!readFailed && loaded.length && baseline && !superseded()) {
+            adopted.files = loaded.map((file) => ({ ...file, type: "file" as const }));
+            refreshDraft();
+          }
+          const snapshot = adopted.files.map((file) => ({
+            id: file.id,
+            filename: file.filename ?? "attachment",
+            mediaType: file.mediaType,
+            url: file.url,
+          }));
+          if (snapshot.length) await bridge.chatDraftFilesWrite(savedId, snapshot);
+          await bridge.chatDraftFilesWrite(emptyId, []);
+        }).catch(() => {});
+        draftWrites.current = draftWrites.current.then(() => bridge.chatDraftWrite(emptyId, { prompt: "" })).catch(() => {});
       }
       return created;
     },
-    [createThreadForLoupist, selectedLoupist, adopt, bridge, draftWrites, fileWrites, moveSelection, draftChoice],
+    [createThreadForLoupist, selectedLoupist, adopt, getDraft, refreshDraft, bridge, draftWrites, fileWrites, moveSelection, draftChoice],
   );
   const { changeSelection } = model;
   const changeSelectedModel = useCallback(

@@ -30,6 +30,8 @@ ABSENT_FROM_PULL_REQUESTS = (
     "Rust contracts (macOS)",
     "Rust lint (macOS)",
     "Rust tests (macOS)",
+    "Rust tests-heavy (macOS)",
+    "Rust tests-complement (macOS)",
     "Rust eval (macOS)",
     "Native Linux interaction (WebKitGTK)",
     "Native Windows interaction",

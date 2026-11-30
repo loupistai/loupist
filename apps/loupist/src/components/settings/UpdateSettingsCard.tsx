@@ -1,14 +1,27 @@
-import { formatCalendarDate, formatNumber, formatPercent } from "../../i18n/format";
+import { useCallback } from "react";
+import { formatNumber } from "../../i18n/format";
 import i18n, { useTranslation, Trans } from "../../i18n";
 import {
+  ArrowRightIcon,
   CheckCircle2Icon,
   DownloadIcon,
+  ExternalLinkIcon,
   RefreshCwIcon,
   ShieldAlertIcon,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
+import { ExternalLinkError, useExternalLink } from "../navigation/ExternalLinkError";
+import {
+  displayPublishedAt,
+  groupBlockers,
+  meaningfulReleaseNotes,
+  parseReleaseNotes,
+  releaseNotesUrl,
+} from "../updates/updateHelpers";
+import { UpdateProgressBar } from "../updates/UpdateProgressBar";
 import type { UpdatePhase, UpdateState } from "../../types";
+import "../../styles/updates.css";
 
 type Props = {
   status: UpdateState | null;
@@ -16,47 +29,7 @@ type Props = {
   error: string | null;
   onCheck: () => Promise<void>;
   onInstall: (offerId: string) => Promise<void>;
-};
-
-/**
- * The release time in milliseconds. The host sends RFC 3339; an older host sent
- * the updater's own form, `2026-11-14 8:50:41.0 +00:00:00`, which `Date.parse` rejects.
- */
-const publishedAtMs = (value: string) => {
-  const parsed = Date.parse(value);
-  if (!Number.isNaN(parsed)) return parsed;
-  const legacy = /^(\d{4})-(\d{2})-(\d{2}) (\d{1,2}):(\d{2}):(\d{2})(?:\.\d+)? ([+-])(\d{2}):(\d{2})(?::\d{2})?$/.exec(value.trim());
-  if (!legacy) return null;
-  const [, year, month, day, hour, minute, second, sign, offsetHours, offsetMinutes] = legacy;
-  const offset = (Number(offsetHours) * 60 + Number(offsetMinutes)) * (sign === "-" ? -1 : 1);
-  return Date.UTC(Number(year), Number(month) - 1, Number(day), Number(hour), Number(minute) - offset, Number(second));
-};
-
-/** A date only, in the interface language and this Mac's time zone. */
-const displayPublishedAt = (value: string) => {
-  const timestamp = publishedAtMs(value);
-  if (timestamp === null) return null;
-  return formatCalendarDate(timestamp);
-};
-
-const blockerLabel = (kind: string) => {
-  // The host's labels describe fixed activity kinds, not user-authored titles.
-  switch (kind) {
-    case "chat": return i18n.t("settings:updateSettingsCard.blockers.chat");
-    case "chat_mutation": return i18n.t("settings:updateSettingsCard.blockers.chatChange");
-    case "memory_write": return i18n.t("settings:updateSettingsCard.blockers.memoryWrite");
-    case "memory_mutation": return i18n.t("settings:updateSettingsCard.blockers.memoryChange");
-    case "loupist_mutation": return i18n.t("settings:updateSettingsCard.blockers.loupistChange");
-    case "loupist_deletion": return i18n.t("settings:updateSettingsCard.blockers.loupistDeletion");
-    case "marketplace_configuration": return i18n.t("settings:updateSettingsCard.blockers.connectionSettings");
-    case "marketplace_credential": return i18n.t("settings:updateSettingsCard.blockers.connectionCredentials");
-    case "keychain_mutation": return i18n.t("settings:updateSettingsCard.blockers.keychainMutation");
-    case "provider_inference": return i18n.t("settings:updateSettingsCard.blockers.modelWork");
-    case "provider_support": return i18n.t("settings:updateSettingsCard.blockers.modelConnection");
-    case "graph": return i18n.t("settings:updateSettingsCard.blockers.map");
-    case "update": return i18n.t("settings:updateSettingsCard.blockers.update");
-    default: return i18n.t("settings:updateSettingsCard.blockers.other");
-  }
+  onOpenExternalUrl?: (url: string) => void | Promise<void>;
 };
 
 export function UpdateSettingsCard({
@@ -65,10 +38,18 @@ export function UpdateSettingsCard({
   error,
   onCheck,
   onInstall,
+  onOpenExternalUrl,
 }: Props) {
   useTranslation("settings");
+  const openExternal = useCallback(
+    (url: string) => onOpenExternalUrl?.(url),
+    [onOpenExternalUrl],
+  );
+  const { open: openReleaseNotes, failedUrl } = useExternalLink(openExternal);
+
   const offer = updateState?.supported === true ? updateState.offer : null;
   const released = offer?.published_at ? displayPublishedAt(offer.published_at) : null;
+  const currentVersion = updateState?.current_version ?? i18n.t("settings:updateSettingsCard.loading");
   const busy = phase !== "idle";
   const upToDate =
     updateState?.supported === true &&
@@ -76,128 +57,215 @@ export function UpdateSettingsCard({
     updateState?.last_checked_at_ms != null &&
     !busy &&
     !error;
-  const status =
-    phase === "checking"
-      ? i18n.t("settings:updateSettingsCard.checkingForUpdates")
-      : phase === "confirming"
-        ? i18n.t("settings:updateSettingsCard.waitingForYourApproval")
-        : phase === "downloading"
-          ? updateState?.total_bytes
-            ? i18n.t("settings:updateSettingsCard.downloadProgress", { progress: formatPercent(Math.min(1, updateState.downloaded_bytes / updateState.total_bytes), { maximumFractionDigits: 0 }) })
-            : i18n.t("settings:updateSettingsCard.downloadingAndVerifyingTheUpdate")
-          : phase === "installing"
-            ? i18n.t("settings:updateSettingsCard.installingTheVerifiedUpdate")
-            : phase === "restarting"
-              ? i18n.t("settings:updateSettingsCard.updateInstalledRestartingLoupist")
-              : null;
+
+  const notesText = offer ? meaningfulReleaseNotes(offer.notes, offer.version) : null;
+  const noteBlocks = notesText ? parseReleaseNotes(notesText) : [];
+  const notesUrl = offer ? releaseNotesUrl(offer.version) : null;
+  const groupedBlockers = updateState?.blockers.length ? groupBlockers(updateState.blockers) : [];
 
   return (
-    // The page's lead line says what this card does; the card starts with the versions.
     <Card className="update-card">
       <CardContent className="update-card-content">
-        <dl className="update-version-grid">
-          <div>
-            <dt>{i18n.t("settings:updateSettingsCard.currentVersion")}</dt>
-            <dd>{updateState?.current_version ?? i18n.t("settings:updateSettingsCard.loading")}</dd>
-          </div>
-          {offer?.version ? <div>
-            <dt>{i18n.t("settings:updateSettingsCard.availableVersion")}</dt>
-            <dd>{offer.version}</dd>
-          </div> : null}
-        </dl>
+        <div className="update-header">
+          <div className="update-header-main">
+            <div className="update-title-row">
+              {updateState?.supported === false ? (
+                <>
+                  <span className="update-status-icon update-status-icon-warning" aria-hidden="true">
+                    <ShieldAlertIcon />
+                  </span>
+                  <h2 className="update-title">{i18n.t("settings:updateSettingsCard.automaticUpdatesAreUnavailable")}</h2>
+                </>
+              ) : upToDate ? (
+                <>
+                  <span className="update-status-icon update-status-icon-positive" aria-hidden="true">
+                    <CheckCircle2Icon />
+                  </span>
+                  <h2 className="update-title">{i18n.t("settings:updateSettingsCard.loupistTerminalIsUpToDate")}</h2>
+                </>
+              ) : offer ? (
+                <>
+                  <span className="update-status-icon update-status-icon-accent" aria-hidden="true">
+                    <DownloadIcon />
+                  </span>
+                  <h2 className="update-title">
+                    {i18n.t("settings:updateSettingsCard.availableVersionNotice", { version: offer.version })}
+                  </h2>
+                </>
+              ) : (
+                <h2 className="update-title">{i18n.t("settings:updateSettingsCard.currentVersion")}</h2>
+              )}
+            </div>
 
-        {updateState?.supported === false ? (
-          <div className="update-summary update-summary-warning">
-            <ShieldAlertIcon aria-hidden="true" />
-            <div>
-              <strong>{i18n.t("settings:updateSettingsCard.automaticUpdatesAreUnavailable")}</strong>
-              <p>{i18n.t("settings:updateSettingsCard.thisDevelopmentBuildDoesNotInstallUpdatesAutomatically")}</p>
+            <div className="update-version-row">
+              {offer ? (
+                <>
+                  <span
+                    className="sr-only"
+                    data-testid="update-version-comparison"
+                  >
+                    {i18n.t("settings:updateSettingsCard.versionComparison", {
+                      current: currentVersion,
+                      available: offer.version,
+                    })}
+                  </span>
+                  <span className="update-version-pill gg-num" aria-hidden="true">{currentVersion}</span>
+                  <ArrowRightIcon className="update-version-arrow" aria-hidden="true" />
+                  <span className="update-version-pill update-version-available gg-num" aria-hidden="true">
+                    {offer.version}
+                  </span>
+                  {released ? (
+                    <>
+                      <span className="update-meta-sep" aria-hidden="true">·</span>
+                      <span className="update-release-date">
+                        <Trans
+                          ns="settings"
+                          i18nKey="updateSettingsCard.released"
+                          values={{ date: released }}
+                          components={[<time dateTime={offer.published_at ?? undefined} />]}
+                        />
+                      </span>
+                    </>
+                  ) : null}
+                </>
+              ) : (
+                <>
+                  <span className="update-version-pill gg-num">{currentVersion}</span>
+                  {updateState?.supported === false ? (
+                    <p className="update-subtitle">
+                      {i18n.t("settings:updateSettingsCard.thisDevelopmentBuildDoesNotInstallUpdatesAutomatically")}
+                    </p>
+                  ) : upToDate ? (
+                    <p className="update-subtitle">
+                      {i18n.t("settings:updateSettingsCard.noNewerReleaseIsAvailable")}
+                    </p>
+                  ) : !busy && !error ? (
+                    <p className="update-subtitle">
+                      {i18n.t("settings:updateSettingsCard.checkForUpdatesToSeeTheInstalledAnd")}
+                    </p>
+                  ) : null}
+                </>
+              )}
             </div>
           </div>
-        ) : upToDate ? (
-          <div className="update-summary">
-            <CheckCircle2Icon aria-hidden="true" />
-            <div>
-              <strong>{i18n.t("settings:updateSettingsCard.loupistTerminalIsUpToDate")}</strong>
-              <p>{i18n.t("settings:updateSettingsCard.noNewerReleaseIsAvailable")}</p>
-            </div>
-          </div>
-        ) : offer ? (
-          <div className="update-release">
-            <div className="update-summary">
-              <DownloadIcon aria-hidden="true" />
-              <div>
-                <strong>{i18n.t("settings:updateSettingsCard.availableVersionNotice", { version: offer.version })}</strong>
-                {released ? (
-                  <p>
-                    <Trans ns="settings" i18nKey="updateSettingsCard.released" values={{ date: released }} components={[<time dateTime={offer.published_at ?? undefined} />]} />
-                  </p>
-                ) : null}
-              </div>
-            </div>
-            <section aria-labelledby="update-release-notes-title">
-              <h3 id="update-release-notes-title">{i18n.t("settings:updateSettingsCard.releaseNotes")}</h3>
-              <p>{offer.notes || i18n.t("settings:updateSettingsCard.noReleaseNotesWereProvided")}</p>
-            </section>
-          </div>
-        ) : (
-          <p className="update-placeholder">
-            {i18n.t("settings:updateSettingsCard.checkForUpdatesToSeeTheInstalledAnd")}</p>
-        )}
 
-        <div className="update-actions">
-          <Button
-            type="button"
-            variant="outline"
-            disabled={busy}
-            onClick={() => void onCheck()}
-          >
-            <RefreshCwIcon
-              className={phase === "checking" ? "update-spin" : undefined}
-              aria-hidden="true"
-            />
-            {phase === "checking" ? i18n.t("settings:updateSettingsCard.checking") : i18n.t("settings:updateSettingsCard.checkForUpdates")}
-          </Button>
-          {offer ? (
+          <div className="update-actions">
             <Button
               type="button"
+              variant="outline"
+              size="sm"
               disabled={busy}
-              onClick={() => void onInstall(offer.offer_id)}
+              onClick={() => void onCheck()}
             >
-              <DownloadIcon aria-hidden="true" />
-              {phase === "confirming"
-                ? i18n.t("settings:updateSettingsCard.awaitingApproval")
-                : phase === "downloading" || phase === "installing"
-                  ? i18n.t("settings:updateSettingsCard.installing")
-                : phase === "restarting"
-                  ? i18n.t("settings:updateSettingsCard.restarting")
-                  : i18n.t("settings:updateSettingsCard.installAndRestart")}
+              <RefreshCwIcon
+                className={phase === "checking" ? "update-spin" : undefined}
+                aria-hidden="true"
+              />
+              {phase === "checking"
+                ? i18n.t("settings:updateSettingsCard.checking")
+                : i18n.t("settings:updateSettingsCard.checkForUpdates")}
             </Button>
-          ) : null}
+            {offer ? (
+              <Button
+                type="button"
+                size="sm"
+                disabled={busy}
+                onClick={() => void onInstall(offer.offer_id)}
+              >
+                <DownloadIcon aria-hidden="true" />
+                {phase === "confirming"
+                  ? i18n.t("settings:updateSettingsCard.awaitingApproval")
+                  : phase === "downloading" || phase === "installing"
+                    ? i18n.t("settings:updateSettingsCard.installing")
+                    : phase === "restarting"
+                      ? i18n.t("settings:updateSettingsCard.restarting")
+                      : i18n.t("settings:updateSettingsCard.installAndRestart")}
+              </Button>
+            ) : null}
+          </div>
         </div>
 
-        {status ? (
-          <p className="update-progress" role="status" aria-live="polite">
-            {status}
-          </p>
-        ) : null}
-        {updateState?.blockers.length ? (
-          <div className="update-summary update-summary-warning" role="status">
+        <UpdateProgressBar status={updateState} phase={phase} />
+
+        {groupedBlockers.length > 0 && updateState ? (
+          <div className="update-blockers" role="status">
             <ShieldAlertIcon aria-hidden="true" />
-            <div>
-              <strong>{i18n.t("settings:updateSettingsCard.waitingForWork", { count: updateState.blockers.length, formattedCount: formatNumber(updateState.blockers.length) })}</strong>
-              <ul>
-                {updateState.blockers.map((blocker) => (
-                  <li key={`${blocker.kind}:${blocker.id}`}>{blockerLabel(blocker.kind)}</li>
+            <div className="update-blockers-body">
+              <strong className="update-blockers-title">
+                {i18n.t("settings:updateSettingsCard.waitingForWork", {
+                  count: updateState.blockers.length,
+                  formattedCount: formatNumber(updateState.blockers.length),
+                })}
+              </strong>
+              <ul className="update-blocker-list">
+                {groupedBlockers.map((blocker) => (
+                  <li key={blocker.key}>
+                    {blocker.count > 1
+                      ? i18n.t("settings:updateSettingsCard.blockerWithCount", {
+                          label: blocker.label,
+                          formattedCount: formatNumber(blocker.count),
+                        })
+                      : blocker.label}
+                  </li>
                 ))}
               </ul>
+              {offer && !busy ? (
+                <p className="update-blockers-hint">
+                  {i18n.t("settings:updateSettingsCard.retryAfterWork")}
+                </p>
+              ) : null}
             </div>
           </div>
         ) : null}
+
         {error ? (
-          <p className="inline-error" role="alert">
+          <p className="inline-error update-inline-error" role="alert">
             {error}
           </p>
+        ) : null}
+
+        {offer && notesUrl ? (
+          noteBlocks.length > 0 ? (
+            <section className="update-notes" aria-labelledby="update-release-notes-title">
+              <div className="update-notes-header">
+                <h3 id="update-release-notes-title">{i18n.t("settings:updateSettingsCard.whatsNew")}</h3>
+                <button
+                  type="button"
+                  className="update-notes-link"
+                  onClick={() => void openReleaseNotes(notesUrl)}
+                >
+                  <span>{i18n.t("settings:updateSettingsCard.viewReleaseNotes")}</span>
+                  <ExternalLinkIcon aria-hidden="true" />
+                </button>
+              </div>
+              <div className="update-notes-body">
+                {noteBlocks.map((block, index) =>
+                  block.kind === "list" ? (
+                    <ul key={index}>
+                      {block.items.map((item, itemIndex) => (
+                        <li key={itemIndex}>{item}</li>
+                      ))}
+                    </ul>
+                  ) : (
+                    <p key={index}>{block.text}</p>
+                  ),
+                )}
+              </div>
+              {failedUrl ? <ExternalLinkError url={failedUrl} /> : null}
+            </section>
+          ) : (
+            <div className="update-notes-footer">
+              <button
+                type="button"
+                className="update-notes-link"
+                onClick={() => void openReleaseNotes(notesUrl)}
+              >
+                <span>{i18n.t("settings:updateSettingsCard.viewReleaseNotes")}</span>
+                <ExternalLinkIcon aria-hidden="true" />
+              </button>
+              {failedUrl ? <ExternalLinkError url={failedUrl} /> : null}
+            </div>
+          )
         ) : null}
       </CardContent>
     </Card>

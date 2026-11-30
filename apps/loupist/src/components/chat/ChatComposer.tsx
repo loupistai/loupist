@@ -1,15 +1,7 @@
 import i18n, { useTranslation } from "@/i18n";
 import type { ChatDraft } from "../../app/useChatDrafts";
 import {
-  ClipboardIcon,
   EyeOffIcon,
-  ArrowUpIcon,
-  CornerDownRightIcon,
-  FileIcon,
-  LibraryIcon,
-  MapIcon,
-  PlusIcon,
-  SquareIcon,
   XIcon,
 } from "lucide-react";
 import {
@@ -23,33 +15,19 @@ import {
   type ChangeEvent,
   type KeyboardEvent,
 } from "react";
-import { createPortal } from "react-dom";
-import { useInputModality } from "@/lib/inputModality";
 import { hasAiAccount } from "@/lib/modelSelection";
 import { useExtensionAvailability } from "@/app/extensionAvailability";
-import { skillBlurb, skillPresentation, visibleSkill } from "@/lib/agentSkills";
-import { formatNumber } from "@/i18n/format";
-import { composeSubmission, composerChipInlineText, contextGroupLabel, rankText, type ComposerChip, type ContextOption } from "../../chat/composerChips";
+import { visibleSkill } from "@/lib/agentSkills";
+import { composeSubmission, composerChipInlineText, type ComposerChip, type ContextOption } from "../../chat/composerChips";
 import type { FileUIPart } from "ai";
-import type { ChatArtifactRef, KnowledgePin, LoupistBridge } from "../../types";
+import type { ChatArtifactRef, KnowledgePin } from "../../types";
 import {
   PromptInput,
-  PromptInputActionAddAttachments,
-  PromptInputActionMenu,
-  PromptInputActionMenuContent,
-  PromptInputActionMenuItem,
-  PromptInputActionMenuTrigger,
   PromptInputBody,
-  PromptInputButton,
   PromptInputFooter,
   PromptInputTextarea,
   PromptInputTools,
-  pastedImage,
-  usePromptInputAttachments,
 } from "@/components/ai-elements/prompt-input";
-import { InputGroupButton } from "@/components/ui/input-group";
-import { Spinner } from "@/components/ui/spinner";
-import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import type {
   ConfiguredModel,
@@ -59,35 +37,33 @@ import type {
 import { cn } from "@/lib/utils";
 import { ChatModelMenu } from "./ChatModelMenu";
 import { ComposerChipTray, ComposerInlineReferenceControls } from "./ComposerChipTray";
-import { DeepResearchChip, DeepResearchMenuItem, DeepResearchTogglePill } from "./DeepResearchControls";
+import { DeepResearchChip, DeepResearchTogglePill } from "./DeepResearchControls";
 import {
   DEEP_RESEARCH_SKILL_ID, deepResearchAvailability, deepResearchChip, deepResearchMinutes, deepResearchRequest, isDeepResearchChip, selectsDeepResearch,
-  type DeepResearchAvailability, type DeepResearchMinutes, type DeepResearchRequest,
+  type DeepResearchMinutes, type DeepResearchRequest,
 } from "./deepResearch";
 import { useComposerInlineReferences, type InlineComposerItem } from "./useComposerInlineReferences";
 import { knowledgePinKey } from "../../knowledge/location";
-import { activeTriggerAt, ComposerAssistMenu, ComposerPromptHighlight, type ActiveTrigger, type AssistOption, type ComposerOption, type ComposerSkill } from "./ComposerAssist";
+import { ComposerAssistMenu, ComposerPromptHighlight, type ComposerOption, type ComposerSkill } from "./ComposerAssist";
 import { AsOfDatePanel } from "./ComposerAsOf";
-import { isMacPlatform, shortcutFor } from "../../app/shortcuts";
-import { asOfProblem, formatAsOf, typedAsOf } from "../../chat/asOf";
-import { fileSize } from "../../chat/fileSize";
+import { shortcutFor } from "../../app/shortcuts";
+import { formatAsOf } from "../../chat/asOf";
 import {
-  DropdownMenuLabel,
-  DropdownMenuCheckboxItem,
-  DropdownMenuSeparator,
-} from "@/components/ui/dropdown-menu";
+  ComposerAttachmentTray,
+  ComposerDropOverlay,
+  ComposerIncomingFiles,
+  validateAttachment,
+  type EvidenceSourceOption,
+  type IncomingFiles,
+  type MapScreenshot,
+  type ReadClipboardImage,
+} from "./ComposerAttachments";
+import { ComposerAddMenu, ComposerRunExtras, ComposerTile } from "./ComposerControls";
+import { useComposerAssist } from "./useComposerAssist";
+
+export type { EvidenceSourceOption, IncomingFiles, MapScreenshot };
 
 const t = i18n.getFixedT(null, "chat");
-/** Space between the composer's top edge and a menu that opens above it (`.composer-assist`). */
-const COMPOSER_MENU_GAP = 10;
-const MEMORY_SKILL_IDS: readonly string[] = ["world", "lens", "journal"];
-type ReadClipboardImage = LoupistBridge["clipboardReadImage"];
-
-const validateAttachment = (file: File) =>
-  file.type.startsWith("image/") && file.size > 5 * 1024 * 1024
-    ? t("chatComposer.imageAttachmentsMustBe5MBOrSmaller")
-    : undefined;
-
 
 type Props = {
   attachmentDraft?: ChatDraft;
@@ -156,8 +132,6 @@ type Props = {
   blockedSendReason?: string;
 };
 
-export type IncomingFiles = { id: number; files: File[] };
-
 /**
  * Sizes the message to its text; the CSS max-height caps it and the rest scrolls.
  * `field-sizing: content` is missing from the WebKit of supported macOS releases,
@@ -185,399 +159,6 @@ function fitPromptHeight(textarea: HTMLTextAreaElement) {
   // to the caret when the height changes; elsewhere the browser's own scroll position stays.
   const atEnd = textarea.selectionStart === textarea.value.length && textarea.selectionEnd === textarea.value.length;
   textarea.scrollTop = atEnd ? textarea.scrollHeight : scrollTop;
-}
-
-/** Attaches files handed in from outside through the tray's own checks: size, count and type. */
-function ComposerIncomingFiles({ request, onTaken }: { request?: IncomingFiles; onTaken?: () => void }) {
-  const attachments = usePromptInputAttachments();
-  const taken = useRef<number | null>(null);
-  useEffect(() => {
-    if (!request || taken.current === request.id) return;
-    taken.current = request.id;
-    attachments.add(request.files);
-    onTaken?.();
-  }, [attachments, onTaken, request]);
-  return null;
-}
-
-/** The files attached to the next message; a file still being read counts, and the tray says so until it is in. */
-function ComposerAttachmentTray({ onFilesChange }: { onFilesChange: (count: number) => void}) {
-  useTranslation("chat");
-  const attachments = usePromptInputAttachments();
-  const { reading } = attachments;
-  useEffect(() => {
-    onFilesChange(attachments.files.length + reading);
-  }, [attachments.files, reading, onFilesChange]);
-  if (attachments.files.length === 0 && reading === 0) return null;
-  const count = attachments.files.length;
-  const readingLabel = t("chatComposer.attachments.reading", { count: reading, formattedCount: formatNumber(reading) });
-  const name = (filename?: string) => filename ?? t("chatComposer.attachmentName");
-  // The size of the file the user picked, in the one format files use everywhere ("1.2 MB").
-  const size = (bytes?: number) => bytes === undefined ? "" : fileSize(bytes);
-  const titled = (file: { filename?: string; sizeBytes?: number }) => [name(file.filename), size(file.sizeBytes)].filter(Boolean).join(" · ");
-  // The × goes away with its file, so focus returns to the message rather than to the page.
-  const remove = (id: string, event: { currentTarget: HTMLElement }) => {
-    const message = event.currentTarget.closest("form")?.querySelector("textarea");
-    attachments.remove(id);
-    message?.focus();
-  };
-  return (
-    <div className="composer-attachments" role="group" aria-label={count ? t("chatComposer.attachments.count", { count, formattedCount: formatNumber(count) }) : readingLabel}>
-      {attachments.files.map((file) => file.mediaType.startsWith("image/") ? (
-        <figure className="composer-thumb" key={file.id} title={titled(file)}>
-          <img src={file.url} alt={name(file.filename)} />
-          <button type="button" aria-label={t("chatComposer.removeAttachment", { value1: name(file.filename) })} onClick={(event) => remove(file.id, event)}>
-            <XIcon aria-hidden="true" />
-          </button>
-        </figure>
-      ) : (
-        <span className="composer-file-chip" key={file.id} title={titled(file)}>
-          <FileIcon aria-hidden="true" />
-          <span className="composer-file-name">{name(file.filename)}</span>
-          {file.sizeBytes === undefined ? null : <span className="composer-file-size gg-num">{size(file.sizeBytes)}</span>}
-          <button type="button" aria-label={t("chatComposer.removeAttachment", { value1: name(file.filename) })} onClick={(event) => remove(file.id, event)}>
-            <XIcon aria-hidden="true" />
-          </button>
-        </span>
-      ))}
-      <span className="composer-attachments-meta">
-        {reading ? <span className="composer-attachments-reading" role="status"><Spinner aria-hidden="true" />{readingLabel}</span> : null}
-        {count ? t("chatComposer.attachments.count", { count, formattedCount: formatNumber(count) }) : null}
-        {count >= 2 ? <button type="button" onClick={(event) => { const message = event.currentTarget.closest("form")?.querySelector("textarea"); for (const file of [...attachments.files]) attachments.remove(file.id); message?.focus(); }}>{t("chatComposer.attachments.clearAll")}</button> : null}
-      </span>
-    </div>
-  );
-}
-
-/**
- * While files are dragged over the chat column, one overlay names the drop and
- * its limits; dropping anywhere in the column attaches (context-rail.md R2).
- */
-function ComposerDropOverlay() {
-  useTranslation("chat");
-  const attachments = usePromptInputAttachments();
-  const anchor = useRef<HTMLSpanElement>(null);
-  const [column, setColumn] = useState<HTMLElement | null>(null);
-  const [dragging, setDragging] = useState(false);
-  useEffect(() => {
-    const element = anchor.current?.closest<HTMLElement>(".chat-workspace") ?? null;
-    setColumn(element);
-    if (!element) return undefined;
-    let depth = 0;
-    const hasFiles = (event: DragEvent) => Boolean(event.dataTransfer?.types?.includes("Files"));
-    const enter = (event: DragEvent) => { if (!hasFiles(event)) return; depth += 1; setDragging(true); };
-    const over = (event: DragEvent) => { if (hasFiles(event)) event.preventDefault(); };
-    const leave = (event: DragEvent) => { if (!hasFiles(event)) return; depth = Math.max(0, depth - 1); if (!depth) setDragging(false); };
-    const drop = (event: DragEvent) => {
-      if (!hasFiles(event)) return;
-      event.preventDefault();
-      depth = 0;
-      setDragging(false);
-      // The composer form handles drops on itself; everything else in the column lands here.
-      if ((event.target as Element | null)?.closest?.("form")) return;
-      if (event.dataTransfer?.files.length) attachments.add(event.dataTransfer.files);
-    };
-    element.addEventListener("dragenter", enter);
-    element.addEventListener("dragover", over);
-    element.addEventListener("dragleave", leave);
-    element.addEventListener("drop", drop);
-    return () => {
-      element.removeEventListener("dragenter", enter);
-      element.removeEventListener("dragover", over);
-      element.removeEventListener("dragleave", leave);
-      element.removeEventListener("drop", drop);
-    };
-  }, [attachments]);
-  return <>
-    <span ref={anchor} hidden />
-    {dragging && column ? createPortal(
-      <div className="composer-drop-overlay" aria-live="polite">
-        <p className="composer-drop-title">{t("chatComposer.drop.title")}</p>
-        <p className="composer-drop-limits">{t("chatComposer.drop.limits")}</p>
-      </div>,
-      column,
-    ) : null}
-  </>;
-}
-
-export type MapScreenshot = {
-  /** Read when the menu opens: whether a drawn map is there to capture. */
-  status: () => "ready" | "empty" | "closed";
-  take: () => Promise<File | null>;
-};
-export type EvidenceSourceOption = { key: string; label: string; pin: KnowledgePin };
-
-/** Attaches a PNG of the map the user is looking at, with the export footer (context-rail.md X14). */
-function MapScreenshotAction({ mapScreenshot, onError }: { mapScreenshot: MapScreenshot; onError: (message: string | null) => void }) {
-  useTranslation("chat");
-  const attachments = usePromptInputAttachments();
-  const status = mapScreenshot.status();
-  const reason = status === "empty" ? t("chatComposer.attach.mapEmpty") : status === "closed" ? t("chatComposer.attach.mapClosed") : undefined;
-  return (
-    <PromptInputActionMenuItem
-      disabled={status !== "ready"}
-      title={reason}
-      onSelect={(event) => {
-        event.preventDefault();
-        onError(null);
-        void mapScreenshot.take().then((file) => {
-          if (file) attachments.add([file]);
-          else onError(t("chatComposer.attach.mapFailed"));
-        }).catch(() => onError(t("chatComposer.attach.mapFailed")));
-      }}
-    >
-      {/* Why it is unavailable is the row's tooltip, so the label never wraps. */}
-      <MapIcon />{t("chatComposer.attach.mapScreenshot")}
-    </PromptInputActionMenuItem>
-  );
-}
-
-function ClipboardAttachmentAction({
-  onError,
-  readClipboardImage,
-}: {
-  onError: (message: string | null) => void;
-  readClipboardImage?: ReadClipboardImage;
-}) {
-  useTranslation("chat");
-  const attachments = usePromptInputAttachments();
-
-  const attachClipboard = async () => {
-    onError(null);
-    try {
-      const image = await readClipboardImage?.();
-      switch (image?.status) {
-        case "image": {
-          const bytes = Uint8Array.from(atob(image.dataBase64), (byte) => byte.charCodeAt(0));
-          attachments.add([pastedImage(new Blob([bytes], { type: "image/png" }))]);
-          break;
-        }
-        case "noImage":
-          onError(t("chatComposer.theClipboardDoesNotContainAnAttachableImage"));
-          break;
-        case "tooLarge":
-          onError(t("chatComposer.imageAttachmentsMustBe5MBOrSmaller"));
-          break;
-        default:
-          onError(t("chatComposer.clipboardNotRead", { paste: isMacPlatform() ? "⌘V" : "Ctrl+V" }));
-      }
-    } catch {
-      onError(t("chatComposer.couldNotAttachClipboardContents"));
-    }
-  };
-
-  return (
-    <PromptInputActionMenuItem onSelect={() => { void attachClipboard(); }}>
-      <ClipboardIcon />{t("chatComposer.attach.pasteImage")}</PromptInputActionMenuItem>
-  );
-}
-
-/** The + menu at the composer's leading edge: files, the clipboard, the map, saved Sources and private chat. */
-function ComposerAddMenu({
-  privateChat,
-  onPrivateChatChange,
-  onAttachmentError,
-  mapScreenshot,
-  readClipboardImage,
-  evidenceSources,
-  onAddKnowledgePin,
-  deepResearch,
-}: {
-  /** "Deep research" for the next message, or disabled with its reason; omitted when the Skill is disabled. */
-  deepResearch?: { availability: DeepResearchAvailability; onSelect: () => void };
-  privateChat: boolean;
-  onPrivateChatChange: (enabled: boolean) => void;
-  onAttachmentError: (message: string | null) => void;
-  mapScreenshot?: MapScreenshot;
-  readClipboardImage?: ReadClipboardImage;
-  evidenceSources?: readonly EvidenceSourceOption[];
-  onAddKnowledgePin?: (pin: KnowledgePin) => void;
-}) {
-  useTranslation("chat");
-  const addTrigger = useRef<HTMLButtonElement>(null);
-  const [addMenuOffset, setAddMenuOffset] = useState({ side: 4, align: 0 });
-  // The + menu shows its focus ring for keys only (WebKit would ring it after a click from the composer).
-  const modality = useInputModality();
-  // Radix places a menu against its trigger. The + menu opens from the whole composer instead, like the
-  // `@` and `/` menus: left edges aligned, just above the composer's top edge.
-  const anchorAddMenu = (open: boolean) => {
-    const trigger = addTrigger.current;
-    const composer = trigger?.closest<HTMLElement>('[data-slot="input-group"]');
-    if (!open || !trigger || !composer) return;
-    const from = trigger.getBoundingClientRect(), to = composer.getBoundingClientRect();
-    setAddMenuOffset({ side: from.top - to.top + COMPOSER_MENU_GAP, align: to.left - from.left });
-  };
-  return (
-      <PromptInputActionMenu onOpenChange={anchorAddMenu}>
-        <PromptInputActionMenuTrigger
-          ref={addTrigger}
-          className="composer-add-trigger"
-          aria-label={t("chatComposer.addToThisMessage")}
-          tooltip={t("chatComposer.addToThisMessage")}
-          data-input={modality}
-        >
-          <PlusIcon />
-        </PromptInputActionMenuTrigger>
-        {/* Closing returns to the message, not the "+" button: its tooltip would cover the Private chip just turned on. */}
-        <PromptInputActionMenuContent className="composer-add-menu" data-input={modality} side="top" align="start" sideOffset={addMenuOffset.side} alignOffset={addMenuOffset.align}
-          onCloseAutoFocus={(event) => {
-            const textarea = addTrigger.current?.closest("form")?.querySelector("textarea");
-            if (!textarea) return;
-            event.preventDefault();
-            textarea.focus();
-          }}>
-          <DropdownMenuLabel>{t("chatComposer.addToThisMessage")}</DropdownMenuLabel>
-          <PromptInputActionAddAttachments label={t("chatComposer.attach.files")} />
-          <ClipboardAttachmentAction onError={onAttachmentError} readClipboardImage={readClipboardImage} />
-          {mapScreenshot ? <MapScreenshotAction mapScreenshot={mapScreenshot} onError={onAttachmentError} /> : null}
-          {evidenceSources?.length && onAddKnowledgePin ? <>
-            <DropdownMenuSeparator />
-            <DropdownMenuLabel>{t("chatComposer.attach.fromEvidence")}</DropdownMenuLabel>
-            {evidenceSources.map((source) => <PromptInputActionMenuItem key={source.key} title={source.label} onSelect={() => onAddKnowledgePin(source.pin)}>
-              <LibraryIcon /><span className="composer-add-menu-label">{source.label}</span>
-            </PromptInputActionMenuItem>)}
-          </> : null}
-          {deepResearch ? <>
-            <DropdownMenuSeparator />
-            <DeepResearchMenuItem availability={deepResearch.availability} onSelect={deepResearch.onSelect} />
-          </> : null}
-          <DropdownMenuSeparator />
-          <DropdownMenuCheckboxItem className="composer-private-item" data-composer-private checked={privateChat} onCheckedChange={(checked) => onPrivateChatChange(checked === true)}>
-            <EyeOffIcon aria-hidden="true" />
-            <span className="composer-private-item-copy"><span>{t("chatComposer.privateChat")}</span><small>{t("chatComposer.privateMenuDetail")}</small></span>
-          </DropdownMenuCheckboxItem>
-        </PromptInputActionMenuContent>
-      </PromptInputActionMenu>
-  );
-}
-
-/**
- * Guide and Send next, offered beside the tile only while a reply runs and the
- * composer has text. Send next is then the primary control and the tile's Stop
- * steps back to an outline.
- */
-function ComposerRunExtras({
-  showSend,
-  showGuide,
-  canSteer,
-  guidePending,
-  onQueue,
-  onSteer,
-  onPreserveFocus,
-}: {
-  showSend: boolean;
-  showGuide: boolean;
-  canSteer: boolean;
-  guidePending: boolean;
-  onQueue: () => void;
-  onSteer: () => void;
-  onPreserveFocus: (event: { preventDefault: () => void }) => void;
-}) {
-  useTranslation("chat");
-  return (
-    <>
-      {showGuide ? (
-        <PromptInputButton
-          aria-label={t("chatComposer.guideThisResponse")}
-          aria-busy={guidePending || undefined}
-          className="composer-steer-action"
-          disabled={!canSteer}
-          tooltip={{
-            content: canSteer
-              ? t("chatComposer.guideThisResponseDetail")
-              : t("chatComposer.useSendNextToIncludeAttachedFilesOrReferences"),
-            shortcut: canSteer ? shortcutFor("guide") : undefined,
-          }}
-          variant="ghost"
-          onMouseDown={onPreserveFocus}
-          onClick={onSteer}
-        >
-          <CornerDownRightIcon />
-        </PromptInputButton>
-      ) : null}
-      {showSend ? (
-        <PromptInputButton
-          aria-label={t("chatComposer.sendNext")}
-          className="composer-queue-action"
-          tooltip={{
-            content: t("chatComposer.sendNextDetail"),
-            shortcut: shortcutFor("send"),
-          }}
-          variant="default"
-          onMouseDown={onPreserveFocus}
-          onClick={onQueue}
-        >
-          <ArrowUpIcon />
-        </PromptInputButton>
-      ) : null}
-    </>
-  );
-}
-
-/**
- * Send and Stop are one round accent tile at the composer's trailing edge. The same button stays mounted from idle to running and back: its two
- * icons cross-fade in place (120 ms) and its box never changes. Pressing it
- * leaves focus in the textarea. After Stop it dims and ignores presses until
- * the host confirms.
- */
-function ComposerTile({
-  running,
-  saving,
-  stopping,
-  prompt,
-  hasModel,
-  disabledReason,
-  onAbort,
-  onPreserveFocus,
-}: {
-  running: boolean;
-  saving: boolean;
-  /** Stop was pressed and the host has not confirmed it. */
-  stopping: boolean;
-  prompt: string;
-  hasModel: boolean;
-  disabledReason?: string;
-  onAbort: () => void;
-  onPreserveFocus: (event: { preventDefault: () => void }) => void;
-}) {
-  useTranslation("chat");
-  const attachments = usePromptInputAttachments();
-  const [tooltip, setTooltip] = useState(false);
-  const submitting = !running && attachments.isSubmitting;
-  // A file still being read makes the message sendable: Send waits for it.
-  const empty = !prompt.trim() && attachments.files.length === 0 && attachments.reading === 0;
-  const label = running ? saving ? t("memorySaving.skip") : t("chatComposer.stopResponse") : t("chatComposer.send");
-  return (
-    <Tooltip open={running && tooltip} onOpenChange={setTooltip}>
-      <TooltipTrigger asChild>
-        <InputGroupButton
-          className={cn("composer-tile", running ? "composer-stop-action" : "composer-submit")}
-          data-state={running ? "stop" : "send"}
-          aria-label={label}
-          size="icon-sm"
-          variant="default"
-          type={running ? "button" : "submit"}
-          disabled={!running && (empty || !hasModel || submitting)}
-          data-blocked={!running && !hasModel ? "" : undefined}
-          aria-disabled={running && stopping ? true : undefined}
-          title={!running && !hasModel ? disabledReason : undefined}
-          onMouseDown={onPreserveFocus}
-          onClick={running ? (event) => {
-            // Stop turns the tile back into Send, which an empty message disables: the message keeps focus.
-            event.currentTarget.closest("form")?.querySelector("textarea")?.focus();
-            onAbort();
-          } : undefined}
-        >
-          <span className="composer-tile-icon" data-icon="send" aria-hidden="true">{submitting ? <Spinner /> : <ArrowUpIcon />}</span>
-          <span className="composer-tile-icon" data-icon="stop" aria-hidden="true"><SquareIcon /></span>
-        </InputGroupButton>
-      </TooltipTrigger>
-      <TooltipContent side="top">
-        {saving ? t("memorySaving.skipDetail") : label}
-        <span className="ml-2 text-muted-foreground">{shortcutFor("stop")}</span>
-      </TooltipContent>
-    </Tooltip>
-  );
 }
 
 
@@ -642,14 +223,6 @@ export function ChatComposer({
   const onFilesChange = useCallback((count: number) => {
     setAttachmentCount(count);
   }, []);
-  const [activeTrigger, setActiveTrigger] = useState<ActiveTrigger | null>(
-    null,
-  );
-  const [activeOption, setActiveOption] = useState(0);
-  const [contextOptions, setContextOptions] = useState<ContextOption[]>([]);
-  const searchContextRef = useRef(onSearchContext);
-  searchContextRef.current = onSearchContext;
-  const canSearchContext = Boolean(onSearchContext);
   const [localChips, setOwnedChips] = useState<ComposerChip[]>(() => [...(chips ?? [])]);
   // Controlled draft chips are read in the same render as pins/ranges on native restoration.
   const ownedChips = chips ?? localChips;
@@ -677,11 +250,8 @@ export function ChatComposer({
     updateChips(ownedChipsRef.current.filter((existing) => !isDeepResearchChip(existing)));
   }, [skillsLoaded, deepSkillEnabled, deepChip, updateChips]);
   const [isComposing, setIsComposing] = useState(false);
-  /** The `/asof` date panel in the assist menu's frame; `trigger` restores the menu on Escape. */
-  const [datePanel, setDatePanel] = useState<{ trigger: ActiveTrigger | null; initial?: string } | null>(null);
   const assistId = useId();
   const runHelpId = useId();
-  const assistRef = useRef<HTMLDivElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const highlightRef = useRef<HTMLDivElement>(null);
   const chipItem = (chip: ComposerChip): InlineComposerItem => ({ key: `chip:${chip.key}`, kind: chip.kind, text: composerChipInlineText(chip), label: chip.label,
@@ -710,98 +280,6 @@ export function ChatComposer({
   );
   const accountConnected = noAccount === undefined ? hasAiAccount({ models, providers }) : !noAccount;
   const deepAvailability = deepResearchAvailability({ accountConnected });
-  const canSetAsOf = Boolean(onAsOfChange);
-  const assistOptions = useMemo<AssistOption[]>(() => {
-    if (!activeTrigger) return [];
-    const query = activeTrigger.query;
-    if (activeTrigger.symbol === "@") {
-      return contextOptions.map((option) => ({
-        id: option.id,
-        kind: "context" as const,
-        label: option.label,
-        name: option.label,
-        detail: option.detail,
-        group: contextGroupLabel(option.group),
-        context: option,
-      }));
-    }
-    const memory: AssistOption[] = [];
-    const otherSkills: AssistOption[] = [];
-    // Deep research is a mode, offered only when the deep-research Skill is enabled for this Loupist.
-    const deepName = t("deep.name");
-    const deepDetail = deepAvailability.available ? t("deep.menuDetail") : deepAvailability.reason;
-    const deepOption: AssistOption | null = deepSkillEnabled && rankText(query, [deepName, DEEP_RESEARCH_SKILL_ID, deepDetail]) ? {
-      id: `skill:${DEEP_RESEARCH_SKILL_ID}`, kind: "skill", name: deepName, label: deepName, detail: deepDetail,
-      group: t("chatComposer.skills"), ...(deepAvailability.available ? {} : { disabled: true }),
-    } : null;
-    for (const skill of availableSkills) {
-      if (skill.id === DEEP_RESEARCH_SKILL_ID) continue;
-      const bundled = skill.source === "bundled";
-      const memoryIndex = bundled ? MEMORY_SKILL_IDS.indexOf(skill.id) : -1;
-      if (bundled && memoryIndex < 0 && !query.trim()) continue;
-      const { name, description } = skillPresentation(skill);
-      const detail = skillBlurb(skill);
-      if (!rankText(query, [name, skill.name, skill.id, description, skill.description, detail])) continue;
-      const option: AssistOption = {
-        id: `skill:${skill.id}`, kind: "skill", name, label: name, detail,
-        group: memoryIndex < 0 ? t("chatComposer.skills") : t("chatComposer.memory"),
-      };
-      if (memoryIndex >= 0) memory[memoryIndex] = option;
-      else otherSkills.push(option);
-    }
-    if (deepOption) otherSkills.push(deepOption);
-    otherSkills.sort((a, b) => rankText(query, [b.name]) - rankText(query, [a.name]) || a.name.localeCompare(b.name, i18n.language));
-    const options = memory.filter(Boolean).concat(otherSkills);
-    const asof: AssistOption = {
-      id: "command:asof", kind: "command", label: "/asof", name: "/asof",
-      detail: t("chatComposer.asofDetail"), group: t("chatComposer.commands"),
-    };
-    if (canSetAsOf && rankText(query, ["asof", asof.detail])) {
-      if (query && "asof".startsWith(query.toLowerCase())) options.unshift(asof);
-      else options.push(asof);
-    }
-    return options;
-  // eslint-disable-next-line react-hooks/exhaustive-deps -- the interface language is the recompute trigger; `i18n` itself is not reactive.
-  }, [activeTrigger, contextOptions, availableSkills, canSetAsOf, deepAvailability.available, deepSkillEnabled, i18n.language]);
-
-  useEffect(() => {
-    if (activeTrigger?.symbol !== "@" || !canSearchContext) {
-      setContextOptions([]);
-      return;
-    }
-    let cancelled = false;
-    const query = activeTrigger.query;
-    const handle = window.setTimeout(() => {
-      void searchContextRef.current!(query).then((options) => {
-        if (!cancelled) setContextOptions(options);
-      }).catch(() => {
-        if (!cancelled) setContextOptions([]);
-      });
-    }, 120);
-    return () => {
-      cancelled = true;
-      window.clearTimeout(handle);
-    };
-  // eslint-disable-next-line react-hooks/exhaustive-deps -- a language change re-runs the context search so its results are worded in that language.
-  }, [activeTrigger?.query, activeTrigger?.symbol, canSearchContext, i18n.language]);
-
-  useEffect(() => {
-    setActiveOption(0);
-  }, [activeTrigger?.query, activeTrigger?.symbol]);
-
-  useEffect(() => {
-    if (!prompt) setActiveTrigger(null);
-  }, [prompt]);
-
-  useEffect(() => {
-    assistRef.current?.querySelector<HTMLElement>('[aria-selected="true"]')?.scrollIntoView?.({ block: "nearest" });
-  }, [activeOption]);
-
-  const syncTrigger = (target: HTMLTextAreaElement) => {
-    const insideReference = inline.references.some(reference => reference.start < target.selectionStart && target.selectionStart <= reference.end);
-    setActiveTrigger(insideReference ? null : activeTriggerAt(target.value, target.selectionStart));
-  };
-
   const syncHighlightScroll = (target: HTMLTextAreaElement) => {
     const highlight = highlightRef.current;
     if (!highlight) return;
@@ -835,14 +313,6 @@ export function ChatComposer({
     return () => observer.disconnect();
   }, []);
 
-  const clearTrigger = () => {
-    if (!activeTrigger) return;
-    const next = `${prompt.slice(0, activeTrigger.start)}${prompt.slice(activeTrigger.end)}`.replace(/[ \t]{2,}/gu, " ");
-    inline.edit(next);
-    setActiveTrigger(null);
-    requestAnimationFrame(() => textareaRef.current?.focus());
-  };
-
   const addChip = (chip: ComposerChip) => {
     updateChips([...ownedChips.filter((existing) => existing.key !== chip.key), chip]);
   };
@@ -853,58 +323,31 @@ export function ChatComposer({
     addChip(deepResearchChip(deepChip?.minutes));
   };
 
-  const selectAssist = (option: AssistOption) => {
-    if (!activeTrigger || option.disabled) return;
-    const insertReference = (item: InlineComposerItem) => {
-      inline.insert(item, activeTrigger.start, activeTrigger.end);
-      setActiveTrigger(null);
-    };
-    if (option.kind === "command") {
-      setDatePanel({ trigger: activeTrigger, initial: asOf });
-      return;
-    }
-    if (option.context?.pin) { onAddKnowledgePin?.(option.context.pin); insertReference(pinItem(option.context.pin)); return; }
-    if (option.context?.artifact) { onSelectArtifact?.(option.context.artifact); insertReference(artifactItem(option.context.artifact)); return; }
-    if (option.context?.path || option.context?.connectionId) {
-      const chip: ComposerChip = { key: option.id, kind: option.context?.path ? "file" : "connection", id: option.context?.path ?? option.context?.connectionId ?? option.id.replace(/^plugin:/u, ""), label: option.name };
-      addChip(chip); insertReference(chipItem(chip)); return;
-    }
-    if (option.id === `skill:${DEEP_RESEARCH_SKILL_ID}`) selectDeepResearch();
-    else if (option.kind === "skill") addChip({ key: option.id, kind: "skill", id: option.id.replace(/^skill:/u, ""), label: option.name });
-    clearTrigger();
-  };
-
-  /** `/asof 2026-03-03` before the cursor becomes the as-of chip; a date out of range opens the panel. */
-  const applyTypedAsOf = (value: string, cursor: number) => {
-    if (inline.references.some(reference => reference.start < cursor && cursor <= reference.end)) return false;
-    const typed = onAsOfChange ? typedAsOf(value.slice(0, cursor)) : null;
-    if (!typed) return false;
-    const rest = `${value.slice(0, typed.start)}${value.slice(cursor)}`.replace(/[ \t]{2,}/gu, " ");
-    inline.edit(rest.trimStart() === rest ? rest : rest.trimStart());
-    setActiveTrigger(null);
-    if (asOfProblem(typed.date)) setDatePanel({ trigger: null, initial: typed.date });
-    else onAsOfChange?.(typed.date);
-    return true;
-  };
+  const assist = useComposerAssist({
+    prompt,
+    asOf,
+    onAsOfChange,
+    onSearchContext,
+    skills: availableSkills,
+    deepSkillEnabled,
+    deepAvailability,
+    inline,
+    textareaRef,
+    onAddChip: addChip,
+    onSelectDeepResearch: selectDeepResearch,
+    chipItem,
+    pinItem,
+    artifactItem,
+    onAddKnowledgePin,
+    onSelectArtifact,
+  });
 
   const handlePromptChange = (event: ChangeEvent<HTMLTextAreaElement>) => {
     const { value, selectionStart } = event.target;
     inline.rememberSelection(event.target);
-    if (!isComposing && value.slice(0, selectionStart).endsWith(" ") && applyTypedAsOf(value, selectionStart)) return;
+    if (!isComposing && value.slice(0, selectionStart).endsWith(" ") && assist.applyTypedAsOf(value, selectionStart)) return;
     inline.edit(value);
-    if (!isComposing) syncTrigger(event.target);
-  };
-
-  const closeDatePanel = (restoreMenu: boolean) => {
-    const trigger = datePanel?.trigger ?? null;
-    setDatePanel(null);
-    if (restoreMenu && trigger) setActiveTrigger(trigger);
-    else if (trigger) {
-      // Leaving the panel drops the typed `/as` that opened it.
-      const next = `${prompt.slice(0, trigger.start)}${prompt.slice(trigger.end)}`.replace(/[ \t]{2,}/gu, " ");
-      inline.edit(next);
-    }
-    requestAnimationFrame(() => textareaRef.current?.focus());
+    if (!isComposing) assist.syncTrigger(event.target);
   };
 
   const keepComposerFocus = () => {
@@ -948,16 +391,20 @@ export function ChatComposer({
     }
     steering.current = true;
     setGuidance({ text, phase: "pending" });
+    const submittedChips = [...ownedChipsRef.current];
     const finish = (sent: boolean | void) => {
       steering.current = false;
+      // The composer can unmount while the steer is in flight (thread switch). The
+      // cleanup already cleared the admitted timer; do not schedule another or set state.
+      if (!mountedRef.current) return;
       if (sent === false) {
         setGuidance((current) => current?.phase === "pending" && current.text === text ? null : current);
         return;
       }
-      updateChips([]);
+      updateChips(ownedChipsRef.current.filter((chip) => !submittedChips.includes(chip)));
       showAdmitted(text);
     };
-    void Promise.resolve(onSend(text, [], source)).then(finish, () => finish(false));
+    void Promise.resolve(onSend(text, [], source, undefined, submittedChips)).then(finish, () => finish(false));
     keepComposerFocus();
   };
 
@@ -967,7 +414,7 @@ export function ChatComposer({
       return;
     }
     if (inline.keyDown(event)) return;
-    if (event.key === "Enter" && !event.shiftKey && applyTypedAsOf(event.currentTarget.value, event.currentTarget.selectionStart)) {
+    if (event.key === "Enter" && !event.shiftKey && assist.applyTypedAsOf(event.currentTarget.value, event.currentTarget.selectionStart)) {
       event.preventDefault();
       return;
     }
@@ -979,26 +426,7 @@ export function ChatComposer({
       if (selectedArtifact && onClearSelectedArtifact) { event.preventDefault(); onClearSelectedArtifact(); return; }
       if (asOf && onAsOfChange) { event.preventDefault(); onAsOfChange(undefined); return; }
     }
-    if (activeTrigger) {
-      if (event.key === "Escape") {
-        event.preventDefault();
-        event.stopPropagation();
-        setActiveTrigger(null);
-        return;
-      }
-      if (assistOptions.length > 0) {
-        if (event.key === "ArrowDown" || event.key === "ArrowUp") {
-          event.preventDefault();
-          setActiveOption((current) => (current + (event.key === "ArrowDown" ? 1 : -1) + assistOptions.length) % assistOptions.length);
-          return;
-        }
-        if ((event.key === "Enter" || event.key === "Tab") && !event.shiftKey && !event.metaKey && !event.ctrlKey) {
-          event.preventDefault();
-          selectAssist(assistOptions[activeOption] ?? assistOptions[0]);
-          return;
-        }
-      }
-    }
+    if (assist.handleAssistKeyDown(event)) return;
     // Esc stops the reply in progress (the Stop tile's shortcut); an open menu took it above, and a
     // layer over the conversation closes first.
     if (isRunning && event.key === "Escape" && !isStopping && !layerOpen) {
@@ -1044,22 +472,22 @@ export function ChatComposer({
         </Alert>
       )}
 
-      {datePanel ? (
+      {assist.datePanel ? (
         <AsOfDatePanel
-          initial={datePanel.initial}
-          onSet={(date) => { onAsOfChange?.(date); closeDatePanel(false); }}
-          onCancel={() => closeDatePanel(false)}
-          onBack={() => closeDatePanel(true)}
+          initial={assist.datePanel.initial}
+          onSet={(date) => { onAsOfChange?.(date); assist.closeDatePanel(false); }}
+          onCancel={() => assist.closeDatePanel(false)}
+          onBack={() => assist.closeDatePanel(true)}
         />
-      ) : activeTrigger ? (
+      ) : assist.activeTrigger ? (
         <ComposerAssistMenu
           id={assistId}
-          menuRef={assistRef}
-          trigger={activeTrigger}
-          options={assistOptions}
-          activeOption={activeOption}
-          onHover={setActiveOption}
-          onSelect={selectAssist}
+          menuRef={assist.assistRef}
+          trigger={assist.activeTrigger}
+          options={assist.assistOptions}
+          activeOption={assist.activeOption}
+          onHover={assist.setActiveOption}
+          onSelect={assist.selectAssist}
         />
       ) : null}
 
@@ -1161,21 +589,21 @@ export function ChatComposer({
               aria-describedby={showRunHelp ? runHelpId : undefined}
               aria-keyshortcuts={isRunning ? "Enter Shift+Enter Control+Enter Meta+Enter" : "Enter Shift+Enter"}
               aria-autocomplete="list"
-              aria-controls={activeTrigger ? assistId : undefined}
-              aria-activedescendant={activeTrigger && assistOptions.length ? `${assistId}-${activeOption}` : undefined}
+              aria-controls={assist.activeTrigger ? assistId : undefined}
+              aria-activedescendant={assist.activeTrigger && assist.assistOptions.length ? `${assistId}-${assist.activeOption}` : undefined}
               placeholder={asOf ? t("asOf.placeholder", { date: formatAsOf(asOf) }) : !accountConnected && onOpenModelSettings ? t("chatComposer.connectToAsk") : placeholder}
               value={prompt}
               onChange={handlePromptChange}
               onSelect={event => inline.rememberSelection(event.currentTarget)}
-              onBlur={event => { inline.rememberSelection(event.currentTarget); setActiveTrigger(null); }}
-              onClick={(event) => { inline.rememberSelection(event.currentTarget); syncTrigger(event.currentTarget); }}
+              onBlur={event => { inline.rememberSelection(event.currentTarget); assist.setActiveTrigger(null); }}
+              onClick={(event) => { inline.rememberSelection(event.currentTarget); assist.syncTrigger(event.currentTarget); }}
               onScroll={(event) => syncHighlightScroll(event.currentTarget)}
               onKeyDown={handlePromptKeyDown}
               onKeyUp={(event) => {
                 if (
                   ["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)
                 ) {
-                  syncTrigger(event.currentTarget);
+                  assist.syncTrigger(event.currentTarget);
                 }
               }}
             />
@@ -1245,7 +673,7 @@ export function ChatComposer({
             : showDeepToggle && deepSkillEnabled ? <DeepResearchTogglePill availability={deepAvailability} onSelect={() => { selectDeepResearch(); keepComposerFocus(); }} /> : null}
           asOf={asOf}
           onRemoveChip={(chip) => { updateChips(ownedChips.filter((existing) => existing.key !== chip.key)); keepComposerFocus(); }}
-          onEditAsOf={() => setDatePanel({ trigger: null, initial: asOf })}
+          onEditAsOf={() => assist.openDatePanel(asOf)}
           onRemoveAsOf={() => { onAsOfChange?.(undefined); textareaRef.current?.focus(); }}
         />
         <ComposerInlineReferenceControls items={inlineItems} onRemove={(key) => { inline.remove(key); keepComposerFocus(); }} />

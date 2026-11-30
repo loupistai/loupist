@@ -61,7 +61,6 @@ html[data-desktop-platform="macos"] .app-shell {
   .artifact-source,
   .workspace-evidence,
   .workspace-file-content,
-  .chat-progress-memory,
   .knowledge-passage,
   .source-reader
 ) {

@@ -17,8 +17,6 @@
 .bot-card h3 { margin: 0; font-size: var(--gg-text-reading); line-height: var(--gg-leading-reading); font-weight: var(--gg-weight-strong); }
 @keyframes bot-card-rise { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: none; } }
 
-.bot-card-head { display: flex; align-items: center; gap: var(--gg-space-2); min-width: 0; flex-wrap: wrap; }
-.bot-card-head > small { margin-inline-start: auto; color: var(--gg-color-text-tertiary); font-size: var(--gg-text-meta); }
 .bot-card-kicker { display: flex; align-items: center; gap: var(--gg-space-2); flex-wrap: wrap; color: var(--gg-color-text-tertiary); font-size: var(--gg-text-meta); line-height: var(--gg-leading-meta); }
 /* A long task title wraps inside its tag rather than running out of the card. */
 .bot-card-tag {

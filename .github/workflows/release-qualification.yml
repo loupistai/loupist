@@ -1,10 +1,18 @@
-name: Loupist Stable Qualification
+name: Loupist Stable Qualification and Promotion
 
 on:
   workflow_dispatch:
     inputs:
       candidate_tag:
         description: Stable draft tag (vMAJOR.MINOR.PATCH); select this same tag as the workflow ref
+        required: true
+        type: string
+      release_run_id:
+        description: Successful Loupist Release run ID recorded when the draft was staged
+        required: true
+        type: string
+      candidate_release_id:
+        description: Draft release ID recorded in the staging run summary
         required: true
         type: string
       predecessor_tag:
@@ -46,10 +54,13 @@ on:
         type: string
 
 permissions:
-  actions: read
-  # Draft releases are listed and downloaded only by a token that can write contents.
-  contents: write
-  attestations: read
+  contents: read
+
+env:
+  CANDIDATE_TAG: ${{ inputs.candidate_tag }}
+  PREDECESSOR_TAG: ${{ inputs.predecessor_tag }}
+  RELEASE_RUN_ID: ${{ inputs.release_run_id }}
+  RELEASE_ID: ${{ inputs.candidate_release_id }}
 
 concurrency:
   group: loupist-qualification-${{ inputs.candidate_tag }}
@@ -59,18 +70,21 @@ concurrency:
 jobs:
   identify:
     timeout-minutes: 15
-    name: Pin draft candidate and qualified predecessor
+    name: Pin the release run and assembled candidate
     runs-on: ubuntu-latest
-    environment: release-qualification
+    permissions:
+      contents: read
+      actions: read
     outputs:
-      release_id: ${{ steps.release.outputs.release_id }}
-      source_commit: ${{ steps.release.outputs.source_commit }}
-      version: ${{ steps.release.outputs.version }}
+      source_commit: ${{ steps.producer.outputs.source_commit }}
+      version: ${{ steps.producer.outputs.version }}
+      recovery: ${{ steps.producer.outputs.recovery }}
+      artifact_id: ${{ steps.producer.outputs.artifact_id }}
+      artifact_digest: ${{ steps.producer.outputs.artifact_digest }}
     steps:
       - name: Check out the candidate tag
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
-          ref: ${{ inputs.candidate_tag }}
           persist-credentials: false
 
       - name: Install Python 3.12
@@ -78,18 +92,99 @@ jobs:
         with:
           python-version: "3.12"
 
-      - id: release
-        name: Require the exact unpublished stable draft
+      - id: producer
+        name: Resolve verified release run and artifact
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
-          CANDIDATE_TAG: ${{ inputs.candidate_tag }}
-          PREDECESSOR_TAG: ${{ inputs.predecessor_tag }}
         run: |
           set -euo pipefail
-          [[ "$CANDIDATE_TAG" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]
+          test "$GITHUB_REPOSITORY" = loupistai/loupist
+          [[ "$CANDIDATE_TAG" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]] || exit 1
           test "$GITHUB_REF_TYPE" = tag
           test "$GITHUB_REF_NAME" = "$CANDIDATE_TAG"
+          test "$GITHUB_REF" = "refs/tags/$CANDIDATE_TAG"
+          [[ "$RELEASE_RUN_ID" =~ ^[1-9][0-9]*$ ]] || exit 1
+          [[ "$RELEASE_ID" =~ ^[1-9][0-9]*$ ]] || exit 1
+          SOURCE_COMMIT="$(git rev-parse HEAD)"
+          test "$(git rev-parse "$GITHUB_SHA^{commit}")" = "$SOURCE_COMMIT"
+          gh api "/repos/$GITHUB_REPOSITORY/actions/runs/$RELEASE_RUN_ID" > "$RUNNER_TEMP/producer.json"
+          gh api --paginate --slurp \
+            "/repos/$GITHUB_REPOSITORY/actions/runs/$RELEASE_RUN_ID/artifacts?per_page=100" \
+            > "$RUNNER_TEMP/producer-artifacts.json"
+          python3 - "$SOURCE_COMMIT" >> "$GITHUB_OUTPUT" <<'PY'
+          import json
+          import os
+          import re
+          import sys
+          from datetime import datetime, timedelta, timezone
+          from pathlib import Path
+
+          root = Path(os.environ["RUNNER_TEMP"])
+          repo, tag = os.environ["GITHUB_REPOSITORY"], os.environ["CANDIDATE_TAG"]
+          source = sys.argv[1]
+          run_id = int(os.environ["RELEASE_RUN_ID"])
+          run = json.loads((root / "producer.json").read_text())
+          expected = {
+              "id": run_id, "path": ".github/workflows/release.yml",
+              "head_sha": source, "head_branch": tag,
+              "status": "completed", "conclusion": "success",
+          }
+          if (any(run[key] != value for key, value in expected.items())
+              or run["event"] not in {"push", "workflow_dispatch"}
+              or any(run[key]["full_name"] != repo for key in ("repository", "head_repository"))):
+              raise SystemExit("successful release producer must match the exact tag, repository and commit")
+          pages = json.loads((root / "producer-artifacts.json").read_text())
+          if not isinstance(pages, list) or not pages:
+              raise SystemExit("missing producer artifact pages")
+          artifacts = [item for page in pages for item in page["artifacts"]]
+          if (any(page["total_count"] != len(artifacts) for page in pages)
+              or len({item["id"] for item in artifacts}) != len(artifacts)):
+              raise SystemExit("incomplete or duplicate producer artifact results")
+          matches = [item for item in artifacts if item["name"] == "loupist-assembled-release"]
+          if len(matches) > 1:
+              raise SystemExit("assembled release artifact is ambiguous")
+
+          def utc(value):
+              return datetime.fromisoformat(value.replace("Z", "+00:00"))
+
+          now = datetime.now(timezone.utc)
+          recovery = False
+          if matches:
+              artifact = matches[0]
+              binding = artifact["workflow_run"]
+              expected_binding = {
+                  "id": run_id, "head_sha": source, "head_branch": tag,
+                  "repository_id": run["repository"]["id"],
+                  "head_repository_id": run["head_repository"]["id"],
+              }
+              if (any(binding[key] != value for key, value in expected_binding.items())
+                  or type(artifact["id"]) is not int or artifact["id"] < 1
+                  or not re.fullmatch(r"sha256:[a-f0-9]{64}", artifact["digest"])):
+                  raise SystemExit("assembled release artifact identity is invalid")
+              if artifact["expired"] is True and utc(artifact["expires_at"]) <= now:
+                  recovery = True
+              elif artifact["expired"] is False and utc(artifact["expires_at"]) > now:
+                  print(f"artifact_id={artifact['id']}")
+                  print(f"artifact_digest={artifact['digest'].removeprefix('sha256:')}")
+              else:
+                  raise SystemExit("assembled release artifact expiry is inconsistent")
+          elif utc(run["updated_at"]) + timedelta(days=14) <= now:
+              # Actions may remove expired artifacts from its listing.
+              recovery = True
+          else:
+              raise SystemExit("assembled release artifact missing before its retention deadline")
+          print(f"source_commit={source}")
+          print(f"version={tag[1:]}")
+          print(f"recovery={str(recovery).lower()}")
+          PY
+
+      - name: Verify the published predecessor
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
           LATEST_RESPONSE="$RUNNER_TEMP/latest-release-response.txt"
           LATEST_ERROR="$RUNNER_TEMP/latest-release-error.txt"
           set +e
@@ -118,13 +213,9 @@ jobs:
             --header "X-GitHub-Api-Version: 2022-11-28" \
             "/repos/$GITHUB_REPOSITORY/releases?per_page=100" \
             > "$RUNNER_TEMP/release-pages.json"
-          SOURCE_COMMIT="$(git rev-parse HEAD)"
-          test "$(git rev-parse "$GITHUB_SHA^{commit}")" = "$SOURCE_COMMIT"
           python3 - \
             "$RUNNER_TEMP/release-pages.json" \
-            "$CANDIDATE_TAG" \
-            "$PREDECESSOR_TAG" \
-            "$SOURCE_COMMIT" >> "$GITHUB_OUTPUT" <<'PY'
+            "$PREDECESSOR_TAG" <<'PY'
           import json
           import sys
 
@@ -132,50 +223,99 @@ jobs:
           if not isinstance(pages, list) or any(not isinstance(page, list) for page in pages):
               raise SystemExit("paginated releases response is malformed")
           releases = [release for page in pages for release in page]
-          tag = sys.argv[2]
-          previous_tag = sys.argv[3]
-          source_commit = sys.argv[4]
-          matches = [release for release in releases if release["tag_name"] == tag]
-          if len(matches) != 1:
-              raise SystemExit("candidate tag must identify exactly one release")
-          release = matches[0]
-          if not release["draft"] or release["prerelease"] or release["published_at"] is not None:
-              raise SystemExit("stable candidate must remain an unpublished non-prerelease draft")
+          previous_tag = sys.argv[2]
           predecessors = [
               release for release in releases if release["tag_name"] == previous_tag
           ]
           if len(predecessors) != 1:
               raise SystemExit("qualified predecessor must identify exactly one release")
           predecessor = predecessors[0]
-          if predecessor["draft"] or predecessor["published_at"] is None:
+          if predecessor["draft"] is not False or not predecessor["published_at"]:
               raise SystemExit("qualified predecessor must already be published")
-          print(f"release_id={release['id']}")
-          print(f"source_commit={source_commit}")
-          print(f"version={tag.removeprefix('v')}")
           PY
           python3 apps/loupist/scripts/release-qualification.py sequence \
             --candidate-tag "$CANDIDATE_TAG" \
             --previous-tag "$PREDECESSOR_TAG" \
             --latest-stable-tag "$LATEST_STABLE_TAG"
 
-  platform-preflight:
-    timeout-minutes: 60
-    name: ${{ matrix.name }} signed package preflight
+  recover:
+    timeout-minutes: 30
+    name: Recover the expired artifact from the draft
     needs: identify
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - name: macOS arm64
-            os: macos-15
-            platform: macos
-            asset: Loupist-macOS-arm64.dmg
-    runs-on: ${{ matrix.os }}
+    if: ${{ !cancelled() && needs.identify.result == 'success' && needs.identify.outputs.recovery == 'true' }}
+    runs-on: ubuntu-latest
+    environment: release-qualification
+    permissions:
+      contents: write
+      attestations: read
+    outputs:
+      artifact_id: ${{ steps.recovered.outputs.artifact-id }}
+      artifact_digest: ${{ steps.recovered.outputs.artifact-digest }}
+      attempt: ${{ steps.attempt.outputs.value }}
     steps:
       - name: Check out the candidate tag
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
-          ref: ${{ inputs.candidate_tag }}
+          persist-credentials: false
+
+      - name: Verify and download the recovered draft
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_VERSION: ${{ needs.identify.outputs.version }}
+          SOURCE_COMMIT: ${{ needs.identify.outputs.source_commit }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$SOURCE_COMMIT"
+          gh api --paginate --slurp "/repos/$GITHUB_REPOSITORY/releases?per_page=100" \
+            > "$RUNNER_TEMP/recovery-draft.json"
+          jq -e --arg tag "$CANDIDATE_TAG" --argjson id "$RELEASE_ID" '
+            select(type == "array" and length > 0 and all(.[]; type == "array")) |
+            flatten | map(select(.tag_name == $tag)) |
+            length == 1 and (.[0] | .id == $id and .draft == true and .prerelease == false and .published_at == null)
+          ' "$RUNNER_TEMP/recovery-draft.json" >/dev/null
+          gh release download "$CANDIDATE_TAG" --dir candidate-assets
+          python3 apps/loupist/scripts/verify-release-assets.py \
+            --version "$RELEASE_VERSION" --tag "$CANDIDATE_TAG" \
+            --repository "$GITHUB_REPOSITORY" --source-commit "$SOURCE_COMMIT" \
+            --profile apps/loupist/release-profile.json --assets candidate-assets
+          test "$(jq -r .workflow_run_id candidate-assets/RELEASE-METADATA.json)" = "$RELEASE_RUN_ID"
+          apps/loupist/scripts/verify-release-attestations.sh \
+            candidate-assets "$GITHUB_REPOSITORY" "$SOURCE_COMMIT" "refs/tags/$CANDIDATE_TAG"
+
+      - id: recovered
+        name: Upload the verified recovered draft
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: loupist-recovered-release-${{ github.run_attempt }}
+          path: candidate-assets/*
+          if-no-files-found: error
+          retention-days: 14
+
+      - id: attempt
+        run: echo "value=$GITHUB_RUN_ATTEMPT" >> "$GITHUB_OUTPUT"
+
+  platform-preflight:
+    timeout-minutes: 60
+    name: macOS arm64 signed package preflight and evidence
+    needs: [identify, recover]
+    if: >-
+      !cancelled() && needs.identify.result == 'success' &&
+      ((needs.identify.outputs.recovery == 'false' && needs.recover.result == 'skipped') ||
+       (needs.identify.outputs.recovery == 'true' && needs.recover.result == 'success'))
+    runs-on: macos-15
+    permissions:
+      contents: read
+      actions: read
+      attestations: read
+    outputs:
+      receipt_id: ${{ steps.receipt.outputs.artifact-id }}
+      receipt_digest: ${{ steps.receipt.outputs.artifact-digest }}
+      attempt: ${{ steps.attempt.outputs.value }}
+    steps:
+      - name: Check out the candidate tag
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
           persist-credentials: false
 
       - name: Install Python 3.12
@@ -183,12 +323,58 @@ jobs:
         with:
           python-version: "3.12"
 
-      - name: Download the draft candidate without changing it
+      - name: Download the bound candidate artifact
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
-          CANDIDATE_TAG: ${{ inputs.candidate_tag }}
-        run: gh release download "$CANDIDATE_TAG" --dir candidate-assets
+          RECOVERY: ${{ needs.identify.outputs.recovery }}
+          RECOVERY_ATTEMPT: ${{ needs.recover.outputs.attempt }}
+          ARTIFACT_ID: ${{ needs.identify.outputs.recovery == 'true' && needs.recover.outputs.artifact_id || needs.identify.outputs.artifact_id }}
+          ARTIFACT_DIGEST: ${{ needs.identify.outputs.recovery == 'true' && needs.recover.outputs.artifact_digest || needs.identify.outputs.artifact_digest }}
+          RELEASE_VERSION: ${{ needs.identify.outputs.version }}
+          SOURCE_COMMIT: ${{ needs.identify.outputs.source_commit }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$SOURCE_COMMIT"
+          if [[ "$RECOVERY" == true ]]; then
+            test "$RECOVERY_ATTEMPT" = "$GITHUB_RUN_ATTEMPT"
+          fi
+          [[ "$ARTIFACT_ID" =~ ^[1-9][0-9]*$ ]] || exit 1
+          [[ "$ARTIFACT_DIGEST" =~ ^[0-9a-f]{64}$ ]] || exit 1
+          gh api "/repos/$GITHUB_REPOSITORY/actions/artifacts/$ARTIFACT_ID/zip" \
+            > "$RUNNER_TEMP/candidate.zip"
+          python3 - "$RUNNER_TEMP/candidate.zip" <<'PY'
+          import hashlib
+          import os
+          import shutil
+          import stat
+          import sys
+          from pathlib import Path
+          from zipfile import ZipFile
+
+          version = os.environ["RELEASE_VERSION"]
+          updater = f"Loupist-{version}-darwin-aarch64.app.tar.gz"
+          expected = {
+              f"Loupist-{version}-aarch64-apple-darwin.dmg", "Loupist-macOS-arm64.dmg",
+              updater, f"{updater}.sig", f"Loupist-{version}.spdx.json",
+              "latest.json", "RELEASE-METADATA.json", "SHA256SUMS",
+          }
+          with open(sys.argv[1], "rb") as file:
+              if hashlib.file_digest(file, "sha256").hexdigest() != os.environ["ARTIFACT_DIGEST"]:
+                  raise SystemExit("candidate artifact digest mismatch")
+          with ZipFile(sys.argv[1]) as archive:
+              members = archive.infolist()
+              if len(members) != len(expected) or set(archive.namelist()) != expected:
+                  raise SystemExit("candidate archive must contain the exact flat release asset set")
+              if any(stat.S_IFMT(entry.external_attr >> 16) not in (0, stat.S_IFREG)
+                     or entry.orig_filename != entry.filename or not entry.file_size for entry in members):
+                  raise SystemExit("candidate archive contains a non-regular asset")
+              destination = Path("candidate-assets")
+              destination.mkdir()
+              for entry in members:
+                  with archive.open(entry) as source, (destination / entry.filename).open("xb") as target:
+                      shutil.copyfileobj(source, target)
+          PY
 
       - name: Verify closed asset manifest and provenance
         shell: bash
@@ -196,7 +382,6 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           RELEASE_VERSION: ${{ needs.identify.outputs.version }}
           SOURCE_COMMIT: ${{ needs.identify.outputs.source_commit }}
-          CANDIDATE_TAG: ${{ inputs.candidate_tag }}
         run: |
           set -euo pipefail
           python apps/loupist/scripts/verify-release-assets.py \
@@ -205,6 +390,7 @@ jobs:
             --repository "$GITHUB_REPOSITORY" \
             --source-commit "$SOURCE_COMMIT" \
             --profile apps/loupist/release-profile.json --assets candidate-assets
+          test "$(jq -r .workflow_run_id candidate-assets/RELEASE-METADATA.json)" = "$RELEASE_RUN_ID"
           apps/loupist/scripts/verify-release-attestations.sh \
             candidate-assets \
             "$GITHUB_REPOSITORY" \
@@ -212,7 +398,6 @@ jobs:
             "refs/tags/$CANDIDATE_TAG"
 
       - name: Verify recorded signing mode and mounted identity
-        if: matrix.platform == 'macos'
         shell: bash
         env:
           RELEASE_VERSION: ${{ needs.identify.outputs.version }}
@@ -262,86 +447,9 @@ jobs:
           DMG_ATTACHED=false
           rmdir "$MOUNT_DIR"
           trap - EXIT HUP INT TERM
-      - name: Record the native-tested candidate set
-        shell: bash
-        run: |
-          set -euo pipefail
-          mkdir -p qualification-digest
-          python apps/loupist/scripts/release-qualification.py digest \
-            --release-metadata candidate-assets/RELEASE-METADATA.json \
-            > "qualification-digest/${{ matrix.platform }}.sha256"
-
-      - name: Upload native candidate-set digest
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
-        with:
-          name: loupist-native-candidate-${{ matrix.platform }}
-          path: qualification-digest/${{ matrix.platform }}.sha256
-          if-no-files-found: error
-          retention-days: 90
-
-  receipt:
-    timeout-minutes: 15
-    name: Seal qualification evidence
-    needs:
-      - identify
-      - platform-preflight
-    runs-on: ubuntu-latest
-    steps:
-      - name: Check out the candidate tag
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-        with:
-          ref: ${{ inputs.candidate_tag }}
-          persist-credentials: false
-
-      - name: Install Python 3.12
-        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
-        with:
-          python-version: "3.12"
-
-      - name: Download the same draft candidate
-        env:
-          GH_TOKEN: ${{ github.token }}
-          CANDIDATE_TAG: ${{ inputs.candidate_tag }}
-        run: gh release download "$CANDIDATE_TAG" --dir candidate-assets
-
-      - name: Download native candidate-set digests
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          pattern: loupist-native-candidate-*
-          path: qualification-digests
-          merge-multiple: true
-
-      - name: Reverify the exact candidate tested on macOS Apple Silicon
-        shell: bash
-        env:
-          GH_TOKEN: ${{ github.token }}
-          CANDIDATE_TAG: ${{ inputs.candidate_tag }}
-          RELEASE_VERSION: ${{ needs.identify.outputs.version }}
-          SOURCE_COMMIT: ${{ needs.identify.outputs.source_commit }}
-        run: |
-          set -euo pipefail
-          python3 apps/loupist/scripts/verify-release-assets.py \
-            --version "$RELEASE_VERSION" \
-            --tag "$CANDIDATE_TAG" \
-            --repository "$GITHUB_REPOSITORY" \
-            --source-commit "$SOURCE_COMMIT" \
-            --profile apps/loupist/release-profile.json --assets candidate-assets
-          apps/loupist/scripts/verify-release-attestations.sh \
-            candidate-assets \
-            "$GITHUB_REPOSITORY" \
-            "$SOURCE_COMMIT" \
-            "refs/tags/$CANDIDATE_TAG"
-          CANDIDATE_SET_SHA256="$(
-            python3 apps/loupist/scripts/release-qualification.py digest \
-              --release-metadata candidate-assets/RELEASE-METADATA.json
-          )"
-          grep -Fqx "$CANDIDATE_SET_SHA256" qualification-digests/macos.sha256
-
       - name: Write qualification receipt
         shell: bash
         env:
-          CANDIDATE_TAG: ${{ inputs.candidate_tag }}
-          PREDECESSOR_TAG: ${{ inputs.predecessor_tag }}
           MACOS_EVIDENCE_URL: ${{ inputs.macos_update_evidence_url }}
           UPDATE_CHECK: ${{ inputs.update_check }}
           PRODUCT_ACCEPTANCE: ${{ inputs.product_acceptance }}
@@ -349,7 +457,6 @@ jobs:
           MACOS_CANDIDATE_SET_SHA256: ${{ inputs.macos_candidate_set_sha256 }}
           MACOS_PRODUCT_ACCEPTANCE_EVIDENCE_URL: ${{ inputs.macos_product_acceptance_evidence_url }}
           SOURCE_COMMIT: ${{ needs.identify.outputs.source_commit }}
-          RELEASE_ID: ${{ needs.identify.outputs.release_id }}
         run: |
           set -euo pipefail
           python3 apps/loupist/scripts/release-qualification.py write \
@@ -359,6 +466,7 @@ jobs:
             --source-commit "$SOURCE_COMMIT" \
             --release-id "$RELEASE_ID" \
             --release-metadata candidate-assets/RELEASE-METADATA.json \
+            --profile apps/loupist/release-profile.json \
             --workflow-run-id "$GITHUB_RUN_ID" \
             --update-check "$UPDATE_CHECK" --product-acceptance "$PRODUCT_ACCEPTANCE" \
             --unperformed-checks "$UNPERFORMED_CHECKS" \
@@ -366,12 +474,235 @@ jobs:
             --macos-candidate-set-sha256 "$MACOS_CANDIDATE_SET_SHA256" \
             --macos-product-acceptance-evidence-url "$MACOS_PRODUCT_ACCEPTANCE_EVIDENCE_URL" \
             --output qualification/qualification.json
-          cat qualification/qualification.json >> "$GITHUB_STEP_SUMMARY"
+          {
+            echo "Candidate $CANDIDATE_TAG · staged run $RELEASE_RUN_ID · draft $RELEASE_ID"
+            echo "Qualification run $GITHUB_RUN_ID · attempt $GITHUB_RUN_ATTEMPT"
+            echo '```json'
+            cat qualification/qualification.json
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
 
-      - name: Upload qualification receipt
+      - id: receipt
+        name: Upload qualification receipt
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
-          name: loupist-stable-qualification-${{ inputs.candidate_tag }}
+          name: loupist-stable-qualification-${{ inputs.candidate_tag }}-${{ github.run_attempt }}
           path: qualification/qualification.json
           if-no-files-found: error
           retention-days: 90
+
+      - id: attempt
+        run: echo "value=$GITHUB_RUN_ATTEMPT" >> "$GITHUB_OUTPUT"
+
+  promote:
+    timeout-minutes: 30
+    name: Publish qualified bytes to the stable feed
+    needs: [identify, platform-preflight]
+    if: >-
+      !cancelled() && needs.identify.result == 'success' &&
+      needs.platform-preflight.result == 'success' &&
+      needs.platform-preflight.outputs.attempt == github.run_attempt &&
+      needs.platform-preflight.outputs.receipt_id != '' &&
+      needs.platform-preflight.outputs.receipt_digest != ''
+    runs-on: ubuntu-latest
+    environment: stable-release
+    permissions:
+      contents: write
+      actions: read
+      attestations: read
+    concurrency:
+      group: loupist-stable-promotion
+      cancel-in-progress: false
+      queue: max
+    steps:
+      - name: Check out the immutable candidate tag
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+
+      - name: Install Python 3.12
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
+        with:
+          python-version: "3.12"
+
+      - name: Verify the tag and same-attempt qualification receipt
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SOURCE_COMMIT: ${{ needs.identify.outputs.source_commit }}
+          RECEIPT_ID: ${{ needs.platform-preflight.outputs.receipt_id }}
+          RECEIPT_DIGEST: ${{ needs.platform-preflight.outputs.receipt_digest }}
+          EVIDENCE_ATTEMPT: ${{ needs.platform-preflight.outputs.attempt }}
+        run: |
+          set -euo pipefail
+          test "$GITHUB_REPOSITORY" = loupistai/loupist
+          [[ "$CANDIDATE_TAG" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]] || exit 1
+          test "$GITHUB_REF_TYPE" = tag
+          test "$GITHUB_REF_NAME" = "$CANDIDATE_TAG"
+          test "$GITHUB_REF" = "refs/tags/$CANDIDATE_TAG"
+          test "$EVIDENCE_ATTEMPT" = "$GITHUB_RUN_ATTEMPT"
+          test "$(git rev-parse HEAD)" = "$SOURCE_COMMIT"
+          test "$(git rev-parse "$GITHUB_SHA^{commit}")" = "$SOURCE_COMMIT"
+          git ls-remote --exit-code origin "$GITHUB_REF" "$GITHUB_REF^{}" > "$RUNNER_TEMP/candidate-tag"
+          PINNED_SHA="$(awk -v ref="$GITHUB_REF" '
+            $2 == ref { tag=$1; tags++ }
+            $2 == ref "^{}" { peeled=$1; peels++ }
+            END { if (tags != 1 || peels > 1) exit 1; print (peels ? peeled : tag) }
+          ' "$RUNNER_TEMP/candidate-tag")"
+          test "$PINNED_SHA" = "$SOURCE_COMMIT"
+          [[ "$RECEIPT_ID" =~ ^[1-9][0-9]*$ ]] || exit 1
+          [[ "$RECEIPT_DIGEST" =~ ^[0-9a-f]{64}$ ]] || exit 1
+          RECEIPT_API="/repos/$GITHUB_REPOSITORY/actions/artifacts/$RECEIPT_ID"
+          gh api "$RECEIPT_API" > "$RUNNER_TEMP/receipt-artifact.json"
+          gh api "$RECEIPT_API/zip" > "$RUNNER_TEMP/receipt.zip"
+          python3 - <<'PY'
+          import hashlib
+          import json
+          import os
+          import stat
+          from pathlib import Path
+          from zipfile import ZipFile
+
+          env = os.environ
+          root = Path(env["RUNNER_TEMP"])
+          artifact = json.loads((root / "receipt-artifact.json").read_text())
+          expected = {
+              "id": int(env["RECEIPT_ID"]),
+              "name": f"loupist-stable-qualification-{env['CANDIDATE_TAG']}-{env['GITHUB_RUN_ATTEMPT']}",
+              "digest": f"sha256:{env['RECEIPT_DIGEST']}",
+          }
+          binding = {
+              "id": int(env["GITHUB_RUN_ID"]), "head_sha": env["SOURCE_COMMIT"],
+              "head_branch": env["CANDIDATE_TAG"],
+              "repository_id": int(env["GITHUB_REPOSITORY_ID"]),
+              "head_repository_id": int(env["GITHUB_REPOSITORY_ID"]),
+          }
+          if (artifact["expired"] is not False
+              or any(artifact[key] != value for key, value in expected.items())
+              or any(artifact["workflow_run"][key] != value for key, value in binding.items())):
+              raise SystemExit("qualification receipt artifact identity is invalid")
+          archive_path = root / "receipt.zip"
+          with archive_path.open("rb") as file:
+              if hashlib.file_digest(file, "sha256").hexdigest() != env["RECEIPT_DIGEST"]:
+                  raise SystemExit("qualification receipt artifact digest mismatch")
+          with ZipFile(archive_path) as archive:
+              entries = archive.infolist()
+              if len(entries) != 1 or entries[0].orig_filename != "qualification.json":
+                  raise SystemExit("qualification artifact must contain exactly qualification.json")
+              if (stat.S_IFMT(entries[0].external_attr >> 16) not in (0, stat.S_IFREG)
+                  or not 0 < entries[0].file_size <= 1024 * 1024):
+                  raise SystemExit("invalid qualification receipt archive member")
+              Path("qualification").mkdir()
+              Path("qualification/qualification.json").write_bytes(archive.read(entries[0]))
+          PY
+
+      - name: Verify the live draft and publish the qualified bytes
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_VERSION: ${{ needs.identify.outputs.version }}
+          SOURCE_COMMIT: ${{ needs.identify.outputs.source_commit }}
+        run: |
+          set -euo pipefail
+          RELEASE_API="/repos/$GITHUB_REPOSITORY/releases"
+          DRAFT_API="$RELEASE_API/$RELEASE_ID"
+          gh api --paginate --slurp "$RELEASE_API?per_page=100" > "$RUNNER_TEMP/releases.json"
+          jq -e --arg tag "$CANDIDATE_TAG" --argjson id "$RELEASE_ID" '
+            select(type == "array" and length > 0 and all(.[]; type == "array")) |
+            flatten | map(select(.tag_name == $tag)) |
+            length == 1 and (.[0] | .id == $id and .draft == true and .prerelease == false and .published_at == null)
+          ' "$RUNNER_TEMP/releases.json" >/dev/null
+          gh release download "$CANDIDATE_TAG" --dir candidate-assets
+          python3 apps/loupist/scripts/verify-release-assets.py \
+            --version "$RELEASE_VERSION" --tag "$CANDIDATE_TAG" \
+            --repository "$GITHUB_REPOSITORY" --source-commit "$SOURCE_COMMIT" \
+            --profile apps/loupist/release-profile.json --assets candidate-assets
+          test "$(jq -r .workflow_run_id candidate-assets/RELEASE-METADATA.json)" = "$RELEASE_RUN_ID"
+          apps/loupist/scripts/verify-release-attestations.sh \
+            candidate-assets "$GITHUB_REPOSITORY" "$SOURCE_COMMIT" "refs/tags/$CANDIDATE_TAG"
+          test "$(jq -r .qualified_predecessor_tag qualification/qualification.json)" = "$PREDECESSOR_TAG"
+
+          gh api --paginate --slurp "$RELEASE_API?per_page=100" > "$RUNNER_TEMP/releases-before-promotion.json"
+          jq -e --arg candidate "$CANDIDATE_TAG" --arg predecessor "$PREDECESSOR_TAG" --argjson id "$RELEASE_ID" '
+            select(type == "array" and length > 0 and all(.[]; type == "array")) |
+            (flatten | map(select(.tag_name == $candidate))) as $draft |
+            (flatten | map(select(.tag_name == $predecessor))) as $prior |
+            ($draft | length == 1 and .[0].id == $id) and
+            ($prior | length == 1 and (.[0] | .draft == false and (.published_at | type == "string" and length > 0)))
+          ' "$RUNNER_TEMP/releases-before-promotion.json" >/dev/null
+          LATEST_RESPONSE="$RUNNER_TEMP/latest-release-response.txt"
+          LATEST_ERROR="$RUNNER_TEMP/latest-release-error.txt"
+          LATEST_EXIT=0
+          gh api --include "$RELEASE_API/latest" > "$LATEST_RESPONSE" 2> "$LATEST_ERROR" || LATEST_EXIT=$?
+          LATEST_STATUS="$(awk 'NR == 1 { print $2 }' "$LATEST_RESPONSE")"
+          case "$LATEST_STATUS" in
+            200)
+              test "$LATEST_EXIT" -eq 0
+              LATEST_STABLE_TAG="$(gh api "$RELEASE_API/latest" --jq .tag_name)"
+              ;;
+            404)
+              test "$LATEST_EXIT" -ne 0
+              LATEST_STABLE_TAG=
+              ;;
+            *)
+              echo "Unexpected GitHub latest-release response: ${LATEST_STATUS:-none}" >&2
+              sed -n '1,5p' "$LATEST_ERROR" >&2
+              exit 1
+              ;;
+          esac
+          python3 apps/loupist/scripts/release-qualification.py sequence \
+            --candidate-tag "$CANDIDATE_TAG" --previous-tag "$PREDECESSOR_TAG" \
+            --latest-stable-tag "$LATEST_STABLE_TAG"
+
+          gh api "$DRAFT_API" > "$RUNNER_TEMP/current-draft.json"
+          python3 apps/loupist/scripts/release-qualification.py verify \
+            --candidate-tag "$CANDIDATE_TAG" --repository "$GITHUB_REPOSITORY" \
+            --source-commit "$SOURCE_COMMIT" --release-id "$RELEASE_ID" \
+            --release-metadata candidate-assets/RELEASE-METADATA.json \
+            --profile apps/loupist/release-profile.json \
+            --workflow-run-id "$GITHUB_RUN_ID" --receipt qualification/qualification.json \
+            --release-json "$RUNNER_TEMP/current-draft.json"
+          python3 - <<'PY'
+          import hashlib
+          import json
+          import os
+          from pathlib import Path
+
+          root = Path(os.environ["RUNNER_TEMP"])
+          draft = json.loads((root / "current-draft.json").read_text())
+          if (draft["id"] != int(os.environ["RELEASE_ID"])
+              or draft["tag_name"] != os.environ["CANDIDATE_TAG"]
+              or draft["draft"] is not True or draft["prerelease"] is not False
+              or draft["published_at"] is not None):
+              raise SystemExit("candidate is no longer the exact unpublished stable draft")
+          assets = draft["assets"]
+          paths = sorted(Path("candidate-assets").iterdir())
+          if sorted(asset["name"] for asset in assets) != [path.name for path in paths]:
+              raise SystemExit("live draft inventory changed")
+          for path, asset in zip(paths, sorted(assets, key=lambda asset: asset["name"])):
+              with path.open("rb") as file:
+                  digest = hashlib.file_digest(file, "sha256").hexdigest()
+              if (asset["state"] != "uploaded" or asset["size"] != path.stat().st_size
+                  or asset["digest"] != f"sha256:{digest}"):
+                  raise SystemExit(f"live draft bytes changed: {path.name}")
+          PY
+          gh api --method PATCH "$DRAFT_API" -F draft=false -f make_latest=true > "$RUNNER_TEMP/published.json"
+          jq -e --arg tag "$CANDIDATE_TAG" --argjson id "$RELEASE_ID" '
+            .id == $id and .tag_name == $tag and .draft == false and .prerelease == false and .published_at != null
+          ' "$RUNNER_TEMP/published.json" >/dev/null
+          apps/loupist/scripts/verify-published-release.sh "$CANDIDATE_TAG"
+          gh api "$RELEASE_API/latest" --jq '[.id, .tag_name, .immutable] | @tsv' > "$RUNNER_TEMP/verified-latest.tsv"
+          test "$(cat "$RUNNER_TEMP/verified-latest.tsv")" = "$RELEASE_ID"$'\t'"$CANDIDATE_TAG"$'\ttrue'
+          for asset in candidate-assets/*; do
+            gh release verify-asset "$CANDIDATE_TAG" "$asset"
+          done
+          curl --fail --location --retry 3 \
+            "https://github.com/$GITHUB_REPOSITORY/releases/latest/download/latest.json" \
+            --output "$RUNNER_TEMP/public-latest.json"
+          cmp candidate-assets/latest.json "$RUNNER_TEMP/public-latest.json"
+          {
+            echo "Published $CANDIDATE_TAG as Latest · release $RELEASE_ID · qualification run $GITHUB_RUN_ID attempt $GITHUB_RUN_ATTEMPT"
+            echo '```json'
+            cat qualification/qualification.json
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"

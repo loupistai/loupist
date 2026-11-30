@@ -22,6 +22,21 @@ const statusWithPhase = (
   phase: UpdateState["phase"],
 ): UpdateState | null => (status ? { ...status, phase, error: null } : status);
 
+const ACTIVE_INSTALL_PHASES = new Set<UpdateState["phase"]>(["downloading", "installing", "restarting"]);
+
+// A poll from the in-flight install may publish download progress and the blockers
+// it is waiting on. Idle or available snapshots keep the phase already on screen.
+function withInstallPoll(current: UpdateState | null, next: UpdateState): UpdateState | null {
+  const progress = ACTIVE_INSTALL_PHASES.has(next.phase)
+    ? { phase: next.phase, downloaded_bytes: next.downloaded_bytes, total_bytes: next.total_bytes }
+    : null;
+  if (!current) return progress ? next : current;
+  const merged: UpdateState = progress
+    ? { ...current, ...progress, blockers: next.blockers }
+    : { ...current, blockers: next.blockers };
+  return JSON.stringify(current) === JSON.stringify(merged) ? current : merged;
+}
+
 type UpdateErrorKey = "couldNotReadUpdateStatus" | "couldNotCheckForUpdates" |
   "couldNotInstallTheUpdate" | "backgroundCheckFailed" | "couldNotSaveUpdateSchedule" |
   "couldNotVerifyTheUpdate" | "couldNotDownloadTheUpdate" | "updateChanged" |
@@ -80,13 +95,14 @@ export function useAppUpdate(bridge: LoupistBridge) {
     const epoch = requestEpoch.current;
     try {
       const next = await bridge.updateStatus();
-      if (!mounted.current) return;
-      // Install waits inside one call. Status read during that wait still names the work it is blocked on.
+      // A poll that started before this install or check cannot overwrite what it began.
+      if (!mounted.current || epoch !== requestEpoch.current) return;
+      // Install waits inside one call. Status read during that wait still names the work
+      // it is blocked on, and live download, install, or restart progress.
       if (acting.current) {
-        setStatus((current) => current ? { ...current, blockers: next.blockers } : current);
+        setStatus((current) => withInstallPoll(current, next));
         return;
       }
-      if (epoch !== requestEpoch.current) return;
       setStatus(current => JSON.stringify(current) === JSON.stringify(next) ? current : next);
       setStatusError(null);
       if (!next.error && !preserveActionError) setActionError(null);
@@ -177,7 +193,7 @@ export function useAppUpdate(bridge: LoupistBridge) {
   const phase = status?.phase && status.phase !== "idle" ? status.phase : actionPhase ?? "idle";
   const waitingOnWork = (status?.blockers.length ?? 0) > 0;
   useEffect(() => {
-    const busy = phase === "confirming" || phase === "downloading" || phase === "installing" || waitingOnWork;
+    const busy = phase === "confirming" || ACTIVE_INSTALL_PHASES.has(phase) || waitingOnWork;
     const interval = window.setInterval(
       () => void refreshStatus(),
       busy ? 250 : 15_000,

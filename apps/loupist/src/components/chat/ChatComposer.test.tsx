@@ -7,7 +7,7 @@ import { AGENT_SKILLS, FIXED_AGENT_SKILLS } from "@/lib/agentSkills";
 import { TooltipProvider } from "../ui/tooltip";
 import { ChatComposer } from "./ChatComposer";
 
-function RunningComposer({ onFollowUp = vi.fn(), onSend = vi.fn(), onAbort = vi.fn(), isRunning = true, onSearchContext, chips, layerOpen, userSkills = true, modelCount = 1, skills = [{ id: "research", name: "Research", description: "Research a topic", source: "personal" }] }: {
+function RunningComposer({ onFollowUp = vi.fn(), onSend = vi.fn(), onAbort = vi.fn(), isRunning = true, onSearchContext, chips, onChipsChange, layerOpen, userSkills = true, modelCount = 1, skills = [{ id: "research", name: "Research", description: "Research a topic", source: "personal" }] }: {
   layerOpen?: boolean;
   userSkills?: boolean;
   modelCount?: number;
@@ -18,6 +18,7 @@ function RunningComposer({ onFollowUp = vi.fn(), onSend = vi.fn(), onAbort = vi.
   isRunning?: boolean;
   onSearchContext?: ComponentProps<typeof ChatComposer>["onSearchContext"];
   chips?: ComponentProps<typeof ChatComposer>["chips"];
+  onChipsChange?: ComponentProps<typeof ChatComposer>["onChipsChange"];
 }) {
   const [prompt, setPrompt] = useState("");
   const [privateChat, setPrivateChat] = useState(false);
@@ -31,6 +32,7 @@ function RunningComposer({ onFollowUp = vi.fn(), onSend = vi.fn(), onAbort = vi.
     onSend={onSend} onFollowUp={onFollowUp} onAbort={onAbort}
     onSearchContext={onSearchContext}
     chips={chips}
+    onChipsChange={onChipsChange}
     layerOpen={layerOpen}
   /></TooltipProvider></ExtensionAvailabilityProvider>;
 }
@@ -453,6 +455,37 @@ describe("ChatComposer input", () => {
     expect(accepted).not.toHaveAttribute("role");
     expect(screen.queryAllByRole("status").filter((region) => region.textContent?.includes("Focus on cash"))).toEqual([]);
     expect(screen.queryByText(/Waiting to reach this reply/)).toBeNull();
+  });
+
+  it("does not clear chips or schedule guidance after a steer resolves on an unmounted composer", async () => {
+    const user = userEvent.setup();
+    let resolveSend!: (sent: boolean) => void;
+    const onSend = vi.fn(() => new Promise<boolean>((resolve) => { resolveSend = resolve; }));
+    const onChipsChange = vi.fn();
+    const view = render(<RunningComposer onSend={onSend} chips={[{ key: "skill:research", kind: "skill", id: "research", label: "Research" }]} onChipsChange={onChipsChange} />);
+    await user.type(screen.getByRole("textbox", { name: "Message Loupist" }), "Focus on cash");
+    await user.click(screen.getByRole("button", { name: "Guide this response" }));
+    expect(onSend).toHaveBeenCalledOnce();
+    expect(onSend).toHaveBeenCalledWith(expect.any(String), [], expect.any(String), undefined, [expect.objectContaining({ id: "research" })]);
+    view.unmount();
+    await act(async () => { resolveSend(true); });
+    expect(onChipsChange).not.toHaveBeenCalled();
+  });
+
+  it("keeps a chip added for the next turn when a steer is admitted", async () => {
+    const user = userEvent.setup();
+    let resolveSend!: (sent: boolean) => void;
+    const onSend = vi.fn(() => new Promise<boolean>((resolve) => { resolveSend = resolve; }));
+    const onChipsChange = vi.fn();
+    const research = { key: "skill:research", kind: "skill" as const, id: "research", label: "Research" };
+    const valuation = { key: "skill:valuation", kind: "skill" as const, id: "valuation", label: "Valuation" };
+    const view = render(<RunningComposer onSend={onSend} chips={[research]} onChipsChange={onChipsChange} />);
+    await user.type(screen.getByRole("textbox", { name: "Message Loupist" }), "Focus on cash");
+    await user.click(screen.getByRole("button", { name: "Guide this response" }));
+    expect(onSend).toHaveBeenCalledOnce();
+    view.rerender(<RunningComposer onSend={onSend} chips={[research, valuation]} onChipsChange={onChipsChange} />);
+    await act(async () => { resolveSend(true); });
+    expect(onChipsChange).toHaveBeenCalledWith([valuation]);
   });
 
   it("queues dropped files for the next response while the current response runs", async () => {

@@ -181,7 +181,7 @@ jobs:
             runtime: "false"
             cache: verify-lint
           - leg: tests
-            steps: embed-assets-verify,tests,python-runtime-verify
+            steps: tests,python-runtime-verify
             runtime: "true"
             cache: verify
           - leg: eval
@@ -256,6 +256,10 @@ jobs:
         with:
           path: apps/loupist/src-tauri/resources/embed_assets
           key: ${{ steps.embed-cache.outputs.cache-primary-key }}
+
+      - name: Build all Rust test targets
+        if: matrix.leg == 'tests'
+        run: sh apps/loupist/scripts/check.sh rust --only embed-assets-verify,tests-build --timeout 3600
 
       - name: Verify desktop Rust
         run: |
@@ -371,8 +375,8 @@ jobs:
   verify-rust-macos:
     needs: changes
     if: needs.changes.outputs.rust == 'true' && needs.changes.outputs.macos == 'true'
-    # Same tests-leg budget as verify-rust. macos-15 stopped the lib suite at 1800s.
-    timeout-minutes: ${{ case(matrix.leg == 'tests', 90, 60) }}
+    # Each test shard compiles locally and has separate build and execution deadlines.
+    timeout-minutes: ${{ case(matrix.partition != '', 90, 60) }}
     name: Rust ${{ matrix.leg }} (macOS)
     strategy:
       fail-fast: false
@@ -382,8 +386,14 @@ jobs:
             steps: format,clippy,e2e-feature-clippy
             runtime: "false"
             cache: verify-lint
-          - leg: tests
-            steps: embed-assets-verify,tests,python-runtime-verify
+          - leg: tests-heavy
+            partition: heavy
+            steps: tests-catalog,tests
+            runtime: "true"
+            cache: verify
+          - leg: tests-complement
+            partition: complement
+            steps: tests,python-runtime-verify
             runtime: "true"
             cache: verify
           - leg: eval
@@ -401,6 +411,7 @@ jobs:
         uses: ./.github/actions/setup-toolchains
         with:
           node: ${{ matrix.runtime }}
+          cache-npm: ${{ matrix.partition == 'heavy' }}
           node-cache: |
             apps/loupist/package-lock.json
             apps/loupist/e2e/package-lock.json
@@ -408,6 +419,7 @@ jobs:
           rust: "true"
           rust-components: clippy,rustfmt
           rust-cache-key: ${{ matrix.cache }}
+          save-cache: ${{ matrix.leg == 'lint' || matrix.partition == 'heavy' }}
 
       # The pinned embedding model is a 265 MB download. setup.sh's --ensure
       # checks a restored copy against the pins and downloads only on a miss.
@@ -424,17 +436,22 @@ jobs:
         run: sh apps/loupist/scripts/setup.sh
 
       - name: Save the staged embedding model
-        if: matrix.leg == 'tests' && github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.embed-cache.outputs.cache-hit != 'true'
+        if: matrix.partition == 'heavy' && github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.embed-cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: apps/loupist/src-tauri/resources/embed_assets
           key: ${{ steps.embed-cache.outputs.cache-primary-key }}
 
+      - name: Build all Rust test targets
+        if: matrix.partition != ''
+        run: sh apps/loupist/scripts/check.sh rust --only embed-assets-verify,tests-build --timeout 3600
+
       - name: Verify desktop Rust
         run: |
           set -euo pipefail
-          if [ "${{ matrix.leg }}" = "tests" ]; then
-            sh apps/loupist/scripts/check.sh rust --only "${{ matrix.steps }}" --timeout 3600
+          if [ -n "${{ matrix.partition }}" ]; then
+            sh apps/loupist/scripts/check.sh rust --only "${{ matrix.steps }}" \
+              --timeout 3600 --rust-test-partition "${{ matrix.partition }}"
           else
             sh apps/loupist/scripts/check.sh rust --only "${{ matrix.steps }}"
           fi
@@ -656,3 +673,20 @@ jobs:
           require_scope "$NATIVE_LINUX_REQUIRED" "$NATIVE_LINUX_RESULT"
           require_scope "$NATIVE_REQUIRED" "$NATIVE_RESULT"
           require_scope "$PACKAGE_REQUIRED" "$PACKAGE_RESULT"
+
+      - name: Certify full release coverage v1
+        if: >-
+          github.event_name == 'push' && github.ref == 'refs/heads/main' &&
+          needs.changes.outputs.web == 'true' &&
+          needs.changes.outputs.python == 'true' &&
+          needs.changes.outputs.rust == 'true' &&
+          needs.changes.outputs.native == 'true' &&
+          needs.changes.outputs.packaging == 'true' &&
+          needs.changes.outputs.macos == 'true' &&
+          needs.verify-web.result == 'success' &&
+          needs.verify-python.result == 'success' &&
+          needs.verify-rust.result == 'success' &&
+          needs.verify-rust-macos.result == 'success' &&
+          needs.native-e2e.result == 'success' &&
+          needs.package-smoke.result == 'success'
+        run: echo "Full release coverage certified."

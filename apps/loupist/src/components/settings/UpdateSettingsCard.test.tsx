@@ -164,3 +164,181 @@ it("rewords an existing error when the interface language changes", async () => 
   await act(() => i18n.changeLanguage("ko"));
   expect(screen.getByRole("alert")).toHaveTextContent(copy.ko.background);
 });
+
+it("renders inline version progression, structured notes, and opens the GitHub release notes link", () => {
+  const openExternal = vi.fn();
+  const offer = {
+    offer_id: "offer-019",
+    version: "0.1.9",
+    notes: "Loupist 0.1.9\n- Faster document search\n- Cleaner update experience",
+    published_at: "2026-11-14T00:00:00Z",
+  };
+  render(
+    <UpdateSettingsCard
+      status={{ ...checked, current_version: "0.1.8", offer }}
+      phase="idle"
+      error={null}
+      onCheck={vi.fn()}
+      onInstall={vi.fn()}
+      onOpenExternalUrl={openExternal}
+    />,
+  );
+  expect(screen.getByTestId("update-version-comparison")).toHaveTextContent("Current version 0.1.8, available version 0.1.9");
+  expect(screen.getByRole("heading", { name: "What’s new" })).toBeVisible();
+  expect(screen.getByText("Faster document search")).toBeVisible();
+  expect(screen.getByText("Cleaner update experience")).toBeVisible();
+  expect(screen.queryByText(/^Loupist 0\.1\.9$/)).not.toBeInTheDocument();
+
+  fireEvent.click(screen.getByRole("button", { name: "View release notes" }));
+  expect(openExternal).toHaveBeenCalledExactlyOnceWith("https://github.com/loupistai/loupist/releases/tag/v0.1.9");
+});
+
+it("omits the redundant What's new section when notes only repeat the version, while keeping the release notes link", () => {
+  const openExternal = vi.fn();
+  const offer = {
+    offer_id: "offer-stub",
+    version: "0.1.9",
+    notes: "Loupist 0.1.9",
+    published_at: null,
+  };
+  render(
+    <UpdateSettingsCard
+      status={{ ...checked, current_version: "0.1.8", offer }}
+      phase="idle"
+      error={null}
+      onCheck={vi.fn()}
+      onInstall={vi.fn()}
+      onOpenExternalUrl={openExternal}
+    />,
+  );
+  expect(screen.queryByRole("heading", { name: "What’s new" })).not.toBeInTheDocument();
+  expect(screen.queryByText(/^Loupist 0\.1\.9$/)).not.toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", { name: "View release notes" }));
+  expect(openExternal).toHaveBeenCalledExactlyOnceWith("https://github.com/loupistai/loupist/releases/tag/v0.1.9");
+});
+
+it("groups duplicate active-work blockers cleanly in English and Korean and keeps install retryable", async () => {
+  const onInstall = vi.fn(async () => undefined);
+  const blocked: UpdateState = {
+    ...checked,
+    current_version: "0.1.8",
+    offer: { offer_id: "offer-019", version: "0.1.9", notes: null, published_at: null },
+    blockers: [
+      { id: "run-1", kind: "chat", label: "raw 1" },
+      { id: "run-2", kind: "chat", label: "raw 2" },
+      { id: "run-3", kind: "graph", label: "raw 3" },
+    ],
+  };
+  const view = render(
+    <UpdateSettingsCard status={blocked} phase="idle" error={null} onCheck={vi.fn()} onInstall={onInstall} />,
+  );
+  expect(screen.getByText("Waiting for 3 things to finish")).toBeVisible();
+  expect(screen.getAllByRole("listitem").map((item) => item.textContent)).toEqual([
+    "A reply in progress (2)",
+    "Processing World",
+  ]);
+  const installButton = screen.getByRole("button", { name: "Install and restart" });
+  expect(installButton).toBeEnabled();
+  fireEvent.click(installButton);
+  expect(onInstall).toHaveBeenCalledExactlyOnceWith("offer-019");
+
+  await act(() => i18n.changeLanguage("ko"));
+  view.rerender(
+    <UpdateSettingsCard status={blocked} phase="idle" error={null} onCheck={vi.fn()} onInstall={onInstall} />,
+  );
+  expect(screen.getAllByRole("listitem").map((item) => item.textContent)).toEqual([
+    "응답 작성 중 (2)",
+    "월드 처리 중",
+  ]);
+});
+
+it("renders determinate and indeterminate accessible progress bars during download, install, and restart", () => {
+  const offer = { offer_id: "offer-019", version: "0.1.9", notes: null, published_at: null };
+  const actions = { onCheck: vi.fn(), onInstall: vi.fn() };
+  const { rerender } = render(
+    <UpdateSettingsCard
+      {...actions}
+      status={{ ...checked, offer, phase: "downloading", downloaded_bytes: 50, total_bytes: 100 }}
+      phase="downloading"
+      error={null}
+    />,
+  );
+  const bar = screen.getByRole("progressbar");
+  expect(bar).toHaveAttribute("aria-valuemin", "0");
+  expect(bar).toHaveAttribute("aria-valuemax", "100");
+  expect(bar).toHaveAttribute("aria-valuenow", "50");
+  expect(bar.querySelector(".update-progress-fill")).toHaveStyle({ width: "50%" });
+  expect(screen.getByText("Downloading and verifying the update… 50%")).toBeVisible();
+
+  rerender(
+    <UpdateSettingsCard
+      {...actions}
+      status={{ ...checked, offer, phase: "downloading", downloaded_bytes: 178_000_000, total_bytes: 394_000_000 }}
+      phase="downloading"
+      error={null}
+    />,
+  );
+  expect(screen.getByRole("progressbar")).toHaveAttribute("aria-valuenow", "45");
+  expect(screen.getByText("178 / 394 MB")).toBeVisible();
+
+  rerender(
+    <UpdateSettingsCard
+      {...actions}
+      status={{ ...checked, offer, phase: "downloading", downloaded_bytes: 12_000, total_bytes: null }}
+      phase="downloading"
+      error={null}
+    />,
+  );
+  const unknownBar = screen.getByRole("progressbar");
+  expect(unknownBar).not.toHaveAttribute("aria-valuenow");
+  expect(unknownBar).toHaveClass("update-progress-indeterminate");
+
+  rerender(
+    <UpdateSettingsCard
+      {...actions}
+      status={{ ...checked, offer, phase: "installing", downloaded_bytes: 100, total_bytes: 100 }}
+      phase="installing"
+      error={null}
+    />,
+  );
+  const installingBar = screen.getByRole("progressbar");
+  expect(installingBar).not.toHaveAttribute("aria-valuenow");
+  expect(installingBar).toHaveClass("update-progress-indeterminate");
+  expect(screen.getByText("Installing the verified update…")).toBeVisible();
+
+  rerender(
+    <UpdateSettingsCard
+      {...actions}
+      status={{ ...checked, offer, phase: "restarting", downloaded_bytes: 100, total_bytes: 100 }}
+      phase="restarting"
+      error={null}
+    />,
+  );
+  expect(screen.getByRole("progressbar")).toHaveClass("update-progress-indeterminate");
+  expect(screen.getByText("Update installed. Restarting Loupist…")).toBeVisible();
+});
+
+it("does not render NaN progress when download byte counts are non-finite", () => {
+  const offer = { offer_id: "offer-019", version: "0.1.9", notes: null, published_at: null };
+  render(
+    <UpdateSettingsCard
+      onCheck={vi.fn()}
+      onInstall={vi.fn()}
+      status={{
+        ...checked,
+        offer,
+        phase: "downloading",
+        downloaded_bytes: Number.NaN,
+        total_bytes: Number.POSITIVE_INFINITY,
+      }}
+      phase="downloading"
+      error={null}
+    />,
+  );
+  const bar = screen.getByRole("progressbar");
+  expect(bar).not.toHaveAttribute("aria-valuenow");
+  expect(bar.getAttribute("aria-valuenow")).not.toBe("NaN");
+  expect(bar).toHaveClass("update-progress-indeterminate");
+  expect(screen.queryByText(/NaN/)).not.toBeInTheDocument();
+  expect(bar.querySelector(".update-progress-fill")?.getAttribute("style") ?? "").not.toContain("NaN");
+});

@@ -30,6 +30,7 @@ async function expectComposerDefault({ browser, capture, displayed, waitForHost,
   await displayed(add);
   await waitForResponsive();
   await pressControl(browser, add);
+  await displayed("[data-deep-research-item]");
   await clickControl(browser, "[data-deep-research-item]");
   await waitForText(await displayed(CHIP), `Deep research · up to ${minutes} min`);
   await waitForHost(() => browser.execute(() => !document.querySelector("[data-deep-research-item]")), Boolean);

@@ -199,9 +199,43 @@ class ChangeScopeTests(unittest.TestCase):
         job = release.split("\n  full-ci:\n", 1)[1].split("\n  build-macos:", 1)[0]
         self.assertIn("uses: ./.github/workflows/ci.yml", job)
         self.assertIn("full: true", job)
+        self.assertIn("if: needs.validate.outputs.repeat_full == 'true'", job)
         self.assertNotIn("secrets:", job)
         build = release.split("\n  build-macos:\n", 1)[1].split("\n  publish:", 1)[0]
         self.assertIn("needs: [validate, full-ci]", build)
+        gate = textwrap.dedent(
+            build.split("    if: >-\n", 1)[1].split("    runs-on:", 1)[0]
+        )
+        for cancelled, validate, repeat, full, dry, main, allowed in (
+            (False, "success", "true", "success", "false", "false", True),
+            (False, "success", "false", "skipped", "false", "true", True),
+            (False, "success", "false", "skipped", "true", "false", True),
+            (False, "success", "true", "success", "true", "false", True),
+            (False, "success", "false", "skipped", "false", "false", False),
+            (False, "success", "true", "skipped", "false", "true", False),
+            (False, "success", "true", "failure", "false", "true", False),
+            (False, "success", "true", "cancelled", "true", "false", False),
+            (False, "success", "false", "success", "false", "true", False),
+            (False, "success", "", "skipped", "false", "true", False),
+            (False, "success", "true", "success", "", "true", False),
+            (False, "success", "false", "skipped", "true", "", False),
+            (False, "failure", "true", "success", "false", "false", False),
+            (True, "success", "false", "skipped", "false", "true", False),
+        ):
+            values = {
+                "needs.validate.result": validate,
+                "needs.validate.outputs.repeat_full": repeat,
+                "needs.full-ci.result": full,
+                "needs.validate.outputs.dry_run": dry,
+                "needs.validate.outputs.full_main_verified": main,
+            }
+            expression = gate.replace(
+                "!cancelled()", "'true' == " + repr(str(not cancelled).lower())
+            )
+            for variable, value in values.items():
+                expression = expression.replace(variable, repr(value))
+            result = subprocess.run(["bash", "-c", "[[ " + expression + " ]]"])
+            self.assertEqual(result.returncode, 0 if allowed else 1, values)
         ci = (root / ".github/workflows/ci.yml").read_text()
         self.assertIn("  workflow_call:", ci)
         self.assertIn("inputs.full || github.event_name == 'workflow_dispatch'", ci)
@@ -212,7 +246,22 @@ class ChangeScopeTests(unittest.TestCase):
         # only job-level `if` strings would miss a gate that accepts all skips.
         workflow = (SCRIPTS.parents[2] / ".github/workflows/ci.yml").read_text()
         gate = workflow.split("      - name: Require every selected check\n", 1)[1]
+        gate, marker = gate.split("      - name: Certify full release coverage v1\n", 1)
         script = textwrap.dedent(gate.split("        run: |\n", 1)[1])
+        marker_guard = marker.split("        run:", 1)[0]
+        self.assertIn("github.event_name == 'push'", marker_guard)
+        self.assertIn("github.ref == 'refs/heads/main'", marker_guard)
+        for scope in ("web", "python", "rust", "native", "packaging", "macos"):
+            self.assertIn(f"needs.changes.outputs.{scope} == 'true'", marker_guard)
+        for job in (
+            "verify-web",
+            "verify-python",
+            "verify-rust",
+            "verify-rust-macos",
+            "native-e2e",
+            "package-smoke",
+        ):
+            self.assertIn(f"needs.{job}.result == 'success'", marker_guard)
         scopes = (
             "WEB",
             "PYTHON",
@@ -343,7 +392,9 @@ class ChangeScopeTests(unittest.TestCase):
             self.assertIn("renderer-tests", only.split(","))
             self.assertLessEqual(set(only.split(",")), planned)
 
-    def test_rust_legs_cover_the_whole_plan_once_on_each_host(self) -> None:
+    def test_rust_jobs_cover_the_plan_with_separate_builds_and_macos_partitions(
+        self,
+    ) -> None:
         workflow = (SCRIPTS.parents[2] / ".github/workflows/ci.yml").read_text()
         runner = runpy.run_path(str(SCRIPTS / "check_runner.py"))
         planned = [item["name"] for item in runner["rust_plan"]()]
@@ -352,8 +403,24 @@ class ChangeScopeTests(unittest.TestCase):
                 block = self.job_block(workflow, job)
                 legs = re.findall(r"\n            steps: (\S+)\n", block)
                 names = [name for leg in legs for name in leg.split(",")]
+                build = re.search(r"--only ([\w,-]+) --timeout 3600", block)
+                self.assertIsNotNone(build)
+                names += build.group(1).split(",")
+                if job == "verify-rust-macos":
+                    self.assertEqual(names.count("tests"), 2)
+                    names.remove("tests")
+                    names.remove("tests-catalog")
+                    self.assertEqual(len(legs), 4)
+                    self.assertIn("--rust-test-partition", block)
+                    self.assertIn("fail-fast: false", block)
+                    self.assertEqual(
+                        re.findall(r"\n            partition: (\w+)\n", block),
+                        ["heavy", "complement"],
+                    )
+                else:
+                    self.assertEqual(len(legs), 3)
+                    self.assertNotIn("--rust-test-partition", block)
                 self.assertEqual(sorted(names), sorted(planned))
-                self.assertEqual(len(legs), 3)
                 self.assertIn("if: matrix.runtime == 'true'", block)
                 self.assertIn('--only "${{ matrix.steps }}"', block)
 

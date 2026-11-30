@@ -390,9 +390,21 @@ class ReviewTests(unittest.TestCase):
         qualification = (
             ROOT / ".github/workflows/release-qualification.yml"
         ).read_text()
-        self.assertIn(
-            '"$APP/Contents/MacOS/loupist" --check-bundled-helpers', qualification
-        )
+        native = qualification.split("\n  platform-preflight:\n", 1)[1].split(
+            "\n  promote:\n", 1
+        )[0]
+        promotion = qualification.split("\n  promote:\n", 1)[1]
+        self.assertIn("contents: read", native)
+        self.assertNotIn("contents: write", native)
+        self.assertNotIn("id-token: write", qualification)
+        self.assertNotIn("secrets.", qualification)
+        self.assertIn("environment: stable-release", promotion)
+        self.assertIn("contents: write", promotion)
+        self.assertIn("group: loupist-stable-promotion", promotion)
+        self.assertIn("cancel-in-progress: false", promotion)
+        self.assertNotIn("gh release upload", promotion)
+        self.assertFalse((ROOT / ".github/workflows/promote-release.yml").exists())
+        self.assertIn('"$APP/Contents/MacOS/loupist" --check-bundled-helpers', native)
         source = (
             (ROOT / "apps/loupist/src-tauri/src/lib.rs")
             .read_text()
