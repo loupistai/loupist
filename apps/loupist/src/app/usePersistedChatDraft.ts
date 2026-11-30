@@ -2,6 +2,20 @@ import { useEffect, useMemo, useRef, type RefObject } from "react";
 import type { ChatArtifactRef, LoupistBridge, StoredChatDraft } from "../types";
 import type { ChatDraft } from "./useChatDrafts";
 
+/** The draft record `chat_draft_write` stores. Active and background saves use one shape. */
+export function storedChatDraft(
+  draft: Pick<ChatDraft, "prompt"> & Partial<Pick<ChatDraft, "pins" | "chips" | "inlineReferences" | "asOf">>,
+  artifact?: ChatArtifactRef,
+): StoredChatDraft {
+  const { prompt, pins, chips, inlineReferences, asOf } = draft;
+  return {
+    prompt,
+    context: pins?.length || chips?.length || inlineReferences?.length || asOf || artifact
+      ? { pins: pins ?? [], chips: chips ?? [], inlineReferences: inlineReferences ?? [], asOf, artifact }
+      : undefined,
+  };
+}
+
 export function usePersistedChatDraft(
   bridge: LoupistBridge,
   draft: ChatDraft | null,
@@ -19,12 +33,10 @@ export function usePersistedChatDraft(
   const chips = draft?.chips;
   const inlineReferences = draft?.inlineReferences;
   const asOf = draft?.asOf;
-  const snapshot = useMemo((): StoredChatDraft => ({
-    prompt,
-    context: pins?.length || chips?.length || inlineReferences?.length || asOf || artifact
-      ? { pins: pins ?? [], chips: chips ?? [], inlineReferences: inlineReferences ?? [], asOf, artifact }
-      : undefined,
-  }), [prompt, pins, chips, inlineReferences, asOf, artifact]);
+  const snapshot = useMemo(
+    () => storedChatDraft({ prompt, pins, chips, inlineReferences, asOf }, artifact),
+    [prompt, pins, chips, inlineReferences, asOf, artifact],
+  );
   const signature = useMemo(() => JSON.stringify(snapshot), [snapshot]);
 
   useEffect(() => {

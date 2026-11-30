@@ -1,4 +1,4 @@
-import { followingBadges, learningProgramsFor, priceChange } from "./assetListing";
+import { assetTasksFor, followingBadges, learningProgramsFor, priceChange } from "./assetListing";
 import type { ScheduledTaskListItem } from "../../types";
 
 const task = (patch: Partial<ScheduledTaskListItem>): ScheduledTaskListItem => ({
@@ -30,4 +30,19 @@ it("returns the active learning program whose subject is the asset", () => {
 it("omits a change when no earlier stored close exists and never treats that as zero", () => {
   expect(priceChange({ value: 10, date: "2026-11-24" }, [])).toBeNull();
   expect(priceChange({ value: 10, date: "2026-11-24" }, [{ value: 8, date: "2026-11-20" }, { value: 9, date: "2026-11-24" }])).toEqual({ delta: 2, percent: 0.25, date: "2026-11-20" });
+});
+
+it("matches asset tasks by subject id, trigger asset_ids, or name and sorts awaiting before active and paused", () => {
+  const bySubject = task({ id: "paused", status: "paused", title: "Zeta", subjects: [{ asset: "nvda" }] });
+  const byTriggerArg = task({
+    id: "active-check", title: "Alpha", subjects: undefined,
+    trigger: { script: { name: "band", version: 1, sha256: "ab" }, summary: "", tools: [], args: { asset_ids: ["nvda"] }, state: "on", script_state: {}, evaluations: [], counters: { today: { day: "", evaluations: 0, reads: 0, met: 0 }, recent: [], agent_runs_today: 0, error_streak: 0, no_data_streak: 0, backoff_ms: 0, reads_blocked: false }, approved_versions: [], stale_after_days: 5, reads_per_check: 1 },
+  });
+  const byName = task({ id: "awaiting-name", status: "paused", awaiting_confirmation: true, title: "Name match", subjects: [{ name: "  nvidia corp " }] });
+  const completed = task({ id: "done", status: "completed", subjects: [{ asset: "nvda" }] });
+  const declined = task({ id: "declined", declined_in_visit: 1, subjects: [{ asset: "nvda" }] });
+  const briefing = task({ id: "briefing", kind: "briefing", subjects: [{ asset: "nvda" }] });
+  const unreadable = task({ id: "broken", prompt: "", last_error: "unreadable_task", subjects: [{ asset: "nvda" }] });
+  expect(assetTasksFor("nvda", [bySubject, completed, declined, briefing, unreadable, byTriggerArg, byName], "NVIDIA CORP").map(item => item.id))
+    .toEqual(["awaiting-name", "active-check", "paused"]);
 });

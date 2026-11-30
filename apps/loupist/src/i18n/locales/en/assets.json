@@ -171,8 +171,6 @@
     "showAll": "Show all {{formattedCount}}",
     "empty": "Nothing changed in World since {{date}}.",
     "pending": "World is still reading {{formattedCount}} Sources about {{name}}. More may appear.",
-    "link": "Link {{name}} to a World name to see what changed.",
-    "openWorld": "Open World",
     "loading": "Loading changes…",
     "error": "Could not load what changed.",
     "retry": "Try again",

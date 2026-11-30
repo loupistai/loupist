@@ -46,7 +46,7 @@ it("lists what changed since the latest move and opens the passage", async () =>
   const knowledgeWorldChanges = vi.fn();
   const onOpenSource = vi.fn();
   const user = userEvent.setup();
-  render(<SinceThisRead bridge={{ knowledgeWorldChanges } as unknown as LoupistBridge} loupistId="loupist" page={page()} name="Hanul" onOpenMap={vi.fn()} onOpenSource={onOpenSource} />);
+  render(<SinceThisRead bridge={{ knowledgeWorldChanges } as unknown as LoupistBridge} loupistId="loupist" page={page()} name="Hanul" onOpenSource={onOpenSource} />);
   const block = screen.getByRole("region", { name: "Since this read" });
   expect(knowledgeWorldChanges).not.toHaveBeenCalled();
   expect(within(block).getByRole("button", { name: "Since Mar 1, 2026" })).toHaveAttribute("aria-pressed", "true");
@@ -65,7 +65,7 @@ it("lists what changed since the latest move and opens the passage", async () =>
 it("reads another window from the change feed, including Lens sections still being read", async () => {
   const knowledgeWorldChanges = vi.fn(async () => feed([{ recordId: "lens-1", title: "Hanul page", sectionKey: "risks", state: "superseded" }]));
   const user = userEvent.setup();
-  render(<SinceThisRead bridge={{ knowledgeWorldChanges } as unknown as LoupistBridge} loupistId="loupist" page={page()} name="Hanul" onOpenMap={vi.fn()} onOpenSource={vi.fn()} />);
+  render(<SinceThisRead bridge={{ knowledgeWorldChanges } as unknown as LoupistBridge} loupistId="loupist" page={page()} name="Hanul" onOpenSource={vi.fn()} />);
   await user.click(screen.getByRole("button", { name: "30 days" }));
   const block = await screen.findByRole("region", { name: "Since this read" });
   expect(knowledgeWorldChanges).toHaveBeenCalledWith(expect.objectContaining({
@@ -80,25 +80,22 @@ it("does not say nothing changed while Sources are still being read", () => {
   const bridge = { knowledgeWorldChanges: vi.fn() } as unknown as LoupistBridge;
   const view = render(<SinceThisRead bridge={bridge} loupistId="loupist" page={page({
     sinceRead: { counts: {}, lens: [], pending: 3, failed: 0, capped: false, next: "", changes: [] },
-  })} name="Hanul" onOpenMap={vi.fn()} onOpenSource={vi.fn()} />);
+  })} name="Hanul" onOpenSource={vi.fn()} />);
   expect(screen.getByRole("status")).toHaveTextContent("World is still reading 3 Sources about Hanul.");
   expect(screen.queryByText(/Nothing changed in World/)).toBeNull();
   view.rerender(<SinceThisRead bridge={bridge} loupistId="loupist" page={page({
     sinceRead: { counts: {}, lens: [], pending: 0, failed: 0, capped: false, next: "", changes: [] },
-  })} name="Hanul" onOpenMap={vi.fn()} onOpenSource={vi.fn()} />);
+  })} name="Hanul" onOpenSource={vi.fn()} />);
   expect(screen.getByText(/Nothing changed in World/)).toBeVisible();
 });
 
-it("asks for a World name when the asset is not linked, and says Recent changes before any read", async () => {
+it("hides the card when the asset is not linked, and says Recent changes once linked before any read", async () => {
   const knowledgeWorldChanges = vi.fn(async () => feed([]));
-  const onOpenMap = vi.fn();
-  const user = userEvent.setup();
-  const view = render(<SinceThisRead bridge={{ knowledgeWorldChanges } as unknown as LoupistBridge} loupistId="loupist" page={page({ entityId: null })} name="Hanul" onOpenMap={onOpenMap} onOpenSource={vi.fn()} />);
-  expect(screen.getByRole("region", { name: "Since this read" })).toHaveTextContent("Link Hanul to a World name to see what changed.");
+  const view = render(<SinceThisRead bridge={{ knowledgeWorldChanges } as unknown as LoupistBridge} loupistId="loupist" page={page({ entityId: null })} name="Hanul" onOpenSource={vi.fn()} />);
+  expect(view.container.firstChild).toBeNull();
+  expect(screen.queryByRole("region", { name: /Since this read|Recent changes/ })).toBeNull();
   expect(knowledgeWorldChanges).not.toHaveBeenCalled();
-  await user.click(screen.getByRole("button", { name: "Open World" }));
-  expect(onOpenMap).toHaveBeenCalledOnce();
-  view.rerender(<SinceThisRead bridge={{ knowledgeWorldChanges } as unknown as LoupistBridge} loupistId="loupist" page={page({ read: null, sinceRead: undefined })} name="Hanul" onOpenMap={onOpenMap} onOpenSource={vi.fn()} />);
+  view.rerender(<SinceThisRead bridge={{ knowledgeWorldChanges } as unknown as LoupistBridge} loupistId="loupist" page={page({ read: null, sinceRead: undefined })} name="Hanul" onOpenSource={vi.fn()} />);
   expect(await screen.findByRole("region", { name: "Recent changes" })).toBeVisible();
   expect(screen.queryByRole("button", { name: /^Since [A-Z]/ })).toBeNull();
   await act(async () => {});
@@ -108,7 +105,7 @@ it("asks for a World name when the asset is not linked, and says Recent changes 
 it("offers Try again when a window fails to load", async () => {
   const knowledgeWorldChanges = vi.fn().mockRejectedValueOnce(new Error("offline")).mockResolvedValue(feed([]));
   const user = userEvent.setup();
-  render(<SinceThisRead bridge={{ knowledgeWorldChanges } as unknown as LoupistBridge} loupistId="loupist" page={page()} name="Hanul" onOpenMap={vi.fn()} onOpenSource={vi.fn()} />);
+  render(<SinceThisRead bridge={{ knowledgeWorldChanges } as unknown as LoupistBridge} loupistId="loupist" page={page()} name="Hanul" onOpenSource={vi.fn()} />);
   await user.click(screen.getByRole("button", { name: "30 days" }));
   expect(await screen.findByRole("alert")).toHaveTextContent("Could not load what changed.");
   await user.click(screen.getByRole("button", { name: "Try again" }));

@@ -93,13 +93,18 @@ const initialSurface = (): AppSurface => {
  * that resolves after the user went elsewhere can tell it is stale.
  */
 export function useAppSurface() {
-  const [surface, dispatch] = useReducer(surfaceReducer, undefined, initialSurface);
+  const [surface, dispatchAction] = useReducer(surfaceReducer, undefined, initialSurface);
   const navigationEpoch = useRef(0);
+  const dispatch = useCallback((action: SurfaceAction) => {
+    // Opening an asset is navigation. A hand-off still awaiting must not close the page the user just opened.
+    if (action.type === "openAssetPage") navigationEpoch.current += 1;
+    dispatchAction(action);
+  }, []);
   const setTab = useCallback((tab: AppTab) => {
     navigationEpoch.current += 1;
     if (tab !== "settings") localStorage.setItem(LAST_VIEW_KEY, tab);
     dispatch({ type: "page", tab });
-  }, []);
+  }, [dispatch]);
   const goTo = useCallback((id: AppDestinationId) => setTab(APP_DESTINATIONS.find((item) => item.id === id)!.page), [setTab]);
   return { surface, dispatch, navigationEpoch, setTab, goTo };
 }

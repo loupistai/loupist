@@ -43,7 +43,7 @@ export function ArtifactStatus({ view, version }: { view: ChatArtifactView; vers
   useTranslation("chat");
   const kind = view.artifact.kind === "chart" ? t("workspaceTabBar.chart") : view.artifact.kind === "grid" ? t("workspaceTabBar.table") : t("workspaceTabBar.document");
   return <>
-    <span className="workspace-status-text">{view.artifact.kind === "grid" ? kind : <><span>{view.artifact.title}</span>{" · "}{kind}</>}</span>
+    <span className="workspace-status-text">{view.artifact.kind === "grid" || view.artifact.kind === "markdown" ? kind : <><span>{view.artifact.title}</span>{" · "}{kind}</>}</span>
     {version}
     <span className="workspace-status-text workspace-status-updated">
       {/* The shown revision's own date, so an earlier version says when it was made. */}

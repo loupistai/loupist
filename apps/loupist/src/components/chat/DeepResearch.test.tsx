@@ -149,6 +149,16 @@ describe("after the turn: every outcome", () => {
     expect(button).toBeDisabled();
     expect(button).toHaveAccessibleDescription("Wait for the current reply to finish.");
   });
+
+  it("renders the plan link as a sm sibling button in the after-turn action row", () => {
+    renderWithOpen(<DeepResearchAfter deep={{ limitMs: 30 * MINUTE, outcome: "finished" }} report={report} planPath={PLAN} onKeepLearning={vi.fn()} />);
+    const keepLearning = screen.getByRole("button", { name: "Keep learning about this" });
+    const openPlan = screen.getByRole("button", { name: "Open the plan" });
+    expect(keepLearning.getAttribute("data-size")).toBe("sm");
+    expect(openPlan.getAttribute("data-size")).toBe("sm");
+    expect(keepLearning.parentElement).toBe(openPlan.parentElement);
+    expect(keepLearning.parentElement).toHaveClass("deep-research-after-actions");
+  });
 });
 
 describe("the reply card", () => {

@@ -376,7 +376,7 @@ impl LearningProgram {
         }
         if let LearningConnections::Selected(connections) = &self.scope.connections {
             for id in connections {
-                identifier(id)?;
+                validate_connection_reference(id)?;
             }
         }
         if self.keeps.asset_reads
@@ -1613,6 +1613,26 @@ fn valid_kind(kind: &TaskKind) -> StoreResult<()> {
         {
             return Err(invalid("scheduled task kind is invalid"));
         }
+    }
+    Ok(())
+}
+
+/// Saved references can outlive the connector. Check their syntax without
+/// consulting the installed catalog or granting any authority.
+fn validate_connection_reference(value: &str) -> StoreResult<()> {
+    if value.is_empty()
+        || value.len() > 256
+        || value.starts_with('.')
+        || value.ends_with('.')
+        || value.contains("..")
+        || !value
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.'))
+    {
+        return Err(StoreError::InvalidField {
+            field: "scope.connections",
+            repair: "Use connection IDs of 1–256 ASCII letters, digits, underscores, hyphens, or single interior dots.",
+        });
     }
     Ok(())
 }

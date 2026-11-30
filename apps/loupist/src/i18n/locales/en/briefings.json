@@ -75,6 +75,7 @@
     "notifyOff": "In Bot only",
     "botOnAsset": "Bot on this asset",
     "filings": "Watch for filings and results",
+    "filingsDescription": "New filings and results across what you follow.",
     "lines": "Watch my lines",
     "results": "Results follow-up",
     "week": "Week in review",
@@ -101,7 +102,8 @@
       "active": "Active",
       "paused": "Paused",
       "completed": "Completed",
-      "awaiting": "Waiting for your OK"
+      "awaiting": "Waiting for your OK",
+      "updateAwaiting": "Proposed update"
     },
     "kind": {
       "briefing": "Briefing",
@@ -117,6 +119,7 @@
     "pause": "Pause",
     "resume": "Resume",
     "turnOn": "Turn on",
+    "review": "Review",
     "priceMoves": "Price moves",
     "factChanges": "Fact changes",
     "preset": {
@@ -149,6 +152,10 @@
       "revert": "Go back",
       "askFix": "Ask Bot to fix",
       "stopped": "{{title}}'s check stopped working: {{error}}",
+      "stoppedShort": "Check stopped — needs attention",
+      "testFirstHint": "Run Test now first to check recent data, then turn it on.",
+      "testingHint": "Testing on recent data… This can take up to a minute.",
+      "testErrorHint": "Fix the check in Bot or test again before turning it on.",
       "noExplanation": "No explanation. {{reason}}",
       "checkedAfterClosed": "Checked at {{time}} after Loupist was closed",
       "waitingRate": "Waiting for a provider: rate limit",
@@ -211,6 +218,21 @@
     "ownExample": "Every Monday at 8, summarize semiconductor news.",
     "askBot": "Ask Bot",
     "builtIn": "Built in",
+    "assetBot": {
+      "empty": "Nothing tracks {{name}} automatically yet. Tell Bot what to watch or keep learning for this asset.",
+      "delegate": "+ Delegate tracking to Bot",
+      "delegatePrompt": "Set up tracking for {{subject}}: propose the most useful scheduled checks or recurring research for this asset, and let me review before turning anything on.",
+      "startersLabel": "Tracking ideas",
+      "starterMoves": "Major moves & catalysts",
+      "starterMovesPrompt": "Watch {{subject}} and alert me when there is a major price move or a material catalyst.",
+      "starterLines": "Check my thesis lines",
+      "starterLinesPrompt": "Check my thesis lines for {{subject}} on a schedule and tell me if any line is crossed.",
+      "starterLearn": "Keep learning regularly",
+      "starterLearnPrompt": "Propose a learning program to keep what we know about {{subject}} current ahead of my briefings.",
+      "unfollowed": "Follow {{name}} to have Bot watch or learn about it on a schedule.",
+      "offline": "Offline — requests you send in Bot wait until you're back online.",
+      "shared": "Shared"
+    },
     "learning": {
       "preset": {
         "theme": "Theme",
@@ -433,7 +455,7 @@
     },
     "lookup": {
       "searching": "Searching listings on OpenFIGI…",
-      "from": "Listings from OpenFIGI. Your search text was sent to OpenFIGI.",
+      "from": "Listings from OpenFIGI.",
       "none": "No listing matched. OpenFIGI matches English names and tickers, such as Apple or AAPL. You can still follow it as typed.",
       "noneFollowed": "No listing matched. OpenFIGI matches English names and tickers, such as Apple or AAPL.",
       "offline": "Listing search is unavailable offline. You can still follow it as typed.",

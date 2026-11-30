@@ -28,7 +28,7 @@ export function AssetFigures({ bridge, loupistId, assetId, entityId, onOpenSourc
     if (location.surface === "source" && location.recordId) onOpenSource(location.recordId);
     else onOpenMap(entityId);
   };
-  return <FiguresSection className="asset-card" level={2} bridge={bridge} loupistId={loupistId} subject={{ assetId }} onOpen={open} onOpenHistory={setHistoryOf}>
+  return <FiguresSection className="asset-card" level={2} hideWhenEmpty bridge={bridge} loupistId={loupistId} subject={{ assetId }} onOpen={open} onOpenHistory={setHistoryOf}>
     {historyOf ? <div ref={history}><ClaimHistoryPanel key={historyOf} bridge={bridge} location={{ loupistId, surface: "world" }} claimId={historyOf} onOpen={open} /></div> : null}
   </FiguresSection>;
 }

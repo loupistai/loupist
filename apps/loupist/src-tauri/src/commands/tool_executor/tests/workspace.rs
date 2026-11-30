@@ -2,6 +2,52 @@ use super::*;
 use crate::agent_harness::native_policy::NativeRoots;
 
 #[tokio::test]
+async fn workspace_ls_distinguishes_a_missing_subdirectory_from_other_errors() {
+    let temporary = tempfile::tempdir().unwrap();
+    let state = seeded_state(&temporary);
+    let workspace = temporary.path().join("loupist");
+    let app = temporary.path().join("app");
+    fs::create_dir(workspace.join("outputs")).unwrap();
+    fs::write(workspace.join("outputs/notes.txt"), "Research notes").unwrap();
+    let capture = Arc::new(ToolCapture {
+        native: NativeGate::for_turn(NativeRoots::new(
+            &workspace,
+            &app,
+            &app,
+            &workspace.join(".loupist"),
+            &app.join("scratch"),
+            &app.join("attachments"),
+            None,
+        )),
+        ..ToolCapture::default()
+    });
+    let executor = executor_for(&state, capture);
+    for (path, expected) in [
+        (
+            "outputs/future-research",
+            "Workspace file or directory not found.",
+        ),
+        (
+            "outputs/notes.txt/child",
+            "Workspace search is unavailable. Check the selected file or directory.",
+        ),
+    ] {
+        let error = executor
+            .execute(
+                &policy(false, false),
+                ToolMethod::NativeAuthorize,
+                json!({"name": "ls", "path": path}),
+            )
+            .await
+            .unwrap_err();
+        assert!(
+            matches!(&error, BrokerError::Execution(message) if message == expected),
+            "{path}: {error:?}"
+        );
+    }
+}
+
+#[tokio::test]
 async fn workspace_capture_retains_exact_bytes_with_local_attribution_after_acknowledgment() {
     let temporary = tempfile::tempdir().unwrap();
     let executor = bare_executor(&temporary);

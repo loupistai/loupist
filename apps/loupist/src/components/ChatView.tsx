@@ -41,7 +41,6 @@ import { WorkspaceFileProvider } from "./workspace/WorkspaceFileContext";
 import { ArtifactReadLinksProvider } from "./chat/ArtifactReadLinks";
 import { ChatWorkingContext } from "./chat/ChatWorkingContext";
 import { ActivitySheet, useActivitySheet } from "./chat/ActivitySheet";
-import { OPEN_STANDING_EVENT, StandingSheet } from "./chat/StandingSheet";
 import { useExtensionAvailability } from "../app/extensionAvailability";
 import { railData, type RailUsing } from "../chat/chatRail";
 import { knowledgeLocationFromReference } from "../knowledge/location";
@@ -251,14 +250,6 @@ export function ChatView({
     void latest.current.bridge.providerOpenUsage({ provider }).catch((cause) => setConfigurationReadError(errorMessage(cause, t("chatError.manageUsage"))));
   }, [setConfigurationReadError]);
   const activitySheet = useActivitySheet(active);
-  const [standingOpen, setStandingOpen] = useState(false);
-  useEffect(() => {
-    if (!activeThread?.home) return undefined;
-    const openStanding = () => setStandingOpen(true);
-    window.addEventListener(OPEN_STANDING_EVENT, openStanding);
-    return () => window.removeEventListener(OPEN_STANDING_EVENT, openStanding);
-  }, [activeThread?.home]);
-  useEffect(() => { if (!activeThread?.home) setStandingOpen(false); }, [activeThread?.home, activeThread?.id]);
   const chatMap = useChatMap();
   const railChatId = activeThread?.id ?? "";
   const railMap = chatMap?.loupistId === loupist.id && chatMap.chatId === railChatId ? chatMap : undefined;
@@ -548,7 +539,6 @@ export function ChatView({
       </div>
       <ActivitySheet sheet={activitySheet} loupist={loupist} messages={run.savingMessages} threads={threads} running={run.isRunning} rail={rail} bridge={bridge} execution={executionScope}
         onOpenUsing={openRailUsing} onOpenFile={openRailFile} onShowOnMap={showOnMap} onWorldChanged={onWorldChanged} />
-      {activeThread?.home ? <StandingSheet open={standingOpen} loupistId={loupist.id} bridge={bridge} onClose={() => setStandingOpen(false)} /> : null}
       </ChatLightboxProvider>
     </section>
     </OpenProvider>

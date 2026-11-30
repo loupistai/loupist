@@ -29,7 +29,7 @@ import { SharedOrigin } from "../sharing/SharedOrigin";
 import { SHARED_SECTION_ITEM } from "../sharing/SharedPacks";
 import { LearnRequest } from "../briefings/LearnRequest";
 export function MapInspector({ onShowConnections, node, map, bridge, location, onClose, onSelect, onOpen, onAsk, providedGraph, catalog, onChanged, onOpenChat, onExplainDisagreement, onPointRelationship, onRevisionChange }: {
-  catalog?: KnowledgeCatalog; onChanged?: () => void; onOpenChat?: (chatId: string) => void;
+  catalog?: KnowledgeCatalog; onChanged?: () => void; onOpenChat?: (chatId: string, messageId?: string) => void;
   /** A relationship chip the user points at; the canvas widens that line. */
   onPointRelationship?: (edgeId?: string) => void;
   /** Opens a new topic Chat with the entity and relation chips and the question filled; never sends. */
@@ -170,7 +170,7 @@ export function MapInspector({ onShowConnections, node, map, bridge, location, o
 
 function PrincipleInspector({ bridge, loupistId, refreshKey, node, map, onClose, onSelect, onChanged, onOpenChat, readOnly }: {
   bridge: LoupistBridge; loupistId: string; refreshKey?: string; node: KnowledgeMapNode; map: KnowledgeMap;
-  onClose: () => void; onSelect: (node: KnowledgeMapNode) => void; onChanged?: () => void; onOpenChat?: (chatId: string) => void;
+  onClose: () => void; onSelect: (node: KnowledgeMapNode) => void; onChanged?: () => void; onOpenChat?: (chatId: string, messageId?: string) => void;
   /** Under World's As of date: no edit, archive or learning actions. */
   readOnly?: boolean;
 }) {
@@ -213,7 +213,7 @@ function PrincipleInspector({ bridge, loupistId, refreshKey, node, map, onClose,
       </>}
       <h3>{neighbors.length ? t("map.appliedTo", { count: neighbors.length }) : t("map.notApplied")}</h3>
       {neighbors.map(neighbor => <Button key={neighbor.id} className="map-connection" variant="ghost" onClick={() => onSelect(neighbor)}>{entityLabel(neighbor, i18n.language)}</Button>)}
-      <p className="principle-origin">{t(principle.originChatId ? "principles.chatOrigin" : "principles.libraryOrigin", { date: formatDate(principle.createdAtMs) })}{principle.originChatId && onOpenChat ? <Button variant="link" onClick={() => onOpenChat(principle.originChatId!)}>{t("principles.openChat")}</Button> : null}</p>
+      <p className="principle-origin">{t(principle.originChatId ? "principles.chatOrigin" : "principles.libraryOrigin", { date: formatDate(principle.createdAtMs) })}{principle.originChatId && onOpenChat ? <Button variant="link" onClick={() => principle.originMessageId ? onOpenChat(principle.originChatId!, principle.originMessageId) : onOpenChat(principle.originChatId!)}>{t("principles.openChat")}</Button> : null}</p>
       {!editing && !readOnly ? <div className="principle-actions"><Button variant="outline" onClick={() => setEditing(true)}>{t("principles.edit")}</Button><Button variant="ghost" disabled={pending} onClick={() => void archive()}>{t(principle.archived ? "principles.restore" : "principles.archive")}</Button></div> : null}
     </> : null}
   </aside>;

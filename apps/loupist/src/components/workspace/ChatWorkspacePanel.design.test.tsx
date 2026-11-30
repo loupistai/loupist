@@ -326,6 +326,25 @@ describe("Learned", () => {
     expect(within(summary).getByRole("button", { name: "Open in World" })).toBeVisible();
   });
 
+  it.each([false, true])("does not return focus to a sidebar opener after leaving Chat, overlay=%s", async (overlay) => {
+    if (overlay) narrowWindow(760);
+    const opener = document.createElement("button");
+    opener.textContent = "sidebar";
+    document.body.append(opener);
+    opener.focus();
+    function sample(open: boolean) {
+      return <Shell initial={reading(filing)} conversation={<div id="main-panel-chat" hidden={!open} />} panel={{ open }} />;
+    }
+    const view = render(sample(true));
+    const focusTarget = screen.getByLabelText("Side panel").querySelector("button")!;
+    focusTarget.focus();
+    expect(focusTarget).toHaveFocus();
+    view.rerender(sample(false));
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 2)); });
+    expect(opener).not.toHaveFocus();
+    opener.remove();
+  });
+
   it("lists a conversation with more names than a panel can draw", async () => {
     const panel = await learned(LEARNED_LIST_FROM + 140);
     expect(await within(panel).findByRole("table", { name: "List view" })).toBeVisible();

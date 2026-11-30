@@ -222,12 +222,6 @@ developer's daily-use machine or on a production network.
    If a failed-job retry would reuse a receipt or recovery download from an
    earlier attempt, rerun all jobs or dispatch the same immutable tag again.
 
-Before merging the workflow migration, finish any already-staged draft using
-its original tag's qualification and separate promotion workflows. Use the
-successful qualification run ID when dispatching `promote-release.yml` from
-that tag. GitHub requires the dispatch workflow to be present on the default
-branch. [Workflow dispatch](https://docs.github.com/en/actions/reference/workflows-and-actions/workflow-syntax#onworkflow_dispatch)
-
 Qualification schema 2 records the channel and signing mode, method and result
 (`passed` or `not_performed`) for each check, evidence URLs, the sealed candidate
 digest, and one plain-text `unperformed_checks` line. It never labels a substitute

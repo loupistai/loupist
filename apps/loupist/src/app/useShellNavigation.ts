@@ -11,9 +11,13 @@ import { sharingReleaseVisible } from "../sharing/releaseVisibility";
 import type { GraphCamera, KnowledgeLocation, KnowledgeMapNode, LoupistBridge, ScheduledRun } from "../types";
 import type { ChatSessions } from "./useChatSessions";
 import type { LoupistDirectory } from "./useLoupistDirectory";
+import type { PendingChatTarget } from "./useChatHandoffs";
 import { useKnowledgeNavigation } from "./useKnowledgeNavigation";
 import { availableSettingsSection, type AppDestinationId, type AppTab, type SettingsSection } from "./navigation";
+import { RELEASE_CHAT_COVER } from "./releaseChatCover";
 import { useAppSurface } from "./useAppSurface";
+
+const CHAT_RETURN_TABS = new Set<AppTab>(["map", "lens", "following"]);
 
 type LeaveGuard = (leave: () => void, cancel?: () => void, restoreFocus?: HTMLElement | null) => void;
 
@@ -28,6 +32,8 @@ export type ShellNavigationInput = {
   closePackLink: () => void;
   /** Assigned after deep links exist; pack review reads it when the user opens a pack. */
   clearDeepLink: () => void;
+  /** Emits the target card selector when an attention row navigates into Chat. */
+  onAttentionChatTarget?: (target: PendingChatTarget) => void;
 };
 
 /**
@@ -44,6 +50,7 @@ export function useShellNavigation({
   refreshKnowledge,
   clearDeepLink,
   closePackLink,
+  onAttentionChatTarget,
 }: ShellNavigationInput) {
   const { loupists, selectedLoupist, loading, selectLoupist, keepCurrentLoupist, adoptLoupist } = loupist;
   const { setActiveThreadForLoupist } = chat;
@@ -177,9 +184,9 @@ export function useShellNavigation({
     const prior = priorTab.current;
     priorTab.current = tab;
     if (prior === "map" && tab !== "map") setMapVisit(previous => ({ key: previous.key + 1 }));
-    if (tab !== "map" && tab !== "lens") setPageFromChat(false);
+    if (!CHAT_RETURN_TABS.has(tab)) setPageFromChat(false);
     else if (prior === "chat") setPageFromChat(true);
-    else if (prior !== "map" && prior !== "lens") setPageFromChat(false);
+    else if (!CHAT_RETURN_TABS.has(prior)) setPageFromChat(false);
   }, [tab]);
   const { assetPage } = surface;
   const closeAssetPage = () => dispatchSurface({ type: "closeAssetPage" });
@@ -337,7 +344,27 @@ export function useShellNavigation({
     }
     if ((item.kind === "approval" || item.kind === "question" || item.kind === "offer" || item.kind === "ask") && item.chatId) {
       if (!await selectLoupistFromNavigation(item.loupistId, item.chatId)) return;
-      setTab("chat");
+      showChat();
+      // The sheet's inert flag is cleared in this turn, before the card is focused.
+      window.dispatchEvent(new Event(RELEASE_CHAT_COVER));
+      const selector = item.kind === "ask" && item.recordId
+        ? `[data-ask="${CSS.escape(item.recordId)}"]`
+        : item.kind === "offer" && item.recordId
+          ? `[data-offer="${CSS.escape(item.recordId)}"]`
+          : item.kind === "question"
+            ? ".question-card[data-request-id]"
+            : item.kind === "approval"
+              ? '.approval-card[data-request-id], .approval-line[data-state="settings"]'
+              : undefined;
+      if (selector) {
+        onAttentionChatTarget?.({
+          loupistId: item.loupistId,
+          threadId: item.chatId,
+          selector,
+          focusInteractive: true,
+          epoch: navigationEpoch.current,
+        });
+      }
       return;
     }
     if (item.kind === "checkDue" && item.recordId) {

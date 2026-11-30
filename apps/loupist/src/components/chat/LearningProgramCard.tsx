@@ -7,6 +7,7 @@ import type { ScheduleReceipt, ScheduledTask } from "../../types";
 import { useCurrentVisit } from "../../app/loupistVisit";
 import { useAssetNames } from "../assets/assetName";
 import { Button } from "../ui/button";
+import { settleAttention } from "../app/NeedsAttention";
 import { useChatExecution } from "./ChatExecutionContext";
 import {
   learningBudgetText, learningCapReached, learningPresetText, learningDeliveryText, learningDepthText,
@@ -19,9 +20,11 @@ type TaskReceipt = Exclude<ScheduleReceipt, { question: string }>;
  * A learning program proposed in chat. Turn on confirms that revision. Not now
  * declines it for this visit. The same card reads the task again after a reload.
  */
-export function LearningProgramCard({ receipt, onOpen }: {
+export function LearningProgramCard({ receipt, onOpen, onChanged, onChangeDraft }: {
   receipt: TaskReceipt;
   onOpen?: (taskId: string) => void;
+  onChanged?: () => void;
+  onChangeDraft?: (text: string) => void;
 }) {
   const { t } = useTranslation("chat");
   const { t: schedule } = useTranslation("briefings");
@@ -95,6 +98,8 @@ export function LearningProgramCard({ receipt, onOpen }: {
     try {
       const next = await scope.bridge.scheduledTaskConfirm({ loupist_id: scope.loupistId, task_id: receipt.task_id, expected_revision: task?.revision ?? receipt.revision });
       setTask(next);
+      settleAttention({ kind: "proposal", loupistId: scope.loupistId, recordId: receipt.task_id, title: receipt.title });
+      onChanged?.();
     } catch (cause) {
       const reached = learningCapReached(errorMessage(cause, ""));
       if (reached !== null) { setCap(reached); setNotice("cap"); }
@@ -115,6 +120,8 @@ export function LearningProgramCard({ receipt, onOpen }: {
         loupist_id: scope.loupistId, task_id: receipt.task_id, visit: visit?.openedAtMs ?? Date.now(), declined: true,
       });
       await refresh();
+      settleAttention({ kind: "proposal", loupistId: scope.loupistId, recordId: receipt.task_id, title: receipt.title });
+      onChanged?.();
     } catch { setFailed(true); }
     finally { setBusy(false); }
   };
@@ -125,7 +132,7 @@ export function LearningProgramCard({ receipt, onOpen }: {
         <span className="learning-program-kicker">{preset ? t("messageSchedules.learningProgram.kickerPreset", { preset }) : t("messageSchedules.learningProgram.kicker")}</span>
         <span className="message-schedule-heading"><strong title={receipt.title}>{receipt.title}</strong>{status ? <span>{status}</span> : null}</span>
       </span>
-      {onOpen && (gone || replaced || turnedOn || declined || notice === "cap") ? <Button variant="link" size="sm" onClick={() => onOpen(receipt.task_id)}>{schedule("schedule.open")}</Button> : null}
+      {onOpen && !gone && !replaced ? <Button variant="link" size="sm" onClick={() => onOpen(receipt.task_id)}>{schedule("schedule.open")}</Button> : null}
     </div>
     {program && !gone && !replaced ? <>
       {brief ? <section aria-label={t("messageSchedules.learningProgram.what")}>
@@ -147,6 +154,7 @@ export function LearningProgramCard({ receipt, onOpen }: {
     </> : null}
     {showActions && scope ? <div className="message-schedule-actions">
       <Button type="button" size="sm" disabled={busy} onClick={() => void turnOn()}>{t("messageSchedules.turnOn")}</Button>
+      {onChangeDraft ? <Button type="button" size="sm" variant="ghost" disabled={busy} onClick={() => onChangeDraft(schedule("schedule.changePrompt", { title: receipt.title }))}>{schedule("schedule.learning.askChange")}</Button> : null}
       <Button type="button" size="sm" variant="ghost" disabled={busy} onClick={() => void notNow()}>{schedule("standing.notNow")}</Button>
       {failed ? <span role="alert">{t("messageSchedules.couldNotChange")} <Button variant="ghost" size="sm" onClick={() => void refresh()}>{schedule("retry")}</Button></span> : null}
     </div> : null}

@@ -48,8 +48,8 @@ type Props = {
   listExpanded: boolean;
   onShowOnMap?: (ids: ReadonlySet<string>) => void;
   usedListId: string;
-  usedExpanded: boolean;
-  onToggleUsed: () => void;
+  usedScope?: "principles" | "pages" | null;
+  onToggleUsed: (scope: "principles" | "pages") => void;
   learnedListId: string;
   learnedExpanded: boolean;
   onToggleLearned: () => void;
@@ -116,7 +116,7 @@ export function AnswerTrace({ figures, sources, toCheck, onOpen, message }: { fi
 }
 
 /** What this answer used and saved: one line of links in a fixed order. Bot shows it only with the pointer or focus on the answer. */
-export function ChatReceipt({ receipt: given, showNothingNew, listId, listExpanded, onShowOnMap, usedListId, usedExpanded, onToggleUsed, learnedListId, learnedExpanded, onToggleLearned, onSaved, onOpenThesis, message }: Props) {
+export function ChatReceipt({ receipt: given, showNothingNew, listId, listExpanded, onShowOnMap, usedListId, usedScope = null, onToggleUsed, learnedListId, learnedExpanded, onToggleLearned, onSaved, onOpenThesis, message }: Props) {
   useTranslation("chat");
   const bot = useChatSurface().kind === "bot";
   // Bot's trace line already counts figures to check; the receipt does not repeat it there.
@@ -124,8 +124,11 @@ export function ChatReceipt({ receipt: given, showNothingNew, listId, listExpand
   const skipped = message?.memory_update?.skipReason;
   const discarded = message?.memory_update?.discardedMemoryItems;
   const segments: Segment[] = [];
-  const usedToggle = (key: string, label: string) => <button type="button" className="chat-receipt-segment" data-receipt-used={key}
-    aria-expanded={usedExpanded} aria-controls={usedExpanded ? usedListId : undefined} onClick={onToggleUsed}>{label}</button>;
+  const usedToggle = (scope: "principles" | "pages", label: string) => {
+    const expanded = usedScope === scope;
+    return <button type="button" className="chat-receipt-segment" data-receipt-used={scope}
+      aria-expanded={expanded} aria-controls={expanded ? usedListId : undefined} onClick={() => onToggleUsed(scope)}>{label}</button>;
+  };
   // The first "it remembered" moment: a principle the user taught shaped this answer, so it leads.
   if (receipt.usedPrinciples.length) segments.push({ key: "used-principles", node: usedToggle("principles", count("chatReceipt.readPrinciples", receipt.usedPrinciples.length)) });
   const learnedToggle = (key: string, label: string) => <button type="button" className="chat-receipt-segment" data-learned="true" data-receipt-learned={key}

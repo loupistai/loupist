@@ -36,6 +36,49 @@ mod support;
 pub(super) use support::{chat, initialized_workspace, profile, seed_profile};
 
 #[test]
+fn invalid_store_requests_hide_private_details() {
+    let error = map_store(crate::store::StoreError::Invalid(
+        "/private/app-data/database.sqlite: api_key=fixture-secret".into(),
+    ));
+    assert_eq!(error.code, "invalid_request");
+    assert_eq!(error.message, "Check the request fields and try again.");
+    assert!(error.detail.is_none());
+    let body = serde_json::to_string(&error).unwrap();
+    for hidden in [
+        "/private/app-data",
+        "fixture-secret",
+        "Local data could not be read",
+        "restarting Loupist",
+    ] {
+        assert!(!body.contains(hidden), "{body}");
+    }
+}
+
+#[test]
+fn map_store_keeps_typed_validation_and_storage_failures_distinct() {
+    use crate::store::StoreError;
+    let error = map_store(StoreError::InvalidField {
+        field: "scope.connections",
+        repair: "Use a valid connection ID.",
+    });
+    assert_eq!(error.code, "invalid_request");
+    assert_eq!(error.detail.unwrap()["field"], "scope.connections");
+    assert_eq!(error.message, "Use a valid connection ID.");
+
+    let private = "/private/app-data/database.sqlite: api_key=fixture-secret";
+    for error in [
+        StoreError::Upgrade(private.into()),
+        StoreError::PrivateStorage(std::io::Error::other(private).into()),
+        StoreError::Json(serde_json::Error::io(std::io::Error::other(private))),
+    ] {
+        let error = map_store(error);
+        assert_eq!(error.code, "internal");
+        assert_eq!(error.message, "Could not access saved data.");
+        assert!(error.detail.is_none());
+    }
+}
+
+#[test]
 fn sqlite_store_errors_log_details_only_to_host_stderr() {
     const CHILD_ENV: &str = "LOUPIST_TEST_SQLITE_STORE_ERROR_LOG";
     const DETAIL: &str = "host_only_sqlite_column";

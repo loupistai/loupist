@@ -39,6 +39,9 @@ it("follows how Korean readers say Latin names and acronyms", () => {
   expect(resolveKoreanParticles("OpenDART을(를)")).toBe("OpenDART를");
   expect(resolveKoreanParticles("IBM은(는)")).toBe("IBM은");
   expect(resolveKoreanParticles("SEC EDGAR을(를)")).toBe("SEC EDGAR를");
+  expect(resolveKoreanParticles("Apple Inc.을(를)")).toBe("Apple Inc.를");
+  expect(resolveKoreanParticles("NVIDIA Corp.을(를)")).toBe("NVIDIA Corp.를");
+  expect(resolveKoreanParticles("Samsung Electronics Co., Ltd.이(가)")).toBe("Samsung Electronics Co., Ltd.가");
   expect(finalSound("Hanul")).toBe("rieul");
 });
 

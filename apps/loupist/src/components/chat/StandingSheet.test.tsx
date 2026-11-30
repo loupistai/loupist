@@ -1,3 +1,4 @@
+import { useState } from "react";
 import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { BotMemoryListEntry, UsageSummary } from "../../contracts/generated";
@@ -87,4 +88,23 @@ it("says when nothing is kept and when task usage is empty", async () => {
   const sheet = await screen.findByRole("dialog", { name: "Standing instructions" });
   expect(await within(sheet).findByText("Nothing saved yet. Tell the Bot in conversation and it remembers automatically.")).toBeVisible();
   expect(await within(sheet).findByText("No task usage in the last 30 days.")).toBeVisible();
+});
+
+it("returns focus to the trigger button when closed with Escape", async () => {
+  const user = userEvent.setup();
+  const api = bridge([]);
+  function Harness() {
+    const [open, setOpen] = useState(false);
+    return <>
+      <button type="button" onClick={() => setOpen(true)}>Open standing</button>
+      <StandingSheet open={open} loupistId="loupist-a" bridge={api.bridge} onClose={() => setOpen(false)} />
+    </>;
+  }
+  render(<Harness />);
+  const trigger = screen.getByRole("button", { name: "Open standing" });
+  await user.click(trigger);
+  expect(await screen.findByRole("dialog", { name: "Standing instructions" })).toBeVisible();
+  await user.keyboard("{Escape}");
+  expect(screen.queryByRole("dialog", { name: "Standing instructions" })).toBeNull();
+  expect(trigger).toHaveFocus();
 });

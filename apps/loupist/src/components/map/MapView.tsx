@@ -45,7 +45,7 @@ export type MapViewProps = {
   readerLocation?: KnowledgeLocation; onReaderPatch?: (location: KnowledgeLocation) => void; onBack?: () => void; onChanged?: () => void; onManageProcessing?: () => void; onManageProviders?: () => void; onOpenLink?: (url: string) => void | Promise<void>;
   /** Present while a chosen World model is unavailable: go back to Recommended. */
   onUseRecommendedModel?: () => void;
-  onOpenChat?: (chatId: string) => void; onAskInChat?: () => void; onAddSource?: () => void;
+  onOpenChat?: (chatId: string, messageId?: string) => void; onAskInChat?: () => void; onAddSource?: () => void;
   /** "Tell Loupist this is wrong": the correction's text goes into a research session's composer, unsent. */
   onCorrectClaim?: (text: string) => void;
   /** "Explain the disagreement": a new topic Chat with the entity and its disputed relations, never sent. */

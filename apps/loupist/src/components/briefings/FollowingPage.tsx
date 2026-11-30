@@ -1,5 +1,5 @@
 import { useTranslation } from "@/i18n";
-import { formatNumber, formatPercent } from "@/i18n/format";
+import { currencyDigits, formatNumber, formatPercent } from "@/i18n/format";
 import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { SearchIcon, XIcon } from "lucide-react";
 import type { LoupistBridge, LoupistSummary, ScheduledTaskListItem } from "../../types";
@@ -430,6 +430,9 @@ export function FollowingPage({ bridge, loupist, onOpenConnections, onAskInChat,
     </SegmentedControl>
     <div className="following-search">
       <InputGroup className="following-field">
+        <InputGroupAddon align="inline-start">
+          <SearchIcon aria-hidden="true" />
+        </InputGroupAddon>
         <Input ref={fieldRef} type="text" data-slot="input-group-control" className="following-input" value={query} maxLength={QUERY_MAX}
           role="combobox" aria-autocomplete="list" aria-expanded={Boolean(trimmed) && options.length > 0} aria-controls={trimmed ? listboxId : undefined}
           aria-activedescendant={activeOption ? optionId(activeOption) : undefined}
@@ -511,6 +514,7 @@ function FollowingFacts({ bridge, loupistId, assetId, listRevision, price, tasks
   const setup = page !== "failed" && page ? page.priceSetupRunning : false;
   const badges = page === "failed" ? [] : followingBadges(assetId, tasks);
   const change = price && series ? priceChange(price, series) : null;
+  const changeDigits = currencyDigits(price?.currencySource === "none" ? undefined : price?.currency ?? undefined);
   const unseen = Boolean(read?.latestMove && read.latestMove.seenAtMs == null);
   const priceDate = price ? (price.kind ? `${t(`price.kind.${price.kind}`, { ns: "assets" })} · ${statedDate(price.date)}` : statedDate(price.date)) : "";
   const quote = !price && setup ? <p className="following-quote-meta">{t("following.priceFinding")}</p>
@@ -523,7 +527,7 @@ function FollowingFacts({ bridge, loupistId, assetId, listRevision, price, tasks
       <small className="following-quote-meta">
         {series === undefined && showWait ? <Spinner aria-hidden="true" /> : null}
         {change ? <span className="following-change" data-direction={change.delta > 0 ? "up" : change.delta < 0 ? "down" : "flat"} title={t("following.changeVersus", { date: statedDate(change.date) })}>
-          {change.delta > 0 ? "↑ " : change.delta < 0 ? "↓ " : ""}{formatNumber(change.delta, { signDisplay: "always", minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+          {change.delta > 0 ? "↑ " : change.delta < 0 ? "↓ " : ""}{formatNumber(change.delta, { signDisplay: "always", minimumFractionDigits: changeDigits, maximumFractionDigits: changeDigits })}
           {change.percent === null ? "" : ` (${formatPercent(change.percent, { signDisplay: "always", minimumFractionDigits: 1, maximumFractionDigits: 1 })})`}
         </span> : null}
         {priceDate ? <span className="following-price-date">{change ? " · " : ""}{priceDate}</span> : null}

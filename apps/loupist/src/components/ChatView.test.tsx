@@ -557,17 +557,6 @@ it("keeps finished answers readable during a run and disables editing", async ()
   expect(destinations(open).at(-1)).toMatchObject({ kind: "evidence", evidence: { id: source.id } });
 });
 
-it("opens standing instructions from the header event on the home thread", async () => {
-  const props = viewProps([]);
-  props.threads = [{ ...props.threads[0]!, id: "home-loupist-quality", home: true, title: "Thread" }];
-  props.activeThreadId = props.threads[0]!.id;
-  render(<TooltipProvider><ChatView {...props} /></TooltipProvider>);
-  expect(screen.queryByRole("dialog", { name: "Standing instructions" })).toBeNull();
-  act(() => { window.dispatchEvent(new CustomEvent("loupist:open-standing")); });
-  expect(await screen.findByRole("dialog", { name: "Standing instructions" })).toBeVisible();
-  expect(await screen.findByText("Nothing saved yet. Tell the Bot in conversation and it remembers automatically.")).toBeVisible();
-});
-
 describe("a request another surface sends to Bot (plan 4.4)", () => {
   const botProps = async (extra: Partial<ComponentProps<typeof ChatView>> = {}) => {
     const props = viewProps([], { initialPrompt: "Unsent draft", ...extra });
@@ -596,6 +585,20 @@ describe("a request another surface sends to Bot (plan 4.4)", () => {
     render(<TooltipProvider><ChatView {...props} /></TooltipProvider>);
     await act(async () => { await Promise.resolve(); });
     expect(actions.submit).not.toHaveBeenCalled();
+  });
+
+  it("queues a pending Bot request into ChatPendingQueue when Bot is already streaming", async () => {
+    const done = vi.fn();
+    const pendingSend = { id: 9, threadId: "chat", text: "Keep my NVIDIA page current." };
+    const props = await botProps({ pendingSend, onPendingSendDone: done });
+    props.threads = [{
+      ...props.threads[0]!,
+      messages: [{ id: "m-stream", role: "assistant", status: "streaming", content: "Working…", created_at: "2026-10-03T00:00:00Z" }],
+    }];
+    render(<TooltipProvider><ChatView {...props} /></TooltipProvider>);
+    await waitFor(() => expect(done).toHaveBeenCalledWith(9));
+    expect(actions.submit).not.toHaveBeenCalled();
+    expect(await screen.findByText("Keep my NVIDIA page current.")).toBeVisible();
   });
 });
 

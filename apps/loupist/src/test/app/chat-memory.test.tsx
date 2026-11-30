@@ -116,7 +116,7 @@ describe("Loupist · Chat memory", () => {
     const page = await screen.findByRole("region", { name: /’s Lens$/ });
     expect(document.getElementById("main-panel-lens")).toContainElement(page);
     expect(await within(page).findByRole("complementary", { name: "Compare independent accounts" })).toBeVisible();
-    await user.click(screen.getByRole("button", { name: "Back to chat" }));
+    await user.click(screen.getByRole("button", { name: "Back to How should we read the margin decline?" }));
     expect(screen.getByRole("textbox", { name: "Message Loupist" })).toHaveValue("Check the next quarter too");
     expect(screen.getByLabelText("Side panel")).toBeVisible();
     // A streamed reply with a Memory update; a loaded suite needs room.

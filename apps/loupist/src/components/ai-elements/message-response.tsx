@@ -26,6 +26,7 @@ import { createContext, isValidElement, memo, useContext, useEffect, useMemo, us
 import { Block, Streamdown, defaultComponents, defaultRehypePlugins, defaultUrlTransform, parseMarkdownIntoBlocks, type BlockProps, type StreamdownTranslations } from "streamdown";
 import { WorkspaceImage } from "../workspace/WorkspaceImage";
 import { useArtifactReadLinks } from "../chat/ArtifactReadLinks";
+import { useConversationScroll } from "./conversation";
 
 const t = i18n.getFixedT(null, "chat");
 
@@ -113,13 +114,18 @@ function EvidenceLink({ href, start, children }: { href: string; start?: number;
 /** A prose link: the underline is its affordance, so it carries no icon. */
 function ProseLink({ to, className, title, children }: { to: ChatDestination; className?: string; title?: string; children?: ReactNode }) {
   useTranslation("chat");
+  const conversation = useConversationScroll();
   const link = useOpenProps(to);
   if (!link.available) return <span className={className}>{children}</span>;
   const hint = to.kind !== "link" ? title : link.opensInBrowser
     ? i18n.t("common:externalLink.opensInBrowser")
     : t("messageResponse.opensBesideChat", { modifier: isMacPlatform() ? "⌘" : "Ctrl" });
   return <button type="button" role="link" className={cn(to.kind === "lens" ? "loupist-lens-link" : "loupist-external-link", className)} data-streamdown="link"
-    title={link.failed ? t("messageResponse.couldNotOpenThisLink") : hint} {...link.props}>
+    title={link.failed ? t("messageResponse.couldNotOpenThisLink") : hint} {...link.props}
+    onClick={(event) => {
+      conversation?.holdScrollPosition();
+      link.props.onClick?.(event);
+    }}>
     {children}
     {link.failed ? <span className="sr-only" role="alert">{t("messageResponse.couldNotOpenThisLinkAlert")}</span> : null}
   </button>;

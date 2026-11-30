@@ -5,7 +5,7 @@ import type { AttentionItem } from "../../contracts/attention";
 import type { LoupistBridge, ScheduledTaskListItem } from "../../types";
 import { useBotScheduleTasks } from "./BotScheduleTasks";
 import { cadenceLabel, scheduledTaskTitle } from "../briefings/scheduledPresentation";
-import { attentionItemKey, attentionWhat, settleAttention, useSettledAttention } from "../app/NeedsAttention";
+import { attentionItemKey, attentionWhat, isAttentionDismissed, settleAttention, useSettledAttention } from "../app/NeedsAttention";
 import { Button } from "../ui/button";
 import { Dialog, DialogBody, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "../ui/dialog";
 
@@ -23,7 +23,7 @@ export function BotNeedsYou({ items, bridge, onOpen, onAsk, loupistId }: {
   const [failed, setFailed] = useState(false);
   const [deleting, setDeleting] = useState<AttentionItem | null>(null);
   const settled = useSettledAttention();
-  const waiting = items.filter((item) => !settled.has(attentionItemKey(item)));
+  const waiting = items.filter((item) => !isAttentionDismissed(item, settled));
   const needsTasks = items.some(item => item.kind === "proposal" || item.kind === "triggerFailing");
   const { tasks } = useBotScheduleTasks(bridge, loupistId, needsTasks ? "bot-needs-you" : "");
   const collapsed = waiting.length > 3 && !expanded;
@@ -86,7 +86,7 @@ export function BotNeedsYou({ items, bridge, onOpen, onAsk, loupistId }: {
       const failingTask = item.kind === "triggerFailing" && item.recordId ? tasks?.get(item.recordId) : undefined;
       const failingError = failingTask?.trigger?.last?.error || failingTask?.last_error || item.title;
       const canRevert = (failingTask?.trigger?.approved_versions.length ?? 0) >= 2;
-      return <li key={`${item.kind}:${item.recordId ?? item.chatId ?? item.title}`}>
+      return <li key={attentionItemKey(item)}>
       <span>{attentionWhat(proposal ? { ...item, title: scheduledTaskTitle(proposal.kind, proposal.title) } : item)}</span>
       {item.kind === "triggerFailing" ? <div className="bot-needs-you-actions">
         <Button size="sm" onClick={() => onAsk(t("schedule.check.stopped", { title: item.title, error: failingError }))}>{t("schedule.check.askFix")}</Button>

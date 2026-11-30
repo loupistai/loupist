@@ -8,9 +8,6 @@ import type { LoupistBridge } from "../../types";
 import { Button } from "../ui/button";
 import "@/styles/standing-sheet.css";
 
-/** The header button opens the sheet by dispatching this on `window`. */
-export const OPEN_STANDING_EVENT = "loupist:open-standing";
-
 const KINDS = {
   preference: "standing.kinds.preference",
   decision: "standing.kinds.decision",
@@ -80,24 +77,25 @@ export function StandingSheet({ open, loupistId, bridge, onClose }: Props) {
     return () => { current = false; };
   }, [bridge, loupistId, open]);
 
+  const onCloseRef = useRef(onClose);
+  onCloseRef.current = onClose;
+
   useEffect(() => {
     if (!open) return undefined;
+    const opener = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     root.current?.focus({ preventScroll: true });
-    const opener = document.activeElement;
     const key = (event: KeyboardEvent) => {
       if (event.key !== "Escape" || event.defaultPrevented || event.isComposing) return;
       event.preventDefault();
       event.stopPropagation();
-      onClose();
+      onCloseRef.current();
     };
     window.addEventListener("keydown", key);
     return () => {
       window.removeEventListener("keydown", key);
-      const button = document.querySelector<HTMLElement>("[data-header-standing]");
-      const back = opener instanceof HTMLElement && opener.isConnected ? opener : button;
-      back?.focus({ preventScroll: true });
+      if (opener && opener.isConnected) opener.focus({ preventScroll: true });
     };
-  }, [onClose, open]);
+  }, [open]);
 
   if (!open) return null;
 

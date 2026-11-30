@@ -1,0 +1,203 @@
+/* Compact 1-row used-memory exploration list, active receipt toggle, and button bleed isolation. */
+.memory-row .chat-receipt-segment[aria-expanded="true"] {
+  color: var(--gg-color-text-primary);
+  font-weight: var(--gg-weight-medium);
+  text-decoration: underline;
+  text-decoration-color: currentColor;
+  text-underline-offset: 3px;
+}
+
+/* Isolate Button slots inside LearnedCard from the broad `.memory-row button` link rule. */
+.memory-row .learned-card [data-slot="button"] {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding-inline: var(--gg-space-2);
+  border-radius: var(--gg-radius-sm);
+  color: var(--gg-color-text-primary);
+  font-family: var(--gg-font-ui);
+  font-size: var(--gg-text-control);
+  font-weight: var(--gg-weight-medium);
+  line-height: var(--gg-leading-control);
+  text-decoration: none;
+}
+
+.memory-row .learned-card [data-slot="button"]:hover,
+.memory-row .learned-card [data-slot="button"]:focus-visible {
+  background: var(--gg-color-bg-hover);
+  color: var(--gg-color-text-primary);
+  text-decoration: none;
+}
+
+.memory-row .learned-card .learned-page-title {
+  color: var(--gg-color-text-primary);
+  text-decoration: none;
+}
+
+.memory-row .learned-card .learned-page-title:hover,
+.memory-row .learned-card .learned-page-title:focus-visible {
+  text-decoration: underline;
+  text-decoration-color: currentColor;
+  text-underline-offset: 3px;
+}
+
+.memory-row .used-memory {
+  display: flex;
+  flex-direction: column;
+  gap: var(--gg-space-1);
+  margin: var(--gg-space-2) 0 0;
+  padding: var(--gg-space-2) 0 var(--gg-space-2) var(--gg-space-3);
+  border-left: 1px solid var(--gg-color-border-subtle);
+  list-style: none;
+}
+
+.memory-row .used-memory-item {
+  display: flex;
+  flex-direction: column;
+  gap: var(--gg-space-1);
+  min-width: 0;
+}
+
+.memory-row .used-memory-item.is-status {
+  min-height: var(--gg-size-control-sm);
+  justify-content: center;
+}
+
+.memory-row .used-memory-row {
+  display: flex;
+  align-items: center;
+  gap: var(--gg-space-2);
+  min-height: var(--gg-size-control-sm);
+  min-width: 0;
+}
+
+.memory-row .used-memory-open {
+  display: flex;
+  flex: 1 1 auto;
+  align-items: center;
+  gap: var(--gg-space-2);
+  min-height: var(--gg-size-control-sm);
+  min-width: 0;
+  padding: 0 var(--gg-space-2);
+  margin-inline-start: calc(-1 * var(--gg-space-2));
+  border-radius: var(--gg-radius-sm);
+  color: var(--gg-color-text-primary);
+  font-size: var(--gg-text-control);
+  text-decoration: none;
+}
+
+.memory-row button.used-memory-open:hover,
+.memory-row button.used-memory-open:focus-visible {
+  background: var(--gg-color-bg-hover);
+  color: var(--gg-color-text-primary);
+  text-decoration: none;
+}
+
+.memory-row .used-memory-open.is-static {
+  cursor: default;
+}
+
+.memory-row .used-memory-marker {
+  flex: none;
+  width: 6px;
+  height: 6px;
+  border-radius: var(--gg-radius-full);
+  background: var(--gg-color-text-tertiary);
+}
+
+.memory-row .used-memory-marker[data-kind="principle"] {
+  border-radius: 1px;
+  background: var(--gg-color-accent-ink);
+  transform: rotate(45deg);
+}
+
+.memory-row .used-memory-marker[data-kind="perspective"] {
+  border: 1.5px solid var(--gg-color-text-secondary);
+  background: transparent;
+}
+
+.memory-row .used-memory-title {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--gg-color-text-primary);
+  font-size: var(--gg-text-control);
+}
+
+.memory-row .used-memory-title.is-muted {
+  color: var(--gg-color-text-tertiary);
+}
+
+.memory-row .used-memory-kind {
+  flex: none;
+  color: var(--gg-color-text-tertiary);
+  font-size: var(--gg-text-meta);
+  white-space: nowrap;
+}
+
+.memory-row button.used-memory-more {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  border-radius: var(--gg-radius-sm);
+  color: var(--gg-color-text-tertiary);
+  text-decoration: none;
+}
+
+.memory-row button.used-memory-more:hover,
+.memory-row button.used-memory-more:focus-visible {
+  background: var(--gg-color-bg-hover);
+  color: var(--gg-color-text-primary);
+  text-decoration: none;
+}
+
+.memory-row .used-memory-status {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: var(--gg-space-1);
+  color: var(--gg-color-text-secondary);
+  font-size: var(--gg-text-meta);
+  white-space: nowrap;
+}
+
+.memory-row .used-memory-inline-action {
+  min-height: var(--gg-size-control-sm);
+  padding: 0;
+  color: var(--gg-color-text-secondary);
+  font-size: var(--gg-text-meta);
+  text-decoration: underline;
+  text-decoration-color: color-mix(in srgb, currentColor 40%, transparent);
+  text-underline-offset: 3px;
+}
+
+.memory-row .used-memory-inline-action:hover,
+.memory-row .used-memory-inline-action:focus-visible {
+  color: var(--gg-color-text-primary);
+  text-decoration-color: currentColor;
+}
+
+.memory-row .memory-update-changes {
+  gap: var(--gg-space-2);
+  margin: var(--gg-space-2) 0 0;
+  padding: var(--gg-space-2) 0 var(--gg-space-2) var(--gg-space-3);
+}
+
+/* Calm arrival highlight when jumping to a message or Bot card from another surface. */
+[data-target-turn="true"] {
+  border-radius: var(--gg-radius-md);
+  background: color-mix(in srgb, var(--gg-color-accent-soft) 55%, transparent);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--gg-color-accent-line) 70%, transparent);
+  transition: background var(--gg-motion-settle) var(--gg-ease-out), box-shadow var(--gg-motion-settle) var(--gg-ease-out);
+}
+
+/* Keep the side-panel status line single-line without wrapping onto 2–3 rows above a report or Lens page. */
+.workspace-status-text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}

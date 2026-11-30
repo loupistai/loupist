@@ -1,6 +1,44 @@
 use super::*;
 
 #[tokio::test]
+async fn run_results_keep_256_evidence_refs_across_pending_and_delivered_results() {
+    let capture = ToolCapture::default();
+    let request = json!({});
+    let payload = json!({"value": 1});
+    let stage = |delivery_id| {
+        capture.stage_run_result_with_delivery(
+            delivery_id,
+            provider_result(),
+            &request,
+            payload.clone(),
+            vec![],
+            None,
+        )
+    };
+
+    for _ in 0..70 {
+        stage("delivered").await.unwrap();
+        capture.commit_delivery("delivered").await;
+    }
+    assert_eq!(capture.evidence_refs.lock().await.len(), 70);
+
+    for _ in 70..256 {
+        stage("pending").await.unwrap();
+    }
+    let assert_full = || async {
+        let error = stage("overflow").await.unwrap_err();
+        assert!(
+            matches!(&error, BrokerError::Execution(message) if message == "run result registry capacity was exceeded"),
+            "{error:?}"
+        );
+    };
+    assert_full().await;
+    capture.commit_delivery("pending").await;
+    assert_full().await;
+    assert_eq!(capture.evidence_refs.lock().await.len(), 256);
+}
+
+#[tokio::test]
 async fn cached_result_sizes_enforce_the_shared_pending_and_delivered_byte_budget() {
     let capture = ToolCapture::default();
     let payload = json!({"data":"x".repeat(16 * 1024 * 1024)});
@@ -15,17 +53,21 @@ async fn cached_result_sizes_enforce_the_shared_pending_and_delivered_byte_budge
         )
         .await
         .unwrap();
-    assert!(capture
+    let error = capture
         .stage_run_result_with_delivery(
             "second",
             provider_result(),
             &json!({}),
             payload.clone(),
             vec![],
-            None
+            None,
         )
         .await
-        .is_err());
+        .unwrap_err();
+    assert!(
+        matches!(&error, BrokerError::Execution(message) if message == "run result registry capacity was exceeded"),
+        "{error:?}"
+    );
     capture.discard_delivery("first").await;
     capture
         .stage_run_result_with_delivery(

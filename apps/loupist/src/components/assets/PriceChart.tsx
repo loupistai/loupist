@@ -120,7 +120,8 @@ export function PriceChart({ points, currency, range, ranges, onRange, name, bus
   const line = points.map((point, index) => `${index ? "L" : "M"}${x(index).toFixed(1)} ${y(point.value).toFixed(1)}`).join("");
   const area = count > 1 ? `${line}L${x(count - 1).toFixed(1)} ${HEIGHT - PAD.bottom}L${PAD.left} ${HEIGHT - PAD.bottom}Z` : "";
   const axis = ticks(low, high);
-  const axisDigits = axis.length > 1 && Math.abs(axis[1]! - axis[0]!) < 1 ? 2 : 0;
+  const axisStep = axis.length > 1 ? Number(Math.abs(axis[1]! - axis[0]!).toPrecision(12)) : 0;
+  const axisDigits = axisStep > 0 && axisStep < 1 ? 2 : axisStep > 0 && !Number.isInteger(axisStep) ? 1 : 0;
   const dateLabels = count > 1 ? [...new Set([0, Math.round((count - 1) / 3), Math.round((count - 1) * 2 / 3), count - 1])] : [];
 
   const pointDay = (index: number) => shortDay(points[index]!.date.slice(0, 10));
@@ -168,7 +169,7 @@ export function PriceChart({ points, currency, range, ranges, onRange, name, bus
         <span className="price-chart-change" data-direction={direction}><span aria-hidden="true">{DIRECTION_GLYPH[direction]} </span>{percent(change)}</span>
       </span>
       {ranges.length > 1 ? <div className="price-chart-ranges" role="group" aria-label={t("assetPage.chart.range")} onKeyDown={rangeKeys}>
-        {ranges.map(choice => <button key={choice} type="button" data-range={choice} aria-pressed={choice === range} tabIndex={choice === range ? 0 : -1}
+        {ranges.map(choice => <button key={choice} type="button" data-range={choice} data-active={choice === range || undefined} aria-pressed={choice === range} tabIndex={choice === range ? 0 : -1}
           aria-label={tDynamic(`assetPage.chart.rangeLong.${choice}`)} onClick={() => onRange(choice)}>{tDynamic(`assetPage.chart.rangeShort.${choice}`)}</button>)}
       </div> : null}
     </div>

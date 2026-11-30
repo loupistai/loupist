@@ -188,3 +188,17 @@ it("retains a failed profile draft and retries it", async () => {
   expect(update).toHaveBeenCalledTimes(2);
   expect(screen.queryByRole("alert")).toBeNull();
 });
+
+it("opens standing instructions from Learning settings and returns focus on close", async () => {
+  const bridge = new MockLoupistBridge({ delay_ms: 0 });
+  const [loupist] = await bridge.loupistList();
+  render(<LoupistSettings catalog={null} onChanged={vi.fn()} onBack={vi.fn()} onManageProviders={vi.fn()} bridge={bridge} selectedAgent={loupist} mutationBusy={false} mutationError={null} onOpenMarketplace={vi.fn()} onDelete={vi.fn()} onAgentUpdated={vi.fn()} />);
+  const user = userEvent.setup();
+  await user.click(document.querySelector('[data-loupist-section="learning"] > summary')!);
+  const standingTrigger = screen.getByRole("button", { name: "Standing instructions" });
+  await user.click(standingTrigger);
+  expect(await screen.findByRole("dialog", { name: "Standing instructions" })).toBeVisible();
+  await user.keyboard("{Escape}");
+  expect(screen.queryByRole("dialog", { name: "Standing instructions" })).toBeNull();
+  expect(standingTrigger).toHaveFocus();
+});

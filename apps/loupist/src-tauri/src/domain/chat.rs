@@ -493,7 +493,7 @@ pub enum ChatSessionCacheStatus {
 pub const MAX_CHAT_ATTACHMENT_BYTES: usize = 25 * 1024 * 1024;
 /// The longest provider retry hint a busy answer counts down from.
 pub const MAX_RETRY_AFTER_SECONDS: u32 = 120;
-pub const MAX_CHAT_EVIDENCE_REFS: usize = 64;
+pub const MAX_CHAT_EVIDENCE_REFS: usize = 256;
 pub const MAX_CHAT_EVIDENCE_EXCERPT_BYTES: usize = 8 * 1024;
 // Reserve one retained excerpt and one delivered-sample excerpt per admitted
 // reference. An acknowledged late passage must never lose its matching text.
@@ -2044,7 +2044,8 @@ pub struct ChatSession {
     pub pi_session_cache: Option<PiSessionCache>,
     pub title: String,
     /// The title came from a reply that did not finish (stopped, failed, or cut
-    /// short by a crash): its request's first line or first file. The next
+    /// short by a crash): its request's first line, after leading bundled Skill
+    /// mentions, or its first file. The next
     /// finished reply titles the session as it would an untitled one; a rename
     /// keeps the user's title.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -2097,7 +2098,8 @@ impl ChatSession {
 
     /// An untitled session whose reply did not finish (stopped, failed, or cut
     /// short) takes the title that reply would have given it on completion:
-    /// its request's first line, or its first file's name. No model is asked.
+    /// its request's first line, after leading bundled Skill mentions, or its
+    /// first file's name. A `$` in a file name is kept. No model is asked.
     /// The next finished reply may still replace it.
     pub(crate) fn title_unfinished_reply(&mut self) -> Option<String> {
         if !self.title.is_empty() {
@@ -2107,10 +2109,11 @@ impl ChatSession {
             .messages
             .iter()
             .rfind(|message| message.role == ChatRole::User && !message.steer)?;
-        let title = crate::commands::fallback_chat_title(match request.attachments.first() {
-            Some(file) if request.content.is_empty() => &file.filename,
-            _ => &request.content,
-        });
+        let filename = request
+            .attachments
+            .first()
+            .map(|file| file.filename.as_str());
+        let title = crate::commands::fallback_request_title(&request.content, filename);
         if title.is_empty() {
             return None;
         }
@@ -2275,6 +2278,15 @@ mod tests {
         );
         assert!(!chat.apply_reply_title("A later request"));
 
+        // A rename to a Skill mention is the user's title. The opening request
+        // does not replace it, on this path or the next finished reply.
+        let mut renamed = chat_session("chat-renamed", "loupist-title");
+        renamed.title = "$world".into();
+        renamed.messages = vec![chat_message("request", ChatRole::User, "Compare margins")];
+        assert_eq!(renamed.title_unfinished_reply(), None);
+        assert!(!renamed.apply_reply_title("Compare margins"));
+        assert_eq!(renamed.title, "$world");
+
         // A request with only a file takes its name.
         let mut file_only = chat_session("chat-file", "loupist-title");
         file_only.title.clear();
@@ -2291,6 +2303,35 @@ mod tests {
             file_only.title_unfinished_reply().as_deref(),
             Some("annual-report.pdf")
         );
+
+        // A `$skill` mention in a file name is the name. Message text still skips it,
+        // including a host-only Skill, a supplementary-plane letter, and U+0085.
+        let mut mentioned_file = chat_session("chat-file-mention", "loupist-title");
+        mentioned_file.title.clear();
+        let mut mentioned = chat_message("request", ChatRole::User, "");
+        mentioned.attachments.push(ChatAttachment {
+            id: "attachment".into(),
+            filename: "$world outlook.pdf".into(),
+            media_type: "application/pdf".into(),
+            size_bytes: 4,
+            content_sha256: "a".repeat(64),
+        });
+        mentioned_file.messages = vec![mentioned];
+        assert_eq!(
+            mentioned_file.title_unfinished_reply().as_deref(),
+            Some("$world outlook.pdf")
+        );
+        for (content, title) in [
+            ("$triggers\n삼성전자 분석해줘", "삼성전자 분석해줘"),
+            ("$learning $world\nOpen the book", "Open the book"),
+            ("$world𠮷田", "$world𠮷田"),
+            ("$world\u{0085}\n질문", "질문"),
+        ] {
+            let mut session = chat_session("chat-unicode", "loupist-title");
+            session.title.clear();
+            session.messages = vec![chat_message("request", ChatRole::User, content)];
+            assert_eq!(session.title_unfinished_reply().as_deref(), Some(title));
+        }
 
         // Bot and named sessions keep theirs.
         for title in [crate::chat::home::HOME_TITLE, "Test chat"] {

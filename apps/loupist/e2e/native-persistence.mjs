@@ -600,6 +600,24 @@ function host(command, request) {
   return browser.execute((name, payload) => window.__TAURI_INTERNALS__.invoke(name, { request: payload }), command, request);
 }
 
+/** Catch a Tauri refusal in the page. WebDriver keeps only `error.message`, so `code` and `detail` never reach Node. */
+function hostCaught(command, request) {
+  return browser.execute(async (name, payload) => {
+    try {
+      const value = await window.__TAURI_INTERNALS__.invoke(name, { request: payload });
+      return { ok: true, value };
+    } catch (err) {
+      const coded = err && typeof err === "object" ? err : null;
+      return {
+        ok: false,
+        code: coded && coded.code ? coded.code : null,
+        message: String(coded && coded.message ? coded.message : err),
+        detail: coded && coded.detail ? coded.detail : null,
+      };
+    }
+  }, command, request);
+}
+
 async function verifyDailyProgram(loupistId, { seed, taskId } = {}) {
   const scope = { kind: "global" };
   const config = await host("config_read", { scope });
@@ -608,12 +626,23 @@ async function verifyDailyProgram(loupistId, { seed, taskId } = {}) {
   assert.equal(settings.effective.background_daily_requests, 0);
   assert.match(await tomlFile(globalConfig), /^background_daily_requests\s*=\s*0\s*$/mu);
 
-  const page = await openFixtureAsset();
-  const daily = await page.$('[role="switch"][aria-label="Track daily"]');
-  await daily.waitForEnabled();
+  let page = await openFixtureAsset();
+  assert.equal((await page.$$('.asset-bot-card [role="switch"]')).length, 0, "AssetBotCard must not render preset switches");
+  const delegate = await displayed(".asset-bot-card [data-asset-delegate]");
+  await delegate.waitForEnabled();
   if (seed) {
-    assert.equal(await daily.getAttribute("aria-checked"), "false");
-    await daily.click();
+    const assets = await host("assets_list", { loupistId });
+    const asset = assets.find(({ name }) => name === ALREADY_FOLLOWED);
+    assert.ok(asset, "The fixture asset was not followed");
+    const saved = await hostCaught("scheduled_task_from_preset", {
+      loupistId, preset: "asset-daily", subjects: [{ asset: asset.assetId }],
+    });
+    assert.equal(saved.ok, false, saved.message ?? "Track daily was expected to refuse its first run");
+    assert.equal(saved.code, "conflict");
+    assert.equal(saved.detail?.action, "ask_first");
+    assert.equal(saved.detail?.hold?.reason, "allowance");
+    await leaveAssetPage(page);
+    page = await openFixtureAsset();
   }
   let task;
   await browser.waitUntil(async () => {
@@ -626,8 +655,10 @@ async function verifyDailyProgram(loupistId, { seed, taskId } = {}) {
   assert.equal(task.kind, "learning");
   assert.equal(task.status, "active");
   if (taskId) assert.equal(task.id, taskId, "The Track daily program changed identity on restart");
-  await leaveAssetPage(page);
-  const detail = await openLearningTask(task.id, task.title);
+  const cardRow = await displayed(`.asset-bot-card [data-asset-task=${JSON.stringify(task.id)}]`);
+  await waitForText(cardRow, task.title);
+  await (await cardRow.$("button.asset-bot-summary")).click();
+  const detail = await displayed(`article[aria-label=${JSON.stringify(task.title)}]`);
   const request = { loupist_id: loupistId, task_id: task.id };
   const runs = await host("scheduled_task_runs", request);
   assert.deepEqual(runs, []);
@@ -846,21 +877,17 @@ async function verifyReportChanges() {
 }
 
 async function verifyFactChangesReplay(loupistId, metDay) {
+  const assets = await host("assets_list", { loupistId });
+  const asset = assets.find(({ name }) => name === ALREADY_FOLLOWED);
+  assert.ok(asset, "The fixture asset was not followed");
+  const check = await host("scheduled_task_from_preset", {
+    loupistId, preset: "fact-changes", subjects: [{ asset: asset.assetId }],
+  });
+  assert.equal(check.awaiting_confirmation, true, "The Fact changes preset did not propose a check");
   const page = await openFixtureAsset();
-  const toggle = await page.$('[role="switch"][aria-label="Fact changes"]');
-  await toggle.waitForEnabled();
-  assert.equal(await toggle.getAttribute("aria-checked"), "false");
-  await toggle.click();
-  let check;
-  await browser.waitUntil(async () => {
-    const tasks = await host("scheduled_tasks_list", { loupist_id: loupistId });
-    check = tasks.find(({ preset }) => preset === "fact-changes");
-    return Boolean(check?.awaiting_confirmation);
-  }, { timeout: 15_000, timeoutMsg: "The Fact changes switch did not propose a check" });
-  await leaveAssetPage(page);
-  await openMainTab(browser, "schedule");
-  const row = `li[data-schedule-task=${JSON.stringify(check.id)}]`;
-  await (await displayed(`${row}[data-status="awaiting"] button`)).click();
+  const cardRow = await displayed(`.asset-bot-card [data-asset-task=${JSON.stringify(check.id)}][data-status="awaiting"]`);
+  await clickButton("Review", cardRow);
+  await displayed(PROPOSED_CHECK);
   const { task: tested } = await testProposedCheck(browser, { loupistId, task: check });
   const dryRun = tested.trigger.proposal_test;
   const replayDays = dryRun.days.map(day => day.date);
@@ -1303,7 +1330,7 @@ async function seed() {
     reportDay = await prepareReportPair(record.folderLoupistId);
     await verifyReportChanges();
   });
-  await step("Fact changes from the asset card replays the fixture report day and turns on", () => verifyFactChangesReplay(record.folderLoupistId, reportDay));
+  await step("Fact changes reviewed from the asset card replays the fixture report day and turns on", () => verifyFactChangesReplay(record.folderLoupistId, reportDay));
   await step("Ahead lists a results follow-up and the fixture's due Journal check", () => verifyAhead(record.folderLoupistId));
   await browser.saveScreenshot(resolve(artifactRoot, "seed.png"));
   await step("read a nonempty Usage period from the catalog", async () => {

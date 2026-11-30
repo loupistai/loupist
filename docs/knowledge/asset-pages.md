@@ -166,8 +166,8 @@ the user to Settings → AI accounts. Bot offers to connect an account. Only a s
 run that starts can post a missing-price report in Bot.
 
 The chart reads `asset_price_series`: the optional history read's points, else the points
-replays stored. It offers the ranges the points can fill (1W to 1Y, opening at three months
-for a year) and reads each point by its date and value; fewer than 20 points say so. A
+replays stored. It offers the ranges the points can fill (1W to 1Y, opening at the widest
+range available) and reads each point by its date and value; fewer than 20 points say so. A
 failed read with a price on screen offers a retry.
 
 The main column then holds the thesis history: the Loupist's moves, newest first, each with
@@ -198,7 +198,7 @@ what replaced it, or that it ended, with History: the inspector opens the claim,
 history is, and the asset page opens the claim's history under the table. A cell whose
 figure the host did not find in its passage carries the saved-passage note that answers use.
 The read shows nothing for 300 ms, then a loading line; a failed read offers Try again;
-no rows read "No structured figures yet".
+in the inspector no rows read "No structured figures yet", while the asset page hides an empty card.
 
 In the World, the inspector's table reads at the World's as-of date, the one History and
 the claim history read at, and says "As of" that date under its heading; with nothing kept
@@ -208,6 +208,6 @@ its table reads the current World.
 
 ### Bot on this asset
 
-A followed asset's sidebar can turn on the filings and results watch for that asset. An asset with thesis lines also offers a lines watch. Each switch shows the saved task's current state and pauses or resumes it directly. The first occurrence reports, and later occurrences report when the watch finds a change that meets its terms.
+A followed asset's sidebar (`AssetBotCard`) lists the live scheduled tasks attached to that asset (matched via `subjects.asset`, `trigger.args.asset_ids`, or case-insensitive `subjects.name`) alongside a Bot delegation entry point rather than equity-only preset switches. When nothing tracks the asset yet, the card invites the user to delegate tracking to Bot (`+ Delegate tracking to Bot`) and offers two asset-class-agnostic starter chips (major moves & catalysts, and thesis lines when lines exist or regular learning otherwise); clicking any of them opens Bot with an unsent draft naming the asset and its ticker/exchange.
 
-Track daily sits under those watches, including when the asset is not followed. Turning it on creates the asset-daily learning program for that asset; turning it off pauses the program. The row is off, on, running, or waiting for the allowance, and shows the last outcome. Other learning programs about the asset link to Schedule. Until the asset is followed the switch stays disabled and says to follow it. Loupist settings → Learning links to the programs and names the default weekday time, 06:30 in the viewer's time zone. It also holds the daily learning allowance (`learning_daily_requests`, inside the background allowance; 0 turns learning runs off and says so; otherwise at least a light update's budget) and the cap of active programs (`learning_program_cap`, 1 to 50). Each saves on its own; the host's refusal shows under its field, worded from its reason and bounds.
+Attached tasks appear in priority order (awaiting confirmation, running/active, paused) with their compact local cadence, latest run/check outcome or hold sentence, and a trailing inline action: single-subject active/paused tasks offer Pause or Resume directly, multi-subject shared programs show a Shared tag and open in Schedule, confirmable or tested-check proposals offer one-click Turn on, and untested check proposals offer Review to open Schedule directly on the check's dry run. Unfollowed assets show a calm follow prompt with zero disabled switches or delegation buttons. Offline mode keeps local schedule controls enabled and adds a quiet note that Bot requests queue until back online. Loupist settings → Learning links to learning programs, names the default weekday time (06:30 in the viewer's time zone), and holds the daily learning allowance (`learning_daily_requests`, inside the background allowance; 0 turns learning runs off and says so; otherwise at least a light update's budget) and the cap of active programs (`learning_program_cap`, 1 to 50). Each saves on its own; the host's refusal shows under its field, worded from its reason and bounds.

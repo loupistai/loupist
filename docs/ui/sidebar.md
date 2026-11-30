@@ -57,7 +57,7 @@ connection service), interactive chats with a live `ask_user` request
 (`question`, until the user answers, the wait ends, or its task or session is deleted), crossed
 asset-page lines (`lineCrossed`, until the page
 is opened), unread scheduled results (flagged when a briefing found a conflict),
-and dated Journal checks due within seven days or overdue. The renderer
+and dated Journal checks due within seven days or overdue. Dismissing a due check remembers the journal, the check, and its due date, so a later refresh with a new timestamp does not bring that check back. Dismissing any other row remembers the timestamp that was on screen, so an event that arrived after that snapshot still shows. The renderer
 writes each as one sentence naming the Loupist (and the connection or check claim),
 wrapping to two lines. Each chat row
 shows one status at its end, first match: the spinner while a reply runs

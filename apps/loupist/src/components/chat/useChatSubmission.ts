@@ -670,10 +670,31 @@ export function useChatSubmission({
   };
   sendRef.current = send;
 
+  const queueBarePendingRef = useRef<(threadId: string, text: string) => void>(() => {});
+  queueBarePendingRef.current = (threadId: string, text: string) => {
+    const item = captureSubmission(text.trim(), [], null);
+    item.pins = [];
+    delete item.selectedArtifact;
+    draftSession.update((current) => ({
+      ...current,
+      queued: { ...current.queued, [threadId]: [...(current.queued[threadId] ?? []), item] },
+      holds: { ...current.holds, [threadId]: null },
+      consumeThreads: { ...current.consumeThreads, [threadId]: true },
+    }));
+  };
+
   const sentRequest = useRef<number | null>(null);
   useEffect(() => {
     if (!pendingSend || sentRequest.current === pendingSend.id) return;
-    if (activeThread?.id !== pendingSend.threadId || isRunning || !selectedModelAvailable || !workspaceAvailable) return;
+    if (activeThread?.id !== pendingSend.threadId) return;
+    if (isRunning) {
+      sentRequest.current = pendingSend.id;
+      // Keep the composer's unsent draft. The request waits in the queue until the reply and the model can take it.
+      queueBarePendingRef.current(pendingSend.threadId, pendingSend.text);
+      onPendingSendDone?.(pendingSend.id);
+      return;
+    }
+    if (!selectedModelAvailable || !workspaceAvailable) return;
     sentRequest.current = pendingSend.id;
     void sendRef.current(pendingSend.text, [], { bare: true }).finally(() => onPendingSendDone?.(pendingSend.id));
   }, [pendingSend, activeThread?.id, isRunning, selectedModelAvailable, workspaceAvailable, onPendingSendDone]);

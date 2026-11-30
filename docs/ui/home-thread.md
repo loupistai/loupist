@@ -49,8 +49,8 @@ this session finished." above "Interrupted", with Open; one whose answer was alr
 when the app quit is posted as finished with that answer. Both scheduled results and
 completed hand-offs preview the first prose paragraph as plain text, up to 280 characters,
 skipping headings, tables and lists. When the host shortens a preview or generates a
-40-character session title from the first prompt line, it ends at a whole word and
-adds an ellipsis within the limit. Text without spaces ends at a grapheme boundary. A short bold-only label can serve as the preview if no
+40-character session title from the first prompt line, after leading bundled Skill mentions, it ends at a whole word and
+adds an ellipsis within the limit. Text without spaces ends at a grapheme boundary. A file name is shortened the same way and keeps a `$` that looks like a Skill mention. A short bold-only label can serve as the preview if no
 paragraph follows it. When the preview is empty the host stores "Session ended: {title}." in the history. Bot hides that fallback and its older "Researched: {title}." wording.
 The `done` status records that the child turn ended with an answer. A child may answer
 only part of the request. "Learned n things" counts changed sections, not pages, in the
@@ -313,7 +313,7 @@ deleted. Reset what it learned covers what the Loupist learned in Lens and World
 leaves Bot memory alone; asking the Bot to forget, or Forget in the standing sheet, clears it. The user
 asks the Bot what it remembers, corrects it or tells it to forget in the
 conversation; each change from the tool shows as a "Remembered for this conversation" step.
-Bot's header opens the standing sheet, which lists every entry on the shown
+Loupist settings › Learning opens the standing sheet, which lists every entry on the shown
 path with Forget and Edit. Forget still deletes every stored copy on every
 path. Edit replaces the text and keeps the kind and the messages it rests on.
 

@@ -89,13 +89,23 @@ html[data-desktop-platform="macos"] .settings-navigation .navigation-toolbar { d
 
 /* Needs attention (E1): rows with a status dot; hidden when empty. */
 .needs-attention ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 2px; }
-.needs-attention-row { display: flex; align-items: flex-start; gap: var(--gg-space-2); width: 100%; min-width: 0; max-width: 100%; overflow: hidden; min-height: 36px; padding: var(--gg-space-2); border: 0; border-radius: var(--gg-radius-sm); background: transparent; color: var(--gg-color-text-primary); font: inherit; font-size: var(--gg-text-control); text-align: left; cursor: pointer; }
-.needs-attention-row:hover { background: var(--gg-color-bg-hover); }
+.needs-attention-item { position: relative; display: flex; align-items: flex-start; min-width: 0; border-radius: var(--gg-radius-sm); }
+.needs-attention-item:hover { background: var(--gg-color-bg-hover); }
+.needs-attention-row { display: flex; flex: 1 1 auto; align-items: flex-start; gap: var(--gg-space-2); min-width: 0; max-width: 100%; overflow: hidden; min-height: 36px; padding: var(--gg-space-2); border: 0; border-radius: var(--gg-radius-sm); background: transparent; color: var(--gg-color-text-primary); font: inherit; font-size: var(--gg-text-control); text-align: left; cursor: pointer; }
+.needs-attention-row:hover { background: transparent; }
 /* Two lines, then an ellipsis; words wrap whole rather than being cut at the row's edge. */
 .needs-attention-text { flex: 1 1 auto; min-width: 0; overflow: hidden; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; white-space: normal; overflow-wrap: break-word; line-height: var(--gg-leading-control); color: var(--gg-color-text-secondary); }
 .needs-attention-text strong { color: var(--gg-color-text-primary); font-weight: var(--gg-weight-medium); }
+.needs-attention-body { display: flex; flex: 1 1 auto; flex-direction: column; gap: 2px; min-width: 0; }
+.needs-attention-primary { overflow: hidden; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; white-space: normal; overflow-wrap: break-word; color: var(--gg-color-text-primary); font-weight: var(--gg-weight-medium); line-height: var(--gg-leading-control); }
+.needs-attention-meta { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--gg-color-text-tertiary); font-size: var(--gg-text-caption); line-height: var(--gg-leading-caption); }
+.needs-attention-dismiss { display: inline-flex; flex: none; align-items: center; justify-content: center; width: 24px; height: 24px; margin: 6px var(--gg-space-1) 0 0; padding: 0; border: 0; border-radius: var(--gg-radius-xs); background: transparent; color: var(--gg-color-text-tertiary); cursor: pointer; opacity: 0; transition: opacity var(--gg-motion-fast) var(--gg-ease-out), color var(--gg-motion-fast) var(--gg-ease-out); }
+.needs-attention-dismiss svg { width: 14px; height: 14px; }
+.needs-attention-dismiss:hover, .needs-attention-dismiss:focus-visible { background: var(--gg-color-bg-selected); color: var(--gg-color-text-primary); }
+.needs-attention-item:hover .needs-attention-dismiss, .needs-attention-item:focus-within .needs-attention-dismiss { opacity: 1; }
+@media (hover: none) { .needs-attention-dismiss { opacity: 1; } }
 .needs-attention-dot { flex: none; width: 8px; height: 8px; margin-top: 5px; border-radius: var(--gg-radius-full); background: var(--gg-color-text-tertiary); }
-.needs-attention-row:is([data-kind="approval"], [data-kind="question"], [data-kind="lineCrossed"]) .needs-attention-dot { background: var(--gg-color-accent); }
+.needs-attention-row:is([data-kind="approval"], [data-kind="question"], [data-kind="lineCrossed"], [data-kind="ask"], [data-kind="offer"]) .needs-attention-dot { background: var(--gg-color-accent); }
 /* Unread results take the info color so they never read as the "waiting on you" dot. */
 .needs-attention-row:is([data-kind="briefingConflict"], [data-kind="unreadResults"]) .needs-attention-dot { background: var(--gg-color-info); }
 .needs-attention-more { display: block; margin: var(--gg-space-1) 0 0; padding: 0 var(--gg-space-2); border: 0; background: transparent; color: var(--gg-color-text-tertiary); font: inherit; font-size: var(--gg-text-meta); text-align: left; }

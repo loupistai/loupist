@@ -105,7 +105,7 @@ type Props = {
   threads: readonly ChatThread[];
   /** A record to open in the reader, e.g. from a receipt segment. */
   initialItem?: string;
-  onOpenChat: (threadId: string) => void;
+  onOpenChat: (threadId: string, messageId?: string) => void;
   onOpenMap: () => void;
   onChanged?: () => void;
   onOpenLink: (url: string) => void | Promise<void>;
@@ -365,7 +365,7 @@ function oneSentence(text: string) {
 
 function Reader({ item, takeFocus, bridge, loupistId, usage, paused, threads, onOpenChat, onChanged, onClose, backLabel, catalog, onOpenKnowledge, onOpenPage, onAsk, onShare, onAboutShared }: {
   item?: Item; takeFocus?: boolean; bridge: LoupistBridge; loupistId: string; usage: Map<string, MemoryUsage>; paused: boolean; threads: readonly ChatThread[];
-  onOpenChat: (threadId: string) => void; onChanged: () => void; onClose: () => void; backLabel: string;
+  onOpenChat: (threadId: string, messageId?: string) => void; onChanged: () => void; onClose: () => void; backLabel: string;
   catalog: KnowledgeCatalog; onOpenKnowledge: (location: KnowledgeLocation) => void; onOpenPage: (recordId: string) => void; onAsk: (pin: KnowledgePin) => void;
   /** "Share this method" for a principle (W19.2). */
   onShare?: (recordId: string) => void; onAboutShared?: () => void;
@@ -413,7 +413,7 @@ function Reader({ item, takeFocus, bridge, loupistId, usage, paused, threads, on
     {principle.example ? <section className="memory-reader-section"><h3>{t("memoryPage.reader.example")}</h3><p>{principle.example}</p></section> : null}
     <UsedIn principle usage={usage.get(item.id)} threads={threads} onOpenChat={onOpenChat} />
     {origin ? <section className="memory-reader-section"><h3>{t("memoryPage.reader.origin")}</h3><p>{origin}</p>
-      {principle.originChatId && threads.some(thread => thread.id === principle.originChatId) ? <Button variant="link" size="sm" className="memory-origin-chat" onClick={() => onOpenChat(principle.originChatId!)}>{t("memoryPage.reader.openChat")}</Button> : null}
+      {principle.originChatId && threads.some(thread => thread.id === principle.originChatId) ? <Button variant="link" size="sm" className="memory-origin-chat" onClick={() => principle.originMessageId ? onOpenChat(principle.originChatId!, principle.originMessageId) : onOpenChat(principle.originChatId!)}>{t("memoryPage.reader.openChat")}</Button> : null}
     </section> : null}
     {error ? <p className="memory-reader-error" role="alert">{error}</p> : null}
     <div className="memory-reader-actions">

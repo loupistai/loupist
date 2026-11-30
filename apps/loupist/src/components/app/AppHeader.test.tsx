@@ -10,16 +10,12 @@ const header = (props: Partial<Parameters<typeof AppHeader>[0]> = {}) => render(
   onNavigate={vi.fn()} materials={null} workspaceOpen={false} workspacePlacement="side" onWorkspaceToggle={vi.fn()} onWorkspaceSplit={vi.fn()} {...props} /></SidebarProvider>);
 
 it("shows Bot without duplicating the Loupist name when sidebar is expanded, and shows avatar + name when collapsed", () => {
-  const opened = vi.fn();
-  window.addEventListener("loupist:open-standing", opened);
   const { rerender } = header();
   const banner = screen.getByRole("banner");
   expect(banner).toHaveTextContent("Bot");
   expect(banner).not.toHaveTextContent(MOCK_LOUPISTS[0]!.name);
   expect(banner.querySelector("h1")).toBeNull();
-  fireEvent.click(screen.getByRole("button", { name: "Standing rules" }));
-  expect(opened).toHaveBeenCalledOnce();
-  window.removeEventListener("loupist:open-standing", opened);
+  expect(screen.queryByRole("button", { name: "Standing rules" })).toBeNull();
   rerender(<SidebarProvider open={false}><AppHeader tab="chat" loupist={MOCK_LOUPISTS[0]!} running title={null}
     onNavigate={vi.fn()} materials={null} workspaceOpen={false} workspacePlacement="side" onWorkspaceToggle={vi.fn()} onWorkspaceSplit={vi.fn()} /></SidebarProvider>);
   expect(banner).toHaveTextContent(MOCK_LOUPISTS[0]!.name);

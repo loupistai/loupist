@@ -14,15 +14,38 @@ function measure(callback, html, { width = 700, height = 820, clampDocument = fa
     return { x, y, left: x, top: y, width, height, right: x + width, bottom: y + height };
   };
   window.HTMLCanvasElement.prototype.getContext = () => ({ measureText: () => ({ width: 10 }) });
-  // Last element in tree order whose box contains the point. Ancestors match first; the control wins.
-  window.document.elementFromPoint = (x, y) => {
-    let found = null;
+  const hitsAt = (x, y) => {
+    const found = [];
     for (const el of window.document.querySelectorAll("*")) {
       const r = el.getBoundingClientRect();
-      if (r.width && r.height && x >= r.x && x < r.right && y >= r.y && y < r.bottom) found = el;
+      if (r.width && r.height && x >= r.x && x < r.right && y >= r.y && y < r.bottom) found.push(el);
     }
     return found;
   };
+  // Last element in tree order whose box contains the point. Ancestors match first; the control wins.
+  window.document.elementFromPoint = (x, y) => hitsAt(x, y).at(-1) ?? null;
+  window.document.elementsFromPoint = (x, y) => hitsAt(x, y).reverse();
+  window.Range.prototype.getClientRects = function () {
+    const node = this.commonAncestorContainer;
+    const el = node?.nodeType === 1 ? node : node?.parentElement;
+    const raw = el?.getAttribute?.("data-text-rects");
+    if (!raw) return [];
+    return raw.split(";").map((part) => {
+      const [x, y, width, height] = part.split(",").map(Number);
+      return { x, y, left: x, top: y, width, height, right: x + width, bottom: y + height };
+    });
+  };
+  for (const [name, attr] of [["scrollWidth", "data-scroll-width"], ["clientWidth", "data-client-width"]]) {
+    const descriptor = Object.getOwnPropertyDescriptor(window.Element.prototype, name);
+    Object.defineProperty(window.Element.prototype, name, {
+      configurable: true,
+      get() {
+        const raw = this.getAttribute?.(attr);
+        if (raw != null && raw !== "") return Number(raw);
+        return descriptor?.get ? descriptor.get.call(this) : 0;
+      },
+    });
+  }
   try {
     return vm.runInNewContext(`(${callback})()`, {
       document: window.document, getComputedStyle: window.getComputedStyle.bind(window),
@@ -122,6 +145,121 @@ test("a narrow side sheet covers the stage while the chat stays mounted beneath 
 
 test("a docked panel still reserves the minimum readable chat width", () => {
   assert.throws(() => assertChatLayout(chatLayout({ overlay: false, panelWidth: 400, chatWidth: 300 })), /less than 420/);
+});
+
+test("composer assist popover must not be occluded and must stack above conversation dock", () => {
+  const base = {
+    ...chatLayout({ panelWidth: 0 }), panel: null,
+    composerAssist: { bounds: { x: 20, y: 400, width: 440, height: 300, right: 460, bottom: 700 }, dock: { x: 0, y: 654, width: 700, height: 44, right: 700, bottom: 698 }, shellZ: 30, dockZ: 10, paneIsolation: "isolate", overlapProbed: true, occluded: [] },
+  };
+  assert.doesNotThrow(() => assertChatLayout(base, { scenario: "composer-command-menu" }));
+  assert.throws(() => assertChatLayout({ ...base, composerAssist: { ...base.composerAssist, occluded: [{ x: 40, y: 680, hit: "DIV.conversation-dock" }] } }, { scenario: "composer-command-menu" }), /occluded/);
+  assert.throws(() => assertChatLayout({ ...base, composerAssist: { ...base.composerAssist, shellZ: null } }, { scenario: "composer-command-menu" }), /stack above conversation dock/);
+  assert.throws(() => assertChatLayout({ ...base, composerAssist: { ...base.composerAssist, paneIsolation: "auto" } }, { scenario: "composer-command-menu" }), /isolate in-pane stacking/);
+});
+
+test("deep research action buttons share a vertical center and keep blocked reasons below", () => {
+  const base = {
+    ...chatLayout({ panelWidth: 0 }), panel: null,
+    deepResearchAfter: {
+      bounds: { x: 20, y: 500, width: 600, height: 52, right: 620, bottom: 552 },
+      buttons: [
+        { x: 20, y: 500, width: 150, height: 28, right: 170, bottom: 528, centerY: 514, label: "Keep learning" },
+        { x: 178, y: 500, width: 110, height: 28, right: 288, bottom: 528, centerY: 514, label: "Open the plan" },
+      ],
+      blocked: [{ x: 20, y: 536, width: 300, height: 16, right: 320, bottom: 552 }],
+    },
+  };
+  assert.doesNotThrow(() => assertChatLayout(base, { scenario: "chat-deep-research-after" }));
+  assert.throws(() => assertChatLayout({
+    ...base,
+    deepResearchAfter: { ...base.deepResearchAfter, buttons: [base.deepResearchAfter.buttons[0], { ...base.deepResearchAfter.buttons[1], y: 504, bottom: 532, centerY: 518 }] },
+  }, { scenario: "chat-deep-research-after" }), /vertically misaligned/);
+  assert.throws(() => assertChatLayout({
+    ...base,
+    deepResearchAfter: { ...base.deepResearchAfter, blocked: [{ x: 20, y: 510, width: 300, height: 16, right: 320, bottom: 526 }] },
+  }, { scenario: "chat-deep-research-after" }), /blocked reason/);
+  assert.throws(() => assertChatLayout({
+    ...base,
+    deepResearchAfter: { ...base.deepResearchAfter, blocked: [] },
+  }, { scenario: "chat-deep-research-after" }), /blocked reason is missing/);
+});
+
+test("table inline code and citation pills stay within their cell and never overlap the next column", () => {
+  const base = {
+    ...chatLayout({ panelWidth: 0 }), panel: null,
+    tableInlines: [
+      { kind: "citation", text: "Pattern and Process Dependencies", bounds: { x: 24, right: 280, width: 256, y: 120, bottom: 160 }, textRects: [{ left: 28, right: 270, top: 124, bottom: 148 }], scrollWidth: 256, cell: { x: 20, right: 290, width: 270, y: 110, bottom: 170 }, nextCell: { x: 290, right: 640, width: 350, y: 110, bottom: 170 } },
+      { kind: "code", text: "NVDA", bounds: { x: 24, right: 70, width: 46, y: 180, bottom: 200 }, cell: { x: 20, right: 290, width: 270, y: 170, bottom: 210 }, nextCell: { x: 290, right: 640, width: 350, y: 170, bottom: 210 } },
+    ],
+  };
+  assert.doesNotThrow(() => assertChatLayout(base, { scenario: "chat-table" }));
+  assert.throws(() => assertChatLayout({
+    ...base,
+    tableInlines: [{ ...base.tableInlines[0], bounds: { x: 24, right: 410, width: 386, y: 120, bottom: 140 } }, base.tableInlines[1]],
+  }, { scenario: "chat-table" }), /overflows its cell/);
+  assert.throws(() => assertChatLayout({
+    ...base,
+    tableInlines: [{ ...base.tableInlines[0], bounds: { x: 24, right: 290, width: 266, y: 120, bottom: 140 }, nextCell: { x: 280, right: 640, width: 360, y: 110, bottom: 170 } }, base.tableInlines[1]],
+  }, { scenario: "chat-table" }), /overlaps the adjacent column/);
+  // The button border box stays 10 px inside the cell. The painted label runs 211 px past it.
+  assert.throws(() => assertChatLayout({
+    ...base,
+    tableInlines: [{
+      ...base.tableInlines[0],
+      bounds: { x: 24, right: 280, width: 256, y: 120, bottom: 160 },
+      textRects: [{ left: 24, right: 501, top: 124, bottom: 140 }],
+      scrollWidth: 477,
+    }, base.tableInlines[1]],
+  }, { scenario: "chat-table" }), /citation text overflows its cell/);
+  assert.throws(() => assertChatLayout({
+    ...base,
+    tableInlines: [{ ...base.tableInlines[0], textRects: [{ left: 28, right: 270, top: 124, bottom: 148 }], scrollWidth: 477 }, base.tableInlines[1]],
+  }, { scenario: "chat-table" }), /citation text overflows its cell/);
+});
+
+function readingPage(body, { height = 560, contentHeight = height - 64 } = {}) {
+  return `<div class="chat-workspace" data-rect="0,0,700,${height}">
+    <div class="chat-reading-pane" style="isolation:isolate" data-rect="0,0,700,${contentHeight}">
+      <div class="conversation-content" style="padding:0" data-rect="20,0,660,${contentHeight}">${body}</div>
+    </div>
+    <div class="composer-shell" style="position:relative;z-index:30" data-rect="20,${contentHeight},660,64"></div>
+  </div>`;
+}
+
+test("measured citation text rects fail when the button border box still fits the cell", () => {
+  const page = (textRects, scrollWidth) => readingPage(`<table data-streamdown="table"><tr>
+    <td data-streamdown="table-cell" data-rect="20,110,270,60">
+      <button class="loupist-citation" data-rect="24,120,256,32" data-text-rects="${textRects}" data-scroll-width="${scrollWidth}" data-client-width="256">Pattern and Process Dependencies</button>
+      <code data-streamdown="inline-code" data-rect="24,152,46,16">NVDA</code>
+    </td>
+    <td data-streamdown="table-cell" data-rect="290,110,350,60">1,204.5</td>
+  </tr></table>`);
+  const fitted = measure(measureChatLayout, page("28,124,240,16", 256), { height: 560, clampDocument: true });
+  assert.equal(fitted.tableInlines.find((item) => item.kind === "citation").bounds.right, 280);
+  assert.equal(fitted.tableInlines.find((item) => item.kind === "citation").textRects[0].right, 268);
+  assert.doesNotThrow(() => assertChatLayout(fitted, { scenario: "chat-table" }));
+  assert.throws(() => assertChatLayout(measure(measureChatLayout, page("24,124,477,16", 477), { height: 560, clampDocument: true }), { scenario: "chat-table" }), /citation text overflows its cell/);
+});
+
+test("slash popover overlap hit-test rejects the conversation dock as the top element", () => {
+  const page = (dockLast) => {
+    const menu = `<div class="composer-shell" style="position:relative;z-index:30" data-rect="20,756,660,64"><div class="composer-assist" data-rect="20,400,440,300"></div></div>`;
+    const dock = `<div class="conversation-dock" style="position:relative;z-index:10" data-rect="0,654,700,44"></div>`;
+    return `<div class="chat-workspace" data-rect="0,0,700,820">
+      <div class="chat-reading-pane" style="isolation:isolate" data-rect="0,0,700,756">
+        <div class="conversation-content" style="padding:0" data-rect="20,0,660,756"></div>
+      </div>
+      ${dockLast ? `${menu}${dock}` : `${dock}${menu}`}
+    </div>`;
+  };
+  const open = measure(measureChatLayout, page(false), { clampDocument: true });
+  assert.equal(open.composerAssist.overlapProbed, true);
+  assert.equal(open.composerAssist.occluded.length, 0);
+  assert.doesNotThrow(() => assertChatLayout(open, { scenario: "composer-command-menu" }));
+  const covered = measure(measureChatLayout, page(true), { clampDocument: true });
+  assert.ok(covered.composerAssist.occluded.some((item) => String(item.hit).includes("conversation-dock")));
+  assert.throws(() => assertChatLayout(covered, { scenario: "composer-command-menu" }), /occluded/);
 });
 
 test("a resized sidebar keeps its handle on its right edge", () => {

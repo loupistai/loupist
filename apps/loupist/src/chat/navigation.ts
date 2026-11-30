@@ -43,7 +43,9 @@ export type ChatDestination =
   | { kind: "briefing"; runId: string }
   | { kind: "settings"; section: "connections" }
   /** The Following page (what you follow, shared by every Loupist). */
-  | { kind: "following" };
+  | { kind: "following" }
+  /** Drafts a request into Bot's composer without sending. */
+  | { kind: "ask-bot"; text: string };
 
 /** The requested occurrence has left its task's Schedule history. */
 export class RunRecordRemoved extends Error {

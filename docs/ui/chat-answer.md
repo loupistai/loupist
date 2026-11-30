@@ -282,7 +282,7 @@ question at the top and does not make room; a settled chat opens at its end and 
 there while late content arrives, until the reader scrolls or a control in the thread
 takes them elsewhere (an outline heading, a receipt's or table's number to check) or
 pins something open in it (a number's popover by click, a citation card held open, a
-quote receipt); the page then stays where the reader is. One rule decides all of this
+quote receipt); a citation or prose link opened while a glide is still moving freezes the page there. The page then stays where the reader is. One rule decides all of this
 (`followRule.ts`, [scroll](#scroll)). The jump control (`ChatStatusPill`) sits in the
 thread's bottom lane, between the thread and the composer, only while the end of the
 turn is more than 12 px below the fold and the reader is not following: what is new
@@ -709,7 +709,7 @@ not repeated here: the footer's Sources (n) toggle opens the numbered list. Only
 replaced or retired, read by message id from `memory_learned`; ideas counts filed pages
 that are ideas. The principles the host delivered lead the line; Used n pages counts every
 other Lens page it delivered (methods, topics, ideas and a perspective), so no
-page is counted twice, and both open the same quoted list. A private chat, where saving is
+page is counted twice, and each segment opens its own scoped list one panel at a time. A private chat, where saving is
 off, shows no Learned part and does not ask Rust for one, and a running or failed answer
 shows no line.
 
@@ -734,4 +734,4 @@ Choosing Learned or ideas opens the card under the answer: each filed page, with
 added, replaced or retired section. Fix opens the Bot composer with the page pinned
 and "Correct this:" ahead of the cursor (the Lens pin path; it never sends). Forget
 retires that section through `memory_section_forget` and the row offers Undo. Nothing waits
-for approval. Used pages open a quoted list with Not this time and Edit.
+for approval. Used principles and pages open a compact one-row list: clicking a row opens the item beside chat in the Side Panel, while Not this time, Edit, and Archive (with Undo) live in a trailing overflow menu.

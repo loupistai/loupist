@@ -14,12 +14,25 @@ Reads, recent check evaluations and its versions in the detail. The run's
 instructions sit behind Show instructions. Arguments are label and value rows;
 `asset_ids` show the assets' names, and an id that is no longer there reads
 Removed asset. View code toggles to Hide code. The dry run lists each day the
-check would have been met, with that date and the reading it returned. In the
-detail the task is called a check and tells you when the check is met. Check
-history includes checks that started no run. Turn on, Test now, View code and
-Go back call the trigger bridge commands. The code and buttons use the full
-card width. The asset page's Price moves switch proposes the bundled
-price-band check. It runs after the user turns that version on. The row explains when a match starts a run. A trigger proposal shows the daily limit of three runs.
+check would have been met, with that date and the reading it returned. When a
+proposed check or pending update has not yet passed a dry run, the card explains
+that Test now must run first, promotes Test now to an outlined control, and shows
+a spinner and progress message while testing. In the detail the task is called a
+check, avoids duplicating Checks, Tells you, or Change beside `TriggerCard`, and
+keeps delivery settings directly underneath. Check history includes checks that
+started no run. Turn on, Test now, View code and Go back call the trigger bridge
+commands. The code and buttons use the full card width. A trigger proposal shows
+the daily limit of three runs.
+
+Task rows in Schedule surface the latest run outcome, quiet result ("Nothing to
+report"), hold reason, or latest check evaluation alongside subject chips across
+checks, scheduled research, and learning programs. Awaiting-confirmation rows
+offer inline one-click Turn on (when confirmable or dry-run approved) or Review
+(when an untested check needs a dry run first), and replacement proposals read as
+"Proposed update". In Chat, schedule, check, and learning-program proposal cards
+share a single raised card surface; proposed checks show "Waiting for your OK"
+rather than "Paused", and learning-program proposals keep Open and Ask Bot to
+change available while awaiting confirmation.
 
 When a met check's explanation finishes, its Bot card copies the answer's
 `evidence_refs` (`finish_trigger_card_in` in `chat/home.rs`, reading the run's

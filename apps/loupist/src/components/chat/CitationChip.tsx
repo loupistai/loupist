@@ -130,6 +130,7 @@ export function CitationChip({ evidence, label, title, source, to, children }: {
         onAuxClick={link.props.onAuxClick}
         onClick={(event) => {
           if (heldOpen.current) { heldOpen.current = false; return; }
+          conversation?.holdScrollPosition();
           close();
           schedule(false, 0);
           link.activate(event);

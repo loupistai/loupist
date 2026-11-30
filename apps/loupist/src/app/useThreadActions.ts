@@ -58,8 +58,9 @@ export function useThreadActions(
   );
 
   const createThreadForLoupist = useCallback(
-    async (loupistId: string, title?: string) => {
-      if (desiredLoupistIdRef.current !== loupistId) {
+    async (loupistId: string, title?: string, options?: { select?: boolean }) => {
+      const select = options?.select !== false;
+      if (select && desiredLoupistIdRef.current !== loupistId) {
         const selected = await selectLoupist(loupistId);
         if (!selected) return null;
       }
@@ -75,6 +76,8 @@ export function useThreadActions(
               thread.id !== created.id && !isEmptyChatThreadId(thread.id),
           ),
         ]);
+        // A background hand-off keeps the created thread and its draft even when the user has moved on.
+        if (!select) return created;
         if (desiredLoupistIdRef.current !== loupistId || (activeThreadEpochsRef.current[loupistId] ?? 0) !== selectionEpoch) return null;
         adoptSession(chatSessionKey(loupistId, EMPTY_CHAT_THREAD_ID), chatSessionKey(loupistId, created.id));
         setActiveThreadForLoupist(loupistId, created.id);

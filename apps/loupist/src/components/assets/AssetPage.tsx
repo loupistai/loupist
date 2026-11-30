@@ -349,16 +349,21 @@ function AssetPageContent({ bridge, loupist, target, threads, onBack, onAsk, onO
       <div className="asset-page-title">
         {/* Two lines at most; the pointer shows a longer name whole. */}
         <h1 id={titleId} title={name}>{name}</h1>
-        {page ? <p className="asset-page-meta">
-          {/* The reference fields as the host stored them; an asset known by name alone starts at its follow state. */}
-          {meta.map((item, index) => <Fragment key={index}>{index ? <span aria-hidden="true">·</span> : null}{item}</Fragment>)}
-          {meta.length ? <span aria-hidden="true">·</span> : null}
-          {page.asset.followedAtMs === null
-            ? <Button type="button" variant="ghost" size="sm" className="asset-meta-action" onClick={() => void follow()}>{t("page.follow")}</Button>
-            : <span>{t("page.watching")}</span>}
-        </p> : null}
-        {page && page.asset.followedAtMs !== null ? <Button type="button" variant="ghost" size="sm" className="asset-meta-action" aria-label={i18n.t("briefings:following.stop.label", { name })} disabled={tasks === null}
-          onClick={() => { if (learningProgramsFor(page.asset.assetId, tasks ?? []).length) setConfirmUnfollow(true); else void unfollow(false); }}>{i18n.t("briefings:following.stop.action")}</Button> : null}
+        {page ? <div className="asset-page-meta-row">
+          <p className="asset-page-meta">
+            {/* The reference fields as the host stored them; an asset known by name alone starts at its follow state. */}
+            {meta.map((item, index) => <Fragment key={index}>{index ? <span aria-hidden="true">·</span> : null}{item}</Fragment>)}
+            {meta.length ? <span aria-hidden="true">·</span> : null}
+            {page.asset.followedAtMs === null
+              ? <Button type="button" variant="ghost" size="sm" className="asset-meta-action" onClick={() => void follow()}>{t("page.follow")}</Button>
+              : <span>{t("page.watching")}</span>}
+          </p>
+          {page.asset.followedAtMs !== null ? <>
+            <span aria-hidden="true">·</span>
+            <Button type="button" variant="ghost" size="sm" className="asset-meta-action" aria-label={i18n.t("briefings:following.stop.label", { name })} disabled={tasks === null}
+              onClick={() => { if (learningProgramsFor(page.asset.assetId, tasks ?? []).length) setConfirmUnfollow(true); else void unfollow(false); }}>{i18n.t("briefings:following.stop.action")}</Button>
+          </> : null}
+        </div> : null}
       </div>
       <div className="asset-page-actions">
         {/* A disabled button takes no pointer: its wrapper carries the reason as a tooltip. */}
@@ -451,7 +456,7 @@ function AssetPageContent({ bridge, loupist, target, threads, onBack, onAsk, onO
   </div>;
 
   const ranges = points ? offeredRanges(points) : [];
-  const range = chartRange && ranges.includes(chartRange) ? chartRange : ranges.at(-1) === "1Y" ? "3M" : ranges.at(-1);
+  const range = chartRange && ranges.includes(chartRange) ? chartRange : ranges.at(-1);
   const historyPending = points === null && !seriesFailed;
   const chart = points && range && ranges.length
     ? <div className="asset-card asset-chart-card"><PriceChart points={rangePoints(points, range)} currency={currency} range={range} ranges={ranges} onRange={setChartRange} name={name} /></div>
@@ -481,8 +486,10 @@ function AssetPageContent({ bridge, loupist, target, threads, onBack, onAsk, onO
     <div className="asset-line-row">
       <NetworkIcon aria-hidden="true" />
       <span>{mapLine(page.map)}</span>
-      <Button type="button" variant="ghost" size="sm" onClick={() => onOpenMap(page.entityId ?? undefined)}>{t("assetPage.open")}</Button>
-      <Button type="button" variant="ghost" size="sm" onClick={() => void unlink()}>{t("assetPage.map.unlink")}</Button>
+      <div className="asset-line-actions">
+        <Button type="button" variant="ghost" size="sm" onClick={() => onOpenMap(page.entityId ?? undefined)}>{t("assetPage.open")}</Button>
+        <Button type="button" variant="ghost" size="sm" onClick={() => void unlink()}>{t("assetPage.map.unlink")}</Button>
+      </div>
     </div>
   </section> : null;
 
@@ -547,7 +554,7 @@ function AssetPageContent({ bridge, loupist, target, threads, onBack, onAsk, onO
         <AssetThesis bridge={bridge} loupistId={loupistId} loupistName={loupist.name} page={page} name={name} threads={threads} numbers={numbers}
           onChanged={changed} onUndo={moveId => void undo(moveId)} onOpenEvidence={openEvidence} onOpenChat={onOpenChat}
           onWorkItOut={() => onAsk(thesisPrompt)} />
-        <SinceThisRead bridge={bridge} loupistId={loupistId} page={page} name={name} onOpenMap={() => onOpenMap(page.entityId ?? undefined)} onOpenSource={onOpenSource} />
+        <SinceThisRead bridge={bridge} loupistId={loupistId} page={page} name={name} onOpenSource={onOpenSource} />
         <ReportChanges bridge={bridge} loupistId={loupistId} assetId={page.asset.assetId} onOpenSource={onOpenSource} />
         <AssetBotCard key={page.asset.assetId} bridge={bridge} loupistId={loupistId} assetId={page.asset.assetId} hasLines={page.lines.length > 0} name={name} followed={page.asset.followedAtMs !== null} />
         {mapRow}

@@ -60,17 +60,29 @@ pub(super) fn command_message(error: crate::app::CommandError) -> String {
 }
 
 pub(super) fn store_error(error: crate::store::StoreError) -> BrokerError {
+    use crate::store::StoreError;
     match error {
-        crate::store::StoreError::Sqlite(_)
-        | crate::store::StoreError::Json(_)
-        | crate::store::StoreError::PrivateStorage(_)
-        | crate::store::StoreError::Upgrade(_)
-        | crate::store::StoreError::Invalid(_)
-        | crate::store::StoreError::LockPoisoned => BrokerError::Execution(
+        StoreError::Invalid(_) => {
+            validation_refusal("request", crate::commands::INVALID_STORE_REQUEST)
+        }
+        StoreError::InvalidField { field, repair } => validation_refusal(field, repair),
+        StoreError::LearningProgramCap(_) => validation_refusal("status", error.to_string()),
+        StoreError::Sqlite(_)
+        | StoreError::Json(_)
+        | StoreError::PrivateStorage(_)
+        | StoreError::Upgrade(_)
+        | StoreError::CorruptSchedule(_)
+        | StoreError::LockPoisoned => BrokerError::Execution(
             "Local data could not be read. Do not repeat this call; tell the user it failed and that restarting Loupist may help.".into(),
         ),
         error => BrokerError::Execution(error.to_string()),
     }
+}
+
+pub(super) fn validation_refusal(field: &str, repair: impl Into<String>) -> BrokerError {
+    BrokerError::invalid(field, repair).with_reason(BrokerRefusalReason::Command(
+        CommandErrorCode::InvalidRequest,
+    ))
 }
 
 pub(super) fn knowledge_error(error: crate::knowledge::KnowledgeError) -> BrokerError {
@@ -181,7 +193,12 @@ mod tests {
                 private,
             ))),
             store_error(crate::store::StoreError::Upgrade(private.into())),
-            store_error(crate::store::StoreError::Invalid(private.into())),
+            store_error(crate::store::StoreError::Json(serde_json::Error::io(
+                std::io::Error::other(private),
+            ))),
+            store_error(crate::store::StoreError::PrivateStorage(
+                std::io::Error::other(private).into(),
+            )),
             store_error(crate::store::StoreError::Sqlite(
                 rusqlite::Error::InvalidParameterName(private.into()),
             )),
@@ -190,6 +207,27 @@ mod tests {
             assert!(error.to_string().contains("restarting Loupist"));
             assert!(error.to_string().contains("Do not repeat this call"));
             assert!(!error.to_string().contains("Try again"));
+            assert!(!crate::broker::error_body(&error)
+                .to_string()
+                .contains(private));
+        }
+        let error = store_error(crate::store::StoreError::Invalid(private.into()));
+        assert_eq!(error.trace_reason(), "invalid_request");
+        let body = crate::broker::error_body(&error);
+        assert_eq!(body["code"], "malformed_request");
+        assert_eq!(
+            body["message"],
+            "request: Check the request fields and try again."
+        );
+        for rendered in [error.to_string(), body.to_string()] {
+            for hidden in [
+                "/private/app-data",
+                "fixture-secret",
+                "Local data could not be read",
+                "restarting Loupist",
+            ] {
+                assert!(!rendered.contains(hidden), "{rendered}");
+            }
         }
         for code in [
             "internal",

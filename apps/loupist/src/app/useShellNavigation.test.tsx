@@ -2,6 +2,7 @@ import { act, renderHook } from "@testing-library/react";
 import type { KnowledgeMapNode } from "../types";
 import type { ChatSessions } from "./useChatSessions";
 import type { LoupistDirectory } from "./useLoupistDirectory";
+import { RELEASE_CHAT_COVER } from "./releaseChatCover";
 import { useShellNavigation, type ShellNavigationInput } from "./useShellNavigation";
 
 const node = { id: "node-1", recordId: "record-1" } as KnowledgeMapNode;
@@ -145,5 +146,96 @@ describe("useShellNavigation", () => {
     await act(async () => { resolveSelect(true); await pending; });
     expect(result.current.tab).toBe("following");
     expect(result.current.pendingLearningLocation).toBeUndefined();
+  });
+
+  it("closes covering layers and emits a focusable ask card target when opening an ask attention item", async () => {
+    const onAttentionChatTarget = vi.fn();
+    const { result } = renderHook(() => useShellNavigation(input({ onAttentionChatTarget })));
+
+    act(() => {
+      result.current.openAssetPage({ loupistId: "lou", assetId: "asset-1", name: "NVIDIA" });
+    });
+    expect(result.current.assetPage).not.toBeNull();
+
+    await act(async () => {
+      await result.current.openAttention({
+        kind: "ask",
+        loupistId: "lou",
+        loupistName: "Crypto",
+        chatId: "home-lou",
+        recordId: "ask-42",
+        title: "Which exchange should I use?",
+        atMs: 100,
+      });
+    });
+
+    expect(result.current.tab).toBe("chat");
+    expect(result.current.assetPage).toBeNull();
+    expect(onAttentionChatTarget).toHaveBeenCalledWith({
+      loupistId: "lou",
+      threadId: "home-lou",
+      selector: '[data-ask="ask-42"]',
+      focusInteractive: true,
+      epoch: result.current.navigationEpoch.current,
+    });
+  });
+
+  it("releases a covering workspace sheet before the ask card is focused", async () => {
+    const order: string[] = [];
+    const onCover = () => order.push("release");
+    window.addEventListener(RELEASE_CHAT_COVER, onCover);
+    const onAttentionChatTarget = vi.fn(() => order.push("target"));
+    const { result, unmount } = renderHook(() => useShellNavigation(input({ onAttentionChatTarget })));
+    await act(async () => {
+      await result.current.openAttention({
+        kind: "ask", loupistId: "lou", loupistName: "Crypto", chatId: "home-lou", recordId: "ask-42", title: "Which exchange?", atMs: 100,
+      });
+    });
+    expect(order).toEqual(["release", "target"]);
+    unmount();
+    window.removeEventListener(RELEASE_CHAT_COVER, onCover);
+  });
+
+  it("targets the waiting question card rather than a settled turn", async () => {
+    const onAttentionChatTarget = vi.fn();
+    const { result } = renderHook(() => useShellNavigation(input({ onAttentionChatTarget })));
+    await act(async () => {
+      await result.current.openAttention({
+        kind: "question", loupistId: "lou", loupistName: "Crypto", chatId: "home-lou", title: "Which period?", atMs: 100,
+      });
+    });
+    expect(onAttentionChatTarget).toHaveBeenCalledWith(expect.objectContaining({
+      selector: ".question-card[data-request-id]",
+      focusInteractive: true,
+    }));
+  });
+
+  it("targets a settings-only approval refusal when custom connections are on", async () => {
+    const onAttentionChatTarget = vi.fn();
+    const { result } = renderHook(() => useShellNavigation(input({ customConnections: true, onAttentionChatTarget })));
+    await act(async () => {
+      await result.current.openAttention({
+        kind: "approval", loupistId: "lou", loupistName: "Crypto", chatId: "home-lou", title: "Company filings", atMs: 100,
+      });
+    });
+    expect(onAttentionChatTarget).toHaveBeenCalledWith(expect.objectContaining({
+      selector: '.approval-card[data-request-id], .approval-line[data-state="settings"]',
+      focusInteractive: true,
+    }));
+  });
+
+  it("preserves pageFromChat across Following, World, and Lens, and clears it from Schedule", () => {
+    const { result } = renderHook(() => useShellNavigation(input()));
+    expect(result.current.tab).toBe("chat");
+    act(() => { result.current.setTab("following"); });
+    expect(result.current.pageFromChat).toBe(true);
+    act(() => { result.current.setTab("map"); });
+    expect(result.current.pageFromChat).toBe(true);
+    act(() => { result.current.setTab("lens"); });
+    expect(result.current.pageFromChat).toBe(true);
+    act(() => { result.current.setTab("schedule"); });
+    expect(result.current.pageFromChat).toBe(false);
+    act(() => { result.current.setTab("following"); });
+    expect(result.current.pageFromChat).toBe(false);
   });
 });

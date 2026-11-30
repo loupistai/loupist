@@ -41,7 +41,7 @@
     "notCrossed": "넘지 않음 · 최근 {{value}} ({{date}})",
     "crossed": "{{date}}에 넘음 · {{value}}",
     "crossedReason": "정한 조건을 넘었습니다: {{claim}} ({{value}}, {{date}})",
-    "empty": "알고 싶은 조건을 추가하십시오."
+    "empty": "아직 추가한 조건이 없습니다."
   },
   "noThesis": {
     "body": "{{name}}을(를) 왜 지켜보는지 아직 적지 않았습니다. 이유 몇 가지와 생각을 바꿀 조건 하나면 충분합니다.",
@@ -171,8 +171,6 @@
     "showAll": "{{formattedCount}}개 모두 보기",
     "empty": "{{date}} 이후 월드에서 바뀐 것이 없습니다.",
     "pending": "{{name}} 관련 자료 {{formattedCount}}개를 백그라운드에서 읽고 있습니다. 내용이 더 추가될 수 있습니다.",
-    "link": "변경을 보려면 {{name}}을(를) 월드 이름과 연결하십시오.",
-    "openWorld": "월드 열기",
     "loading": "변경을 불러오는 중…",
     "error": "변경을 불러오지 못했습니다.",
     "retry": "다시 시도",

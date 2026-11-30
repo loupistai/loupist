@@ -158,7 +158,7 @@ impl ScheduleInput {
             Self::Weekly { days, hour, minute, timezone } => Schedule::Weekly { days, hour, minute, timezone },
         };
         crate::scheduled_tasks::schedule::validate_schedule(&result)
-            .map_err(|error| BrokerError::invalid("schedule", error.to_string()))?;
+            .map_err(|failure| error(crate::commands::map_store(failure)))?;
         Ok(result)
     }
 }
@@ -344,6 +344,15 @@ fn decode<T: serde::de::DeserializeOwned>(params: Value) -> Result<T, BrokerErro
     serde_json::from_value(params).map_err(|_| BrokerError::Malformed)
 }
 fn error(error: crate::app::CommandError) -> BrokerError {
+    if error.code == crate::app::CommandErrorCode::InvalidRequest {
+        let field = error
+            .detail
+            .as_ref()
+            .and_then(|detail| detail.get("field"))
+            .and_then(Value::as_str)
+            .unwrap_or("request");
+        return errors::validation_refusal(field, error.message);
+    }
     if error.code == crate::app::CommandErrorCode::ProviderUnavailable {
         return BrokerError::Execution(format!(
             "{}: the scheduled task's AI account or model is not available",
@@ -2318,7 +2327,20 @@ mod tests {
         management_enabled: bool,
         thread: &str,
     ) -> (AppToolExecutor, ToolPolicy) {
-        let mut state = AppState::for_test(temp.path().join("app"));
+        fixture_with_state(
+            AppState::for_test(temp.path().join("app")),
+            temp,
+            management_enabled,
+            thread,
+        )
+    }
+
+    fn fixture_with_state(
+        mut state: AppState,
+        temp: &tempfile::TempDir,
+        management_enabled: bool,
+        thread: &str,
+    ) -> (AppToolExecutor, ToolPolicy) {
         let workspace = temp.path().join("workspace");
         std::fs::create_dir_all(&workspace).unwrap();
         seed_profile(state.store.as_ref(), &profile("loupist-a", &workspace, 1));
@@ -3892,8 +3914,12 @@ mod tests {
             .await
             .unwrap_err();
         let body = error_body(&refused);
-        assert_eq!(body["code"], "execution_failed");
-        assert_eq!(body["next"], generic_repair);
+        assert_eq!(refused.trace_reason(), "invalid_request");
+        assert_eq!(body["code"], "malformed_request");
+        assert_eq!(
+            body["message"],
+            "request: Check the request fields and try again."
+        );
         let task = executor
             .execute(
                 &policy,
@@ -4083,6 +4109,361 @@ mod tests {
             body["subjects"] = json!([{"name": "A theme with no asset"}]);
         }
         body
+    }
+
+    fn learning_bot(temp: &tempfile::TempDir) -> (AppToolExecutor, ToolPolicy) {
+        let (executor, mut policy) = fixture_with_state(
+            AppState::for_persistent_test(temp.path().join("app")),
+            temp,
+            true,
+            "home-loupist-a",
+        );
+        policy.use_memory = true;
+        policy.propose_memory_updates = true;
+        (executor, policy)
+    }
+
+    #[tokio::test]
+    async fn learning_program_save_round_trips_catalog_and_other_connection_references() {
+        use crate::custom_connections::{
+            config::{ParsedConnection, TransportConfig},
+            service as custom,
+        };
+
+        let temp = tempfile::tempdir().unwrap();
+        let (executor, policy) = learning_bot(&temp);
+        let owner = &policy.loupist_id;
+        let bundled = crate::marketplace::bundled_catalog().unwrap();
+        assert!(!bundled.entries.is_empty());
+        let custom = custom::for_state(&executor.state)
+            .unwrap()
+            .add(ParsedConnection {
+                name: "Pending fixture".into(),
+                transport: TransportConfig::Http {
+                    url: "http://127.0.0.1:1/mcp".into(),
+                },
+                secrets: Default::default(),
+            })
+            .unwrap();
+        assert!(custom.pending);
+        let configured = custom::records_for_state(&executor.state).unwrap();
+        assert!(configured.iter().any(|record| record.id == custom.id));
+        let ids: BTreeSet<_> = bundled
+            .entries
+            .iter()
+            .map(|entry| entry.id.clone())
+            .chain(configured.into_iter().map(|record| record.id))
+            .chain([
+                "vendor.feed".into(),
+                "custom.v2_data".into(),
+                "custom-0123456789abcdef0123456789abcdef".into(),
+                "vendor-feed-v2".into(),
+                "Legacy_Underscore".into(),
+                "A".repeat(256),
+            ])
+            .collect();
+
+        let mut scopes: Vec<_> = ids.iter().map(|id| json!([id])).collect();
+        scopes.extend([
+            json!(["vendor.feed", &custom.id]),
+            json!([]),
+            json!("all_enabled"),
+        ]);
+        let mut expected = BTreeMap::new();
+        for (index, connections) in scopes.into_iter().enumerate() {
+            let mut request = learning_program(true);
+            request["request_key"] = json!(format!("scope-{index}"));
+            request["scope"] = json!({"connections":connections,"web":false});
+            let saved = executor
+                .execute(&policy, ToolMethod::LearningProgramSave, request.clone())
+                .await
+                .unwrap_or_else(|error| panic!("connections {connections}: {error}"));
+            let task_id = saved["task_id"].as_str().unwrap();
+            let read = executor
+                .execute(
+                    &policy,
+                    ToolMethod::ScheduleRead,
+                    json!({"task_id":task_id}),
+                )
+                .await
+                .unwrap();
+            assert_eq!(read["receipt"]["program"]["scope"], request["scope"]);
+            let retry = executor
+                .execute(&policy, ToolMethod::LearningProgramSave, request.clone())
+                .await
+                .unwrap();
+            assert_eq!(retry["task_id"], task_id);
+            assert!(expected
+                .insert(task_id.to_owned(), request["scope"].clone())
+                .is_none());
+        }
+
+        executor.state.close_for_restart_test();
+        let reopened = AppState::for_persistent_test(temp.path().join("app"));
+        let listed = service::list(&reopened, owner).unwrap();
+        assert_eq!(listed.len(), expected.len(), "connections tested: {ids:?}");
+        for item in listed {
+            let task = reopened
+                .store
+                .scheduled_task_get(owner, &item.task.id)
+                .unwrap()
+                .unwrap();
+            assert_eq!(task.loupist_id, *owner);
+            assert_eq!(task.status, TaskStatus::Paused);
+            assert!(task.awaiting_confirmation);
+            assert_eq!(json!(task.program.unwrap().scope), expected[&task.id]);
+        }
+    }
+
+    #[tokio::test]
+    async fn learning_program_save_refuses_invalid_fields_and_accepts_a_corrected_retry() {
+        let temp = tempfile::tempdir().unwrap();
+        let (executor, policy) = learning_bot(&temp);
+        let mut request = learning_program(true);
+        let long = "a".repeat(257);
+        for id in [
+            "",
+            ".vendor",
+            "vendor.",
+            "vendor..feed",
+            "vendor feed",
+            "vendor\tfeed",
+            "vendor\0feed",
+            "vendor.한글",
+            "../fixture-secret",
+            "/private/fixture-secret",
+            "vendor\\fixture-secret",
+            &long,
+        ] {
+            request["scope"] = json!({"connections":[id],"web":false});
+            let refusal = executor
+                .execute(&policy, ToolMethod::LearningProgramSave, request.clone())
+                .await
+                .unwrap_err();
+            assert_eq!(refusal.trace_reason(), "invalid_request", "{id:?}");
+            let body = error_body(&refusal);
+            assert_eq!(body["code"], "malformed_request");
+            let message = body["message"].as_str().unwrap();
+            assert!(
+                message.starts_with("scope.connections: Use connection IDs"),
+                "{body}"
+            );
+            assert!(message.contains("256 ASCII letters"), "{body}");
+            assert!(id.is_empty() || !message.contains(id), "{body}");
+            for private in [
+                "fixture-secret",
+                "Local data could not be read",
+                "restarting Loupist",
+            ] {
+                assert!(!body.to_string().contains(private), "{body}");
+            }
+            assert!(service::list(&executor.state, &policy.loupist_id)
+                .unwrap()
+                .is_empty());
+        }
+        request["scope"] = json!({"connections":["vendor.feed"],"web":false});
+        request["schedule"]["hour"] = json!(25);
+        let refusal = executor
+            .execute(&policy, ToolMethod::LearningProgramSave, request.clone())
+            .await
+            .unwrap_err();
+        assert_eq!(refusal.trace_reason(), "invalid_request");
+        let body = error_body(&refusal);
+        assert_eq!(body["code"], "malformed_request");
+        assert!(body["message"].as_str().unwrap().starts_with("schedule: "));
+        assert!(service::list(&executor.state, &policy.loupist_id)
+            .unwrap()
+            .is_empty());
+
+        request["schedule"]["hour"] = json!(6);
+        let saved = executor
+            .execute(&policy, ToolMethod::LearningProgramSave, request)
+            .await
+            .unwrap();
+        assert_eq!(saved["awaiting_confirmation"], true);
+        assert_eq!(
+            service::list(&executor.state, &policy.loupist_id)
+                .unwrap()
+                .len(),
+            1
+        );
+    }
+
+    #[tokio::test]
+    async fn learning_program_keeps_unavailable_references_without_granting_run_access() {
+        use crate::{
+            custom_connections::{
+                config::{ParsedConnection, TransportConfig},
+                fixture::{Response, Server},
+                service as custom,
+            },
+            finance_data::openfigi::SOURCE_ID as ASSET_LOOKUP,
+            scheduled_tasks::program_edit::{self, ProgramPatch},
+        };
+
+        let temp = tempfile::tempdir().unwrap();
+        let (executor, policy) = learning_bot(&temp);
+        let owner = &policy.loupist_id;
+        let server = Server::start(|_, request| {
+            let body = request.json();
+            match body["method"].as_str().unwrap() {
+                "initialize" => Response::json(json!({"jsonrpc":"2.0","id":body["id"],"result":{"protocolVersion":crate::mcp::MCP_PROTOCOL_VERSION,"serverInfo":{"name":"fixture"},"capabilities":{"tools":{}}}})),
+                "notifications/initialized" => Response::status(202),
+                "tools/list" => Response::json(json!({"jsonrpc":"2.0","id":body["id"],"result":{"tools":[]}})),
+                _ => Response::status(400),
+            }
+        }).await;
+        let manager = custom::for_state(&executor.state).unwrap();
+        let custom_id = manager
+            .add(ParsedConnection {
+                name: "Fixture service".into(),
+                transport: TransportConfig::Http {
+                    url: format!("{}/mcp", server.url),
+                },
+                secrets: Default::default(),
+            })
+            .unwrap()
+            .id;
+        let confirmed = manager
+            .for_connection(&custom_id)
+            .unwrap()
+            .confirm_for_loupist(&custom_id, Some(owner))
+            .await
+            .unwrap();
+        assert!(
+            !confirmed.pending && confirmed.enabled,
+            "{:#?}",
+            confirmed.last_error
+        );
+
+        // A profile may still hold a binding for an entry from an older catalog.
+        let retired = "fixture.retired-connector";
+        executor
+            .state
+            .store
+            .save_loupist_capability(&crate::domain::LoupistCapabilityBinding {
+                loupist_id: owner.clone(),
+                entry_id: retired.into(),
+                enabled: true,
+                granted_permissions: vec!["execute".into()],
+                config: BTreeMap::new(),
+                updated_at_ms: now_ms(),
+            })
+            .unwrap();
+        let mut request = learning_program(true);
+        let scope = json!({"connections":[&custom_id, retired, ASSET_LOOKUP],"web":false});
+        request["scope"] = scope.clone();
+        let saved = executor
+            .execute(&policy, ToolMethod::LearningProgramSave, request)
+            .await
+            .unwrap();
+        let task = approve(&executor, &saved);
+        let read = service::get(&executor.state, owner, &task.id).unwrap();
+        assert_eq!(json!(read.program.as_ref().unwrap().scope), scope);
+        let capture = |state: &AppState, task: &Task| {
+            let mut authority =
+                crate::commands::capture_chat_connector_authority(state, owner).unwrap();
+            authority.restrict_to_learning_scope(task.program.as_ref().unwrap());
+            authority.capability_ids
+        };
+        assert_eq!(
+            capture(&executor.state, &read),
+            [custom_id.as_str(), ASSET_LOOKUP]
+        );
+
+        let mut connection = manager.for_connection(&custom_id).unwrap();
+        connection.set_enabled(&custom_id, owner, false).unwrap();
+        assert_eq!(capture(&executor.state, &read), [ASSET_LOOKUP]);
+        connection.remove(&custom_id).await.unwrap();
+        drop(connection);
+        manager.forget(&custom_id);
+        drop(manager);
+        assert!(custom::records_for_state(&executor.state)
+            .unwrap()
+            .is_empty());
+        executor.state.close_for_restart_test();
+
+        let reopened = AppState::for_persistent_test(temp.path().join("app"));
+        let listed = service::list(&reopened, owner).unwrap();
+        assert_eq!(listed.len(), 1);
+        let read = service::get(&reopened, owner, &task.id).unwrap();
+        assert_eq!(read.revision, task.revision);
+        assert_eq!(read.status, TaskStatus::Active);
+        assert_eq!(json!(listed[0].task.program.as_ref().unwrap().scope), scope);
+        let edited = program_edit::update(
+            &reopened,
+            owner,
+            &task.id,
+            read.revision,
+            ProgramPatch {
+                title: Some("Updated research brief".into()),
+                ..ProgramPatch::default()
+            },
+        )
+        .unwrap();
+        assert_eq!(edited.revision, read.revision + 1);
+        assert_eq!(edited.status, TaskStatus::Active);
+        assert_eq!(json!(edited.program.as_ref().unwrap().scope), scope);
+        let (claim, ()) = reopened
+            .store
+            .scheduled_task_claim_with(owner, &task.id, now_ms(), true, |_| Ok(()))
+            .unwrap()
+            .unwrap();
+        assert_eq!(json!(claim.task.program.as_ref().unwrap().scope), scope);
+        assert_eq!(capture(&reopened, &claim.task), [ASSET_LOOKUP]);
+
+        let select = |ids| ProgramPatch {
+            sources: Some(LearningScope {
+                connections: crate::scheduled_tasks::types::LearningConnections::Selected(ids),
+                web: false,
+            }),
+            ..ProgramPatch::default()
+        };
+        let current = service::get(&reopened, owner, &task.id).unwrap();
+        let unavailable = program_edit::update(
+            &reopened,
+            owner,
+            &task.id,
+            current.revision,
+            select(vec![custom_id.clone(), retired.into()]),
+        )
+        .unwrap();
+        let allowed = capture(&reopened, &unavailable);
+        assert!(allowed.is_empty());
+        let run = AppToolExecutor::for_host(&reopened, owner, allowed.into_iter().collect());
+        let refused = run
+            .mcp_connect(json!({"server_id":custom_id}))
+            .await
+            .unwrap_err();
+        let body = error_body(&refused);
+        assert_eq!(body["code"], "method_denied");
+        assert!(body["message"]
+            .as_str()
+            .unwrap()
+            .contains("Use another tool or name the gap"));
+
+        let cleared = program_edit::update(
+            &reopened,
+            owner,
+            &task.id,
+            unavailable.revision,
+            select(vec![]),
+        )
+        .unwrap();
+        let refused = program_edit::update(
+            &reopened,
+            owner,
+            &task.id,
+            cleared.revision,
+            select(vec![custom_id, retired.into()]),
+        )
+        .unwrap_err();
+        assert_eq!(refused.code, "invalid_request");
+        assert_eq!(refused.detail.unwrap()["field"], "sources");
+        assert_eq!(
+            service::get(&reopened, owner, &task.id).unwrap().revision,
+            cleared.revision
+        );
     }
 
     #[tokio::test]

@@ -4,6 +4,8 @@ import { useLoupistVisit } from "../../app/loupistVisit";
 import { MockLoupistBridge } from "../../bridge/mockBridge";
 import { MOCK_LOUPISTS } from "../../bridge/mock/fixtures";
 import type { ScheduleReceipt } from "../../types";
+import { NeedsAttention } from "../app/NeedsAttention";
+import { SidebarProvider } from "../ui/sidebar";
 import { BotScheduleTasks, useBotScheduleTasks } from "./BotScheduleTasks";
 import { BotNeedsYou } from "./BotNeedsYou";
 import { ChatExecutionProvider } from "./ChatExecutionContext";
@@ -132,6 +134,35 @@ it("restores a declined Bot proposal during the visit and removes it if still de
   rerender(<Bot present={false} />);
   await waitFor(() => expect(screen.queryByRole("button", { name: "Undo" })).not.toBeInTheDocument());
   expect(await bridge.scheduledTaskGet({ loupist_id: loupistId, task_id: task.id })).toBeNull();
+});
+
+it("shows a restored proposal in Needs attention after Undo", async () => {
+  const user = userEvent.setup();
+  const { bridge, task, receipt } = await proposed();
+  const item = { kind: "proposal" as const, recordId: task.id, loupistId, loupistName: "Research", title: task.title, atMs: 0 };
+  const scoping = { bridge, loupistId, threadId: "bot", surface: "bot" as const, theme: "light" as const, active: true };
+  const closeVisit = (loupist_id: string, visit: number) => { void bridge.scheduledProposalVisitEnd({ loupist_id, visit }); };
+  function Bot() {
+    useLoupistVisit(loupistId, true, closeVisit);
+    const tasks = useBotScheduleTasks(bridge, loupistId, "bot");
+    return <SidebarProvider>
+      <NeedsAttention items={[item]} onOpen={vi.fn()} />
+      <BotNeedsYou items={[item]} bridge={bridge} loupistId={loupistId} onOpen={vi.fn()} onAsk={vi.fn()} />
+      <ChatExecutionProvider value={scoping}>
+        <BotScheduleTasks.Provider value={tasks}><MessageSchedules receipts={[receipt]} /></BotScheduleTasks.Provider>
+      </ChatExecutionProvider>
+    </SidebarProvider>;
+  }
+  render(<Bot />);
+  const attention = "Turn on Compare inventory days?";
+  expect(await screen.findAllByText(attention)).toHaveLength(2);
+  const card = await screen.findByRole("article", { name: "Scheduled task: Compare inventory days" });
+  await user.click(within(card).getByRole("button", { name: "Not now" }));
+  expect(await within(card).findByRole("button", { name: "Undo" })).toBeVisible();
+  await waitFor(() => expect(screen.queryByText(attention)).not.toBeInTheDocument());
+  await user.click(within(card).getByRole("button", { name: "Undo" }));
+  expect(await within(card).findByRole("button", { name: "Turn on" })).toBeVisible();
+  await waitFor(() => expect(screen.getAllByText(attention)).toHaveLength(2));
 });
 
 it("labels a hand-off receipt by the conversation's surface, not its id", () => {
@@ -276,4 +307,65 @@ it("keeps the plain kicker for a preset this build does not know, never its id",
   const card = await screen.findByRole("article", { name: "Scheduled task: Harbor each weekday" });
   expect(within(card).getByText("Learning program")).toBeVisible();
   expect(card).not.toHaveTextContent("weather-patterns");
+});
+
+it("labels a proposed TriggerCard in Bot as Waiting for your OK instead of Paused", async () => {
+  const bridge = new MockLoupistBridge({ delay_ms: 0 });
+  const task = await bridge.proposeScheduledTask({
+    loupist_id: loupistId, title: "Price moves", prompt: "Explain the move.", schedule: weekly,
+    target: { kind: "new_chat" }, model_profile_id: "model", thinking_level: "medium", run_options: {}, use_memory: true, update_memory: false, status: "active",
+  });
+  const proposedTrigger = {
+    script: { name: "price-band", version: 1, sha256: "ab".repeat(32) },
+    summary: "Prices outside 5% band", tools: [], args: {}, state: "proposed", script_state: {},
+    evaluations: [], counters: { today: { day: "2026-11-24", evaluations: 0, reads: 0, met: 0 }, recent: [], agent_runs_today: 0, error_streak: 0, no_data_streak: 0, backoff_ms: 0, reads_blocked: false },
+    approved_versions: [], stale_after_days: 5, reads_per_check: 0,
+  };
+  const saved = { ...task, status: "paused" as const, awaiting_confirmation: true, trigger: proposedTrigger };
+  bridge.installScheduledTask(saved as never);
+  const receipt: ScheduleReceipt = {
+    task_id: task.id, title: task.title, revision: task.revision, action: "created", status: "paused",
+    schedule: weekly, target: { kind: "new_chat" }, next_run_at_ms: null, use_memory: true, update_memory: false,
+    awaiting_confirmation: true, trigger: proposedTrigger as never,
+  };
+  render(<ChatExecutionProvider value={{ bridge, loupistId, threadId: "bot", surface: "bot", theme: "light", active: true }}>
+    <BotScheduleTasks.Provider value={{ tasks: new Map([[task.id, saved as never]]), refresh: vi.fn() }}>
+      <MessageSchedules receipts={[receipt]} />
+    </BotScheduleTasks.Provider>
+  </ChatExecutionProvider>);
+  const card = await screen.findByRole("article", { name: "Scheduled task: Price moves" });
+  expect(within(card).getByText("Waiting for your OK")).toBeVisible();
+  expect(within(card).queryByText("Paused")).toBeNull();
+});
+
+it("offers Open and Ask Bot to change on an awaiting learning program card and settles NeedsAttention", async () => {
+  const user = userEvent.setup();
+  const bridge = new MockLoupistBridge({ delay_ms: 0 });
+  const saved = learningTask({ id: "learn-settle", title: "Semiconductors weekly" });
+  bridge.installScheduledTask(saved as never);
+  const open = vi.fn(async () => undefined);
+  const onChangeDraft = vi.fn();
+  const onChanged = vi.fn();
+  const item = { kind: "proposal" as const, recordId: "learn-settle", loupistId, loupistName: "Research", title: "Semiconductors weekly", atMs: 0 };
+  const { SidebarProvider } = await import("../ui/sidebar");
+  const { NeedsAttention } = await import("../app/NeedsAttention");
+  render(<SidebarProvider>
+    <NeedsAttention items={[item]} onOpen={vi.fn()} />
+    <OpenProvider open={open}>
+      <ChatExecutionProvider value={{ bridge, loupistId, threadId: "bot", surface: "bot", theme: "light", active: true }}>
+        <BotScheduleTasks.Provider value={{ tasks: new Map([[saved.id, saved as never]]), refresh: onChanged }}>
+          <MessageSchedules receipts={[learningReceipt(saved)]} onChangeDraft={onChangeDraft} />
+        </BotScheduleTasks.Provider>
+      </ChatExecutionProvider>
+    </OpenProvider>
+  </SidebarProvider>);
+  const card = await screen.findByRole("article", { name: "Scheduled task: Semiconductors weekly" });
+  expect(await screen.findByText("Turn on Semiconductors weekly?")).toBeVisible();
+  await user.click(within(card).getByRole("button", { name: "Open" }));
+  expect(open).toHaveBeenCalledWith({ kind: "schedule", taskId: "learn-settle" });
+  await user.click(within(card).getByRole("button", { name: "Ask Bot to change" }));
+  expect(onChangeDraft).toHaveBeenCalledWith("Change my scheduled task “Semiconductors weekly”: ");
+  await user.click(within(card).getByRole("button", { name: "Turn on" }));
+  await waitFor(() => expect(screen.queryByText("Turn on Semiconductors weekly?")).not.toBeInTheDocument());
+  expect(onChanged).toHaveBeenCalled();
 });

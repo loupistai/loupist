@@ -9,8 +9,8 @@ const saved = (kind: "Source" | "principle", recordId: string) => ({ kind, recor
 const empty: ChatReceiptData = { names: 0, relationships: 0, thesisMoves: [], unsavedTheses: [], skippedKinds: [], setup: [], mapHighlightIds: new Set(), usedPrinciples: [], usedMethods: [], usedPages: [], learned: null, saved: [], numbersToCheck: 0, empty: true };
 const panels = { learnedListId: "learned", learnedExpanded: false, onToggleLearned: vi.fn() };
 
-function renderReceipt(receipt: Partial<ChatReceiptData>, showNothingNew = false) {
-  const handlers = { onShowOnMap: vi.fn(), onToggleUsed: vi.fn(), usedListId: "used", usedExpanded: false, onSaved: vi.fn(), ...panels, onToggleLearned: vi.fn() };
+function renderReceipt(receipt: Partial<ChatReceiptData>, showNothingNew = false, usedScope: "principles" | "pages" | null = null) {
+  const handlers = { onShowOnMap: vi.fn(), onToggleUsed: vi.fn(), usedListId: "used", usedScope, onSaved: vi.fn(), ...panels, onToggleLearned: vi.fn() };
   render(<ChatReceipt receipt={{ ...empty, ...receipt, empty: false }} showNothingNew={showNothingNew} listId="list" listExpanded={false} {...handlers} />);
   return handlers;
 }
@@ -32,37 +32,39 @@ it("lists what the answer learned, put in World and used in a fixed order, each 
   const used = within(receipt).getByRole("button", { name: "Used 2 pages" });
   expect(used).toHaveAttribute("aria-expanded", "false");
   await user.click(used);
-  expect(handlers.onToggleUsed).toHaveBeenCalled();
+  expect(handlers.onToggleUsed).toHaveBeenCalledWith("pages");
   await user.click(within(receipt).getByRole("button", { name: "Learned 3 things" }));
   await user.click(within(receipt).getByRole("button", { name: "1 idea" }));
   expect(handlers.onToggleLearned).toHaveBeenCalledTimes(2);
 });
 
-it("leads with the principles the answer used and opens them with the used list", async () => {
+it("leads with the principles the answer used and opens them with the principles scope", async () => {
   const principle = { recordId: "p", title: "Cash before profit" };
   const handlers = renderReceipt({ usedPrinciples: [principle], usedPages: [{ ...principle, kind: "principle" }], saved: [{ kind: "Source", items: [saved("Source", "s")] }] });
   const receipt = screen.getByRole("navigation", { name: "What this answer used and saved" });
   expect(receipt).toHaveTextContent(/^·Read your principle·Saved 1 source$/);
   await userEvent.setup().click(within(receipt).getByRole("button", { name: "Read your principle" }));
-  expect(handlers.onToggleUsed).toHaveBeenCalled();
+  expect(handlers.onToggleUsed).toHaveBeenCalledWith("principles");
 });
 
-it("counts the pages beside the principles once: a perspective with a principle is one more page", () => {
+it("counts the pages beside the principles once and scopes aria-expanded to the active toggle", () => {
   const principle = { recordId: "p", title: "Cash before profit" };
-  renderReceipt({ usedPrinciples: [principle], usedPages: [{ ...principle, kind: "principle" }, { recordId: "o", title: "Evidence before conviction", kind: "perspective" }] });
+  renderReceipt({ usedPrinciples: [principle], usedPages: [{ ...principle, kind: "principle" }, { recordId: "o", title: "Evidence before conviction", kind: "perspective" }] }, false, "principles");
   const receipt = screen.getByRole("navigation", { name: "What this answer used and saved" });
   expect(receipt).toHaveTextContent(/^·Read your principle·Used 1 page$/);
+  expect(within(receipt).getByRole("button", { name: "Read your principle" })).toHaveAttribute("aria-expanded", "true");
+  expect(within(receipt).getByRole("button", { name: "Used 1 page" })).toHaveAttribute("aria-expanded", "false");
 });
 
 it("says nothing new was saved only when the turn could save", () => {
-  const { rerender } = render(<ChatReceipt receipt={empty} showNothingNew listId="list" listExpanded={false} usedListId="used" usedExpanded={false} onToggleUsed={vi.fn()} onSaved={vi.fn()} {...panels} />);
+  const { rerender } = render(<ChatReceipt receipt={empty} showNothingNew listId="list" listExpanded={false} usedListId="used" usedScope={null} onToggleUsed={vi.fn()} onSaved={vi.fn()} {...panels} />);
   expect(screen.getByRole("navigation", { name: "What this answer used and saved" })).toHaveTextContent("Nothing new saved");
-  rerender(<ChatReceipt receipt={empty} showNothingNew={false} listId="list" listExpanded={false} usedListId="used" usedExpanded={false} onToggleUsed={vi.fn()} onSaved={vi.fn()} {...panels} />);
+  rerender(<ChatReceipt receipt={empty} showNothingNew={false} listId="list" listExpanded={false} usedListId="used" usedScope={null} onToggleUsed={vi.fn()} onSaved={vi.fn()} {...panels} />);
   expect(screen.queryByRole("navigation")).toBeNull();
 });
 
 it("keeps map growth as plain text where no map is available", () => {
-  render(<ChatReceipt receipt={{ ...empty, names: 2, empty: false }} showNothingNew={false} listId="list" listExpanded={false} usedListId="used" usedExpanded={false} onToggleUsed={vi.fn()} onSaved={vi.fn()} {...panels} />);
+  render(<ChatReceipt receipt={{ ...empty, names: 2, empty: false }} showNothingNew={false} listId="list" listExpanded={false} usedListId="used" usedScope={null} onToggleUsed={vi.fn()} onSaved={vi.fn()} {...panels} />);
   expect(screen.queryByRole("button")).toBeNull();
   expect(screen.getByRole("navigation")).toHaveTextContent("·2 names added to World");
 });
@@ -73,7 +75,7 @@ it("explains why the assessment the answer claimed to change wasn't saved, in bo
     unsaved_theses: [{ assetId: "ast_0123456789abcdef", name: "Hanul Precision", reason: "thesis_after_undo" }] } as unknown as import("../../types").ChatMessage;
   const receipt = chatReceipt(message);
   expect(receipt.empty).toBe(false);
-  render(<ChatReceipt receipt={receipt} showNothingNew={false} listId="list" listExpanded={false} usedListId="used" usedExpanded={false} onToggleUsed={vi.fn()} onSaved={vi.fn()} {...panels} />);
+  render(<ChatReceipt receipt={receipt} showNothingNew={false} listId="list" listExpanded={false} usedListId="used" usedScope={null} onToggleUsed={vi.fn()} onSaved={vi.fn()} {...panels} />);
   const line = screen.getByRole("navigation", { name: "What this answer used and saved" });
   expect(line).toHaveTextContent("Hanul Precision: The new assessment wasn't saved because the asset page changed during this reply.");
   expect(within(line).queryByRole("button")).not.toBeInTheDocument();
@@ -90,7 +92,7 @@ it("says a kind the answer asked for was not added when World gained that name f
     memory_update: { status: "no_change", commitId: null, changes: [], skippedKinds: [{ name: "ProcessStep", label: "Process step", labelKo: "공정 단계" }] } } as unknown as import("../../types").ChatMessage;
   const receipt = chatReceipt(message);
   expect(receipt.empty).toBe(false);
-  render(<ChatReceipt receipt={receipt} showNothingNew listId="list" listExpanded={false} usedListId="used" usedExpanded={false} onToggleUsed={vi.fn()} onSaved={vi.fn()} {...panels} />);
+  render(<ChatReceipt receipt={receipt} showNothingNew listId="list" listExpanded={false} usedListId="used" usedScope={null} onToggleUsed={vi.fn()} onSaved={vi.fn()} {...panels} />);
   expect(screen.getByRole("navigation", { name: "What this answer used and saved" })).toHaveTextContent("Process step: not added to World");
 });
 
@@ -100,7 +102,7 @@ it("reports a skipped Journal save beside the completed setup", () => {
       skippedKinds: [{ name: "journal_save", label: "Journal" }],
       setup: [{ change: "followed", symbol: "STAY" }] } } as unknown as import("../../types").ChatMessage;
   const receipt = chatReceipt(message);
-  render(<ChatReceipt receipt={receipt} showNothingNew listId="list" listExpanded={false} usedListId="used" usedExpanded={false} onToggleUsed={vi.fn()} onSaved={vi.fn()} {...panels} />);
+  render(<ChatReceipt receipt={receipt} showNothingNew listId="list" listExpanded={false} usedListId="used" usedScope={null} onToggleUsed={vi.fn()} onSaved={vi.fn()} {...panels} />);
   const line = screen.getByRole("navigation", { name: "What this answer used and saved" });
   expect(line).toHaveTextContent("Following STAY");
   expect(line).toHaveTextContent("Journal entry not saved");
@@ -114,7 +116,7 @@ it("names saved price reads and lists any the host could not keep", () => {
       setup: [{ change: "followed", symbol: "990184", name: "Noeul Paper" }],
     },
   } satisfies import("../../types").ChatMessage;
-  render(<ChatReceipt receipt={chatReceipt(message)} showNothingNew listId="list" listExpanded={false} usedListId="used" usedExpanded={false} onToggleUsed={vi.fn()} onSaved={vi.fn()} {...panels} message={message} />);
+  render(<ChatReceipt receipt={chatReceipt(message)} showNothingNew listId="list" listExpanded={false} usedListId="used" usedScope={null} onToggleUsed={vi.fn()} onSaved={vi.fn()} {...panels} message={message} />);
   const receipt = screen.getByRole("navigation", { name: "What this answer used and saved" });
   expect(receipt).toHaveTextContent("Following Noeul Paper");
   expect(receipt).toHaveTextContent("Saved the price read · Noeul Paper");
@@ -134,7 +136,7 @@ it("says what a setup reply now follows, its new focus and what World now also t
   const receipt = chatReceipt(message);
   expect(receipt.empty).toBe(false);
   expect(chatReceipt(message, undefined, { saveOff: true }).setup).toEqual([]);
-  render(<ChatReceipt receipt={receipt} showNothingNew listId="list" listExpanded={false} usedListId="used" usedExpanded={false} onToggleUsed={vi.fn()} onSaved={vi.fn()} {...panels} />);
+  render(<ChatReceipt receipt={receipt} showNothingNew listId="list" listExpanded={false} usedListId="used" usedScope={null} onToggleUsed={vi.fn()} onSaved={vi.fn()} {...panels} />);
   const line = screen.getByRole("navigation", { name: "What this answer used and saved" });
   expect(line).toHaveTextContent("·Following Nvidia·Following 000660·Stopped following AAPL·Focus updated·The World now also tracks Process node, Fab");
   expect(line).not.toHaveTextContent("Nothing new saved");
@@ -150,7 +152,7 @@ it("names a moved read after the relationships and opens the asset page at its h
   const onOpenThesis = vi.fn();
   const move = { assetId: "ast_0123456789abcdef", name: "Hanul Precision", verdict: "weakening" as const };
   render(<ChatReceipt receipt={{ ...empty, relationships: 1, thesisMoves: [move], empty: false }} showNothingNew={false} listId="list" listExpanded={false}
-    usedListId="used" usedExpanded={false} onToggleUsed={vi.fn()} onSaved={vi.fn()} {...panels} onOpenThesis={onOpenThesis} />);
+    usedListId="used" usedScope={null} onToggleUsed={vi.fn()} onSaved={vi.fn()} {...panels} onOpenThesis={onOpenThesis} />);
   const receipt = screen.getByRole("navigation", { name: "What this answer used and saved" });
   expect(receipt).toHaveTextContent("1 relationship updated·Hanul Precision: Weakening");
   await userEvent.setup().click(within(receipt).getByRole("button", { name: "Hanul Precision: Weakening" }));

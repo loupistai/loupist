@@ -17,6 +17,10 @@ const BUNDLED_SKILLS: BundledSkill[] = (Object.keys(englishSettings.bundledSkill
 export const AGENT_SKILLS: ReadonlyArray<BundledSkill> = BUNDLED_SKILLS.filter((skill) => !skill.fixed);
 export const FIXED_AGENT_SKILLS: ReadonlyArray<BundledSkill> = BUNDLED_SKILLS.filter((skill) => skill.fixed);
 
+export function bundledSkillById(id: string): BundledSkill | undefined {
+  return BUNDLED_SKILLS.find((skill) => skill.id === id);
+}
+
 /** Tools for making and installing Skills: both Skills lists keep them last, under "Advanced". */
 export const SKILL_TOOLING_IDS: ReadonlySet<string> = new Set(["skill-creator"]);
 

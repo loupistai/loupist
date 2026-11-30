@@ -27,6 +27,8 @@
 }
 .chat-reading-pane {
   position: relative;
+  /* Scope in-pane layers (such as `.composer-shell`) here across both WebKit and Chromium. */
+  isolation: isolate;
   display: flex;
   flex: 1 1 0;
   flex-direction: column;
@@ -361,6 +363,13 @@ svg foreignObject .katex:has(> math) {
   color: var(--gg-color-text-secondary);
 }
 
+[data-streamdown="inline-code"] {
+  white-space: normal;
+  overflow-wrap: break-word;
+  box-decoration-break: clone;
+  -webkit-box-decoration-break: clone;
+}
+
 .message.assistant .message-content [data-streamdown="inline-code"] {
   padding: 0.12em 0.32em;
   border: 1px solid var(--gg-color-border-subtle);
@@ -428,6 +437,11 @@ svg foreignObject .katex:has(> math) {
   border-bottom: 1px solid var(--gg-color-border-subtle);
   text-align: left;
   vertical-align: top;
+}
+
+/* Long inline code, citation pills, or URLs wrap inside the 36ch cell instead of spilling into the next column. */
+[data-streamdown="table-cell"] {
+  overflow-wrap: break-word;
 }
 
 /* Ruled rows like the grid card: no cell boxes, no filled header (chat design change 10). */

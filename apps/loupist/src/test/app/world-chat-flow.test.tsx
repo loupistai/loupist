@@ -179,7 +179,7 @@ describe("World and Lens in the single Chat flow", () => {
     await discussLens(user);
     const first = (composer() as HTMLTextAreaElement).value;
     expect(first).toContain("Keep this research question.");
-    expect(first).toContain("Discuss this Lens:");
+    expect(first).not.toContain("Discuss this Lens:");
     expect(document.querySelector('.composer-prompt-highlight [data-inline-reference="lens"]')).toHaveTextContent("Compare independent accounts");
     await discussLens(user);
     expect(composer()).toHaveValue(first);

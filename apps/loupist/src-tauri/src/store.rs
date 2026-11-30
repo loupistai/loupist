@@ -70,6 +70,15 @@ pub enum StoreError {
     Json(#[from] serde_json::Error),
     #[error("invalid object: {0}")]
     Invalid(String),
+    #[error("{field}: {repair}")]
+    InvalidField {
+        field: &'static str,
+        repair: &'static str,
+    },
+    #[error("up to {0} learning programs can be active in this Loupist")]
+    LearningProgramCap(u32),
+    #[error("stored schedule is invalid: {0}")]
+    CorruptSchedule(&'static str),
     /// A newer Loupist wrote this database; it is refused and left untouched.
     #[error("this data was written by a newer version of Loupist")]
     NewerVersion,

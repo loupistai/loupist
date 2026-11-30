@@ -37,8 +37,16 @@ request that still lacks a terminal reply. This happens during startup for
 available folders and when an unavailable folder is opened again. The
 transcript gets one stopped reply and keeps the request and accepted guidance.
 An untitled session takes the title that request would have given it on
-completion (its first line shortened to 40 characters, or its first file's name),
-without a model call. A reply the user stops, or that fails, does the same when it
+completion (its first line, after leading bundled Skill mentions such as
+`$deep-research`, `$world`, `$learning` or `$triggers`, shortened to 40 characters,
+or its first file's name), without a model call. Mention stripping applies only to
+message text, so a `$` in a file name stays while the name is still shortened.
+A dollar amount or a ticker is left as written. A request
+that is only those mentions leaves the stored title empty, and the session list
+shows the Skill's name when it has one. A title stored as only the mention that
+opened that request is shown the same way, from the question when the request has
+one. A rename to a mention is kept when the opening request did not itself start
+with that mention. A reply the user stops, or that fails, does the same when it
 settles (`ChatSession::title_unfinished_reply`, sent to the renderer as a `title`
 event, applied after Stop too). Such a title is provisional (`titleProvisional`): the
 next finished reply titles the session as it would an untitled one, and a rename
@@ -52,6 +60,8 @@ answer and interrupted-save receipt.
 
 Brokered reads become usable evidence only after client acknowledgment. The
 turn-local `result_ref` records payload and provenance; it expires with the turn.
+The turn can retain up to 256 result references. Pending and acknowledged results
+share that count and a 32 MiB registry budget.
 Persisted `ChatEvidenceRef` snapshots remain inspectable even when Memory is off
 or a reply fails. A read receipt proves delivery, not truth. Native file calls and
 `run_python` produce Chat activity. Python results can also be cited, and Python
@@ -107,8 +117,9 @@ write only host-granted workspace subfolders, `outputs/` and this run's scratch.
 (`apps/loupist/scripts/stage_workspace_tools.py`). Rust supplies a bounded manifest
 of individually authorized entries. `ls` and `find` display/filter that list;
 `grep` passes identity-checked file descriptors to `rg` as stdin, so the engine
-cannot traverse private subtrees. Rust reads only admitted local `.gitignore` and
-`.ignore` files; host git config and `.git/info/exclude` are never consulted.
+cannot traverse private subtrees. A missing search target returns a not-found
+message. Rust reads only admitted local `.gitignore` and `.ignore` files; host
+git config and `.git/info/exclude` are never consulted.
 Sidecar checks fail if `rg` is missing, linked or altered.
 
 `run_python` does not use a shell PATH. The worker receives no host environment.

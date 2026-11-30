@@ -1,7 +1,7 @@
 import userEvent from "@testing-library/user-event";
 import { render, screen, within } from "@testing-library/react";
 import type { ChartDataset, ChatArtifactView } from "../../types";
-import { ArtifactContent } from "./ArtifactContent";
+import { ArtifactContent, ArtifactStatus } from "./ArtifactContent";
 
 vi.mock("./ArtifactChart", () => ({
   default: () => <div>financial-engine</div>,
@@ -95,6 +95,20 @@ it("does not offer Open in side panel on the panel's chart", () => {
   render(<ArtifactContent view={chartView} theme="light" />);
   expect(screen.getByText("financial-engine")).toBeVisible();
   expect(screen.queryByRole("button", { name: "Open in side panel" })).toBeNull();
+});
+
+it("omits the duplicate title in ArtifactStatus for markdown reports while keeping it for charts", () => {
+  const markdownView: ChatArtifactView = {
+    artifact: { ...chartView.artifact, kind: "markdown", title: "Quarterly Margin Report" },
+    revision: { ...chartView.revision, payload: { kind: "markdown", schema: "loupist-markdown/1", markdown: "# Quarterly Margin Report\n\nBody." } },
+    chart_dataset: null,
+  };
+  const { rerender } = render(<ArtifactStatus view={markdownView} version={<span>Version 1</span>} />);
+  expect(screen.queryByText("Quarterly Margin Report")).toBeNull();
+  expect(screen.getByText("Document")).toBeVisible();
+
+  rerender(<ArtifactStatus view={chartView} version={<span>Version 1</span>} />);
+  expect(screen.getByText("KOSPI chart")).toBeVisible();
 });
 
 it("rejects an unsupported schema even when its view kind is still supported", () => {

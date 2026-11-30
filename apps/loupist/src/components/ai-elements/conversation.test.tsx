@@ -390,6 +390,20 @@ describe("anchored reading", () => {
     } finally { t.restore(); }
   });
 
+  it("freezes scrollTop when a hold arrives during an active send glide", () => {
+    vi.stubGlobal("matchMedia", (query: string) => ({ matches: false, media: query, addEventListener() {}, removeEventListener() {} }));
+    const t = thread();
+    try {
+      t.grow(1400);
+      t.sendPrompt("second", 1500, 2300);
+      frame();
+      const pos = t.element.scrollTop;
+      act(() => t.actions.hold());
+      act(() => { vi.advanceTimersByTime(500); });
+      expect(t.element.scrollTop).toBe(pos);
+    } finally { t.restore(); }
+  });
+
   it("keeps a thread opened at its end at its end when context above it changes", () => {
     const t = thread();
     try {

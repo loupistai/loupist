@@ -57,6 +57,15 @@ it("says when there are no structured figures yet", async () => {
   expect(knowledgeEntityFigures).toHaveBeenCalledWith({ loupistId: "loupist", nodeId: "node-1" });
 });
 
+it("hides the empty card when hideWhenEmpty is enabled and no cutoff date applies", async () => {
+  let resolveFigures: (value: EntityFigures) => void = () => {};
+  const { bridge, knowledgeEntityFigures } = harness(new Promise<EntityFigures>(resolve => { resolveFigures = resolve; }));
+  const { container } = render(<WorldAsOfContext.Provider value={undefined}><FiguresSection bridge={bridge} loupistId="loupist" subject={{ nodeId: "node-1" }} onOpen={vi.fn()} hideWhenEmpty /></WorldAsOfContext.Provider>);
+  await vi.waitFor(() => expect(knowledgeEntityFigures).toHaveBeenCalled());
+  await act(async () => { resolveFigures({ asOf: null, rows: [] }); });
+  expect(container).toBeEmptyDOMElement();
+});
+
 it("orders periods by end date and keeps each spelling of a metric as its own row", async () => {
   const { bridge } = harness({ asOf: null, rows: [
     row("a", "Umsatzerlöse", [cell("u25", "GJ 2025", "2025-12-31", "520"), cell("u23", "GJ 2023", "2023-12-31", "410"), cell("u24", "GJ 2024", "2024-12-31", "466")]),

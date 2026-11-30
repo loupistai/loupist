@@ -2,8 +2,10 @@ import { claimIdForEdge, entityLabel, oneName } from "../../knowledge/mapItems";
 import { relationName } from "../map/relations";
 import i18n, { useTranslation } from "@/i18n";
 import { useEffect, useId, useState } from "react";
-import { NetworkIcon } from "lucide-react";
+import { EllipsisIcon, NetworkIcon } from "lucide-react";
 import { requestLibrary } from "../map/libraryState";
+import { Button } from "../ui/button";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "../ui/dropdown-menu";
 import type { LoupistBridge, ChatMessage, GraphJobView, LensKind, MemoryUpdateChange } from "../../types";
 import type { KnowledgeMapNode } from "../../contracts/knowledge";
 import { memoryChangeVerb } from "../../chat/memoryActivity";
@@ -20,8 +22,11 @@ import { SavedPrinciple } from "./SavedPrinciple";
 import { useLearnedDigest } from "../../chat/useLearnedDigest";
 import { LearnedCard } from "./LearnedCard";
 import { WorldProcessingStatus } from "./WorldProcessingStatus";
+import "./memoryRow.css";
 
 const t = i18n.getFixedT(null, "chat");
+
+type OpenPanel = "learned" | "used:principles" | "used:pages" | "saved" | null;
 
 type Props = {
   bridge?: LoupistBridge;
@@ -64,15 +69,19 @@ export function MessageMemoryRow({
   const [pendingId, setPendingId] = useState<string | null>(null);
   const [dismissed, setDismissed] = useState<ReadonlySet<string>>(() => new Set());
   const [dismissError, setDismissError] = useState<{ recordId: string; message: string } | null>(null);
-  const [learnedExpanded, setLearnedExpanded] = useState(false);
+  const [openPanel, setOpenPanel] = useState<OpenPanel>(() =>
+    changes.some(change => change.kind === "principle" || change.kind === "Journal") ? "saved" : null,
+  );
   const learnedId = useId();
-  const [expanded, setExpanded] = useState(() => changes.some(change => change.kind === "principle" || change.kind === "Journal"));
   const principleIds = changes.filter(change => change.kind === "principle").map(change => change.recordId).join("\n");
   // eslint-disable-next-line react-hooks/exhaustive-deps -- expands once when principles arrive; later changes must not reopen a row the user closed.
-  useEffect(() => { if (principleIds || changes.some(change => change.kind === "Journal")) setExpanded(true); }, [principleIds]);
+  useEffect(() => { if (principleIds || changes.some(change => change.kind === "Journal")) setOpenPanel("saved"); }, [principleIds]);
   const chipsId = useId();
   const usedId = useId();
-  const [usedExpanded, setUsedExpanded] = useState(false);
+  const learnedExpanded = openPanel === "learned";
+  const usedScope = openPanel === "used:principles" ? "principles" : openPanel === "used:pages" ? "pages" : null;
+  const usedExpanded = usedScope !== null;
+  const expanded = openPanel === "saved";
   const memoryContext = useChatSetAside();
   const saveOff = memoryContext?.saveOff ?? false;
   const movedReads = chatMap && chatMap.loupistId === loupistId && chatMap.chatId === chatId
@@ -86,7 +95,7 @@ export function MessageMemoryRow({
     ? <p className="memory-declined" role="note">{t("saveProof.declined")}</p> : null;
   if (!showsReceipt(message) || receipt.empty && !skipped && !savesMemory(message, saveOff)) return declined;
 
-  // A principle has no page for the Evidence reader to show; it opens on "What {Loupist} knows".
+  // Clicking a used row opens it beside chat in the Side Panel; Edit and SavedPrinciple's View open the full Lens page.
   const viewPrinciple = (recordId: string) => go?.({ kind: "page", location: { loupistId, surface: "lens", recordId } });
   const openSaved = (change: MemoryUpdateChange) => {
     if (change.kind === "principle") { viewPrinciple(change.recordId); return; }
@@ -98,9 +107,12 @@ export function MessageMemoryRow({
   };
   /** One saved item opens directly; the list stays open below for its actions. */
   const openSavedGroup = (group: SavedReceiptGroup) => {
-    if (group.items.length === 1) { setExpanded(true); openSaved(group.items[0]); return; }
-    setExpanded((current) => !current);
+    if (group.items.length === 1) { setOpenPanel("saved"); openSaved(group.items[0]); return; }
+    setOpenPanel((current) => current === "saved" ? null : "saved");
   };
+  const usedItems = usedScope === "principles"
+    ? receipt.usedPages.filter(page => page.kind === "principle")
+    : receipt.usedPrinciples.length ? receipt.usedPages.filter(page => page.kind !== "principle") : receipt.usedPages;
   const undoPrinciple = async (recordId: string) => {
     if (!bridge || pendingId) return;
     setPendingId(recordId); setDismissError(null);
@@ -124,11 +136,11 @@ export function MessageMemoryRow({
         listExpanded={expanded}
         onShowOnMap={chatMap ? (ids) => chatMap.select(ids) : undefined}
         usedListId={usedId}
-        usedExpanded={usedExpanded}
-        onToggleUsed={() => setUsedExpanded(current => !current)}
+        usedScope={usedScope}
+        onToggleUsed={(scope) => setOpenPanel(current => current === `used:${scope}` ? null : `used:${scope}`)}
         learnedListId={learnedId}
         learnedExpanded={learnedExpanded}
-        onToggleLearned={() => setLearnedExpanded(current => !current)}
+        onToggleLearned={() => setOpenPanel(current => current === "learned" ? null : "learned")}
         onSaved={openSavedGroup}
         onOpenThesis={go ? move => {
           // The receipt's page at the thesis history.
@@ -139,7 +151,7 @@ export function MessageMemoryRow({
       />
       {learnedExpanded && digest ? <LearnedCard id={learnedId} bridge={bridge} loupistId={loupistId} digest={digest}
         onChanged={onWorldChanged} /> : null}
-      {usedExpanded ? <UsedMemory id={usedId} bridge={bridge} loupistId={loupistId} refreshKey={chatMap?.map} pages={receipt.usedPages}
+      {usedExpanded ? <UsedMemory id={usedId} bridge={bridge} loupistId={loupistId} refreshKey={chatMap?.map} pages={usedItems}
         onEdit={go ? viewPrinciple : undefined} onChanged={onWorldChanged} /> : null}
       {expanded ? <ul className="memory-update-changes" id={chipsId} aria-label={t("messageMemoryRow.savedInThisAnswer")}>
         {changes.filter((change) => change.kind !== "Lens").map((change) => {
@@ -180,24 +192,57 @@ function distinctEnds(source: KnowledgeMapNode | undefined, target: KnowledgeMap
 
 type UsedItem = { recordId: string; title: string; kind: LensKind };
 
+type CatalogState = {
+  present: ReadonlySet<string>;
+  archived: ReadonlySet<string>;
+};
+
+function UsedItemMenu({ title, disabled, onNotThisTime, onEdit, onArchive }: {
+  title: string;
+  disabled: boolean;
+  onNotThisTime?: () => void;
+  onEdit?: () => void;
+  onArchive?: () => void;
+}) {
+  return <DropdownMenu>
+    <DropdownMenuTrigger asChild>
+      <Button type="button" variant="ghost" size="icon-sm" className="used-memory-more" aria-label={t("usedMemory.optionsFor", { title })}>
+        <EllipsisIcon aria-hidden="true" />
+      </Button>
+    </DropdownMenuTrigger>
+    <DropdownMenuContent align="end">
+      {onNotThisTime ? <DropdownMenuItem disabled={disabled} onSelect={onNotThisTime}>{t("usedMemory.notThisTime")}</DropdownMenuItem> : null}
+      {onEdit ? <DropdownMenuItem onSelect={onEdit}>{t("usedMemory.edit")}</DropdownMenuItem> : null}
+      {onArchive ? <DropdownMenuItem disabled={disabled} onSelect={onArchive}>{t("usedMemory.archive")}</DropdownMenuItem> : null}
+    </DropdownMenuContent>
+  </DropdownMenu>;
+}
+
 /**
- * The pages that shaped this answer, quoted, with "Not this time" (Rust leaves
- * the page out of this chat until Undo) and Edit (opens it on "What {Loupist}
- * knows"). Ways of working can also be archived here.
+ * The pages and principles that shaped this answer: compact 1-row exploration
+ * links that open beside chat in the Side Panel, with Not this time, Edit, and
+ * Archive tucked into a quiet trailing overflow menu.
  */
 function UsedMemory({ id, bridge, loupistId, refreshKey, pages, onEdit, onChanged }: {
   id: string; bridge?: LoupistBridge; loupistId: string; refreshKey?: unknown; pages: readonly UsedItem[];
   onEdit?: (recordId: string) => void; onChanged?: () => void;
 }) {
+  const go = useGo();
   const setAside = useChatSetAside();
   const [pending, setPending] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [archived, setArchived] = useState<ReadonlySet<string>>(() => new Set());
-  const [available, setAvailable] = useState<ReadonlySet<string> | null>(null);
+  const [catalog, setCatalog] = useState<CatalogState | null>(null);
+  const [sessionArchived, setSessionArchived] = useState<ReadonlySet<string>>(() => new Set());
   useEffect(() => {
     if (!bridge) return;
     let live = true;
-    void bridge.knowledgeCatalog({ loupistId }).then(catalog => { if (live) setAvailable(new Set(catalog.lenses.map(item => item.recordId))); }).catch(() => { /* A failed read does not prove deletion. */ });
+    void bridge.knowledgeCatalog({ loupistId }).then((result) => {
+      if (!live) return;
+      setCatalog({
+        present: new Set(result.lenses.map((item) => item.recordId)),
+        archived: new Set(result.lenses.filter((item) => Boolean(item.archived)).map((item) => item.recordId)),
+      });
+    }).catch(() => { /* A failed read does not prove deletion or archival. */ });
     return () => { live = false; };
   }, [bridge, loupistId, refreshKey]);
   const run = async (recordId: string, action: () => Promise<void>) => {
@@ -207,24 +252,96 @@ function UsedMemory({ id, bridge, loupistId, refreshKey, pages, onEdit, onChange
     catch { setError(recordId); }
     finally { setPending(null); }
   };
+  const archiveItem = async (recordId: string, value: boolean) => {
+    if (!bridge) return;
+    await bridge.knowledgeLensArchive({ loupistId, recordId, archived: value });
+    setSessionArchived((current) => {
+      const next = new Set(current);
+      if (value) next.add(recordId); else next.delete(recordId);
+      return next;
+    });
+    setCatalog((current) => {
+      if (!current) return current;
+      const nextArchived = new Set(current.archived);
+      if (value) nextArchived.add(recordId); else nextArchived.delete(recordId);
+      return { ...current, archived: nextArchived };
+    });
+    onChanged?.();
+  };
+  const visiblePages = pages.filter((item) => !(catalog?.archived.has(item.recordId) && !sessionArchived.has(item.recordId)));
   const row = (item: UsedItem) => {
     const aside = setAside?.ids.has(item.recordId) ?? false;
-    return <li key={item.recordId} className="used-memory-item" data-set-aside={aside || undefined}>
-      <span className="used-memory-label">{item.kind === "principle" ? t("usedMemory.principleLabel") : t("usedMemory.pageLabel", { kind: i18n.t(`knowledge:pageReader.kind.${item.kind}`) })}</span>
-      {available && !available.has(item.recordId) ? <p className="used-memory-aside"><s>{item.title}</s> · {t("usedMemory.removed")}</p> : aside ? <p className="used-memory-aside" role="status">{t("usedMemory.setAside")} · <button type="button" disabled={pending !== null} onClick={() => void run(item.recordId, () => setAside!.toggle(item.recordId, false))}>{t("usedMemory.undo")}</button></p>
-        : archived.has(item.recordId) ? <p className="used-memory-aside" role="status">{t("usedMemory.archived")}</p>
-          : <>
-            <blockquote>{item.title}</blockquote>
-            <div className="used-memory-actions">
-              {setAside ? <button type="button" disabled={pending !== null} onClick={() => void run(item.recordId, () => setAside.toggle(item.recordId, true))}>{t("usedMemory.notThisTime")}</button> : null}
-              {onEdit ? <button type="button" onClick={() => onEdit(item.recordId)}>{t("usedMemory.edit")}</button> : null}
-              {item.kind !== "principle" && item.kind !== "perspective" && bridge ? <button type="button" disabled={pending !== null} onClick={() => void run(item.recordId, async () => { await bridge.knowledgeLensArchive({ loupistId, recordId: item.recordId, archived: true }); setArchived(current => new Set(current).add(item.recordId)); onChanged?.(); })}>{t("usedMemory.archive")}</button> : null}
-            </div>
-          </>}
+    const removed = catalog !== null && !catalog.present.has(item.recordId);
+    const archivedInSession = sessionArchived.has(item.recordId);
+    const kindLabel = item.kind === "principle"
+      ? t("memorySaving.discardedKind.principle")
+      : i18n.t(`knowledge:pageReader.kind.${item.kind}`);
+    const canArchive = item.kind !== "principle" && item.kind !== "perspective" && Boolean(bridge);
+    const hasMenu = Boolean(setAside || onEdit || canArchive);
+
+    if (removed) {
+      return <li key={item.recordId} className="used-memory-item is-muted">
+        <div className="used-memory-row">
+          <i className="used-memory-marker" data-kind={item.kind} aria-hidden="true" />
+          <span className="used-memory-title is-muted" title={item.title}><s>{item.title}</s></span>
+          <span className="used-memory-status">{t("usedMemory.removed")}</span>
+        </div>
+        {error === item.recordId ? <span role="alert">{t("usedMemory.error")}</span> : null}
+      </li>;
+    }
+
+    if (aside) {
+      return <li key={item.recordId} className="used-memory-item is-muted" data-set-aside="true">
+        <div className="used-memory-row">
+          <i className="used-memory-marker" data-kind={item.kind} aria-hidden="true" />
+          <span className="used-memory-title is-muted" title={item.title}>{item.title}</span>
+          <span className="used-memory-status" role="status">
+            {t("usedMemory.setAside")} ·{" "}
+            <button type="button" className="used-memory-inline-action" disabled={pending !== null} onClick={() => void run(item.recordId, () => setAside!.toggle(item.recordId, false))}>{t("usedMemory.undo")}</button>
+          </span>
+        </div>
+        {error === item.recordId ? <span role="alert">{t("usedMemory.error")}</span> : null}
+      </li>;
+    }
+
+    if (archivedInSession) {
+      return <li key={item.recordId} className="used-memory-item is-muted" data-archived="true">
+        <div className="used-memory-row">
+          <i className="used-memory-marker" data-kind={item.kind} aria-hidden="true" />
+          <span className="used-memory-title is-muted" title={item.title}>{item.title}</span>
+          <span className="used-memory-status" role="status">
+            {t("usedMemory.archived")} ·{" "}
+            <button type="button" className="used-memory-inline-action" disabled={pending !== null} onClick={() => void run(item.recordId, () => archiveItem(item.recordId, false))}>{t("usedMemory.undo")}</button>
+          </span>
+        </div>
+        {error === item.recordId ? <span role="alert">{t("usedMemory.error")}</span> : null}
+      </li>;
+    }
+
+    const rowContent = <>
+      <i className="used-memory-marker" data-kind={item.kind} aria-hidden="true" />
+      <span className="used-memory-title" title={item.title}>{item.title}</span>
+      <span className="used-memory-kind">{kindLabel}</span>
+    </>;
+
+    return <li key={item.recordId} className="used-memory-item">
+      <div className="used-memory-row">
+        {go ? <button type="button" className="used-memory-open" onClick={() => go({ kind: "lens", recordId: item.recordId })}>{rowContent}</button>
+          : <div className="used-memory-open is-static">{rowContent}</div>}
+        {hasMenu ? <UsedItemMenu
+          title={item.title}
+          disabled={pending !== null}
+          onNotThisTime={setAside ? () => void run(item.recordId, () => setAside.toggle(item.recordId, true)) : undefined}
+          onEdit={onEdit ? () => onEdit(item.recordId) : undefined}
+          onArchive={canArchive ? () => void run(item.recordId, () => archiveItem(item.recordId, true)) : undefined}
+        /> : null}
+      </div>
       {error === item.recordId ? <span role="alert">{t("usedMemory.error")}</span> : null}
     </li>;
   };
   return <ul className="used-memory" id={id}>
-    {pages.map(row)}
+    {visiblePages.length ? visiblePages.map(row) : <li className="used-memory-item is-status">
+      <span className="used-memory-status" role="status">{t("usedMemory.noneActive")}</span>
+    </li>}
   </ul>;
 }

@@ -61,10 +61,77 @@ it("names a session whose first reply still runs from its request, as the host t
   // A cut never splits a grapheme.
   expect(requestTitle(`${"a".repeat(38)}👩🏽‍💻bc`)).toBe(`${"a".repeat(38)}…`);
   expect(requestTitle("x".repeat(40))).toBe("x".repeat(40));
+  expect(requestTitle(`$research\n${"x".repeat(40)}`)).toBe("x".repeat(40));
+  expect(requestTitle(`$deep-research\n${"a".repeat(38)}👩🏽‍💻bc`)).toBe(`${"a".repeat(38)}…`);
   // A title, the Bot and a session with no request keep their usual names.
   expect(waitedOnChatTitle({ title: "Peer margins", home: false, messages: [request("Compare margins")] })).toBe("Peer margins");
   expect(waitedOnChatTitle({ title: "", home: true, messages: [request("Compare margins")] })).toBe(chatTitle({ title: "", home: true }));
   expect(waitedOnChatTitle(running())).toBe("Untitled research session");
   await i18n.changeLanguage("ko");
   expect(waitedOnChatTitle(running(request("   ")))).toBe("제목 없는 리서치 세션");
+});
+
+it("names a skill session from the question, not the leading skill mention", async () => {
+  const request = (content: string): ChatMessage => ({ id: "ask", role: "user", content, created_at: "2026-11-30T00:00:00Z" });
+  const question = "2026년 11월 국내 증시 분석해줘";
+  expect(requestTitle(`$deep-research\n${question}`)).toBe(question);
+  expect(requestTitle("$deep-research\n\n2026년 11월 국내 증시")).toBe("2026년 11월 국내 증시");
+  expect(requestTitle("$deep-research 2026년 11월 국내 증시")).toBe("2026년 11월 국내 증시");
+  expect(requestTitle("$world $deep-research\nQuestion")).toBe("Question");
+  expect(requestTitle("$skill:world $skill:lens\nOpen the method")).toBe("Open the method");
+  expect(requestTitle("$100 billion revenue")).toBe("$100 billion revenue");
+  expect(requestTitle("$NVDA earnings")).toBe("$NVDA earnings");
+  expect(requestTitle("Revenue includes $100 billion and $NVDA")).toBe("Revenue includes $100 billion and $NVDA");
+  expect(requestTitle("$deep-research질문")).toBe("$deep-research질문");
+  expect(requestTitle("$world-extra notes")).toBe("$world-extra notes");
+  expect(requestTitle("$pre-market notes")).toBe("$pre-market notes");
+  expect(requestTitle("$world.example")).toBe("$world.example");
+  expect(requestTitle("$worldview")).toBe("$worldview");
+  expect(requestTitle("$triggers\nQuestion")).toBe("Question");
+  expect(requestTitle("$learning $world\nOpen the book")).toBe("Open the book");
+  expect(requestTitle("$deep-research")).toBe("");
+  expect(requestTitle("$triggers")).toBe("");
+  // A title already stored as the mention shows the question, or the Skill's name when there is none.
+  const saved = (title: string, content: string) => chatTitle({ title, home: false, messages: [request(content)] });
+  expect(saved("$deep-research", `$deep-research\n${question}`)).toBe(question);
+  expect(saved("$deep-research", `$deep-research\r\n \t\r\n${question}`)).toBe(question);
+  expect(saved("$world $deep-research", "$world $deep-research\nQuestion")).toBe("Question");
+  expect(saved("$100 billion revenue", "$100 billion revenue")).toBe("$100 billion revenue");
+  expect(chatTitle({ title: "Peer margins", home: false, messages: [request(`$deep-research\n${question}`)] })).toBe("Peer margins");
+  expect(saved("$deep-research", "$deep-research")).toBe("Deep research");
+  expect(saved("$world $deep-research", "$world $deep-research")).toBe("World · Deep research");
+  expect(chatTitle({ title: "", home: false, messages: [request("$deep-research")] })).toBe("Deep research");
+  expect(waitedOnChatTitle({ title: "", home: false, messages: [request(`$deep-research\n${question}`)] })).toBe(question);
+  // A host-only Skill has no settings name. The question is still the title; a mention alone stays as stored.
+  expect(saved("$triggers", `$triggers\n${question}`)).toBe(question);
+  expect(saved("$learning", `$learning\n${question}`)).toBe(question);
+  expect(saved("$learning $world", "$learning $world\nOpen the book")).toBe("Open the book");
+  expect(saved("$triggers $deep-research", `$triggers $deep-research\n${question}`)).toBe(question);
+  expect(saved("$triggers", "$triggers")).toBe("$triggers");
+  expect(saved("$learning $world", "$learning $world")).toBe("$learning $world");
+  await i18n.changeLanguage("ko");
+  expect(saved("$deep-research", "$deep-research")).toBe("심층 리서치");
+  expect(saved("$world $deep-research", "$world $deep-research")).toBe("월드 · 심층 리서치");
+  expect(saved("$deep-research", `$deep-research\n${question}`)).toBe(question);
+  expect(saved("$triggers", `$triggers\n${question}`)).toBe(question);
+  expect(saved("$learning $world", "$learning $world\nOpen the book")).toBe("Open the book");
+});
+
+it("keeps a rename to a skill mention and a skill mention in a file name", async () => {
+  const request = (content: string, extra: Partial<ChatMessage> = {}): ChatMessage => ({ id: "ask", role: "user", content, created_at: "2026-11-30T00:00:00Z", ...extra });
+  const file = { id: "file", filename: "$world outlook.pdf", media_type: "application/pdf", size_bytes: 4 };
+  // Opened as "Compare margins", then renamed to "$world". The opening request does not start with that mention.
+  const renamed = { ...emptyChatThread("loupist"), id: "chat-renamed", title: "$world", messages: [request("Compare margins")] };
+  expect(chatTitle(renamed)).toBe("$world");
+  expect(chatTitle({ title: "$world", home: false, messages: [request("$world $deep-research\nQuestion")] })).toBe("$world");
+  expect(chatTitle({ title: "$world", home: false, messages: [request("$deep-research\nCompare margins")] })).toBe("$world");
+  render(<SidebarProvider><LoupistChatItem thread={renamed} active running={false} onSelect={vi.fn()} onRename={vi.fn()} onDelete={vi.fn()} /></SidebarProvider>);
+  expect(screen.getByTestId("loupist-chat-title")).toHaveTextContent("$world");
+  const { result } = renderHook(() => useAppDialogs());
+  act(() => result.current.openRenameThread(renamed));
+  expect(result.current.threadNameDraft).toBe("$world");
+  // The same mention on an attachment stays in the name. Message text still drops it.
+  expect(waitedOnChatTitle({ title: "", home: false, messages: [request("", { attachments: [file] })] })).toBe("$world outlook.pdf");
+  expect(waitedOnChatTitle({ title: "", home: false, messages: [request("$world outlook.pdf")] })).toBe("outlook.pdf");
+  expect(chatTitle({ title: "$world outlook.pdf", home: false, messages: [request("", { attachments: [file] })] })).toBe("$world outlook.pdf");
 });

@@ -11,7 +11,9 @@ import { TriggerCard } from "./TriggerCard";
 import { LearningProgramCard } from "./LearningProgramCard";
 import { BotScheduleTasks } from "./BotScheduleTasks";
 import { useChatExecution } from "./ChatExecutionContext";
+import { settleAttention, unsettleAttention } from "../app/NeedsAttention";
 import { isLearningHandoffQuestion } from "../../chat/learningHandoff";
+import "@/styles/bot-cards.css";
 
 const t = i18n.getFixedT(null, "chat");
 
@@ -60,16 +62,16 @@ function BotTaskCard({ receipt, task, onOpen, onChanged, onChangeDraft }: {
   const current = { ...receipt, task_id: task.id, revision: task.revision, title: scheduledTaskTitle(task.kind, task.title), schedule: task.schedule,
     terms: task.terms, delivery: task.delivery, report: task.report, preset: task.preset, trigger: task.trigger ?? receipt.trigger };
   if (task.trigger && !task.replaces && scope) {
-    return <ScheduleCard receipt={current} onOpen={onOpen} status={statuses()[task.status]}>
+    return <ScheduleCard receipt={current} onOpen={onOpen} status={task.awaiting_confirmation ? t("messageSchedules.awaiting") : statuses()[task.status]}>
       <TriggerCard trigger={task.trigger} bridge={scope.bridge} loupistId={task.loupist_id} taskId={task.id} revision={task.revision} schedule={task.schedule} prompt={task.prompt} preset={task.preset} onChanged={onChanged} onChangeDraft={onChangeDraft} />
     </ScheduleCard>;
   }
   if (task.awaiting_confirmation && receipt.awaiting_confirmation) {
     if (task.program || receipt.program) {
-      return <LearningProgramCard key={current.revision} receipt={{ ...current, program: task.program ?? receipt.program, budget: task.budget ?? receipt.budget, subjects: task.subjects ?? receipt.subjects, report: task.report ?? receipt.report, delivery: task.delivery ?? receipt.delivery }} onOpen={onOpen} />;
+      return <LearningProgramCard key={current.revision} receipt={{ ...current, program: task.program ?? receipt.program, budget: task.budget ?? receipt.budget, subjects: task.subjects ?? receipt.subjects, report: task.report ?? receipt.report, delivery: task.delivery ?? receipt.delivery }} onOpen={onOpen} onChanged={onChanged} onChangeDraft={onChangeDraft} />;
     }
     if (task.revision !== receipt.revision) return <ScheduleCard receipt={receipt} status={t("messageSchedules.replaced")} gone />;
-    return <ProposalCard key={current.revision} receipt={current} onOpen={onOpen} onChanged={onChanged} onChangeDraft={onChangeDraft} awaiting declinedInVisit={task.declined_in_visit} />;
+    return <ProposalCard key={current.revision} receipt={current} onOpen={onOpen} onChanged={onChanged} onChangeDraft={onChangeDraft} awaiting replaces={Boolean(task.replaces)} declinedInVisit={task.declined_in_visit} />;
   }
   if (task.terms || task.report || task.preset) {
     return <WatchReceipt receipt={current} task={task} onOpen={onOpen} onChanged={onChanged} onChangeDraft={onChangeDraft} />;
@@ -143,10 +145,10 @@ function ScheduleCard({ receipt, onOpen, status, gone = receipt.action === "dele
   </article>;
 }
 
-type Proposal = { status: "loading" | "awaiting" | "active" | "paused" | "discarded" | "completed" | "replaced"; nextRunAtMs?: number | null };
+type Proposal = { status: "loading" | "awaiting" | "active" | "paused" | "discarded" | "completed" | "replaced"; nextRunAtMs?: number | null; replaces?: boolean };
 
 const proposalFrom = (task: ScheduledTask | null, displayedRevision: number): Proposal => !task ? { status: "discarded" }
-  : task.awaiting_confirmation ? { status: task.revision === displayedRevision ? "awaiting" : "replaced" }
+  : task.awaiting_confirmation ? { status: task.revision === displayedRevision ? "awaiting" : "replaced", replaces: Boolean(task.replaces) }
     : { status: task.status, nextRunAtMs: task.next_run_at_ms };
 
 /**
@@ -154,7 +156,7 @@ const proposalFrom = (task: ScheduledTask | null, displayedRevision: number): Pr
  * until the user taps Turn on, so a misread time never runs on its own. The
  * card reads the task's current state, so it is right after a reload too.
  */
-function ProposalCard({ receipt, onOpen, awaiting, onChanged, onChangeDraft, declinedInVisit }: { receipt: TaskReceipt; declinedInVisit?: number; onChangeDraft?: (text: string) => void; awaiting?: boolean; onChanged?: () => void; onOpen?: (taskId: string) => void }) {
+function ProposalCard({ receipt, onOpen, awaiting, onChanged, onChangeDraft, declinedInVisit, replaces }: { receipt: TaskReceipt; declinedInVisit?: number; replaces?: boolean; onChangeDraft?: (text: string) => void; awaiting?: boolean; onChanged?: () => void; onOpen?: (taskId: string) => void }) {
   const scope = useChatExecution();
   const visit = useCurrentVisit(scope?.loupistId ?? "");
   const [proposal, setProposal] = useState<Proposal>({ status: scope && !awaiting ? "loading" : "awaiting" });
@@ -180,6 +182,11 @@ function ProposalCard({ receipt, onOpen, awaiting, onChanged, onChangeDraft, dec
       if (action === "confirm") setProposal(proposalFrom(await scope.bridge.scheduledTaskConfirm({ ...identity, expected_revision: receipt.revision }), receipt.revision));
       else if (scope.surface === "bot" && visit) await scope.bridge.scheduledProposalSetDeclined({ ...identity, visit: visit.openedAtMs, declined: action === "discard" });
       else if (action === "discard") { await scope.bridge.scheduledTaskDiscard(identity); setProposal({ status: "discarded" }); }
+      if (action === "undo") {
+        unsettleAttention({ kind: "proposal", loupistId: scope.loupistId, recordId: receipt.task_id, title: receipt.title });
+      } else {
+        settleAttention({ kind: "proposal", loupistId: scope.loupistId, recordId: receipt.task_id, title: receipt.title });
+      }
       onChanged?.();
     } catch {
       setFailed(true);
@@ -198,7 +205,8 @@ function ProposalCard({ receipt, onOpen, awaiting, onChanged, onChangeDraft, dec
       {failed && <span role="alert">{t("messageSchedules.couldNotChange")}</span>}
     </div>}
   </ScheduleCard>;
-  if (proposal.status === "loading") return <ScheduleCard receipt={receipt} onOpen={onOpen} status={t("messageSchedules.awaiting")} />;
+  const awaitingStatus = (replaces || proposal.replaces) ? t("messageSchedules.updateAwaiting") : t("messageSchedules.awaiting");
+  if (proposal.status === "loading") return <ScheduleCard receipt={receipt} onOpen={onOpen} status={awaitingStatus} />;
   if (proposal.status === "replaced") return <ScheduleCard receipt={receipt} status={t("messageSchedules.replaced")} gone />;
   if (proposal.status === "discarded") return <ScheduleCard receipt={receipt} status={t("messageSchedules.discarded")} gone />;
   if (proposal.status !== "awaiting") {
@@ -208,12 +216,12 @@ function ProposalCard({ receipt, onOpen, awaiting, onChanged, onChangeDraft, dec
   if (receipt.schedule.kind === "once" && receipt.schedule.at_ms <= Date.now()) {
     return <ScheduleCard receipt={receipt} status={t("messageSchedules.expired")} gone />;
   }
-  return <ScheduleCard receipt={receipt} onOpen={onOpen} status={t("messageSchedules.awaiting")}>
+  return <ScheduleCard receipt={receipt} onOpen={onOpen} status={awaitingStatus}>
     {(receipt.report || receipt.terms) && <WatchTerms receipt={receipt} />}
     {scope ? <div className="message-schedule-actions">
       <Button type="button" size="sm" disabled={busy} onClick={() => void act("confirm")}>{t("messageSchedules.turnOn")}</Button>
       {onChangeDraft && <Button type="button" size="sm" variant="ghost" disabled={busy} onClick={() => onChangeDraft(i18n.t("briefings:schedule.changePrompt", { title: receipt.title }))}>{i18n.t("briefings:schedule.changeAsk")}</Button>}
-      <Button type="button" size="sm" variant="ghost" disabled={busy} onClick={() => void act("discard")}>{receipt.report ? i18n.t("briefings:standing.notNow") : t("messageSchedules.discard")}</Button>
+      <Button type="button" size="sm" variant="ghost" disabled={busy} onClick={() => void act("discard")}>{scope.surface === "bot" || receipt.report ? i18n.t("briefings:standing.notNow") : t("messageSchedules.discard")}</Button>
       {failed ? <span role="alert">{t("messageSchedules.couldNotChange")}</span> : null}
     </div> : null}
   </ScheduleCard>;

@@ -412,12 +412,13 @@
     "deleted": "삭제됨",
     "runStarted": "실행 시작",
     "runStopped": "실행 중지",
-    "active": "활성",
+    "active": "사용 중",
     "paused": "일시정지",
     "completed": "완료",
     "taskLabel": "예약 작업: {{title}}",
     "openTask": "예약 작업 열기: {{title}}",
-    "awaiting": "확인 대기",
+    "awaiting": "켜기 대기",
+    "updateAwaiting": "변경 제안",
     "turnOn": "켜기",
     "discard": "취소",
     "discarded": "취소됨",
@@ -1511,7 +1512,9 @@
     "error": "바꾸지 못했습니다. 답변이 끝난 뒤 다시 시도하십시오.",
     "removed": "삭제됨",
     "principleLabel": "참고 · 원칙",
-    "pageLabel": "사용함 · {{kind}}"
+    "pageLabel": "사용함 · {{kind}}",
+    "optionsFor": "{{title}} 옵션",
+    "noneActive": "참고한 항목이 모두 보관되었습니다."
   },
   "saveProof": {
     "declined": "비밀번호나 키 같은 비밀 정보로 보이는 항목 하나는 저장하지 않았습니다."

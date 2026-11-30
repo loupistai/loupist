@@ -57,12 +57,7 @@ impl PreparedChatTurn {
         let mut connector_authority = capture_chat_connector_authority(state, &profile.id)?;
         let program = learning.and_then(|task| task.program.as_ref());
         if let Some(program) = program {
-            let permits =
-                |id: &String| crate::scheduled_tasks::learning::allows_connection(program, id);
-            connector_authority.capability_ids.retain(permits);
-            connector_authority
-                .saved_keys_needing_permission
-                .retain(permits);
+            connector_authority.restrict_to_learning_scope(program);
         }
         let capabilities = &connector_authority.capability_ids;
         let web_search_policy = if capabilities.iter().any(|id| id == "community.web-research") {

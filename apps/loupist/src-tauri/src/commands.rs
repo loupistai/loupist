@@ -140,14 +140,86 @@ pub(crate) fn require_text(
 }
 
 pub(crate) fn fallback_chat_title(prompt: &str) -> String {
-    let title = prompt
+    shorten_title_line(title_prompt(prompt))
+}
+
+/// Shorten a file name the way a session title is shortened. A `$skill`
+/// mention in the name is part of the name, so it stays.
+pub(crate) fn fallback_file_title(filename: &str) -> String {
+    shorten_title_line(filename)
+}
+
+/// Title of one request. Message text skips leading bundled Skill mentions.
+/// An empty message uses its first file's name and does not parse that name.
+pub(crate) fn fallback_request_title(content: &str, attachment_filename: Option<&str>) -> String {
+    match attachment_filename {
+        Some(filename) if content.is_empty() => fallback_file_title(filename),
+        _ => fallback_chat_title(content),
+    }
+}
+
+fn shorten_title_line(text: &str) -> String {
+    let title = text
         .lines()
         .next()
-        .unwrap_or(prompt)
+        .unwrap_or("")
         .split_whitespace()
         .collect::<Vec<_>>()
         .join(" ");
     crate::util::shorten(&title, 40)
+}
+
+/// The question a session is named from. Composer Skill chips are written as
+/// leading `$id` or `$skill:id` mentions (`composeSubmission`, `skill_mentions`);
+/// the first of those lines is not the question. Only bundled Skill ids are
+/// removed, so `$100` and `$NVDA` stay. The same walk lives in
+/// `src/lib/requestTitle.ts`. A prompt that is only those mentions is empty.
+fn title_prompt(prompt: &str) -> &str {
+    let mut rest = prompt;
+    loop {
+        let trimmed = rest.trim_start();
+        let Some((_, after)) = take_leading_skill_mention(trimmed) else {
+            return trimmed;
+        };
+        rest = after;
+    }
+}
+
+/// One leading bundled Skill mention, and the text after it.
+fn take_leading_skill_mention(text: &str) -> Option<(&str, &str)> {
+    let rest = text.strip_prefix('$')?;
+    let rest = rest.strip_prefix("skill:").unwrap_or(rest);
+    let length = rest
+        .bytes()
+        .take_while(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || *byte == b'-')
+        .count();
+    if length == 0 {
+        return None;
+    }
+    let (id, after) = rest.split_at(length);
+    if !skill_mention_boundary(after) || !crate::agent_harness::is_bundled_skill_id(id) {
+        return None;
+    }
+    Some((id, after))
+}
+
+/// `skill_mentions::mention_name` refuses a prefix of an identifier, path, or ticker.
+fn skill_mention_boundary(after: &str) -> bool {
+    let mut chars = after.chars();
+    let Some(next) = chars.next() else {
+        return true;
+    };
+    if next.is_alphanumeric() || matches!(next, '_' | '/' | '\\' | '$' | '@') {
+        return false;
+    }
+    if matches!(next, '.' | ':' | '?' | '#')
+        && chars
+            .next()
+            .is_some_and(|following| !following.is_whitespace())
+    {
+        return false;
+    }
+    true
 }
 
 pub(crate) fn map_internal(error: impl std::fmt::Display) -> CommandError {
@@ -159,10 +231,18 @@ pub(crate) const LOUPIST_EARLIER_VERSION: &str = "loupist_earlier_version";
 /// The typed refusal for a folder a newer Loupist saved (never touched).
 pub(crate) const LOUPIST_NEWER_VERSION: &str = "loupist_newer_version";
 
-/// Preserve not-found and conflict when mapping a store error to a command error.
+pub(crate) const INVALID_STORE_REQUEST: &str = "Check the request fields and try again.";
+
 pub(crate) fn map_store(error: crate::store::StoreError) -> CommandError {
     use crate::store::StoreError;
     match error {
+        StoreError::Invalid(_) => CommandError::invalid(INVALID_STORE_REQUEST),
+        StoreError::InvalidField { field, repair } => CommandError::with_detail(
+            crate::app::CommandErrorCode::InvalidRequest,
+            repair,
+            serde_json::json!({"field": field}),
+        ),
+        StoreError::LearningProgramCap(_) => CommandError::invalid(error.to_string()),
         StoreError::Conflict(message) => CommandError::conflict(message),
         StoreError::EarlierVersion => CommandError::new(
             LOUPIST_EARLIER_VERSION,
@@ -183,6 +263,10 @@ pub(crate) fn map_store(error: crate::store::StoreError) -> CommandError {
             eprintln!("Could not access saved data: {error}");
             CommandError::internal("Could not access saved data.")
         }
+        StoreError::Json(_)
+        | StoreError::PrivateStorage(_)
+        | StoreError::Upgrade(_)
+        | StoreError::CorruptSchedule(_) => CommandError::internal("Could not access saved data."),
         StoreError::ChatSaveDeadline => CommandError::new(
             crate::app::CommandErrorCode::StoreBusy,
             "Loupist was busy saving other work and could not reach its data in time.",
@@ -227,6 +311,18 @@ pub(crate) struct ChatConnectorAuthority {
     pub(crate) saved_keys_needing_permission: std::collections::BTreeSet<String>,
     pub(crate) sha256: String,
     pub(crate) cacheable: bool,
+}
+
+impl ChatConnectorAuthority {
+    pub(crate) fn restrict_to_learning_scope(
+        &mut self,
+        program: &crate::scheduled_tasks::types::LearningProgram,
+    ) {
+        let permits =
+            |id: &String| crate::scheduled_tasks::learning::allows_connection(program, id);
+        self.capability_ids.retain(permits);
+        self.saved_keys_needing_permission.retain(permits);
+    }
 }
 
 #[derive(Clone, Serialize)]
@@ -518,6 +614,112 @@ fn profile_summary_from_parts(
         },
         availability,
     })
+}
+
+#[cfg(test)]
+mod fallback_title {
+    use super::{fallback_chat_title, fallback_file_title, fallback_request_title};
+
+    #[test]
+    fn a_session_title_skips_leading_bundled_skill_mentions() {
+        assert_eq!(
+            fallback_chat_title("$deep-research\n2026년 11월 국내 증시 분석해줘"),
+            "2026년 11월 국내 증시 분석해줘"
+        );
+        assert_eq!(
+            fallback_chat_title("$deep-research\n\n2026년 11월 국내 증시 분석해줘"),
+            "2026년 11월 국내 증시 분석해줘"
+        );
+        assert_eq!(
+            fallback_chat_title("$deep-research 2026년 11월 국내 증시"),
+            "2026년 11월 국내 증시"
+        );
+        assert_eq!(
+            fallback_chat_title("$world $deep-research\nQuestion"),
+            "Question"
+        );
+        assert_eq!(
+            fallback_chat_title("$skill:world $skill:lens\nOpen the method"),
+            "Open the method"
+        );
+        assert_eq!(fallback_chat_title("$deep-research"), "");
+        assert_eq!(fallback_chat_title("$world $deep-research"), "");
+        // A dollar amount or a ticker is not a Skill id.
+        assert_eq!(
+            fallback_chat_title("$100 billion revenue"),
+            "$100 billion revenue"
+        );
+        assert_eq!(fallback_chat_title("$NVDA earnings"), "$NVDA earnings");
+        assert_eq!(
+            fallback_chat_title("Revenue includes $100 billion and $NVDA"),
+            "Revenue includes $100 billion and $NVDA"
+        );
+        // Not a bounded mention: glued text, a longer slug, a path.
+        assert_eq!(
+            fallback_chat_title("$deep-research질문"),
+            "$deep-research질문"
+        );
+        assert_eq!(
+            fallback_chat_title("$world-extra notes"),
+            "$world-extra notes"
+        );
+        assert_eq!(
+            fallback_chat_title("$pre-market notes"),
+            "$pre-market notes"
+        );
+        assert_eq!(fallback_chat_title("$world.example"), "$world.example");
+        assert_eq!(fallback_chat_title("$worldview"), "$worldview");
+        assert_eq!(fallback_chat_title("$world/file"), "$world/file");
+        assert_eq!(fallback_chat_title("$triggers\nQuestion"), "Question");
+        assert_eq!(
+            fallback_chat_title("$learning $world\nOpen the book"),
+            "Open the book"
+        );
+        assert_eq!(fallback_chat_title("$learning"), "");
+        assert_eq!(
+            fallback_chat_title(&format!("$research\n{}", "x".repeat(40))),
+            "x".repeat(40)
+        );
+        // Host-only Skills and a mixed list still name the session from the question.
+        assert_eq!(
+            fallback_chat_title("$triggers\n삼성전자 분석해줘"),
+            "삼성전자 분석해줘"
+        );
+        assert_eq!(
+            fallback_chat_title("$learning\n삼성전자 분석해줘"),
+            "삼성전자 분석해줘"
+        );
+        assert_eq!(
+            fallback_chat_title("$triggers $deep-research\n삼성전자 분석해줘"),
+            "삼성전자 분석해줘"
+        );
+        // A supplementary-plane letter is one scalar. U+0085 is whitespace.
+        assert_eq!(fallback_chat_title("$world𠮷田"), "$world𠮷田");
+        assert_eq!(fallback_chat_title("$world\u{0085}\n질문"), "질문");
+        assert_eq!(fallback_chat_title("\u{0085}질문"), "질문");
+    }
+
+    #[test]
+    fn an_attachment_file_name_keeps_a_skill_mention() {
+        assert_eq!(
+            fallback_request_title("", Some("$world outlook.pdf")),
+            "$world outlook.pdf"
+        );
+        assert_eq!(
+            fallback_file_title("$world outlook.pdf"),
+            "$world outlook.pdf"
+        );
+        // The same characters in message text are a Skill mention, not a file name.
+        assert_eq!(fallback_chat_title("$world outlook.pdf"), "outlook.pdf");
+        assert_eq!(
+            fallback_request_title("$world\n질문", Some("$world outlook.pdf")),
+            "질문"
+        );
+        let long = format!("$world-{}", "a".repeat(50));
+        let shortened = fallback_file_title(&long);
+        assert!(shortened.starts_with("$world-"), "{shortened}");
+        assert!(shortened.ends_with('…'), "{shortened}");
+    }
 }
 
 #[cfg(test)]

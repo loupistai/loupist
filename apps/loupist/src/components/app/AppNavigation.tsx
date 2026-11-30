@@ -34,6 +34,7 @@ type Props = {
   /** Chats whose run ended while the user was not looking at them. */
   finishedThreadKeys?: ReadonlySet<string>;
   onOpenAttention?: (item: AttentionItem) => void;
+  onDismissAttention?: (item: AttentionItem) => void;
   onMoreAttention?: () => void;
   tab: AppTab;
   selectedLoupist: LoupistSummary | null;
@@ -82,7 +83,7 @@ type Props = {
 };
 
 export function AppNavigation({
-  attention = [], finishedThreadKeys = new Set(), onOpenAttention, onMoreAttention, tab, selectedLoupist, loupists, runningLoupists, unreadCounts,
+  attention = [], finishedThreadKeys = new Set(), onOpenAttention, onDismissAttention, onMoreAttention, tab, selectedLoupist, loupists, runningLoupists, unreadCounts,
   onSelectLoupist, onCreateLoupist, onLoupistSettings, loading, threadsByLoupist, activeThreadId,
   runningThreadKeys, savingThreadKeys, draftThreadKeys = new Set(), settingsSection, settingsQuery: settingsSearch = "", onSettingsQuery: setSettingsSearch, indexedSettings, updateAvailable, onTabChange, onSettingsSectionChange, onExitSettings,
   onCreateThread, onSelectThread, onRenameThread, onDeleteThread, onExportThread, onSearch, scheduleUnread = 0, scheduleRunning = [], mapProcessing, onDestination, covered = false, loupistSettingsOpen = false,
@@ -224,7 +225,7 @@ export function AppNavigation({
           <SearchIcon /><span>{i18n.t("app:shell.search")}</span><kbd aria-hidden="true">{searchShortcut}</kbd>
         </Button>
       </SidebarHeader>
-      <SidebarContent>{onOpenAttention ? <NeedsAttention threads={threadsByLoupist} items={attention} loupistCount={loupists.length} onOpen={(item) => { onOpenAttention(item); closeMobile(); }} onMore={onMoreAttention ? () => { onMoreAttention(); closeMobile(); } : undefined} /> : null}<SidebarGroup className="loupist-navigation" data-testid="loupist-navigation">
+      <SidebarContent>{onOpenAttention ? <NeedsAttention threads={threadsByLoupist} items={attention} loupistCount={loupists.length} onOpen={(item) => { onOpenAttention(item); closeMobile(); }} onDismiss={onDismissAttention} onMore={onMoreAttention ? () => { onMoreAttention(); closeMobile(); } : undefined} /> : null}<SidebarGroup className="loupist-navigation" data-testid="loupist-navigation">
         <SidebarMenu className="loupist-places">{recent.filter(thread => thread.home).map(row)}
           {selectedLoupist ? <>
             {placeRow({ id: "following", icon: StarIcon, active: !covered && tab === "following", onClick: () => openDestination("following") })}

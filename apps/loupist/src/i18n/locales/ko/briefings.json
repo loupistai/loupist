@@ -72,8 +72,9 @@
     "notifyNow": "즉시",
     "notifyDigest": "모아서 알림",
     "notifyOff": "봇에만 표시",
-    "botOnAsset": "이 자산을 보는 봇",
+    "botOnAsset": "자동 확인 및 학습",
     "filings": "공시와 실적 지켜보기",
+    "filingsDescription": "관심 자산의 새 공시와 실적을 확인합니다.",
     "lines": "기준 지켜보기",
     "results": "실적 후속",
     "week": "한 주 돌아보기",
@@ -98,7 +99,8 @@
       "active": "사용 중",
       "paused": "일시정지",
       "completed": "완료",
-      "awaiting": "확인 대기"
+      "awaiting": "켜기 대기",
+      "updateAwaiting": "변경 제안"
     },
     "kind": {
       "briefing": "브리핑",
@@ -114,6 +116,7 @@
     "pause": "일시정지",
     "resume": "다시 시작",
     "turnOn": "켜기",
+    "review": "검토",
     "priceMoves": "가격 변동",
     "factChanges": "사실 변경",
     "preset": {
@@ -146,6 +149,10 @@
       "revert": "이전으로",
       "askFix": "봇에게 고치기 요청",
       "stopped": "{{title}} 점검이 중단되었습니다: {{error}}",
+      "stoppedShort": "점검 오류로 중단됨",
+      "testFirstHint": "먼저 ‘지금 시험’을 눌러 최근 데이터를 확인하면 켤 수 있습니다.",
+      "testingHint": "최근 데이터로 시험 실행하는 중… 최대 1분 정도 걸릴 수 있습니다.",
+      "testErrorHint": "켜기 전에 봇에서 조건을 고치거나 다시 시험하십시오.",
       "noExplanation": "설명이 없습니다. {{reason}}",
       "checkedAfterClosed": "Loupist가 꺼져 있어 {{time}}에 확인했습니다",
       "waitingRate": "제공처 요청 한도로 대기 중",
@@ -161,7 +168,7 @@
       "runDayReads": "실행일 하루에 데이터 읽기 약 {{count}}번",
       "openConnections": "데이터 연결 열기",
       "dailyRunLimit": "하루에 최대 3번 실행합니다.",
-      "whenMatched": "조건에 맞으면 실행합니다."
+      "whenMatched": "변동이 감지될 때만 알려 드립니다."
     },
     "delete": "삭제",
     "runNow": "지금 실행",
@@ -207,6 +214,21 @@
     "ownExample": "매주 월요일 오전 8시에 반도체 뉴스를 정리해 줘",
     "askBot": "봇에 요청",
     "builtIn": "기본 제공",
+    "assetBot": {
+      "empty": "아직 {{name}}에 설정된 자동 추적이나 학습이 없습니다. 지켜볼 조건이나 정리할 주제를 봇에게 맡겨 보십시오.",
+      "delegate": "+ 봇에게 추적 맡기기",
+      "delegatePrompt": "{{subject}} 추적을 맡기고 싶어. 이 자산의 성격에 맞는 조건 점검이나 정기 리서치·학습을 제안해 줘.",
+      "startersLabel": "추적 예시",
+      "starterMoves": "주요 변동·이슈 알림",
+      "starterMovesPrompt": "{{subject}}에 큰 가격 변동이나 중요한 이슈가 생기면 알려 주도록 예약을 제안해 줘.",
+      "starterLines": "내 기준선 점검",
+      "starterLinesPrompt": "{{subject}}에 적어 둔 내 기준선을 주기적으로 점검하고 넘는 항목이 있으면 알려 줘.",
+      "starterLearn": "정기 학습·정리",
+      "starterLearnPrompt": "브리핑 전에 {{subject}}의 최신 흐름과 핵심 사실을 꾸준히 학습하는 프로그램을 제안해 줘.",
+      "unfollowed": "{{name}} 추적을 봇에게 맡기려면 먼저 관심 자산에 추가하십시오.",
+      "offline": "오프라인 상태입니다. 봇에서 보낸 요청은 다시 연결되면 전달됩니다.",
+      "shared": "공통"
+    },
     "learning": {
       "preset": {
         "theme": "테마",
@@ -426,7 +448,7 @@
     },
     "lookup": {
       "searching": "OpenFIGI에서 종목 검색 중…",
-      "from": "OpenFIGI의 종목입니다. 검색어가 OpenFIGI로 전송되었습니다.",
+      "from": "OpenFIGI 상장 종목 검색 결과",
       "none": "일치하는 종목이 없습니다. OpenFIGI는 영문 이름이나 티커(예: 005930)로 찾습니다. 입력한 그대로 추가할 수도 있습니다.",
       "noneFollowed": "일치하는 종목이 없습니다. OpenFIGI는 영문 이름이나 티커(예: 005930)로 찾습니다.",
       "offline": "오프라인에서는 종목을 검색할 수 없습니다. 입력한 그대로 추가할 수 있습니다.",

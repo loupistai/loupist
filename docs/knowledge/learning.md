@@ -109,6 +109,9 @@ The AI provider receives the program brief, permitted tools and their results,
 subject names, and the Memory context needed for the run. Data providers see
 the reads the program requests. The program can use the connections already
 enabled for its Loupist and can narrow that list or turn off web research.
+Selected connection IDs are saved as references, including IDs with dots.
+If a connection is disabled or removed, the program keeps its selection and
+later runs use only selected connections the Loupist currently grants.
 Its save choices determine whether the run can retain Sources, file to Lens,
 or update the saved reads on the asset subjects it follows.
 

@@ -541,11 +541,14 @@ pub(super) async fn launch_chat_turn(
     let task_connector_authority_sha256 = connector_authority.sha256;
     let task_connector_authority_cacheable = connector_authority.cacheable;
     let task_derived_session_id = session_state.session_id;
-    let fallback_title = fallback_chat_title(if prompt.is_empty() {
-        &prepared_attachments[0].record.filename
-    } else {
-        &prompt
-    });
+    let fallback_title = fallback_request_title(
+        &prompt,
+        if prompt.is_empty() {
+            Some(prepared_attachments[0].record.filename.as_str())
+        } else {
+            None
+        },
+    );
     Ok(ControlFlow::Continue(LaunchedChatTurn {
         progress_started_at_ms,
         provider_wait_started_at,

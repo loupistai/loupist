@@ -1,20 +1,24 @@
 use chrono::{Datelike, Duration, LocalResult, NaiveDateTime, TimeZone, Utc};
 use chrono_tz::Tz;
 
-use crate::store::StoreResult;
+use crate::store::{StoreError, StoreResult};
 
 use super::types::{invalid, Schedule};
 
 pub fn validate_schedule(schedule: &Schedule) -> StoreResult<()> {
+    let invalid_schedule = |repair| StoreError::InvalidField {
+        field: "schedule",
+        repair,
+    };
     match schedule {
         Schedule::Once { at_ms } => {
             if *at_ms < 0 || Utc.timestamp_millis_opt(*at_ms).single().is_none() {
-                return Err(invalid("scheduled time is invalid"));
+                return Err(invalid_schedule("scheduled time is invalid"));
             }
         }
         Schedule::Interval { every_minutes } => {
             if !(1..=10080).contains(every_minutes) {
-                return Err(invalid(
+                return Err(invalid_schedule(
                     "repeat interval must be between 1 and 10080 minutes",
                 ));
             }
@@ -32,7 +36,9 @@ pub fn validate_schedule(schedule: &Schedule) -> StoreResult<()> {
         } => {
             if *hour > 23 || *minute > 59 || timezone.len() > 128 || timezone.parse::<Tz>().is_err()
             {
-                return Err(invalid("scheduled local time or IANA timezone is invalid"));
+                return Err(invalid_schedule(
+                    "scheduled local time or IANA timezone is invalid",
+                ));
             }
         }
     }
@@ -43,7 +49,7 @@ pub fn validate_schedule(schedule: &Schedule) -> StoreResult<()> {
             || unique.len() != days.len()
             || days.iter().any(|day| *day > 6)
         {
-            return Err(invalid(
+            return Err(invalid_schedule(
                 "weekly days must be distinct values between Sunday 0 and Saturday 6",
             ));
         }

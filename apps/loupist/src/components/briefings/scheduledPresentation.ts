@@ -2,9 +2,9 @@ import i18n from "@/i18n";
 import { connectionText } from "@/lib/connectionCopy";
 import type { ChatToolRefusal } from "../../contracts/chat";
 import type { SkippedTool } from "../../contracts/scheduled";
-import type { LearningBudget, LearningProgram, LearningScope, TaskSubject, WatchPreset } from "../../contracts/generated";
+import type { LearningBudget, LearningProgram, LearningScope, TaskSubject, TaskTrigger, WatchPreset } from "../../contracts/generated";
 import { formatDate, formatDateTime, formatNumber, formatRelative, formatTime } from "@/i18n/format";
-import type { ScheduledCadence } from "../../types";
+import type { ScheduledCadence, ScheduledTaskListItem } from "../../types";
 
 /** Locale key a bundled check shows until a saved `when_met_summary` replaces it. */
 const PRESET_WHEN_MET_KEY = {
@@ -64,11 +64,6 @@ export function runWording(kind: string): "briefing" | "learning" | "custom" {
   return "custom";
 }
 
-/** Price moves is a check: no model run until it is met. Other presets are model runs. */
-export function presetRunsOnCheck(preset: WatchPreset) {
-  return preset === "price-move" || preset === "fact-changes";
-}
-
 export type ArgumentRow = { key: string; label: string; value: string };
 
 /** Label and value rows for a check's arguments. `asset_ids` use asset names. */
@@ -102,6 +97,19 @@ function argumentValue(value: unknown): string {
 /** Days a dry run says the check would have been met, with the reading it returned. */
 export function metDryRunDays<T extends { outcome: string }>(days: readonly T[]) {
   return days.filter(day => day.outcome === "met");
+}
+
+/** The pinned version and hash a check can approve, or null until a dry run passes. */
+export function canApproveTrigger(trigger: TaskTrigger): { version: number; sha256: string } | null {
+  const dry = trigger.pending ? trigger.pending.test : trigger.proposal_test;
+  const ok = Boolean(
+    dry?.scores && !dry.error
+    && (dry.today_outcome === "met" || dry.today_outcome === "not_met")
+    && (!trigger.pending || trigger.pending.configuration),
+  );
+  if (!ok) return null;
+  const target = trigger.pending ?? trigger.script;
+  return { version: target.version, sha256: target.sha256 };
 }
 
 export const unreadableTask = (task: { prompt: string; last_error: string | null }) =>
@@ -170,6 +178,16 @@ export const cadenceLabel = (schedule: ScheduledCadence) => {
   // People read "Korean Standard Time", not an IANA id.
   return i18n.t("briefings:presentation.zonedCadence", { cadence: cadencePhrase(schedule), timezone: friendlyTimeZone(schedule.timezone, i18n.language) });
 };
+/** Compact cadence that drops the time zone suffix when it already matches the viewer's local zone. */
+export function localCadenceLabel(
+  schedule: ScheduledCadence,
+  localTimeZone = Intl.DateTimeFormat().resolvedOptions().timeZone,
+) {
+  if ((schedule.kind === "daily" || schedule.kind === "weekly") && localTimeZone && schedule.timezone === localTimeZone) {
+    return cadencePhrase(schedule);
+  }
+  return cadenceLabel(schedule);
+}
 export function relativeRun(at: number | null | undefined, now = Date.now(), timezone?: string) {
   if (at == null) return "—";
   const zone = timezone ? { timeZone: timezone } : {};
@@ -190,7 +208,6 @@ export function relativeRun(at: number | null | undefined, now = Date.now(), tim
 export const LEARNING_DEFAULT_DAYS = [1, 2, 3, 4, 5];
 export const LEARNING_DEFAULT_HOUR = 6;
 export const LEARNING_DEFAULT_MINUTE = 30;
-export const ASSET_DAILY_PRESET = "asset-daily";
 
 export function learningDefaultCadence(timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC") {
   return cadenceLabel({ kind: "weekly", days: [...LEARNING_DEFAULT_DAYS], hour: LEARNING_DEFAULT_HOUR, minute: LEARNING_DEFAULT_MINUTE, timezone: timeZone });
@@ -281,6 +298,52 @@ export function learningRowOutcome(task: LearningRunSnapshot, anotherRunning: bo
   if (run?.quiet && run.status === "succeeded") return i18n.t("briefings:schedule.quiet");
   const summary = run?.summary?.trim();
   return summary || null;
+}
+
+/** One compact outcome line for any scheduled task row (learning, check, research, or briefing). */
+export function taskRowOutcome(
+  task: ScheduledTaskListItem,
+  anotherLearningRunning: boolean,
+): { text: string; failed?: boolean } | null {
+  if (task.kind === "learning") {
+    const text = learningRowOutcome(task, anotherLearningRunning);
+    if (!text) return null;
+    const run = task.latest_run;
+    const failed = Boolean(
+      run?.status !== "running"
+      && !holdSentence(task.hold?.reason)
+      && !(anotherLearningRunning && task.status === "active")
+      && !stoppedForBudget(run?.budget?.outcome)
+      && run && (run.status === "failed" || run.status === "interrupted"),
+    );
+    return failed ? { text, failed: true } : { text };
+  }
+  if (task.latest_run?.status === "running") return { text: i18n.t("briefings:schedule.runningNow") };
+  const held = holdSentence(task.hold?.reason);
+  if (held) return { text: held };
+  if (task.trigger?.state === "failing") return { text: i18n.t("briefings:schedule.check.stoppedShort"), failed: true };
+  if (task.awaiting_confirmation) {
+    if (task.trigger) return { text: whenMetSummary(task.trigger.when_met_summary, task.preset) };
+    const terms = task.terms?.trim();
+    if (terms) return { text: terms };
+  }
+  const evaluation = task.trigger?.last;
+  if (evaluation && (!task.latest_run || evaluation.at_ms > task.latest_run.started_at_ms)) {
+    const label = i18n.t(`briefings:schedule.checkOutcome.${evaluation.outcome}`);
+    const reading = evaluation.reading?.trim() || (evaluation.outcome === "error" ? evaluation.error?.trim() : "");
+    const text = reading ? `${label} · ${reading}` : label;
+    return evaluation.outcome === "error" ? { text, failed: true } : { text };
+  }
+  const run = task.latest_run;
+  if (run) {
+    if ((run.status === "failed" || run.status === "interrupted") && !stoppedForBudget(run.budget?.outcome)) {
+      return { text: i18n.t(`briefings:failure.title.${runWording(task.kind)}`), failed: true };
+    }
+    if (run.quiet && run.status === "succeeded") return { text: i18n.t("briefings:schedule.quiet") };
+    const summary = run.summary?.trim();
+    if (summary) return { text: summary };
+  }
+  return null;
 }
 
 /** Page outcomes the reader can say. Anything else, including a section key, stays off the screen. */
@@ -385,38 +448,4 @@ export function runUndoText(kept: number) {
 
 export function runsNewestFirst<T extends { started_at_ms: number; id?: string }>(runs: readonly T[]): T[] {
   return [...runs].sort((left, right) => right.started_at_ms - left.started_at_ms || (right.id ?? "").localeCompare(left.id ?? ""));
-}
-
-type DailyTask = {
-  id: string;
-  kind: string;
-  preset?: string | null;
-  subjects?: readonly TaskSubject[] | null;
-  status?: string;
-  hold?: { reason?: string | null } | null;
-  latest_run?: { status?: string | null } | null;
-};
-
-function aboutAsset(task: DailyTask, assetId: string) {
-  return task.kind === "learning" && (task.subjects ?? []).some(subject => "asset" in subject && subject.asset === assetId);
-}
-
-/** The asset's own daily program: the asset-daily preset, or the one program that is only about this asset. */
-export function trackDailyTask<T extends DailyTask>(tasks: readonly T[], assetId: string): T | undefined {
-  const learning = tasks.filter(task => aboutAsset(task, assetId));
-  return learning.find(task => task.preset === ASSET_DAILY_PRESET) ?? learning.find(task => (task.subjects?.length ?? 0) === 1);
-}
-
-export function otherLearningPrograms<T extends DailyTask>(tasks: readonly T[], assetId: string, dailyId?: string): T[] {
-  return tasks.filter(task => aboutAsset(task, assetId) && task.id !== dailyId);
-}
-
-export type TrackDailyState = "off" | "on" | "running" | "waiting";
-
-/** Off, on, running, or waiting for the allowance. A program that is not active is off. */
-export function trackDailyState(task: DailyTask | null | undefined): TrackDailyState {
-  if (!task || task.status !== "active") return "off";
-  if (task.latest_run?.status === "running") return "running";
-  if (task.hold?.reason === "allowance" || task.hold?.reason === "daily_allowance") return "waiting";
-  return "on";
 }

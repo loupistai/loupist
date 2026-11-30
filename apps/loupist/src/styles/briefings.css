@@ -60,7 +60,7 @@ button.schedule-subject-chip { cursor: pointer; }
 .schedule-learn-brief { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; display: -webkit-box; -webkit-line-clamp: 6; -webkit-box-orient: vertical; overflow: hidden; }
 .schedule-learn-brief[data-lines="3"] { -webkit-line-clamp: 3; }
 .schedule-learn-brief[data-expanded="true"] { display: block; -webkit-line-clamp: unset; overflow: visible; }
-.schedule-learning-fields { display: grid; gap: var(--gg-space-2); margin: var(--gg-space-3) 0; }
+.schedule-learning-fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: var(--gg-space-2) var(--gg-space-4); margin: var(--gg-space-3) 0; }
 .schedule-learning-fields div { display: grid; gap: 2px; }
 .schedule-learning-fields dt { color: var(--gg-color-text-tertiary); font-size: var(--gg-text-meta); }
 .schedule-learning-fields dd { margin: 0; }
@@ -200,12 +200,16 @@ button.schedule-subject-chip { cursor: pointer; }
 .schedule-footer { margin: 0; padding: var(--gg-space-3) var(--gg-space-4) 0; border-top: 1px solid var(--gg-color-border-subtle); }
 .schedule-task-row .schedule-task-summary { padding-right: calc(var(--gg-space-3) + 20px); }
 /* The built-in briefing while it is off: Off and Turn on take the chevron's place at the row's end, centred together. */
-.schedule-task[data-status="off"] .schedule-task-row { align-items: center; }
-.schedule-task-off { display: flex; flex: none; align-items: center; gap: var(--gg-space-2); }
-.schedule-task[data-status="off"] .schedule-task-summary { min-width: 0; padding-right: 0; }
+.schedule-task[data-status="off"] .schedule-task-row,
+.schedule-task[data-status="awaiting"] .schedule-task-row { align-items: center; }
+.schedule-task-off,
+.schedule-task-quick { display: flex; flex: none; align-items: center; gap: var(--gg-space-2); }
+.schedule-task[data-status="off"] .schedule-task-summary,
+.schedule-task[data-status="awaiting"] .schedule-task-summary { min-width: 0; padding-right: 0; }
 .schedule-task[data-status="off"] div.schedule-task-summary { cursor: default; }
 .schedule-task-turn-on { flex: none; }
 .schedule-task > .schedule-task-error { margin: 0; padding: 0 var(--gg-space-3) var(--gg-space-3) var(--gg-space-4); }
+.schedule-task-prompt-section .schedule-section-label { margin-top: var(--gg-space-2); }
 
 /* The morning message in Bot (owner redesign, area E): what moved, what is coming up and what
    changed sit in one card under the lead; sections are divided by hairlines. */

@@ -469,3 +469,62 @@ it("lists the files Python wrote even when an answer links an existing input or 
   await userEvent.click(within(list).getByText("report.pdf"));
   expect(onOpenFiles).toHaveBeenCalledWith("outputs/report.pdf");
 });
+
+describe("narrow overlay focus restoration", () => {
+  const wideMedia = window.matchMedia;
+  const media = (matches: boolean) => (query: string) => ({
+    matches, media: query, onchange: null, addEventListener: vi.fn(), removeEventListener: vi.fn(), addListener: vi.fn(), removeListener: vi.fn(), dispatchEvent: vi.fn(),
+  });
+  afterEach(() => {
+    document.querySelectorAll("body > button").forEach((node) => node.remove());
+    Object.defineProperty(window, "matchMedia", { configurable: true, value: wideMedia });
+  });
+
+  function Sheet({ chat, open }: { chat: "visible" | "settings" | "asset"; open: boolean }) {
+    const [bridge] = useState(() => new MockLoupistBridge({ delay_ms: 0 }));
+    const node = <div id="main-panel-chat"><button type="button" className="header-panel-toggle">Panel</button></div>;
+    return (
+      <div className="app-stage">
+        <div className="app-stage-main">
+          {chat === "settings" ? null : chat === "asset"
+            ? <div className="app-stage-view" inert aria-hidden="true">{node}</div>
+            : <div className="app-stage-view">{node}</div>}
+        </div>
+        <ChatWorkspacePanel {...panelProps(bridge)} session={{ tabs: [], active_tab_id: undefined }} open={open} />
+      </div>
+    );
+  }
+
+  async function closeSheet(chat: "visible" | "settings" | "asset") {
+    Object.defineProperty(window, "matchMedia", { configurable: true, value: vi.fn(media(true)) });
+    const opener = document.createElement("button");
+    opener.type = "button";
+    opener.textContent = "sidebar";
+    document.body.append(opener);
+    opener.focus();
+    const view = render(<Sheet chat="visible" open />);
+    expect(screen.getByRole("button", { name: "Close panel" })).toHaveFocus();
+    view.rerender(<Sheet chat={chat} open={false} />);
+    await act(async () => { await new Promise((resolve) => { setTimeout(resolve, 2); }); });
+    return opener;
+  }
+
+  it("returns focus to the sidebar opener when the narrow sheet closes over a visible chat", async () => {
+    const opener = await closeSheet("visible");
+    expect(opener).toHaveFocus();
+  });
+
+  it("does not restore the sidebar opener when Settings unmounts chat during overlay cleanup", async () => {
+    const opener = await closeSheet("settings");
+    expect(document.getElementById("main-panel-chat")).toBeNull();
+    expect(opener).not.toHaveFocus();
+  });
+
+  it("does not restore the sidebar opener when an asset layer leaves chat inside an inert ancestor", async () => {
+    const opener = await closeSheet("asset");
+    const panel = document.getElementById("main-panel-chat");
+    expect(panel?.hidden).toBe(false);
+    expect(panel?.closest("[inert], [aria-hidden='true']")).not.toBeNull();
+    expect(opener).not.toHaveFocus();
+  });
+});

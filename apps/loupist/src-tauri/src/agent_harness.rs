@@ -1839,6 +1839,12 @@ pub(crate) fn bundled_skill_available(id: &str) -> bool {
     bundled_skill(id).is_ok()
 }
 
+/// A bundled Skill id, including ones a feature flag currently hides.
+/// Session titles recognize these ids and not installed Skill ids.
+pub(crate) fn is_bundled_skill_id(id: &str) -> bool {
+    all_skills().any(|skill| skill.id == id)
+}
+
 fn selectable_skill(id: &str) -> Result<&'static BundledSkill, AgentHarnessError> {
     SELECTABLE_SKILLS
         .iter()

@@ -446,6 +446,7 @@
     "taskLabel": "Scheduled task: {{title}}",
     "openTask": "Open scheduled task: {{title}}",
     "awaiting": "Waiting for your OK",
+    "updateAwaiting": "Proposed update",
     "turnOn": "Turn on",
     "discard": "Discard",
     "discarded": "Discarded",
@@ -1550,7 +1551,9 @@
     "error": "Couldn’t change this. Try again after the reply finishes.",
     "removed": "Removed",
     "principleLabel": "Read · Principle",
-    "pageLabel": "Used · {{kind}}"
+    "pageLabel": "Used · {{kind}}",
+    "optionsFor": "Options for {{title}}",
+    "noneActive": "All referenced items have been archived."
   },
   "saveProof": {
     "declined": "Skipped saving one item: it looked like a password, key or other secret."

@@ -8,8 +8,8 @@
 /** The final sound of a word as Korean readers say it; undefined when unknown. */
 export type FinalSound = "vowel" | "rieul" | "consonant";
 
-/** Closing quotes and brackets do not change the particle: ‘깨짐’으로, “Hanul”이. */
-const TRAILING = /[\s’”'"»」』〉》)\]}]+$/u;
+/** Closing quotes, brackets and abbreviation periods do not change the particle: ‘깨짐’으로, “Hanul”이, Apple Inc.를. */
+const TRAILING = /[\s.’”'"»」』〉》)\]}]+$/u;
 /** The Korean reading of each digit ends in: 영 일 이 삼 사 오 육 칠 팔 구. */
 const DIGIT: Record<string, FinalSound> = { 0: "consonant", 1: "rieul", 2: "vowel", 3: "consonant", 4: "vowel", 5: "vowel", 6: "consonant", 7: "rieul", 8: "rieul", 9: "vowel" };
 /** Letter names in an acronym (KRX, IBM): 엘, 엠, 엔 and 알 end in a consonant. */

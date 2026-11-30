@@ -113,13 +113,10 @@ What each filter removes is counted for the answer's note
 
 ### Using and correcting Memory in a Chat
 
-The receipt labels principles "Read your principle" and "Read · Principle" when the answer cites that principle with a `lens:` link or the turn read it with `lens_read`. A principle only carried in the turn envelope does not label the answer and does not raise the page's answer count. The delivery rows still record every principle the envelope carried, with record, revision, digest, kind, title and delivery
+The receipt labels principles "Read your principle" when the answer cites that principle with a `lens:` link or the turn read it with `lens_read`. A principle only carried in the turn envelope does not label the answer and does not raise the page's answer count. The delivery rows still record every principle the envelope carried, with record, revision, digest, kind, title and delivery
 route (`context` or `exact_read`): that is the audit of what the model saw. A principle read exactly remains a principle;
 a `lens:` link selects which delivered principle counts and does not by itself make the delivery an exact read.
-The segment expands the recorded entries under the answer with Not this time and
-Edit (Archive for methods). A target no longer in the catalog is struck through and
-labelled removed, with no edit or archive action. A failed catalog read does not
-prove deletion.
+Each receipt segment toggles one panel at a time under the answer, scoping principles and other used pages separately. Clicking a used row opens the item beside chat in the Side Panel; Not this time, Edit (which opens Lens), and Archive (for methods, subjects, and ideas, with Undo) live inside its trailing overflow menu. Pre-archived catalog items are omitted, and a target no longer in the catalog is struck through and labelled removed without options. A failed catalog read does not prove deletion or archival.
 
 Not this time is stored per chat in Rust (`chat_memory_set_aside`): later turns of
 that chat leave the record out of the principles block, the method catalog and the

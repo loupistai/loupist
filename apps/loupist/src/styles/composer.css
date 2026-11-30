@@ -1,7 +1,9 @@
 /* Composer (docs/ui/chat-composer.md): a compact pill, one row that grows with the text.
    + at the leading edge, the message, a quiet model label, then the accent Send tile.
-   The shell keeps the reading column's width (native-layout.mjs measures `.composer-shell`). */
-.composer-shell { position: relative; flex: 0 0 auto; width: min(calc(100% - 2 * var(--chat-gutter, var(--gg-space-5))), var(--gg-size-chat-column)); margin: 0 auto var(--gg-space-2); container: composer / inline-size; }
+   The shell keeps the reading column's width (native-layout.mjs measures `.composer-shell`).
+   Keep it above `.conversation-dock` (`--gg-z-sticky`): `container-type: inline-size` creates a
+   stacking context in WebKit, which would otherwise trap `.composer-assist` under the dock strip. */
+.composer-shell { position: relative; z-index: var(--gg-z-panel); flex: 0 0 auto; width: min(calc(100% - 2 * var(--chat-gutter, var(--gg-space-5))), var(--gg-size-chat-column)); margin: 0 auto var(--gg-space-2); container: composer / inline-size; }
 .composer { width: 100%; margin: 0; padding: 0; border: 0; background: transparent; box-shadow: none; }
 .composer [data-slot="input-group"] {
   display: flex;

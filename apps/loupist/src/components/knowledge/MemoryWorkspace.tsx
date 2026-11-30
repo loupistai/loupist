@@ -19,7 +19,7 @@ export type MemoryWorkspaceProps = {
   onAsk: (pin: KnowledgePin, threadId?: string) => void;
   catalogState: MapCatalog;
   onManageProviders?: () => void;
-  onOpenChat?: (chatId: string) => void;
+  onOpenChat?: (chatId: string, messageId?: string) => void;
   onAskInChat?: () => void;
   onManageProcessing?: () => void;
   onOpenLink?: (url: string) => void | Promise<void>;

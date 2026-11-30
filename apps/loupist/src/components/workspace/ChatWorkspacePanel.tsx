@@ -44,6 +44,7 @@ import {
   type EvidenceWorkspaceTab,
   type WorkspacePlacement,
 } from "../../chat/workspace";
+import { RELEASE_CHAT_COVER } from "../../app/releaseChatCover";
 import { defaultWorkspaceLayout, type DockKind } from "../../app/workspaceUiState";
 import { WorkspaceSources } from "./WorkspaceSources";
 import { citationInAnswer, showCitedSentence } from "./citedSentence";
@@ -262,7 +263,8 @@ function ScopedChatWorkspacePanel({
       openerRef.current = null;
       const current = document.activeElement;
       const focusAlreadyOutside = current instanceof HTMLElement && current !== document.body && current.isConnected && !panelRef.current?.contains(current) && isWorkspaceFocusable(current, document.body);
-      if (!focusAlreadyOutside) restoreWorkspaceOpener(opener);
+      const chatVisible = isChatSurfaceVisible();
+      if (!focusAlreadyOutside && chatVisible) restoreWorkspaceOpener(opener);
     } else if (open && openerRef.current && !isWorkspaceFocusable(openerRef.current, document.body)) {
       // The chat that held the opener was hidden. The next close uses the Panel button on screen.
       openerRef.current = null;
@@ -328,6 +330,23 @@ function ScopedChatWorkspacePanel({
   const [citedInAnswer, setCitedInAnswer] = useState(false);
   useEffect(() => { setCitedInAnswer(Boolean(open && shownSourceId && citationInAnswer(shownSourceId))); }, [open, shownSourceId, workMessages]);
   const skipExpandFocusRef = useRef(false);
+  const releaseRef = useRef({ overlay, expanded, onClose });
+  releaseRef.current = { overlay, expanded, onClose };
+  useEffect(() => {
+    const release = () => {
+      const { overlay: isOverlay, expanded: isExpanded, onClose: close } = releaseRef.current;
+      if (!isOverlay && !isExpanded) return;
+      const background = panelRef.current?.closest(".app-stage")?.querySelector<HTMLElement>(".app-stage-main");
+      if (background) background.inert = false;
+      if (isExpanded) {
+        skipExpandFocusRef.current = true;
+        setExpanded(false);
+      }
+      if (isOverlay) close();
+    };
+    window.addEventListener(RELEASE_CHAT_COVER, release);
+    return () => window.removeEventListener(RELEASE_CHAT_COVER, release);
+  }, []);
   const showInAnswer = () => {
     if (!shownSourceId) return;
     if (!overlay && !expanded) { showCitedSentence(shownSourceId, i18n.language); return; }
@@ -470,17 +489,21 @@ function ScopedChatWorkspacePanel({
     return () => {
       document.removeEventListener("keydown", trapFocus);
       background.inert = previousInert;
+      const chatStillShown = () => isChatSurfaceVisible();
       const restoreFocus = () => {
+        if (!chatStillShown()) return;
         const current = document.activeElement;
         if (current instanceof HTMLElement && current !== document.body && current.isConnected && !panel.contains(current) && isWorkspaceFocusable(current, document.body)) return;
         restoreWorkspaceOpener(previousFocus);
       };
       restoreFocus();
       queueMicrotask(() => {
-        if (document.activeElement === document.body) restoreFocus();
+        if (!chatStillShown() || document.activeElement !== document.body) return;
+        restoreFocus();
       });
       window.setTimeout(() => {
-        if (document.activeElement === document.body) restoreFocus();
+        if (!chatStillShown() || document.activeElement !== document.body) return;
+        restoreFocus();
       }, 0);
     };
   }, [open, overlay]);
@@ -743,6 +766,12 @@ function ScopedChatWorkspacePanel({
       </aside>
     </WorkspaceFileProvider>
   );
+}
+
+/** Chat is on screen only when its panel is mounted, shown, and not under a covering layer. */
+function isChatSurfaceVisible() {
+  const panel = document.getElementById("main-panel-chat");
+  return panel !== null && !panel.hidden && !panel.closest("[hidden], [inert], [aria-hidden='true']");
 }
 
 /** Close returns to the opener when it is still in this chat, otherwise the Panel button now on screen. */

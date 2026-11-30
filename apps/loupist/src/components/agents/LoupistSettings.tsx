@@ -10,6 +10,7 @@ import { AgentSettings } from "../settings/AgentSettings";
 import { SkillsSettings } from "../settings/SkillsSettings";
 import { WorldProcessingSettings } from "../knowledge/WorldProcessingSettings";
 import { MemoryResetDialog } from "../memory/MemoryResetDialog";
+import { StandingSheet } from "../chat/StandingSheet";
 import { LoupistToneField } from "../onboarding/LoupistToneField";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
@@ -121,6 +122,7 @@ export function LoupistSettings({
   const [busyCapabilityId, setBusyCapabilityId] = useState<string | null>(null);
   const [deleteOpen, setDeleteOpen] = useState(false);
   const [resetOpen, setResetOpen] = useState(false);
+  const [standingOpen, setStandingOpen] = useState(false);
   const { userSkills } = useExtensionAvailability();
   const [managingSkills, setManageSkills] = useState(false);
   const manageSkills = userSkills && managingSkills;
@@ -158,6 +160,7 @@ export function LoupistSettings({
     setToolBindings([]);
     setConfigurationError(null);
     setBusyCapabilityId(null);
+    setStandingOpen(false);
   }, [selectedAgentId]);
 
   useEffect(() => {
@@ -393,7 +396,15 @@ export function LoupistSettings({
               </Disclosure>
               <Disclosure title={i18n.t("knowledge:memoryPage.about.learning")} data-loupist-section="learning">
                 <LoupistLearningSettings key={selectedAgent.id} bridge={bridge} loupistId={selectedAgent.id} onChanged={onChanged} />
-                <Button variant="outline" size="sm" className="justify-self-start self-start" data-memory-reset onClick={() => setResetOpen(true)}>{i18n.t("knowledge:memoryPage.about.reset")}</Button>
+                <div className="flex flex-wrap items-center gap-2">
+                  <Button type="button" variant="outline" size="sm" data-loupist-standing onClick={() => setStandingOpen(true)}>
+                    {i18n.t("chat:standing.label")}
+                  </Button>
+                  <Button type="button" variant="outline" size="sm" data-memory-reset onClick={() => setResetOpen(true)}>
+                    {i18n.t("knowledge:memoryPage.about.reset")}
+                  </Button>
+                </div>
+                <StandingSheet open={standingOpen} loupistId={selectedAgent.id} bridge={bridge} onClose={() => setStandingOpen(false)} />
                 <MemoryResetDialog bridge={bridge} loupistId={selectedAgent.id} name={selectedAgent.name} open={resetOpen} onOpenChange={setResetOpen} onChanged={onChanged} />
               </Disclosure>
             </> : null}

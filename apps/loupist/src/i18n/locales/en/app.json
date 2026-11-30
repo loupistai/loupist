@@ -190,6 +190,8 @@
       "following": "Following"
     },
     "backToChat": "Back to chat",
+    "backToBot": "Back to Bot",
+    "backToSession": "Back to {{title}}",
     "searchShortcut": "Search {{shortcut}}",
     "unreadScheduledResults_one": "{{count}} unread scheduled result",
     "unreadScheduledResults_other": "{{count}} unread scheduled results",
@@ -316,6 +318,9 @@
     "triggerUpdate": "Update {{title}}?",
     "offer": "Turn on {{title}}?",
     "ask": "{{loupistSubject}} left a question",
+    "askWithTitle": "{{loupist}} asked: “{{title}}”",
+    "askSingleTitle": "Question: “{{title}}”",
+    "dismissItem": "Dismiss {{label}}",
     "watchQuiet": "{{title}} has been quiet",
     "watchLoud": "{{title}} is notifying often"
   },

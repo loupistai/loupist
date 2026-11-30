@@ -26,6 +26,7 @@ import { AppHeader } from "./components/app/AppHeader";
 import { LoupistAvailabilityBoundary } from "./components/app/LoupistAvailabilityBoundary";
 import { LegacyHoldingsNotice } from "./components/app/LegacyHoldingsNotice";
 import { AppNavigation, useSidebarOpen } from "./components/app/AppNavigation";
+import { dismissAttentionItem } from "./components/app/NeedsAttention";
 import { ResearchReader } from "./components/knowledge/ResearchReader";
 import { Dialog, DialogContent, DialogTitle } from "./components/ui/dialog";
 import { Button } from "./components/ui/button";
@@ -56,7 +57,7 @@ import { DisplayFxProvider, useDisplayFx } from "./app/useDisplayFx";
 import { APP_DESTINATIONS, APP_PAGES, settingsSections, isAppDestination } from "./app/navigation";
 import { surfaceView } from "./app/useAppSurface";
 import { useShellNavigation } from "./app/useShellNavigation";
-import { useChatHandoffs } from "./app/useChatHandoffs";
+import { useChatHandoffs, type PendingChatTarget } from "./app/useChatHandoffs";
 import { useChatViewModel } from "./app/useChatViewModel";
 import { chatSessionKey } from "./chat/sessionRegistry";
 import { emptyWorkspaceSession } from "./chat/workspace";
@@ -164,6 +165,10 @@ function AppContent({ bridge: providedBridge }: { bridge?: LoupistBridge }) {
   const closePackLink = useCallback(() => setPackLinkOpen(false), []);
   const clearDeepLinkRef = useRef<() => void>(() => {});
   const clearDeepLink = useCallback(() => { clearDeepLinkRef.current(); }, []);
+  const rememberChatTargetRef = useRef<(target: PendingChatTarget) => void>(() => {});
+  const onAttentionChatTarget = useCallback((target: PendingChatTarget) => {
+    rememberChatTargetRef.current(target);
+  }, []);
   const {
     surface, dispatchSurface, navigationEpoch: surfaceNavigationEpoch, setTab, tab,
     followingSearchFocus, setFollowingSearchFocus,
@@ -176,7 +181,7 @@ function AppContent({ bridge: providedBridge }: { bridge?: LoupistBridge }) {
     openKnowledgePage, backKnowledgePage, openLearnedMethod, openLoupistSettingsFor, selectLoupistFromNavigation,
     openPaletteMapNode, openPalettePrinciple, openPaletteThread, openBriefing, openAttention, changeSettingsSection, exitSettings,
   } = useShellNavigation({
-    bridge, guardProfileLeave, userSkills, customConnections, loupist, chat, refreshKnowledge, clearDeepLink, closePackLink,
+    bridge, guardProfileLeave, userSkills, customConnections, loupist, chat, refreshKnowledge, clearDeepLink, closePackLink, onAttentionChatTarget,
   });
   closeLoupistSettingsRef.current = () => dispatchSurface({ type: "closeLoupistSettings" });
   const {
@@ -281,6 +286,7 @@ function AppContent({ bridge: providedBridge }: { bridge?: LoupistBridge }) {
     setActiveThreadForLoupist, openDraftChatForLoupist, createThreadForLoupist, refreshThreads,
     selectArtifactForChat: workspace.selectArtifactForChat, userSkills, setBriefingToast,
   });
+  rememberChatTargetRef.current = rememberChatMessage;
   const startNewChat = useCallback(() => { if (selectedLoupist) startChatFor(selectedLoupist.id); }, [selectedLoupist, startChatFor]);
   useAppShortcuts({ onSettings: openSettings, onNewChat: startNewChat, onPalette: openPalette, canCreateChat, enabled: shellMenuReady });
 
@@ -415,6 +421,7 @@ function AppContent({ bridge: providedBridge }: { bridge?: LoupistBridge }) {
     showBriefing: (loupistId, runId) => { setInboxFocus({ loupistId, runId }); setTab("schedule"); },
     openSettings,
     openFollowing: () => setTab("following"),
+    askBotDraft: text => { closeAssetPage(); if (selectedLoupistId) askInChat(text, `home-${selectedLoupistId}`); },
   });
   const openLink = useCallback((url: string) => appOpenIn(null, { kind: "link", url }), [appOpenIn]);
   const openBrowser = useCallback((url: string) => bridge.openExternalUrl(url), [bridge]);
@@ -535,6 +542,7 @@ function AppContent({ bridge: providedBridge }: { bridge?: LoupistBridge }) {
           attention={attention}
           finishedThreadKeys={finishedRuns.finishedKeys}
           onOpenAttention={openAttentionFromNavigation}
+          onDismissAttention={(item) => dismissAttentionItem(bridge, item)}
           runningThreadKeys={runningThreadKeys}
           savingThreadKeys={chat.savingThreadKeys}
           draftThreadKeys={drafts.unsentKeys()}
@@ -569,7 +577,15 @@ function AppContent({ bridge: providedBridge }: { bridge?: LoupistBridge }) {
             running={selectedLoupistId !== null && runningLoupists.has(selectedLoupistId)}
             title={pageTitle}
             origin={sessionOrigin && selectedLoupistId ? <ScheduledSessionOrigin key={sessionOrigin.turn.run_id} bridge={bridge} loupistId={selectedLoupistId} origin={sessionOrigin} /> : null}
-            back={(tab === "map" || tab === "lens") && pageFromChat && !view.covered ? { label: i18n.t("app:shell.backToChat"), onBack: () => setTab("chat") } : null}
+            back={(tab === "map" || tab === "lens" || tab === "following") && pageFromChat && !view.covered ? {
+              label: (() => {
+                const current = threads.find((thread) => thread.id === activeThreadId);
+                if (current?.home || (selectedLoupistId && activeThreadId === `home-${selectedLoupistId}`)) return i18n.t("app:shell.backToBot");
+                if (current) return i18n.t("app:shell.backToSession", { title: displayThreadTitle(current) });
+                return i18n.t("app:shell.backToChat");
+              })(),
+              onBack: () => setTab("chat"),
+            } : null}
             onNavigate={navigate}
             materials={materials}
             workspaceOpen={workspace.open}
@@ -779,7 +795,11 @@ function AppContent({ bridge: providedBridge }: { bridge?: LoupistBridge }) {
                         onPatch={memory.patch}
                         onOpen={openKnowledgePage}
                         onBack={backKnowledgePage}
-                        onOpenChat={threadId => { chat.setActiveThreadForLoupist(selectedLoupist.id, threadId); setTab("chat"); }}
+                        onOpenChat={(threadId, messageId) => {
+                          chat.setActiveThreadForLoupist(selectedLoupist.id, threadId);
+                          showChat();
+                          if (messageId) rememberChatMessage({ loupistId: selectedLoupist.id, threadId, messageId, epoch: surfaceNavigationEpoch.current });
+                        }}
                         onAsk={addKnowledgeToChat}
                         onExplainDisagreement={explainDisagreement}
                         onCorrectClaim={correctClaim}
@@ -793,7 +813,11 @@ function AppContent({ bridge: providedBridge }: { bridge?: LoupistBridge }) {
                   {tab === "lens" ? <div className="app-panel lens-page" id="main-panel-lens" aria-labelledby="current-location">
                     <MemoryPage key={`${selectedLoupist.id}:${memoryPage?.loupistId === selectedLoupist.id ? memoryPage.key : lens.navigation?.current.recordId ?? ""}`} bridge={bridge} loupist={selectedLoupist}
                       threads={threads} initialItem={memoryPage?.loupistId === selectedLoupist.id ? memoryPage.item : lens.navigation?.current.recordId}
-                      onOpenChat={id => { chat.setActiveThreadForLoupist(selectedLoupist.id, id); setTab("chat"); }}
+                      onOpenChat={(id, messageId) => {
+                        chat.setActiveThreadForLoupist(selectedLoupist.id, id);
+                        showChat();
+                        if (messageId) rememberChatMessage({ loupistId: selectedLoupist.id, threadId: id, messageId, epoch: surfaceNavigationEpoch.current });
+                      }}
                       onOpenMap={() => navigate("map")} onChanged={refreshKnowledge} onOpenLink={openLink}
                       onOpenKnowledge={openKnowledgePage} onAsk={addKnowledgeToChat} />
                   </div> : null}

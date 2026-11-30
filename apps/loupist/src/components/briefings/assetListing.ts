@@ -3,6 +3,7 @@ import type { AssetPricePoint, AssetReferenceFields, AssetStoredPrice } from "..
 import type { TaskSubject } from "../../contracts/generated/scheduled_tasks/types";
 import type { ScheduledTaskListItem } from "../../types";
 import { listingExchange } from "../assets/listingExchange";
+import { scheduledTaskTitle, unreadableTask } from "./scheduledPresentation";
 
 type SecurityType = keyof typeof resources.en.briefings.following.securityType;
 const types = new Map<string, SecurityType>([
@@ -67,6 +68,37 @@ export function followingBadges(assetId: string, tasks: readonly ScheduledTaskLi
 /** Active learning programs whose subject is this asset. Track daily is one of them. */
 export function learningProgramsFor(assetId: string, tasks: readonly ScheduledTaskListItem[]) {
   return tasks.filter(task => task.status === "active" && task.kind === "learning" && task.subjects?.some(subject => subjectAsset(subject) === assetId));
+}
+
+function assetTaskRank(task: ScheduledTaskListItem) {
+  if (task.awaiting_confirmation) return 0;
+  if (task.latest_run?.status === "running" || task.status === "active") return 1;
+  return 2;
+}
+
+/**
+ * Live scheduled tasks attached to one asset: matches `subjects.asset`, `trigger.args.asset_ids`,
+ * and case-insensitive `subjects.name`. Excludes unreadable, declined, briefing, and completed rows.
+ */
+export function assetTasksFor(
+  assetId: string,
+  tasks: readonly ScheduledTaskListItem[],
+  assetName?: string | null,
+): ScheduledTaskListItem[] {
+  const normalizedName = assetName?.trim().toLowerCase() || "";
+  return tasks
+    .filter(task => {
+      if (unreadableTask(task) || task.declined_in_visit !== undefined || task.kind === "briefing" || task.status === "completed") {
+        return false;
+      }
+      if (taskCovers(task, assetId)) return true;
+      return Boolean(normalizedName)
+        && Boolean(task.subjects?.some(subject => "name" in subject && subject.name.trim().toLowerCase() === normalizedName));
+    })
+    .sort((left, right) =>
+      assetTaskRank(left) - assetTaskRank(right)
+      || scheduledTaskTitle(left.kind, left.title, left.edition).localeCompare(scheduledTaskTitle(right.kind, right.title, right.edition)),
+    );
 }
 
 /** The move from the latest stored point dated before this price. No earlier point is omitted, never zero. */

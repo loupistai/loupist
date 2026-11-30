@@ -18,6 +18,7 @@ const shell = (): AppOpenShell => ({
   showBriefing: vi.fn(),
   openSettings: vi.fn(),
   openFollowing: vi.fn(),
+  askBotDraft: vi.fn(),
 });
 
 function router(targets = shell()) {
@@ -124,4 +125,10 @@ it("opens the specific Schedule run and reports when its record is gone", async 
   expect(targets.showThread).not.toHaveBeenCalled();
   vi.mocked(targets.openScheduledRun).mockResolvedValue(false);
   await expect(hook.result.current.open(run)).rejects.toBeInstanceOf(RunRecordRemoved);
+});
+
+it("routes ask-bot drafts straight to askBotDraft without sending", async () => {
+  const { targets, hook } = router();
+  await act(() => hook.result.current.open({ kind: "ask-bot", text: "Watch bitcoin for major moves." }));
+  expect(targets.askBotDraft).toHaveBeenCalledExactlyOnceWith("Watch bitcoin for major moves.");
 });

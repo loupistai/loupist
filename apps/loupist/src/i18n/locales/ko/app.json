@@ -190,6 +190,8 @@
       "following": "관심 자산"
     },
     "backToChat": "대화로 돌아가기",
+    "backToBot": "봇으로 돌아가기",
+    "backToSession": "돌아가기 · {{title}}",
     "searchShortcut": "검색 {{shortcut}}",
     "unreadScheduledResults_other": "읽지 않은 예약 작업 결과 {{count}}개",
     "needsAttention": "확인 필요",
@@ -312,6 +314,9 @@
     "triggerUpdate": "{{title}} 새 버전",
     "offer": "{{title}} 켜기",
     "ask": "{{loupistSubject}} 질문을 남겼습니다",
+    "askWithTitle": "{{loupist}} 질문 · {{title}}",
+    "askSingleTitle": "질문 · {{title}}",
+    "dismissItem": "{{label}} 닫기",
     "watchQuiet": "{{title}} · 오래 조용함",
     "watchLoud": "{{title}} · 알림이 잦음"
   },

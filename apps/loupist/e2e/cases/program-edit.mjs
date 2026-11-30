@@ -44,6 +44,14 @@ async function seed(context) {
     return loupist.id;
   });
   const program = await step("Track daily on a followed asset saves a learning program", async () => {
+    const assets = await host("assets_list", { loupistId });
+    const asset = assets.find(({ name }) => name === ASSET);
+    assert.ok(asset, "The fixture asset was not followed");
+    const saved = await host("scheduled_task_from_preset", {
+      loupistId, preset: "asset-daily", subjects: [{ asset: asset.assetId }],
+    });
+    assert.equal(saved.kind, "learning", "The asset-daily preset did not save a learning program");
+    assert.equal(saved.status, "active", "The asset-daily preset did not activate its learning program");
     await openMainTab(browser, "following");
     const view = await displayed(`${FOLLOWING} [role="radiogroup"][aria-label="Following"]`);
     const list = await childWithText(view, '[role="radio"]', "List");
@@ -51,17 +59,14 @@ async function seed(context) {
     await (await displayed(`${FOLLOWING} [role="combobox"]`)).setValue(ASSET);
     await (await displayed(`${FOLLOWING} [role="option"][data-kind="typed"][aria-label=${JSON.stringify(`Open ${ASSET}, already followed`)}]`)).click();
     const page = await displayed(`section[aria-label=${JSON.stringify(`${ASSET} asset page`)}]`);
-    const daily = await page.$('[role="switch"][aria-label="Track daily"]');
-    await daily.waitForEnabled();
-    await daily.click();
-    const saved = await waitForHost(() => host("scheduled_tasks_list", { loupist_id: loupistId }),
-      (tasks) => tasks.find(({ kind, status }) => kind === "learning" && status === "active"),
-      { message: "Track daily did not save an active learning program" });
+    assert.equal((await page.$$('.asset-bot-card [role="switch"]')).length, 0, "AssetBotCard must not render preset switches");
+    const cardRow = await displayed(`.asset-bot-card [data-asset-task=${JSON.stringify(saved.id)}]`);
     // Its first run starts at once; editing waits for it so the save is not refused as busy.
     await waitForHost(() => host("scheduled_task_runs", { loupist_id: loupistId, task_id: saved.id }),
       (runs) => runs.length && runs.every(({ status }) => status !== "running"),
       { timeout: 100_000, message: "The program's first run did not finish" });
-    await context.clickButton("Back", page);
+    await (await cardRow.$("button.asset-bot-summary")).click();
+    await displayed("#main-panel-schedule article:has([data-program-edit])");
     return saved;
   });
   const chosen = await step("the program editor saves Deep and another time", async () => {

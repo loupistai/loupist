@@ -58,6 +58,64 @@
 .bot-quiet-action:hover { color: var(--gg-color-text-primary); text-decoration-color: currentColor; }
 .bot-quiet-action:is(:disabled, [aria-disabled="true"]) { cursor: default; opacity: 0.6; }
 
+/* Schedule, trigger, and learning program cards in Chat: one unified raised surface without touching chat.css. */
+article.message-schedule {
+  border: 1px solid var(--gg-color-border-subtle);
+  border-radius: var(--gg-radius-lg);
+  background: var(--gg-color-bg-raised);
+  overflow: hidden;
+}
+article.message-schedule > .message-schedule-open {
+  border: 0;
+  border-radius: 0;
+}
+article.message-schedule > :not(.message-schedule-open) {
+  padding: var(--gg-space-3) 14px;
+  border-top: 1px solid var(--gg-color-border-subtle);
+}
+article.message-schedule > .schedule-delivery {
+  margin-block: 0;
+}
+article.message-schedule > .message-schedule-actions {
+  margin-top: 0;
+}
+article.message-schedule.learning-program-card > section,
+article.message-schedule.learning-program-card > .schedule-learning-fields {
+  border-top: 0;
+  padding: var(--gg-space-2) var(--gg-space-4);
+}
+article.message-schedule.learning-program-card > .message-schedule-open + * {
+  border-top: 1px solid var(--gg-color-border-subtle);
+  padding-top: var(--gg-space-3);
+}
+article.message-schedule.learning-program-card .schedule-section-label,
+article.message-schedule.learning-program-card .schedule-subject-chips {
+  padding-inline: 0;
+}
+article.message-schedule.learning-program-card > .schedule-learning-fields {
+  grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
+  padding-inline: var(--gg-space-4);
+}
+article.message-schedule.learning-program-card .schedule-learn-brief,
+article.message-schedule.learning-program-card .message-schedule-actions {
+  margin-inline: 0;
+}
+article.message-schedule.learning-program-card > .message-schedule-actions {
+  padding: var(--gg-space-3) var(--gg-space-4);
+}
+.trigger-step-hint {
+  display: flex;
+  align-items: center;
+  gap: var(--gg-space-2);
+  margin: var(--gg-space-2) 0 0;
+  color: var(--gg-color-text-secondary);
+  font-size: var(--gg-text-meta);
+  line-height: var(--gg-leading-meta);
+}
+.trigger-step-hint[data-trigger-step="error"] {
+  color: var(--gg-color-negative);
+}
+
 @media (prefers-reduced-motion: reduce) {
   .bot-card { animation: none; }
 }

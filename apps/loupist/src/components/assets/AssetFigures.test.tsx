@@ -1,4 +1,4 @@
-import { render, screen, within } from "@testing-library/react";
+import { act, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { EntityFigures, LoupistBridge } from "../../types";
 import { AssetFigures } from "./AssetFigures";
@@ -41,4 +41,14 @@ it("opens an ended cell's claim history under the table, without leaving the pag
   // The claim that replaced it lives in the World; the page opens the Map at the asset's entity.
   await userEvent.click(screen.getByRole("button", { name: "Open the claim that ended it" }));
   expect(onOpenMap).toHaveBeenCalledWith("ent_br");
+});
+
+it("omits the Figures card when no structured figures exist for the asset", async () => {
+  let resolveFigures: (value: EntityFigures) => void = () => {};
+  const knowledgeEntityFigures = vi.fn(() => new Promise<EntityFigures>(resolve => { resolveFigures = resolve; }));
+  const bridge = { knowledgeEntityFigures } as unknown as LoupistBridge;
+  const { container } = render(<AssetFigures bridge={bridge} loupistId="loupist" assetId="ast_empty" onOpenSource={vi.fn()} onOpenMap={vi.fn()} />);
+  await vi.waitFor(() => expect(knowledgeEntityFigures).toHaveBeenCalledWith({ loupistId: "loupist", assetId: "ast_empty" }));
+  await act(async () => { resolveFigures({ asOf: null, rows: [] }); });
+  expect(container).toBeEmptyDOMElement();
 });

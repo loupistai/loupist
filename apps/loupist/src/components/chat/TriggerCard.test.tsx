@@ -235,3 +235,32 @@ it("shows a failing check and a result that is only the reading", () => {
   expect(screen.getByText(/No explanation/)).toBeVisible();
   expect(screen.getByText(/after Loupist was closed/)).toBeVisible();
 });
+
+it("explains why Turn on is disabled, promotes Test now, and shows progress while testing", async () => {
+  const user = userEvent.setup();
+  let finishTest!: (value: Awaited<ReturnType<LoupistBridge["scheduledTriggerTest"]>>) => void;
+  const testNow = vi.fn(() => new Promise<Awaited<ReturnType<LoupistBridge["scheduledTriggerTest"]>>>(resolve => { finishTest = resolve; }));
+  const { rerender } = render(<TriggerCard
+    trigger={trigger({ proposal_test: undefined })}
+    bridge={bridge({ scheduledTriggerTest: testNow })}
+    loupistId="desk" taskId="task" schedule={schedule} revision={7}
+  />);
+  expect(screen.getByRole("button", { name: "Turn on" })).toBeDisabled();
+  expect(screen.getByRole("status")).toHaveTextContent("Run Test now first to check recent data, then turn it on.");
+  const testButton = screen.getByRole("button", { name: "Test now" });
+  expect(testButton).toHaveAttribute("data-variant", "outline");
+
+  await user.click(testButton);
+  expect(screen.getByRole("status")).toHaveTextContent("Testing on recent data… This can take up to a minute.");
+  expect(testButton.querySelector("[data-slot='spinner']")).not.toBeNull();
+  finishTest({ at_ms: 1, scheduled_for_ms: 1, outcome: "not_met", reading: "Inside band", evidence: {}, version: 3, sha256: "ab".repeat(32), reads: 1, coalesced: false, ledger: [] });
+  expect(await screen.findByText("Inside band")).toBeVisible();
+
+  rerender(<TriggerCard
+    trigger={trigger({ proposal_test: { ...trigger().proposal_test!, error: "NameError" } })}
+    bridge={bridge()}
+    loupistId="desk" taskId="task" schedule={schedule} revision={7}
+  />);
+  expect(screen.getByText("Fix the check in Bot or test again before turning it on.")).toBeVisible();
+  expect(screen.getByRole("button", { name: "Turn on" })).toBeDisabled();
+});

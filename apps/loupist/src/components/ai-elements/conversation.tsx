@@ -403,10 +403,12 @@ export const Conversation = ({
   }, [rule, startFollowing]);
   const holdScrollPosition = useCallback(() => {
     rule.send({ type: "hold" });
+    // A citation or prose link can open while a send glide is still moving. Freeze that glide too.
+    stopGlide();
     stopFollowing();
     const element = scrollRef.current;
     if (element && laidOut(element)) rememberPosition(element);
-  }, [rememberPosition, rule, stopFollowing]);
+  }, [rememberPosition, rule, stopFollowing, stopGlide]);
   const blockAppended = useCallback((block: HTMLElement, kind: "prose" | "card") => {
     const element = scrollRef.current;
     if (!element || !makesRoom(rule.state)) return;
@@ -473,6 +475,16 @@ export const Conversation = ({
     if (!laidOut(element)) { unseen.current = true; anchorWhenShown.current = true; return; }
     anchorQuestion();
   }, [anchorQuestion, autoScroll, rule, scrollResetKey, stopFollowing]);
+
+  // Layout, not a passive effect: a hand-off in the parent runs its layout effect on the commit that
+  // mounts this thread, and that effect must find the listener already attached.
+  useLayoutEffect(() => {
+    const element = scrollRef.current;
+    if (!element) return;
+    const onHold = () => holdScrollPosition();
+    element.addEventListener("loupist:hold-scroll", onHold);
+    return () => element.removeEventListener("loupist:hold-scroll", onHold);
+  }, [holdScrollPosition]);
 
   // Images, tables and late renderers change height after their commit: a thread opened at its end stays there,
   // a followed reply keeps following, and anything else stays put.
@@ -552,6 +564,7 @@ export const Conversation = ({
       <div
         ref={scrollRef}
         className={cn("relative flex-1 overflow-y-auto", className)}
+        data-slot="conversation-scroll"
         onScroll={handleScroll}
         onWheelCapture={(event) => noteInput(event.deltaY < 0)}
         onTouchMoveCapture={() => noteInput(false)}

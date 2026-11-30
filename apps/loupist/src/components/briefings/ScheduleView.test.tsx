@@ -8,7 +8,7 @@ import { MOCK_LOUPISTS } from "../../bridge/mock/fixtures";
 import type { TaskTrigger, TriggerEvaluation } from "../../contracts/generated";
 import type { KnowledgeMap } from "../../contracts/knowledge";
 import type { InboxChangedEvent } from "../../contracts/scheduled";
-import type { ChatMessage, LoupistWorkspace, ScheduledRun, ScheduledTaskListItem } from "@/types";
+import type { ChatMessage, LoupistWorkspace, ScheduledRun, ScheduledTask, ScheduledTaskListItem } from "@/types";
 import { OpenProvider } from "../navigation/Open";
 import { inboxItemOf, ScheduleView } from "./ScheduleView";
 
@@ -135,7 +135,7 @@ it("lists no Watching item and names a briefing's followed tickers by their save
   render(<ScheduleView bridge={bridge} loupist={loupist} theme="light" open={vi.fn()} onOpenChat={vi.fn()} initialRunId="run-1" />);
 
   expect(await screen.findByText("NVIDIA · TSM")).toBeVisible();
-  expect(screen.getByText("A quiet day.")).toBeVisible();
+  expect(screen.getByText("A quiet day.", { selector: "p" })).toBeVisible();
   expect(screen.getByText("Not used: FRED (macOS permission needed for the saved key)")).toBeVisible();
   expect(screen.queryByRole("list", { name: "Watching" })).toBeNull();
   expect(screen.queryByRole("button", { name: /^Watching/ })).toBeNull();
@@ -424,7 +424,9 @@ it("keeps briefings, checks and scheduled research in that order, including a br
   await user.click(screen.getByRole("button", { name: /Price check/ }));
   const detail = await screen.findByRole("article", { name: "Price check" });
   expect(detail).toHaveTextContent("· Check");
-  expect(within(detail).getByText("When the check is met")).toBeVisible();
+  expect(within(detail).getByText("When it is met")).toBeVisible();
+  expect(within(detail).queryByText("Tells you")).toBeNull();
+  expect(within(detail).getAllByText("Checks")).toHaveLength(1);
   expect(within(detail).getByText("Tell me the move.")).toBeVisible();
   expect(within(detail).queryByRole("heading", { name: "Prompt" })).toBeNull();
   expect(within(detail).queryByText("Explain the move in full.")).toBeNull();
@@ -582,4 +584,132 @@ it("renders the loading state inside the padded schedule column", () => {
   const status = screen.getByRole("status");
   expect(status).toHaveClass("schedule-loading");
   expect(status.closest(".briefings-layout .schedule-list")).toBe(container.querySelector(".briefings-layout .schedule-list"));
+});
+
+it("confirms awaiting proposals inline in one click and routes untested checks to Review", async () => {
+  const user = userEvent.setup();
+  const bridge = new MockLoupistBridge({ delay_ms: 0 });
+  const dry = {
+    today_met: false, today_reading: "Northwind −1.2%", today_outcome: "not_met" as const,
+    fired_on: [], replayed: 10, unreplayed: 0, days: [], reads: 2,
+    scores: { previous_met: 0, next_met: 0, compared: 0, days: [] },
+  };
+  const proposal = {
+    ...task(running), id: "proposal-1", title: "Weekly summary", status: "paused", awaiting_confirmation: true,
+    revision: 2, schedule: { kind: "daily", hour: 8, minute: 0, timezone: "UTC" }, latest_run: null, terms: "New filings",
+  } as unknown as ScheduledTaskListItem;
+  const updateProposal = {
+    ...proposal, id: "proposal-update", title: "Evening check", replaces: { id: "live-1", revision: 1 },
+  } as unknown as ScheduledTaskListItem;
+  const testedCheck = {
+    ...proposal, id: "check-tested", title: "Tested check", revision: 4,
+    trigger: { script: { name: "price-band", version: 2, sha256: "aa" }, state: "proposed", summary: "5% band", tools: [], args: {}, reads_per_check: 1, approved_versions: [], proposal_test: dry },
+  } as unknown as ScheduledTaskListItem;
+  const untestedCheck = {
+    ...proposal, id: "check-untested", title: "Untested check", revision: 5,
+    trigger: { script: { name: "fact-changes", version: 1, sha256: "bb" }, state: "proposed", summary: "Fact changes", tools: [], args: {}, reads_per_check: 0, approved_versions: [] },
+  } as unknown as ScheduledTaskListItem;
+  vi.spyOn(bridge, "scheduledTasksList").mockResolvedValue([proposal, updateProposal, testedCheck, untestedCheck]);
+  vi.spyOn(bridge, "scheduledTaskRuns").mockResolvedValue([]);
+  vi.spyOn(bridge, "scheduledTriggerEvaluations").mockResolvedValue([]);
+  const confirm = vi.spyOn(bridge, "scheduledTaskConfirm").mockResolvedValue(proposal as never);
+  const approve = vi.spyOn(bridge, "scheduledTriggerApprove").mockResolvedValue(testedCheck as never);
+  render(<ScheduleView bridge={bridge} loupist={loupist} theme="light" open={vi.fn()} onOpenChat={vi.fn()} onAskHome={vi.fn()} />);
+
+  const updateRow = (await screen.findByRole("button", { name: /Evening check/ })).closest("li")!;
+  expect(updateRow).toHaveTextContent("Proposed update");
+
+  const proposalRow = screen.getByRole("button", { name: /Weekly summary/ }).closest("li")!;
+  await user.click(within(proposalRow).getByRole("button", { name: "Turn on" }));
+  expect(confirm).toHaveBeenCalledExactlyOnceWith({ loupist_id: loupist.id, task_id: "proposal-1", expected_revision: 2 });
+
+  const testedRow = screen.getByRole("button", { name: /Tested check/ }).closest("li")!;
+  await user.click(within(testedRow).getByRole("button", { name: "Turn on" }));
+  expect(approve).toHaveBeenCalledExactlyOnceWith({ loupist_id: loupist.id, task_id: "check-tested", expected_revision: 4, version: 2, sha256: "aa" });
+
+  const untestedRow = screen.getByRole("button", { name: /Untested check/ }).closest("li")!;
+  await user.click(within(untestedRow).getByRole("button", { name: "Review" }));
+  const detail = await screen.findByRole("article", { name: "Untested check" });
+  expect(within(detail).getByText("Run Test now first to check recent data, then turn it on.")).toBeVisible();
+  expect(within(detail).getAllByRole("button", { name: /Change/ })).toHaveLength(1);
+});
+
+it("shows row outcomes and subject chips on checks and scheduled research", async () => {
+  const bridge = new MockLoupistBridge({ delay_ms: 0 });
+  const quietRun: ScheduledRun = { ...running, status: "succeeded", quiet: true, summary: "No news.", finished_at_ms: Date.now() };
+  const reportedRun: ScheduledRun = { ...running, run_id: "run-2", status: "succeeded", quiet: false, summary: "Margin widened 200 bps.", finished_at_ms: Date.now() };
+  const check = {
+    ...task(quietRun), id: "check-row", title: "Band watch", latest_run: null,
+    subjects: [{ asset: "asset-1" }],
+    trigger: {
+      script: { name: "price-band", version: 1, sha256: "aa" }, state: "on", summary: "Band", tools: [], args: {}, reads_per_check: 1, approved_versions: [],
+      last: { at_ms: Date.now(), scheduled_for_ms: Date.now(), outcome: "not_met", reading: "No asset beyond the band", evidence: {}, version: 1, sha256: "aa", reads: 1, coalesced: false, ledger: [] },
+    },
+  } as unknown as ScheduledTaskListItem;
+  const quietResearch = { ...task(quietRun), id: "quiet-row", title: "Quiet watch", subjects: [{ asset: "asset-1" }] } as unknown as ScheduledTaskListItem;
+  const reportedResearch = { ...task(reportedRun), id: "reported-row", title: "Margin watch" } as unknown as ScheduledTaskListItem;
+  vi.spyOn(bridge, "scheduledTasksList").mockResolvedValue([check, quietResearch, reportedResearch]);
+  vi.spyOn(bridge, "assetsList").mockResolvedValue([{ assetId: "asset-1", name: "Northwind", reference: null, followedAtMs: 1, createdAtMs: 0 }] as never);
+  render(<ScheduleView bridge={bridge} loupist={loupist} theme="light" open={vi.fn()} onOpenChat={vi.fn()} />);
+
+  const checkRow = (await screen.findByRole("button", { name: /Band watch/ })).closest("li")!;
+  expect(checkRow).toHaveTextContent("Not met · No asset beyond the band");
+  expect(await within(checkRow).findByText("Northwind")).toBeVisible();
+
+  const quietEl = screen.getByRole("button", { name: /Quiet watch/ }).closest("li")!;
+  expect(quietEl).toHaveTextContent("Nothing to report");
+  expect(within(quietEl).getByText("Northwind")).toBeVisible();
+
+  const reportedEl = screen.getByRole("button", { name: /Margin watch/ }).closest("li")!;
+  expect(reportedEl).toHaveTextContent("Margin widened 200 bps.");
+});
+
+function learningProgram(patch: Record<string, unknown> = {}) {
+  return {
+    id: "learn-nordic", loupist_id: loupist.id, kind: "learning", title: "Nordic hydropower reservoirs",
+    prompt: "Weekly reservoir levels and their effect on power prices.",
+    schedule: { kind: "weekly", days: [1, 4], hour: 7, minute: 0, timezone: "Europe/Oslo" },
+    target: { kind: "dedicated_chat" }, model_profile_id: "", thinking_level: "", run_options: {},
+    use_memory: true, update_memory: true, status: "active", revision: 3,
+    next_run_at_ms: null, last_run_at_ms: null, created_at_ms: 0, updated_at_ms: 0, last_error: null,
+    session_thread_id: null, awaiting_confirmation: false,
+    program: { depth: "standard", scope: { connections: "all_enabled", web: true }, keeps: { sources: true, lens: true, asset_reads: false } },
+    subjects: [{ name: "Nord Pool" }], report: "when_new", delivery: { to: "bot" },
+    ...patch,
+  } as ScheduledTask;
+}
+
+it("keeps an unsaved learning-program draft when a refresh advances the revision", async () => {
+  const user = userEvent.setup();
+  const bridge = new MockLoupistBridge({ delay_ms: 0 });
+  const program = learningProgram();
+  bridge.installScheduledTask(program);
+  render(<ScheduleView bridge={bridge} loupist={loupist} theme="light" open={vi.fn()} onOpenChat={vi.fn()} initialTaskId="learn-nordic" />);
+  const detail = await screen.findByRole("article", { name: "Nordic hydropower reservoirs" });
+  await user.click(within(detail).getByRole("button", { name: "Edit" }));
+  const editor = await screen.findByRole("dialog", { name: "Edit learning program" });
+  const title = within(editor).getByRole("textbox", { name: "Title" });
+  await user.type(title, " draft");
+  expect(title).toHaveValue("Nordic hydropower reservoirs draft");
+
+  bridge.installScheduledTask(learningProgram({
+    revision: 4,
+    program: { depth: "deep", scope: { connections: "all_enabled", web: true }, keeps: { sources: true, lens: true, asset_reads: false } },
+  }));
+  await waitFor(() => expect(within(detail).getByText("Deep")).toBeVisible());
+  expect(screen.getByRole("dialog", { name: "Edit learning program" })).toBeVisible();
+  expect(within(editor).getByRole("textbox", { name: "Title" })).toHaveValue("Nordic hydropower reservoirs draft");
+  expect(within(editor).getByRole("radio", { name: "Standard" })).toBeChecked();
+});
+
+it("offers followed assets when editing a learning program that has no subjects", async () => {
+  const user = userEvent.setup();
+  const bridge = new MockLoupistBridge({ delay_ms: 0 });
+  bridge.assets.installAsset({ name: "Harborline Logistics", assetId: "ast_0123456789abcdef", followedBy: [loupist.id] });
+  bridge.installScheduledTask(learningProgram({ subjects: [] }));
+  render(<ScheduleView bridge={bridge} loupist={loupist} theme="light" open={vi.fn()} onOpenChat={vi.fn()} initialTaskId="learn-nordic" />);
+  await user.click(await screen.findByRole("button", { name: "Edit" }));
+  const editor = await screen.findByRole("dialog", { name: "Edit learning program" });
+  await user.click(await within(editor).findByRole("combobox", { name: "Add a followed asset" }));
+  expect(await screen.findByRole("option", { name: "Harborline Logistics" })).toBeVisible();
 });

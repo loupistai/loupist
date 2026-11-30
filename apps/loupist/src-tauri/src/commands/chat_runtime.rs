@@ -72,7 +72,7 @@ use super::{
         attachment_prompt, persist_chat_attachments, pi_chat_turn_prompt, prepare_chat_attachments,
         ColdChatBootstrap,
     },
-    capture_chat_connector_authority, fallback_chat_title, iso_time, map_internal, map_store,
+    capture_chat_connector_authority, fallback_request_title, iso_time, map_internal, map_store,
     new_id, now_ms, require_text,
     tool_executor::{AppToolExecutor, ToolCapture},
     types::{

@@ -17,11 +17,12 @@
 }
 .following-search { position: sticky; top: 0; z-index: var(--gg-z-sticky); padding-block: var(--gg-space-6) var(--gg-space-3); background: var(--gg-color-bg-app); }
 .following-search .following-field { height: var(--gg-size-field); border-radius: var(--gg-radius-md); background: var(--gg-color-bg-raised); }
-.following-search .following-field .following-input { height: 100%; border: 0; border-radius: inherit; background: transparent; box-shadow: none; padding-inline: var(--gg-space-3); font-size: var(--gg-text-body); }
+.following-search .following-field .following-input { height: 100%; border: 0; border-radius: inherit; background: transparent; box-shadow: none; padding-inline: var(--gg-space-2) var(--gg-space-3); font-size: var(--gg-text-body); }
 /* One focus contour around the whole field, clear button included. */
 .following-search .following-field .following-input:focus-visible { outline: none !important; }
 .following-search .following-field:has(.following-input:focus-visible) { outline: 2px solid var(--gg-color-focus); outline-offset: -2px; }
-.following-field [data-slot="input-group-addon"] { padding-right: var(--gg-space-2); }
+.following-field [data-slot="input-group-addon"][data-align="inline-start"] { padding-inline: var(--gg-space-3) 0; }
+.following-field [data-slot="input-group-addon"][data-align="inline-end"] { padding-inline: 0 var(--gg-space-2); }
 .following-body { padding-bottom: var(--gg-space-7); }
 
 /* Rows: at least 56 high, a hairline between them; the name and listing are one button. */

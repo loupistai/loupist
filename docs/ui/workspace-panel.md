@@ -24,7 +24,7 @@ on the name selected in the chat’s view of World; on any other tab it covers t
 the sidebar with that tab in one reading column and "Back to chat" (Esc returns first,
 the next Esc closes the panel; the chat underneath is inert). Closing the panel
 returns focus to the page header's Activity button when the control that
-opened it is no longer in that chat. Leaving the
+opened it is no longer in that chat. When Chat is no longer the page, closing or unmounting the narrow sheet does not move focus back to that control. Chat is on screen only while `#main-panel-chat` is present, not hidden, and not inside a hidden, inert, or aria-hidden ancestor, so Settings and a covering asset page do not restore that focus. Opening a sidebar ask closes the sheet or the expanded column before that ask is focused, so the chat is not left inert. Leaving the
 reading column returns focus to the panel menu.
 
 A long page title truncates inside its 220px tab, before Close.

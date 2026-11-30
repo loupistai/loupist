@@ -1,5 +1,5 @@
 import { SelectField, SelectItem } from "../ui/select";
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import { useTranslation } from "@/i18n";
 import type { LoupistBridge, ScheduledTask } from "@/types";
 import { errorMessage } from "../../lib/errors";
@@ -17,9 +17,10 @@ type Busy = "status" | "run" | "delete" | "delivery" | null;
  * so stopping a recurring model run never needs a model call. Time and prompt changes
  * stay in conversation with Bot.
  */
-export function ScheduleTaskControls({ bridge, task, title, running, onChanged, onDeleted, onAskHome }: {
+export function ScheduleTaskControls({ bridge, task, title, running, onChanged, onDeleted, onAskHome, extraActions, prompt }: {
   bridge: LoupistBridge; task: ScheduledTask; title: string; running: boolean;
   onChanged: () => void; onDeleted: () => void; onAskHome?: (text: string) => void;
+  extraActions?: ReactNode; prompt?: ReactNode;
 }) {
   const { t } = useTranslation("briefings");
   const [busy, setBusy] = useState<Busy>(null);
@@ -67,6 +68,7 @@ export function ScheduleTaskControls({ bridge, task, title, running, onChanged, 
         {busy === "run" || running ? <Spinner /> : null}{running ? t("schedule.runningNow") : t("schedule.runNow")}
       </Button>
       {!paused && canToggle ? statusButton("ghost") : null}
+      {extraActions}
       {canDelete ? <DropdownMenu>
         <DropdownMenuTrigger asChild><Button variant="ghost" size="icon-sm" aria-label={t("schedule.moreActions", { title })} disabled={busy !== null}><MoreHorizontalIcon /></Button></DropdownMenuTrigger>
         <DropdownMenuContent align="end">
@@ -74,9 +76,10 @@ export function ScheduleTaskControls({ bridge, task, title, running, onChanged, 
         </DropdownMenuContent>
       </DropdownMenu> : null}
     </div>
+    {prompt}
     {task.kind === "learning" ? null : <dl className="schedule-delivery">
-      {task.terms && <div><dt>{t("schedule.checks")}</dt><dd>{task.terms}</dd></div>}
-      <div><dt>{t("schedule.tellsYou")}</dt><dd>{t(tellsYouKey(task))}</dd></div>
+      {!(task.trigger && !task.replaces) && task.terms && <div><dt>{t("schedule.checks")}</dt><dd>{task.terms}</dd></div>}
+      {!(task.trigger && !task.replaces) && <div><dt>{t("schedule.tellsYou")}</dt><dd>{t(tellsYouKey(task))}</dd></div>}
       <div><dt>{t("schedule.postsTo")}</dt><dd><SelectField compact aria-label={t("schedule.postsTo")} disabled={busy !== null}
         value={task.delivery?.to ?? "bot"} onValueChange={value => {
           const to = value as "bot" | "none";

@@ -93,6 +93,16 @@ describe("chartBlocks", () => {
     expect(blocks).toEqual([{ kind: "ready", key: "chart:chart-1", artifact: chart({ revision: 2 }), updating: true, stepId: "step-running" }]);
   });
 
+  it("holds a failed chart as building while the reply streams, and shows the failure once it settles", () => {
+    const progress = { startedAtMs: 0, items: [step("failed")], finishedAtMs: null };
+    expect(chartBlocks(message({ status: "streaming", progress }))).toEqual([
+      { kind: "building", key: "building:step-failed", title: "Margin vs utilization", stepId: "step-failed" },
+    ]);
+    expect(chartBlocks(message({ status: "complete", progress }))).toEqual([
+      { kind: "failed", key: "failed:step-failed", title: "Margin vs utilization", stepId: "step-failed" },
+    ]);
+  });
+
   it("shows a failed chart only when nothing was published under its title, and drops leftovers after the reply", () => {
     expect(chartBlocks(message({ progress: { startedAtMs: 0, items: [step("failed")], finishedAtMs: null } }))).toEqual([
       { kind: "failed", key: "failed:step-failed", title: "Margin vs utilization", stepId: "step-failed" },

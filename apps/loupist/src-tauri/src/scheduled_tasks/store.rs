@@ -2451,9 +2451,7 @@ fn require_learning_capacity(connection: &Connection, task: &Task) -> StoreResul
         )?;
         let cap = super::learning::settings_beside(connection)?.program_cap;
         if active >= i64::from(cap) {
-            return Err(invalid(&format!(
-                "up to {cap} learning programs can be active in this Loupist"
-            )));
+            return Err(StoreError::LearningProgramCap(cap));
         }
     }
     Ok(())
@@ -2650,10 +2648,11 @@ fn decode_task(connection: &Connection, row: RawTask) -> StoreResult<Task> {
 fn decode_task_with_references(references: ReadReferences<'_>, row: RawTask) -> StoreResult<Task> {
     let (id, loupist_id, revision, status, next, target, updated, json) = row;
     if json.len() > MAX_TASK_JSON_BYTES {
-        return Err(invalid("stored scheduled task exceeds its limit"));
+        return Err(StoreError::CorruptSchedule("task exceeds its size limit"));
     }
     let mut task: Task = serde_json::from_str(&json)?;
-    task.validate()?;
+    task.validate()
+        .map_err(|_| StoreError::CorruptSchedule("task failed validation"))?;
     if task.id != id
         || task.loupist_id != loupist_id
         || task.revision as i64 != revision
@@ -2662,7 +2661,7 @@ fn decode_task_with_references(references: ReadReferences<'_>, row: RawTask) -> 
         || target_thread(&task) != target.as_deref()
         || task.updated_at_ms != updated
     {
-        return Err(invalid("scheduled task projections do not match"));
+        return Err(StoreError::CorruptSchedule("task projections do not match"));
     }
     references.require_loupist(&task.loupist_id)?;
     references.require_target(
@@ -2712,12 +2711,14 @@ fn decode_run_with_references(
         snapshot,
     ) = row;
     if json.len() > 128 * 1024 || snapshot.len() > MAX_TASK_JSON_BYTES {
-        return Err(invalid("stored scheduled run exceeds its limit"));
+        return Err(StoreError::CorruptSchedule("run exceeds its size limit"));
     }
     let mut run: Run = serde_json::from_str(&json)?;
-    run.validate()?;
+    run.validate()
+        .map_err(|_| StoreError::CorruptSchedule("run failed validation"))?;
     let task: Task = serde_json::from_str(&snapshot)?;
-    task.validate()?;
+    task.validate()
+        .map_err(|_| StoreError::CorruptSchedule("run task snapshot failed validation"))?;
     if run.id != id
         || run.task_id != task_id
         || run.loupist_id != loupist_id
@@ -2734,8 +2735,8 @@ fn decode_run_with_references(
         || task.title != run.task_title
         || task.kind != run.kind
     {
-        return Err(invalid(
-            "scheduled run projections or snapshot do not match",
+        return Err(StoreError::CorruptSchedule(
+            "run projections or snapshot do not match",
         ));
     }
     references.require_loupist(&run.loupist_id)?;

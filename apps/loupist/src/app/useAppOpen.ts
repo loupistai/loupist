@@ -34,6 +34,7 @@ export type AppOpenShell = {
   showBriefing: (loupistId: string, runId: string) => void;
   openSettings: (section: SettingsSection) => void;
   openFollowing: () => void;
+  askBotDraft?: (text: string) => void;
 };
 
 export type PanelAnnouncement = { text: string; key: number };
@@ -148,6 +149,9 @@ async function route(shell: AppOpenShell, host: PanelHost, to: ChatDestination, 
       return;
     case "following":
       shell.openFollowing();
+      return;
+    case "ask-bot":
+      shell.askBotDraft?.(to.text);
       return;
   }
 }

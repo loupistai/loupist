@@ -31,7 +31,7 @@ if (layout) args.shift();
 const underReleasePolicy = args.includes("--release-policy");
 if (underReleasePolicy) args.splice(args.indexOf("--release-policy"), 1);
 const options = layout ? {
-  scenarios: "chat-grid-card,browser-ready,shell-titlebar-grown,chat-header-resuming,activity-sheet,activity-sheet-earlier,shell-sidebar-many",
+  scenarios: "chat-grid-card,browser-ready,shell-titlebar-grown,chat-header-resuming,activity-sheet,activity-sheet-earlier,shell-sidebar-many,composer-command-menu,chat-table,chat-deep-research-after",
   themes: "light",
   sizes: "700x560,1060x820,1061x820,1280x820,1920x1080",
   locales: "en,ko",

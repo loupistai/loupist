@@ -19,12 +19,11 @@ const isoDay = (ms: number) => {
 };
 
 /** What World learned after the latest move, under the thesis read. */
-export function SinceThisRead({ bridge, loupistId, page, name, onOpenMap, onOpenSource }: {
+export function SinceThisRead({ bridge, loupistId, page, name, onOpenSource }: {
   bridge: LoupistBridge;
   loupistId: string;
   page: AssetPage;
   name: string;
-  onOpenMap: () => void;
   onOpenSource: (recordId: string) => void;
 }) {
   const { t } = useTranslation("assets");
@@ -55,11 +54,7 @@ export function SinceThisRead({ bridge, loupistId, page, name, onOpenMap, onOpen
     return () => { live = false; window.clearTimeout(timer); };
   }, [bridge, loupistId, assetId, since, skipFetch, attempt]);
 
-  if (!linked) return <section className="since-read" aria-label={t(hasRead ? "sinceRead.title" : "sinceRead.recent")}>
-    <h2>{t(hasRead ? "sinceRead.title" : "sinceRead.recent")}</h2>
-    <p>{t("sinceRead.link", { name })}</p>
-    <Button type="button" variant="outline" size="sm" onClick={onOpenMap}>{t("sinceRead.openWorld")}</Button>
-  </section>;
+  if (!linked) return null;
 
   const rows = usePage
     ? rowsFromFeed(page.sinceRead?.changes ?? [], page.sinceRead?.lens ?? [])

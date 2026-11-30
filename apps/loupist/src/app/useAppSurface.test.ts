@@ -56,6 +56,19 @@ it("opens World and Lens as full pages and reads the destination keys from one l
   expect(destinationForKey("0")).toBeUndefined();
 });
 
+it("moves the navigation epoch once when an asset page opens, and once for a page change", () => {
+  localStorage.setItem("loupist.lastView", "chat");
+  const { result } = renderHook(() => useAppSurface());
+  const epoch = result.current.navigationEpoch.current;
+  act(() => { result.current.dispatch({ type: "openAssetPage", page: { loupistId: "a", assetId: "x", key: 1 } }); });
+  expect(result.current.surface.assetPage?.assetId).toBe("x");
+  expect(result.current.navigationEpoch.current).toBe(epoch + 1);
+  act(() => { result.current.setTab("map"); });
+  expect(result.current.navigationEpoch.current).toBe(epoch + 2);
+  act(() => { result.current.goTo("lens"); });
+  expect(result.current.navigationEpoch.current).toBe(epoch + 3);
+});
+
 it.each(["following", "map", "lens", "schedule"] as const)("restores %s tab from localStorage on launch", (savedTab) => {
   localStorage.setItem("loupist.lastView", savedTab);
   const { result } = renderHook(() => useAppSurface());

@@ -2,8 +2,10 @@ import { useEffect, useState } from "react";
 import { useTranslation } from "@/i18n";
 import type { TaskTrigger, TriggerActiveHours, WatchPreset } from "../../contracts/generated";
 import type { LoupistBridge, ScheduledCadence } from "../../types";
-import { metDryRunDays, triggerArgumentRows, whenMetSummary } from "../briefings/scheduledPresentation";
+import { canApproveTrigger, metDryRunDays, triggerArgumentRows, whenMetSummary } from "../briefings/scheduledPresentation";
 import { Button } from "../ui/button";
+import { Spinner } from "../ui/spinner";
+import "@/styles/bot-cards.css";
 
 /** Proposal, update and code for a check. Turn on pins the hash the host will run. */
 type TriggerCardProps = {
@@ -42,9 +44,10 @@ function TriggerReview({ trigger, bridge, loupistId, taskId, revision, schedule,
   const [code, setCode] = useState<string | null>(null);
   const [instructions, setInstructions] = useState(false);
   const [names, setNames] = useState<Map<string, string> | null>(null);
-  const [busy, setBusy] = useState(false);
+  const [busyAction, setBusyAction] = useState<"approve" | "test" | "code" | "revert" | null>(null);
   const [failed, setFailed] = useState(false);
   const [tested, setTested] = useState<string | null>(null);
+  const busy = busyAction !== null;
   useEffect(() => {
     let live = true;
     void Promise.resolve(bridge.assetsList?.({ loupistId })).then(rows => {
@@ -62,11 +65,10 @@ function TriggerReview({ trigger, bridge, loupistId, taskId, revision, schedule,
   const version = trigger.pending?.version ?? trigger.script.version;
   const sha = trigger.pending?.sha256 ?? trigger.script.sha256;
   const waiting = trigger.state === "proposed" || Boolean(trigger.pending);
-  const canApprove = dry?.scores && !dry.error && (dry.today_outcome === "met" || dry.today_outcome === "not_met")
-    && (!trigger.pending || trigger.pending.configuration);
+  const canApprove = canApproveTrigger(trigger) !== null;
   const act = async (action: "approve" | "test" | "code" | "revert") => {
     const review = { loupist_id: loupistId, task_id: taskId, expected_revision: revision, version, sha256: sha };
-    setBusy(true);
+    setBusyAction(action);
     setFailed(false);
     try {
       if (action === "code") {
@@ -91,7 +93,7 @@ function TriggerReview({ trigger, bridge, loupistId, taskId, revision, schedule,
     } catch {
       setFailed(true);
     } finally {
-      setBusy(false);
+      setBusyAction(null);
     }
   };
   const savedScores = dry?.scores;
@@ -133,10 +135,15 @@ function TriggerReview({ trigger, bridge, loupistId, taskId, revision, schedule,
     {trigger.last?.outcome === "stale" && <p role="status">{trigger.last.as_of ? t("schedule.check.stale", { date: trigger.last.as_of }) : t("schedule.checkOutcome.stale")}</p>}
     {tested && <p role="status">{tested}</p>}
     {code !== null && <pre data-trigger-code>{code}</pre>}
+    {waiting && !canApprove && <p className="trigger-step-hint" role="status" data-trigger-step={busyAction === "test" ? "testing" : dry?.error ? "error" : "test-required"}>
+      {busyAction === "test" ? <><Spinner aria-hidden="true" role={undefined} />{t("schedule.check.testingHint")}</>
+        : dry?.error ? t("schedule.check.testErrorHint")
+        : t("schedule.check.testFirstHint")}
+    </p>}
     <div className="message-schedule-actions">
       {waiting && <Button size="sm" disabled={busy || !canApprove} onClick={() => void act("approve")}>{trigger.pending ? t("schedule.check.update", { version }) : t("schedule.turnOn")}</Button>}
       {onChangeDraft && <Button size="sm" variant="ghost" onClick={() => onChangeDraft(t("schedule.changePrompt", { title: summary }))}>{t("schedule.check.change")}</Button>}
-      <Button size="sm" variant="ghost" disabled={busy} onClick={() => void act("test")}>{t("schedule.check.testNow")}</Button>
+      <Button size="sm" variant={waiting && !canApprove ? "outline" : "ghost"} disabled={busy} onClick={() => void act("test")}>{busyAction === "test" ? <Spinner aria-hidden="true" role={undefined} /> : null}{t("schedule.check.testNow")}</Button>
       <Button size="sm" variant="ghost" disabled={busy} aria-expanded={code !== null} onClick={() => void act("code")}>{code !== null ? t("schedule.check.hideCode") : t("schedule.check.viewCode")}</Button>
       {trigger.approved_versions.length > 1 && <Button size="sm" variant="ghost" disabled={busy} onClick={() => void act("revert")}>{t("schedule.check.revert")}</Button>}
     </div>

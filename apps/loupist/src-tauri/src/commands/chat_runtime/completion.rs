@@ -372,13 +372,12 @@ fn save_failure_cause(code: &str) -> MemorySaveSkipReason {
 }
 
 /// The run log's class for a failed Chat transaction, read before `map_store`
-/// turns every kind but a conflict into `internal`. A conflict is retried or
-/// recorded once the retries end.
+/// sanitizes the error. A conflict is retried or recorded once the retries end.
 fn chat_commit_failure_code(error: &crate::store::StoreError) -> Option<&'static str> {
     use crate::store::StoreError;
     Some(match error {
         StoreError::Conflict(_) => return None,
-        StoreError::Invalid(_) => "invalid",
+        StoreError::Invalid(_) | StoreError::InvalidField { .. } => "invalid",
         StoreError::ChatSaveDeadline => "store_busy",
         StoreError::Sqlite(error) if crate::commands::knowledge::sqlite_is_busy(error) => {
             "store_busy"

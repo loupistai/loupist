@@ -10,7 +10,7 @@ import type { KnowledgeMapNode } from "../../contracts/knowledge";
 import { nodeColorKey } from "../../knowledge/mapKinds";
 import { entityLabel } from "../../knowledge/mapItems";
 import { readKnowledgeMap } from "../../knowledge/mapRead";
-import { attentionNamesLoupist, attentionWhat } from "./NeedsAttention";
+import { attentionItemKey, attentionNamesLoupist, attentionWhat, isAttentionDismissed, useSettledAttention } from "./NeedsAttention";
 import type { AssetRow } from "../../contracts/assets";
 import { listingExchange } from "../assets/listingExchange";
 import { useAssetPageOpener } from "../assets/assetOpener";
@@ -101,6 +101,7 @@ export function CommandPalette({ open, onOpenChange, bridge, loupists, selectedL
   onOpenAttention, onOpenThread, onOpenMapNode, onOpenPrinciple, onOpenBriefing }: Props) {
   const { i18n: instance } = useTranslation("app");
   const openAsset = useAssetPageOpener();
+  const settledAttention = useSettledAttention();
   // A followed asset is listed by the name its page shows (a Korean listing in Korean) and found by either name.
   const assetName = useAssetNames(bridge, selectedLoupistId ?? "", open && Boolean(selectedLoupistId));
   const [query, setQuery] = useState("");
@@ -142,9 +143,10 @@ export function CommandPalette({ open, onOpenChange, bridge, loupists, selectedL
     const all: Row[] = [];
     const labels = new Map(loupists.map(loupist => [loupist.id, loupistOptionLabel(loupist, loupists)]));
     for (const item of attention) {
+      if (isAttentionDismissed(item, settledAttention)) continue;
       const label = labels.get(item.loupistId) ?? item.loupistName;
       const what = attentionWhat({ ...item, loupistName: label }, threadsByLoupist);
-      if (matches(q, what) || matchesLoupist(q, label)) all.push({ key: `attention:${item.kind}:${item.loupistId}:${item.chatId ?? item.recordId ?? ""}`, group: "attention", label: what, caption: attentionNamesLoupist(item) ? undefined : label, run: () => onOpenAttention(item) });
+      if (matches(q, what) || matchesLoupist(q, label)) all.push({ key: `attention:${attentionItemKey(item)}`, group: "attention", label: what, caption: attentionNamesLoupist(item) ? undefined : label, run: () => onOpenAttention(item) });
     }
     if (focusGroup !== "attention") {
       const chats = loupists.flatMap((loupist) => (threadsByLoupist[loupist.id] ?? []).map((thread) => ({ thread, loupist, byTitle: matches(q, chatTitle(thread)) })))
@@ -191,7 +193,7 @@ export function CommandPalette({ open, onOpenChange, bridge, loupists, selectedL
       }
     }
     return all;
-  }, [query, attention, loupists, threadsByLoupist, selectedLoupistId, loaded, actions, focusGroup, instance.language, onOpenAttention, onOpenThread, onOpenMapNode, onOpenPrinciple, onOpenBriefing, openAsset, assetName]);
+  }, [query, attention, settledAttention, loupists, threadsByLoupist, selectedLoupistId, loaded, actions, focusGroup, instance.language, onOpenAttention, onOpenThread, onOpenMapNode, onOpenPrinciple, onOpenBriefing, openAsset, assetName]);
 
   // Visible rows per group, with a "More from {group}" row when cut.
   const sections = GROUP_ORDER.flatMap((group) => {

@@ -1,10 +1,12 @@
-import { render, screen } from "@testing-library/react";
+import { act, render, screen, waitFor } from "@testing-library/react";
 import i18n from "@/i18n";
-import type { ChatThread } from "../../types";
+import type { ChatThread, LoupistBridge } from "../../types";
 import userEvent from "@testing-library/user-event";
 import { SidebarProvider } from "@/components/ui/sidebar";
 import type { AttentionItem } from "../../contracts/attention";
-import { NeedsAttention } from "./NeedsAttention";
+import { dismissAttentionItem, NeedsAttention, settleAttention } from "./NeedsAttention";
+
+afterEach(() => { window.localStorage.clear(); });
 
 const item = (extra: Partial<AttentionItem>): AttentionItem => ({ kind: "unreadResults", loupistId: "g1", loupistName: "Quality Compounder", title: "", atMs: 1, ...extra });
 
@@ -100,4 +102,121 @@ it("omits 'from {{loupist}}' on unread results when there is only one Loupist", 
   expect(screen.getByRole("button")).not.toHaveTextContent("workspace");
   rerender(<SidebarProvider><NeedsAttention items={[unread]} loupistCount={2} onOpen={vi.fn()} /></SidebarProvider>);
   expect(screen.getByRole("button")).toHaveTextContent("2 unread scheduled results from workspace");
+});
+
+it("renders distinct question text for multiple ask items on one Loupist without key collisions", () => {
+  const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+  try {
+    const items = [
+      item({ kind: "ask", loupistId: "crypto", loupistName: "Crypto Loupist", chatId: "home-crypto", recordId: "ask-1", title: "Which exchange price should I follow?" }),
+      item({ kind: "ask", loupistId: "crypto", loupistName: "Crypto Loupist", chatId: "home-crypto", recordId: "ask-2", title: "Alert on 5% weekend moves?" }),
+    ];
+    const { rerender } = render(<SidebarProvider><NeedsAttention items={items} loupistCount={2} onOpen={vi.fn()} /></SidebarProvider>);
+    const rows = screen.getAllByRole("button");
+    expect(rows).toHaveLength(2);
+    expect(rows[0]).toHaveTextContent("Which exchange price should I follow?");
+    expect(rows[0]).toHaveTextContent("Crypto Loupist · Question");
+    expect(rows[1]).toHaveTextContent("Alert on 5% weekend moves?");
+    expect(rows[1]).toHaveTextContent("Crypto Loupist · Question");
+    expect(errorSpy).not.toHaveBeenCalled();
+
+    rerender(<SidebarProvider><NeedsAttention items={items} loupistCount={1} onOpen={vi.fn()} /></SidebarProvider>);
+    expect(screen.getAllByRole("button")[0]).not.toHaveTextContent("Crypto Loupist");
+  } finally {
+    errorSpy.mockRestore();
+  }
+});
+
+it("localizes bundled offer preset slugs in English and Korean", async () => {
+  const offer = item({ kind: "offer", recordId: "offer-1", chatId: "home-g1", title: "NVIDIA · filings-and-results" });
+  const { unmount } = render(<SidebarProvider><NeedsAttention items={[offer]} onOpen={vi.fn()} /></SidebarProvider>);
+  try {
+    expect(screen.getByRole("button")).toHaveTextContent("Turn on NVIDIA · Watch for filings and results?");
+    await act(async () => { await i18n.changeLanguage("ko"); });
+    expect(screen.getByRole("button")).toHaveTextContent("NVIDIA · 공시와 실적 지켜보기 켜기");
+  } finally {
+    unmount();
+    await act(async () => { await i18n.changeLanguage("en"); });
+  }
+});
+
+it("shows dismiss only for non-blocking items, persists dismissal across remount, reopens on newer atMs, and moves focus", async () => {
+  const user = userEvent.setup();
+  const blocking = item({ kind: "approval", chatId: "chat-1", title: "Filings · read_filing", atMs: 100 });
+  const ask1 = item({ kind: "ask", chatId: "home-g1", recordId: "ask-1", title: "First question?", atMs: 100 });
+  const ask2 = item({ kind: "ask", chatId: "home-g1", recordId: "ask-2", title: "Second question?", atMs: 100 });
+  const unread = item({ kind: "unreadResults", loupistId: "g2", loupistName: "Semiconductors", count: 1, atMs: 100 });
+
+  const view = render(
+    <SidebarProvider>
+      <NeedsAttention items={[blocking, ask1, ask2, unread]} onOpen={vi.fn()} onDismiss={settleAttention} />
+    </SidebarProvider>,
+  );
+
+  // Blocking approval has no dismiss button; the three dismissible items do.
+  expect(screen.queryByRole("button", { name: /Dismiss Quality Compounder wants your OK/ })).toBeNull();
+  const dismissAsk1 = screen.getByRole("button", { name: /Dismiss .*First question\?/ });
+  dismissAsk1.focus();
+  await user.click(dismissAsk1);
+
+  expect(screen.queryByText("First question?")).toBeNull();
+  const secondRow = screen.getByRole("button", { name: /^Second question\?/ });
+  await waitFor(() => expect(secondRow).toHaveFocus());
+
+  // Remounting simulates a restart: ask1 stays hidden via localStorage watermark.
+  view.unmount();
+  const remounted = render(
+    <SidebarProvider>
+      <NeedsAttention items={[ask1, unread]} onOpen={vi.fn()} onDismiss={settleAttention} />
+    </SidebarProvider>,
+  );
+  expect(screen.queryByText("First question?")).toBeNull();
+  expect(screen.getByText(/unread scheduled result/)).toBeVisible();
+
+  // Dismissing unread hides it for atMs=100, then a newer incident (higher atMs) brings it back.
+  await user.click(screen.getByRole("button", { name: /Dismiss .*unread scheduled result/ }));
+  expect(screen.queryByText(/unread scheduled result/)).toBeNull();
+
+  remounted.rerender(
+    <SidebarProvider>
+      <NeedsAttention items={[{ ...unread, atMs: Date.now() + 60_000 }]} onOpen={vi.fn()} onDismiss={settleAttention} />
+    </SidebarProvider>,
+  );
+  expect(screen.getByText(/unread scheduled result/)).toBeVisible();
+});
+
+it("syncs durable host RPCs when dismissing offers and proposals", () => {
+  const bridge = {
+    botOfferDismiss: vi.fn(async () => undefined),
+    scheduledProposalSetDeclined: vi.fn(async () => undefined),
+  } as unknown as Pick<LoupistBridge, "botOfferDismiss" | "scheduledProposalSetDeclined">;
+
+  dismissAttentionItem(bridge, item({ kind: "offer", loupistId: "g1", recordId: "offer-9", title: "NVIDIA · price-move", atMs: 10 }));
+  expect(bridge.botOfferDismiss).toHaveBeenCalledWith({ loupistId: "g1", offerId: "offer-9" });
+
+  dismissAttentionItem(bridge, item({ kind: "proposal", loupistId: "g1", recordId: "task-4", title: "Weekly check", atMs: 10 }));
+  expect(bridge.scheduledProposalSetDeclined).toHaveBeenCalledWith(expect.objectContaining({
+    loupist_id: "g1",
+    task_id: "task-4",
+    declined: true,
+  }));
+});
+
+it("keeps a dismissed journal check hidden when the host restamps its time", async () => {
+  const row = item({ kind: "checkDue", recordId: "journal", title: "Review margins", dueDate: "2026-12-01", atMs: Date.now() + 86_400_000 });
+  const list = (next: AttentionItem) => <SidebarProvider><NeedsAttention items={[next]} onOpen={vi.fn()} onDismiss={settleAttention} /></SidebarProvider>;
+  const view = render(list(row));
+  await userEvent.click(screen.getByRole("button", { name: /Dismiss/ }));
+  expect(screen.queryByText(/Review margins/)).toBeNull();
+  view.rerender(list({ ...row, atMs: row.atMs + 60_000 }));
+  expect(screen.queryByText(/Review margins/)).toBeNull();
+});
+
+it("keeps an incident that arrived after the dismissed snapshot", async () => {
+  const row = item({ kind: "unreadResults", atMs: Date.now() - 50_000, count: 1 });
+  const list = (next: AttentionItem) => <SidebarProvider><NeedsAttention items={[next]} onOpen={vi.fn()} onDismiss={settleAttention} /></SidebarProvider>;
+  const view = render(list(row));
+  await userEvent.click(screen.getByRole("button", { name: /Dismiss/ }));
+  view.rerender(list({ ...row, count: 2, atMs: row.atMs + 10_000 }));
+  expect(screen.getByText(/2 unread scheduled results/)).toBeVisible();
 });

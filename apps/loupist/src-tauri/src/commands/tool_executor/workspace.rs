@@ -146,7 +146,14 @@ impl AppToolExecutor {
                         self.capture.turn_taint.exposure(),
                         request.tool != NativeTool::Ls,
                     )
-                    .map_err(|_| BrokerError::Execution("Workspace search is unavailable. Check the selected file or directory.".into()))?;
+                    .map_err(|error| {
+                        let message = if error.kind() == std::io::ErrorKind::NotFound {
+                            "Workspace file or directory not found."
+                        } else {
+                            "Workspace search is unavailable. Check the selected file or directory."
+                        };
+                        BrokerError::Execution(message.into())
+                    })?;
                 }
                 result["resolved"] = json!(resolved);
             }

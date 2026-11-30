@@ -104,6 +104,10 @@ const FLOATING_OVERLAY_SELECTOR = [
   ".grid-card-note",
   ".standing-sheet",
   '.activity-sheet[data-placement="overlay"]',
+  ".composer-assist",
+  ".quote-ask",
+  ".external-link-toast",
+  ".briefings-toast",
 ].join(", ");
 
 function hasFloatingOverlay() {

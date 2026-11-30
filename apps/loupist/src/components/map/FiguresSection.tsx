@@ -20,7 +20,7 @@ type Subject = { nodeId: string } | { assetId: string };
  * spellings of a metric. Under the World's as-of date the host reads the
  * figures through that cutoff, and the section states the date.
  */
-export function FiguresSection({ bridge, loupistId, subject, onOpen, onOpenHistory, className, level = 3, children }: {
+export function FiguresSection({ bridge, loupistId, subject, onOpen, onOpenHistory, className, level = 3, hideWhenEmpty = false, children }: {
   bridge: LoupistBridge;
   loupistId: string;
   subject: Subject;
@@ -30,6 +30,8 @@ export function FiguresSection({ bridge, loupistId, subject, onOpen, onOpenHisto
   className?: string;
   /** The heading level where the section sits: 3 in the inspector, 2 for a page card. */
   level?: 2 | 3;
+  /** Omit the empty card when there are no figures and no as-of cutoff date. */
+  hideWhenEmpty?: boolean;
   /** Shown under the table, inside the section. */
   children?: ReactNode;
 }) {
@@ -62,6 +64,7 @@ export function FiguresSection({ bridge, loupistId, subject, onOpen, onOpenHisto
   if (view === "error") return <section className={sectionClass} aria-label={t("figures.title")}>{heading}
     <p role="alert">{t("figures.error")} <Button type="button" variant="outline" size="sm" onClick={() => setAttempt(value => value + 1)}>{t("figures.retry")}</Button></p>
   </section>;
+  if (hideWhenEmpty && !view.rows.length && !view.asOf) return null;
   const openClaim = (claimId: string) => onOpenHistory
     ? onOpenHistory(claimId)
     : onOpen({ loupistId, surface: "world", selection: { kind: "claim", id: claimId } });

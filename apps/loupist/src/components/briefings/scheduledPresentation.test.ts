@@ -1,6 +1,8 @@
 import i18n from "@/i18n";
 import { act } from "@testing-library/react";
-import { allowanceHeader, cadencePhrase, friendlyTimeZone, holdSentence, learnedOutcomeText, learnedThingCount, learningBudgetText, learningCapReached, learningPresetText, learningDefaultCadence, learningDepthText, learningKeepsText, learningReportText, learningRowOutcome, learningScopeText, metDryRunDays, presetRunsOnCheck, relativeRun, runUndoText, runUsageText, runWording, SCHEDULE_SECTIONS, scheduleSection, scheduledTaskTitle, subjectChipModel, taskKindKey, tellsYouKey, trackDailyState, trackDailyTask, triggerArgumentRows, whenMetSummary } from "./scheduledPresentation";
+import { allowanceHeader, cadencePhrase, canApproveTrigger, friendlyTimeZone, holdSentence, learnedOutcomeText, learnedThingCount, learningBudgetText, learningCapReached, learningPresetText, learningDefaultCadence, learningDepthText, learningKeepsText, learningReportText, learningRowOutcome, learningScopeText, localCadenceLabel, metDryRunDays, relativeRun, runUndoText, runUsageText, runWording, SCHEDULE_SECTIONS, scheduleSection, scheduledTaskTitle, subjectChipModel, taskKindKey, taskRowOutcome, tellsYouKey, triggerArgumentRows, whenMetSummary } from "./scheduledPresentation";
+import type { TaskTrigger } from "../../contracts/generated";
+import type { ScheduledTaskListItem } from "../../types";
 
 it("phrases a Monday through Friday cadence as weekdays", () => {
   expect(cadencePhrase({ kind: "weekly", days: [5, 1, 4, 2, 3], hour: 8, minute: 30, timezone: "Asia/Seoul" })).toMatch(/^Weekdays /);
@@ -57,9 +59,6 @@ it("renders arguments as label and value rows and names assets", () => {
     key: "asset_ids", label: "Assets", value: "Northwind, Removed asset",
   });
   expect(triggerArgumentRows({ asset_ids: ["asset-1"] }, null)[0]?.value).toBe("asset-1");
-  expect(presetRunsOnCheck("price-move")).toBe(true);
-  expect(presetRunsOnCheck("fact-changes")).toBe(true);
-  expect(presetRunsOnCheck("filings-and-results")).toBe(false);
 });
 
 it("lists only the dry-run days the check would have been met", () => {
@@ -133,19 +132,10 @@ it("names allowance, holds, learning outcomes and track-daily states", async () 
   expect(learnedThingCount([{ title: "Harbor", outcomes: [{}, {}] }, { title: "Cedar", outcomes: [] }])).toBe(3);
   expect(learnedOutcomeText([{ outcome: "added" }, { outcome: "section_went_stale" }, { outcome: "added" }])).toBe("Added");
 
-  const tasks = [
-    { id: "daily", kind: "learning", preset: "asset-daily", status: "active", subjects: [{ asset: "asset-1" }], latest_run: { status: "succeeded" } },
-    { id: "other", kind: "learning", status: "paused", subjects: [{ asset: "asset-1" }, { asset: "asset-2" }] },
-    { id: "watch", kind: "custom", preset: "price-move", status: "active", subjects: [{ asset: "asset-1" }] },
-  ];
-  expect(trackDailyTask(tasks, "asset-1")?.id).toBe("daily");
-  expect(trackDailyState(tasks[0])).toBe("on");
-  expect(trackDailyState({ ...tasks[0], latest_run: { status: "running" } })).toBe("running");
-  expect(trackDailyState({ ...tasks[0], hold: { reason: "allowance" } })).toBe("waiting");
-  expect(trackDailyState({ ...tasks[0], status: "paused" })).toBe("off");
-  expect(trackDailyState(undefined)).toBe("off");
   expect(learningDefaultCadence("UTC")).toMatch(/Weekdays/);
   expect(learningDefaultCadence("UTC")).toMatch(/6:30/);
+  expect(localCadenceLabel({ kind: "daily", hour: 8, minute: 0, timezone: "Asia/Seoul" }, "Asia/Seoul")).not.toContain("Standard Time");
+  expect(localCadenceLabel({ kind: "daily", hour: 8, minute: 0, timezone: "Asia/Seoul" }, "America/New_York")).toMatch(/Korea(?:n)? Standard Time/);
 
   await i18n.changeLanguage("ko");
   try {
@@ -172,4 +162,44 @@ it("names every bundled learning preset and no other id", () => {
     .toEqual(["Track daily", "Theme", "Company filings", "Economic series", "Question", "Market"]);
   expect(learningPresetText("weather-patterns")).toBeNull();
   expect(learningPresetText(undefined)).toBeNull();
+});
+
+it("computes trigger approval readiness and compact row outcomes for every task kind", () => {
+  const dry = {
+    today_met: false, today_reading: "Northwind −1.2%", today_outcome: "not_met" as const,
+    fired_on: [], replayed: 10, unreplayed: 0, days: [], reads: 2,
+    scores: { previous_met: 0, next_met: 0, compared: 0, days: [] },
+  };
+  const baseTrigger = {
+    script: { name: "price-band", version: 3, sha256: "ab" },
+    summary: "Price band", tools: [], args: {}, state: "proposed", script_state: {},
+    evaluations: [], counters: { today: { day: "2026-11-24", evaluations: 0, reads: 0, met: 0 }, recent: [], agent_runs_today: 0, error_streak: 0, no_data_streak: 0, backoff_ms: 0, reads_blocked: false },
+    approved_versions: [], stale_after_days: 5, reads_per_check: 1,
+  } as unknown as TaskTrigger;
+  expect(canApproveTrigger(baseTrigger)).toBeNull();
+  expect(canApproveTrigger({ ...baseTrigger, proposal_test: dry })).toEqual({ version: 3, sha256: "ab" });
+  expect(canApproveTrigger({ ...baseTrigger, proposal_test: { ...dry, error: "NameError" } })).toBeNull();
+  expect(canApproveTrigger({ ...baseTrigger, pending: { version: 4, sha256: "cd", test: dry } })).toBeNull();
+  expect(canApproveTrigger({ ...baseTrigger, pending: { version: 4, sha256: "cd", test: dry, configuration: { summary: "Updated", args: {}, tools: [], reads_per_check: 1 } } })).toEqual({ version: 4, sha256: "cd" });
+
+  const makeTask = (patch: Partial<ScheduledTaskListItem>) => ({
+    id: "t1", loupist_id: "l1", kind: "custom", title: "Watch", prompt: "", revision: 1, status: "active",
+    awaiting_confirmation: false, schedule: { kind: "once", at_ms: 0 }, target: { kind: "new_chat" },
+    model_profile_id: "m", thinking_level: "medium", run_options: {}, use_memory: true, update_memory: false,
+    next_run_at_ms: null, last_run_at_ms: null, created_at_ms: 0, updated_at_ms: 0, last_error: null, session_thread_id: null,
+    latest_run: null,
+    ...patch,
+  }) as unknown as ScheduledTaskListItem;
+
+  expect(taskRowOutcome(makeTask({ awaiting_confirmation: true, terms: "New filings" }), false)).toEqual({ text: "New filings" });
+  expect(taskRowOutcome(makeTask({ awaiting_confirmation: true, trigger: { ...baseTrigger, when_met_summary: "Alert on 5% move." } }), false)).toEqual({ text: "Alert on 5% move." });
+  expect(taskRowOutcome(makeTask({ trigger: { ...baseTrigger, state: "failing" } }), false)).toEqual({ text: "Check stopped — needs attention", failed: true });
+  expect(taskRowOutcome(makeTask({ trigger: { ...baseTrigger, state: "on", last: { at_ms: 500, scheduled_for_ms: 500, outcome: "not_met", reading: "Northwind −1.2%", evidence: {}, version: 3, sha256: "ab", reads: 1, coalesced: false, ledger: [] } } }), false))
+    .toEqual({ text: "Not met · Northwind −1.2%" });
+  expect(taskRowOutcome(makeTask({ latest_run: { status: "succeeded", quiet: true, summary: "Quiet", started_at_ms: 100 } as never }), false))
+    .toEqual({ text: "Nothing to report" });
+  expect(taskRowOutcome(makeTask({ latest_run: { status: "succeeded", quiet: false, summary: "Revenue rose 14%.", started_at_ms: 100 } as never }), false))
+    .toEqual({ text: "Revenue rose 14%." });
+  expect(taskRowOutcome(makeTask({ latest_run: { status: "failed", quiet: false, summary: "", started_at_ms: 100 } as never }), false))
+    .toEqual({ text: "Couldn't finish this scheduled research", failed: true });
 });

@@ -204,25 +204,90 @@ export const chatReadingScenarios: PreviewScenario[] = [
     };
     asSession(bridge);
   } },
-  { ...base("chat-table", "A wide answer table keeps its figures whole", () => select('.message-content [data-streamdown="table"]'), async () => {
+  { ...base("chat-table", "A wide answer table keeps its figures whole and wraps long pills inside cells", () => select('.message-content [data-streamdown="table"]'), async () => {
     await centerOn('.message-content [data-streamdown="table"]', "center")();
   }), setup: async (bridge) => {
     await prepareFixture(bridge, "answer");
     const table = [
       "Segment results, ₩ billions.", "",
-      "| Segment | Q3 2025 | Q3 2026 | Change | Operating margin | Inventory days | Note |",
+      "| Source | Q3 2025 | Q3 2026 | Change | Operating margin | Inventory days | Note |",
       "| :--- | ---: | ---: | ---: | ---: | ---: | :--- |",
-      "| Precision parts | 1,204.5 | 1,336.8 | +11.0% | 14.8% | 54 | New production line is still in qualification, so costs run ahead of volume. |",
-      "| Tooling | 312.0 | 298.4 | -4.4% | 9.1% | 71 | Two customers delayed orders into next year. |",
-      "| Services | 88.2 | 101.7 | +15.3% | 22.6% | 12 | Recurring contracts. |",
+      "| **Park et al., 1998 VMIC** — [Pattern and Process Dependencies in Copper Damascene Chemical Mechanical Polishing Processes](#evidence-preview-paper-1) (`NVDA`) | 1,204.5 | 1,336.8 | +11.0% | 14.8% | 54 | New production line is still in qualification, so costs run ahead of volume. |",
+      "| **Liu et al., 2013 ISCA** — `An Experimental Study of Data Retention Behavior in Modern DRAM Devices` | 312.0 | 298.4 | -4.4% | 9.1% | 71 | Two customers delayed orders into next year. |",
+      "| `outputs/2026-11-30/copper_damascene_cmp_process_dependencies_report.md` (`plan.md`) | 88.2 | 101.7 | +15.3% | 22.6% | 12 | Recurring contracts. |",
     ].join("\n");
     const original = bridge.loupistSelect.bind(bridge);
     bridge.loupistSelect = async loupistId => {
       const workspace = await original(loupistId);
       const answer = workspace.threads.find(thread => thread.id === "preview-chat")?.messages.find(message => message.id === "preview-answer");
-      if (answer) answer.content = table;
+      if (answer) {
+        answer.content = table;
+        answer.evidence_refs = [
+          ...(answer.evidence_refs ?? []),
+          {
+            id: "preview-paper-1",
+            kind: "original",
+            title: "Pattern and Process Dependencies in Copper Damascene Chemical Mechanical Polishing Processes",
+            excerpt: "Dishing and erosion depend on pattern density and overpolishing time on test wafers.",
+            url: "https://vmic.example/papers/1998-cmp-dependencies",
+            tool_name: "web_fetch",
+            retrieved_at: "2026-10-28T00:00:00Z",
+            excerpt_truncated: false,
+            content_sha256: "c".repeat(64),
+            warnings: [],
+          },
+        ];
+      }
       return workspace;
     };
+  } },
+  { ...base("chat-deep-research-after", "Finished deep research keeps its blocked reason under both action buttons", () => {
+    const row = select('[data-deep-research-after][data-outcome="finished"]');
+    return row?.querySelector(".deep-research-blocked") && row.querySelector("[data-deep-research-plan]") ? row : null;
+  }, async () => {
+    await centerOn('[data-deep-research-after]', "center")();
+  }), setup: async (bridge) => {
+    await prepareFixture(bridge, "answer");
+    // Memory saving off leaves Keep learning visible and disabled, with the reason on its own line.
+    const scope = { kind: "project" as const, loupistId: "loupist-quality" };
+    const current = await bridge.configRead({ scope });
+    await bridge.configUpdate({ scope, expectedRevision: current.revision, set: { chat: { use_memory: false, update_memory: false } }, unset: [] });
+    const ko = previewKo();
+    const original = bridge.loupistSelect.bind(bridge);
+    bridge.loupistSelect = async loupistId => {
+      const workspace = await original(loupistId);
+      const answer = workspace.threads.find(thread => thread.id === "preview-chat")?.messages.find(message => message.id === "preview-answer");
+      if (answer) {
+        answer.deep = { limitMs: 30 * 60_000, outcome: "finished" };
+        answer.artifact_refs = [{
+          artifact_id: "artifact-preview-deep-report",
+          revision: 1,
+          kind: "markdown",
+          title: ko ? "2026년 11월 국내 증시 — 급락과 월말 반등, 12월 확인할 신호" : "Hanul Precision: Q3 operating review and margin drivers",
+          digest: "preview-deep-report",
+        }];
+        answer.progress = {
+          startedAtMs: 1,
+          finishedAtMs: 2,
+          items: [{
+            id: "write-plan",
+            kind: "tool",
+            toolName: "write",
+            category: "files",
+            operation: "write",
+            action: "Wrote a file",
+            filePath: "outputs/hanul-review/plan.md",
+            status: "succeeded",
+            target: null,
+            href: null,
+            startedAtMs: 0,
+            finishedAtMs: 1,
+          }],
+        };
+      }
+      return workspace;
+    };
+    asSession(bridge);
   } },
   { ...base("chat-chart-inline", "A finished chart sits in the answer", () => {
     const card = select('.chat-artifact-block[data-state="ready"]');

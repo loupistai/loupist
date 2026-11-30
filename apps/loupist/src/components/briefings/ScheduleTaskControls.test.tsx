@@ -111,3 +111,14 @@ it("hands time and prompt changes to Home as a draft", async () => {
   await user.click(screen.getByRole("button", { name: "Change in Bot" }));
   expect(onAskHome).toHaveBeenCalledWith("Change my scheduled task “Chip news”: ");
 });
+
+it("omits duplicate Checks and Tells you rows when a live trigger card sits above it", () => {
+  setup(task({
+    terms: "Prices outside a 5 percent band",
+    trigger: { script: { name: "price-band", version: 1, sha256: "ab" }, state: "on", summary: "Prices outside a 5 percent band", tools: [], args: {}, reads_per_check: 0, approved_versions: [] } as never,
+  }));
+  expect(screen.queryByText("Checks")).toBeNull();
+  expect(screen.queryByText("Tells you")).toBeNull();
+  expect(screen.getByRole("combobox", { name: "Posts to" })).toBeVisible();
+  expect(screen.getByRole("combobox", { name: "Notifies" })).toBeVisible();
+});

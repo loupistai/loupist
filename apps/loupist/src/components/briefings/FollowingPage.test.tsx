@@ -80,6 +80,25 @@ it("shows the price with its currency, the change from the previous close, and a
   expect(within(item).getByText("Watch")).toBeVisible();
 });
 
+it("formats KRW and JPY price change deltas without unnecessary fractional digits", async () => {
+  await fixture((bridge, loupist) => {
+    const kr = bridge.assets.installAsset({ name: "Hanul Precision", ticker: "005930", exchange: "KS" });
+    bridge.assets.installPrice(loupist.id, kr.assetId, { price: {
+      value: 39920, currency: "KRW", currencySource: "result", date: "2026-11-24", kind: "close", provider: "krx",
+      sourceUrl: null, dataset: { dataset_id: "quote-kr", revision: 1, digest: "test" },
+    }, points: [{ value: 38720, date: "2026-11-20" }, { value: 39920, date: "2026-11-24" }] });
+    const jp = bridge.assets.installAsset({ name: "Nippon Robotics", ticker: "7203", exchange: "JT" });
+    bridge.assets.installPrice(loupist.id, jp.assetId, { price: {
+      value: 1500, currency: "JPY", currencySource: "result", date: "2026-11-24", kind: "close", provider: "tse",
+      sourceUrl: null, dataset: { dataset_id: "quote-jp", revision: 1, digest: "test" },
+    }, points: [{ value: 1450, date: "2026-11-20" }, { value: 1500, date: "2026-11-24" }] });
+  });
+  expect(await within(row("Hanul Precision")).findByTitle("vs close on Nov 20")).toHaveTextContent("↑ +1,200 (+3.1%)");
+  expect(await within(row("Nippon Robotics")).findByTitle("vs close on Nov 20")).toHaveTextContent("↑ +50 (+3.4%)");
+  const fieldGroup = field().closest(".following-field")!;
+  expect(fieldGroup.querySelector('[data-slot="input-group-addon"][data-align="inline-start"] svg')).not.toBeNull();
+});
+
 it.each([true, false])("refreshes a row when background setup settles (price available = %s)", async hasPrice => {
   const { bridge, loupist } = await fixture(async (bridge, loupist) => {
     const asset = bridge.assets.installAsset({ ...NVIDIA, followed: false });
@@ -136,7 +155,7 @@ it("filters what is followed while typing and sends nothing until Enter", async 
 it("searches listings once per submitted text, marks the followed one and keeps Follow as typed last", async () => {
   const { lookup, user } = await fixture(bridge => { bridge.assets.installAsset(NVIDIA); });
   await user.type(field(), "nvidia{Enter}");
-  await screen.findByText("Listings from OpenFIGI. Your search text was sent to OpenFIGI.");
+  await screen.findByText("Listings from OpenFIGI.");
   // The followed listing shows once, as the followed match typing found.
   expect(options().map(item => [item.dataset.kind, item.dataset.figi ?? ""])).toEqual([["followed", ""], ["candidate", "BBG000BBJR79"], ["typed", ""]]);
   expect(within(results()).getByRole("option", { name: "Follow NVIDIA CORP, NVDA · UW · Common Stock" })).toBeVisible();

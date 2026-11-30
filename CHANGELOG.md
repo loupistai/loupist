@@ -1,6 +1,17 @@
 # Changelog
 
-## 0.1.10 - Unreleased
+## 0.1.10 - 2026-12-01
+
+- Delegate asset tracking directly to your Loupist's Bot from each asset page instead of rigid preset switches, and confirm, test, and review scheduled tasks in fewer steps with clearer test progress and run outcomes.
+- Explore which Memory items an answer used in a compact clickable list with tucked management actions and Undo, and move Standing instructions into Loupist Settings to keep the chat header clear.
+- Read actual question previews in sidebar Needs you items, jump straight to the target question card, and dismiss stale notices without losing newer updates.
+- See clearer in-app update notifications with release highlights and download progress bars, plus 1-year default asset charts, cleaner Following and Asset layouts, and readable Deep Research session titles.
+- Fixed: learning program proposals with bundled dotted connector IDs (such as Korea Investment and OpenDART) now save cleanly, Deep Research turns support up to 256 evidence references, and validation errors no longer masquerade as local data read failures.
+- Fixed: composer `/` and `@` command menus stay above the conversation dock in macOS WebKit, Deep Research action buttons align cleanly, long citations and inline code wrap inside Markdown tables, and streaming chart failures wait until a reply settles.
+- Fixed: Lens Fix and Discuss keep your active research thread, scrolling and programmatic jumps stay steady during streaming and resizes, background hand-off drafts persist across restarts, and menus or overlays hide the embedded native browser cleanly.
+- Refactored core chat and workspace state management for stronger lifecycle safety, removed dead code and unused styles, and slimmed CI and release workflows to reuse certified coverage proofs.
+
+How this release was measured. On the shipping macOS arm64 tree, static checks (`tsc`, `lint:hooks`, boundaries, Knip, design tokens, i18n, UI copy, 72 guides), cross-family reviews across all seven feature and fix lanes, targeted renderer and Rust suites, 14 rendered layout-contract tests, the macOS WKWebView native smoke suite (including slash-popover dock hit-testing), and the full macOS native persistence and restart suite (all 11 native cases) passed.
 
 ## 0.1.9 - 2026-11-29
 

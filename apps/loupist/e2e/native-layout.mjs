@@ -12,6 +12,7 @@ export const layoutScenarios = [
   "shell-titlebar-grown", "chat-header-resuming",
   "activity-sheet", "activity-sheet-earlier", "activity-sheet-panel", "chat-chart-inline", "chat-chart-failed", "chat-grid-card", "chat-step-paused",
   "chat-all-chats", "chat-status-pill", "chat-status-pill-idle",
+  "chat-table", "chat-deep-research-after", "composer-command-menu",
 ];
 
 /** Page callback shared by WKWebView and headless Chrome; no driver-specific globals. */
@@ -66,6 +67,104 @@ export function measureChatLayout() {
     return [{ bounds: cardBox, toolbars, failedBody: card.querySelector(".chat-artifact-block-state[role='alert']")
       ? box(card.querySelector(".chat-artifact-block-body")) : null }];
   });
+  const assist = document.querySelector(".composer-assist");
+  const assistBox = box(assist);
+  const dock = document.querySelector(".conversation-dock");
+  const dockBox = box(dock);
+  const shell = document.querySelector(".composer-shell");
+  const readingPaneEl = document.querySelector(".chat-reading-pane");
+  const parseZ = (el) => { const raw = el ? Number.parseInt(getComputedStyle(el).zIndex, 10) : Number.NaN; return Number.isFinite(raw) ? raw : null; };
+  const composerAssist = assistBox ? (() => {
+    const points = [
+      [assistBox.x + Math.min(20, assistBox.width / 4), assistBox.y + Math.min(12, assistBox.height / 4)],
+      [assistBox.center, assistBox.y + assistBox.height / 2],
+      [assistBox.x + Math.min(20, assistBox.width / 4), assistBox.bottom - Math.min(12, assistBox.height / 4)],
+      [assistBox.center, assistBox.bottom - Math.min(12, assistBox.height / 4)],
+      [assistBox.right - Math.min(20, assistBox.width / 4), assistBox.bottom - Math.min(12, assistBox.height / 4)],
+    ];
+    let overlapProbed = false;
+    if (dockBox) {
+      const overlapTop = Math.max(assistBox.y, dockBox.y);
+      const overlapBottom = Math.min(assistBox.bottom, dockBox.bottom);
+      if (overlapBottom > overlapTop + 2) {
+        overlapProbed = true;
+        const midY = (overlapTop + overlapBottom) / 2;
+        points.push(
+          [assistBox.x + Math.min(20, assistBox.width / 4), midY],
+          [assistBox.center, midY],
+          [assistBox.right - Math.min(20, assistBox.width / 4), midY],
+        );
+      }
+    }
+    const labelOf = (el) => el ? `${el.tagName}.${typeof el.className === "string" ? el.className : ""}` : "null";
+    const inAssist = (el) => Boolean(el && (el === assist || assist.contains(el)));
+    const inDock = (el) => Boolean(el && (el === dock || dock?.contains(el) || el.closest?.(".conversation-dock")));
+    const occluded = points.flatMap(([x, y]) => {
+      const stack = typeof document.elementsFromPoint === "function" ? [...document.elementsFromPoint(x, y)] : [];
+      const fromPoint = typeof document.elementFromPoint === "function" ? document.elementFromPoint(x, y) : null;
+      if (!stack.length && !fromPoint) return [];
+      const top = stack[0] ?? fromPoint;
+      const misses = [];
+      if (top && !inAssist(top)) misses.push(labelOf(top));
+      if (fromPoint && !inAssist(fromPoint)) misses.push(`elementFromPoint:${labelOf(fromPoint)}`);
+      if (stack.length) {
+        const assistAt = stack.findIndex(inAssist);
+        const dockAt = stack.findIndex(inDock);
+        if (dockAt !== -1 && (assistAt === -1 || dockAt < assistAt)) misses.push(`elementsFromPoint:${labelOf(stack[dockAt])}`);
+      }
+      return misses.length ? [{ x, y, hit: [...new Set(misses)].join(" ") }] : [];
+    });
+    return {
+      bounds: assistBox, dock: dockBox, shellZ: parseZ(shell), dockZ: parseZ(dock),
+      paneIsolation: readingPaneEl ? getComputedStyle(readingPaneEl).isolation : null, overlapProbed, occluded,
+    };
+  })() : null;
+  const afterActions = document.querySelector(".deep-research-after-actions");
+  const afterActionsBox = box(afterActions);
+  const deepResearchAfter = afterActionsBox ? {
+    bounds: afterActionsBox,
+    buttons: [...afterActions.querySelectorAll(":scope > button")].map((button) => {
+      const b = box(button);
+      return b ? { ...b, centerY: b.y + b.height / 2, label: button.textContent?.trim() ?? "" } : null;
+    }).filter(Boolean),
+    blocked: [...afterActions.querySelectorAll(":scope > .deep-research-blocked")].map(box).filter(Boolean),
+  } : null;
+  const tableInlines = [...document.querySelectorAll('[data-streamdown="table"] tr')].flatMap((row) => {
+    const cells = [...row.querySelectorAll(':scope > [data-streamdown="table-cell"]')];
+    return cells.flatMap((cell, index) => {
+      const cellBox = box(cell);
+      if (!cellBox) return [];
+      const nextBox = cells[index + 1] ? box(cells[index + 1]) : null;
+      return [...cell.querySelectorAll('[data-streamdown="inline-code"], .loupist-citation, [data-streamdown="link"]')].flatMap((inline) => {
+        const inlineBox = box(inline);
+        if (!inlineBox) return [];
+        const citation = inline.classList.contains("loupist-citation");
+        // A citation's border box can stay inside the cell while nowrap text paints past it.
+        // The range's line boxes are the glyphs; the border box is only the control.
+        const textRects = citation && typeof document.createRange === "function" ? (() => {
+          const range = document.createRange();
+          range.selectNodeContents(inline);
+          const list = typeof range.getClientRects === "function" ? range.getClientRects() : [];
+          const painted = [];
+          for (let i = 0; i < list.length; i += 1) {
+            const r = list[i];
+            if (r.width > 0 && r.height > 0) painted.push({ x: r.left, y: r.top, left: r.left, top: r.top, right: r.right, bottom: r.bottom, width: r.width, height: r.height });
+          }
+          return painted;
+        })() : [];
+        const rects = typeof inline.getClientRects === "function" ? [...inline.getClientRects()].filter((r) => r.width > 0 && r.height > 0) : [];
+        const maxRight = rects.length ? Math.max(...rects.map((r) => r.right)) : inlineBox.right;
+        const minLeft = rects.length ? Math.min(...rects.map((r) => r.left)) : inlineBox.x;
+        return [{
+          text: inline.textContent?.trim().slice(0, 48) ?? "",
+          kind: citation ? "citation" : inline.matches('[data-streamdown="inline-code"]') ? "code" : "link",
+          bounds: { x: minLeft, right: maxRight, width: maxRight - minLeft, y: inlineBox.y, bottom: inlineBox.bottom },
+          textRects, scrollWidth: citation ? inline.scrollWidth : undefined, clientWidth: citation ? inline.clientWidth : undefined,
+          cell: cellBox, nextCell: nextBox,
+        }];
+      });
+    });
+  });
   return {
     url: location.href, platform: document.documentElement.dataset.desktopPlatform,
     viewport: { width: innerWidth, height: innerHeight }, documentOverflow: document.documentElement.scrollWidth - innerWidth,
@@ -80,7 +179,7 @@ export function measureChatLayout() {
     // Controls that would sit under the native window controls (macOS: the first 80 x 44 CSS px).
     underWindowControls: [...document.querySelectorAll("button, [role=button], input, a[href]")].map(box)
       .filter(item => item && item.x < 80 && item.y < 44),
-    header: rect(".app-header"), cards, receipts, attachmentIcons,
+    header: rect(".app-header"), cards, receipts, attachmentIcons, composerAssist, deepResearchAfter, tableInlines,
   };
 }
 
@@ -158,6 +257,65 @@ export function assertChatLayout(layout, { scenario = "", label = scenario, tole
     check(near(layout.statusPill.center, layout.composer.center), "status pill is off the reading-column center", layout.statusPill);
     check(layout.statusPill.bottom <= layout.composer.y - 16 + tolerance, "status pill overlaps or crowds composer",
       { pill: layout.statusPill, composer: layout.composer });
+  }
+  if (scenario === "composer-command-menu") {
+    check(layout.composerAssist, "composer assist popover is missing");
+    check(layout.composerAssist?.overlapProbed, "slash popover did not overlap the conversation dock", layout.composerAssist);
+  }
+  if (layout.composerAssist) {
+    check(!layout.composerAssist.occluded?.length, "composer assist popover is occluded", layout.composerAssist);
+    if (layout.composerAssist.dock) {
+      check(layout.composerAssist.shellZ !== null && layout.composerAssist.dockZ !== null && layout.composerAssist.shellZ > layout.composerAssist.dockZ,
+        "composer shell must stack above conversation dock", layout.composerAssist);
+      check(layout.composerAssist.paneIsolation === "isolate", "chat reading pane must isolate in-pane stacking", layout.composerAssist);
+    }
+  }
+  if (scenario === "chat-deep-research-after") {
+    check((layout.deepResearchAfter?.buttons?.length ?? 0) >= 2, "deep research after-turn action buttons are missing", layout.deepResearchAfter);
+    check((layout.deepResearchAfter?.blocked?.length ?? 0) >= 1, "deep research blocked reason is missing", layout.deepResearchAfter);
+  }
+  if (layout.deepResearchAfter) {
+    const { buttons = [], blocked = [] } = layout.deepResearchAfter;
+    for (let i = 1; i < buttons.length; i += 1) {
+      const prev = buttons[i - 1], curr = buttons[i];
+      if (curr.x >= prev.right - tolerance) {
+        check(near(curr.centerY, prev.centerY) && near(curr.height, prev.height),
+          "deep research action buttons are vertically misaligned", { prev, curr });
+      }
+    }
+    if (buttons.length >= 2 && blocked.length) {
+      const floor = Math.max(buttons[0].bottom, buttons[1].bottom);
+      for (const note of blocked) {
+        check((note.top ?? note.y) >= floor - 1, "deep research blocked reason sits above or beside action buttons", { note, buttons });
+      }
+    }
+  }
+  if (scenario === "chat-table") {
+    check((layout.tableInlines?.length ?? 0) >= 2, "chat-table did not render inline code and citation pills", layout.tableInlines);
+    const citations = (layout.tableInlines ?? []).filter((item) => item.kind === "citation");
+    check(citations.length >= 1 && citations.every((item) => item.textRects?.length),
+      "chat-table citation text range was not measured", layout.tableInlines);
+  }
+  for (const item of layout.tableInlines ?? []) {
+    check(item.bounds.x >= item.cell.x - tolerance && item.bounds.right <= item.cell.right + tolerance,
+      "table inline code or citation pill overflows its cell", item);
+    if (item.nextCell) {
+      check(item.bounds.right <= item.nextCell.x + tolerance,
+        "table inline code or citation pill overlaps the adjacent column", item);
+    }
+    if (item.kind !== "citation") continue;
+    const cellLeft = item.cell.x;
+    const cellRight = item.cell.right;
+    for (const rect of item.textRects ?? []) {
+      const left = rect.left ?? rect.x;
+      const right = rect.right;
+      check(left >= cellLeft - 1 && right <= cellRight + 1, "citation text overflows its cell", { ...item, textRect: rect });
+      if (item.nextCell) check(right <= item.nextCell.x + 1, "citation text overlaps the adjacent column", { ...item, textRect: rect });
+    }
+    if (Number.isFinite(item.scrollWidth) && item.scrollWidth > 0) {
+      const textRight = item.bounds.x + item.scrollWidth;
+      check(item.bounds.x >= cellLeft - 1 && textRight <= cellRight + 1, "citation text overflows its cell", { ...item, textRight });
+    }
   }
   return layout;
 }
@@ -278,7 +436,10 @@ export async function runNativeLayoutRegression(browser, {
       for (const locale of locales) for (const theme of themes) for (const scenario of scenarios) {
         await resetStorage();
         await openLayoutPreview(browser, devUrl, { scenario, locale, theme });
-        const states = scenario === "chat-all-chats" && width >= 900
+        // The slash probe is the popover against the dock. An open workspace sheet covers those points.
+        const states = scenario === "composer-command-menu"
+          ? [{ navigation: width >= 900, panel: false }]
+          : scenario === "chat-all-chats" && width >= 900
           ? [{ navigation: true, panel: false }, { navigation: false, panel: false }, { navigation: true, panel: true }, { navigation: false, panel: true }]
           : width >= 1060
           ? [{ navigation: true, panel: false }, { navigation: true, panel: true }, { navigation: false, panel: true }]

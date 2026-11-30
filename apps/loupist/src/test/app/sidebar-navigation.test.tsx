@@ -283,9 +283,11 @@ describe("Loupist shell navigation", () => {
     await user.type(screen.getByRole("textbox", { name: "Message Loupist" }), "Still writing");
     await user.click(await mainTab(/World/));
     expect(await screen.findByTestId("map-view")).toBeVisible();
-    // Moving on to Lens keeps the way back to the conversation.
+    // Moving on to Following and Lens keeps the way back to the conversation.
+    await user.click(within(document.querySelector<HTMLElement>('[data-sidebar-place="following"]')!).getByRole("button"));
+    expect(await screen.findByRole("button", { name: "Back to Capital allocation checklist" })).toBeVisible();
     await user.click(await mainTab(/Lens/));
-    await user.click(await screen.findByRole("button", { name: "Back to chat" }));
+    await user.click(await screen.findByRole("button", { name: "Back to Capital allocation checklist" }));
     expect(await screen.findByRole("heading", { name: "Capital allocation checklist" })).toBeVisible();
     expect(screen.getByRole("textbox", { name: "Message Loupist" })).toHaveValue("Still writing");
     // From Schedule there is no conversation to return to.
@@ -293,7 +295,7 @@ describe("Loupist shell navigation", () => {
     await screen.findByRole("region", { name: "Schedule" });
     fireEvent.keyDown(window, { key: "3", metaKey: true });
     expect(await screen.findByTestId("map-view")).toBeVisible();
-    expect(screen.queryByRole("button", { name: "Back to chat" })).toBeNull();
+    expect(screen.queryByRole("button", { name: /^Back to / })).toBeNull();
   });
 
   it("supports view shortcuts and the typed native menu hook", async () => {

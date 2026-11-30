@@ -103,16 +103,28 @@ async function seed(context) {
   });
   const task = await step("Fact changes on the asset page is tested and turned on, and records where the feed stands", async () => {
     const page = await openAsset(context);
-    const toggle = await page.$('[role="switch"][aria-label="Fact changes"]');
-    await toggle.waitForEnabled();
-    await toggle.click();
-    const proposed = await waitForHost(
-      () => host("scheduled_tasks_list", { loupist_id: loupistId }),
-      (tasks) => tasks.find(({ preset, awaiting_confirmation }) => preset === "fact-changes" && awaiting_confirmation),
-      { message: "The Fact changes switch did not propose a check" });
-    await clickButton("Back", page);
-    await openMainTab(browser, "schedule");
-    await (await displayed(`li[data-schedule-task=${JSON.stringify(proposed.id)}][data-status="awaiting"] button`)).click();
+    assert.equal((await page.$$('.asset-bot-card [role="switch"]')).length, 0, "AssetBotCard must not render preset switches");
+    const delegate = await displayed(".asset-bot-card [data-asset-delegate]");
+    await delegate.waitForEnabled();
+    await delegate.click();
+    const composer = await displayed("#main-panel-chat textarea[data-chat-composer]");
+    await browser.waitUntil(async () => (await composer.getValue()).includes("Lamppost Test Works (LMPST"), {
+      timeout: 10_000,
+      timeoutMsg: "Delegate tracking did not prefill Bot's composer with the asset subject",
+    });
+    assert.equal(await browser.execute(() => document.activeElement?.matches("#main-panel-chat textarea[data-chat-composer]") ?? false), true, "Bot's composer was not focused");
+    assert.deepEqual(await host("scheduled_tasks_list", { loupist_id: loupistId }), [], "Delegation button must not auto-send or create a task");
+    const assets = await host("assets_list", { loupistId });
+    const asset = assets.find(({ name }) => name === ASSET);
+    assert.ok(asset, "The fixture asset was not followed");
+    const proposed = await host("scheduled_task_from_preset", {
+      loupistId, preset: "fact-changes", subjects: [{ asset: asset.assetId }],
+    });
+    assert.equal(proposed.awaiting_confirmation, true, "The Fact changes preset did not propose a check");
+    await openAsset(context);
+    const cardRow = await displayed(`.asset-bot-card [data-asset-task=${JSON.stringify(proposed.id)}][data-status="awaiting"]`);
+    await clickButton("Review", cardRow);
+    await displayed(PROPOSED_CHECK);
     const { ms } = await testProposedCheck(browser, { loupistId, task: proposed });
     context.note(`dry run ${(ms / 1000).toFixed(1)}s`);
     await clickButton("Turn on", await displayed(PROPOSED_CHECK));

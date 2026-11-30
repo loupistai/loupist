@@ -57,9 +57,12 @@ const stagedFor = (staged: Map<string, ChatArtifactView>, artifact: ChatArtifact
  * the card reads the stored revision (keeping what it draws meanwhile), so it
  * learns of a later revision as any stored card does. A step that finished
  * before either arrived stays "building" while the reply streams, so the card
- * never disappears and comes back.
+ * never disappears and comes back. A chart publish that failed before the reply
+ * settles stays "building" too: an unfinished chart must not flash the failure.
+ * Once the reply settles, that same step is the failure. Tables keep a failed
+ * card as soon as the step fails.
  */
-function artifactBlocks(message: ChatMessage, kind: ChatArtifactKind, tool: string, prefix: string): ChartBlock[] {
+function artifactBlocks(message: ChatMessage, kind: ChatArtifactKind, tool: string, prefix: string, holdFailedWhileStreaming = false): ChartBlock[] {
   if (message.role !== "assistant") return [];
   const streaming = message.status === "streaming";
   const staged = new Map<string, ChatArtifactView>();
@@ -94,7 +97,11 @@ function artifactBlocks(message: ChatMessage, kind: ChatArtifactKind, tool: stri
     } else if (item.status === "succeeded" && streaming && !published) {
       pending.push({ kind: "building", key: `building:${item.id}`, title, stepId: item.id });
     } else if (item.status === "failed" && !published && !retried(index)) {
-      pending.push({ kind: "failed", key: `failed:${item.id}`, title, stepId: item.id });
+      // A chart that fails while the reply streams keeps Preparing. After it
+      // settles, and for a table, the same step is the failure.
+      pending.push(streaming && holdFailedWhileStreaming
+        ? { kind: "building", key: `building:${item.id}`, title, stepId: item.id }
+        : { kind: "failed", key: `failed:${item.id}`, title, stepId: item.id });
     }
   }
   return [
@@ -111,7 +118,7 @@ function artifactBlocks(message: ChatMessage, kind: ChatArtifactKind, tool: stri
 }
 
 /** Charts an answer shows inline. */
-export const chartBlocks = (message: ChatMessage): ChartBlock[] => artifactBlocks(message, "chart", "chart_publish", "chart");
+export const chartBlocks = (message: ChatMessage): ChartBlock[] => artifactBlocks(message, "chart", "chart_publish", "chart", true);
 
 /** Grid answers and conflict cards (`grid_publish`) an answer shows inline. */
 export const gridBlocks = (message: ChatMessage): GridBlock[] => artifactBlocks(message, "grid", "grid_publish", "grid");

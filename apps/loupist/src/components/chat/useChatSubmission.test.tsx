@@ -841,4 +841,35 @@ describe("useChatSubmission", () => {
     expect(draftB.chips).toEqual([]);
     expect(onChipsChange).not.toHaveBeenCalled();
   });
+
+  it.each([true, false])("keeps an unsent draft when a Bot request arrives while streaming (model available=%s)", async (available) => {
+    const session = createChatDraftSession();
+    const done = vi.fn();
+    const submit = vi.fn(async () => ({ accepted: true as const, runId: "run" }));
+    const thread = { ...emptyChatThread(loupist.id), id: `home-${loupist.id}` };
+    const request = { id: 1, threadId: thread.id, text: "Keep learning" };
+    function Pending({ running }: { running: boolean }) {
+      const submission = useChatSubmission({
+        bridge, chat, loupist, activeThreadId: thread.id, activeThread: thread, threads: [thread],
+        messages: [{ id: "a", role: "assistant", content: "answer", created_at: "2026-11-01", status: running ? "streaming" : "complete" }],
+        isRunning: running, memorySaving: false, submit, steer: vi.fn(), commitSteers: vi.fn(), retryLast: vi.fn(),
+        replaceThread: vi.fn(), deepSkillEnabled: false, onOpenChat: vi.fn(), onCreateThread: vi.fn(), knowledgePins: [],
+        modelCatalog: available ? catalog : null, modelSelection, onModelUsed: vi.fn(),
+        initialPrompt: "My unsent analysis", pendingSend: request, onPendingSendDone: done, sessionDrafts: session,
+      });
+      return <>
+        <p data-testid="draft">{submission.prompt}</p>
+        {(submission.queuedByThread[thread.id] ?? []).map((item) => <p key={item.id}>{item.text}</p>)}
+      </>;
+    }
+    const view = render(<Pending running />);
+    expect(done).toHaveBeenCalledOnce();
+    expect(screen.getByTestId("draft")).toHaveTextContent("My unsent analysis");
+    expect(screen.getByText("Keep learning")).toBeVisible();
+    expect(submit).not.toHaveBeenCalled();
+    if (!available) return;
+    view.rerender(<Pending running={false} />);
+    await waitFor(() => expect(submit).toHaveBeenCalledOnce());
+    expect(screen.getByTestId("draft")).toHaveTextContent("My unsent analysis");
+  });
 });

@@ -2667,7 +2667,7 @@ fn one_unreadable_task_or_run_never_fails_a_listing_page_or_the_due_scan() {
     edit_row(
         &store,
         "scheduled_tasks",
-        r#"json_set(data_json,'$.schedule','hourly')"#,
+        r#"json_set(data_json,'$.schedule',json('{"kind":"interval","every_minutes":0}'))"#,
         &broken.id,
     );
     // The newest run cannot be read; the older one can.
@@ -2722,7 +2722,10 @@ fn one_unreadable_task_or_run_never_fails_a_listing_page_or_the_due_scan() {
         [runs[0].run_id.clone()]
     );
     // Reading that one task and admitting the folder stay strict.
-    assert!(store.scheduled_task_get("loupist-a", &broken.id).is_err());
+    assert!(matches!(
+        store.scheduled_task_get("loupist-a", &broken.id),
+        Err(StoreError::CorruptSchedule(_))
+    ));
     let connection = store.lock_loupist("loupist-a").unwrap();
     assert!(super::store::validate_saved_tasks(&connection).is_err());
 }

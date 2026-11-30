@@ -79,7 +79,7 @@ describe("Loupist · Chat workspace", () => {
     expect(screen.queryByLabelText("Side panel")).not.toBeInTheDocument();
     await user.click(headerAction("World"));
     expect(await screen.findByTestId("map-view")).toBeVisible();
-    await user.click(screen.getByRole("button", { name: "Back to chat" }));
+    await user.click(screen.getByRole("button", { name: "Back to How should we read the margin decline?" }));
     expect(composer).toHaveValue("A question I am still writing");
     // The header's one action opens the activity sheet; its In use tab opens the chat's materials.
     expect(headerAction("Chat details")).not.toHaveAttribute("aria-pressed", "true");

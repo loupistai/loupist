@@ -1,10 +1,10 @@
-import { act, fireEvent, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { openSpy } from "../../test/open";
 import { OpenProvider } from "../navigation/Open";
 import { TooltipProvider } from "../ui/tooltip";
 import type { ReactNode } from "react";
-import type { ChartDataset, ChatArtifactRef, ChatArtifactView, LoupistBridge } from "../../types";
+import type { ChartDataset, ChatArtifactRef, ChatArtifactView, ChatMessage, LoupistBridge } from "../../types";
 import { ChatArtifactBlock } from "./ChatArtifactBlock";
 import { ChatExecutionProvider } from "./ChatExecutionContext";
 import { ChatMessageCard } from "./ChatMessageCard";
@@ -208,6 +208,39 @@ it("shows a failed Copy data outside the action bar a narrow card hides", async 
   const alert = await screen.findByRole("alert");
   expect(alert.closest(".chat-artifact-block-actions")).toBeNull();
   expect(alert.closest("section")).toHaveAttribute("aria-label", "Chart: Operating margin");
+});
+
+it("keeps an unfinished chart on Preparing while the reply streams, then draws a valid chart or the failure once it settles", async () => {
+  const failedStep = { id: "chart-step", kind: "tool" as const, toolName: "chart_publish" as const, category: "artifact" as const, operation: "publish" as const, action: "Made a chart", running: "Making a chart", target: "Operating margin", status: "failed" as const, href: null, startedAtMs: 1, finishedAtMs: null };
+  const progress = { startedAtMs: 0, finishedAtMs: null, items: [failedStep] };
+  const message = (extra: Partial<ChatMessage>): ChatMessage => ({
+    id: "answer", role: "assistant", status: "streaming", content: "```chart\n{\"view\":{\"kind\":\"line\"", created_at: "2026-10-28T00:00:00Z", progress, ...extra,
+  });
+  const shown = (extra: Partial<ChatMessage>) => withScope(
+    <ChatMessageCard loupistName="Research" loupistId="loupist" onReadAttachment={vi.fn()} message={message(extra)} />,
+  );
+  const card = () => screen.getByRole("region", { name: "Chart: Operating margin" });
+  const { rerender } = render(shown({}), { wrapper: TooltipProvider });
+  expect(card()).toHaveAttribute("data-state", "building");
+  expect(screen.getByRole("status")).toHaveTextContent("Preparing");
+  expect(screen.queryByText("Couldn't build this chart.")).toBeNull();
+  expect(screen.queryByText("Could not create chart.")).toBeNull();
+
+  rerender(<TooltipProvider>{shown({
+    status: "complete", content: "Margin fell while utilization rose.", artifact_refs: [ref],
+    progress: { ...progress, finishedAtMs: 9, items: [{ ...failedStep, status: "succeeded" }] },
+  })}</TooltipProvider>);
+  expect(await screen.findByText("compact-chart")).toBeVisible();
+  expect(card()).toHaveAttribute("data-state", "ready");
+  expect(screen.queryByText("Couldn't build this chart.")).toBeNull();
+
+  cleanup();
+  render(shown({
+    status: "complete", content: "```chart\n{not json}\n```",
+    progress: { ...progress, finishedAtMs: 9 },
+  }), { wrapper: TooltipProvider });
+  expect(screen.getByRole("alert")).toHaveTextContent("Couldn't build this chart.");
+  expect(screen.queryByText("compact-chart")).toBeNull();
 });
 
 it("says when a chart could not be built and offers the question again", () => {

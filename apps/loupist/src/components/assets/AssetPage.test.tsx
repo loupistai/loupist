@@ -155,8 +155,10 @@ it("words a provider's stated time and draws a year of history points", async ()
   expect(quote(page).querySelector("[data-price-date]")).toHaveTextContent(`${priceAsOf(stated)} · Yahoo Finance`);
   const ranges = await within(page).findByRole("group", { name: "Range" });
   expect(within(ranges).getAllByRole("button").map(button => button.textContent)).toEqual(["1W", "1M", "3M", "6M", "1Y"]);
-  // A year of points opens at three months.
-  expect(within(ranges).getByRole("button", { name: "3 months" })).toHaveAttribute("aria-pressed", "true");
+  // A year of points opens at the widest available range.
+  const oneYear = within(ranges).getByRole("button", { name: "1 year" });
+  expect(oneYear).toHaveAttribute("aria-pressed", "true");
+  expect(oneYear).toHaveAttribute("data-active", "true");
 });
 
 it.each([[83_155_048, "83,155,048"], [1093.8299560546875, "1,093.83"], [0.000012345678912, "0.0000123457"]])("bounds the precision of a currencyless price %s and adds no display-currency line", async (value, expected) => {
@@ -402,13 +404,13 @@ it("recovers a failed saved read with one replay and skips price setup", async (
   expect(bridge.assets.setups).toHaveLength(0);
 });
 
-it("shows Track daily for an unfollowed asset and says to follow it first", async () => {
+it("tells the user to follow an unfollowed asset before delegating tracking to Bot", async () => {
   const asset = hanulFixture();
   asset.asset.followed = false;
   await fixture(asset);
   const page = await opened("Hanul Precision");
-  expect(await within(page).findByText("Follow Hanul Precision to track it daily.")).toBeVisible();
-  expect(within(page).getByRole("switch", { name: "Track daily" })).toBeDisabled();
+  expect(await within(page).findByText("Follow Hanul Precision to have Bot watch or learn about it on a schedule.")).toBeVisible();
+  expect(within(page).queryByRole("switch")).toBeNull();
 });
 
 it("asks the user to follow an unfollowed asset when checking its price", async () => {
@@ -583,4 +585,15 @@ it("saves the direction picked for a thesis line", async () => {
   await chooseSelectOption(user, within(form).getByRole("combobox", { name: "Direction" }), "Below");
   await user.click(within(form).getByRole("button", { name: "Save entry" }));
   await waitFor(() => expect(create).toHaveBeenCalledWith(expect.objectContaining({ check: expect.objectContaining({ direction: "below", threshold: 50 }) })));
+});
+
+it("hides the Figures card on the asset page when no structured figures exist", async () => {
+  const asset = nvidiaFixture();
+  const { bridge } = await fixture(asset, { configure: bridge => {
+    vi.spyOn(bridge, "knowledgeEntityFigures").mockResolvedValue({ asOf: null, rows: [] });
+  } });
+  const page = await opened("NVIDIA CORP");
+  await waitFor(() => expect(bridge.knowledgeEntityFigures).toHaveBeenCalled());
+  expect(within(page).queryByRole("region", { name: "Figures" })).toBeNull();
+  expect(within(page).queryByText("No structured figures yet")).toBeNull();
 });

@@ -49,11 +49,30 @@ it("draws one line from the range's points with a dashed start line, reads each 
   await userEvent.setup().keyboard("{End}");
   expect(region.querySelector("[aria-live]")).toHaveTextContent(/^Nov 13 · \$121\.00 · /u);
   expect(screen.getByText("Arrow keys read each price.")).toBeInTheDocument();
-  await userEvent.setup().click(within(screen.getByRole("group", { name: "Range" })).getByRole("button", { name: "1 week" }));
+  const rangeGroup = screen.getByRole("group", { name: "Range" });
+  const oneMonth = within(rangeGroup).getByRole("button", { name: "1 month" });
+  const oneWeek = within(rangeGroup).getByRole("button", { name: "1 week" });
+  expect(oneMonth).toHaveAttribute("aria-pressed", "true");
+  expect(oneMonth).toHaveAttribute("data-active", "true");
+  expect(oneWeek).toHaveAttribute("aria-pressed", "false");
+  expect(oneWeek).not.toHaveAttribute("data-active");
+  await userEvent.setup().click(oneWeek);
   expect(onRange).toHaveBeenCalledWith("1W");
 });
 
 it("says how few points it has so far", () => {
   render(<PriceChart points={weekdays(3)} range="1W" ranges={["1W"]} onRange={vi.fn()} name="NVIDIA" />);
   expect(screen.getByText("Only 3 prices are stored so far.")).toBeInTheDocument();
+});
+
+it("keeps decimal ticks for 2.5-step Y-axis intervals instead of rounding to integers", () => {
+  const points: AssetPricePoint[] = [
+    { date: "2026-11-09", value: 224 },
+    { date: "2026-11-10", value: 228 },
+    { date: "2026-11-11", value: 232 },
+  ];
+  const { container } = render(<PriceChart points={points} currency="USD" range="1W" ranges={["1W"]} onRange={vi.fn()} name="Apple" />);
+  const labels = [...container.querySelectorAll("svg g text")].map(node => node.textContent);
+  expect(labels).toContain("227.5");
+  expect(labels).not.toContain("228");
 });

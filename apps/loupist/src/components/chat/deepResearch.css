@@ -43,7 +43,7 @@
 .deep-research-header[data-over-limit] .deep-research-header-meter > span { background: var(--gg-color-text-secondary); }
 .deep-research-stop[disabled] { opacity: 0.55; }
 .deep-research-header-step { margin: 0; color: var(--gg-color-text-secondary); font-size: var(--gg-text-meta); overflow-wrap: anywhere; }
-/* The plan question's link sits under the question's options. */
+/* The plan question's link sits under the question's options; in the after-turn action row it shares the button baseline. */
 .deep-research-plan-link { justify-self: start; margin-block-start: var(--gg-space-1); }
 
 .deep-research-after { display: grid; gap: var(--gg-space-2); margin-block-start: var(--gg-space-3); }
@@ -53,8 +53,9 @@
 .deep-research-report-copy { display: grid; min-width: 0; margin-inline-end: auto; }
 .deep-research-report-kicker { color: var(--gg-color-text-secondary); font-size: var(--gg-text-caption); }
 .deep-research-after-actions { display: flex; flex-wrap: wrap; align-items: center; gap: var(--gg-space-2); }
+.deep-research-after-actions .deep-research-plan-link { margin-block-start: 0; }
 .deep-research-continue-detail { opacity: 0.8; font-weight: var(--gg-weight-regular); }
-.deep-research-blocked { color: var(--gg-color-text-secondary); font-size: var(--gg-text-caption); flex-basis: 100%; }
+.deep-research-blocked { order: 1; color: var(--gg-color-text-secondary); font-size: var(--gg-text-caption); flex-basis: 100%; }
 
 @media (prefers-reduced-motion: reduce) {
   .deep-research-header-meter > span { transition: none; }
