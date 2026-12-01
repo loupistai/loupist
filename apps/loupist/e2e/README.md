@@ -113,6 +113,41 @@ observed flow and any unrun boundary. Opening a window does not call for model
 usage or the full test gate. Install the driver once with
 `npm ci --prefix apps/loupist/e2e`.
 
+## Rendered and host contracts
+
+`npm --prefix apps/loupist run preview:layout -- --rendered-contracts` runs the
+40-cell Chromium matrix across English and Korean, light and dark, and 700 × 560
+and 1280 × 820 CSS pixels. It covers the composer dock, finished research and
+Markdown tables, the Following asset sidebar and range selection, Updates settings
+with a blocker, and the update offer over Chat. The same matrix runs in
+`sh apps/loupist/scripts/check.sh web --only chat-layout`. Successful cells
+record measurements and timings. Failed cells keep the first settled PNG and
+JSON beside the preview manifest under `apps/loupist/output/design/preview/`.
+
+The native smoke case seeds an ordinary local file and a populated session in
+a managed workspace in the isolated E2E profile. It exercises the slash, context and as-of
+popovers with WebDriver pointer actions at measured viewport coordinates in
+desktop English/light and minimum Korean/dark. At the minimum size it also
+checks the wrapped table in the seeded answer. The pointer actions prove WebView
+targeting. Focused appearance and repaint belong to an owned-window capture and
+visual inspection during [release acceptance](../../../docs/release.md#candidate-update-qualification).
+
+`npm --prefix apps/loupist/e2e run test:case -- deep-research-continue` checks
+the session title, finished action alignment, and a real Bot proposal saved
+through the broker. It checks the exact scope and the rendered proposal again
+after restart. The separate persistence suite confirms its own proposal through
+the card, runs it, undoes its Lens change and rechecks the saved scope. Both
+choose a reference from the live catalog, preferring an enabled and ready dotted
+entry, and report the reference shape they exercised. These scripted journeys
+require macOS Apple Silicon. The composer smoke probe also runs on Linux WebKitGTK.
+
+The filtered Rust broker and storage tests use `harness_contract_` as their
+name prefix. They cover the bundled and custom registries, selected references,
+revocation and removal, both storage-error boundaries, and evidence delivery
+through Chat completion and SQLite reopen. The pinned Python worker test
+`harness_contract_wide_python_reads_survive_chat_completion` also checks the
+citation lineage from two nested reads in the same turn.
+
 ## Shared development window
 
 ```bash
@@ -297,8 +332,9 @@ WebDriver session. From the repository root:
 node apps/loupist/e2e/native-layout.mjs apps/loupist/e2e/artifacts/current-session.json --widths=700,800,899,900,1061,1280,1680,2560 --locales=en,ko --themes=light,dark
 ```
 
-It checks reading/composer alignment, context and status controls, chart and
-table bounds, receipt labels, and restoration of the saved
+The 700 px cases use the 560 px minimum height. The other widths use 820 px.
+The suite checks reading/composer alignment, context and status controls, chart and
+table bounds, the compact receipt button and its expanded labels, and restoration of the saved
 panel width. It writes screenshots and measured geometry to
 `apps/loupist/e2e/artifacts/layout/`, then restores the window size, URL and local
 UI preferences. The CLI uses the attached window's URL when the shared development
@@ -327,9 +363,9 @@ Linux runs the same commands; see [Run native suites on Linux](#run-native-suite
 | `LOUPIST_E2E_PROVIDER_READY=1` | Set by the credential-free smoke and persistence suites. An `e2e` build marks ChatGPT (the `openai` provider) ready without a secret or network call. The knowledge fixture can list local scripted models. |
 | `LOUPIST_E2E_KNOWLEDGE_SEED=1` | Set by persistence for its first launch, and by the smoke on macOS Apple Silicon for its hand-off journey: on fresh app data an `e2e` build adds a sealed World, a Source, a Lens method and a saved Chat turn with its research note and Journal entry to the first Loupist. |
 | `LOUPIST_E2E_SCENARIOS` | Comma-separated scenario names (`ended-fact`, `dropped-figures`, `entity-figures`) the knowledge seed adds at launch, dated from the fixture clock. `e2e_fixture` returns what each seeded. |
-| `LOUPIST_E2E_SLOW_HANDOFF=1` | Set by the smoke on macOS Apple Silicon. On a macOS Apple Silicon debug `e2e` build, runs only host-started sessions using the **Fixture research model** (`e2e-link-research`) against a scripted Pi child. No provider credentials or network are used for that turn. |
-| `LOUPIST_E2E_RELEASE_LEARNING=1` | Set during persistence seed on macOS Apple Silicon, and by the `met-check` case. The **Fixture learning model** (`e2e-release-learning`) scripts a Bot proposal, a scheduled run and a met check's run through the real broker. The restart checks the saved program, finished run and Lens Undo. |
-| `LOUPIST_E2E_NATIVE_CHAT=1` | The **Fixture chat model** (`e2e-native-chat`) scripts interactive Chat, Deep Research and its Bot handoff on macOS Apple Silicon. It uses no provider credential or network. |
+| `LOUPIST_E2E_SLOW_HANDOFF=1` | Set by the smoke on macOS Apple Silicon. On a macOS Apple Silicon debug `e2e` build, runs only host-started sessions using the **Fixture research model** (`openai/e2e-link-research`) against a scripted Pi child. No provider credentials or network are used for that turn. |
+| `LOUPIST_E2E_RELEASE_LEARNING=1` | Set during persistence seed on macOS Apple Silicon, and by the `met-check` case. The **Fixture learning model** (`openai/e2e-release-learning`) scripts a Bot proposal, a scheduled run and a met check's run through the real broker. The restart checks the saved program and its selected catalog reference, finished run and Lens Undo. |
+| `LOUPIST_E2E_NATIVE_CHAT=1` | The **Fixture chat model** (`openai/e2e-native-chat`) scripts interactive Chat, Deep Research and its Bot handoff on macOS Apple Silicon. It uses no provider credential or network. |
 | `LOUPIST_E2E_PICK_FILE` | An absolute existing file that `pick_file` returns in an `e2e` build. |
 
 ## Writing a case

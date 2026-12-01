@@ -1,6 +1,6 @@
 import i18n from "@/i18n";
-import type { KnowledgeSelection, WorkspaceUiState, WorkspaceUiTab } from "../types";
-import { EVIDENCE_TAB_ID, knowledgeEntry, pushEvidenceEntry, workWorkspaceTab, type ChatWorkspaceSession, type ChatWorkspaceTab, type EvidenceWorkspaceTab } from "../chat/workspace";
+import type { ChatArtifactRef, KnowledgeSelection, WorkspaceUiState, WorkspaceUiTab } from "../types";
+import { EVIDENCE_TAB_ID, knowledgeEntry, pushEvidenceEntry, workFileTab, workNoteTab, workSelectionOf, workWorkspaceTab, type ChatWorkspaceSession, type ChatWorkspaceTab, type EvidenceWorkspaceTab } from "../chat/workspace";
 import { chatSessionKey } from "../chat/sessionRegistry";
 import { parseCredentialFreeHttpUrl } from "../lib/credentialFreeUrl";
 import { EMPTY_CHAT_THREAD_ID } from "./emptyChat";
@@ -74,11 +74,37 @@ const tabReference = (tab: ChatWorkspaceTab, loupistId: string): WorkspaceUiTab 
     case "browser": return fits(tab.url, 4096) && (!tab.url || parseCredentialFreeHttpUrl(tab.url))
       ? { id, kind: "browser", title: shortText(tab.title), url: tab.url } : undefined;
     case "work": {
-      const artifact = tab.artifact;
-      if (!artifact || !tab.artifactThreadId) return { id, kind: "work" };
-      if (!fits(artifact.artifact_id) || !fits(artifact.digest) || !fits(tab.artifactThreadId)) return { id, kind: "work" };
-      return { id, kind: "work", artifact_thread_id: tab.artifactThreadId,
-        artifact: { artifact_id: artifact.artifact_id, revision: artifact.revision, kind: artifact.kind, title: shortText(artifact.title, 200), digest: artifact.digest } };
+      const selection = workSelectionOf(tab);
+      switch (selection.kind) {
+        case "list":
+          return { id, kind: "work", selection: { kind: "list" } };
+        case "artifact": {
+          const { artifact, producerThreadId, pinned } = selection;
+          if (!fits(artifact.artifact_id) || !fits(artifact.digest) || !fits(producerThreadId)) return { id, kind: "work", selection: { kind: "list" } };
+          return {
+            id,
+            kind: "work",
+            selection: {
+              kind: "artifact",
+              producer_thread_id: producerThreadId,
+              artifact_id: artifact.artifact_id,
+              revision: artifact.revision,
+              digest: artifact.digest,
+              pinned,
+            },
+            artifact_thread_id: producerThreadId,
+            artifact: { artifact_id: artifact.artifact_id, revision: artifact.revision, kind: artifact.kind, title: shortText(artifact.title, 200), digest: artifact.digest },
+          };
+        }
+        case "file":
+          return persistablePath(selection.path) && selection.path
+            ? { id, kind: "work", selection: { kind: "file", path: selection.path } }
+            : { id, kind: "work", selection: { kind: "list" } };
+        case "working_note":
+          return fits(selection.recordId)
+            ? { id, kind: "work", selection: { kind: "working_note", record_id: selection.recordId ?? "" } }
+            : { id, kind: "work", selection: { kind: "list" } };
+      }
     }
   }
 };
@@ -131,7 +157,23 @@ export function restoreWorkspaceUiState(state: WorkspaceUiState | null): { layou
     let activeId = session.active_tab_id;
     for (const tab of session.tabs) {
       if (tab.kind === "files") tabs.push(tab);
-      else if (tab.kind === "work") tabs.push(workWorkspaceTab(tab.artifact, tab.artifact_thread_id));
+      else if (tab.kind === "work") {
+        const selection = tab.selection;
+        if (!selection) {
+          tabs.push(workWorkspaceTab(tab.artifact, tab.artifact_thread_id));
+        } else if (selection.kind === "list") {
+          tabs.push(workWorkspaceTab());
+        } else if (selection.kind === "artifact") {
+          const ref: ChatArtifactRef = tab.artifact && tab.artifact.artifact_id === selection.artifact_id
+            ? { ...tab.artifact, revision: selection.revision, digest: selection.digest }
+            : { artifact_id: selection.artifact_id, revision: selection.revision, digest: selection.digest, kind: "markdown", title: "" };
+          tabs.push(workWorkspaceTab(ref, selection.producer_thread_id, selection.pinned));
+        } else if (selection.kind === "file") {
+          tabs.push(persistablePath(selection.path) && selection.path ? workFileTab(selection.path) : workWorkspaceTab());
+        } else if (selection.kind === "working_note") {
+          tabs.push(workNoteTab(selection.record_id || undefined));
+        }
+      }
       else if (tab.kind === "browser") tabs.push({ ...tab, loading: false });
       else if (tab.kind === "memory") {
         // A saved reader reference becomes the Evidence tab's current entry.

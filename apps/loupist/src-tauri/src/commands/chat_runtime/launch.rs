@@ -52,6 +52,7 @@ pub(super) struct LaunchedChatTurn {
     pub memory_revision: Option<String>,
     pub should_generate_title: bool,
     pub fallback_title: String,
+    pub continue_plan_path: Option<String>,
     pub pins: Vec<crate::commands::ChatKnowledgePin>,
     /// What one Auto retry needs after a 404 `model_not_found`; spent once.
     pub gone_retry: Option<Box<super::model_gone::GoneRetrySeed>>,
@@ -139,6 +140,8 @@ pub(super) async fn launch_chat_turn(
         current_pi_images,
         intended_cache,
         should_generate_title,
+        continue_plan_path,
+        continue_title,
         assistant_message_id,
     } = turn;
     let reply = TerminalReply {
@@ -225,9 +228,18 @@ pub(super) async fn launch_chat_turn(
             .map(|memory| memory.reviewed.clone())
             .unwrap_or_default();
         capture.bot_memory_basis = surface.is_bot().then(|| chat.bot_memory.clone());
+        let research_model = surface.is_bot().then(|| pi_execution.model_lock());
+        capture.research_composer_selection = research_model.as_ref().and_then(|model| {
+            crate::commands::workspace_ui::composer_model::for_bot_request(
+                state,
+                &profile.id,
+                &request.model_profile_id,
+                model,
+            )
+        });
         capture.schedule_context =
             Some(crate::commands::tool_executor::schedules::ScheduleContext {
-                research_model: surface.is_bot().then(|| pi_execution.model_lock()),
+                research_model,
                 model_profile_id: request.model_profile_id.clone(),
                 thinking_level: request.thinking_level.clone(),
                 run_options: request.run_options.clone(),
@@ -356,6 +368,14 @@ pub(super) async fn launch_chat_turn(
     let turn_envelope =
         crate::commands::attachments::attach_handoff_note(&turn_envelope, chat.messages.last());
     let turn_envelope = agent_harness::attach_unlinked_figures(&turn_envelope, &chat.messages);
+    let turn_envelope = if let Some(path) = &continue_plan_path {
+        let mut fields: Value = serde_json::from_str(&turn_envelope).map_err(map_internal)?;
+        fields[agent_harness::DEEP_RESEARCH_CONTINUE_BLOCK] =
+            serde_json::json!({"active_plan_path": path});
+        fields.to_string()
+    } else {
+        turn_envelope
+    };
     let pi_config = match pi_config
         .with_skills(skill_files)
         .and_then(|config| config.with_host_context(host_context))
@@ -541,14 +561,16 @@ pub(super) async fn launch_chat_turn(
     let task_connector_authority_sha256 = connector_authority.sha256;
     let task_connector_authority_cacheable = connector_authority.cacheable;
     let task_derived_session_id = session_state.session_id;
-    let fallback_title = fallback_request_title(
-        &prompt,
-        if prompt.is_empty() {
-            Some(prepared_attachments[0].record.filename.as_str())
-        } else {
-            None
-        },
-    );
+    let fallback_title = continue_title.unwrap_or_else(|| {
+        fallback_request_title(
+            &prompt,
+            if prompt.is_empty() {
+                Some(prepared_attachments[0].record.filename.as_str())
+            } else {
+                None
+            },
+        )
+    });
     Ok(ControlFlow::Continue(LaunchedChatTurn {
         progress_started_at_ms,
         provider_wait_started_at,
@@ -589,6 +611,7 @@ pub(super) async fn launch_chat_turn(
         memory_revision,
         should_generate_title,
         fallback_title,
+        continue_plan_path,
         pins: task_pins,
         gone_retry: Some(gone_retry),
         carried_progress: None,

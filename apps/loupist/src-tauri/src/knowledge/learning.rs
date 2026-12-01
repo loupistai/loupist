@@ -263,6 +263,65 @@ pub fn list(tx: &Transaction<'_>, request: &ReviewQuery) -> KnowledgeResult<Vec<
         .collect::<Result<Vec<_>, _>>()?;
     Ok(rows)
 }
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[serde(rename_all = "camelCase")]
+pub struct LearningPublication {
+    pub review_id: String,
+    pub record_id: String,
+    pub finished_at_ms: i64,
+    pub rationale: String,
+    pub evidence_count: u32,
+}
+
+/// The publication visible to both Lens and World at the same recorded time.
+pub(crate) fn latest_publication(
+    tx: &Transaction<'_>,
+    owner: &str,
+    record: &str,
+    cutoff_ms: Option<i64>,
+) -> KnowledgeResult<Option<LearningPublication>> {
+    if super::memory_controls::load(tx, owner)?
+        .removed
+        .contains(record)
+    {
+        return Ok(None);
+    }
+    publication_for_visible_method(tx, owner, record, cutoff_ms)
+}
+
+/// The map checks the current Memory controls once for all its Lens nodes.
+pub(super) fn publication_for_visible_method(
+    tx: &Transaction<'_>,
+    owner: &str,
+    record: &str,
+    cutoff_ms: Option<i64>,
+) -> KnowledgeResult<Option<LearningPublication>> {
+    Ok(tx
+        .query_row(
+            "SELECT review_id, finished_at_ms, coalesce(rationale,''), evidence_count
+         FROM knowledge_learning_reviews
+         WHERE loupist_id=?1 AND lens_record_id=?2
+           AND status IN ('created','refined') AND finished_at_ms<=?3
+           AND EXISTS (SELECT 1 FROM knowledge_lens_metadata m
+                       JOIN knowledge_records r ON r.record_id=m.record_id
+                       WHERE m.record_id=?2 AND m.loupist_id=?1
+                         AND r.owner_loupist_id=?1 AND m.kind='method')
+         ORDER BY finished_at_ms DESC, review_id DESC LIMIT 1",
+            params![owner, record, cutoff_ms.unwrap_or(i64::MAX)],
+            |row| {
+                Ok(LearningPublication {
+                    review_id: row.get(0)?,
+                    record_id: record.into(),
+                    finished_at_ms: row.get(1)?,
+                    rationale: row.get(2)?,
+                    evidence_count: row.get(3)?,
+                })
+            },
+        )
+        .optional()?)
+}
+
 fn enabled(
     tx: &Transaction<'_>,
     loupist: &str,

@@ -1,6 +1,6 @@
 import i18n from "@/i18n";
 import type { ChatThread } from "../../types";
-import { chatMarkdown } from "../../chat/exportChat";
+import { chatMarkdown, type PublicExportContext } from "../../chat/exportChat";
 import { printView } from "./printView";
 import { OpenProvider } from "../navigation/Open";
 import type { Open } from "../../chat/navigation";
@@ -13,11 +13,11 @@ const nothingOpens: Open = async () => undefined;
  * models, each message with its role and time, citations as footnotes, the AI
  * notice last), drawn by the answer renderer (shell-briefings §2.6, §7).
  */
-export async function printChat(thread: ChatThread, loupistName: string) {
+export async function printChat(thread: ChatThread, loupistName: string, context?: PublicExportContext) {
   const { MessageResponse } = await import("@/components/ai-elements/message-response");
   await printView(thread.title, <article className="print-document" lang={i18n.language}>
     <div className="message assistant"><div className="message-content">
-      <OpenProvider open={nothingOpens}><MessageResponse>{chatMarkdown(thread, loupistName, Date.now(), { notice: false })}</MessageResponse></OpenProvider>
+      <OpenProvider open={nothingOpens}><MessageResponse>{chatMarkdown(thread, loupistName, Date.now(), { notice: false, context })}</MessageResponse></OpenProvider>
     </div></div>
     {/* The renderer gathers footnotes at the end, so the notice follows them here. */}
     <p className="print-notice">{i18n.t("chat:chatExport.notice")}</p>

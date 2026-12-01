@@ -1726,6 +1726,8 @@ pub(crate) fn render_turn_context(envelope: &str) -> String {
     )
 }
 
+pub(crate) const DEEP_RESEARCH_CONTINUE_BLOCK: &str = "deep_research_continue";
+
 /// Hash of the turn envelope without live time. Warm sessions resend this
 /// digest instead of the full Memory body until compaction or a real change.
 pub fn envelope_context_digest(envelope: &str) -> String {
@@ -1735,6 +1737,7 @@ pub fn envelope_context_digest(envelope: &str) -> String {
         // New with every scheduled run, as the clock is; an abbreviated
         // envelope carries it whole.
         object.remove("previous_run");
+        object.remove(DEEP_RESEARCH_CONTINUE_BLOCK);
         // Read from each message; carried whole as well.
         object.remove(message_script::CURRENT_MESSAGE_SCRIPT);
         if let Some(memory) = object
@@ -1766,6 +1769,7 @@ pub fn maybe_abbreviate_envelope(
             "Loupist tone",
             "interface",
             "previous_run",
+            DEEP_RESEARCH_CONTINUE_BLOCK,
             message_script::CURRENT_MESSAGE_SCRIPT,
         ] {
             if let Some(value) = parsed.get(key) {
@@ -2575,6 +2579,7 @@ mod tests {
         // A fresh read receipt alone does not change the digest.
         let mut next: Value = serde_json::from_str(&envelope).unwrap();
         next["memory_protocol"]["charterReadRef"] = json!("read-b");
+        next[DEEP_RESEARCH_CONTINUE_BLOCK] = json!({"active_plan_path": "outputs/latest/plan.md"});
         let next = next.to_string();
         assert_eq!(digest, envelope_context_digest(&next));
         let (short, sent) = maybe_abbreviate_envelope(&next, Some(&digest), true);
@@ -2582,6 +2587,10 @@ mod tests {
         let original: Value = serde_json::from_str(&next).unwrap();
         let short: Value = serde_json::from_str(&short).unwrap();
         assert_eq!(short["context"]["unchanged"], true);
+        assert_eq!(
+            short[DEEP_RESEARCH_CONTINUE_BLOCK],
+            original[DEEP_RESEARCH_CONTINUE_BLOCK]
+        );
         assert!(short["memory_protocol"].get("charter").is_none());
         for key in ["charterReadRef", "dueJournals", "record", "relevant"] {
             assert_eq!(

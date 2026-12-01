@@ -586,11 +586,26 @@ pub(super) fn attach_handoff_note(envelope: &str, message: Option<&ChatMessage>)
     serde_json::Value::Object(fields).to_string()
 }
 
-fn transcript_content_for_model(message: &ChatMessage) -> std::borrow::Cow<'_, str> {
+pub(super) fn transcript_content_for_model(message: &ChatMessage) -> std::borrow::Cow<'_, str> {
     if let Some(placeholder) = super::chat_runtime::interrupted_reply_placeholder(message) {
         placeholder.into()
-    } else if message.has_trigger_card() {
-        crate::agent_harness::trigger_text_for_model(&message.content).into()
+    } else if let Some(question) = &message.learning_question {
+        crate::scheduled_tasks::questions::learning_model_context(question)
+            .to_string()
+            .into()
+    } else if let Some(check) = message
+        .delivery
+        .as_ref()
+        .and_then(|delivery| delivery.trigger.as_ref())
+    {
+        let text = if check.state.is_none() || check.reading == message.content {
+            std::borrow::Cow::Borrowed(message.content.as_str())
+        } else if message.content.is_empty() {
+            std::borrow::Cow::Borrowed(check.reading.as_str())
+        } else {
+            format!("{}\n\n{}", check.reading, message.content).into()
+        };
+        crate::agent_harness::trigger_text_for_model(&text).into()
     } else {
         message.content.as_str().into()
     }

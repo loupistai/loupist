@@ -112,10 +112,10 @@ line its request ends with. A session the user wrote in stays, as does one whose
 request cannot be read; one with no request set nothing up and goes. Saved reads,
 prices and Memory the run saved stay.
 If any asset in the run still lacks a ready saved read when setup finishes,
-Bot posts the run's reply as one message. A run that fails without a reply
-generates a short message in the app language naming the assets still missing
-a ready read. A busy Bot receives the message through its normal delivery
-pass. Setup sends no desktop notification.
+Bot posts the run's reply as one message. The host reports failures during
+startup or lookup in the app language, names the assets still missing a ready
+read, and includes any explanation the run returned. A busy Bot receives the
+message through its normal delivery pass. Setup sends no desktop notification.
 `asset_page_get` and `asset_price_series` accept `storedOnly` for renderer
 updates after `assets-changed`. World inspector supplies `entityId` to
 `asset_page_get` for a stored thesis read.
@@ -162,8 +162,8 @@ fails. The page shows when setup is running, with no action on that line, and Ch
 now stays unavailable (still focusable) until it settles. When the action pressed in
 the price line gives way to a new line, focus moves to that line. An unfollowed asset asks the user to follow it first.
 If Check now cannot start setup because there is no AI account, the asset page directs
-the user to Settings → AI accounts. Bot offers to connect an account. Only a setup
-run that starts can post a missing-price report in Bot.
+the user to Settings → AI accounts. Bot reports the reason when price lookup
+cannot start or cannot finish.
 
 The chart reads `asset_price_series`: the optional history read's points, else the points
 replays stored. It offers the ranges the points can fill (1W to 1Y, opening at the widest

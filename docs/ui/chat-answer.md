@@ -11,9 +11,22 @@ citation opens through the one `ChatDestination` path
 
 Research answers use the full conversation column for paragraphs, headings, lists, charts,
 cards and the footer. Tables fill that column and scroll horizontally inside their frame
-when they need more room. In Lens pages and scheduled answers the same Markdown fills
-the reader. The first numbered citation stays with the word it follows, including its
-punctuation. A further citation can wrap to the next line.
+when they need more room. In Lens pages, scheduled answers, artifact documents and workspace
+Markdown previews the same editorial Markdown and ruled tables fill the reader. Up to three
+adjacent numbered citations stay attached to up to two trailing graphemes of the word they
+follow (including punctuation) using inline non-wrapping clusters, with wrap opportunities
+after every third citation and inside narrow table cells.
+
+Post-answer surfaces use a two-tier layout below the answer body: Tier 1 (`.message-deliverable-shelf`)
+holds actionable handoff/schedule receipts, the finished Deep Research report card (matched by
+exact `(artifact_id, revision, digest)` while preserving every other artifact document or revision),
+confirmed delivered files (across native file tools and Python `writtenPaths`), and secondary outputs.
+Tier 2 (`.message-footer-bar`) combines the sources trigger (opening the docked Side Panel `Sources`
+tab focused on the answer's source group when open at `> 1060px`, or toggling the inline numbered
+source list when closed, in overlay mode `<= 1060px`, or outside Chat), visible-at-rest warnings
+(amber figure-check warnings via answer-local `FigureWarnings` and Memory save failure/partial/unsaved
+notices), a lazy Memory summary disclosure expanding full `ChatReceipt` / `LearnedCard` / `UsedMemory`,
+and Copy / overflow actions (`Print`, `Copy as Markdown`, `Response details`).
 
 For a bundled connection read, the answer’s Sources summary and source chips use the
 catalog display name for the recorded provider. A World Bank Indicators read appears

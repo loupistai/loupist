@@ -157,6 +157,74 @@ fn file_path(state: &AppState) -> std::path::PathBuf {
     state.artifacts.app_data_dir.join(DIRECTORY).join(FILE_NAME)
 }
 
+pub(super) fn saved_working_note(state: &AppState, owner: &str, thread: &str) -> String {
+    use crate::knowledge::{KnowledgeWrite, OpenTurn, SaveResearch, WorkingNoteDraft};
+    crate::commands::knowledge::with_loupist_knowledge(state, owner, |tx, blobs| {
+        let writer = KnowledgeWrite::bind(tx, blobs);
+        writer.open_turn(OpenTurn {
+            loupist_id: owner.into(),
+            chat_session_id: thread.into(),
+            turn_id: thread.into(),
+            at_ms: 10,
+        })?;
+        writer
+            .save_research(SaveResearch {
+                loupist_id: owner.into(),
+                turn_id: thread.into(),
+                at_ms: 10,
+                observations: String::new(),
+                interpretation: String::new(),
+                assumptions: String::new(),
+                evaluation: String::new(),
+                note_inputs: None,
+                journal: None,
+                working_note: Some(WorkingNoteDraft {
+                    title: "Premise".into(),
+                    markdown: "Working premise".into(),
+                    change_summary: "Saved premise".into(),
+                    expected_research_id: None,
+                }),
+            })
+            .map(|saved| saved.research_id)
+    })
+    .unwrap()
+}
+
+fn store_current_artifact(state: &AppState, owner: &str, thread: &str, revision: u32) -> String {
+    use crate::chat::artifacts::{ChatArtifact, ChatArtifactPayload, ChatArtifactRevision};
+    let artifact = ChatArtifact {
+        id: "artifact-a".into(),
+        chat_session_id: thread.into(),
+        kind: ChatArtifactKind::Markdown,
+        title: "Report".into(),
+        current_revision: revision,
+        created_at_ms: 2,
+        updated_at_ms: i64::from(revision) + 1,
+    };
+    let content = ChatArtifactRevision::new(
+        artifact.id.clone(),
+        revision,
+        ChatArtifactPayload::Markdown {
+            schema: "loupist-markdown/1".into(),
+            markdown: format!("# Report {revision}"),
+        },
+        "reply".into(),
+        artifact.updated_at_ms,
+    )
+    .unwrap();
+    state.store.lock_loupist(owner).unwrap().execute(
+        "INSERT INTO chat_artifacts
+         (id,chat_session_id,kind,title,current_revision,created_at_ms,updated_at_ms,data_json,current_content_json)
+         VALUES (?1,?2,'markdown',?3,?4,?5,?6,?7,?8)
+         ON CONFLICT(id) DO UPDATE SET current_revision=excluded.current_revision,
+            updated_at_ms=excluded.updated_at_ms,data_json=excluded.data_json,
+            current_content_json=excluded.current_content_json",
+        params![artifact.id, thread, artifact.title, revision, artifact.created_at_ms, artifact.updated_at_ms,
+            serde_json::to_string(&artifact).unwrap(), serde_json::to_string(&content).unwrap()],
+    ).unwrap();
+    content.digest
+}
+
 #[test]
 fn panel_geometry_and_all_tab_references_survive_profile_restart() {
     let (temporary, state) = fixture();
@@ -226,23 +294,109 @@ async fn offline_loupist_tabs_survive_read_and_write_until_the_folder_returns() 
         .store
         .create_chat(&chat("chat-a", &loupist.id, 1))
         .unwrap();
+    let other_workspace = temporary.path().join("other");
+    std::fs::create_dir(&other_workspace).unwrap();
+    let online = crate::commands::loupist::create_folder_loupist(&state, &other_workspace)
+        .await
+        .unwrap();
+    state
+        .store
+        .create_chat(&chat("chat-b", &online.id, 1))
+        .unwrap();
+    let record_id = saved_working_note(&state, &loupist.id, "chat-a");
+    let digest = store_current_artifact(&state, &loupist.id, "chat-a", 1);
     let mut input = preferences();
     input.sessions[0].loupist_id = loupist.id.clone();
-    // These references carry their own owner checks when opened; this test
-    // exercises the file tab and Chat identity only.
     input.sessions[0].tabs.truncate(1);
-    input.sessions[0].active_tab_id = Some("files".into());
-    let expected = serde_json::to_value(write_state(&state, input).unwrap()).unwrap();
+    input.sessions[0].tabs.extend([
+        serde_json::from_value(json!({"id":"note","kind":"work","selection":{"kind":"working_note","record_id":record_id}})).unwrap(),
+        serde_json::from_value(json!({"id":"artifact","kind":"work","selection":{"kind":"artifact",
+            "producer_thread_id":"chat-a","artifact_id":"artifact-a","revision":1,"digest":digest,"pinned":true}})).unwrap(),
+    ]);
+    input.sessions[0].active_tab_id = Some("note".into());
+    input.sessions.push(WorkspaceUiSession {
+        loupist_id: online.id,
+        thread_id: "chat-b".into(),
+        tabs: vec![serde_json::from_value(
+            json!({"id":"list","kind":"work","selection":{"kind":"list"}}),
+        )
+        .unwrap()],
+        active_tab_id: Some("list".into()),
+        dismissed: false,
+    });
+    let mut expected = serde_json::to_value(write_state(&state, input).unwrap()).unwrap();
     let moved = temporary.path().join("offline");
     std::fs::rename(&workspace, &moved).unwrap();
-    let restored = read_state(&state).unwrap().unwrap();
+    let mut restored = read_state(&state).unwrap().unwrap();
     assert_eq!(serde_json::to_value(&restored).unwrap(), expected);
-    write_state(&state, restored).unwrap();
+    restored.sessions[1].dismissed = true;
+    // An ID from the offline folder cannot become an artifact selection in
+    // the online folder, where its producer is absent.
+    restored.sessions[1].tabs[0] = restored.sessions[0].tabs[2].clone();
+    restored.sessions[1].active_tab_id = Some("artifact".into());
+    expected["sessions"][1]["dismissed"] = json!(true);
+    expected["sessions"][1]["active_tab_id"] = json!("artifact");
+    expected["sessions"][1]["tabs"][0] =
+        json!({"id":"artifact","kind":"work","selection":{"kind":"list"}});
+    assert_eq!(
+        serde_json::to_value(write_state(&state, restored).unwrap()).unwrap(),
+        expected
+    );
     std::fs::rename(&moved, &workspace).unwrap();
     assert_eq!(
         serde_json::to_value(read_state(&state).unwrap().unwrap()).unwrap(),
         expected
     );
+}
+
+#[test]
+fn work_preferences_check_current_and_retained_artifact_digests_without_writing_history() {
+    let (_temporary, state) = fixture();
+    let digest = store_current_artifact(&state, "loupist-a", "chat-a", 1);
+    let with_digest = |digest: &str| {
+        let mut input = preferences();
+        input.sessions[0].tabs[2] = serde_json::from_value(json!({
+            "kind":"work","id":"work","selection":{"kind":"artifact","artifact_id":"artifact-a",
+            "producer_thread_id":"chat-a","revision":1,"digest":digest,"pinned":true}
+        }))
+        .unwrap();
+        input
+    };
+    write_state(&state, with_digest(&digest)).unwrap();
+    assert!(write_state(&state, with_digest(&"a".repeat(64))).is_err());
+    let history_exists: bool = state
+        .store
+        .lock_loupist("loupist-a")
+        .unwrap()
+        .query_row(
+            "SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE name='chat_artifact_revisions')",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert!(!history_exists);
+
+    // The normal reader materializes the old revision. Preference saves then
+    // verify its historical digest while leaving the newer revision untouched.
+    state
+        .store
+        .read_chat_artifact("artifact-a", Some(1))
+        .unwrap()
+        .unwrap();
+    let newest = store_current_artifact(&state, "loupist-a", "chat-a", 2);
+    write_state(&state, with_digest(&digest)).unwrap();
+    assert!(write_state(&state, with_digest(&newest)).is_err());
+    let retained: u32 = state
+        .store
+        .lock_loupist("loupist-a")
+        .unwrap()
+        .query_row(
+            "SELECT count(*) FROM chat_artifact_revisions WHERE artifact_id='artifact-a'",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(retained, 1);
 }
 
 #[test]

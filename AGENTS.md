@@ -32,8 +32,13 @@ macOS Apple Silicon is the release target: verify WKWebView, Keychain, OS input 
 release acceptance on macOS. A Linux or browser-preview pass does not establish those.
 
 Run the narrowest observable behavior or security test. Reserve source scans for
-security invariants and release pins. For native work read
-[Which tool](apps/loupist/e2e/README.md#which-tool). Keep credentials private and
+security invariants and release pins. Prove UI layout and hit targets on rendered
+elements. Add zero raw CSS-regex regression tests. Integration fixtures obtain
+identifier sets from the active bundle or registry and cover optional, custom
+and retired selections. For native work read
+[Which tool](apps/loupist/e2e/README.md#which-tool) and
+[Rendered and host contracts](apps/loupist/e2e/README.md#rendered-and-host-contracts).
+Keep credentials private and
 generated schemas/build output untouched. Prefer deleting obsolete pre-1.0 paths.
 
 ## Pull requests

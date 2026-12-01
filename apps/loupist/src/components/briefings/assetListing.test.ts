@@ -1,4 +1,4 @@
-import { assetTasksFor, followingBadges, learningProgramsFor, priceChange } from "./assetListing";
+import { assetTasksFor, followingBadges, priceChange, trackDailyFor } from "./assetListing";
 import type { ScheduledTaskListItem } from "../../types";
 
 const task = (patch: Partial<ScheduledTaskListItem>): ScheduledTaskListItem => ({
@@ -12,24 +12,42 @@ it.each([
   ["failing check", task({ subjects: [{ asset: "nvda" }], trigger: { script: { name: "band", version: 1, sha256: "ab" }, summary: "", tools: [], args: {}, state: "failing", script_state: {}, evaluations: [], counters: { today: { day: "", evaluations: 0, reads: 0, met: 0 }, recent: [], agent_runs_today: 0, error_streak: 0, no_data_streak: 0, backoff_ms: 0, reads_blocked: false }, approved_versions: [], stale_after_days: 5, reads_per_check: 1 } }), "check"],
   ["watch preset", task({ preset: "price-move", subjects: [{ asset: "nvda" }] }), "watch"],
   ["custom watch", task({ subjects: [{ asset: "nvda" }] }), "watch"],
-  ["daily", task({ kind: "learning" as ScheduledTaskListItem["kind"], subjects: [{ asset: "nvda" }] }), "daily"],
+  ["daily", task({ kind: "learning" as ScheduledTaskListItem["kind"], preset: "asset-daily", subjects: [{ asset: "nvda" }] }), "daily"],
 ] as const)("badges an active %s", (_label, item, kind) => {
   const badges = followingBadges("nvda", [item]);
   expect(badges.map(badge => badge.kind)).toContain(kind);
+  if (_label === "daily") expect(badges.map(badge => badge.kind)).toEqual(["daily"]);
   if (_label === "failing check") expect(badges.find(badge => badge.kind === "check")?.failing).toBe(true);
 });
 
-it("returns the active learning program whose subject is the asset", () => {
-  const daily = task({ kind: "learning", subjects: [{ asset: "nvda" }] });
-  const paused = task({ id: "paused", kind: "learning", status: "paused", subjects: [{ asset: "nvda" }] });
+it("matches only the host-stamped single-asset Track daily preset and excludes weekly and multi-asset programs (P1-02, P2-03)", () => {
+  const daily = task({ id: "daily", kind: "learning", preset: "asset-daily", subjects: [{ asset: "nvda" }] });
+  const weekly = task({ id: "weekly", kind: "learning", schedule: { kind: "weekly", days: [1], hour: 8, minute: 0, timezone: "UTC" }, subjects: [{ asset: "nvda" }] });
+  const multi = task({ id: "multi", kind: "learning", preset: "asset-daily", subjects: [{ asset: "nvda" }, { asset: "amd" }] });
+  const paused = task({ id: "paused", kind: "learning", preset: "asset-daily", status: "paused", subjects: [{ asset: "nvda" }] });
+  const awaiting = task({ id: "awaiting", kind: "learning", preset: "asset-daily", awaiting_confirmation: true, subjects: [{ asset: "nvda" }] });
   const watch = task({ id: "watch", subjects: [{ asset: "nvda" }] });
-  expect(learningProgramsFor("nvda", [daily, paused, watch]).map(item => item.id)).toEqual([daily.id]);
-  expect(learningProgramsFor("other", [daily])).toEqual([]);
+  expect(trackDailyFor("nvda", [daily, weekly, multi, paused, awaiting, watch]).map(item => item.id)).toEqual(["daily"]);
+  expect(followingBadges("nvda", [weekly, multi, paused, awaiting])).toEqual([]);
+  expect(trackDailyFor("other", [daily])).toEqual([]);
 });
 
 it("omits a change when no earlier stored close exists and never treats that as zero", () => {
   expect(priceChange({ value: 10, date: "2026-11-24" }, [])).toBeNull();
   expect(priceChange({ value: 10, date: "2026-11-24" }, [{ value: 8, date: "2026-11-20" }, { value: 9, date: "2026-11-24" }])).toEqual({ delta: 2, percent: 0.25, date: "2026-11-20" });
+});
+
+it("uses amount-only for a zero baseline and absolute denominator for negative baselines (Finding 6)", () => {
+  expect(priceChange({ value: 12, date: "2026-11-24" }, [{ value: 0, date: "2026-11-20" }])).toEqual({
+    delta: 12,
+    percent: null,
+    date: "2026-11-20",
+  });
+  expect(priceChange({ value: -5, date: "2026-11-24" }, [{ value: -10, date: "2026-11-20" }])).toEqual({
+    delta: 5,
+    percent: 0.5,
+    date: "2026-11-20",
+  });
 });
 
 it("matches asset tasks by subject id, trigger asset_ids, or name and sorts awaiting before active and paused", () => {

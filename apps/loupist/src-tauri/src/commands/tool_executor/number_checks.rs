@@ -128,6 +128,13 @@ fn located_links(content: &str) -> Vec<(usize, EvidenceLink)> {
     links
 }
 
+pub(crate) fn markdown_evidence_ids(content: &str) -> BTreeSet<String> {
+    located_links(&normalize_evidence_link_aliases(content))
+        .into_iter()
+        .map(|(_, link)| link.evidence_id)
+        .collect()
+}
+
 pub(in crate::commands) fn kind_of(result: &RunResult) -> NumberCheckKind {
     let tool = result.producer.tool_name.as_str();
     if tool == "calculate" {

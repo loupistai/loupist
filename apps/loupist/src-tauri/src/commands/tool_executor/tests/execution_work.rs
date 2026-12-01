@@ -1,7 +1,7 @@
 use super::*;
 
 #[tokio::test]
-async fn run_results_keep_256_evidence_refs_across_pending_and_delivered_results() {
+async fn harness_contract_run_results_keep_256_evidence_refs() {
     let capture = ToolCapture::default();
     let request = json!({});
     let payload = json!({"value": 1});
@@ -32,14 +32,18 @@ async fn run_results_keep_256_evidence_refs_across_pending_and_delivered_results
             "{error:?}"
         );
     };
+    let delivered_bytes = capture.run_results.lock().await.bytes;
     assert_full().await;
+    assert_eq!(capture.run_results.lock().await.bytes, delivered_bytes);
     capture.commit_delivery("pending").await;
+    let committed_bytes = capture.run_results.lock().await.bytes;
     assert_full().await;
+    assert_eq!(capture.run_results.lock().await.bytes, committed_bytes);
     assert_eq!(capture.evidence_refs.lock().await.len(), 256);
 }
 
 #[tokio::test]
-async fn cached_result_sizes_enforce_the_shared_pending_and_delivered_byte_budget() {
+async fn harness_contract_pending_and_delivered_byte_budget() {
     let capture = ToolCapture::default();
     let payload = json!({"data":"x".repeat(16 * 1024 * 1024)});
     capture
@@ -53,6 +57,16 @@ async fn cached_result_sizes_enforce_the_shared_pending_and_delivered_byte_budge
         )
         .await
         .unwrap();
+    let pending_bytes = capture.pending_deliveries.lock().await["first"]
+        .run_results
+        .values()
+        .map(|result| result.bytes)
+        .sum::<usize>();
+    assert!(
+        pending_bytes > 16 * 1024 * 1024,
+        "Registry accounts for metadata"
+    );
+    assert_eq!(capture.run_results.lock().await.bytes, 0);
     let error = capture
         .stage_run_result_with_delivery(
             "second",
@@ -68,7 +82,9 @@ async fn cached_result_sizes_enforce_the_shared_pending_and_delivered_byte_budge
         matches!(&error, BrokerError::Execution(message) if message == "run result registry capacity was exceeded"),
         "{error:?}"
     );
+    assert_eq!(capture.pending_deliveries.lock().await.len(), 1);
     capture.discard_delivery("first").await;
+    assert!(capture.pending_deliveries.lock().await.is_empty());
     capture
         .stage_run_result_with_delivery(
             "second",
@@ -81,6 +97,11 @@ async fn cached_result_sizes_enforce_the_shared_pending_and_delivered_byte_budge
         .await
         .unwrap();
     capture.commit_delivery("second").await;
+    let committed_bytes = capture.run_results.lock().await.bytes;
+    assert_eq!(capture.run_results.lock().await.values().count(), 1);
+    assert!(capture.pending_deliveries.lock().await.is_empty());
+    capture.commit_delivery("second").await;
+    assert_eq!(capture.run_results.lock().await.bytes, committed_bytes);
     assert!(capture
         .stage_run_result_with_delivery(
             "third",

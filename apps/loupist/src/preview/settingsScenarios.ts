@@ -27,6 +27,22 @@ const DISPLAY_STATUSES: ReadonlyArray<readonly [string, string, (bridge: Preview
   }],
 ];
 
+type UpdateFixture = typeof UPDATE_FIXTURES[number];
+const UPDATE_FIXTURES = ["current", "available", "checking", "confirming", "downloading", "installing", "restarting", "blocked", "error", "unsupported"] as const;
+
+async function prepareUpdate(bridge: PreviewBridge, kind: UpdateFixture, notification = false) {
+  await prepareFixture(bridge, notification ? "answer" : "empty");
+  const read = bridge.updateStatus.bind(bridge);
+  bridge.updateStatus = async () => {
+    const state = await read();
+    return { ...state, supported: kind !== "unsupported", phase: kind === "checking" || kind === "confirming" || kind === "downloading" || kind === "installing" || kind === "restarting" ? kind : "idle",
+      offer: kind !== "current" && kind !== "checking" && kind !== "error" && kind !== "unsupported" ? { offer_id: "preview-update", version: "0.0.2", published_at: "2026-11-04T00:00:00Z", notes: previewKo() ? "긴 문서와 여러 연구 방법을 더 편하게 읽을 수 있도록 화면 배치를 개선했습니다." : "Improved reading layouts for long documents and collections of research methods." } : null,
+      downloaded_bytes: 50, total_bytes: 100,
+      error: kind === "error" ? i18n.t("settings:useAppUpdate.couldNotCheckForUpdates") : null,
+      blockers: kind === "blocked" ? [{ id: "preview-chat", kind: "chat", label: previewKo() ? "한울정밀의 분기 실적을 검토하고 있습니다." : "Reviewing Hanul Precision's quarterly results." }] : [] };
+  };
+}
+
 type Helpers = {
   base: (id: string, title: string, landmark: PreviewScenario["landmark"], enter?: PreviewScenario["enter"]) => PreviewScenario;
   select: (selector: string) => Element | null;
@@ -130,20 +146,12 @@ export function settingsScenarios({ base, select, settings, until }: Helpers): P
         await bridge.skillsCreate({ scope: { kind: "global" }, name: "Quarterly Review", description: "Compare quarterly revenue and margins against retained primary sources.", instructions: "Identify the reporting period.\nCompare consolidated figures.\nLink every reported value to its source.\n".repeat(12) });
       },
     })),
-    ...(["current", "available", "checking", "confirming", "downloading", "installing", "restarting", "blocked", "error", "unsupported"] as const).map((kind): PreviewScenario => ({
+    { ...base("update-notification-offer", "An update offer over Chat", () =>
+      select('[data-testid="update-notification-card"]') ?? select("textarea[data-chat-composer]")),
+      setup: bridge => prepareUpdate(bridge, "available", true) },
+    ...UPDATE_FIXTURES.map((kind): PreviewScenario => ({
       ...base(`settings-updates-${kind}`, `Updates: ${kind}`, () => select(".update-card"), root => settings(root, "updates")),
-      setup: async (bridge: PreviewBridge) => {
-        await prepareFixture(bridge);
-        const read = bridge.updateStatus.bind(bridge);
-        bridge.updateStatus = async () => {
-          const state = await read();
-          return { ...state, supported: kind !== "unsupported", phase: kind === "checking" || kind === "confirming" || kind === "downloading" || kind === "installing" || kind === "restarting" ? kind : "idle",
-            offer: kind !== "current" && kind !== "checking" && kind !== "error" && kind !== "unsupported" ? { offer_id: "preview-update", version: "0.0.2", published_at: "2026-11-04T00:00:00Z", notes: previewKo() ? "긴 문서와 여러 연구 방법을 더 편하게 읽을 수 있도록 화면 배치를 개선했습니다." : "Improved reading layouts for long documents and collections of research methods." } : null,
-            downloaded_bytes: 50, total_bytes: 100,
-            error: kind === "error" ? i18n.t("settings:useAppUpdate.couldNotCheckForUpdates") : null,
-            blockers: kind === "blocked" ? [{ id: "preview-chat", kind: "chat", label: previewKo() ? "한울정밀의 분기 실적을 검토하고 있습니다." : "Reviewing Hanul Precision's quarterly results." }] : [] };
-        };
-      },
+      setup: bridge => prepareUpdate(bridge, kind),
     })),
   ];
 }

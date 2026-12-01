@@ -10,12 +10,12 @@ import type { LinkPath } from "../chat/handoff";
 import type { ChatProgress, ChatProgressPatch, ChatSaveActivity } from "../chat/progress";
 import type { DatasetRef } from "../datasets";
 import type { AsOfReport, NumberCheck } from "../domain/answer_checks";
-import type { ChatDeepResearch, ChatEvidenceDelivery, ChatEvidenceKind, ChatEvidenceMatch, ChatFailureKind, ChatFeedback, ChatFeedbackRating, ChatMessageStatus, ChatPerformance, ChatRetryIntent, ChatToolRefusal, DiscardedMemoryItem, HandoffAction, HomeAlert, HomeAsk, HomeDelivery, HomeHandoff, HomeLink, HomeOffer, HomeVocabulary, MemorySaveSkipReason, MemoryUpdateResult, ScheduledTurn, UnsavedThesis } from "../domain/chat";
+import type { ChatDeepResearch, ChatEvidenceDelivery, ChatEvidenceKind, ChatEvidenceMatch, ChatFailureKind, ChatFeedback, ChatFeedbackRating, ChatMessageStatus, ChatPerformance, ChatRetryIntent, ChatToolRefusal, DiscardedMemoryItem, HandoffAction, HistoricalSelection, HomeAlert, HomeAsk, HomeDelivery, HomeHandoff, HomeLink, HomeOffer, HomeVocabulary, MemorySaveSkipReason, MemoryUpdateResult, ScheduledTurn, UnsavedThesis } from "../domain/chat";
 import type { LoupistTemplate, LoupistTone } from "../domain/loupist";
 import type { LensReceipt } from "../domain/memory";
 import type { RecordKind, TimePoint } from "../knowledge/model";
 import type { ExecutionModelLock } from "../providers/catalog";
-import type { ScheduleReceipt } from "../scheduled_tasks/types";
+import type { LearningQuestion, ScheduleReceipt } from "../scheduled_tasks/types";
 
 export type ChatArtifactListRequest = { loupist_id: string, thread_id: string };
 
@@ -155,6 +155,9 @@ export type ChatMemorySetAsideRequest = {
 };
 
 export type ChatMessageDto = {
+  retry_context?: ChatRetryContext,
+  historical_selections?: Array<HistoricalSelection>,
+  learning_question?: LearningQuestion,
   tool_refusals?: Array<ChatToolRefusal>,
   /**
    * A data read in this reply never reached its source (the network or the
@@ -222,6 +225,12 @@ export type ChatMessageDto = {
 export type ChatMessageRoleDto = "user" | "assistant" | "bot_handoff";
 
 export type ChatRenameRequest = { loupist_id: string, thread_id: string, title: string };
+
+/** The admitted references used again when replacing an interrupted turn. */
+export type ChatRetryContext = {
+  selected_artifact?: ChatArtifactSelection,
+  pins: Array<ChatKnowledgePin>,
+};
 
 /** What a running reply is doing between progress steps. */
 export type ChatRunPhase = "thinking" | "writing" | "tool";
@@ -352,6 +361,8 @@ export type ChatThreadDto = {
   set_aside_memory?: Array<string>,
   /** Edit forks (X18): the other versions of this chat's tail, without their messages. */
   versions?: Array<ChatVersionDto>,
+  /** The root version that can restore a legacy empty pre-admission edit fork. */
+  recovery_version_id?: string,
   messages: Array<ChatMessageDto>,
   /**
    * The Bot hand-off this research session is running, while this app runs it.
@@ -393,6 +404,8 @@ export type HandoffRunDto = {
 /** An interactive send can replace a stopped exchange at admission. */
 export type InteractiveChatSendRequest = {
   replace_last_exchange?: ChatRetryIntent | null,
+  /** Atomically archives the tail from this native user message and admits the edit. */
+  edit_message_id?: string | null,
   run_id: string,
   loupist_id: string,
   thread_id: string,

@@ -70,7 +70,7 @@ it("keeps a finished answer usable while the save waits and preserves it when th
   await act(async () => {
     emit({ type: "memory_update", run_id: runId, result: { status: "no_change", commitId: null, changes: [] } });
   });
-  const saving = await screen.findByText("Saving to Memory…");
+  const saving = await screen.findByText("Saving notes…");
   const status = saving.closest<HTMLElement>('[role="status"]')!;
   const card = within(saving.closest("article")!);
   expect(card.queryByTestId("turn-live")).toBeNull();
@@ -81,19 +81,19 @@ it("keeps a finished answer usable while the save waits and preserves it when th
 
   try {
     act(() => { setPreviewLanguage("ko"); });
-    expect(await screen.findByText("메모리에 저장 중…")).toBeVisible();
+    expect(await screen.findByText("내용 정리 중…")).toBeVisible();
     expect(await screen.findByRole("button", { name: "저장 건너뛰기" })).toBeEnabled();
     expect(session).toHaveAttribute("title", "메모리에 저장 중");
     await publishSaving(true);
-    await waitFor(() => expect(status).toHaveTextContent("메모리에 저장 중 · 이 Loupist의 다른 대화가 끝나기를 기다리는 중"));
+    await waitFor(() => expect(status).toHaveTextContent("저장 중 · 이 Loupist의 다른 대화가 끝나기를 기다리는 중"));
     await publishSaving(true, "chat-blocker");
-    await waitFor(() => expect(status).toHaveTextContent(`메모리에 저장 중 · ‘${title}’ 대화가 끝나기를 기다리는 중`));
+    await waitFor(() => expect(status).toHaveTextContent(`저장 중 · ‘${title}’ 대화가 끝나기를 기다리는 중`));
   } finally {
     act(() => { setPreviewLanguage("en"); });
   }
-  await waitFor(() => expect(status).toHaveTextContent(`Saving to Memory · waiting for “${title}” to finish`));
+  await waitFor(() => expect(status).toHaveTextContent(`Saving · waiting for “${title}” to finish`));
   await publishSaving(true);
-  await waitFor(() => expect(status).toHaveTextContent("Saving to Memory · waiting for other conversations in this Loupist"));
+  await waitFor(() => expect(status).toHaveTextContent("Saving · waiting for other conversations in this Loupist"));
   await publishSaving(true, "chat-blocker");
   await user.click(await within(status).findByRole("link", { name: title }));
   expect(await screen.findByRole("heading", { name: title })).toBeVisible();
@@ -101,7 +101,7 @@ it("keeps a finished answer usable while the save waits and preserves it when th
   const reopened = within((await screen.findByText("The final traded price was", { exact: false })).closest("article")!);
   await user.click(reopened.getByRole("button", { name: "Copy answer" }));
   expect(await navigator.clipboard.readText()).toContain("$42.10");
-  await user.click(reopened.getByText("Sources (1)"));
+  await user.click(reopened.getByText("1 source"));
   expect(reopened.getByText("Annual filing")).toBeVisible();
   expect(reopened.getByRole("button", { name: "report.md" })).toBeEnabled();
   expect(reopened.getByTestId("number-chip")).toBeEnabled();

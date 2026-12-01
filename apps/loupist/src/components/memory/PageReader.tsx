@@ -3,7 +3,7 @@ import { MessageSquareIcon, TriangleAlertIcon } from "lucide-react";
 import i18n, { useTranslation } from "@/i18n";
 import { formatDate, formatNumber } from "@/i18n/format";
 import type { BasisRefView, KnowledgeCatalog, KnowledgeLocation, KnowledgePin, LensKind, LensLogEntryView, LoupistBridge, PageView, SectionView } from "../../types";
-import { errorMessage } from "../../lib/errors";
+import { lensFailure, lensFailureText } from "./lensReads";
 import { Alert, AlertDescription } from "../ui/alert";
 import { Button } from "../ui/button";
 import { useRequestTurn } from "./requestTurn";
@@ -45,13 +45,18 @@ export type PageReaderProps = {
   toolbar?: React.ReactNode;
   /** How often the page was used, said once in the meta line beside its kind and date. */
   usage?: string;
+  /** Shown after the page and before its actions: where it was consulted, how it was learned. */
   children?: React.ReactNode;
+  /** The caller's actions on the whole page, after the reader's own. */
+  actions?: React.ReactNode;
   chatTitle?: (chatId: string) => string | undefined;
   onOpenPage: (recordId: string) => void;
   onOpen: (location: KnowledgeLocation) => void;
   onAsk?: (pin: KnowledgePin) => void;
   onChanged?: () => void;
   onLoaded?: (page: PageView) => void;
+  /** Notifies the caller when an inline section editor opens or closes so page-level mutations interlock. */
+  onEditingChange?: (editing: boolean) => void;
   /** False for a page shown without being asked for, so it never takes focus. */
   takeFocus?: boolean;
 };
@@ -81,7 +86,7 @@ function SupersededChip({ bridge, loupistId, claimId, fetch, onOpen }: {
   return <button type="button" className="page-contested" data-chip="superseded" disabled={!claimId} onClick={() => claimId && onOpen(claimId)}>{label}</button>;
 }
 
-export function PageReader({ bridge, loupistId, recordId, catalog, toolbar, usage, children, chatTitle, onOpenPage, onOpen, onAsk, onChanged, onLoaded, takeFocus = true }: PageReaderProps) {
+export function PageReader({ bridge, loupistId, recordId, catalog, toolbar, usage, children, actions, chatTitle, onOpenPage, onOpen, onAsk, onChanged, onLoaded, onEditingChange, takeFocus = true }: PageReaderProps) {
   const { t } = useTranslation("knowledge");
   const requestTurn = useRequestTurn();
   const [page, setPage] = useState<PageView | null>(null);
@@ -99,36 +104,33 @@ export function PageReader({ bridge, loupistId, recordId, catalog, toolbar, usag
   const heading = useRef<HTMLHeadingElement>(null);
   const pageRef = useRef(page);
   pageRef.current = page;
+  const onLoadedRef = useRef(onLoaded);
+  onLoadedRef.current = onLoaded;
+  // The parent copies and labels whatever page is actually on screen.
+  const publish = useCallback((view: PageView) => {
+    setPage(view);
+    onLoadedRef.current?.(view);
+  }, []);
+
+  useEffect(() => {
+    onEditingChange?.(editing !== null);
+  }, [editing, onEditingChange]);
 
   useEffect(() => {
     const ticket = ++generation.current;
     setPage(null); setLoadError(null); setActionError(null); setForgot(null); setAllHistory(false); setEditing(null);
     void bridge.knowledgeLensRead({ loupistId, recordId }).then(view => {
       if (ticket !== generation.current) return;
-      setPage(view);
-      onLoaded?.(view);
-    }).catch((cause: unknown) => { if (ticket === generation.current) setLoadError(errorMessage(cause, t("pageReader.loadError"))); });
+      publish(view);
+    }).catch((cause: unknown) => { if (ticket === generation.current) setLoadError(lensFailureText(cause, "open")); });
     // eslint-disable-next-line react-hooks/exhaustive-deps -- a request counter, not a DOM node: cleanup invalidates the request that is in flight.
     return () => { generation.current++; };
-  // eslint-disable-next-line react-hooks/exhaustive-deps -- loads once per record; `t` only words the failure and `onLoaded` is the parent's inline callback.
-  }, [bridge, loupistId, recordId, reload]);
+  }, [bridge, loupistId, recordId, reload, publish]);
   // eslint-disable-next-line react-hooks/exhaustive-deps -- focuses the heading once per page.
   useEffect(() => { if (page && takeFocus) heading.current?.focus({ preventScroll: true }); }, [page?.recordId, takeFocus]);
 
-  const act = useCallback(async (run: () => Promise<PageView>, after?: (next: PageView) => void) => {
-    if (busy) return;
-    setBusy(true); setActionError(null);
-    try {
-      const next = await run();
-      if (pageRef.current?.recordId === next.recordId) setPage(next);
-      after?.(next);
-      onChanged?.();
-    } catch (cause) { setActionError(errorMessage(cause, t("pageReader.actionError"))); }
-    finally { setBusy(false); }
-  }, [busy, onChanged, t]);
-
   /** Reads the page again in place, keeping it on screen (and an open editor's draft) until the newer view arrives. */
-  const refresh = async (saved = false, silentError = false) => {
+  const refresh = useCallback(async (saved = false, silentError = false, preserveError = false) => {
     const ticket = generation.current;
     try {
       const view = await bridge.knowledgeLensRead({ loupistId, recordId });
@@ -137,17 +139,33 @@ export function PageReader({ bridge, loupistId, recordId, catalog, toolbar, usag
         deletedView.current = view;
       } else {
         deletedView.current = null;
-        setPage(view);
+        publish(view);
       }
-      setActionError(null);
+      if (!preserveError) setActionError(null);
       return view;
     } catch (cause) {
       if (ticket !== generation.current) return;
-      const message = errorMessage(cause, t("pageReader.loadError"));
+      const message = lensFailureText(cause, "open");
       if (saved) setLoadError(message);
       else if (!silentError) setActionError(message);
     }
-  };
+  }, [bridge, editing, loupistId, publish, recordId]);
+
+  const act = useCallback(async (run: () => Promise<PageView>, after?: (next: PageView) => void) => {
+    if (busy) return;
+    setBusy(true); setActionError(null);
+    try {
+      const next = await run();
+      if (pageRef.current?.recordId === next.recordId) publish(next);
+      after?.(next);
+      onChanged?.();
+    } catch (cause) {
+      setActionError(lensFailureText(cause, "change"));
+      // A page that changed elsewhere is read again, so the reader shows what the failure refers to.
+      if (lensFailure(cause) === "changed") void refresh(false, true, true);
+    }
+    finally { setBusy(false); }
+  }, [busy, onChanged, publish, refresh]);
 
   const sections = useMemo(() => page && page.body.kind !== "principle" ? page.body.sections.map(section => ({ ...section, heading: displaySectionHeading(section.key, section.heading) })) : [], [page]);
   const rewritten = useMemo(() => {
@@ -223,10 +241,10 @@ export function PageReader({ bridge, loupistId, recordId, catalog, toolbar, usag
     <header className="page-reader-head">
       <p className="page-reader-meta"><span>{t(`pageReader.kind.${page.kind}`)}</span>{usage ? <span>{usage}</span> : null}{page.updatedAtMs ? <span>{t("pageReader.updated", { date: formatDate(page.updatedAtMs, { year: undefined, month: "short", day: "numeric" }) })}</span> : null}
         {idea ? <span className="page-idea-status" data-status={idea.status}>{t(`pageReader.ideaStatus.${idea.status}`)}</span> : null}</p>
-      <h2 ref={heading} tabIndex={-1}>{page.title}</h2>
+      <h2 ref={heading} tabIndex={-1} dir="auto">{page.title}</h2>
       {changedSections.length ? <p className="page-changed"><Button variant="link" onClick={scrollToChanged}>{t("pageReader.changedSections", { count: changedSections.length, formattedCount: formatNumber(changedSections.length) })}</Button></p> : null}
       <SharedOrigin bridge={bridge} loupistId={loupistId} subjectId={page.recordId} onAbout={showSharing ? () => onOpen({ loupistId, surface: "lens", recordId: SHARED_SECTION_ITEM }) : undefined} />
-      {body.kind !== "principle" && body.summary ? <p className="page-reader-summary">{body.summary}</p> : null}
+      {body.kind !== "principle" && body.summary ? <p className="page-reader-summary" dir="auto">{body.summary}</p> : null}
     </header>
     {actionError ? <Alert variant="destructive"><AlertDescription>{actionError}</AlertDescription></Alert> : null}
     {forgot ? <p className="page-forgot" role="status">{t("pageReader.forgot", { heading: forgot.heading })}<Button variant="link" size="sm" disabled={busy || editing !== null} onClick={() => undo(forgot.opId)}>{t("pageReader.undo")}</Button></p> : null}
@@ -243,7 +261,7 @@ export function PageReader({ bridge, loupistId, recordId, catalog, toolbar, usag
         {role ? <p className="page-section-role">{role}</p> : null}
         {section.heading.trim() && <h3>{section.heading}</h3>}
         {section.asOf ? <p className="page-as-of">{t("pageReader.asOf", { date: dateValue(section.asOf) })}</p> : null}
-        {editing === section.key ? <SectionEditor bridge={bridge} loupistId={loupistId} page={page} section={section} catalog={catalog} onSaved={async () => { if (await refresh(true)) setEditing(null); onChanged?.(); }} onCancel={() => { if (deletedView.current) setPage(deletedView.current); deletedView.current = null; setActionError(null); setEditing(null); }} onStale={() => refresh(false, true)} /> : <>
+        {editing === section.key ? <SectionEditor bridge={bridge} loupistId={loupistId} page={page} section={section} catalog={catalog} onSaved={async () => { if (await refresh(true)) setEditing(null); onChanged?.(); }} onCancel={() => { const deleted = deletedView.current; deletedView.current = null; setActionError(null); setEditing(null); if (deleted) publish(deleted); }} onStale={() => refresh(false, true)} /> : <>
         <PageLinks onLens={openLens}><SafeMessageResponse text={rewritten.texts[index] ?? section.markdown} isAnimating={false} /></PageLinks>
         {section.chip === "view" && section.basis.uncertainty ? <p className="page-uncertainty">{t("pageReader.uncertainty", { text: section.basis.uncertainty })}</p> : null}
         <div className="page-section-tools">
@@ -272,12 +290,13 @@ export function PageReader({ bridge, loupistId, recordId, catalog, toolbar, usag
       <ul>{shownHistory.map(entry => <li key={entry.opId}><span>{entryText(entry)}</span><time>{formatDate(entry.createdAtMs, { year: undefined, month: "short", day: "numeric" })}</time>{undoable(entry) && !page.archived ? <Button variant="link" size="sm" data-history-undo={entry.opId} aria-label={t("corrections.section.undoChange", { change: entryText(entry) })} disabled={busy || editing !== null} onClick={() => undo(entry.opId)}>{t("corrections.undo")}</Button> : null}</li>)}</ul>
       {changed.length > 5 ? <Button variant="link" size="sm" aria-expanded={allHistory} onClick={() => setAllHistory(value => !value)}>{allHistory ? t("pageReader.history.less") : t("pageReader.history.more", { count: changed.length - 5, formattedCount: formatNumber(changed.length - 5) })}</Button> : null}
     </section> : null}
+    {children}
     <div className="page-reader-actions">
       {onAsk ? <Button variant="outline" size="sm" onClick={() => onAsk(pinForLens(loupistId, page))}><MessageSquareIcon />{t("lensWorkspace.discussInChat")}</Button> : null}
       {page.kind === "subject" && !page.archived ? <LearnRequest kind="lens" subject={page.title} /> : null}
       {showSharing && SHARABLE.has(page.kind) && page.kind !== "perspective" ? <Button variant="outline" size="sm" data-share-item onClick={() => setShareOpen(true)}>{i18n.t("sharing:share")}</Button> : null}
+      {actions}
     </div>
-    {children}
     {showSharing ? <ShareSheet bridge={bridge} loupistId={loupistId} loupistName="" scope={{ kind: "item", recordId: page.recordId }} open={shareOpen} onOpenChange={setShareOpen} /> : null}
   </article>;
 }

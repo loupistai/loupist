@@ -431,3 +431,262 @@ async fn exports_clean_widened_floats_without_changing_the_pinned_dataset() {
     assert_eq!(saved, reference);
     assert_eq!(rows, payload);
 }
+
+#[tokio::test]
+async fn harness_contract_wide_dataset_turn_persists_late_citations() {
+    exercise_wide_dataset_turn(None).await;
+}
+
+pub(crate) async fn exercise_wide_dataset_turn(python_cache: Option<&std::path::Path>) {
+    let with_python = python_cache.is_some();
+    let temporary = tempfile::tempdir().unwrap();
+    let mut executor = executor(&temporary);
+    #[cfg(unix)]
+    if let Some(cache) = python_cache {
+        executor =
+            super::tests::python_executor_at(&executor.state, temporary.path(), "loupist-a", cache);
+    }
+    let assistant_id = "wide-reply";
+    let mut capture = ToolCapture::for_chat(assistant_id.into());
+    if with_python {
+        capture.native = std::mem::take(&mut Arc::get_mut(&mut executor.capture).unwrap().native);
+    }
+    let delivered = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let observed = Arc::clone(&delivered);
+    capture.evidence_sink = Some(Arc::new(move |evidence, _| {
+        observed.lock().unwrap().push(evidence.snapshot.id);
+    }));
+    executor.capture = Arc::new(capture);
+
+    let rows = (0..74)
+        .map(|offset| json!({"offset":offset,"value":1000 + offset}))
+        .collect::<Vec<_>>();
+    let dataset = executor
+        .state
+        .store
+        .dataset_put(
+            "loupist-a",
+            "wide-fixture",
+            &json!({"rows":rows}),
+            json!({"trust":"numeric"}),
+        )
+        .unwrap();
+    let upstream = executor
+        .capture
+        .stage_run_result_with_delivery(
+            "original",
+            RunResultProducer {
+                origin: RunResultOrigin::AcquiredOriginal,
+                runtime_id: "fixture".into(),
+                tool_name: "fixture_acquire".into(),
+                provider: Some("fixture".into()),
+            },
+            &json!({"symbol":"FIXTURE"}),
+            json!({"dataset_ref":dataset,"rows":rows}),
+            vec![],
+            None,
+        )
+        .await
+        .unwrap();
+    executor.capture.commit_delivery("original").await;
+
+    let socket = crate::broker::tool_broker_endpoint(temporary.path().join("wide.sock"));
+    let mut broker_policy = policy();
+    broker_policy.use_memory = with_python;
+    let broker =
+        crate::broker::start_tool_broker(socket.clone(), broker_policy, Arc::new(executor.clone()))
+            .await
+            .unwrap();
+    let mut result_refs = BTreeSet::from([upstream.clone()]);
+    let mut slices = Vec::new();
+    for offset in 0..72 {
+        let call_id = format!("slice-{offset}");
+        let delivery = super::tests::broker_request_attributed(
+            &socket, broker.token(), "dataset.query",
+            json!({"dataset_id":dataset.dataset_id, "revision":dataset.revision, "pointer":"/rows", "offset":offset, "limit":1}),
+            Some(&call_id),
+        ).await;
+        assert_eq!(delivery["ok"], true, "Slice {offset}: {delivery}");
+        let output = &delivery["result"];
+        let id = output["result_ref"].as_str().unwrap().to_owned();
+        assert!(
+            executor.capture.run_result(&id).await.is_some(),
+            "Acknowledged slice must be retained"
+        );
+        assert!(result_refs.insert(id.clone()));
+        assert_eq!(output["citation_url"], evidence::citation_url(&id));
+        slices.push(id);
+    }
+
+    #[cfg(unix)]
+    if with_python {
+        let call_id = "python-slices";
+        let delivery = super::tests::broker_request_attributed(
+            &socket,
+            broker.token(),
+            "python.run",
+            json!({"args":{"dataset_id":dataset.dataset_id,"revision":dataset.revision}, "code":r#"
+import loupist
+dataset = loupist.args
+first, second = loupist.gather([("dataset", {**dataset, "pointer": "/rows/72"}),
+                                ("dataset", {**dataset, "pointer": "/rows/73"})])
+assert first == {"offset": 72, "value": 1072}
+assert second == {"offset": 73, "value": 1073}
+print(first["value"] + second["value"])
+"#}),
+            Some(call_id),
+        )
+        .await;
+        assert_eq!(delivery["ok"], true, "{delivery}");
+        let output = &delivery["result"];
+        assert_eq!(output["status"], "completed", "{output}");
+        assert_eq!(output["stdout"].as_str().unwrap().trim(), "2145");
+        let parent = output["result_ref"].as_str().unwrap();
+        assert!(result_refs.insert(parent.to_owned()));
+        assert_eq!(output["citation_url"], evidence::citation_url(parent));
+        let captured = executor.capture.run_result(parent).await.unwrap();
+        assert_eq!(captured.producer.tool_name, "run_python");
+        assert_eq!(captured.upstream_result_refs.len(), 2);
+        let reads = output["reads"].as_array().unwrap();
+        assert_eq!(reads.len(), 2);
+        // The read ledger reports execution order. The parent retains a set of upstream receipts.
+        let delivered_citations = reads
+            .iter()
+            .map(|read| read["citation_url"].as_str().unwrap().to_owned())
+            .collect::<BTreeSet<_>>();
+        let retained_citations = captured
+            .upstream_result_refs
+            .iter()
+            .map(|id| evidence::citation_url(id))
+            .collect::<BTreeSet<_>>();
+        assert_eq!(delivered_citations, retained_citations);
+        for id in captured.upstream_result_refs {
+            assert!(result_refs.insert(id.clone()));
+            let nested = executor.capture.run_result(&id).await.unwrap();
+            assert_eq!(nested.producer.tool_name, "dataset_describe");
+            assert_eq!(nested.payload["dataset_ref"], json!(dataset));
+            assert_eq!(
+                nested.upstream_result_refs.as_slice(),
+                std::slice::from_ref(&upstream)
+            );
+        }
+        let trace = executor.capture.tool_trace.snapshot();
+        let python = trace
+            .entries
+            .iter()
+            .find_map(|entry| entry.python.as_ref())
+            .unwrap();
+        assert_eq!(python.reads, 2);
+        let replay = python
+            .replay
+            .as_ref()
+            .expect("successful offline Python records a replay");
+        let stored = executor
+            .state
+            .store
+            .python_replay("loupist-a", replay)
+            .unwrap();
+        assert_eq!(stored["ledger"]["entries"].as_array().unwrap().len(), 2);
+        let refused = super::tests::broker_request_attributed(
+            &socket,
+            broker.token(),
+            "dataset.query",
+            json!({"dataset_id":replay.dataset_id,"revision":replay.revision}),
+            Some("private-replay-read"),
+        )
+        .await;
+        assert_eq!(refused["ok"], false, "{refused}");
+        assert!(!refused.to_string().contains("2145"));
+    }
+
+    broker.shutdown().await.unwrap();
+    let expected = result_refs
+        .iter()
+        .map(|reference| evidence::evidence_id(reference))
+        .collect::<BTreeSet<_>>();
+    {
+        let registry = executor.capture.run_results.lock().await;
+        assert_eq!(
+            registry
+                .values()
+                .map(|result| &result.result_ref)
+                .collect::<BTreeSet<_>>(),
+            result_refs.iter().collect()
+        );
+        assert!(executor.capture.pending_deliveries.lock().await.is_empty());
+        assert!(
+            registry.bytes > 0 && registry.bytes < 1024 * 1024,
+            "Accounted registry size: {}",
+            registry.bytes
+        );
+        for result in registry.values() {
+            assert!(result
+                .upstream_result_refs
+                .iter()
+                .all(|id| result_refs.contains(id)));
+        }
+        for offset in [62, 63, 64, 71] {
+            let result = registry.get(&slices[offset]).unwrap();
+            assert_eq!(result.producer.tool_name, "dataset_query");
+            assert_eq!(result.producer.origin, RunResultOrigin::SavedContext);
+            assert_eq!(result.payload["dataset_ref"], json!(dataset));
+            assert_eq!(
+                result.payload["rows"],
+                json!([{"offset":offset,"value":1000 + offset}])
+            );
+            assert_eq!(
+                result.upstream_result_refs.as_slice(),
+                std::slice::from_ref(&upstream)
+            );
+        }
+    }
+    let assert_ids = |ids: Vec<String>| {
+        assert_eq!(ids.len(), expected.len());
+        assert_eq!(ids.into_iter().collect::<BTreeSet<_>>(), expected);
+    };
+    assert_ids(delivered.lock().unwrap().clone());
+    let links = slices
+        .iter()
+        .map(|id| format!("[Slice]({})", evidence::citation_url(id)))
+        .collect::<Vec<_>>()
+        .join(" ");
+    let projection = crate::commands::chat_runtime::commit_wide_evidence_reply(
+        &executor.state,
+        &executor.capture,
+        assistant_id,
+        links,
+    )
+    .await;
+    assert_ids(projection);
+    executor.state.close_for_restart_test();
+    let reopened = AppState::for_persistent_test(temporary.path().join("app"));
+    let thread = reopened.store.get_chat("chat-a").unwrap().unwrap();
+    let message = thread
+        .messages
+        .iter()
+        .find(|item| item.id == assistant_id)
+        .unwrap();
+    assert_eq!(message.status, crate::domain::ChatMessageStatus::Complete);
+    assert_ids(
+        message
+            .evidence_refs
+            .iter()
+            .map(|reference| reference.id.clone())
+            .collect(),
+    );
+    for offset in [62, 63, 64, 71] {
+        let id = &slices[offset];
+        assert!(message.content.contains(&evidence::citation_url(id)));
+        let receipt = message
+            .evidence_refs
+            .iter()
+            .find(|receipt| receipt.id == evidence::evidence_id(id))
+            .unwrap();
+        assert_eq!(receipt.dataset_ref.as_ref(), Some(&dataset));
+        assert_eq!(receipt.tool_name, "dataset_query");
+        assert_eq!(
+            receipt.upstream_evidence_ids,
+            [evidence::evidence_id(&upstream)]
+        );
+    }
+}

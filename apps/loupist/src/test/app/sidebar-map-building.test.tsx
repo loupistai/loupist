@@ -52,6 +52,12 @@ function mapJobs(bridge: MockLoupistBridge, initial: string[], initialReadiness:
 
 const mapRow = (name: string) => screen.findByRole("button", { name }, { timeout: 5_000 });
 
+async function openSources(user: ReturnType<typeof userEvent.setup>) {
+  await user.click(await screen.findByRole("button", { name: "Library" }));
+  await user.click(await screen.findByRole("tab", { name: "Sources" }));
+  return within(screen.getByTestId("map-library"));
+}
+
 it("shows queued World work on startup and shares the running Source count with the Library", async () => {
   const user = userEvent.setup();
   const bridge = new MockLoupistBridge({ delay_ms: 0 });
@@ -64,9 +70,9 @@ it("shows queued World work on startup and shares the running Source count with 
   await jobs.change(["running", "queued"]);
   const running = await mapRow("World · building from 2 sources");
   await user.click(running);
-  await user.click(await screen.findByRole("button", { name: "Library" }));
-  await user.click(await screen.findByRole("tab", { name: "Sources" }));
-  expect(await screen.findByRole("radio", { name: "Processing · 2" })).toBeVisible();
+  const library = await openSources(user);
+  await user.click(library.getByText("Source processing filters", { selector: "summary" }));
+  expect(library.getByRole("radio", { name: "Processing · 2" })).toBeVisible();
   await jobs.change(["paused", "failed_before_mutation"]);
   const stopped = await mapRow("World building failed");
   expect(stopped.querySelector("[data-slot=spinner]")).toBeNull();
@@ -104,19 +110,19 @@ it("shows recovery without a Source count and clears it when the host settles", 
 
 const providerMessage = "World is waiting for a model: connect the one chosen for World in Settings.";
 const accountMessage = "World is waiting for an AI account. Connect one in Settings > AI accounts.";
-// World's own lines count the Sources stopped at the limit; each Source's row keeps its own sentence.
+// The sidebar counts stops while each Source shows its reason inside the Library.
 const allowanceMessage = "1 Source paused at the request limit";
 
 it.each([
-  { readiness: "provider_disconnected", statuses: ["queued"], label: "World · waiting for a model", message: providerMessage },
+  { readiness: "provider_disconnected", statuses: ["queued"], label: "World · waiting for a model", message: providerMessage, canvasAction: "Reconnect your AI account" },
   { readiness: "paused", statuses: ["paused"], label: "World · building paused", message: "World building paused" },
   { readiness: "disabled", statuses: ["queued"], label: "World · building is off", message: "World building is off" },
-  { readiness: "ready", statuses: ["paused_budget"], label: allowanceMessage, message: allowanceMessage, continueAll: true, control: "World building settings" },
+  { readiness: "ready", statuses: ["paused_budget"], label: allowanceMessage, message: "World building paused for this source: it reached the request allowance set in World building settings.", continueAll: true },
   { readiness: "ready", statuses: ["failed_before_mutation"], label: "World building failed", message: "World building failed" },
   // No AI account at all, and accounts whose models exclude World's.
-  { readiness: "model_unavailable", note: "no_account", statuses: ["queued"], label: accountMessage, message: accountMessage, control: "Manage AI accounts" },
+  { readiness: "model_unavailable", note: "no_account", statuses: ["queued"], label: accountMessage, message: accountMessage, canvasAction: "Manage AI accounts" },
   { readiness: "model_unavailable", note: "model_unavailable", statuses: ["queued"], label: "Choose another AI model", message: "Choose another AI model" },
-] as { readiness: WorldReadinessStatus; note?: GraphReadinessNote; statuses: string[]; label: string; message: string; continueAll?: boolean; control?: string }[])("keeps the sidebar and Library still when World waits ($label)", async ({ readiness, note, statuses, label, message, continueAll, control }) => {
+] as { readiness: WorldReadinessStatus; note?: GraphReadinessNote; statuses: string[]; label: string; message: string; continueAll?: boolean; canvasAction?: string }[])("keeps the sidebar and Library still when World waits ($label)", async ({ readiness, note, statuses, label, message, continueAll, canvasAction }) => {
   const user = userEvent.setup();
   const bridge = new MockLoupistBridge({ delay_ms: 0 });
   mapJobs(bridge, [...statuses], readiness, note ?? null);
@@ -128,22 +134,29 @@ it.each([
 
   await user.click(row);
   const stats = await screen.findByTestId("map-stats");
-  expect(stats).toHaveTextContent(message);
   expect(stats.querySelector(".map-updating")).toBeNull();
-  // A reason the user can act on carries the control that opens the right settings.
-  expect(within(stats).queryAllByRole("button").map(button => button.textContent)).toEqual([...(continueAll ? ["Re-read 1 source"] : []), ...(control ? [control] : [])]);
-  await user.click(await screen.findByRole("button", { name: "Library" }));
-  await user.click(await screen.findByRole("tab", { name: "Sources" }));
-  const library = within(screen.getByTestId("map-library"));
-  expect(await library.findByRole("status")).toHaveTextContent(message);
+  const library = await openSources(user);
+  if (canvasAction || readiness === "model_unavailable") {
+    expect(stats).toHaveTextContent(message);
+    if (canvasAction) expect(within(stats).getByRole("button", { name: canvasAction })).toBeVisible();
+    expect(await library.findByRole("status")).toHaveTextContent(message);
+  } else {
+    expect(stats).not.toHaveTextContent(message);
+    const [source] = await library.findAllByTestId("source-library-row");
+    if (readiness === "disabled") expect(source).not.toHaveTextContent(message);
+    else expect(source).toHaveTextContent(message);
+  }
   expect(library.queryByText("World is updating")).toBeNull();
+  const globalStatus = library.queryByRole("status");
+  await user.click(library.getByText("1 source paused or stopped", { selector: "summary" }));
   expect(library.getByRole("radio", { name: "Processing" })).toBeVisible();
-  expect(library.queryByRole("button", { name: "Manage AI accounts" }) !== null).toBe(control === "Manage AI accounts");
-  if (readiness === "provider_disconnected" || control === "World building settings") {
-    await user.click(library.getByRole("button", { name: "World building settings" }));
+  if (continueAll) expect(library.getByRole("button", { name: "Re-read 1 source" })).toBeVisible();
+  if (readiness === "provider_disconnected" || continueAll) {
+    const settings = globalStatus ? within(globalStatus.parentElement!) : library;
+    await user.click(settings.getByRole("button", { name: "World building settings" }));
     expect(await screen.findByRole("form", { name: "World building settings" })).toBeVisible();
   }
-  if (control === "Manage AI accounts") {
+  if (note === "no_account") {
     await user.click(library.getByRole("button", { name: "Manage AI accounts" }));
     expect(await screen.findByRole("heading", { name: "AI accounts", level: 1 })).toBeVisible();
   }
@@ -175,12 +188,10 @@ it("keeps a running World job visible even when the provider blocks the next Sou
   expect(row.querySelector("[data-slot=spinner]")).toBeVisible();
   await user.click(row);
   expect(await screen.findByText("Updating…")).toBeVisible();
-  await user.click(await screen.findByRole("button", { name: "Library" }));
-  await user.click(await screen.findByRole("tab", { name: "Sources" }));
-  const library = within(screen.getByTestId("map-library"));
-  const updating = await library.findAllByText("World is updating");
-  expect(updating).toHaveLength(1);
-  expect(updating[0]?.querySelector("[data-slot=spinner]")).toBeVisible();
+  const library = await openSources(user);
+  const updating = await library.findByText("World is updating", { selector: "p[role=status]" });
+  expect(updating.querySelector("[data-slot=spinner]")).toBeVisible();
+  await user.click(library.getByText("1 source paused or stopped", { selector: "summary" }));
   expect(library.getByRole("radio", { name: "Processing · 1" })).toBeVisible();
 });
 
@@ -203,12 +214,14 @@ it("continues every Source paused at the request limit with one direct action", 
   render(<App bridge={bridge} />);
   await user.click(await mapRow("2 Sources paused at the request limit"));
   const stats = await screen.findByTestId("map-stats");
-  expect(stats).toHaveTextContent("2 Sources paused at the request limit");
+  expect(stats).not.toHaveTextContent("2 Sources paused at the request limit");
+  const library = await openSources(user);
+  await user.click(library.getByText("2 sources paused or stopped", { selector: "summary" }));
 
-  await user.dblClick(within(stats).getByRole("button", { name: "Re-read 2 sources" }));
+  await user.dblClick(library.getByRole("button", { name: "Re-read 2 sources" }));
   expect(screen.queryByRole("dialog")).toBeNull();
   expect(retry).toHaveBeenCalledExactlyOnceWith({ loupistId: LOUPIST, recordIds: stopped, maxLlmCalls: 32 });
   await jobs.change(["queued", "queued"]);
   expect(await mapRow("World · building from 2 sources")).toBeVisible();
-  expect(within(screen.getByTestId("map-stats")).queryByRole("button", { name: "Re-read 2 sources" })).toBeNull();
+  expect(library.queryByRole("button", { name: "Re-read 2 sources" })).toBeNull();
 });

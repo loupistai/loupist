@@ -123,7 +123,7 @@ class WorkspaceToolsTests(unittest.TestCase):
                 "urlopen",
                 side_effect=[failure, io.BytesIO(payload)],
             ) as opened,
-            patch.object(stage.time, "sleep") as sleep,
+            patch.object(stage, "time") as clock,
         ):
             stage.stage_workspace_tools(self.runtime, TARGET)
         self.assertEqual(opened.call_count, 2)
@@ -134,7 +134,7 @@ class WorkspaceToolsTests(unittest.TestCase):
         )
         self.assertEqual(request.get_header("Accept"), "application/octet-stream")
         self.assertEqual(opened.call_args.kwargs, {"timeout": 60})
-        sleep.assert_called_once_with(1)
+        clock.sleep.assert_called_once_with(1)
         stage.verify_workspace_tools(self.runtime, TARGET)
 
     def test_download_failures_preserve_runtime_and_have_bounded_retries(self):
@@ -156,13 +156,13 @@ class WorkspaceToolsTests(unittest.TestCase):
                         for code in codes
                     ],
                 ) as opened,
-                patch.object(stage.time, "sleep") as sleep,
+                patch.object(stage, "time") as clock,
             ):
                 with self.assertRaises(urllib.error.HTTPError):
                     stage.stage_workspace_tools(self.runtime, TARGET)
                 self.assertEqual(opened.call_count, len(codes))
                 self.assertEqual(
-                    sleep.call_args_list,
+                    clock.sleep.call_args_list,
                     [call(2**index) for index in range(len(codes) - 1)],
                 )
                 self.assertEqual(
@@ -183,7 +183,7 @@ class WorkspaceToolsTests(unittest.TestCase):
                     io.BytesIO(b'{"not": "the archive"}'),
                 ],
             ) as opened,
-            patch.object(stage.time, "sleep"),
+            patch.object(stage, "time"),
         ):
             with self.assertRaisesRegex(ValueError, "archive checksum mismatch"):
                 stage.stage_workspace_tools(self.runtime, TARGET)

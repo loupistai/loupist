@@ -126,32 +126,12 @@ pub(super) fn branch_chat(
         RunTarget::ChatThread(request.thread_id.clone()),
     )?;
     let expected = artifact_chat(state, &request.loupist_id, &request.thread_id)?;
-    let by_place = || {
-        let position = usize::try_from(request.position?).ok()?;
-        let message = expected.messages.get(position)?;
-        (message.role == ChatRole::User && Some(&message.content) == request.content.as_ref())
-            .then_some(position)
-    };
-    let position = expected
-        .messages
-        .iter()
-        .position(|message| message.id == request.message_id)
-        .or_else(by_place)
-        .ok_or_else(|| CommandError::not_found("message"))?;
-    let target = &expected.messages[position];
-    if target.role != ChatRole::User
-        || target.handoff_note.is_some()
-        || target.handoff_action.is_some()
-    {
-        return Err(CommandError::invalid(
-            "only a message you sent can be edited",
-        ));
-    }
-    let timestamp = now_ms();
-    let mut chat = expected.clone();
-    let tail = chat.messages.split_off(position);
-    keep_version(&mut chat, position, tail, timestamp);
-    restart_session(&mut chat, timestamp);
+    let chat = prepare_chat_edit(
+        &expected,
+        &request.message_id,
+        request.position.zip(request.content.as_deref()),
+        now_ms(),
+    )?;
     // An edit that would set aside a reply still saving to Memory waits for it.
     super::chat_runtime::saves::ensure_saves_kept(
         state,
@@ -164,6 +144,40 @@ pub(super) fn branch_chat(
         .replace_chat(&expected, &chat)
         .map_err(map_store)?;
     chat_dto_with_memory(state, &chat)
+}
+
+pub(in crate::commands) fn prepare_chat_edit(
+    expected: &ChatSession,
+    message_id: &str,
+    fallback: Option<(u32, &str)>,
+    timestamp: i64,
+) -> Result<ChatSession, CommandError> {
+    let by_place = || {
+        let (position, content) = fallback?;
+        let position = usize::try_from(position).ok()?;
+        let message = expected.messages.get(position)?;
+        (message.role == ChatRole::User && message.content == content).then_some(position)
+    };
+    let position = expected
+        .messages
+        .iter()
+        .position(|message| message.id == message_id)
+        .or_else(by_place)
+        .ok_or_else(|| CommandError::not_found("message"))?;
+    let target = &expected.messages[position];
+    if target.role != ChatRole::User
+        || target.handoff_note.is_some()
+        || target.handoff_action.is_some()
+    {
+        return Err(CommandError::invalid(
+            "only a message you sent can be edited",
+        ));
+    }
+    let mut chat = expected.clone();
+    let tail = chat.messages.split_off(position);
+    keep_version(&mut chat, position, tail, timestamp);
+    restart_session(&mut chat, timestamp);
+    Ok(chat)
 }
 
 /// Shows another version of the chat's tail ("Earlier version" / "Later
@@ -569,11 +583,12 @@ fn read_artifact(
 ) -> Result<ChatArtifactViewDto, CommandError> {
     let chat = artifact_chat(state, &request.loupist_id, &request.thread_id)?;
     owned_artifact(state, &request.thread_id, &request.artifact_id)?;
-    let snapshot = state
+    let mut snapshot = state
         .store
         .read_chat_artifact(&request.artifact_id, request.revision_id)
         .map_err(map_store)?
         .ok_or_else(|| CommandError::not_found("artifact revision"))?;
+    snapshot.hydrate_markdown_evidence(&chat);
     let mut dto = ChatArtifactViewDto::from(snapshot);
     crate::commands::knowledge::project_artifact_memory(state, &chat, &mut dto);
     super::tool_executor::number_checks::replay::project_grid(state, &chat, &mut dto);
@@ -616,14 +631,21 @@ pub fn artifact_restore(
     request: ChatArtifactRestoreRequest,
     state: State<'_, AppState>,
 ) -> Result<ChatArtifactViewDto, CommandError> {
+    restore_artifact(&state, request)
+}
+
+fn restore_artifact(
+    state: &AppState,
+    request: ChatArtifactRestoreRequest,
+) -> Result<ChatArtifactViewDto, CommandError> {
     let _mutation = state.register_run(
         new_id("artifact-restore"),
         request.loupist_id.clone(),
         RunKind::ChatMutation,
         RunTarget::ChatThread(request.thread_id.clone()),
     )?;
-    let chat = artifact_chat(&state, &request.loupist_id, &request.thread_id)?;
-    owned_artifact(&state, &request.thread_id, &request.artifact_id)?;
+    let chat = artifact_chat(state, &request.loupist_id, &request.thread_id)?;
+    owned_artifact(state, &request.thread_id, &request.artifact_id)?;
     let snapshot = state
         .store
         .restore_chat_artifact(
@@ -635,7 +657,127 @@ pub fn artifact_restore(
         )
         .map_err(map_store)?;
     let mut dto = ChatArtifactViewDto::from(snapshot);
-    crate::commands::knowledge::project_artifact_memory(&state, &chat, &mut dto);
-    super::tool_executor::number_checks::replay::project_grid(&state, &chat, &mut dto);
+    crate::commands::knowledge::project_artifact_memory(state, &chat, &mut dto);
+    super::tool_executor::number_checks::replay::project_grid(state, &chat, &mut dto);
     Ok(dto)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::chat::artifacts::{
+        ArtifactCommit, ChatArtifactKind, ChatArtifactPayload, ChatArtifactRevision,
+    };
+    use crate::domain::ChatEvidenceRef;
+    use crate::test_fixtures::{chat_message, chat_session, create_folder_loupist};
+
+    #[test]
+    fn markdown_artifact_retains_cited_evidence_and_hydrates_older_revisions() {
+        let root = tempfile::tempdir().unwrap();
+        let state = AppState::for_folder_test(root.path().join("profile"));
+        let loupist_id = "loupist";
+        create_folder_loupist(&state.store, loupist_id, &root.path().join("workspace"));
+        let artifact_id = "document";
+        let thread_id = "research";
+        let id = |digit: &str| format!("ev_{}", digit.repeat(32));
+        let [first, second, uncited, code, other_id, missing] =
+            ["1", "2", "3", "4", "5", "6"].map(id);
+        let evidence = |id: &str| -> ChatEvidenceRef {
+            serde_json::from_value(serde_json::json!({
+                "id": id, "title": id, "kind": "original", "tool_name": "web_fetch",
+                "retrieved_at": "2026-11-30T00:00:00Z", "excerpt": "",
+                "excerpt_truncated": false, "content_sha256": "0".repeat(64), "warnings": []
+            }))
+            .unwrap()
+        };
+        let mut before = chat_session(thread_id, loupist_id);
+        let mut other = chat_message("other", ChatRole::Assistant, "A separate answer.");
+        other.evidence_refs = vec![evidence(&other_id)];
+        before.messages.push(other);
+        state.store.create_chat(&before).unwrap();
+        let commit = ArtifactCommit {
+            artifact: ChatArtifact {
+                id: artifact_id.into(), chat_session_id: thread_id.into(), kind: ChatArtifactKind::Markdown,
+                title: "Report".into(), current_revision: 1, created_at_ms: 2, updated_at_ms: 2,
+            },
+            revision: ChatArtifactRevision::new(
+                artifact_id.into(), 1,
+                ChatArtifactPayload::Markdown {
+                    schema: "loupist-markdown/1".into(),
+                    markdown: format!("[7](citation_url=#evidence-{second}) [8][source] [9](#evidence-{other_id}) [10](#evidence-{missing})\n\n[source]: citation_url:#evidence-{first}\n\n`[11](citation_url=#evidence-{code})`"),
+                },
+                "report-answer".into(), 2,
+            ).unwrap(),
+            datasets: Vec::new(),
+        };
+        let mut after = before.clone();
+        after.updated_at_ms = 2;
+        let mut answer = chat_message("report-answer", ChatRole::Assistant, "Published.");
+        let expected = vec![evidence(&first), evidence(&second)];
+        answer.evidence_refs = vec![
+            expected[0].clone(),
+            evidence(&uncited),
+            expected[1].clone(),
+            evidence(&code),
+        ];
+        answer.artifact_refs = vec![commit.revision.artifact_ref(commit.artifact.title.clone())];
+        after.messages.push(answer);
+        state
+            .store
+            .save_chat_with_artifacts_and(&before, &after, &[commit], |_| Ok(()))
+            .unwrap();
+        let stored = || {
+            state
+                .store
+                .read_chat_artifact(artifact_id, None)
+                .unwrap()
+                .unwrap()
+        };
+        assert_eq!(stored().evidence_refs, expected);
+
+        // Earlier builds saved the revision without the evidence list.
+        state.store.lock_loupist(loupist_id).unwrap().execute(
+            "UPDATE chat_artifact_revisions SET snapshot_json=json_remove(snapshot_json,'$.evidence_refs') WHERE artifact_id=?1",
+            [artifact_id],
+        ).unwrap();
+        assert!(stored().evidence_refs.is_empty());
+        let read = read_artifact(
+            &state,
+            ChatArtifactReadRequest {
+                loupist_id: loupist_id.into(),
+                thread_id: thread_id.into(),
+                artifact_id: artifact_id.into(),
+                revision_id: Some(1),
+            },
+        )
+        .unwrap();
+        assert_eq!(
+            read.evidence_refs
+                .into_iter()
+                .map(|item| item.snapshot)
+                .collect::<Vec<_>>(),
+            expected
+        );
+        let restored = restore_artifact(
+            &state,
+            ChatArtifactRestoreRequest {
+                loupist_id: loupist_id.into(),
+                thread_id: thread_id.into(),
+                artifact_id: artifact_id.into(),
+                revision_id: 1,
+                expected_current_revision: 1,
+            },
+        )
+        .unwrap();
+        assert_eq!(restored.revision.revision, 2);
+        assert_eq!(
+            restored
+                .evidence_refs
+                .into_iter()
+                .map(|item| item.snapshot)
+                .collect::<Vec<_>>(),
+            expected
+        );
+        assert_eq!(stored().evidence_refs, expected);
+    }
 }

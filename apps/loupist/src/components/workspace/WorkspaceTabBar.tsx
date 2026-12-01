@@ -264,7 +264,7 @@ export function WorkspaceTabBar({
           <PlusIcon />
         </summary>
         <div className="workspace-add-menu" role="menu">
-          {onOpenFiles ? <button type="button" role="menuitem" onClick={() => { onOpenFiles(); onMenuOpenChange(false); }}><FolderIcon /> {t("workspaceTabBar.files")}</button> : null}
+          {onOpenFiles ? <button type="button" role="menuitem" onClick={() => { onOpenFiles(); onMenuOpenChange(false); }}><FolderIcon /> {t("workspaceTabBar.browseFolder")}</button> : null}
           <button
             type="button"
             role="menuitem"

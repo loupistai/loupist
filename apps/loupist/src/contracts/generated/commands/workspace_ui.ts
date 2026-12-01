@@ -88,8 +88,27 @@ export type WorkspaceUiTab =
     record_id: string,
     location: WorkspaceMemoryLocation,
   }
-  | { "kind": "work", id: string, artifact?: ChatArtifactRef, artifact_thread_id?: string }
+  | {
+    "kind": "work",
+    id: string,
+    selection?: WorkspaceWorkSelection,
+    artifact?: ChatArtifactRef,
+    artifact_thread_id?: string,
+  }
   | { "kind": "browser", id: string, title: string, url: string }
   | { "kind": "unsupported" };
 
 export type WorkspaceUiWriteRequest = { state: WorkspaceUiState };
+
+export type WorkspaceWorkSelection =
+  | { "kind": "list" }
+  | {
+    "kind": "artifact",
+    producer_thread_id: string,
+    artifact_id: string,
+    revision: number,
+    digest: string,
+    pinned: boolean,
+  }
+  | { "kind": "file", path: string }
+  | { "kind": "working_note", record_id: string };

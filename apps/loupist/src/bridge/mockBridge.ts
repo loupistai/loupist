@@ -5,7 +5,7 @@ import { CURRENT_NOTICE_VERSION } from "./notice";
 import type { PrincipleListRequest, PrincipleCreateRequest, PrincipleUpdateRequest, PrincipleArchiveRequest } from "../contracts/knowledge";
 import { MockCustomConnections } from "./mock/customConnections";
 import { MockAssets } from "./mock/assets";
-import type { AssetEntitySetRequest, AssetFollowNameRequest, AssetIdRequest, AssetLookupRequest, AssetOpenRequest, AssetPriceSeriesRequest, AssetVerdictUndoRequest, AssetsListRequest } from "../contracts/assets";
+import type { AssetEntitySetRequest, AssetFollowNameRequest, AssetIdRequest, AssetLookupRequest, AssetOpenRequest, AssetPriceSeriesRequest, AssetUnfollowOutcome, AssetUnfollowRequest, AssetVerdictUndoRequest, AssetsListRequest } from "../contracts/assets";
 import { MockFxDisplay } from "./mock/fxDisplay";
 import { knowledgeEntityFigures } from "./mock/figures";
 import type { CustomConnectionsBridge } from "../contracts/customConnections";
@@ -171,6 +171,45 @@ export class MockLoupistBridge implements Contract.LoupistBridge {
   assetFollowName(request: AssetFollowNameRequest) { return this.assets.assetFollowName(request); }
   assetFollow(request: AssetIdRequest) { return this.assets.assetFollow(request); }
   assetUnfollow(request: AssetIdRequest) { return this.assets.assetUnfollow(request); }
+  async assetUnfollowWithTrackDaily(request: AssetUnfollowRequest): Promise<AssetUnfollowOutcome> {
+    const followed = (await this.assets.assetsList({ loupistId: request.loupistId })).some(row => row.assetId === request.assetId);
+    if (!followed) return { unfollowed: false, taskPaused: false, issue: "not_followed" };
+    let taskPaused = false;
+    if (request.pause) {
+      const tasks = await this.scheduledTasksList({ loupist_id: request.loupistId });
+      const task = tasks.find(item => item.id === request.pause!.taskId);
+      const isTrackDaily = Boolean(
+        task
+        && task.kind === "learning"
+        && task.preset === "asset-daily"
+        && task.subjects?.length === 1
+        && "asset" in task.subjects[0]!
+        && task.subjects[0]!.asset === request.assetId,
+      );
+      if (!task) return { unfollowed: false, taskPaused: false, issue: "task_changed" };
+      if (!isTrackDaily) return { unfollowed: false, taskPaused: false, issue: "not_track_daily" };
+      if (task.status !== "active" || task.awaiting_confirmation || task.revision !== request.pause.expectedRevision) {
+        return { unfollowed: false, taskPaused: false, issue: "task_changed" };
+      }
+      try {
+        await this.scheduledTaskSetStatus({
+          loupist_id: request.loupistId,
+          task_id: task.id,
+          expected_revision: request.pause.expectedRevision,
+          status: "paused",
+        });
+        taskPaused = true;
+      } catch {
+        return { unfollowed: false, taskPaused: false, issue: "pause_failed" };
+      }
+    }
+    try {
+      await this.assets.assetUnfollow({ loupistId: request.loupistId, assetId: request.assetId });
+      return { unfollowed: true, taskPaused };
+    } catch {
+      return { unfollowed: false, taskPaused, issue: "unfollow_failed" };
+    }
+  }
   assetPageGet(request: AssetOpenRequest) { return this.assets.assetPageGet(request); }
   assetPriceCheck(request: AssetIdRequest) { return this.assets.assetPriceCheck(request); }
   assetPriceSeries(request: AssetPriceSeriesRequest) { return this.assets.assetPriceSeries(request); }
@@ -273,6 +312,7 @@ export class MockLoupistBridge implements Contract.LoupistBridge {
   async loginItemHintDismiss() { this.resident.loginHintDismissed = true; return { ...this.resident }; }
   async loginItemOpenSettings() {}
   inboxList(request: Contract.InboxRequest) { return this.scheduled.inboxList(request); }
+  inboxRunGet(request: import("../contracts/generated").InboxRunRequest) { return this.scheduled.inboxRunGet(request); }
   inboxMarkRead(request: { loupistId: string; runIds: string[] }) { return this.scheduled.inboxMarkRead(request); }
   inboxUnreadCounts() { return this.scheduled.inboxUnreadCounts(); }
   /** Previews and tests set this; the mock has no refused tools or due checks of its own. */
@@ -312,6 +352,41 @@ export class MockLoupistBridge implements Contract.LoupistBridge {
   scheduledTriggerEvaluations(request: Contract.ScheduledTaskIdentity) { return this.scheduled.triggerEvaluations(request); }
   scheduledProposalSetDeclined(request: ProposalDeclineRequest) { return this.scheduled.setDeclined(request); }
   scheduledProposalVisitEnd(request: ProposalVisitRequest) { return this.scheduled.endVisit(request); }
+  private readonly handoffResolutions = new Map<string, import("../contracts/generated").HandoffResolution>();
+  /** Preview and test helper: set or update an owner-scoped handoff resolution and emit inbox-changed. */
+  setHandoffResolution(loupistId: string, resolution: import("../contracts/generated").HandoffResolution) {
+    this.handoffResolutions.set(`${loupistId}\0${resolution.handoff_id}`, structuredClone(resolution));
+    for (const handler of this.inboxListeners) handler({ loupistId });
+  }
+  async scheduledHandoffResolutions(request: import("../contracts/generated").HandoffResolutionsRequest): Promise<import("../contracts/generated").HandoffResolution[]> {
+    if (!this.state.loupists.some((item) => item.id === request.loupist_id)) {
+      throw new Error("Loupist not found.");
+    }
+    if (request.handoff_ids.length > 100) {
+      throw new Error("invalid_request: at most 100 handoff_ids are allowed.");
+    }
+    for (const handoffId of request.handoff_ids) {
+      if (!/^bot-learning-[0-9a-f]{32}$/u.test(handoffId)) {
+        throw new Error(`invalid_request: unsupported handoff_id ${handoffId}`);
+      }
+    }
+    const homeId = `home-${request.loupist_id}`;
+    const home = this.state.threads[request.loupist_id]?.find((thread) => thread.id === homeId || thread.home);
+    const tasks = await this.scheduled.list({ loupist_id: request.loupist_id });
+    return request.handoff_ids.map((handoff_id) => {
+      const explicit = this.handoffResolutions.get(`${request.loupist_id}\0${handoff_id}`);
+      if (explicit) return structuredClone(explicit);
+      const matchedTask = tasks.find((task) => task.id === handoff_id || task.confirmed_proposal_id === handoff_id);
+      if (matchedTask) {
+        const outcome = matchedTask.declined_in_visit !== undefined ? "declined"
+          : matchedTask.awaiting_confirmation ? "proposed"
+          : matchedTask.status;
+        return { handoff_id, outcome, task_id: matchedTask.id, post_id: handoff_id };
+      }
+      const hasPost = home?.messages.some((message) => message.id === handoff_id) ?? false;
+      return { handoff_id, outcome: hasPost ? "pending" : "unknown", post_id: handoff_id };
+    });
+  }
   scheduledTaskDiscard(request: Contract.ScheduledTaskIdentity) { return this.scheduled.discard(request); }
   scheduledTasksActivity(request: { loupist_id: string }) { return this.scheduled.activity(request); }
   scheduledTaskWatch(request: Contract.ScheduledRunIdentity, observer: Contract.StreamObserver<Contract.ChatStreamEvent>) { return this.scheduled.watch(request, observer); }
@@ -439,7 +514,7 @@ export class MockLoupistBridge implements Contract.LoupistBridge {
   connectScript: (provider: string, observer: Contract.StreamObserver<Contract.ProviderConnectionEvent>) => Promise<void> = async (provider, observer) => {
     const option = this.modelCatalog.providers.find((item) => item.id === provider);
     if (option?.sign_in_flow === "device") {
-      observer({ type: "device_code", user_code: "WDJB-MJHT", verification_uri: "https://accounts.x.ai/oauth2/device", expires_in_s: 900 });
+      observer({ type: "device_code", browser_opened: true, user_code: "WDJB-MJHT", verification_uri: "https://accounts.x.ai/oauth2/device", expires_in_s: 900 });
     } else {
       observer({ type: "opening_browser", message: "Continue in your browser to finish signing in.", opened: true, url: null });
       observer({ type: "manual_entry" });
@@ -1169,6 +1244,16 @@ export class MockLoupistBridge implements Contract.LoupistBridge {
     return loupistChat.researchHandoffStart(this.state, request, this.modelCatalog, () => {
       const profile = this.state.loupists.find((item) => item.id === request.loupistId);
       return this.configuration.read({ kind: "project", loupistId: request.loupistId }, profile?.workspace_path).effective.chat;
+    }, (chatId, execution) => {
+      const choices = this.composerModels.get(request.loupistId);
+      const home = this.state.threads[request.loupistId]?.find((thread) => thread.home);
+      const choice = home && choices?.get(home.id);
+      if (choice && request.modelProfileId === choice.modelProfileId
+          && execution.profile_id === choice.modelProfileId
+          && (!choice.thinkingLevel || execution.thinking_level === choice.thinkingLevel)
+          && Object.entries(choice.runOptions).every(([key, value]) => execution.run_options[key] === value)) {
+        choices?.set(chatId, structuredClone(choice));
+      }
     });
   }
   async knowledgeConnectionDismiss(request: { loupistId: string; connectionId: string }) {
@@ -1203,6 +1288,7 @@ export class MockLoupistBridge implements Contract.LoupistBridge {
         request.thinking_level,
         request.run_options,
       ),
+      (thread, position, tail) => this.keepChatVersion(thread, position, tail),
     );
   }
 
@@ -1292,11 +1378,35 @@ export class MockLoupistBridge implements Contract.LoupistBridge {
     return knowledge.knowledgeSourceRead(this.state, request);
   }
 
+  private readonly learningReviewListeners = new Set<(event: import("../contracts/knowledge").LearningReviewFinishedEvent) => void>();
   learningReviewList(request: import("../contracts/knowledge").LearningReviewQuery) { return knowledge.learningReviewList(this.state, request); }
+  async knowledgeLearningPublication(request: import("../contracts/generated").LearningPublicationRequest): Promise<import("../contracts/generated").LearningPublication | null> {
+    if (this.state.learningReviews?.[request.loupistId]) {
+      return knowledge.knowledgeLearningPublication(this.state, request);
+    }
+    const reviews = await this.learningReviewList({ loupistId: request.loupistId, limit: 200 });
+    const latest = reviews
+      .filter((item) => item.lensRecordId === request.recordId && (item.status === "created" || item.status === "refined"))
+      .sort((a, b) => b.createdAtMs - a.createdAtMs)[0];
+    if (!latest) return null;
+    return {
+      reviewId: latest.reviewId,
+      recordId: request.recordId,
+      finishedAtMs: latest.createdAtMs,
+      rationale: latest.rationale ?? "",
+      evidenceCount: latest.evidenceCount,
+    };
+  }
   memoryLearningSettingsGet(request: { loupistId: string }) { return knowledge.memoryLearningSettingsGet(this.state, request); }
   knowledgeLearningState(request: { loupistId: string }) { return knowledge.knowledgeLearningState(this.state, request); }
   memoryLearningSettingsSet(request: { loupistId: string; learnMethods: boolean }) { return knowledge.memoryLearningSettingsSet(this.state, request); }
-  onLearningReviewFinished(_handler: (event: import("../contracts/knowledge").LearningReviewFinishedEvent) => void): () => void { return () => {}; }
+  onLearningReviewFinished(handler: (event: import("../contracts/knowledge").LearningReviewFinishedEvent) => void): () => void {
+    this.learningReviewListeners.add(handler);
+    return () => { this.learningReviewListeners.delete(handler); };
+  }
+  emitLearningReviewFinished(event: import("../contracts/knowledge").LearningReviewFinishedEvent) {
+    for (const listener of [...this.learningReviewListeners]) listener(event);
+  }
   async worldSchemaGet(request: { loupistId: string }) { return this.loupistWorldSchema.get(request.loupistId); }
   async worldSchemaUndo(request: { loupistId: string; changeId: string }) { return this.loupistWorldSchema.undo(request.loupistId, request.changeId); }
   async worldSchemaRemove(request: { loupistId: string; kind: "type" | "relation"; name: string }) { return this.loupistWorldSchema.remove(request.loupistId, request.kind, request.name); }

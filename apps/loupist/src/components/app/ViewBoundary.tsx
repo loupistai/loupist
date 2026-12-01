@@ -1,5 +1,6 @@
 import i18n from "@/i18n";
 import { Component, createRef, type ReactNode } from "react";
+import { Button } from "@/components/ui/button";
 
 type Props = {
   children: ReactNode;
@@ -41,10 +42,10 @@ export class ViewBoundary extends Component<Props, { failed: boolean }> {
         <p>{this.props.root
           ? i18n.t("app:viewBoundary.reloadTheAppToTryAgainYourSaved")
           : i18n.t("app:viewBoundary.tryAgainOrUseTheSidebarToOpen")}</p>
-        <button ref={this.retryButton} type="button" className="primary-button"
+        <Button ref={this.retryButton} type="button"
           onClick={() => this.props.root ? window.location.reload() : this.setState({ failed: false })}>
           {this.props.root ? i18n.t("app:viewBoundary.reloadApp") : i18n.t("app:viewBoundary.tryAgain")}
-        </button>
+        </Button>
       </section>
     );
   }

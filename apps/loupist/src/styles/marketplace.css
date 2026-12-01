@@ -52,11 +52,7 @@
 .marketplace-empty h3 { margin: 0 0 var(--gg-space-2); font-size: var(--gg-text-reading); font-weight: var(--gg-weight-medium); }
 .marketplace-empty p, .marketplace-error p, .marketplace-permission p { margin: 0; color: var(--gg-color-text-secondary); font-size: var(--gg-text-control); line-height: var(--gg-leading-body); }
 .marketplace-empty button { margin-top: var(--gg-space-4); }
-.marketplace-loading { flex-direction: row; gap: var(--gg-space-2); }
-.marketplace-loading span { width: 6px; height: 6px; border-radius: 50%; background: var(--gg-color-text-secondary); animation: marketplace-pulse calc(var(--gg-motion-slow) * 3.214) infinite alternate var(--gg-ease-in-out); }
-.marketplace-loading span:nth-child(2) { animation-delay: var(--gg-motion-fast); }
-.marketplace-loading span:nth-child(3) { animation-delay: var(--gg-motion-slow); }
-@keyframes marketplace-pulse { from { opacity: .25; } to { opacity: .8; } }
+.marketplace-loading { flex-direction: row; gap: var(--gg-space-2); color: var(--gg-color-text-secondary); font-size: var(--gg-text-control); }
 .marketplace-error, .marketplace-permission { display: flex; align-items: center; gap: var(--gg-space-3); margin-top: var(--gg-space-6); padding: var(--gg-space-4); border: 1px solid color-mix(in oklch, var(--gg-color-negative) 30%, var(--gg-color-border-subtle)); border-radius: var(--gg-radius-md); background: color-mix(in oklch, var(--gg-color-negative) 5%, var(--gg-color-bg-raised)); }
 .marketplace-permission { border-color: var(--gg-color-border-subtle); background: var(--gg-color-bg-raised); }
 .marketplace-error > svg, .marketplace-permission > svg { width: 18px; height: 18px; color: var(--gg-color-negative); flex-shrink: 0; }
@@ -111,7 +107,6 @@
 .marketplace-setup-progress span { color: var(--gg-color-text-secondary); }
 .marketplace-manage-access { margin-right: auto; }
 .marketplace-delete-dialog [data-slot="dialog-description"] { line-height: var(--gg-leading-body); }
-@media (prefers-reduced-motion: reduce) { .marketplace-loading span { animation: none; } }
 /* token-exception: breakpoint; vars unsupported in query conditions */
 @media (max-width: 820px) {
   .marketplace-card { grid-template-columns: minmax(0,1fr); padding: var(--gg-space-4) 0; gap: var(--gg-space-3); }

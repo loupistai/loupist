@@ -8,7 +8,7 @@ import { MockLoupistBridge } from "../../bridge/mockBridge";
 import { mockSavedRead } from "../../bridge/mock/assets";
 import { commandError } from "../../bridge/mock/commandError";
 import { TooltipProvider } from "../ui/tooltip";
-import type { ChatThread, LoupistSummary } from "../../types";
+import type { ChatThread, LoupistSummary, ScheduledTaskListItem } from "../../types";
 import type { AssetPageTarget } from "../../contracts/assets";
 import { failedFixture, hanulFixture, nameOnlyFixture, needsConnectionFixture, noCurrencyFixture, noThesisFixture, nvidiaFixture, type AssetFixture } from "../../preview/assets";
 import { AssetPage } from "./AssetPage";
@@ -18,14 +18,14 @@ vi.mock("../print/printDocuments", () => ({ printReader }));
 import { InspectorThesis } from "./InspectorThesis";
 
 /** Installs the fixture for the first Loupist and opens its page by id (or by `target`). */
-async function fixture(asset: AssetFixture, { target, configure }: { target?: Partial<AssetPageTarget>; configure?: (bridge: MockLoupistBridge) => void } = {}) {
+async function fixture(asset: AssetFixture, { target, configure }: { target?: Partial<AssetPageTarget>; configure?: (bridge: MockLoupistBridge, loupist: LoupistSummary) => void } = {}) {
   const bridge = new MockLoupistBridge({ delay_ms: 0 });
   const [loupist] = await bridge.loupistList() as LoupistSummary[];
   bridge.assets.installAsset(asset.asset);
   if (asset.page) bridge.assets.install(loupist!.id, asset.asset.assetId, asset.page);
   if (asset.price) bridge.assets.installPrice(loupist!.id, asset.asset.assetId, asset.price);
   const threads: ChatThread[] = [{ id: "preview-chat", loupist_id: loupist!.id, title: "Hanul margin review", updated_at: "2026-10-28T00:00:00Z", use_memory: true, update_memory: true, messages: [] }];
-  configure?.(bridge);
+  configure?.(bridge, loupist!);
   const spies = {
     get: vi.spyOn(bridge, "assetPageGet"), check: vi.spyOn(bridge, "assetPriceCheck"), series: vi.spyOn(bridge, "assetPriceSeries"), seen: vi.spyOn(bridge, "assetPageSeen"),
   };
@@ -519,26 +519,227 @@ it("puts a question into Bot's composer naming the listing, or the name alone wi
   expect(within(named).getByRole("textbox", { name: `Ask about ${longName}` })).toHaveAttribute("placeholder", "Ask a question about it");
 });
 
-it("pauses Track daily when stopping following, with the option checked", async () => {
+it("pauses Track daily via coordinated unfollow when stopping following, with the option checked (P1-02)", async () => {
   const asset = nvidiaFixture();
   const { bridge, loupist, user } = await fixture(asset, { configure: bridge => {
     vi.spyOn(bridge, "scheduledTasksList").mockResolvedValue([{
-      kind: "learning", id: "daily", loupist_id: "loupist-quality", revision: 4, title: "Track daily", prompt: "",
+      kind: "learning", id: "daily", preset: "asset-daily", loupist_id: "loupist-quality", revision: 4, title: "Track daily", prompt: "",
       schedule: { kind: "daily", hour: 7, minute: 0, timezone: "UTC" }, target: { kind: "new_chat" }, session_thread_id: null,
       model_profile_id: "", thinking_level: "", run_options: {}, use_memory: true, update_memory: false,
       status: "active", next_run_at_ms: null, last_run_at_ms: null, created_at_ms: 0, updated_at_ms: 0, last_error: null,
       awaiting_confirmation: false, latest_run: null, subjects: [{ asset: asset.asset.assetId }],
     }]);
   } });
-  const status = vi.spyOn(bridge, "scheduledTaskSetStatus").mockResolvedValue({} as never);
-  const unfollow = vi.spyOn(bridge, "assetUnfollow");
+  const coordinated = vi.spyOn(bridge, "assetUnfollowWithTrackDaily").mockResolvedValue({ unfollowed: true, taskPaused: true });
   const page = await opened("NVIDIA CORP");
-  await user.click(await within(page).findByRole("button", { name: "Stop following NVIDIA CORP" }));
+  const stopBtn = await within(page).findByRole("button", { name: "Stop following NVIDIA CORP" });
+  await waitFor(() => expect(stopBtn).toBeEnabled());
+  await user.click(stopBtn);
   const dialog = await screen.findByRole("dialog", { name: "Stop following NVIDIA CORP?" });
   expect(within(dialog).getByRole("checkbox", { name: "Also pause Track daily for NVIDIA CORP?" })).toBeChecked();
   await user.click(within(dialog).getByRole("button", { name: "Stop following" }));
-  await waitFor(() => expect(status).toHaveBeenCalledWith({ loupist_id: loupist.id, task_id: "daily", expected_revision: 4, status: "paused" }));
-  expect(unfollow).toHaveBeenCalledWith({ loupistId: loupist.id, assetId: asset.asset.assetId });
+  await waitFor(() => expect(coordinated).toHaveBeenCalledExactlyOnceWith({
+    loupistId: loupist.id,
+    assetId: asset.asset.assetId,
+    pause: { taskId: "daily", expectedRevision: 4 },
+  }));
+});
+
+it("refuses unfollow on AssetPage when task list read fails and offers retry (P2-02)", async () => {
+  const asset = nvidiaFixture();
+  let failTasks = true;
+  const { bridge, user } = await fixture(asset, { configure: bridge => {
+    vi.spyOn(bridge, "scheduledTasksList").mockImplementation(() => failTasks ? Promise.reject(new Error("boom")) : Promise.resolve([]));
+  } });
+  const coordinated = vi.spyOn(bridge, "assetUnfollowWithTrackDaily");
+  const page = await opened("NVIDIA CORP");
+  await user.click(await within(page).findByRole("button", { name: "Stop following NVIDIA CORP" }));
+  expect(await within(page).findByRole("alert")).toHaveTextContent("Couldn't check daily learning for NVIDIA CORP. Retry before unfollowing.");
+  expect(coordinated).not.toHaveBeenCalled();
+  failTasks = false;
+  await user.click(within(within(page).getByRole("alert")).getByRole("button", { name: "Try again" }));
+  await waitFor(() => expect(within(page).queryByRole("alert")).toBeNull());
+});
+
+it("submits the captured Track daily task revision even if an asset refresh resets or replaces tasks during confirmation (Finding 1)", async () => {
+  const asset = nvidiaFixture();
+  let resolvePendingRefresh: ((rows: ScheduledTaskListItem[]) => void) | undefined;
+  let holdRefresh = false;
+  let heldCalls = 0;
+  const taskRev = (loupistId: string, revision: number): ScheduledTaskListItem => ({
+    kind: "learning", id: "daily", preset: "asset-daily", loupist_id: loupistId, revision, title: "Track daily", prompt: "",
+    schedule: { kind: "daily", hour: 7, minute: 0, timezone: "UTC" }, target: { kind: "new_chat" }, session_thread_id: null,
+    model_profile_id: "", thinking_level: "", run_options: {}, use_memory: true, update_memory: false,
+    status: "active", next_run_at_ms: null, last_run_at_ms: null, created_at_ms: 0, updated_at_ms: 0, last_error: null,
+    awaiting_confirmation: false, latest_run: null, subjects: [{ asset: asset.asset.assetId }],
+  });
+  const { bridge, loupist, user } = await fixture(asset, { configure: (bridge, loupist) => {
+    vi.spyOn(bridge, "scheduledTasksList").mockImplementation(() => {
+      if (!holdRefresh) return Promise.resolve([taskRev(loupist.id, 4)]);
+      heldCalls += 1;
+      return new Promise((resolve) => { resolvePendingRefresh = resolve; });
+    });
+  } });
+  const coordinated = vi.spyOn(bridge, "assetUnfollowWithTrackDaily")
+    .mockResolvedValueOnce({ unfollowed: false, taskPaused: false, issue: "task_changed" });
+  const page = await opened("NVIDIA CORP");
+  const stopBtn = await within(page).findByRole("button", { name: "Stop following NVIDIA CORP" });
+  await waitFor(() => expect(stopBtn).toBeEnabled());
+  await user.click(stopBtn);
+  const dialog = await screen.findByRole("dialog", { name: "Stop following NVIDIA CORP?" });
+
+  // Trigger an asset refresh while the confirm dialog is open (which starts a deferred tasks reload).
+  holdRefresh = true;
+  act(() => bridge.assets.changed());
+  await waitFor(() => expect(heldCalls).toBeGreaterThanOrEqual(1));
+
+  // Even while tasks refresh is pending (tasks === null), confirming submits the captured revision 4!
+  await user.click(within(dialog).getByRole("button", { name: "Stop following" }));
+  await waitFor(() => expect(coordinated).toHaveBeenCalledExactlyOnceWith({
+    loupistId: loupist.id,
+    assetId: asset.asset.assetId,
+    pause: { taskId: "daily", expectedRevision: 4 },
+  }));
+  // Resolve the deferred refresh with newer revision 5; host already received captured revision 4.
+  await act(async () => { resolvePendingRefresh?.([taskRev(loupist.id, 5)]); });
+  expect(await within(page).findByRole("alert")).toHaveTextContent("Daily learning for NVIDIA CORP changed. Check again before unfollowing.");
+});
+
+it("opens owner-scoped saved source for a dataset-backed calculation upstream and explicit unavailable state for legacy calculations via keyboard (Finding 7)", async () => {
+  const asset = nvidiaFixture();
+  asset.page = {
+    ...(asset.page ?? {}),
+    history: [{
+      moveId: "m-legacy-and-dataset",
+      assetId: asset.asset.assetId,
+      from: "holding",
+      to: "weakening",
+      factDate: "2026-11-20",
+      reason: "Margin and historical check",
+      actor: "loupist",
+      atMs: 1_700_000_000_000,
+      undone: false,
+      evidence: [
+        {
+          tool: "calculate",
+          title: "Legacy margin note",
+          date: "2026-10-01",
+        },
+        {
+          tool: "calculate",
+          title: "Dataset margin calc",
+          date: "2026-11-20",
+          calculation: {
+            evidenceId: "ev_calc_2",
+            contentSha256: "calc-sha",
+            operation: "ratio",
+            formulas: ["gp / rev = 0.70"],
+            inputs: { gp: 70, rev: 100 },
+            upstream: [{
+              evidenceId: "ev_ds_1",
+              contentSha256: "digest-ds-1",
+              title: "Saved Q3 Dataset",
+              url: null,
+              provider: "sec",
+              dataset: { dataset_id: "src-dataset-q3", revision: 2, digest: "digest-ds-1" },
+            }],
+          },
+        },
+      ],
+    }],
+  };
+  const { handlers, user } = await fixture(asset, { configure: (bridge, loupist) => {
+    const realCatalog = bridge.knowledgeCatalog.bind(bridge);
+    vi.spyOn(bridge, "knowledgeCatalog").mockImplementation(async req => {
+      const cat = await realCatalog(req);
+      return {
+        ...cat,
+        loupistId: loupist.id,
+        sources: [
+          ...cat.sources,
+          {
+            recordId: "src-dataset-q3",
+            kind: "source",
+            title: "Saved Q3 Dataset",
+            revisionId: "rev-2",
+            revisionDigest: "digest-ds-1",
+            readOnly: false,
+            indexingState: "snapshot_only",
+            objects: [{ id: "ev_ds_1", title: "Saved Q3 Dataset" }],
+          },
+        ],
+      };
+    });
+  } });
+  const page = await opened("NVIDIA CORP");
+
+  // 1) Legacy calculation citation activated by keyboard shows explicit unavailable notice.
+  const legacyChip = await within(page).findByRole("button", { name: /Legacy margin note/u });
+  legacyChip.focus();
+  await user.keyboard("{Enter}");
+  const legacyDialog = await screen.findByTestId("asset-calculation-dialog");
+  expect(legacyDialog).toHaveTextContent("Legacy margin note");
+  expect(legacyDialog.querySelector("[data-calculation-unavailable]")).toHaveTextContent("Details for this historical source are no longer saved.");
+  await user.keyboard("{Escape}");
+  await waitFor(() => expect(screen.queryByTestId("asset-calculation-dialog")).toBeNull());
+
+  // 2) Dataset-backed calculation citation activated by keyboard wires to owner-scoped source reader.
+  const calcChip = await within(page).findByRole("button", { name: /Dataset margin calc/u });
+  calcChip.focus();
+  await user.keyboard("{Enter}");
+  const calcDialog = await screen.findByTestId("asset-calculation-dialog");
+  const openSaved = await within(calcDialog).findByRole("button", { name: "Open saved source" });
+  openSaved.focus();
+  await user.keyboard("{Enter}");
+  expect(handlers.onOpenSource).toHaveBeenCalledExactlyOnceWith("src-dataset-q3");
+});
+
+it("opens a retained calculation snapshot dialog when activating a calculation citation with no public URL (P1-07)", async () => {
+  const asset = nvidiaFixture();
+  asset.page = {
+    ...(asset.page ?? {}),
+    history: [{
+      moveId: "m-calc",
+      assetId: asset.asset.assetId,
+      from: "holding",
+      to: "weakening",
+      factDate: "2026-11-20",
+      reason: "Gross margin compressed below threshold",
+      actor: "loupist",
+      atMs: 1_700_000_000_000,
+      undone: false,
+      evidence: [{
+        tool: "calculate",
+        title: "Gross margin calculation",
+        date: "2026-11-20",
+        calculation: {
+          evidenceId: "ev_calc_1",
+          contentSha256: "abc123",
+          operation: "ratio",
+          formulas: ["gross_profit / revenue = 0.684"],
+          inputs: { gross_profit: 68.4, revenue: 100 },
+          upstream: [{
+            evidenceId: "ev_src_1",
+            contentSha256: "def456",
+            title: "Q3 10-Q Income Statement",
+            url: null,
+            provider: "sec",
+            dataset: { dataset_id: "sec_10q_q3", revision: 2, digest: "sha256:999" },
+          }],
+        },
+      }],
+    }],
+  };
+  const { user } = await fixture(asset);
+  const page = await opened("NVIDIA CORP");
+  const chip = await within(page).findByRole("button", { name: /Gross margin calculation/u });
+  await user.click(chip);
+  const dialog = await screen.findByTestId("asset-calculation-dialog");
+  expect(dialog).toHaveTextContent("Gross margin calculation");
+  expect(dialog).toHaveTextContent("gross_profit / revenue = 0.684");
+  expect(dialog).toHaveTextContent("68.4");
+  expect(dialog).toHaveTextContent("Q3 10-Q Income Statement");
+  expect(dialog).toHaveTextContent("sec_10q_q3");
 });
 
 it("shows a loading state for price history while that read is still open", async () => {

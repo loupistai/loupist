@@ -31,20 +31,40 @@ export function Onboarding({ bridge, catalog, onCatalogChange, onCreate, onCompl
   const [step, setStep] = useState(1);
   const [connected, setConnected] = useState<string | null>(null);
   const [waiting, setWaiting] = useState(false);
-  const existing = hasLoupist ? loupist : null;
+  const [createdLoupistId, setCreatedLoupistId] = useState<string | null>(null);
+  const [failedStarters, setFailedStarters] = useState<string[]>([]);
+  const [frozenSteps, setFrozenSteps] = useState<number[] | null>(null);
+  const existing = hasLoupist && !createdLoupistId ? loupist : null;
   const [draft, setDraft] = useState<LoupistDraft>(() => existing ? existingDraft(existing) : templateDraft("portfolio"));
   const finishing = useRef(false);
   const [saving, setSaving] = useState(false);
   const [renameError, setRenameError] = useState<string | null>(null);
   const alreadyConnected = hasAiAccount(catalog);
+  const visitedConnect = useRef(false);
+  if (step === 2) visitedConnect.current = true;
+  const includeConnect = !alreadyConnected || visitedConnect.current;
+  const computedSteps = [
+    1,
+    ...(includeConnect ? [2] : []),
+    ...(!hasLoupist ? [3] : []),
+    ...(!hasLoupist || existing ? [4] : []),
+  ];
+  const activeSteps = frozenSteps ?? computedSteps;
+  const stepIndex = Math.max(0, activeSteps.indexOf(step)) + 1;
+  const stepProgress = activeSteps.length > 1
+    ? <p className="onboarding-progress gg-num" data-onboarding-progress>{t("wizard.stepOf", { current: stepIndex, total: activeSteps.length })}</p>
+    : null;
   const next = () => {
     if (!hasLoupist) setStep(3);
     else if (existing) { setDraft(existingDraft(existing)); setStep(4); }
     else void finish();
   };
-  const back = (to: number) => <Button type="button" variant="ghost" size="sm" className="onboarding-back" data-onboarding-back disabled={saving || busy} onClick={() => setStep(to)}>
-    <ChevronLeftIcon aria-hidden="true" />{t("wizard.back")}
-  </Button>;
+  const back = (to: number) => <div className="onboarding-step-top">
+    <Button type="button" variant="ghost" size="sm" className="onboarding-back" data-onboarding-back disabled={saving || busy || Boolean(createdLoupistId)} onClick={() => setStep(to)}>
+      <ChevronLeftIcon aria-hidden="true" />{t("wizard.back")}
+    </Button>
+    {stepProgress}
+  </div>;
   /** Renames the existing Loupist when the name or colour changed; false keeps the step open. */
   const rename = async (current: LoupistSummary) => {
     const name = draft.name.trim();
@@ -59,17 +79,55 @@ export function Onboarding({ bridge, catalog, onCatalogChange, onCreate, onCompl
       return false;
     }
   };
+  const followStarters = async (loupistId: string, names: readonly string[]): Promise<string[]> => {
+    const failed: string[] = [];
+    for (const name of names) {
+      try {
+        await bridge.assetFollowName({ loupistId, name });
+      } catch {
+        failed.push(name);
+      }
+    }
+    return failed;
+  };
+  const completeAnyway = async () => {
+    if (busy || finishing.current) return;
+    finishing.current = true;
+    setSaving(true);
+    try {
+      setFailedStarters([]);
+      await onComplete();
+    } finally {
+      finishing.current = false;
+      setSaving(false);
+    }
+  };
   const finish = async () => {
     if (busy || finishing.current) return;
     finishing.current = true;
     setSaving(true);
     try {
+      if (createdLoupistId) {
+        const remaining = await followStarters(createdLoupistId, failedStarters);
+        setFailedStarters(remaining);
+        if (remaining.length > 0) return;
+        await onComplete();
+        return;
+      }
       if (existing && step === 4) { if (!await rename(existing)) return; }
       else if (!hasLoupist) {
+        const snapshotSteps = [...activeSteps];
         const created = await onCreate({ name: draft.name.trim(), focus: draft.focus.trim() || undefined, avatar: draft.avatar, template: draft.template, tone: draft.tone });
         if (!created) return;
-        // The picked starters are followed by name in the new Loupist. One that does not follow now can still be followed from Following; onboarding goes on.
-        for (const name of draft.starters) await bridge.assetFollowName({ loupistId: created, name }).catch(() => undefined);
+        if (draft.starters.length > 0) {
+          const remaining = await followStarters(created, draft.starters);
+          if (remaining.length > 0) {
+            setFrozenSteps(snapshotSteps);
+            setCreatedLoupistId(created);
+            setFailedStarters(remaining);
+            return;
+          }
+        }
       }
       await onComplete();
     } finally {
@@ -89,7 +147,10 @@ export function Onboarding({ bridge, catalog, onCatalogChange, onCreate, onCompl
   return <main ref={root} className="onboarding-window" data-onboarding={step}><div className="onboarding-column">
     {step === 1 ? <section className="onboarding-step" data-step={step}>
       {/* The product name stays in Latin letters in every language. */}
-      <p className="onboarding-wordmark">Loupist</p>
+      <div className="onboarding-step-top">
+        <p className="onboarding-wordmark">Loupist</p>
+        {stepProgress}
+      </div>
       <h1 tabIndex={-1}>{t("wizard.welcomeTitle")}</h1>
       <p className="onboarding-lead">{t("wizard.welcomeLead")}</p>
       <NoticeCard checked={noticeChecked} onChange={setNoticeChecked} />
@@ -102,14 +163,22 @@ export function Onboarding({ bridge, catalog, onCatalogChange, onCreate, onCompl
         <Button type="button" variant="ghost" className="onboarding-skip-button" data-onboarding-skip disabled={waiting || saving || busy} onClick={next}>{t("wizard.skipConnect")}</Button>
         <p>{t("wizard.skipConnectNote")}</p>
       </div>}
-    </section> : step === 3 ? <section className="onboarding-step" data-step={step}>{back(alreadyConnected ? 1 : 2)}<h1 tabIndex={-1}>{t("wizard.createTitle")}</h1><p>{t("wizard.createLead")}</p>
+    </section> : step === 3 ? <section className="onboarding-step" data-step={step}>{back(includeConnect ? 2 : 1)}<h1 tabIndex={-1}>{t("wizard.createTitle")}</h1><p>{t("wizard.createLead")}</p>
       <LoupistTemplateFields draft={draft} onChange={setDraft} busy={saving || busy} idPrefix="onboarding" essentials />
       <Button data-onboarding-next disabled={saving || busy} onClick={() => setStep(4)}>{t("wizard.next")}</Button>
-    </section> : <section className="onboarding-step" data-step={step}>{back(existing ? (alreadyConnected ? 1 : 2) : 3)}<h1 tabIndex={-1}>{t("wizard.nameTitle")}</h1><p>{t("wizard.nameLead")}</p>
-      <LoupistIdentityFields id={existing?.id} name={draft.name} avatar={draft.avatar} focus={draft.focus} busy={saving || busy} idPrefix="onboarding"
+    </section> : <section className="onboarding-step" data-step={step}>{back(existing ? (includeConnect ? 2 : 1) : 3)}<h1 tabIndex={-1}>{t("wizard.nameTitle")}</h1><p>{t("wizard.nameLead")}</p>
+      <LoupistIdentityFields id={existing?.id ?? createdLoupistId ?? undefined} name={draft.name} avatar={draft.avatar} focus={draft.focus} busy={saving || busy || Boolean(createdLoupistId)} idPrefix="onboarding"
         onChange={identity => { setDraft(current => loupistDraftWithIdentity(current, identity)); setRenameError(null); }} />
-      <Button data-onboarding-create disabled={!draft.name.trim() || saving || busy} onClick={() => void finish()}>{t(saving ? (existing ? "wizard.saving" : "wizard.creating") : existing ? "wizard.saveName" : "wizard.create")}</Button>
-      {existing ? null : <p className="onboarding-spending" data-background-reading>{t("wizard.backgroundReading")}</p>}
+      {failedStarters.length > 0 ? <div className="onboarding-starter-recovery">
+        <p className="onboarding-error" role="alert">{t("wizard.starterFollowFailed", { names: failedStarters.join(", ") })}</p>
+        <div className="onboarding-starter-actions">
+          <Button data-onboarding-retry-starters disabled={saving || busy} onClick={() => void finish()}>{t("wizard.retryStarters")}</Button>
+          <Button type="button" variant="outline" data-onboarding-continue-starters disabled={saving || busy} onClick={() => void completeAnyway()}>{t("wizard.continue")}</Button>
+        </div>
+      </div> : <>
+        <Button data-onboarding-create disabled={!draft.name.trim() || saving || busy} onClick={() => void finish()}>{t(saving ? (existing ? "wizard.saving" : "wizard.creating") : existing ? "wizard.saveName" : "wizard.create")}</Button>
+        {existing ? null : <p className="onboarding-spending" data-background-reading>{t("wizard.backgroundReading")}</p>}
+      </>}
     </section>}
     {shownError && <p className="onboarding-error" role="alert">{shownError}</p>}
   </div></main>;

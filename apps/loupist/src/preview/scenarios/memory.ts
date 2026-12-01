@@ -37,6 +37,7 @@ export const memoryScenarios: PreviewScenario[] = [
         if (id === "memory-reset-dialog") {
           await openLoupistSettings();
           await click('[data-loupist-section="learning"] > summary');
+          await click('[data-memory-maintenance] > summary');
           await click("[data-memory-reset]");
         } else {
           await selectPanel("lens");
@@ -84,7 +85,10 @@ export const memoryScenarios: PreviewScenario[] = [
   ...(["chat-used-principle-correction", "chat-save-declined"] as const).map((id): PreviewScenario => ({
     ...base(id, id === "chat-save-declined" ? "A secret was not saved to memory" : "A principle that shaped the answer can be set aside",
       () => select(id === "chat-save-declined" ? ".memory-declined" : ".used-memory"), async () => {
-        if (id === "chat-used-principle-correction") await click("[data-receipt-used]");
+        if (id === "chat-used-principle-correction") {
+          await click(".memory-summary-trigger");
+          await click("[data-receipt-used]");
+        }
         if (hasLayout()) select(id === "chat-save-declined" ? ".memory-declined" : ".used-memory")?.scrollIntoView({ block: "center" });
       }),
     setup: async (bridge) => {
@@ -127,6 +131,9 @@ export const receiptScenarios: PreviewScenario[] = [
       return receipt.querySelectorAll(".chat-receipt-item").length >= 6 ? receipt : null;
     }, async root => {
       await until(() => root.querySelector("article.message.assistant.complete"), "Answer did not load");
+      if (id === "chat-receipt" || id === "chat-learned") {
+        await click(".memory-summary-trigger", root);
+      }
       if (id === "chat-learned") {
         await click('.chat-receipt [data-receipt-learned="sections"]', root);
         await until(() => select(".learned-card .learned-section p"), "Filed pages did not load");

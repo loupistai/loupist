@@ -985,52 +985,35 @@ fn search_with_options(
             .join(format!("{cache_key}.sqlite3"));
         let mut ranked = prepared.rank(Some(&cache_path));
         admit(state, loupist_id)?;
-        let (current, world_payloads, awaiting_world) = with_loupist_knowledge(
-            state,
-            loupist_id,
-            |tx, blobs| {
+        let (current, world_hits, awaiting_world) =
+            with_loupist_knowledge(state, loupist_id, |tx, blobs| {
                 let write = crate::knowledge::KnowledgeWrite::bind(tx, blobs);
                 let current = write.visible_search_revisions(loupist_id)?;
                 let awaiting_world = write.sources_awaiting_world(loupist_id)?;
                 ranked.retain_current(&current);
-                let mut world_payloads = std::collections::BTreeMap::<String, String>::new();
+                let mut objects =
+                    std::collections::BTreeMap::<&str, std::collections::BTreeSet<&str>>::new();
                 for document in ranked
                     .documents
                     .iter()
                     .filter(|document| document.kind == "world")
                 {
-                    if !world_payloads.contains_key(&document.revision_id) {
-                        let payload = tx.query_row(
-                        "SELECT payload_json FROM knowledge_record_revisions WHERE revision_id = ?1",
-                        [&document.revision_id], |row| row.get(0),
-                    )?;
-                        world_payloads.insert(document.revision_id.clone(), payload);
-                    }
+                    objects
+                        .entry(document.revision_id.as_str())
+                        .or_default()
+                        .insert(document.object_id.as_str());
                 }
-                Ok((current, world_payloads, awaiting_world))
-            },
-        )?;
+                // Each hit's claim of its World revision, and its ending.
+                let mut world_hits = std::collections::BTreeMap::new();
+                for (revision_id, object_ids) in objects {
+                    world_hits.insert(
+                        revision_id.to_owned(),
+                        crate::knowledge::world_changes::hit_claims(tx, revision_id, &object_ids)?,
+                    );
+                }
+                Ok((current, world_hits, awaiting_world))
+            })?;
         ranked.prune_cache(&current);
-        let mut world_claims = std::collections::BTreeMap::new();
-        let mut world_ends = std::collections::BTreeMap::new();
-        for (revision_id, payload) in world_payloads {
-            let body: crate::knowledge::WorldSnapshotBody = serde_json::from_str(&payload)
-                .map_err(|error| CommandError::internal(error.to_string()))?;
-            let mut ends = std::collections::BTreeMap::new();
-            for claim in &body.claims {
-                if let Some(mark) = crate::knowledge::world_changes::ended_mark(claim) {
-                    ends.insert(claim.id.clone(), mark);
-                }
-            }
-            world_ends.insert(revision_id.clone(), ends);
-            world_claims.insert(
-                revision_id,
-                body.claims
-                    .into_iter()
-                    .map(|claim| claim.id)
-                    .collect::<std::collections::BTreeSet<_>>(),
-            );
-        }
         for document in ranked.documents {
             let mut hit = serde_json::json!({
                 "scope": document.kind,
@@ -1045,10 +1028,10 @@ fn search_with_options(
                 "matched_terms": document.matched_terms,
                 "retrieval": document.retrieval,
             });
-            if let Some(mark) = world_ends
+            let hit_claim = world_hits
                 .get(&document.revision_id)
-                .and_then(|ends| ends.get(&document.object_id))
-            {
+                .and_then(|claims| claims.get(&document.object_id));
+            if let Some(mark) = hit_claim.and_then(Option::as_ref) {
                 hit["ended"] = serde_json::json!(true);
                 hit["end"] = mark["end"].clone();
             }
@@ -1060,10 +1043,7 @@ fn search_with_options(
             // Claim identifiers are open tokens, not a reliable type prefix.
             // Bind the discovered object to this exact canonical revision so
             // following its read hint cannot land on an unrelated browse page.
-            if world_claims
-                .get(&document.revision_id)
-                .is_some_and(|claims| claims.contains(&document.object_id))
-            {
+            if hit_claim.is_some() {
                 hit["readArgs"] = serde_json::json!({
                     "scope": "world",
                     "recordId": document.record_id,

@@ -93,10 +93,9 @@ export function ScheduleTaskControls({ bridge, task, title, running, onChanged, 
           const notify = value as "now" | "digest" | "off";
           void act("delivery", () => bridge.scheduledTaskSetDelivery({ loupistId: task.loupist_id, taskId: task.id, expectedRevision: task.revision, notify }), t("schedule.statusFailed")).then(ok => { if (ok) onChanged(); });
         }}>
-        <SelectItem value="" disabled>{t("schedule.notifyInherited")}</SelectItem>
-        <SelectItem value="now">{t("schedule.notifyNow")}</SelectItem>
-        <SelectItem value="digest">{t("schedule.notifyDigest")}</SelectItem>
-        <SelectItem value="off">{t("schedule.notifyOff")}</SelectItem>
+        <SelectItem value="now" description={t("schedule.notifyNowDetail")}>{t("schedule.notifyNow")}</SelectItem>
+        <SelectItem value="digest" description={t("schedule.notifyDigestDetail")}>{t("schedule.notifyDigest")}</SelectItem>
+        <SelectItem value="off" description={t("schedule.notifyOffDetail")}>{t("schedule.notifyOff")}</SelectItem>
       </SelectField></dd></div>
     </dl>}
     {error && !confirming ? <p className="inline-error" role="alert">{error}</p> : null}

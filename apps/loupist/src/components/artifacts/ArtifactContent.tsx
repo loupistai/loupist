@@ -2,13 +2,14 @@ import { useCopyFeedback } from "../../hooks/useCopyFeedback";
 import { formatDateTime } from "@/i18n/format";
 import { ChartBoundary } from "./ChartBoundary";
 import i18n, { useTranslation } from "@/i18n";
-import { lazy, Suspense, useEffect, useId, useState, type KeyboardEvent, type ReactNode } from "react";
+import { lazy, Suspense, useEffect, useId, useMemo, useState, type KeyboardEvent, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { CheckIcon, ClipboardIcon, MessageCircleIcon } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Spinner } from "@/components/ui/spinner";
 import { SafeMessageResponse } from "@/components/chat/SafeMessageResponse";
-import type { ChatArtifactRef, ChatArtifactView } from "../../types";
+import { TurnProvider } from "@/components/chat/TurnProvider";
+import type { ChatArtifactRef, ChatArtifactView, ChatEvidenceRef, ChatMessage } from "../../types";
 import { CHART_SCHEMA, GRID_SCHEMA } from "../../contracts/chat";
 import { ArtifactData } from "./ArtifactData";
 import { ConflictCard, GridCard } from "@/components/chat/GridCard";
@@ -30,6 +31,8 @@ type Props = {
   onExport?: (request: { suggestedName: string; bytes: number[]; kind: "csv" | "md" | "png" }) => Promise<string | null>;
   /** The Loupist the shown work belongs to: a grid's rows open its asset pages outside a chat. */
   loupistId?: string;
+  /** The chat message that published this revision, used to supplement citation evidence/memory context. */
+  sourceMessage?: ChatMessage;
   /** The panel status row's slot: the view switch and actions join that row instead of adding one (chat design change 24). */
   toolbarTarget?: HTMLElement | null;
 };
@@ -63,6 +66,7 @@ export function ArtifactContent({
   onExport,
   toolbarTarget,
   loupistId,
+  sourceMessage,
 }: Props) {
   useTranslation("chat");
   const [mode, setMode] = useState<"preview" | "source" | "data">("preview");
@@ -72,6 +76,42 @@ export function ArtifactContent({
   const viewId = useId();
   // The drawn chart leaves its snapshot here for "Save as PNG…".
   const [snapshot] = useState<ChartSnapshotSlot>(() => ({ current: null }));
+  // Provide TurnContext for Markdown documents so #evidence-<id> citations render as interactive chips.
+  // Preserve sourceMessage's original 1-based evidence order (e.g. [A, B] keeps B at index 2 even
+  // when view.evidence_refs retains only [B]), replacing matching entries with view.evidence_refs
+  // and appending any extra artifact-only evidence refs afterward.
+  const markdownTurnMessage = useMemo<ChatMessage | null>(() => {
+    if (view.revision.payload.kind !== "markdown") return null;
+    const viewRefs = view.evidence_refs ?? [];
+    const viewById = new Map(viewRefs.map((ref) => [ref.id, ref]));
+    const merged: ChatEvidenceRef[] = [];
+    const seen = new Set<string>();
+    for (const ref of sourceMessage?.evidence_refs ?? []) {
+      if (!seen.has(ref.id)) {
+        seen.add(ref.id);
+        merged.push(viewById.get(ref.id) ?? ref);
+      }
+    }
+    for (const ref of viewRefs) {
+      if (!seen.has(ref.id)) {
+        seen.add(ref.id);
+        merged.push(ref);
+      }
+    }
+    if (sourceMessage) {
+      const sameRefs = merged.length === (sourceMessage.evidence_refs?.length ?? 0)
+        && merged.every((ref, index) => ref === sourceMessage.evidence_refs?.[index]);
+      return sameRefs ? sourceMessage : { ...sourceMessage, evidence_refs: merged };
+    }
+    return {
+      id: view.revision.source_message_id || `artifact:${view.artifact.id}:${view.revision.revision}`,
+      role: "assistant",
+      status: "complete",
+      created_at: new Date(view.revision.created_at_ms).toISOString(),
+      content: view.revision.payload.markdown,
+      evidence_refs: merged,
+    };
+  }, [sourceMessage, view]);
 
   useEffect(() => {
     setMode("preview");
@@ -164,13 +204,15 @@ export function ArtifactContent({
             <code>{view.revision.payload.markdown}</code>
           </pre>
         ) : view.revision.payload.kind === "markdown" ? (
-          <article className="artifact-markdown">
-            <SafeMessageResponse
-              text={view.revision.payload.markdown}
-              isAnimating={false}
-              workspacePath={workspacePath}
-            />
-          </article>
+          <TurnProvider message={markdownTurnMessage!} loupistId={loupistId ?? ""} inlineSteps={false}>
+            <article className="artifact-markdown">
+              <SafeMessageResponse
+                text={view.revision.payload.markdown}
+                isAnimating={false}
+                workspacePath={workspacePath}
+              />
+            </article>
+          </TurnProvider>
         ) : view.chart_dataset ? (
           <ChartBoundary fallback={<div className="artifact-panel-state" role="alert">{t("artifactContent.chartDataIsUnavailable")}</div>}><Suspense
             fallback={

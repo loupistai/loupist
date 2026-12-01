@@ -55,6 +55,14 @@ describe("ChangePill", () => {
     const { container } = render(<ChangePill percent={0.00004} change={0.05} currency="USD" />);
     expect(container.querySelector(".market-change")).toHaveAttribute("data-direction", "up");
   });
+
+  it("renders amount-only without NaN when previous price was zero (percent is null)", () => {
+    const { container } = render(<ChangePill percent={null} change={1.25} currency="USD" />);
+    const pill = container.querySelector(".market-change")!;
+    expect(pill).toHaveAttribute("data-direction", "up");
+    expect(pill).toHaveTextContent("Up 1.25");
+    expect(pill.textContent).not.toMatch(/%|NaN/u);
+  });
 });
 
 describe("Sparkline", () => {
@@ -83,6 +91,24 @@ describe("Sparkline", () => {
     expect(screen.getByRole("img")).toHaveAttribute("data-direction", "flat");
     rerender(<Sparkline closes={[5, Number.NaN]} />);
     expect(container.querySelector("svg")).toBeNull();
+  });
+
+  it.each(["green-up", "red-up"] as const)("uses amount direction for 0->12 and absolute denominator for -10->-5 under %s (Finding 6)", (priceColors) => {
+    document.documentElement.dataset.priceColors = priceColors;
+    try {
+      const { rerender } = render(<Sparkline closes={[0, 12]} currency="USD" />);
+      const zeroImg = screen.getByRole("img");
+      expect(zeroImg).toHaveAttribute("data-direction", "up");
+      expect(zeroImg.getAttribute("aria-label")).toContain("up $12.00");
+      expect(zeroImg.getAttribute("aria-label")).not.toContain("unchanged");
+
+      rerender(<Sparkline closes={[-10, -5]} currency="USD" />);
+      const negImg = screen.getByRole("img");
+      expect(negImg).toHaveAttribute("data-direction", "up");
+      expect(negImg.getAttribute("aria-label")).toContain("up 50.0%");
+    } finally {
+      delete document.documentElement.dataset.priceColors;
+    }
   });
 });
 

@@ -1132,6 +1132,7 @@ mod tests {
 
     #[test]
     fn a_declined_claim_consumes_once_and_restart_settles_the_next_card() {
+        use crate::domain::{TriggerDeliveryReason, TriggerDeliveryState};
         use crate::scheduled_tasks::types::RunStatus;
         let root = tempfile::tempdir().unwrap();
         let state = AppState::for_persistent_test(root.path().join("app"));
@@ -1181,7 +1182,16 @@ mod tests {
         assert_eq!(home_after_first.messages.len(), 1);
         let denied = home_after_first.messages[0].delivery.as_ref().unwrap();
         assert_ne!(denied.status, RunStatus::Running);
-        assert!(denied.trigger.as_ref().unwrap().reason.is_some());
+        let denied_check = denied.trigger.as_ref().unwrap();
+        assert_eq!(
+            denied_check.state,
+            Some(TriggerDeliveryState::NoExplanation)
+        );
+        assert_eq!(
+            denied_check.reason_code,
+            Some(TriggerDeliveryReason::StartFailed)
+        );
+        assert_eq!(denied_check.has_explanation_run, Some(false));
 
         let (second, next_due) = evaluate_met(&state, saved, "Moved 9%");
         let (claim, ()) = state
@@ -1217,7 +1227,10 @@ mod tests {
         let delivery = recovered.messages[1].delivery.as_ref().unwrap();
         assert_eq!(delivery.run_id, claim.run.run_id);
         assert_eq!(delivery.status, RunStatus::Interrupted);
-        assert!(delivery.trigger.as_ref().unwrap().reason.is_some());
+        let check = delivery.trigger.as_ref().unwrap();
+        assert_eq!(check.state, Some(TriggerDeliveryState::Failed));
+        assert_eq!(check.reason_code, Some(TriggerDeliveryReason::Unfinished));
+        assert_eq!(check.has_explanation_run, Some(true));
         assert!(state
             .store
             .scheduled_trigger_consume(&second, next_due, false, |_| Ok(()))

@@ -37,9 +37,9 @@ import type {
 import { cn } from "@/lib/utils";
 import { ChatModelMenu } from "./ChatModelMenu";
 import { ComposerChipTray, ComposerInlineReferenceControls } from "./ComposerChipTray";
-import { DeepResearchChip, DeepResearchTogglePill } from "./DeepResearchControls";
+import { DeepResearchChip } from "./DeepResearchControls";
 import {
-  DEEP_RESEARCH_SKILL_ID, deepResearchAvailability, deepResearchChip, deepResearchMinutes, deepResearchRequest, isDeepResearchChip, selectsDeepResearch,
+  DEEP_RESEARCH_SKILL_ID, deepResearchAvailability, deepResearchChip, deepResearchMentionSpans, deepResearchMinutes, deepResearchRequest, isDeepResearchChip,
   type DeepResearchMinutes, type DeepResearchRequest,
 } from "./deepResearch";
 import { useComposerInlineReferences, type InlineComposerItem } from "./useComposerInlineReferences";
@@ -59,6 +59,7 @@ import {
   type ReadClipboardImage,
 } from "./ComposerAttachments";
 import { ComposerAddMenu, ComposerRunExtras, ComposerTile } from "./ComposerControls";
+import { hasSteeringBlocker } from "./steerability";
 import { useComposerAssist } from "./useComposerAssist";
 
 export type { EvidenceSourceOption, IncomingFiles, MapScreenshot };
@@ -126,8 +127,6 @@ type Props = {
   layerOpen?: boolean;
   /** False while the Loupist's Skill catalog is still loading; avoids clearing a saved Deep research chip prematurely. */
   skillsLoaded?: boolean;
-  /** Empty non-home Research session: offer a quiet Deep research toggle pill in the composer mode row. */
-  showDeepToggle?: boolean;
   /** Configuration error that blocks submitting a message even if a model profile is selected. */
   blockedSendReason?: string;
 };
@@ -211,7 +210,6 @@ export function ChatComposer({
   layerOpen = false,
   deepResearchDefaultMinutes,
   skillsLoaded = true,
-  showDeepToggle = false,
   blockedSendReason,
 }: Props) {
   useTranslation("chat");
@@ -230,8 +228,6 @@ export function ChatComposer({
   const defaultDeepMinutes = deepResearchMinutes(deepResearchDefaultMinutes);
   // The chip's limit lives in draft.chips so it survives session switches, async config load and post-send resets.
   const deepMinutes = deepChip?.minutes !== undefined ? deepResearchMinutes(deepChip.minutes) : defaultDeepMinutes;
-  // Deep research, like files and references, makes Send queue the message rather than guide the reply.
-  const hasAttachedContext = attachmentCount > 0 || knowledgePins.length > 0 || Boolean(selectedArtifact) || Boolean(asOf) || Boolean(deepChip) || selectsDeepResearch(prompt);
   const ownedChipsRef = useRef(ownedChips);
   ownedChipsRef.current = ownedChips;
   const onChipsChangeRef = useRef(onChipsChange);
@@ -241,10 +237,6 @@ export function ChatComposer({
     setOwnedChips(next);
     onChipsChangeRef.current?.(next);
   }, []);
-  const setDeepMinutes = (minutes: DeepResearchMinutes) => {
-    if (!deepChip) return;
-    updateChips(ownedChipsRef.current.map((existing) => (isDeepResearchChip(existing) ? { ...existing, minutes } : existing)));
-  };
   useEffect(() => {
     if (!skillsLoaded || deepSkillEnabled || !deepChip) return;
     updateChips(ownedChipsRef.current.filter((existing) => !isDeepResearchChip(existing)));
@@ -263,6 +255,20 @@ export function ChatComposer({
     onRemove: () => onClearSelectedArtifact?.(), onRestore: () => onSelectArtifact?.(artifact) });
   const inlineItems = [...ownedChips.filter(chip => chip.kind !== "skill").map(chipItem), ...knowledgePins.map(pinItem), ...(selectedArtifact ? [artifactItem(selectedArtifact)] : [])];
   const inline = useComposerInlineReferences({ prompt, onPromptChange, items: inlineItems, draft: attachmentDraft, textarea: textareaRef });
+  const deepMentionSpans = useMemo(
+    () => (deepSkillEnabled ? deepResearchMentionSpans(prompt, inline.references) : []),
+    [deepSkillEnabled, prompt, inline.references],
+  );
+  const typedDeepMention = deepMentionSpans.length > 0;
+  const deepActive = deepSkillEnabled && (Boolean(deepChip) || typedDeepMention);
+  // Deep research, like files and references, makes Send queue the message rather than guide the reply.
+  const hasAttachedContext = hasSteeringBlocker({
+    hasFiles: attachmentCount > 0,
+    hasPins: knowledgePins.length > 0,
+    hasSelectedArtifact: Boolean(selectedArtifact),
+    hasAsOf: Boolean(asOf),
+    hasDeepResearch: Boolean(deepChip) || typedDeepMention,
+  });
 
   const steering = useRef(false);
   const mountedRef = useRef(true);
@@ -317,10 +323,46 @@ export function ChatComposer({
     updateChips([...ownedChips.filter((existing) => existing.key !== chip.key), chip]);
   };
 
-  /** The + menu's and the Skill list's "Deep research": the chip, at Chat defaults' limit unless it is already there. */
+  /** The + menu's, bottom toolbar's, and Skill list's "Deep research": the chip, at Chat defaults' limit unless it is already there. */
   const selectDeepResearch = () => {
     if (!deepSkillEnabled || !deepAvailability.available) return;
     addChip(deepResearchChip(deepChip?.minutes));
+  };
+
+  const setDeepMinutes = (minutes: DeepResearchMinutes) => {
+    if (deepChip) {
+      updateChips(ownedChipsRef.current.map((existing) => (isDeepResearchChip(existing) ? { ...existing, minutes } : existing)));
+      return;
+    }
+    if (typedDeepMention) addChip(deepResearchChip(minutes));
+  };
+
+  const keepComposerFocus = () => {
+    textareaRef.current?.focus();
+  };
+
+  const removeDeepResearch = () => {
+    const removedDeepChip = ownedChipsRef.current.find(isDeepResearchChip);
+    const clearDeepChip = () => {
+      if (ownedChipsRef.current.some(isDeepResearchChip)) {
+        updateChips(ownedChipsRef.current.filter((existing) => !isDeepResearchChip(existing)));
+      }
+    };
+    const restoreDeepChip = () => {
+      if (!removedDeepChip) return;
+      updateChips([...ownedChipsRef.current.filter((existing) => !isDeepResearchChip(existing)), removedDeepChip]);
+    };
+    clearDeepChip();
+    if (deepMentionSpans.length) {
+      inline.removeSpans(deepMentionSpans, {
+        collapseSpace: true,
+        focus: true,
+        onUndo: removedDeepChip ? restoreDeepChip : undefined,
+        onRedo: removedDeepChip ? clearDeepChip : undefined,
+      });
+    } else {
+      keepComposerFocus();
+    }
   };
 
   const assist = useComposerAssist({
@@ -348,10 +390,6 @@ export function ChatComposer({
     if (!isComposing && value.slice(0, selectionStart).endsWith(" ") && assist.applyTypedAsOf(value, selectionStart)) return;
     inline.edit(value);
     if (!isComposing) assist.syncTrigger(event.target);
-  };
-
-  const keepComposerFocus = () => {
-    textareaRef.current?.focus();
   };
 
   const preserveComposerFocus = (
@@ -437,7 +475,7 @@ export function ChatComposer({
     // Enter queues. ⌘Enter / Ctrl+Enter guides the reply in progress. Shift+Enter stays a new line.
     if (isRunning && event.key === "Enter" && !event.shiftKey) {
       event.preventDefault();
-      if (!isSaving && (event.metaKey || event.ctrlKey)) steerCurrent();
+      if (canSteer && !(event.metaKey || event.ctrlKey)) steerCurrent();
       else queueFollowUp();
     }
   };
@@ -548,9 +586,12 @@ export function ChatComposer({
           return sent;
         }}
       >
-        <ComposerAttachmentTray onFilesChange={onFilesChange} />
+        {/* Non-visual helpers stay before Band 0 so hidden anchors never sit between Band 0 and .composer-body. */}
         <ComposerIncomingFiles request={incomingFiles} onTaken={onIncomingFilesTaken} />
         <ComposerDropOverlay />
+
+        {/* Band 0: optional top context strip (0px when empty). */}
+        <ComposerAttachmentTray onFilesChange={onFilesChange} />
         {/* Waiting is said here. Once accepted, the Guiding row the conversation log adds says it,
             so the accepted note is a new element that only shows. */}
         {guidance ? (
@@ -558,19 +599,20 @@ export function ChatComposer({
             {t(guidance.phase === "pending" ? "chatComposer.guidancePending" : "chatComposer.guidanceAdmitted", { text: guidance.text })}
           </p>
         ) : null}
-        {/* One row, in reading and tab order: +, the message, the model label, then Send or Stop. */}
-        <PromptInputFooter className="composer-footer">
-          <ComposerAddMenu
-            privateChat={privateChat}
-            onPrivateChatChange={onPrivateChatChange}
-            onAttachmentError={setAttachmentError}
-            mapScreenshot={mapScreenshot}
-            readClipboardImage={readClipboardImage}
-            evidenceSources={evidenceSources}
-            onAddKnowledgePin={onAddKnowledgePin}
-            deepResearch={deepSkillEnabled ? { availability: deepAvailability, onSelect: selectDeepResearch } : undefined}
-          />
-        <PromptInputBody>
+        {privateChat ? <div className="composer-private-status"><span className="composer-private-chip">
+          <EyeOffIcon aria-hidden="true" /><span>{t("chatComposer.privateChip")}</span>
+          <button type="button" aria-label={t("chatComposer.privateOff")} onClick={() => { onPrivateChatChange(false); keepComposerFocus(); }}><XIcon aria-hidden="true" /></button>
+        </span><p className="composer-private-note">{t("chatComposer.privateStatus")}</p></div> : null}
+        <ComposerChipTray
+          chips={ownedChips.filter(chip => chip.kind === "skill" && !isDeepResearchChip(chip))}
+          asOf={asOf}
+          onRemoveChip={(chip) => { updateChips(ownedChips.filter((existing) => existing.key !== chip.key)); keepComposerFocus(); }}
+          onEditAsOf={() => assist.openDatePanel(asOf)}
+          onRemoveAsOf={() => { onAsOfChange?.(undefined); textareaRef.current?.focus(); }}
+        />
+
+        {/* Row 1: full-width auto-growing textarea, plus inline reference controls and run help. */}
+        <PromptInputBody className="composer-body">
           <div
             className={cn("composer-prompt", isComposing && "is-composing")}
             onCompositionStart={() => setIsComposing(true)}
@@ -608,7 +650,47 @@ export function ChatComposer({
               }}
             />
           </div>
+          <ComposerInlineReferenceControls items={inlineItems} onRemove={(key) => { inline.remove(key); keepComposerFocus(); }} />
+          {showRunHelp ? (
+            <p id={runHelpId} className="composer-run-help">
+              {isSaving ? (
+                <><kbd>{shortcutFor("send").replace("Enter", "↵")}</kbd><span>{t("chatComposer.queueShort")}</span></>
+              ) : hasAttachedContext ? (
+                <><kbd>{shortcutFor("send").replace("Enter", "↵")}</kbd><span>{t("chatComposer.queueShort")}</span><span className="composer-run-help-sep" aria-hidden="true">·</span><span>{t("chatComposer.queueOnlyWithContext")}</span></>
+              ) : (
+                <>
+                  <kbd>{shortcutFor("send").replace("Enter", "↵")}</kbd>
+                  <span>{t("chatComposer.steerShort")}</span>
+                  <span className="composer-run-help-sep" aria-hidden="true">·</span>
+                  <kbd>{shortcutFor("guide").replace("Enter", "↵")}</kbd>
+                  <span>{t("chatComposer.queueShort")}</span>
+                </>
+              )}
+            </p>
+          ) : null}
         </PromptInputBody>
+
+        {/* Row 2: unified bottom toolbar (+, Deep research launcher/chip, model picker, run actions). */}
+        <PromptInputFooter className="composer-footer">
+          <div className="composer-toolbar-start">
+            <ComposerAddMenu
+              privateChat={privateChat}
+              onPrivateChatChange={onPrivateChatChange}
+              onAttachmentError={setAttachmentError}
+              mapScreenshot={mapScreenshot}
+              readClipboardImage={readClipboardImage}
+              evidenceSources={evidenceSources}
+              onAddKnowledgePin={onAddKnowledgePin}
+              deepResearch={deepSkillEnabled ? { availability: deepAvailability, onSelect: selectDeepResearch } : undefined}
+            />
+            {deepActive ? (
+              <DeepResearchChip
+                minutes={deepMinutes}
+                onMinutesChange={setDeepMinutes}
+                onRemove={removeDeepResearch}
+              />
+            ) : null}
+          </div>
           <PromptInputTools className="composer-tools">
           {/* Without an AI account the connect action takes the send slot. */}
           {accountConnected ? <ChatModelMenu
@@ -660,28 +742,6 @@ export function ChatComposer({
           )}
           </PromptInputTools>
         </PromptInputFooter>
-        {/* What applies to this message (private chat, Skill modes, the as-of date) sits under the row.
-            Private chat says in visible text, under its chip, what it keeps and what still leaves the Mac. */}
-        {privateChat ? <div className="composer-private-status"><span className="composer-private-chip">
-          <EyeOffIcon aria-hidden="true" /><span>{t("chatComposer.privateChip")}</span>
-          <button type="button" aria-label={t("chatComposer.privateOff")} onClick={() => { onPrivateChatChange(false); keepComposerFocus(); }}><XIcon aria-hidden="true" /></button>
-        </span><p className="composer-private-note">{t("chatComposer.privateStatus")}</p></div> : null}
-        <ComposerChipTray
-          chips={ownedChips.filter(chip => chip.kind === "skill" && !isDeepResearchChip(chip))}
-          lead={deepChip ? <DeepResearchChip minutes={deepMinutes} onMinutesChange={setDeepMinutes}
-            onRemove={() => { updateChips(ownedChipsRef.current.filter((existing) => !isDeepResearchChip(existing))); keepComposerFocus(); }} />
-            : showDeepToggle && deepSkillEnabled ? <DeepResearchTogglePill availability={deepAvailability} onSelect={() => { selectDeepResearch(); keepComposerFocus(); }} /> : null}
-          asOf={asOf}
-          onRemoveChip={(chip) => { updateChips(ownedChips.filter((existing) => existing.key !== chip.key)); keepComposerFocus(); }}
-          onEditAsOf={() => assist.openDatePanel(asOf)}
-          onRemoveAsOf={() => { onAsOfChange?.(undefined); textareaRef.current?.focus(); }}
-        />
-        <ComposerInlineReferenceControls items={inlineItems} onRemove={(key) => { inline.remove(key); keepComposerFocus(); }} />
-        {showRunHelp ? <p id={runHelpId} className="composer-run-help">{isSaving
-          ? t("memorySaving.queueHelp", { send: shortcutFor("send"), newline: shortcutFor("newLine") })
-          : hasAttachedContext
-          ? t("chatComposer.useSendNextToIncludeAttachedFilesOrReferences")
-          : t("chatComposer.runHelp", { send: shortcutFor("send"), guide: shortcutFor("guide"), newline: shortcutFor("newLine") })}</p> : null}
       </PromptInput>
       <p className="composer-disclosure">{t("chatComposer.informationDisclosure")}</p>
     </div>

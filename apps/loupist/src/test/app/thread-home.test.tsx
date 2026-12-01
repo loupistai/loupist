@@ -7,6 +7,12 @@ import { scheduledRunFixture } from "../scheduledFixtures";
 import { formatDateTime } from "@/i18n/format";
 import { completedRun } from "../streamFixtures";
 
+const completedBotRun = {
+  ...completedRun,
+  execution_model: { profile_id: "model-test", name: "GPT-6.1 Sol", provider: "openai-codex", model: "gpt-6.1-sol", thinking_level: "medium", run_options: {} },
+  agent_harness: { schema: "loupist-agent-harness/1", mode: "chat" as const, skill_ids: [], capability_ids: [], digest: "b".repeat(64) },
+};
+
 const delivered: ChatMessage = {
   id: "delivery-1", role: "assistant", status: "complete", host_composed: true, created_at: new Date().toISOString(),
   content: "Hanul Precision's inventory days rose to 61.",
@@ -136,9 +142,14 @@ it("updates all three task cards when a tool deletes the task at the same revisi
   // The native delete tool sends its receipt without an inbox event.
   vi.spyOn(bridge, "onInboxChanged").mockReturnValue(() => undefined);
   let emitReceipt!: (receipt: TaskScheduleReceipt) => void;
+  let settle!: () => void;
   vi.spyOn(bridge, "chatSend").mockImplementation(async (request, observer) => {
     observer({ type: "started", run_id: request.run_id });
     emitReceipt = receipt => observer({ type: "schedule", run_id: request.run_id, receipt });
+    settle = () => observer({
+      type: "completed", ...completedBotRun, run_id: request.run_id, message_id: "deleted-task-reply",
+      final_text: "", created_at: "2026-11-20T00:01:00Z",
+    });
     emitReceipt(viewed);
     return { run_id: request.run_id };
   });
@@ -147,7 +158,7 @@ it("updates all three task cards when a tool deletes the task at the same revisi
   await user.click(screen.getByRole("button", { name: "Send" }));
   const cards = () => screen.getAllByRole("article", { name: "Scheduled task: Harbor audit pulse" });
   await waitFor(() => {
-    expect(cards()).toHaveLength(3);
+    expect(cards()).toHaveLength(2);
     for (const card of cards()) {
       expect(within(card).getByText("Active")).toBeVisible();
       expect(within(card).getByText(/^Next run /)).toBeVisible();
@@ -157,6 +168,7 @@ it("updates all three task cards when a tool deletes the task at the same revisi
   await act(async () => {
     await bridge.scheduledTaskDelete({ ...identity, expected_revision: task.revision });
     emitReceipt({ ...viewed, action: "deleted" });
+    settle();
   });
   await waitFor(() => {
     expect(cards()).toHaveLength(3);
@@ -250,9 +262,7 @@ it("posts nothing in Bot while a hand-off runs and its result once its session f
     observer({ type: "started", run_id: sent.run_id });
     stored.home = [ask, reply];
     setTimeout(() => observer({
-      type: "completed", ...completedRun, run_id: sent.run_id, message_id: reply.id, final_text: reply.content, created_at: reply.created_at, research_session_id: reply.research_session_id,
-      execution_model: { profile_id: "model-test", name: "GPT-6.1 Sol", provider: "openai-codex", model: "gpt-6.1-sol", thinking_level: "medium", run_options: {} },
-      agent_harness: { schema: "loupist-agent-harness/1", mode: "chat", skill_ids: [], capability_ids: [], digest: "b".repeat(64) },
+      type: "completed", ...completedBotRun, run_id: sent.run_id, message_id: reply.id, final_text: reply.content, created_at: reply.created_at, research_session_id: reply.research_session_id,
     }), 0);
     return { run_id: sent.run_id };
   });

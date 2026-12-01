@@ -92,16 +92,33 @@ A research session forwards a request for a program with `learning_handoff
 {request, subjects?}`. The request waits in Bot's question queue under the
 `bot-learning-` prefix and is posted in Bot, which drafts the proposal with
 `learning_program_save`. Saving the proposal or declining the request removes
-it from the queue. An unanswered request expires after 14 days and is removed
-the next time Bot uses a schedule tool. A research turn that has read
-third-party text cannot forward a learning request.
+it from the queue. An unanswered request expires after 14 days and is retired
+when the host next checks it. A research turn that has read third-party text
+cannot forward a learning request.
 
-The research receipt and Bot post show the hand-off title in the interface
-language, and Bot shows the localized follow-up question. Bot uses the source
-reply's matching receipt and the hand-off ID to verify the request boundary
-before replacing the subjects suffix with labels. When it cannot confirm the
-boundary, it shows the stored post verbatim. The request and its subjects stay
-in their original form in the conversation record and in `schedule_list`.
+New Bot posts store the request as public content and a typed learning question
+with subjects and origin IDs. The host gives the model the subjects and
+proposal instructions in `schedule_list` and when rebuilding cold history.
+Older posts retain the original bytes for recovery.
+
+The owner-scoped resolution links the research receipt to the Bot post or
+the resulting proposal. Proposal creation commits the link with the task
+before the catalog queue row is cleaned up. The host reads the current
+proposal, active, paused and terminal state on the receipt. An older handoff
+with neither a queue row nor a resolution reads as unknown. The
+`scheduled_handoff_resolutions` command refreshes live receipts after the
+owner's `inbox-changed` event and when pending receipts pass `expires_at_ms`.
+Pending receipts route directly to the Loupist's Bot thread at `post_id` rather
+than Schedule; `proposed`, `active`, `paused`, and `completed` resolutions route
+to `task_id` (and `declined` routes to `task_id` only while that task remains in
+Schedule); `deleted`, `expired`, and legacy `unknown` resolutions show settled
+disposition without a perpetual "Answer in Bot" action. When an answer already
+originated a learning handoff (in any state), the generic "Keep learning" button
+is suppressed on that answer to prevent duplicate handoff creation. Learning
+program cards preserve learning identity (`learningReportText`, `learningDeliveryText`,
+subjects, and actual `next_run_at_ms`), report "first run started" only when a real
+run record exists, check the displayed revision before confirming, and prefill Bot's
+composer neutrally on Change without sending.
 
 ## What leaves the Mac
 

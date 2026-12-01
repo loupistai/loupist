@@ -152,3 +152,83 @@ it("moves focus to the next row, then to the message, when a row's menu removes 
   await waitFor(() => expect(composer).toHaveFocus());
   composer.remove();
 });
+
+it("offers one-click Steer on steerable queued items while running and guards double-clicks while in flight", async () => {
+  const user = userEvent.setup();
+  let resolveSteer!: (sent: boolean) => void;
+  const onSteer = vi.fn(() => new Promise<boolean>((resolve) => { resolveSteer = resolve; }));
+  render(
+    <ChatPendingQueue
+      models={[]}
+      {...handlers()}
+      canSendNow={false}
+      canSteerNow
+      onSteer={onSteer}
+      queued={[queued("q1", "Focus on free cash flow"), queued("q2", "Compare peers")]}
+    />,
+  );
+  const steerButtons = screen.getAllByRole("button", { name: "Steer current response" });
+  expect(steerButtons).toHaveLength(2);
+  await user.click(steerButtons[0]!);
+  expect(onSteer).toHaveBeenCalledExactlyOnceWith("q1");
+  expect(steerButtons[0]!).toHaveAttribute("aria-busy", "true");
+  expect(steerButtons[0]!).toBeDisabled();
+  expect(steerButtons[1]!).toBeDisabled();
+  await user.click(steerButtons[0]!);
+  expect(onSteer).toHaveBeenCalledOnce();
+  await act(async () => { resolveSteer(false); });
+  await waitFor(() => expect(steerButtons[0]!).not.toBeDisabled());
+});
+
+it("blocks steering on queued items that carry files, pins, selected work, as-of date, or deep research", async () => {
+  const user = userEvent.setup();
+  const onSteer = vi.fn();
+  const blockedItems = [
+    { ...queued("q-file", "Check attachment"), files: [{ type: "file" as const, filename: "q3.pdf", mediaType: "application/pdf", url: "data:application/pdf;base64,AA==" }] },
+    { ...queued("q-pin", "Check pin"), pins: [{ kind: "lens" as const, recordId: "r1", revisionId: "v1", objectId: "o1", spanId: null, label: "Margin note" }] },
+    { ...queued("q-work", "Check chart"), selectedArtifact: { artifact_id: "a1", revision: 1 } },
+    { ...queued("q-asof", "Historical view"), asOf: "2026-01-15" },
+    { ...queued("q-deep", "Go deep"), deepResearch: { kind: "request" as const, request: { minutes: 30 as const } } },
+    { ...queued("q-private", "Memory-off note"), privateChat: true },
+  ];
+  render(
+    <ChatPendingQueue
+      models={[]}
+      {...handlers()}
+      canSendNow={false}
+      canSteerNow
+      activePrivateChat={false}
+      onSteer={onSteer}
+      queued={blockedItems}
+    />,
+  );
+  expect(screen.queryByRole("button", { name: "Steer current response" })).toBeNull();
+  for (let index = 0; index < blockedItems.length; index += 1) {
+    await openActions(user, index);
+    const menuItem = screen.getByRole("menuitem", { name: /Steer current response/ });
+    expect(menuItem).toHaveAttribute("aria-disabled", "true");
+    expect(menuItem).toHaveTextContent(/Attachments, references, or deep research queue for the next turn/);
+    await user.keyboard("{Escape}");
+  }
+  expect(onSteer).not.toHaveBeenCalled();
+});
+
+it("disables Edit on a queued row while its steer is in flight", async () => {
+  const user = userEvent.setup();
+  render(
+    <ChatPendingQueue
+      models={[]}
+      {...handlers()}
+      canSendNow={false}
+      canSteerNow
+      steeringId="q1"
+      onSteer={vi.fn()}
+      queued={[queued("q1", "Focus on free cash flow"), queued("q2", "Compare peers")]}
+    />,
+  );
+  await openActions(user, 0);
+  expect(screen.getByRole("menuitem", { name: "Edit queued message" })).toHaveAttribute("aria-disabled", "true");
+  await user.keyboard("{Escape}");
+  await openActions(user, 1);
+  expect(screen.getByRole("menuitem", { name: "Edit queued message" })).not.toHaveAttribute("aria-disabled", "true");
+});

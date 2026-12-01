@@ -124,9 +124,10 @@ export function ComposerAddMenu({
 }
 
 /**
- * Guide and Send next, offered beside the tile only while a reply runs and the
- * composer has text. Send next is then the primary control and the tile's Stop
- * steps back to an outline.
+ * Steer and Queue, offered beside the tile only while a reply runs and the
+ * composer has text. When the draft can steer, Steer is the primary action
+ * (Enter) and Queue is secondary (⌘Enter / Ctrl+Enter); otherwise Queue is
+ * primary (Enter) and Stop steps back to an outline beside them.
  */
 export function ComposerRunExtras({
   showSend,
@@ -153,33 +154,37 @@ export function ComposerRunExtras({
           aria-label={t("chatComposer.guideThisResponse")}
           aria-busy={guidePending || undefined}
           className="composer-steer-action"
+          data-primary={canSteer ? "true" : undefined}
           disabled={!canSteer}
           tooltip={{
             content: canSteer
               ? t("chatComposer.guideThisResponseDetail")
               : t("chatComposer.useSendNextToIncludeAttachedFilesOrReferences"),
-            shortcut: canSteer ? shortcutFor("guide") : undefined,
+            shortcut: canSteer ? shortcutFor("send") : undefined,
           }}
-          variant="ghost"
+          variant={canSteer ? "default" : "ghost"}
           onMouseDown={onPreserveFocus}
           onClick={onSteer}
         >
-          <CornerDownRightIcon />
+          <CornerDownRightIcon aria-hidden="true" />
+          <span className="composer-run-label" aria-hidden="true">{t("chatComposer.steerShort")}</span>
         </PromptInputButton>
       ) : null}
       {showSend ? (
         <PromptInputButton
           aria-label={t("chatComposer.sendNext")}
           className="composer-queue-action"
+          data-primary={!canSteer ? "true" : undefined}
           tooltip={{
             content: t("chatComposer.sendNextDetail"),
-            shortcut: shortcutFor("send"),
+            shortcut: canSteer ? shortcutFor("guide") : shortcutFor("send"),
           }}
-          variant="default"
+          variant={canSteer ? "ghost" : "default"}
           onMouseDown={onPreserveFocus}
           onClick={onQueue}
         >
-          <ArrowUpIcon />
+          <ArrowUpIcon aria-hidden="true" />
+          <span className="composer-run-label" aria-hidden="true">{t("chatComposer.queueShort")}</span>
         </PromptInputButton>
       ) : null}
     </>

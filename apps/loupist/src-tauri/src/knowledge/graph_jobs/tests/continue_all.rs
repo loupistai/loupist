@@ -156,7 +156,10 @@ fn continue_all_gives_each_stopped_source_one_fresh_allowance_and_skips_what_try
         .unwrap();
     let before = store.graph_jobs(L).unwrap();
     // A confirmation made under another allowance runs nothing.
-    assert!(continue_all(&store, &settings, &[&a, &b, &c, &d], 2).is_err());
+    assert!(matches!(
+        continue_all(&store, &settings, &[&a, &b, &c, &d], 2),
+        Err(KnowledgeError::AllowanceChanged)
+    ));
     assert_eq!(store.graph_jobs(L).unwrap(), before);
 
     let retried = continue_all(&store, &settings, &[&a, &b, &c, &d], 8).unwrap();

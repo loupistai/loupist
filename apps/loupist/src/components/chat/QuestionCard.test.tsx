@@ -50,20 +50,30 @@ it("hands focus to the settled line when the card that held it goes away", async
   const { view, rerender } = setup();
   await user.type(screen.getByRole("textbox", { name: "Or answer in your own words" }), "Since the listing{Enter}");
   rerender(view(waiting({ state: "answered", answer: { text: "Since the listing" } })));
-  expect(screen.getByText("You answered: Since the listing")).toHaveFocus();
+  const settled = document.querySelector<HTMLElement>('.question-line[data-request-id="q-1"]')!;
+  expect(settled).toHaveFocus();
+  expect(settled).toHaveTextContent("Answered");
+  expect(settled).toHaveTextContent("Since the listing");
 });
 
-it("settles into one line once the host answers or the wait ends", () => {
+it("settles into a framed confirmation row once the host answers or the wait ends", () => {
   const { view, rerender } = setup();
   rerender(view(waiting({ state: "answered", answer: { choice: 1 } })));
   expect(screen.queryByRole("region")).not.toBeInTheDocument();
-  expect(screen.getByText("You answered: Last 3 years")).toBeVisible();
+  const answered = document.querySelector<HTMLElement>('.question-line[data-state="answered"]')!;
+  expect(answered).toBeVisible();
+  expect(answered).toHaveTextContent("Answered");
+  expect(answered).toHaveTextContent("Last 3 years");
+  expect(answered).toHaveTextContent("Compare on which period?");
   rerender(view(waiting({ state: "answered", answer: { text: "Since the 2023 listing" } })));
-  expect(screen.getByText("You answered: Since the 2023 listing")).toBeVisible();
+  expect(document.querySelector(".question-line-answer")).toHaveTextContent("Since the 2023 listing");
   rerender(view(waiting({ state: "expired" })));
-  expect(screen.getByText("No answer · continued with Last 4 quarters")).toBeVisible();
+  const expired = document.querySelector<HTMLElement>('.question-line[data-state="expired"]')!;
+  expect(expired).toBeVisible();
+  expect(expired).toHaveTextContent("No answer");
+  expect(expired).toHaveTextContent("Continued with Last 4 quarters");
   rerender(view(waiting({ state: "expired", recommended: undefined })));
-  expect(screen.getByText("No answer · continued with its own assumption")).toBeVisible();
+  expect(document.querySelector(".question-line")).toHaveTextContent("Continued with its own assumption");
 });
 
 it("says when the question is no longer waiting and lets the user try again", async () => {
@@ -103,8 +113,10 @@ it("keeps the turn's height when the card is answered, so the collapsing card ca
   await user.click(screen.getByRole("button", { name: /^Last 3 years/ }));
   expect(answer).toHaveBeenCalledTimes(2);
   expect(turn.style.getPropertyValue("--turn-hold")).toBe("613px");
-  // The card settles into its line in place; the turn keeps its height while the reply runs on.
+  // The card settles into its framed row in place; the turn keeps its height while the reply runs on.
   rerender(view(waiting({ state: "answered", answer: { choice: 1 } })));
-  expect(screen.getByText("You answered: Last 3 years")).toHaveClass("question-line");
+  const settled = document.querySelector<HTMLElement>('.question-line[data-request-id="q-1"]')!;
+  expect(settled).toHaveClass("question-line");
+  expect(settled).toHaveTextContent("Last 3 years");
   expect(turn.style.getPropertyValue("--turn-hold")).toBe("613px");
 });

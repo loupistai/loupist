@@ -99,10 +99,12 @@ export type ConversationProps = ComponentProps<"div"> & {
   footer?: ReactNode;
   /** Empty-state content stays at the top when it overflows. */
   autoScroll?: boolean;
-  /** Changes when the user sends: the new question glides to the top. */
+  /** Changes when the user sends: the new question glides to the top (or follows from bottom in Bot). */
   scrollResetKey?: string | number;
   /** The latest reply is in flight. */
   running?: boolean;
+  /** Conversational surface (Bot): sending from the bottom keeps the new question and working line in view. */
+  followBottomOnSend?: boolean;
 };
 
 /** The viewport's height, for the latest turn's reserve (chat.css `--turn-viewport`). */
@@ -168,6 +170,7 @@ export const Conversation = ({
   autoScroll = true,
   scrollResetKey,
   running = false,
+  followBottomOnSend = false,
   ...props
 }: ConversationProps) => {
   const scrollRef = useRef<HTMLDivElement>(null);
@@ -213,6 +216,44 @@ export const Conversation = ({
     markScrolled(element);
   }, [rule]);
 
+  /**
+   * Real trailing content bottom relative to viewport bottom, independent of artificial
+   * bottom turn reserve (`data-turn-reserve`). Includes host deliveries/alerts rendered
+   * after an answer footer inside a turn AND grouped away deliveries / morning sections
+   * rendered after the last turn.
+   */
+  const contentEndBelowFold = (element: HTMLElement): number => {
+    const view = element.getBoundingClientRect();
+    // Without artificial turn reserve padding, scroll geometry directly reflects all trailing content.
+    if (!element.querySelector('[data-turn-reserve="true"]')) {
+      return element.scrollHeight - element.clientHeight - element.scrollTop;
+    }
+    const contentRoot = element.querySelector<HTMLElement>(".conversation-content") ?? element;
+    let maxBottom = -Infinity;
+    let sawLaidOutChild = false;
+    const measureRect = (node: HTMLElement) => {
+      const rect = node.getBoundingClientRect();
+      if (rect.height > 0 || rect.bottom > 0) {
+        sawLaidOutChild = true;
+        if (rect.bottom > maxBottom) maxBottom = rect.bottom;
+      }
+    };
+    for (const child of Array.from(contentRoot.children)) {
+      if (!(child instanceof HTMLElement)) continue;
+      if (child.classList.contains("thread-selection-end")) continue;
+      if (child.matches("[data-turn]")) {
+        // Measure each rendered message/card inside the turn so `data-turn-reserve` min-height never inflates the bottom.
+        for (const inner of Array.from(child.children)) {
+          if (inner instanceof HTMLElement) measureRect(inner);
+        }
+      } else {
+        measureRect(child);
+      }
+    }
+    if (sawLaidOutChild && Number.isFinite(maxBottom)) return maxBottom - view.bottom;
+    return element.scrollHeight - element.clientHeight - element.scrollTop;
+  };
+
   // Read status in a separate frame from the placement that may write layout.
   const measure = useCallback(() => {
     if (measureFrame.current !== undefined) return;
@@ -220,10 +261,9 @@ export const Conversation = ({
       measureFrame.current = undefined;
       const element = scrollRef.current;
       if (!element || !laidOut(element)) return;
-      const view = element.getBoundingClientRect();
-      const footers = latestTurn(element)?.querySelectorAll<HTMLElement>(".turn-footer");
-      const end = footers?.length ? footers[footers.length - 1]!.getBoundingClientRect().bottom - view.bottom
-        : element.scrollHeight - element.clientHeight - element.scrollTop;
+      // Suppress temporary geometry from an in-flight programmatic send glide before publishing away.
+      if (glide.current !== undefined) return;
+      const end = contentEndBelowFold(element);
       const next = { away: offersJump(rule.state, end, AWAY_PX), moreBelow: end > AWAY_PX };
       if (next.away !== stateRef.current.away || next.moreBelow !== stateRef.current.moreBelow) {
         stateRef.current = next;
@@ -263,8 +303,12 @@ export const Conversation = ({
       const eased = 1 - (1 - progress) ** 3;
       writeScroll(element, from + (to - from) * eased);
       rememberPosition(element);
-      measure();
-      glide.current = progress < 1 ? requestAnimationFrame(step) : undefined;
+      if (progress < 1) {
+        glide.current = requestAnimationFrame(step);
+      } else {
+        glide.current = undefined;
+        measure();
+      }
     };
     glide.current = requestAnimationFrame(step);
   }, [measure, rememberPosition, stopGlide, writeScroll]);
@@ -464,17 +508,36 @@ export const Conversation = ({
   // eslint-disable-next-line react-hooks/exhaustive-deps -- only the first layout of this thread opens it.
   }, [autoScroll]);
 
-  // Send: the new question glides to the top; the page then stays where it is.
+  // Send: capture pre-append bottom intent before layout shifts. In Bot when sending from the
+  // bottom (pinned, following, or within tolerance of the previous content end), keep the new
+  // message and inline working line in view without flashing Jump to latest. In Research sessions
+  // (or when scrolled up in Bot), preserve question-to-top anchoring.
   useLayoutEffect(() => {
     const element = scrollRef.current;
     if (!element || lastResetKey.current === scrollResetKey) return;
     lastResetKey.current = scrollResetKey;
     if (!autoScroll) return;
-    rule.send({ type: "sent" });
+    const before = viewport.current;
+    const prevAtBottom = before !== null && before.extent - before.height - lastTop.current <= BOTTOM_TOLERANCE_PX;
+    const bottomOrigin = followBottomOnSend && (rule.state === "pinned" || rule.state === "following" || prevAtBottom);
+    // Disarm any stale away flag immediately on send before layout settles.
+    if (stateRef.current.away || stateRef.current.moreBelow) {
+      stateRef.current = { away: false, moreBelow: false };
+      setState(stateRef.current);
+    }
+    rule.send({ type: "sent", followEnd: bottomOrigin });
+    if (bottomOrigin) {
+      stopGlide();
+      if (!laidOut(element)) { unseen.current = true; return; }
+      toBottom();
+      viewport.current = readViewport(element);
+      startFollowing();
+      return;
+    }
     stopFollowing();
     if (!laidOut(element)) { unseen.current = true; anchorWhenShown.current = true; return; }
     anchorQuestion();
-  }, [anchorQuestion, autoScroll, rule, scrollResetKey, stopFollowing]);
+  }, [anchorQuestion, autoScroll, followBottomOnSend, rule, scrollResetKey, startFollowing, stopFollowing, stopGlide, toBottom]);
 
   // Layout, not a passive effect: a hand-off in the parent runs its layout effect on the commit that
   // mounts this thread, and that effect must find the listener already attached.

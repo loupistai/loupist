@@ -32,7 +32,7 @@
   padding: var(--gg-space-2) var(--gg-space-3); border-bottom: 1px solid var(--gg-color-border-subtle);
 }
 .following-open {
-  display: grid; flex: 1 1 0; min-width: 0; padding: 0; border: 0; border-radius: var(--gg-radius-xs);
+  display: flex; align-items: center; gap: var(--gg-space-3); flex: 1 1 0; min-width: 0; padding: 0; border: 0; border-radius: var(--gg-radius-xs);
   background: none; color: inherit; font: inherit; text-align: start;
 }
 button.following-open { cursor: pointer; }
@@ -48,15 +48,18 @@ button.following-open { cursor: pointer; }
 .following-badge[data-failing] { color: var(--gg-color-warning); border-color: var(--gg-color-warning); }
 .following-thesis { display: inline-flex; align-items: center; gap: var(--gg-space-1); }
 .following-move-dot { width: 6px; height: 6px; border-radius: var(--gg-radius-full); background: var(--gg-color-accent); }
-.following-quote { display: grid; margin: 0 0 0 auto; text-align: end; justify-items: end; }
-.following-quote-meta { color: var(--gg-color-text-tertiary); font-size: var(--gg-text-meta); line-height: var(--gg-leading-meta); }
+.following-quote-group { display: inline-flex; align-items: center; gap: var(--gg-space-3); margin-inline-start: auto; flex: none; }
+.following-quote { display: grid; margin: 0; gap: 2px; text-align: end; justify-items: end; font-variant-numeric: tabular-nums; }
+.following-quote-meta { display: inline-flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: var(--gg-space-1); color: var(--gg-color-text-tertiary); font-size: var(--gg-text-meta); line-height: var(--gg-leading-meta); }
 .following-change { white-space: nowrap; }
 .following-change[data-direction="up"] { color: var(--gg-color-price-up); }
 .following-change[data-direction="down"] { color: var(--gg-color-price-down); }
 .following-stop, .following-row-retry { flex: none; color: var(--gg-color-text-tertiary); }
 @container following-pane (max-width: 560px) {
   .following-lead, .following-badges { flex-basis: 100%; }
-  .following-quote { margin-inline-start: 0; text-align: start; justify-items: start; }
+  .following-quote-group { margin-inline-start: 0; }
+  .following-quote { text-align: start; justify-items: start; }
+  .following-quote-meta { justify-content: flex-start; }
 }
 .following-row:is(:hover, :focus-within) .following-stop { color: var(--gg-color-text-primary); }
 .following-row[data-removing] .following-stop { cursor: progress; }

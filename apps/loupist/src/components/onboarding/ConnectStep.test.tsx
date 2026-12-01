@@ -95,7 +95,7 @@ it("waits 20 seconds before offering the paste route when the browser opened", a
 
 it("shows SuperGrok's device code without a paste route", async () => {
   const { bridge, user } = await setup();
-  pendingConnect(bridge, [{ type: "device_code", user_code: "WDJB-MJHT", verification_uri: "https://accounts.x.ai/oauth2/device", expires_in_s: 900 }]);
+  pendingConnect(bridge, [{ type: "device_code", browser_opened: true, user_code: "WDJB-MJHT", verification_uri: "https://accounts.x.ai/oauth2/device", expires_in_s: 900 }]);
   const openAgain = vi.spyOn(bridge, "providerConnectOpenBrowser");
   const writeText = vi.fn(async () => {});
   Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText } });
@@ -114,6 +114,73 @@ it("shows SuperGrok's device code without a paste route", async () => {
   await user.click(within(card).getByRole("button", { name: "Open the page again" }));
   expect(openAgain).toHaveBeenCalled();
   expect(within(card).queryByRole("button", { name: "Browser didn't come back?" })).toBeNull();
+});
+
+it("offers Copy link when SuperGrok device_code fails to open the browser or reopen fails (P1-06)", async () => {
+  const { bridge, user } = await setup();
+  pendingConnect(bridge, [{ type: "device_code", browser_opened: false, user_code: "WDJB-MJHT", verification_uri: "https://accounts.x.ai/oauth2/device", expires_in_s: 900 }]);
+  vi.spyOn(bridge, "providerConnectOpenBrowser").mockRejectedValue(new Error("Browser unavailable"));
+  const writeText = vi.fn(async () => {});
+  Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText } });
+  await user.click(screen.getByRole("button", { name: "Continue with SuperGrok" }));
+  const card = await waitingCard();
+  const copyLink = within(card).getByRole("button", { name: "Copy the sign-in link" });
+  expect(copyLink).toBeVisible();
+  await user.click(copyLink);
+  expect(writeText).toHaveBeenCalledWith("https://accounts.x.ai/oauth2/device");
+  expect(await within(card).findByText("Link copied")).toBeInTheDocument();
+
+  await user.click(within(card).getByRole("button", { name: "Open the page again" }));
+  expect(await within(card).findByRole("alert")).toHaveTextContent("Couldn't open your browser. Copy the sign-in link instead.");
+});
+
+it("exposes Copy link and an alert when reopening the browser fails in WaitingCard (P1-06)", async () => {
+  const { bridge, user } = await setup();
+  pendingConnect(bridge, [{ type: "opening_browser", message: "", opened: true, url: "https://auth.openai.com/start" }]);
+  vi.spyOn(bridge, "providerConnectOpenBrowser").mockRejectedValue(new Error("Browser unavailable"));
+  const writeText = vi.fn(async () => {});
+  Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText } });
+  await user.click(screen.getByRole("button", { name: "Continue with ChatGPT" }));
+  const card = await waitingCard();
+  expect(within(card).queryByRole("button", { name: "Copy the sign-in link" })).toBeNull();
+  await user.click(within(card).getByRole("button", { name: "Open the sign-in page again" }));
+  expect(await within(card).findByRole("alert")).toHaveTextContent("Couldn't open your browser. Copy the sign-in link instead.");
+  await user.click(within(card).getByRole("button", { name: "Copy the sign-in link" }));
+  expect(writeText).toHaveBeenCalledWith("https://auth.openai.com/start");
+});
+
+it("consumes a host-returned recovery URL when reopen fails after an initial opening_browser with url: null (Finding 10)", async () => {
+  const { bridge, user } = await setup();
+  pendingConnect(bridge, [{ type: "opening_browser", message: "", opened: true, url: null }]);
+  vi.spyOn(bridge, "providerConnectOpenBrowser").mockRejectedValue({
+    code: "browser_failed",
+    message: "Browser could not open",
+    detail: { url: "https://auth.openai.com/recover-live" },
+  });
+  const writeText = vi.fn(async () => {});
+  Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText } });
+  await user.click(screen.getByRole("button", { name: "Continue with ChatGPT" }));
+  const card = await waitingCard();
+  expect(within(card).queryByRole("button", { name: "Copy the sign-in link" })).toBeNull();
+  await user.click(within(card).getByRole("button", { name: "Open the sign-in page again" }));
+  expect(await within(card).findByRole("alert")).toHaveTextContent("Couldn't open your browser. Copy the sign-in link instead.");
+  await user.click(within(card).getByRole("button", { name: "Copy the sign-in link" }));
+  expect(writeText).toHaveBeenCalledWith("https://auth.openai.com/recover-live");
+});
+
+it("exposes Copy link on DeviceCard when initial browser launch succeeded but reopen fails (Finding 10)", async () => {
+  const { bridge, user } = await setup();
+  pendingConnect(bridge, [{ type: "device_code", browser_opened: true, user_code: "WDJB-MJHT", verification_uri: "https://accounts.x.ai/oauth2/device", expires_in_s: 900 }]);
+  vi.spyOn(bridge, "providerConnectOpenBrowser").mockRejectedValue(new Error("Browser unavailable"));
+  const writeText = vi.fn(async () => {});
+  Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText } });
+  await user.click(screen.getByRole("button", { name: "Continue with SuperGrok" }));
+  const card = await waitingCard();
+  expect(within(card).queryByRole("button", { name: "Copy the sign-in link" })).toBeNull();
+  await user.click(within(card).getByRole("button", { name: "Open the page again" }));
+  expect(await within(card).findByRole("alert")).toHaveTextContent("Couldn't open your browser. Copy the sign-in link instead.");
+  await user.click(within(card).getByRole("button", { name: "Copy the sign-in link" }));
+  expect(writeText).toHaveBeenCalledWith("https://accounts.x.ai/oauth2/device");
 });
 
 it.each([

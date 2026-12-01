@@ -81,7 +81,7 @@ export function sharingScenarios(): PreviewScenario[] {
       bridge => { bridge.sharing.account = { clientConfigured: false, indexConfigured: false, galleryTermsUrl: null, login: null }; }),
     sharing("Share this method", "share-method", () => select('[data-share-sheet="item"] .share-item-row .share-section-note'), async root => {
       await openMemoryPage(root);
-      const row = await until(() => [...document.querySelectorAll<HTMLButtonElement>(".memory-page-list .memory-row")].find(button => button.querySelector(".memory-marker.is-method")), "No method row");
+      const row = await until(() => document.querySelector<HTMLButtonElement>('[data-lens-group="method"] .memory-row'), "No method row");
       row.click();
       await click(".memory-reader [data-share-item]");
     }),

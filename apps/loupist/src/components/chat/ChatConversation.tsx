@@ -32,6 +32,8 @@ import { chatSeenAt, dividersBefore, firstNewSince, markChatSeen } from "../../c
 import { lastTurnMessageIndex } from "../../chat/turnMessages";
 import { scheduledDeliveryFailures } from "../../chat/scheduledDeliveryFailures";
 import { isLearningHandoffQuestion, learningHandoffPrompt, learningHandoffSubjectStart } from "../../chat/learningHandoff";
+import type { HandoffResolution } from "../../contracts/generated";
+import { Button } from "../ui/button";
 import { useLearnRequests } from "../briefings/LearnRequest";
 import { deepResearchQuestion, keepLearningRequest } from "./deepResearch";
 import { isRunningPhase, isSavingPhase, replyPhaseOf } from "../../chat/replyPhase";
@@ -71,7 +73,6 @@ type Props = {
   onReadWorldJob?: (jobId: string) => Promise<GraphJobView>;
   onWorldChanged?: () => void;
   onSuggestion: (suggestion: string) => void;
-  onResultFeedback?: (text: string) => void;
   /** False with no AI account: the first-visit checklist asks to connect one. */
   accountConnected?: boolean;
   onConnectAccount?: () => void;
@@ -82,12 +83,14 @@ type Props = {
     messageId: string,
     attachmentId: string,
   ) => Promise<string>;
-  mentionSkills?: ReadonlyArray<{ id: string; name: string }>;
+  mentionSkills?: ReadonlyArray<{ id: string; name: string; source?: string }>;
   mentionPlugins?: ReadonlyArray<{ id: string; name: string }>;
   /** Edit forks (X18): editing a sent message starts a new version from it. */
   onEditUser?: (message: ChatMessage, index: number) => void;
   /** The other versions of this chat's tail, and how to show one. */
   versions?: ChatVersionSummary[];
+  /** Empty legacy edit fork recovery target (`ChatThreadDto.recovery_version_id`). */
+  recoveryVersionId?: string;
   onSwitchVersion?: (versionId: string) => void;
   onRetry?: () => void;
   /** A provider id to its display name, for failed answers (X11). */
@@ -134,7 +137,6 @@ export function ChatConversation({
   onReadWorldJob,
   onWorldChanged,
   onSuggestion,
-  onResultFeedback,
   accountConnected,
   onConnectAccount,
   onOpenFollowing,
@@ -144,6 +146,7 @@ export function ChatConversation({
   mentionPlugins,
   onEditUser,
   versions = [],
+  recoveryVersionId,
   onSwitchVersion,
   onRetry,
   providerLabel,
@@ -322,15 +325,91 @@ export function ChatConversation({
   const lastTurnIndex = lastTurnMessageIndex(messages);
   const lastRequest = messages[lastTurnMessageIndex(messages, lastTurnIndex)];
   const lastRequestScheduled = lastRequest?.role === "user" ? lastRequest.scheduled : undefined;
+  // Subscribe to owner-scoped HandoffResolution updates strictly for learning handoff receipts,
+  // chunked to the host maximum (100 IDs per request) so mixed/long histories never fail the batch.
+  const handoffIdsKey = useMemo(() => {
+    const ids = [...new Set(messages.flatMap((message) => (message.schedule_receipts ?? []).flatMap((receipt) =>
+      isLearningHandoffQuestion(receipt) ? [receipt.task_id] : [],
+    )))].sort();
+    return ids.join("\0");
+  }, [messages]);
+  const [handoffResolutions, setHandoffResolutions] = useState<{ owner: string; map: ReadonlyMap<string, HandoffResolution> }>();
+  useEffect(() => {
+    if (!active || !bridge?.scheduledHandoffResolutions || !handoffIdsKey) {
+      setHandoffResolutions(undefined);
+      return;
+    }
+    const ids = handoffIdsKey.split("\0");
+    const MAX_BATCH = 100;
+    let generation = 0;
+    let expiryTimer: ReturnType<typeof setTimeout> | undefined;
+    const load = async () => {
+      const ticket = ++generation;
+      if (expiryTimer !== undefined) { clearTimeout(expiryTimer); expiryTimer = undefined; }
+      const merged = new Map<string, HandoffResolution>();
+      let anySucceeded = false;
+      for (let offset = 0; offset < ids.length; offset += MAX_BATCH) {
+        const chunk = ids.slice(offset, offset + MAX_BATCH);
+        try {
+          const list = await bridge.scheduledHandoffResolutions!({ loupist_id: loupistId, handoff_ids: chunk });
+          if (ticket !== generation) return;
+          anySucceeded = true;
+          for (const item of list) merged.set(item.handoff_id, item);
+        } catch {
+          // Retain already-resolved chunks and previous resolutions for any transient chunk failure.
+        }
+      }
+      if (!anySucceeded || ticket !== generation) return;
+      let nextMap: ReadonlyMap<string, HandoffResolution> = merged;
+      setHandoffResolutions((prev) => {
+        const combined = new Map(prev?.owner === loupistId ? prev.map : []);
+        for (const [id, item] of merged) combined.set(id, item);
+        nextMap = combined;
+        return { owner: loupistId, map: combined };
+      });
+      // Schedule a refresh when the earliest pending handoff expires.
+      const now = Date.now();
+      let nextExpiry = Infinity;
+      for (const item of nextMap.values()) {
+        if (item.outcome === "pending" && typeof item.expires_at_ms === "number" && item.expires_at_ms > now) {
+          nextExpiry = Math.min(nextExpiry, item.expires_at_ms);
+        }
+      }
+      if (Number.isFinite(nextExpiry)) {
+        const delay = Math.min(Math.max(nextExpiry - now + 250, 250), 2_147_483_647);
+        expiryTimer = setTimeout(() => { void load(); }, delay);
+      }
+    };
+    void load();
+    const off = bridge.onInboxChanged((event) => { if (event.loupistId === loupistId) void load(); });
+    return () => {
+      generation += 1;
+      if (expiryTimer !== undefined) clearTimeout(expiryTimer);
+      off();
+    };
+  }, [active, bridge, loupistId, handoffIdsKey]);
+  const activeResolutions = handoffResolutions?.owner === loupistId ? handoffResolutions.map : undefined;
   // A tool can replace a receipt without changing the revision, as when a read is followed by a delete.
   const receiptKey = home && active ? messages
     .flatMap(message => message.schedule_receipts ?? [])
     .filter(receipt => "revision" in receipt)
     .map(({ task_id, revision, action, status, next_run_at_ms }) => [task_id, revision, action, status, next_run_at_ms].join(":"))
     .join(",") : "";
-  const botTasks = useBotScheduleTasks(bridge, loupistId, home && active ? receiptKey || "bot" : "");
+  // In Research sessions, fetch current scheduled tasks only when a declined handoff receipt
+  // needs to verify whether its declined task still exists vs was discarded.
+  const declinedTaskKey = useMemo(() => {
+    if (!active || home) return "";
+    const ids = [...new Set(messages.flatMap((message) => (message.schedule_receipts ?? []).flatMap((receipt) => {
+      if (!("question" in receipt)) return [];
+      const resolved = activeResolutions?.get(receipt.task_id) ?? receipt.resolution;
+      return resolved?.outcome === "declined" && resolved.task_id ? [resolved.task_id] : [];
+    })))].sort();
+    return ids.join(",");
+  }, [active, home, messages, activeResolutions]);
+  const botTasks = useBotScheduleTasks(bridge, loupistId, home && active ? (receiptKey || "bot") : declinedTaskKey);
   const deliveryFailures = useMemo(() => scheduledDeliveryFailures(messages, threads, loupistId), [messages, threads, loupistId]);
   const needsLearningHandoffSources = home && messages.some(message => {
+    if (message.learning_question) return false;
     const prompt = learningHandoffPrompt(message);
     return prompt != null && learningHandoffSubjectStart(prompt) >= 0;
   });
@@ -372,14 +451,21 @@ export function ChatConversation({
       aria-relevant="additions"
       scrollResetKey={latestPromptKey}
       running={Boolean(run?.running) || replyRuns(last)}
+      followBottomOnSend={home}
       autoScroll={messages.length > 0}
       footer={messages.length > 0 ? <ChatStatusPill message={last?.role === "assistant" ? last : undefined} run={run} /> : null}
     >
       {onQuote && active ? <QuoteAsk onQuote={onQuote} /> : null}
       <ConversationContent ref={contentRef} className="conversation-content">
         {!messages.length ? (
-          // The empty Bot greets; an empty topic Chat only offers questions.
-          home ? greeting : offerQuestions ? morning("questions") : null
+          // Empty legacy edit fork recovery when `recovery_version_id` is present; otherwise empty Bot greets and empty session offers questions.
+          recoveryVersionId && onSwitchVersion ? (
+            <div className="chat-fork-recovery" role="status">
+              <Button type="button" variant="outline" size="sm" onClick={() => onSwitchVersion(recoveryVersionId)}>
+                {t("chatBranch.earlierVersion")}
+              </Button>
+            </div>
+          ) : home ? greeting : offerQuestions ? morning("questions") : null
         ) : (<>
           {turns.map((turn, turnIndex) => {
             const latestTurn = turnIndex === turns.length - 1;
@@ -395,7 +481,7 @@ export function ChatConversation({
           ) : message.alert ? (
             <ThreadAlert message={message} bridge={bridge} loupistId={loupistId} loupistName={loupistName} />
           ) : message.delivery ? (
-            <ThreadDelivery message={message} failureKind={deliveryFailures.get(message.id)} loupistName={loupistName} onAsk={onSuggestion} onFeedback={onResultFeedback} />
+            <ThreadDelivery message={message} failureKind={deliveryFailures.get(message.id)} loupistName={loupistName} />
           ) : message.handoff ? (
             <ThreadHandoff message={message} loupistName={loupistName} />
           ) : message.host_composed && (message.offers?.length || message.ask) ? (
@@ -406,6 +492,7 @@ export function ChatConversation({
               bridge={bridge}
               active={active}
               message={message}
+              handoffResolutions={activeResolutions}
               learningHandoffSource={learningHandoffSources.get(message.id)}
               blockingChat={message.memorySaving?.blocking_chat_id ? threads?.find(thread => thread.id === message.memorySaving?.blocking_chat_id) : undefined}
               // A reply whose stream has ended carries its own Skip saving; a live one has the composer's.
@@ -449,7 +536,8 @@ export function ChatConversation({
               entering={message.role === "user" && !message.steer && !openedWith.has(messageKeys[index] ?? message.id)}
               onDeepContinue={deepIdle && index === lastAssistantIndex ? onDeepContinue : undefined}
               deepContinueBlocked={deepContinueBlocked}
-              onDeepKeepLearning={message.deep ? keepLearning(index) : undefined}
+              // Suppress generic Keep learning whenever this answer already originated a learning handoff (across all resolution states).
+              onDeepKeepLearning={message.deep && !message.schedule_receipts?.some(isLearningHandoffQuestion) ? keepLearning(index) : undefined}
               deepKeepLearningBlocked={keepLearningBlocked}
             />
             {(message.offers?.length || message.ask) ? <ThreadCards message={message} bridge={bridge} loupistId={loupistId} loupistName={loupistName} /> : null}
@@ -463,10 +551,10 @@ export function ChatConversation({
           </section>; })}
           {grouped.length > 1 && <details className="bot-away-block">
             <summary>{t("thread.awayResults", { count: grouped.length })}</summary>
-            {grouped.map(message => <ThreadDelivery key={message.id} message={message} failureKind={deliveryFailures.get(message.id)} loupistName={loupistName} onAsk={onSuggestion} onFeedback={onResultFeedback} />)}
+            {grouped.map(message => <ThreadDelivery key={message.id} message={message} failureKind={deliveryFailures.get(message.id)} loupistName={loupistName} />)}
           </details>}
-          {/* Bot greets until the user writes; setup steps live in the greeting, never under the conversation. */}
-          {home && !hasUserMessage ? greeting : home && !repliedThisVisit ? morning("news") : null}
+          {/* Bot greets only when empty; morning news remains eligible for non-empty threads with user messages on return visits. */}
+          {home && hasUserMessage && !repliedThisVisit ? morning("news") : null}
         </>)}
         {/* The first selectable point after the thread: a drag below the last message ends here (chat.css). */}
         <div className="thread-selection-end" aria-hidden="true" />

@@ -1,13 +1,21 @@
 import { useState } from "react";
-import { cleanup, render, screen, within, fireEvent } from "@testing-library/react";
+import { act, cleanup, render, screen, within, fireEvent, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MockLoupistBridge } from "../../bridge/mockBridge";
 import type { KnowledgeLocation } from "../../types";
 import type { GrowthEvent } from "../../contracts/knowledge";
 import { setPreviewLanguage } from "../../i18n/useLanguage";
 import { MapView } from "./MapView";
-const canvasFailure = vi.hoisted(() => ({ active: false }));
-vi.mock('./MapCanvas', () => ({ default: ({ nodes = [], edges = [], overlayIds }: { nodes?: { kind: string; entityKind?: string }[]; edges?: { id: string }[]; overlayIds?: Set<string> }) => { if (canvasFailure.active) throw new Error("Canvas unavailable"); return <div data-testid="map-canvas" data-kinds={nodes.map(node => node.kind).join(",")} data-nodes={nodes.map(node => `${node.kind}|${node.entityKind ?? ""}`).join(",")} data-edges={edges.map(edge => edge.id).join(",")} data-overlay={[...(overlayIds ?? [])].sort().join(",")} />; } }));
+const canvasFailure = vi.hoisted(() => ({ active: false, renders: 0 }));
+vi.mock('./MapCanvas', async () => {
+  const { memo: reactMemo } = await import("react");
+  const MockCanvas = reactMemo(({ nodes = [], edges = [], overlayIds }: { nodes?: { kind: string; entityKind?: string }[]; edges?: { id: string }[]; overlayIds?: Set<string> }) => {
+    canvasFailure.renders += 1;
+    if (canvasFailure.active) throw new Error("Canvas unavailable");
+    return <div data-testid="map-canvas" data-kinds={nodes.map(node => node.kind).join(",")} data-nodes={nodes.map(node => `${node.kind}|${node.entityKind ?? ""}`).join(",")} data-edges={edges.map(edge => edge.id).join(",")} data-overlay={[...(overlayIds ?? [])].sort().join(",")} />;
+  });
+  return { default: MockCanvas };
+});
 const hintCopy = "Click a name to see the facts and relationships recorded about it and where each came from.";
 function mockMapBox(width: number, height: number) {
   vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockReturnValue(width);
@@ -246,4 +254,189 @@ it("counts new this week as What's new does for its last seven days", async () =
   await user.click(screen.getByRole('button', { name: "What's new" }));
   expect(await screen.findByRole('button', { name: '7 days', pressed: true })).toBeVisible();
   expect(document.querySelector('.map-whats-new-summary')).toHaveTextContent('+10 in World');
+});
+
+it("surfaces quarantine recovery on an empty catalog and keeps per-source paused_budget off the canvas", async () => {
+  const bridge = new MockLoupistBridge({ delay_ms: 0 });
+  const catalog = await bridge.knowledgeCatalog({ loupistId: "loupist-quality" });
+  const emptySourcesCatalog = { ...catalog, sources: [] };
+  const onManageProcessing = vi.fn();
+  const view = render(<MapView
+    bridge={bridge}
+    catalog={emptySourcesCatalog}
+    location={{ loupistId: catalog.loupistId, surface: "world", recordId: catalog.worlds[0]?.recordId, revisionId: catalog.worlds[0]?.revisionId }}
+    worldProcessing={{ activity: { kind: "idle" }, readiness: { status: "reconciliation_required" }, pending: false }}
+    onPatch={vi.fn()} onOpen={vi.fn()} onAsk={vi.fn()} onManageProcessing={onManageProcessing}
+  />);
+  const stats = await screen.findByTestId("map-stats");
+  expect(stats).toHaveTextContent("World update needs review");
+  await userEvent.setup().click(within(stats).getByRole("button", { name: "Recover World…" }));
+  expect(onManageProcessing).toHaveBeenCalledOnce();
+
+  // Per-source paused_budget stays off the canvas pill so exploration stays quiet.
+  const stoppedCatalog = {
+    ...catalog,
+    sources: catalog.sources.slice(0, 1).map(record => ({
+      ...record,
+      objects: record.objects.map(obj => ({ ...obj, processing: { jobId: "job-1", status: "paused_budget", error: null, retryable: true } })),
+    })),
+  };
+  view.rerender(<MapView
+    bridge={bridge}
+    catalog={stoppedCatalog}
+    location={{ loupistId: catalog.loupistId, surface: "world", recordId: catalog.worlds[0]?.recordId, revisionId: catalog.worlds[0]?.revisionId }}
+    worldProcessing={{ activity: { kind: "waiting", reason: "paused_budget", stopped: [stoppedCatalog.sources[0]!.recordId] }, readiness: { status: "ready" }, pending: false }}
+    onPatch={vi.fn()} onOpen={vi.fn()} onAsk={vi.fn()} onManageProcessing={onManageProcessing}
+  />);
+  expect(within(stats).queryByRole("button", { name: /Re-read|World building settings/ })).toBeNull();
+  expect(stats).not.toHaveTextContent(/paused at the request limit/i);
+});
+
+it("decouples World search typing from onPatch and MapCanvas re-renders, including during IME composition", async () => {
+  const bridge = new MockLoupistBridge({ delay_ms: 0 });
+  const catalog = await bridge.knowledgeCatalog({ loupistId: "loupist-quality" });
+  const onPatchSpy = vi.fn();
+  const initialLocation: KnowledgeLocation = {
+    loupistId: catalog.loupistId,
+    surface: "world",
+    recordId: catalog.worlds[0]?.recordId,
+    revisionId: catalog.worlds[0]?.revisionId,
+  };
+  function Harness() {
+    const [location, setLocation] = useState<KnowledgeLocation>(initialLocation);
+    return (
+      <MapView
+        bridge={bridge}
+        catalog={catalog}
+        location={location}
+        onPatch={(next) => {
+          onPatchSpy(next);
+          setLocation(next);
+        }}
+        onOpen={vi.fn()}
+        onAsk={vi.fn()}
+      />
+    );
+  }
+  render(<Harness />);
+  await screen.findByText("37 names · 36 relationships");
+  await screen.findByTestId("map-canvas");
+
+  const rendersBeforeTyping = canvasFailure.renders;
+  const searchBox = screen.getByRole("combobox", { name: "Search World" });
+
+  // Rapid multi-character typing must NOT call onPatch synchronously or re-render MapCanvas.
+  fireEvent.change(searchBox, { target: { value: "H" } });
+  fireEvent.change(searchBox, { target: { value: "Ha" } });
+  fireEvent.change(searchBox, { target: { value: "Han" } });
+  fireEvent.change(searchBox, { target: { value: "Hanu" } });
+  fireEvent.change(searchBox, { target: { value: "Hanul" } });
+  expect(searchBox).toHaveValue("Hanul");
+  expect(onPatchSpy).not.toHaveBeenCalled();
+  expect(canvasFailure.renders).toBe(rendersBeforeTyping);
+
+  // After the idle debounce, onPatch persists once and MapCanvas still does not re-render.
+  await waitFor(() => expect(onPatchSpy).toHaveBeenCalledTimes(1));
+  expect(onPatchSpy.mock.calls[0]![0]).toMatchObject({ view: { search: "Hanul" } });
+  expect(canvasFailure.renders).toBe(rendersBeforeTyping);
+
+  // Korean IME composition never drops characters or fires premature patches mid-composition.
+  onPatchSpy.mockClear();
+  fireEvent.compositionStart(searchBox);
+  fireEvent.change(searchBox, { target: { value: "ㅅ" } });
+  fireEvent.change(searchBox, { target: { value: "삼" } });
+  fireEvent.change(searchBox, { target: { value: "삼성" } });
+  expect(searchBox).toHaveValue("삼성");
+  expect(onPatchSpy).not.toHaveBeenCalled();
+  fireEvent.compositionEnd(searchBox, { data: "삼성" });
+  await waitFor(() => expect(onPatchSpy).toHaveBeenCalledTimes(1));
+  expect(onPatchSpy.mock.calls[0]![0]).toMatchObject({ view: { search: "삼성" } });
+  expect(canvasFailure.renders).toBe(rendersBeforeTyping);
+});
+
+it("commits view.search atomically with node selection between the 120ms and 200ms debounces", async () => {
+  const bridge = new MockLoupistBridge({ delay_ms: 0 });
+  const catalog = await bridge.knowledgeCatalog({ loupistId: "loupist-quality" });
+  const latestLocation: { current: KnowledgeLocation } = {
+    current: {
+      loupistId: catalog.loupistId,
+      surface: "world",
+      recordId: catalog.worlds[0]?.recordId,
+      revisionId: catalog.worlds[0]?.revisionId,
+    },
+  };
+  function Harness() {
+    const [location, setLocation] = useState<KnowledgeLocation>(latestLocation.current);
+    return (
+      <MapView
+        bridge={bridge}
+        catalog={catalog}
+        location={location}
+        onPatch={(next) => {
+          latestLocation.current = next;
+          setLocation(next);
+        }}
+        onOpen={vi.fn()}
+        onAsk={vi.fn()}
+      />
+    );
+  }
+  render(<Harness />);
+  await screen.findByText("37 names · 36 relationships");
+  const searchBox = screen.getByRole("combobox", { name: "Search World" });
+
+  // Type query and immediately select the result as soon as the 120ms search list appears (before the 200ms commit debounce).
+  fireEvent.focus(searchBox);
+  fireEvent.change(searchBox, { target: { value: "TSMC" } });
+  const option = await screen.findByRole("option", { name: /TSMC/ });
+  fireEvent.click(option);
+
+  // Both selection AND view.search must be preserved atomically.
+  expect(latestLocation.current.selection).toMatchObject({ kind: "node" });
+  expect(latestLocation.current.view?.search).toBe("TSMC");
+});
+
+it("preserves an external location.view.search update that arrives during active IME composition", async () => {
+  const bridge = new MockLoupistBridge({ delay_ms: 0 });
+  const catalog = await bridge.knowledgeCatalog({ loupistId: "loupist-quality" });
+  const onPatchSpy = vi.fn();
+  const baseLocation: KnowledgeLocation = {
+    loupistId: catalog.loupistId,
+    surface: "world",
+    recordId: catalog.worlds[0]?.recordId,
+    revisionId: catalog.worlds[0]?.revisionId,
+  };
+  let externalNavigate!: (next: KnowledgeLocation) => void;
+  function Harness() {
+    const [location, setLocation] = useState<KnowledgeLocation>(baseLocation);
+    externalNavigate = setLocation;
+    return (
+      <MapView
+        bridge={bridge}
+        catalog={catalog}
+        location={location}
+        onPatch={(next) => {
+          onPatchSpy(next);
+          setLocation(next);
+        }}
+        onOpen={vi.fn()}
+        onAsk={vi.fn()}
+      />
+    );
+  }
+  render(<Harness />);
+  await screen.findByText("37 names · 36 relationships");
+  const searchBox = screen.getByRole("combobox", { name: "Search World" });
+
+  // Start IME composition, then receive an external navigation changing location.view.search.
+  fireEvent.compositionStart(searchBox);
+  fireEvent.change(searchBox, { target: { value: "ㅅ" } });
+  await act(async () => {
+    externalNavigate({ ...baseLocation, view: { search: "NVIDIA" } });
+  });
+  // Ending composition must apply the external search rather than clobbering it with "삼".
+  fireEvent.compositionEnd(searchBox, { data: "삼" });
+  expect(searchBox).toHaveValue("NVIDIA");
+  await new Promise((resolve) => setTimeout(resolve, 260));
+  expect(onPatchSpy).not.toHaveBeenCalled();
 });

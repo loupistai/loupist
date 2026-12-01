@@ -99,9 +99,10 @@ describe("Loupist · Chat memory", () => {
     await openApp();
     fireEvent.change(screen.getByRole("textbox", { name: "Message Loupist" }), { target: { value: "Learn from this mistake" } });
     await user.click(screen.getByRole("button", { name: "Send" }));
-    const receipt = await screen.findByRole("button", { name: "Learned 1 thing" }, { timeout: 40_000 });
+    const receipt = await screen.findByRole("button", { name: "Memory · 1 learned", expanded: false }, { timeout: 40_000 });
     await user.type(screen.getByRole("textbox", { name: "Message Loupist" }), "Check the next quarter too");
     await user.click(receipt);
+    await user.click(screen.getByRole("button", { name: "Learned 1 thing" }));
     const card = await screen.findByRole("group", { name: "Filed in this answer" });
     expect(await within(card).findByText("Review lesson")).toBeVisible();
     await user.click(within(card).getByRole("button", { name: "Compare independent accounts" }));
@@ -142,6 +143,7 @@ describe("Loupist · Chat memory", () => {
     }] : []);
     const send = vi.spyOn(bridge, "chatSend");
     await openApp(bridge);
+    await user.click(await screen.findByRole("button", { name: "Memory · 1 learned", expanded: false }));
     await user.click(await screen.findByRole("button", { name: "Learned 1 thing" }));
     const card = await screen.findByRole("group", { name: "Filed in this answer" });
     await user.click(await within(card).findByRole("button", { name: `Fix ${section.heading}` }));
@@ -226,8 +228,9 @@ describe("Loupist · Chat memory", () => {
       acquiredAt: null,
     });
     await openApp(bridge);
-    expect(screen.getByText("Saved to your journal: “Hold the quality call”")).toBeVisible();
+    await userEvent.click(await screen.findByRole("button", { name: "Memory · 2 learned", expanded: false }));
     await userEvent.click(screen.getByRole("button", { name: "Saved 1 source" }));
+    expect(screen.getByText("Saved to your journal: “Hold the quality call”")).toBeVisible();
     await userEvent.click(screen.getByRole("button", { name: "Source check" }));
     expect(await within(await screen.findByLabelText("Source reader")).findByText("Exact retained statement")).toBeVisible();
     expect(read).toHaveBeenCalledWith(expect.objectContaining({ recordId: "source-collection", revisionId: "source-revision", sourceId: "source-check", spanId: "retained-span", purpose: "renderer_inspection" }));

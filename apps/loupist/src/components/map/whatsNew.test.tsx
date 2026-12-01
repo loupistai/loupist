@@ -359,7 +359,7 @@ it("lists an ended fact, a disagreement and a superseded Lens section with their
   render(<MapWhatsNew bridge={bridge} loupistId="loupist" map={map} lastSeenAtMs={NOW - 1} nowMs={NOW} onOpenRow={vi.fn()} onReplay={vi.fn()} onClose={vi.fn()} />);
   expect(await screen.findByText("Ended: Margin was 14%")).toBeVisible();
   expect(screen.getByText("Sources disagree: Capacity rose 18%")).toBeVisible();
-  expect(screen.getByText("Lens section superseded: Test capacity costs · Leadership")).toBeVisible();
+  expect(screen.getByText("Needs review in Lens: Test capacity costs · Leadership")).toBeVisible();
 });
 
 it("names a fact a later Source made current again after its ending", async () => {

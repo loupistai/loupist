@@ -2,6 +2,8 @@
 // LOUPIST_WRITE_CONTRACTS=1 cargo test --manifest-path apps/loupist/src-tauri/Cargo.toml --lib bridge_contract
 
 export type CommandErrorCode =
+  | "allowance_changed"
+  | "world_worker_unavailable"
   | "add_failed"
   | "app_instance_conflict"
   | "as_of_future"

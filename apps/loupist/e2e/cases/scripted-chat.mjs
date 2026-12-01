@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import { openMainTab } from "../native-shell.mjs";
 
+export const CHAT_MODEL_PROFILE = "openai/e2e-native-chat";
+
 export const scriptedChatEnv = {
   LOUPIST_E2E_KNOWLEDGE_SEED: "1",
   LOUPIST_E2E_NATIVE_CHAT: "1",
@@ -16,9 +18,9 @@ export async function setupScriptedChat({ browser, host, waitForHost }) {
   const config = await host("config_read", { scope });
   const configured = await host("config_update", {
     scope, expectedRevision: config.revision,
-    set: { chat: { model_profile_id: "e2e-native-chat" }, skills: { "deep-research": { enabled: true } } },
+    set: { chat: { model_profile_id: CHAT_MODEL_PROFILE }, skills: { "deep-research": { enabled: true } } },
   });
-  assert.equal(configured.modelSelection?.model?.id, "e2e-native-chat", "Chat must use the offline fixture");
+  assert.equal(configured.modelSelection?.model?.id, CHAT_MODEL_PROFILE, "Chat must use the offline fixture");
   await refreshConfig(browser);
   await waitForHost(() => browser.execute(() => document.querySelector('#main-panel-chat [data-testid="composer-model-menu"]')?.getAttribute("aria-label")),
     (label) => label?.startsWith("Fixture chat model"), { message: "Chat did not select its fixture model" });

@@ -27,8 +27,10 @@ mod source_presentation;
 pub(crate) mod source_selection;
 pub(super) use chat_reads::*;
 mod selected_references;
+#[cfg(test)]
+pub(in crate::commands) use selected_references::selected_reference_hints;
 pub(super) use selected_references::{
-    attach_selected_references, resolve_handoff_pins, selected_reference_hints,
+    attach_selected_references, resolve_handoff_pins, selected_references_for_turn,
     validate_selected_references,
 };
 mod learning;
@@ -406,6 +408,31 @@ pub fn knowledge_learning_state(
     .map_err(map_knowledge)
 }
 
+#[derive(Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct LearningPublicationRequest {
+    loupist_id: String,
+    record_id: String,
+}
+
+/// The current successful publication of one owned Lens method.
+#[tauri::command(async)]
+pub fn knowledge_learning_publication(
+    request: LearningPublicationRequest,
+    state: State<'_, AppState>,
+) -> Result<Option<crate::knowledge::learning::LearningPublication>, CommandError> {
+    admit(state.inner(), &request.loupist_id)?;
+    with_loupist_knowledge(&state, &request.loupist_id, |tx, _| {
+        crate::knowledge::learning::latest_publication(
+            tx,
+            &request.loupist_id,
+            &request.record_id,
+            None,
+        )
+    })
+}
+
 #[tauri::command(async)]
 pub fn knowledge_world_query(
     request: WorldGraphQuery,
@@ -460,6 +487,7 @@ pub(crate) fn map(
             Some(crate::knowledge::MapAsOf {
                 world: world.unwrap_or_else(empty_world),
                 recorded: &recorded,
+                recorded_through_ms: crate::local_time::end_of_local_day_ms(cutoff.0),
             }),
         )?;
         map.as_of_report = Some(report);
@@ -1054,6 +1082,10 @@ pub fn knowledge_graph_recover(
     )
 }
 
+fn world_worker_unavailable() -> CommandError {
+    CommandError::new(crate::app::CommandErrorCode::WorldWorkerUnavailable, "")
+}
+
 #[tauri::command(async)]
 pub fn knowledge_graph_retry_source(
     request: KnowledgeGraphRetrySourceRequest,
@@ -1061,7 +1093,7 @@ pub fn knowledge_graph_retry_source(
 ) -> Result<crate::knowledge::GraphJobView, CommandError> {
     let _activity = admit_mutation(state.inner(), &request.loupist_id)?;
     if !state.graph.runtime_available() {
-        return Err(CommandError::invalid("World building is unavailable"));
+        return Err(world_worker_unavailable());
     }
     let job = crate::knowledge::retry_admitted_source(
         state.inner().store.as_ref(),
@@ -1083,7 +1115,7 @@ pub fn knowledge_graph_retry_sources(
 ) -> Result<crate::knowledge::SourcesRetried, CommandError> {
     let _activity = admit_mutation(state.inner(), &request.loupist_id)?;
     if !state.graph.runtime_available() {
-        return Err(CommandError::invalid("World building is unavailable"));
+        return Err(world_worker_unavailable());
     }
     let retried = with_loupist_knowledge(state.inner(), &request.loupist_id.clone(), |tx, _| {
         let settings = crate::knowledge::load_settings(tx, &request.loupist_id)?;
@@ -2219,6 +2251,9 @@ fn map_knowledge(error: KnowledgeError) -> CommandError {
             "World is being updated. Try again in a minute.",
         );
     }
+    if matches!(error, KnowledgeError::AllowanceChanged) {
+        return CommandError::new(crate::app::CommandErrorCode::AllowanceChanged, "");
+    }
     let code = error.code();
     match code {
         "not_found" => CommandError::not_found("knowledge record"),
@@ -2384,3 +2419,25 @@ mod research_search_tests;
 mod save_order_oracle;
 #[cfg(test)]
 mod selected_reference_tests;
+
+#[cfg(test)]
+mod world_tables_oracle;
+
+#[cfg(test)]
+#[test]
+fn wave0b_source_retry_refusals_expose_codes_without_host_copy() {
+    use crate::app::CommandErrorCode;
+    for (error, code) in [
+        (
+            world_worker_unavailable(),
+            CommandErrorCode::WorldWorkerUnavailable,
+        ),
+        (
+            map_knowledge(KnowledgeError::AllowanceChanged),
+            CommandErrorCode::AllowanceChanged,
+        ),
+    ] {
+        assert_eq!(error.code, code);
+        assert!(error.message.is_empty());
+    }
+}

@@ -32,27 +32,8 @@ export function DeepResearchMenuItem({ availability, onSelect }: { availability:
   </PromptInputActionMenuItem>;
 }
 
-/** Quiet pill on an empty Research session so Deep research is discoverable without opening +. */
-export function DeepResearchTogglePill({ availability, onSelect }: { availability: DeepResearchAvailability; onSelect: () => void }) {
-  useTranslation("chat");
-  return <li className="composer-deep-toggle-item">
-    <button
-      type="button"
-      className="composer-deep-toggle"
-      data-deep-research-toggle
-      aria-pressed="false"
-      disabled={!availability.available}
-      title={availability.available ? t("deep.menuDetail") : availability.reason}
-      onClick={onSelect}
-    >
-      <TelescopeIcon aria-hidden="true" />
-      <span>{t("deep.name")}</span>
-    </button>
-  </li>;
-}
-
 /**
- * The chip a deep research message carries in the composer's mode row. Its label opens
+ * The active Deep research split pill in the composer's bottom toolbar. Its label opens
  * the time limit menu; × returns the message to an ordinary reply.
  */
 export function DeepResearchChip({ minutes, onMinutesChange, onRemove }: {
@@ -65,7 +46,8 @@ export function DeepResearchChip({ minutes, onMinutesChange, onRemove }: {
   const separator = label.indexOf("·");
   const name = separator > 0 ? label.slice(0, separator).trimEnd() : t("deep.name");
   const duration = separator > 0 ? ` ${label.slice(separator)}` : "";
-  return <li className="composer-chip composer-deep-chip" data-kind="deep_research" data-deep-research-chip>
+  const shortDuration = formatNumber(minutes, { style: "unit", unit: "minute", unitDisplay: "narrow" });
+  return <div role="group" aria-label={t("deep.name")} className="composer-chip composer-deep-chip" data-kind="deep_research" data-deep-research-chip>
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
         <button type="button" className="composer-deep-label" aria-label={`${label} · ${t("deep.timeLimit")}`} data-deep-research-minutes>
@@ -73,11 +55,12 @@ export function DeepResearchChip({ minutes, onMinutesChange, onRemove }: {
           <span className="composer-deep-copy">
             <span className="composer-deep-name">{name}</span>
             {duration ? <span className="composer-deep-duration">{duration}</span> : null}
+            <span className="composer-deep-duration-short">{shortDuration}</span>
           </span>
           <ChevronDownIcon aria-hidden="true" />
         </button>
       </DropdownMenuTrigger>
-      <DropdownMenuContent side="top" align="start">
+      <DropdownMenuContent side="top" align="start" sideOffset={8}>
         <DropdownMenuLabel>{t("deep.timeLimit")}</DropdownMenuLabel>
         <DropdownMenuRadioGroup value={String(minutes)} onValueChange={(value) => onMinutesChange(deepResearchMinutes(Number(value)))}>
           {DEEP_RESEARCH_MINUTES.map((option) => <DropdownMenuRadioItem key={option} value={String(option)} data-deep-research-option={option}>
@@ -87,7 +70,7 @@ export function DeepResearchChip({ minutes, onMinutesChange, onRemove }: {
       </DropdownMenuContent>
     </DropdownMenu>
     <button type="button" aria-label={t("deep.remove")} data-deep-research-remove onClick={onRemove}><XIcon aria-hidden="true" /></button>
-  </li>;
+  </div>;
 }
 
 /**
@@ -144,10 +127,12 @@ export function DeepResearchPlanLink({ path }: { path: string }) {
  * or `failed`, Continue with the same time again. An action shows only where the
  * surface gives it a handler.
  */
-export function DeepResearchAfter({ deep, report, planPath, continueBlocked, keepLearningBlocked, onContinue, onKeepLearning }: {
+export function DeepResearchAfter({ deep, report, chatId, planPath, continueBlocked, keepLearningBlocked, onContinue, onKeepLearning }: {
   deep: DeepReply;
   /** The Markdown document the research delivered, when it delivered one. */
   report?: ChatArtifactRef;
+  /** Producing chat thread id so historical report opens carry exact producerThreadId + pinned revision. */
+  chatId?: string;
   planPath?: string;
   /** Why Continue cannot go now (a reply running, no AI account); it stays visible, disabled. */
   continueBlocked?: string;
@@ -161,14 +146,17 @@ export function DeepResearchAfter({ deep, report, planPath, continueBlocked, kee
   const reasonId = useId();
   const learnReasonId = useId();
   const after = deepAfter(deep);
+  const showStatus = !after.finished;
+  const hasActions = Boolean((after.continueMinutes !== null && onContinue) || (after.finished && onKeepLearning) || planPath);
+  if (!showStatus && !report && !hasActions) return null;
   return <section className="deep-research-after" data-deep-research-after data-outcome={after.outcome} aria-label={t("deep.name")}>
-    <p className="deep-research-after-status" data-deep-research-status>{t(`deep.after.${after.outcome}`, { minutes: formatNumber(limitMinutes(deep.limitMs)) })}</p>
+    {showStatus ? <p className="deep-research-after-status" data-deep-research-status>{t(`deep.after.${after.outcome}`, { minutes: formatNumber(limitMinutes(deep.limitMs)) })}</p> : null}
     {after.finished && report ? <div className="deep-research-report" data-deep-research-report>
       <FileTextIcon aria-hidden="true" />
       <span className="deep-research-report-copy"><span className="deep-research-report-kicker">{t("deep.after.report")}</span><span>{report.title}</span></span>
-      {go ? <Button type="button" variant="outline" size="sm" onClick={() => go({ kind: "artifact", artifact: report })}>{t("deep.after.openReport")}</Button> : null}
+      {go ? <Button type="button" variant="outline" size="sm" onClick={() => go({ kind: "artifact", artifact: report, threadId: chatId, pinned: true })}>{t("deep.after.openReport")}</Button> : null}
     </div> : null}
-    <div className="deep-research-after-actions">
+    {hasActions ? <div className="deep-research-after-actions">
       {after.continueMinutes !== null && onContinue ? <>
         <Button type="button" size="sm" data-deep-research-continue disabled={Boolean(continueBlocked)} aria-describedby={continueBlocked ? reasonId : undefined}
           onClick={() => onContinue(after.continueMinutes!)}>
@@ -185,6 +173,6 @@ export function DeepResearchAfter({ deep, report, planPath, continueBlocked, kee
         {keepLearningBlocked ? <small id={learnReasonId} className="deep-research-blocked">{keepLearningBlocked}</small> : null}
       </> : null}
       {planPath ? <DeepResearchPlanLink path={planPath} /> : null}
-    </div>
+    </div> : null}
   </section>;
 }

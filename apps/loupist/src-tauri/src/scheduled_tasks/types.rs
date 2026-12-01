@@ -835,9 +835,85 @@ pub enum ScheduleReceipt {
     Question(QuestionReceipt),
 }
 
+pub(crate) const MAX_LEARNING_REQUEST_BYTES: usize = 8 * 1024;
+pub(crate) const LEARNING_HANDOFF_PREFIX: &str = "bot-learning-";
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[serde(rename_all = "snake_case")]
+pub enum QuestionKind {
+    Learning,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+pub struct LearningQuestion {
+    pub kind: QuestionKind,
+    pub request: String,
+    pub subjects: Vec<TaskSubject>,
+    pub source_chat_id: String,
+    pub source_message_id: String,
+    pub handoff_id: String,
+}
+
+impl LearningQuestion {
+    pub(crate) fn validate(&self) -> StoreResult<()> {
+        identifier(&self.source_chat_id)?;
+        identifier(&self.source_message_id)?;
+        identifier(&self.handoff_id)?;
+        if !self.handoff_id.starts_with(LEARNING_HANDOFF_PREFIX)
+            || self.request.trim().is_empty()
+            || self.request.len() > MAX_LEARNING_REQUEST_BYTES
+            || self.request.contains('\0')
+        {
+            return Err(invalid("learning question is invalid"));
+        }
+        TaskWatch {
+            subjects: Some(self.subjects.clone()),
+            ..TaskWatch::default()
+        }
+        .validate()
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[serde(rename_all = "snake_case")]
+pub enum HandoffOutcome {
+    Unknown,
+    Pending,
+    Proposed,
+    Active,
+    Paused,
+    Completed,
+    Declined,
+    Deleted,
+    Expired,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+pub struct HandoffResolution {
+    pub handoff_id: String,
+    pub outcome: HandoffOutcome,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
+    pub task_id: Option<String>,
+    pub post_id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
+    pub expires_at_ms: Option<i64>,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
 #[cfg_attr(test, derive(ts_rs::TS))]
 pub struct QuestionReceipt {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
+    pub question_kind: Option<QuestionKind>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
+    pub resolution: Option<HandoffResolution>,
     pub task_id: String,
     pub title: String,
     pub question: String,
@@ -1170,6 +1246,7 @@ pub(crate) struct ProposalTarget {
 
 #[derive(Clone, Default)]
 pub(crate) struct TaskDefinition {
+    pub learning_handoff_id: Option<String>,
     pub program: Option<LearningProgram>,
     pub watch: TaskWatch,
     pub proposed_in_message_id: Option<String>,
@@ -1179,6 +1256,19 @@ pub(crate) struct TaskDefinition {
 }
 
 impl Task {
+    /// The dedicated asset-page preset is stamped by the host and runs on weekdays.
+    pub(crate) fn track_daily_asset(&self) -> Option<&str> {
+        match self.watch.subjects.as_deref() {
+            Some([TaskSubject::Asset { asset }])
+                if self.kind == TaskKind::Learning
+                    && self.watch.preset == Some(WatchPreset::AssetDaily) =>
+            {
+                Some(asset)
+            }
+            _ => None,
+        }
+    }
+
     pub(crate) fn is_unreadable_list_item(&self) -> bool {
         // A valid saved task always has a non-empty prompt. The reserved
         // diagnostic alone could also occur in a worker's failure message.

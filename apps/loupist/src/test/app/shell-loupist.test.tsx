@@ -98,13 +98,16 @@ describe("Loupist · Shell and Loupist", () => {
     fireEvent.change(screen.getByRole("textbox", { name: "Message Loupist" }), { target: { value: "Downside follow-up" } });
     await user.click(screen.getByRole("button", { name: "Send" }));
     await waitFor(() => expect(create).toHaveBeenCalledWith({ loupist_id: "loupist-value" }));
-    // The list takes the title when the whole mock reply has streamed; under the gate's load that can take ~25 s.
-    await user.click(await screen.findByRole("button", { name: "Options for Downside follow-up" }, { timeout: 45_000 }));
+    const options = await screen.findByRole("button", { name: "Options for Downside follow-up" }, { timeout: 45_000 });
+    const created = await create.mock.results[0]!.value;
+    // Chat mutations take the same lease as the reply and its Memory save.
+    await waitFor(async () => expect((await bridge.runActivityList()).some(({ target }) => target === created.id)).toBe(false));
+    await user.click(options);
     await user.click(screen.getByRole("menuitem", { name: "Rename" }));
     fireEvent.change(screen.getByRole("textbox", { name: "Name" }), { target: { value: "Renamed follow-up" } });
     await user.click(screen.getByRole("button", { name: "Save" }));
     await waitFor(() => expect(rename).toHaveBeenCalledWith({ loupist_id: "loupist-value", thread_id: expect.any(String), title: "Renamed follow-up" }));
-    await user.click(screen.getByRole("button", { name: "Options for Renamed follow-up" }));
+    await user.click(await screen.findByRole("button", { name: "Options for Renamed follow-up" }));
     await user.click(screen.getByRole("menuitem", { name: "Delete" }));
     await user.click(screen.getByRole("button", { name: "Delete" }));
     await waitFor(() => expect(remove).toHaveBeenCalledWith({ loupist_id: "loupist-value", thread_id: expect.any(String) }));

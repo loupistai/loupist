@@ -6,11 +6,14 @@ import { renderWithOpen, destinations } from "../../test/open";
 import { TooltipProvider } from "../ui/tooltip";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuTrigger } from "../ui/dropdown-menu";
 import { ChatMessageCard } from "./ChatMessageCard";
-import { DeepResearchAfter, DeepResearchChip, DeepResearchHeader, DeepResearchMenuItem, DeepResearchTogglePill } from "./DeepResearchControls";
+import { DeepResearchAfter, DeepResearchChip, DeepResearchHeader, DeepResearchMenuItem } from "./DeepResearchControls";
 import {
-  deepAfter, deepPlanPath, deepResearchAvailability, deepResearchMinutes, deepResearchQuestion, keepLearningRequest, parseDeepReply, researchQuestion,
+  deepAfter, deepPlanPath, deepResearchAvailability, deepResearchChip, deepResearchMentionSpans, deepResearchMinutes, deepResearchQuestion, deepResearchRequest, keepLearningRequest, parseDeepReply, researchQuestion, selectsDeepResearch, withoutDeepResearchMentions,
   type DeepOutcome, type DeepReply, type DeepResearchMinutes,
 } from "./deepResearch";
+import { composeSubmission } from "../../chat/composerChips";
+import { removeTextSpans, type ComposerInlineReference } from "../../chat/composerInlineReferences";
+import { explicitSkillMentionSpans, rustTrim } from "../../chat/composerMentions";
 
 const user = () => userEvent.setup({ skipHover: true });
 const MINUTE = 60_000;
@@ -46,12 +49,14 @@ describe("the + menu item", () => {
 
 describe("the chip", () => {
   function Chip({ initial = 30 as DeepResearchMinutes, onRemove = vi.fn(), onChange = vi.fn() }) {
-    return <ul><DeepResearchChip minutes={initial} onMinutesChange={onChange} onRemove={onRemove} /></ul>;
+    return <DeepResearchChip minutes={initial} onMinutesChange={onChange} onRemove={onRemove} />;
   }
 
   it("reads the time limit and changes it from its menu of 15, 30 and 60 minutes", async () => {
     const onChange = vi.fn();
     render(<Chip onChange={onChange} />);
+    const group = screen.getByRole("group", { name: "Deep research" });
+    expect(group).toHaveAttribute("data-deep-research-chip");
     const label = screen.getByRole("button", { name: "Deep research · up to 30 min · Time limit" });
     await user().click(label);
     const options = screen.getAllByRole("menuitemradio");
@@ -68,17 +73,9 @@ describe("the chip", () => {
     expect(button).toBeVisible();
     expect(button.querySelector(".composer-deep-name")).toHaveTextContent("Deep research");
     expect(button.querySelector(".composer-deep-duration")).toHaveTextContent("· up to 15 min");
+    expect(button.querySelector(".composer-deep-duration-short")).toHaveTextContent("15m");
     await user().click(screen.getByRole("button", { name: "Remove deep research" }));
     expect(onRemove).toHaveBeenCalledOnce();
-  });
-
-  it("offers a quiet toggle pill on empty sessions and disables it without an account", async () => {
-    const onSelect = vi.fn();
-    const { rerender } = render(<ul><DeepResearchTogglePill availability={deepResearchAvailability({ accountConnected: true })} onSelect={onSelect} /></ul>);
-    await user().click(screen.getByRole("button", { name: "Deep research" }));
-    expect(onSelect).toHaveBeenCalledOnce();
-    rerender(<ul><DeepResearchTogglePill availability={deepResearchAvailability({ accountConnected: false })} onSelect={onSelect} /></ul>);
-    expect(screen.getByRole("button", { name: "Deep research" })).toBeDisabled();
   });
 });
 
@@ -122,7 +119,11 @@ describe("after the turn: every outcome", () => {
     const { open } = renderWithOpen(<DeepResearchAfter deep={{ limitMs: 30 * MINUTE, outcome }} report={report} planPath={PLAN}
       onContinue={onContinue} onKeepLearning={onKeepLearning} />);
     const row = screen.getByRole("region", { name: "Deep research" });
-    expect(within(row).getByText(status)).toBeVisible();
+    if (outcome === "finished") {
+      expect(within(row).queryByText(status)).toBeNull();
+    } else {
+      expect(within(row).getByText(status)).toBeVisible();
+    }
     const continueButton = within(row).queryByRole("button", { name: "Continue up to 30 more minutes" });
     const keepLearning = within(row).queryByRole("button", { name: "Keep learning about this" });
     const reportCard = within(row).queryByText("Mercado Andino: store economics");
@@ -139,7 +140,7 @@ describe("after the turn: every outcome", () => {
       expect(onKeepLearning).toHaveBeenCalledOnce();
     }
     await user().click(within(row).getByRole("button", { name: "Open the plan" }));
-    expect(destinations(open)).toEqual([...continues ? [] : [{ kind: "artifact", artifact: report }], { kind: "file", path: PLAN }]);
+    expect(destinations(open)).toEqual([...continues ? [] : [{ kind: "artifact", artifact: report, threadId: undefined, pinned: true }], { kind: "file", path: PLAN }]);
   });
 
   it("offers Continue for the reply's own limit, and keeps it visible with the reason when it cannot go", () => {
@@ -221,9 +222,9 @@ describe("decisions", () => {
     expect([15, 30, 60, undefined, null, 45, "60", 0].map(deepResearchMinutes)).toEqual([15, 30, 60, 30, 30, 30, 30, 30]);
   });
 
-  it("finds the plan among the files the reply wrote, relative or absolute", () => {
+  it("finds the plan among the files the reply wrote, enforcing exact 3-part root-relative non-dot paths", () => {
     expect(deepPlanPath(["outputs/summary.md", "outputs/kr-cells/plan.md"])).toBe("outputs/kr-cells/plan.md");
-    expect(deepPlanPath(["/Users/ana/Research/outputs/andes/plan.md"])).toBe("/Users/ana/Research/outputs/andes/plan.md");
+    expect(deepPlanPath(["/Users/ana/Research/outputs/andes/plan.md", "archive/outputs/andes/plan.md", "outputs/.retired/plan.md"])).toBeUndefined();
     expect(deepPlanPath(["outputs/plan.md", "outputs/a/b/plan.md", "notes/andes/plan.md"])).toBeUndefined();
   });
 
@@ -261,6 +262,165 @@ describe("decisions", () => {
     expect([...cut]).toHaveLength(600);
     expect(cut.endsWith("…")).toBe(true);
     expect(researchQuestion("$deep-research")).toBe("");
+  });
+
+  it("aligns explicit mention detection, serialization and removal with Rust skill_mentions.rs", () => {
+    // Comma-terminated and $skill: prefixed mentions are admitted by the host.
+    expect(deepResearchMentionSpans("$deep-research, compare filings")).toEqual([{ start: 0, end: 14 }]);
+    expect(selectsDeepResearch("$deep-research, compare filings")).toBe(true);
+    expect(deepResearchRequest("$deep-research, compare filings", 30)).toEqual({ minutes: 30 });
+    expect(composeSubmission("$deep-research, compare filings", [deepResearchChip(60)])).toBe("$deep-research, compare filings");
+    expect(deepResearchMentionSpans("Use $skill:deep-research.")).toEqual([{ start: 4, end: 24 }]);
+
+    // Blockquotes, indented/fenced/inline code, quotes, escapes and links are skipped.
+    const nonMentions = [
+      "> $deep-research",
+      "   > $deep-research",
+      "    $deep-research",
+      "\t$deep-research",
+      "Use `$deep-research` as an example",
+      "```text\n$deep-research\n```",
+      "~~~\n$deep-research\n~~~",
+      'Explain "$deep-research" and ‘$deep-research’',
+      "Escaped \\$deep-research stays text",
+      "[$deep-research](https://example.test/$deep-research)",
+      "Explain $deep-researcher",
+      "$deep-research한국",
+    ];
+    for (const sample of nonMentions) {
+      expect(selectsDeepResearch(sample), sample).toBe(false);
+      expect(deepResearchRequest(sample, 30), sample).toBeUndefined();
+    }
+
+    // Explicit chip beside $deep-researcher or blockquote must NOT suppress the $deep-research prefix.
+    const prefixed = composeSubmission("Explain $deep-researcher", [deepResearchChip(30)]);
+    expect(prefixed).toBe("$deep-research\n\nExplain $deep-researcher");
+    expect(explicitSkillMentionSpans(prefixed).map((s) => s.name)).toEqual(["deep-research", "deep-researcher"]);
+    expect(deepResearchRequest(prefixed, 30)).toEqual({ minutes: 30 });
+    expect(composeSubmission("> $deep-research", [deepResearchChip(15)])).toBe("$deep-research\n\n> $deep-research");
+
+    // Protected inline reference containing $deep-research neither triggers ON nor breaks serialization.
+    const refText = "⟦$deep-research report⟧";
+    const refPrompt = `Compare ${refText}`;
+    const ref: ComposerInlineReference = { key: "pin:source:1", kind: "source", text: refText, start: 8, end: 8 + refText.length };
+    expect(selectsDeepResearch(refPrompt, [ref])).toBe(false);
+    expect(withoutDeepResearchMentions(refPrompt, [ref])).toBe(refPrompt);
+    const plainPayload = composeSubmission(refPrompt, [], [ref]);
+    expect(plainPayload).toBe("Compare “$deep-research report”");
+    expect(selectsDeepResearch(plainPayload)).toBe(false);
+    const deepPayload = composeSubmission(refPrompt, [deepResearchChip(60)], [ref]);
+    expect(deepPayload).toBe("$deep-research\n\nCompare “$deep-research report”");
+    expect(selectsDeepResearch(deepPayload)).toBe(true);
+
+    // First-line indented code examples stay literal across trim normalization (JS and Rust setup.rs:401).
+    for (const indented of ["    $deep-research compare", "\t$deep-research compare"]) {
+      expect(selectsDeepResearch(indented), indented).toBe(false);
+      const serialized = composeSubmission(indented);
+      expect(selectsDeepResearch(serialized), serialized).toBe(false);
+      expect(selectsDeepResearch(serialized.trim()), serialized).toBe(false);
+      expect(deepResearchRequest(serialized, 30), serialized).toBeUndefined();
+      const withChip = composeSubmission(indented, [deepResearchChip(60)]);
+      expect(selectsDeepResearch(withChip), withChip).toBe(true);
+      expect(withChip.startsWith("$deep-research\n\n```")).toBe(true);
+    }
+    const laterIndented = composeSubmission("Example:\n    $deep-research compare");
+    expect(laterIndented).toBe("Example:\n    $deep-research compare");
+    expect(selectsDeepResearch(laterIndented)).toBe(false);
+
+    // Protected inline file names, curly-quoted selections and titles with unmatched quotes preserve intent.
+    const fileChip = { key: "file:notes", kind: "file" as const, id: "notes $deep-research FY.md", label: "notes $deep-research FY.md" };
+    const filePrompt = "Check @notes $deep-research FY.md";
+    const fileRef: ComposerInlineReference = { key: `chip:${fileChip.key}`, kind: "file", text: "@notes $deep-research FY.md", start: 6, end: filePrompt.length };
+    const filePayload = composeSubmission(filePrompt, [fileChip], [fileRef]);
+    expect(filePayload).toBe("Check `notes $deep-research FY.md`");
+    expect(selectsDeepResearch(filePayload)).toBe(false);
+
+    const quoteChipObj = { key: "quote:s1", kind: "quote" as const, id: "s1", label: "quote", text: "He said “steady” before $deep-research choice" };
+    const quoteText = `“${quoteChipObj.text}”`;
+    const quotePrompt = `Explain ${quoteText}`;
+    const quoteRef: ComposerInlineReference = { key: `chip:${quoteChipObj.key}`, kind: "quote", text: quoteText, start: 8, end: quotePrompt.length };
+    const quotePayload = composeSubmission(quotePrompt, [quoteChipObj], [quoteRef]);
+    expect(selectsDeepResearch(quotePayload)).toBe(false);
+    expect(selectsDeepResearch(`${quotePayload} $deep-research now`)).toBe(true);
+    // Legacy tray-only quote chip and source_span pin selection stay ordinary too.
+    const trayQuotePayload = composeSubmission("Explain", [{ key: "quote:s:prior", kind: "quote", id: "s", label: "“prior $deep-research choice”", text: "prior $deep-research choice" }]);
+    expect(trayQuotePayload).toBe("> prior $deep-research choice\n\nExplain");
+    expect(selectsDeepResearch(trayQuotePayload)).toBe(false);
+    const spanQuoteRef: ComposerInlineReference = { key: "pin:source:span-1", kind: "source_span", text: quoteText, start: 8, end: quotePrompt.length };
+    const spanQuotePayload = composeSubmission(quotePrompt, [], [spanQuoteRef]);
+    expect(selectsDeepResearch(spanQuotePayload)).toBe(false);
+    expect(selectsDeepResearch(`${spanQuotePayload} $deep-research now`)).toBe(true);
+
+    const titleText = '⟦Forecast 12"⟧';
+    const titlePrompt = `${titleText} $deep-research compare`;
+    const titleRef: ComposerInlineReference = { key: "pin:source:forecast", kind: "source", text: titleText, start: 0, end: titleText.length };
+    expect(selectsDeepResearch(titlePrompt, [titleRef])).toBe(true);
+    const titlePayload = composeSubmission(titlePrompt, [], [titleRef]);
+    expect(titlePayload).toBe('“Forecast 12"” $deep-research compare');
+    expect(selectsDeepResearch(titlePayload)).toBe(true);
+
+    // Rust Unicode White_Space and Alphabetic|Number boundaries.
+    expect(selectsDeepResearch("x\u0085$deep-research compare")).toBe(true);
+    expect(selectsDeepResearch("x\uFEFF$deep-research compare")).toBe(false);
+    expect(selectsDeepResearch("$deep-research\u05B0")).toBe(false);
+
+    // Leading Unicode whitespace normalization matches Rust trim() (U+FEFF preserved; U+0085 + indented code fenced).
+    const bomPrompt = "\uFEFF$deep-research compare";
+    expect(selectsDeepResearch(bomPrompt)).toBe(false);
+    const bomPayload = composeSubmission(bomPrompt);
+    expect(bomPayload).toBe(bomPrompt);
+    expect(selectsDeepResearch(bomPayload)).toBe(false);
+    expect(selectsDeepResearch(rustTrim(bomPayload))).toBe(false);
+
+    const nelIndentedPrompt = "\u0085\n    $deep-research compare";
+    expect(selectsDeepResearch(nelIndentedPrompt)).toBe(false);
+    const nelIndentedPayload = composeSubmission(nelIndentedPrompt);
+    expect(nelIndentedPayload).toBe("```\n$deep-research compare\n```");
+    expect(selectsDeepResearch(nelIndentedPayload)).toBe(false);
+    expect(selectsDeepResearch(rustTrim(nelIndentedPayload))).toBe(false);
+
+    // Protected inline references inside editable inline-code or curly-quoted Markdown never prematurely close surrounding spans.
+    const inlineCodePrompt = "Explain `the file @notes $deep-research FY.md`";
+    const inlineCodeStart = inlineCodePrompt.indexOf("@notes $deep-research FY.md");
+    const inlineCodeRef: ComposerInlineReference = {
+      key: `chip:${fileChip.key}`, kind: "file", text: "@notes $deep-research FY.md",
+      start: inlineCodeStart, end: inlineCodeStart + "@notes $deep-research FY.md".length,
+    };
+    expect(selectsDeepResearch(inlineCodePrompt, [inlineCodeRef])).toBe(false);
+    const inlineCodePayload = composeSubmission(inlineCodePrompt, [fileChip], [inlineCodeRef]);
+    expect(inlineCodePayload).toBe("Explain `the file notes $deep-research FY.md`");
+    expect(selectsDeepResearch(inlineCodePayload)).toBe(false);
+
+    const quotedTitlePrompt = 'Please explain “Use ⟦Forecast 12"⟧ $deep-research example”';
+    const quotedTitleStart = quotedTitlePrompt.indexOf(titleText);
+    const quotedTitleRef: ComposerInlineReference = {
+      key: "pin:source:forecast", kind: "source", text: titleText,
+      start: quotedTitleStart, end: quotedTitleStart + titleText.length,
+    };
+    expect(selectsDeepResearch(quotedTitlePrompt, [quotedTitleRef])).toBe(false);
+    const quotedTitlePayload = composeSubmission(quotedTitlePrompt, [], [quotedTitleRef]);
+    expect(quotedTitlePayload).toBe('Please explain “Use Forecast 12" $deep-research example”');
+    expect(selectsDeepResearch(quotedTitlePayload)).toBe(false);
+
+    // Linear-time scanning on pathological list-marker lines (32 KiB < 20 ms).
+    const longListLine = `${"- ".repeat(16_384)}compare`;
+    const startedAt = performance.now();
+    expect(explicitSkillMentionSpans(longListLine)).toEqual([]);
+    expect(performance.now() - startedAt).toBeLessThan(20);
+
+    // Multi-mention removal rebases each deletion right-to-left so inline references between mentions survive.
+    const multiPrompt = "$deep-research ⟦Quarterly report⟧ $deep-research Compare margins";
+    const qrStart = multiPrompt.indexOf("⟦Quarterly report⟧");
+    const qrRef: ComposerInlineReference = {
+      key: "pin:source:q3", kind: "source", text: "⟦Quarterly report⟧",
+      start: qrStart, end: qrStart + "⟦Quarterly report⟧".length,
+    };
+    const spans = deepResearchMentionSpans(multiPrompt, [qrRef]);
+    expect(spans).toHaveLength(2);
+    const removed = removeTextSpans(multiPrompt, spans, [qrRef], { collapseSpace: true });
+    expect(removed.prompt).toBe("⟦Quarterly report⟧ Compare margins");
+    expect(removed.references).toEqual([{ ...qrRef, start: 0, end: "⟦Quarterly report⟧".length }]);
+    expect(composeSubmission(removed.prompt, [], removed.references)).toBe("Quarterly report Compare margins");
   });
 
 });

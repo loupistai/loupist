@@ -1,8 +1,9 @@
 use crate::app::{AppState, CommandError, PiArtifacts};
 
-pub(crate) const MODEL_PROFILE: &str = "e2e-link-research";
-pub(crate) const LEARNING_MODEL_PROFILE: &str = "e2e-release-learning";
-pub(crate) const CHAT_MODEL_PROFILE: &str = "e2e-native-chat";
+// Match the provider-qualified catalog identity used by startup cleanup.
+pub(crate) const MODEL_PROFILE: &str = "openai/e2e-link-research";
+pub(crate) const LEARNING_MODEL_PROFILE: &str = "openai/e2e-release-learning";
+pub(crate) const CHAT_MODEL_PROFILE: &str = "openai/e2e-native-chat";
 
 pub(crate) fn native_chat() -> bool {
     std::env::var("LOUPIST_E2E_NATIVE_CHAT").as_deref() == Ok("1")

@@ -206,7 +206,28 @@ mod turns {
     use crate::commands::{
         chat_runtime::{send_chat, ChatEventSink},
         tests::chat_behavior::{drain, install_chat_rpc_fixture, send_request},
+        workspace_ui::composer_model,
     };
+
+    fn save_bot_choice(fixture: &Fixture, selection: Option<serde_json::Value>) {
+        composer_model::write(
+            &fixture.state,
+            serde_json::from_value(json!({
+                "kind": "set",
+                "chat": {"loupist_id": fixture.loupist_id, "thread_id": home_thread_id(&fixture.loupist_id)},
+                "selection": selection,
+            })).unwrap(),
+        ).unwrap();
+    }
+
+    fn session_choice(fixture: &Fixture, thread: &str) -> Option<serde_json::Value> {
+        let chat =
+            serde_json::from_value(json!({"loupist_id": fixture.loupist_id, "thread_id": thread}))
+                .unwrap();
+        composer_model::read(&fixture.state, Some(chat))
+            .unwrap()
+            .map(|selection| serde_json::to_value(selection).unwrap())
+    }
 
     struct Fixture {
         temporary: tempfile::TempDir,
@@ -358,8 +379,10 @@ mod turns {
     }
 
     #[tokio::test]
-    async fn the_child_opens_with_bots_brief_after_a_short_confirmation() {
+    async fn the_child_opens_with_bots_question_and_retains_its_working_brief() {
         let fixture = fixture();
+        let selection = json!({"modelProfileId":"fixture","thinkingLevel":"high","runOptions":{}});
+        save_bot_choice(&fixture, Some(selection.clone()));
         let home = ensure_home_thread(&fixture.state, &fixture.loupist_id).unwrap();
         let mut before = home.clone();
         before.messages.extend([
@@ -389,10 +412,12 @@ mod turns {
             .is_some());
         let rows = fixture.settled_handoffs().await;
         let row = &rows[0];
+        assert_eq!(session_choice(&fixture, &row.chat_id), Some(selection));
         let session = fixture.state.store.get_chat(&row.chat_id).unwrap().unwrap();
         let dto = serde_json::to_value(chat_dto(&session).unwrap()).unwrap();
         let opening = &dto["messages"][0];
-        assert_eq!(opening["content"], brief);
+        assert_eq!(opening["content"], "Who else can supply HBM4 in 2027?");
+        assert_eq!(opening["handoff_note"]["brief"], brief);
         assert_eq!(opening["role"], "bot_handoff");
         assert_eq!(opening["handoff_note"]["userMessageInBot"], confirmation);
         assert_eq!(dto["title"], "Hynix HBM supply");
@@ -434,6 +459,7 @@ mod turns {
         let rows = fixture.settled_handoffs().await;
         assert_eq!(rows.len(), 1);
         let row = &rows[0];
+        assert_eq!(session_choice(&fixture, &row.chat_id), None);
         assert_eq!(row.status, HandoffStatus::Done, "{:?}", row.error);
         assert_eq!(row.request_key, "hbm-2027");
         assert_eq!(
@@ -909,7 +935,7 @@ mod turns {
         let id = &fixture.loupist_id;
         fs::write(
             state.artifacts.app_data_dir.join("config.toml"),
-            "[appearance]\nlanguage = 'ko'\n",
+            "[appearance]\nlanguage = 'ko'\n[chat]\nmodel_profile_id = 'fixture'\n",
         )
         .unwrap();
         let mut model = state.model_catalog().unwrap().resolve("fixture").unwrap();
@@ -998,6 +1024,8 @@ mod turns {
 
         let options = json!({"loupistId":id,"connectionId":"connection-fixture","modelProfileId":"fixture",
             "thinkingLevel":"low","runOptions":{"performance":"fast"},"useMemory":true,"updateMemory":false});
+        let selection = json!({"modelProfileId":"fixture","thinkingLevel":"low","runOptions":{"performance":"fast"}});
+        save_bot_choice(&fixture, Some(selection.clone()));
         let send = |options| start_link(serde_json::from_value(options).unwrap(), state);
         for field in ["title", "question", "pins", "trust", "brief", "requestKey"] {
             let mut malformed = options.clone();
@@ -1026,6 +1054,7 @@ mod turns {
         deliver();
         deliver();
         let rows = fixture.settled_handoffs().await;
+        assert_eq!(session_choice(&fixture, &rows[0].chat_id), Some(selection));
         assert_eq!(rows[0].status, HandoffStatus::Done, "{:?}", rows[0].error);
         assert_eq!(rows[0].run.thinking_level, "low");
         assert_eq!(
@@ -1130,11 +1159,19 @@ mod turns {
         .unwrap()
         .is_none());
         drop(bound);
+        // A configured Chat default uses a named model even though the Bot is unpinned.
+        save_bot_choice(&fixture, None);
         let repeat = send(json!({"loupistId":id,"connectionId":"connection-fixture",
             "modelProfileId":"fixture","thinkingLevel":"low","runOptions":{"performance":"fast"},
             "useMemory":false,"updateMemory":false}))
         .unwrap();
         assert_ne!(repeat, accepted);
+        let new_session = handoff::list(state, id)
+            .unwrap()
+            .into_iter()
+            .find(|row| row.status == HandoffStatus::Created)
+            .unwrap();
+        assert_eq!(session_choice(&fixture, &new_session.chat_id), None);
         assert_eq!(fixture.chats().len(), 3);
     }
 

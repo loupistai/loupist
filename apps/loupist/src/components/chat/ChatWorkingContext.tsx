@@ -7,10 +7,11 @@ import { FileTextIcon, MessageSquareIcon } from "lucide-react";
 import { Button } from "../ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "../ui/dialog";
 import { SafeMessageResponse } from "./SafeMessageResponse";
-import { OpenProvider, useOpen, useOpenDismissing } from "../navigation/Open";
+import { OpenProvider, useGo, useOpen, useOpenDismissing } from "../navigation/Open";
 import { errorMessage } from "../../lib/errors";
 import { isEmptyChatThreadId } from "../../app/emptyChat";
-import type { LoupistBridge, WorkingNote, KnowledgeReference } from "../../types";
+import type { LoupistBridge, WorkingNote } from "../../types";
+import { useChatWorkingNote, workingNoteEvidence } from "../workspace/ChatWorkingNoteContext";
 
 const t = i18n.getFixedT(null, "chat");
 
@@ -31,55 +32,64 @@ export function ChatWorkingContext({ bridge, loupistId, chatId, isRunning, updat
   onAskForChange, children }: Props) {
   useTranslation("chat");
   const parent = useOpen();
-  const [note, setNote] = useState<WorkingNote | null>(null);
+  const go = useGo();
+  const shared = useChatWorkingNote();
+  const useShared = Boolean(shared && shared.loupistId === loupistId && shared.chatId === chatId);
+  const [localNote, setLocalNote] = useState<WorkingNote | null>(null);
   const [readerOpen, setReaderOpen] = useState(false);
   // Whatever the note opens shows beside the chat, so the note steps out of the way first.
   const open = useOpenDismissing(useCallback(() => setReaderOpen(false), []));
-  const [error, setError] = useState<string | null>(null);
+  const [localError, setLocalError] = useState<string | null>(null);
   const [refresh, setRefresh] = useState(0);
   const generation = useRef(0);
   // "Ask for a change" puts the request in the composer once the note has closed: while it is open, its focus
   // trap would pull focus back, and closing would return it to the note's button.
   const asking = useRef(false);
 
+  // Register the composer focus/draft handler with the shared provider so the Work side panel's
+  // "Ask for a change" action focuses this chat's composer without opening a modal dialog.
   useEffect(() => {
+    if (!useShared || !shared) return;
+    shared.registerAskForChange(onAskForChange);
+    return () => shared.registerAskForChange(null);
+  }, [useShared, shared, onAskForChange]);
+
+  useEffect(() => {
+    if (useShared) return;
     const ticket = ++generation.current;
     if (isRunning) return;
     if (!chatId || isEmptyChatThreadId(chatId)) return;
     void bridge.knowledgeWorkingNotes({ loupistId, chatId })
       .then((page) => {
         if (ticket !== generation.current) return;
-        setNote(page.current);
-        setError(null);
+        setLocalNote(page.current);
+        setLocalError(null);
       }).catch((cause) => {
-        if (ticket === generation.current) setError(errorMessage(cause, t("chatWorkingContext.couldNotLoadTheWorkingNote")));
+        if (ticket === generation.current) setLocalError(errorMessage(cause, t("chatWorkingContext.couldNotLoadTheWorkingNote")));
       });
     return () => { generation.current += 1; };
-  }, [bridge, loupistId, chatId, isRunning, updateKey, refresh]);
+  }, [useShared, bridge, loupistId, chatId, isRunning, updateKey, refresh]);
 
-  const evidence: { reference: KnowledgeReference; label: string }[] = [
-    ...(note?.inputs?.sources ?? []).map((source, index) => ({
-      label: source.attribution ? t("chatWorkingContext.attributedSource", { attribution: source.attribution }) : t("chatWorkingContext.numberedSource", { value1: index + 1 }),
-      reference: { kind: "source" as const, recordId: source.recordId, revisionId: source.revisionId, objectId: source.spanId, spanId: source.spanId, receiptId: source.receiptId },
-    })),
-    ...(note?.inputs?.worlds ?? []).map((world, index) => ({
-      label: t("chatWorkingContext.numberedWorld", { value1: index + 1 }),
-      reference: { kind: "world" as const, recordId: world.recordId, revisionId: world.revisionId, objectId: world.recordId },
-    })),
-    ...(note?.inputs?.lenses ?? []).map((lens, index) => ({
-      label: t("chatWorkingContext.numberedLens", { value1: index + 1, value2: lensUseLabel(lens.status) }),
-      reference: { kind: "lens" as const, recordId: lens.recordId, revisionId: lens.revisionId, objectId: lens.recordId },
-    })),
-  ];
+  const note = useShared ? shared!.note : localNote;
+  const error = useShared ? shared!.error : localError;
+  const retry = useShared ? shared!.refresh : () => setRefresh((value) => value + 1);
+  const evidence = workingNoteEvidence(note);
+  const openNote = () => {
+    if (useShared && go && note) {
+      go({ kind: "working-note", recordId: note.researchId });
+      return;
+    }
+    setReaderOpen(true);
+  };
 
   return (
     <div className="chat-working-context">
       {note ? <div className="working-context-tabs">
-        <Button size="sm" variant="ghost" onClick={() => setReaderOpen(true)}><FileTextIcon />{t("chatWorkingContext.workingNote")}</Button>
+        <Button size="sm" variant="ghost" onClick={openNote}><FileTextIcon />{t("chatWorkingContext.workingNote")}</Button>
       </div> : null}
-      {error ? <div className="working-context-error" role="alert">{error}<Button variant="ghost" size="sm" onClick={() => setRefresh((value) => value + 1)}>{t("chatWorkingContext.tryAgain")}</Button></div> : null}
+      {error ? <div className="working-context-error" role="alert">{error}<Button variant="ghost" size="sm" onClick={retry}>{t("chatWorkingContext.tryAgain")}</Button></div> : null}
       <div className="working-context-conversation">{children}</div>
-      <Dialog open={readerOpen} onOpenChange={setReaderOpen}>
+      {!useShared ? <Dialog open={readerOpen} onOpenChange={setReaderOpen}>
         <DialogContent className="working-note-dialog sm:max-w-2xl" onCloseAutoFocus={(event) => {
           if (!asking.current) return;
           asking.current = false;
@@ -101,18 +111,7 @@ export function ChatWorkingContext({ bridge, loupistId, chatId, isRunning, updat
               <Button variant="ghost" size="sm" onClick={() => { asking.current = true; setReaderOpen(false); }}><MessageSquareIcon />{t("chatWorkingContext.askForAChange")}</Button>
             </div> : null}
         </DialogContent>
-      </Dialog>
+      </Dialog> : null}
     </div>
   );
 }
-
-const lensUseLabel = (status: string) =>
-  ({
-    considered: t("chatWorkingContext.considered"),
-    applied: t("chatWorkingContext.applied"),
-    adapted: t("chatWorkingContext.adapted"),
-    rejected: t("chatWorkingContext.rejected"),
-    available: t("chatWorkingContext.available"),
-    archived: t("chatWorkingContext.archived"),
-    unresolved: t("chatWorkingContext.unresolved"),
-  })[status] ?? t("chatWorkingContext.saved");

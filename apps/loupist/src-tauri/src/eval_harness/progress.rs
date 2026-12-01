@@ -52,6 +52,7 @@ mod tests {
     fn notes_follow_the_stream_and_an_absent_stream_leaves_no_field() {
         assert!(notes(None, &[]).is_none());
         let mut progress = ChatProgress {
+            active_plan_path: None,
             started_at_ms: 1,
             finished_at_ms: Some(9),
             items: vec![],

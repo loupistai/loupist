@@ -57,7 +57,8 @@ describe("Loupist · Memory reading", () => {
     const loupist = await firstLoupist(bridge);
     const onAsk = vi.fn();
     render(<PageReader bridge={bridge} loupistId={loupist.id} recordId="lens-compare-accounts" onOpen={vi.fn()} onOpenPage={vi.fn()} onAsk={onAsk} />);
-    expect(await screen.findByRole("alert")).toHaveTextContent("Approach is temporarily unavailable");
+    expect(await screen.findByRole("alert")).toHaveTextContent("Could not open this page.");
+    expect(screen.getByRole("alert")).not.toHaveTextContent("Approach is temporarily unavailable");
     await user.click(screen.getByRole("button", { name: "Try again" }));
     expect(await screen.findByRole("heading", { name: "Compare independent accounts" })).toHaveFocus();
     expect(calls.mock.calls[1][0]).toEqual(calls.mock.calls[0][0]);

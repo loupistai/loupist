@@ -1,6 +1,6 @@
 # Home Thread
 
-When a check is met, Rust posts a card at once with the reading, its as-of date and "from your check". The agent run fills that same card. If no run can start, the card keeps the reading and says why.
+When a check is met, Rust posts a card at once with the reading, its as-of date and "from your check". The agent run fills that same card using its typed trigger delivery state (`running`, `succeeded`, `failed`, `no_explanation`) and localized `reason_code`; when no explanation run was created (`has_explanation_run: false`), Open navigates to the check in Schedule instead of a missing run. In Bot, newly authored proposal cards wait until the reply's prose stream has drained (or the turn settles on stop, failure or zero prose) before mounting, and Bot's greeting appears only on an empty Bot conversation. Sending from the bottom of Bot follows the new turn cleanly without false Jump-to-latest indicators.
 
 The persistent home Thread appears as Bot (봇). Each Loupist has one Bot. Research sessions have separate titles and drafts. The app restores the selected conversation and its unsent draft on restart, including attached files, the exact inline references, the selected work, Skills and the as-of date. Scheduled results, crossed lines and the morning message are host posts, not model calls.
 
@@ -21,9 +21,11 @@ whose save waits on its own no longer holds the Thread, so posts follow it at on
 ([saves that wait on their own](../runtime/chat-turns.md#saves-that-wait-on-their-own)). The post names Schedule, the task and the run’s finish date and time. Open shows the exact run in Schedule. A failed run says "This run couldn't finish." A post whose task or run has been removed keeps its preview and explains that the record was removed when opened. Seeing a delivery for one second marks it read, as does opening its run reader.
 Bot’s task cards share the current Schedule list by task ID. A changed tool receipt refreshes that list for every card, including when a deletion replaces a read at the same task revision. Active tasks show their next run. A deleted task card shows its title and a muted Deleted label. Cards omit status while the list loads. Task cards, delivery posts and Needs attention use Schedule’s localized briefing title and preserve custom titles. For an unopened Loupist, the briefing task’s dedicated session ID identifies its attention row.
 
-A [price setup](../knowledge/asset-pages.md#host-reads-and-refresh) that ran and left an asset
-without a ready price read uses the same delivery pass. Its pending reply is stored in the Loupist's
-database and removed in the same transaction that appends the Bot message.
+A [price lookup](../knowledge/asset-pages.md#host-reads-and-refresh) that cannot
+start or leaves an asset without a ready read uses the same delivery pass.
+Its pending reply is stored in the Loupist's database until the transaction that
+appends the Bot message. If invalid or unavailable configuration blocks the
+first Bot message, the host creates the Thread with Memory off.
 A crossed asset-page line posts one host message per move through the same path
 once the committing reply finishes (a busy Thread gets it on the next completion or
 workspace load). Its `alert` record (`HomeAlert`) holds the asset, move, name,
@@ -62,11 +64,13 @@ asks Bot again, and a link offers Look into it again. The Bot's
 `research_open` tool and the bridge's `research_handoff_start` both commit through the
 same function; the Bot is never selected and its draft never changes. A finished
 `delivery` record may carry the same optional `learned` digest.
-The session opens with Bot's brief, falling back to Bot's question. The host projects
-this text in `content` with role `bot_handoff`. The session shows the brief as Markdown beside the Loupist avatar under **From Bot**.
-Its closed **Hand-off details** disclosure shows the title and question, then quotes
-`handoff_note.userMessageInBot` under **You said in Bot** when present. Copy takes the
-brief. Markdown, print and PDF attribute the brief to Bot and include the quotation.
+The opening DTO projects Bot's public question in `content` with role
+`bot_handoff`. If the question is unavailable, it uses the title. The separate
+`handoff_note` keeps the title, question, working brief and the exact quote
+in `userMessageInBot` for disclosure. The host sends the full brief and
+question to the research model in the hand-off envelope, with any stored
+untrusted-text boundary intact. Copy, Markdown, print and PDF use the public
+opening attributed to Bot and preserve the quoted user message.
 A fresh attempt at the opening goes through Bot. When the user chose an action instead (`handoff_action`, a link's Look
 into it), the message reads "You chose “Look into it” on a link in Bot." in place of the
 host's caption and has no Edit. "Link details" shows the stored start, directed
@@ -310,11 +314,11 @@ its reply must pass the chat-history rule. Changes left out count as notes.
 Forgotten entries never return, and no review is offered.
 Deleting the Loupist deletes it with the Thread; the Thread itself cannot be
 deleted. Reset what it learned covers what the Loupist learned in Lens and World and
-leaves Bot memory alone; asking the Bot to forget, or Forget in the standing sheet, clears it. The user
+leaves Bot memory alone; asking the Bot to forget, or Forget in the Saved preferences sheet, clears it. The user
 asks the Bot what it remembers, corrects it or tells it to forget in the
 conversation; each change from the tool shows as a "Remembered for this conversation" step.
-Loupist settings › Learning opens the standing sheet, which lists every entry on the shown
-path with Forget and Edit. Forget still deletes every stored copy on every
+Loupist settings › Learning opens the Saved preferences sheet (`standing-sheet`), which lists every entry on the shown
+path with Forget and Edit (task usage lives in `Settings › Usage`). Forget still deletes every stored copy on every
 path. Edit replaces the text and keeps the kind and the messages it rests on.
 
 **Research sessions and unattended runs.** A research session and a scheduled,

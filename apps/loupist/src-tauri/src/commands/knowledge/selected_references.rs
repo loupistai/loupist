@@ -20,19 +20,35 @@ pub(in crate::commands) fn validate_selected_references(
     Ok(())
 }
 
+#[cfg(test)]
 pub(in crate::commands) fn selected_reference_hints(
     state: &AppState,
     loupist_id: &str,
     pins: &[crate::commands::ChatKnowledgePin],
 ) -> Result<Option<serde_json::Value>, CommandError> {
+    selected_references_for_turn(state, loupist_id, pins).map(|(hints, _)| hints)
+}
+
+pub(in crate::commands) fn selected_references_for_turn(
+    state: &AppState,
+    loupist_id: &str,
+    pins: &[crate::commands::ChatKnowledgePin],
+) -> Result<
+    (
+        Option<serde_json::Value>,
+        Vec<crate::commands::ChatKnowledgePin>,
+    ),
+    CommandError,
+> {
     validate_selected_references(pins)?;
     if pins.is_empty() {
-        return Ok(None);
+        return Ok((None, Vec::new()));
     }
     admit(state, loupist_id)?;
-    let items = with_loupist_knowledge(state, loupist_id, |tx, blobs| {
+    let (items, admitted) = with_loupist_knowledge(state, loupist_id, |tx, blobs| {
         let write = crate::knowledge::KnowledgeWrite::bind(tx, blobs);
         let mut items = Vec::new();
+        let mut admitted = Vec::new();
         let controls = crate::knowledge::memory_controls::load(tx, loupist_id)?;
         for pin in pins {
             if pin
@@ -45,13 +61,14 @@ pub(in crate::commands) fn selected_reference_hints(
             if let Some(item) = resolve_selected_reference(&write, loupist_id, pin) {
                 if !items.contains(&item) {
                     items.push(item);
+                    admitted.push(pin.clone());
                 }
             }
         }
-        Ok(items)
+        Ok((items, admitted))
     })?;
     if items.is_empty() {
-        return Ok(None);
+        return Ok((None, Vec::new()));
     }
     let value = serde_json::json!({
         "note": SELECTED_REFERENCE_NOTE,
@@ -62,7 +79,7 @@ pub(in crate::commands) fn selected_reference_hints(
     if encoded.len() > MAX_SELECTED_REFERENCE_BYTES {
         return Err(CommandError::invalid("selected references are too large"));
     }
-    Ok(Some(value))
+    Ok((Some(value), admitted))
 }
 
 /// Resolve host-authored hand-off pins against the current owned heads. The

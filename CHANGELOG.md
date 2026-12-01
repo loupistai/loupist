@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.1.11 - 2026-12-02
+
+**Memory upgrade.** Loupist 0.1.11 upgrades Memory storage to Knowledge 14 and saves a backup beside each database before upgrading it. Loupist 0.1.10 cannot open a profile that 0.1.11 has opened.
+
+- Write and steer research faster with a modern two-row composer toolbar, direct mid-run steering (`Enter` to steer, `⌘Enter` to queue, one-click Steer on queued messages), and automatic inheritance of your chosen Bot model and provider into handed-off research sessions.
+- Explore World, Lens, and Library with less memory-management overhead backed by normalized World storage (Knowledge 14), lag-free World search typing (including Korean IME), flush sticky source readers, and non-chat "Ask in Chat" actions routed cleanly to Bot.
+- Read research in calmer editorial layouts across Chat, Schedule, Learning Program cards, settled question confirmations, and the unified Work side panel, with interactive citation chips inside Markdown report previews and a sidebar Research filter (My research, Scheduled, All).
+- Choose clearer notification delivery options across Schedule and Settings, get localized explanations when followed-asset price setup cannot complete, and enjoy tighter alignment across sidebar rows, empty-chat starter prompts, Bot answer footers, and Asset page cards.
+- Fixed over 50 app-wide reliability and layout issues spanning chat streaming, atomic chat edits, offline Work preferences, sign-in recovery, per-Loupist attention isolation, and Markdown citation preservation across revisions.
+
+How this release was measured. On the shipping macOS arm64 tree, static checks (`tsc`, `lint:hooks`, boundaries, Knip, design tokens, i18n parity across 5,748 keys, UI copy, guide checks, and version/release validators), independent cross-family reviews across every feature and polish lane, the full Rust lint and library test suite, renderer unit and app-integration suites, 104/104 Chromium rendered-contract cells (Light/Dark, EN/KO, narrow/wide), the macOS WKWebView native smoke suite, and the full macOS native persistence and restart suite passed.
+
 ## 0.1.10 - 2026-12-01
 
 - Delegate asset tracking directly to your Loupist's Bot from each asset page instead of rigid preset switches, and confirm, test, and review scheduled tasks in fewer steps with clearer test progress and run outcomes.

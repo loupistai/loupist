@@ -71,15 +71,18 @@
     "addToThisMessage": "Add to this message",
     "manageSkillsTools": "Manage skills & tools",
     "memory": "Memory",
-    "sendNext": "Send next",
-    "guideThisResponse": "Guide this response",
+    "sendNext": "Queue",
+    "guideThisResponse": "Steer",
+    "steerShort": "Steer",
+    "queueShort": "Queue",
+    "queueOnlyWithContext": "Attachments and references queue for the next turn",
     "stopResponse": "Stop response",
     "send": "Send",
     "messageLoupist": "Message Loupist",
     "askLoupistToAddContextForCommands": "Message {{loupistName}}",
     "askYourLoupist": "Message your Loupist",
     "manageSkillsAndConnections": "Manage skills and connections",
-    "useSendNextToIncludeAttachedFilesOrReferences": "Use Send next to include attached files or references after this response.",
+    "useSendNextToIncludeAttachedFilesOrReferences": "Use Queue to include attached files or references after this response.",
     "theSelectedModelDoesNotAcceptImages": "The selected model does not accept images.",
     "selectedWork": "Selected work",
     "addedToThisMessage": "Added to this message",
@@ -87,13 +90,13 @@
     "connectAModelProvider": "Connect an AI account",
     "chooseAThinkingLevel": "Choose a thinking level",
     "chooseAModel": "Choose a model",
-    "sendNextWaitsForThisReplyGuideThisResponse": "Send next waits for this reply. Guide this response adds instructions now.",
+    "sendNextWaitsForThisReplyGuideThisResponse": "Steer updates the reply in progress. Queue waits for this reply to finish.",
     "sendNextDetail": "Queue this for after the reply",
-    "guideThisResponseDetail": "Add it to the reply in progress",
-    "runHelp": "{{send}} queues this for after the reply. {{guide}} adds it to the reply in progress. {{newline}} starts a new line.",
-    "guidancePending": "Waiting to reach this reply: “{{text}}”",
-    "guidanceAdmitted": "Guiding this reply: “{{text}}”",
-    "content": "Add instructions to the response in progress",
+    "guideThisResponseDetail": "Steer the reply in progress",
+    "runHelp": "{{send}} steers the reply in progress. {{guide}} queues for after the reply. {{newline}} starts a new line.",
+    "guidancePending": "Steering: {{text}}",
+    "guidanceAdmitted": "Steered: {{text}}",
+    "content": "Steer the response in progress",
     "shortcutMove": "move",
     "shortcutSelect": "select",
     "shortcutClose": "close",
@@ -129,12 +132,14 @@
       "mapEmpty": "World is empty",
       "mapClosed": "Open World in the panel first",
       "mapFailed": "Couldn't capture World. Try again.",
-      "fromEvidence": "Add from Evidence",
+      "fromEvidence": "Add from Sources",
       "mapStats_one": "{{formattedCount}} in World",
       "mapStats_other": "{{formattedCount}} in World"
     },
     "asofDetail": "Answer with only what was known on a date.",
-    "attachmentTooLarge": "Each file must be 25 MB or smaller. Remove the larger file and send again."
+    "attachmentTooLarge": "Each file must be 25 MB or smaller. Remove the larger file and send again.",
+    "draftSaveFailed": "Couldn't save this draft. Keep the window open and try again.",
+    "draftTooLarge": "This draft exceeds the storage limit. Shorten the message or remove large references."
   },
   "chatConversation": {
     "conversation": "Conversation",
@@ -232,6 +237,8 @@
     "saveQueuedMessage": "Save queued message",
     "cancelEdit": "Cancel edit",
     "sendQueuedMessageNow": "Send queued message now",
+    "steerQueuedMessage": "Steer current response",
+    "steerBlockedContext": "Attachments, references, or deep research queue for the next turn",
     "sendNextNow": "Send next now",
     "waitsUntilTheCurrentResponseFinishes": "Waits until the current response finishes",
     "waitsUntilOnline": "Waits until you're back online",
@@ -277,8 +284,9 @@
     "notDone": "Not done",
     "planDone": "Done",
     "planPending": "Not started",
-    "guiding": "Guiding: “{{text}}” · applies after this step",
-    "guided": "Guided: “{{text}}”"
+    "steeringBadge": "Steering",
+    "steeredBadge": "Steered",
+    "guidingHint": "Applies after this step"
   },
   "chatToolResult": {
     "toolResult": "Tool result",
@@ -336,9 +344,9 @@
   },
   "memorySaving": {
     "label": "Saving to Memory",
-    "inProgress": "Saving to Memory…",
-    "waitingForChat": "Saving to Memory · waiting for “{{title}}” to finish",
-    "waitingForOthers": "Saving to Memory · waiting for other conversations in this Loupist",
+    "inProgress": "Saving notes…",
+    "waitingForChat": "Saving · waiting for “{{title}}” to finish",
+    "waitingForOthers": "Saving · waiting for other conversations in this Loupist",
     "skip": "Skip saving",
     "skipDetail": "Keep the answer and skip saving it to Memory.",
     "skipFailed": "Could not skip saving. Try again.",
@@ -358,13 +366,13 @@
       "lens_page": "Lens page",
       "principle": "Principle",
       "method": "Method",
-      "world_vocabulary": "World vocabulary",
+      "world_vocabulary": "Tracked terms",
       "thesis": "Investment thesis",
       "price_read": "Price read",
-      "bot_memory": "Bot memory",
+      "bot_memory": "Saved preference",
       "watchlist": "Following",
       "research_focus": "Research focus",
-      "research_handoff": "Research hand-off"
+      "research_handoff": "Session summary"
     },
     "skipped": {
       "user": "Not saved to Memory: you skipped saving.",
@@ -425,7 +433,14 @@
     "usedPages_one": "Used {{formattedCount}} page",
     "usedPages_other": "Used {{formattedCount}} pages",
     "readPrinciples_one": "Read your principle",
-    "readPrinciples_other": "Read {{formattedCount}} principles"
+    "readPrinciples_other": "Read {{formattedCount}} principles",
+    "summaryLearnedWorld": "Memory · {{learned}} learned · +{{world}} World",
+    "summaryLearned_one": "Memory · {{formattedCount}} learned",
+    "summaryLearned_other": "Memory · {{formattedCount}} learned",
+    "summaryWorld_one": "Memory · +{{formattedCount}} World",
+    "summaryWorld_other": "Memory · +{{formattedCount}} World",
+    "summaryUsed_one": "Memory · {{formattedCount}} used",
+    "summaryUsed_other": "Memory · {{formattedCount}} used"
   },
   "messageSchedules": {
     "notTurnedOn": "Not turned on",
@@ -455,6 +470,7 @@
     "learningProgram": {
       "kicker": "Learning program",
       "kickerPreset": "Learning program · {{preset}}",
+      "details": "Details",
       "what": "What it learns",
       "when": "First run starts when you turn it on",
       "on": "On · first run started",
@@ -473,17 +489,17 @@
     "sourceSavedCouldNotRefreshWorldStatus": "Source saved · Could not refresh World status",
     "sourceSavedCheckWorldForProcessingDetails": "Source saved · Check World for details",
     "refreshStatus": "Refresh status",
-    "queued": "World: queued",
-    "running": "World: connecting relationships",
-    "completed": "World: relationships updated",
-    "paused": "World: building paused",
-    "paused_budget": "World: building paused for this source (request allowance reached)",
+    "queued": "Queued for World",
+    "running": "Reading into World…",
+    "completed": "Added to World",
+    "paused": "World reading is paused",
+    "paused_budget": "Stopped at this source’s request limit",
     "failed_before_mutation": "World: building failed",
-    "reconcile_required": "World: outcome uncertain — review it in World",
-    "interrupted": "Source saved · World building was interrupted",
-    "timed_out": "Source saved · World building timed out",
-    "usage_uncertain": "Source saved · World building stopped because model usage could not be confirmed",
-    "reconciled_without_retry": "Source saved · World building did not finish",
+    "reconcile_required": "Needs World recovery in Settings",
+    "interrupted": "Source saved · Reading into World was interrupted",
+    "timed_out": "Source saved · Reading into World timed out",
+    "usage_uncertain": "Source saved · Reading stopped before usage could be confirmed",
+    "reconciled_without_retry": "Source saved · Reading into World did not finish",
     "cancelled_before_start": "World: building cancelled",
     "no_text": "Source saved · No readable text for World",
     "price_data": "Source saved · Price data, not added to World",
@@ -686,7 +702,10 @@
     "columnLabel": "Column {{value1}}",
     "previewLimit": "Showing up to {{value1}} rows and {{value2}} columns. ",
     "dataPreviewLabel": "Data preview for {{value1}}",
-    "askAboutThis": "Ask about this"
+    "askAboutThis": "Ask about this",
+    "openContainingFolder": "Open containing folder",
+    "moreActions": "File actions",
+    "copy": "Copy"
   },
   "workspaceKnowledgeReader": {
     "couldNotOpenThisSavedReference": "Could not open this saved reference.",
@@ -709,7 +728,8 @@
     "document": "Document",
     "closeTab": "Close {{title}} tab",
     "newContent": "New in {{tab}}",
-    "table": "Table"
+    "table": "Table",
+    "browseFolder": "Workspace folder"
   },
   "delimitedPreview": {
     "aFieldContainsAnUnexpectedQuoteOrTextAfter": "A field contains an unexpected quote or text after a closing quote. Open Source to inspect it.",
@@ -1116,9 +1136,10 @@
     "other": "Or answer in your own words",
     "placeholder": "Type your answer",
     "send": "Send",
-    "answered": "You answered: {{answer}}",
-    "unanswered": "No answer · continued with {{option}}",
-    "unansweredAssumed": "No answer · continued with its own assumption",
+    "answeredLabel": "Answered",
+    "unansweredLabel": "No answer",
+    "unansweredContinued": "Continued with {{option}}",
+    "unansweredAssumedDetail": "Continued with its own assumption",
     "error": "This question is no longer waiting."
   },
   "journal": {
@@ -1566,24 +1587,8 @@
     "failureStreak_one": "{{count}} failed check in a row",
     "failureStreak_other": "{{count}} failed checks in a row",
     "askAboutResult": "Ask about this",
-    "moreResultActions": "More actions",
-    "notifyNow": "Notify me now",
-    "notifyQuietly": "Notify me quietly",
-    "notUseful": "Not useful",
     "awayResults_one": "{{count}} result since you left",
     "awayResults_other": "{{count}} results since you left",
-    "feedbackLabels": {
-      "tooMinor": "Too minor",
-      "knew": "Already knew",
-      "wrong": "Wrong",
-      "stop": "Stop this watch"
-    },
-    "resultFeedback": {
-      "tooMinor": "The result from {{title}} was too minor.",
-      "knew": "I already knew the result from {{title}}.",
-      "wrong": "The result from {{title}} was wrong.",
-      "stop": "Stop this watch: {{title}}."
-    },
     "scheduleOrigin": "Schedule · {{title}} · {{time}}",
     "open": "Open",
     "couldNotFinish": "This run couldn't finish.",
@@ -1619,6 +1624,17 @@
       "origin_unavailable": "The request it came from is no longer available. Ask again to run it.",
       "invalid_authority": "It couldn't start with the permissions it was given. Ask again to run it.",
       "interrupted": "The app quit before this session finished."
+    },
+    "trigger": {
+      "running": "Checking what happened…",
+      "reason": {
+        "daily_cap": "Daily explanation limit reached",
+        "check_stopped": "Check stopped before running an explanation",
+        "empty_scope": "No followed assets matched this check",
+        "start_failed": "Could not start the explanation run",
+        "unfinished": "The explanation run did not finish",
+        "quiet": "Noted quietly without a full explanation"
+      }
     }
   },
   "chatExport": {
@@ -1905,7 +1921,7 @@
     "showAll": "Show all",
     "copyFormula": "Copy formula",
     "copied": "Copied",
-    "openEvidence": "Open in Evidence",
+    "openEvidence": "Open in Sources",
     "published": "published {{date}}",
     "filedFetched": "{{provider}} · filed {{filed}} · fetched {{fetched}}",
     "notFound": "This number isn't in the cited source as written. Check the source.",
@@ -2519,7 +2535,7 @@
     }
   },
   "bot": {
-    "openActivity": "Open activity",
+    "openActivity": "Chat details",
     "activity": "Activity",
     "working": "{{label}}. Open activity",
     "seconds": "{{s}}s",
@@ -2586,14 +2602,14 @@
     "lineCrossed": "Line crossed"
   },
   "standing": {
-    "open": "Standing rules",
-    "openHint": "What you asked the Bot to keep in mind",
-    "label": "Standing instructions",
-    "close": "Close standing instructions",
-    "intro": "What you asked this Loupist to keep in mind. Edit or forget entries anytime; preferences also carry into briefings and scheduled runs.",
-    "empty": "Nothing saved yet. Tell the Bot in conversation and it remembers automatically.",
+    "open": "Preferences",
+    "openHint": "What you asked Bot to keep in mind",
+    "label": "Saved preferences",
+    "close": "Close saved preferences",
+    "intro": "What you asked Bot to keep in mind. Edit or forget entries anytime; preferences also apply in research sessions and scheduled runs.",
+    "empty": "Nothing saved yet. Tell Bot in conversation and it remembers automatically.",
     "loading": "Loading",
-    "loadError": "Couldn't read what the Bot keeps.",
+    "loadError": "Couldn't read saved preferences.",
     "kinds": {
       "preference": "Preference",
       "decision": "Decision",
@@ -2607,15 +2623,7 @@
     "forget": "Forget",
     "saving": "Saving",
     "saveError": "Couldn't save that change.",
-    "updated": "Updated {{date}}",
-    "usage": "Task usage",
-    "usageEmpty": "No task usage in the last 30 days.",
-    "usageError": "Couldn't read task usage.",
-    "runs_one": "{{formattedCount}} run",
-    "runs_other": "{{formattedCount}} runs",
-    "requests_one": "{{formattedCount}} request",
-    "requests_other": "{{formattedCount}} requests",
-    "removedTask": "Removed task"
+    "updated": "Updated {{date}}"
   },
   "python": {
     "reads": "Read from Python",
@@ -2781,5 +2789,29 @@
     "bareMore_other": "{{formattedCount}} more steps, with no detail recorded",
     "bareAll_one": "No detail was recorded for this step.",
     "bareAll_other": "No detail was recorded for these {{formattedCount}} steps."
+  },
+  "triggerArgs": {
+    "thresholdPct": "Threshold (%)",
+    "threshold": "Threshold",
+    "windowDays": "Window",
+    "lookbackDays": "Lookback",
+    "direction": "Direction",
+    "metric": "Metric",
+    "field": "Field",
+    "symbol": "Asset",
+    "symbols": "Assets",
+    "currency": "Currency",
+    "loadingAssets_one": "Loading {{formattedCount}} asset…",
+    "loadingAssets_other": "Loading {{formattedCount}} assets…",
+    "assetsUnavailable_one": "{{formattedCount}} asset (names unavailable)",
+    "assetsUnavailable_other": "{{formattedCount}} assets (names unavailable)",
+    "daysValue_one": "{{formattedCount}} day",
+    "daysValue_other": "{{formattedCount}} days",
+    "fieldCount_one": "{{formattedCount}} setting",
+    "fieldCount_other": "{{formattedCount}} settings",
+    "itemCount_one": "{{formattedCount}} item",
+    "itemCount_other": "{{formattedCount}} items",
+    "yes": "Yes",
+    "no": "No"
   }
 }

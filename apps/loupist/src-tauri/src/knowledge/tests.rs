@@ -949,6 +949,12 @@ fn world_source_links_resolve_both_directions_for_the_owner_only() {
     observation.relation = "reports".into();
     observation.endpoints[1].node_id = "a".into();
     claims.push(observation);
+    let uncited = retain_text(&store, "loupist-a", b"Retained but uncited");
+    dependencies.push(EvidenceRevision {
+        record_id: uncited.record_id.clone(),
+        revision_digest: uncited.revision_digest.clone(),
+        role: DependencyRole::WorldSource,
+    });
     let record = create(&store, "loupist-a", RecordKind::World, "World");
     let mut request = SealWorld {
         loupist_id: "loupist-a".into(),
@@ -983,6 +989,30 @@ fn world_source_links_resolve_both_directions_for_the_owner_only() {
     }
     assert!(targets("loupist-b", &spans[..1]).is_err());
     assert!(targets("loupist-a", &["spn_not_cited".into()]).is_err());
+    let uncited_span = uncited.span_id.as_ref().unwrap();
+    store
+        .transact(|write| {
+            write.tx.execute(
+                "INSERT INTO knowledge_world_claim_evidence
+                    (world_record_id, claim_id, span_id, source_record_id)
+                 VALUES (?1, 'claim-0', ?2, ?3)",
+                rusqlite::params![world.record_id, uncited_span, uncited.record_id],
+            )?;
+            let result = write.world_source_targets(
+                "loupist-a",
+                &world.record_id,
+                &world.revision_id,
+                std::slice::from_ref(uncited_span),
+            );
+            assert!(matches!(result, Err(KnowledgeError::Unauthorized(_))));
+            write.tx.execute(
+                "DELETE FROM knowledge_world_claim_evidence
+                 WHERE world_record_id = ?1 AND claim_id = 'claim-0' AND span_id = ?2",
+                rusqlite::params![world.record_id, uncited_span],
+            )?;
+            Ok(())
+        })
+        .unwrap();
     assert!(targets("loupist-a", &vec![spans[0].clone(); 257]).is_err());
 
     let related = |loupist: &str, revision_id: &str| {
@@ -1342,3 +1372,5 @@ mod memory_reset;
 mod contest;
 
 mod search_recall;
+
+mod world_tables_adversarial;

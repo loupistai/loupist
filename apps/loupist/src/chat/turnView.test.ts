@@ -30,7 +30,7 @@ describe("the live line", () => {
   it.each<[string, ChatMessage, Partial<Omit<TurnInput, "message">>, { label: string; target?: string | null; glyph: string; sheen: boolean; more?: number }]>([
     ["no signal from the host yet", message(), {}, { label: "Starting", glyph: "phase", sheen: true }],
     ["thinking", message({ phase: "thinking" }), {}, { label: "Thinking", glyph: "phase", sheen: true }],
-    ["between steps, the last finished step", message({ phase: "tool", progress: { startedAtMs: start, items: [search, read], finishedAtMs: null } }), {}, { label: "Read a web source", glyph: "web", sheen: true }],
+    ["between steps, transitions to Thinking instead of holding past-tense step labels", message({ phase: "tool", progress: { startedAtMs: start, items: [search, read], finishedAtMs: null } }), {}, { label: "Thinking", glyph: "phase", sheen: true }],
     ["a step running", message({ phase: "tool", progress: { startedAtMs: start, items: [search, reading], finishedAtMs: null } }), {},
       { label: "Reading a web source", target: "Q3 review · hanul.example", glyph: "web", sheen: true }],
     ["a long step, 15 s without host activity", message({ phase: "tool", progress: { startedAtMs: start, items: [reading], finishedAtMs: null } }), { lastActivityAt: now - 16_000 },
@@ -70,27 +70,27 @@ describe("the live line", () => {
   it("does not count or name the plan and the question tool", () => {
     const plan = step("plan", { toolName: "plan_update", category: "system", operation: "generic", status: "running", finishedAtMs: null });
     const turn = view(message({ phase: "tool", progress: { startedAtMs: start, items: [search, plan], finishedAtMs: null } }));
-    expect(line(turn)?.label).toBe("Searched the web");
+    expect(line(turn)?.label).toBe("Thinking");
     expect(ledger(turn)).toMatchObject({ ledger: { text: "1 step" } });
   });
 
-  describe("between steps, the last action: a note's sentence or the last finished batch, whichever came last", () => {
+  describe("between steps, shows current waiting phase or latest note", () => {
     const fetched = (id: string) => step(id, { toolName: "web_fetch", operation: "read", action: "Read hanul.example" });
     const between = (items: ChatProgressItem[], extra: Partial<Omit<TurnInput, "message">> = {}) =>
       line(view(message({ phase: "thinking", progress: { startedAtMs: start, items, finishedAtMs: null } }), extra));
 
-    it("counts a run of web reads as one batch, in the interface's words", async () => {
+    it("transitions to Thinking after finished web reads in both locales", async () => {
       const reads = Array.from({ length: 10 }, (_, index) => fetched(`r${index}`));
-      expect(between([search, ...reads])).toMatchObject({ kind: "batch", label: "Read a web source ×10", glyph: "web", target: null, more: 0 });
+      expect(between([search, ...reads])).toMatchObject({ kind: "thinking", label: "Thinking", glyph: "phase", target: null, more: 0 });
       await i18n.changeLanguage("ko");
-      expect(between([search, ...reads])).toMatchObject({ kind: "batch", label: "웹 자료 읽음 ×10", glyph: "web" });
+      expect(between([search, ...reads])).toMatchObject({ kind: "thinking", label: "생각하는 중", glyph: "phase" });
     });
 
-    it("names one calculation by itself, with its glyph", async () => {
+    it("transitions to Thinking after a completed calculation", async () => {
       const calculated = step("calc", { toolName: "calculate", category: "compute", operation: "calculate", action: "Calculated the margin" });
-      expect(between([fetched("r1"), calculated])).toMatchObject({ kind: "batch", label: "Calculated", glyph: "calculate" });
+      expect(between([fetched("r1"), calculated])).toMatchObject({ kind: "thinking", label: "Thinking", glyph: "phase" });
       await i18n.changeLanguage("ko");
-      expect(between([fetched("r1"), calculated])?.label).toBe("계산함");
+      expect(between([fetched("r1"), calculated])?.label).toBe("생각하는 중");
     });
 
     it.each([
@@ -118,32 +118,28 @@ describe("the live line", () => {
       expect(between([fetched("r1"), note("n1", "공시와 보고서의 매출이 일치합니다. 다음으로 작년 대비 마진을 확인하겠습니다.")])?.label).toBe("다음으로 작년 대비 마진을 확인하겠습니다.");
     });
 
-    it("shows the batch when the note came before it, and passes over a failed step", () => {
-      expect(between([note("n1", "I’ll read both reports."), fetched("r1"), fetched("r2"), step("bad", { status: "failed" })])).toMatchObject({ kind: "batch", label: "Read a web source ×2" });
-      // A failed step of the same tool between two good ones is passed over, not counted.
-      expect(between([fetched("r1"), { ...fetched("r2"), status: "failed" }, fetched("r3")])?.label).toBe("Read a web source ×2");
-      // A different tool ends the batch.
-      expect(between([fetched("r1"), search, fetched("r2")])?.label).toBe("Read a web source");
+    it("returns to Thinking after tools that followed a note", () => {
+      expect(between([note("n1", "I’ll read both reports."), fetched("r1"), fetched("r2"), step("bad", { status: "failed" })])).toMatchObject({ kind: "thinking", label: "Thinking" });
+      expect(between([fetched("r1"), { ...fetched("r2"), status: "failed" }, fetched("r3")])?.label).toBe("Thinking");
+      expect(between([fetched("r1"), search, fetched("r2")])?.label).toBe("Thinking");
     });
 
-    it("ends a batch at a note: only the steps since the last note are counted", () => {
-      expect(between([fetched("r1"), note("n1", "One more source."), fetched("r2")])?.label).toBe("Read a web source");
-      expect(between([fetched("r1"), fetched("r2"), note("n1", "Two more sources."), fetched("r3"), fetched("r4")])?.label).toBe("Read a web source ×2");
-      // A failed step after the note is still passed over without ending the run.
-      expect(between([fetched("r1"), note("n1", "Two more."), fetched("r2"), { ...fetched("r3"), status: "failed" }, fetched("r4")])?.label).toBe("Read a web source ×2");
+    it("returns to Thinking after steps following a note", () => {
+      expect(between([fetched("r1"), note("n1", "One more source."), fetched("r2")])?.label).toBe("Thinking");
+      expect(between([fetched("r1"), fetched("r2"), note("n1", "Two more sources."), fetched("r3"), fetched("r4")])?.label).toBe("Thinking");
+      expect(between([fetched("r1"), note("n1", "Two more."), fetched("r2"), { ...fetched("r3"), status: "failed" }, fetched("r4")])?.label).toBe("Thinking");
     });
 
     it("gives a note line the working line the reply's own footer shows when the note is on the page", () => {
       const items = [fetched("r1"), note("n1", "Comparing the two now.")];
       expect(between(items)?.besideNote).toMatchObject({ kind: "thinking", label: "Thinking", glyph: "phase" });
-      expect(between(items, { lastActivityAt: now - 16_000 })?.besideNote).toMatchObject({ kind: "still", label: "Still working" });
       expect(between([fetched("r1"), fetched("r2")])?.besideNote).toBeUndefined();
     });
 
-    it("does not become Still working after 15 s of silence", () => {
+    it("becomes Still working after 15 s of silence after completed tools or a stalled trailing note", () => {
       const stalled = { lastActivityAt: now - 16_000 };
-      expect(between([fetched("r1"), fetched("r2")], stalled)).toMatchObject({ kind: "batch", label: "Read a web source ×2" });
-      expect(between([fetched("r1"), note("n1", "Comparing the two now.")], stalled)).toMatchObject({ kind: "note", label: "Comparing the two now." });
+      expect(between([fetched("r1"), fetched("r2")], stalled)).toMatchObject({ kind: "still", label: "Still working" });
+      expect(between([fetched("r1"), note("n1", "Comparing the two now.")], stalled)).toMatchObject({ kind: "still", label: "Still working" });
     });
 
     it("with neither, reads Thinking and then Still working, as before", () => {

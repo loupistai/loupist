@@ -1,6 +1,6 @@
 import { useTranslation } from "@/i18n";
-import { currencyDigits, formatNumber, formatPercent } from "@/i18n/format";
-import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
+import { formatNumber } from "@/i18n/format";
+import { useCallback, useEffect, useId, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { SearchIcon, XIcon } from "lucide-react";
 import type { LoupistBridge, LoupistSummary, ScheduledTaskListItem } from "../../types";
 import { assetTicker, type AssetLookupCandidate, type AssetPage, type AssetPricePoint, type AssetRow, type AssetStoredPrice } from "../../contracts/assets";
@@ -13,9 +13,13 @@ import { InputGroup, InputGroupAddon, InputGroupButton } from "../ui/input-group
 import { Spinner } from "../ui/spinner";
 import { EmptyState } from "../ui/empty-state";
 import { useAssetPageOpener } from "../assets/assetOpener";
+import { AssetTile } from "../market/AssetTile";
+import { ChangePill } from "../market/ChangePill";
 import { PriceText } from "../market/PriceText";
+import { Sparkline } from "../market/Sparkline";
+import { chartPoints } from "../assets/PriceChart";
 import { useAssetNames } from "../assets/assetName";
-import { followingBadges, learningProgramsFor, listingLabel, priceChange } from "./assetListing";
+import { followingBadges, listingLabel, priceChange, trackDailyFor } from "./assetListing";
 import { SegmentedControl, SegmentedControlItem } from "../ui/segmented-control";
 import { FollowingAhead } from "./FollowingAhead";
 import { VerdictChip } from "../assets/VerdictChip";
@@ -99,7 +103,11 @@ export function FollowingPage({ bridge, loupist, onOpenConnections, onAskInChat,
 
   const [assets, setAssets] = useState<AssetRow[] | null>(null);
   const [prices, setPrices] = useState(new Map<string, AssetStoredPrice>());
+  const [quoteState, setQuoteState] = useState<"loading" | "loaded" | "failed">("loading");
+  const [quoteRevision, setQuoteRevision] = useState(0);
   const [tasks, setTasks] = useState<ScheduledTaskListItem[]>([]);
+  const [tasksState, setTasksState] = useState<"loading" | "loaded" | "failed">("loading");
+  const [tasksRevision, setTasksRevision] = useState(0);
   const [listFailed, setListFailed] = useState(false);
   const [listRevision, setListRevision] = useState(0);
   const [query, setQuery] = useState("");
@@ -107,8 +115,9 @@ export function FollowingPage({ bridge, loupist, onOpenConnections, onAskInChat,
   const [lookup, setLookup] = useState<Lookup | null>(null);
   const [active, setActive] = useState<string | null>(null);
   const [picks, setPicks] = useState<Readonly<Record<string, "adding" | "failed">>>({});
-  const [removals, setRemovals] = useState<Readonly<Record<string, "pending" | "failed">>>({});
-  const [stopAsk, setStopAsk] = useState<Row | null>(null);
+  const [removals, setRemovals] = useState<Readonly<Record<string, "pending" | "failed" | "tasksFailed" | "taskChanged" | "partialPaused">>>({});
+  const [partialPausedIds, setPartialPausedIds] = useState<ReadonlySet<string>>(() => new Set());
+  const [stopAsk, setStopAsk] = useState<{ row: Row; dailyTask: ScheduledTaskListItem } | null>(null);
   const [announcement, setAnnouncement] = useState("");
   const [view, setView] = useState<"list" | "ahead">("list");
   const fieldRef = useRef<HTMLInputElement>(null);
@@ -122,19 +131,60 @@ export function FollowingPage({ bridge, loupist, onOpenConnections, onAskInChat,
 
   // A follow, an unfollow or a stored price change elsewhere reads the list again.
   useEffect(() => bridge.onAssetsChanged?.(() => setListRevision(value => value + 1)), [bridge]);
+  // Scheduled task mutations publish via inbox changes; invalidate task availability immediately.
+  useEffect(() => bridge.onInboxChanged?.(event => {
+    if (event.loupistId !== loupistId) return;
+    setTasksState("loading");
+    setTasksRevision(value => value + 1);
+  }), [bridge, loupistId]);
+  useEffect(() => { setPartialPausedIds(new Set()); }, [loupistId]);
   useEffect(() => {
     let live = true;
-    void bridge.watchlistQuotes({ loupistId })
-      .then(quotes => { if (live) setPrices(new Map(quotes.map(({ assetId, price }) => [assetId, price]))); })
-      .catch(() => { if (live) setPrices(new Map()); });
-    void bridge.scheduledTasksList({ loupist_id: loupistId })
-      .then(next => { if (live) setTasks(next); })
-      .catch(() => { if (live) setTasks([]); });
     void Promise.resolve().then(() => bridge.assetsList({ loupistId }))
       .then(next => { if (live) { setAssets(next); setListFailed(false); } })
       .catch(() => { if (live) setListFailed(true); });
     return () => { live = false; };
   }, [bridge, loupistId, listRevision]);
+
+  useEffect(() => {
+    let live = true;
+    setQuoteState(current => current === "loaded" ? "loaded" : "loading");
+    void Promise.resolve().then(() => bridge.watchlistQuotes({ loupistId }))
+      .then(quotes => {
+        if (!live) return;
+        setPrices(new Map(quotes.map(({ assetId, price }) => [assetId, price])));
+        setQuoteState("loaded");
+      })
+      .catch(() => { if (live) setQuoteState("failed"); });
+    return () => { live = false; };
+  }, [bridge, loupistId, listRevision, quoteRevision]);
+
+  useEffect(() => {
+    let live = true;
+    setTasksState("loading");
+    void Promise.resolve().then(() => bridge.scheduledTasksList({ loupist_id: loupistId }))
+      .then(next => {
+        if (!live) return;
+        setTasks(next);
+        setTasksState("loaded");
+        setRemovals(current => {
+          const entries = Object.entries(current).filter(([, state]) => state !== "tasksFailed");
+          return entries.length === Object.keys(current).length ? current : Object.fromEntries(entries);
+        });
+      })
+      .catch(() => { if (live) setTasksState("failed"); });
+    return () => { live = false; };
+  }, [bridge, loupistId, listRevision, tasksRevision]);
+
+  const retryQuotes = useCallback(() => {
+    setQuoteState("loading");
+    setQuoteRevision(value => value + 1);
+  }, []);
+
+  const retryTasks = useCallback(() => {
+    setTasksState("loading");
+    setTasksRevision(value => value + 1);
+  }, []);
 
   const collator = useMemo(() => new Intl.Collator(language), [language]);
   const listing = useMemo(() => listingLabel(language), [language]);
@@ -303,26 +353,84 @@ export function FollowingPage({ bridge, loupist, onOpenConnections, onAskInChat,
     }
   };
 
-  const stopFollowing = async (row: Row, pauseDaily: boolean) => {
+  const stopFollowing = async (row: Row, pauseTask: ScheduledTaskListItem | null) => {
     const id = row.asset.assetId;
+    const alreadyPaused = partialPausedIds.has(id) || removals[id] === "partialPaused";
     setStopAsk(null);
     setRemovals(current => ({ ...current, [id]: "pending" }));
     try {
-      if (pauseDaily) {
-        for (const task of learningProgramsFor(id, tasks)) {
-          await bridge.scheduledTaskSetStatus({ loupist_id: loupistId, task_id: task.id, expected_revision: task.revision, status: "paused" });
-        }
+      const outcome: import("../../contracts/assets").AssetUnfollowOutcome = bridge.assetUnfollowWithTrackDaily
+        ? await bridge.assetUnfollowWithTrackDaily({
+            loupistId,
+            assetId: id,
+            pause: !alreadyPaused && pauseTask ? { taskId: pauseTask.id, expectedRevision: pauseTask.revision } : undefined,
+          })
+        : await (async (): Promise<import("../../contracts/assets").AssetUnfollowOutcome> => {
+            if (!alreadyPaused && pauseTask) {
+              await bridge.scheduledTaskSetStatus({ loupist_id: loupistId, task_id: pauseTask.id, expected_revision: pauseTask.revision, status: "paused" });
+            }
+            await bridge.assetUnfollow({ loupistId, assetId: id });
+            return { unfollowed: true, taskPaused: Boolean(!alreadyPaused && pauseTask) };
+          })();
+      if (outcome.unfollowed || outcome.issue === "not_followed") {
+        const index = rows.findIndex(item => item.asset.assetId === id);
+        const neighbour = rows[index + 1] ?? rows[index - 1];
+        after.current = neighbour ? { key: neighbour.asset.assetId, focus: true } : "field";
+        setAssets(current => (current ?? []).filter(item => item.assetId !== id));
+        setPartialPausedIds(current => {
+          if (!current.has(id)) return current;
+          const next = new Set(current);
+          next.delete(id);
+          return next;
+        });
+        setRemovals(current => { const { [id]: _, ...rest } = current; return rest; });
+        if (outcome.taskPaused) setTasksRevision(value => value + 1);
+      } else if (outcome.issue === "task_changed" || outcome.issue === "not_track_daily") {
+        setTasksRevision(value => value + 1);
+        setRemovals(current => ({ ...current, [id]: "taskChanged" }));
+        setAnnouncement(t("following.stop.taskChanged", { name: row.name }));
+      } else if (outcome.issue === "unfollow_failed" && (outcome.taskPaused || alreadyPaused)) {
+        if (outcome.taskPaused) setTasksRevision(value => value + 1);
+        setPartialPausedIds(current => new Set([...current, id]));
+        setRemovals(current => ({ ...current, [id]: "partialPaused" }));
+        setAnnouncement(t("following.stop.partialPaused", { name: row.name }));
+      } else if (alreadyPaused) {
+        setPartialPausedIds(current => new Set([...current, id]));
+        setRemovals(current => ({ ...current, [id]: "partialPaused" }));
+        setAnnouncement(t("following.stop.partialPaused", { name: row.name }));
+      } else {
+        setRemovals(current => ({ ...current, [id]: "failed" }));
+        setAnnouncement(t("following.stop.failed", { name: row.name }));
       }
-      await bridge.assetUnfollow({ loupistId, assetId: id });
-      const index = rows.findIndex(item => item.asset.assetId === id);
-      const neighbour = rows[index + 1] ?? rows[index - 1];
-      after.current = neighbour ? { key: neighbour.asset.assetId, focus: true } : "field";
-      setAssets(current => (current ?? []).filter(item => item.assetId !== id));
-      setRemovals(current => { const { [id]: _, ...rest } = current; return rest; });
     } catch {
-      setRemovals(current => ({ ...current, [id]: "failed" }));
-      setAnnouncement(t("following.stop.failed", { name: row.name }));
+      if (alreadyPaused) {
+        setPartialPausedIds(current => new Set([...current, id]));
+        setRemovals(current => ({ ...current, [id]: "partialPaused" }));
+        setAnnouncement(t("following.stop.partialPaused", { name: row.name }));
+      } else {
+        setRemovals(current => ({ ...current, [id]: "failed" }));
+        setAnnouncement(t("following.stop.failed", { name: row.name }));
+      }
     }
+  };
+
+  const requestStop = (row: Row) => {
+    const id = row.asset.assetId;
+    const state = removals[id];
+    if (state === "pending") return;
+    if (partialPausedIds.has(id) || state === "partialPaused") {
+      void stopFollowing(row, null);
+      return;
+    }
+    if (tasksState === "loading") return;
+    if (tasksState === "failed") {
+      setRemovals(current => ({ ...current, [id]: "tasksFailed" }));
+      setAnnouncement(t("following.stop.tasksFailed", { name: row.name }));
+      return;
+    }
+    const dailyTask = trackDailyFor(id, tasks)[0] ?? null;
+    if (dailyTask) setStopAsk({ row, dailyTask });
+    else void stopFollowing(row, null);
   };
 
   const listFailure = <div role="alert" className="inline-error following-line" data-following-list-failed>
@@ -397,26 +505,40 @@ export function FollowingPage({ bridge, loupist, onOpenConnections, onAskInChat,
     ? listFailed ? listFailure : <p className="following-line" role="status" data-following-loading><Spinner aria-hidden="true" role="presentation" />{t("following.loading")}</p>
     : <>
       {listFailed ? listFailure : null}
+      {quoteState === "failed" && rows.length > 0 ? <div role="alert" className="inline-error following-line" data-following-quotes-failed>
+        <span>{t("following.quoteLoadFailed")}</span>{" "}<Button variant="outline" size="sm" onClick={retryQuotes}>{t("retry")}</Button>
+      </div> : null}
       {rows.length === 0 ? <EmptyState className="following-empty" title={t("following.emptyTitle")} description={t("following.emptyBody")} />
         : <ul className="following-list" aria-label={t("following.listLabel")}>
           {rows.map(row => {
             const id = row.asset.assetId;
             const removal = removals[id];
             const price = prices.get(id);
+            const ticker = assetTicker(row.asset);
             const content = <>
-              {/* A long name ends in an ellipsis; the pointer shows it whole (the button's name already has it). */}
-              <span className="following-name" title={row.name}>{row.name}</span>
-              <span className="following-identity gg-num">{row.identity}</span>
+              <AssetTile name={row.name} symbol={ticker ?? undefined} size="sm" />
+              <span className="following-names">
+                {/* A long name ends in an ellipsis; the pointer shows it whole (the button's name already has it). */}
+                <span className="following-name" title={row.name}>{row.name}</span>
+                <span className="following-identity gg-num">{row.identity}</span>
+              </span>
             </>;
             const lead = openAsset
               ? <button type="button" className="following-open" onClick={() => openAsset({ loupistId, assetId: id, name: row.name })}>{content}</button>
               : <span className="following-open">{content}</span>;
-            return <li key={id} className="following-row" data-row-key={id} data-ticker={row.asset.reference?.ticker ?? undefined} data-removing={removal === "pending" || undefined}>
-              <FollowingFacts key={loupistId} bridge={bridge} loupistId={loupistId} assetId={id} listRevision={listRevision} price={price} tasks={tasks} lead={lead} />
-              <Button variant="ghost" size="sm" className="following-stop" aria-label={t("following.stop.label", { name: row.name })} aria-disabled={removal === "pending" || undefined}
-                onClick={() => { if (removal === "pending") return; if (learningProgramsFor(id, tasks).length) setStopAsk(row); else void stopFollowing(row, false); }}>{t("following.stop.action")}</Button>
-              {removal === "failed" ? <p role="alert" className="following-row-error">
-                {t("following.stop.failed", { name: row.name })}{" "}<Button variant="link" size="sm" onClick={() => { if (learningProgramsFor(id, tasks).length) setStopAsk(row); else void stopFollowing(row, false); }}>{t("retry")}</Button>
+            const errorMessage = removal === "tasksFailed" ? t("following.stop.tasksFailed", { name: row.name })
+              : removal === "taskChanged" ? t("following.stop.taskChanged", { name: row.name })
+              : removal === "partialPaused" ? t("following.stop.partialPaused", { name: row.name })
+              : removal === "failed" ? t("following.stop.failed", { name: row.name })
+              : null;
+            return <li key={id} className="following-row" data-row-key={id} data-ticker={ticker ?? undefined} data-removing={removal === "pending" || undefined}>
+              <FollowingFacts key={loupistId} bridge={bridge} loupistId={loupistId} assetId={id} listRevision={listRevision} price={price} quoteState={quoteState} onRetryQuotes={retryQuotes} tasks={tasks} lead={lead} />
+              <Button variant="ghost" size="sm" className="following-stop" aria-label={t("following.stop.label", { name: row.name })}
+                disabled={tasksState === "loading" && !partialPausedIds.has(id) && removal !== "partialPaused"}
+                aria-disabled={removal === "pending" || (tasksState === "loading" && !partialPausedIds.has(id) && removal !== "partialPaused") || undefined}
+                onClick={() => requestStop(row)}>{t("following.stop.action")}</Button>
+              {errorMessage ? <p role="alert" className="following-row-error">
+                {errorMessage}{" "}<Button variant="link" size="sm" onClick={() => { if (removal === "tasksFailed") retryTasks(); else requestStop(row); }}>{t("retry")}</Button>
               </p> : null}
             </li>;
           })}
@@ -457,7 +579,7 @@ export function FollowingPage({ bridge, loupist, onOpenConnections, onAskInChat,
     {/* What typing and Enter do, for a screen reader; sighted users read it under the results. */}
     <p id={hintId} className="sr-only">{t("following.search.hint")}</p>
     <p className="sr-only" aria-live="polite">{announcement}</p>
-    <UnfollowDailyDialog name={stopAsk?.name ?? ""} open={stopAsk !== null} onCancel={() => setStopAsk(null)} onConfirm={pause => { if (stopAsk) void stopFollowing(stopAsk, pause); }} />
+    <UnfollowDailyDialog name={stopAsk?.row.name ?? ""} open={stopAsk !== null} onCancel={() => setStopAsk(null)} onConfirm={pause => { if (stopAsk) void stopFollowing(stopAsk.row, pause ? stopAsk.dailyTask : null); }} />
   </section>;
 }
 
@@ -484,56 +606,88 @@ export function UnfollowDailyDialog({ name, open, onCancel, onConfirm }: {
   </Dialog>;
 }
 
-function FollowingFacts({ bridge, loupistId, assetId, listRevision, price, tasks, lead }: {
-  bridge: LoupistBridge; loupistId: string; assetId: string; listRevision: number; price?: AssetStoredPrice; tasks: readonly ScheduledTaskListItem[]; lead: ReactNode;
+function selectVerifiedQuote(
+  batchPrice: AssetStoredPrice | undefined,
+  pagePrice: AssetStoredPrice | null | undefined,
+  batchFailed: boolean,
+): AssetStoredPrice | undefined {
+  if (!batchPrice) return pagePrice ?? undefined;
+  if (!pagePrice) return batchPrice;
+  if (!batchFailed) return batchPrice;
+  const compatibleCurrency = !batchPrice.currency || !pagePrice.currency || batchPrice.currency === pagePrice.currency;
+  if (!compatibleCurrency) return batchPrice;
+  if (pagePrice.date > batchPrice.date) return pagePrice;
+  if (pagePrice.date === batchPrice.date && batchPrice.currencySource === "none" && pagePrice.currencySource !== "none") return pagePrice;
+  return batchPrice;
+}
+
+function FollowingFacts({ bridge, loupistId, assetId, listRevision, price, quoteState, onRetryQuotes, tasks, lead }: {
+  bridge: LoupistBridge;
+  loupistId: string;
+  assetId: string;
+  listRevision: number;
+  price?: AssetStoredPrice;
+  quoteState: "loading" | "loaded" | "failed";
+  onRetryQuotes: () => void;
+  tasks: readonly ScheduledTaskListItem[];
+  lead: ReactNode;
 }) {
   const { t } = useTranslation(["briefings", "assets"]);
   const [series, setSeries] = useState<AssetPricePoint[] | null | undefined>(undefined);
   const [page, setPage] = useState<AssetPage | "failed" | undefined>(undefined);
   const [showWait, setShowWait] = useState(false);
   const [attempt, setAttempt] = useState(0);
-  const hasPrice = Boolean(price);
+  const pagePrice = page !== "failed" ? page?.currentPrice : undefined;
+  const resolvedPrice = selectVerifiedQuote(price, pagePrice, quoteState === "failed");
+  const hasPrice = Boolean(resolvedPrice);
+  // Page acquisition runs once per (asset, listRevision, attempt), independent of discovering a price.
   useEffect(() => {
     let live = true;
-    const timer = window.setTimeout(() => { if (live) setShowWait(true); }, 300);
-    let seriesDone = !hasPrice;
-    let pageDone = false;
-    const settled = () => { if (seriesDone && pageDone) window.clearTimeout(timer); };
-    if (hasPrice) {
-      void enqueueRowRead(() => live ? bridge.assetPriceSeries({ loupistId, assetId, storedOnly: true }) : Promise.resolve(undefined))
-        .then(points => { if (live) setSeries(points); }, () => { if (live) setSeries(null); })
-        .finally(() => { seriesDone = true; settled(); });
-    }
     void enqueueRowRead(() => live ? bridge.assetPageGet({ loupistId, assetId, storedOnly: true }) : Promise.resolve(undefined))
-      .then(view => { if (live) setPage(view); }, () => { if (live) setPage("failed"); })
-      .finally(() => { pageDone = true; settled(); });
-    return () => { live = false; window.clearTimeout(timer); };
+      .then(view => { if (live) setPage(view); }, () => { if (live) setPage("failed"); });
+    return () => { live = false; };
+  }, [bridge, loupistId, assetId, listRevision, attempt]);
+  // Series acquisition runs independently once a price is known, so discovering a price never repeats assetPageGet.
+  useEffect(() => {
+    if (!hasPrice) return;
+    let live = true;
+    void enqueueRowRead(() => live ? bridge.assetPriceSeries({ loupistId, assetId, storedOnly: true }) : Promise.resolve(undefined))
+      .then(points => { if (live) setSeries(points); }, () => { if (live) setSeries(null); });
+    return () => { live = false; };
   }, [bridge, loupistId, assetId, hasPrice, listRevision, attempt]);
   const pending = (hasPrice && series === undefined) || page === undefined;
+  useEffect(() => {
+    if (!pending) { setShowWait(false); return; }
+    const timer = window.setTimeout(() => setShowWait(true), 300);
+    return () => window.clearTimeout(timer);
+  }, [pending]);
   const read = page !== "failed" && page ? page.read : null;
   const setup = page !== "failed" && page ? page.priceSetupRunning : false;
   const badges = page === "failed" ? [] : followingBadges(assetId, tasks);
-  const change = price && series ? priceChange(price, series) : null;
-  const changeDigits = currencyDigits(price?.currencySource === "none" ? undefined : price?.currency ?? undefined);
+  const normalizedPoints = useMemo(() => (series ? chartPoints(series) : null), [series]);
+  const closes = useMemo(() => (normalizedPoints ? normalizedPoints.map(point => point.value) : []), [normalizedPoints]);
+  const change = resolvedPrice && normalizedPoints ? priceChange(resolvedPrice, normalizedPoints) : null;
+  const quoteCurrency = resolvedPrice?.currencySource === "none" ? undefined : resolvedPrice?.currency ?? undefined;
   const unseen = Boolean(read?.latestMove && read.latestMove.seenAtMs == null);
-  const priceDate = price ? (price.kind ? `${t(`price.kind.${price.kind}`, { ns: "assets" })} · ${statedDate(price.date)}` : statedDate(price.date)) : "";
-  const quote = !price && setup ? <p className="following-quote-meta">{t("following.priceFinding")}</p>
-    : !price && pending && showWait ? <p className="following-quote-meta" role="status"><Spinner aria-hidden="true" />{t("following.priceFinding")}</p>
-    : !price && !pending ? <p className="following-quote-meta">{t("following.priceNone")}</p>
-    : price ? <p className="following-quote">
-      <span title={price.currencySource === "none" ? t("following.currencyUnstated") : undefined}>
-        <PriceText value={price.value} currency={price.currencySource === "none" ? undefined : price.currency ?? undefined} digits="auto" />
-      </span>
-      <small className="following-quote-meta">
-        {series === undefined && showWait ? <Spinner aria-hidden="true" /> : null}
-        {change ? <span className="following-change" data-direction={change.delta > 0 ? "up" : change.delta < 0 ? "down" : "flat"} title={t("following.changeVersus", { date: statedDate(change.date) })}>
-          {change.delta > 0 ? "↑ " : change.delta < 0 ? "↓ " : ""}{formatNumber(change.delta, { signDisplay: "always", minimumFractionDigits: changeDigits, maximumFractionDigits: changeDigits })}
-          {change.percent === null ? "" : ` (${formatPercent(change.percent, { signDisplay: "always", minimumFractionDigits: 1, maximumFractionDigits: 1 })})`}
-        </span> : null}
-        {priceDate ? <span className="following-price-date">{change ? " · " : ""}{priceDate}</span> : null}
-      </small>
-    </p> : null;
+  const priceDate = resolvedPrice ? (resolvedPrice.kind ? `${t(`price.kind.${resolvedPrice.kind}`, { ns: "assets" })} · ${statedDate(resolvedPrice.date)}` : statedDate(resolvedPrice.date)) : "";
+  const quote = !resolvedPrice && setup ? <p className="following-quote-meta">{t("following.priceFinding")}</p>
+    : !resolvedPrice && (pending || quoteState === "loading") && showWait ? <p className="following-quote-meta" role="status"><Spinner aria-hidden="true" />{t("following.priceFinding")}</p>
+    : !resolvedPrice && !pending && quoteState === "loaded" ? <p className="following-quote-meta">{t("following.priceNone")}</p>
+    : resolvedPrice ? <div className="following-quote-group">
+      <Sparkline closes={closes} currency={quoteCurrency} width={64} height={22} />
+      <p className="following-quote">
+        <span title={resolvedPrice.currencySource === "none" ? t("following.currencyUnstated") : undefined}>
+          <PriceText value={resolvedPrice.value} currency={quoteCurrency} digits="auto" />
+        </span>
+        <small className="following-quote-meta">
+          {series === undefined && showWait ? <Spinner aria-hidden="true" /> : null}
+          {change ? <ChangePill percent={change.percent} change={change.delta} currency={quoteCurrency} size="sm" title={t("following.changeVersus", { date: statedDate(change.date) })} /> : null}
+          {priceDate ? <span className="following-price-date">{priceDate}</span> : null}
+        </small>
+      </p>
+    </div> : null;
   const chipName = read && unseen ? `${verdictLabel(read.verdict)} · ${t("following.newMove")}` : undefined;
+  const canRetry = page === "failed" || series === null || (!resolvedPrice && quoteState === "failed");
   return <>
     <div className="following-lead">
       {lead}
@@ -548,6 +702,6 @@ function FollowingFacts({ bridge, loupistId, assetId, listRevision, price, tasks
       </span>)}
     </span>
     {quote}
-    {page === "failed" || series === null ? <Button variant="link" size="sm" className="following-row-retry" onClick={() => setAttempt(value => value + 1)}>{t("retry")}</Button> : null}
+    {canRetry ? <Button variant="link" size="sm" className="following-row-retry" onClick={() => { if (quoteState === "failed") onRetryQuotes(); setAttempt(value => value + 1); }}>{t("retry")}</Button> : null}
   </>;
 }

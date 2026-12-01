@@ -76,3 +76,34 @@ it("keeps decimal ticks for 2.5-step Y-axis intervals instead of rounding to int
   expect(labels).toContain("227.5");
   expect(labels).not.toContain("228");
 });
+
+it.each(["green-up", "red-up"] as const)("reports upward direction for 0->12 (amount-only) and -10->-5 (+50%) under %s color preference (Finding 6)", (priceColors) => {
+  document.documentElement.dataset.priceColors = priceColors;
+  try {
+    const zeroToTwelve: AssetPricePoint[] = [
+      { date: "2026-11-09", value: 0 },
+      { date: "2026-11-10", value: 12 },
+    ];
+    const { container, rerender } = render(<PriceChart points={zeroToTwelve} currency="USD" range="1W" ranges={["1W"]} onRange={vi.fn()} name="Spread" />);
+    const plot = container.querySelector(".price-chart-plot")!;
+    const pill = container.querySelector(".market-change")!;
+    expect(plot).toHaveAttribute("data-direction", "up");
+    expect(pill).toHaveAttribute("data-direction", "up");
+    expect(pill).toHaveTextContent("▲");
+    expect(pill).toHaveTextContent("12.00");
+    expect(pill).not.toHaveTextContent("0.00%");
+    expect(plot.getAttribute("aria-label")).toContain("+$12.00");
+    expect(plot.getAttribute("aria-label")).not.toContain("0.00%");
+
+    const negToLessNeg: AssetPricePoint[] = [
+      { date: "2026-11-09", value: -10 },
+      { date: "2026-11-10", value: -5 },
+    ];
+    rerender(<PriceChart points={negToLessNeg} currency="USD" range="1W" ranges={["1W"]} onRange={vi.fn()} name="Spread" />);
+    expect(container.querySelector(".price-chart-plot")).toHaveAttribute("data-direction", "up");
+    expect(container.querySelector(".market-change")).toHaveAttribute("data-direction", "up");
+    expect(container.querySelector(".market-change")).toHaveTextContent("50.00%");
+  } finally {
+    delete document.documentElement.dataset.priceColors;
+  }
+});

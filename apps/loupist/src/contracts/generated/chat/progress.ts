@@ -18,6 +18,8 @@ export type ChatPlanItem = {
 export type ChatPlanStatus = "pending" | "active" | "done" | "not_done";
 
 export type ChatProgress = {
+  /** The workspace plan selected by a successful host-observed write. */
+  activePlanPath?: string,
   startedAtMs: number,
   finishedAtMs: number | null,
   items: Array<ChatProgressItem>,
@@ -63,6 +65,8 @@ export type ChatProgressItem =
     summary?: string,
     resultIds?: Array<string>,
     writtenPaths?: Array<string>,
+    /** Copy-back receipts for files that did not exist in the snapshot. */
+    createdPaths?: Array<string>,
     /** World names this step's acknowledged reads delivered. Host-attributed, never model input. */
     entityIds?: Array<string>,
     outputRevision?: number,
@@ -104,6 +108,7 @@ export type ChatProgressOperation =
   | "generic";
 
 export type ChatProgressPatch = {
+  activePlanPath?: string,
   sequence: number,
   upsertItems?: Array<ChatProgressItem>,
   /**

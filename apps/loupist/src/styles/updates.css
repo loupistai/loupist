@@ -34,29 +34,24 @@
   font-weight: var(--gg-weight-semibold);
 }
 
-.update-status-icon {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
+.update-status-dot {
+  width: var(--gg-space-2);
+  height: var(--gg-space-2);
   flex: 0 0 auto;
-  color: var(--gg-color-text-secondary);
+  border-radius: var(--gg-radius-full);
+  background: var(--gg-color-text-secondary);
 }
 
-.update-status-icon > svg {
-  width: 16px;
-  height: 16px;
+.update-status-dot-accent {
+  background: var(--gg-color-accent);
 }
 
-.update-status-icon-accent {
-  color: var(--gg-color-accent-ink);
+.update-status-dot-positive {
+  background: var(--gg-color-positive);
 }
 
-.update-status-icon-positive {
-  color: var(--gg-color-positive);
-}
-
-.update-status-icon-warning {
-  color: var(--gg-color-warning);
+.update-status-dot-warning {
+  background: var(--gg-color-warning);
 }
 
 .update-version-row {
@@ -326,26 +321,26 @@
   }
 }
 
-/* Bottom-right floating update notification card: non-blocking, focus-safe, dismissible. */
+/* Bottom-right floating update notification card: compact, non-blocking, focus-safe, dismissible. */
 .update-toast {
   position: fixed;
   right: var(--gg-space-4);
   bottom: var(--gg-space-4);
   z-index: var(--gg-z-toast);
-  width: min(340px, calc(100vw - var(--gg-space-8)));
+  width: min(320px, calc(100vw - var(--gg-space-8)));
   display: grid;
-  gap: var(--gg-space-3);
-  padding: var(--gg-space-4);
+  gap: var(--gg-space-2);
+  padding: var(--gg-space-3) var(--gg-space-4);
   border: 1px solid var(--gg-color-border-default);
-  border-radius: var(--gg-radius-md);
+  border-radius: var(--gg-radius-lg);
   background: var(--gg-color-bg-raised);
-  box-shadow: var(--gg-shadow-md);
+  box-shadow: var(--gg-shadow-lg);
   animation: update-toast-in var(--gg-motion-normal) var(--gg-ease-out);
 }
 
 .update-toast-header {
   display: flex;
-  align-items: flex-start;
+  align-items: center;
   justify-content: space-between;
   gap: var(--gg-space-2);
 }
@@ -368,7 +363,7 @@
 .update-toast-title {
   margin: 0;
   color: var(--gg-color-text-primary);
-  font-size: var(--gg-text-body);
+  font-size: var(--gg-text-control);
   line-height: var(--gg-leading-control);
   font-weight: var(--gg-weight-semibold);
 }

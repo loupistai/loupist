@@ -133,3 +133,157 @@ it("opens generated file links from a document inside its workspace", async () =
   expect(destinations(open)).toEqual([{ kind: "file", path: "outputs/corrected.csv" }, { kind: "file", path: "outputs/chart.png" }]);
   expect(screen.queryByRole("link", { name: "Outside" })).not.toBeInTheDocument();
 });
+
+it("renders markdown #evidence-<id> links as interactive CitationChip buttons and opens their evidence", async () => {
+  const user = userEvent.setup();
+  const { renderWithOpen, destinations } = await import("../../test/open");
+  const ev1 = {
+    id: "ev_doc_1",
+    title: "Reuters Q3 Governance Report",
+    kind: "original" as const,
+    url: "https://example.com/reuters-q3",
+    provider: "reuters",
+    tool_name: "web_search",
+    retrieved_at: "2026-11-30T08:00:00Z",
+    published_at: "2026-11-30",
+    excerpt: "Independent directors continue the review.",
+    excerpt_truncated: false,
+    content_sha256: "1".repeat(64),
+    warnings: [],
+  };
+  const ev2 = {
+    ...ev1,
+    id: "ev_doc_2",
+    title: "SEC Form 8-K Filing",
+    url: "https://sec.gov/filing/8k",
+    provider: "sec",
+    excerpt: "Board reinstated CEO effective November 22.",
+    content_sha256: "2".repeat(64),
+  };
+  const view: ChatArtifactView = {
+    artifact: { ...chartView.artifact, kind: "markdown", title: "Governance report" },
+    revision: {
+      ...chartView.revision,
+      payload: {
+        kind: "markdown",
+        schema: "loupist-markdown/1",
+        markdown: "Board reinstated CEO [1](#evidence-ev_doc_1) [2](#evidence-ev_doc_2).",
+      },
+    },
+    chart_dataset: null,
+    evidence_refs: [ev1],
+  };
+  const sourceMessage = {
+    id: "message-1",
+    role: "assistant" as const,
+    status: "complete" as const,
+    created_at: "2026-11-30T08:05:00Z",
+    content: "Summary",
+    evidence_refs: [ev1, ev2],
+  };
+  const { open, container } = renderWithOpen(
+    <ArtifactContent view={view} theme="light" loupistId="loupist-1" sourceMessage={sourceMessage} />,
+  );
+  const chips = await screen.findAllByRole("button", { name: /Reuters Q3 Governance Report|SEC Form 8-K Filing/ });
+  expect(chips).toHaveLength(2);
+  for (const chip of chips) expect(chip).toHaveClass("loupist-citation");
+  expect(container.querySelector(".loupist-unavailable-citation")).toBeNull();
+
+  // Keyboard focus opens the source preview popover cleanly.
+  chips[0]!.focus();
+  expect(await screen.findByRole("dialog", { name: "Reuters Q3 Governance Report" })).toHaveTextContent("Independent directors continue the review.");
+
+  await user.click(chips[0]!);
+  await user.click(chips[1]!);
+  expect(destinations(open)).toEqual([
+    expect.objectContaining({ kind: "evidence", evidence: expect.objectContaining({ id: "ev_doc_1" }) }),
+    expect.objectContaining({ kind: "evidence", evidence: expect.objectContaining({ id: "ev_doc_2" }) }),
+  ]);
+});
+
+it("preserves sourceMessage evidence numbering when view.evidence_refs retains only a later source [B]", async () => {
+  const { renderWithOpen } = await import("../../test/open");
+  const evA = {
+    id: "ev_order_a",
+    title: "Source A",
+    kind: "original" as const,
+    url: "https://example.com/a",
+    provider: "reuters",
+    tool_name: "web_search",
+    retrieved_at: "2026-11-30T08:00:00Z",
+    published_at: "2026-11-30",
+    excerpt: "First source.",
+    excerpt_truncated: false,
+    content_sha256: "a".repeat(64),
+    warnings: [],
+  };
+  const evB = {
+    ...evA,
+    id: "ev_order_b",
+    title: "Source B",
+    url: "https://sec.gov/filing/b",
+    provider: "sec",
+    excerpt: "Second source.",
+    content_sha256: "b".repeat(64),
+  };
+  const view: ChatArtifactView = {
+    artifact: { ...chartView.artifact, kind: "markdown", title: "Order check" },
+    revision: {
+      ...chartView.revision,
+      payload: {
+        kind: "markdown",
+        schema: "loupist-markdown/1",
+        markdown: "Only cites second source [2](#evidence-ev_order_b).",
+      },
+    },
+    chart_dataset: null,
+    evidence_refs: [evB],
+  };
+  const sourceMessage = {
+    id: "message-order",
+    role: "assistant" as const,
+    status: "complete" as const,
+    created_at: "2026-11-30T08:05:00Z",
+    content: "Summary",
+    evidence_refs: [evA, evB],
+  };
+  renderWithOpen(
+    <ArtifactContent view={view} theme="light" loupistId="loupist-1" sourceMessage={sourceMessage} />,
+  );
+  const chip = await screen.findByRole("button", { name: /Source B/ });
+  // B is index 2 in sourceMessage [A, B], so it must NOT be renumbered to 1.
+  expect(chip).toHaveTextContent("2");
+  expect(chip).not.toHaveTextContent("1");
+});
+
+it("opens inline-work citations from markdown documents in the evidence reader instead of no-oping", async () => {
+  const user = userEvent.setup();
+  const { renderWithOpen, destinations } = await import("../../test/open");
+  const calcEvidence = {
+    id: "ev_doc_python",
+    title: "Python margin check",
+    kind: "derived" as const,
+    provider: "python",
+    tool_name: "run_python",
+    retrieved_at: "2026-11-30T08:00:00Z",
+    excerpt: "gross_margin = 74.8%",
+    excerpt_truncated: false,
+    content_sha256: "3".repeat(64),
+    warnings: [],
+  };
+  const view: ChatArtifactView = {
+    artifact: { ...chartView.artifact, kind: "markdown", title: "Margin report" },
+    revision: {
+      ...chartView.revision,
+      payload: { kind: "markdown", schema: "loupist-markdown/1", markdown: "Gross margin reached 74.8% [1](#evidence-ev_doc_python)." },
+    },
+    chart_dataset: null,
+    evidence_refs: [calcEvidence],
+  };
+  const { open } = renderWithOpen(<ArtifactContent view={view} theme="light" loupistId="loupist-1" />);
+  const chip = await screen.findByRole("button", { name: /Python margin check/ });
+  await user.click(chip);
+  expect(destinations(open)).toEqual([
+    expect.objectContaining({ kind: "evidence", evidence: expect.objectContaining({ id: "ev_doc_python" }) }),
+  ]);
+});

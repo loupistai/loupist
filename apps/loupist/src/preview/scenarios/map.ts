@@ -302,20 +302,49 @@ export const mapScenarios: PreviewScenario[] = [
     const list = select(".source-library > ul");
     return list && list.children.length >= 6 && mapCanvas() ? list : null;
   }, async (root) => { await navigate(root, "map"); await clickMapAction("[data-map-library]", root); }),
+  { ...base("map-reader-sticky-contract", "World saved source reader keeps its sticky toolbar flush at top when scrolled", () => select(".map-reader .source-reader .memory-reader-toolbar") && select(".map-reader .knowledge-passage"), async (root) => {
+    await navigate(root, "map");
+    await clickMapAction("[data-map-library]", root);
+    await click(".source-library-row", root);
+    await until(() => select(".map-reader .knowledge-passage"), "Source reader did not open");
+  }), setup: async bridge => {
+    await prepareFixture(bridge);
+    const longText = Array.from({ length: 28 }, (_, index) =>
+      `Paragraph ${index + 1}: Retained filing analysis covering silicon wafer utilization, advanced packaging supply, and quarterly gross margin dispersion across manufacturing sites.`
+    ).join("\n\n");
+    bridge.knowledgeSourceRead = async request => ({
+      recordId: request.recordId,
+      revisionId: request.revisionId,
+      sourceId: request.sourceId ?? "preview-source-sticky",
+      title: "Semiconductor supply chain filing note",
+      originLabel: "https://filings.example.test/q3-wafer",
+      sourceClass: "publisher_document",
+      coverage: "included_full",
+      material: "extracted_text",
+      verification: "verified_bytes",
+      spans: [{ spanId: request.spanId ?? "preview-span-1", selector: "line:1", mediaType: "text/plain", text: longText, contextNote: "" }],
+      selectedSpanId: request.spanId ?? "preview-span-1",
+      publicationTime: null,
+      acquiredAt: null,
+      relatedClaims: [],
+      processing: null,
+      derivation: null,
+    });
+  } },
   { ...base("lens-reader", "A Lens page read as sections", () => select('.lens-page .page-reader .page-section'), async root => {
     await navigate(root, "lens");
-    const method = await until(() => [...document.querySelectorAll<HTMLButtonElement>(".memory-row")].find(row => row.querySelector(".memory-marker.is-method")), "Method did not list");
+    const method = await until(() => document.querySelector<HTMLButtonElement>('[data-lens-group="method"] .memory-row'), "Method did not list");
     method.click();
     await until(() => select(".lens-page .page-reader .page-section"), "Method did not open");
   }), setup: prepareFixture },
   { ...base("lens-section-sources", "A topic with one, eight and thirty sources and an unsourced section", () => select('.lens-page .page-reader[data-page-kind="subject"]'), async root => {
     await navigate(root, "lens");
-    await click(".memory-row:has(.memory-marker.is-subject)", root);
+    await click('[data-lens-group="subject"] .memory-row', root);
     await until(() => select(".lens-page .page-reader .page-section"), "Topic did not open");
   }), setup: prepareLensSources },
   { ...base("lens-reader-many", "A long page list keeps its page readable on the Lens page", () => select('.lens-page .page-reader'), async root => {
     await navigate(root, "lens");
-    const method = await until(() => [...document.querySelectorAll<HTMLButtonElement>(".memory-row")].find(row => row.querySelector(".memory-marker.is-method")), "Method did not list");
+    const method = await until(() => document.querySelector<HTMLButtonElement>('[data-lens-group="method"] .memory-row'), "Method did not list");
     method.click();
     await until(() => select('.lens-page .page-reader'), "Method did not open");
   }), setup: async bridge => {

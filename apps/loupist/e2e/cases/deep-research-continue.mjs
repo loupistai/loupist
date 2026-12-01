@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import { clickControl, pressControl } from "../native-shell.mjs";
-import { readThreads, refreshConfig, scriptedChatEnv, setupScriptedChat, skipWithoutScriptedChat } from "./scripted-chat.mjs";
+import { CHAT_MODEL_PROFILE, readThreads, refreshConfig, scriptedChatEnv, setupScriptedChat, skipWithoutScriptedChat } from "./scripted-chat.mjs";
+import { nativeProbe } from "../native-rendered-contracts.mjs";
+import { assertLearningConnectorListed, readLearningTask, seedLearningConnector } from "../learning-scope-contract.mjs";
 
 const CHAT = "#main-panel-chat";
 const ACTIVE = '[data-testid="loupist-chat-button"][aria-current="page"]';
@@ -70,7 +72,31 @@ async function checkKoreanAnswer({ browser, displayed, waitForText, waitForHost,
   }
 }
 
-async function finishResearch(context, loupistId, language) {
+const sessionRow = threadId => `[data-testid="loupist-chat-button"][data-thread-id=${JSON.stringify(threadId)}]`;
+
+async function verifyResearchTitle({ browser, displayed, waitForHost }, threadId, phrase) {
+  const root = sessionRow(threadId);
+  const title = `${root} [data-testid="loupist-chat-title"]`;
+  const expanded = await browser.$(title).isDisplayed().catch(() => false);
+  if (!expanded) await clickControl(browser, '[data-slot="sidebar-trigger"]');
+  await displayed(title);
+  if (phrase) await waitForHost(() => browser.$(title).getText(), text => text.includes(phrase));
+  return nativeProbe(browser, { kind: "copy", root, title: true, includes: phrase, label: Boolean(phrase) });
+}
+
+const finishedActions = '[data-deep-research-after][data-outcome="finished"]';
+const proposal = language => `[data-learning-proposal="awaiting"][aria-label$="Lamppost report watch ${language.toUpperCase()}"]`;
+
+async function verifyProposalState(context, loupistId, { taskId, botReplyId, selectedId, revision }) {
+  const task = await readLearningTask(context.host, loupistId, taskId, selectedId);
+  assert.equal(task.awaiting_confirmation, true);
+  assert.equal(task.status, "paused");
+  assert.equal(task.proposed_in_message_id, botReplyId);
+  assert.equal(task.model_profile_id, CHAT_MODEL_PROFILE);
+  assert.equal(task.revision, revision);
+}
+
+async function finishResearch(context, loupistId, language, selectedId) {
   const { browser, displayed, waitForHost, waitForText, waitForResponsive, capture } = context;
   await setLanguage(context, language);
   await clickControl(browser, '[data-testid="navigation-new"]');
@@ -92,6 +118,9 @@ async function finishResearch(context, loupistId, language) {
   await (await displayed(`${CHAT} button[type="submit"][data-state="send"]:enabled`)).click();
 
   const clock = await displayed("[data-deep-research-header] [data-deep-research-clock]");
+  const row = await displayed(`${ACTIVE}:not([data-thread-id="__empty-chat__"])`);
+  const threadId = await row.getAttribute("data-thread-id");
+  await verifyResearchTitle(context, threadId);
   const before = await clock.getText();
   await waitForHost(() => clock.getText(), (text) => text && text !== before, { message: "The research clock did not tick" });
   const question = 'section[data-request-id][aria-label*="Start the Lamppost capacity plan?"]';
@@ -106,17 +135,17 @@ async function finishResearch(context, loupistId, language) {
   await waitForText(start, "Start");
   await start.click();
   await waitForText(await displayed(CHAT), "Fixture checkpoint approved.");
-  await clickControl(browser, "[data-deep-research-stop]");
+  await clickControl(browser, `${CHAT} button[data-state="stop"]`);
 
   const next = await displayed('[data-deep-research-after][data-outcome="stopped"] [data-deep-research-continue]:enabled');
   await waitForText(next, COPY[language].button);
   await capture(`continue-${language}`);
-  const threadId = await (await displayed(ACTIVE)).getAttribute("data-thread-id");
-  assert.notEqual(threadId, "__empty-chat__");
+  await verifyResearchTitle(context, threadId, "Lamppost capacity");
   const thread = async () => (await readThreads(browser, loupistId)).find(({ id }) => id === threadId);
   const stopped = await waitForHost(thread, (row) => row?.messages.some((message) => message.deep?.outcome === "stopped"));
   const stoppedReply = stopped.messages.find((message) => message.deep?.outcome === "stopped");
   assert.deepEqual(stoppedReply.deep, { limitMs: LIMIT_MS, outcome: "stopped" });
+  assert.match(stoppedReply.progress?.activePlanPath ?? "", /^outputs\/[^/]+\/plan\.md$/u);
   await next.click();
 
   const finished = await waitForHost(thread, (row) => row?.messages.some((message) => message.deep?.outcome === "finished"));
@@ -124,32 +153,51 @@ async function finishResearch(context, loupistId, language) {
   assert.ok(resume.content.startsWith(`$deep-research ${COPY[language].prompt}`), `Stored ${language} Continue: ${resume.content}`);
   const reply = finished.messages.find((message) => message.deep?.outcome === "finished");
   assert.deepEqual(reply.deep, { limitMs: LIMIT_MS, outcome: "finished" });
-  const after = '[data-deep-research-after][data-outcome="finished"]';
+  assert.equal(reply.progress?.activePlanPath, stoppedReply.progress.activePlanPath);
+  const after = finishedActions;
+  const { label: title } = await verifyResearchTitle(context, threadId, "Lamppost capacity");
   await waitForText(await displayed(`${after} [data-deep-research-report]`), TITLE);
+  await nativeProbe(browser, {
+    kind: "row", root: after, controls: "[data-deep-research-plan],[data-deep-research-keep-learning]", count: 2, maxDeltaPx: 1,
+  });
+  const finishedPlan = await displayed(`${after} [data-deep-research-plan]`);
+  assert.equal(await finishedPlan.getAttribute("title"), reply.progress.activePlanPath);
   await waitForText(await displayed(CHAT), COPY[language].prompt);
   await capture(`finished-${language}`);
   if (language === "ko") await checkKoreanAnswer(context, reply.id);
   await displayed(`${after} [data-deep-research-keep-learning]:enabled`);
   await clickControl(browser, `${after} [data-deep-research-keep-learning]`);
   await displayed(`${CHAT} [data-surface="bot"]`);
-  await waitForHost(() => readThreads(browser, loupistId), (rows) => {
-    const messages = rows.find((row) => row.home)?.messages ?? [];
-    const request = messages.findIndex(({ role, content }) => role === "user" && COPY[language].learning.test(content)
+  const botReply = await waitForHost(async () => {
+    const home = (await readThreads(browser, loupistId)).find(row => row.home);
+    const messages = home?.messages ?? [];
+    const request = messages.findLastIndex(({ role, content }) => role === "user" && COPY[language].learning.test(content)
       && content.includes(QUESTION) && content.includes(TITLE));
-    return request >= 0 && messages.slice(request + 1).some(({ role, content }) =>
-      role === "assistant" && content === "Fixture Bot received the learning request.");
-  }, { message: `Bot did not finish the ${language} Keep learning request` });
-  await waitForText(await displayed(CHAT), "Fixture Bot received the learning request.");
+    if (request < 0) return null;
+    const reply = messages.slice(request + 1).find(({ role, schedule_receipts }) => role === "assistant"
+      && schedule_receipts?.some(receipt => receipt.title === `Lamppost report watch ${language.toUpperCase()}`));
+    return reply && { ...reply, homeId: home.id };
+  }, Boolean, { message: `Bot did not save the ${language} Keep learning proposal` });
+  const receipt = botReply.schedule_receipts.find(item => item.title === `Lamppost report watch ${language.toUpperCase()}`);
+  assert.equal(receipt.revision, 1);
+  const learning = { taskId: receipt.task_id, botReplyId: botReply.id, homeId: botReply.homeId, selectedId, revision: 1 };
+  await verifyProposalState(context, loupistId, learning);
+  await displayed(proposal(language));
   await capture(`bot-${language}`);
-  return { threadId, replyId: reply.id, stoppedReplyId: stoppedReply.id, language };
+  return { threadId, replyId: reply.id, stoppedReplyId: stoppedReply.id, title, language, learning };
 }
 
 async function seed(context) {
   await context.startShell({ fresh: true });
   const loupistId = await setupScriptedChat(context);
+  const { selectedId, shape } = await seedLearningConnector(context.browser, loupistId, context.appDataDir);
   const sessions = [];
   for (const language of Object.keys(COPY)) {
-    sessions.push(await context.step(`${language} plan, Start, Stop, Continue and Bot handoff`, () => finishResearch(context, loupistId, language)));
+    sessions.push(await context.step(`${language} plan, Start, Stop, Continue and Bot proposal`, async () => {
+      const session = await finishResearch(context, loupistId, language, selectedId);
+      context.note(`saved ${shape} connector ${selectedId}`);
+      return session;
+    }));
   }
   await setLanguage(context, "en");
   await context.record.write({ loupistId, sessions });
@@ -158,12 +206,11 @@ async function seed(context) {
 async function restart(context) {
   await context.startShell({ fresh: false });
   const { loupistId, sessions } = await context.record.read();
-  for (const { threadId, replyId, stoppedReplyId, language } of sessions) {
+  for (const { threadId, replyId, stoppedReplyId, title, language, learning } of sessions) {
     await context.step(`${language} Continue text, report and finished outcome survive relaunch`, async () => {
       await setLanguage(context, language);
-      const selector = `[data-testid="loupist-chat-button"][data-thread-id=${JSON.stringify(threadId)}]`;
-      await context.displayed(selector);
-      await clickControl(context.browser, selector);
+      assert.equal((await verifyResearchTitle(context, threadId, title)).label, title);
+      await clickControl(context.browser, sessionRow(threadId));
       await context.waitForText(await context.displayed(CHAT), COPY[language].prompt);
       await context.waitForText(await context.displayed('[data-deep-research-after][data-outcome="finished"] [data-deep-research-report]'), TITLE);
       if (language === "ko") {
@@ -173,6 +220,10 @@ async function restart(context) {
       const thread = (await readThreads(context.browser, loupistId)).find(({ id }) => id === threadId);
       assert.deepEqual(thread.messages.find(({ id }) => id === stoppedReplyId)?.deep, { limitMs: LIMIT_MS, outcome: "stopped" });
       assert.deepEqual(thread.messages.find(({ id }) => id === replyId)?.deep, { limitMs: LIMIT_MS, outcome: "finished" });
+      await assertLearningConnectorListed(context.browser, learning.selectedId);
+      await verifyProposalState(context, loupistId, learning);
+      await clickControl(context.browser, sessionRow(learning.homeId));
+      await context.displayed(proposal(language));
     });
   }
 }

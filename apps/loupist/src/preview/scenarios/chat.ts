@@ -17,12 +17,16 @@ export const chatScenarios: PreviewScenario[] = [
     const prompt = await until(() => select("textarea[data-chat-composer]"), "Composer did not appear");
     prompt.focus({ focusVisible: true });
   }),
-  // The empty composer is one row: +, the message, the model label and Send share a line in a pill under 50 px.
-  base("composer-compact", "Empty composer: one row with +, the message, model and Send", () => {
+  // The empty composer is a 2-row card: full-width textarea above the unified bottom toolbar (+, model, Send).
+  base("composer-compact", "Empty composer: 2-row card with textarea above the bottom toolbar", () => {
     const field = select('.composer [data-slot="input-group"]');
+    const prompt = field?.querySelector<HTMLElement>("textarea[data-chat-composer]");
     const row = field?.querySelector<HTMLElement>(".composer-footer");
-    if (!field || !row?.querySelector("textarea[data-chat-composer]") || !row.querySelector(".composer-add-trigger") || !row.querySelector(".composer-model-menu") || !row.querySelector(".composer-tile")) return null;
-    return !hasLayout() || field.getBoundingClientRect().height < 50 ? field : null;
+    if (!field || !prompt || !row || row.contains(prompt) || !row.querySelector(".composer-add-trigger") || !row.querySelector(".composer-model-menu") || !row.querySelector(".composer-tile")) return null;
+    if (!hasLayout()) return field;
+    const promptBox = prompt.getBoundingClientRect();
+    const rowBox = row.getBoundingClientRect();
+    return promptBox.bottom <= rowBox.top + 1 && field.getBoundingClientRect().height <= 96 ? field : null;
   }),
   // The empty Bot's greeting a day after a visit, on a new Loupist's first day, and with nothing new.
   ...([["thread-morning", "morning", "Bot greeting: two days since the last visit"], ["thread-first-day", "first-day", "Bot greeting: a new Loupist's first day"], ["thread-nothing-changed", "nothing-changed", "Bot greeting: nothing new since yesterday, so no news sentence"]] as const).map(([id, state, title]): PreviewScenario => ({

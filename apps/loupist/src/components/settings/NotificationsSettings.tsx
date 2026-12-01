@@ -94,9 +94,9 @@ export function NotificationsSettings({ bridge }: { bridge: LoupistBridge }) {
           <SelectField compact disabled={disabled} value={settings.defaults[kind]} onValueChange={value => {
             save({ defaults: { ...settings.defaults, [kind]: value as "now" | "digest" | "off" } });
           }}>
-            <SelectItem value="now">{t("notifications.now")}</SelectItem>
-            <SelectItem value="digest">{t("notifications.grouped")}</SelectItem>
-            <SelectItem value="off">{t("notifications.botOnly")}</SelectItem>
+            <SelectItem value="now" description={t("notifications.nowDetail")}>{t("notifications.now")}</SelectItem>
+            <SelectItem value="digest" description={t("notifications.groupedDetail")}>{t("notifications.grouped")}</SelectItem>
+            <SelectItem value="off" description={t("notifications.botOnlyDetail")}>{t("notifications.botOnly")}</SelectItem>
           </SelectField>
         </label>)}
       </div>

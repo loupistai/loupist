@@ -3,7 +3,6 @@ import { formatNumber } from "../../i18n/format";
 import i18n, { useTranslation, Trans } from "../../i18n";
 import {
   ArrowRightIcon,
-  CheckCircle2Icon,
   DownloadIcon,
   ExternalLinkIcon,
   RefreshCwIcon,
@@ -71,23 +70,17 @@ export function UpdateSettingsCard({
             <div className="update-title-row">
               {updateState?.supported === false ? (
                 <>
-                  <span className="update-status-icon update-status-icon-warning" aria-hidden="true">
-                    <ShieldAlertIcon />
-                  </span>
+                  <span className="update-status-dot update-status-dot-warning" aria-hidden="true" />
                   <h2 className="update-title">{i18n.t("settings:updateSettingsCard.automaticUpdatesAreUnavailable")}</h2>
                 </>
               ) : upToDate ? (
                 <>
-                  <span className="update-status-icon update-status-icon-positive" aria-hidden="true">
-                    <CheckCircle2Icon />
-                  </span>
+                  <span className="update-status-dot update-status-dot-positive" aria-hidden="true" />
                   <h2 className="update-title">{i18n.t("settings:updateSettingsCard.loupistTerminalIsUpToDate")}</h2>
                 </>
               ) : offer ? (
                 <>
-                  <span className="update-status-icon update-status-icon-accent" aria-hidden="true">
-                    <DownloadIcon />
-                  </span>
+                  <span className="update-status-dot update-status-dot-accent" aria-hidden="true" />
                   <h2 className="update-title">
                     {i18n.t("settings:updateSettingsCard.availableVersionNotice", { version: offer.version })}
                   </h2>

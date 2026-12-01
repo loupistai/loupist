@@ -369,6 +369,7 @@ jobs:
             apps/loupist/e2e/artifacts/native-*.png
             apps/loupist/e2e/artifacts/native-smoke-performance.json
             apps/loupist/e2e/artifacts/persistence/
+            apps/loupist/e2e/artifacts/cases/
           retention-days: 7
           if-no-files-found: ignore
 
@@ -525,6 +526,7 @@ jobs:
             apps/loupist/e2e/artifacts/native-*.png
             apps/loupist/e2e/artifacts/native-smoke-performance.json
             apps/loupist/e2e/artifacts/persistence/
+            apps/loupist/e2e/artifacts/cases/
           retention-days: 7
           if-no-files-found: ignore
 

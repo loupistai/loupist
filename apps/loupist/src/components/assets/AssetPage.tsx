@@ -1,15 +1,16 @@
 import { AssetBotCard } from "./AssetBotCard";
 import i18n, { useTranslation } from "@/i18n";
-import { formatDate, formatNumber, storedPriceWasRounded } from "@/i18n/format";
+import { formatDate, formatNumber, formatPrice, storedPriceWasRounded } from "@/i18n/format";
 import { Fragment, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { ArrowLeftIcon, ArrowUpIcon, NetworkIcon, PrinterIcon, RefreshCwIcon } from "lucide-react";
 import type { ChatThread, LoupistBridge, LoupistSummary, ScheduledTaskListItem } from "../../types";
 import { assetTicker, type AssetEvidence, type AssetMapCounts, type AssetOpenRequest, type AssetPage as AssetPageData, type AssetPageTarget, type AssetPricePoint, type AssetStoredPrice } from "../../contracts/assets";
 import { AssetTile } from "../market/AssetTile";
+import { ChangePill } from "../market/ChangePill";
 import { PriceText } from "../market/PriceText";
 import { ConvertedAmount } from "../market/ConvertedAmount";
 import { readNoun } from "../../chat/progressLabels";
-import { priceAsOf } from "../market/priceAsOf";
+import { priceAsOf, statedDate } from "../market/priceAsOf";
 import { chartPoints, offeredRanges, PriceChart, rangePoints, type PriceRange } from "./PriceChart";
 import { useOnline } from "../../app/useOnline";
 import { Button } from "../ui/button";
@@ -28,7 +29,7 @@ import { listingExchange } from "./listingExchange";
 import "@/styles/asset-page.css";
 import { commandErrorCode } from "@/lib/errors";
 import { printReader } from "../print/printDocuments";
-import { learningProgramsFor } from "../briefings/assetListing";
+import { priceChange, trackDailyFor } from "../briefings/assetListing";
 import { UnfollowDailyDialog } from "../briefings/FollowingPage";
 
 const t = i18n.getFixedT(null, "assets");
@@ -92,12 +93,17 @@ function AssetPageContent({ bridge, loupist, target, threads, onBack, onAsk, onO
   const online = useOnline();
   const [page, setPage] = useState<AssetPageData | null>(null);
   const [tasks, setTasks] = useState<ScheduledTaskListItem[] | null>(null);
-  const [confirmUnfollow, setConfirmUnfollow] = useState(false);
+  const [tasksFailed, setTasksFailed] = useState(false);
+  const [tasksRetry, setTasksRetry] = useState(0);
+  const [unfollowPartialPaused, setUnfollowPartialPaused] = useState(false);
+  const [confirmUnfollow, setConfirmUnfollow] = useState<{ assetId: string; task: ScheduledTaskListItem } | null>(null);
+  const [catalogSources, setCatalogSources] = useState<readonly import("../../contracts/knowledge").KnowledgeRecordSummary[] | null>(null);
   /** The page could not be opened: `unknown` and `ambiguous` are a saved link's ticker the host could not place. */
   const [failure, setFailure] = useState<"load" | "unknown" | "ambiguous" | null>(null);
   const [reload, setReload] = useState(0);
   const [points, setPoints] = useState<AssetPricePoint[] | null>(null);
   const [priceSource, setPriceSource] = useState<AssetStoredPrice | null>(null);
+  const [calculationSource, setCalculationSource] = useState<AssetEvidence | null>(null);
   const [seriesFailed, setSeriesFailed] = useState(false);
   const [showChartWait, setShowChartWait] = useState(false);
   const [printFailed, setPrintFailed] = useState(false);
@@ -158,18 +164,43 @@ function AssetPageContent({ bridge, loupist, target, threads, onBack, onAsk, onO
 
   useEffect(() => {
     if (!page) return;
-    if (page.asset.followedAtMs === null) { setTasks([]); return; }
+    if (page.asset.followedAtMs === null) { setTasks([]); setTasksFailed(false); return; }
     let live = true;
     setTasks(null);
-    void bridge.scheduledTasksList({ loupist_id: loupistId }).then(rows => { if (live) setTasks(rows); }, () => { if (live) setTasks([]); });
+    setTasksFailed(false);
+    void Promise.resolve().then(() => bridge.scheduledTasksList({ loupist_id: loupistId }))
+      .then(rows => { if (live) { setTasks(rows); setTasksFailed(false); } }, () => { if (live) { setTasks(null); setTasksFailed(true); } });
     return () => { live = false; };
-  }, [bridge, loupistId, page]);
+  }, [bridge, loupistId, page, tasksRetry]);
 
   // Reread the stored page when a follow, setup or price changes.
   useEffect(() => bridge.onAssetsChanged?.(() => {
     if (confirmed.current) setReload(value => value + 1);
     else changedWhileOpening.current = true;
   }), [bridge]);
+
+  // Scheduled task changes publish via inbox events; invalidate task availability immediately.
+  useEffect(() => bridge.onInboxChanged?.(event => {
+    if (event.loupistId !== loupistId) return;
+    setTasks(null);
+    setTasksRetry(value => value + 1);
+  }), [bridge, loupistId]);
+
+  // Owner-scoped source catalog lookup for calculation dataset references when the calculation dialog opens.
+  useEffect(() => {
+    if (!calculationSource) { setCatalogSources(null); return; }
+    const needsCatalog = Boolean(
+      calculationSource.dataset
+      || calculationSource.calculation?.upstream.some(source => Boolean(source.dataset)),
+    );
+    if (!needsCatalog) { setCatalogSources([]); return; }
+    let live = true;
+    setCatalogSources(null);
+    void Promise.resolve().then(() => bridge.knowledgeCatalog({ loupistId }))
+      .then(catalog => { if (live) setCatalogSources(catalog.sources.filter(source => !source.archived)); })
+      .catch(() => { if (live) setCatalogSources([]); });
+    return () => { live = false; };
+  }, [bridge, loupistId, calculationSource]);
 
   // The chart: the history read (with reuse) or the points replays gathered, read again when the page changes.
   const revision = page?.revision;
@@ -290,19 +321,60 @@ function AssetPageContent({ bridge, loupist, target, threads, onBack, onAsk, onO
     }
   };
 
-  const unfollow = async (pauseDaily: boolean) => {
-    if (!page) return;
-    setConfirmUnfollow(false);
+  const dailyTask = page && tasks ? trackDailyFor(page.asset.assetId, tasks)[0] ?? null : null;
+
+  const unfollow = async (targetAssetId: string, pauseTask: ScheduledTaskListItem | null) => {
+    const alreadyPaused = unfollowPartialPaused;
+    setConfirmUnfollow(null);
     setActionError(null);
     try {
-      if (pauseDaily) {
-        for (const task of learningProgramsFor(page.asset.assetId, tasks ?? [])) {
-          await bridge.scheduledTaskSetStatus({ loupist_id: loupistId, task_id: task.id, expected_revision: task.revision, status: "paused" });
-        }
+      const outcome: import("../../contracts/assets").AssetUnfollowOutcome = bridge.assetUnfollowWithTrackDaily
+        ? await bridge.assetUnfollowWithTrackDaily({
+            loupistId,
+            assetId: targetAssetId,
+            pause: !alreadyPaused && pauseTask ? { taskId: pauseTask.id, expectedRevision: pauseTask.revision } : undefined,
+          })
+        : await (async (): Promise<import("../../contracts/assets").AssetUnfollowOutcome> => {
+            if (!alreadyPaused && pauseTask) {
+              await bridge.scheduledTaskSetStatus({ loupist_id: loupistId, task_id: pauseTask.id, expected_revision: pauseTask.revision, status: "paused" });
+            }
+            await bridge.assetUnfollow({ loupistId, assetId: targetAssetId });
+            return { unfollowed: true, taskPaused: Boolean(!alreadyPaused && pauseTask) };
+          })();
+      if (outcome.unfollowed || outcome.issue === "not_followed") {
+        setUnfollowPartialPaused(false);
+        changed();
+      } else if (outcome.issue === "task_changed" || outcome.issue === "not_track_daily") {
+        setTasksRetry(value => value + 1);
+        setActionError(i18n.t("briefings:following.stop.taskChanged", { name }));
+      } else if (outcome.issue === "unfollow_failed" && (outcome.taskPaused || alreadyPaused)) {
+        setUnfollowPartialPaused(true);
+        if (outcome.taskPaused) setTasksRetry(value => value + 1);
+        setActionError(i18n.t("briefings:following.stop.partialPaused", { name }));
+      } else if (alreadyPaused) {
+        setUnfollowPartialPaused(true);
+        setActionError(i18n.t("briefings:following.stop.partialPaused", { name }));
+      } else {
+        setActionError(i18n.t("briefings:following.stop.failed", { name }));
       }
-      await bridge.assetUnfollow({ loupistId, assetId: page.asset.assetId });
-      changed();
-    } catch { setActionError(i18n.t("briefings:following.stop.failed", { name })); }
+    } catch {
+      setActionError(i18n.t(alreadyPaused ? "briefings:following.stop.partialPaused" : "briefings:following.stop.failed", { name }));
+    }
+  };
+
+  const requestUnfollow = () => {
+    if (!page) return;
+    if (unfollowPartialPaused) {
+      void unfollow(page.asset.assetId, null);
+      return;
+    }
+    if (tasksFailed) {
+      setActionError(i18n.t("briefings:following.stop.tasksFailed", { name }));
+      return;
+    }
+    if (tasks === null) return;
+    if (dailyTask) setConfirmUnfollow({ assetId: page.asset.assetId, task: dailyTask });
+    else void unfollow(page.asset.assetId, null);
   };
 
   const follow = async () => {
@@ -320,10 +392,26 @@ function AssetPageContent({ bridge, loupist, target, threads, onBack, onAsk, onO
   };
 
   const openEvidence = useCallback((evidence: AssetEvidence) => {
+    if (evidence.calculation) { setCalculationSource(evidence); return; }
     if (evidence.url) { void openBrowser(evidence.url); return; }
     if (evidence.worldId) { onOpenMap(page?.entityId ?? undefined); return; }
-    if (evidence.recordId) onOpenSource(evidence.recordId);
+    if (evidence.recordId) { onOpenSource(evidence.recordId); return; }
+    setCalculationSource(evidence);
   }, [openBrowser, onOpenMap, onOpenSource, page?.entityId]);
+
+  const savedSourceRecordIdFor = useCallback((
+    dataset: { dataset_id: string; revision: number; digest: string } | null | undefined,
+    extra?: { evidenceId?: string; contentSha256?: string },
+  ): string | null => {
+    if (!catalogSources || !dataset) return null;
+    const match = catalogSources.find(record =>
+      record.recordId === dataset.dataset_id
+      || record.revisionDigest === dataset.digest
+      || (extra?.contentSha256 && record.revisionDigest === extra.contentSha256)
+      || record.objects.some(obj => obj.id === dataset.dataset_id || (extra?.evidenceId && obj.id === extra.evidenceId)),
+    );
+    return match?.recordId ?? null;
+  }, [catalogSources]);
 
   // The source is the provider's page or the retained price receipt.
   const price = page?.currentPrice ?? null;
@@ -360,8 +448,8 @@ function AssetPageContent({ bridge, loupist, target, threads, onBack, onAsk, onO
           </p>
           {page.asset.followedAtMs !== null ? <>
             <span aria-hidden="true">·</span>
-            <Button type="button" variant="ghost" size="sm" className="asset-meta-action" aria-label={i18n.t("briefings:following.stop.label", { name })} disabled={tasks === null}
-              onClick={() => { if (learningProgramsFor(page.asset.assetId, tasks ?? []).length) setConfirmUnfollow(true); else void unfollow(false); }}>{i18n.t("briefings:following.stop.action")}</Button>
+            <Button type="button" variant="ghost" size="sm" className="asset-meta-action" aria-label={i18n.t("briefings:following.stop.label", { name })} disabled={tasks === null && !tasksFailed && !unfollowPartialPaused}
+              onClick={requestUnfollow}>{i18n.t("briefings:following.stop.action")}</Button>
           </> : null}
         </div> : null}
       </div>
@@ -438,9 +526,12 @@ function AssetPageContent({ bridge, loupist, target, threads, onBack, onAsk, onO
           : state === "needs_connection" ? <p className="asset-quote-note" tabIndex={-1} data-price-note="needs-connection">{t(price ? "price.needsConnectionKept" : "price.needsConnection", { connection })} {reconnect}</p>
             : state === "failed" ? <p className="asset-quote-note" tabIndex={-1} data-price-note="failed">{t(price ? "price.failedKept" : "price.failed", { connection, loupist: loupist.name })} {retry}</p>
               : !price ? <p className="asset-quote-note" tabIndex={-1} data-price-note="none">{t("price.none", { loupist: loupist.name })} {retry}</p> : null;
+  const quoteChange = price && points ? priceChange(price, points) : null;
   const priceLine = <div ref={quoteRef} className="asset-quote" data-price-read={state} tabIndex={-1}>
     {price ? <>
       <PriceText value={price.value} currency={currency} digits="auto" size="figure" />
+      {quoteChange ? <ChangePill percent={quoteChange.percent} change={quoteChange.delta} currency={currency} size="md"
+        title={i18n.t("briefings:following.changeVersus", { date: statedDate(quoteChange.date) })} /> : null}
       <small className="asset-quote-meta" data-price-date={price.date}>
         {/* Neither the result nor the listing states a currency: say so rather than leave a bare number. */}
         {currency ? null : <><span data-price-currency="unknown">{t("price.currencyUnknown")}</span>{" · "}</>}
@@ -458,8 +549,14 @@ function AssetPageContent({ bridge, loupist, target, threads, onBack, onAsk, onO
   const ranges = points ? offeredRanges(points) : [];
   const range = chartRange && ranges.includes(chartRange) ? chartRange : ranges.at(-1);
   const historyPending = points === null && !seriesFailed;
+  const visibleChartPoints = points && range ? rangePoints(points, range) : [];
+  const hideChartPrice = Boolean(
+    price
+    && visibleChartPoints.length > 0
+    && formatPrice(price.value, currency, { digits: "auto" }) === formatPrice(visibleChartPoints.at(-1)!.value, currency, { digits: "auto" }),
+  );
   const chart = points && range && ranges.length
-    ? <div className="asset-card asset-chart-card"><PriceChart points={rangePoints(points, range)} currency={currency} range={range} ranges={ranges} onRange={setChartRange} name={name} /></div>
+    ? <div className="asset-card asset-chart-card"><PriceChart points={visibleChartPoints} currency={currency} range={range} ranges={ranges} onRange={setChartRange} name={name} hidePrice={hideChartPrice} /></div>
     // A price exists but the chart could not be read: say so and offer a retry, never an empty frame.
     : seriesFailed && price ? <div className="asset-page-error" role="alert"><p>{t("assetPage.chart.failed")}</p><Button type="button" variant="outline" size="sm" onClick={() => setSeriesRetry(value => value + 1)}>{t("error.retry")}</Button></div>
       : ((busy && !price) || (historyPending && showChartWait)) ? <div className="asset-card asset-chart-skeleton" role="status"><p>{t("assetPage.chart.loading")}</p></div>
@@ -494,7 +591,70 @@ function AssetPageContent({ bridge, loupist, target, threads, onBack, onAsk, onO
   </section> : null;
 
   return <section ref={pageRef} className="asset-page" aria-label={t("page.label", { name })}>
-    <UnfollowDailyDialog name={name} open={confirmUnfollow} onCancel={() => setConfirmUnfollow(false)} onConfirm={pause => void unfollow(pause)} />
+    {header}
+    <UnfollowDailyDialog name={name} open={confirmUnfollow !== null} onCancel={() => setConfirmUnfollow(null)} onConfirm={pause => {
+      const snapshot = confirmUnfollow;
+      if (snapshot) void unfollow(snapshot.assetId, pause ? snapshot.task : null);
+    }} />
+    <Dialog open={calculationSource !== null} onOpenChange={open => { if (!open) setCalculationSource(null); }}>
+      {calculationSource ? <DialogContent data-testid="asset-calculation-dialog">
+        <DialogHeader>
+          <DialogTitle>{calculationSource.title}</DialogTitle>
+          <DialogDescription>
+            {[
+              calculationSource.calculation?.operation ?? (calculationSource.provider ? providerName(calculationSource.provider) ?? calculationSource.provider : null),
+              calculationSource.date ? shortDay(calculationSource.date) : null,
+            ].filter(Boolean).join(" · ")}
+          </DialogDescription>
+        </DialogHeader>
+        <DialogBody>
+          {calculationSource.calculation ? <dl className="evidence-receipt">
+            {calculationSource.calculation.formulas.length ? <>
+              <dt>{t("calculation.formula")}</dt>
+              <dd>
+                <ul className="asset-calc-list">
+                  {calculationSource.calculation.formulas.map((formula, index) => <li key={index}><code>{formula}</code></li>)}
+                </ul>
+              </dd>
+            </> : null}
+            <dt>{t("calculation.inputs")}</dt>
+            <dd>
+              <pre className="asset-calc-inputs gg-num">{JSON.stringify(calculationSource.calculation.inputs, null, 2)}</pre>
+            </dd>
+            {calculationSource.calculation.upstream.length ? <>
+              <dt>{t("calculation.upstream")}</dt>
+              <dd>
+                <ul className="asset-calc-list">
+                  {calculationSource.calculation.upstream.map(source => {
+                    const savedRecordId = savedSourceRecordIdFor(source.dataset, { evidenceId: source.evidenceId, contentSha256: source.contentSha256 });
+                    return <li key={`${source.evidenceId}:${source.contentSha256}`}>
+                      <span>{source.title}</span>
+                      {source.provider ? <span className="asset-meta"> · {providerName(source.provider) ?? source.provider}</span> : null}
+                      {source.dataset ? <div className="asset-meta gg-num">
+                        <code>{source.dataset.dataset_id}</code> · {i18n.t("chat:workspaceEvidence.datasetVersion", { version: source.dataset.revision })}
+                      </div> : null}
+                      {savedRecordId ? <div><Button type="button" variant="link" size="sm" onClick={() => { setCalculationSource(null); onOpenSource(savedRecordId); }}>{t("calculation.openSavedSource")}</Button></div> : null}
+                      {source.url ? <div><Button type="button" variant="link" size="sm" onClick={() => void openBrowser(source.url!)}>{t("calculation.openSource")}</Button></div> : null}
+                      {!savedRecordId && !source.url && source.dataset && catalogSources !== null ? <div className="asset-meta" data-calculation-unavailable>{t("calculation.datasetUnavailable")}</div> : null}
+                    </li>;
+                  })}
+                </ul>
+              </dd>
+            </> : null}
+          </dl> : (() => {
+            const savedRecordId = savedSourceRecordIdFor(calculationSource.dataset);
+            return <>
+              {calculationSource.dataset ? <p className="asset-meta gg-num">
+                <code>{calculationSource.dataset.dataset_id}</code> · {i18n.t("chat:workspaceEvidence.datasetVersion", { version: calculationSource.dataset.revision })}
+              </p> : null}
+              {savedRecordId
+                ? <Button type="button" variant="link" size="sm" onClick={() => { setCalculationSource(null); onOpenSource(savedRecordId); }}>{t("calculation.openSavedSource")}</Button>
+                : <p className="asset-meta" data-calculation-unavailable>{t("calculation.unavailable")}</p>}
+            </>;
+          })()}
+        </DialogBody>
+      </DialogContent> : null}
+    </Dialog>
     <Dialog open={priceSource !== null} onOpenChange={open => { if (!open) setPriceSource(null); }}>
       {priceSource ? <DialogContent>
         <DialogHeader>
@@ -522,11 +682,14 @@ function AssetPageContent({ bridge, loupist, target, threads, onBack, onAsk, onO
         </DialogBody>
       </DialogContent> : null}
     </Dialog>
-    {header}
     {priceLine}
     {failedUrl ? <div className="external-link-toast"><ExternalLinkError url={failedUrl} /></div> : null}
     {!online ? <p className="asset-page-offline">{t("offline")}</p> : null}
-    {actionError ? <p className="inline-error asset-action-error" role="alert">{actionError}</p> : null}
+    {actionError ? <p className="inline-error asset-action-error" role="alert">
+      {actionError}
+      {tasksFailed ? <>{" "}<Button type="button" variant="link" size="sm" onClick={() => { setActionError(null); setTasksRetry(value => value + 1); }}>{t("error.retry")}</Button></>
+        : unfollowPartialPaused ? <>{" "}<Button type="button" variant="link" size="sm" onClick={() => void unfollow(page.asset.assetId, null)}>{t("error.retry")}</Button></> : null}
+    </p> : null}
     <p className="sr-only" aria-live="polite">{announcement}</p>
     <div className="asset-page-body">
       <div className="asset-page-main">

@@ -2717,12 +2717,12 @@
             "type": "string",
             "minLength": 1,
             "maxLength": 2000,
-            "description": "The whole request in one piece, understandable by someone who has not read this conversation."
+            "description": "The concise public question, understandable by someone who has not read this conversation. Put register, output conventions and execution directions in the brief."
           },
           "brief": {
             "type": "string",
             "maxLength": 8000,
-            "description": "What to check, what this conversation already settled (choices, figures, constraints), which sources matter and what a complete answer covers."
+            "description": "What to check, what this conversation already settled (choices, figures, constraints), which sources matter and what a complete answer covers, including answer language, register and output conventions."
           },
           "pins": {
             "type": "array",

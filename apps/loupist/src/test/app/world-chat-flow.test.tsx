@@ -70,11 +70,12 @@ describe("World and Lens in the single Chat flow", () => {
     expect(panel).not.toHaveBeenCalled();
   });
 
-  it("attaches an exact source to the current draft and sends it only with the next message", async () => {
+  it("attaches an exact source from World to the Bot draft and sends it only with the next message", async () => {
     const user = userEvent.setup();
     const bridge = await openApp();
     const create = vi.spyOn(bridge, "chatCreate");
     const chatSend = vi.spyOn(bridge, "chatSend");
+    await user.click(screen.getByRole("button", { name: "Bot" }));
     await user.type(composer(), "Keep my draft");
     await attachSource(user);
     expect((composer() as HTMLTextAreaElement).value).toContain("Keep my draft");
@@ -85,10 +86,10 @@ describe("World and Lens in the single Chat flow", () => {
     expect(chatSend).not.toHaveBeenCalled();
     await user.click(screen.getByRole("button", { name: "Send" }));
     await waitFor(() => expect(chatSend).toHaveBeenCalledOnce());
-    expect(chatSend.mock.calls[0][0]).toEqual(expect.objectContaining({ thread_id: "thread-margin", pins: [expect.objectContaining({ kind: "source", objectId: "source-rfc-9110" })] }));
+    expect(chatSend.mock.calls[0][0]).toEqual(expect.objectContaining({ thread_id: "home-loupist-quality", pins: [expect.objectContaining({ kind: "source", objectId: "source-rfc-9110" })] }));
   });
 
-  it("creates a new Chat only on the first send and keeps attached references", async () => {
+  it("routes World source handoff to Bot without creating a new Research session", async () => {
     const user = userEvent.setup();
     const bridge = await openApp();
     const create = vi.spyOn(bridge, "chatCreate");
@@ -99,13 +100,14 @@ describe("World and Lens in the single Chat flow", () => {
     await user.type(composer(), "Read this source");
     await user.click(screen.getByRole("button", { name: "Send" }));
     await waitFor(() => expect(chatSend).toHaveBeenCalledOnce());
-    expect(create).toHaveBeenCalledOnce();
-    expect(chatSend.mock.calls[0][0].pins).toEqual([expect.objectContaining({ objectId: "source-rfc-9110" })]);
+    expect(create).not.toHaveBeenCalled();
+    expect(chatSend.mock.calls[0][0]).toEqual(expect.objectContaining({ thread_id: "home-loupist-quality", pins: [expect.objectContaining({ objectId: "source-rfc-9110" })] }));
   });
 
   it("isolates and restores unsent text, files and references across Chats and Loupists", async () => {
     const user = userEvent.setup();
     await openApp();
+    await user.click(screen.getByRole("button", { name: "Bot" }));
     await user.type(composer(), "First draft");
     await user.upload(screen.getByLabelText("Upload files"), new File(["source"], "draft.txt", { type: "text/plain" }));
     await screen.findByRole("button", { name: "Remove draft.txt" });
@@ -117,14 +119,14 @@ describe("World and Lens in the single Chat flow", () => {
     expect(composer()).toHaveValue("");
     expect(screen.queryByRole("list", { name: "Added to this message" })).toBeNull();
     await user.type(composer(), "Second draft");
-    await user.click(screen.getByRole("button", { name: "How should we read the margin decline?" }));
+    await user.click(screen.getByRole("button", { name: "Bot" }));
     expect(composer()).toHaveValue(firstDraft);
     expect(screen.getByRole("list", { name: "Added to this message" })).toHaveTextContent("RFC 9110");
     await chooseLoupist(user, "Contrarian Value");
     expect(composer()).toHaveValue("");
     expect(screen.queryByRole("list", { name: "Added to this message" })).toBeNull();
     await chooseLoupist(user, "Quality Compounder");
-    await user.click(screen.getByRole("button",{name:"How should we read the margin decline?"}));
+    await user.click(screen.getByRole("button", { name: "Bot" }));
     expect(composer()).toHaveValue(firstDraft);
     expect(screen.getByRole("button", { name: "Remove draft.txt" })).toBeVisible();
   });
@@ -137,13 +139,14 @@ describe("World and Lens in the single Chat flow", () => {
     const chatSend = vi.spyOn(bridge, "chatSend");
     const resume = bridge.pauseChatStreams();
     try {
+      await user.click(screen.getByRole("button", { name: "Bot" }));
       fireEvent.change(composer(), { target: { value: "Start research" } });
       await user.click(screen.getByRole("button", { name: "Send" }));
       await screen.findByRole("button", { name: "Stop response" });
       await attachSource(user);
       await user.type(composer(), "Include this source");
-      expect(screen.getByRole("button", { name: "Guide this response" })).toBeDisabled();
-      await user.click(screen.getByRole("button", { name: "Send next" }));
+      expect(screen.getByRole("button", { name: "Steer" })).toBeDisabled();
+      await user.click(screen.getByRole("button", { name: "Queue" }));
       expect(steer).not.toHaveBeenCalled();
       expect(screen.getByLabelText("Pending chat instructions")).toHaveTextContent("Include this source");
       expect(chatSend).toHaveBeenCalledOnce();

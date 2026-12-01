@@ -9,7 +9,7 @@ use super::error::KnowledgeResult;
 #[cfg(test)]
 use crate::fs::artifact_trust::ensure_private_directory;
 
-pub const KNOWLEDGE_SCHEMA_VERSION: i64 = 13;
+pub const KNOWLEDGE_SCHEMA_VERSION: i64 = 14;
 pub const KNOWLEDGE_FORMAT_VERSION: u32 = 1;
 
 const EXPECTED_TABLES: &[&str] = &[
@@ -49,10 +49,15 @@ const EXPECTED_TABLES: &[&str] = &[
     "knowledge_sources",
     "knowledge_turn_pins",
     "knowledge_turns",
+    "knowledge_world_claim_endpoints",
+    "knowledge_world_claim_evidence",
+    "knowledge_world_claims",
     "knowledge_world_deliveries",
     "knowledge_world_episodes",
+    "knowledge_world_nodes",
     "knowledge_world_reading_facts",
     "knowledge_world_snapshots",
+    "knowledge_world_tables_state",
 ];
 
 const IMMUTABLE_TABLES: &[&str] = &[
@@ -603,6 +608,7 @@ fn schema_sql() -> String {
         "#,
     );
     sql.push_str(WORLD_READING_DDL);
+    sql.push_str(crate::store::upgrade::knowledge_13_to_14::DDL);
     sql.push_str(&format!(
         "INSERT INTO knowledge_schema (id, version) VALUES (1, {KNOWLEDGE_SCHEMA_VERSION});"
     ));

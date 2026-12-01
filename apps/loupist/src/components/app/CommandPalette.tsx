@@ -1,6 +1,7 @@
 import i18n, { useTranslation } from "@/i18n";
 import { scheduledTaskTitle } from "../briefings/scheduledPresentation";
 import { chatTitle } from "../../app/chatTitle";
+import { isEmptyChatThreadId } from "../../app/emptyChat";
 import { formatDate } from "@/i18n/format";
 import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
@@ -24,8 +25,6 @@ const ROWS_PER_GROUP = 4;
 const RECENT_CHATS = 3;
 /** Names, principles and briefings are read from at most this many Loupists, the active one first. */
 export const SEARCH_LOUPISTS = 8;
-/** A Loupist whose reads take longer than this is left out of this opening of the palette. */
-const READ_BUDGET_MS = 2_000;
 
 export type PaletteGroup = "attention" | "bot" | "chats" | "following" | "map" | "principles" | "briefings" | "actions";
 const GROUP_ORDER: readonly PaletteGroup[] = ["attention", "bot", "chats", "following", "map", "principles", "briefings", "actions"];
@@ -36,25 +35,26 @@ export type PaletteAction = { id: string; label: string; keys?: string; aliases?
 
 type Row = { key: string; group: PaletteGroup; label: string; caption?: string; marker?: string; run: () => void };
 type LoupistIndex = { nodes: KnowledgeMapNode[]; principles: { recordId: string; statement: string }[]; briefings: { runId: string; title: string; atMs: number }[] };
-type Loaded = { byLoupist: Readonly<Record<string, LoupistIndex>>; followed: AssetRow[] };
-const EMPTY: Loaded = { byLoupist: {}, followed: [] };
+const EMPTY_INDEX: LoupistIndex = { nodes: [], principles: [], briefings: [] };
+type Loaded = {
+  byLoupist: Readonly<Record<string, LoupistIndex>>;
+  followedByLoupist: Readonly<Record<string, AssetRow[]>>;
+};
+const EMPTY: Loaded = { byLoupist: {}, followedByLoupist: {} };
 
-/** One Loupist's searchable names, principles and briefings, through its own read commands; null past the budget. */
-async function readLoupist(bridge: LoupistBridge, loupistId: string): Promise<LoupistIndex | null> {
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  const late = new Promise<null>((resolve) => { timer = setTimeout(() => resolve(null), READ_BUDGET_MS); });
-  const read = Promise.all([
-    readKnowledgeMap(bridge, loupistId).catch(() => null),
-    bridge.principleList({ loupistId }).catch(() => []),
-    bridge.inboxList({ loupistId, limit: 20 }).catch(() => null),
-  ]).then(([map, principles, inbox]): LoupistIndex => ({
-    nodes: (map?.nodes ?? []).filter((node) => node.kind === "entity" && !node.archived),
-    principles: principles.filter((item) => !item.archived).map((item) => ({ recordId: item.recordId, statement: item.statement })),
-    briefings: (inbox?.items ?? []).filter((item) => item.kind === "briefing" && item.status === "succeeded")
-      .map((item) => ({ runId: item.runId, title: item.title, atMs: item.finishedAtMs ?? item.startedAtMs })),
-  }));
-  try { return await Promise.race([read, late]); }
-  finally { clearTimeout(timer); }
+function patchLoupistIndex(
+  current: Loaded,
+  loupistId: string,
+  patch: Partial<LoupistIndex>,
+): Loaded {
+  const existing = current.byLoupist[loupistId] ?? EMPTY_INDEX;
+  return {
+    ...current,
+    byLoupist: {
+      ...current.byLoupist,
+      [loupistId]: { ...existing, ...patch },
+    },
+  };
 }
 
 /** The active Loupist, then the others in sidebar order; folders that cannot be opened are skipped. */
@@ -110,38 +110,95 @@ export function CommandPalette({ open, onOpenChange, bridge, loupists, selectedL
   const [loaded, setLoaded] = useState<Loaded>(EMPTY);
   const listId = useId();
   const listRef = useRef<HTMLUListElement>(null);
+  const composingRef = useRef(false);
+  const wasOpenRef = useRef(false);
+  const openerRef = useRef<HTMLElement | null>(null);
+  const pickedRef = useRef(false);
+
+  if (open && !wasOpenRef.current) {
+    pickedRef.current = false;
+    openerRef.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+  }
+  wasOpenRef.current = open;
 
   useEffect(() => {
     if (!open) return;
+    composingRef.current = false;
     setQuery("");
     setActive(0);
     setExpanded(new Set(focusGroup ? [focusGroup] : []));
   }, [open, focusGroup]);
 
-  // Names, principles and briefings are read per Loupist when the palette opens; each Loupist's
-  // rows appear as its reads finish, and rows from the last opening stay until then.
+  // Names, principles and briefings are read per Loupist when the palette opens; each group
+  // reconciles independently as soon as its current-generation read settles (never dropped past 2s).
   const searchedKey = useMemo(() => searchOrder(loupists, selectedLoupistId).map((loupist) => loupist.id).join("\n"), [loupists, selectedLoupistId]);
+  const selectedAvailable = useMemo(
+    () => Boolean(selectedLoupistId && loupists.some((item) => item.id === selectedLoupistId && item.availability.status === "available")),
+    [loupists, selectedLoupistId],
+  );
   useEffect(() => {
     if (!open) return undefined;
     let live = true;
-    // The followed list is the user's, read through the active Loupist.
-    if (selectedLoupistId) {
-      void Promise.resolve().then(() => bridge.assetsList({ loupistId: selectedLoupistId })).catch((): AssetRow[] => []).then((followed) => {
-        if (live) setLoaded((current) => ({ ...current, followed }));
-      });
+    // Followed assets are owner-scoped per Loupist; keep each owner's cache isolated so A never bleeds into B.
+    if (selectedLoupistId && selectedAvailable) {
+      const ownerId = selectedLoupistId;
+      void Promise.resolve().then(() => bridge.assetsList({ loupistId: ownerId })).then((followed) => {
+        if (!live) return;
+        setLoaded((current) => ({
+          ...current,
+          followedByLoupist: { ...current.followedByLoupist, [ownerId]: followed },
+        }));
+      }, () => undefined);
     }
     for (const loupistId of searchedKey ? searchedKey.split("\n") : []) {
-      void readLoupist(bridge, loupistId).then((index) => {
-        if (live && index) setLoaded((current) => ({ ...current, byLoupist: { ...current.byLoupist, [loupistId]: index } }));
-      });
+      void readKnowledgeMap(bridge, loupistId).then((map) => {
+        if (!live || !map) return;
+        const nodes = (map.nodes ?? []).filter((node) => node.kind === "entity" && !node.archived);
+        setLoaded((current) => patchLoupistIndex(current, loupistId, { nodes }));
+      }, () => undefined);
+      void Promise.resolve().then(() => bridge.principleList({ loupistId })).then((principles) => {
+        if (!live) return;
+        const activePrinciples = principles
+          .filter((item) => !item.archived)
+          .map((item) => ({ recordId: item.recordId, statement: item.statement }));
+        setLoaded((current) => patchLoupistIndex(current, loupistId, { principles: activePrinciples }));
+      }, () => undefined);
+      void Promise.resolve().then(() => bridge.inboxList({ loupistId, limit: 20 })).then((inbox) => {
+        if (!live || !inbox) return;
+        const briefings = (inbox.items ?? [])
+          .filter((item) => item.kind === "briefing" && item.status === "succeeded")
+          .map((item) => ({ runId: item.runId, title: item.title, atMs: item.finishedAtMs ?? item.startedAtMs }));
+        setLoaded((current) => patchLoupistIndex(current, loupistId, { briefings }));
+      }, () => undefined);
     }
     return () => { live = false; };
-  }, [open, searchedKey, bridge, selectedLoupistId]);
+  }, [open, searchedKey, bridge, selectedLoupistId, selectedAvailable]);
 
   const rows = useMemo(() => {
     const q = query.trim().toLowerCase();
     const all: Row[] = [];
     const labels = new Map(loupists.map(loupist => [loupist.id, loupistOptionLabel(loupist, loupists)]));
+    if (focusGroup === "chats") {
+      const owner = loupists.find((item) => item.id === selectedLoupistId);
+      if (owner) {
+        const ownerLabel = labels.get(owner.id);
+        const ownerChats = (threadsByLoupist[owner.id] ?? [])
+          .filter((thread) => !thread.home && !isEmptyChatThreadId(thread.id))
+          .filter((thread) => (q ? matches(q, chatTitle(thread)) : !thread.hide_from_recent))
+          .sort((a, b) => Date.parse(b.updated_at) - Date.parse(a.updated_at));
+        for (const thread of ownerChats) {
+          const date = Date.parse(thread.updated_at);
+          all.push({
+            key: `chat:${owner.id}:${thread.id}`,
+            group: "chats",
+            label: chatTitle(thread),
+            caption: [ownerLabel, Number.isFinite(date) ? formatDate(date, { year: undefined, month: "short", day: "numeric" }) : ""].filter(Boolean).join(" · "),
+            run: () => onOpenThread(owner.id, thread.id),
+          });
+        }
+      }
+      return all;
+    }
     for (const item of attention) {
       if (isAttentionDismissed(item, settledAttention)) continue;
       const label = labels.get(item.loupistId) ?? item.loupistName;
@@ -160,14 +217,15 @@ export function CommandPalette({ open, onOpenChange, bridge, loupists, selectedL
           caption: [labels.get(loupist.id), Number.isFinite(date) ? formatDate(date, { year: undefined, month: "short", day: "numeric" }) : ""].filter(Boolean).join(" · "),
           run: () => onOpenThread(loupist.id, thread.id) });
       }
-      if (q && selectedLoupistId && openAsset) {
-        for (const asset of loaded.followed) {
+      if (q && selectedLoupistId && selectedAvailable && openAsset) {
+        const ownerId = selectedLoupistId;
+        for (const asset of loaded.followedByLoupist[ownerId] ?? []) {
           // An asset followed by name alone has no ticker; every asset opens by its id.
           const ticker = asset.reference?.ticker?.trim() ?? "";
           const label = assetName({ name: asset.name, assetId: asset.assetId, symbol: ticker || undefined, market: asset.reference?.exchange });
           if (matches(q, label, asset.name, ticker)) all.push({ key: `following:${asset.assetId}`, group: "following", label,
             caption: ticker ? tickerLabel(ticker, listingExchange(asset.reference, instance.language).exchange) : undefined,
-            run: () => openAsset({ loupistId: selectedLoupistId, assetId: asset.assetId, name: label }) });
+            run: () => openAsset({ loupistId: ownerId, assetId: asset.assetId, name: label }) });
         }
       }
       // Grouped by kind, then by Loupist: the active one first, each row captioned with its Loupist.
@@ -193,7 +251,7 @@ export function CommandPalette({ open, onOpenChange, bridge, loupists, selectedL
       }
     }
     return all;
-  }, [query, attention, settledAttention, loupists, threadsByLoupist, selectedLoupistId, loaded, actions, focusGroup, instance.language, onOpenAttention, onOpenThread, onOpenMapNode, onOpenPrinciple, onOpenBriefing, openAsset, assetName]);
+  }, [query, attention, settledAttention, loupists, threadsByLoupist, selectedLoupistId, selectedAvailable, loaded, actions, focusGroup, instance.language, onOpenAttention, onOpenThread, onOpenMapNode, onOpenPrinciple, onOpenBriefing, openAsset, assetName]);
 
   // Visible rows per group, with a "More from {group}" row when cut.
   const sections = GROUP_ORDER.flatMap((group) => {
@@ -212,10 +270,13 @@ export function CommandPalette({ open, onOpenChange, bridge, loupists, selectedL
 
   const run = (row: Row) => {
     if (row.key.startsWith("more:")) { row.run(); return; }
+    pickedRef.current = true;
     onOpenChange(false);
     row.run();
   };
   const onKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
+    // Let Korean/CJK IME commit or navigate candidates before the palette intercepts arrows or Enter.
+    if (composingRef.current || event.nativeEvent.isComposing || event.keyCode === 229) return;
     if (event.key === "ArrowDown" || event.key === "ArrowUp") {
       event.preventDefault();
       if (!flat.length) return;
@@ -231,10 +292,28 @@ export function CommandPalette({ open, onOpenChange, bridge, loupists, selectedL
 
   let index = -1;
   return <Dialog open={open} onOpenChange={onOpenChange}>
-    <DialogContent className="command-palette" showCloseButton={false} aria-describedby={undefined}>
+    <DialogContent
+      className="command-palette"
+      showCloseButton={false}
+      aria-describedby={undefined}
+      onCloseAutoFocus={(event) => {
+        const target = openerRef.current;
+        openerRef.current = null;
+        if (pickedRef.current) {
+          pickedRef.current = false;
+          return;
+        }
+        if (target?.isConnected && !target.closest("[inert], [aria-hidden='true']")) {
+          event.preventDefault();
+          target.focus({ preventScroll: true });
+        }
+      }}
+    >
       <DialogTitle className="sr-only">{t("palette.title")}</DialogTitle>
       <input className="command-palette-input" type="search" autoFocus value={query} placeholder={t("palette.placeholder")} aria-label={t("palette.title")}
         role="combobox" aria-expanded={flat.length > 0} aria-controls={listId} aria-activedescendant={flat[current] ? `${listId}-${current}` : undefined}
+        onCompositionStart={() => { composingRef.current = true; }}
+        onCompositionEnd={() => { composingRef.current = false; }}
         onChange={(event) => {
           setQuery(event.target.value); setActive(0);
           // New results start at the top, where the highlighted first row is.

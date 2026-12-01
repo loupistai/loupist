@@ -27,6 +27,7 @@ import { lastTurnMessageIndex } from "../../chat/turnMessages";
 import type { VisibleSteer } from "../../chat/visibleSteers";
 import type { LoupistUIMessage } from "../../chat/ai-sdk";
 import type { ComposerChip } from "../../chat/composerChips";
+import { rustTrim } from "../../chat/composerMentions";
 import {
   deepResearchContinueText,
   deepResearchMinutes,
@@ -36,6 +37,7 @@ import {
   type DeepResearchSend,
 } from "./deepResearch";
 import type { QueuedChatMessage } from "./ChatPendingQueue";
+import { canSteerQueuedItem } from "./steerability";
 import type {
   ChatArtifactRef,
   ChatArtifactSelection,
@@ -88,21 +90,96 @@ type SubmitChat = (
   asOf?: string,
   deepResearch?: ChatSubmission["deepResearch"],
   replaceLastExchange?: ChatSubmission["replaceLastExchange"],
+  editMessageId?: ChatSubmission["editMessageId"],
+  editVisualId?: string,
 ) => Promise<ChatAdmission>;
 
 type RetryReplay = {
   prompt: string;
   files: FileUIPart[];
   replaceLastExchange: NonNullable<ChatSubmission["replaceLastExchange"]>;
+  pins?: ChatKnowledgePin[];
+  selectedArtifact?: ChatArtifactSelection;
   asOf?: string;
   deepLimitMs?: number;
 };
+
+export type EditBuffer = {
+  /** Monotonic token for this edit session; also serves as the stable composer key so attachment hydration never unmounts the tray. */
+  editToken: number;
+  threadId: string;
+  messageId: string;
+  resolvedMessageId: string | null;
+  nativeMessageId?: string;
+  position: number;
+  nextAssistantId?: string;
+  precedingCanonicalIds: readonly string[];
+  content: string;
+  prompt: string;
+  asOf?: string;
+  draft: ChatDraft;
+  hydratedOriginalIds: ReadonlySet<string>;
+  removedOriginalIds: ReadonlySet<string>;
+  loadingAttachments: boolean;
+  attachmentError: string | null;
+  sourceMessage: ChatMessage;
+};
+
+/** Resolve and verify the canonical stored user message before hydrating attachments or committing an atomic edit. */
+export function resolveCanonicalEditMessage(stored: readonly ChatMessage[], edit: EditBuffer): ChatMessage | null {
+  const expectedContent = edit.content.trim();
+  const matchesPreceding = (candidateIdx: number) => {
+    let cursor = 0;
+    for (const prevId of edit.precedingCanonicalIds) {
+      const found = stored.findIndex((item, index) => index >= cursor && index < candidateIdx && item.id === prevId);
+      if (found < 0) return false;
+      cursor = found + 1;
+    }
+    return true;
+  };
+  const matchesBranchAnchor = (candidateIdx: number) => {
+    if (!matchesPreceding(candidateIdx)) return false;
+    if (!edit.nextAssistantId) return true;
+    const assistantIdx = stored.findIndex((item, index) => index > candidateIdx && item.id === edit.nextAssistantId && item.role === "assistant");
+    if (assistantIdx < 0) return false;
+    return lastTurnMessageIndex(stored, assistantIdx) === candidateIdx;
+  };
+
+  // 1. Direct canonical match when we already have a persisted SQLite ID.
+  const directId = edit.resolvedMessageId ?? edit.nativeMessageId ?? edit.messageId;
+  const directIdx = stored.findIndex((item) => item.id === directId && item.role === "user");
+  if (directIdx >= 0 && stored[directIdx]!.content.trim() === expectedContent && matchesBranchAnchor(directIdx)) {
+    return stored[directIdx]!;
+  }
+
+  // 2. SDK-only optimistic user ID right after terminal delivery before reconciliation:
+  // anchor on the persisted assistant reply for the same turn, or verified turn index when user-only.
+  if (edit.nativeMessageId === undefined) {
+    if (edit.nextAssistantId) {
+      const assistantIdx = stored.findIndex((item) => item.id === edit.nextAssistantId && item.role === "assistant");
+      if (assistantIdx > 0) {
+        const userIdx = lastTurnMessageIndex(stored, assistantIdx);
+        const candidate = stored[userIdx];
+        if (candidate?.role === "user" && candidate.content.trim() === expectedContent && matchesPreceding(userIdx)) {
+          return candidate;
+        }
+      }
+    } else {
+      const candidate = stored[edit.position];
+      if (candidate?.role === "user" && candidate.content.trim() === expectedContent && matchesPreceding(edit.position)) {
+        return candidate;
+      }
+    }
+  }
+  return null;
+}
 
 /** Values an in-flight send reads again after `await`, so a committed Chat is the one that receives the message. */
 type LiveDispatch = {
   loupistId: string;
   submit: SubmitChat;
   chat: Chat<LoupistUIMessage>;
+  isRunning: boolean;
   modelCatalog: ModelCatalog | null;
   workspaceAvailable: boolean;
   onModelUsed: (selection: ModelRunSelection) => void;
@@ -124,6 +201,7 @@ type SendOptions = {
   bare?: boolean;
   deepResearch?: DeepResearchSend;
   replaceLastExchange?: QueuedChatMessage["replaceLastExchange"];
+  retryContext?: { pins: ChatKnowledgePin[]; selectedArtifact?: ChatArtifactSelection };
 };
 
 /** Latest assistant identity. A refused admission removes only its optimistic user turn. */
@@ -183,7 +261,6 @@ export function useChatSubmission({
   sessionDrafts,
   onDraftChange,
   onChipsChange,
-  onAsOfChange,
   onModelUsed,
   onResolveModelSelection,
   onStoreComposerModel,
@@ -255,8 +332,25 @@ export function useChatSubmission({
   const promotingDraft = useRef<Set<string> | null>(null);
   const [isCreatingThread, setIsCreatingThread] = useState(false);
   const [configurationReadError, setConfigurationReadError] = useState<string | null>(null);
-  const [editing, setEditing] = useState<{ threadId: string; messageId: string; position: number; content: string } | null>(null);
+  const [editing, setEditingState] = useState<EditBuffer | null>(null);
+  const editingRef = useRef<EditBuffer | null>(null);
+  const setEditing = useCallback((next: EditBuffer | null | ((current: EditBuffer | null) => EditBuffer | null)) => {
+    if (typeof next === "function") {
+      setEditingState((current) => {
+        const updated = next(current);
+        editingRef.current = updated;
+        return updated;
+      });
+    } else {
+      editingRef.current = next;
+      setEditingState(next);
+    }
+  }, []);
+  const editTokenRef = useRef(0);
+  const editHydrationRef = useRef(0);
   const admitting = useRef(new Set<string>());
+  const steeringQueuedRef = useRef<string | null>(null);
+  const [steeringQueuedId, setSteeringQueuedId] = useState<string | null>(null);
   const retryingLink = useRef(false);
   const [viewState, setViewState] = useState<DraftViewState>(() => ({
     shownThreadId: activeThread?.id,
@@ -287,6 +381,7 @@ export function useChatSubmission({
     loupistId: loupist.id,
     submit,
     chat,
+    isRunning,
     modelCatalog,
     workspaceAvailable,
     onModelUsed,
@@ -337,14 +432,14 @@ export function useChatSubmission({
     });
   }, [draftSession]);
 
-  const dispatchSubmission = useCallback(async (threadId: string, item: QueuedChatMessage, owner?: BoundDispatch) => {
+  const dispatchSubmission = useCallback(async (threadId: string, item: QueuedChatMessage, owner?: BoundDispatch): Promise<ChatAdmission | null> => {
     const live = liveRef.current;
     // Availability follows the current catalog and workspace. The Chat and submit stay with the thread that queued the text.
     const bound: BoundDispatch = owner ?? { loupistId: live.loupistId, submit: live.submit, chat: live.chat };
     const waitForMemory = live.onWaitForMemory;
     if (navigator.onLine === false) {
       setQueueHold((current) => ({ ...current, [threadId]: OFFLINE_WAIT }));
-      return;
+      return null;
     }
     const modelAvailable = visibleCatalogModels(live.modelCatalog).some(
       (model) => (!item.modelProfileId || model.id === item.modelProfileId) && model.credential_source !== "missing",
@@ -356,9 +451,9 @@ export function useChatSubmission({
           ? t("chatView.connectTheQueuedMessageSModelProviderBeforeSending")
           : t("chatView.reconnectTheWorkspaceFolderBeforeSendingQueuedMessagesWere"),
       }));
-      return;
+      return null;
     }
-    if (admitting.current.has(item.id)) return;
+    if (admitting.current.has(item.id)) return null;
     admitting.current.add(item.id);
     setQueueHold((current) => ({ ...current, [threadId]: null }));
     if (item.modelProfileId) live.onModelUsed({ model_profile_id: item.modelProfileId, thinking_level: item.thinkingLevel, run_options: item.runOptions });
@@ -366,7 +461,7 @@ export function useChatSubmission({
     const generationAtDispatch = draftSession.getSnapshot().terminalGeneration[threadId] ?? 0;
     const receipt = await bound.submit(
       threadId, item.text, item.privateChat, item.modelProfileId, item.thinkingLevel, item.runOptions,
-      item.files, item.pins, item.selectedArtifact, item.asOf, item.deepResearch, item.replaceLastExchange,
+      item.files, item.pins, item.selectedArtifact, item.asOf, item.deepResearch, item.replaceLastExchange, item.editMessageId, item.editVisualId,
     );
     admitting.current.delete(item.id);
     if (receipt.accepted) {
@@ -383,11 +478,15 @@ export function useChatSubmission({
           openedAssistant: { ...current.openedAssistant, [threadId]: owned },
         };
       });
-      if (item.replaceLastExchange && shownRef.current === threadId) focusComposerOnceGone();
+      if ((item.replaceLastExchange || item.editMessageId) && shownRef.current === threadId) focusComposerOnceGone();
+    } else if (item.editMessageId) {
+      // A refused atomic edit leaves the conversation untouched and keeps edit mode + edited text intact.
+      updateQueued(threadId, (items) => items.filter((entry) => entry.id !== item.id));
+      if (mountedRef.current) setConfigurationReadError(receipt.error);
     } else if (receipt.code === "memory_busy") {
-      if (!draftSession.getSnapshot().queued[threadId]?.length) return;
+      if (!draftSession.getSnapshot().queued[threadId]?.length) return receipt;
       // A newer stop or failure already holds the queue. Leave it, and do not arm a Memory waiter.
-      if ((draftSession.getSnapshot().terminalGeneration[threadId] ?? 0) !== generationAtDispatch) return;
+      if ((draftSession.getSnapshot().terminalGeneration[threadId] ?? 0) !== generationAtDispatch) return receipt;
       setQueueHold((current) => ({ ...current, [threadId]: MEMORY_BUSY }));
       const waiterOwner = bound;
       waitForMemory?.(waiterOwner.loupistId, threadId, () => {
@@ -403,6 +502,7 @@ export function useChatSubmission({
       const reason = t("chatView.retainedRequestError", { error: receipt.error });
       setQueueHold((current) => ({ ...current, [threadId]: reason }));
     }
+    return receipt;
   }, [draftSession, setQueueHold, updateQueued]);
 
   const markReady = useCallback((threadId: string, itemId: string) => {
@@ -444,7 +544,7 @@ export function useChatSubmission({
     selectedArtifact: selectedArtifact && { artifact_id: selectedArtifact.artifact_id, revision: selectedArtifact.revision },
   });
   const withArtifactRange = (raw: string) => {
-    const text = raw.trim();
+    const text = rustTrim(raw);
     return text && selectedArtifact?.selected_range && !text.includes(t("chatView.chartRange", selectedArtifact.selected_range))
       ? t("chatView.withChartRange", { text, ...selectedArtifact.selected_range })
       : text;
@@ -532,8 +632,94 @@ export function useChatSubmission({
       : draftSession.getSnapshot().terminalGeneration[intentThreadId] ?? 0;
     const bare = Boolean(options?.bare);
     const retry = options?.replaceLastExchange;
-    const text = bare || retry ? (submittedPrompt ?? "").trim() : withArtifactRange(submittedPrompt ?? prompt);
+    // Identify edit intent BEFORE any prompt decoration (ordinary chart range) or general route
+    // classification (Bot Deep promotion / enqueue / steer) so edits stay atomic and isolated.
+    const activeEdit = !bare && !retry && editing && activeThread?.id === editing.threadId ? editing : null;
+    const text = activeEdit || bare || retry ? rustTrim(submittedPrompt ?? "") : withArtifactRange(submittedPrompt ?? prompt);
     const deep = options?.deepResearch?.kind === "request" ? options.deepResearch.request : undefined;
+
+    if (activeEdit) {
+      if (activeEdit.loadingAttachments || activeEdit.attachmentError) {
+        if (activeEdit.attachmentError && mountedRef.current) setConfigurationReadError(activeEdit.attachmentError);
+        return false;
+      }
+      if ((!text && !files.length) || !workspaceAvailable || !selectedModelAvailable || isRunning || memorySaving) return false;
+      if (!activeThread || isEmptyChatThreadId(activeThread.id)) return false;
+      const capturedOwner: BoundDispatch = {
+        loupistId: liveRef.current.loupistId,
+        submit: liveRef.current.submit,
+        chat: liveRef.current.chat,
+      };
+      const startedEditToken = activeEdit.editToken;
+      const editInvalidated = () =>
+        !mountedRef.current
+        || visitEpoch.current !== startedVisit
+        || liveRef.current.loupistId !== capturedOwner.loupistId
+        || liveRef.current.chat !== capturedOwner.chat
+        || editingRef.current?.editToken !== startedEditToken
+        || editingRef.current?.threadId !== activeEdit.threadId;
+
+      const item = captureSubmission(text, files, activeEdit.asOf ?? null, options?.deepResearch);
+      item.editMessageId = activeEdit.resolvedMessageId ?? activeEdit.messageId;
+      item.pins = [];
+      delete item.selectedArtifact;
+      let composerModel: ComposerModelForSend | undefined;
+      if (onResolveModelSelection) {
+        try {
+          const selection = await onResolveModelSelection();
+          if (editInvalidated()) return false;
+          if (!selection.auto && !selection.model_profile_id) throw new Error(t("chatView.chooseAnAvailableModelInChatOrSettingsChat"));
+          item.modelProfileId = selection.model_profile_id;
+          item.thinkingLevel = selection.thinking_level;
+          item.runOptions = { ...selection.run_options };
+          composerModel = selection.composerModel;
+          if (mountedRef.current) setConfigurationReadError(null);
+        } catch (cause) {
+          if (editInvalidated()) return false;
+          if (mountedRef.current) setConfigurationReadError(errorMessage(cause, t("chatView.couldNotReadConfigurationBeforeSending")));
+          return false;
+        }
+      }
+      if (editInvalidated()) return false;
+      // Resolve and verify the canonical persisted user message before mutating SQLite,
+      // catching SDK-only IDs right after terminal delivery and any intervening branch switch.
+      let canonicalEditMessage: ChatMessage | null = null;
+      try {
+        const workspace = await bridge.loupistSelect(capturedOwner.loupistId);
+        if (editInvalidated()) return false;
+        const storedThread = workspace.threads.find((thread) => thread.id === activeEdit.threadId);
+        canonicalEditMessage = storedThread ? resolveCanonicalEditMessage(storedThread.messages, activeEdit) : null;
+      } catch (cause) {
+        if (editInvalidated()) return false;
+        if (mountedRef.current) setConfigurationReadError(errorMessage(cause, t("chatBranch.couldNotEdit")));
+        return false;
+      }
+      if (!canonicalEditMessage) {
+        if (mountedRef.current) setConfigurationReadError(t("chatBranch.couldNotEdit"));
+        return false;
+      }
+      item.editMessageId = canonicalEditMessage.id;
+      if (canonicalEditMessage.id !== activeEdit.messageId) item.editVisualId = activeEdit.messageId;
+      if (modelNotice && mountedRef.current) onAcknowledgeModelNotice?.(modelNotice.id);
+      if (onStoreComposerModel) {
+        const storedModel = await storeComposerModel(activeEdit.threadId, composerModel);
+        if (editInvalidated() || !storedModel) return false;
+      }
+      if (editInvalidated() || liveRef.current.isRunning) return false;
+      if (navigator.onLine === false) {
+        if (mountedRef.current) setConfigurationReadError(t("chatError.offline"));
+        return false;
+      }
+      const receipt = await dispatchSubmission(activeEdit.threadId, item, capturedOwner);
+      if (receipt?.accepted) {
+        if (mountedRef.current) {
+          setEditing((current) => current?.editToken === startedEditToken ? null : current);
+        }
+        return true;
+      }
+      return false;
+    }
+
     const action = classifySendAction({
       hasText: Boolean(text),
       hasFiles: files.length > 0,
@@ -568,23 +754,21 @@ export function useChatSubmission({
       return Boolean(receipt);
     }
     const promoteBotDeep = action === "promote_bot_deep";
-    if (!bare && !retry && !promoteBotDeep && editing && activeThread?.id === editing.threadId) {
-      try {
-        replaceThread(await bridge.chatBranch({ loupist_id: loupist.id, thread_id: editing.threadId, message_id: editing.messageId, position: editing.position, content: editing.content }));
-      } catch (cause) {
-        setConfigurationReadError(errorMessage(cause, t("chatBranch.couldNotEdit")));
-        return false;
-      } finally {
-        setEditing(null);
-      }
-    }
     const originDraft = draft;
     const originThreadId = activeThread?.id;
     const needsThread = promoteBotDeep || !activeThread || isEmptyChatThreadId(activeThread.id);
     const submittedDraftText = options?.draftText ?? submittedPrompt ?? prompt;
     const submittedChips = options?.submittedChips ? [...options.submittedChips] : [];
-    const item = captureSubmission(text, files, bare ? null : options?.asOf === undefined ? draft?.asOf : options.asOf, options?.deepResearch);
-    if (retry) item.replaceLastExchange = retry;
+    const effectiveAsOf = bare
+      ? null
+      : options?.asOf === undefined ? draft?.asOf : options.asOf;
+    const item = captureSubmission(text, files, effectiveAsOf, options?.deepResearch);
+    if (retry) {
+      item.replaceLastExchange = retry;
+      // Bind retry strictly to the original admitted exchange's provenance, never the next unsent draft.
+      item.pins = options?.retryContext?.pins ? options.retryContext.pins.map((pin) => ({ ...pin })) : [];
+      item.selectedArtifact = options?.retryContext?.selectedArtifact ? { ...options.retryContext.selectedArtifact } : undefined;
+    }
     if (bare) { item.pins = []; delete item.selectedArtifact; }
     const memoryChoice = { ...memoryChoices.current };
     let composerModel: ComposerModelForSend | undefined;
@@ -731,16 +915,77 @@ export function useChatSubmission({
         preserveDraft: true,
         asOf: replay.asOf ?? null,
         replaceLastExchange: replay.replaceLastExchange,
+        retryContext: { pins: replay.pins ?? [], selectedArtifact: replay.selectedArtifact },
         ...(replayDeep ? { deepResearch: replayDeep } : {}),
       });
     })();
   };
 
   const sendQueuedNow = (id: string) => {
-    if (!activeThread?.id || isRunning) return;
+    if (!activeThread?.id || isRunning || steeringQueuedRef.current === id) return;
     const item = (draftSession.getSnapshot().queued[activeThread.id] ?? []).find((entry) => entry.id === id);
     if (item) void dispatchSubmission(activeThread.id, item);
   };
+
+  /** Promote a steerable queued message directly into steering the currently running response. */
+  const steerQueued = useCallback(async (id: string): Promise<boolean> => {
+    const threadId = activeThread?.id;
+    if (!threadId || !isRunning || memorySaving || !workspaceAvailable || !selectedModelAvailable) return false;
+    if (navigator.onLine === false) return false;
+    if (steeringQueuedRef.current !== null) return false;
+    const item = (draftSession.getSnapshot().queued[threadId] ?? []).find((entry) => entry.id === id);
+    const activePrivateChat = activeThread && !isEmptyChatThreadId(activeThread.id)
+      ? !(activeThread.use_memory && activeThread.update_memory)
+      : privateChat;
+    if (!item || !canSteerQueuedItem(item, activePrivateChat)) return false;
+
+    const startedLoupistId = liveRef.current.loupistId;
+    const startedThreadId = threadId;
+    const startedDraftSession = draftSession;
+    const startedVisit = visitEpoch.current;
+    const steeredText = item.text;
+    const trimmed = item.text.trim();
+    steeringQueuedRef.current = id;
+    if (mountedRef.current) setSteeringQueuedId(id);
+
+    let receipt: VisibleSteer | null = null;
+    try {
+      receipt = await steer(trimmed);
+    } catch {
+      receipt = null;
+    } finally {
+      if (steeringQueuedRef.current === id) steeringQueuedRef.current = null;
+      if (mountedRef.current) setSteeringQueuedId((current) => current === id ? null : current);
+    }
+    // Zero-loss rule: keep the queued item intact whenever steering fails or was not admitted.
+    if (!receipt) return false;
+    // Always reconcile the captured draftSession for the captured (loupistId, threadId) on accepted
+    // steer, even if the user switched Loupists/threads or unmounted while the call was in flight,
+    // so returning to this thread can never re-send the already-steered item.
+    // If the queued row was edited to newer text before resolution, keep the newer edited entry.
+    startedDraftSession.update((current) => {
+      const items = current.queued[startedThreadId] ?? [];
+      const nextItems = items.filter((entry) => !(entry.id === id && entry.text === steeredText));
+      const ready = current.ready[startedThreadId];
+      const kept = new Set(nextItems.map((entry) => entry.id));
+      const nextReady = ready?.filter((readyId) => kept.has(readyId));
+      const readyChanged = ready != null && nextReady != null && nextReady.length !== ready.length;
+      return {
+        ...current,
+        steers: { ...current.steers, [startedThreadId]: [...(current.steers[startedThreadId] ?? []), receipt] },
+        queued: { ...current.queued, [startedThreadId]: nextItems },
+        holds: !nextItems.length && current.holds[startedThreadId] === MEMORY_BUSY
+          ? { ...current.holds, [startedThreadId]: null }
+          : current.holds,
+        ...(readyChanged ? { ready: { ...current.ready, [startedThreadId]: nextReady } } : {}),
+      };
+    });
+    // Fence live UI timeline callbacks by mount, Loupist ownership, and visit epoch.
+    if (mountedRef.current && liveRef.current.loupistId === startedLoupistId && visitEpoch.current === startedVisit) {
+      commitSteers([receipt]);
+    }
+    return true;
+  }, [activeThread, commitSteers, draftSession, isRunning, memorySaving, privateChat, selectedModelAvailable, steer, workspaceAvailable]);
 
   const assistant = assistantSettlement(messages);
   const assistantKey = assistant.key;
@@ -785,7 +1030,7 @@ export function useChatSubmission({
   // send a parked message on the aborted transition.
   useEffect(() => {
     const threadId = activeThread?.id;
-    if (!threadId || isRunning) return;
+    if (!threadId || isRunning || steeringQueuedRef.current !== null || steeringQueuedId !== null) return;
     const snapshot = () => draftSession.getSnapshot();
     const terminal = lastStatus === "complete" || lastStatus === "aborted" || lastStatus === "error";
     if (snapshot().consumeThreads[threadId] && terminal) {
@@ -853,7 +1098,7 @@ export function useChatSubmission({
     if (!head || !ready.includes(head.id)) return;
     dropReady(threadId, head.id);
     void dispatchSubmission(threadId, head);
-  }, [activeHold, activeQueueKey, activeReadyKey, activeThread?.id, assistantKey, commitSteers, consumeActive, dispatchSubmission, draftSession, dropReady, isRunning, lastStatus, online, setQueueHold]);
+  }, [activeHold, activeQueueKey, activeReadyKey, activeThread?.id, assistantKey, commitSteers, consumeActive, dispatchSubmission, draftSession, dropReady, isRunning, lastStatus, online, setQueueHold, steeringQueuedId]);
 
   useEffect(() => {
     if (isRunning || !activeThread?.id) return;
@@ -866,18 +1111,164 @@ export function useChatSubmission({
     setSteers((current) => ({ ...current, [threadId]: remaining }));
   }, [activeThread?.id, isRunning, messages, steersByThread, setSteers]);
 
+  const loadEditAttachments = useCallback((edit: EditBuffer) => {
+    const attachments = edit.sourceMessage.attachments ?? [];
+    if (!attachments.length) return;
+    const ticket = ++editHydrationRef.current;
+    const capturedLoupistId = loupist.id;
+    void (async () => {
+      try {
+        // Resolve canonical message ID first so SDK-only IDs right after terminal delivery
+        // read original attachment bytes from the saved SQLite message.
+        const workspace = await bridge.loupistSelect(capturedLoupistId);
+        if (!mountedRef.current || editHydrationRef.current !== ticket) return;
+        const storedThread = workspace.threads.find((thread) => thread.id === edit.threadId);
+        const canonical = storedThread ? resolveCanonicalEditMessage(storedThread.messages, edit) : null;
+        if (!canonical) throw new Error(t("chatBranch.couldNotEdit"));
+        const targetAttachments = canonical.attachments?.length ? canonical.attachments : attachments;
+        const hydratedFiles: ChatDraft["files"] = [];
+        for (const attachment of targetAttachments) {
+          const inline = (attachment as typeof attachment & { url?: string }).url?.startsWith("data:")
+            ? (attachment as typeof attachment & { url?: string }).url
+            : undefined;
+          const url = inline ?? (await bridge.chatAttachmentRead(capturedLoupistId, edit.threadId, canonical.id, attachment.id)).data_url;
+          hydratedFiles.push({
+            id: attachment.id,
+            type: "file",
+            filename: attachment.filename,
+            mediaType: attachment.media_type,
+            url,
+          });
+        }
+        if (!mountedRef.current || editHydrationRef.current !== ticket) return;
+        setEditing((current) => {
+          if (!current || current.editToken !== edit.editToken) return current;
+          // Merge hydrated original slots with any newly added files and respect removals by stable ID,
+          // without remounting the composer or cancelling in-flight FileReader reads.
+          const hydratedIds = new Set(hydratedFiles.map((file) => file.id));
+          const mergedFiles = [
+            ...hydratedFiles.filter((file) => !current.removedOriginalIds.has(file.id)),
+            ...current.draft.files.filter((file) => !hydratedIds.has(file.id)),
+          ];
+          const nextDraft: ChatDraft = { ...current.draft, files: mergedFiles };
+          return {
+            ...current,
+            resolvedMessageId: canonical.id,
+            hydratedOriginalIds: hydratedIds,
+            draft: nextDraft,
+            loadingAttachments: false,
+            attachmentError: null,
+          };
+        });
+      } catch (cause) {
+        if (!mountedRef.current || editHydrationRef.current !== ticket) return;
+        setEditing((current) => {
+          if (!current || current.editToken !== edit.editToken) return current;
+          return { ...current, loadingAttachments: false, attachmentError: errorMessage(cause, t("chatBranch.couldNotEdit")) };
+        });
+      }
+    })();
+  }, [bridge, loupist.id, setEditing]);
+
   const editUser = useCallback((message: ChatMessage, index: number) => {
     const threadId = activeThread?.id;
     if (!threadId || isEmptyChatThreadId(threadId)) return;
-    setPrompt(message.content);
-    onAsOfChange?.(message.as_of);
-    setEditing({ threadId, messageId: message.id, position: index, content: message.content });
+    editHydrationRef.current += 1;
+    const editToken = ++editTokenRef.current;
+    const uiMessages = chat?.messages ?? [];
+    const uiMessage = uiMessages[index]?.id === message.id
+      ? uiMessages[index]
+      : uiMessages.find((item) => item.id === message.id);
+    const nativeMessageId = uiMessage?.metadata?.native_message_id;
+    const nextAssistant = messages.slice(index + 1).find((item) => item.role === "assistant" && !item.steer);
+    const precedingCanonicalIds = messages.slice(0, index).flatMap((item, idx) => {
+      const ui = uiMessages[idx];
+      if (ui?.metadata?.native_message_id) return [ui.metadata.native_message_id];
+      if (item.role === "assistant") return [item.id];
+      return [];
+    });
+    const hasAttachments = Boolean(message.attachments?.length);
+    const isolatedDraft: ChatDraft = {
+      prompt: message.content,
+      pins: [],
+      files: [],
+      chips: [],
+      asOf: message.as_of,
+      onFilesChanged: (nextFiles) => {
+        const nextIds = new Set(nextFiles.map((file) => file.id));
+        setEditing((current) => {
+          if (!current || current.editToken !== editToken) return current;
+          let changed = false;
+          const nextRemoved = new Set(current.removedOriginalIds);
+          for (const originalId of current.hydratedOriginalIds) {
+            if (!nextIds.has(originalId) && !nextRemoved.has(originalId)) {
+              nextRemoved.add(originalId);
+              changed = true;
+            }
+          }
+          if (!changed && current.draft.files === nextFiles) return current;
+          return {
+            ...current,
+            removedOriginalIds: nextRemoved,
+            draft: { ...current.draft, files: nextFiles },
+          };
+        });
+      },
+    };
+    const nextEdit: EditBuffer = {
+      editToken,
+      threadId,
+      messageId: message.id,
+      resolvedMessageId: nativeMessageId ?? null,
+      nativeMessageId,
+      position: index,
+      nextAssistantId: nextAssistant?.id,
+      precedingCanonicalIds,
+      content: message.content,
+      prompt: message.content,
+      asOf: message.as_of,
+      draft: isolatedDraft,
+      hydratedOriginalIds: new Set(),
+      removedOriginalIds: new Set(),
+      loadingAttachments: hasAttachments,
+      attachmentError: null,
+      sourceMessage: message,
+    };
+    setEditing(nextEdit);
+    setConfigurationReadError(null);
+    if (hasAttachments) loadEditAttachments(nextEdit);
     requestAnimationFrame(() => focusComposerAtEnd());
-  }, [activeThread?.id, onAsOfChange, setPrompt]);
+  }, [activeThread?.id, chat, loadEditAttachments, messages, setEditing]);
+
+  const isEditingHere = Boolean(editing && editing.threadId === activeThread?.id);
+  const cancelEditing = useCallback(() => {
+    editHydrationRef.current += 1;
+    editTokenRef.current += 1;
+    setEditing(null);
+    setConfigurationReadError(null);
+    focusComposerOnceGone();
+  }, [setEditing]);
+  const setEditPrompt = useCallback((nextPrompt: string) => {
+    setEditing((current) => current ? { ...current, prompt: nextPrompt, draft: { ...current.draft, prompt: nextPrompt } } : current);
+  }, [setEditing]);
+  const setEditAsOf = useCallback((nextAsOf: string | undefined) => {
+    setEditing((current) => current ? { ...current, asOf: nextAsOf, draft: { ...current.draft, asOf: nextAsOf } } : current);
+  }, [setEditing]);
+  const setEditChips = useCallback((chips: ComposerChip[]) => {
+    setEditing((current) => current ? { ...current, draft: { ...current.draft, chips } } : current);
+  }, [setEditing]);
+  const retryEditAttachments = useCallback(() => {
+    const currentEdit = editingRef.current;
+    if (!currentEdit) return;
+    setEditing((current) => current ? { ...current, loadingAttachments: true, attachmentError: null } : current);
+    loadEditAttachments(currentEdit);
+  }, [loadEditAttachments, setEditing]);
 
   const switchVersion = (versionId: string) => {
     const threadId = activeThread?.id;
     if (!threadId) return;
+    editHydrationRef.current += 1;
+    editTokenRef.current += 1;
     setEditing(null);
     void bridge.chatVersionSwitch({ loupist_id: loupist.id, thread_id: threadId, version_id: versionId })
       .then(replaceThread)
@@ -900,7 +1291,13 @@ export function useChatSubmission({
     privateChat,
     setPrivateChatChoice,
     editing,
+    isEditingHere,
     setEditing,
+    cancelEditing,
+    setEditPrompt,
+    setEditAsOf,
+    setEditChips,
+    retryEditAttachments,
     isCreatingThread,
     pendingSubmission,
     configurationReadError,
@@ -913,6 +1310,8 @@ export function useChatSubmission({
     send,
     enqueueFollowUp,
     sendQueuedNow,
+    steerQueued,
+    steeringQueuedId,
     retryFailed,
     continueDeepResearch,
     editUser,

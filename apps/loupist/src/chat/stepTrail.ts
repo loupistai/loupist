@@ -150,7 +150,7 @@ export type TrailStep = {
   /** Present when the host stamped both ends. */
   durationMs?: number;
   /** Reads a Python run made (`origin: "python"`), under its row. */
-  children: { id: string; label: string; status: ActionItem["status"] }[];
+  children: { id: string; glyph: TrailGlyph; label: string; status: ActionItem["status"] }[];
 };
 
 export type TrailGroup = {
@@ -286,7 +286,7 @@ export function buildTrail(message: ChatMessage, items: readonly ChatProgressIte
       item, evidence, description: describeStep(item, evidence), state: stepState(item),
       durationMs: item.finishedAtMs != null && item.finishedAtMs >= item.startedAtMs ? item.finishedAtMs - item.startedAtMs : undefined,
       children: item.kind === "tool" && item.toolName === "run_python" ? all.flatMap((read) =>
-        read.kind === "tool" && read.origin === "python" && read.parentStep === item.id ? [{ id: read.id, label: stepVerb(read).text, status: read.status }] : []) : [],
+        read.kind === "tool" && read.origin === "python" && read.parentStep === item.id ? [{ id: read.id, glyph: stepGlyph(read), label: stepVerb(read).text, status: read.status }] : []) : [],
     };
     steps.push(step);
     runs.at(-1)!.push(step);

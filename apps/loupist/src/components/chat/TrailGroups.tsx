@@ -175,7 +175,10 @@ const TrailRow = memo(function TrailRow({ step, grouped, hidden }: { step: Trail
         <p className="chat-step-paused-why">{t("chatProgressTimeline.paused.why")}</p>
       </div> : problem ? <p className="chat-progress-failed-detail" data-trail-outcome={problem.outcome}>{problem.cause}{problem.consequence ? ` ${problem.consequence}` : ""}</p> : null}
       {step.children.length ? <ol className="trail-row-children" aria-label={t("python.reads")}>
-        {step.children.map((read) => <li key={read.id} data-progress-status={read.status}>{read.label}</li>)}
+        {step.children.map((read) => <li key={read.id} data-progress-status={read.status}>
+          <span className="chat-progress-node trail-row-child-glyph" aria-hidden="true"><TurnGlyph glyph={read.glyph} /></span>
+          <span>{read.label}</span>
+        </li>)}
       </ol> : null}
       {open && skipped && asOf ? <p id={detailsId} className="chat-progress-skipped-detail">{t("asOf.stepRefusedDetail", { date: formatAsOf(asOf) })}</p> : null}
       {open && detailId && execution ? <div id={detailsId} className="chat-execution-detail"><ChatActivityDetailView {...execution} detailId={detailId} outputRevision={item.kind === "tool" ? item.outputRevision : undefined} /></div> : null}

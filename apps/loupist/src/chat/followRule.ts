@@ -17,8 +17,8 @@ export type FollowState = "pinned" | "edge" | "following" | "released";
 export type FollowEvent =
   /** The thread shows a chat for the first time: at its end when settled, at the latest question when a reply runs. */
   | { type: "opened"; running: boolean }
-  /** The reader sent a question. */
-  | { type: "sent" }
+  /** The reader sent a question. When `followEnd` is true (bottom-origin Bot send), stay following the live end. */
+  | { type: "sent"; followEnd?: boolean }
   /** Jump to latest, or End while a reply runs. */
   | { type: "jump" }
   /** The reader opened or pinned something in the thread. */
@@ -31,7 +31,7 @@ export type FollowEvent =
 export function follow(state: FollowState, event: FollowEvent): FollowState {
   switch (event.type) {
     case "opened": return event.running ? "released" : "pinned";
-    case "sent": return "edge";
+    case "sent": return event.followEnd ? "following" : "edge";
     case "jump": return "following";
     case "hold": return "released";
     case "input":

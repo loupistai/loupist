@@ -355,7 +355,7 @@ it("keeps the popover's buttons in reading order after the number", async () => 
   const guided = await chip("9.1 percent");
   guided.focus();
   const dialog = await screen.findByRole("dialog", { name: "February guidance call" });
-  const open = within(dialog).getByRole("button", { name: "Open in Evidence" });
+  const open = within(dialog).getByRole("button", { name: "Open in Sources" });
   // Tab from the number enters the popover; Shift+Tab from its first button returns.
   await user.tab();
   expect(open).toHaveFocus();
@@ -383,7 +383,7 @@ it("skips buttons and links outside the tab order when leaving the popover", asy
   expect(await chip("9.1 percent")).toHaveFocus();
   const dialog = await screen.findByRole("dialog", { name: "February guidance call" });
   await user.tab();
-  expect(within(dialog).getByRole("button", { name: "Open in Evidence" })).toHaveFocus();
+  expect(within(dialog).getByRole("button", { name: "Open in Sources" })).toHaveFocus();
   await user.tab();
   expect(screen.getByRole("button", { name: "Next control" })).toHaveFocus();
   expect(dialog).not.toBeInTheDocument();
@@ -406,7 +406,7 @@ it("shows the passage and data popovers and opens Evidence at the matched cell",
   expect(within(data).queryByRole("rowheader", { name: /corp/i })).toBeNull();
   expect(data).toHaveTextContent("Revenue");
   expect(data).toHaveTextContent("Rounded from ₩452,312,000,000");
-  await user.click(within(data).getByRole("button", { name: "Open in Evidence" }));
+  await user.click(within(data).getByRole("button", { name: "Open in Sources" }));
   expect(destinations(onOpenEvidence)).toContainEqual(expect.objectContaining({ kind: "evidence", evidence: dart, step: expect.objectContaining({ cell: { pointer: "/facts/0/value", key: "value", value: "452312000000" } }) }));
 });
 
@@ -495,7 +495,7 @@ it("shows a quote cell in the popover and does not open the raw reader", async (
   expect(dialog).toHaveTextContent("Retrieved");
   expect(dialog).toHaveTextContent("Quote time was not in the saved result.");
   expect(dialog).not.toHaveTextContent("MSFT");
-  expect(within(dialog).queryByRole("button", { name: "Open in Evidence" })).toBeNull();
+  expect(within(dialog).queryByRole("button", { name: "Open in Sources" })).toBeNull();
   expect(onOpenEvidence).not.toHaveBeenCalled();
 });
 

@@ -15,7 +15,7 @@ it("holds an explicit Send when the admitted outbox retry fails while another ch
     await user.click(screen.getByRole("button", { name: "Send" }));
     await screen.findByRole("button", { name: "Stop response" });
     await user.type(composer(), "Earlier queued instruction");
-    await user.keyboard("{Enter}");
+    await user.click(screen.getByRole("button", { name: "Queue" }));
     await screen.findByText("Earlier queued instruction");
     await user.click(screen.getByRole("button", { name: "Stop response" }));
     await screen.findByText("Response stopped. Queued messages were kept.");

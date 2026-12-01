@@ -3,7 +3,7 @@ import { randomUUID } from "node:crypto";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { readWindowGeometry, setWindowSize } from "./window-geometry.mjs";
+import { minimumWindowSize, readWindowGeometry, setWindowSize } from "./window-geometry.mjs";
 import { assertShellLayout, measureShellLayout } from "./shell-layout.mjs";
 import { verifyChatTransitions } from "./native-chat-transitions.mjs";
 
@@ -12,7 +12,7 @@ export const layoutScenarios = [
   "shell-titlebar-grown", "chat-header-resuming",
   "activity-sheet", "activity-sheet-earlier", "activity-sheet-panel", "chat-chart-inline", "chat-chart-failed", "chat-grid-card", "chat-step-paused",
   "chat-all-chats", "chat-status-pill", "chat-status-pill-idle",
-  "chat-table", "chat-deep-research-after", "composer-command-menu",
+  "chat-table", "chat-receipt", "chat-deep-research-after", "composer-command-menu",
 ];
 
 /** Page callback shared by WKWebView and headless Chrome; no driver-specific globals. */
@@ -35,6 +35,8 @@ export function measureChatLayout() {
     width: contentBox.width - left - right, center: contentBox.center + (left - right) / 2 };
   const panel = document.querySelector(".workspace-panel");
   const scroll = document.querySelector(".message-scroll");
+  const summary = document.querySelector('[data-receipt="memory-summary"] button[aria-expanded="false"]');
+  const receiptSummary = summary && { bounds: box(summary), label: box(summary.querySelector("span")), container: box(summary.closest(".chat-receipt")) };
   const receipts = [...document.querySelectorAll(".chat-receipt-item")].flatMap((item) => {
     const label = item.querySelector(".chat-receipt-segment, .chat-receipt-text");
     const bounds = box(label);
@@ -179,7 +181,7 @@ export function measureChatLayout() {
     // Controls that would sit under the native window controls (macOS: the first 80 x 44 CSS px).
     underWindowControls: [...document.querySelectorAll("button, [role=button], input, a[href]")].map(box)
       .filter(item => item && item.x < 80 && item.y < 44),
-    header: rect(".app-header"), cards, receipts, attachmentIcons, composerAssist, deepResearchAfter, tableInlines,
+    header: rect(".app-header"), cards, receipts, receiptSummary, attachmentIcons, composerAssist, deepResearchAfter, tableInlines,
   };
 }
 
@@ -247,6 +249,13 @@ export function assertChatLayout(layout, { scenario = "", label = scenario, tole
   }
   for (const receipt of layout.receipts) check(receipt.bounds.width + tolerance >= receipt.requiredWidth,
     "receipt label wraps despite sufficient row space", receipt);
+  if (scenario === "chat-receipt-summary") {
+    const summary = layout.receiptSummary;
+    check(summary?.bounds && summary.label && summary.container, "receipt summary button or label is missing", summary);
+    check(within(summary.bounds, summary.container) && within(summary.label, summary.bounds),
+      "receipt summary label or button is clipped", summary);
+  }
+  if (scenario === "chat-receipt") check(layout.receipts.length > 0, "expanded receipt has no measured labels");
   for (const icon of layout.attachmentIcons) check(icon.foreground !== icon.background,
     "attachment icon has the same color as its background", icon);
   if (scenario === "chat-chart-inline") check(layout.cards.some((card) => card.toolbars.length), "chart card is missing");
@@ -426,7 +435,8 @@ export async function runNativeLayoutRegression(browser, {
       });
     }
     for (const width of widths) {
-      try { await setWindowSize(browser, { width, height }); }
+      const size = width === minimumWindowSize.width ? minimumWindowSize : { width, height };
+      try { await setWindowSize(browser, size); }
       catch (error) {
         if (width <= 1680) throw error;
         report.skipped.push({ width, reason: error.message });
@@ -458,14 +468,28 @@ export async function runNativeLayoutRegression(browser, {
               { timeout: 5_000, interval: 50, timeoutMsg: "Scrolling away from the end did not show Jump to latest" });
           }
           const name = `${scenario}-${width}-${locale}-${theme}-nav${Number(state.navigation)}-panel${Number(state.panel)}`;
-          await capture(name, { scenario, width, locale, theme, ...state });
+          const metadata = { scenario, ...size, locale, theme, ...state };
+          if (scenario === "chat-receipt") {
+            const toggle = async (expanded) => {
+              const selector = `[data-testid="memory-row"] .memory-summary-trigger[aria-expanded="${expanded}"]`;
+              await browser.execute((query) => document.querySelector(query).click(), selector);
+              await browser.waitUntil(() => browser.execute((query) => !document.querySelector(query), selector),
+                { timeout: 5_000, interval: 50 });
+              await settle(browser);
+            };
+            // The preview fixture opens the receipt. Measure the summary and detail independently.
+            await toggle(true);
+            await capture(`${name}-summary`, { ...metadata, scenario: "chat-receipt-summary" });
+            await toggle(false);
+          }
+          await capture(name, metadata);
           if (scenario.startsWith("chat-status-pill")) {
             await browser.execute(() => document.querySelector(".chat-status-pill-jump")?.click());
             await browser.waitUntil(() => browser.execute(() => {
               const scroll = document.querySelector(".message-scroll");
               return scroll && scroll.scrollHeight - scroll.clientHeight - scroll.scrollTop <= 2 && !document.querySelector(".chat-status-pill");
             }), { timeout: 5_000, interval: 50, timeoutMsg: `${name}: Jump to latest did not reach the bottom` });
-            await capture(`${name}-latest`, { scenario: "chat-latest", width, locale, theme, ...state });
+            await capture(`${name}-latest`, { ...metadata, scenario: "chat-latest" });
           }
         }
       }

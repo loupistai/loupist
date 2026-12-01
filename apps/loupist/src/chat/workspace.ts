@@ -10,17 +10,51 @@ const t = i18n.getFixedT(null, "chat");
 export type WorkspacePlacement = "side" | "bottom";
 
 /**
- * The Work tab lists the conversation’s published items and written files. With an item
- * open it shows that item in place; `artifactThreadId` is the chat that made it,
- * which may differ from the chat the panel belongs to.
+ * What the unified Work tab currently shows: its index list, a published artifact
+ * (optionally pinned to an exact historical revision), a workspace file preview,
+ * or the conversation's current Working Note.
+ */
+export type WorkSelection =
+  | { kind: "list" }
+  | { kind: "artifact"; artifact: ChatArtifactRef; producerThreadId: string; pinned: boolean }
+  | { kind: "file"; path: string; originMessageId?: string }
+  | { kind: "working_note"; recordId?: string; originMessageId?: string };
+
+/**
+ * The Work tab lists the conversation’s published items, written files, and Working Note.
+ * With an item open it shows that item in place; `artifactThreadId` mirrors the producing
+ * chat when an artifact is selected.
  */
 export type WorkWorkspaceTab = {
   id: typeof WORK_TAB_ID;
   kind: "work";
+  selection?: WorkSelection;
   artifact?: ChatArtifactRef;
   artifactThreadId?: string;
 };
 export const WORK_TAB_ID = "work";
+
+/** Normalized selection for a Work tab, tolerating legacy tabs constructed with `artifact` only. */
+export function workSelectionOf(tab: WorkWorkspaceTab | undefined): WorkSelection {
+  if (!tab) return { kind: "list" };
+  if (tab.selection) return tab.selection;
+  if (tab.artifact && tab.artifactThreadId) {
+    return { kind: "artifact", artifact: tab.artifact, producerThreadId: tab.artifactThreadId, pinned: false };
+  }
+  return { kind: "list" };
+}
+
+/** Full Work selection identity used to avoid replacing an active reader on background publish. */
+export function workSelectionKey(tab: WorkWorkspaceTab | undefined): string {
+  const selection = workSelectionOf(tab);
+  switch (selection.kind) {
+    case "list": return "list";
+    case "artifact":
+      return `artifact:${selection.producerThreadId}:${selection.artifact.artifact_id}:${selection.pinned ? `rev:${selection.artifact.revision}:${selection.artifact.digest}` : "latest"}`;
+    case "file": return `file:${selection.path}`;
+    case "working_note": return `working_note:${selection.recordId ?? ""}`;
+  }
+}
 
 export type BrowserWorkspaceTab = {
   id: string;
@@ -36,8 +70,21 @@ export type BrowserWorkspaceTab = {
   evidence_key?: string;
 };
 
+export type FilesOpenTarget =
+  | { kind: "file"; path: string }
+  | { kind: "directory"; path: string };
+
 export type FilesWorkspaceTab = { id: string; kind: "files"; title: string; path: string; filePath?: string };
-export const filesWorkspaceTab = (filePath?: string): FilesWorkspaceTab => ({ id: "files", kind: "files", title: t("workspace.files"), path: filePath?.split("/").slice(0, -1).join("/") ?? "", filePath });
+export const filesWorkspaceTab = (target?: string | FilesOpenTarget): FilesWorkspaceTab => {
+  if (!target) return { id: "files", kind: "files", title: t("workspace.files"), path: "" };
+  if (typeof target === "string") {
+    return { id: "files", kind: "files", title: t("workspace.files"), path: target.split("/").slice(0, -1).join("/"), filePath: target };
+  }
+  if (target.kind === "directory") {
+    return { id: "files", kind: "files", title: t("workspace.files"), path: target.path, filePath: undefined };
+  }
+  return { id: "files", kind: "files", title: t("workspace.files"), path: target.path.split("/").slice(0, -1).join("/"), filePath: target.path };
+};
 
 /** Where an Evidence entry came from: its step, and for a data number the matched cell to mark. */
 export type EvidenceStepLink = { label: string; itemId?: string; cell?: EvidenceCell; comparison?: NumberCheck };
@@ -52,6 +99,9 @@ export type EvidenceWorkspaceTab = {
   id: typeof EVIDENCE_TAB_ID; kind: "evidence"; entries: EvidenceEntry[]; index: number;
   /** "All sources" was chosen: the tab shows its index, and the current entry stays marked there. */
   list?: true;
+  /** When Sources was opened from a specific answer footer, scroll/focus that answer's group. */
+  focusMessageId?: string;
+  focusNonce?: number;
 };
 
 export const EVIDENCE_TAB_ID = "evidence";
@@ -221,11 +271,12 @@ export const activateWorkspaceTab = (
 export const badgeWorkspaceTab = (
   session: ChatWorkspaceSession,
   tab: ChatWorkspaceTab,
+  preserveExisting = false,
 ): ChatWorkspaceSession => {
   const existing = session.tabs.findIndex((item) => item.id === tab.id);
   const tabs = [...session.tabs];
   if (existing === -1) tabs.push(tab);
-  else tabs[existing] = tab;
+  else if (!preserveExisting) tabs[existing] = tab;
   const badges = session.badges?.includes(tab.id) ? session.badges : [...(session.badges ?? []), tab.id];
   return { ...session, tabs, active_tab_id: session.active_tab_id ?? tab.id, badges: session.active_tab_id ? badges : withoutBadge(badges, tab.id) };
 };
@@ -233,9 +284,31 @@ export const badgeWorkspaceTab = (
 export const selectWorkspaceTab = (session: ChatWorkspaceSession, tabId: string): ChatWorkspaceSession =>
   ({ ...session, active_tab_id: tabId, badges: withoutBadge(session.badges, tabId) });
 
-/** The Work tab with one item open; without an item it lists the Loupist's work. */
-export const workWorkspaceTab = (artifact?: ChatArtifactRef, artifactThreadId?: string): WorkWorkspaceTab =>
-  artifact && artifactThreadId ? { id: WORK_TAB_ID, kind: "work", artifact, artifactThreadId } : { id: WORK_TAB_ID, kind: "work" };
+/** The Work tab with an artifact open, or its index list without one. */
+export const workWorkspaceTab = (artifact?: ChatArtifactRef, artifactThreadId?: string, pinned = false): WorkWorkspaceTab =>
+  artifact && artifactThreadId
+    ? {
+        id: WORK_TAB_ID,
+        kind: "work",
+        selection: { kind: "artifact", artifact, producerThreadId: artifactThreadId, pinned },
+        artifact,
+        artifactThreadId,
+      }
+    : { id: WORK_TAB_ID, kind: "work", selection: { kind: "list" } };
+
+/** The Work tab showing a workspace file preview in place. */
+export const workFileTab = (path: string, originMessageId?: string): WorkWorkspaceTab => ({
+  id: WORK_TAB_ID,
+  kind: "work",
+  selection: { kind: "file", path, ...(originMessageId ? { originMessageId } : {}) },
+});
+
+/** The Work tab showing the conversation's Working Note in place. */
+export const workNoteTab = (recordId?: string, originMessageId?: string): WorkWorkspaceTab => ({
+  id: WORK_TAB_ID,
+  kind: "work",
+  selection: { kind: "working_note", ...(recordId ? { recordId } : {}), ...(originMessageId ? { originMessageId } : {}) },
+});
 
 export const workTab = (session: ChatWorkspaceSession | undefined): WorkWorkspaceTab | undefined =>
   session?.tabs.find((tab): tab is WorkWorkspaceTab => tab.kind === "work");

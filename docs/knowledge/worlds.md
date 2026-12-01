@@ -329,6 +329,9 @@ a reservation left by a crash before releasing it, so a review cannot start
 once the background allowance is spent and a crash cannot free the call before
 it is counted.
 Each World job still owns its Loupist's World slot through publication.
+Single and batch Source retry return the typed `world_worker_unavailable`
+code when the worker cannot run. Batch retry returns `allowance_changed` if
+the confirmed allowance differs from the current settings.
 
 World jobs wait in each Loupist's folder database and survive restarts. The graph
 worker (`knowledge/graph_service.rs`) runs up to two jobs at once, never two for one
@@ -398,29 +401,40 @@ stops again; only another explicit Source retry can fund it. Resuming World buil
 settings changes and restarts never refill a spent allowance.
 Such a chunk never resumes by itself. Its Library row and the Source reader then
 read "World building paused for this source: it reached the request allowance set
-in World building settings.", without a spinner. World's status line, the Library's
-status line and the sidebar's World row count instead: "3 Sources paused at the
-request limit" (`waitingLabel` in `knowledge/mapProcessing.ts`). World's status
-line, the Library status and the reader carry the control that opens World building
-settings (Maximum model requests per source,
-1–64, default 32 per Loupist, since a clean run of a 20 KB filing needs up to 24 on
-every recommended model; that per-Source count is separate from the local-day
-allowance below). World settings saved before
-Loupists recorded their World model choice that still hold the old default, 16, read
-as 32 and record it on the next save; settings saved since keep what they hold. Chat's status still
-reads "World: building paused for this source (request allowance reached)". A row reads "World building
-paused" only while the user has paused World building (`source_processing`
-and `knowledge_graph_job` report such a job as `paused`, an exhausted one keeps
-`paused_budget`). Chat reads parked jobs once on opening and offers Refresh status
-without scheduling work.
+in World building settings.", without a spinner. World's canvas status pill stays quiet
+for per-source `paused_budget` stops so graph exploration is undisturbed, while surfacing
+global blockers (`no_account`, `model_unavailable`, `reconciliation_required`, and
+`recovering`). Library › Sources tucks its 3-way status filter (`All` | `Processing` |
+`Needs attention`), bulk **Re-read N sources**, and settings link inside a collapsed
+maintenance disclosure (`[data-source-maintenance]`), while keeping a primary
+`Show all sources` escape whenever a filter is active and hoisting `<DroppedFigures>`
+beside the passage in the Source reader so completed sources stay quiet without hiding
+figure-mismatch evidence. World settings (`Loupist settings → World building`) keeps
+automatic reading, model choice, held sources, and model-free quarantine recovery directly
+visible, groups research guidance and request/timeout limits (Maximum model requests per
+source, 1–64, default 32 per Loupist, since a clean run of a 20 KB filing needs up to 24
+on every recommended model; that per-Source count is separate from the local-day allowance
+below) inside one disclosure (`Research guidance & limits`), and mounts stopped-source bulk
+retry outside the settings form so bulk retries preserve unsaved drafts. World settings
+saved before Loupists recorded their World model choice that still hold the old default,
+16, read as 32 and record it on the next save; settings saved since keep what they hold.
+Chat's status reads plain state-accurate sentences (such as "Stopped at this source's
+request limit" for `paused_budget`). A row reads "World building paused" only while the
+user has paused World building (`source_processing` and `knowledge_graph_job` report such
+a job as `paused`, an exhausted one keeps `paused_budget`). Chat reads parked jobs once on
+opening and offers Refresh status without scheduling work.
 The Library, the Source reader and Chat offer **Re-read source** when the recorded stop
 is retryable. A held source offers **Read now**. Either action runs once on activation,
 shows a refusal inline and follows the job that the host returns.
-World offers **Re-read N sources** for eligible records. The click captures the displayed
-selection, refreshes the records and reads the configured allowance. One host transaction
-retries the matching records under that allowance. Changed or missing records stay out of
-the batch. The host returns counts, so partial results show those counts alongside the
-latest available state of each source. A missing refusal reason is identified as unknown.
+Library › Sources and World settings offer **Re-read N sources** for eligible records. The
+Library click captures the unique records in the active search and status filter, limited to
+the objects on screen; that control funds the eligible ones and lists the others with their
+reasons. World settings keeps its catalog-wide batch. Either click refreshes those records and reads
+the configured allowance. One host transaction retries the matching records under that
+allowance. Changed
+or missing records stay out of the batch. The host returns counts, so partial results show
+those counts alongside the latest available state of each source. A missing refusal reason
+is identified as unknown.
 Revision and growth-event timestamps reflect extraction completion.
 
 An attempt that publishes nothing ends one of four ways (`finish_unpublished` in
@@ -823,6 +837,33 @@ while the node is present in the published World. Clearing the link records
 a rejection in the page's Loupist. Future matches exclude that node. If a
 linked node disappears, the matcher can choose from the remaining eligible
 nodes in the current World.
+
+### World table readers
+
+Knowledge schema 14 adds five tables for nodes, claims, claim endpoints,
+evidence spans and a head stamp. Each node and claim row keeps the canonical
+JSON for that object. Evidence rows index spans by Source and span ID. The
+claim JSON retains each binding's role, figure check and Unicode scalar range.
+
+World publications maintain these rows in the snapshot transaction. A build
+can advance its stamp only after all derived rows are ready. A safely recovered
+table write can leave the new head unstamped, so its readers use the snapshot or
+revision payload. Losing the transaction aborts publication before search
+indexing. The migration uses frozen readers for the Knowledge 13 JSON format,
+and only backfills heads whose snapshot and revision payload agree.
+
+Lens claim-state checks, the change feed and filing comparison, centre-node
+queries, the knowledge map and World search hydration can use these rows for
+an undated request. Authorization, current head and stamp are checked in the
+same read transaction. Centre-node queries use a covering endpoint index to
+find claim IDs. When a stamped head links only inline evidence, Source
+resolution reads those citation IDs from the authoritative revision, then
+checks the dependency closure and current Source catalogs. Other citations
+use the full revision and, when needed, the accepted reading facts.
+Historical revisions and dated readings use the snapshot, revision, episodes
+and reading facts as applicable.
+Connections takes its data from the publication body. Memory reset republishes
+through the same World write path and owner erase removes the derived rows.
 
 ## Code
 

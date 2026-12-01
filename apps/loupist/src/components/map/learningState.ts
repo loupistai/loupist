@@ -31,6 +31,7 @@ export function glowLearnedMethod(bridge: LoupistBridge, loupistId: string, reco
   update(store, { glow });
   setTimeout(() => { if (store.value.glow === glow) update(store, { glow: undefined }); }, 4000);
 }
-export function isNewMethod(node: Pick<KnowledgeMapNode, "kind" | "recordId" | "learnedAtMs">, acknowledged: ReadonlyMap<string, number>, now = Date.now()) {
-  return node.kind === "lens_method" && !!node.recordId && node.learnedAtMs !== undefined && node.learnedAtMs <= now && now - node.learnedAtMs < 7 * 86400000 && (acknowledged.get(node.recordId) ?? -Infinity) < node.learnedAtMs;
+export function isNewMethod(node: Pick<KnowledgeMapNode, "kind" | "recordId" | "learnedAtMs" | "learningPublication">, acknowledged: ReadonlyMap<string, number>, now = Date.now()) {
+  const learnedAtMs = node.learningPublication?.finishedAtMs ?? node.learnedAtMs;
+  return node.kind === "lens_method" && !!node.recordId && learnedAtMs !== undefined && learnedAtMs <= now && now - learnedAtMs < 7 * 86400000 && (acknowledged.get(node.recordId) ?? -Infinity) < learnedAtMs;
 }

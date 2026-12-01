@@ -69,6 +69,7 @@ async fn settle_chat_turn(turn: LaunchedChatTurn, streamed: StreamedChatTurn) {
     let LaunchedChatTurn {
         gone_retry: _,
         carried_progress: _,
+        continue_plan_path: _,
         pins: task_pins,
         fallback_title,
         should_generate_title,

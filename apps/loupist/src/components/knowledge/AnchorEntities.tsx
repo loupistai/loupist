@@ -1,11 +1,11 @@
 import { useEffect, useRef, useState } from "react";
+import { ChevronRightIcon } from "lucide-react";
 import { useTranslation } from "@/i18n";
 import type { GraphProcessingSettings, LoupistBridge } from "../../types";
 import { listingLabel } from "../briefings/assetListing";
 import { Button } from "../ui/button";
 import { Textarea } from "../ui/textarea";
 import { Input } from "../ui/input";
-import { Disclosure } from "../ui/disclosure";
 import { readKnowledgeMap } from "../../knowledge/mapRead";
 
 type Anchor = NonNullable<GraphProcessingSettings["anchors"]>[number];
@@ -117,29 +117,36 @@ export function AnchorEntities({ bridge, loupistId, anchors, onChange, query, se
     {anchors.map((anchor, index) => {
       const rowKey = rowKeys[index]!;
       const invalidName = !anchor.name.trim();
+      const isOpen = openRows[rowKey] ?? false;
+      const identifiers = anchor.identifiers?.filter(Boolean).join(" · ");
       return <div className="anchor-row" key={rowKey}>
-        <Disclosure
-          title={anchor.name.trim() || t("worldProcessingSettings.anchorName")}
-          description={anchor.identifiers?.join(" · ") || undefined}
-          open={openRows[rowKey] ?? false}
-          onOpenChange={(next) => setOpenRows(prev => ({ ...prev, [rowKey]: next }))}
-        >
-          <label>{t("worldProcessingSettings.anchorName")}<Input value={anchor.name} aria-invalid={invalidName || undefined} maxLength={200} onChange={event => onChange(anchors.map((a, i) => i === index ? { ...a, name: event.target.value } : a))} /></label>
-          {invalidName ? <p role="alert" className="inline-error">{t("worldProcessingSettings.anchorNameRequired")}</p> : null}
-          {(["aliases", "identifiers"] as const).map(field => <label key={field}>{t(`worldProcessingSettings.${field}`)}
-            <Textarea rows={2} value={(anchor[field] ?? []).join("\n")} onChange={event => onChange(anchors.map((a, i) => i === index ? { ...a, [field]: event.target.value.split("\n") } : a))} />
-          </label>)}
-        </Disclosure>
-        <Button type="button" size="sm" variant="ghost" onClick={() => {
-          rowKeysRef.current = rowKeysRef.current.filter((_, i) => i !== index);
-          setOpenRows(prev => {
-            if (!Object.hasOwn(prev, rowKey)) return prev;
-            const next = { ...prev };
-            delete next[rowKey];
-            return next;
-          });
-          onChange(anchors.filter((_, i) => i !== index));
-        }}>{t("worldProcessingSettings.removeAnchor", { name: anchor.name })}</Button>
+        <div className="anchor-row-main">
+          <div className="anchor-row-head">
+            <Button type="button" variant="ghost" size="xs" className="anchor-row-toggle" aria-expanded={isOpen}
+              onClick={() => setOpenRows(prev => ({ ...prev, [rowKey]: !isOpen }))}>
+              <ChevronRightIcon aria-hidden="true" data-open={isOpen || undefined} />
+              <span>{anchor.name.trim() || t("worldProcessingSettings.anchorName")}</span>
+              {identifiers ? <small>{identifiers}</small> : null}
+            </Button>
+            <Button type="button" size="sm" variant="ghost" onClick={() => {
+              rowKeysRef.current = rowKeysRef.current.filter((_, i) => i !== index);
+              setOpenRows(prev => {
+                if (!Object.hasOwn(prev, rowKey)) return prev;
+                const next = { ...prev };
+                delete next[rowKey];
+                return next;
+              });
+              onChange(anchors.filter((_, i) => i !== index));
+            }}>{t("worldProcessingSettings.removeAnchor", { name: anchor.name })}</Button>
+          </div>
+          {isOpen ? <div className="anchor-row-details">
+            <label>{t("worldProcessingSettings.anchorName")}<Input value={anchor.name} aria-invalid={invalidName || undefined} maxLength={200} onChange={event => onChange(anchors.map((a, i) => i === index ? { ...a, name: event.target.value } : a))} /></label>
+            {invalidName ? <p role="alert" className="inline-error">{t("worldProcessingSettings.anchorNameRequired")}</p> : null}
+            {(["aliases", "identifiers"] as const).map(field => <label key={field}>{t(`worldProcessingSettings.${field}`)}
+              <Textarea rows={2} value={(anchor[field] ?? []).join("\n")} onChange={event => onChange(anchors.map((a, i) => i === index ? { ...a, [field]: event.target.value.split("\n") } : a))} />
+            </label>)}
+          </div> : null}
+        </div>
       </div>;
     })}
   </div>;

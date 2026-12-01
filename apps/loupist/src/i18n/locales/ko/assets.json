@@ -112,7 +112,8 @@
       "failed": "가격 차트를 불러오지 못했습니다.",
       "loading": "가격 이력을 불러오는 중…",
       "empty": "저장된 가격 이력이 없습니다. 지금 확인을 누르면 불러옵니다.",
-      "short": "지금까지 저장된 가격은 {{number}}개입니다."
+      "short": "지금까지 저장된 가격은 {{number}}개입니다.",
+      "periodChange": "{{range}} 변동"
     },
     "open": "열기",
     "map": {
@@ -155,6 +156,15 @@
     "noModel": "가격을 찾으려면 {{loupist}}에 AI 계정이 필요합니다. 설정 › AI 계정에서 연결하십시오.",
     "checked": "{{name}}을(를) 확인했습니다.",
     "find": "가격 찾기"
+  },
+  "calculation": {
+    "formula": "계산식",
+    "inputs": "입력값",
+    "upstream": "원본 출처",
+    "openSource": "출처 열기",
+    "openSavedSource": "저장된 자료 열기",
+    "datasetUnavailable": "이 Loupist에서 저장된 자료를 찾을 수 없습니다.",
+    "unavailable": "이 이전 출처의 세부 정보는 더 이상 저장되어 있지 않습니다."
   },
   "sinceRead": {
     "title": "이 판단 이후",

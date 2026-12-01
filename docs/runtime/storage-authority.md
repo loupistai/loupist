@@ -130,7 +130,7 @@ features or the agent.
 The global `catalog.sqlite3` and every folder's `loupist.sqlite3` share one schema
 (`initialize_schema` in `store/schema.rs`) and one upgrade ladder
 (`store/upgrade.rs`). The store schema is version 14 (`PRAGMA user_version`), the
-Knowledge schema version 13 (`knowledge_schema`) and the Knowledge format version 1.
+Knowledge schema version 14 (`knowledge_schema`) and the Knowledge format version 1.
 A fresh database is created at the current versions.
 
 The global `app_settings` entry `default_model:<loupist_id>` records the last
@@ -150,13 +150,16 @@ or reconnection. Admission validates an upgraded in-memory copy and writes nothi
 to the folder before registration. To return to a backup, quit Loupist and copy it
 over the database.
 
-Each database keeps its two newest backups. Once an upgrade commits, Rust deletes
-that database's older backups and keeps the one it just wrote plus the newest
-earlier one, ordered by stamp and then by the `-<n>` suffix a same-second backup
-takes. Only regular files directly beside the database whose names match
-`<database>.upgrade-backup-<YYYYMMDDTHHMMSSZ>[-<n>]` exactly are candidates.
-Symlinks, directories and any other name are never touched. A failed upgrade
-deletes nothing, and a pruning failure is logged without failing the upgrade.
+Each database records its pending upgrade backups in an owner-only sibling
+receipt before attempting any step. Every backup in that cohort, including the
+original image from before the first step, survives interrupted starts and the
+successful retry. After all steps commit, pruning can remove older backups
+listed in a previously completed cohort. It keeps the newest eligible older
+image, ordered by stamp and by the numeric suffix for same-second backups.
+The receipt advances after cleanup succeeds. Missing or invalid metadata,
+clock reversal and unrecognized filenames leave ambiguous backups in place.
+Only regular sibling files named
+`<database>.upgrade-backup-<YYYYMMDDTHHMMSSZ>[-<n>]` are candidates.
 
 Steps are frozen: each names exactly what it changes from the shape its version
 had. A step that rebuilds a table follows SQLite's twelve-step ALTER procedure and
@@ -244,6 +247,14 @@ Knowledge 11 records the World revision and, where a Source job published it,
 the Source's identity on growth events. Existing events keep their original
 rows and have no recorded publication.
 
+Knowledge 14 projects a World head into five derived tables. The frozen
+upgrade preserves the original revision, snapshot and reading bytes and
+stamps each successful build at its exact head. A World with unreadable or
+divergent head bytes remains eligible for its snapshot readers. An older
+Knowledge 13 build refuses the upgraded database before writing.
+[World table readers](../knowledge/worlds.md#world-table-readers) describes the
+five current-head read paths and their fallback.
+
 Knowledge 13 adds the projection millisecond and the accepted fact set to each new
 World episode. Membership is inserted before its episode in the same transaction.
 The episode closes the set to further inserts. A null millisecond identifies older coverage. A recorded millisecond
@@ -318,8 +329,8 @@ Show file and Save a copy… for as long as the status is `exported`, dismissed 
 not. No line or row shows a path, a file name or a count.
 
 The export stays until the user deletes it. Pre-upgrade backups beside the catalog
-still contain the old tables until later upgrades prune them (the two newest are
-kept). Secure erasure is not promised. Remove the exporter and its commands when
+still contain the old tables until a later upgrade can prune their completed
+cohort. Secure erasure is not promised. Remove the exporter and its commands when
 the ladder's baseline moves past store 7.
 
 Store 6 adds covering indexes for Source lookups by `span_id` and

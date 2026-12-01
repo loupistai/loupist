@@ -126,6 +126,7 @@ export interface LoupistBridge extends CustomConnectionsBridge, AssetBridge, Sha
   noticeAcknowledge(): Promise<NoticeSettings>;
   learningReviewList(request: import("./knowledge").LearningReviewQuery): Promise<import("./knowledge").LearningReview[]>;
   memoryLearningSettingsGet(request: { loupistId: string }): Promise<import("./knowledge").MemoryLearningSettings>;
+  knowledgeLearningPublication?: ScriptCommand<"knowledge_learning_publication">;
   knowledgeLearningState(request: { loupistId: string }): Promise<import("./knowledge").LearningState>;
   memoryLearningSettingsSet(request: { loupistId: string; learnMethods: boolean }): Promise<import("./knowledge").MemoryLearningSettings>;
   onLearningReviewFinished(handler: (event: import("./knowledge").LearningReviewFinishedEvent) => void): () => void;
@@ -177,6 +178,7 @@ export interface LoupistBridge extends CustomConnectionsBridge, AssetBridge, Sha
   briefingResidentSettingsGet(): Promise<BriefingResidentSettings>;
   briefingResidentSettingsSet(request: ResidentRequest): Promise<BriefingResidentSettings>;
   inboxList(request: InboxRequest): Promise<InboxPage>;
+  inboxRunGet?: ScriptCommand<"inbox_run_get">;
   inboxMarkRead(request: { loupistId: string; runIds: string[] }): Promise<void>;
   inboxUnreadCounts(): Promise<InboxUnreadCount[]>;
   onInboxChanged(handler: (event: InboxChangedEvent) => void): () => void;
@@ -215,6 +217,7 @@ export interface LoupistBridge extends CustomConnectionsBridge, AssetBridge, Sha
   /** Declines a proposed task that was never confirmed. */
   scheduledProposalSetDeclined(request: ProposalDeclineRequest): Promise<void>;
   scheduledProposalVisitEnd(request: ProposalVisitRequest): Promise<void>;
+  scheduledHandoffResolutions?: ScriptCommand<"scheduled_handoff_resolutions">;
   scheduledTaskDiscard(request: ScheduledTaskIdentity): Promise<void>;
   scheduledTasksActivity(request: { loupist_id: string }): Promise<ScheduledRun[]>;
   scheduledTaskWatch(request: ScheduledRunIdentity, observer: StreamObserver<ChatStreamEvent>): Promise<ScheduledTaskWatch | null>;

@@ -186,6 +186,13 @@ Archiving releases the title; restoring refuses a taken one.
 
 ### Method learning
 
+`knowledge_learning_publication` reads the latest successful publication
+for an owned method by record ID. It returns the review ID, finished time,
+rationale and evidence count. World uses the same publication row. A historical
+World read considers only reviews finished by the end of its recorded-time
+cutoff day, then chooses the newest. Methods removed by a Memory reset have no
+visible publication in either reader.
+
 Method learning defaults on. It also requires World processing and Memory saving
 to stay enabled, and the Loupist must not be paused. Evidence is a turn's added or
 replaced section on an active subject or idea page whose basis cites a span of a

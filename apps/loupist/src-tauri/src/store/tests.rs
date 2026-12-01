@@ -13,3 +13,4 @@ mod database;
 mod loupist;
 mod support;
 mod upgrade;
+mod upgrade_adversarial;

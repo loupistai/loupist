@@ -2,6 +2,7 @@
 //! where the Loupist speaks first. Scheduled results arrive here as short host
 //! messages; topic Chats never receive proactive messages.
 
+use crate::domain::{TriggerDeliveryReason, TriggerDeliveryState};
 use std::collections::HashSet;
 
 use rusqlite::{params, Connection, OptionalExtension};
@@ -39,6 +40,14 @@ pub(crate) fn ensure_home_thread(
     state: &AppState,
     loupist_id: &str,
 ) -> Result<ChatSession, CommandError> {
+    ensure_home_thread_with_fallback(state, loupist_id, None)
+}
+
+fn ensure_home_thread_with_fallback(
+    state: &AppState,
+    loupist_id: &str,
+    fallback: Option<MemoryPolicy>,
+) -> Result<ChatSession, CommandError> {
     let id = home_thread_id(loupist_id);
     if let Some(chat) = state.store.get_chat(&id).map_err(map_store)? {
         return if chat.loupist_id == loupist_id {
@@ -49,7 +58,22 @@ pub(crate) fn ensure_home_thread(
             ))
         };
     }
-    let defaults = crate::commands::loupist_configuration(state, loupist_id)?.chat;
+    let memory_policy = match crate::commands::loupist_configuration(state, loupist_id) {
+        Ok(config) => MemoryPolicy {
+            use_memory: config.chat.use_memory,
+            update_memory: config.chat.update_memory,
+        },
+        Err(error)
+            if matches!(
+                error.code,
+                crate::app::CommandErrorCode::InvalidConfiguration
+                    | crate::app::CommandErrorCode::ConfigurationUnavailable
+            ) =>
+        {
+            fallback.ok_or(error)?
+        }
+        Err(error) => return Err(error),
+    };
     let timestamp = now_ms();
     let chat = ChatSession {
         id,
@@ -58,10 +82,7 @@ pub(crate) fn ensure_home_thread(
         pi_session_cache: None,
         title: HOME_TITLE.into(),
         title_provisional: false,
-        memory_policy: MemoryPolicy {
-            use_memory: defaults.use_memory,
-            update_memory: defaults.update_memory,
-        },
+        memory_policy,
         messages: Vec::new(),
         set_aside_memory: Vec::new(),
         versions: Vec::new(),
@@ -110,6 +131,10 @@ pub(crate) fn delivery_message(state: &AppState, run: &Run) -> Result<ChatMessag
             .as_ref()
             .map(trigger_details)
             .unwrap_or_else(|| crate::domain::HomeTrigger {
+                state: None,
+                reason_code: None,
+                has_explanation_run: None,
+                scheduled_for_ms: Some(run.scheduled_for_ms),
                 reading: trigger.reading.clone(),
                 as_of: trigger.as_of.clone(),
                 sources: Vec::new(),
@@ -118,10 +143,7 @@ pub(crate) fn delivery_message(state: &AppState, run: &Run) -> Result<ChatMessag
                 reason: None,
                 coalesced: false,
             });
-        details.explained = run.status == RunStatus::Succeeded && !run.quiet;
-        if !details.explained {
-            details.reason = Some("The explanation did not finish.".into());
-        }
+        set_explanation_state(&mut details, run);
         Some(details)
     } else {
         None
@@ -152,13 +174,7 @@ pub(crate) fn delivery_message(state: &AppState, run: &Run) -> Result<ChatMessag
         id: new_id("delivery"),
         role: ChatRole::Assistant,
         status: ChatMessageStatus::Complete,
-        // Model-readable through Chat history; the renderer shows its own
-        // localized line for a run that did not finish.
-        content: match run.status {
-            RunStatus::Succeeded if !run.summary.trim().is_empty() => run.summary.clone(),
-            RunStatus::Succeeded => format!("{} finished.", run.task_title),
-            _ => format!("{} could not finish.", run.task_title),
-        },
+        content: run.summary.clone(),
         created_at_ms: finished,
         lens_receipts: Vec::new(),
         memory_refs: Vec::new(),
@@ -172,6 +188,10 @@ pub(crate) fn delivery_message(state: &AppState, run: &Run) -> Result<ChatMessag
         attachments: Vec::new(),
         artifact_refs: Vec::new(),
         evidence_refs: Vec::new(),
+        retry_context: None,
+        historical_selections: Vec::new(),
+        continued_from: None,
+        learning_question: None,
         schedule_receipts: Vec::new(),
         progress: None,
         performance: None,
@@ -327,6 +347,10 @@ pub(crate) fn alert_message(
         attachments: Vec::new(),
         artifact_refs: Vec::new(),
         evidence_refs: Vec::new(),
+        retry_context: None,
+        historical_selections: Vec::new(),
+        continued_from: None,
+        learning_question: None,
         schedule_receipts: Vec::new(),
         progress: None,
         performance: None,
@@ -395,6 +419,10 @@ pub(crate) fn host_message(
         attachments: Vec::new(),
         artifact_refs: Vec::new(),
         evidence_refs: Vec::new(),
+        retry_context: None,
+        historical_selections: Vec::new(),
+        continued_from: None,
+        learning_question: None,
         schedule_receipts: Vec::new(),
         progress: None,
         performance: None,
@@ -563,7 +591,17 @@ pub(crate) fn queue_price_setup_reply(
         )
         .map_err(map_internal)?;
     }
-    deliver_finished_runs(state, loupist_id)?;
+    // Reporting a configuration failure can be the first message on this Bot.
+    // Creating its transcript here grants no Memory use or writes.
+    let home = ensure_home_thread_with_fallback(
+        state,
+        loupist_id,
+        Some(MemoryPolicy {
+            use_memory: false,
+            update_memory: false,
+        }),
+    )?;
+    deliver_to_home(state, loupist_id, home)?;
     Ok(())
 }
 
@@ -591,6 +629,14 @@ pub(crate) fn deliver_finished_runs(
     loupist_id: &str,
 ) -> Result<usize, CommandError> {
     let home = ensure_home_thread(state, loupist_id)?;
+    deliver_to_home(state, loupist_id, home)
+}
+
+fn deliver_to_home(
+    state: &AppState,
+    loupist_id: &str,
+    home: ChatSession,
+) -> Result<usize, CommandError> {
     let delivered_in = |chat: &ChatSession| -> HashSet<String> {
         all_messages(chat)
             .filter_map(|message| message.delivery.as_ref().map(|d| d.run_id.clone()))
@@ -693,10 +739,14 @@ pub(crate) fn deliver_finished_runs(
         if !all_messages(&expected).any(|m| m.id == q.receipt.task_id) {
             let mut m = host_message(
                 "bot-question",
-                format!("{}\n\n{}", q.prompt, q.receipt.question),
+                q.learning_question.as_ref().map_or_else(
+                    || format!("{}\n\n{}", q.prompt, q.receipt.question),
+                    |question| question.request.clone(),
+                ),
                 q.created_at_ms,
             )?;
             m.id = q.receipt.task_id.clone();
+            m.learning_question.clone_from(&q.learning_question);
             posted.push(m);
         }
     }
@@ -817,12 +867,14 @@ fn trigger_card_id(task_id: &str, scheduled_for_ms: i64) -> String {
 pub(crate) fn trigger_card(
     task: &crate::scheduled_tasks::types::Task,
     evaluation: &crate::scheduled_tasks::types::TriggerEvaluation,
-    reason: Option<&str>,
+    reason: Option<TriggerDeliveryReason>,
 ) -> Result<ChatMessage, CommandError> {
-    let mut message = host_message("trigger", evaluation.reading.clone(), evaluation.at_ms)?;
+    let mut message = host_message("trigger", String::new(), evaluation.at_ms)?;
     message.id = trigger_card_id(&task.id, evaluation.scheduled_for_ms);
     let mut details = trigger_details(evaluation);
-    details.reason = reason.map(str::to_owned);
+    details.state = Some(TriggerDeliveryState::NoExplanation);
+    details.reason_code = reason;
+    details.has_explanation_run = Some(false);
     message.delivery = Some(HomeDelivery {
         first_run: false,
         evidence: None,
@@ -848,6 +900,10 @@ fn trigger_details(
     evaluation: &crate::scheduled_tasks::types::TriggerEvaluation,
 ) -> crate::domain::HomeTrigger {
     crate::domain::HomeTrigger {
+        state: None,
+        reason_code: None,
+        has_explanation_run: None,
+        scheduled_for_ms: Some(evaluation.scheduled_for_ms),
         reading: evaluation.reading.clone(),
         as_of: evaluation.as_of.clone().unwrap_or_default(),
         sources: crate::scheduled_tasks::trigger::successful_read_sources(&evaluation.ledger),
@@ -856,6 +912,27 @@ fn trigger_details(
         reason: None,
         coalesced: evaluation.coalesced,
     }
+}
+
+fn set_explanation_state(check: &mut crate::domain::HomeTrigger, run: &Run) {
+    check.has_explanation_run = Some(true);
+    check.scheduled_for_ms = Some(run.scheduled_for_ms);
+    check.explained = run.status == RunStatus::Succeeded && !run.quiet;
+    check.reason = None;
+    let (state, reason) = match run.status {
+        RunStatus::Running => (TriggerDeliveryState::Running, None),
+        RunStatus::Succeeded if run.quiet => (
+            TriggerDeliveryState::NoExplanation,
+            Some(TriggerDeliveryReason::Quiet),
+        ),
+        RunStatus::Succeeded => (TriggerDeliveryState::Succeeded, None),
+        RunStatus::Failed | RunStatus::Interrupted => (
+            TriggerDeliveryState::Failed,
+            Some(TriggerDeliveryReason::Unfinished),
+        ),
+    };
+    check.state = Some(state);
+    check.reason_code = reason;
 }
 
 fn home_in(connection: &Connection, loupist_id: &str) -> StoreResult<Option<ChatSession>> {
@@ -892,7 +969,7 @@ pub(crate) fn insert_trigger_card_in(
     loupist_id: &str,
     mut card: ChatMessage,
     run: Option<&Run>,
-    reason: Option<&str>,
+    reason: Option<TriggerDeliveryReason>,
     now: i64,
 ) -> StoreResult<()> {
     let mut home =
@@ -901,16 +978,16 @@ pub(crate) fn insert_trigger_card_in(
         return Err(StoreError::Conflict("trigger occurrence already delivered"));
     }
     let delivery = card.delivery.as_mut().expect("trigger card delivery");
+    let check = delivery.trigger.as_mut().expect("trigger card reading");
     if let Some(run) = run {
         delivery.run_id.clone_from(&run.run_id);
         delivery.run_thread_id.clone_from(&run.thread_id);
         delivery.status = RunStatus::Running;
-    } else if let Some(reason) = reason {
-        delivery
-            .trigger
-            .as_mut()
-            .expect("trigger card reading")
-            .reason = Some(reason.into());
+        check.state = Some(TriggerDeliveryState::Running);
+        check.has_explanation_run = Some(true);
+        check.reason_code = None;
+    } else if reason.is_some() {
+        check.reason_code = reason;
     }
     home.messages.push(card);
     save_home_in(connection, home, now)
@@ -957,16 +1034,13 @@ pub(crate) fn finish_trigger_card_in(
         };
         delivery.status = run.status;
         delivery.finished_at_ms = run.finished_at_ms.unwrap_or(now);
-        check.explained = explained;
-        check.reason = if check.explained {
-            if !explanation.is_empty() {
-                message.content = explanation.to_owned();
-            }
-            message.evidence_refs.clone_from(&evidence_refs);
-            None
+        set_explanation_state(check, run);
+        message.content = if explained {
+            explanation.to_owned()
         } else {
-            Some("The explanation did not finish.".into())
+            run.summary.clone()
         };
+        message.evidence_refs.clone_from(&evidence_refs);
         changed = true;
     }
     if changed {
@@ -1083,6 +1157,10 @@ mod trigger_card_tests {
             skipped_saved_keys: None,
             learned: None,
             trigger: Some(crate::domain::HomeTrigger {
+                state: None,
+                reason_code: None,
+                has_explanation_run: None,
+                scheduled_for_ms: None,
                 reading: "Reopened: guidance".into(),
                 as_of: "2026-03-20".into(),
                 sources: Vec::new(),
@@ -1094,6 +1172,20 @@ mod trigger_card_tests {
         });
         let connection = state.store.lock_loupist(LOUPIST).unwrap();
         insert_trigger_card_in(&connection, LOUPIST, card.clone(), Some(run), None, 1_500).unwrap();
+        let home = home_in(&connection, LOUPIST).unwrap().unwrap();
+        let live = home
+            .messages
+            .last()
+            .unwrap()
+            .delivery
+            .as_ref()
+            .unwrap()
+            .trigger
+            .as_ref()
+            .unwrap();
+        assert_eq!(live.state, Some(TriggerDeliveryState::Running));
+        assert_eq!(live.has_explanation_run, Some(true));
+        assert_eq!(live.reason_code, None);
         finish_trigger_card_in(&connection, run, "Guidance is current again.", 2_000).unwrap();
         let home = home_in(&connection, LOUPIST).unwrap().unwrap();
         home.messages
@@ -1103,16 +1195,78 @@ mod trigger_card_tests {
     }
 
     #[test]
+    fn an_empty_successful_summary_stays_empty() {
+        let root = tempfile::tempdir().unwrap();
+        let state = AppState::for_test(root.path().join("app"));
+        crate::test_fixtures::create_folder_loupist(&state.store, LOUPIST, root.path());
+        let mut run = run(RunStatus::Succeeded, false);
+        run.summary.clear();
+        let card = delivery_message(&state, &run).unwrap();
+        assert!(card.content.is_empty());
+        assert_eq!(card.delivery.unwrap().status, RunStatus::Succeeded);
+        run.summary = "The reported estimate is unchanged.".to_owned();
+        assert_eq!(delivery_message(&state, &run).unwrap().content, run.summary);
+    }
+
+    #[test]
     fn an_explained_card_carries_the_answer_citations() {
         let card = finished_card(&run(RunStatus::Succeeded, false));
-        assert!(card.delivery.unwrap().trigger.unwrap().explained);
+        let check = card.delivery.unwrap().trigger.unwrap();
+        assert!(check.explained);
+        assert_eq!(check.state, Some(TriggerDeliveryState::Succeeded));
+        assert_eq!(card.content, "Guidance is current again.");
         assert_eq!(card.evidence_refs, vec![citation()]);
     }
 
     #[test]
     fn a_card_that_was_not_explained_carries_no_citation() {
-        let card = finished_card(&run(RunStatus::Failed, false));
-        assert!(!card.delivery.unwrap().trigger.unwrap().explained);
+        let mut run = run(RunStatus::Failed, false);
+        run.summary.clear();
+        let card = finished_card(&run);
+        let check = card.delivery.unwrap().trigger.unwrap();
+        assert!(!check.explained);
+        assert_eq!(check.state, Some(TriggerDeliveryState::Failed));
+        assert_eq!(check.reason_code, Some(TriggerDeliveryReason::Unfinished));
+        assert!(check.reason.is_none());
+        assert!(card.content.is_empty());
         assert!(card.evidence_refs.is_empty());
+    }
+
+    #[test]
+    fn legacy_trigger_cards_project_whether_an_explanation_run_exists() {
+        let run = run(RunStatus::Failed, false);
+        let failed = finished_card(&run);
+        let mut synthetic = failed.clone();
+        let delivery = synthetic.delivery.as_mut().unwrap();
+        delivery.run_id = format!("check-{}", synthetic.id);
+        delivery.run_thread_id = None;
+        delivery.status = RunStatus::Succeeded;
+        let no_explanation = delivery.run_id.clone();
+        for (card, run_id, expected) in [
+            (synthetic, no_explanation, false),
+            (failed, run.run_id, true),
+        ] {
+            let mut stored = serde_json::to_value(card).unwrap();
+            let trigger = stored["delivery"]["trigger"].as_object_mut().unwrap();
+            for field in [
+                "state",
+                "reason_code",
+                "has_explanation_run",
+                "scheduled_for_ms",
+            ] {
+                trigger.remove(field);
+            }
+            let card: ChatMessage = serde_json::from_value(stored).unwrap();
+            let mut home = crate::test_fixtures::chat_session(&home_thread_id(LOUPIST), LOUPIST);
+            home.messages.push(card);
+
+            let dto = crate::commands::types::chat_dto(&home).unwrap();
+            let delivery = dto.messages[0].delivery.as_ref().unwrap();
+            assert_eq!(delivery.run_id, run_id);
+            assert_eq!(delivery.task_id, run.task_id);
+            let trigger = delivery.trigger.as_ref().unwrap();
+            assert!(!trigger.explained);
+            assert_eq!(trigger.has_explanation_run, Some(expected));
+        }
     }
 }

@@ -1,0 +1,233 @@
+import { fireEvent, render, screen, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { SidebarProvider } from "@/components/ui/sidebar";
+import { MOCK_LOUPISTS } from "../../bridge/mock/fixtures";
+import type { ChatThread } from "../../types";
+import type { AttentionItem } from "../../contracts/attention";
+import { AppNavigation } from "./AppNavigation";
+import { eligibleResearchSessions, getLoupistChatList, isScheduledSession, recentLoupistChats } from "./loupistNavigation";
+import { emptyChatThread } from "../../app/emptyChat";
+
+const loupist = MOCK_LOUPISTS[0]!;
+const makeThread = (id: string, title: string, updated: string, extra: Partial<ChatThread> = {}): ChatThread => ({
+  id,
+  loupist_id: loupist.id,
+  title,
+  updated_at: updated,
+  use_memory: true,
+  update_memory: true,
+  messages: [],
+  ...extra,
+});
+
+function renderNav(overrides: Partial<Parameters<typeof AppNavigation>[0]> = {}) {
+  const onAllSessions = vi.fn();
+  const home = makeThread(`home-${loupist.id}`, "Bot", "2026-10-30T00:00:00Z", { home: true });
+  const view = render(
+    <SidebarProvider open>
+      <AppNavigation
+        tab="chat"
+        selectedLoupist={loupist}
+        loupists={[loupist]}
+        runningLoupists={new Set()}
+        unreadCounts={{}}
+        onSelectLoupist={vi.fn()}
+        onCreateLoupist={vi.fn()}
+        onLoupistSettings={vi.fn()}
+        loading={false}
+        threadsByLoupist={{ [loupist.id]: [home] }}
+        activeThreadId={home.id}
+        runningThreadKeys={new Set()}
+        savingThreadKeys={new Set()}
+        settingsSection="model"
+        updateAvailable={false}
+        onTabChange={vi.fn()}
+        onSettingsSectionChange={vi.fn()}
+        onExitSettings={vi.fn()}
+        onCreateThread={vi.fn()}
+        onSelectThread={vi.fn()}
+        onRenameThread={vi.fn()}
+        onDeleteThread={vi.fn()}
+        onSearch={vi.fn()}
+        onOpenAttention={vi.fn()}
+        onAllSessions={onAllSessions}
+        {...overrides}
+      />
+    </SidebarProvider>,
+  );
+  return { ...view, onAllSessions };
+}
+
+it("places NeedsAttention below the five primary navigation buttons and above Research sessions", () => {
+  const attention: AttentionItem[] = [
+    { kind: "question", loupistId: loupist.id, loupistName: loupist.name, chatId: "c1", title: "Margin check", atMs: 1 },
+    { kind: "unreadResults", loupistId: loupist.id, loupistName: loupist.name, title: "", count: 2, atMs: 2 },
+    { kind: "checkDue", loupistId: loupist.id, loupistName: loupist.name, recordId: "j1", title: "Capex flat", dueDate: "2026-11-01", atMs: 3 },
+  ];
+  const { container } = renderNav({ attention });
+  const nav = container.querySelector<HTMLElement>("[data-testid=loupist-navigation]")!;
+  const places = nav.querySelector<HTMLElement>(".loupist-places")!;
+  const needs = nav.querySelector<HTMLElement>(".needs-attention")!;
+  const sessionsHeading = nav.querySelector<HTMLElement>(".loupist-list-heading")!;
+
+  expect(within(places).getAllByRole("button").length).toBeGreaterThanOrEqual(5);
+  expect(places.compareDocumentPosition(needs) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  expect(needs.compareDocumentPosition(sessionsHeading) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+});
+
+it("shows All sessions only when eligible research sessions exceed 5, excluding home and hidden tasks", () => {
+  const home = makeThread(`home-${loupist.id}`, "Bot", "2026-10-30T00:00:00Z", { home: true });
+  const five = Array.from({ length: 5 }, (_, i) =>
+    makeThread(`s-${i + 1}`, `Session ${i + 1}`, `2026-10-2${i}T00:00:00Z`),
+  );
+  const hidden = makeThread("bg-1", "Scheduled background", "2026-10-29T00:00:00Z", { hide_from_recent: true });
+
+  const { unmount } = renderNav({
+    threadsByLoupist: { [loupist.id]: [home, ...five, hidden] },
+  });
+  expect(screen.queryByTestId("sidebar-all-sessions")).toBeNull();
+  unmount();
+
+  const six = [...five, makeThread("s-6", "Session 6", "2026-10-19T00:00:00Z")];
+  const { onAllSessions } = renderNav({
+    threadsByLoupist: { [loupist.id]: [home, ...six, hidden] },
+  });
+  const trigger = screen.getByTestId("sidebar-all-sessions");
+  expect(trigger).toHaveTextContent("All sessions (6)");
+  fireEvent.click(trigger);
+  expect(onAllSessions).toHaveBeenCalledOnce();
+});
+
+it("filters research sessions across My research, Scheduled, and All sessions per Loupist", async () => {
+  const user = userEvent.setup();
+  const home = makeThread(`home-${loupist.id}`, "Bot", "2026-10-30T00:00:00Z", { home: true });
+  const userSession = makeThread("chat-user-1", "HBM supply deep dive", "2026-10-29T10:00:00Z", {
+    messages: [{ id: "m1", role: "user", status: "complete", content: "Check HBM4", created_at: "2026-10-29T10:00:00Z" }],
+  });
+  const scheduledHidden = makeThread("scheduled-chat-daily", "Morning filing watch", "2026-10-29T12:00:00Z", {
+    hide_from_recent: true,
+    messages: [{ id: "m2", role: "user", status: "complete", content: "Run morning watch", created_at: "2026-10-29T12:00:00Z", scheduled: { task_id: "t1", run_id: "r1", task_title: "Morning filing watch", task_kind: "research" } }],
+  });
+  const priceSetupHidden = makeThread("price-setup-samsung", "Price check setup", "2026-10-29T11:00:00Z", {
+    hide_from_recent: true,
+    messages: [{ id: "m3", role: "assistant", status: "complete", content: "Configured", created_at: "2026-10-29T11:00:00Z" }],
+  });
+  const emptyHidden = makeThread("price-setup-empty", "Empty background", "2026-10-29T09:00:00Z", {
+    hide_from_recent: true,
+    messages: [],
+  });
+  const allThreads = [home, userSession, scheduledHidden, priceSetupHidden, emptyHidden];
+
+  // Pure helper checks across all 3 modes.
+  expect(eligibleResearchSessions(allThreads, "default").map(t => t.id)).toEqual(["chat-user-1"]);
+  expect(eligibleResearchSessions(allThreads, "scheduled").map(t => t.id)).toEqual(["scheduled-chat-daily"]);
+  expect(eligibleResearchSessions(allThreads, "all").map(t => t.id)).toEqual([
+    "scheduled-chat-daily",
+    "price-setup-samsung",
+    "chat-user-1",
+  ]);
+
+  const secondLoupist = MOCK_LOUPISTS[1]!;
+  const secondHome = makeThread(`home-${secondLoupist.id}`, "Bot", "2026-10-30T00:00:00Z", { loupist_id: secondLoupist.id, home: true });
+  const { rerender } = renderNav({
+    loupists: [loupist, secondLoupist],
+    threadsByLoupist: { [loupist.id]: allThreads, [secondLoupist.id]: [secondHome] },
+  });
+
+  // Default: My research hides hidden scheduled and background sessions.
+  const filterBtn = screen.getByTestId("navigation-session-filter");
+  expect(filterBtn).not.toHaveAttribute("data-active");
+  expect(screen.getByText("HBM supply deep dive")).toBeVisible();
+  expect(screen.queryByText("Morning filing watch")).toBeNull();
+  expect(screen.queryByText("Price check setup")).toBeNull();
+
+  // Switch to Scheduled: shows only scheduled sessions and marks filter active.
+  await user.click(filterBtn);
+  await user.click(await screen.findByRole("menuitemradio", { name: "Scheduled" }));
+  expect(filterBtn).toHaveAttribute("data-active", "true");
+  expect(screen.getByText("Morning filing watch")).toBeVisible();
+  expect(screen.queryByText("HBM supply deep dive")).toBeNull();
+  expect(screen.queryByText("Price check setup")).toBeNull();
+
+  // Switch to All sessions: shows user, scheduled, and non-empty background sessions (omits empty hidden).
+  await user.click(filterBtn);
+  await user.click(await screen.findByRole("menuitemradio", { name: "All sessions" }));
+  expect(filterBtn).toHaveAttribute("data-active", "true");
+  expect(screen.getByText("HBM supply deep dive")).toBeVisible();
+  expect(screen.getByText("Morning filing watch")).toBeVisible();
+  expect(screen.getByText("Price check setup")).toBeVisible();
+  expect(screen.queryByText("Empty background")).toBeNull();
+
+  // Switching to a second Loupist keeps its own default filter and shows clean empty state under Scheduled.
+  rerender(
+    <SidebarProvider open>
+      <AppNavigation
+        tab="chat"
+        selectedLoupist={secondLoupist}
+        loupists={[loupist, secondLoupist]}
+        runningLoupists={new Set()}
+        unreadCounts={{}}
+        onSelectLoupist={vi.fn()}
+        onCreateLoupist={vi.fn()}
+        onLoupistSettings={vi.fn()}
+        loading={false}
+        threadsByLoupist={{ [loupist.id]: allThreads, [secondLoupist.id]: [secondHome] }}
+        activeThreadId={secondHome.id}
+        runningThreadKeys={new Set()}
+        savingThreadKeys={new Set()}
+        settingsSection="model"
+        updateAvailable={false}
+        onTabChange={vi.fn()}
+        onSettingsSectionChange={vi.fn()}
+        onExitSettings={vi.fn()}
+        onCreateThread={vi.fn()}
+        onSelectThread={vi.fn()}
+        onRenameThread={vi.fn()}
+        onDeleteThread={vi.fn()}
+        onSearch={vi.fn()}
+      />
+    </SidebarProvider>,
+  );
+  const secondFilterBtn = screen.getByTestId("navigation-session-filter");
+  expect(secondFilterBtn).not.toHaveAttribute("data-active");
+  await user.click(secondFilterBtn);
+  await user.click(await screen.findByRole("menuitemradio", { name: "Scheduled" }));
+  expect(screen.getByText("No scheduled sessions yet.")).toBeVisible();
+});
+
+it("classifies scheduled sessions strictly by opening origin and keeps active threads visible across filters", () => {
+  const home = makeThread(`home-${loupist.id}`, "Bot", "2026-10-30T00:00:00Z", { home: true });
+  const manualWithLaterScheduledTurn = makeThread("chat-user-followup", "Manual thread", "2026-10-29T12:00:00Z", {
+    messages: [
+      { id: "m1", role: "user", status: "complete", content: "Initial manual question", created_at: "2026-10-29T10:00:00Z" },
+      { id: "m2", role: "user", status: "complete", content: "Later scheduled turn", created_at: "2026-10-29T12:00:00Z", scheduled: { task_id: "t1", run_id: "r1", task_title: "Daily check", task_kind: "research" } },
+    ],
+  });
+  const startedBySchedule = makeThread("chat-sched-origin", "Started by schedule", "2026-10-29T11:00:00Z", {
+    hide_from_recent: true,
+    messages: [
+      { id: "m3", role: "user", status: "complete", content: "Run check", created_at: "2026-10-29T11:00:00Z", scheduled: { task_id: "t2", run_id: "r2", task_title: "Morning check", task_kind: "research" } },
+    ],
+  });
+  const prefixedSchedule = makeThread("scheduled-chat-42", "Prefixed schedule", "2026-10-29T10:00:00Z", {
+    hide_from_recent: true,
+    messages: [],
+  });
+
+  // Strict origin classification: later scheduled turns in a manual thread do NOT reclassify it as scheduled.
+  expect(isScheduledSession(manualWithLaterScheduledTurn)).toBe(false);
+  expect(isScheduledSession(startedBySchedule)).toBe(true);
+  expect(isScheduledSession(prefixedSchedule)).toBe(true);
+
+  const threads = [home, manualWithLaterScheduledTurn, startedBySchedule, prefixedSchedule];
+  // Active manual thread stays visible under Scheduled filter so the currently open thread never disappears.
+  const underScheduled = getLoupistChatList(threads, manualWithLaterScheduledTurn.id, "scheduled");
+  expect(underScheduled.map((t) => t.id)).toContain(manualWithLaterScheduledTurn.id);
+  expect(underScheduled.map((t) => t.id)).toContain(startedBySchedule.id);
+
+  // Active unsent draft thread stays visible under All filter.
+  const unsentId = emptyChatThread(loupist.id).id;
+  const allList = getLoupistChatList(threads, unsentId, "all");
+  const recentAll = recentLoupistChats(allList, unsentId, loupist.id, "all");
+  expect(recentAll.map((t) => t.id)).toContain(unsentId);
+});

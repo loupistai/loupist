@@ -8,16 +8,12 @@ use crate::{
     chat::surface::ChatSurface,
     scheduled_tasks::{
         questions::{self, BotQuestion},
-        types::{QuestionReceipt, ScheduleReceipt, TaskSubject, TaskWatch},
+        types::{
+            LearningQuestion, QuestionKind, QuestionReceipt, ScheduleReceipt, TaskSubject,
+            TaskWatch, LEARNING_HANDOFF_PREFIX, MAX_LEARNING_REQUEST_BYTES,
+        },
     },
 };
-
-/// Pending learning hand-offs in Bot's queue. Not `bot-handoff-`: that prefix
-/// is what `schedule_create` accepts as a `handoff_id` for a custom task.
-pub(crate) const LEARNING_HANDOFF_PREFIX: &str = "bot-learning-";
-
-/// The same byte limit as a learning program's brief.
-const MAX_REQUEST_BYTES: usize = 8 * 1024;
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -72,7 +68,7 @@ impl AppToolExecutor {
         let request: Request =
             serde_json::from_value(params).map_err(|_| BrokerError::Malformed)?;
         if request.request.trim().is_empty()
-            || request.request.len() > MAX_REQUEST_BYTES
+            || request.request.len() > MAX_LEARNING_REQUEST_BYTES
             || request.request.contains('\0')
         {
             return Err(BrokerError::invalid(
@@ -103,13 +99,18 @@ impl AppToolExecutor {
                 format!("{}\0{message}\0{}", self.loupist_id, request.request).as_bytes()
             )[..32]
         );
-        let mut prompt = request.request;
-        if !subjects.is_empty() {
-            prompt.push_str("\n\nSubjects for the program: ");
-            prompt.push_str(&serde_json::to_string(&subjects).map_err(|_| BrokerError::Malformed)?);
-        }
+        let record = LearningQuestion {
+            kind: QuestionKind::Learning,
+            request: request.request,
+            subjects,
+            source_chat_id: policy.session_id.clone(),
+            source_message_id: message.to_owned(),
+            handoff_id: id.clone(),
+        };
         let receipt = QuestionReceipt {
             task_id: id,
+            question_kind: Some(QuestionKind::Learning),
+            resolution: None,
             title: "Learning program request".into(),
             question: "Shall I draft a learning program for this? Say how often it should run if you have a preference; nothing runs until you turn it on.".into(),
         };
@@ -121,7 +122,8 @@ impl AppToolExecutor {
             &self.loupist_id,
             BotQuestion {
                 receipt,
-                prompt,
+                prompt: record.request.clone(),
+                learning_question: Some(record),
                 model_profile_id: context.model_profile_id.clone(),
                 thinking_level: context.thinking_level.clone(),
                 run_options: context.run_options.clone(),

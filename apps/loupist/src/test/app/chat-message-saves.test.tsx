@@ -72,7 +72,7 @@ it("frees the conversation once the answer is stored and keeps the wait and Skip
 
   const first = within((await screen.findByText("Margins fell on input costs.")).closest("article")!);
   const status = await first.findByRole("status");
-  await waitFor(() => expect(status).toHaveTextContent(`Saving to Memory · waiting for “${BLOCKER}” to finish`));
+  await waitFor(() => expect(status).toHaveTextContent(`Saving · waiting for “${BLOCKER}” to finish`));
   const skipHere = first.getByRole("button", { name: "Skip saving" });
   expect(skipHere).toHaveAttribute("title", "Keep the answer and skip saving it to Memory.");
   // The conversation takes its next message while that reply waits to save.
@@ -81,7 +81,7 @@ it("frees the conversation once the answer is stored and keeps the wait and Skip
   await user.type(screen.getByRole("textbox", { name: "Message Loupist" }), "And last year?{Enter}");
   expect(await screen.findByText("Last year they held.")).toBeVisible();
   expect(send).toHaveBeenCalledTimes(2);
-  expect(status).toHaveTextContent(`Saving to Memory · waiting for “${BLOCKER}” to finish`);
+  expect(status).toHaveTextContent(`Saving · waiting for “${BLOCKER}” to finish`);
 
   await user.click(skipHere);
   expect(skip).toHaveBeenCalledExactlyOnceWith(runs[0]);
@@ -103,7 +103,7 @@ it("names the session it waits on from that session's request while its first re
   render(<App bridge={bridge} />);
   await user.click(await screen.findByRole("button", { name: SESSION }));
   const status = within((await screen.findByText("Margins fell on input costs.")).closest("article")!).getByRole("status");
-  await waitFor(() => expect(status).toHaveTextContent("Saving to Memory · waiting for “Compare Coca-Cola and PepsiCo using…” to finish"));
+  await waitFor(() => expect(status).toHaveTextContent("Saving · waiting for “Compare Coca-Cola and PepsiCo using…” to finish"));
   expect(within(status).getByRole("link", { name: "Compare Coca-Cola and PepsiCo using…" })).toBeVisible();
 });
 
@@ -131,7 +131,7 @@ it("names a research session started in this window from its request while its f
   act(() => bridge.emitChatSave({ loupist_id: LOUPIST, thread_id: THREAD, message_id: "answer-1", run_id: "run-1",
     pending: { ...pending("run-1", "answer-1"), blocking_chat_id: session, save_activity: { ...activity, blockingChatId: session } } }));
   const status = within((await screen.findByText("Margins fell on input costs.")).closest("article")!).getByRole("status");
-  await waitFor(() => expect(status).toHaveTextContent("Saving to Memory · waiting for “Compare Microsoft and Alphabet using…” to finish"));
+  await waitFor(() => expect(status).toHaveTextContent("Saving · waiting for “Compare Microsoft and Alphabet using…” to finish"));
 });
 
 it("shows a save still waiting after the conversation is opened again, until its receipt arrives", async () => {
@@ -144,7 +144,7 @@ it("shows a save still waiting after the conversation is opened again, until its
   render(<App bridge={bridge} />);
   await user.click(await screen.findByRole("button", { name: SESSION }));
   const card = within((await screen.findByText("Margins fell on input costs.")).closest("article")!);
-  await waitFor(() => expect(card.getByRole("status")).toHaveTextContent(`Saving to Memory · waiting for “${BLOCKER}” to finish`));
+  await waitFor(() => expect(card.getByRole("status")).toHaveTextContent(`Saving · waiting for “${BLOCKER}” to finish`));
   // The receipt a quit would leave stays hidden while the save still waits.
   expect(card.queryByText(/Saving to Memory was interrupted/)).toBeNull();
   expect(card.getByRole("button", { name: "Skip saving" })).toBeEnabled();

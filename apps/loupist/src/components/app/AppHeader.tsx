@@ -19,11 +19,15 @@ export { LoupistAvatar } from "./LoupistAvatar";
  * The sidebar toggle appears here while the sidebar is an
  * icon rail or a drawer, and in the rail's width range after it expands the rail. It also owns ⌘1–⌘5 and ⌘\.
  */
-export function AppHeader({ tab, loupist, running, title, origin, back = null, onNavigate, materials, workspaceOpen, workspacePlacement, onWorkspaceToggle, onWorkspaceSplit }: {
+export function AppHeader({ tab, chatVisible, loupist, running, activeThreadRunning, title, origin, back = null, onNavigate, materials, workspaceOpen, workspacePlacement, onWorkspaceToggle, onWorkspaceSplit }: {
   tab: AppTab;
+  /** Whether a conversation is actually visible (false when an asset or settings layer covers Chat). */
+  chatVisible?: boolean;
   loupist: LoupistSummary | null;
   /** The current Loupist has a reply or scheduled run in progress. */
   running: boolean;
+  /** The currently visible conversation itself is running (distinguishes active thread vs background sibling work). */
+  activeThreadRunning?: boolean;
   /** The page or session title. Without one, the header shows the Loupist (its Bot). */
   title: string | null;
   origin?: ReactNode;
@@ -62,27 +66,48 @@ export function AppHeader({ tab, loupist, running, title, origin, back = null, o
     return () => window.removeEventListener("keydown", key);
   }, [onNavigate, onWorkspaceToggle, tab, workspaceOpen]);
   const sidebarCollapsed = isMobile || state === "collapsed";
+  const showingChat = chatVisible ?? (tab === "chat");
+  const threadRunning = activeThreadRunning ?? running;
+  const backgroundRunning = !threadRunning && running;
+  const collapsedStatusLabel = showingChat && loupist && sidebarCollapsed && (threadRunning || backgroundRunning)
+    ? (threadRunning ? i18n.t("app:shell.working") : i18n.t("app:loupistNavigationGroup.hasActiveSessions", { label: loupist.name }))
+    : null;
+  const collapsedStatusDot = collapsedStatusLabel ? (
+    <span
+      className="app-header-status-dot"
+      data-state={threadRunning ? "active" : "background"}
+      role="status"
+      aria-label={collapsedStatusLabel}
+      title={collapsedStatusLabel}
+    />
+  ) : null;
   return <header className="app-header" data-tauri-drag-region="deep">
     {isMobile || railWidth || state === "collapsed" ? <SidebarTrigger className="app-header-sidebar-trigger" aria-label={i18n.t("app:macTitlebarControls.showOrHideSidebar")} /> : null}
     {back ? <Button type="button" variant="ghost" size="sm" className="app-header-back" data-page-back onClick={back.onBack}><ArrowLeftIcon aria-hidden="true" />{back.label}</Button> : null}
-    {origin ? <div className="app-header-who-text"><strong>{title}</strong>{origin}</div> : title !== null ? <strong className="app-header-title" data-tauri-drag-region="deep">{title}</strong>
-      : loupist ? (sidebarCollapsed ? <div className="app-header-who" data-busy={running || undefined} data-tauri-drag-region="deep">
-        <LoupistAvatar loupist={loupist} size={36} busy={running} />
-        <span className="app-header-who-text"><strong>{loupist.name}</strong>
-          {running ? <small>{i18n.t("app:shell.working")}</small> : null}</span>
-      </div> : <div className="app-header-who" data-busy={running || undefined} data-tauri-drag-region="deep">
-        <span className="app-header-who-text"><strong>{i18n.t("app:thread.title")}</strong>
-          {running ? <small>{i18n.t("app:shell.working")}</small> : null}</span>
+    {origin ? <div className="app-header-who-text"><span className="app-header-title-row"><strong>{title}</strong>{showingChat ? collapsedStatusDot : null}</span>{origin}</div>
+      : title !== null ? <span className="app-header-title-row" data-tauri-drag-region="deep"><strong className="app-header-title" data-tauri-drag-region="deep">{title}</strong>{showingChat ? collapsedStatusDot : null}</span>
+      : loupist ? (sidebarCollapsed ? <div className="app-header-who" data-busy={(showingChat && (threadRunning || backgroundRunning)) || undefined} data-tauri-drag-region="deep">
+        <LoupistAvatar loupist={loupist} size={36} busy={showingChat && (threadRunning || backgroundRunning)} />
+        <span className="app-header-who-text">
+          <span className="app-header-title-row"><strong>{loupist.name}</strong>{collapsedStatusDot}</span>
+        </span>
+      </div> : <div className="app-header-who" data-tauri-drag-region="deep">
+        <span className="app-header-who-text"><strong>{i18n.t("app:thread.title")}</strong></span>
       </div>) : null}
     <span className="app-header-space" data-tauri-drag-region="deep" />
-    {materials ? (["bottom", "side"] as const).map(placement => <Button key={placement} type="button" variant="ghost" size="icon-sm" className="header-workspace-split" data-workspace-split={placement}
-      aria-label={i18n.t(placement === "bottom" ? "app:shell.splitTopBottom" : "app:shell.splitLeftRight")} title={i18n.t(placement === "bottom" ? "app:shell.splitTopBottom" : "app:shell.splitLeftRight")}
-      aria-pressed={workspaceOpen && workspacePlacement === placement} aria-controls={workspaceOpen ? "workspace-panel" : undefined}
-      onClick={event => { notePanelOpenedFromHeader(event.detail === 0 && !workspaceOpen); onWorkspaceSplit(placement); }}>
-      {placement === "bottom" ? <PanelBottomIcon aria-hidden="true" /> : <PanelRightIcon aria-hidden="true" />}</Button>) : null}
-    {/* Opens or closes the conversation's activity sheet (ActivitySheet.tsx), which holds the way to the chat's materials. */}
-    {materials ? <Button variant="ghost" size="icon-sm" className="header-panel-toggle" data-testid="header-panel-toggle" data-header-activity
-      aria-label={i18n.t("chat:activitySheet.open")} title={i18n.t("chat:activitySheet.openHint")}
-      onClick={() => window.dispatchEvent(new CustomEvent("loupist:open-activity", { detail: { toggle: true } }))}><ActivityIcon aria-hidden="true" /></Button> : null}
+    {materials ? <div className="app-header-actions">
+      <div className="app-header-splits">
+        {(["bottom", "side"] as const).map(placement => <Button key={placement} type="button" variant="ghost" size="icon-sm" className="header-workspace-split" data-workspace-split={placement}
+          aria-label={i18n.t(placement === "bottom" ? "app:shell.splitTopBottom" : "app:shell.splitLeftRight")} title={i18n.t(placement === "bottom" ? "app:shell.splitTopBottom" : "app:shell.splitLeftRight")}
+          aria-pressed={workspaceOpen && workspacePlacement === placement} aria-controls={workspaceOpen ? "workspace-panel" : undefined}
+          onClick={event => { notePanelOpenedFromHeader(event.detail === 0 && !workspaceOpen); onWorkspaceSplit(placement); }}>
+          {placement === "bottom" ? <PanelBottomIcon aria-hidden="true" /> : <PanelRightIcon aria-hidden="true" />}</Button>)}
+      </div>
+      <span className="app-header-divider" aria-hidden="true" />
+      {/* Opens or closes the conversation's activity sheet (ActivitySheet.tsx), which holds the way to the chat's materials. */}
+      <Button variant="ghost" size="icon-sm" className="header-panel-toggle" data-testid="header-panel-toggle" data-header-activity
+        aria-label={i18n.t("chat:activitySheet.open")} title={i18n.t("chat:activitySheet.openHint")}
+        onClick={() => window.dispatchEvent(new CustomEvent("loupist:open-activity", { detail: { toggle: true } }))}><ActivityIcon aria-hidden="true" /></Button>
+    </div> : null}
   </header>;
 }

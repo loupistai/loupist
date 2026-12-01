@@ -68,15 +68,15 @@ it("marks superseded and contested sections, a role and an as-of date, and count
   const superseded = page.querySelector<HTMLElement>('[data-section-state="superseded"]')!;
   expect(within(superseded).getByText("Check")).toBeVisible();
   expect(within(superseded).getByText(/^As of /)).toBeVisible();
-  expect(within(superseded).getByRole("button", { name: "Superseded" })).toBeVisible();
+  expect(within(superseded).getByRole("button", { name: "Fact ended" })).toBeVisible();
   expect(within(superseded).queryByRole("button", { name: "Sources disagree" })).toBeNull();
   const contested = page.querySelector<HTMLElement>('[data-section-state="contested"]')!;
   expect(within(contested).getByText("Open question")).toBeVisible();
   expect(within(contested).getByRole("button", { name: "Sources disagree" })).toBeVisible();
-  expect(within(contested).queryByRole("button", { name: "Superseded" })).toBeNull();
+  expect(within(contested).queryByRole("button", { name: "Fact ended" })).toBeNull();
   expect(within(page).getByText("Would break it")).toBeVisible();
   expect(page.querySelectorAll(".page-section-role")).toHaveLength(3);
-  await user.click(within(superseded).getByRole("button", { name: "Superseded" }));
+  await user.click(within(superseded).getByRole("button", { name: "Fact ended" }));
   expect(handlers.onOpen).toHaveBeenCalledWith(expect.objectContaining({ surface: "world", selection: { kind: "claim", id: "prior-claim" } }));
 });
 
@@ -97,7 +97,7 @@ it("names the source that ended a superseded section once its history is read", 
     });
   });
   const superseded = page.querySelector<HTMLElement>('[data-section-state="superseded"]')!;
-  expect(await within(superseded).findByRole("button", { name: /Superseded · .+ · Later note/ })).toBeVisible();
+  expect(await within(superseded).findByRole("button", { name: /Fact ended · .+ · Later note/ })).toBeVisible();
 });
 
 it("links a method's request to the dated user turn without attributing the method to the user", async () => {

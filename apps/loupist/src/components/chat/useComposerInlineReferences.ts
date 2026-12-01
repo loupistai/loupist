@@ -1,9 +1,10 @@
 import { useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
 import type { ChatDraft } from "../../app/useChatDrafts";
-import { rebaseInlineReferences, validInlineReferences, type ComposerInlineReference } from "../../chat/composerInlineReferences";
+import { rebaseInlineReferences, removeTextSpans, validInlineReferences, type ComposerInlineReference, type TextSpan } from "../../chat/composerInlineReferences";
 
 export type InlineComposerItem = { key: string; kind: string; text: string; label: string; onRemove: () => void; onRestore?: () => void };
-type EditorSnapshot = { prompt: string; references: ComposerInlineReference[]; items: InlineComposerItem[]; start: number; end: number };
+type HistoryTransition = { onUndo?: () => void; onRedo?: () => void };
+type EditorSnapshot = { prompt: string; references: ComposerInlineReference[]; items: InlineComposerItem[]; start: number; end: number } & HistoryTransition;
 
 /** Keep native textarea selection/IME behavior, with bounded typed references anchored to visible text. */
 export function useComposerInlineReferences({ prompt, onPromptChange, items, draft, textarea }: {
@@ -41,12 +42,18 @@ export function useComposerInlineReferences({ prompt, onPromptChange, items, dra
     prompt: text, references: [...ranges], items: known.filter(item => ranges.some(reference => reference.key === item.key)),
     start: Math.min(selection.current.start, text.length), end: Math.min(selection.current.end, text.length),
   });
-  const record = (action: string, next: string) => {
+  const record = (action: string, next: string, transition?: HistoryTransition) => {
     if (next === previous.current) return;
     const stack = history.current;
     const now = performance.now();
     const continuousTyping = action === "typing" && stack.action === "typing" && now - stack.at < 750;
-    if (!continuousTyping) stack.past.push(snapshot(previous.current, refs.current));
+    if (!continuousTyping) {
+      stack.past.push({
+        ...snapshot(previous.current, refs.current),
+        ...(transition?.onUndo ? { onUndo: transition.onUndo } : {}),
+        ...(transition?.onRedo ? { onRedo: transition.onRedo } : {}),
+      });
+    }
     // Keep undo bounded independently from native persisted draft state.
     while (stack.past.length > 50 || stack.past.reduce((size, entry) => size + entry.prompt.length, 0) > 1_000_000) stack.past.shift();
     stack.future = [];
@@ -58,8 +65,14 @@ export function useComposerInlineReferences({ prompt, onPromptChange, items, dra
     const source = redo ? stack.future : stack.past;
     const target = source.pop();
     if (!target) return;
-    (redo ? stack.past : stack.future).push(snapshot(previous.current, refs.current));
+    (redo ? stack.past : stack.future).push({
+      ...snapshot(previous.current, refs.current),
+      ...(target.onUndo ? { onUndo: target.onUndo } : {}),
+      ...(target.onRedo ? { onRedo: target.onRedo } : {}),
+    });
     stack.action = "history";
+    if (redo) target.onRedo?.();
+    else target.onUndo?.();
     const targetKeys = new Set(target.items.map(item => item.key));
     const currentKeys = new Set(live.current.items.map(item => item.key));
     for (const item of live.current.items) if (!targetKeys.has(item.key)) item.onRemove();
@@ -117,6 +130,28 @@ export function useComposerInlineReferences({ prompt, onPromptChange, items, dra
     save(rebased);
     live.current.onPromptChange(next);
     restoreCursor(Math.min(...targets.map(reference => reference.start)), true);
+  };
+  const removeSpans = (
+    spans: readonly TextSpan[],
+    { collapseSpace = true, focus = true, onUndo, onRedo }: { collapseSpace?: boolean; focus?: boolean } & HistoryTransition = {},
+  ) => {
+    if (!spans.length) return;
+    const { prompt: next, references: rebased, deletions } = removeTextSpans(previous.current, spans, refs.current, { collapseSpace });
+    if (next === previous.current) return;
+    record("reference", next, { onUndo, onRedo });
+    const kept = new Set(rebased.map(reference => reference.key));
+    detach(refs.current.filter(reference => !rebased.includes(reference) && !kept.has(reference.key)), rebased);
+    const shift = (position: number) => deletions.reduce(
+      (pos, deletion) => pos <= deletion.start ? pos : pos >= deletion.end ? pos - (deletion.end - deletion.start) : deletion.start,
+      position,
+    );
+    const nextStart = shift(selection.current.start);
+    const nextEnd = shift(selection.current.end);
+    previous.current = next;
+    save(rebased);
+    live.current.onPromptChange(next);
+    selection.current = { start: nextStart, end: nextEnd };
+    pendingCursor.current = { cursor: nextEnd, focus };
   };
   const keyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
     const key = event.key.toLowerCase();
@@ -205,5 +240,5 @@ export function useComposerInlineReferences({ prompt, onPromptChange, items, dra
     return () => element.removeEventListener("beforeinput", beforeInput);
   // eslint-disable-next-line react-hooks/exhaustive-deps -- one listener for the textarea's lifetime; `undo` reads refs.
   }, []);
-  return { references, insert, edit, remove, keyDown, rememberSelection };
+  return { references, insert, edit, remove, removeSpans, keyDown, rememberSelection };
 }

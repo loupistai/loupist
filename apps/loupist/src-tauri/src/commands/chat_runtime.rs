@@ -27,7 +27,7 @@ use progress::{
 };
 
 use std::{
-    collections::{BTreeMap, BTreeSet, HashMap},
+    collections::{BTreeMap, HashMap},
     ops::ControlFlow,
     path::{Path, PathBuf},
     pin::Pin,
@@ -952,6 +952,8 @@ async fn send_chat_inner(
 
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+pub(super) use tests::commit_wide_evidence_reply;
 #[cfg(test)]
 mod usage_tests;
 

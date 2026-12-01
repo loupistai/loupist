@@ -179,7 +179,8 @@ it("refreshes exact source relationships and processing errors without losing th
     expect(reader).toHaveTextContent("Earlier processing issue");
     expect(screen.queryByRole("group", { name: "Relationships" })).toBeNull();
     await act(async () => vi.advanceTimersByTimeAsync(2500));
-    expect(screen.getByRole("status")).toHaveTextContent("World updated");
+    // Completed source stays quiet without redundant "World updated" chrome.
+    expect(within(reader).queryByText("World updated")).toBeNull();
     expect(screen.getByRole("article", { name: "Source reader" })).toBe(reader);
     expect(reader).toHaveTextContent("The status-code element is a three-digit integer code.");
     expect(reader).not.toHaveTextContent("Earlier processing issue");
@@ -255,13 +256,21 @@ it("filters source processing independently of successful source storage", async
   render(<Harness />);
   const user = userEvent.setup();
   expect(screen.getAllByRole("button", { name: /Report \d/ })).toHaveLength(4);
+  const heading = document.querySelector(".source-library-heading")!;
+  expect(heading).toHaveTextContent("4");
+  const maintenance = document.querySelector<HTMLDetailsElement>("[data-source-maintenance]")!;
+  expect(maintenance.open).toBe(false);
+  await user.click(maintenance.querySelector("summary")!);
   await user.click(screen.getByRole("radio", { name: /Processing/ }));
   expect(screen.getAllByRole("button", { name: /Report \d/ })).toHaveLength(1);
+  // Heading keeps total saved count independent of status filter.
+  expect(heading).toHaveTextContent("4");
+  expect(document.querySelector('[data-source-active-filter="processing"]')).toHaveTextContent("Processing · 1");
   expect(screen.getByRole("button", { name: /Report 0/ })).toHaveTextContent("World is updating");
   await user.click(screen.getByRole("radio", { name: "Needs attention" }));
   expect(screen.getAllByRole("button", { name: /Report \d/ })).toHaveLength(2);
   expect(screen.getByRole("button", { name: /Report 2/ })).toHaveTextContent("No text for World building");
-  await user.click(screen.getByRole("radio", { name: "All" }));
+  await user.click(within(document.querySelector<HTMLElement>('[data-source-active-filter="attention"]')!).getByRole("button", { name: "Show all sources" }));
   expect(screen.getAllByRole("button", { name: /Report \d/ })).toHaveLength(4);
 });
 
@@ -288,10 +297,106 @@ it("says a price table is kept out of World and never counts it as building or n
   const price = await screen.findByRole("button", { name: /Report 0/ });
   expect(price.querySelector(".source-row-status")).toHaveTextContent(/^Price data · not added to World$/);
   expect(price).not.toHaveTextContent("World is updating");
+  await user.click(document.querySelector("[data-source-maintenance] > summary")!);
   await user.click(screen.getByRole("radio", { name: /Processing/ }));
   expect(screen.getAllByRole("button", { name: /Report \d/ }).map(row => row.textContent)).toEqual([expect.stringContaining("Report 1")]);
   await user.click(screen.getByRole("radio", { name: "Needs attention" }));
   expect(screen.queryByRole("button", { name: /Report 0/ })).not.toBeInTheDocument();
+});
+
+it("keeps DroppedFigures beside the passage on a completed source, exposes Read now on a queued hold, and persists bulk retry reports", async () => {
+  const props = await fixture();
+  const originalRead = props.bridge.knowledgeSourceRead.bind(props.bridge);
+  vi.spyOn(props.bridge, "knowledgeSourceRead").mockImplementation(async (request) => ({
+    ...await originalRead(request),
+    processing: { jobId: "job-done", status: "completed", error: null },
+  }));
+  vi.spyOn(props.bridge, "knowledgeGraphJob").mockResolvedValue({
+    jobId: "job-done", loupistId: props.location.loupistId, worldRecordId: "world-protocols", worldRevisionId: "rev-owned-1",
+    status: "completed", payloadDigest: "digest", createdAtMs: 0, hostMayRedrive: false,
+    dropped: { figureMismatch: 1 },
+    droppedFigures: [{ proposition: "Revenue grew 14%", stated: "14%" }],
+  });
+  const first = render(<SourceWorkspace {...props} readerOnly />);
+  const reader = await screen.findByRole("article", { name: "Source reader" });
+  expect(within(reader).queryByText("World updated")).toBeNull();
+  const dropped = await waitFor(() => {
+    const el = reader.querySelector("details[data-dropped-figures]");
+    expect(el).not.toBeNull();
+    return el!;
+  });
+  expect(dropped).toHaveTextContent("1 fact was left out");
+  first.unmount();
+
+  // Queued job with a hold exposes Read now via held-first precedence.
+  vi.spyOn(props.bridge, "knowledgeSourceRead").mockImplementation(async (request) => ({
+    ...await originalRead(request),
+    processing: { jobId: "job-held", status: "queued", error: null, hold: { cause: "allowance" as const } },
+  }));
+  const held = render(<SourceWorkspace {...props} readerOnly />);
+  const heldReader = await screen.findByRole("article", { name: "Source reader" });
+  expect(within(heldReader).getByText("Waiting for tomorrow's allowance.")).toBeVisible();
+  expect(within(heldReader).getByRole("button", { name: "Read now" })).toBeVisible();
+  held.unmount();
+
+  // Bulk retry report stays mounted across onChanged catalog refreshes even when 0 stops remain.
+  const stoppedRecord = {
+    ...props.catalog.sources[0]!,
+    recordId: "stopped-1",
+    objects: [{ id: "stopped-1", title: "Stopped filing", processing: { jobId: "job-s", status: "paused_budget", error: null, retryable: true } }],
+  };
+  const quietRecord = {
+    ...props.catalog.sources[0]!,
+    recordId: "stopped-1",
+    objects: [{ id: "stopped-1", title: "Stopped filing", processing: { jobId: "job-s", status: "completed", error: null, retryable: false } }],
+  };
+  vi.spyOn(props.bridge, "knowledgeCatalog").mockResolvedValue({ ...props.catalog, sources: [stoppedRecord] });
+  vi.spyOn(props.bridge, "knowledgeGraphRetrySources").mockResolvedValue({ continued: 1, skipped: 0 });
+  function BulkHarness() {
+    const [records, setRecords] = useState([stoppedRecord]);
+    return <SourceWorkspace {...props} catalog={{ ...props.catalog, sources: records }} location={{ loupistId: props.location.loupistId, surface: "source" }} onChanged={() => setRecords([quietRecord])} />;
+  }
+  render(<BulkHarness />);
+  const user = userEvent.setup();
+  await user.click(document.querySelector("[data-source-maintenance] > summary")!);
+  await user.click(screen.getByRole("button", { name: "Re-read 1 source" }));
+  expect(await screen.findByText("Queued 1 · Skipped 0")).toBeVisible();
+  expect(document.querySelector("[data-source-maintenance]")).not.toBeNull();
+});
+
+it("re-reads the eligible source on screen and names the visible source that cannot be retried", async () => {
+  const props = await fixture();
+  const base = props.catalog.sources[0]!;
+  const source = (recordId: string, title: string, processing: { retryable: boolean; failure?: { kind: "world_full"; atMs: number } }) => ({
+    ...base,
+    recordId,
+    title,
+    titleKey: undefined,
+    objects: [{ ...base.objects[0]!, id: recordId, title, titleKey: undefined, summary: "", originLabel: "", processing: { jobId: recordId, status: "paused_budget" as const, error: null, ...processing } }],
+  });
+  const catalog = {
+    ...props.catalog,
+    sources: [
+      source("alpha", "Alpha filing", { retryable: true }),
+      source("full", "Alpha world", { retryable: true, failure: { kind: "world_full", atMs: 1 } }),
+      source("beta", "Beta filing", { retryable: true }),
+    ],
+  };
+  vi.spyOn(props.bridge, "knowledgeCatalog").mockResolvedValue(catalog);
+  const retry = vi.spyOn(props.bridge, "knowledgeGraphRetrySources").mockResolvedValue({ continued: 1, skipped: 0 });
+  const { container } = render(<SourceWorkspace {...props} compact catalog={catalog} location={{ loupistId: props.location.loupistId, surface: "source" }} query="Alpha" onQueryChange={vi.fn()} />);
+  expect(screen.getAllByTestId("source-library-row")).toHaveLength(2);
+  expect(screen.queryByText("Beta filing")).toBeNull();
+  const user = userEvent.setup();
+  await user.click(container.querySelector("[data-source-maintenance] > summary")!);
+  const unavailable = container.querySelector(".source-retry-unavailable");
+  expect(unavailable).toHaveTextContent("1 source unavailable");
+  expect(unavailable).toHaveTextContent("Alpha world · World is full. This Source is kept but not read into World.");
+  expect(unavailable).not.toHaveTextContent("Beta filing");
+  expect(unavailable).not.toHaveTextContent("Alpha filing");
+  await user.click(screen.getByRole("button", { name: "Re-read 1 source" }));
+  await waitFor(() => expect(retry).toHaveBeenCalled());
+  expect(retry.mock.calls[0]![0].recordIds).toEqual(["alpha"]);
 });
 
 it("says World building is paused for the user's pause, and names the allowance a source reached by itself", async () => {
@@ -478,7 +583,7 @@ describe("Try again for a Source whose World building paused at its allowance", 
     expect(screen.getByRole("button", { name: "Report 4" })).not.toHaveTextContent(/World building|World updated/);
     expect(screen.getByRole("button", { name: /Report 5/ })).toHaveTextContent("World building was interrupted");
     expect(screen.getByRole("button", { name: /Report 6/ })).toHaveTextContent("World building timed out");
-    expect(screen.getByRole("button", { name: /Report 7/ })).toHaveTextContent("model usage could not be confirmed");
+    expect(screen.getByRole("button", { name: /Report 7/ })).toHaveTextContent("Reading stopped before model usage could be confirmed");
     expect(screen.getByRole("button", { name: /Report 8/ })).toHaveTextContent("World building did not finish");
   });
 

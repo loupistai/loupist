@@ -12,29 +12,28 @@ sits under Pages and is hidden [in this release](sharing.md#this-release).
 The sidebar also opens the [Following page](follow.md#what-you-follow).
 `knowledge_followed_status` reports queued, running and waiting World work for
 the Loupist's followed list.
-**Pages**: every active Lens page in one list grouped as Perspective (`perspective`), Your principles
-(`principle`), Methods (`method`), Topics (`subject`) and Ideas (`idea`).
+**Pages**: every active Lens page in one list with always-shown, self-explanatory groups — Your principles (`principle`), Perspective (`perspective`), Methods (`method`), Topics (`subject`) and Ideas (`idea`) — so empty groups explain how each fills, and archived items stay recoverable under a collapsed Removed section.
 The groups are 관점, 내 원칙, 분석 방법, 주제 and 아이디어 in Korean. Search waits for a
 pause in typing, then runs `knowledge_lens_search` for pages and matches a principle
 on its own words. A search that filters out the open page hides its reader and actions. Clearing the search restores that page. Paused pages remain in this inspection search so the user can
 resume them; agent discovery still excludes them. With no pages yet the search field is
-left out and the list says how pages appear, beside Add principle. Opening a
+left out and each group says how it fills, with Add principle beside Your principles. Opening a
 row reads it in `PageReader`. Each section shows its heading when present, then its
 Markdown. A section with cited passages has a collapsed Sources disclosure with a
 count. Opening it lists the full titles in reference order, one per row, with the
 origin when known. A link opens the retained Source at its cited passage.
 Claim and page chips open World claim or linked page. Sections can also show
-the dated “Written at your request” link to the originating user message (plain text if the turn is unavailable), "Loupist's view" with its uncertainty, "Sources disagree", and Forget. Forget calls
+the dated “Written at your request” link to the originating user message (plain text if the turn is unavailable), "Loupist's view" with its uncertainty, "Sources disagree", "Fact ended" (for sections resting on an ended World claim), Edit, and Forget. Forget calls
 `memory_section_forget` and offers Undo through `memory_op_undo`. `world:` links draw as
 World chips, `lens:` links open the page, and the reader lists links, backlinks, the
-names the page is anchored to and its last changes. Pause in answers (Resume in answers once paused; a paused page stays but is left out of future answers) and Archive stay on the page.
+names the page is anchored to and its last changes. Leave out of answers (Use in answers again once paused; a paused item stays in Lens but is left out of future answers), Remove from Lens (recoverable under Removed with Undo), and More actions (including Copy as Markdown) stay on the page.
 A principle keeps its statement, why and example. **History** shows growth events,
 Lens edits and completed method reviews, newest first. Growth events are read oldest
 first through the existing cursor; History keeps the newest 500 and attaches the
 newest 20 Lens pages those events created or revised. A scan that stops before the
 last page leaves those events out. "Filed after: {chat}" for a page a chat filed, sections
 you forgot or brought back, principles taught, names added to World and changes to what
-World tracks. The standing conversation reads as Bot here and in the chat list under each page. A principle labels this list "Read in".
+World tracks. The standing conversation reads as Bot here and in the "Consulted in" chat list under each page.
 
 Each item lists the chats counted in its usage history. Rust's
 `knowledge_memory_usage` counts distinct completed turns that received the item in
@@ -45,7 +44,7 @@ inside a page returns to that page. A paused banner appears when both learning
 switches are off, and Resume enables them again; a failed update stays visible as an error. Tone, instructions and learning
 preferences live on the [Loupist settings page](../ui/sidebar.md#sidebar).
 
-Loupist settings → Learning offers Reset what it learned. Rust previews counts for principles,
+Loupist settings → Learning offers Reset what it learned inside a collapsed "Reset learned memory" disclosure alongside Learning controls. Rust previews counts for principles,
 pages, sections, names, relationships and Sources; the dialog requires RESET (초기화 in
 Korean) and sends those counts back with confirmation. One transaction removes only
 items with known Loupist authorship: whole pages the Loupist created that hold no

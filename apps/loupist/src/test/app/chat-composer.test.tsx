@@ -25,10 +25,11 @@ describe("Loupist · Chat composer", () => {
     await user.click(await screen.findByRole("menuitem", { name: /^Deep research/ }));
     await send(user, "Review inventory and write a Markdown document.");
 
-    await screen.findByText("Deep research finished.");
-    const outcome = screen.getByRole("region", { name: "Deep research" });
+    const openReport = await screen.findByRole("button", { name: "Open report" });
+    const outcome = openReport.closest<HTMLElement>("[data-deep-research-after]")!;
+    expect(outcome).toHaveAttribute("data-outcome", "finished");
     expect(within(outcome).getByText("Research note")).toBeVisible();
-    expect(within(outcome).getByRole("button", { name: "Open report" })).toBeEnabled();
+    expect(openReport).toBeEnabled();
     expect(within(outcome).getByRole("button", { name: "Keep learning about this" })).toBeEnabled();
   });
 
@@ -66,22 +67,23 @@ describe("Loupist · Chat composer", () => {
       await openApp(bridge);
       await send(user, "Start the long analysis");
       await screen.findByRole("button", { name: "Stop response" });
-      expect(screen.queryByRole("button", { name: "Guide this response" })).toBeNull();
-      expect(screen.queryByRole("button", { name: "Send next" })).toBeNull();
+      expect(screen.queryByRole("button", { name: "Steer" })).toBeNull();
+      expect(screen.queryByRole("button", { name: "Queue" })).toBeNull();
 
       await user.type(composer(), "Focus on downside risk");
-      await user.click(screen.getByRole("button", { name: "Guide this response" }));
+      await user.click(screen.getByRole("button", { name: "Steer" }));
       await waitFor(() => expect(chatSteer).toHaveBeenCalledWith(expect.objectContaining({ prompt: "Focus on downside risk", thread_id: "thread-margin" })));
       expect(composer()).toHaveValue("");
-      // Guidance waits inside the running reply's timeline until it applies.
-      const guidingRow = within(screen.getByLabelText("Conversation")).getByText(/Focus on downside risk/);
-      expect(guidingRow).toHaveClass("chat-guiding-row");
-      // Said once: the conversation log adds the row, and no status region repeats the guidance.
-      expect(screen.getByRole("log", { name: "Conversation" })).toContainElement(guidingRow);
+      // Steering waits inside the running reply's timeline until it applies.
+      const guidingRow = within(screen.getByLabelText("Conversation")).getByText(/Focus on downside risk/).closest(".chat-guiding-row");
+      expect(guidingRow).toBeTruthy();
+      expect(guidingRow).toHaveClass("chat-steer-card");
+      // Said once: the conversation log adds the card, and no status region repeats the steering.
+      expect(screen.getByRole("log", { name: "Conversation" })).toContainElement(guidingRow as HTMLElement);
       await waitFor(() => expect(screen.queryAllByRole("status").filter((region) => /downside risk|Guidance sent/.test(region.textContent ?? ""))).toEqual([]));
 
       await user.type(composer(), "Queue this next");
-      await user.click(screen.getByRole("button", { name: "Send next" }));
+      await user.click(screen.getByRole("button", { name: "Queue" }));
       const queue = screen.getByLabelText("Pending chat instructions");
       expect(within(queue).getByText("Queue this next")).toBeVisible();
       expect(chatSend).toHaveBeenCalledTimes(1);
@@ -107,7 +109,7 @@ describe("Loupist · Chat composer", () => {
     await screen.findByRole("button", { name: "Remove queued.txt" });
     await screen.findByText("queued.txt");
     await user.type(composer(), "Use this next");
-    await user.click(screen.getByRole("button", { name: "Send next" }));
+    await user.click(screen.getByRole("button", { name: "Queue" }));
     expect(within(screen.getByLabelText("Pending chat instructions")).getByText(/Memory off/)).toHaveTextContent("1 file");
     await togglePrivateChat();
     await chooseModelOption(user, "Medium");
@@ -162,7 +164,7 @@ describe("Loupist · Chat composer", () => {
     await send(user, "Start a long analysis");
     await screen.findByRole("button", { name: "Stop response" });
     await user.type(composer(), "Ask this after the current turn");
-    await user.keyboard("{Enter}");
+    await user.keyboard("{Control>}{Enter}{/Control}");
     await user.click(screen.getByRole("button", { name: "Stop response" }));
     expect(await screen.findByText("Response stopped. Queued messages were kept.")).toBeVisible();
     expect(within(screen.getByLabelText("Pending chat instructions")).getByText("Ask this after the current turn")).toBeVisible();

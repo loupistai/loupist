@@ -1502,6 +1502,7 @@ fn cold_bootstrap_restores_history_saved_work_and_attachments() {
             }],
             evidence_refs: vec![evidence(1, "Revenue rose."), evidence(2, "Same filing.")],
             progress: Some(ChatProgress {
+                active_plan_path: None,
                 save_activity: None,
                 started_at_ms: 1,
                 finished_at_ms: Some(2),
@@ -1520,6 +1521,7 @@ fn cold_bootstrap_restores_history_saved_work_and_attachments() {
                     summary: None,
                     result_ids: Vec::new(),
                     written_paths: Vec::new(),
+                    created_paths: Vec::new(),
                     entity_ids: Vec::new(),
                     output_revision: None,
                     detail_id: None,

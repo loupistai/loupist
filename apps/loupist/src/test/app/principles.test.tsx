@@ -21,8 +21,8 @@ it("opens an existing feedback principle in Lens and returns to its original Cha
   await user.click(await mainTab(/Lens/));
   await user.click(await screen.findByRole("button", { name: /Review cash conversion over multiple periods/ }));
   const reader = await screen.findByRole("complementary", { name: statement });
-  expect(within(reader).getByText(/You said “Not helpful”/)).toBeVisible();
-  await user.click(within(reader).getByRole('button', { name: 'Open the chat' }));
+  expect(within(reader).getByText(/You wrote this after marking an answer “Not helpful”/)).toBeVisible();
+  await user.click(within(reader).getByRole("button", { name: /^Open “/ }));
   expect(await screen.findByRole('textbox', { name: 'Message Loupist' })).toHaveValue('');
   expect(screen.getByText(message.content)).toBeVisible();
 });

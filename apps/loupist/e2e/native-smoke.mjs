@@ -9,6 +9,8 @@ import { minimumWindowSize, setWindowSize, withWindowSize } from "./window-geome
 import { focusNativeWindow } from "./native-window-focus.mjs";
 import { assertComposerGrows, assertComposerSelectAll, assertFormLegendsFit, assertNewLoupistPreviewShows, ComposerPreviewUnresponsive, composerMessageLayout, openComposerPreview } from "./native-forms.mjs";
 import { verifyNativeBrowserNavigation } from "./native-browser.mjs";
+import { nativeProbe, verifyNativeComposerDock } from "./native-rendered-contracts.mjs";
+import { refreshConfig } from "./cases/scripted-chat.mjs";
 import { verifyComposerAttachments } from "./native-attachments.mjs";
 import { assertShellLayout, measureShellLayout } from "./shell-layout.mjs";
 import { assertMapOverlays, measureMapOverlays } from "./map-layout.mjs";
@@ -214,7 +216,7 @@ async function runSlowHandoffJourney() {
   const composer = await displayed("[data-chat-composer]");
   await browser.execute((element) => element.scrollIntoView({ block: "nearest" }), composer);
   await composer.setValue(GUIDE);
-  const guide = '#main-panel-chat button[aria-label="Guide this response"]';
+  const guide = '#main-panel-chat button[aria-label="Steer"]';
   await browser.waitUntil(() => browser.execute((selector) => {
     const button = document.querySelector(selector);
     if (!(button instanceof HTMLButtonElement) || button.disabled) return false;
@@ -399,6 +401,63 @@ try {
     assert.ok(titles.includes("Watchlist Loupist"), `Sidebar loupists: ${titles.join(", ")}`);
     await capture("shell");
     performanceReport.shellObservedMs = (await pageTiming(browser)).observedMs;
+  });
+
+  await step("composer popovers receive coordinate clicks over the conversation dock", async () => {
+    const host = (command, request) => browser.execute((name, request) =>
+      window.__TAURI_INTERNALS__.invoke(name, { request }), command, request);
+    const loupistId = await (await displayed("[data-testid=loupist-header-identity]")).getAttribute("data-loupist-id");
+    const { seeded: { threadId, contextName } } = await host("e2e_fixture", { loupistId, seed: "composer-dock" });
+    await browser.execute(() => { setTimeout(() => location.reload(), 0); });
+    await waitForShell(browser, 30_000);
+    const row = `[data-testid="loupist-chat-button"][data-thread-id=${JSON.stringify(threadId)}]`;
+    await displayed(row);
+    await clickControl(browser, row);
+
+    const scope = { kind: "global" };
+    const { effective: { appearance } } = await host("config_read", { scope });
+    const changeAppearance = async (language, theme) => {
+      const config = await host("config_read", { scope });
+      await host("config_update", { scope, expectedRevision: config.revision, set: { appearance: { language, theme } } });
+      await refreshConfig(browser);
+      await browser.waitUntil(() => browser.execute((lang, theme) =>
+        document.documentElement.lang === lang && document.documentElement.dataset.theme === theme, language, theme));
+    };
+    performanceReport.composerDock = [];
+    try {
+      for (const [language, theme, size] of [["en", "light", { width: 1280, height: 820 }], ["ko", "dark", minimumWindowSize]]) {
+        await withWindowSize(browser, size, async (geometry) => {
+          await changeAppearance(language, theme);
+          const probes = [];
+          const started = performance.now();
+          try {
+            await verifyNativeComposerDock(browser, contextName, probes);
+            if (size === minimumWindowSize) {
+              const root = "#main-panel-chat .message-content table";
+              const table = await displayed(root);
+              await browser.execute(el => el.scrollIntoView({ block: "center" }), table);
+              const request = {
+                kind: "table", root, neighbor: "Margin note",
+                literal: "filing_revision_consolidated_domestic_operating_margin_comparison_quarterly_verified_source_2026q3",
+              };
+              probes.push({ request, observed: await nativeProbe(browser, request) });
+            }
+          } catch (error) {
+            await capture(`composer-dock-${language}-failure`).catch(() => {});
+            throw error;
+          } finally {
+            performanceReport.composerDock.push({ language, theme, geometry, ms: Math.round(performance.now() - started), probes });
+          }
+        });
+      }
+    } finally {
+      const config = await host("config_read", { scope });
+      await host("config_update", {
+        scope, expectedRevision: config.revision,
+        set: { appearance: { language: appearance.language, theme: appearance.theme } },
+      });
+      await refreshConfig(browser);
+    }
   });
 
   await step("Loupist switch", async () => {

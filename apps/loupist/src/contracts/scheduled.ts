@@ -67,7 +67,7 @@ export type ScheduledRunIdentity = ScheduledTaskIdentity & { run_id: string };
 export type ScheduledTaskCreateRequest = ScheduledTaskDefinition & { loupist_id: string };
 export type ScheduledTaskWatch = { run: ScheduledRun; thread: ChatThread };
 
-export type ScheduleReceipt = { task_id: string; title: string; question: string } | TaskScheduleReceipt;
+export type ScheduleReceipt = Wire.QuestionReceipt | TaskScheduleReceipt;
 export type TaskScheduleReceipt = Wire.TaskWatch & Pick<Wire.TaskReceipt, "program" | "budget"> & {
   task_id: string;
   title: string;

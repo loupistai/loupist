@@ -1363,6 +1363,7 @@ fn an_eval_turn_settles_a_waiting_question_at_once() {
         &ChatStreamEvent::ProgressPatch {
             run_id: "eval-run".into(),
             patch: ChatProgressPatch {
+                active_plan_path: None,
                 sequence: 1,
                 upsert_items: Vec::new(),
                 append_text: Vec::new(),
@@ -1624,6 +1625,7 @@ fn an_accepted_question_takes_its_recommended_option() {
         &ChatStreamEvent::ProgressPatch {
             run_id: "eval-run".into(),
             patch: ChatProgressPatch {
+                active_plan_path: None,
                 sequence: 1,
                 upsert_items: Vec::new(),
                 append_text: Vec::new(),

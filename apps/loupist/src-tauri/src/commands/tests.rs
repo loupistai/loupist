@@ -36,7 +36,7 @@ mod support;
 pub(super) use support::{chat, initialized_workspace, profile, seed_profile};
 
 #[test]
-fn invalid_store_requests_hide_private_details() {
+fn harness_contract_invalid_store_requests_hide_private_details() {
     let error = map_store(crate::store::StoreError::Invalid(
         "/private/app-data/database.sqlite: api_key=fixture-secret".into(),
     ));
@@ -55,7 +55,7 @@ fn invalid_store_requests_hide_private_details() {
 }
 
 #[test]
-fn map_store_keeps_typed_validation_and_storage_failures_distinct() {
+fn harness_contract_map_store_keeps_typed_validation_and_storage_failures_distinct() {
     use crate::store::StoreError;
     let error = map_store(StoreError::InvalidField {
         field: "scope.connections",
@@ -64,6 +64,22 @@ fn map_store_keeps_typed_validation_and_storage_failures_distinct() {
     assert_eq!(error.code, "invalid_request");
     assert_eq!(error.detail.unwrap()["field"], "scope.connections");
     assert_eq!(error.message, "Use a valid connection ID.");
+
+    for (error, code) in [
+        (
+            StoreError::Conflict("Read the current revision"),
+            "conflict",
+        ),
+        (StoreError::ChatSaveDeadline, "store_busy"),
+        (
+            StoreError::Sqlite(rusqlite::Error::QueryReturnedNoRows),
+            "not_found",
+        ),
+    ] {
+        let error = map_store(error);
+        assert_eq!(error.code, code);
+        assert!(!error.message.contains("restarting Loupist"));
+    }
 
     let private = "/private/app-data/database.sqlite: api_key=fixture-secret";
     for error in [

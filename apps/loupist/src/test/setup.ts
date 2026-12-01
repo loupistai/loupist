@@ -15,6 +15,11 @@ for (const name of ["localStorage", "sessionStorage"] as const) {
   });
 }
 
+// Match the browser: frames and performance.now() share one time origin.
+// jsdom's frame stamps are window-relative, while Vitest exposes Node's clock.
+const requestFrame = jsdom.window.requestAnimationFrame.bind(jsdom.window);
+globalThis.requestAnimationFrame = (callback) => requestFrame(() => callback(performance.now()));
+
 // Independent profiles between tests. Remounts inside a test retain their saved state.
 beforeEach(() => { localStorage.clear(); sessionStorage.clear(); });
 

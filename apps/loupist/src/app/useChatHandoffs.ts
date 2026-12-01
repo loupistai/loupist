@@ -237,36 +237,54 @@ export function useChatHandoffs({
       if (epoch === navigationEpoch.current) focusComposerAtEnd(document.querySelector<HTMLTextAreaElement>("#main-panel-chat textarea[data-chat-composer]"));
     });
   }, [activeDraft, drafts, bridge, selectedLoupistId, effectiveChatKey, closeWorkspace, navigationEpoch, requestComposerFocus]);
-  const [botReceipt, setBotReceipt] = useState<{ loupistId: string; taskId: string } | null>(null);
+  const [botReceipt, setBotReceipt] = useState<{ loupistId: string; postId: string; epoch: number } | null>(null);
+  const openBotPost = useCallback((postId: string) => {
+    if (!selectedLoupist) return;
+    const loupistId = selectedLoupist.id;
+    const homeId = `home-${loupistId}`;
+    guardProfileLeave(() => {
+      dispatchSurface({ type: "closeAssetPage" });
+      setMemoryPage(null);
+      setNoteReaderOpen(false);
+      if (window.matchMedia(workspaceOverlayMedia).matches) closeWorkspace();
+      setActiveThreadForLoupist(loupistId, homeId);
+      setTab("chat");
+      // Record the post target with the epoch resulting from our own `setTab("chat")` navigation
+      // so the guard does not immediately self-invalidate, while later user navigation cancels it.
+      setBotReceipt({ loupistId, postId, epoch: navigationEpoch.current });
+      void refreshThreads(loupistId).catch(() => {});
+    });
+  }, [selectedLoupist, guardProfileLeave, dispatchSurface, setMemoryPage, setNoteReaderOpen, closeWorkspace, navigationEpoch, setActiveThreadForLoupist, refreshThreads, setTab]);
   const openScheduledTask = useCallback((taskId: string, handoffReceipt = false) => {
     if (!selectedLoupist) return;
     const homeId = `home-${selectedLoupist.id}`;
     dispatchSurface({ type: "closeAssetPage" });
     if (handoffReceipt && activeThreadId !== homeId) {
-      setBotReceipt({ loupistId: selectedLoupist.id, taskId });
-      setActiveThreadForLoupist(selectedLoupist.id, homeId);
-      void refreshThreads(selectedLoupist.id).catch(() => {});
-      setTab("chat");
+      openBotPost(taskId);
       return;
     }
     setScheduledFocus({ loupistId: selectedLoupist.id, taskId });
     setTab("schedule");
-  }, [selectedLoupist, activeThreadId, dispatchSurface, setActiveThreadForLoupist, refreshThreads, setTab, setScheduledFocus]);
+  }, [selectedLoupist, activeThreadId, dispatchSurface, openBotPost, setTab, setScheduledFocus]);
   useEffect(() => {
-    if (!botReceipt || botReceipt.loupistId !== selectedLoupistId || activeThreadId !== `home-${selectedLoupistId}`) return;
-    const receipt = document.querySelector<HTMLElement>(`[data-message-id="${CSS.escape(botReceipt.taskId)}"]`);
+    if (!botReceipt) return;
+    if (botReceipt.epoch !== navigationEpoch.current) { setBotReceipt(null); return; }
+    if (botReceipt.loupistId !== selectedLoupistId || activeThreadId !== `home-${selectedLoupistId}`) return;
+    const receipt = document.querySelector<HTMLElement>(`[data-message-id="${CSS.escape(botReceipt.postId)}"]`);
     if (receipt) {
       const scroller = receipt.closest<HTMLElement>('[data-slot="conversation-scroll"]');
       scroller?.dispatchEvent(new CustomEvent("loupist:hold-scroll"));
       receipt.scrollIntoView({ block: "center" });
       scroller?.dispatchEvent(new CustomEvent("loupist:hold-scroll"));
+      if (!receipt.hasAttribute("tabindex")) receipt.setAttribute("tabindex", "-1");
+      receipt.focus({ preventScroll: true });
       setBotReceipt(null);
       return;
     }
     if (tab !== "chat") return;
     const timer = setTimeout(() => void refreshThreads(botReceipt.loupistId).catch(() => setBotReceipt(null)), 2000);
     return () => clearTimeout(timer);
-  }, [botReceipt, selectedLoupistId, activeThreadId, threads, tab, refreshThreads]);
+  }, [botReceipt, selectedLoupistId, activeThreadId, threads, tab, refreshThreads, navigationEpoch]);
   const addKnowledgeToChat = useCallback((pin: KnowledgePin, threadId?: string, options?: { correct?: boolean }) => {
     if (!selectedLoupistId) return;
     setNoteTrail([]);
@@ -276,7 +294,7 @@ export function useChatHandoffs({
       ? threads.find((thread) => thread.id === threadId)?.id ?? EMPTY_CHAT_THREAD_ID
       : tab === "chat" && effectiveThreadId
         ? effectiveThreadId
-        : pin.kind === "lens" ? `home-${selectedLoupistId}` : effectiveThreadId ?? EMPTY_CHAT_THREAD_ID;
+        : `home-${selectedLoupistId}`;
     const draft = drafts.get(chatSessionKey(selectedLoupistId, targetThreadId));
     drafts.addPin(draft, pin);
     if (pin.kind === "lens" && options?.correct) {
@@ -337,9 +355,9 @@ export function useChatHandoffs({
       openCreatedDraft(loupistId, created.id, epoch, started);
     });
   }, [bridge, createThreadForLoupist, drafts, navigationEpoch, openCreatedDraft]);
-  const askInChat = useCallback((text: string, threadId = effectiveThreadId) => {
+  const askInChat = useCallback((text: string, threadId?: string) => {
     if (!selectedLoupistId) return;
-    const targetThreadId = threadId ?? EMPTY_CHAT_THREAD_ID;
+    const targetThreadId = threadId ?? (tab === "chat" ? effectiveThreadId ?? EMPTY_CHAT_THREAD_ID : `home-${selectedLoupistId}`);
     const draft = drafts.get(chatSessionKey(selectedLoupistId, targetThreadId));
     if (!draft.prompt.includes(text.trim())) draft.prompt = [draft.prompt.trimEnd(), text].filter(Boolean).join(draft.prompt.trim() ? "\n\n" : "");
     drafts.refresh();
@@ -348,11 +366,16 @@ export function useChatHandoffs({
       closeOverlays: targetThreadId === `home-${selectedLoupistId}`, setMemoryPage, dispatchSurface, setNoteReaderOpen, closeWorkspace, requestComposerFocus,
       openDraftChatForLoupist, setActiveThreadForLoupist, setTab,
     });
-  }, [selectedLoupistId, effectiveThreadId, drafts, openDraftChatForLoupist, setActiveThreadForLoupist, setTab, setMemoryPage, dispatchSurface, setNoteReaderOpen, closeWorkspace, requestComposerFocus]);
+  }, [selectedLoupistId, tab, effectiveThreadId, drafts, openDraftChatForLoupist, setActiveThreadForLoupist, setTab, setMemoryPage, dispatchSurface, setNoteReaderOpen, closeWorkspace, requestComposerFocus]);
   const correctClaim = useCallback((text: string) => {
-    const session = threads.find((thread) => thread.id === effectiveThreadId && !thread.home);
-    askInChat(text, session?.id ?? EMPTY_CHAT_THREAD_ID);
-  }, [threads, effectiveThreadId, askInChat]);
+    if (!selectedLoupistId) return;
+    if (tab === "chat") {
+      const session = threads.find((thread) => thread.id === effectiveThreadId && !thread.home);
+      askInChat(text, session?.id ?? EMPTY_CHAT_THREAD_ID);
+      return;
+    }
+    askInChat(text, `home-${selectedLoupistId}`);
+  }, [selectedLoupistId, tab, threads, effectiveThreadId, askInChat]);
   const [botRequest, setBotRequest] = useState<{ id: number; loupistId: string; threadId: string; text: string } | null>(null);
   const askBot = useCallback((text: string) => {
     if (!selectedLoupistId) return;
@@ -425,13 +448,22 @@ export function useChatHandoffs({
     void openDraftChatForLoupist(loupistId);
   }), [guardProfileLeave, requestComposerFocus, showChat, openDraftChatForLoupist]);
   const focusOpenChat = useCallback(() => {
+    if (tab !== "chat" && selectedLoupistId) {
+      const homeId = `home-${selectedLoupistId}`;
+      focusDraftInChat({
+        loupistId: selectedLoupistId, threadId: homeId, sessionKey: chatSessionKey(selectedLoupistId, homeId),
+        closeOverlays: true, setMemoryPage, dispatchSurface, setNoteReaderOpen, closeWorkspace, requestComposerFocus,
+        openDraftChatForLoupist, setActiveThreadForLoupist, setTab,
+      });
+      return;
+    }
     if (effectiveChatKey) requestComposerFocus(effectiveChatKey);
     setTab("chat");
-  }, [effectiveChatKey, requestComposerFocus, setTab]);
+  }, [tab, selectedLoupistId, effectiveChatKey, setMemoryPage, dispatchSurface, setNoteReaderOpen, closeWorkspace, requestComposerFocus, openDraftChatForLoupist, setActiveThreadForLoupist, setTab]);
 
   return {
     quoteReaderSelection, addKnowledgeToChat, fixMemory, lookBack, explainDisagreement, askInChat, correctClaim,
-    askBot, askFile, askArtifact, draftSkill, openScheduledTask, requestTurn, botRequest, setBotRequest,
+    askBot, askFile, askArtifact, draftSkill, openScheduledTask, openBotPost, requestTurn, botRequest, setBotRequest,
     rememberChatMessage, startChatFor, focusOpenChat,
   };
 }

@@ -18,6 +18,7 @@ import { answerSourceRow, type AnswerSource } from "../../chat/answerSources";
 import { evidenceProvenance, evidenceTitle } from "../../chat/evidence";
 import { savedSourceFigure, type ChatDestination } from "../../chat/navigation";
 import { receiptDuration } from "../../chat/turnView";
+import { displayUserRequest } from "../../chat/composerChips";
 import { useNow } from "../../chat/runStatus";
 import { memoryChangeVerb } from "../../chat/memoryActivity";
 import { savesMemory } from "../../chat/receipt";
@@ -329,7 +330,9 @@ function questionBefore(messages: readonly ChatMessage[], reply: ChatMessage) {
   const index = messages.indexOf(reply);
   for (let at = index - 1; at >= 0; at -= 1) {
     const message = messages[at]!;
-    if (message.role === "user" && !message.steer) return message.content.replace(/\s+/gu, " ").trim();
+    if (message.role === "user" && !message.steer) {
+      return displayUserRequest(message.content, [], [], message.historical_selections);
+    }
   }
   return "";
 }

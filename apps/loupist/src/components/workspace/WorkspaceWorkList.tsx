@@ -6,32 +6,13 @@ import { ChartNoAxesCombinedIcon, FileTextIcon, TableIcon } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Spinner } from "@/components/ui/spinner";
 import { isEmptyChatThreadId } from "../../app/emptyChat";
-import type { ChatMessage, ChatArtifact, LoupistBridge } from "../../types";
+import { writtenWorkspaceFiles } from "../../chat/deliveredFiles";
+import type { ChatMessage, ChatArtifact, LoupistBridge, WorkingNote } from "../../types";
 import { FILTER_FROM, PanelFilter, PanelIndexHead, PanelSummary } from "./PanelSummary";
 
 const t = i18n.getFixedT(null, "chat");
 /** The list shows this many rows, then "Show older" for the next page. */
 export const WORK_PAGE = 50;
-
-/** Files the host confirms these assistant turns wrote, at their latest write time. */
-function writtenWorkspaceFiles(messages: readonly ChatMessage[]) {
-  const writes = new Map<string, number>();
-  for (const message of messages) {
-    if (message.role !== "assistant") continue;
-    for (const item of message.progress?.items ?? []) {
-      if (item.kind !== "tool") continue;
-      const time = item.finishedAtMs ?? item.startedAtMs;
-      const remember = (path: string) => writes.set(path, Math.max(time, writes.get(path) ?? time));
-      if (item.toolName === "run_python") {
-        // A timed-out run can still write files. A retained filePath alone does not record a write.
-        for (const path of item.writtenPaths ?? []) remember(path);
-      } else if (item.status === "succeeded" && (item.operation === "write" || item.operation === "edit") && item.filePath) {
-        remember(item.filePath);
-      }
-    }
-  }
-  return writes;
-}
 
 /** A chart the visible chat is still building; it has no saved artifact yet. */
 export type BuildingWork = { key: string; title: string };
@@ -40,14 +21,16 @@ type Load = { status: "loading" | "ready" | "failed"; items: ChatArtifact[] };
 
 /**
  * The panel's Work tab without an item open (side-panel.md P6): every chart and
- * document and written file from this chat, newest first, with the charts the
- * visible chat is building on top. Opening a row shows it in place.
+ * document, written file, and pinned Working Note from this chat, newest first,
+ * with the charts the visible chat is building on top. Opening a row shows it in place.
  */
-export function WorkspaceWorkList({ bridge, loupistId, threadId, messages, onOpenFile, refreshKey, building, returnTo, onReturned, onOpen }: {
+export function WorkspaceWorkList({ bridge, loupistId, threadId, messages, workingNote, onOpenWorkingNote, onOpenFile, refreshKey, building, returnTo, onReturned, onOpen }: {
   bridge: LoupistBridge;
   loupistId: string;
   threadId: string;
   messages?: readonly ChatMessage[];
+  workingNote?: WorkingNote | null;
+  onOpenWorkingNote?: (recordId: string) => void;
   onOpenFile?: (path: string) => void;
   /** Changes when the visible chat publishes something, so the list re-reads. */
   refreshKey: string | number;
@@ -88,21 +71,23 @@ export function WorkspaceWorkList({ bridge, loupistId, threadId, messages, onOpe
 
   const files = useMemo(() => {
     const byPath = writtenWorkspaceFiles(messages ?? []);
-    return [...byPath].map(([path, updated]) => ({ kind: "file" as const, path, updated }));
+    return [...byPath.values()].map((item) => ({ kind: "file" as const, path: item.path, updated: item.updatedAtMs }));
   }, [messages]);
   const rows = [...files, ...load.items.map(artifact => ({ kind: "artifact" as const, artifact, updated: artifact.updated_at_ms }))]
     .sort((a, b) => b.updated - a.updated);
   const needle = query.trim().toLocaleLowerCase();
+  const noteMatches = Boolean(workingNote && (!needle || `${workingNote.title}\n${t("chatWorkingContext.workingNote")}`.toLocaleLowerCase().includes(needle)));
   const shownRows = needle ? rows.filter((row) => (row.kind === "file" ? row.path : row.artifact.title).toLocaleLowerCase().includes(needle)) : rows;
+  const hasAnything = Boolean(rows.length || building.length || workingNote);
   const loadError = load.status === "failed" ? <div className="artifact-panel-state" role="alert">
     <strong>{t("chatWorkspacePanel.couldNotLoadSavedWork")}</strong>
     <Button type="button" variant="outline" size="sm" onClick={() => setAttempt((value) => value + 1)}>{t("chatWorkspacePanel.tryAgain")}</Button>
   </div> : null;
-  if (loadError && !rows.length && !building.length) return loadError;
-  if (load.status === "loading" && !rows.length && !building.length) {
+  if (loadError && !hasAnything) return loadError;
+  if (load.status === "loading" && !hasAnything) {
     return <div className="artifact-panel-state" role="status"><Spinner /><span>{t("workList.loading")}</span></div>;
   }
-  if (!rows.length && !building.length) {
+  if (!hasAnything) {
     return <div className="artifact-empty workspace-empty"><p>{t("workList.empty")}</p></div>;
   }
   const charts = load.items.filter((item) => item.kind === "chart").length;
@@ -111,15 +96,25 @@ export function WorkspaceWorkList({ bridge, loupistId, threadId, messages, onOpe
   return <div className="work-list">
     {loadError}
     {openError ? <p className="work-error" role="alert">{t("chatWorkspacePanel.couldNotOpenThisItem")}</p> : null}
-    <PanelIndexHead><PanelSummary>{needle ? t("sidePanel.made.filtered", { shown: formatNumber(shownRows.length), total: formatNumber(rows.length) }) : [
+    <PanelIndexHead><PanelSummary>{needle ? t("sidePanel.made.filtered", { shown: formatNumber(shownRows.length + (noteMatches ? 1 : 0)), total: formatNumber(rows.length + (workingNote ? 1 : 0)) }) : [
+      workingNote ? t("chatWorkingContext.workingNote") : "",
       files.length ? t("workList.files", { count: files.length, formattedCount: formatNumber(files.length) }) : "",
       charts ? t("workList.charts", { count: charts, formattedCount: formatNumber(charts) }) : "",
       tables ? t("workList.tables", { count: tables, formattedCount: formatNumber(tables) }) : "",
       documents ? t("workList.documents", { count: documents, formattedCount: formatNumber(documents) }) : "",
     ].filter(Boolean).join(" · ")}</PanelSummary>
     {rows.length > FILTER_FROM ? <PanelFilter label={t("sidePanel.filter.made")} value={query} onChange={setQuery} /> : null}</PanelIndexHead>
-    {needle && !shownRows.length ? <p className="panel-no-match" role="status">{t("sidePanel.made.noMatch", { query: query.trim() })}</p> : null}
+    {needle && !shownRows.length && !noteMatches ? <p className="panel-no-match" role="status">{t("sidePanel.made.noMatch", { query: query.trim() })}</p> : null}
     <ul ref={listRef} aria-label={t("workList.label")}>
+      {noteMatches && workingNote ? <li key="working-note">
+        <button type="button" className="work-row" data-work-id="working-note" onClick={() => onOpenWorkingNote?.(workingNote.researchId)}>
+          <FileTextIcon aria-hidden="true" />
+          <span className="work-row-text">
+            <strong title={workingNote.title || t("chatWorkingContext.workingNote")}>{workingNote.title || t("chatWorkingContext.workingNote")}</strong>
+            <small>{t("chatWorkingContext.workingNote")} · {formatDate(workingNote.recordedAtMs, { year: undefined, month: "short", day: "numeric" })}</small>
+          </span>
+        </button>
+      </li> : null}
       {(needle ? [] : building).map((item) => <li key={item.key}>
         <div className="work-row" data-state="building" role="status">
           <ChartNoAxesCombinedIcon aria-hidden="true" />
@@ -131,7 +126,7 @@ export function WorkspaceWorkList({ bridge, loupistId, threadId, messages, onOpe
       </li>)}
       {shownRows.slice(0, limit).map((item) => {
         if (item.kind === "file") return <li key={`file:${item.path}`}>
-          <button type="button" className="work-row" onClick={() => onOpenFile?.(item.path)}>
+          <button type="button" className="work-row" data-work-id={`file:${item.path}`} onClick={() => onOpenFile?.(item.path)}>
             <FileTextIcon aria-hidden="true" />
             <span className="work-row-text"><strong>{item.path.split("/").at(-1)}</strong><small>{item.path}</small></span>
           </button>

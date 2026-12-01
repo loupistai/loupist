@@ -3,7 +3,7 @@ use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize};
 use tauri::State;
 
-use super::{loupist_configuration, map_internal, map_store};
+use super::{loupist_configuration, map_internal, map_store, workspace_ui::composer_model};
 use crate::{
     app::{AppState, CommandError},
     chat::handoff::{self, HandoffRun, LinkOptions},
@@ -115,6 +115,9 @@ pub(super) fn start_link(
             "the selected Chat settings are unavailable",
         ));
     }
+    let selection = options.model_profile_id.as_deref().and_then(|model| {
+        composer_model::for_bot_request(state, &loupist_id, model, &execution.model_lock())
+    });
     let run = HandoffRun {
         model_profile_id: execution.model.id,
         thinking_level: execution.thinking_level,
@@ -126,16 +129,16 @@ pub(super) fn start_link(
     let transaction = connection
         .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
         .map_err(map_internal)?;
-    let handoff = if let Some(existing) =
+    let (handoff, created) = if let Some(existing) =
         handoff::link_retry(&transaction, &loupist_id, &connection_id, &options)
             .map_err(map_store)?
     {
-        existing
+        (existing, false)
     } else {
         let link = handoff::retained_link(&transaction, &loupist_id, &connection_id)
             .map_err(map_store)?
             .ok_or_else(|| CommandError::not_found("retained link"))?;
-        handoff::commit_link(
+        let handoff = handoff::commit_link(
             &transaction,
             &loupist_id,
             &link,
@@ -144,9 +147,14 @@ pub(super) fn start_link(
             &language,
             super::now_ms(),
         )
-        .map_err(map_store)?
+        .map_err(map_store)?;
+        (handoff, true)
     };
     transaction.commit().map_err(map_internal)?;
+    drop(connection);
+    if let Some(selection) = selection.filter(|_| created) {
+        composer_model::inherit(state, &loupist_id, &handoff.chat_id, &selection);
+    }
     Ok(receipt(handoff))
 }
 

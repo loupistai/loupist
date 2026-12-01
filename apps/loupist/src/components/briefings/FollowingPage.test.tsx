@@ -2,7 +2,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testi
 import userEvent from "@testing-library/user-event";
 import i18n from "@/i18n";
 import { MockLoupistBridge } from "../../bridge/mockBridge";
-import type { LoupistSummary } from "../../types";
+import type { LoupistSummary, ScheduledTaskListItem } from "../../types";
 import { AssetPageOpenerProvider, type OpenAssetPage } from "../assets/assetOpener";
 import { App } from "../../App";
 import { FollowingPage, type FollowingPageProps } from "./FollowingPage";
@@ -76,7 +76,11 @@ it("shows the price with its currency, the change from the previous close, and a
   const item = row("NVIDIA CORP");
   expect(await within(item).findByText("$120.00")).toBeVisible();
   expect(within(item).getByText(/Close · Nov 24/)).toBeVisible();
-  expect(within(item).getByTitle("vs close on Nov 20")).toHaveTextContent("↑ +20.00 (+20.0%)");
+  const pill = within(item).getByTitle("vs close on Nov 20");
+  expect(pill).toHaveAttribute("data-direction", "up");
+  expect(pill).toHaveTextContent("Up 20.00 · 20.00%");
+  expect(pill.textContent).not.toMatch(/[+\-−]/u);
+  expect(within(item).getByRole("img", { name: /Trend from \$100\.00 to \$120\.00/u })).toBeVisible();
   expect(within(item).getByText("Watch")).toBeVisible();
 });
 
@@ -93,8 +97,8 @@ it("formats KRW and JPY price change deltas without unnecessary fractional digit
       sourceUrl: null, dataset: { dataset_id: "quote-jp", revision: 1, digest: "test" },
     }, points: [{ value: 1450, date: "2026-11-20" }, { value: 1500, date: "2026-11-24" }] });
   });
-  expect(await within(row("Hanul Precision")).findByTitle("vs close on Nov 20")).toHaveTextContent("↑ +1,200 (+3.1%)");
-  expect(await within(row("Nippon Robotics")).findByTitle("vs close on Nov 20")).toHaveTextContent("↑ +50 (+3.4%)");
+  expect(await within(row("Hanul Precision")).findByTitle("vs close on Nov 20")).toHaveTextContent("Up 1,200 · 3.10%");
+  expect(await within(row("Nippon Robotics")).findByTitle("vs close on Nov 20")).toHaveTextContent("Up 50 · 3.45%");
   const fieldGroup = field().closest(".following-field")!;
   expect(fieldGroup.querySelector('[data-slot="input-group-addon"][data-align="inline-start"] svg')).not.toBeNull();
 });
@@ -118,7 +122,7 @@ it.each([true, false])("refreshes a row when background setup settles (price ava
   act(() => bridge.assets.finishSetup(loupist.id, asset!.assetId));
   if (hasPrice) {
     expect(await within(item).findByText("$120.00")).toBeVisible();
-    expect(await within(item).findByTitle("vs close on Nov 20")).toHaveTextContent("↑ +20.00 (+20.0%)");
+    expect(await within(item).findByTitle("vs close on Nov 20")).toHaveTextContent("Up 20.00 · 20.00%");
   } else {
     expect(await within(item).findByText(i18n.t("briefings:following.priceNone"))).toBeVisible();
   }
@@ -375,26 +379,237 @@ it("drops an answer for text that was cleared before it arrived", async () => {
   expect(options().map(item => item.dataset.kind)).toEqual(["search", "typed"]);
 });
 
-it("asks to pause Track daily, checked, before stopping following an asset that is tracked daily", async () => {
+it("asks to pause Track daily via coordinated unfollow, leaving weekly and multi-asset programs running (P1-02, P2-03)", async () => {
+  let assetId = "";
   const { bridge, loupist, user } = await fixture((bridge, loupist) => {
     const asset = bridge.assets.installAsset(NVIDIA);
+    const other = bridge.assets.installAsset({ name: "AMD", ticker: "AMD", exchange: "US" });
+    assetId = asset.assetId;
+    vi.spyOn(bridge, "scheduledTasksList").mockResolvedValue([
+      {
+        kind: "learning", id: "daily", preset: "asset-daily", loupist_id: loupist.id, revision: 4, title: "Track daily", prompt: "",
+        schedule: { kind: "daily", hour: 7, minute: 0, timezone: "UTC" }, target: { kind: "new_chat" }, session_thread_id: null,
+        model_profile_id: "", thinking_level: "", run_options: {}, use_memory: true, update_memory: false,
+        status: "active", next_run_at_ms: null, last_run_at_ms: null, created_at_ms: 0, updated_at_ms: 0, last_error: null,
+        awaiting_confirmation: false, latest_run: null, subjects: [{ asset: asset.assetId }],
+      },
+      {
+        kind: "learning", id: "weekly-amd", loupist_id: loupist.id, revision: 1, title: "Weekly filings", prompt: "",
+        schedule: { kind: "weekly", days: [1], hour: 8, minute: 0, timezone: "UTC" }, target: { kind: "new_chat" }, session_thread_id: null,
+        model_profile_id: "", thinking_level: "", run_options: {}, use_memory: true, update_memory: false,
+        status: "active", next_run_at_ms: null, last_run_at_ms: null, created_at_ms: 0, updated_at_ms: 0, last_error: null,
+        awaiting_confirmation: false, latest_run: null, subjects: [{ asset: other.assetId }],
+      },
+      {
+        kind: "learning", id: "multi", preset: "asset-daily", loupist_id: loupist.id, revision: 2, title: "Semis basket", prompt: "",
+        schedule: { kind: "daily", hour: 7, minute: 0, timezone: "UTC" }, target: { kind: "new_chat" }, session_thread_id: null,
+        model_profile_id: "", thinking_level: "", run_options: {}, use_memory: true, update_memory: false,
+        status: "active", next_run_at_ms: null, last_run_at_ms: null, created_at_ms: 0, updated_at_ms: 0, last_error: null,
+        awaiting_confirmation: false, latest_run: null, subjects: [{ asset: asset.assetId }, { asset: other.assetId }],
+      },
+    ]);
+  });
+  // Only the asset with the host-stamped single-asset Track daily preset gets the Daily badge.
+  expect(await within(row("NVIDIA CORP")).findByText("Daily")).toBeVisible();
+  expect(within(row("AMD")).queryByText("Daily")).toBeNull();
+
+  const coordinated = vi.spyOn(bridge, "assetUnfollowWithTrackDaily").mockResolvedValue({ unfollowed: true, taskPaused: true });
+  await user.click(screen.getByRole("button", { name: "Stop following NVIDIA CORP" }));
+  const dialog = await screen.findByRole("dialog", { name: "Stop following NVIDIA CORP?" });
+  const option = within(dialog).getByRole("checkbox", { name: "Also pause Track daily for NVIDIA CORP?" });
+  expect(option).toBeChecked();
+  await user.click(within(dialog).getByRole("button", { name: "Stop following" }));
+  await waitFor(() => expect(coordinated).toHaveBeenCalledExactlyOnceWith({
+    loupistId: loupist.id,
+    assetId,
+    pause: { taskId: "daily", expectedRevision: 4 },
+  }));
+});
+
+it("retains row price and never says No price yet when the bulk quote read fails, offering retry (P2-01)", async () => {
+  let failBatch = true;
+  const { user } = await fixture((bridge, loupist) => {
+    const priced = bridge.assets.installAsset(NVIDIA);
+    bridge.assets.installAsset({ name: "Unpriced Corp" });
+    bridge.assets.installPrice(loupist.id, priced.assetId, { price: {
+      value: 150, currency: "USD", currencySource: "result", date: "2026-11-24", kind: "close", provider: "yfinance",
+      sourceUrl: null, dataset: { dataset_id: "q", revision: 1, digest: "d" },
+    } });
+    const realQuotes = bridge.watchlistQuotes.bind(bridge);
+    vi.spyOn(bridge, "watchlistQuotes").mockImplementation(req => failBatch ? Promise.reject(new Error("batch fail")) : realQuotes(req));
+  });
+  expect(await screen.findByText("Couldn't refresh latest prices.")).toBeVisible();
+  expect(await within(row("NVIDIA CORP")).findByText("$150.00")).toBeVisible();
+  expect(within(row("Unpriced Corp")).queryByText("No price yet")).toBeNull();
+  failBatch = false;
+  await user.click(within(document.querySelector<HTMLElement>("[data-following-quotes-failed]")!).getByRole("button", { name: "Try again" }));
+  await waitFor(() => expect(document.querySelector("[data-following-quotes-failed]")).toBeNull());
+  expect(await within(row("Unpriced Corp")).findByText("No price yet")).toBeVisible();
+});
+
+it("refuses unfollow while tasks are unknown or failed and offers retry before mutating (P2-02)", async () => {
+  let failTasks = true;
+  const { bridge, user } = await fixture((bridge) => {
+    bridge.assets.installAsset(NVIDIA);
+    vi.spyOn(bridge, "scheduledTasksList").mockImplementation(() => failTasks ? Promise.reject(new Error("tasks down")) : Promise.resolve([]));
+  });
+  const unfollow = vi.spyOn(bridge, "assetUnfollowWithTrackDaily");
+  await user.click(screen.getByRole("button", { name: "Stop following NVIDIA CORP" }));
+  expect(await screen.findByRole("alert")).toHaveTextContent("Couldn't check daily learning for NVIDIA CORP. Retry before unfollowing.");
+  expect(unfollow).not.toHaveBeenCalled();
+  failTasks = false;
+  await user.click(within(row("NVIDIA CORP")).getByRole("button", { name: "Try again" }));
+  await waitFor(() => expect(screen.queryByRole("alert")).toBeNull());
+  await user.click(screen.getByRole("button", { name: "Stop following NVIDIA CORP" }));
+  await waitFor(() => expect(unfollow).toHaveBeenCalledOnce());
+});
+
+it("retries only unfollow after a partial pause commit (P1-02 partial outcome)", async () => {
+  let assetId = "";
+  const { bridge, loupist, user } = await fixture((bridge, loupist) => {
+    const asset = bridge.assets.installAsset(NVIDIA);
+    assetId = asset.assetId;
     vi.spyOn(bridge, "scheduledTasksList").mockResolvedValue([{
-      kind: "learning", id: "daily", loupist_id: loupist.id, revision: 4, title: "Track daily", prompt: "",
+      kind: "learning", id: "daily", preset: "asset-daily", loupist_id: loupist.id, revision: 4, title: "Track daily", prompt: "",
       schedule: { kind: "daily", hour: 7, minute: 0, timezone: "UTC" }, target: { kind: "new_chat" }, session_thread_id: null,
       model_profile_id: "", thinking_level: "", run_options: {}, use_memory: true, update_memory: false,
       status: "active", next_run_at_ms: null, last_run_at_ms: null, created_at_ms: 0, updated_at_ms: 0, last_error: null,
       awaiting_confirmation: false, latest_run: null, subjects: [{ asset: asset.assetId }],
     }]);
   });
-  const status = vi.spyOn(bridge, "scheduledTaskSetStatus").mockResolvedValue({} as never);
-  const unfollow = vi.spyOn(bridge, "assetUnfollow");
+  const coordinated = vi.spyOn(bridge, "assetUnfollowWithTrackDaily")
+    .mockResolvedValueOnce({ unfollowed: false, taskPaused: true, issue: "unfollow_failed" })
+    .mockResolvedValueOnce({ unfollowed: true, taskPaused: false });
   await user.click(screen.getByRole("button", { name: "Stop following NVIDIA CORP" }));
   const dialog = await screen.findByRole("dialog", { name: "Stop following NVIDIA CORP?" });
-  const option = within(dialog).getByRole("checkbox", { name: "Also pause Track daily for NVIDIA CORP?" });
-  expect(option).toBeChecked();
   await user.click(within(dialog).getByRole("button", { name: "Stop following" }));
-  await waitFor(() => expect(unfollow).toHaveBeenCalled());
-  expect(status).toHaveBeenCalledWith({ loupist_id: loupist.id, task_id: "daily", expected_revision: 4, status: "paused" });
+  expect(await screen.findByRole("alert")).toHaveTextContent("Paused Track daily for NVIDIA CORP, but couldn't stop following yet.");
+  await user.click(within(row("NVIDIA CORP")).getByRole("button", { name: "Try again" }));
+  await waitFor(() => expect(coordinated).toHaveBeenCalledTimes(2));
+  expect(coordinated).toHaveBeenNthCalledWith(2, { loupistId: loupist.id, assetId, pause: undefined });
+});
+
+it("invalidates task availability on schedule changes and preserves unfollow-only recovery across two consecutive unfollow failures (Finding 1)", async () => {
+  let assetId = "";
+  let emitInbox: ((event: { loupistId: string }) => void) | undefined;
+  let resolveSecondTasks: ((rows: ScheduledTaskListItem[]) => void) | undefined;
+  let taskCall = 0;
+  const dailyTask = (loupistId: string, id: string): ScheduledTaskListItem => ({
+    kind: "learning", id: "daily", preset: "asset-daily", loupist_id: loupistId, revision: 4, title: "Track daily", prompt: "",
+    schedule: { kind: "daily", hour: 7, minute: 0, timezone: "UTC" }, target: { kind: "new_chat" }, session_thread_id: null,
+    model_profile_id: "", thinking_level: "", run_options: {}, use_memory: true, update_memory: false,
+    status: "active", next_run_at_ms: null, last_run_at_ms: null, created_at_ms: 0, updated_at_ms: 0, last_error: null,
+    awaiting_confirmation: false, latest_run: null, subjects: [{ asset: id }],
+  });
+  const { bridge, loupist, user } = await fixture((bridge, loupist) => {
+    const asset = bridge.assets.installAsset(NVIDIA);
+    assetId = asset.assetId;
+    vi.spyOn(bridge, "onInboxChanged").mockImplementation((handler) => {
+      emitInbox = handler;
+      return () => undefined;
+    });
+    vi.spyOn(bridge, "scheduledTasksList").mockImplementation(() => {
+      taskCall += 1;
+      if (taskCall === 1) return Promise.resolve([]);
+      if (taskCall === 2) return new Promise((resolve) => { resolveSecondTasks = resolve; });
+      return Promise.resolve([dailyTask(loupist.id, assetId)]);
+    });
+  });
+  const coordinated = vi.spyOn(bridge, "assetUnfollowWithTrackDaily")
+    .mockResolvedValueOnce({ unfollowed: false, taskPaused: true, issue: "unfollow_failed" })
+    .mockResolvedValueOnce({ unfollowed: false, taskPaused: false, issue: "unfollow_failed" })
+    .mockResolvedValueOnce({ unfollowed: true, taskPaused: false });
+
+  // A schedule change arrives: Stop following must become disabled until the refreshed task list settles (never acting on old empty list).
+  act(() => { emitInbox?.({ loupistId: loupist.id }); });
+  await waitFor(() => expect(screen.getByRole("button", { name: "Stop following NVIDIA CORP" })).toBeDisabled());
+  await act(async () => { resolveSecondTasks?.([dailyTask(loupist.id, assetId)]); });
+  await waitFor(() => expect(screen.getByRole("button", { name: "Stop following NVIDIA CORP" })).toBeEnabled());
+
+  // Confirm pause + unfollow -> first unfollow fails after pause -> second unfollow ALSO fails -> must STAY partialPaused & retry unfollow-only!
+  await user.click(screen.getByRole("button", { name: "Stop following NVIDIA CORP" }));
+  const dialog = await screen.findByRole("dialog", { name: "Stop following NVIDIA CORP?" });
+  await user.click(within(dialog).getByRole("button", { name: "Stop following" }));
+  expect(await screen.findByRole("alert")).toHaveTextContent("Paused Track daily for NVIDIA CORP, but couldn't stop following yet.");
+
+  await user.click(within(row("NVIDIA CORP")).getByRole("button", { name: "Try again" }));
+  await waitFor(() => expect(coordinated).toHaveBeenCalledTimes(2));
+  expect(coordinated).toHaveBeenNthCalledWith(2, { loupistId: loupist.id, assetId, pause: undefined });
+  expect(await screen.findByRole("alert")).toHaveTextContent("Paused Track daily for NVIDIA CORP, but couldn't stop following yet.");
+
+  await user.click(within(row("NVIDIA CORP")).getByRole("button", { name: "Try again" }));
+  await waitFor(() => expect(coordinated).toHaveBeenCalledTimes(3));
+  expect(coordinated).toHaveBeenNthCalledWith(3, { loupistId: loupist.id, assetId, pause: undefined });
+  await waitFor(() => expect(screen.queryByText("NVIDIA CORP", { selector: ".following-name" })).toBeNull());
+});
+
+it("prefers a newer verified row quote over an obsolete retained batch quote on refresh failure and calls assetPageGet once per row with bounded concurrency (Finding 5)", async () => {
+  let failBatch = false;
+  let activeReads = 0;
+  let peakReads = 0;
+  let pageCalls = 0;
+  let seriesCalls = 0;
+  let assetId = "";
+  const { bridge, loupist } = await fixture((bridge, loupist) => {
+    const priced = bridge.assets.installAsset(NVIDIA);
+    assetId = priced.assetId;
+    bridge.assets.installPrice(loupist.id, assetId, { price: {
+      value: 95, currency: "USD", currencySource: "result", date: "2026-11-20", kind: "close", provider: "yfinance",
+      sourceUrl: null, dataset: { dataset_id: "q1", revision: 1, digest: "d1" },
+    } });
+    const realQuotes = bridge.watchlistQuotes.bind(bridge);
+    vi.spyOn(bridge, "watchlistQuotes").mockImplementation(req => failBatch ? Promise.reject(new Error("batch outage")) : realQuotes(req));
+    const realPage = bridge.assetPageGet.bind(bridge);
+    vi.spyOn(bridge, "assetPageGet").mockImplementation(async req => {
+      pageCalls += 1;
+      activeReads += 1;
+      peakReads = Math.max(peakReads, activeReads);
+      try { return await realPage(req); } finally { activeReads -= 1; }
+    });
+    const realSeries = bridge.assetPriceSeries.bind(bridge);
+    vi.spyOn(bridge, "assetPriceSeries").mockImplementation(async req => {
+      seriesCalls += 1;
+      activeReads += 1;
+      peakReads = Math.max(peakReads, activeReads);
+      try { return await realSeries(req); } finally { activeReads -= 1; }
+    });
+  });
+  expect(await within(row("NVIDIA CORP")).findByText("$95.00")).toBeVisible();
+  expect(pageCalls).toBe(1);
+  expect(seriesCalls).toBe(1);
+  expect(peakReads).toBeLessThanOrEqual(4);
+
+  // Batch refresh fails, while row page now holds newer verified quote (125 on Nov 25).
+  failBatch = true;
+  bridge.assets.installPrice(loupist.id, assetId, { price: {
+    value: 125, currency: "USD", currencySource: "result", date: "2026-11-25", kind: "close", provider: "yfinance",
+    sourceUrl: null, dataset: { dataset_id: "q2", revision: 2, digest: "d2" },
+  } });
+  act(() => bridge.assets.changed());
+  expect(await within(row("NVIDIA CORP")).findByText("$125.00")).toBeVisible();
+  expect(within(row("NVIDIA CORP")).queryByText("$95.00")).toBeNull();
+  // Exactly one additional assetPageGet for the listRevision bump — never a duplicate call from hasPrice flip.
+  expect(pageCalls).toBe(2);
+});
+
+it("does not repeat assetPageGet when first-batch failure discovers a row price via assetPageGet (Finding 5)", async () => {
+  let pageCalls = 0;
+  let seriesCalls = 0;
+  await fixture((bridge, loupist) => {
+    const priced = bridge.assets.installAsset(NVIDIA);
+    bridge.assets.installPrice(loupist.id, priced.assetId, { price: {
+      value: 140, currency: "USD", currencySource: "result", date: "2026-11-25", kind: "close", provider: "yfinance",
+      sourceUrl: null, dataset: { dataset_id: "q1", revision: 1, digest: "d1" },
+    } });
+    vi.spyOn(bridge, "watchlistQuotes").mockRejectedValue(new Error("initial batch outage"));
+    const realPage = bridge.assetPageGet.bind(bridge);
+    vi.spyOn(bridge, "assetPageGet").mockImplementation(async req => { pageCalls += 1; return realPage(req); });
+    const realSeries = bridge.assetPriceSeries.bind(bridge);
+    vi.spyOn(bridge, "assetPriceSeries").mockImplementation(async req => { seriesCalls += 1; return realSeries(req); });
+  });
+  expect(await within(row("NVIDIA CORP")).findByText("$140.00")).toBeVisible();
+  await waitFor(() => expect(seriesCalls).toBe(1));
+  expect(pageCalls).toBe(1);
 });
 
 it("stops following at once, moving focus to the next row, then the field; a failure says so and retries", async () => {
@@ -402,10 +617,10 @@ it("stops following at once, moving focus to the next row, then the field; a fai
     bridge.assets.installAsset({ name: "Alpha", ticker: "ALPH" });
     bridge.assets.installAsset({ name: "Beta", ticker: "BETA" });
   });
-  const unfollow = vi.spyOn(bridge, "assetUnfollow");
+  const unfollow = vi.spyOn(bridge, "assetUnfollowWithTrackDaily");
   await user.click(screen.getByRole("button", { name: "Stop following Alpha" }));
   await waitFor(() => expect(screen.queryByText("Alpha", { selector: ".following-name" })).toBeNull());
-  expect(unfollow).toHaveBeenCalledWith({ loupistId: loupist.id, assetId: expect.stringMatching(/^ast_[0-9a-f]{16}$/u) });
+  expect(unfollow).toHaveBeenCalledWith({ loupistId: loupist.id, assetId: expect.stringMatching(/^ast_[0-9a-f]{16}$/u), pause: undefined });
   await waitFor(() => expect(within(row("Beta")).getByRole("button", { name: /^Beta/u })).toHaveFocus());
   bridge.assets.unfollowFails = true;
   await user.click(screen.getByRole("button", { name: "Stop following Beta" }));
@@ -440,5 +655,67 @@ describe("in the app", () => {
     await waitFor(() => expect(document.querySelector<HTMLTextAreaElement>("textarea[data-chat-composer]")?.value).toContain("Follow “Hanbit Heavy”."));
     const [loupist] = await bridge.loupistList();
     expect(await bridge.assetsList({ loupistId: loupist!.id })).toEqual([]);
+  });
+
+  it("restores focus to the invoking Following row when returning via Asset Back (including unavailable assets) (Finding 9)", async () => {
+    const bridge = new MockLoupistBridge({ delay_ms: 0 });
+    const asset = bridge.assets.installAsset(NVIDIA);
+    const user = userEvent.setup();
+    render(<App bridge={bridge} />);
+    await screen.findByRole("textbox", { name: "Message Loupist" });
+    await user.click(screen.getByRole("button", { name: "Following" }));
+    const openBtn = await within(row("NVIDIA CORP")).findByRole("button", { name: /^NVIDIA CORP/u });
+    openBtn.focus();
+    await user.click(openBtn);
+    await screen.findByRole("heading", { level: 1, name: "NVIDIA CORP" });
+    const backBtn = await screen.findByRole("button", { name: "Back" });
+    await user.click(backBtn);
+    await waitFor(() => expect(screen.queryByRole("button", { name: "Back" })).toBeNull());
+    await waitFor(() => expect(within(row("NVIDIA CORP")).getByRole("button", { name: /^NVIDIA CORP/u })).toHaveFocus());
+
+    // Also verify unavailable asset Back restores focus cleanly.
+    vi.spyOn(bridge, "assetPageGet").mockRejectedValueOnce({ code: "unknown_asset", message: "missing" });
+    const rowBtn = within(row("NVIDIA CORP")).getByRole("button", { name: /^NVIDIA CORP/u });
+    rowBtn.focus();
+    await user.click(rowBtn);
+    const unresolved = await waitFor(() => {
+      const card = document.querySelector<HTMLElement>(".asset-unresolved");
+      expect(card).not.toBeNull();
+      return card!;
+    });
+    const errorBack = within(unresolved).getByRole("button", { name: "Back to the chat" });
+    await user.click(errorBack);
+    await waitFor(() => expect(document.querySelector(".asset-page-layer")).toBeNull());
+    await waitFor(() => expect(within(row("NVIDIA CORP")).getByRole("button", { name: /^NVIDIA CORP/u })).toHaveFocus());
+    expect(asset.assetId).toBeTruthy();
+  });
+
+  it("does not show the collapsed header running dot when an asset layer covers a running Chat (Line-32 note)", async () => {
+    const bridge = new MockLoupistBridge({ delay_ms: 0 });
+    const releaseStream = bridge.pauseChatStreams();
+    const asset = bridge.assets.installAsset(NVIDIA);
+    const user = userEvent.setup();
+    try {
+      render(<App bridge={bridge} />);
+      const composer = await screen.findByRole("textbox", { name: "Message Loupist" });
+      // Collapse the sidebar so the header displays the collapsed-mode running status dot.
+      fireEvent.keyDown(window, { key: "b", metaKey: true });
+      await user.type(composer, "Check margins{Enter}");
+      const banner = screen.getByRole("banner");
+      await waitFor(() => expect(banner.querySelector(".app-header-status-dot")).toHaveAttribute("data-state", "active"));
+
+      // Open the Asset page over Chat via CommandPalette while Chat is still running.
+      fireEvent.keyDown(window, { key: "k", metaKey: true });
+      const search = await screen.findByRole("combobox", { name: "Search" });
+      await user.type(search, "NVIDIA");
+      await user.click(await screen.findByRole("option", { name: /NVIDIA CORP/u }));
+      await screen.findByRole("heading", { level: 1, name: "NVIDIA CORP" });
+
+      // Asset layer covers Chat: collapsed dot must NOT appear beside the asset title.
+      await waitFor(() => expect(banner.querySelector(".app-header-status-dot")).toBeNull());
+      expect(asset.assetId).toBeTruthy();
+    } finally {
+      releaseStream();
+    }
   });
 });

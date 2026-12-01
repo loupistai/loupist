@@ -67,6 +67,13 @@ pub(super) fn store_error(error: crate::store::StoreError) -> BrokerError {
         }
         StoreError::InvalidField { field, repair } => validation_refusal(field, repair),
         StoreError::LearningProgramCap(_) => validation_refusal("status", error.to_string()),
+        StoreError::Conflict(_) | StoreError::ChatSaveDeadline => command_error(crate::commands::map_store(error)),
+        StoreError::Sqlite(ref sqlite)
+            if matches!(sqlite, rusqlite::Error::QueryReturnedNoRows)
+                || crate::commands::knowledge::sqlite_is_busy(sqlite) =>
+        {
+            command_error(crate::commands::map_store(error))
+        }
         StoreError::Sqlite(_)
         | StoreError::Json(_)
         | StoreError::PrivateStorage(_)
@@ -145,7 +152,7 @@ mod tests {
     }
 
     #[test]
-    fn bundled_keychain_failures_keep_the_model_recovery_contract() {
+    fn harness_contract_keychain_failures_keep_the_model_recovery_contract() {
         use crate::{
             broker::error_body, finance_credentials::FinanceCredentialError,
             keychain_operation::KeychainError,
@@ -185,7 +192,29 @@ mod tests {
     }
 
     #[test]
-    fn local_diagnostics_hide_private_details_and_keep_validation_repairs() {
+    fn harness_contract_tool_store_recovery_keeps_conflict_busy_and_missing_distinct() {
+        use crate::store::StoreError;
+        for (error, reason) in [
+            (
+                StoreError::Conflict("Read the current revision"),
+                "conflict",
+            ),
+            (StoreError::ChatSaveDeadline, "store_busy"),
+            (
+                StoreError::Sqlite(rusqlite::Error::QueryReturnedNoRows),
+                "not_found",
+            ),
+        ] {
+            let error = store_error(error);
+            let body = crate::broker::error_body(&error);
+            assert_eq!(error.trace_reason(), reason);
+            assert_eq!(body["code"], "execution_failed");
+            assert!(!body.to_string().contains("restarting Loupist"));
+        }
+    }
+
+    #[test]
+    fn harness_contract_local_diagnostics_hide_private_details_and_keep_validation_repairs() {
         let private = "/private/app-data/database.sqlite: api_key=fixture-secret";
         for error in [
             command_error(crate::app::CommandError::internal(private)),

@@ -66,6 +66,7 @@ const host = (command, request) => browser.execute(
 const notes = [];
 const context = {
   browser,
+  appDataDir: resolve(stateRoot, "app", "app-data"),
   ...helpers,
   host,
   /** The host's e2e seeding command (`e2e_fixture`): seeds a scenario at the fixture clock, or only reads. */

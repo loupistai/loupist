@@ -489,14 +489,16 @@ impl ProviderSupportCoordinator {
     }
 
     pub fn oauth_authorization_url(&self) -> Option<String> {
-        self.oauth_operation().and_then(|active| {
-            active
-                .cancellation
-                .authorization_url
-                .lock()
-                .unwrap_or_else(|poisoned| poisoned.into_inner())
-                .clone()
-        })
+        let active = self.oauth_operation()?;
+        let url = active
+            .cancellation
+            .authorization_url
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        if active.cancellation.cancelled.load(Ordering::Acquire) {
+            return None;
+        }
+        url.clone()
     }
 }
 

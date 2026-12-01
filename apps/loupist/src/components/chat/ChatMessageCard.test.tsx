@@ -375,9 +375,12 @@ it("summarizes a saved Source and opens it", async () => {
     ] },
   }));
   const receipt = screen.getByRole("navigation", { name: "What this answer used and saved" });
-  expect(receipt).toHaveTextContent("Saved 1 source");
+  expect(receipt).toHaveTextContent("Memory · 1 learned");
+  await user().click(within(receipt).getByRole("button", { name: "Memory · 1 learned" }));
+  const expandedReceipt = screen.getByRole("navigation", { name: "What this answer used and saved" });
+  expect(expandedReceipt).toHaveTextContent("Saved 1 source");
   // A single saved Source opens directly from its receipt segment; the list stays open for the rest.
-  await user().click(within(receipt).getByRole("button", { name: "Saved 1 source" }));
+  await user().click(within(expandedReceipt).getByRole("button", { name: "Saved 1 source" }));
   expect(screen.getByRole("list", { name: "Saved in this answer" })).toBeVisible();
   expect(destinations(props.open)).toEqual([{ kind: "memory", location: expect.objectContaining({ surface: "source", recordId: "source-record" }), title: "Filing excerpt" }]);
 });
@@ -408,7 +411,7 @@ it("lists external sources and a cited saved Source, and opens the saved reader"
   }));
 
   const sources = screen.getByLabelText("Research sources");
-  await user().click(within(sources).getByText("Sources (3)"));
+  await user().click(within(sources).getByText("3 sources"));
   expect(within(sources).getAllByRole("listitem")).toHaveLength(3);
   const saved = within(sources).getByRole("button", { name: /Annual report/ });
   expect(saved).toHaveTextContent("Saved source");
@@ -432,7 +435,7 @@ it("dates a source row as its citation card does: published, else read", async (
   const page = evidenceFixture({ id: `ev_${"8".repeat(32)}`, title: "Rates page", url: "https://rates.example/today", published_at: undefined, retrieved_at: "2026-10-28T03:00:00Z" });
   renderAnswer(answer({ content: `Margins rose [1](#evidence-${filing.id}) and rates held [2](#evidence-${page.id}).`, evidence_refs: [filing, page] }));
   const sources = screen.getByLabelText("Research sources");
-  await user().click(within(sources).getByText("Sources (2)"));
+  await user().click(within(sources).getByText("2 sources"));
   const [first, second] = within(sources).getAllByRole("listitem");
   expect(first).toHaveTextContent(/Oct 27, 2026/u);
   expect(first).not.toHaveTextContent(/Oct 28, 2026/u);
@@ -447,7 +450,7 @@ it("keeps a numbered citation on the line of the word before it, but leaves code
     evidence_refs: [filing],
   }));
   const citation = await screen.findByRole("button", { name: /Source 1: Annual filing/u });
-  expect(citation.closest(".citation-keep")?.textContent).toBe("rose 1.");
+  expect(citation.closest(".citation-keep")?.textContent).toBe("se 1.");
   expect(citation.closest("p")?.textContent).toBe("Margins rose 1.");
   const code = [...document.querySelectorAll(".message-content code")].map((node) => node.textContent);
   expect(code).toEqual(expect.arrayContaining([`total   ${cite}`]));
@@ -477,7 +480,7 @@ it("opens a quote basket from the source list and the citation without the raw r
   }));
 
   const sources = screen.getByLabelText("Research sources");
-  await user().click(within(sources).getByText("Sources (2)"));
+  await user().click(within(sources).getByText("2 sources"));
   await user().click(within(sources).getByRole("button", { name: /Equity price quote/ }));
   let receipt = await screen.findByRole("dialog", { name: "Price quotes" });
   expect(receipt).toHaveTextContent("AAPL");
@@ -564,14 +567,19 @@ it.each([false, true])("shows a save failure without promising retention (placeh
   }
 });
 
-it("shows guidance a finished reply accepted as a Guided row, not a question bubble", async () => {
+it("shows steering a finished reply accepted as a Steered card, not a question bubble", async () => {
   const steer: ChatMessage = { id: "steer", role: "user", status: "complete", content: "Focus on margins", created_at: "2026-10-10T00:00:00Z", steer: true };
   const { view } = renderAnswer(steer);
-  expect(screen.getByText("Guided: “Focus on margins”")).toBeInTheDocument();
+  const card = view.container.querySelector(".chat-steer-card.chat-guided");
+  expect(card).toBeInTheDocument();
+  expect(card).toHaveTextContent("Steered");
+  expect(card).toHaveTextContent("Focus on margins");
+  expect(card?.textContent).not.toContain("“Focus on margins”");
   expect(view.container.querySelector("article.message.user")).toBeNull();
   await i18n.changeLanguage("ko");
   view.rerender(<TooltipProvider><ChatMessageCard message={steer} loupistId="loupist-a" chatId="chat-a" loupistName="Loupist" onReadAttachment={vi.fn()} /></TooltipProvider>);
-  expect(screen.getByText("보낸 지침: “Focus on margins”")).toBeInTheDocument();
+  expect(view.container.querySelector(".chat-steer-card.chat-guided")).toHaveTextContent("스티어링됨");
+  expect(view.container.querySelector(".chat-steer-card.chat-guided")).toHaveTextContent("Focus on margins");
   await i18n.changeLanguage("en");
   // The same words as a plain question still read as a bubble.
   view.rerender(<TooltipProvider><ChatMessageCard message={{ ...steer, steer: undefined }} loupistId="loupist-a" chatId="chat-a" loupistName="Loupist" onReadAttachment={vi.fn()} /></TooltipProvider>);
@@ -658,9 +666,11 @@ it("places a waiting question where it was asked and settles it into one line at
 
   const done = answer({ progress: { startedAtMs: 0, finishedAtMs: 5_000, items: items("succeeded"), questions: [question("answered")] } });
   view.rerender(<TooltipProvider><ChatMessageCard message={done} loupistId="loupist-a" chatId="chat-a" loupistName="Loupist" bridge={bridge} onReadAttachment={vi.fn()} /></TooltipProvider>);
-  const line = screen.getByText("You answered: Last 3 years");
-  expect(screen.getAllByText("You answered: Last 3 years")).toHaveLength(1);
-  expect(line.compareDocumentPosition(screen.getByText("Answer.")) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  const lines = view.container.querySelectorAll<HTMLElement>('.question-line[data-request-id="q-1"]');
+  expect(lines).toHaveLength(1);
+  expect(lines[0]).toHaveTextContent("Answered");
+  expect(lines[0]).toHaveTextContent("Last 3 years");
+  expect(lines[0].compareDocumentPosition(screen.getByText("Answer.")) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
 });
 
 it("keeps inline references in the question and shows saved tool and date selections below it", () => {

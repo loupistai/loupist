@@ -73,7 +73,54 @@ async fn a_research_session_posts_the_request_to_bot_once() {
     assert!(handed
         .prompt
         .starts_with("Keep learning about container shipping rates"));
-    assert!(handed.prompt.contains("asset-maersk"));
+    assert_eq!(handed.prompt, request()["request"]);
+    let record = handed.learning_question.as_ref().unwrap();
+    assert_eq!(record.source_chat_id, policy.session_id);
+    assert_eq!(record.source_message_id, "message-a");
+    assert_eq!(record.handoff_id, handed.receipt.task_id);
+    assert_eq!(handed.receipt.question_kind, Some(QuestionKind::Learning));
+    assert_eq!(
+        handed.receipt.resolution.as_ref().unwrap().outcome,
+        crate::scheduled_tasks::types::HandoffOutcome::Pending
+    );
+    let home = executor
+        .state
+        .store
+        .get_chat("home-loupist-a")
+        .unwrap()
+        .unwrap();
+    assert_eq!(home.messages.len(), 1);
+    let post = &home.messages[0];
+    assert_eq!(post.content, handed.prompt);
+    assert_eq!(post.learning_question.as_ref(), Some(record));
+    let wire = serde_json::to_value(crate::commands::types::chat_dto(&home).unwrap()).unwrap();
+    assert_eq!(
+        wire["messages"][0]["learning_question"]["subjects"],
+        request()["subjects"]
+    );
+    let pending = super::super::schedules::pending_question(handed.clone());
+    assert_eq!(pending["subjects"], request()["subjects"]);
+    assert_eq!(pending["prompt"], request()["request"]);
+    assert!(pending["answer"]
+        .as_str()
+        .unwrap()
+        .contains("learning_program_save"));
+    let cold = crate::commands::attachments::bootstrap_pi_chat_session_from_sqlite(
+        temp.path(),
+        &home.id,
+        &home.messages,
+        "Continue",
+        "",
+        0,
+        0,
+        &mut Vec::new(),
+    )
+    .unwrap();
+    assert!(cold.contains("asset-maersk") && cold.contains("learning_program_save"));
+    let mut legacy = serde_json::to_value(post).unwrap();
+    legacy.as_object_mut().unwrap().remove("learningQuestion");
+    let decoded: crate::domain::ChatMessage = serde_json::from_value(legacy).unwrap();
+    assert!(decoded.learning_question.is_none());
     assert!(handed.use_memory && handed.update_memory);
     assert!(
         crate::scheduled_tasks::service::list(&executor.state, "loupist-a")

@@ -191,6 +191,38 @@ fn accepted_spans(
     ))
 }
 
+/// Read inline binding IDs from the authoritative revision without allocating
+/// nodes, claim text or temporal state. A current stamp certifies the shape of
+/// the document. Citations outside inline bindings use the complete resolver.
+#[derive(Deserialize)]
+struct InlineCitations {
+    claims: Vec<InlineClaim>,
+}
+
+#[derive(Deserialize)]
+struct InlineClaim {
+    evidence: Vec<InlineBinding>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct InlineBinding {
+    span_id: String,
+}
+
+impl InlineCitations {
+    fn covers(&self, wanted: &BTreeSet<&str>) -> bool {
+        let mut missing = wanted.clone();
+        for binding in self.claims.iter().flat_map(|claim| &claim.evidence) {
+            missing.remove(binding.span_id.as_str());
+            if missing.is_empty() {
+                return true;
+            }
+        }
+        missing.is_empty()
+    }
+}
+
 pub(super) fn resolve(
     tx: &Transaction<'_>,
     loupist_id: &str,
@@ -207,42 +239,47 @@ pub(super) fn resolve(
     }
     let world = load_revision(tx, world_revision_id)?;
     revision_in_record(&world.record_id, world_record_id)?;
-    let body: WorldSnapshotBody = from_json(&world.payload_json)?;
-    let cited: BTreeSet<_> = body
-        .claims
-        .iter()
-        .flat_map(|claim| {
-            claim
-                .evidence
-                .iter()
-                .map(|evidence| evidence.span_id.as_str())
-                .chain(claim.qualifier(SUPERSEDED_BY_SPAN))
-        })
-        .chain(
-            body.annotations
-                .iter()
-                .flat_map(|annotation| annotation.source_span_ids.iter().map(String::as_str)),
-        )
-        .chain(body.temporal.witness_spans())
-        .collect();
     let wanted: BTreeSet<_> = span_ids.iter().map(String::as_str).collect();
+    let mirrored = super::world::reads::stamped_head(tx, world_record_id, world_revision_id)?;
     let removed = super::memory_controls::load(tx, loupist_id)?.removed;
-    let missing: BTreeSet<_> = wanted.difference(&cited).copied().collect();
     let mut pending: Vec<EvidenceRevision> = from_json(&world.dependency_json)?;
-    if !missing.is_empty() {
-        if module.head_revision_id.as_deref() != Some(world_revision_id) {
-            return Err(KnowledgeError::Unauthorized(
-                "span is outside the selected World",
-            ));
-        }
-        for source in accepted_spans(tx, loupist_id, world_record_id, &body, &missing, &removed)? {
-            if !pending.iter().any(|d| d.record_id == source) {
-                let kept = super::revision::current_source(tx, loupist_id, &source)?;
-                pending.push(EvidenceRevision {
-                    record_id: source,
-                    revision_digest: kept.revision_digest,
-                    role: super::DependencyRole::WorldSource,
-                });
+    if !mirrored || !from_json::<InlineCitations>(&world.payload_json)?.covers(&wanted) {
+        let body: WorldSnapshotBody = from_json(&world.payload_json)?;
+        let cited: BTreeSet<_> = body
+            .claims
+            .iter()
+            .flat_map(|claim| {
+                claim
+                    .evidence
+                    .iter()
+                    .map(|evidence| evidence.span_id.as_str())
+                    .chain(claim.qualifier(SUPERSEDED_BY_SPAN))
+            })
+            .chain(
+                body.annotations
+                    .iter()
+                    .flat_map(|annotation| annotation.source_span_ids.iter().map(String::as_str)),
+            )
+            .chain(body.temporal.witness_spans())
+            .collect();
+        let missing: BTreeSet<_> = wanted.difference(&cited).copied().collect();
+        if !missing.is_empty() {
+            if module.head_revision_id.as_deref() != Some(world_revision_id) {
+                return Err(KnowledgeError::Unauthorized(
+                    "span is outside the selected World",
+                ));
+            }
+            for source in
+                accepted_spans(tx, loupist_id, world_record_id, &body, &missing, &removed)?
+            {
+                if !pending.iter().any(|d| d.record_id == source) {
+                    let kept = super::revision::current_source(tx, loupist_id, &source)?;
+                    pending.push(EvidenceRevision {
+                        record_id: source,
+                        revision_digest: kept.revision_digest,
+                        role: super::DependencyRole::WorldSource,
+                    });
+                }
             }
         }
     }

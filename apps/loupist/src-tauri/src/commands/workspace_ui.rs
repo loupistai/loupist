@@ -4,6 +4,7 @@
 
 use std::{collections::BTreeSet, fs::File, io::Read, path::Path};
 
+use rusqlite::{params, Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
 use tauri::State;
 
@@ -102,6 +103,26 @@ struct WorkspaceUiSession {
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[cfg_attr(test, derive(ts_rs::TS))]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+enum WorkspaceWorkSelection {
+    List,
+    Artifact {
+        producer_thread_id: String,
+        artifact_id: String,
+        revision: u32,
+        digest: String,
+        pinned: bool,
+    },
+    File {
+        path: String,
+    },
+    WorkingNote {
+        record_id: String,
+    },
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 enum WorkspaceUiTab {
     Files {
         id: String,
@@ -121,6 +142,9 @@ enum WorkspaceUiTab {
     /// item may come from another chat of the same Loupist, so its chat travels with it.
     Work {
         id: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[cfg_attr(test, ts(optional))]
+        selection: Option<WorkspaceWorkSelection>,
         #[serde(
             default,
             deserialize_with = "exact_artifact_ref",
@@ -715,6 +739,22 @@ fn write_state(
     mut preferences: WorkspaceUiState,
 ) -> Result<WorkspaceUiState, CommandError> {
     validate_and_normalize(state, &mut preferences)?;
+    for session in &mut preferences.sessions {
+        // Keep the saved references while their own folder is unavailable.
+        // Opening a restored tab rechecks access in its canonical reader.
+        let Ok(connection) = state.store.lock_loupist(&session.loupist_id) else {
+            continue;
+        };
+        for tab in &mut session.tabs {
+            if let WorkspaceUiTab::Work {
+                selection: Some(selection),
+                ..
+            } = tab
+            {
+                selection.check_owner(&connection, &session.loupist_id)?;
+            }
+        }
+    }
     let bytes = serde_json::to_vec(&preferences).map_err(map_internal)?;
     let root = &state.artifacts.deletion_root;
     let relative = Path::new(DIRECTORY);
@@ -803,6 +843,123 @@ fn validate_and_normalize(
     Ok(())
 }
 
+impl WorkspaceWorkSelection {
+    fn validate(&self) -> Result<(), CommandError> {
+        match self {
+            Self::List => Ok(()),
+            Self::File { path } => {
+                text(path, 4096, false)?;
+                if crate::fs::workspace_files::relative_path(path)?.as_str() != path || path == "."
+                {
+                    return Err(invalid("invalid Work file selection"));
+                }
+                Ok(())
+            }
+            Self::Artifact {
+                producer_thread_id,
+                artifact_id,
+                revision,
+                digest,
+                ..
+            } => {
+                text(producer_thread_id, 256, false)?;
+                text(artifact_id, 256, false)?;
+                if *revision == 0
+                    || digest.len() != 64
+                    || !digest.bytes().all(|b| b.is_ascii_hexdigit())
+                {
+                    return Err(invalid("invalid Work artifact revision"));
+                }
+                Ok(())
+            }
+            Self::WorkingNote { record_id } => {
+                crate::knowledge::validate_working_note_id(record_id)
+                    .map_err(|_| invalid("invalid Work note identity"))
+            }
+        }
+    }
+
+    fn check_owner(&mut self, connection: &Connection, owner: &str) -> Result<(), CommandError> {
+        let sql_error = |error: rusqlite::Error| map_store(error.into());
+        match self {
+            Self::Artifact {
+                producer_thread_id,
+                artifact_id,
+                revision,
+                digest,
+                ..
+            } => {
+                let producer_owner: Option<String> = connection
+                    .query_row(
+                        "SELECT loupist_id FROM chat_sessions WHERE id=?1",
+                        [producer_thread_id.as_str()],
+                        |row| row.get(0),
+                    )
+                    .optional()
+                    .map_err(sql_error)?;
+                let Some(producer_owner) = producer_owner else {
+                    // This folder cannot verify the producer. Fall back to Work
+                    // so a deleted producer never blocks saves in other chats.
+                    *self = Self::List;
+                    return Ok(());
+                };
+                if producer_owner != owner {
+                    return Err(invalid("Work belongs to another Loupist"));
+                }
+                let artifact: Option<(String, u32, Option<String>)> = connection
+                    .query_row(
+                        "SELECT chat_session_id, current_revision,
+                                CASE WHEN current_revision=?2 THEN json_extract(current_content_json,'$.digest') END
+                         FROM chat_artifacts WHERE id=?1",
+                        params![artifact_id.as_str(), *revision],
+                        |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+                    )
+                    .optional()
+                    .map_err(sql_error)?;
+                let Some((artifact_producer, current_revision, mut saved_digest)) = artifact else {
+                    // The producer is owned. Its unavailable revision remains a
+                    // presentation reference until the user chooses another item.
+                    return Ok(());
+                };
+                if artifact_producer != *producer_thread_id {
+                    return Err(invalid("Work belongs to another Chat"));
+                }
+                if current_revision != *revision && connection.query_row(
+                    "SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE type='table' AND name='chat_artifact_revisions')",
+                    [],
+                    |row| row.get(0),
+                ).map_err(sql_error)? {
+                    saved_digest = connection.query_row(
+                        "SELECT json_extract(snapshot_json,'$.revision.digest')
+                         FROM chat_artifact_revisions WHERE artifact_id=?1 AND revision=?2",
+                        params![artifact_id.as_str(), *revision],
+                        |row| row.get(0),
+                    ).optional().map_err(sql_error)?.flatten();
+                }
+                if saved_digest.is_some_and(|saved| saved != *digest) {
+                    return Err(invalid(
+                        "Work artifact digest does not match the saved revision",
+                    ));
+                }
+                Ok(())
+            }
+            Self::WorkingNote { record_id } => {
+                let owned = connection.query_row(
+                    "SELECT EXISTS(SELECT 1 FROM knowledge_research_records
+                     WHERE loupist_id=?1 AND research_id=?2 AND json_type(body_json,'$.workingNote')='object')",
+                    params![owner, record_id.as_str()],
+                    |row| row.get::<_, bool>(0),
+                ).map_err(sql_error)?;
+                if !owned {
+                    return Err(invalid("Work belongs to another Loupist"));
+                }
+                Ok(())
+            }
+            _ => Ok(()),
+        }
+    }
+}
+
 impl WorkspaceUiTab {
     fn id(&self) -> &str {
         match self {
@@ -843,8 +1000,12 @@ impl WorkspaceUiTab {
             Self::Work {
                 artifact,
                 artifact_thread_id,
+                selection,
                 ..
             } => {
+                if let Some(selection) = selection {
+                    selection.validate()?;
+                }
                 if let Some(artifact) = artifact {
                     artifact.validate().map_err(map_internal)?;
                 }
@@ -934,3 +1095,51 @@ fn invalid(reason: &str) -> CommandError {
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+#[test]
+fn wave0b_work_selection_round_trips_and_keeps_legacy_tabs() {
+    use crate::commands::tests::{chat, profile, seed_profile};
+    use serde_json::json;
+    let root = tempfile::tempdir().unwrap();
+    let state = AppState::for_test(root.path().join("app"));
+    for (owner, thread) in [("loupist-a", "chat-a"), ("loupist-b", "chat-b")] {
+        seed_profile(&state.store, &profile(owner, &root.path().join(owner), 1));
+        state.store.create_chat(&chat(thread, owner, 1)).unwrap();
+    }
+    let owned_note = tests::saved_working_note(&state, "loupist-a", "chat-a");
+    let foreign_note = tests::saved_working_note(&state, "loupist-b", "chat-b");
+    let digest = "a".repeat(64);
+    let request = json!({
+        "version":1, "open":true, "placement":"side", "width":800.0, "height":500.0,
+        "sessions":[{
+            "loupist_id":"loupist-a", "thread_id":"chat-a", "active_tab_id":"file",
+            "tabs":[
+                {"kind":"work","id":"list","selection":{"kind":"list"}},
+                {"kind":"work","id":"file","selection":{"kind":"file","path":"outputs/report.md"}},
+                {"kind":"work","id":"pinned","selection":{"kind":"artifact","artifact_id":"artifact-a","producer_thread_id":"chat-a","revision":3,"digest":digest,"pinned":true}},
+                {"kind":"work","id":"note","selection":{"kind":"working_note","record_id":owned_note}},
+                {"kind":"files","id":"files-old","title":"Files","path":".","filePath":"outputs/report.md"},
+                {"kind":"work","id":"artifact-old","artifact":{"artifact_id":"artifact-a","revision":1,"digest":digest,"kind":"chart","title":"Report"},"artifact_thread_id":"chat-a"}
+            ]
+        }]
+    });
+    let decode = |value| serde_json::from_value::<WorkspaceUiState>(value).unwrap();
+    write_state(&state, decode(request.clone())).unwrap();
+    let restored = serde_json::to_value(read_state(&state).unwrap().unwrap()).unwrap();
+    assert_eq!(restored, request);
+    let mut invalid = request.clone();
+    invalid["sessions"][0]["tabs"][1]["selection"]["path"] = json!("../secrets");
+    assert!(write_state(&state, decode(invalid)).is_err());
+    let mut foreign = request.clone();
+    foreign["sessions"][0]["tabs"][2]["selection"]["producer_thread_id"] = json!("chat-b");
+    assert!(write_state(&state, decode(foreign)).is_err());
+    let mut note = request.clone();
+    note["sessions"][0]["tabs"][2]["selection"] =
+        json!({"kind":"working_note","record_id":foreign_note});
+    assert!(write_state(&state, decode(note)).is_err());
+    assert_eq!(
+        serde_json::to_value(read_state(&state).unwrap().unwrap()).unwrap(),
+        request
+    );
+}

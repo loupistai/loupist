@@ -15,7 +15,7 @@ html[data-desktop-platform="macos"] .settings-navigation .navigation-toolbar { d
 
 /* The Loupist: the switcher's trigger. */
 .loupist-header-selector { display: block; min-width: 0; margin-bottom: var(--gg-space-1); }
-.loupist-header-identity { display: flex; align-items: center; gap: 10px; width: 100%; min-width: 0; padding: var(--gg-space-2); border: 0; border-radius: 12px; background: transparent; color: var(--gg-color-text-primary); text-align: left; cursor: pointer; }
+.loupist-header-identity { display: flex; align-items: center; gap: 10px; width: 100%; min-width: 0; padding: var(--gg-space-2); border: 0; border-radius: var(--gg-radius-md); background: transparent; color: var(--gg-color-text-primary); text-align: left; cursor: pointer; }
 .loupist-header-identity:hover, .loupist-header-identity[data-state="open"] { background: var(--gg-color-bg-hover); }
 .loupist-header-identity:focus-visible { outline: 2px solid var(--gg-color-accent-ink); outline-offset: 1px; }
 .loupist-identity-text { display: grid; flex: 1 1 auto; min-width: 0; line-height: 1.25; }
@@ -32,7 +32,7 @@ html[data-desktop-platform="macos"] .settings-navigation .navigation-toolbar { d
 .loupist-switcher-subtitle { overflow: hidden; color: var(--gg-color-text-tertiary); font-size: var(--gg-text-caption); font-weight: var(--gg-weight-regular); text-overflow: ellipsis; white-space: nowrap; }
 
 /* Search: a quiet field-shaped button that opens the command palette. */
-.navigation-command { display: flex; width: 100%; min-width: 0; align-items: center; justify-content: flex-start; gap: 10px; height: 34px; padding-inline: 10px; border-radius: 9px; color: var(--gg-color-text-tertiary); font-size: var(--gg-text-control); font-weight: var(--gg-weight-regular); }
+.navigation-command { display: flex; width: 100%; min-width: 0; align-items: center; justify-content: flex-start; gap: 10px; height: 34px; padding-inline: 10px; border-radius: var(--gg-radius-sm); color: var(--gg-color-text-tertiary); font-size: var(--gg-text-control); font-weight: var(--gg-weight-regular); }
 .navigation-command span { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .navigation-command kbd { margin-left: auto; flex: none; font: inherit; font-size: var(--gg-text-caption); color: var(--gg-color-text-tertiary); }
 .navigation-search { margin: 6px 0 var(--gg-space-2); border: 1px solid var(--gg-color-border-subtle); background: var(--gg-color-bg-raised); }
@@ -42,7 +42,7 @@ html[data-desktop-platform="macos"] .settings-navigation .navigation-toolbar { d
 .loupist-navigation { padding: 0 10px; }
 .loupist-places { gap: 1px; }
 .loupist-chat-row { position: relative; }
-.loupist-chat-button { gap: 10px; height: 34px; border-radius: 9px; padding: 0 var(--gg-space-7) 0 10px; color: var(--gg-color-text-secondary); font-size: var(--gg-text-control); font-weight: var(--gg-weight-regular); }
+.loupist-chat-button { gap: 10px; height: 34px; border-radius: var(--gg-radius-sm); padding: 0 var(--gg-space-7) 0 10px; color: var(--gg-color-text-secondary); font-size: var(--gg-text-control); font-weight: var(--gg-weight-regular); }
 .loupist-chat-button:hover { background: var(--gg-color-bg-hover); color: var(--gg-color-text-primary); }
 .loupist-home-icon { flex: none; width: var(--gg-space-4); height: var(--gg-space-4); color: var(--gg-color-text-tertiary); }
 /* The place on screen is a raised row with an accent icon. */
@@ -61,19 +61,27 @@ html[data-desktop-platform="macos"] .settings-navigation .navigation-toolbar { d
    size so the slot keeps its width. Reduced motion stops it (tokens.css): an open ring, still. */
 .loupist-chat-button > .thread-running { flex: none; width: 14px; height: 14px; color: var(--gg-color-accent-ink); }
 @media (forced-colors: active) { .loupist-chat-button > .thread-running { color: Highlight; } }
-.loupist-chat-menu { position: absolute; right: 0; top: 1px; opacity: 0; }
+.loupist-chat-menu { position: absolute; right: 2px; top: 50%; transform: translateY(-50%); opacity: 0; }
 .loupist-chat-row:hover .loupist-chat-menu, .loupist-chat-row:focus-within .loupist-chat-menu { opacity: 1; }
 
-/* "Research sessions" with its plus. */
+/* "Research sessions" with its filter and plus controls. */
 .loupist-list-heading { display: flex; align-items: center; justify-content: space-between; min-height: 22px; margin: var(--gg-space-4) 0 var(--gg-space-1); padding-inline: 10px 4px; }
 .loupist-list-heading [data-slot="sidebar-group-label"] { height: auto; padding: 0; color: var(--gg-color-text-tertiary); font-size: var(--gg-text-caption); font-weight: var(--gg-weight-semibold); letter-spacing: 0; text-transform: none; }
-.loupist-list-heading .navigation-new { width: 22px; height: 22px; min-width: 22px; border-radius: var(--gg-radius-xs); color: var(--gg-color-text-tertiary); }
-.loupist-list-heading .navigation-new:hover:not(:disabled) { background: var(--gg-color-bg-hover); color: var(--gg-color-text-primary); }
+.loupist-list-actions { display: inline-flex; align-items: center; gap: 2px; flex: none; }
+.loupist-list-heading .navigation-new,
+.loupist-list-heading .navigation-filter { position: relative; width: 22px; height: 22px; min-width: 22px; border-radius: var(--gg-radius-xs); color: var(--gg-color-text-tertiary); }
+.loupist-list-heading .navigation-new:hover:not(:disabled),
+.loupist-list-heading .navigation-filter:hover:not(:disabled) { background: var(--gg-color-bg-hover); color: var(--gg-color-text-primary); }
+.loupist-list-heading .navigation-filter[data-active="true"] { background: var(--gg-color-accent-soft); color: var(--gg-color-accent-ink); }
+.loupist-list-heading .navigation-filter[data-active="true"]::after { content: ""; position: absolute; top: 2px; right: 2px; width: 5px; height: 5px; border-radius: var(--gg-radius-full); background: var(--gg-color-accent-ink); }
+.loupist-session-origin-icon { flex: none; width: 14px; height: 14px; color: var(--gg-color-text-tertiary); }
 .loupist-sessions-empty { margin: var(--gg-space-1) 10px 0; color: var(--gg-color-text-tertiary); font-size: var(--gg-text-meta); line-height: var(--gg-leading-meta); }
+.loupist-sessions-all { display: flex; align-items: center; width: 100%; min-height: var(--gg-size-control-sm); margin-top: var(--gg-space-1); padding: 0 10px; border: 0; border-radius: var(--gg-radius-sm); background: transparent; color: var(--gg-color-text-tertiary); font: inherit; font-size: var(--gg-text-meta); font-variant-numeric: tabular-nums; text-align: left; cursor: pointer; }
+.loupist-sessions-all:hover { background: var(--gg-color-bg-hover); color: var(--gg-color-text-primary); }
 
 /* The foot: market status, then Settings. */
 .navigation-footer { flex-shrink: 0; gap: var(--gg-space-1); padding: var(--gg-space-2) 10px 10px; }
-.navigation-footer [data-slot="sidebar-menu-button"] { gap: 10px; height: 34px; border-radius: 9px; padding-inline: 10px; color: var(--gg-color-text-secondary); font-size: var(--gg-text-control); font-weight: var(--gg-weight-regular); }
+.navigation-footer [data-slot="sidebar-menu-button"] { gap: 10px; height: 34px; border-radius: var(--gg-radius-sm); padding-inline: 10px; color: var(--gg-color-text-secondary); font-size: var(--gg-text-control); font-weight: var(--gg-weight-regular); }
 .navigation-footer [data-slot="sidebar-menu-button"]:hover { background: var(--gg-color-bg-hover); color: var(--gg-color-text-primary); }
 .navigation-footer [data-slot="sidebar-menu-button"] svg { color: var(--gg-color-text-tertiary); }
 .shell-update-dot { margin-left: auto; width: var(--gg-space-2); height: var(--gg-space-2); border-radius: var(--gg-radius-full); background: var(--gg-color-accent); }
@@ -115,6 +123,8 @@ button.needs-attention-more:hover { color: var(--gg-color-text-primary); }
 /* On a short window "Needs attention" gives up height first and scrolls inside its group, so the
    places stay in view above the Settings footer. The group keeps its label and a row. */
 [data-slot="sidebar-content"] > .needs-attention { flex: 0 1 auto; min-height: calc(var(--gg-space-9) * 2); overflow: hidden; padding-inline: 10px; }
+.loupist-navigation > .needs-attention { flex: 0 1 auto; padding: var(--gg-space-2) 0 0; }
+.loupist-navigation > .needs-attention [data-slot="sidebar-group-label"] { padding: var(--gg-space-2) 10px var(--gg-space-1); }
 .needs-attention > [data-slot="sidebar-group-content"] { flex: 1 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
 /* Loupist and chat status dots: amber waits for you, grey finished while you were away. */
 .loupist-status-dot { flex: none; width: 8px; height: 8px; margin-right: var(--gg-space-3); border-radius: var(--gg-radius-full); background: var(--gg-color-text-tertiary); }

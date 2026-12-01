@@ -16,7 +16,8 @@ use tauri_plugin_notification::NotificationExt;
 use crate::{
     app::{AppState, CommandError},
     custom_connections::service,
-    domain::{ChatRole, ChatToolRefusal, ChatToolRefusalReason},
+    domain::{ChatRole, ChatToolRefusal, ChatToolRefusalReason, LoupistProfile},
+    store::{StoreError, StoreResult},
 };
 
 /// Refusals older than this stop asking for attention.
@@ -266,252 +267,248 @@ fn collect_sync(state: &AppState) -> Result<Vec<AttentionItem>, CommandError> {
             at_ms: 0,
         });
     }
-    let mut refused: Vec<(String, String, String, i64, Vec<ChatToolRefusal>)> = Vec::new();
     for loupist in &loupists {
         if state.ensure_loupist_available(&loupist.id).is_err() {
             continue;
         }
-        let chats = state
-            .store
-            .chats_ending_in_refusals(&loupist.id, now - WAITING_WINDOW_MS)
-            .map_err(super::map_store)?;
-        for (chat_id, _title, at_ms, json) in chats {
-            let refusals: Vec<ChatToolRefusal> =
-                serde_json::from_str(&json).unwrap_or_else(|error| {
-                    eprintln!("Could not decode Chat tool refusals: {error}");
-                    Vec::new()
-                });
-            let needs: Vec<_> = refusals
-                .into_iter()
-                .filter(|item| item.reason == ChatToolRefusalReason::NeedsApproval)
-                .collect();
-            if !needs.is_empty() {
-                refused.push((
-                    loupist.id.clone(),
-                    loupist.name.clone(),
-                    chat_id,
-                    at_ms,
-                    needs,
-                ));
-            }
+        match collect_loupist(state, loupist, now, today) {
+            Ok(rows) => items.extend(rows),
+            // A folder can become unavailable at any point during the reads.
+            Err(
+                StoreError::Invalid(_)
+                | StoreError::PrivateStorage(_)
+                | StoreError::EarlierVersion
+                | StoreError::NewerVersion
+                | StoreError::Conflict(_),
+            ) => continue,
+            Err(error) => return Err(super::map_store(error)),
         }
-        for (chat_id, at_ms) in crate::chat::questions::waiting_chats(&loupist.id) {
-            let Some(chat) = state
-                .store
-                .get_chat(&chat_id)
-                .map_err(super::map_store)?
-                .filter(|chat| chat.loupist_id == loupist.id)
-            else {
+    }
+    sort_items(&mut items);
+    Ok(items)
+}
+
+fn collect_loupist(
+    state: &AppState,
+    loupist: &LoupistProfile,
+    now: i64,
+    today: chrono::NaiveDate,
+) -> StoreResult<Vec<AttentionItem>> {
+    let mut items = Vec::new();
+    let mut refused = Vec::new();
+    let chats = state
+        .store
+        .chats_ending_in_refusals(&loupist.id, now - WAITING_WINDOW_MS)?;
+    for (chat_id, _title, at_ms, json) in chats {
+        let refusals: Vec<ChatToolRefusal> = serde_json::from_str(&json).unwrap_or_else(|error| {
+            eprintln!("Could not decode Chat tool refusals: {error}");
+            Vec::new()
+        });
+        let needs: Vec<_> = refusals
+            .into_iter()
+            .filter(|item| item.reason == ChatToolRefusalReason::NeedsApproval)
+            .collect();
+        if !needs.is_empty() {
+            refused.push((chat_id, at_ms, needs));
+        }
+    }
+    for (chat_id, at_ms) in crate::chat::questions::waiting_chats(&loupist.id) {
+        let Some(chat) = state.store.get_chat_in_loupist(&loupist.id, &chat_id)? else {
+            continue;
+        };
+        items.push(AttentionItem {
+            kind: AttentionKind::Question,
+            loupist_id: loupist.id.clone(),
+            loupist_name: loupist.name.clone(),
+            chat_id: Some(chat_id),
+            record_id: None,
+            title: chat.title,
+            count: None,
+            due_date: None,
+            at_ms,
+        });
+    }
+    use crate::scheduled_tasks::types::{Schedule, TaskStatus};
+    let tasks = state.store.scheduled_tasks_list(&loupist.id)?;
+    for task in &tasks {
+        let kind = if task.awaiting_confirmation {
+            if task.declined_in_visit.is_some()
+                || matches!(task.schedule, Schedule::Once { at_ms } if at_ms <= now)
+            {
                 continue;
-            };
+            }
+            AttentionKind::Proposal
+        } else if task.trigger.as_ref().is_some_and(|trigger| {
+            trigger.state == crate::scheduled_tasks::types::TriggerPhase::Failing
+        }) {
+            AttentionKind::TriggerFailing
+        } else if task.trigger.as_ref().is_some_and(|trigger| {
+            trigger.state == crate::scheduled_tasks::types::TriggerPhase::UpdateProposed
+                && trigger.pending.is_some()
+        }) {
+            AttentionKind::TriggerUpdate
+        } else if task.status == TaskStatus::Paused && task.last_error.is_some() {
+            AttentionKind::TaskPaused
+        } else {
+            continue;
+        };
+        items.push(AttentionItem {
+            kind,
+            loupist_id: loupist.id.clone(),
+            loupist_name: loupist.name.clone(),
+            chat_id: None,
+            record_id: Some(task.id.clone()),
+            title: task.title.clone(),
+            count: None,
+            due_date: None,
+            at_ms: task.updated_at_ms,
+        });
+    }
+    let (count, conflict, latest) = state.store.unread_runs_summary(&loupist.id)?;
+    if count > 0 {
+        items.push(AttentionItem {
+            kind: if conflict {
+                AttentionKind::BriefingConflict
+            } else {
+                AttentionKind::UnreadResults
+            },
+            loupist_id: loupist.id.clone(),
+            loupist_name: loupist.name.clone(),
+            chat_id: None,
+            record_id: None,
+            title: String::new(),
+            count: Some(count),
+            due_date: None,
+            at_ms: latest,
+        });
+    }
+    if let Ok(crossed) = crate::commands::assets::with_assets(state, &loupist.id, false, |tx| {
+        crate::knowledge::assets::unseen_crossings(tx, &loupist.id)
+    })
+    .inspect_err(|error| eprintln!("Could not collect crossed lines: {}", error.code))
+    {
+        for (asset_id, name, at_ms) in crossed {
             items.push(AttentionItem {
-                kind: AttentionKind::Question,
+                kind: AttentionKind::LineCrossed,
                 loupist_id: loupist.id.clone(),
                 loupist_name: loupist.name.clone(),
-                chat_id: Some(chat_id),
-                record_id: None,
-                title: chat.title,
+                chat_id: None,
+                record_id: Some(asset_id),
+                title: name,
                 count: None,
                 due_date: None,
                 at_ms,
             });
         }
-        use crate::scheduled_tasks::types::{Schedule, TaskStatus};
-        for task in state
-            .store
-            .scheduled_tasks_list(&loupist.id)
-            .map_err(super::map_store)?
-        {
-            let kind = if task.awaiting_confirmation {
-                if task.declined_in_visit.is_some()
-                    || matches!(task.schedule, Schedule::Once { at_ms } if at_ms <= now)
-                {
-                    continue;
-                }
-                AttentionKind::Proposal
-            } else if task.trigger.as_ref().is_some_and(|trigger| {
-                trigger.state == crate::scheduled_tasks::types::TriggerPhase::Failing
-            }) {
-                AttentionKind::TriggerFailing
-            } else if task.trigger.as_ref().is_some_and(|trigger| {
-                trigger.state == crate::scheduled_tasks::types::TriggerPhase::UpdateProposed
-                    && trigger.pending.is_some()
-            }) {
-                AttentionKind::TriggerUpdate
-            } else if task.status == TaskStatus::Paused && task.last_error.is_some() {
-                AttentionKind::TaskPaused
-            } else {
+    }
+    if let Ok(records) = crate::commands::knowledge::journal::open_checks(state, &loupist.id)
+        .inspect_err(|error| eprintln!("Could not collect Journal checks: {}", error.code))
+    {
+        for record in records {
+            let Some(check) = record.check else { continue };
+            // An undated line is read on its asset page, not reviewed on a day.
+            let Some(by_date) = check.by_date.clone() else {
                 continue;
             };
+            let Some(days) = days_until(today, &by_date) else {
+                continue;
+            };
+            if days > CHECK_HORIZON_DAYS {
+                continue;
+            }
+            let title = if check.claim.trim().is_empty() {
+                record.judgment.clone()
+            } else {
+                check.claim.clone()
+            };
             items.push(AttentionItem {
-                kind,
+                kind: AttentionKind::CheckDue,
                 loupist_id: loupist.id.clone(),
                 loupist_name: loupist.name.clone(),
                 chat_id: None,
-                record_id: Some(task.id),
-                title: task.title,
+                record_id: Some(record.journal_id.clone()),
+                title,
                 count: None,
-                due_date: None,
-                at_ms: task.updated_at_ms,
+                due_date: Some(by_date.get(..10).unwrap_or(&by_date).to_owned()),
+                at_ms: now + days * DAY_MS,
             });
         }
-        let (count, conflict, latest) = state
-            .store
-            .unread_runs_summary(&loupist.id)
-            .map_err(super::map_store)?;
-        if count > 0 {
+    }
+    if let Ok(cards) = crate::chat::cards::waiting(state, &loupist.id) {
+        for card in cards {
             items.push(AttentionItem {
-                kind: if conflict {
-                    AttentionKind::BriefingConflict
-                } else {
-                    AttentionKind::UnreadResults
+                kind: match card.kind {
+                    crate::chat::cards::WaitingKind::Offer => AttentionKind::Offer,
+                    crate::chat::cards::WaitingKind::Ask => AttentionKind::Ask,
                 },
                 loupist_id: loupist.id.clone(),
                 loupist_name: loupist.name.clone(),
-                chat_id: None,
-                record_id: None,
-                title: String::new(),
-                count: Some(count),
-                due_date: None,
-                at_ms: latest,
-            });
-        }
-        if let Ok(crossed) = crate::commands::assets::with_assets(state, &loupist.id, false, |tx| {
-            crate::knowledge::assets::unseen_crossings(tx, &loupist.id)
-        })
-        .inspect_err(|error| eprintln!("Could not collect crossed lines: {}", error.code))
-        {
-            for (asset_id, name, at_ms) in crossed {
-                items.push(AttentionItem {
-                    kind: AttentionKind::LineCrossed,
-                    loupist_id: loupist.id.clone(),
-                    loupist_name: loupist.name.clone(),
-                    chat_id: None,
-                    record_id: Some(asset_id),
-                    title: name,
-                    count: None,
-                    due_date: None,
-                    at_ms,
-                });
-            }
-        }
-        if let Ok(records) = crate::commands::knowledge::journal::open_checks(state, &loupist.id)
-            .inspect_err(|error| eprintln!("Could not collect Journal checks: {}", error.code))
-        {
-            for record in records {
-                let Some(check) = record.check else { continue };
-                // An undated line is read on its asset page, not reviewed on a day.
-                let Some(by_date) = check.by_date.clone() else {
-                    continue;
-                };
-                let Some(days) = days_until(today, &by_date) else {
-                    continue;
-                };
-                if days > CHECK_HORIZON_DAYS {
-                    continue;
-                }
-                let title = if check.claim.trim().is_empty() {
-                    record.judgment.clone()
-                } else {
-                    check.claim.clone()
-                };
-                items.push(AttentionItem {
-                    kind: AttentionKind::CheckDue,
-                    loupist_id: loupist.id.clone(),
-                    loupist_name: loupist.name.clone(),
-                    chat_id: None,
-                    record_id: Some(record.journal_id.clone()),
-                    title,
-                    count: None,
-                    due_date: Some(by_date.get(..10).unwrap_or(&by_date).to_owned()),
-                    at_ms: now + days * DAY_MS,
-                });
-            }
-        }
-        if let Ok(cards) = crate::chat::cards::waiting(state, &loupist.id) {
-            for card in cards {
-                items.push(AttentionItem {
-                    kind: match card.kind {
-                        crate::chat::cards::WaitingKind::Offer => AttentionKind::Offer,
-                        crate::chat::cards::WaitingKind::Ask => AttentionKind::Ask,
-                    },
-                    loupist_id: loupist.id.clone(),
-                    loupist_name: loupist.name.clone(),
-                    chat_id: Some(card.chat_id),
-                    record_id: Some(card.id),
-                    title: card.title,
-                    count: None,
-                    due_date: card.results_date,
-                    at_ms: card.at_ms,
-                });
-            }
-        }
-        for task in state
-            .store
-            .scheduled_tasks_list(&loupist.id)
-            .map_err(super::map_store)?
-        {
-            if task.kind != crate::scheduled_tasks::types::TaskKind::Custom
-                || task.status != crate::scheduled_tasks::types::TaskStatus::Active
-                || task.awaiting_confirmation
-            {
-                continue;
-            }
-            let runs = state
-                .store
-                .scheduled_task_runs(&loupist.id, &task.id)
-                .map_err(super::map_store)?;
-            let Some(kind) = watch_health(
-                task.watch.report,
-                crate::briefings::desktop::notify_for(state, &task),
-                &runs,
-                now,
-            ) else {
-                continue;
-            };
-            items.push(AttentionItem {
-                kind,
-                loupist_id: loupist.id.clone(),
-                loupist_name: loupist.name.clone(),
-                chat_id: None,
-                record_id: Some(task.id),
-                title: task.title,
+                chat_id: Some(card.chat_id),
+                record_id: Some(card.id),
+                title: card.title,
                 count: None,
-                due_date: None,
-                at_ms: task.updated_at_ms,
+                due_date: card.results_date,
+                at_ms: card.at_ms,
             });
         }
     }
-    if !refused.is_empty() {
-        // Only refusals the user has not approved since still need them.
+    for task in tasks {
+        if task.kind != crate::scheduled_tasks::types::TaskKind::Custom
+            || task.status != crate::scheduled_tasks::types::TaskStatus::Active
+            || task.awaiting_confirmation
         {
-            for (loupist_id, loupist_name, chat_id, at_ms, needs) in refused {
-                let Some(pending) = needs.iter().find(|item| {
-                    service::approval_pending_for_state(
-                        state,
-                        &loupist_id,
-                        &item.connection_id,
-                        &item.tool_name,
-                    )
-                    .unwrap_or(false)
-                }) else {
-                    continue;
-                };
-                items.push(AttentionItem {
-                    kind: AttentionKind::Approval,
-                    loupist_id,
-                    loupist_name,
-                    chat_id: Some(chat_id),
-                    record_id: None,
-                    title: format!("{} · {}", pending.connection_name, pending.tool_name),
-                    count: None,
-                    due_date: None,
-                    at_ms,
-                });
-            }
+            continue;
         }
+        let runs = match state.store.scheduled_task_runs(&loupist.id, &task.id) {
+            Ok(runs) => runs,
+            Err(StoreError::Sqlite(rusqlite::Error::QueryReturnedNoRows)) => continue,
+            Err(error) => return Err(error),
+        };
+        let Some(kind) = watch_health(
+            task.watch.report,
+            crate::briefings::desktop::notify_for(state, &task),
+            &runs,
+            now,
+        ) else {
+            continue;
+        };
+        items.push(AttentionItem {
+            kind,
+            loupist_id: loupist.id.clone(),
+            loupist_name: loupist.name.clone(),
+            chat_id: None,
+            record_id: Some(task.id),
+            title: task.title,
+            count: None,
+            due_date: None,
+            at_ms: task.updated_at_ms,
+        });
     }
-    sort_items(&mut items);
+    // Only refusals the user has not approved since still need them.
+    for (chat_id, at_ms, needs) in refused {
+        let Some(pending) = needs.iter().find(|item| {
+            service::approval_pending_for_state(
+                state,
+                &loupist.id,
+                &item.connection_id,
+                &item.tool_name,
+            )
+            .unwrap_or(false)
+        }) else {
+            continue;
+        };
+        items.push(AttentionItem {
+            kind: AttentionKind::Approval,
+            loupist_id: loupist.id.clone(),
+            loupist_name: loupist.name.clone(),
+            chat_id: Some(chat_id),
+            record_id: None,
+            title: format!("{} · {}", pending.connection_name, pending.tool_name),
+            count: None,
+            due_date: None,
+            at_ms,
+        });
+    }
     Ok(items)
 }
 
@@ -742,6 +739,50 @@ mod tests {
         let error = collect(&state).await.unwrap_err();
         assert_eq!(error.code, "internal");
         assert_eq!(error.message, "Could not access saved data.");
+    }
+
+    #[tokio::test]
+    async fn attention_can_refresh_when_a_registered_folder_has_moved() {
+        let temporary = tempfile::tempdir().unwrap();
+        let state = AppState::for_folder_test(temporary.path().join("app"));
+        let workspace = temporary.path().join("workspace");
+        crate::test_fixtures::create_folder_loupist(&state.store, "missing", &workspace);
+        std::fs::rename(&workspace, temporary.path().join("moved")).unwrap();
+        assert!(collect(&state).await.unwrap().is_empty());
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn attention_keeps_live_questions_when_another_folder_fails_private_storage() {
+        use crate::{
+            chat::questions,
+            test_fixtures::{chat_session, create_folder_loupist},
+        };
+        let temporary = tempfile::tempdir().unwrap();
+        let state = AppState::for_folder_test(temporary.path().join("app"));
+        let unavailable = temporary.path().join("unsafe");
+        create_folder_loupist(&state.store, "unsafe-folder", &unavailable);
+        let outside = temporary.path().join("outside");
+        std::fs::write(&outside, "leave untouched").unwrap();
+        std::os::unix::fs::symlink(&outside, unavailable.join(".loupist/loupist.sqlite3-wal"))
+            .unwrap();
+        assert!(matches!(
+            state.store.lock_loupist("unsafe-folder"),
+            Err(StoreError::PrivateStorage(_))
+        ));
+
+        let healthy = "healthy-folder";
+        let thread = "healthy-chat";
+        create_folder_loupist(&state.store, healthy, &temporary.path().join("healthy"));
+        state
+            .store
+            .create_chat(&chat_session(thread, healthy))
+            .unwrap();
+        let _pending = questions::register("healthy-question", healthy, Some(thread), None, 2);
+        assert!(collect(&state).await.unwrap().iter().any(|item| {
+            item.kind == AttentionKind::Question && item.chat_id.as_deref() == Some(thread)
+        }));
+        assert_eq!(std::fs::read_to_string(outside).unwrap(), "leave untouched");
     }
 
     fn item(kind: AttentionKind, at_ms: i64, due: Option<&str>) -> AttentionItem {

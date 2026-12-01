@@ -3,8 +3,11 @@
 //! stopped reply's limit (docs/runtime/chat-turns.md#deep-research-time-budget).
 use super::*;
 use crate::agent_harness::interface::InterfaceLocale;
-use crate::commands::{loupist_configuration, types::ChatDeepResearchRequest};
-use crate::domain::{ChatDeepResearch, ChatSession, DeepResearchOutcome};
+use crate::commands::{
+    loupist_configuration,
+    types::{ChatDeepResearchRequest, InteractiveChatSendRequest},
+};
+use crate::domain::{ChatDeepResearch, ChatMessage, ChatSession, DeepResearchOutcome};
 
 /// The composer's current choices; the host supplies the message itself.
 #[derive(Clone, Debug, Deserialize)]
@@ -34,7 +37,7 @@ pub async fn chat_deep_research_continue(
 pub(super) fn continue_request(
     state: &AppState,
     request: ChatDeepResearchContinueRequest,
-) -> Result<ChatSendRequest, CommandError> {
+) -> Result<InteractiveChatSendRequest, CommandError> {
     require_text(&request.loupist_id, "Loupist", 512)?;
     require_text(&request.thread_id, "Chat thread", 512)?;
     state.ensure_loupist_available(&request.loupist_id)?;
@@ -48,20 +51,20 @@ pub(super) fn continue_request(
             "chat thread does not belong to the selected Loupist",
         ));
     }
-    let (deep, as_of) = continuable_reply(&chat)?;
+    let (deep, reply) = continuable_reply(&chat)?;
     let mut language = loupist_configuration(state, &request.loupist_id)?
         .appearance
         .language;
     crate::agent_harness::interface::resolve_language(&mut language);
     let minutes = u32::try_from(deep.limit_ms / 60_000).unwrap_or(u32::MAX);
-    Ok(ChatSendRequest {
+    let turn = ChatSendRequest {
         run_id: request.run_id,
         loupist_id: request.loupist_id,
         thread_id: request.thread_id,
         prompt: continue_prompt(InterfaceLocale::from_language(&language)),
         use_memory: request.use_memory,
         update_memory: request.update_memory,
-        as_of,
+        as_of: reply.as_of.clone(),
         model_profile_id: request.model_profile_id,
         thinking_level: request.thinking_level,
         run_options: request.run_options,
@@ -70,20 +73,24 @@ pub(super) fn continue_request(
         pins: Vec::new(),
         selected_artifact: None,
         deep_research: Some(ChatDeepResearchRequest { minutes }),
+    };
+    Ok(InteractiveChatSendRequest {
+        turn,
+        replace_last_exchange: None,
+        edit_message_id: None,
+        continue_from: Some(reply.id.clone()),
     })
 }
 
 /// The session's last reply, when it is a deep research reply that did not
 /// finish, with the as-of date its request set.
-fn continuable_reply(
-    chat: &ChatSession,
-) -> Result<(ChatDeepResearch, Option<String>), CommandError> {
+fn continuable_reply(chat: &ChatSession) -> Result<(ChatDeepResearch, &ChatMessage), CommandError> {
     let reply = chat
         .messages
         .iter()
         .rfind(|message| message.role == crate::domain::ChatRole::Assistant)
         .filter(|message| !message.is_bot_post());
-    match reply.and_then(|reply| reply.deep.map(|deep| (deep, reply.as_of.clone()))) {
+    match reply.and_then(|reply| reply.deep.map(|deep| (deep, reply))) {
         Some((deep, _)) if deep.outcome == DeepResearchOutcome::Finished => {
             Err(CommandError::invalid(
                 "this deep research reply finished; there is nothing to continue",
@@ -94,6 +101,45 @@ fn continuable_reply(
             "the session's last reply is not a deep research reply",
         )),
     }
+}
+
+pub(super) fn prepare_continuation(
+    chat: &mut ChatSession,
+    source: &str,
+) -> Result<(Option<String>, Option<String>), CommandError> {
+    let (_, reply) = continuable_reply(chat)?;
+    if reply.id != source {
+        return Err(CommandError::conflict("The reply to continue has changed"));
+    }
+    let plan = active_plan(chat, reply);
+    // When a first attempt ended before a title could be published, derive it
+    // from the request before appending the procedural Continue message.
+    chat.title_unfinished_reply();
+    let title = (chat.takes_reply_title() && !chat.title.is_empty()).then(|| chat.title.clone());
+    Ok((plan, title))
+}
+
+/// Follow only typed Continue links in this transcript when a later attempt
+/// ended before it could persist progress.
+fn active_plan(chat: &ChatSession, reply: &ChatMessage) -> Option<String> {
+    let mut id = reply.id.as_str();
+    let mut previous_request = false;
+    for message in chat.messages.iter().rev() {
+        if previous_request && message.role == crate::domain::ChatRole::User && !message.steer {
+            id = message.continued_from.as_deref()?;
+            previous_request = false;
+        } else if message.id == id {
+            if let Some(path) = message
+                .progress
+                .as_ref()
+                .and_then(|progress| progress.active_plan())
+            {
+                return Some(path.to_owned());
+            }
+            previous_request = true;
+        }
+    }
+    None
 }
 
 const CONTINUE_EN: &str = "Continue this deep research from its plan file: keep the finished steps, go on from the first unfinished one, and read again what the report will cite.";
@@ -117,7 +163,7 @@ pub(super) fn continue_prompt(locale: InterfaceLocale) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::domain::{ChatMessage, ChatMessageStatus, DeepResearchTurn};
+    use crate::domain::{ChatMessageStatus, DeepResearchTurn};
 
     fn reply(deep: Option<ChatDeepResearch>) -> ChatMessage {
         ChatMessage {
@@ -296,6 +342,50 @@ mod tests {
     }
 
     #[test]
+    fn typed_continue_pins_the_investigation_title_and_inherits_a_plan_after_early_failure() {
+        use crate::chat::progress::ChatProgressProjection;
+        use crate::domain::ChatRole;
+
+        let request = crate::test_fixtures::chat_message(
+            "request",
+            ChatRole::User,
+            "$deep-research Compare freight costs",
+        );
+        let deep = DeepResearchTurn {
+            limit_ms: 900_000,
+            reached_limit: false,
+        }
+        .settle(ChatMessageStatus::Aborted);
+        let mut stopped = reply(Some(deep));
+        let path = "outputs/freight/plan.md";
+        stopped.progress = ChatProgressProjection::new(1)
+            .with_active_plan(Some(path.into()))
+            .finish(2, true);
+        let mut chat = session(vec![request, stopped]);
+        chat.title.clear();
+        let mut continued = crate::test_fixtures::chat_message(
+            "continue",
+            ChatRole::User,
+            &continue_prompt(InterfaceLocale::English),
+        );
+        continued.continued_from = Some("reply-1".into());
+        let mut early_failure = reply(Some(deep));
+        early_failure.id = "reply-2".into();
+        chat.messages.extend([continued, early_failure]);
+        assert!(prepare_continuation(&mut chat, "reply-1").is_err());
+        let (plan, title) = prepare_continuation(&mut chat, "reply-2").unwrap();
+        assert_eq!(plan.as_deref(), Some(path));
+        assert_eq!(title.as_deref(), Some("Compare freight costs"));
+        assert!(chat.title_provisional);
+        assert!(chat.apply_reply_title(title.as_deref().unwrap()));
+        assert_eq!(chat.title, "Compare freight costs");
+        assert!(!chat.title_provisional);
+        chat.title = "Renamed investigation".into();
+        assert_eq!(prepare_continuation(&mut chat, "reply-2").unwrap().1, None);
+        assert_eq!(chat.title, "Renamed investigation");
+    }
+
+    #[test]
     fn only_an_unfinished_deep_research_reply_continues_with_its_limit_and_date() {
         let stopped = DeepResearchTurn {
             limit_ms: 3_600_000,
@@ -303,9 +393,9 @@ mod tests {
         };
         for status in [ChatMessageStatus::Aborted, ChatMessageStatus::Error] {
             let chat = session(vec![reply(Some(stopped.settle(status)))]);
-            let (deep, as_of) = continuable_reply(&chat).unwrap();
+            let (deep, reply) = continuable_reply(&chat).unwrap();
             assert_eq!(deep.limit_ms, 3_600_000);
-            assert_eq!(as_of.as_deref(), Some("2024-03-29"));
+            assert_eq!(reply.as_of.as_deref(), Some("2024-03-29"));
         }
         let at_limit = session(vec![reply(Some(
             stopped.settle(ChatMessageStatus::Complete),

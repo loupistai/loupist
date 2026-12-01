@@ -4,6 +4,64 @@ import { CHART_SCHEMA } from "../../contracts/chat";
 import type { ChartDataset, ChartDocument, ChatArtifactView } from "../../types";
 import { asSession, base, centerOn, click, hasLayout, inlineChartFixture, select, selectAnswerWords, submitPrompt, until, type PreviewScenario } from "./kit";
 
+async function finishedResearchFixture(bridge: PreviewBridge, contract = false) {
+  await prepareFixture(bridge, "answer");
+  // Memory saving off leaves Keep learning visible and disabled, with the reason on its own line.
+  const scope = { kind: "project" as const, loupistId: "loupist-quality" };
+  if (!contract) {
+    const current = await bridge.configRead({ scope });
+    await bridge.configUpdate({ scope, expectedRevision: current.revision, set: { chat: { use_memory: false, update_memory: false } }, unset: [] });
+  }
+  const ko = previewKo();
+  const original = bridge.loupistSelect.bind(bridge);
+  bridge.loupistSelect = async loupistId => {
+    const workspace = await original(loupistId);
+    const thread = workspace.threads.find(thread => thread.id === "preview-chat");
+    const answer = thread?.messages.find(message => message.id === "preview-answer");
+    if (contract && thread) {
+      const question = thread.messages.find(message => message.role === "user");
+      // This represents a pre-0.1.10 saved sidebar title.
+      thread.title = "$deep-research";
+      if (question) question.content = `$deep-research\n${ko ? "한울정밀 마진 비교" : "Hanul margin comparison"}`;
+    }
+    if (answer) {
+      if (contract) answer.content = [
+        "| Filing identifier | Check | Status |",
+        "| --- | --- | --- |",
+        "| `filing_revision_consolidated_domestic_operating_margin_comparison_quarterly_verified_source_2026q3` | Margin note | Retained |",
+      ].join("\n");
+      answer.deep = { limitMs: 30 * 60_000, outcome: "finished" };
+      answer.artifact_refs = [{
+        artifact_id: "artifact-preview-deep-report",
+        revision: 1,
+        kind: "markdown",
+        title: ko ? "2026년 11월 국내 증시 — 급락과 월말 반등, 12월 확인할 신호" : "Hanul Precision: Q3 operating review and margin drivers",
+        digest: "preview-deep-report",
+      }];
+      answer.progress = {
+        startedAtMs: 1,
+        finishedAtMs: 2,
+        items: [{
+          id: "write-plan",
+          kind: "tool",
+          toolName: "write",
+          category: "files",
+          operation: "write",
+          action: "Wrote a file",
+          filePath: "outputs/hanul-review/plan.md",
+          status: "succeeded",
+          target: null,
+          href: null,
+          startedAtMs: 0,
+          finishedAtMs: 1,
+        }],
+      };
+    }
+    return workspace;
+  };
+  asSession(bridge);
+}
+
 const REVENUE_CHART = "chart-revenue-by-year";
 
 async function seedRevenueChart(bridge: PreviewBridge, chart: Pick<ChartDataset, "columns" | "rows"> & {
@@ -246,49 +304,10 @@ export const chatReadingScenarios: PreviewScenario[] = [
     return row?.querySelector(".deep-research-blocked") && row.querySelector("[data-deep-research-plan]") ? row : null;
   }, async () => {
     await centerOn('[data-deep-research-after]', "center")();
-  }), setup: async (bridge) => {
-    await prepareFixture(bridge, "answer");
-    // Memory saving off leaves Keep learning visible and disabled, with the reason on its own line.
-    const scope = { kind: "project" as const, loupistId: "loupist-quality" };
-    const current = await bridge.configRead({ scope });
-    await bridge.configUpdate({ scope, expectedRevision: current.revision, set: { chat: { use_memory: false, update_memory: false } }, unset: [] });
-    const ko = previewKo();
-    const original = bridge.loupistSelect.bind(bridge);
-    bridge.loupistSelect = async loupistId => {
-      const workspace = await original(loupistId);
-      const answer = workspace.threads.find(thread => thread.id === "preview-chat")?.messages.find(message => message.id === "preview-answer");
-      if (answer) {
-        answer.deep = { limitMs: 30 * 60_000, outcome: "finished" };
-        answer.artifact_refs = [{
-          artifact_id: "artifact-preview-deep-report",
-          revision: 1,
-          kind: "markdown",
-          title: ko ? "2026년 11월 국내 증시 — 급락과 월말 반등, 12월 확인할 신호" : "Hanul Precision: Q3 operating review and margin drivers",
-          digest: "preview-deep-report",
-        }];
-        answer.progress = {
-          startedAtMs: 1,
-          finishedAtMs: 2,
-          items: [{
-            id: "write-plan",
-            kind: "tool",
-            toolName: "write",
-            category: "files",
-            operation: "write",
-            action: "Wrote a file",
-            filePath: "outputs/hanul-review/plan.md",
-            status: "succeeded",
-            target: null,
-            href: null,
-            startedAtMs: 0,
-            finishedAtMs: 1,
-          }],
-        };
-      }
-      return workspace;
-    };
-    asSession(bridge);
-  } },
+  }), setup: finishedResearchFixture },
+  { ...base("research-finished-table", "Finished research, a restored session title and a wrapped filing identifier",
+    () => select('[data-deep-research-after][data-outcome="finished"] [data-deep-research-plan]'),
+    centerOn("[data-deep-research-after]", "center")), setup: bridge => finishedResearchFixture(bridge, true) },
   { ...base("chat-chart-inline", "A finished chart sits in the answer", () => {
     const card = select('.chat-artifact-block[data-state="ready"]');
     const chart = card?.querySelector(".artifact-chart-shell");

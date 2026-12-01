@@ -11,12 +11,15 @@ Continue with ChatGPT first, then Continue with SuperGrok. Other ways to connect
 scrolls inside the step and offers Anthropic (Claude requires an API key), OpenAI,
 Gemini, xAI, Upstage Solar and OpenRouter keys, a model on this Mac and a custom
 endpoint. Sign-in shows Open again and Cancel (also Escape), plus Copy the sign-in
-link if the browser could not open. When Pi awaits manual entry, "Browser didn't
+link if opening or reopening the browser fails. A failed reopen returns the
+host-validated URL from the active sign-in. When Pi awaits manual entry, "Browser didn't
 come back?" offers a paste field after 20 s, immediately if opening failed.
 Rust validates it (`providers/support.rs`): ChatGPT accepts only
 `http://127.0.0.1:1455/auth/callback` with one `code` and `state`; the debug Codex
 client accepts its localhost callback or `code#state`. SuperGrok shows a device
-code. Typed failures offer Retry or Use an API key for an ineligible plan.
+code. The device-code event carries `browser_opened` and the validated
+`verification_uri` so the renderer can offer the link if the browser did
+not open. Typed failures offer Retry or Use an API key for an ineligible plan.
 
 Create shows My portfolio preselected in the template grid (`LoupistTemplateFields`)
 and Continue. Custom also asks for Focus. Crypto, Macro and Commodities offer follow

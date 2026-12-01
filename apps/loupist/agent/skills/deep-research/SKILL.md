@@ -34,8 +34,9 @@ in it: a plan that cannot finish ends as notes without a report. The host says
 once when the limit is reached. From that note on, open no new question:
 record in `plan.md` where each step stands and what it found, then publish
 the report with what is established and say in it what is not. A run the user
-continues starts from the plan file: its finished steps stand, and the work
-goes on from the first step that is not finished.
+continues starts from the plan file: read `deep_research_continue.active_plan_path`
+when the host supplies it. Its finished steps stand, and the work goes on
+from the first step that is not finished.
 
 ## Evidence
 

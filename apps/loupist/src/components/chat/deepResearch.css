@@ -1,35 +1,77 @@
-/* Deep research: the composer chip, the running header and the after-turn row. */
+/* Deep research: the composer toolbar split pill, the running header and the after-turn row. */
 .composer-deep-item-copy { display: grid; gap: calc(var(--gg-space-1) / 2); min-width: 0; }
 .composer-deep-item-copy small { color: var(--gg-color-text-secondary); font-size: var(--gg-text-caption); white-space: normal; }
 
-.composer-deep-toggle-item { display: inline-flex; }
-.composer-deep-toggle {
-  display: inline-flex; align-items: center; gap: var(--gg-space-1);
-  height: var(--gg-space-6); padding: 0 var(--gg-space-2);
-  border: 1px solid var(--gg-color-border-subtle); border-radius: var(--gg-radius-full);
-  background: transparent; color: var(--gg-color-text-secondary);
-  font-size: var(--gg-text-meta); font-weight: var(--gg-weight-regular); cursor: pointer;
+/* Deep research ON: iris-accented split pill in the 32px slot; gap: 3px keeps 28px ::after hit areas disjoint. */
+.composer-chip.composer-deep-chip {
+  flex: 0 1 auto;
+  width: auto;
+  max-width: 100%;
+  min-width: 0;
+  gap: 3px;
+  height: var(--gg-size-control-md);
+  padding: 0 4px 0 10px;
+  border: 1px solid var(--gg-color-accent-line);
+  border-radius: var(--gg-radius-full);
+  background: var(--gg-color-accent-soft);
+  color: var(--gg-color-accent-ink);
 }
-.composer-deep-toggle > svg { inline-size: var(--gg-space-3); block-size: var(--gg-space-3); flex: none; }
-.composer-deep-toggle:hover:not(:disabled) { color: var(--gg-color-text-primary); background: var(--gg-color-bg-hover); border-color: var(--gg-color-border-default); }
-.composer-deep-toggle:disabled { opacity: 0.48; cursor: not-allowed; }
-
-/* `.composer-chip button` is the 18px remove control. This label opens the time-limit menu, so it
-   keeps its own size: one line, the localized name ellipsizes, and the duration stays visible. */
-.composer-deep-chip { flex: 0 1 auto; width: max-content; max-width: 100%; min-width: 0; }
 .composer-deep-chip .composer-deep-label {
-  display: inline-flex; align-items: center; justify-content: flex-start; gap: var(--gg-space-1);
-  flex: 1 1 auto; width: auto; height: auto; min-width: 0; max-width: 100%;
-  border: 0; border-radius: 0; background: transparent; padding: 0; color: inherit; font: inherit; cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-start;
+  gap: var(--gg-space-1);
+  flex: 1 1 auto;
+  width: auto;
+  height: 100%;
+  min-width: 0;
+  max-width: 100%;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  padding: 0;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
 }
-.composer-deep-chip .composer-deep-label:hover { background: transparent; color: var(--gg-color-text-primary); }
-.composer-deep-chip .composer-deep-label svg { flex: none; }
-.composer-deep-chip .composer-deep-label svg:last-child { inline-size: var(--gg-space-3); block-size: var(--gg-space-3); opacity: 0.7; }
+.composer-deep-chip .composer-deep-label:hover { background: transparent; color: var(--gg-color-accent-ink); }
+.composer-deep-chip .composer-deep-label svg { flex: none; inline-size: 14px; block-size: 14px; }
+.composer-deep-chip .composer-deep-label svg:last-child { inline-size: 12px; block-size: 12px; opacity: 0.7; }
 /* Two-span flex truncation: the localized name ellipsizes while the duration never wraps or clips. */
 .composer-deep-copy { display: inline-flex; align-items: center; flex: 1 1 auto; min-width: 0; }
 .composer-deep-name { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .composer-deep-duration { flex: none; white-space: pre; }
-.composer-deep-chip > button[data-deep-research-remove] { flex: none; }
+.composer-deep-duration-short { display: none; flex: none; white-space: pre; }
+.composer-deep-chip > button[data-deep-research-remove] {
+  flex: 0 0 auto;
+  width: 22px;
+  height: 22px;
+  color: var(--gg-color-accent-ink);
+}
+.composer-deep-chip > button[data-deep-research-remove]:hover {
+  color: var(--gg-color-accent-ink);
+  background: color-mix(in srgb, var(--gg-color-accent-ink) 14%, transparent);
+}
+
+/* Progressive compression ladder on `.composer-shell` (`container: composer / inline-size`). */
+/* token-exception: breakpoint; vars unsupported in query conditions */
+@container composer (max-width: 480px) {
+  .composer .composer-model-menu > .composer-thinking-level { display: none; }
+  .composer .composer-model-menu { max-width: 112px; }
+  .composer-deep-chip .composer-deep-duration { display: none; }
+  .composer-deep-chip .composer-deep-duration-short { display: inline; }
+  .composer-deep-chip .composer-deep-duration-short::before { content: " · "; }
+
+  .composer-footer:has(.composer-queue-action) .composer-deep-chip { padding: 0 3px 0 8px; }
+  .composer-footer:has(.composer-queue-action) .composer-deep-chip .composer-deep-name { display: none; }
+  .composer-footer:has(.composer-queue-action) .composer-deep-chip .composer-deep-duration-short::before { content: ""; }
+  .composer-footer:has(.composer-queue-action) .composer-model-menu { max-width: 112px; padding-inline: 6px; }
+}
+
+/* token-exception: breakpoint; vars unsupported in query conditions */
+@container composer (max-width: 376px) {
+  .composer-footer:has(.composer-queue-action) .composer-model-menu { max-width: 84px; padding-inline: 6px; }
+}
 
 .deep-research-header { display: grid; gap: var(--gg-space-1); padding: var(--gg-space-2) var(--gg-space-3); border-block-end: 1px solid var(--gg-color-border-subtle); }
 .deep-research-header-row { display: flex; align-items: center; gap: var(--gg-space-2); min-width: 0; }

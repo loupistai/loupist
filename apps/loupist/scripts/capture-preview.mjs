@@ -15,6 +15,10 @@ import { collectRunningCssMotion, reducedMotionViolations } from "./capture-moti
 import { markdownIsRendered } from "./capture-readiness.mjs";
 import { buildReleaseRenderer, describeViolations, serveReleaseRenderer } from "../e2e/release-renderer.mjs";
 
+import { chromiumContract, renderedScenarios } from "./rendered-contracts.mjs";
+import { commissionRenderedProbes } from "./commission-rendered-probes.mjs";
+import { inspectRendered } from "../e2e/rendered-invariants.mjs";
+
 // Reduced-motion guards use none/0ms/0.01ms. A 1ms total permits rounding of
 // near-zero effects, but rejects visible motion and repeated near-zero effects.
 const reducedMotionPolicy = { maxDurationMs: 1, allowlist: [] };
@@ -27,6 +31,8 @@ const stamp = new Date().toISOString().replace(/[-:]/g, "").replace("T", "-").sl
 const args = process.argv.slice(2);
 const layout = args[0] === "--chat-layout";
 if (layout) args.shift();
+const contractsOnly = args.includes("--rendered-contracts");
+if (contractsOnly) args.splice(args.indexOf("--rendered-contracts"), 1);
 // The built pages under the shipped Content-Security-Policy; every cell fails on a violation.
 const underReleasePolicy = args.includes("--release-policy");
 if (underReleasePolicy) args.splice(args.indexOf("--release-policy"), 1);
@@ -38,7 +44,7 @@ const options = layout ? {
 } : {};
 for (let i = 0; i < args.length; i += 2) {
   if (!["--out", "--scenarios", "--themes", "--sizes", "--locales", "--browser-scenarios"].includes(args[i]) || !args[i + 1] || args[i + 1].startsWith("--")) {
-    throw new Error("Usage: capture-preview.mjs [--chat-layout] [--browser-scenarios 1..15] [--locales en,ko,en-XA] [--out <dir>] [--scenarios a,b] [--themes light,dark] [--sizes 700x560,1280x820,1680x1050]");
+    throw new Error("Usage: capture-preview.mjs [--chat-layout] [--rendered-contracts] [--browser-scenarios 1..15] [--locales en,ko,en-XA] [--out <dir>] [--scenarios a,b] [--themes light,dark] [--sizes 700x560,1280x820,1680x1050]");
   }
   options[args[i].slice(2)] = args[i + 1];
 }
@@ -107,9 +113,15 @@ try {
   // An undefined clock makes every pre-freeze `Date.now()` NaN, so a fixture
   // built at module load throws and no scenario ever becomes ready.
   if (!Number.isFinite(FIXTURE_TIME)) throw new Error("src/preview/fixtures.ts must export a finite FIXTURE_TIME");
-  const ids = options.scenarios ? [...new Set(options.scenarios.split(","))] : registry.map((scenario) => scenario.id);
-  for (const id of ids) if (!registry.some((scenario) => scenario.id === id)) throw new Error(`Unknown scenario: ${id}`);
-  console.log(`Capturing ${ids.length} scenarios × ${themes.length} themes × ${sizes.length} sizes × ${locales.length} locales (${ids.length * themes.length * sizes.length * locales.length} cells); reduced-motion limit ${reducedMotionPolicy.maxDurationMs}ms`);
+  const captures = options.scenarios ? [...new Set(options.scenarios.split(","))] : registry.map((scenario) => scenario.id);
+  const regular = contractsOnly ? [] : captures.map(id => ({ id, themes, sizes, locales, chatLayout: layout }));
+  const contracts = contractsOnly || layout ? [...renderedScenarios].map(([id, contract]) => ({
+    id, contract, themes: ["light", "dark"], sizes: ["700x560", "1280x820"], locales: ["en", "ko"],
+  })) : [];
+  const groups = [...regular, ...contracts];
+  for (const { id } of groups) if (!registry.some((scenario) => scenario.id === id)) throw new Error(`Unknown scenario: ${id}`);
+  const countCells = entries => entries.reduce((count, group) => count + group.themes.length * group.sizes.length * group.locales.length, 0);
+  console.log(`Capturing ${countCells(regular)} preview cells and checking ${countCells(contracts)} rendered contract cells`);
   const address = server.httpServer.address();
   let origin = `http://127.0.0.1:${address.port}`;
   if (underReleasePolicy) {
@@ -121,7 +133,9 @@ try {
   }
   // A long-lived page can stop answering CDP after many navigations. Bound its
   // lifetime to a bounded number of scenarios (one by default).
-  for (const [scenarioIndex, scenario] of ids.entries()) {
+  let commissioned = false;
+  for (const [scenarioIndex, group] of groups.entries()) {
+    const { id: scenario, contract, chatLayout, themes, sizes, locales } = group;
     if (interrupted) throw new Error("Capture interrupted");
     const freshBrowser = !browser;
     browser ??= await openChrome();
@@ -153,15 +167,23 @@ try {
     await page("Network.enable");
     await page("Network.setCacheDisabled", { cacheDisabled: true });
     await page("Network.setBlockedURLs", { urls: ["https://*", "http://*.example/*"] });
+    if (contract && !commissioned) {
+      await page("Page.navigate", { url: "about:blank" });
+      manifest.probeCommissioningChecks = await evaluate(`(${commissionRenderedProbes.toString()})(${inspectRendered.toString()})`);
+      console.log(`Commissioned ${manifest.probeCommissioningChecks} rendered checks`);
+      commissioned = true;
+    }
     for (const theme of themes) for (const size of sizes) for (const locale of locales) {
       if (interrupted) throw new Error("Capture interrupted");
       const cellStarted = performance.now();
-      const file = `${scenario}__${theme}__${size}${options.locales ? `__${locale}` : ""}.png`;
+      const file = `${scenario}__${theme}__${size}${(contract || options.locales) ? `__${locale}` : ""}.png`;
       const cell = { scenario, theme, size, locale, file, selection: null, reducedMotion: null, status: "error", error: null, capturedAt: null, captureMs: 0, attempts: 0 };
+      if (contract) cell.probes = [];
       // A cell that times out under machine load gets one more attempt from a fresh navigation.
       for (let attempt = 1; attempt <= 2 && cell.status !== "ok"; attempt += 1) {
         cell.attempts = attempt;
         cell.reducedMotion = null;
+        let inspecting = false;
         try {
           const [width, height] = size.split("x").map(Number);
           await page("Emulation.setDeviceMetricsOverride", { width, height, deviceScaleFactor: 2, mobile: false });
@@ -174,15 +196,18 @@ try {
           await page("Storage.clearDataForOrigin", { origin, storageTypes: "local_storage,session_storage,indexeddb" });
           const navigation = await page("Page.navigate", { url });
           if (navigation.errorText) throw new Error(navigation.errorText);
-          const deadline = performance.now() + 30000;
-          let ready = false;
-          while (performance.now() < deadline) {
-            const state = await evaluate(`location.href === ${JSON.stringify(url)} ? ({ ready: document.documentElement?.dataset.previewReady, error: document.documentElement?.dataset.previewError }) : ({})`);
-            if (state.ready === "error") throw new Error(state.error || "Preview initialization failed");
-            if (state.ready === "true") { ready = true; break; }
-            await sleep(50);
-          }
-          if (!ready) throw new Error("previewReady did not become true within 30 seconds");
+          const waitReady = async (expectedUrl = url) => {
+            const deadline = performance.now() + 30000;
+            let ready = false;
+            while (performance.now() < deadline) {
+              const state = await evaluate(`location.href === ${JSON.stringify(expectedUrl)} ? ({ ready: document.documentElement?.dataset.previewReady, error: document.documentElement?.dataset.previewError }) : ({})`);
+              if (state.ready === "error") throw new Error(state.error || "Preview initialization failed");
+              if (state.ready === "true") { ready = true; break; }
+              await sleep(50);
+            }
+            if (!ready) throw new Error("previewReady did not become true within 30 seconds");
+          };
+          await waitReady();
           // Fonts can be requested by a lazy chunk after previewReady. Observe DOM and
           // actual canvas pixels; a frozen force layout alone does not prove it painted.
           await evaluate(`(async () => {
@@ -207,6 +232,7 @@ try {
           await evaluate("window.__captureObserver.disconnect()");
           if (!settled) throw new Error("Preview did not settle: Markdown, fonts, lazy requests, DOM or map canvas still changing");
           await evaluate("document.fonts.ready.then(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))))");
+          inspecting = true;
           if (registry.find(item => item.id === scenario).selection) {
             const selection = await evaluate(`(() => {
               const selected = document.getSelection();
@@ -225,17 +251,28 @@ try {
           cell.reducedMotion = { ...motion, violations };
           if (!motion.reducedMotion) throw new Error("Reduced-motion media emulation is not active");
           if (violations.length) throw new Error(`Reduced-motion violation (max ${reducedMotionPolicy.maxDurationMs}ms total): ${violations.map(item => `${item.target}: ${item.animationName ?? item.transitionProperty} (${item.type}, ${item.durationMs}ms × ${item.iterations})`).join("; ")}`);
-          const screenshot = await page("Page.captureScreenshot", { format: "png", captureBeyondViewport: false });
-          await writeFile(join(out, file), Buffer.from(screenshot.data, "base64"));
-          if (media !== "print") {
-            cell.shell = await evaluate(`(${measureShellLayout.toString()})()`);
-            assertShellLayout(cell.shell, { label: file });
-            cell.readers = await evaluate(`(${measureReaderLayout.toString()})()`);
-            assertReaderLayout(cell.readers, { label: file });
-            cell.maps = await evaluate(`(${measureMapOverlays.toString()})()`);
-            assertMapOverlays(cell.maps, { label: file });
+          if (contract) {
+            const reload = async () => {
+              // Keep storage while requiring readiness from a fresh document.
+              const refreshed = `${url}&refresh=1`;
+              const navigation = await page("Page.navigate", { url: refreshed });
+              if (navigation.errorText) throw new Error(navigation.errorText);
+              await waitReady(refreshed);
+            };
+            await contract(chromiumContract({ evaluate, page, cell, reload }));
+          } else {
+            const screenshot = await page("Page.captureScreenshot", { format: "png", captureBeyondViewport: false });
+            await writeFile(join(out, file), Buffer.from(screenshot.data, "base64"));
+            if (media !== "print") {
+              cell.shell = await evaluate(`(${measureShellLayout.toString()})()`);
+              assertShellLayout(cell.shell, { label: file });
+              cell.readers = await evaluate(`(${measureReaderLayout.toString()})()`);
+              assertReaderLayout(cell.readers, { label: file });
+              cell.maps = await evaluate(`(${measureMapOverlays.toString()})()`);
+              assertMapOverlays(cell.maps, { label: file });
+            }
+            if (chatLayout) checkChatCell(cell, await evaluate(`(${measureChatLayout.toString()})()`), width, height);
           }
-          if (layout) checkChatCell(cell, await evaluate(`(${measureChatLayout.toString()})()`), width, height);
           if (underReleasePolicy) {
             cell.policyViolations = await evaluate(`(() => { try { return JSON.parse(sessionStorage.getItem("loupist.cspViolations") || "[]"); } catch { return []; } })()`);
             if (cell.policyViolations.length) throw new Error(`Content-Security-Policy: ${describeViolations(cell.policyViolations).join("; ")}`);
@@ -245,24 +282,35 @@ try {
           cell.capturedAt = new Date().toISOString();
         } catch (error) {
           cell.error = error.message;
-          // A policy failure is deterministic; only readiness/load errors retry.
-          if (cell.shell || cell.layout || cell.policyViolations?.length || cell.reducedMotion?.violations.length || cell.reducedMotion?.reducedMotion === false) break;
+          // Keep the first settled failure before any navigation or cleanup.
+          if (inspecting) break;
         }
       }
       cell.captureMs = Math.round(performance.now() - cellStarted);
+      if (contract && cell.status !== "ok") {
+        try {
+          const screenshot = await page("Page.captureScreenshot", { format: "png", captureBeyondViewport: false });
+          await writeFile(join(out, file), Buffer.from(screenshot.data, "base64"));
+        } catch (error) {
+          cell.screenshotError = error.message;
+        }
+        await writeFile(join(out, file.replace(/\.png$/, ".json")), JSON.stringify(cell, null, 2) + "\n");
+      }
       manifest.cells.push(cell);
       console.log(`${cell.status === "ok" ? "OK" : "ERROR"} ${file}${cell.layout ? ` ${JSON.stringify(cell.layout)}` : ""}${cell.error ? `: ${cell.error}` : ""}`);
     }
     stopNetworkListener();
-    if ((scenarioIndex + 1) % browserScenarios === 0 || scenarioIndex === ids.length - 1) {
+    if (contract || scenarioIndex === groups.length - 1 ||
+        (!contract && ((scenarioIndex + 1) % browserScenarios === 0 || groups[scenarioIndex + 1]?.contract))) {
       await browser.close();
       browser = null;
     }
   }
   manifest.totalCaptureMs = Math.round(performance.now() - started);
   await writeFile(join(out, "manifest.json"), JSON.stringify(manifest, null, 2) + "\n");
-  const sections = ids.map((id) => `<section><h2>${html(registry.find((s) => s.id === id).title)} <small>${html(id)}</small></h2><table><thead><tr><th>Theme</th>${sizes.map((size) => `<th>${html(size)}</th>`).join("")}</tr></thead><tbody>${themes.flatMap((theme) => locales.map((locale) => `<tr><th>${theme} · ${locale}</th>${sizes.map((size) => {
-    const cell = manifest.cells.find((cell) => cell.scenario === id && cell.theme === theme && cell.size === size && cell.locale === locale);
+  const sections = groups.map(({ id, themes, sizes, locales, contract }) => `<section><h2>${html(registry.find((s) => s.id === id).title)} <small>${html(id)}</small></h2><table><thead><tr><th>Theme</th>${sizes.map((size) => `<th>${html(size)}</th>`).join("")}</tr></thead><tbody>${themes.flatMap((theme) => locales.map((locale) => `<tr><th>${theme} · ${locale}</th>${sizes.map((size) => {
+    const cell = manifest.cells.find((cell) => Boolean(cell.probes) === Boolean(contract) && cell.scenario === id && cell.theme === theme && cell.size === size && cell.locale === locale);
+    if (contract) return `<td>${cell.error ? `<p class="error">${html(cell.error)}</p><a href="${html(cell.file)}">Failure capture</a>` : "OK"} · ${cell.captureMs} ms</td>`;
     return `<td>${cell.status === "ok" ? `<a href="${html(cell.file)}"><img src="${html(cell.file)}" loading="lazy" alt="${html(`${id}, ${theme}, ${size}`)}" width="360"></a>` : `<p class="error">${html(cell.error)}</p>`}<p>${html(`${theme} · ${size} · ${cell.captureMs} ms`)}</p></td>`;
   }).join("")}</tr>`)).join("")}</tbody></table></section>`).join("\n");
   await writeFile(join(out, "index.html"), `<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>Loupist preview matrix</title><style>body{font:14px system-ui;margin:24px;background:#f4f4f5;color:#18181b}section{margin:32px 0;overflow:auto}table{border-collapse:collapse}td,th{padding:10px;text-align:left;vertical-align:top}img{display:block;width:360px;height:auto;border:1px solid #bbb}small{font-weight:normal;color:#666}.error{color:#b91c1c;width:360px}</style><h1>Loupist design preview</h1><p>Mock bridge design aid · ${html(manifest.gitHead ?? "No commits yet")}${manifest.dirty ? " · dirty checkout" : ""} · ${(manifest.totalCaptureMs / 1000).toFixed(1)} seconds</p>${sections}</html>`);

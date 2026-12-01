@@ -41,6 +41,13 @@ answer does, through the same `TurnProvider`, so each opens where it opens in th
 answer. A card stored before this, or one whose explanation did not finish, carries
 none and shows the explanation without citations.
 
+The trigger delivery records the reading, occurrence time and explanation
+state. A no-explanation occurrence targets its check, and a real explanation
+targets its run, including one that failed. For older stored cards the host
+identifies the synthetic run ID from the card's own message ID when projecting
+the delivery. The host provides reason codes for status text and stores
+only the model's summary or explanation in the body, which can be empty.
+
 The scheduler runs briefings and custom tasks. An alert is a custom task whose prompt states the condition and evidence to check. A successful check that finds nothing to report can call `schedule_quiet` to keep its run in history without a Bot post or inbox entry; the task's Runs list marks it "Nothing to report" (보고할 내용 없음) beside its time, with its summary, and never as unread.
 
 Schedule lists each task’s runs, newest first. Bot posts a dated copy of each delivered result. Open on the post leads to the same run reader as Schedule. The Schedule row counts unread results for the selected Loupist. While a run is in progress, including one started with Run now, a spinner takes the count’s place. The row’s tooltip and accessible name give the task title or the number of concurrent runs. In the collapsed sidebar, the spinner appears at 8 px in the icon’s corner. The latest unread count returns when the last run ends. Seeing a Bot delivery or its run reader for one second marks it read. Quiet successful runs never count.

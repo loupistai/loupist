@@ -51,22 +51,33 @@ it("recovers World building and refreshes an uncertain Chat update without retry
   vi.spyOn(bridge, "knowledgeGraphSettingsGet").mockImplementation(async () => recovered ? settings : { ...settings, readiness: { status: "reconciliation_required" } });
   const recover = vi.spyOn(bridge, "knowledgeGraphRecover").mockImplementation(async () => { recovered = true; return settings; });
   const chatSend = vi.spyOn(bridge, "chatSend");
+  const openSavedSource = async () => {
+    const summary = screen.queryByRole("button", { name: "Memory · 1 learned", expanded: false });
+    if (summary) await user.click(summary);
+    await user.click(await screen.findByRole("button", { name: "Saved 1 source" }));
+  };
   await openApp(bridge);
-  await user.click(await screen.findByRole("button", { name: "Saved 1 source" }));
-  expect(await screen.findByText(/World: outcome uncertain/)).toBeVisible();
+  await openSavedSource();
+  expect(await screen.findByText(/Needs World recovery in Settings/)).toBeVisible();
   await openWorldProcessing(user);
   await user.click(screen.getByRole("button", { name: "Recover World building" }));
   await screen.findByText(/World building recovered/);
   await user.click(await mainTab(/Chat/));
-  await user.click(await screen.findByRole("button", { name: "Saved 1 source" }));
-  expect(await screen.findByText("Source saved · World building was interrupted")).toBeVisible();
+  await openSavedSource();
+  expect(await screen.findByText("Source saved · Reading into World was interrupted")).toBeVisible();
   expect(recover).toHaveBeenCalledExactlyOnceWith({ loupistId: "loupist-quality" });
   expect(chatSend).not.toHaveBeenCalled();
 });
 
 it("opens a source's processing settings and returns to the same filtered reader", async () => {
   const user = userEvent.setup();
-  await openApp();
+  const bridge = new MockLoupistBridge({ delay_ms: 0 });
+  const originalRead = bridge.knowledgeSourceRead.bind(bridge);
+  vi.spyOn(bridge, "knowledgeSourceRead").mockImplementation(async (request) => ({
+    ...await originalRead(request),
+    processing: { jobId: "job-rfc", status: "paused", error: null },
+  }));
+  await openApp(bridge);
   await user.click(await mainTab(/World/));
   await user.click(await screen.findByRole("button", { name: "Library" }));
   await user.click(await screen.findByRole("tab", { name: "Sources" }));

@@ -43,7 +43,7 @@ pub(crate) struct TriggerEffect {
     pub post_card: bool,
     pub start_run: bool,
     /// Why a met check did not start the agent. The card still carries the reading.
-    pub no_run_reason: Option<&'static str>,
+    pub no_run_reason: Option<crate::domain::TriggerDeliveryReason>,
     pub stop_evaluating: bool,
 }
 
@@ -657,9 +657,9 @@ pub(crate) fn apply_output(
     let post_card = outcome == TriggerOutcome::Met;
     let no_run_reason = if outcome == TriggerOutcome::Met && !start {
         Some(if ceiling {
-            "Today's limit for this check has been reached, so there is no explanation."
+            crate::domain::TriggerDeliveryReason::DailyCap
         } else {
-            "The check stopped after repeated errors, so there is no explanation."
+            crate::domain::TriggerDeliveryReason::CheckStopped
         })
     } else {
         None
@@ -1292,7 +1292,10 @@ mod tests {
         check.counters.agent_runs_today = 3;
         let effect = apply_output(&mut check, 3_000, 3_000, met("again"), 0);
         assert!(effect.post_card && !effect.start_run);
-        assert!(effect.no_run_reason.unwrap().contains("limit"));
+        assert_eq!(
+            effect.no_run_reason,
+            Some(crate::domain::TriggerDeliveryReason::DailyCap)
+        );
         let effect = apply_output(&mut check, 4_000, 4_000, met("loupist"), 6);
         assert!(!effect.start_run);
     }

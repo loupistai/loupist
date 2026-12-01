@@ -84,6 +84,47 @@ pub struct AssetIdRequest {
 }
 
 #[derive(Debug, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct AssetUnfollowRequest {
+    pub loupist_id: String,
+    pub asset_id: String,
+    #[serde(default)]
+    #[cfg_attr(test, ts(optional))]
+    pub pause: Option<TrackDailyPause>,
+}
+
+#[derive(Debug, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct TrackDailyPause {
+    pub task_id: String,
+    pub expected_revision: u64,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[serde(rename_all = "snake_case")]
+pub enum AssetUnfollowIssue {
+    NotFollowed,
+    TaskChanged,
+    NotTrackDaily,
+    PauseFailed,
+    UnfollowFailed,
+}
+
+#[derive(Debug, PartialEq, Eq, serde::Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[serde(rename_all = "camelCase")]
+pub struct AssetUnfollowOutcome {
+    pub unfollowed: bool,
+    pub task_paused: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
+    pub issue: Option<AssetUnfollowIssue>,
+}
+
+#[derive(Debug, Deserialize)]
 #[cfg_attr(test, derive(ts_rs::TS), ts(optional_fields = nullable))]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct AssetOpenRequest {

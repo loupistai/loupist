@@ -17,7 +17,7 @@ export type WorkspaceUiTab =
   /** The Evidence tab's current saved-Memory reader. Citations are never persisted. */
   | { id: string; kind: "memory"; title: string; record_id: string; location: Omit<KnowledgeLocation, "view"> }
   /** The Work tab; an open item carries the chat that made it. */
-  | { id: string; kind: "work"; artifact?: Omit<ChatArtifactRef, "selected_range">; artifact_thread_id?: string }
+  | { id: string; kind: "work"; selection?: Wire.WorkspaceWorkSelection; artifact?: Omit<ChatArtifactRef, "selected_range">; artifact_thread_id?: string }
   | { id: string; kind: "browser"; title: string; url: string };
 
 export type WorkspaceUiState = {

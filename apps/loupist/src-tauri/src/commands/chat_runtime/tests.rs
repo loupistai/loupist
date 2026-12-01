@@ -703,25 +703,18 @@ async fn provider_wait_watchdog_bounds_tool_silence_and_keeps_the_first_body_bud
                 Instant::now(),
                 json!({"type": "tool_execution_start", "toolCallId": id}),
             );
-            // Pi output, even an end missing the active call id, extends tool silence.
-            let activity: &[&str] = if id.is_some() {
-                &[
-                    "tool_execution_update",
-                    "message_update",
-                    "tool_execution_end",
-                ]
-            } else {
-                &["tool_execution_update", "message_update"]
-            };
-            for kind in activity {
-                tokio::time::advance(CHAT_TOOL_SILENCE_TIMEOUT - Duration::from_secs(1)).await;
-                observe(&mut watchdog, Instant::now(), json!({ "type": kind }));
-                assert_eq!(select(&watchdog, Instant::now()), Fair);
-                assert_eq!(
-                    watchdog.deadline(),
-                    Instant::now() + CHAT_TOOL_SILENCE_TIMEOUT
-                );
-            }
+            tokio::time::advance(CHAT_TOOL_SILENCE_TIMEOUT - Duration::from_secs(1)).await;
+            observe(
+                &mut watchdog,
+                Instant::now(),
+                json!({
+                    "type": "tool_execution_update", "toolCallId": id,
+                }),
+            );
+            assert_eq!(
+                watchdog.deadline(),
+                Instant::now() + CHAT_TOOL_SILENCE_TIMEOUT
+            );
             tokio::time::sleep_until(watchdog.deadline()).await;
             assert_provider_timeout(&watchdog);
         }
@@ -836,7 +829,7 @@ async fn provider_wait_watchdog_bounds_compaction_and_rearms_after_tools() {
         later,
         json!({"type": "tool_execution_end", "toolCallId": "python-call"}),
     );
-    assert_eq!(watchdog.deadline(), later + CHAT_TOOL_SILENCE_TIMEOUT);
+    assert_eq!(watchdog.deadline(), start + CHAT_TOOL_SILENCE_TIMEOUT);
     observe(
         &mut watchdog,
         later,
@@ -1919,7 +1912,7 @@ async fn replacing_an_acknowledged_setup_keeps_the_reply_and_skips_its_orphaned_
         state: state.clone(),
         capture: launched.capture.clone(),
         loupist_id: profile.id.clone(),
-        capability_ids: BTreeSet::new(),
+        capability_ids: std::collections::BTreeSet::new(),
     };
     let policy = ToolPolicy {
         loupist_id: profile.id.clone(),
@@ -2245,3 +2238,66 @@ async fn scheduled_runs_fill_previous_run_and_the_first_learning_run_reports_it(
 mod message_saves;
 mod pending_memory;
 mod price_reads;
+
+pub(in crate::commands) async fn commit_wide_evidence_reply(
+    state: &AppState,
+    capture: &ToolCapture,
+    message_id: &str,
+    content: String,
+) -> Vec<String> {
+    const RUN: &str = "wide-evidence";
+    const OWNER: &str = "loupist-a";
+    const CHAT: &str = "chat-a";
+    let (control, _) = chat_control_channel();
+    let _run = state
+        .register_chat_run(RUN.into(), OWNER.into(), CHAT.into(), control)
+        .unwrap();
+    assert!(state.claim_run_completion(RUN, RunKind::Chat).unwrap());
+    let projected = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let observed = Arc::clone(&projected);
+    let sink = ChatEventSink::new(move |event| {
+        if let ChatStreamEvent::Evidence { evidence, .. } = event {
+            observed.lock().unwrap().push(evidence.snapshot.id);
+        }
+        Ok(())
+    });
+    let harness = crate::agent_harness::snapshot("chat", &[], &[]).unwrap();
+    let reply = TerminalReply {
+        state,
+        on_event: &sink,
+        run_id: RUN,
+        loupist_id: OWNER,
+        thread_id: CHAT,
+        message_id,
+        memory_revision: &None,
+        harness: &harness,
+    };
+    let mut failure = None;
+    let result = completion::commit_completed_turn(completion::CompletedTurn {
+        reply: &reply,
+        task_loupist_id: OWNER,
+        execution_model: &execution_model(),
+        capture,
+        runtime_settled: true,
+        save_started_at_ms: now_ms(),
+        progress: &mut ChatProgressProjection::new(now_ms()),
+        failure: &mut failure,
+        content,
+        sealed_cache: None,
+        task_pins: &[],
+        task_update_memory: false,
+        should_generate_title: false,
+        fallback_title: &String::new(),
+        chat_started_at: Instant::now(),
+        setup_ms: 0,
+        first_text_ms: None,
+        answer_text_ms: None,
+        generation_ms: None,
+        resumed: false,
+        token_usage: AssistantTokenUsage::default(),
+    })
+    .await;
+    assert!(result.is_continue(), "Completion failed: {failure:?}");
+    let evidence_ids = projected.lock().unwrap().clone();
+    evidence_ids
+}

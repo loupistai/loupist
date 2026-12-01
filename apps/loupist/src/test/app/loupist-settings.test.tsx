@@ -198,7 +198,7 @@ it("opens the intended same-name Loupist by its research focus", async () => {
   expect(selectedLoupistButton()).toHaveTextContent("research");
 });
 
-it("keeps what World tracks under World building and Advanced, not Learning", async () => {
+it("keeps what World tracks under World building, not Learning", async () => {
   const user = userEvent.setup();
   await openApp();
   await user.click(headerAction("Loupist settings"));
@@ -206,9 +206,11 @@ it("keeps what World tracks under World building and Advanced, not Learning", as
   await user.click(within(page).getByRole("button", { name: "World building" }));
   const world = page.querySelector<HTMLElement>('[data-loupist-section="world"]')!;
   const learning = page.querySelector<HTMLElement>('[data-loupist-section="learning"]')!;
-  expect(within(world).queryByText("What World tracks")).not.toBeVisible();
-  await user.click(within(world).getByText("Advanced"));
-  expect(await within(world).findByText("What World tracks")).toBeVisible();
+  const tracking = world.querySelector<HTMLDetailsElement>("[data-loupist-tracking-advanced]")!;
+  expect(tracking.open).toBe(false);
+  await user.click(tracking.querySelector("summary")!);
+  expect(tracking.open).toBe(true);
+  expect(within(tracking).getByRole("heading", { name: "What World tracks" })).toBeVisible();
   expect(within(learning).queryByText("What World tracks")).toBeNull();
 });
 

@@ -111,7 +111,7 @@ export const onboardingScenarios: PreviewScenario[] = [
           };
         } else if (state === "connect-device") {
           bridge.connectScript = async (_provider, observer) => {
-            observer({ type: "device_code", user_code: "WDJB-MJHT", verification_uri: "https://accounts.x.ai/oauth2/device", expires_in_s: 900 });
+            observer({ type: "device_code", browser_opened: true, user_code: "WDJB-MJHT", verification_uri: "https://accounts.x.ai/oauth2/device", expires_in_s: 900 });
             await new Promise(() => {});
           };
         } else if (failure) {

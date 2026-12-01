@@ -1,6 +1,6 @@
 //! Profile-local choices refer to the model catalog of this app installation.
 
-use std::collections::BTreeMap;
+use std::{collections::BTreeMap, time::Duration};
 
 use rusqlite::{params, Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
@@ -88,7 +88,7 @@ pub(crate) fn chat_composer_model_read(
     read(&state, request.chat)
 }
 
-fn read(
+pub(crate) fn read(
     state: &AppState,
     chat: Option<DraftIdentity>,
 ) -> Result<Option<ComposerModelSelection>, CommandError> {
@@ -99,20 +99,105 @@ fn read(
     validate_chat(&chat)?;
     state.ensure_loupist_available(&chat.loupist_id)?;
     with_draft_chat(state, &chat, |db| {
-        initialize(db).map_err(map_store)?;
-        let raw: Option<String> = db
-            .query_row(
-                "SELECT data_json FROM composer_model_selections WHERE loupist_id=?1 AND thread_id=?2",
-                [&chat.loupist_id, &chat.thread_id],
-                |row| row.get(0),
-            )
-            .optional()
-            .map_err(|error| map_store(error.into()))?;
-        raw.as_deref()
-            .map(serde_json::from_str)
-            .transpose()
-            .map_err(|error| map_store(error.into()))
+        read_selection(db, &chat.loupist_id, &chat.thread_id).map_err(map_store)
     })
+}
+
+fn read_selection(
+    db: &Connection,
+    loupist_id: &str,
+    thread_id: &str,
+) -> StoreResult<Option<ComposerModelSelection>> {
+    initialize(db)?;
+    let raw: Option<String> = db
+        .query_row(
+            "SELECT data_json FROM composer_model_selections WHERE loupist_id=?1 AND thread_id=?2",
+            [loupist_id, thread_id],
+            |row| row.get(0),
+        )
+        .optional()?;
+    Ok(raw.as_deref().map(serde_json::from_str).transpose()?)
+}
+
+pub(crate) fn for_bot_request(
+    state: &AppState,
+    loupist_id: &str,
+    requested_model: &str,
+    model: &crate::providers::catalog::ExecutionModelLock,
+) -> Option<ComposerModelSelection> {
+    if crate::providers::auto::uses_default(requested_model) || requested_model != model.profile_id
+    {
+        return None;
+    }
+    let result = state.store.lock().and_then(|db| {
+        read_selection(
+            &db,
+            loupist_id,
+            &crate::chat::home::home_thread_id(loupist_id),
+        )
+    });
+    result
+        .inspect_err(|_| eprintln!("Could not read the Bot composer selection for research"))
+        .ok()
+        .flatten()
+        .filter(|selection| {
+            selection.model_profile_id == requested_model
+                && (selection.thinking_level.is_empty()
+                    || selection.thinking_level == model.thinking_level)
+                && selection
+                    .run_options
+                    .iter()
+                    .all(|(key, value)| model.run_options.get(key) == Some(value))
+        })
+}
+
+/// Handoff creation has released the folder lock before seeding this local preference.
+pub(crate) fn inherit(
+    state: &AppState,
+    loupist_id: &str,
+    thread_id: &str,
+    selection: &ComposerModelSelection,
+) {
+    let result = store::bounded_chat_save(|| {
+        let write = || {
+            let db = state.store.lock()?;
+            initialize(&db)?;
+            put_selection(&db, loupist_id, thread_id, selection, false)
+        };
+        let mut result = write();
+        for pause in [25, 100, 250] {
+            if !matches!(&result, Err(store::StoreError::Sqlite(error)) if crate::commands::knowledge::sqlite_is_busy(error))
+            {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(pause));
+            result = write();
+        }
+        result
+    });
+    if result.is_err() {
+        eprintln!("Could not save the research session's inherited composer selection");
+    }
+}
+
+fn put_selection(
+    db: &Connection,
+    loupist_id: &str,
+    thread_id: &str,
+    selection: &ComposerModelSelection,
+    replace: bool,
+) -> StoreResult<()> {
+    db.execute(
+        "INSERT INTO composer_model_selections VALUES (?1,?2,?3)
+         ON CONFLICT(loupist_id,thread_id) DO UPDATE SET data_json=excluded.data_json WHERE ?4",
+        params![
+            loupist_id,
+            thread_id,
+            serde_json::to_string(selection)?,
+            replace
+        ],
+    )?;
+    Ok(())
 }
 
 #[tauri::command(async)]
@@ -123,7 +208,7 @@ pub(crate) fn chat_composer_model_write(
     write(&state, request)
 }
 
-fn write(state: &AppState, request: ComposerModelWrite) -> Result<(), CommandError> {
+pub(crate) fn write(state: &AppState, request: ComposerModelWrite) -> Result<(), CommandError> {
     match request {
         ComposerModelWrite::Set {
             chat,
@@ -158,15 +243,7 @@ fn set(
     let tx = db.transaction()?;
     initialize(&tx)?;
     if let Some(selection) = selection {
-        tx.execute(
-            "INSERT INTO composer_model_selections VALUES (?1,?2,?3)
-             ON CONFLICT(loupist_id,thread_id) DO UPDATE SET data_json=excluded.data_json",
-            params![
-                chat.loupist_id,
-                chat.thread_id,
-                serde_json::to_string(selection)?
-            ],
-        )?;
+        put_selection(&tx, &chat.loupist_id, &chat.thread_id, selection, true)?;
     } else {
         tx.execute(
             "DELETE FROM composer_model_selections WHERE loupist_id=?1 AND thread_id=?2",
@@ -200,6 +277,50 @@ fn reset(db: &mut Connection, loupist_id: Option<&str>) -> StoreResult<()> {
 mod tests {
     use super::*;
     use crate::test_fixtures::{chat_session, create_folder_loupist};
+
+    #[test]
+    fn inherited_composer_model_retries_a_busy_catalog_write() {
+        use std::cell::RefCell;
+
+        thread_local! {
+            static WRITER: RefCell<Option<Connection>> = const { RefCell::new(None) };
+        }
+        let temp = tempfile::tempdir().unwrap();
+        let state = AppState::for_folder_test(temp.path().join("profile"));
+        create_folder_loupist(&state.store, "loupist", &temp.path().join("workspace"));
+        let chat = chat_session("research", "loupist");
+        state.store.create_chat(&chat).unwrap();
+        let catalog = Connection::open(state.store.database_path().unwrap()).unwrap();
+        {
+            let mut db = state.store.lock().unwrap();
+            initialize(&db).unwrap();
+            db.busy_handler(Some(|_| {
+                // Refuse the first write after releasing the competing lock.
+                WRITER.with(|writer| {
+                    if let Some(connection) = writer.borrow_mut().take() {
+                        connection.execute_batch("ROLLBACK").unwrap();
+                    }
+                });
+                false
+            }))
+            .unwrap();
+        }
+        catalog.execute_batch("BEGIN IMMEDIATE").unwrap();
+        WRITER.with(|writer| writer.replace(Some(catalog)));
+
+        let selection = ComposerModelSelection {
+            model_profile_id: "model-a".into(),
+            thinking_level: "high".into(),
+            run_options: BTreeMap::new(),
+        };
+        inherit(&state, &chat.loupist_id, &chat.id, &selection);
+        assert!(WRITER.with(|writer| writer.borrow().is_none()));
+        let identity = DraftIdentity {
+            loupist_id: chat.loupist_id,
+            thread_id: chat.id,
+        };
+        assert_eq!(read(&state, Some(identity)).unwrap(), Some(selection));
+    }
 
     #[test]
     fn composer_model_choices_survive_reopen_and_default_clears_the_choice() {

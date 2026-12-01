@@ -509,7 +509,10 @@
     "chatsMemoryAndLocalFilesAreKeptOpen": "Conversations, Memory and local files are kept. Import this folder to open them again.",
     "cancel": "Cancel",
     "removing": "Removing…",
-    "removeLoupistTitle": "Remove Loupist?"
+    "removeLoupistTitle": "Remove Loupist?",
+    "learningMaintenance": "Reset learned memory",
+    "learningMaintenanceHint": "Removes principles, pages, World facts, and sources this Loupist added on its own. Conversations, your writing, sources you saved manually, Journal, and what you follow stay.",
+    "whatWorldTracks": "What World tracks"
   },
   "modelSelectionMenu": {
     "modelSettings": "Model settings",
@@ -768,7 +771,7 @@
       "settings": "Settings",
       "send": "Send",
       "newLine": "New line",
-      "guide": "Guide the running response",
+      "guide": "Queue while replying",
       "stop": "Stop response (composer focused)",
       "close": "Close panel or sheet",
       "focusComposer": "Focus composer (when nothing is focused)"
@@ -859,9 +862,12 @@
       "other": "Other scheduled work",
       "failures": "Failed runs"
     },
-    "now": "Now",
-    "grouped": "With the next update",
-    "botOnly": "In Bot only",
+    "now": "Notify right away",
+    "nowDetail": "Send a desktop alert as soon as it finishes",
+    "grouped": "Bundle with next alert",
+    "groupedDetail": "Wait and combine with the next notification",
+    "botOnly": "No desktop alert",
+    "botOnlyDetail": "Keep quietly in the app with no alert",
     "title": "Notifications",
     "keywords": "quiet hours notification privacy",
     "description": "Choose when Bot can interrupt you and what appears in notifications.",

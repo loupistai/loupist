@@ -247,10 +247,14 @@ describe("Bot greeting", () => {
     return { bridge, follow: (next: typeof followed) => { followed = next; } };
   };
 
-  it("greets beside a host post until the user writes", async () => {
-    render_([post]);
+  it("does not append a tail greeting beneath a host post, and greets only when empty", async () => {
+    const view = render_([post]);
     expect(screen.getByText("Your World now also tracks suppliers.")).toBeVisible();
-    // Nothing is followed yet, so the cards are first steps.
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); });
+    expect(screen.queryByRole("region", { name: "Start here" })).toBeNull();
+    expect(screen.queryByRole("region", { name: "Loupist greets you" })).toBeNull();
+    view.unmount();
+    render_([]);
     expect(await screen.findByRole("region", { name: "Start here" })).toBeVisible();
   });
 
@@ -377,7 +381,7 @@ describe("Bot thread", () => {
     expect(line.getAttribute("aria-label")).not.toContain(clock.textContent!);
     expect(document.querySelector('[data-testid="chat-progress"], .turn-ledger-chips')).toBeNull();
     expect(screen.queryByText("I will check the price first.")).toBeNull();
-    expect(screen.getByRole("button", { name: "Open activity" }).querySelector('[data-busy="true"]')).not.toBeNull();
+    expect(screen.getByRole("button", { name: "Chat details" }).querySelector('[data-busy="true"]')).not.toBeNull();
     await userEvent.click(line);
     expect(listener.events.at(-1)?.detail).toEqual({ messageId: "a-1" });
     listener.stop();

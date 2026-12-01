@@ -756,6 +756,7 @@ fn result_value(
             "kind": artifact.kind,
             "media_type": artifact.media_type,
             "bytes": artifact.bytes,
+            "created": artifact.created,
         })).collect::<Vec<_>>(),
     })
 }

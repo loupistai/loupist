@@ -1,8 +1,29 @@
 // Generated from Rust by ts-rs; do not edit. Regenerate with:
 // LOUPIST_WRITE_CONTRACTS=1 cargo test --manifest-path apps/loupist/src-tauri/Cargo.toml --lib bridge_contract
 
+import type { CalcOperation } from "../calculations";
 import type { DatasetRef } from "../datasets";
+import type { JsonValue } from "../external";
 import type { Verdict } from "../knowledge/assets/ladder";
+
+/** A bounded calculation receipt retained with its owner-scoped thesis. */
+export type AssetCalculationEvidence = {
+  evidenceId: string,
+  contentSha256: string,
+  operation: CalcOperation,
+  formulas: Array<string>,
+  inputs: JsonValue,
+  upstream: Array<AssetCalculationSource>,
+};
+
+export type AssetCalculationSource = {
+  evidenceId: string,
+  contentSha256: string,
+  title: string,
+  url: string | null,
+  provider: string | null,
+  dataset: DatasetRef | null,
+};
 
 /**
  * Where a row came from: a retained dataset row, an original URL, a Source,
@@ -18,6 +39,7 @@ export type AssetEvidence = {
   recordId?: string,
   worldId?: string,
   citationUrl?: string,
+  calculation?: AssetCalculationEvidence,
   /** The evidence's own date (filing, publication or observation). */
   date?: string,
   retrievedAt?: string,

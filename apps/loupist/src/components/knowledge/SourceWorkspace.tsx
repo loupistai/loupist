@@ -29,7 +29,7 @@ import { compactOrigin, sourceOrigin, sourceTitle } from "../../knowledge/hostSo
 import { isMapProcessing, processingSourceCount, sourceDisplayStatus, sourceHold, sourceHoldLine, sourceProcessingLabel, sourceRetryOffered, stoppedSourceLine, waitingLabel, type StoppedSource, type WorldProcessing } from "../../knowledge/mapProcessing";
 import { SegmentedControl, SegmentedControlItem } from "../ui/segmented-control";
 import { relationName } from "../map/relations";
-import { SourceRetry } from "./SourceRetry";
+import { ContinueStoppedSources, SourceRetry } from "./SourceRetry";
 import { DroppedFigures, useDroppedFigures } from "./DroppedFigures";
 import { sourceListTable, sourcePreviewLine } from "./sourcePreview";
 
@@ -48,6 +48,18 @@ const sourceDate = (value: string | undefined) => {
   return Number.isNaN(date.getTime()) ? value : formatCalendarDate(date);
 };
 const textMedia = (value: string) => value.startsWith("text/") || value === "application/json";
+
+/** Global World blockers that surface outside the maintenance disclosure in Library › Sources. */
+const GLOBAL_WAIT_REASONS = new Set([
+  "no_account",
+  "provider_disconnected",
+  "model_required",
+  "awaiting_provider",
+  "runtime_unavailable",
+  "model_unavailable",
+  "reconciliation_required",
+  "reconcile_required",
+]);
 
 /** A row shows its Map status only when it says more than "Source saved": a finished or unprocessed source stays quiet. */
 const quietStatus = (status?: string) => status === "completed" || sourceProcessingLabel(status) === sourceProcessingLabel();
@@ -218,7 +230,8 @@ export function SourceWorkspace({ bridge, catalog, worldProcessing, location, so
 
   // Jobs a row's "Try again" started: followed until they settle, then the catalog refreshes.
   const [followedJobs, setFollowedJobs] = useState<readonly string[]>([]);
-  useEffect(() => setFollowedJobs([]), [location.loupistId]);
+  const [bulkRetryActive, setBulkRetryActive] = useState(false);
+  useEffect(() => { setFollowedJobs([]); setBulkRetryActive(false); }, [location.loupistId]);
   useEffect(() => {
     if (!followedJobs.length) return;
     let cancelled = false;
@@ -248,18 +261,44 @@ export function SourceWorkspace({ bridge, catalog, worldProcessing, location, so
   const readiness = worldProcessing?.readiness;
   const activity = worldProcessing?.activity;
   const waiting = activity?.kind === "waiting" ? activity.reason : undefined;
+  const globalBlocker = readiness?.status === "reconciliation_required"
+    ? "reconciliation_required"
+    : waiting && GLOBAL_WAIT_REASONS.has(waiting) ? waiting : undefined;
   const buildingWithoutSources = activity?.kind === "building" && activity.sourceCount === 0;
-  const showQueueStatus = waiting || buildingWithoutSources;
   const queuedStatus = sourceDisplayStatus("queued", readiness);
   const matching = catalog.sources.flatMap(record => record.objects.map(item => ({
     record, item, status: sourceDisplayStatus(item.processing?.status, readiness),
     preview: sourcePreviewLine({ ...item, table: sourceListTable(item) }),
   }))).filter(({ item }) => !search || `${sourceTitle(item)} ${item.summary ?? ""} ${sourceOrigin(item) ?? ""}`.normalize("NFKC").toLowerCase().includes(search));
+  const totalCount = matching.length;
   const processingCount = processingSourceCount(catalog, readiness);
   const needsAttention = (status?: string) => (status !== undefined && status === queuedStatus && !isMapProcessing(status))
     || ["paused", "paused_budget", "failed_before_mutation", "failed_extraction", "provider_error", "reconcile_required", "reconciled_without_retry", "interrupted", "timed_out", "usage_uncertain", "cancelled_before_start", "unsupported", "no_text"].includes(status ?? "");
+  const attentionCount = matching.filter(({ status }) => needsAttention(status)).length;
+  const showMaintenance = attentionCount > 0 || processingCount > 0 || filter !== "all" || bulkRetryActive;
   const sources = matching.filter(({ status }) => filter === "all" || (filter === "processing" ? isMapProcessing(status) : needsAttention(status)));
+  // The Library batch is every record on screen, with only the objects this search and status filter show.
+  // ContinueStoppedSources funds the retryable ones and explains the rest. Settings keeps the whole catalog.
+  const displayedRecords = new Map<string, (typeof sources)[number]["record"]>();
+  for (const { record, item } of sources) {
+    const shown = displayedRecords.get(record.recordId);
+    if (shown) shown.objects.push(item);
+    else displayedRecords.set(record.recordId, { ...record, objects: [item] });
+  }
+  const batchRecords = [...displayedRecords.values()];
   const readerProcessing = sourceDisplayStatus(processing, readiness);
+  const readerStop = detail ? stopOf(detail.processing, readerProcessing) : undefined;
+  const readerHold = readerStop ? sourceHold(readerStop) : undefined;
+  const readerNeedsStatus = Boolean(detail && readerStop && (
+    readerHold !== undefined
+    || Boolean(readerStop.failure)
+    || Boolean(detail.processing?.error)
+    || sourceRetryOffered(readerStop)
+    || needsAttention(readerProcessing)
+    || readerProcessing === "price_data"
+    || readerProcessing === "disabled"
+    || readerProcessing === "not_configured"
+  ));
   const processingSettings = onManageProcessing ? <Button variant="ghost" size="icon-sm" aria-label={t("sourceWorkspace.worldProcessingSettings")} title={t("sourceWorkspace.worldProcessingSettings")} onClick={onManageProcessing}><Settings2Icon /></Button> : null;
   // With no AI account at all, the control opens AI accounts instead of World building settings.
   const statusControl = (status?: string) => status === "no_account"
@@ -302,15 +341,30 @@ export function SourceWorkspace({ bridge, catalog, worldProcessing, location, so
   return <div className={`knowledge-source world-sources${reading ? " has-reader" : ""}${readerOnly ? " source-reader-only" : ""}${compact ? " is-library-only" : ""}`}>
     {!readerOnly ? <div ref={libraryRef} className="knowledge-browser source-library" onScroll={onLibraryScroll}>
       <div className="source-library-controls">
-      {compact ? null : <div className="source-library-heading"><h2>{t("sourceWorkspace.savedSources")}</h2><span>{formatNumber(sources.length)}</span></div>}
+      {compact ? null : <div className="source-library-heading"><h2>{t("sourceWorkspace.savedSources")}</h2><span>{formatNumber(totalCount)}</span></div>}
       {onQueryChange ? <div className="memory-search source-search"><SearchIcon aria-hidden="true" /><Input aria-label={t("sourceWorkspace.searchSources")} placeholder={t("sourceWorkspace.companyFilingOrSource")} value={query} onChange={(event) => onQueryChange(event.target.value)} />{query ? <Button variant="ghost" size="icon-sm" aria-label={t("sourceWorkspace.clearSearch")} onClick={() => onQueryChange("")}><XIcon /></Button> : null}</div> : null}
-      <SegmentedControl value={filter} onValueChange={(value) => patchView({ sourceFilter: value as "all" | "processing" | "attention", sourceScrollTop: 0 })} aria-label={t("sourceWorkspace.sourceProcessingFilters")}><SegmentedControlItem value="all">{t("sourceWorkspace.all")}</SegmentedControlItem><SegmentedControlItem value="processing">{processingCount ? t("sourceWorkspace.processingCount", { countText: formatNumber(processingCount) }) : t("sourceWorkspace.processing")}</SegmentedControlItem><SegmentedControlItem value="attention">{t("sourceWorkspace.needsAttention")}</SegmentedControlItem></SegmentedControl></div>
-      {compact ? <div className="source-library-heading library-section-label"><h2>{t("sourceWorkspace.savedSources")}</h2><span>{formatNumber(sources.length)}</span>{onAddSource ? <Button variant="outline" size="sm" className="library-add" onClick={onAddSource}>{t("map.addInLibrary")}</Button> : null}</div> : null}
-      {showQueueStatus ? <div className="source-processing-status">
-        <p role="status">{buildingWithoutSources ? <Spinner /> : null}{activity?.kind === "waiting" ? waitingLabel(activity) : sourceProcessingLabel("running")}</p>
-        {waiting ? statusControl(waiting) : null}
+      {filter !== "all" ? <div className="source-active-filter" data-source-active-filter={filter}>
+        <span>{t(filter === "processing" ? "sourceWorkspace.processing" : "sourceWorkspace.needsAttention")} · {formatNumber(sources.length)}</span>
+        <Button type="button" variant="ghost" size="xs" onClick={() => patchView({ sourceFilter: "all", sourceScrollTop: 0 })}>{t("sourceWorkspace.showAllSources")}</Button>
       </div> : null}
-      {!sources.length ? <EmptyState title={search || filter !== "all" ? t("sourceWorkspace.noMatchingSources") : t("sourceWorkspace.noSourcesYet")} description={search || filter !== "all" ? t("sourceWorkspace.tryAnotherSearchOrChooseAll") : t("sourceWorkspace.addTextAFileOrALinkToUseIn")} /> : null}
+      {(processingCount > 0 || buildingWithoutSources) && filter === "all" && !globalBlocker ? <p className="knowledge-hint source-library-reading" role="status"><Spinner />{sourceProcessingLabel("running")}</p> : null}
+      </div>
+      {compact ? <div className="source-library-heading library-section-label"><h2>{t("sourceWorkspace.savedSources")}</h2><span>{formatNumber(totalCount)}</span>{onAddSource ? <Button variant="outline" size="sm" className="library-add" onClick={onAddSource}>{t("map.addInLibrary")}</Button> : null}</div> : null}
+      {globalBlocker ? <div className="source-processing-status">
+        <p role="status">{globalBlocker === "reconciliation_required" ? sourceProcessingLabel("reconciliation_required") : activity?.kind === "waiting" ? waitingLabel(activity) : sourceProcessingLabel(globalBlocker)}</p>
+        {statusControl(globalBlocker)}
+      </div> : null}
+      {showMaintenance ? <details className="source-library-maintenance" data-source-maintenance>
+        <summary>{attentionCount > 0 ? t("sourceWorkspace.stoppedSummary", { count: attentionCount, formattedCount: formatNumber(attentionCount) }) : t("sourceWorkspace.sourceProcessingFilters")}</summary>
+        <div className="source-library-maintenance-body">
+          <SegmentedControl value={filter} onValueChange={(value) => patchView({ sourceFilter: value as "all" | "processing" | "attention", sourceScrollTop: 0 })} aria-label={t("sourceWorkspace.sourceProcessingFilters")}><SegmentedControlItem value="all">{t("sourceWorkspace.all")}</SegmentedControlItem><SegmentedControlItem value="processing">{processingCount ? t("sourceWorkspace.processingCount", { countText: formatNumber(processingCount) }) : t("sourceWorkspace.processing")}</SegmentedControlItem><SegmentedControlItem value="attention">{t("sourceWorkspace.needsAttention")}</SegmentedControlItem></SegmentedControl>
+          <div className="source-library-maintenance-actions">
+            <ContinueStoppedSources key={location.loupistId} flat bridge={bridge} loupistId={location.loupistId} records={batchRecords} onContinued={onChanged} onActiveChange={setBulkRetryActive} />
+            {processingSettings}
+          </div>
+        </div>
+      </details> : null}
+      {!sources.length ? <EmptyState title={search || filter !== "all" ? t("sourceWorkspace.noMatchingSources") : t("sourceWorkspace.noSourcesYet")} description={search || filter !== "all" ? t("sourceWorkspace.tryAnotherSearchOrChooseAll") : t("sourceWorkspace.addTextAFileOrALinkToUseIn")} action={filter !== "all" ? <Button type="button" variant="outline" size="sm" onClick={() => patchView({ sourceFilter: "all", sourceScrollTop: 0 })}>{t("sourceWorkspace.showAllSources")}</Button> : undefined} /> : null}
       <ul ref={listRef} aria-label={t("sourceWorkspace.sources")}>
         {sources.map(({ record, item, status, preview }) => <li key={`${record.recordId}:${item.id}`}>
           <Button variant="ghost" className="source-library-row" data-testid="source-library-row" data-source-id={item.id} aria-current={item.id === selected?.sourceId} onClick={() => onOpen({ loupistId: location.loupistId, surface: "source", recordId: record.recordId, revisionId: record.revisionId, objectId: item.id, view: { ...location.view, readerScrollTop: 0, focusSourceId: item.id }, selection: { kind: "source", sourceId: item.id } })}>
@@ -368,7 +422,10 @@ export function SourceWorkspace({ bridge, catalog, worldProcessing, location, so
         </section> : <p>{t("sourceWorkspace.onlyTheSourceDetailsWereSavedNoPassageIsAvailable")}</p>}
         {span && !textMedia(span.mediaType) ? <div className="knowledge-inspector-actions"><Button variant="outline" disabled={exporting} onClick={() => void exportFile()}>{exporting ? t("sourceWorkspace.exporting") : detail.material === "original" ? t("sourceWorkspace.exportOriginalFile") : t("sourceWorkspace.exportSavedFile")}</Button>{exported ? <span role="status">{t("sourceWorkspace.fileExported")}</span> : null}{exportError ? <p role="alert">{exportError}</p> : null}</div> : null}
         {detail.spans.length > 1 ? <div className="knowledge-inspector-actions" aria-label={t("sourceWorkspace.sourcePassages")}>{detail.spans.map((item, index) => <Button key={item.spanId} variant={item.spanId === span?.spanId ? "secondary" : "ghost"} onClick={() => onOpen({ ...location, selection: { ...selected, kind: "source", sourceId: detail.sourceId, spanId: item.spanId } })}>{t("sourceWorkspace.passage", { index: formatNumber(index + 1) })}</Button>)}</div> : null}
-        <div className="source-processing-status" data-attention={needsAttention(readerProcessing) || undefined}><div><span className="source-reader-eyebrow">{t("sourceWorkspace.worldProcessing")}</span><p role="status">{isMapProcessing(readerProcessing) ? <Spinner /> : null}{sourceHold(stopOf(detail.processing, readerProcessing)) ? sourceHoldLine(sourceHold(stopOf(detail.processing, readerProcessing))!) : stoppedSourceLine(stopOf(detail.processing, readerProcessing))}</p>{detail.processing?.error ? <p className="knowledge-hint">{detail.processing.error}</p> : null}<DroppedFigures job={readerDropped} />{sourceHold(stopOf(detail.processing, readerProcessing)) ? <SourceRetry readNow retry={retrySource(detail.recordId)} onRetried={readerRetried} /> : sourceRetryOffered(stopOf(detail.processing, readerProcessing)) ? <SourceRetry retry={retrySource(detail.recordId)} onRetried={readerRetried} /> : null}</div>{statusControl(readerProcessing)}</div>
+        <DroppedFigures job={readerDropped} />
+        {readerNeedsStatus && readerStop ? <div className="source-processing-status" data-attention={needsAttention(readerProcessing) || undefined}><div><span className="source-reader-eyebrow">{t("sourceWorkspace.worldProcessing")}</span><p role="status">{readerHold ? sourceHoldLine(readerHold) : stoppedSourceLine(readerStop)}</p>{detail.processing?.error ? <p className="knowledge-hint">{detail.processing.error}</p> : null}{readerHold ? <SourceRetry readNow retry={retrySource(detail.recordId)} onRetried={readerRetried} /> : sourceRetryOffered(readerStop) ? <SourceRetry retry={retrySource(detail.recordId)} onRetried={readerRetried} /> : null}</div>{statusControl(readerProcessing)}</div>
+          : isMapProcessing(readerProcessing) ? <p className="knowledge-hint source-reading-inline" role="status"><Spinner />{sourceProcessingLabel(readerProcessing)}</p>
+          : null}
         {detailRefreshError ? <div className="knowledge-inspector-actions"><p role="alert">{detailRefreshError}</p><Button variant="outline" disabled={detailRefreshing} onClick={() => void refreshDetail()}>{detailRefreshing ? t("sourceWorkspace.refreshingSource") : t("sourceWorkspace.refreshSourceDetails")}</Button></div> : null}
         {claimGroups.map(({ kind, label, claims }) => claims.length ? <details key={kind} className="source-related-claims" aria-label={label}>
           <summary>{label}<span>{formatNumber(claims.length)}</span></summary>

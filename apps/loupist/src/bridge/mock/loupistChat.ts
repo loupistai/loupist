@@ -7,6 +7,7 @@ import { commandError } from "./commandError";
 import { executionModelLock } from "./models";
 import { defaultRunOptions, defaultThinkingLevel } from "../../lib/modelSelection";
 import { requestTitle } from "../../lib/requestTitle";
+import { hasExplicitSkillMention } from "../../chat/composerMentions";
 import { lastTurnMessageIndex } from "../../chat/turnMessages";
 import type {
   AgentHarnessSnapshot,
@@ -193,6 +194,7 @@ export const researchHandoffStart = async (
   request: ResearchHandoffRequest,
   catalog: ModelCatalog,
   chatDefaults: () => EffectiveConfig["chat"],
+  onCreated?: (chatId: string, execution: ReturnType<typeof executionModelLock>) => void,
 ): Promise<ResearchHandoffReceipt> => {
   const acceptedKeys = ["loupistId", "connectionId", "modelProfileId", "thinkingLevel", "runOptions", "useMemory", "updateMemory"];
   if (Object.keys(request).some((key) => !acceptedKeys.includes(key))) {
@@ -269,6 +271,7 @@ export const researchHandoffStart = async (
     handoff_run: { handoff_id: handoffId, run_id: makeId("handoff"), connection_id: connectionId },
   };
   state.threads[loupistId].unshift(session);
+  onCreated?.(session.id, execution);
   state.handoffLinks.set(key, { status: "opened", options });
   // The session answers at once here; then Bot posts its result.
   await Promise.resolve();
@@ -592,10 +595,15 @@ export const chatSend = async (
   observer: StreamObserver<ChatStreamEvent>,
   capability_ids: string[],
   execution_model: ExecutionModelLock,
+  onArchiveVersion?: (thread: ChatThread, position: number, tail: ChatMessage[]) => void,
 ): Promise<{ run_id: string }> => {
   const run_id = request.run_id;
   const thread = state.threads[request.loupist_id]?.find((chat) => chat.id === request.thread_id);
   const retry = request.replace_last_exchange;
+  const editId = request.edit_message_id;
+  if (retry && editId) {
+    throw commandError("invalid_request", "replace_last_exchange and edit_message_id are mutually exclusive");
+  }
   let messages = thread?.messages ?? [];
   if (retry) {
     if (!thread) throw new Error("Chat thread not found.");
@@ -605,6 +613,15 @@ export const chatSend = async (
       throw commandError("conflict", "Chat compare-and-swap");
     }
     messages = messages.filter((message) => message !== user && message !== assistant);
+  } else if (editId) {
+    if (!thread) throw new Error("Chat thread not found.");
+    const position = thread.messages.findIndex((message) => message.id === editId);
+    if (position < 0 || thread.messages[position]!.role !== "user") {
+      throw commandError("conflict", "Only a message you sent can be edited.");
+    }
+    const tail = thread.messages.slice(position);
+    messages = thread.messages.slice(0, position);
+    onArchiveVersion?.(thread, position, tail);
   }
   const controller = new AbortController();
   registerRunActivity(state, {
@@ -616,6 +633,7 @@ export const chatSend = async (
   });
   state.chat_runs.set(run_id, controller);
   const created_at = new Date().toISOString();
+  const hasRetryContext = Boolean(request.selected_artifact || (request.pins && request.pins.length > 0));
   if (thread) {
     thread.use_memory = request.use_memory;
     thread.update_memory = request.update_memory;
@@ -626,6 +644,12 @@ export const chatSend = async (
       created_at,
       status: "complete",
       ...(request.as_of ? { as_of: request.as_of } : {}),
+      ...(hasRetryContext ? {
+        retry_context: {
+          ...(request.selected_artifact ? { selected_artifact: { ...request.selected_artifact } } : {}),
+          pins: (request.pins ?? []).map((pin) => ({ ...pin })),
+        },
+      } : {}),
       attachments: request.attachments.map((attachment) => ({
         id: makeId("attachment"),
         filename: attachment.filename,
@@ -690,7 +714,7 @@ export const chatSteer = (
 ) => submitChatControl(state, request);
 
 const DEEP_RESEARCH_MENTION = "$deep-research";
-const selectsDeepResearch = (prompt: string) => prompt.split(/\s+/).includes(DEEP_RESEARCH_MENTION);
+const selectsDeepResearch = (prompt: string) => hasExplicitSkillMention(prompt, "deep-research");
 
 /** As in Rust: the last reply must be an unfinished deep research reply; Continue keeps its limit and date. */
 export const deepResearchContinueRequest = (

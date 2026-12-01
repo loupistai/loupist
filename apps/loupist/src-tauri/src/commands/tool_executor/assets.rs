@@ -424,7 +424,19 @@ impl AppToolExecutor {
                     crate::knowledge::numbers::find(*observed, unit, &result.payload).is_some();
             }
             let projected = evidence::project(result);
+            let calculation = projected
+                .calc_operation
+                .map(|_| {
+                    evidence::asset_calculation(&registry, result, &projected).ok_or_else(|| {
+                        BrokerError::invalid(
+                            "evidence",
+                            "calculation evidence could not be retained",
+                        )
+                    })
+                })
+                .transpose()?;
             evidence.push(AssetEvidence {
+                calculation,
                 tool: projected.tool_name,
                 provider: projected.provider,
                 title: projected.title,

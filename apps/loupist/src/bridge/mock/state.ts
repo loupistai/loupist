@@ -17,6 +17,8 @@ export type MockBridgeState = {
   threads: Record<string, ChatThread[]>;
   /** Preview and test seeds for "What {Loupist} knows" usage counts, by Loupist. */
   memoryUsage?: Record<string, import("../../contracts/knowledge").MemoryUsage[]>;
+  /** Learning review history by Loupist (unbounded; `finishedAtMs` models completion time distinct from admission `createdAtMs`). */
+  learningReviews?: Record<string, Array<import("../../contracts/knowledge").LearningReview & { finishedAtMs?: number }>>;
   chat_runs: Map<string, AbortController>;
   artifacts: Record<
     string,
