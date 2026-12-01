@@ -966,8 +966,21 @@ async function followTypedAssets() {
       timeout: 10_000, timeoutMsg: `${name} was not followed as typed`,
     });
   }
-  // Each row has a visible Stop following; it acts at once, with no confirmation.
-  await (await displayed(`${FOLLOWING} button[aria-label=${JSON.stringify(`Stop following ${TYPED[0].name}`)}]`)).click();
+  // Following reloads scheduled tasks after a follow and disables removal until they settle.
+  const stopSelector = `${FOLLOWING} button[aria-label=${JSON.stringify(`Stop following ${TYPED[0].name}`)}]`;
+  await browser.waitUntil(async () => {
+    const [button] = await browser.$$(stopSelector);
+    if (!button) return false;
+    try {
+      if (!(await button.isDisplayed()) || !(await button.isEnabled())
+        || (await button.getAttribute("aria-disabled")) === "true") return false;
+      await button.click();
+      return true;
+    } catch (error) {
+      if (!/no longer attached|stale element/i.test(String(error?.message ?? error))) throw error;
+      return false;
+    }
+  }, { timeout: 10_000, interval: 100, timeoutMsg: `Stop following did not become available for ${TYPED[0].name}` });
   await browser.waitUntil(async () => !(await followedNames()).includes(TYPED[0].name), { timeout: 10_000, timeoutMsg: `${TYPED[0].name} stayed in what you follow` });
   const assetId = await browser.execute((page, name) => [...document.querySelectorAll(`${page} li[data-row-key]`)]
     .find((row) => row.querySelector(".following-name")?.textContent === name)?.getAttribute("data-row-key") ?? null, FOLLOWING, TYPED[1].name);
