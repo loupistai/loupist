@@ -24,6 +24,25 @@ export type EventPrecision = "exact" | "estimated";
 
 export type FailureStreak = { id: string, count: number };
 
+export type HandoffOutcome =
+  | "unknown"
+  | "pending"
+  | "proposed"
+  | "active"
+  | "paused"
+  | "completed"
+  | "declined"
+  | "deleted"
+  | "expired";
+
+export type HandoffResolution = {
+  handoff_id: string,
+  outcome: HandoffOutcome,
+  task_id?: string,
+  post_id: string,
+  expires_at_ms?: number,
+};
+
 export type LearningBudget = { soft: number, hard: number };
 
 export type LearningConnections = AllLearningConnections | Array<string>;
@@ -52,6 +71,15 @@ export type LearningProgram = {
   preset?: string,
 };
 
+export type LearningQuestion = {
+  kind: QuestionKind,
+  request: string,
+  subjects: Array<TaskSubject>,
+  source_chat_id: string,
+  source_message_id: string,
+  handoff_id: string,
+};
+
 export type LearningScope = { connections: LearningConnections, web: boolean };
 
 export type NotifyPolicy = "now" | "digest" | "off";
@@ -64,7 +92,15 @@ export type PresetId = WatchPreset | LearningPresetId;
 
 export type ProposalTarget = { id: string, revision: number };
 
-export type QuestionReceipt = { task_id: string, title: string, question: string };
+export type QuestionKind = "learning";
+
+export type QuestionReceipt = {
+  question_kind?: QuestionKind,
+  resolution?: HandoffResolution,
+  task_id: string,
+  title: string,
+  question: string,
+};
 
 export type ReportPolicy = "when_met" | "every_run" | "when_new" | "on_condition";
 

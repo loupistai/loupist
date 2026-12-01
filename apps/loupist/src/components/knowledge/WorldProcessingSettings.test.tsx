@@ -22,7 +22,7 @@ it("chooses the routine-check model from the model menu", async () => {
   const save = vi.spyOn(props.bridge, "knowledgeGraphSettingsSet");
   render(<WorldProcessingSettings {...props} />);
   const user = userEvent.setup();
-  await user.click(await screen.findByText("Advanced limits"));
+  await user.click(await screen.findByText("Research guidance & limits"));
   expect(screen.queryByRole("textbox", { name: "Fast model" })).not.toBeInTheDocument();
   await user.click(screen.getByRole("button", { name: /Fast model/ }));
   await user.click(await screen.findByRole("menuitemradio", { name: "Same as the processing model" }));
@@ -48,7 +48,7 @@ it("uses the shared model catalog and controls while leaving automatic processin
   expect(autoProcess()).not.toBeChecked();
   expect(save).not.toHaveBeenCalled();
   await user.click(autoProcess());
-  await user.click(screen.getByText("Advanced limits"));
+  await user.click(screen.getByText("Research guidance & limits"));
   await user.clear(screen.getByLabelText("Maximum model requests per source"));
   await user.type(screen.getByLabelText("Maximum model requests per source"), "6");
   await user.clear(screen.getByLabelText("Time limit per request (seconds)"));
@@ -256,7 +256,7 @@ it("recovers explicitly without a connected model, enabling processing, or savin
   render(<WorldProcessingSettings {...props} />);
   const user = userEvent.setup();
   await screen.findByRole("button", { name: "Recover World building" });
-  await user.click(screen.getByText("Advanced limits"));
+  await user.click(screen.getByText("Research guidance & limits"));
   fireEvent.change(screen.getByLabelText("Maximum model requests per source"), { target: { value: "8" } });
   await user.dblClick(screen.getByRole("button", { name: "Recover World building" }));
   expect(recover).toHaveBeenCalledExactlyOnceWith({ loupistId: props.loupistId });
@@ -306,7 +306,7 @@ it("shows a background processing failure without refreshing or losing unsaved g
   try {
     render(<WorldProcessingSettings {...props} />);
     await act(async () => {});
-    fireEvent.click(screen.getByText("Research guidance"));
+    fireEvent.click(screen.getByText("Research guidance & limits"));
     fireEvent.change(screen.getByLabelText("Research focus"), { target: { value: "Keep this unsaved research focus" } });
     await act(async () => vi.advanceTimersByTimeAsync(5_000));
     expect(screen.getByRole("button", { name: "Recover World building" })).toBeEnabled();
@@ -327,7 +327,7 @@ it("saves guidance-only edits, preserves anchor identifiers, and discards all gu
   const save = vi.spyOn(props.bridge, "knowledgeGraphSettingsSet");
   render(<WorldProcessingSettings {...props} />);
   const user = userEvent.setup();
-  await user.click(await screen.findByText("Research guidance"));
+  await user.click(await screen.findByText("Research guidance & limits"));
   await user.type(screen.getByLabelText("Preferred relationship names"), "supplies, owns");
   expect(screen.getByRole("button", { name: "Save processing settings" })).toBeEnabled();
   await user.click(screen.getByRole("button", { name: "Save processing settings" }));
@@ -353,7 +353,7 @@ it("keeps an over-limit relationship draft and saves the full list at the limit"
   const save = vi.spyOn(props.bridge, "knowledgeGraphSettingsSet");
   render(<WorldProcessingSettings {...props} />);
   const user = userEvent.setup();
-  await user.click(await screen.findByText("Research guidance"));
+  await user.click(await screen.findByText("Research guidance & limits"));
   const input = screen.getByRole("textbox", { name: label });
   const button = screen.getByRole("button", { name: "Save processing settings" });
   const items = Array.from({ length: limit }, (_, index) => `Entry ${index + 1}`);
@@ -465,7 +465,7 @@ it("resolves a listing by name and lets me pick between similar names without ch
   const save = vi.spyOn(props.bridge, "knowledgeGraphSettingsSet");
   const user = userEvent.setup();
   render(<WorldProcessingSettings {...props} />);
-  await user.click(await screen.findByText("Research guidance"));
+  await user.click(await screen.findByText("Research guidance & limits"));
   const input = screen.getByRole("textbox", { name: "Key companies and topics" });
   await user.type(input, "Northwind");
   expect(lookup).not.toHaveBeenCalled();
@@ -488,7 +488,7 @@ it("keeps the pending name at the 200-anchor limit in both languages", async () 
   const save = vi.spyOn(props.bridge, "knowledgeGraphSettingsSet");
   const user = userEvent.setup();
   render(<WorldProcessingSettings {...props} />);
-  await user.click(await screen.findByText("Research guidance"));
+  await user.click(await screen.findByText("Research guidance & limits"));
   const input = screen.getByRole("textbox", { name: "Key companies and topics" });
   fireEvent.change(input, { target: { value: "New topic" } });
   await user.click(screen.getByRole("button", { name: "Use “New topic” as typed" }));
@@ -506,8 +506,47 @@ it("explains why Save is disabled while text sits in Key companies and topics", 
   const props = setup();
   const user = userEvent.setup();
   render(<WorldProcessingSettings {...props} />);
-  await user.click(await screen.findByText("Research guidance"));
+  await user.click(await screen.findByText("Research guidance & limits"));
   await user.type(screen.getByRole("textbox", { name: "Key companies and topics" }), "Nordlys");
   expect(screen.getByRole("button", { name: "Save processing settings" })).toBeDisabled();
   expect(screen.getByText(/Add or clear “Nordlys”/)).toBeVisible();
+});
+
+it("runs out-of-form bulk retry without submitting settings, keeps unsaved drafts and retry report, and flattens anchor rows", async () => {
+  const props = setup();
+  const saved = await props.bridge.knowledgeGraphSettingsGet({ loupistId: props.loupistId });
+  await props.bridge.knowledgeGraphSettingsSet({ loupistId: props.loupistId, settings: { ...saved.settings, anchors: [{ name: "Samsung", aliases: ["삼성"], identifiers: ["005930"] }] } });
+  const catalog = await props.bridge.knowledgeCatalog({ loupistId: props.loupistId });
+  const stoppedRecord = {
+    ...catalog.sources[0]!,
+    recordId: "stopped-rec",
+    objects: [{ id: "stopped-obj", title: "Stopped Q3 filing", processing: { jobId: "job-s", status: "paused_budget", error: null, retryable: true } }],
+  };
+  const quietRecord = {
+    ...catalog.sources[0]!,
+    recordId: "stopped-rec",
+    objects: [{ id: "stopped-obj", title: "Stopped Q3 filing", processing: { jobId: "job-s", status: "queued", error: null, retryable: false } }],
+  };
+  const catSpy = vi.spyOn(props.bridge, "knowledgeCatalog")
+    .mockResolvedValueOnce({ ...catalog, sources: [stoppedRecord] }) // HeldSources
+    .mockResolvedValueOnce({ ...catalog, sources: [stoppedRecord] }) // StoppedSourcesRecovery initial
+    .mockResolvedValueOnce({ ...catalog, sources: [stoppedRecord] }) // ContinueStoppedSources pre-flight
+    .mockResolvedValue({ ...catalog, sources: [quietRecord] }); // Post-retry refresh
+  const retrySources = vi.spyOn(props.bridge, "knowledgeGraphRetrySources").mockResolvedValue({ continued: 1, skipped: 0 });
+  const save = vi.spyOn(props.bridge, "knowledgeGraphSettingsSet");
+  const user = userEvent.setup();
+  const { container } = render(<WorldProcessingSettings {...props} />);
+  await user.click(await screen.findByText("Research guidance & limits"));
+  // Zero nested <details> inside the maintenance disclosure (AnchorEntities uses inline button toggle).
+  const maintenance = container.querySelector<HTMLDetailsElement>("[data-world-maintenance]")!;
+  expect(maintenance.querySelector("details")).toBeNull();
+  await user.type(screen.getByLabelText("Research focus"), "Keep unsaved focus");
+  const stoppedSection = await screen.findByRole("region", { name: "Stopped sources" });
+  expect(stoppedSection.closest("form")).toBeNull();
+  await user.click(within(stoppedSection).getByRole("button", { name: "Re-read 1 source" }));
+  expect(retrySources).toHaveBeenCalledOnce();
+  expect(await within(stoppedSection).findByText("Queued 1 · Skipped 0")).toBeVisible();
+  expect(save).not.toHaveBeenCalled();
+  expect(screen.getByLabelText("Research focus")).toHaveValue("Keep unsaved focus");
+  expect(catSpy.mock.calls.length).toBeGreaterThanOrEqual(4);
 });

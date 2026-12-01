@@ -83,6 +83,7 @@ export type EvidenceOpener = (evidence: AssetEvidence, citation: ChatEvidenceRef
 
 /** What makes two pieces of evidence the same source: its link, record, Map claim or dataset row. */
 function evidenceKey(evidence: AssetEvidence) {
+  if (evidence.calculation) return `calc:${evidence.calculation.evidenceId}:${evidence.calculation.contentSha256}`;
   const url = evidence.citationUrl ?? evidence.url;
   if (url) return `url:${url}`;
   if (evidence.recordId) return `record:${evidence.recordId}`;

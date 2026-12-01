@@ -71,7 +71,8 @@ it("inspects a saved command inline and sends a file reference only after Ask an
   await user.click(screen.getByRole("link", { name: "Analysis script" }));
   const panel = await screen.findByLabelText("Side panel");
   await within(panel).findByText("margin = profit / revenue");
-  await user.click(within(panel).getByRole("button", { name: "Ask about this" }));
+  await user.click(within(panel).getByRole("button", { name: "File actions" }));
+  await user.click(await screen.findByRole("menuitem", { name: "Ask about this" }));
   expect(screen.getByRole("textbox", { name: "Message Loupist" })).toHaveValue("Compare margins. @analysis.py ");
   expect(chatSend).not.toHaveBeenCalled();
   await user.click(screen.getByRole("button", { name: "Send" }));

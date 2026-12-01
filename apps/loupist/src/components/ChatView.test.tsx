@@ -107,7 +107,10 @@ describe("a learning request forwarded to Bot", () => {
     const write = vi.spyOn(navigator.clipboard, "writeText").mockResolvedValue(undefined);
     const card = within(post(named.post).closest("article")!);
     await reader.click(card.getByRole("button", { name: i18n.t("chat:chatMessageCard.copyAnswer") }));
-    expect(write).toHaveBeenCalledExactlyOnceWith(`${request}${subjectPrefix}${subjects}\n\n${question}`);
+    expect(write).toHaveBeenCalledOnce();
+    expect(write.mock.calls[0]![0]).not.toContain(subjects);
+    expect(write.mock.calls[0]![0]).toContain(expected.title);
+    expect(write.mock.calls[0]![0]).toContain(expected.question);
     expect(named.source.schedule_receipts).toEqual([{ task_id: named.post.id, title, question }]);
   });
 
@@ -122,7 +125,7 @@ describe("a learning request forwarded to Bot", () => {
     expect(screen.getByText(title)).toBeVisible();
   });
 
-  it("preserves malformed, unverified, and unrelated posts and keeps a subject-shaped part of the request", async () => {
+  it("omits unverifiable legacy fields without painting raw suffixes and keeps a subject-shaped part of a verified request", async () => {
     await act(() => i18n.changeLanguage("ko"));
     const malformed = await fixture("Old request.", `${subjectPrefix}[{"name":7}]`);
     const unverified = await fixture("Request whose originating chat was removed.", subjectPrefix + subjects, "message-removed");
@@ -130,12 +133,13 @@ describe("a learning request forwarded to Bot", () => {
     const legacy = { ...(await fixture("Old question.")).post, content: "  *Old request.*\n\nShall I draft a learning program for this?" };
     const other: ChatMessage = { ...malformed.post, id: "bot-handoff-schedule", content: `Which weekday should I use?\n\n${question}` };
     const post = show([malformed.post, unverified.post, ambiguous.post, legacy, other], [malformed.source, ambiguous.source]);
-    await waitFor(() => expect(within(post(ambiguous.post)).getByText("학습 프로그램 요청")).toBeVisible());
-    expect(post(ambiguous.post).querySelector("p")?.textContent).toBe(`Keep this example verbatim.${subjectPrefix}${subjects}`);
+    await waitFor(() => expect(post(ambiguous.post).querySelector("p")?.textContent).toBe(`Keep this example verbatim.${subjectPrefix}${subjects}`));
     expect(post(ambiguous.post).querySelectorAll("p")).toHaveLength(2);
-    expect(post(malformed.post).textContent).toBe(malformed.post.content);
-    expect(post(unverified.post).textContent).toBe(unverified.post.content);
-    expect(post(legacy).textContent).toBe(legacy.content);
+    for (const unverifiable of [malformed.post, unverified.post, legacy]) {
+      expect(within(post(unverifiable)).getByText("학습 프로그램 요청")).toBeVisible();
+      expect(post(unverifiable).textContent).not.toContain('[{"name"');
+      expect(post(unverifiable).textContent).not.toContain(subjectPrefix);
+    }
     expect(await within(post(other)).findByText("Which weekday should I use?")).toBeVisible();
     expect(within(post(other)).getByText(question)).toBeVisible();
   });
@@ -446,7 +450,7 @@ describe("a research session Bot handed off", () => {
     const abort = vi.spyOn(props.bridge, "chatAbort").mockResolvedValue();
     render(<TooltipProvider><ChatView {...props} /></TooltipProvider>);
     await user.type(composer(), "Focus on Samsung too.");
-    await user.click(screen.getByRole("button", { name: "Guide this response" }));
+    await user.click(screen.getByRole("button", { name: "Steer" }));
     await waitFor(() => expect(actions.steer).toHaveBeenCalledExactlyOnceWith("Focus on Samsung too."));
     expect(actions.commitSteers).toHaveBeenCalledWith([{ id: "guide", text: "Focus on Samsung too.", createdAt: "2026-11-18T09:02:00Z" }]);
     expect(actions.submit).not.toHaveBeenCalled();
@@ -515,8 +519,8 @@ it("uses Schedule's localized title on Bot cards and keeps a custom task with th
   await i18n.changeLanguage("ko");
   const view = renderWithOpen(<TooltipProvider><ChatView {...props} /></TooltipProvider>);
   try {
-    expect(await screen.findByText("브리핑", { selector: ".message-schedule-heading strong" })).toBeVisible();
-    expect(screen.getByText("Briefings", { selector: ".message-schedule-heading strong" })).toBeVisible();
+    expect(await screen.findByText("브리핑", { selector: ".message-schedule-title" })).toBeVisible();
+    expect(screen.getByText("Briefings", { selector: ".message-schedule-title" })).toBeVisible();
   } finally {
     view.unmount();
     await i18n.changeLanguage("en");

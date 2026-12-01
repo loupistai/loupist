@@ -3963,6 +3963,7 @@ fn startup_recovers_a_mixed_knowledge_11_outbox_with_pending_subjects() {
     assert_eq!(running.status, "running");
     store
         .transact(|w| {
+            crate::store::upgrade::drop_world_tables_for_test(w.tx);
             w.tx.execute_batch(
                 "DROP INDEX knowledge_graph_jobs_by_source;
              DROP INDEX knowledge_graph_jobs_by_source_record;

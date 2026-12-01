@@ -195,10 +195,17 @@ it("opens standing instructions from Learning settings and returns focus on clos
   render(<LoupistSettings catalog={null} onChanged={vi.fn()} onBack={vi.fn()} onManageProviders={vi.fn()} bridge={bridge} selectedAgent={loupist} mutationBusy={false} mutationError={null} onOpenMarketplace={vi.fn()} onDelete={vi.fn()} onAgentUpdated={vi.fn()} />);
   const user = userEvent.setup();
   await user.click(document.querySelector('[data-loupist-section="learning"] > summary')!);
-  const standingTrigger = screen.getByRole("button", { name: "Standing instructions" });
+  const standingTrigger = screen.getByRole("button", { name: "Saved preferences" });
   await user.click(standingTrigger);
-  expect(await screen.findByRole("dialog", { name: "Standing instructions" })).toBeVisible();
+  expect(await screen.findByRole("dialog", { name: "Saved preferences" })).toBeVisible();
   await user.keyboard("{Escape}");
-  expect(screen.queryByRole("dialog", { name: "Standing instructions" })).toBeNull();
+  expect(screen.queryByRole("dialog", { name: "Saved preferences" })).toBeNull();
   expect(standingTrigger).toHaveFocus();
+  // Destructive reset lives inside a collapsed disclosure while Learning controls stay visible.
+  const maintenance = document.querySelector<HTMLDetailsElement>("[data-memory-maintenance]")!;
+  expect(maintenance.open).toBe(false);
+  await user.click(maintenance.querySelector("summary")!);
+  expect(maintenance.open).toBe(true);
+  expect(within(maintenance).getByText(/sources this Loupist added on its own/)).toBeVisible();
+  expect(within(maintenance).getByRole("button", { name: "Reset what it learned…" })).toBeVisible();
 });

@@ -1,11 +1,15 @@
 import { formatNumber } from "@/i18n/format";
+import { useWorkspaceFileWriteVersion } from "../../chat/deliveredFiles";
 import i18n, { useTranslation } from "@/i18n";
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { ArrowLeftIcon, ChevronRightIcon, FileIcon, FileSpreadsheetIcon, FolderIcon, FolderOpenIcon, RefreshCwIcon, SearchIcon, XIcon } from "lucide-react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type Ref } from "react";
+import { ArrowLeftIcon, CheckIcon, ChevronLeftIcon, ChevronRightIcon, CopyIcon, FileIcon, FileSpreadsheetIcon, FolderIcon, FolderOpenIcon, MessageSquareIcon, MoreHorizontalIcon, RefreshCwIcon, SearchIcon, XIcon } from "lucide-react";
 import { Button } from "../ui/button";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "../ui/dropdown-menu";
 import { SafeMessageResponse } from "../chat/SafeMessageResponse";
 import { OpenProvider, useOpenLayer, type OpenLayer } from "../navigation/Open";
 import { errorMessage } from "../../lib/errors";
+import { isMacPlatform } from "../../lib/platform";
+import { useCopyFeedback } from "../../hooks/useCopyFeedback";
 import type { LoupistBridge, WorkspaceDirectory, WorkspaceFile } from "../../types";
 import { delimitedPreview, PREVIEW_COLUMNS, PREVIEW_ROWS } from "./delimitedPreview";
 import { FilePreviewTable } from "./FilePreviewTable";
@@ -17,6 +21,13 @@ const t = i18n.getFixedT(null, "chat");
 
 type Props = {
   bridge: LoupistBridge; loupistId: string; rootPath?: string; path: string; filePath?: string;
+  /** `work-file` renders the compact single-bar document reader inside the unified Work tab. */
+  mode?: "folder" | "work-file";
+  /** Advances whenever this file receives a confirmed write so open previews refresh reliably (P2-10). */
+  writeIdentity?: string;
+  onBackToWork?: () => void;
+  backButtonRef?: Ref<HTMLButtonElement>;
+  onOpenContainingFolder?: (dir: string) => void;
   onNavigate: (path: string, filePath?: string) => void;
   onAsk: (file: WorkspaceFile) => void;
 };
@@ -26,21 +37,62 @@ const isWorkbookPath = (path: string) => /\.(xlsx?|xlsm|xlsb)$/i.test(path);
 const isDelimited = (file: WorkspaceFile) => /\.(csv|tsv)$/i.test(file.path) || /^(text\/(csv|tab-separated-values)|application\/csv)(;|$)/i.test(file.media_type);
 const fileType = (file: WorkspaceFile) => file.path.split("/").at(-1)?.match(/\.([^.]+)$/)?.[1].toUpperCase() ?? t("workspaceFiles.file");
 
+function humanFileTitle(file: WorkspaceFile | null, fallbackPath: string | undefined): string {
+  const filename = (file?.path ?? fallbackPath ?? "").split("/").at(-1) || (fallbackPath ?? t("workspaceFiles.file"));
+  if (!file || file.binary || !file.content || !/\.(md|markdown)$/i.test(file.path)) return filename;
+  const lines = file.content.split(/\r?\n/u);
+  let index = 0;
+  if (lines[0]?.trim() === "---") {
+    index = 1;
+    while (index < lines.length && lines[index]?.trim() !== "---") index += 1;
+    index += 1;
+  }
+  for (; index < Math.min(lines.length, 30); index += 1) {
+    const line = lines[index]?.trim() ?? "";
+    if (!line) continue;
+    const match = /^#\s+(.+?)\s*#*$/u.exec(line);
+    if (!match) break;
+    const cleaned = match[1]!
+      .replace(/\[([^\]]+)\]\([^)]*\)/gu, "$1")
+      .replace(/[`*_~]/gu, "")
+      .replace(/\s+/gu, " ")
+      .trim();
+    if (cleaned) return cleaned;
+    break;
+  }
+  return filename;
+}
+
 type LoadedItem = { key: string; revision: number; value: WorkspaceDirectory | WorkspaceFile };
 
-export function WorkspaceFiles({ bridge, loupistId, rootPath, path, filePath, onNavigate, onAsk }: Props) {
+export function WorkspaceFiles({
+  bridge,
+  loupistId,
+  rootPath,
+  path,
+  filePath,
+  mode = "folder",
+  writeIdentity,
+  onBackToWork,
+  backButtonRef,
+  onOpenContainingFolder,
+  onNavigate,
+  onAsk,
+}: Props) {
   useTranslation("chat");
-  // A file link inside a file moves this browser; everything else opens as anywhere else.
+  const workFile = mode === "work-file";
+  // A file link inside a file moves this reader; everything else opens as anywhere else.
   const open = useOpenLayer(useCallback<OpenLayer>((to) => {
     if (to.kind !== "file" || !to.path) return undefined;
-    const path = to.path;
-    return () => onNavigate(parentPath(path), path);
+    const target = to.path;
+    return () => onNavigate(parentPath(target), target);
   }, [onNavigate]));
   const selection = JSON.stringify([loupistId, filePath ? "file" : "directory", filePath ?? path]);
   const [loaded, setLoaded] = useState<LoadedItem | null>(null);
   const [failure, setFailure] = useState<{ key: string; message: string } | null>(null);
   const [loadingKey, setLoadingKey] = useState<string | null>(null);
   const [revision, setRevision] = useState(0);
+  const loadedRevisionRef = useRef(0);
   const [sourceViews, setSourceViews] = useState<Record<string, boolean>>({});
   const [headerViews, setHeaderViews] = useState<Record<string, boolean>>({});
   const [filters, setFilters] = useState<Record<string, string>>({});
@@ -48,6 +100,8 @@ export function WorkspaceFiles({ bridge, loupistId, rootPath, path, filePath, on
   const contentRef = useRef<HTMLDivElement>(null);
   const scrollPositions = useRef(new Map<string, number>());
   const returnEntries = useRef(new Map<string, string>());
+  const { state: copyState, copy } = useCopyFeedback(selection);
+  const liveWriteVersion = useWorkspaceFileWriteVersion(loupistId, filePath);
   const value = loaded?.key === selection ? loaded.value : null;
   const directory = value && "entries" in value ? value : null;
   const file = value && "content" in value ? value : null;
@@ -58,15 +112,16 @@ export function WorkspaceFiles({ bridge, loupistId, rootPath, path, filePath, on
 
   useEffect(() => {
     const request = ++requestRef.current;
+    const nextRevision = ++loadedRevisionRef.current;
     setLoadingKey(selection); setFailure(null);
     const read = filePath ? bridge.workspaceRead({ loupist_id: loupistId, path: filePath }) : bridge.workspaceList({ loupist_id: loupistId, path });
     void read.then((next) => {
-      if (request === requestRef.current) setLoaded({ key: selection, revision, value: next });
+      if (request === requestRef.current) setLoaded({ key: selection, revision: nextRevision, value: next });
     }).catch((cause) => {
       if (request === requestRef.current) setFailure({ key: selection, message: errorMessage(cause, t("workspaceFiles.couldNotReadThisWorkspaceItem")) });
     }).finally(() => { if (request === requestRef.current) setLoadingKey(null); });
     return () => { requestRef.current += 1; };
-  }, [bridge, loupistId, path, filePath, revision, selection]);
+  }, [bridge, loupistId, path, filePath, revision, writeIdentity, liveWriteVersion, selection]);
 
   useLayoutEffect(() => {
     if (contentRef.current) contentRef.current.scrollTop = scrollPositions.current.get(selection) ?? 0;
@@ -100,21 +155,74 @@ export function WorkspaceFiles({ bridge, loupistId, rootPath, path, filePath, on
   const entries = directory?.entries.filter((entry) => entry.name.toLowerCase().includes(filter.toLowerCase())) ?? [];
   const crumbs = (filePath ?? path).split("/").filter((part) => part && part !== ".");
 
-  return <section className="workspace-files reader-files" aria-label={t("workspaceFiles.workspaceFiles")}>
-    <div className="workspace-file-toolbar">
-      <Button type="button" variant="ghost" size="icon-sm" aria-label={t("workspaceFiles.parentFolder")} title={t("workspaceFiles.parentFolder")} disabled={!filePath && (!path || path === ".")} onClick={() => onNavigate(filePath ? parentPath(filePath) : parentPath(path))}><ArrowLeftIcon /></Button>
-      <nav className="reader-breadcrumbs" aria-label={t("workspaceFiles.fileLocation")}>
-        {crumbs.length ? <button type="button" onClick={() => onNavigate("")}>{t("workspaceFiles.files")}</button> : <span aria-current="page">{t("workspaceFiles.files")}</span>}
-        {crumbs.map((part, index) => <span className="reader-breadcrumb-part" key={`${index}-${part}`}><ChevronRightIcon aria-hidden="true" />
-          {index === crumbs.length - 1 ? <span aria-current="page" title={part}>{part}</span> : <button type="button" title={part} onClick={() => onNavigate(crumbs.slice(0, index + 1).join("/"))}>{part}</button>}
-        </span>)}
-      </nav>
-      {/* The file's type and size share the location row (chat design change 23). */}
-      {file ? <span className="workspace-file-meta">{fileType(file)} · {bytes(file.size_bytes)}{file.truncated && !workbook ? t("workspaceFiles.previewTruncated") : ""}</span> : null}
-      <Button type="button" variant="ghost" size="icon-sm" aria-label={t("workspaceFiles.refreshFiles")} title={t("workspaceFiles.refreshFiles")} disabled={loading} onClick={() => setRevision((current) => current + 1)}><RefreshCwIcon className={loading ? "reader-refreshing" : undefined} /></Button>
-      {/* The workspace folder's path is in the reveal button's tooltip rather than its own row. */}
-      <Button type="button" variant="ghost" size="icon-sm" aria-label={t("workspaceFiles.showInFileManager")} title={rootPath ? `${t("workspaceFiles.showInFileManager")} · ${rootPath}` : t("workspaceFiles.showInFileManager")} onClick={() => void reveal()}><FolderOpenIcon /></Button>
+  const viewSwitch = file && !workbook && (markdown || tabular || svgImage) && !file.binary ? (
+    <div className="reader-view-switch" role="group" aria-label={t("workspaceFiles.fileView")}>
+      <button type="button" aria-pressed={!source} onClick={() => setSourceViews((current) => ({ ...current, [selection]: false }))}>{tabular ? t("workspaceFiles.table") : t("workspaceFiles.preview")}</button>
+      <button type="button" aria-pressed={source} onClick={() => setSourceViews((current) => ({ ...current, [selection]: true }))}>{t("workspaceFiles.source")}</button>
     </div>
+  ) : null;
+  const workTitle = workFile ? humanFileTitle(file, filePath) : "";
+  const revealLabel = isMacPlatform() ? t("chatMessageCard.showInFinder") : t("workspaceFiles.showInFileManager");
+
+  return <section className={`workspace-files reader-files${workFile ? " workspace-work-file-reader" : ""}`} aria-label={workFile ? workTitle : t("workspaceFiles.workspaceFiles")}>
+    {workFile ? (
+      <div className="workspace-status workspace-work-file-bar">
+        {onBackToWork ? (
+          <Button ref={backButtonRef} type="button" variant="ghost" size="sm" onClick={onBackToWork}>
+            <ChevronLeftIcon aria-hidden="true" />{t("workList.allWork")}
+          </Button>
+        ) : null}
+        <span className="workspace-file-title" title={file?.path ?? filePath}>{workTitle}</span>
+        {viewSwitch}
+        <DropdownMenu>
+          <DropdownMenuTrigger asChild>
+            <Button type="button" variant="ghost" size="icon-sm" aria-label={t("workspaceFiles.moreActions")} title={t("workspaceFiles.moreActions")}>
+              <MoreHorizontalIcon />
+            </Button>
+          </DropdownMenuTrigger>
+          <DropdownMenuContent align="end">
+            {file ? (
+              <DropdownMenuItem disabled={loading} onSelect={() => onAsk(file)}>
+                <MessageSquareIcon />{t("workspaceFiles.askAboutThis")}
+              </DropdownMenuItem>
+            ) : null}
+            {file && !file.binary && file.content != null ? (
+              <DropdownMenuItem onSelect={() => { void copy(file.content ?? ""); }}>
+                {copyState === "copied" ? <CheckIcon /> : <CopyIcon />}
+                {copyState === "copied" ? t("chatMessageCard.copied") : t("workspaceFiles.copy")}
+              </DropdownMenuItem>
+            ) : null}
+            <DropdownMenuItem disabled={loading} onSelect={() => setRevision((current) => current + 1)}>
+              <RefreshCwIcon />{t("workspaceFiles.refreshFiles")}
+            </DropdownMenuItem>
+            <DropdownMenuSeparator />
+            {onOpenContainingFolder ? (
+              <DropdownMenuItem onSelect={() => onOpenContainingFolder(parentPath(file?.path ?? filePath ?? ""))}>
+                <FolderIcon />{t("workspaceFiles.openContainingFolder")}
+              </DropdownMenuItem>
+            ) : null}
+            <DropdownMenuItem onSelect={() => void reveal()}>
+              <FolderOpenIcon />{revealLabel}
+            </DropdownMenuItem>
+          </DropdownMenuContent>
+        </DropdownMenu>
+      </div>
+    ) : (
+      <div className="workspace-file-toolbar">
+        <Button type="button" variant="ghost" size="icon-sm" aria-label={t("workspaceFiles.parentFolder")} title={t("workspaceFiles.parentFolder")} disabled={!filePath && (!path || path === ".")} onClick={() => onNavigate(filePath ? parentPath(filePath) : parentPath(path))}><ArrowLeftIcon /></Button>
+        <nav className="reader-breadcrumbs" aria-label={t("workspaceFiles.fileLocation")}>
+          {crumbs.length ? <button type="button" onClick={() => onNavigate("")}>{t("workspaceFiles.files")}</button> : <span aria-current="page">{t("workspaceFiles.files")}</span>}
+          {crumbs.map((part, index) => <span className="reader-breadcrumb-part" key={`${index}-${part}`}><ChevronRightIcon aria-hidden="true" />
+            {index === crumbs.length - 1 ? <span aria-current="page" title={part}>{part}</span> : <button type="button" title={part} onClick={() => onNavigate(crumbs.slice(0, index + 1).join("/"))}>{part}</button>}
+          </span>)}
+        </nav>
+        {/* The file's type and size share the location row (chat design change 23). */}
+        {file ? <span className="workspace-file-meta">{fileType(file)} · {bytes(file.size_bytes)}{file.truncated && !workbook ? t("workspaceFiles.previewTruncated") : ""}</span> : null}
+        <Button type="button" variant="ghost" size="icon-sm" aria-label={t("workspaceFiles.refreshFiles")} title={t("workspaceFiles.refreshFiles")} disabled={loading} onClick={() => setRevision((current) => current + 1)}><RefreshCwIcon className={loading ? "reader-refreshing" : undefined} /></Button>
+        {/* The workspace folder's path is in the reveal button's tooltip rather than its own row. */}
+        <Button type="button" variant="ghost" size="icon-sm" aria-label={t("workspaceFiles.showInFileManager")} title={rootPath ? `${t("workspaceFiles.showInFileManager")} · ${rootPath}` : t("workspaceFiles.showInFileManager")} onClick={() => void reveal()}><FolderOpenIcon /></Button>
+      </div>
+    )}
     {loading ? <p className={`workspace-file-state reader-loading${value ? " is-refresh" : ""}`} role="status">{value ? t("workspaceFiles.refreshing") : t("workspaceFiles.opening")}</p> : null}
     {error ? <div className="workspace-file-state reader-error" role="alert"><p>{error}</p>{value ? <p>{t("workspaceFiles.theLastLoadedPreviewIsStillAvailableBelow")}</p> : null}<Button type="button" variant="outline" size="sm" onClick={() => setRevision((current) => current + 1)}>{t("workspaceFiles.tryAgain")}</Button></div> : null}
     {directory ? <>
@@ -129,12 +237,11 @@ export function WorkspaceFiles({ bridge, loupistId, rootPath, path, filePath, on
       </div>
     </> : null}
     {file ? <>
-      <WorkspaceFileActions key={selection} bridge={bridge} loupistId={loupistId} path={file.path} workbook={workbook} noPreview={noPreview} loading={loading} onAsk={() => onAsk(file)} onReveal={() => void reveal()}>
-        {!workbook && (markdown || tabular || svgImage) && !file.binary ? <div className="reader-view-switch" role="group" aria-label={t("workspaceFiles.fileView")}>
-          <button type="button" aria-pressed={!source} onClick={() => setSourceViews((current) => ({ ...current, [selection]: false }))}>{tabular ? t("workspaceFiles.table") : t("workspaceFiles.preview")}</button>
-          <button type="button" aria-pressed={source} onClick={() => setSourceViews((current) => ({ ...current, [selection]: true }))}>{t("workspaceFiles.source")}</button>
-        </div> : null}
-      </WorkspaceFileActions>
+      {!workFile || workbook || noPreview ? (
+        <WorkspaceFileActions key={selection} bridge={bridge} loupistId={loupistId} path={file.path} workbook={workbook} noPreview={noPreview} loading={loading} onAsk={() => onAsk(file)} onReveal={() => void reveal()}>
+          {!workFile ? viewSwitch : null}
+        </WorkspaceFileActions>
+      ) : null}
       {browserFile ? <div className="reader-browser-file-note" role="note">
         <div><strong>{t("workspaceFiles.sourceType", { type: fileType(file) })}</strong><p>{fileType(file) === "SVG" ? t("workspaceFiles.viewImage") : t("workspaceFiles.viewPage")}</p></div>
         <Button type="button" variant="outline" size="sm" onClick={() => void reveal()}>{t("workspaceFiles.showFile")}</Button>
@@ -145,7 +252,7 @@ export function WorkspaceFiles({ bridge, loupistId, rootPath, path, filePath, on
           : svgImage && !source ? <WorkspaceImage key={`${selection}:${file.content_sha256}`} file={file} src={svgImage} onReveal={() => void reveal()} />
           : file.binary || file.content === null ? <div className="reader-empty"><p>{t("workspaceFiles.noPreviewForThisKindOfFile")}</p></div>
           : tabular && !source ? <DelimitedFilePreview file={file} header={headerViews[selection] ?? !/header=absent/i.test(file.media_type)} onHeaderChange={(header) => setHeaderViews((current) => ({ ...current, [selection]: header }))} />
-          : markdown && !source ? <OpenProvider open={open}><SafeMessageResponse text={file.content} isAnimating={false} workspacePath={rootPath} workspaceBasePath={parentPath(file.path)} /></OpenProvider>
+          : markdown && !source ? <div className="workspace-file-markdown"><OpenProvider open={open}><SafeMessageResponse text={file.content} isAnimating={false} workspacePath={rootPath} workspaceBasePath={parentPath(file.path)} /></OpenProvider></div>
           : <pre className="reader-source" data-quote-source={`file:${file.path}`}><code>{file.content}</code></pre>}
       </div>
     </> : null}

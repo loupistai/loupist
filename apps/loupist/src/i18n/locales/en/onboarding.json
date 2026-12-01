@@ -117,6 +117,7 @@
     "waitingTitle": "Finish signing in to {{provider}} in your browser",
     "waitingBody": "This page moves on by itself when you're done. ChatGPT shows this connection as Loupist.",
     "openAgain": "Open the sign-in page again",
+    "openBrowserFailed": "Couldn't open your browser. Copy the sign-in link instead.",
     "copyLink": "Copy the sign-in link",
     "linkCopied": "Link copied",
     "pasteToggle": "Browser didn't come back?",
@@ -163,7 +164,10 @@
     "next": "Continue",
     "saveName": "Save and continue",
     "saving": "Saving…",
-    "renameFailed": "Could not save the name. Try again."
+    "renameFailed": "Could not save the name. Try again.",
+    "stepOf": "Step {{current}} of {{total}}",
+    "starterFollowFailed": "Couldn't add to Following: {{names}}.",
+    "retryStarters": "Retry adding"
   },
   "notice": {
     "title": "Before you start",

@@ -2,14 +2,15 @@
 .memory-page { width: min(100%, var(--gg-size-page)); margin: 0 auto; padding: var(--gg-space-4) var(--gg-space-6) var(--gg-space-8); color: var(--gg-color-text-primary); }
 /* About you is one reading column. Header, tabs, and cards share it and sit in the center of the pane. */
 .memory-page-header { display: flex; flex-shrink: 0; flex-wrap: wrap; align-items: center; gap: var(--gg-space-3); min-height: var(--gg-size-control-lg); }
+.memory-page-header:has(> h1.sr-only:only-child) { min-height: 0; }
+.memory-page-header:has(> h1.sr-only):not(:has(> button:first-child)) { justify-content: flex-end; }
 .memory-page-header h1 { flex: 1 1 12ch; min-width: 0; margin: 0; overflow-wrap: anywhere; font-size: var(--gg-text-page); font-weight: var(--gg-weight-semibold); }
 .memory-page-subbar { display: flex; flex-shrink: 0; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--gg-space-3); min-height: 48px; margin: var(--gg-space-3) 0; }
 .memory-page-tabs { display: inline-flex; gap: calc(var(--gg-space-1) / 2); height: var(--gg-size-control-md); padding: calc(var(--gg-space-1) / 2); border-radius: var(--gg-radius-sm); background: var(--gg-color-bg-hover); }
 .memory-page-tabs button { display: inline-flex; align-items: center; align-self: stretch; min-height: var(--gg-size-control-sm); gap: var(--gg-space-2); padding: 0 var(--gg-space-3); border: 0; border-radius: var(--gg-radius-xs); background: transparent; color: var(--gg-color-text-secondary); font: inherit; font-size: var(--gg-text-control); white-space: nowrap; cursor: pointer; }
 .memory-page-tabs button[aria-selected="true"] { background: var(--gg-color-bg-raised); box-shadow: var(--gg-shadow-xs); color: var(--gg-color-text-primary); font-weight: var(--gg-weight-semibold); }
-.memory-tab-short { display: none; }
-.memory-tab-count { padding: 0 var(--gg-space-1); border-radius: var(--gg-radius-xs); background: var(--gg-color-bg-selected); font-size: var(--gg-text-caption); }
-.memory-page-search { position: relative; display: flex; align-items: center; width: clamp(200px, 30%, 360px); }
+.lens-page-find { display: flex; flex: 1 1 320px; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: var(--gg-space-3); min-width: 0; }
+.memory-page-search { position: relative; display: flex; flex: 0 1 360px; align-items: center; min-width: 200px; }
 .memory-page-search > svg { position: absolute; left: var(--gg-space-2); width: 16px; color: var(--gg-color-text-tertiary); pointer-events: none; }
 .memory-page-search input { padding-left: var(--gg-space-8); }
 .memory-page-search button { position: absolute; right: var(--gg-space-1); }
@@ -25,18 +26,8 @@
 .memory-section-description { margin: var(--gg-space-1) 0 var(--gg-space-3); color: var(--gg-color-text-secondary); font-size: var(--gg-text-meta); }
 .memory-page-list ul { display: grid; gap: var(--gg-space-1); margin: 0; padding: 0; list-style: none; }
 /* Scoped: the answer footer also has a .memory-row (chat.css), and its grid, margin and grey must not reach this list. */
-.memory-page .memory-row { display: flex; align-items: flex-start; gap: var(--gg-space-3); width: 100%; min-height: 52px; padding: var(--gg-space-3) var(--gg-space-4); border: 0; border-radius: var(--gg-radius-sm); background: transparent; color: inherit; font: inherit; text-align: left; margin-top: 0; cursor: pointer; }
 .memory-page .memory-row:hover { background: var(--gg-color-bg-hover); }
 .memory-page .memory-row[aria-current="true"] { background: var(--gg-color-bg-selected); }
-.memory-page .memory-row > span { display: grid; gap: 2px; min-width: 0; }
-.memory-page .memory-row strong { display: -webkit-box; overflow: hidden; font-size: var(--gg-text-body); font-weight: var(--gg-weight-medium); -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow-wrap: anywhere; }
-.memory-page .memory-row small { color: var(--gg-color-text-tertiary); font-size: var(--gg-text-meta); }
-.memory-marker { flex: none; width: 10px; height: 10px; margin-top: 6px; border-radius: 3px; }
-.memory-marker.is-principle { background: var(--gg-color-map-principle); }
-.memory-marker.is-method { border: 2px solid var(--gg-color-map-method); }
-.memory-marker.is-perspective { background: var(--gg-color-map-perspective); border-radius: 1px; transform: rotate(45deg) scale(.85); }
-.memory-marker.is-subject { background: var(--gg-color-map-subject); }
-.memory-marker.is-idea { border: 2px solid var(--gg-color-map-idea); }
 
 .memory-empty { margin: var(--gg-space-2) 0; color: var(--gg-color-text-secondary); font-size: var(--gg-text-body); }
 .memory-empty-state { display: grid; justify-items: start; gap: var(--gg-space-2); }
@@ -46,8 +37,6 @@
 .memory-reader { min-height: 240px; padding: var(--gg-space-6); border: 1px solid var(--gg-color-border-subtle); border-radius: var(--gg-radius-md); background: var(--gg-color-bg-raised); }
 .memory-reader.is-empty { border-style: dashed; background: transparent; }
 .memory-reader-back { display: none; }
-.memory-reader-kind { margin: 0 0 var(--gg-space-2); color: var(--gg-color-text-secondary); font-size: var(--gg-text-meta); }
-.memory-reader-statement { margin: 0 0 var(--gg-space-4); font-size: var(--gg-text-reading); line-height: var(--gg-leading-reading); overflow-wrap: anywhere; }
 .memory-reader-section { margin-top: var(--gg-space-4); padding-top: var(--gg-space-3); border-top: 1px solid var(--gg-color-border-subtle); }
 .memory-reader-section h3 { margin: 0 0 var(--gg-space-2); color: var(--gg-color-text-tertiary); font-size: var(--gg-text-caption); font-weight: var(--gg-weight-medium); }
 .memory-reader-section p { margin: 0; font-size: var(--gg-text-body); }
@@ -88,14 +77,12 @@
   .memory-page[data-reader-open] .memory-reader-back { display: inline-flex; margin: 0 0 var(--gg-space-2) calc(var(--gg-space-2) * -1); }
   .memory-page[data-reader-open] .page-reader-toolbar { display: flex; }
   .memory-page-tabs { max-width: 100%; min-width: 0; overflow-x: auto; }
-  .memory-page-search { width: 100%; }
+  .lens-page-find { justify-content: flex-start; }
+  .memory-page-search { flex: 1 1 100%; }
 }
 @container memory-pane (max-width: 760px) {
   .memory-page-header h1 { font-size: var(--gg-text-title); line-height: 1.3; }
-  .memory-tab-full { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; }
-  .memory-tab-short { display: inline; }
   .memory-page-tabs { height: auto; min-height: var(--gg-size-control-sm); }
-  .memory-page .memory-row small { display: none; }
   .memory-reader { padding: var(--gg-space-4); }
 }
 @media (prefers-reduced-motion: no-preference) {
@@ -109,5 +96,46 @@
 .memory-reset-counts dd { margin: 0; font-variant-numeric: tabular-nums; }
 .memory-reset-confirm { display: grid; gap: var(--gg-space-2); margin-top: var(--gg-space-4); }
 
-.memory-group-label { display: flex; align-items: baseline; gap: var(--gg-space-2); margin-top: var(--gg-space-3); }
-.memory-group-count { color: var(--gg-color-text-tertiary); font-variant-numeric: tabular-nums; }
+/* The Lens list: a lead sentence, then every group with its name, count, explanation and rows. */
+.lens-page-lead { max-width: 60ch; margin: 0 0 var(--gg-space-4); color: var(--gg-color-text-secondary); font-size: var(--gg-text-body); }
+.memory-page-group + .memory-page-group { margin-top: var(--gg-space-5); }
+.lens-group-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--gg-space-2); min-height: var(--gg-size-control-sm); }
+.lens-group-head .principle-form { flex: 1 1 100%; padding-inline: 0; }
+.memory-group-label { display: flex; align-items: baseline; gap: var(--gg-space-2); margin: 0; font-size: var(--gg-text-body); font-weight: var(--gg-weight-semibold); }
+.memory-group-count { color: var(--gg-color-text-tertiary); font-weight: var(--gg-weight-regular); font-variant-numeric: tabular-nums; }
+.lens-group-explain { margin: 0 0 var(--gg-space-1); line-height: var(--gg-leading-meta); color: var(--gg-color-text-secondary); font-size: var(--gg-text-meta); }
+.memory-page-group > .memory-empty { margin: var(--gg-space-1) 0 0; padding: var(--gg-space-2) var(--gg-space-4); border: 1px dashed var(--gg-color-border-subtle); border-radius: var(--gg-radius-sm); font-size: var(--gg-text-meta); }
+.lens-group-more { margin-left: var(--gg-space-2); }
+/* A row is a title, one line of what it holds, and its states and date. `align-items: stretch` keeps
+   the children as wide as the button in WKWebView. Scoped: the answer footer also has a .memory-row (chat.css). */
+.memory-page .memory-row { display: grid; grid-template-columns: minmax(0, 1fr); align-items: stretch; justify-items: stretch; gap: 2px; width: 100%; min-height: 52px; padding: var(--gg-space-3) var(--gg-space-4); border: 0; border-radius: var(--gg-radius-sm); background: transparent; color: inherit; font: inherit; text-align: start; cursor: pointer; }
+.memory-page .memory-row strong, .lens-removed-row strong { display: -webkit-box; overflow: hidden; font-size: var(--gg-text-body); font-weight: var(--gg-weight-medium); -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow-wrap: anywhere; }
+.lens-row-line { color: var(--gg-color-text-secondary); font-size: var(--gg-text-meta); overflow-wrap: anywhere; }
+.lens-row-meta { display: flex; flex-wrap: wrap; align-items: center; gap: var(--gg-space-1) var(--gg-space-2); color: var(--gg-color-text-tertiary); font-size: var(--gg-text-caption); }
+/* A state is said in words; the outline only sets it apart from the date. */
+.lens-state { display: inline-flex; align-items: center; min-height: 20px; padding: 0 var(--gg-space-2); border: 1px solid var(--gg-color-border-subtle); border-radius: var(--gg-radius-full); color: var(--gg-color-text-secondary); font-size: var(--gg-text-caption); white-space: nowrap; }
+.lens-state[data-lens-state="review"] { border-color: currentColor; color: var(--gg-color-map-edge-disputed); }
+.lens-state[data-lens-state="paused"] { border-color: transparent; background: var(--gg-color-bg-hover); color: var(--gg-color-text-primary); }
+.lens-removed { padding-top: var(--gg-space-3); border-top: 1px solid var(--gg-color-border-subtle); }
+.lens-removed-row { display: flex; align-items: center; justify-content: space-between; gap: var(--gg-space-3); padding: var(--gg-space-2) var(--gg-space-4); }
+.lens-removed-row > span { display: grid; gap: 2px; min-width: 0; }
+.lens-page-notice { max-width: 720px; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--gg-space-3); margin-bottom: var(--gg-space-4); padding: var(--gg-space-3) var(--gg-space-4); border: 1px solid var(--gg-color-border-subtle); border-radius: var(--gg-radius-sm); background: var(--gg-color-bg-raised); font-size: var(--gg-text-body); overflow-wrap: anywhere; }
+
+/* The reader: one line of kind, date and states, then the content. */
+.memory-reader-kind { display: flex; flex-wrap: wrap; align-items: center; gap: var(--gg-space-1) var(--gg-space-3); margin: 0 0 var(--gg-space-3); color: var(--gg-color-text-secondary); font-size: var(--gg-text-meta); }
+.memory-reader-statement { margin: 0 0 var(--gg-space-4); font-size: var(--gg-text-title); line-height: var(--gg-leading-title); font-weight: var(--gg-weight-semibold); overflow-wrap: anywhere; outline: none; }
+.memory-reader-kind > span + span::before { content: "·"; margin-right: var(--gg-space-3); }
+.lens-reader-status { margin: var(--gg-space-4) 0 0; color: var(--gg-color-text-secondary); font-size: var(--gg-text-meta); }
+.lens-action-hint { max-width: 280px; }
+.page-reader > .memory-reader-section:first-of-type { margin-top: 0; }
+@container memory-pane (max-width: 760px) {
+  .lens-row-line { display: none; }
+}
+
+/* Stored text can hold a word longer than the column (a compound, a code, a URL); it wraps instead of
+   pushing past the page. Link buttons carry names, so they wrap too and grow with their text. */
+.memory-page { overflow-wrap: anywhere; }
+.memory-page [data-slot="button"][data-variant="link"] { height: auto; min-height: var(--gg-size-control-sm); max-width: 100%; white-space: normal; text-align: start; }
+.memory-reader-section li > button { flex: 0 1 auto; min-width: 0; text-align: start; }
+/* Links take the ink accent: the fill accent is under 4.5:1 on the dark reader surface. */
+.memory-page [data-slot="button"][data-variant="link"], .memory-page .loupist-lens-link { color: var(--gg-color-accent-ink); }

@@ -9,11 +9,34 @@ it("phrases a Monday through Friday cadence as weekdays", () => {
   expect(cadencePhrase({ kind: "weekly", days: [1], hour: 9, minute: 0, timezone: "Asia/Seoul" })).toMatch(/^Weekly on Mon at /);
 });
 
-it("describes the next run as today or tomorrow in the task time zone", () => {
+it("describes the next run as today or tomorrow in the task time zone, across spring and fall DST boundaries (P2-05)", async () => {
   const now = Date.parse("2026-10-14T00:00:00Z");
   expect(relativeRun(Date.parse("2026-10-14T08:30:00Z"), now, "UTC")).toMatch(/^Today at /);
   expect(relativeRun(Date.parse("2026-10-15T08:30:00Z"), now, "UTC")).toMatch(/^Tomorrow at /);
   expect(relativeRun(null, now)).toBe("—");
+
+  // Spring forward in America/New_York: 2025-03-08 23:30 EST -> 2025-03-10 00:30 EDT is 2 calendar days later (Monday, NOT Tomorrow).
+  const springNow = Date.parse("2025-03-09T04:30:00Z"); // Sat Mar 8 23:30 EST
+  const springMonday = Date.parse("2025-03-10T04:30:00Z"); // Mon Mar 10 00:30 EDT
+  const springSunday = Date.parse("2025-03-09T13:00:00Z"); // Sun Mar 9 09:00 EDT
+  expect(relativeRun(springMonday, springNow, "America/New_York")).toMatch(/^Monday at /);
+  expect(relativeRun(springSunday, springNow, "America/New_York")).toMatch(/^Tomorrow at /);
+
+  // Fall back in America/New_York: 2025-11-02 00:30 EDT -> 2025-11-02 23:30 EST is still Today, and Nov 3 is Tomorrow.
+  const fallNow = Date.parse("2025-11-02T04:30:00Z"); // Sun Nov 2 00:30 EDT
+  const fallSameDay = Date.parse("2025-11-03T04:30:00Z"); // Sun Nov 2 23:30 EST
+  const fallNextDay = Date.parse("2025-11-03T13:00:00Z"); // Mon Nov 3 08:00 EST
+  expect(relativeRun(fallSameDay, fallNow, "America/New_York")).toMatch(/^Today at /);
+  expect(relativeRun(fallNextDay, fallNow, "America/New_York")).toMatch(/^Tomorrow at /);
+
+  // Non-DST zone (Asia/Seoul) with a mismatched UI locale (ko on America/New_York).
+  await i18n.changeLanguage("ko");
+  try {
+    expect(relativeRun(springSunday, springNow, "America/New_York")).toContain("내일");
+    expect(relativeRun(springMonday, springNow, "America/New_York")).not.toContain("내일");
+  } finally {
+    await act(async () => { await i18n.changeLanguage("en"); });
+  }
 });
 
 it("keeps a saved task name and localizes only the host defaults", () => {

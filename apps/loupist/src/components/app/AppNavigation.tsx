@@ -4,8 +4,11 @@ import { chatSessionKey } from "../../chat/sessionRegistry";
 import { runningHandoffChats } from "../../chat/useHostedRun";
 import { useCallback, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import {
-  ApertureIcon, ArrowLeftIcon, CalendarClockIcon, NetworkIcon, PlusIcon, SearchIcon, SettingsIcon, StarIcon, XIcon, type LucideIcon,
+  ApertureIcon, ArrowLeftIcon, CalendarClockIcon, ListFilterIcon, NetworkIcon, PlusIcon, SearchIcon, SettingsIcon, StarIcon, XIcon, type LucideIcon,
 } from "lucide-react";
+import {
+  DropdownMenu, DropdownMenuContent, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
 import {
   Sidebar, SidebarContent, SidebarFooter, SidebarGroup, SidebarGroupContent,
   SidebarGroupLabel, SidebarHeader, SidebarMenu,
@@ -20,7 +23,7 @@ import { LoupistSwitcher } from "./LoupistSwitcher";
 import { SidebarResizeHandle } from "./SidebarResizeHandle";
 import { NeedsAttention } from "./NeedsAttention";
 import type { AttentionItem } from "../../contracts/attention";
-import { getLoupistChatList, recentLoupistChats } from "./loupistNavigation";
+import { eligibleResearchSessions, getLoupistChatList, RECENT_CHAT_COUNT, recentLoupistChats, type ResearchSessionFilter } from "./loupistNavigation";
 import { shortcutFor, tabShortcut } from "../../app/shortcuts";
 import { matchesSetting, normalizeSetting, settingTranslations, type SettingResult } from "../settings/settingSearch";
 import { APP_DESTINATIONS } from "../../app/navigation";
@@ -36,6 +39,7 @@ type Props = {
   onOpenAttention?: (item: AttentionItem) => void;
   onDismissAttention?: (item: AttentionItem) => void;
   onMoreAttention?: () => void;
+  onAllSessions?: () => void;
   tab: AppTab;
   selectedLoupist: LoupistSummary | null;
   /** Every Loupist, for the switcher at the top of the sidebar. */
@@ -83,7 +87,7 @@ type Props = {
 };
 
 export function AppNavigation({
-  attention = [], finishedThreadKeys = new Set(), onOpenAttention, onDismissAttention, onMoreAttention, tab, selectedLoupist, loupists, runningLoupists, unreadCounts,
+  attention = [], finishedThreadKeys = new Set(), onOpenAttention, onDismissAttention, onMoreAttention, onAllSessions, tab, selectedLoupist, loupists, runningLoupists, unreadCounts,
   onSelectLoupist, onCreateLoupist, onLoupistSettings, loading, threadsByLoupist, activeThreadId,
   runningThreadKeys, savingThreadKeys, draftThreadKeys = new Set(), settingsSection, settingsQuery: settingsSearch = "", onSettingsQuery: setSettingsSearch, indexedSettings, updateAvailable, onTabChange, onSettingsSectionChange, onExitSettings,
   onCreateThread, onSelectThread, onRenameThread, onDeleteThread, onExportThread, onSearch, scheduleUnread = 0, scheduleRunning = [], mapProcessing, onDestination, covered = false, loupistSettingsOpen = false,
@@ -103,7 +107,21 @@ export function AppNavigation({
     (indexedSettings?.[page.id] ?? []).filter(item => normalizeSetting(item.label) !== normalizeSetting(page.label)
       && matchesSetting(item.label, item.description, query, aliases)).map(item => ({ ...item, pageLabel: page.label }))) : [];
   const matchesPage = (item: typeof sections[number]) => matchesSetting(item.label, [item.keywords, item.caption, item.description].join(" "), query, aliases);
-  const recent = selectedLoupist ? recentLoupistChats(getLoupistChatList(threadsByLoupist[selectedLoupist.id], activeThreadId), activeThreadId, selectedLoupist.id) : [];
+  const [sessionFilterByLoupist, setSessionFilterByLoupist] = useState<Record<string, ResearchSessionFilter>>({});
+  const sessionFilter: ResearchSessionFilter = selectedLoupist ? (sessionFilterByLoupist[selectedLoupist.id] ?? "default") : "default";
+  const selectedThreads = selectedLoupist ? threadsByLoupist[selectedLoupist.id] : undefined;
+  const eligibleSessions = useMemo(() => eligibleResearchSessions(selectedThreads, sessionFilter), [selectedThreads, sessionFilter]);
+  const recent = selectedLoupist ? recentLoupistChats(getLoupistChatList(selectedThreads, activeThreadId, sessionFilter), activeThreadId, selectedLoupist.id, sessionFilter) : [];
+  const activeFilterLabel = sessionFilter === "scheduled"
+    ? i18n.t("app:shell.sessionFilterScheduled")
+    : sessionFilter === "all"
+      ? i18n.t("app:shell.sessionFilterAll")
+      : i18n.t("app:shell.sessionFilterDefault");
+  const emptySessionsText = sessionFilter === "scheduled"
+    ? i18n.t("app:shell.sessionsEmptyScheduled")
+    : sessionFilter === "all"
+      ? i18n.t("app:shell.sessionsEmptyAll")
+      : i18n.t("app:shell.sessionsEmpty");
   const iconOnly = !isMobile && state === "collapsed";
   // On a short window the section list scrolls above Back: the open section's row stays in view there.
   const settingsList = useRef<HTMLDivElement>(null);
@@ -154,7 +172,6 @@ export function AppNavigation({
   };
   const sessions = recent.filter(thread => !thread.home);
   // Research sessions running a hand-off, as the host reports on each, whether or not this window has joined it.
-  const selectedThreads = selectedLoupist ? threadsByLoupist[selectedLoupist.id] : undefined;
   const handoffs = useMemo(() => runningHandoffChats(selectedThreads ?? []), [selectedThreads]);
   const row = (thread: ChatThread) => {
     const key = chatSessionKey(thread.loupist_id, thread.id);
@@ -225,7 +242,7 @@ export function AppNavigation({
           <SearchIcon /><span>{i18n.t("app:shell.search")}</span><kbd aria-hidden="true">{searchShortcut}</kbd>
         </Button>
       </SidebarHeader>
-      <SidebarContent>{onOpenAttention ? <NeedsAttention threads={threadsByLoupist} items={attention} loupistCount={loupists.length} onOpen={(item) => { onOpenAttention(item); closeMobile(); }} onDismiss={onDismissAttention} onMore={onMoreAttention ? () => { onMoreAttention(); closeMobile(); } : undefined} /> : null}<SidebarGroup className="loupist-navigation" data-testid="loupist-navigation">
+      <SidebarContent><SidebarGroup className="loupist-navigation" data-testid="loupist-navigation">
         <SidebarMenu className="loupist-places">{recent.filter(thread => thread.home).map(row)}
           {selectedLoupist ? <>
             {placeRow({ id: "following", icon: StarIcon, active: !covered && tab === "following", onClick: () => openDestination("following") })}
@@ -234,15 +251,53 @@ export function AppNavigation({
             {placeRow({ id: "schedule", icon: CalendarClockIcon, active: !covered && tab === "schedule", onClick: () => navigate("schedule"), unread: scheduleUnread, activity: scheduleActivity })}
           </> : null}
         </SidebarMenu>
+        {onOpenAttention ? <NeedsAttention threads={threadsByLoupist} items={attention} loupistCount={loupists.length} onOpen={(item) => { onOpenAttention(item); closeMobile(); }} onDismiss={onDismissAttention} onMore={onMoreAttention ? () => { onMoreAttention(); closeMobile(); } : undefined} /> : null}
         <div className="loupist-list-heading">
           <SidebarGroupLabel>{i18n.t("app:shell.sessions")}</SidebarGroupLabel>
-          <Button variant="ghost" size="icon-sm" className="navigation-new" data-testid="navigation-new" disabled={!canStartChat} aria-label={i18n.t("app:shell.newResearch")}
-            title={`${i18n.t("app:shell.newResearchHint")} ${newChatShortcut}`} onClick={() => { if (selectedLoupist) onCreateThread(selectedLoupist.id); closeMobile(); }}>
-            <PlusIcon aria-hidden="true" />
-          </Button>
+          <div className="loupist-list-actions">
+            {!iconOnly && selectedLoupist ? (
+              <DropdownMenu>
+                <DropdownMenuTrigger asChild>
+                  <Button
+                    variant="ghost"
+                    size="icon-sm"
+                    className="navigation-filter"
+                    data-testid="navigation-session-filter"
+                    data-filter={sessionFilter}
+                    data-active={sessionFilter !== "default" || undefined}
+                    aria-label={i18n.t("app:shell.sessionFilterAria", { filter: activeFilterLabel })}
+                    title={i18n.t("app:shell.sessionFilterAria", { filter: activeFilterLabel })}
+                  >
+                    <ListFilterIcon aria-hidden="true" />
+                  </Button>
+                </DropdownMenuTrigger>
+                <DropdownMenuContent side="right" align="start">
+                  <DropdownMenuRadioGroup
+                    value={sessionFilter}
+                    onValueChange={(value) => {
+                      setSessionFilterByLoupist((prev) => ({ ...prev, [selectedLoupist.id]: value as ResearchSessionFilter }));
+                    }}
+                  >
+                    <DropdownMenuRadioItem value="default">{i18n.t("app:shell.sessionFilterDefault")}</DropdownMenuRadioItem>
+                    <DropdownMenuRadioItem value="scheduled">{i18n.t("app:shell.sessionFilterScheduled")}</DropdownMenuRadioItem>
+                    <DropdownMenuRadioItem value="all">{i18n.t("app:shell.sessionFilterAll")}</DropdownMenuRadioItem>
+                  </DropdownMenuRadioGroup>
+                </DropdownMenuContent>
+              </DropdownMenu>
+            ) : null}
+            <Button variant="ghost" size="icon-sm" className="navigation-new" data-testid="navigation-new" disabled={!canStartChat} aria-label={i18n.t("app:shell.newResearch")}
+              title={`${i18n.t("app:shell.newResearchHint")} ${newChatShortcut}`} onClick={() => { if (selectedLoupist) onCreateThread(selectedLoupist.id); closeMobile(); }}>
+              <PlusIcon aria-hidden="true" />
+            </Button>
+          </div>
         </div>
         {iconOnly ? null : sessions.length ? <SidebarMenu className="loupist-sessions">{sessions.map(row)}</SidebarMenu>
-          : <p className="loupist-sessions-empty" data-sessions-empty>{i18n.t("app:shell.sessionsEmpty")}</p>}
+          : <p className="loupist-sessions-empty" data-sessions-empty>{emptySessionsText}</p>}
+        {!iconOnly && sessionFilter === "default" && eligibleSessions.length > RECENT_CHAT_COUNT && onAllSessions ? (
+          <button type="button" className="loupist-sessions-all" data-testid="sidebar-all-sessions" onClick={() => { onAllSessions(); closeMobile(); }}>
+            {i18n.t("app:shell.allSessions", { formattedCount: formatNumber(eligibleSessions.length) })}
+          </button>
+        ) : null}
       </SidebarGroup></SidebarContent>
       <SidebarFooter className="navigation-footer">
         <SidebarMenu><SidebarMenuItem><SidebarMenuButton id="main-tab-settings" aria-label={i18n.t("app:shell.settings")} title={i18n.t("app:shell.settings")} onClick={() => navigate("settings")}><SettingsIcon /><span>{i18n.t("app:shell.settings")}</span>{updateAvailable ? <span className="shell-update-dot" aria-label={i18n.t("app:shell.updateAvailable")}><span className="sr-only">{i18n.t("app:shell.updateAvailable")}</span></span> : null}</SidebarMenuButton></SidebarMenuItem></SidebarMenu></SidebarFooter>

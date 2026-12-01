@@ -1,7 +1,7 @@
 import i18n, { useTranslation } from "../../i18n";
 import { AnchorEntities } from "./AnchorEntities";
 import { Disclosure } from "@/components/ui/disclosure";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { Button } from "../ui/button";
 import { Input } from "../ui/input";
 import { Badge } from "../ui/badge";
@@ -9,10 +9,10 @@ import { ModelSelectionMenu } from "../models/ModelSelectionMenu";
 import { worldReadinessLabels } from "../../knowledge/worldReadiness";
 import { sourceHold, sourceHoldLine, type SourceHold } from "../../knowledge/mapProcessing";
 import { sourceTitle } from "../../knowledge/hostSource";
-import { useSourceRetry } from "./SourceRetry";
+import { ContinueStoppedSources, hasStoppedSources, useSourceRetry } from "./SourceRetry";
 import { errorMessage } from "../../lib/errors";
 import { formatNumber } from "@/i18n/format";
-import type { GraphProcessingSettings, GraphProcessingView, GraphReadinessNote, KeepAwakeStatus, LoupistBridge, ModelCatalog } from "../../types";
+import type { GraphProcessingSettings, GraphProcessingView, GraphReadinessNote, KeepAwakeStatus, KnowledgeRecordSummary, LoupistBridge, ModelCatalog } from "../../types";
 
 type Props = {
   bridge: LoupistBridge;
@@ -62,6 +62,36 @@ function HeldSource({ bridge, loupistId, row }: { bridge: LoupistBridge; loupist
   const { t } = useTranslation("knowledge");
   const { pending, error, run } = useSourceRetry(() => bridge.knowledgeGraphRetrySource({ loupistId, recordId: row.recordId }), () => undefined);
   return <p role="status">{row.title}: {sourceHoldLine(row.hold)} <Button type="button" variant="ghost" size="xs" disabled={pending} onClick={() => void run()}>{pending ? t("sourceRetry.tryingAgain") : t("sourceWorkspace.readNow")}</Button>{error ? <span role="alert">{error}</span> : null}</p>;
+}
+
+/** Out-of-form bulk retry for stopped sources; refreshes its own catalog state without resetting form drafts. */
+function StoppedSourcesRecovery({ bridge, loupistId, active, reloadKey, onContinued }: {
+  bridge: LoupistBridge;
+  loupistId: string;
+  active: boolean;
+  reloadKey: number;
+  onContinued: () => void;
+}) {
+  const { t } = useTranslation("knowledge");
+  const headingId = useId();
+  const [records, setRecords] = useState<KnowledgeRecordSummary[]>([]);
+  const [localReload, setLocalReload] = useState(0);
+  const [bulkActive, setBulkActive] = useState(false);
+  useEffect(() => {
+    if (!active) return;
+    let live = true;
+    void bridge.knowledgeCatalog({ loupistId }).then(catalog => {
+      if (live) setRecords(catalog.sources);
+    }).catch(() => { if (live) setRecords([]); });
+    return () => { live = false; };
+  }, [active, bridge, loupistId, reloadKey, localReload]);
+  if (!hasStoppedSources(records) && !bulkActive) return null;
+  return <section className="world-processing-stopped" data-world-stopped-sources aria-labelledby={headingId}>
+    <h4 id={headingId} className="settings-caption-label">{t("worldProcessingSettings.stoppedSourcesHeading")}</h4>
+    <ContinueStoppedSources key={loupistId} flat bridge={bridge} loupistId={loupistId} records={records}
+      onContinued={() => { setLocalReload(value => value + 1); onContinued(); }}
+      onActiveChange={setBulkActive} />
+  </section>;
 }
 const KEEP_AWAKE_REFRESH_MS = 5_000;
 // Match GraphProcessingSettings::validate in the host.
@@ -136,10 +166,27 @@ export function WorldProcessingSettings({ bridge, loupistId, active = true, coll
   const [anchorQuery, setAnchorQuery] = useState("");
   const [anchorEditorVersion, setAnchorEditorVersion] = useState(0);
   const [invalidAnchorSignal, setInvalidAnchorSignal] = useState(0);
+  const [maintenanceOpen, setMaintenanceOpen] = useState(false);
   const loupistRef = useRef(loupistId);
   loupistRef.current = loupistId;
   const changedRef = useRef(onChanged);
   changedRef.current = onChanged;
+
+  useEffect(() => {
+    if (invalidAnchorSignal > 0 || anchorQuery.trim()) setMaintenanceOpen(true);
+  }, [invalidAnchorSignal, anchorQuery]);
+
+  const refreshReadinessOnly = useCallback(async () => {
+    const ticket = serial.current;
+    const captured = loupistId;
+    try {
+      const next = await bridge.knowledgeGraphSettingsGet({ loupistId: captured });
+      if (loupistRef.current !== captured || serial.current !== ticket) return;
+      setLoaded((previous) => previous?.loupistId === captured ? { ...previous, view: next } : previous);
+    } catch {
+      // Leave current readiness and any unsaved draft untouched.
+    }
+  }, [bridge, loupistId]);
 
   useEffect(() => {
     const ticket = ++serial.current;
@@ -315,28 +362,31 @@ export function WorldProcessingSettings({ bridge, loupistId, active = true, coll
         {chosenUnavailable ? <Button type="button" variant="outline" disabled={busy} onClick={() => save(undefined, { worldModelChoice: "recommended" })}>{t("worldProcessingSettings.useTheRecommendedModel")}</Button> : null}
         {onManageProviders ? <Button type="button" variant="ghost" onClick={onManageProviders}>{view.readiness.status === "provider_disconnected" ? t("worldProcessingSettings.reconnectProvider") : t("worldProcessingSettings.manageProviders")}</Button> : null}
       </div>
-      <Disclosure title={t("worldProcessingSettings.researchGuidance")} description={t("worldProcessingSettings.focusRelationshipNamesAndAnchorEntities")}>
-      <label>{t("worldProcessingSettings.whatWillThisLoupistResearch")}<Input aria-label={t("worldProcessingSettings.researchFocus")} value={draft.researchFocus ?? ""} maxLength={1000} onChange={(event) => edit({ researchFocus: event.target.value })} />
-        <span className="knowledge-hint">{t("worldProcessingSettings.optionalLaterSourcesAreReadWithThisEmphasisItDoes")}</span>
-      </label>
-      <label>{t("worldProcessingSettings.preferredRelationshipNames")}<Input aria-label={t("worldProcessingSettings.preferredRelationshipNames")} value={relationText} onChange={(event) => setRelationText(event.target.value)} />
-        <span className="knowledge-hint">{t("worldProcessingSettings.optionalUsedWhenTheyFitNewRelationshipsAreStillKept")}</span>
-      </label>
-      <AnchorEntities key={anchorEditorVersion} bridge={bridge} loupistId={loupistId} anchors={draft.anchors ?? []} query={anchorQuery} setQuery={setAnchorQuery} invalidSignal={invalidAnchorSignal} onChange={anchors => edit({ anchors })} />
-      </Disclosure>
-      <Disclosure title={t("worldProcessingSettings.advancedLimits")}>
-        <div className="knowledge-processing-fields">
-          <label>{t("worldProcessingSettings.maximumModelRequestsPerSource")}<Input aria-label={t("worldProcessingSettings.maximumModelRequestsPerSource")} type="number" min={1} max={64} step={1} required value={draft.maxLlmCalls} onChange={(event) => edit({ maxLlmCalls: Number(event.target.value) })} /><span className="knowledge-hint">{t("worldProcessingSettings.requestRange")}</span></label>
-          <label>{t("worldProcessingSettings.timeLimitPerRequestSeconds")}<Input aria-label={t("worldProcessingSettings.timeLimitPerRequestSeconds")} type="number" min={1} max={300} step={1} required value={draft.timeoutMs / 1000} onChange={(event) => edit({ timeoutMs: Number(event.target.value) * 1000 })} /><span className="knowledge-hint">{t("worldProcessingSettings.1300SecondsPerRequest")}</span></label>
-          <div className="world-processing-model">
-            <span>{t("worldProcessingSettings.fastModelForRoutineChecks")}</span>
-            <ModelSelectionMenu models={models} providers={catalog.providers} disabled={busy} ariaLabel={t("worldProcessingSettings.fastModel")}
-              selection={{ model_profile_id: models.find((model) => model.id === draft.fastModel)?.id ?? "", thinking_level: "", run_options: {} }}
-              modelName={models.find((model) => model.id === draft.fastModel)?.name ?? (draft.fastModel || undefined)}
-              recommended={{ label: t("worldProcessingSettings.fastModelSame"), selected: !draft.fastModel, onSelect: () => edit({ fastModel: null }) }}
-              levelOnModelPick={() => ""}
-              onSelectionChange={(selection) => edit({ fastModel: selection.model_profile_id || null })} />
-            <span className="knowledge-hint">{t("worldProcessingSettings.optionalFasterModelForRoutineChecksSuchAsSpottingDuplicates")}</span>
+      <Disclosure className="knowledge-advanced" data-world-maintenance open={maintenanceOpen} onOpenChange={setMaintenanceOpen}
+        title={t("worldProcessingSettings.maintenanceSummary")} description={t("worldProcessingSettings.focusRelationshipNamesAndAnchorEntities")}>
+        <div className="agent-config-group">
+          <label>{t("worldProcessingSettings.whatWillThisLoupistResearch")}<Input aria-label={t("worldProcessingSettings.researchFocus")} value={draft.researchFocus ?? ""} maxLength={1000} onChange={(event) => edit({ researchFocus: event.target.value })} />
+            <span className="knowledge-hint">{t("worldProcessingSettings.optionalLaterSourcesAreReadWithThisEmphasisItDoes")}</span>
+          </label>
+          <label>{t("worldProcessingSettings.preferredRelationshipNames")}<Input aria-label={t("worldProcessingSettings.preferredRelationshipNames")} value={relationText} onChange={(event) => setRelationText(event.target.value)} />
+            <span className="knowledge-hint">{t("worldProcessingSettings.optionalUsedWhenTheyFitNewRelationshipsAreStillKept")}</span>
+          </label>
+          <AnchorEntities key={anchorEditorVersion} bridge={bridge} loupistId={loupistId} anchors={draft.anchors ?? []} query={anchorQuery} setQuery={setAnchorQuery} invalidSignal={invalidAnchorSignal} onChange={anchors => edit({ anchors })} />
+        </div>
+        <div className="agent-config-group">
+          <div className="knowledge-processing-fields">
+            <label>{t("worldProcessingSettings.maximumModelRequestsPerSource")}<Input aria-label={t("worldProcessingSettings.maximumModelRequestsPerSource")} type="number" min={1} max={64} step={1} required value={draft.maxLlmCalls} onChange={(event) => edit({ maxLlmCalls: Number(event.target.value) })} /><span className="knowledge-hint">{t("worldProcessingSettings.requestRange")}</span></label>
+            <label>{t("worldProcessingSettings.timeLimitPerRequestSeconds")}<Input aria-label={t("worldProcessingSettings.timeLimitPerRequestSeconds")} type="number" min={1} max={300} step={1} required value={draft.timeoutMs / 1000} onChange={(event) => edit({ timeoutMs: Number(event.target.value) * 1000 })} /><span className="knowledge-hint">{t("worldProcessingSettings.1300SecondsPerRequest")}</span></label>
+            <div className="world-processing-model">
+              <span>{t("worldProcessingSettings.fastModelForRoutineChecks")}</span>
+              <ModelSelectionMenu models={models} providers={catalog.providers} disabled={busy} ariaLabel={t("worldProcessingSettings.fastModel")}
+                selection={{ model_profile_id: models.find((model) => model.id === draft.fastModel)?.id ?? "", thinking_level: "", run_options: {} }}
+                modelName={models.find((model) => model.id === draft.fastModel)?.name ?? (draft.fastModel || undefined)}
+                recommended={{ label: t("worldProcessingSettings.fastModelSame"), selected: !draft.fastModel, onSelect: () => edit({ fastModel: null }) }}
+                levelOnModelPick={() => ""}
+                onSelectionChange={(selection) => edit({ fastModel: selection.model_profile_id || null })} />
+              <span className="knowledge-hint">{t("worldProcessingSettings.optionalFasterModelForRoutineChecksSuchAsSpottingDuplicates")}</span>
+            </div>
           </div>
         </div>
       </Disclosure>
@@ -352,10 +402,12 @@ export function WorldProcessingSettings({ bridge, loupistId, active = true, coll
     {error ? <p role="alert">{error}</p> : null}
     {note ? <p role="status">{note}</p> : null}
   </form>;
+  const stoppedRecovery = <StoppedSourcesRecovery bridge={bridge} loupistId={loupistId} active={active} reloadKey={reload} onContinued={() => { void refreshReadinessOnly(); onChanged(); }} />;
   const keepAwake = <KeepAwakeSetting bridge={bridge} active={active} />;
   return collapsible ? <Disclosure className="knowledge-advanced world-processing-panel"
     title={<span className="world-processing-summary"><span>{t("worldProcessingSettings.worldProcessing")}</span><Badge variant="outline">{readinessLabel}</Badge>{view.readiness.modelName ? <span>{view.readiness.modelName}</span> : <span className="knowledge-hint">{t("worldProcessingSettings.chooseModel")}</span>}</span>}>
     {form}
+    {stoppedRecovery}
     {keepAwake}
-  </Disclosure> : <>{form}{keepAwake}</>;
+  </Disclosure> : <>{form}{stoppedRecovery}{keepAwake}</>;
 }

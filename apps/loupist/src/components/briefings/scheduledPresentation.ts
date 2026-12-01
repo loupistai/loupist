@@ -2,9 +2,11 @@ import i18n from "@/i18n";
 import { connectionText } from "@/lib/connectionCopy";
 import type { ChatToolRefusal } from "../../contracts/chat";
 import type { SkippedTool } from "../../contracts/scheduled";
-import type { LearningBudget, LearningProgram, LearningScope, TaskSubject, TaskTrigger, WatchPreset } from "../../contracts/generated";
+import type { LearningBudget, LearningProgram, LearningScope, TaskTrigger, WatchPreset } from "../../contracts/generated";
 import { formatDate, formatDateTime, formatNumber, formatRelative, formatTime } from "@/i18n/format";
 import type { ScheduledCadence, ScheduledTaskListItem } from "../../types";
+
+export { scheduledTaskTitle, subjectChipModel } from "../../lib/scheduledLabels";
 
 /** Locale key a bundled check shows until a saved `when_met_summary` replaces it. */
 const PRESET_WHEN_MET_KEY = {
@@ -145,22 +147,6 @@ export function friendlyTimeZone(timeZone: string, locale = "en") {
 const isWeekdays = (days: number[]) => [...days].sort((left, right) => left - right).join(",") === WEEKDAY_PRESET.join(",");
 const clockLabel = (hour: number, minute: number) => formatTime(new Date(2000, 0, 1, hour, minute));
 const scheduledTime = (at: number | null | undefined, timezone?: string) => at == null ? "—" : formatDateTime(at, { dateStyle: "medium", timeStyle: "short", ...(timezone ? { timeZone: timezone } : {}) });
-/** The title Rust stores for the optional briefing. A saved rename is left alone. */
-const HOST_BRIEFING_TITLE = "Briefings";
-
-/**
- * The name shown for a scheduled task. A title the user or the Loupist saved is
- * kept. The host defaults are shown in the reader's language, without a morning-only label.
- */
-const HOST_EVENING_TITLE = "Evening briefing";
-
-export function scheduledTaskTitle(kind: string, title: string, edition?: string | null) {
-  const saved = title.trim();
-  if (kind === "briefing" && (edition === "evening" || saved === HOST_EVENING_TITLE)) return i18n.t("briefings:evening");
-  if (kind === "briefing" && (!saved || saved === HOST_BRIEFING_TITLE)) return i18n.t("briefings:schedule.kind.briefing");
-  return title;
-}
-
 export const cadencePhrase = (schedule: ScheduledCadence) => {
   if (schedule.kind === "once") return i18n.t("briefings:presentation.once", { time: scheduledTime(schedule.at_ms) });
   if (schedule.kind === "interval") return i18n.t("briefings:presentation.interval", { count: schedule.every_minutes, countLabel: formatNumber(schedule.every_minutes) });
@@ -188,19 +174,35 @@ export function localCadenceLabel(
   }
   return cadenceLabel(schedule);
 }
+/** Exact calendar day number in `timezone` (immune to 23h/25h DST transitions and UI locale). */
+function zonedDayNumber(ms: number, timezone?: string): number {
+  const parts = new Intl.DateTimeFormat("en-US", {
+    year: "numeric",
+    month: "numeric",
+    day: "numeric",
+    ...(timezone ? { timeZone: timezone } : {}),
+  }).formatToParts(ms);
+  const year = Number(parts.find(part => part.type === "year")?.value);
+  const month = Number(parts.find(part => part.type === "month")?.value);
+  const day = Number(parts.find(part => part.type === "day")?.value);
+  return Math.floor(Date.UTC(year, month - 1, day) / 86_400_000);
+}
+
 export function relativeRun(at: number | null | undefined, now = Date.now(), timezone?: string) {
   if (at == null) return "—";
   const zone = timezone ? { timeZone: timezone } : {};
-  const dayKey = (value: number) => formatDate(value, { year: "numeric", month: "2-digit", day: "2-digit", ...zone });
   const time = formatDateTime(at, { timeStyle: "short", ...zone });
-  const target = dayKey(at);
-  for (const offset of [0, 1, -1]) {
-    if (target === dayKey(now + offset * 86_400_000)) {
-      const relative = formatRelative(offset, "day");
-      return i18n.t("briefings:presentation.relativeTime", { day: relative.charAt(0).toUpperCase() + relative.slice(1), time });
-    }
+  const dayDiff = zonedDayNumber(at, timezone) - zonedDayNumber(now, timezone);
+  if (dayDiff === 0 || dayDiff === 1 || dayDiff === -1) {
+    const relative = formatRelative(dayDiff, "day");
+    return i18n.t("briefings:presentation.relativeTime", { day: relative.charAt(0).toUpperCase() + relative.slice(1), time });
   }
-  if (at > now && at - now < 6 * 86_400_000) return i18n.t("briefings:presentation.relativeTime", { day: formatDate(at, { weekday: "long", year: undefined, month: undefined, day: undefined, ...zone }), time });
+  if (dayDiff > 1 && dayDiff < 6) {
+    return i18n.t("briefings:presentation.relativeTime", {
+      day: formatDate(at, { weekday: "long", year: undefined, month: undefined, day: undefined, ...zone }),
+      time,
+    });
+  }
   return scheduledTime(at, timezone);
 }
 
@@ -359,25 +361,6 @@ export function learnedOutcomeText(outcomes: readonly { outcome?: string | null 
 
 export function learnedThingCount(pages: readonly { title?: string | null; outcomes?: readonly unknown[] }[]): number {
   return pages.reduce((sum, page) => sum + Math.max(page.outcomes?.length ?? 0, page.title?.trim() ? 1 : 0), 0);
-}
-
-export type SubjectChipModel = { key: string; label: string; assetId?: string };
-
-/** Three subject chips on a row, then a count. A missing asset is not opened and is not shown as an id. */
-export function subjectChipModel(subjects: readonly TaskSubject[] | undefined, names: ReadonlyMap<string, string>, limit = 3): { shown: SubjectChipModel[]; extra: number } {
-  const removed = i18n.t("briefings:schedule.check.removedAsset");
-  const all = (subjects ?? []).map((subject, index): SubjectChipModel => {
-    if ("asset" in subject) {
-      const label = names.get(subject.asset);
-      return { key: `asset:${subject.asset}`, label: label || removed, ...(label ? { assetId: subject.asset } : {}) };
-    }
-    if ("name" in subject) return { key: `name:${index}`, label: subject.name };
-    if ("world" in subject) return { key: `world:${subject.world}`, label: i18n.t("briefings:schedule.learning.subjectWorld") };
-    const id = "lens" in subject ? subject.lens : String(index);
-    return { key: `lens:${id}`, label: i18n.t("briefings:schedule.learning.subjectLens") };
-  });
-  const cap = Math.max(0, limit);
-  return { shown: all.slice(0, cap), extra: Math.max(0, all.length - cap) };
 }
 
 export function learningScopeText(scope: LearningScope): string {

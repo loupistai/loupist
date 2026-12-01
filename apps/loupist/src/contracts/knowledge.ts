@@ -619,6 +619,7 @@ export type KnowledgeMapNode = {
   origin?: CustomConnectionOrigin;
   learnedAtMs?: number;
   learnedRationale?: string;
+  learningPublication?: Wire.LearningPublication;
   id: string;
   kind: KnowledgeMapNodeKind;
   label: string;

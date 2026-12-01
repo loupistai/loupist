@@ -39,6 +39,8 @@ pub enum KnowledgeError {
     ItemTooLarge,
     #[error("not found")]
     NotFound,
+    #[error("the confirmed request allowance changed")]
+    AllowanceChanged,
     #[error("invalid knowledge value: {0}")]
     Invalid(&'static str),
     #[error("World already tracks a kind with that name")]
@@ -84,6 +86,7 @@ impl KnowledgeError {
             Self::CursorStale => "cursor_stale",
             Self::ItemTooLarge => "item_too_large",
             Self::NotFound => "not_found",
+            Self::AllowanceChanged => "allowance_changed",
             Self::Invalid(_) => "invalid",
             Self::KindAlreadyKnown => "kind_already_known",
             Self::JournalField { code, .. } | Self::AssetField { code, .. } => code,

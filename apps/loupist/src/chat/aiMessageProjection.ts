@@ -26,14 +26,14 @@ export const RUNTIME_STOP_MARKER = HOST_STOPPED_REPLY;
 
 // Typed from the contract, so tsc fails when a host-post record is missing here.
 const HOST_POST_KEYS: Record<keyof HostPostRecords, true> = {
-  delivery: true, alert: true, vocabulary: true, handoff: true, link: true, offers: true, ask: true,
+  delivery: true, alert: true, vocabulary: true, handoff: true, link: true, offers: true, ask: true, learning_question: true,
 };
 const HOST_POST_FIELDS = Object.keys(HOST_POST_KEYS) as (keyof HostPostRecords)[];
 
 const hostPostRecords = (source: HostPostRecords | undefined): HostPostRecords =>
   Object.fromEntries(HOST_POST_FIELDS.filter((field) => source?.[field]).map((field) => [field, source![field]]));
 
-export type LoupistChatMetadata = HostPostRecords & Pick<ChatMessage, "research_session_id" | "handoff_note" | "handoff_action" | "scheduled"> & {
+export type LoupistChatMetadata = HostPostRecords & Pick<ChatMessage, "research_session_id" | "handoff_note" | "handoff_action" | "scheduled" | "historical_selections" | "retry_context"> & {
   tool_refusals?: ChatMessage["tool_refusals"];
   offline_reads?: boolean;
   replaced_model?: string;
@@ -180,6 +180,8 @@ export const toLoupistUIMessage = (message: ChatMessage): LoupistUIMessage => {
       ...(message.scheduled ? { scheduled: message.scheduled } : {}),
       tool_refusals: message.tool_refusals,
       offline_reads: message.offline_reads,
+      ...(message.retry_context ? { retry_context: message.retry_context } : {}),
+      ...(message.historical_selections ? { historical_selections: message.historical_selections } : {}),
       replaced_model: message.replaced_model,
       unsaved_theses: message.unsaved_theses,
       as_of: message.as_of,
@@ -313,6 +315,8 @@ export const fromLoupistUIMessage = (message: LoupistUIMessage): ChatMessage => 
     ...(message.metadata?.scheduled ? { scheduled: message.metadata.scheduled } : {}),
     tool_refusals: message.metadata?.tool_refusals,
     offline_reads: message.metadata?.offline_reads,
+    ...(message.metadata?.retry_context ? { retry_context: message.metadata.retry_context } : {}),
+    ...(message.metadata?.historical_selections ? { historical_selections: message.metadata.historical_selections } : {}),
     replaced_model: message.metadata?.replaced_model,
     ...(message.metadata?.unsaved_theses?.length ? { unsaved_theses: message.metadata.unsaved_theses } : {}),
     ...(message.metadata?.as_of ? { as_of: message.metadata.as_of } : {}),

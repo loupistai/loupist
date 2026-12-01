@@ -2,7 +2,7 @@ import { CanvasBoundary } from "./CanvasBoundary";
 import { useConflictHighlights } from "./useConflictHighlights";
 import { weeklyNameCount, worldStatusLine } from "./stats";
 import { XIcon, ScanIcon } from "lucide-react";
-import { Suspense, lazy, useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
+import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import type { LoupistBridge, KnowledgeCatalog, KnowledgeLocation, KnowledgePin } from "../../types";
 import type { KnowledgeMapNode, WorldGrowthSource } from "../../contracts/knowledge";
 import { useTranslation } from "../../i18n";
@@ -10,6 +10,7 @@ import { formatDate, formatNumber } from "../../i18n/format";
 import { lastSeenAt } from "../../app/loupistVisit";
 import { Button } from "../ui/button";
 import { MapToolbar, defaultFilters, filtersActive, type MapFilters } from "./MapToolbar";
+import { MapSearch } from "./MapSearch";
 import { MapClaimInspector } from "./MapClaimInspector";
 import { MapInspector } from "./MapInspector";
 import { isNewMethod, useLearningState } from "./learningState";
@@ -27,11 +28,10 @@ import { followedNames, localSet, neighborOrder, type MapScope } from "./localVi
 import { MapList } from "./MapList";
 import { entityCategory, isMetricNode, nodeCategory } from "../../knowledge/mapKinds";
 import { isBasePerspective, isLensNode, lensAppliedEntities, lensDisplayTitle } from "./lensReading";
-import { claimDegree, entityLabel, isDrawnRelation, matchesMapQuery, projectClaim } from "../../knowledge/mapItems";
+import { claimDegree, entityLabel, isDrawnRelation, projectClaim } from "../../knowledge/mapItems";
 import { waitingLabel, worldProcessing as deriveWorldProcessing, type WorldProcessing } from "../../knowledge/mapProcessing";
-import { ContinueStoppedSources } from "../knowledge/SourceRetry";
 import { frozenLayout } from "./layout";
-import { WorldAsOfContext, useMapData, useMapDetail, useWorldReads } from "./useMapData";
+import { WorldAsOfContext, useMapData, useMapDetail } from "./useMapData";
 import { WorldAsOfBanner } from "./MapAsOf";
 import { formatAsOf } from "../../chat/asOf";
 import type { MapCanvasControls } from "./MapCanvas";
@@ -86,8 +86,16 @@ function WorldView({ initialAnchor, bridge, catalog, location: savedLocation, ac
     const method = data.map.nodes.find(node => node.recordId === learning.glow?.recordId);
     if (method) return new Set(lensAppliedEntities(data.map.nodes, data.map.edges, method.id).map(node => node.id));
   }, [active, data.map, learning.glow]);
-  const query = location.view?.search ?? "";
-  const setQuery = (search: string) => onPatch({ ...location, view: { ...location.view, search } });
+  const savedQuery = location.view?.search ?? "";
+  const locationRef = useRef(location);
+  locationRef.current = location;
+  const onPatchRef = useRef(onPatch);
+  onPatchRef.current = onPatch;
+  const commitQuery = useCallback((search: string) => {
+    const current = locationRef.current;
+    if ((current.view?.search ?? "") === search) return;
+    onPatchRef.current({ ...current, view: { ...current.view, search } });
+  }, []);
   const [keyboardFocus, setKeyboardFocus] = useState(false);
   const [libraryOpen, setLibraryOpen] = useState(() => libraryState(bridge, location.loupistId).open || (!!readerLocation && !readerLocation.selection && !readerLocation.recordId));
   // The legend stays as the person last left it, in every Loupist. Before that it opens on a
@@ -126,7 +134,6 @@ function WorldView({ initialAnchor, bridge, catalog, location: savedLocation, ac
   useLibraryRequests(bridge, location.loupistId, () => setLibraryOpen(true));
   const [overlayId, setOverlayId] = useState<string>();
   const reading = readerLocation && (readerLocation.recordId || readerLocation.selection) ? readerLocation : undefined;
-  const [debounced, setDebounced] = useState("");
   const [filters, setFilters] = useState(defaultFilters);
   useEffect(() => { if (location.view?.onlyDisputed !== undefined) setFilters(current => ({ ...current, disputed: !!location.view?.onlyDisputed })); }, [location.loupistId, location.view?.onlyDisputed, location.view?.highlightEntityIds]);
   const highlightIds = useMemo(() => location.view?.highlightEntityIds ? new Set(location.view.highlightEntityIds) : undefined, [location.view?.highlightEntityIds]);
@@ -179,19 +186,6 @@ function WorldView({ initialAnchor, bridge, catalog, location: savedLocation, ac
   }, [showMapHint, selected, selectedClaimId, reading, location.loupistId]);
   // eslint-disable-next-line react-hooks/exhaustive-deps -- filters reset when the Loupist changes; a later view patch does not reset them.
   useEffect(() => { setFilters({ ...defaultFilters(), disputed: !!location.view?.onlyDisputed }); setOverlayId(undefined); setSearchNodes([]); }, [location.loupistId]);
-  useEffect(() => { const timer = setTimeout(() => setDebounced(query.trim()), 120); return () => clearTimeout(timer); }, [query]);
-  const search = useWorldReads(bridge, location, active && baseMap && debounced ? [{ search: debounced, nodeLimit: 8, edgeLimit: 8 }] : [], data.retry);
-  const exactMatches = search.graphs?.[0]?.nodes;
-  const searchResults = useMemo(() => {
-    if (debounced !== query.trim()) return [];
-    const matches = worldNodes.filter((n) => matchesMapQuery(n, debounced));
-    const unique = new Map(matches.map((n) => [n.id, n]));
-    for (const node of exactMatches ?? []) {
-      const item: KnowledgeMapNode = { id: node.id, kind: "entity", label: node.name, localNames: node.aliases, entityKind: node.kind, degree: 0, watched: false };
-      if (matchesMapQuery(item, debounced) && !unique.has(item.id)) unique.set(item.id, item);
-    }
-    return [...unique.values()].slice(0, 8);
-  }, [worldNodes, debounced, exactMatches, query]);
   const timelineStart = useMemo(() => replayFrom ?? replayStart(worldNodes, worldEdges, Date.now()), [worldNodes, worldEdges, replayFrom]);
   const replay = useMapReplay(timelineStart, location.loupistId);
   const focal = replay.active ? undefined : map?.nodes.find(node => node.id === focalChoice && node.kind === "entity");
@@ -239,18 +233,23 @@ function WorldView({ initialAnchor, bridge, catalog, location: savedLocation, ac
   };
   /** What had focus when a name was chosen, so closing its inspector goes back there. */
   const selectionOpener = useRef<HTMLElement | null>(null);
-  const selectOnly = (node: KnowledgeMapNode) => {
+  const selectOnly = (node: KnowledgeMapNode, committedSearch?: string) => {
     const opener = document.activeElement;
     if (opener instanceof HTMLElement && opener !== document.body && !opener.closest(".map-inspector")) selectionOpener.current = opener;
     setPicking(false); setCursorId(undefined);
     if (isLensNode(node) && node.recordId) {
+      if (committedSearch !== undefined && committedSearch !== (location.view?.search ?? "")) commitQuery(committedSearch);
       onOpen({ loupistId: location.loupistId, surface: "lens", recordId: node.recordId });
       return;
     }
-    if (isMetricNode(node)) setFilters(current => current.metrics ? current : { ...current, metrics: true }); if (!map?.nodes.some(item => item.id === node.id)) setSearchNodes(current => [...current.filter(item => item.id !== node.id), node]); onPatch({ ...location, selection: { kind: "node", id: node.id } }); controls.current?.focus(node.id);
+    if (isMetricNode(node)) setFilters(current => current.metrics ? current : { ...current, metrics: true });
+    if (!map?.nodes.some(item => item.id === node.id)) setSearchNodes(current => [...current.filter(item => item.id !== node.id), node]);
+    const nextView = committedSearch !== undefined ? { ...location.view, search: committedSearch } : location.view;
+    onPatch({ ...location, ...(nextView !== undefined ? { view: nextView } : {}), selection: { kind: "node", id: node.id } });
+    controls.current?.focus(node.id);
   };
-  const select = (node: KnowledgeMapNode, fromSearch = false) => {
-    selectOnly(node);
+  const select = (node: KnowledgeMapNode, fromSearch = false, committedSearch?: string) => {
+    selectOnly(node, committedSearch);
     if (node.kind === "entity" && (picking || fromSearch || (local && !local.ids.has(node.id)))) {
       changeFocal(node.id);
       if (focalId === node.id && scope === "1") controls.current?.fit();
@@ -357,15 +356,40 @@ function WorldView({ initialAnchor, bridge, catalog, location: savedLocation, ac
   const emptyLens = overlay && appliedEntities.length === 0 ? overlay : undefined;
   const processing = worldProcessing ?? deriveWorldProcessing(catalog, null);
   const activity = processing.activity;
-  // A waiting reason the user can act on carries the control that opens the right settings.
-  const waitingAction = activity.kind !== "waiting" ? undefined
-    : activity.reason === "no_account" ? onManageProviders && { label: t("worldProcessingSettings.manageProviders"), run: onManageProviders }
-      : activity.reason === "paused_budget" ? onManageProcessing && { label: t("sourceWorkspace.worldProcessingSettings"), run: onManageProcessing }
-      : activity.reason === "model_unavailable" ? onUseRecommendedModel && { label: t("worldProcessingSettings.useTheRecommendedModel"), run: onUseRecommendedModel } : undefined;
-  const processingStatus = activity.kind === "waiting" ? <>
-    <span>{waitingLabel(activity)}</span>
-  </>
-    : activity.kind === "building" && (!replay.active || replay.playing) ? <span className="map-updating"><i />{t("map.updating")}</span> : null;
+  const readinessStatus = processing.readiness?.status;
+  // Check global readiness recovery/quarantine BEFORE activity.kind (empty catalogs yield activity.kind === "idle").
+  // Per-source stops (paused_budget, failed_before_mutation, paused) stay off the canvas and live in Library/Settings.
+  const isQuarantined = readinessStatus === "reconciliation_required"
+    || (activity.kind === "waiting" && (activity.reason === "reconciliation_required" || activity.reason === "reconcile_required"));
+  const canvasProcessing: { status: React.ReactNode; action?: { label: string; run: () => void } } = readinessStatus === "recovering"
+    ? { status: !replay.active || replay.playing ? <span className="map-updating"><i />{t("map.recoveringWorld")}</span> : null }
+    : isQuarantined
+      ? {
+          status: <span>{t("sourceWorkspace.worldUpdateNeedsReview")}</span>,
+          action: onManageProcessing ? { label: t("map.recoverWorld"), run: onManageProcessing } : undefined,
+        }
+      : activity.kind === "waiting"
+        ? activity.reason === "no_account"
+          ? {
+              status: <span>{waitingLabel(activity)}</span>,
+              action: onManageProviders ? { label: t("worldProcessingSettings.manageProviders"), run: onManageProviders } : undefined,
+            }
+          : activity.reason === "provider_disconnected" || activity.reason === "model_required" || activity.reason === "awaiting_provider" || activity.reason === "runtime_unavailable"
+            ? {
+                status: <span>{waitingLabel(activity)}</span>,
+                action: (onManageProviders ?? onManageProcessing)
+                  ? { label: t(activity.reason === "provider_disconnected" ? "worldProcessingSettings.reconnectProvider" : "sourceWorkspace.worldProcessingSettings"), run: (onManageProviders ?? onManageProcessing)! }
+                  : undefined,
+              }
+            : activity.reason === "model_unavailable"
+              ? {
+                  status: <span>{waitingLabel(activity)}</span>,
+                  action: onUseRecommendedModel ? { label: t("worldProcessingSettings.useTheRecommendedModel"), run: onUseRecommendedModel } : undefined,
+                }
+              : { status: null }
+        : activity.kind === "building" && (!replay.active || replay.playing)
+          ? { status: <span className="map-updating"><i />{t("map.updating")}</span> }
+          : { status: null };
   const focalName = focal ? entityLabel(focal, i18n.language) : "";
   const scopeLabel = t(scope === "1" ? "map.scope1" : scope === "2" ? "map.scope2" : "map.scopeAll");
   const totalNames = map ? map.nodes.filter((node) => node.kind === "entity").length : 0;
@@ -373,8 +397,15 @@ function WorldView({ initialAnchor, bridge, catalog, location: savedLocation, ac
   const exportStats = local ? `${stats} · ${t("map.exportScope", { name: focalName, scope: scopeLabel })}` : stats;
   const mapExport = useMapExport({ bridge, loupistId: location.loupistId, controls, replay, stats: exportStats, onRecording: setRecording });
   const conflicts = replayed.edges.filter((edge) => edge.status === "disputed").length;
-  const appliedInView = appliedEntities.filter(node => shownIds.has(node.id));
-  const overlayHighlight = appliedInView.length ? new Set(appliedInView.map(node => node.id)) : undefined;
+  const appliedInView = useMemo(() => appliedEntities.filter(node => shownIds.has(node.id)), [appliedEntities, shownIds]);
+  const overlayHighlight = useMemo(() => appliedInView.length ? new Set(appliedInView.map(node => node.id)) : undefined, [appliedInView]);
+  const selectRef = useRef(select);
+  selectRef.current = select;
+  const clearRef = useRef(clear);
+  clearRef.current = clear;
+  const onCanvasSelect = useCallback((node: KnowledgeMapNode) => selectRef.current(node), []);
+  const onCanvasClear = useCallback(() => clearRef.current(), []);
+  const onSearchSelect = useCallback((node: KnowledgeMapNode, search?: string) => selectRef.current(node, true, search), []);
   // eslint-disable-next-line react-hooks/exhaustive-deps -- Lens titles follow the interface language; `t` is the recompute trigger.
   const lensTitles = useMemo(() => Object.fromEntries((map?.nodes ?? []).filter(isLensNode).map(node => [node.id, lensDisplayTitle(node, catalog.lenses)])), [map, catalog.lenses, t]);
   const baseLensIds = useMemo(() => new Set((map?.nodes ?? []).filter(node => isBasePerspective(node, catalog.lenses)).map(node => node.id)), [map, catalog.lenses]);
@@ -388,14 +419,15 @@ function WorldView({ initialAnchor, bridge, catalog, location: savedLocation, ac
     {mapExport.status}
     <div ref={toolbar}><MapToolbar disabled={recording} empty={!!map && !hasWorldNodes} replayActive={replay.active} onReplay={replay.active ? closeReplay : replay.open} exportActions={{ image: mapExport.image, video: mapExport.video, disabled: !!list || !hasWorldNodes || mapExport.busy }} lenses={(map?.nodes ?? []).filter(isLensNode)} appliedCounts={appliedCounts} lensTitles={lensTitles} baseLensIds={baseLensIds} overlayId={overlayId} onOverlay={setOverlayId} libraryOpen={libraryOpen} onLibrary={() => { setWhatsNewOpen(false); setLibraryOpen(!libraryOpen); }}
       local={map && hasWorldNodes ? { focal, followed: followedNames(map.nodes), recent: recent.filter((id) => id !== focalId).flatMap((id) => map.nodes.filter((node) => node.id === id)), onFocal: (node) => changeFocal(node.id), onPickOnMap: () => setPicking(true), scope, onScope: setScope } : undefined}
-      whatsNew={asOf ? undefined : { count: badgeCount, open: whatsNewOpen, onToggle: () => { if (whatsNewOpen) closeWhatsNew(); else openWhatsNew(); } }} nodes={searchResults} query={query} onQuery={setQuery} filters={filters} onFilters={setFilters} onSelect={node => select(node, true)} list={!!list} onList={() => onPatch({ ...location, view: { ...location.view, listMode: !list } })} replayDisabled={!!map && !hasWorldNodes} listDisabled={!!map && !hasWorldNodes} asOf={{ date: asOf, onChange: onAsOf }} /></div>
+      whatsNew={asOf ? undefined : { count: badgeCount, open: whatsNewOpen, onToggle: () => { if (whatsNewOpen) closeWhatsNew(); else openWhatsNew(); } }}
+      searchSlot={<MapSearch bridge={bridge} location={location} active={active} hasBaseMap={!!baseMap} worldNodes={worldNodes} savedQuery={savedQuery} disabled={recording || (!!map && !hasWorldNodes && !asOf)} onCommitQuery={commitQuery} onSelect={onSearchSelect} onRetryWorld={data.retry} />}
+      filters={filters} onFilters={setFilters} onSelect={onSearchSelect} list={!!list} onList={() => onPatch({ ...location, view: { ...location.view, listMode: !list } })} replayDisabled={!!map && !hasWorldNodes} listDisabled={!!map && !hasWorldNodes} asOf={{ date: asOf, onChange: onAsOf }} /></div>
     {asOf && map ? <div className="map-hint-row" data-map-caption={compactMap || undefined}><WorldAsOfBanner date={asOf} report={map.asOfReport} /></div> : null}
     {lensBanner ? <div className="map-hint-row" data-map-caption={compactMap || undefined}>{lensBanner}</div> : null}
     <div inert={recording} className={`map-body${selected || selectedClaimId || reading ? " has-selection" : ""}`}>
       <div className="map-stage" tabIndex={focal && !list ? 0 : undefined} role={focal && !list ? "group" : undefined} aria-label={focal && !list ? t("map.stageLabel", { name: focalName }) : undefined} aria-keyshortcuts={focal && !list ? "ArrowLeft ArrowRight Enter Shift+Enter Backspace 1 2 0" : undefined} onKeyDown={stageKeys}>
         {focal && !list ? <p className="sr-only" aria-live="polite">{cursor ? `${entityLabel(cursor, i18n.language)} · ${t(`map.kind.${nodeCategory(cursor) as "other"}`)}` : ""}</p> : null}
         {highlights.error ? <div className="map-error" role="alert">{t("map.detailError")}<Button variant="ghost" onClick={highlights.retry}>{t("map.retry")}</Button></div> : null}
-        {search.error && !!query ? <div className="map-error" role="alert">{t("map.detailError")}<Button variant="ghost" onClick={search.retry}>{t("map.retry")}</Button></div> : null}
         {missingDetail.error && !selected ? <div className="map-error" role="alert">{t("map.detailError")}<Button variant="ghost" onClick={missingDetail.retry}>{t("map.retry")}</Button></div> : null}
         {data.error ? <div className="map-error" role="alert">{t("map.error")}<Button variant="ghost" onClick={data.retry}>{t("map.retry")}</Button></div> : null}
         <div className="map-status-stack">
@@ -406,13 +438,24 @@ function WorldView({ initialAnchor, bridge, catalog, location: savedLocation, ac
               {localStats && conflicts > 0 ? <span className="map-conflict-count" title={t("map.conflictTip")}>{t("map.disagreements", { count: conflicts, formattedCount: formatNumber(conflicts) })}</span> : null}
               {filtersActive(filters) ? <Button variant="link" onClick={() => { setFilters(defaultFilters()); setOverlayId(undefined); }}>{t("map.clearFilters")}</Button> : null}
             </>)}
-            {processingStatus}
-            <ContinueStoppedSources key={location.loupistId} bridge={bridge} loupistId={location.loupistId} records={catalog.sources} onContinued={onChanged} />
-            {waitingAction && <Button variant="link" onClick={waitingAction.run}>{waitingAction.label}</Button>}
+            {canvasProcessing.status}
+            {canvasProcessing.action ? <Button variant="link" onClick={canvasProcessing.action.run}>{canvasProcessing.action.label}</Button> : null}
           </div>
-          {overlay && !emptyLens ? <div className="map-overlay-pill" role="status" data-lens-applied={overlay.id}><span><span className="map-overlay-title">{t("map.viewingThrough", { title: overlayTitle })}</span><small>{overlayOutsideScope ? t("map.overlayOutsideScope") : t("map.overlayLines")}</small></span><div className="map-applied-names" aria-label={t("map.appliedNames")}>{appliedEntities.map(node => <button type="button" key={node.id} onClick={() => select(node)}>{entityLabel(node, i18n.language)}</button>)}</div>{overlayOutsideScope ? <Button variant="link" onClick={() => setScope("all")}>{t("map.showWholeMap")}</Button> : null}<Button size="icon-sm" variant="ghost" aria-label={t("map.exitOverlay")} title={t("map.exitOverlay")} onClick={() => setOverlayId(undefined)}><XIcon /></Button></div> : null}{picking ? <p className="map-pick-hint" role="status">{t("map.pickHint")}</p> : null}{noNeighbors && focal ? <div className="map-no-neighbors" role="status"><p>{t("map.noNeighbors", { name: focalName })}</p><Button variant="outline" size="sm" onClick={onAskInChat} disabled={!onAskInChat}>{t("map.askInChat")}</Button></div> : null}</div>
+          {overlay && !emptyLens ? (
+            <div className="map-overlay-pill" role="status" data-lens-applied={overlay.id}>
+              <div className="map-overlay-head">
+                <div className="map-overlay-copy">
+                  <span className="map-overlay-title">{t("map.viewingThrough", { title: overlayTitle })}</span>
+                  <small>{overlayOutsideScope ? t("map.overlayOutsideScope") : t("map.overlayLines")}</small>
+                </div>
+                <Button size="icon-sm" variant="ghost" className="map-overlay-close" aria-label={t("map.exitOverlay")} title={t("map.exitOverlay")} onClick={() => setOverlayId(undefined)}><XIcon /></Button>
+              </div>
+              {appliedEntities.length ? <div className="map-applied-names" aria-label={t("map.appliedNames")}>{appliedEntities.map(node => <button type="button" key={node.id} onClick={() => select(node)}>{entityLabel(node, i18n.language)}</button>)}</div> : null}
+              {overlayOutsideScope ? <Button variant="link" className="map-overlay-scope-link" onClick={() => setScope("all")}>{t("map.showWholeMap")}</Button> : null}
+            </div>
+          ) : null}{picking ? <p className="map-pick-hint" role="status">{t("map.pickHint")}</p> : null}{noNeighbors && focal ? <div className="map-no-neighbors" role="status"><p>{t("map.noNeighbors", { name: focalName })}</p><Button variant="outline" size="sm" onClick={onAskInChat} disabled={!onAskInChat}>{t("map.askInChat")}</Button></div> : null}</div>
         {data.loading && !map ? <div className="map-skeleton" /> : map && !hasWorldNodes && asOf ? <div className="map-empty" data-testid="map-empty"><p>{t("asOf.empty", { date: formatAsOf(asOf, "long") })}</p></div> : map && !hasWorldNodes ? <div className="map-empty" data-testid="map-empty"><h2>{t("map.emptyTitle")}</h2><p>{t("map.emptyBody")}</p><div><Button onClick={onAskInChat} disabled={!onAskInChat}>{t("map.askInChat")}</Button>{onAddSource ? <Button variant="outline" onClick={onAddSource}>{t("map.addSource")}</Button> : null}</div></div> : map ? <>
-          {list ? <MapList nodes={replayed.nodes} edges={replayed.edges} onSelect={select} onClaim={(id) => onPatch({ ...location, selection: { kind: "claim", id } })} /> : <CanvasBoundary onError={() => setCanvasFailed(true)}><Suspense fallback={<div className="map-skeleton" />}><MapCanvas learnedIds={learnedIds} learningGlowIds={learningGlowIds} replayAt={replay.active ? replay.time : undefined} key={location.loupistId} scopeKey={`${location.loupistId}:${map.worldRevisionId}:${viewKey}`} nodes={positioned} edges={edges} selectedId={selectedId} focalId={local ? focalId : undefined} overlayIds={overlayHighlight ?? highlightIds} highlightIds={highlightIds ?? cursorIds} emphasisEdgeId={pointedEdge} controls={controls} onSelect={select} onClear={clear} stats={stats} dataArrivedAt={data.arrivedAt} reserveLegend={!list} /></Suspense></CanvasBoundary>}
+          {list ? <MapList nodes={replayed.nodes} edges={replayed.edges} onSelect={select} onClaim={(id) => onPatch({ ...location, selection: { kind: "claim", id } })} /> : <CanvasBoundary onError={() => setCanvasFailed(true)}><Suspense fallback={<div className="map-skeleton" />}><MapCanvas learnedIds={learnedIds} learningGlowIds={learningGlowIds} replayAt={replay.active ? replay.time : undefined} key={location.loupistId} scopeKey={`${location.loupistId}:${map.worldRevisionId}:${viewKey}`} nodes={positioned} edges={edges} selectedId={selectedId} focalId={local ? focalId : undefined} overlayIds={overlayHighlight ?? highlightIds} highlightIds={highlightIds ?? cursorIds} emphasisEdgeId={pointedEdge} controls={controls} onSelect={onCanvasSelect} onClear={onCanvasClear} stats={stats} dataArrivedAt={data.arrivedAt} reserveLegend={!list} /></Suspense></CanvasBoundary>}
           {!visible.length ? <div className="map-empty" data-testid="map-empty"><p>{t("map.noFiltered")}</p><Button variant="outline" onClick={() => { setFilters(defaultFilters()); setOverlayId(undefined); }}>{t("map.clearFilters")}</Button></div> : null}
           {/* Fit sits on the canvas, at the end of the key strip. */}
           {!list ? <Button type="button" variant="outline" size="icon-sm" className="map-fit" data-map-fit aria-label={t("map.fitToView")} title={t("map.fitToView")} disabled={recording || (!!map && !hasWorldNodes)} onClick={() => controls.current?.fit()}><ScanIcon /></Button> : null}

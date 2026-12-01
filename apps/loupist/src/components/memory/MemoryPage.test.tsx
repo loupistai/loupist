@@ -30,11 +30,12 @@ it("opens on Pages with your principles grouped in, shows where one was used, an
   expect(within(tabs).getByRole("tab", { name: /Pages/ })).toHaveAttribute("aria-selected", "true");
   // Lens is Pages and History; what you follow lives on the Following page.
   expect(within(tabs).getAllByRole("tab").map(tab => tab.textContent)).toEqual([expect.stringMatching(/^Pages/), expect.stringMatching(/^History/)]);
-  await user.click(await within(page).findByRole("button", { name: /Prefer companies that publish segment margins.*Principle, Read in 4 answers/ }));
+  await user.click(await within(page).findByRole("button", { name: /Prefer companies that publish segment margins.*Your principle, Taught/ }));
   const reader = within(page).getByRole("complementary", { name: /Prefer companies that publish segment margins/ });
   await user.click(within(reader).getByRole("button", { name: "Hanul margin review" }));
   expect(handlers.onOpenChat).toHaveBeenCalledWith("chat-margin");
-  await user.click(within(reader).getByRole("button", { name: "Ask Bot to revise" }));
+  await user.click(within(reader).getByRole("button", { name: "More actions" }));
+  await user.click(await screen.findByRole("menuitem", { name: "Ask Bot to revise" }));
   expect(handlers.onAsk).toHaveBeenCalledWith(expect.objectContaining({ recordId, kind: "lens" }));
 });
 
@@ -65,9 +66,9 @@ it("shows each learning input limit in History alongside an ordinary deferral", 
   ]);
   render(view());
   await user.click(await screen.findByRole("tab", { name: /History/ }));
-  expect(await screen.findByRole("button", { name: /saved principles exceed the input limit/ })).toBeVisible();
-  await user.click(screen.getByRole("button", { name: /saved methods exceed the input limit/ }));
-  expect(screen.getByRole("article", { name: /saved methods exceed the input limit/ })).toBeVisible();
+  expect(await screen.findByRole("button", { name: /Skipped automatic review because too many principles are saved/ })).toBeVisible();
+  await user.click(screen.getByRole("button", { name: /Skipped automatic review because too many methods are saved/ }));
+  expect(screen.getByRole("article", { name: /Skipped automatic review because too many methods are saved/ })).toBeVisible();
   expect(screen.getAllByRole("button", { name: /Nothing worth keeping/ })).toHaveLength(1);
 });
 
@@ -91,7 +92,7 @@ it("opens straight on an item from a receipt or a saved chip", async () => {
   });
   render(view(recordId));
   const reader = await screen.findByRole("complementary", { name: /Treat one customer above 40%/ });
-  expect(within(reader).getByText(/You said “Not helpful”/)).toBeVisible();
+  expect(within(reader).getByText(/You wrote this after marking an answer “Not helpful”/)).toBeVisible();
 });
 
 it("pauses and resumes a principle and a method in answers through the host, saying what it pauses", async () => {
@@ -102,17 +103,17 @@ it("pauses and resumes a principle and a method in answers through the host, say
   const pause = vi.spyOn(bridge, "knowledgeLensPause");
   render(view(principleId));
   const rule = await screen.findByRole("complementary", { name: "Check cash before profit." });
-  await user.click(within(rule).getByRole("button", { name: "Pause in answers" }));
-  expect(await within(rule).findByText("Paused items stay here but are left out of future answers.")).toBeVisible();
-  await user.click(await within(rule).findByRole("button", { name: "Resume in answers" }));
+  await user.click(within(rule).getByRole("button", { name: "Leave out of answers" }));
+  expect(await within(rule).findByText("Left out of answers. Your Loupist will not consult this until you turn it back on.")).toBeVisible();
+  await user.click(await within(rule).findByRole("button", { name: "Use in answers again" }));
   await waitFor(() => expect(pause).toHaveBeenLastCalledWith({ loupistId: loupist.id, recordId: principleId, paused: false }));
   const catalog = await bridge.knowledgeCatalog({ loupistId: loupist.id });
   const method = catalog.lenses.find(item => item.lensKind === "method")!;
   await user.click(await screen.findByRole("button", { name: new RegExp(method.title) }));
   const reader = await screen.findByRole("complementary", { name: method.title });
-  await user.click(within(reader).getByRole("button", { name: "Pause in answers" }));
+  await user.click(await within(reader).findByRole("button", { name: "Leave out of answers" }));
   expect(pause).toHaveBeenLastCalledWith({ loupistId: loupist.id, recordId: method.recordId, paused: true });
-  await user.click(await within(reader).findByRole("button", { name: "Resume in answers" }));
+  await user.click(await within(reader).findByRole("button", { name: "Use in answers again" }));
   await waitFor(() => expect(pause).toHaveBeenLastCalledWith({ loupistId: loupist.id, recordId: method.recordId, paused: false }));
 });
 
@@ -121,12 +122,12 @@ it("groups pages by kind and narrows them with search", async () => {
   render(view());
   await screen.findByRole("region", { name: /’s Lens$/ });
   const groups = await screen.findAllByRole("region", { name: /^(Topics|Ideas|Methods|Your principles|Perspective)$/ });
-  expect(groups.map(group => group.getAttribute("aria-label"))).toEqual(["Perspective", "Your principles", "Methods", "Topics", "Ideas"]);
-  const header = within(groups[3]!).getByRole("heading", { level: 3 });
+  expect(groups.map(group => group.getAttribute("aria-label"))).toEqual(["Your principles", "Perspective", "Methods", "Topics", "Ideas"]);
+  const header = within(groups[3]!).getByRole("heading", { level: 2 });
   expect(header.children).toHaveLength(3);
   expect(header.children[0]).toHaveTextContent(/^Topics$/);
   expect(header.children[1]).toHaveAttribute("aria-hidden", "true");
-  expect(header.children[2]).toHaveTextContent(/^1 page$/);
+  expect(header.children[2]).toHaveTextContent(/^1 item$/);
   expect(within(groups[3]!).getByRole("button", { name: /^TCP, Topic/ })).toBeVisible();
   expect(within(groups[4]!).getByRole("button", { name: /QUIC could displace TCP/ })).toBeVisible();
   await user.click(within(groups[3]!).getByRole("button", { name: /^TCP, Topic/ }));
@@ -135,8 +136,8 @@ it("groups pages by kind and narrows them with search", async () => {
   expect(screen.queryByRole("button", { name: /Compare independent accounts/ })).toBeNull();
   await user.clear(screen.getByRole("searchbox", { name: "Search the Lens" }));
   await user.type(screen.getByRole("searchbox", { name: "Search the Lens" }), "zzzz");
-  expect(await screen.findByText("No matching pages")).toBeVisible();
-  expect(screen.queryByRole("button", { name: /Forget|Archive/ })).toBeNull();
+  expect(await screen.findByText("Nothing in the Lens matches “zzzz”.")).toBeVisible();
+  expect(screen.queryByRole("button", { name: /Forget|Remove from Lens/ })).toBeNull();
   expect(screen.getByTestId("memory-reader")).toHaveTextContent("Clear the search to return to the open page.");
   await user.clear(screen.getByRole("searchbox"));
   expect(await within(screen.getByTestId("memory-reader")).findByRole("heading", { name: "TCP" })).toBeVisible();
@@ -204,7 +205,7 @@ it("never takes focus for the page it opens by itself, and focuses the page you 
   render(<><button type="button">Elsewhere</button>{view()}</>);
   const elsewhere = screen.getByRole("button", { name: "Elsewhere" });
   elsewhere.focus();
-  expect(await screen.findByRole("heading", { level: 2, name: "Evidence-led perspective" })).toBeVisible();
+  expect(await screen.findByRole("heading", { level: 2, name: /Check operating cash flow/ })).toBeVisible();
   expect(elsewhere).toHaveFocus();
   await user.click(screen.getByRole("button", { name: /^QUIC could displace TCP for mobile traffic, Idea/ }));
   await waitFor(() => expect(screen.getByRole("heading", { level: 2, name: /QUIC could displace TCP/ })).toHaveFocus());
@@ -253,7 +254,7 @@ it("offers + Add principle on an empty Lens and opens the principle it saves", a
   for (const principle of await bridge.principleList({ loupistId: loupist.id })) await bridge.principleArchive({ loupistId: loupist.id, recordId: principle.recordId, archived: true });
   render(view());
   const page = await screen.findByRole("region", { name: /’s Lens$/ });
-  await within(page).findByText(/Loupist fills this in automatically/);
+  await within(page).findByText(/None yet\. Tell it a rule in a chat, or add one here\./);
   // Nothing to search yet.
   expect(within(page).queryByRole("searchbox")).toBeNull();
   await user.click(within(page).getByRole("button", { name: "+ Add principle" }));
@@ -263,7 +264,7 @@ it("offers + Add principle on an empty Lens and opens the principle it saves", a
   expect((await bridge.principleList({ loupistId: loupist.id })).map(item => item.statement)).toContain("Check capacity costs before trusting a margin recovery.");
 });
 
-it("edits and archives a principle, and keeps View Markdown in More for one sentence", async () => {
+it("edits, copies as Markdown, and removes a principle without showing mechanical usage counters", async () => {
   let recordId = "";
   const { bridge, loupist, view, user } = await fixture(async (bridge, loupist) => {
     recordId = (await bridge.principleCreate({ loupistId: loupist.id, statement: "Check cash before profit.", origin: "settings" })).recordId;
@@ -275,12 +276,9 @@ it("edits and archives a principle, and keeps View Markdown in More for one sent
   const archive = vi.spyOn(bridge, "principleArchive");
   render(view(recordId));
   const reader = await screen.findByRole("complementary", { name: "Check cash before profit." });
-  expect(within(reader).getByText("Counted once per completed reply when this item was supplied or applied.")).toBeVisible();
+  expect(within(reader).queryByText(/Counted once per completed reply/)).toBeNull();
+  expect(within(reader).queryByText("View Markdown")).toBeNull();
   expect(reader).not.toHaveTextContent(/does not (?:mean|prove)/i);
-  const more = within(reader).getByText("More").closest("details")!;
-  expect(more.querySelector("summary")).toHaveTextContent("More");
-  expect(more).not.toHaveAttribute("open");
-  expect(more).toHaveTextContent("View Markdown");
   await user.click(within(reader).getByRole("button", { name: "Edit" }));
   const statement = within(reader).getByRole("textbox", { name: "Statement" });
   await user.clear(statement);
@@ -288,8 +286,10 @@ it("edits and archives a principle, and keeps View Markdown in More for one sent
   await user.click(within(reader).getByRole("button", { name: "Save" }));
   await waitFor(() => expect(update).toHaveBeenCalledWith(expect.objectContaining({ recordId, statement: "Check cash. Then the story." })));
   const reread = await screen.findByRole("complementary", { name: /Check cash/ });
-  expect(within(reread).getByText("View Markdown").closest("details")?.querySelector("summary")).toHaveTextContent("View Markdown");
-  await user.click(within(reread).getByRole("button", { name: "Archive" }));
+  await user.click(within(reread).getByRole("button", { name: "More actions" }));
+  expect(await screen.findByRole("menuitem", { name: "Copy as Markdown" })).toBeVisible();
+  await user.keyboard("{Escape}");
+  await user.click(within(reread).getByRole("button", { name: "Remove from Lens" }));
   await waitFor(() => expect(archive).toHaveBeenCalledWith({ loupistId: loupist.id, recordId, archived: true }));
 });
 
@@ -329,7 +329,8 @@ it("shows the newest History and the Lens pages it changed once the record takes
   expect(readGrowth.mock.calls[0]![0]).toEqual(expect.objectContaining({ limit: 5000 }));
   expect(readGrowth.mock.calls[0]![0].cursor).toBeUndefined();
   expect(readGrowth.mock.calls[1]![0].cursor).toEqual(expect.any(String));
-  const attached = readLens.mock.calls.map(call => call[0].recordId);
+  // The first 20 reads are History's attached lenses (before Pages' usePageFacts reads visible rows).
+  const attached = readLens.mock.calls.slice(0, 20).map(call => call[0].recordId);
   expect(attached).toContain("lens-subject-tcp");
   expect(attached).toContain("decoy-19");
   expect(attached).not.toContain("decoy-oldest");

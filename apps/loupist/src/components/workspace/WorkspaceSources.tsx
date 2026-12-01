@@ -62,26 +62,46 @@ function SourceIndexRow({ source, number, loupistId, current }: { source: Answer
  * The Sources tab without a reader open: what each answer rests on. A running answer is
  * the first group and grows at its end; a reader who has scrolled past it keeps their place.
  */
-export function WorkspaceSources({ messages, loupistId, currentEvidenceId, focusCurrent, onFocused }: {
+export function WorkspaceSources({ messages, loupistId, currentEvidenceId, focusCurrent, focusMessageId, focusNonce, onFocused }: {
   messages: readonly ChatMessage[];
   loupistId: string;
   /** The source the reader last showed: its row is marked. */
   currentEvidenceId?: string;
   /** "All sources" was just chosen from the keyboard: the marked row takes focus. */
   focusCurrent?: boolean;
+  /** Answer message id requested from a docked answer footer's Sources trigger. */
+  focusMessageId?: string;
+  focusNonce?: number;
   onFocused?: () => void;
 }) {
   useTranslation("chat");
   const [query, setQuery] = useState("");
   const [answers, setAnswers] = useState(SOURCE_ANSWERS_PAGE);
+  const [pendingFocus, setPendingFocus] = useState<{ messageId: string; nonce: number } | null>(null);
   const groups = useMemo(() => sourceGroups(messages), [messages]);
   const total = groups.reduce((sum, group) => sum + group.sources.length, 0);
   const needle = query.trim().toLocaleLowerCase();
   const matchingGroups = groups
     .map((group) => ({ ...group, rows: group.sources.map((source, index) => ({ source, number: index + 1 })).filter(({ source }) => !needle || matches(source, loupistId, needle)) }))
     .filter((group) => group.rows.length);
-  const shownGroups = matchingGroups.slice(0, answers);
+  const activeFocusId = pendingFocus?.messageId ?? focusMessageId;
+  const targetIndex = activeFocusId ? matchingGroups.findIndex((group) => group.id === activeFocusId) : -1;
+  const visibleLimit = targetIndex >= answers ? targetIndex + 1 : answers;
+  const shownGroups = matchingGroups.slice(0, visibleLimit);
   const matched = matchingGroups.reduce((sum, group) => sum + group.rows.length, 0);
+
+  // When an explicit footer Sources request arrives for an answer hidden by the active filter,
+  // clear the conflicting filter first so the requested answer's group becomes visible and focusable.
+  useEffect(() => {
+    if (!focusMessageId) return;
+    const nonce = focusNonce ?? 0;
+    const existsInAll = groups.some((group) => group.id === focusMessageId);
+    if (!existsInAll) return;
+    const existsInFiltered = matchingGroups.some((group) => group.id === focusMessageId);
+    if (!existsInFiltered && query.trim()) setQuery("");
+    setPendingFocus({ messageId: focusMessageId, nonce });
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- triggers strictly on a new explicit focus request.
+  }, [focusMessageId, focusNonce]);
 
   const root = useRef<HTMLDivElement>(null);
   // Sources arriving in the running group must not move rows the reader has scrolled to under it.
@@ -106,6 +126,27 @@ export function WorkspaceSources({ messages, loupistId, currentEvidenceId, focus
   // eslint-disable-next-line react-hooks/exhaustive-deps -- runs when the index appears or its marked row changes.
   }, [currentEvidenceId, focusCurrent]);
 
+  useEffect(() => {
+    if (!pendingFocus) return;
+    const groupEl = [...root.current?.querySelectorAll<HTMLElement>("[data-source-group]") ?? []].find(
+      (element) => element.dataset.sourceGroup === pendingFocus.messageId,
+    );
+    if (!groupEl) return;
+    groupEl.scrollIntoView?.({ block: "start" });
+    const firstInteractive = groupEl.querySelector<HTMLElement>("button, [tabindex]");
+    if (firstInteractive) focusForKeyboard(firstInteractive);
+    else {
+      const heading = groupEl.querySelector<HTMLElement>("h3");
+      if (heading) {
+        if (!heading.hasAttribute("tabindex")) heading.setAttribute("tabindex", "-1");
+        heading.focus({ preventScroll: true });
+      }
+    }
+    setPendingFocus(null);
+    onFocused?.();
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- runs once the requested group is mounted (including after filter clear).
+  }, [pendingFocus, shownGroups]);
+
   if (!total) return <div className="artifact-empty workspace-empty"><p>{t("sidePanel.sources.empty")}</p></div>;
   return <div ref={root} className="work-list source-index">
     <PanelIndexHead>
@@ -117,7 +158,7 @@ export function WorkspaceSources({ messages, loupistId, currentEvidenceId, focus
     {needle && !matched ? <p className="panel-no-match" role="status">{t("sidePanel.sources.noMatch", { query: query.trim() })}</p> : null}
     {shownGroups.map((group) => {
       const headingId = `source-group-${group.id}`;
-      return <section key={group.id} className="source-group" data-source-group aria-labelledby={headingId}>
+      return <section key={group.id} className="source-group" data-source-group={group.id} aria-labelledby={headingId}>
         <h3 id={headingId}>
           <span className="source-group-question">{group.question || t("sidePanel.sources.postedAt", { time: formatDateTime(new Date(group.createdAt)) })}</span>
           <small>{group.running ? <><Spinner /> {t("sidePanel.sources.reading")}</> : t("sidePanel.sources.groupCount", { count: group.sources.length, formattedCount: formatNumber(group.sources.length) })}</small>

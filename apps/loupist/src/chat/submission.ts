@@ -16,6 +16,10 @@ export type ChatSubmission = {
   pins: ChatKnowledgePin[];
   selectedArtifact?: ChatArtifactSelection;
   replaceLastExchange?: NonNullable<ChatSendRequest["replace_last_exchange"]>;
+  /** Replaces this sent user message and archives its tail atomically in Rust (`chat_send`). */
+  editMessageId?: string;
+  /** Visual SDK user message ID when the clicked turn has not reconciled its canonical SQLite ID yet. */
+  editVisualId?: string;
   /** The as-of date this message was sent with; queued messages keep theirs. */
   asOf?: string;
   /** The message selects deep research with this limit, or is Continue, whose text the host composes. */

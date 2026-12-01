@@ -143,6 +143,58 @@ describe("useChatHandoffs", () => {
     expect(fromLens.result.current.drafts.get(chatSessionKey("lou", "home-lou")).prompt).toBe("");
   });
 
+  it("routes World tab Ask in Chat, World pins, claim corrections, and Following asks to Bot instead of hijacking an active research session", () => {
+    const worldPin = { kind: "world_node" as const, loupistId: "lou", recordId: "world", revisionId: "rev-1", objectId: "ent-nvda", label: "NVIDIA" };
+    const sessionThread = { id: "session-42", loupist_id: "lou", title: "Margin research", created_at: "2026-11-30T08:00:00Z", updated_at: "2026-11-30T08:00:00Z", use_memory: true, update_memory: true, messages: [] };
+
+    const fromWorld = renderHandoff({
+      tab: "map",
+      threads: [sessionThread],
+      activeThreadId: "session-42",
+      effectiveThreadId: "session-42",
+      effectiveChatKey: chatSessionKey("lou", "session-42"),
+    });
+    act(() => { fromWorld.result.current.handoff.addKnowledgeToChat(worldPin); });
+    expect(fromWorld.setActiveThreadForLoupist).toHaveBeenLastCalledWith("lou", "home-lou");
+    expect(fromWorld.setTab).toHaveBeenLastCalledWith("chat");
+    expect(fromWorld.result.current.drafts.get(chatSessionKey("lou", "home-lou")).pins).toEqual([worldPin]);
+    expect(fromWorld.result.current.drafts.get(chatSessionKey("lou", "session-42")).pins).toEqual([]);
+
+    const fromWorldAsk = renderHandoff({
+      tab: "map",
+      threads: [sessionThread],
+      activeThreadId: "session-42",
+      effectiveThreadId: "session-42",
+      effectiveChatKey: chatSessionKey("lou", "session-42"),
+    });
+    act(() => { fromWorldAsk.result.current.handoff.focusOpenChat(); });
+    expect(fromWorldAsk.setActiveThreadForLoupist).toHaveBeenLastCalledWith("lou", "home-lou");
+    expect(fromWorldAsk.setTab).toHaveBeenLastCalledWith("chat");
+
+    act(() => { fromWorldAsk.result.current.handoff.correctClaim("Update this claim."); });
+    expect(fromWorldAsk.setActiveThreadForLoupist).toHaveBeenLastCalledWith("lou", "home-lou");
+    expect(fromWorldAsk.result.current.drafts.get(chatSessionKey("lou", "home-lou")).prompt).toBe("Update this claim.");
+    expect(fromWorldAsk.result.current.drafts.get(chatSessionKey("lou", "session-42")).prompt).toBe("");
+
+    const fromFollowing = renderHandoff({
+      tab: "following",
+      threads: [sessionThread],
+      activeThreadId: "session-42",
+      effectiveThreadId: "session-42",
+      effectiveChatKey: chatSessionKey("lou", "session-42"),
+    });
+    act(() => { fromFollowing.result.current.handoff.askInChat("Follow Samsung Electronics."); });
+    expect(fromFollowing.setActiveThreadForLoupist).toHaveBeenLastCalledWith("lou", "home-lou");
+    expect(fromFollowing.result.current.drafts.get(chatSessionKey("lou", "home-lou")).prompt).toBe("Follow Samsung Electronics.");
+    expect(fromFollowing.result.current.drafts.get(chatSessionKey("lou", "session-42")).prompt).toBe("");
+
+    // From inside an active research session on the Chat tab, World pins stay in that research session.
+    const fromChat = renderHandoff({ tab: "chat", effectiveThreadId: "session-42" });
+    act(() => { fromChat.result.current.handoff.addKnowledgeToChat(worldPin); });
+    expect(fromChat.setActiveThreadForLoupist).toHaveBeenLastCalledWith("lou", "session-42");
+    expect(fromChat.result.current.drafts.get(chatSessionKey("lou", "session-42")).pins).toEqual([worldPin]);
+  });
+
   it("holds a jumped ask on the production scroller when the thread mounts and then resizes", () => {
     vi.useFakeTimers({ toFake: ["requestAnimationFrame", "cancelAnimationFrame", "performance", "setTimeout", "clearTimeout"] });
     const observers = new Set<() => void>();

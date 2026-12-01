@@ -30,13 +30,19 @@ export type ChatDestination =
   /** A Lens record of the Loupist on screen. It always opens in the Evidence reader. */
   | { kind: "lens"; recordId: string }
   | { kind: "page"; location: KnowledgeLocation }
-  | { kind: "artifact"; artifact: ChatArtifactRef; threadId?: string }
+  | { kind: "artifact"; artifact: ChatArtifactRef; threadId?: string; pinned?: boolean }
   /** Resolve a retained read receipt to the latest saved work through the host. */
   | { kind: "artifact-link"; artifactId: string }
   /** A workspace file by its path, or the Files tab at the workspace root without one. */
   | { kind: "file"; path?: string }
+  /** Opens the Sources tab in the docked Side Panel focused on the invoking answer's source group. */
+  | { kind: "sources"; messageId: string }
+  /** Opens the current conversation's Working Note inside the Work tab. */
+  | { kind: "working-note"; recordId?: string }
   | { kind: "asset"; target: AssetPageTarget }
   | { kind: "schedule"; taskId: string; handoffReceipt?: boolean }
+  /** Navigates directly to a specific Bot post (e.g. a pending learning handoff) in this Loupist's home chat. */
+  | { kind: "bot-post"; postId: string }
   | { kind: "chat"; threadId: string }
   /** A specific occurrence in its task's Schedule history. */
   | { kind: "run"; runId: string; taskId: string }

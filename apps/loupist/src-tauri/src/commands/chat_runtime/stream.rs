@@ -49,6 +49,7 @@ pub(super) async fn stream_chat_turn(turn: &mut LaunchedChatTurn) -> StreamedCha
         setup_ms,
         resumed,
         ref mut carried_progress,
+        ref continue_plan_path,
         ..
     } = *turn;
     let mut envelope_compacted = false;
@@ -81,7 +82,8 @@ pub(super) async fn stream_chat_turn(turn: &mut LaunchedChatTurn) -> StreamedCha
         });
     }
     let mut progress = carried_progress.take().unwrap_or_else(|| {
-        let mut progress = ChatProgressProjection::new(progress_started_at_ms);
+        let mut progress = ChatProgressProjection::new(progress_started_at_ms)
+            .with_active_plan(continue_plan_path.clone());
         progress.set_asset_names(asset_names(app_state, profile_id));
         progress
     });

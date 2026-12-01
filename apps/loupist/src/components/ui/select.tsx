@@ -86,25 +86,34 @@ function SelectContent({
 function SelectItem({
   className,
   children,
+  description,
   textValue = typeof children === "string" || typeof children === "number" ? String(children) : undefined,
+  "aria-describedby": ariaDescribedBy,
   ...props
-}: React.ComponentProps<typeof SelectPrimitive.Item>) {
+}: React.ComponentProps<typeof SelectPrimitive.Item> & { description?: React.ReactNode }) {
+  const descriptionId = React.useId();
+  const describedBy = description
+    ? [ariaDescribedBy, descriptionId].filter(Boolean).join(" ")
+    : ariaDescribedBy;
   return (
     <SelectPrimitive.Item
       data-slot="select-item"
       textValue={textValue}
+      aria-describedby={describedBy}
       className={cn(
-        "relative flex w-full cursor-default items-center gap-1.5 rounded-md py-1 pr-8 pl-1.5 text-sm outline-hidden select-none focus:bg-accent focus:text-accent-foreground not-data-[variant=destructive]:focus:**:text-accent-foreground data-disabled:pointer-events-none data-disabled:opacity-50 [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-4 *:[span]:last:flex *:[span]:last:items-center *:[span]:last:gap-2",
+        "relative flex w-full cursor-default gap-1.5 rounded-md pr-8 pl-2 text-sm outline-hidden select-none focus:bg-accent focus:text-accent-foreground not-data-[variant=destructive]:focus:**:text-accent-foreground data-disabled:pointer-events-none data-disabled:opacity-50 [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-4",
+        description ? "flex-col items-start py-1.5" : "items-center py-1 *:[span]:last:flex *:[span]:last:items-center *:[span]:last:gap-2",
         className
       )}
       {...props}
     >
-      <span className="pointer-events-none absolute right-2 flex size-4 items-center justify-center">
+      <span className={cn("pointer-events-none absolute right-2 flex size-4 items-center justify-center", description && "top-2")}>
         <SelectPrimitive.ItemIndicator>
           <CheckIcon className="pointer-events-none" />
         </SelectPrimitive.ItemIndicator>
       </span>
       <SelectPrimitive.ItemText>{children}</SelectPrimitive.ItemText>
+      {description ? <span id={descriptionId} className="text-xs leading-snug text-muted-foreground">{description}</span> : null}
     </SelectPrimitive.Item>
   )
 }

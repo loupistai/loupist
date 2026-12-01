@@ -27,7 +27,7 @@
 .agent-workspace-state { white-space: nowrap; background: var(--gg-color-bg-hover); border-radius: var(--gg-radius-xs); padding: 3px 7px; font-size: var(--gg-text-caption); color: var(--gg-color-text-secondary); }
 .agent-workspace-path { padding: 0; margin: var(--gg-space-3) 0; color: var(--gg-color-text-primary); line-height: 1.7; overflow-wrap: anywhere; }
 .agent-workspace-actions { display: flex; gap: var(--gg-space-2); flex-wrap: wrap; }
-.agent-workspace-recovery { padding: var(--gg-space-4); border: 1px solid var(--gg-color-border-subtle); border-radius: 10px; background: var(--gg-color-bg-hover); }
+.agent-workspace-recovery { padding: var(--gg-space-4); border: 1px solid var(--gg-color-border-subtle); border-radius: var(--gg-radius-md); background: var(--gg-color-bg-hover); }
 .agent-workspace-recovery h3 { margin: 0; font-size: var(--gg-text-body); }
 .agent-workspace-recovery p { margin: var(--gg-space-2) 0 14px; font-size: var(--gg-text-control); line-height: 1.6; color: var(--gg-color-text-secondary); }
 .agent-workspace-recovery .inline-error { margin-bottom: var(--gg-space-3); }
@@ -63,7 +63,7 @@
 .agent-removal-card h2 { margin: 0; font-size: var(--gg-text-body); font-weight: var(--gg-weight-medium); }
 .agent-removal-card p { margin: 7px 0 0; font-size: var(--gg-text-meta); line-height: 1.6; color: var(--gg-color-text-secondary); }
 .agent-removal-card > button { flex-shrink: 0; }
-.agent-configuration-error { display: flex; align-items: center; justify-content: space-between; gap: var(--gg-space-4); padding: 14px var(--gg-space-4); border: 1px solid var(--gg-color-border-subtle); border-radius: 10px; font-size: var(--gg-text-control); line-height: 1.6; background: var(--gg-color-bg-hover); }
+.agent-configuration-error { display: flex; align-items: center; justify-content: space-between; gap: var(--gg-space-4); padding: 14px var(--gg-space-4); border: 1px solid var(--gg-color-border-subtle); border-radius: var(--gg-radius-md); font-size: var(--gg-text-control); line-height: 1.6; background: var(--gg-color-bg-hover); }
 .agent-editor-empty { min-height: var(--gg-size-mini-map); color: var(--gg-color-text-secondary); }
 .agents-loading-icon { width: var(--gg-space-5); height: var(--gg-space-5); color: var(--gg-color-text-secondary); animation: agents-spin calc(var(--gg-motion-slow) * 3.571) linear infinite; }
 @keyframes agents-spin { to { transform: rotate(360deg); } }
@@ -84,7 +84,7 @@
 .loupist-folder-trust input { accent-color: var(--gg-color-text-primary); }
 .loupist-current-folder strong { font-size: var(--gg-text-meta); font-weight: var(--gg-weight-medium); }
 .loupist-current-folder p { margin: 7px 0 0; line-height: 1.6; }
-.loupist-preserved-note { display: flex; align-items: flex-start; gap: var(--gg-space-3); padding: var(--gg-space-4); background: var(--gg-color-bg-hover); border-radius: 10px; min-width: 0; }
+.loupist-preserved-note { display: flex; align-items: flex-start; gap: var(--gg-space-3); padding: var(--gg-space-4); background: var(--gg-color-bg-hover); border-radius: var(--gg-radius-md); min-width: 0; }
 .loupist-preserved-note > svg { width: 17px; height: 17px; flex: 0 0 auto; margin-top: 2px; color: var(--gg-color-text-secondary); }
 .loupist-preserved-note > div { min-width: 0; }
 .loupist-preserved-note strong { font-size: var(--gg-text-control); font-weight: var(--gg-weight-medium); }
@@ -95,7 +95,7 @@
 
 /* token-exception: breakpoint; vars unsupported in query conditions */
 /* token-exception: breakpoint; vars unsupported in query conditions */
-.loupist-reconnect-error { padding: var(--gg-space-4); border: 1px solid var(--gg-color-border-subtle); border-left: 2px solid var(--gg-color-negative); border-radius: 10px; background: var(--gg-color-bg-hover); font-size: var(--gg-text-control); }
+.loupist-reconnect-error { padding: var(--gg-space-4); border: 1px solid var(--gg-color-border-subtle); border-left: 2px solid var(--gg-color-negative); border-radius: var(--gg-radius-md); background: var(--gg-color-bg-hover); font-size: var(--gg-text-control); }
 .loupist-reconnect-error p { margin: 7px 0 0; color: var(--gg-color-text-secondary); font-size: var(--gg-text-meta); line-height: 1.7; overflow-wrap: anywhere; }
 .loupist-reconnect-error details { margin-top: var(--gg-space-3); font-size: var(--gg-text-meta); }
 .loupist-reconnect-error summary { cursor: pointer; }

@@ -171,6 +171,7 @@ fn a_subject_edit_replaces_the_fact_changes_arguments() {
                 edition: None,
                 replaces: None,
                 program: None,
+                learning_handoff_id: None,
             },
             at("2026-11-25T00:00:00Z"),
         )
@@ -3177,4 +3178,55 @@ fn a_learning_run_and_a_check_cursor_survive_restart() {
         check.trigger.as_ref().unwrap().script_state["cursor"],
         cursor
     );
+}
+
+#[test]
+fn wave0b_inbox_point_read_finds_a_retained_run_beyond_ten_pages() {
+    let store = fixture();
+    let task = store
+        .scheduled_task_create("loupist-a", draft(), 100)
+        .unwrap();
+    let run = claim_task(&store, "loupist-a", &task.id, 200, true)
+        .unwrap()
+        .unwrap()
+        .run;
+    store
+        .scheduled_task_finish(
+            "loupist-a",
+            &run.run_id,
+            RunStatus::Failed,
+            Some("Fixture interruption"),
+            201,
+        )
+        .unwrap();
+    let connection = store.lock_loupist("loupist-a").unwrap();
+    connection.execute(
+        "WITH RECURSIVE newer(n) AS (VALUES(1) UNION ALL SELECT n+1 FROM newer WHERE n<1001)
+         INSERT INTO scheduled_task_runs
+         SELECT 'retained-'||n, task_id,loupist_id,task_revision,thread_id,'retained-run-'||n,status,
+                scheduled_for_ms,started_at_ms+n,finished_at_ms+n,
+                json_set(json_remove(data_json,'$.failure_streak'),
+                         '$.id','retained-'||n,'$.run_id','retained-run-'||n,
+                         '$.started_at_ms',started_at_ms+n,'$.finished_at_ms',finished_at_ms+n),
+                task_snapshot_json
+         FROM scheduled_task_runs JOIN newer WHERE run_id=?1",
+        [&run.run_id],
+    ).unwrap();
+    drop(connection);
+    let mut cursor = None;
+    for _ in 0..10 {
+        let (page, next) = store
+            .inbox_page("loupist-a", cursor.as_deref(), 100)
+            .unwrap();
+        assert_eq!(page.len(), 100);
+        assert!(page.iter().all(|item| item.run_id != run.run_id));
+        cursor = next;
+    }
+    let retained = store.inbox_run("loupist-a", &run.run_id).unwrap().unwrap();
+    assert_eq!(retained.run_id, run.run_id);
+    assert!(store.inbox_run("loupist-b", &run.run_id).unwrap().is_none());
+    assert!(store
+        .inbox_run("loupist-a", "pruned-run")
+        .unwrap()
+        .is_none());
 }

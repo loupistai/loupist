@@ -13,6 +13,8 @@ export type DeliveryRequest = {
   notify?: NotifyPolicy | null,
 };
 
+export type HandoffResolutionsRequest = { loupist_id: string, handoff_ids: Array<string> };
+
 export type LearningProgramUndoAllRequest = {
   loupistId: string,
   taskId: string,

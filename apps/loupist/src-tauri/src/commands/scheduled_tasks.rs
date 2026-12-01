@@ -736,6 +736,53 @@ pub(crate) fn scheduled_proposal_visit_end(
     Ok(())
 }
 
+#[derive(Clone, Debug, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[serde(deny_unknown_fields)]
+pub struct HandoffResolutionsRequest {
+    pub loupist_id: String,
+    pub handoff_ids: Vec<String>,
+}
+
+/// Current states for visible handoff receipts, including a live research reply.
+#[tauri::command(async, rename_all = "snake_case")]
+pub(crate) fn scheduled_handoff_resolutions(
+    request: HandoffResolutionsRequest,
+    state: State<'_, AppState>,
+) -> Result<Vec<crate::scheduled_tasks::types::HandoffResolution>, CommandError> {
+    service::ensure_visible(&state, &request.loupist_id)?;
+    if request.handoff_ids.len() > 100
+        || request.handoff_ids.iter().any(|id| {
+            !crate::scheduled_tasks::questions::is_learning(id)
+                || id.len() > 64
+                || crate::scheduled_tasks::types::identifier(id).is_err()
+        })
+    {
+        return Err(CommandError::invalid(
+            "Invalid learning handoff identifiers",
+        ));
+    }
+    {
+        crate::scheduled_tasks::types::identifier(&request.loupist_id).map_err(map_store)?;
+        let connection = state
+            .store
+            .lock_loupist(&request.loupist_id)
+            .map_err(map_store)?;
+        crate::scheduled_tasks::store::require_loupist(&connection, &request.loupist_id)
+            .map_err(map_store)?;
+    }
+    let ids = request
+        .handoff_ids
+        .iter()
+        .map(String::as_str)
+        .collect::<Vec<_>>();
+    Ok(
+        crate::scheduled_tasks::questions::resolutions(&state, &request.loupist_id, &ids)?
+            .into_values()
+            .collect(),
+    )
+}
+
 /// Every scheduled task of the Loupist with its latest run, for the Schedule tab.
 #[tauri::command(async, rename_all = "snake_case")]
 pub(crate) fn scheduled_tasks_list(

@@ -208,7 +208,7 @@ describe("Loupist · Chat streaming and concurrency", () => {
       return () => { listeners.delete(handler); };
     });
     const nativeCreate = bridge.chatCreate.bind(bridge);
-    vi.spyOn(bridge, "chatCreate").mockImplementation(async (request) => {
+    const create = vi.spyOn(bridge, "chatCreate").mockImplementation(async (request) => {
       const created = await nativeCreate(request);
       queueMicrotask(() => releaseSelect?.());
       return created;
@@ -222,12 +222,14 @@ describe("Loupist · Chat streaming and concurrency", () => {
       await user.click(newChatButton());
       await user.type(screen.getByRole("textbox", { name: "Message Loupist" }), "Second session question");
       await user.keyboard("{Enter}");
-      await waitFor(() => expect(screen.getByRole("heading", { name: "Untitled research session", level: 1 })).toBeVisible());
+      await waitFor(() => expect(create).toHaveBeenCalledOnce());
+      const created = await create.mock.results[0]!.value;
+      await waitFor(() => {
+        const current = document.querySelector("[aria-current='page'][data-thread-id]");
+        expect(current).toHaveAttribute("data-thread-id", created.id);
+      });
       expect(screen.queryByText("Running in the first session")).toBeNull();
-      expect(document.querySelector("[data-thread-id]")?.getAttribute("data-thread-id")).not.toBe("thread-margin");
-      const current = document.querySelector("[aria-current='page'][data-thread-id]");
-      expect(current?.getAttribute("data-thread-id")).not.toBe("thread-margin");
-      expect(screen.getByText("Second session question")).toBeVisible();
+      expect(within(screen.getByRole("log", { name: "Conversation" })).getByText("Second session question")).toBeVisible();
     } finally {
       hold = false;
       releaseStreams();

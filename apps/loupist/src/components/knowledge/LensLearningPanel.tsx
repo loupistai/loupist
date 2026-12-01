@@ -1,20 +1,26 @@
 import { useEffect, useRef, useState } from "react";
 import { useTranslation, Trans } from "../../i18n";
-import { formatDate } from "../../i18n/format";
+import { formatDate, formatNumber } from "../../i18n/format";
 import { acknowledgeMethod, useLearningState } from "../map/learningState";
 import { isStandingPlaceholder } from "../map/lensReading";
 import { Button } from "../ui/button";
 import { LearningWaitLine } from "./LearningWaitLine";
-import type { GrowthEvent, LearningReview, KnowledgeMapNode } from "../../contracts/knowledge";
+import type { GrowthEvent, KnowledgeMapNode } from "../../contracts/knowledge";
+import type { LearningPublication } from "../../contracts/generated";
 import type { LoupistBridge } from "../../types";
 
-export function LensLearningPanel({ bridge, loupistId, node, onArchived }: {
-  bridge: LoupistBridge; loupistId: string; node: Pick<KnowledgeMapNode, "kind" | "recordId" | "learnedAtMs" | "learnedRationale">; onArchived: () => void;
+export function LensLearningPanel({ bridge, loupistId, node, revisionId, onArchived, archiveLocked = false }: {
+  bridge: LoupistBridge; loupistId: string; node: Pick<KnowledgeMapNode, "kind" | "recordId" | "learnedAtMs" | "learnedRationale" | "learningPublication">;
+  /** Optional revision key from the open Lens item so same-record refinements reload publication state. */
+  revisionId?: string;
+  onArchived: () => void;
+  /** Section editing owns the draft; both the Archive trigger and its confirmation stay shut. */
+  archiveLocked?: boolean;
 }) {
   const { t } = useTranslation("knowledge");
   const learning = useLearningState(bridge, loupistId);
   const [events, setEvents] = useState<GrowthEvent[]>([]);
-  const [review, setReview] = useState<LearningReview>();
+  const [publication, setPublication] = useState<LearningPublication | null | undefined>(undefined);
   const [confirm, setConfirm] = useState(false);
   const confirmation = useRef<HTMLButtonElement>(null);
   const archiveTrigger = useRef<HTMLButtonElement>(null);
@@ -23,6 +29,19 @@ export function LensLearningPanel({ bridge, loupistId, node, onArchived }: {
   const [error, setError] = useState(false);
   const [archiveError, setArchiveError] = useState(false);
   const [reload, setReload] = useState(0);
+  useEffect(() => { setPublication(undefined); }, [loupistId, node.recordId]);
+  useEffect(() => {
+    if (node.kind !== "lens_method" || !node.recordId) return;
+    return bridge.onLearningReviewFinished?.(event => {
+      if (
+        event.loupistId === loupistId
+        && event.review.lensRecordId === node.recordId
+        && (event.review.status === "created" || event.review.status === "refined")
+      ) {
+        setReload(value => value + 1);
+      }
+    });
+  }, [bridge, loupistId, node.kind, node.recordId]);
   useEffect(() => {
     let active = true;
     setError(false);
@@ -37,19 +56,36 @@ export function LensLearningPanel({ bridge, loupistId, node, onArchived }: {
       } while (cursor);
       setEvents(history.sort((a, b) => b.atMs - a.atMs));
     })().catch(() => { if (active) setError(true); });
-    if (node.kind === "lens_method" && node.recordId) void bridge.learningReviewList({ loupistId, limit: 200 }).then(reviews => {
-      if (!active) return;
-      setReview(reviews.filter(item => item.lensRecordId === node.recordId && (item.status === "created" || item.status === "refined")).sort((a, b) => b.createdAtMs - a.createdAtMs)[0]);
-    }).catch(() => { if (active) setError(true); });
+    if (node.kind === "lens_method" && node.recordId) {
+      const recordId = node.recordId;
+      const readPublication: Promise<LearningPublication | null> = bridge.knowledgeLearningPublication
+        ? bridge.knowledgeLearningPublication({ loupistId, recordId })
+        : bridge.learningReviewList({ loupistId, limit: 200 }).then(reviews => {
+            const latest = reviews
+              .filter(item => item.lensRecordId === recordId && (item.status === "created" || item.status === "refined"))
+              .sort((a, b) => b.createdAtMs - a.createdAtMs)[0];
+            return latest ? { reviewId: latest.reviewId, recordId, finishedAtMs: latest.createdAtMs, rationale: latest.rationale ?? "", evidenceCount: latest.evidenceCount } : null;
+          });
+      void readPublication.then(found => {
+        if (!active) return;
+        setPublication(found);
+      }).catch(() => { if (active) setError(true); });
+    }
     return () => { active = false; };
-  // eslint-disable-next-line react-hooks/exhaustive-deps -- keyed on the node's record; its kind follows the record.
-  }, [bridge, loupistId, node.recordId, node.learnedAtMs, reload]);
-  // Map provenance is the publication time; review.createdAtMs is admission time.
-  const learnedAt = node.learnedAtMs ?? review?.createdAtMs;
-  const rationale = review?.rationale ?? node.learnedRationale;
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- keyed on the node's record and revision; its kind follows the record.
+  }, [bridge, loupistId, node.recordId, node.learnedAtMs, node.learningPublication?.finishedAtMs, revisionId, reload]);
+  // Publication finishedAtMs is shared by World and Lens so Keep reconciles across both surfaces.
+  const published = publication ?? node.learningPublication;
+  const nodeLearnedAt = node.learningPublication?.finishedAtMs ?? node.learnedAtMs;
+  const learnedAt =
+    nodeLearnedAt !== undefined && publication?.finishedAtMs !== undefined
+      ? Math.max(nodeLearnedAt, publication.finishedAtMs)
+      : nodeLearnedAt ?? publication?.finishedAtMs;
+  const rationale = published?.rationale || node.learnedRationale;
+  const evidenceCount = published?.evidenceCount ?? 0;
   const kept = !!node.recordId && learnedAt !== undefined && (learning.acknowledged.get(node.recordId) ?? -Infinity) >= learnedAt;
   async function archive() {
-    if (!node.recordId || busy) return;
+    if (!node.recordId || busy || archiveLocked) return;
     setBusy(true); setArchiveError(false);
     try { await bridge.knowledgeLensArchive({ loupistId, recordId: node.recordId, archived: true }); onArchived(); }
     catch { setArchiveError(true); }
@@ -60,10 +96,10 @@ export function LensLearningPanel({ bridge, loupistId, node, onArchived }: {
     {error ? <p role="alert">{t("learning.loadError")} <Button variant="link" onClick={() => setReload(value => value + 1)}>{t("map.retry")}</Button></p> : null}
     {node.kind === "lens_method" && learnedAt !== undefined ? <section className="method-learning" aria-label={t("learning.heading")}>
       <h3>{t("learning.heading")}</h3>
-      <p className="learning-meta">{t("learning.learnedOn", { date: formatDate(learnedAt), count: review?.evidenceCount ?? 0 })}</p>
+      <p className="learning-meta">{t("learning.learnedOn", { date: formatDate(learnedAt), count: evidenceCount, formattedCount: formatNumber(evidenceCount) })}</p>
       {rationale ? <blockquote>“{rationale}”</blockquote> : null}
       {!kept && !confirm ? <p className="learning-meta">{t("learning.inUse")}</p> : null}
-      {confirm ? <div className="learning-confirm"><p>{t("learning.archiveConfirm")}</p><div className="learning-actions"><Button ref={confirmation} variant="ghost" disabled={busy} onClick={() => void archive()}>{t("learning.archive")}</Button><Button variant="ghost" disabled={busy} onClick={() => { setConfirm(false); requestAnimationFrame(() => archiveTrigger.current?.focus()); }}>{t("learning.cancel")}</Button></div></div> : <div className="learning-actions"><Button variant="outline" size="sm" className="learning-keep" disabled={kept} onClick={() => acknowledgeMethod(bridge, loupistId, node.recordId!, learnedAt)}>{t(kept ? "learning.kept" : "learning.keep")}</Button><Button ref={archiveTrigger} variant="ghost" size="sm" className="learning-archive" onClick={() => setConfirm(true)}>{t("learning.archive")}</Button></div>}
+      {confirm ? <div className="learning-confirm"><p>{t("learning.archiveConfirm")}</p><div className="learning-actions"><Button ref={confirmation} variant="ghost" disabled={busy || archiveLocked} onClick={() => { if (!archiveLocked) void archive(); }}>{t("learning.archive")}</Button><Button variant="ghost" disabled={busy} onClick={() => { setConfirm(false); requestAnimationFrame(() => archiveTrigger.current?.focus()); }}>{t("learning.cancel")}</Button></div></div> : <div className="learning-actions"><Button variant="outline" size="sm" className="learning-keep" disabled={kept} onClick={() => acknowledgeMethod(bridge, loupistId, node.recordId!, learnedAt)}>{t(kept ? "learning.kept" : "learning.keep")}</Button><Button ref={archiveTrigger} variant="ghost" size="sm" className="learning-archive" disabled={archiveLocked} onClick={() => { if (!archiveLocked) setConfirm(true); }}>{t("learning.archive")}</Button></div>}
       {archiveError ? <p role="alert">{t("learning.archiveError")}</p> : null}
     </section> : null}
     <ThenNow events={events} />

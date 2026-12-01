@@ -35,6 +35,13 @@ describe("incremental chat progress", () => {
     expect(kept?.progress.plan).toBe(plan);
   });
 
+  it("keeps the active workspace plan across later activity patches", () => {
+    const path = "outputs/freight/plan.md";
+    const written = applyChatProgressPatch(initial, { sequence: 1, activePlanPath: path });
+    const kept = applyChatProgressPatch(written, { sequence: 2, finishedAtMs: 20 });
+    expect(kept?.progress.activePlanPath).toBe(path);
+  });
+
   it("ignores stale and gapped patches until a later full snapshot", () => {
     expect(applyChatProgressPatch(initial, { sequence: 2, finishedAtMs: 20 })).toBe(initial);
     expect(applyChatProgressPatch(initial, { sequence: 0, removeItemIds: ["tool-1"] })).toBe(initial);
@@ -64,6 +71,33 @@ describe("incremental chat progress", () => {
 });
 
 describe("Loupist chat UI message conversion", () => {
+  it("round-trips host learning questions and historical selections", () => {
+    const request: ChatMessage = {
+      id: "request", role: "user", content: "$freight-review Compare rates",
+      created_at: "2026-11-13T00:00:00Z",
+      historical_selections: [{ kind: "custom_skill", id: "freight-review", name: "Freight Review" }],
+    };
+    const learning: ChatMessage = {
+      id: "bot-learning-a", role: "assistant", content: "Track freight rates.",
+      created_at: "2026-11-13T00:00:01Z",
+      learning_question: {
+        kind: "learning", request: "Track freight rates.", subjects: [{ name: "Freight Index" }],
+        source_chat_id: "research", source_message_id: "research-answer", handoff_id: "bot-learning-a",
+      },
+    };
+    const reply: ChatMessage = {
+      id: "research-answer", role: "assistant", content: "Forwarded the request.",
+      created_at: "2026-11-13T00:00:01Z",
+      schedule_receipts: [{
+        task_id: "bot-learning-a", title: "Freight", question: "Which cadence?", question_kind: "learning",
+        resolution: { handoff_id: "bot-learning-a", post_id: "bot-learning-a", outcome: "proposed", task_id: "program" },
+      }],
+    };
+    for (const message of [request, learning, reply]) {
+      expect(fromLoupistUIMessage(toLoupistUIMessage(message))).toMatchObject(message);
+    }
+  });
+
   it("keeps live commentary and provider reasoning out of the answer", () => {
     const projected = fromLoupistUIMessage({
       id: "assistant-live", role: "assistant", metadata: { status: "streaming" },

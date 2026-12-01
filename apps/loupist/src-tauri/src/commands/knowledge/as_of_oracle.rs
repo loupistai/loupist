@@ -1855,6 +1855,7 @@ pub(in crate::commands) const READERS: &[ReaderRow] = &[
     ReaderRow { name: "knowledge_memory_reset_preview", entry: "knowledge_memory_reset_preview", how: Covered::Outside("counts a reset would remove") },
     ReaderRow { name: "knowledge_graph_job", entry: "knowledge_graph_job", how: Covered::Outside("job state of extraction") },
     ReaderRow { name: "knowledge_learning_state", entry: "knowledge_learning_state", how: Covered::Outside("method learning's phase and a count of cases: no World claim, Source text or Lens state") },
+    ReaderRow { name: "knowledge_learning_publication", entry: "knowledge_learning_publication", how: Covered::Outside("a method's latest recorded learning review: recorded-time rule, no World claim or Source text") },
     ReaderRow { name: "knowledge_graph_settings_get", entry: "knowledge_graph_settings_get", how: Covered::Outside("World processing settings") },
     ReaderRow { name: "knowledge_source_selection_resolve", entry: "knowledge_source_selection_resolve", how: Covered::Same("knowledge_source_read") },
     ReaderRow { name: "knowledge_source_export", entry: "knowledge_source_export", how: Covered::Outside("writes a Source copy the user asked for") },

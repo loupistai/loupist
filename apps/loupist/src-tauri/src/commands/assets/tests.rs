@@ -156,3 +156,183 @@ async fn stored_only_asset_commands_never_attempt_live_reads() {
     assert_eq!(points.len(), 1);
     assert_eq!(points[0].value, 159.0);
 }
+
+#[test]
+fn wave0b_unfollow_checks_track_daily_identity_revision_and_partial_outcome() {
+    use crate::scheduled_tasks::types::*;
+    let root = tempfile::tempdir().unwrap();
+    let state = AppState::for_test(root.path().join("app"));
+    crate::commands::tests::seed_profile(
+        &state.store,
+        &crate::commands::tests::profile(A, &root.path().join(A), 1),
+    );
+    let asset = state
+        .store
+        .seed_followed_listing(A, "LAMP", "US", Some("Lamppost"))
+        .unwrap();
+    let other = state
+        .store
+        .seed_followed_listing(A, "LITE", "US", Some("Lightworks"))
+        .unwrap();
+    let create = |id, preset, ids: &[&str]| {
+        state
+            .store
+            .scheduled_task_create_definition(
+                A,
+                id,
+                TaskDraft {
+                    title: id.into(),
+                    prompt: "Update recorded facts".into(),
+                    schedule: Schedule::Weekly {
+                        days: vec![1, 2, 3, 4, 5],
+                        hour: 6,
+                        minute: 30,
+                        timezone: "UTC".into(),
+                    },
+                    target: TaskTarget::NewChat,
+                    model_profile_id: String::new(),
+                    thinking_level: String::new(),
+                    run_options: Default::default(),
+                    use_memory: true,
+                    update_memory: true,
+                    status: TaskStatus::Active,
+                },
+                TaskKind::Learning,
+                TaskDefinition {
+                    program: Some(LearningProgram {
+                        depth: LearningDepth::Light,
+                        scope: LearningScope {
+                            connections: LearningConnections::All(
+                                AllLearningConnections::AllEnabled,
+                            ),
+                            web: true,
+                        },
+                        keeps: LearningKeeps {
+                            sources: true,
+                            lens: true,
+                            asset_reads: false,
+                        },
+                        preset: None,
+                    }),
+                    watch: TaskWatch {
+                        preset,
+                        subjects: Some(
+                            ids.iter()
+                                .map(|id| TaskSubject::Asset {
+                                    asset: (*id).into(),
+                                })
+                                .collect(),
+                        ),
+                        report: Some(ReportPolicy::EveryRun),
+                        ..Default::default()
+                    },
+                    ..Default::default()
+                },
+                1_000,
+            )
+            .unwrap()
+    };
+    let daily = create("daily", Some(WatchPreset::AssetDaily), &[&asset.asset_id]);
+    let weekly = create("weekly", None, &[&asset.asset_id]);
+    let multi = create("multi", None, &[&asset.asset_id, &other.asset_id]);
+    assert_eq!(
+        serde_json::to_value(&daily).unwrap()["preset"],
+        "asset-daily"
+    );
+    let request = |pause| AssetUnfollowRequest {
+        loupist_id: A.into(),
+        asset_id: asset.asset_id.clone(),
+        pause,
+    };
+    let persist = || {
+        state
+            .store
+            .set_asset_followed(A, &asset.asset_id, None)
+            .map(|a| a.is_some())
+            .map_err(map_context_error)
+    };
+    let load = |id| state.store.scheduled_task_get(A, id).unwrap().unwrap();
+    let is_followed = || {
+        state
+            .store
+            .asset_by_id(A, &asset.asset_id)
+            .unwrap()
+            .unwrap()
+            .followed_at_ms
+            .is_some()
+    };
+    let pause = |task: &Task, expected_revision| {
+        Some(TrackDailyPause {
+            task_id: task.id.clone(),
+            expected_revision,
+        })
+    };
+    for (task, revision, issue) in [
+        (&daily, daily.revision + 1, AssetUnfollowIssue::TaskChanged),
+        (&weekly, weekly.revision, AssetUnfollowIssue::NotTrackDaily),
+        (&multi, multi.revision, AssetUnfollowIssue::NotTrackDaily),
+    ] {
+        let outcome = coordinated_unfollow(&state, &request(pause(task, revision)), || {
+            panic!("refused write")
+        })
+        .unwrap();
+        assert_eq!(
+            outcome,
+            AssetUnfollowOutcome {
+                unfollowed: false,
+                task_paused: false,
+                issue: Some(issue)
+            }
+        );
+        assert!(is_followed());
+        assert_eq!(load(&task.id).revision, task.revision);
+    }
+    let outcome = coordinated_unfollow(&state, &request(None), persist).unwrap();
+    assert_eq!(
+        outcome,
+        AssetUnfollowOutcome {
+            unfollowed: true,
+            task_paused: false,
+            issue: None
+        }
+    );
+    assert!(!is_followed());
+    assert_eq!(load(&daily.id).revision, daily.revision);
+    state
+        .store
+        .set_asset_followed(A, &asset.asset_id, Some(2_000))
+        .unwrap();
+    let outcome = coordinated_unfollow(&state, &request(pause(&daily, daily.revision)), || {
+        Err(CommandError::internal("injected catalog write failure"))
+    })
+    .unwrap();
+    assert_eq!(
+        outcome,
+        AssetUnfollowOutcome {
+            unfollowed: false,
+            task_paused: true,
+            issue: Some(AssetUnfollowIssue::UnfollowFailed)
+        }
+    );
+    assert!(is_followed());
+    assert_eq!(load(&daily.id).status, TaskStatus::Paused);
+    // Resume through the store and retry the checked intent with its new revision.
+    let current = load(&daily.id);
+    let resumed = state
+        .store
+        .scheduled_task_set_status(A, &daily.id, current.revision, TaskStatus::Active, 3_000)
+        .unwrap();
+    let outcome =
+        coordinated_unfollow(&state, &request(pause(&resumed, resumed.revision)), persist).unwrap();
+    assert_eq!(
+        outcome,
+        AssetUnfollowOutcome {
+            unfollowed: true,
+            task_paused: true,
+            issue: None
+        }
+    );
+    assert_eq!(load(&daily.id).status, TaskStatus::Paused);
+    assert_eq!(load(&weekly.id).revision, weekly.revision);
+    assert_eq!(load(&multi.id).revision, multi.revision);
+}

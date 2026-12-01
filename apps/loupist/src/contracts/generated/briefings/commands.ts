@@ -38,6 +38,8 @@ export type InboxPage = { items: Array<InboxItem>, nextCursor: string | null };
 
 export type InboxRequest = { loupistId: string, cursor?: string | null, limit: number };
 
+export type InboxRunRequest = { loupistId: string, runId: string };
+
 export type ReadRequest = { loupistId: string, runIds: Array<string> };
 
 export type UnreadCount = { loupistId: string, count: number };

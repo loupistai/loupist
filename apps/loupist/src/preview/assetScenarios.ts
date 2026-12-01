@@ -4,7 +4,7 @@
  * the thesis. The shared helpers come from `scenarios.ts`; every scenario reaches its
  * screen through the app's own controls.
  */
-import { failedFixture, HANUL, HANUL_ID, hanulFixture, installAsset, nameOnlyFixture, needsConnectionFixture, noCurrencyFixture, noThesisFixture, nvidiaFixture, PREVIEW_LOUPIST, previewLineAlert, type AssetFixture } from "./assets";
+import { failedFixture, HANUL, HANUL_ID, hanulFixture, installAsset, nameOnlyFixture, needsConnectionFixture, noCurrencyFixture, noThesisFixture, nvidiaFixture, PREVIEW_LOUPIST, previewLineAlert, previewPoints, type AssetFixture } from "./assets";
 import { prepareFixture, type PreviewBridge } from "./fixtures";
 import { previewRates, showInDisplayCurrency } from "./displayCurrency";
 import { prepareMorningFixture } from "./fixtures/morning";
@@ -75,6 +75,47 @@ export function assetScenarios({ base, select, until, click, hasLayout, centerOn
   };
   return [
     page("asset-page-equity", "Asset page: a won price as of its stated date with its source chip, the chart and a weakening thesis", '.asset-quote[data-price-read="ready"] .loupist-citation', () => hanulFixture()),
+    page("asset-sidebar-contract", "Following sidebar and Bot delegation with a year of prices", '.price-chart [data-range="1Y"]', () => {
+      const fixture = hanulFixture();
+      return { ...fixture, price: { ...fixture.price!, points: previewPoints({ last: 39_920, days: 262, seed: 20_261_113, digits: -1 }) } };
+    }, { setup: bridge => {
+      const selectLoupist = bridge.loupistSelect.bind(bridge);
+      bridge.loupistSelect = async (loupistId) => {
+        const workspace = await selectLoupist(loupistId);
+        return { ...workspace, threads: workspace.threads.map(thread => thread.home ? { ...thread, id: `home-${loupistId}` } : thread) };
+      };
+      const recentChange = {
+        kind: "added",
+        claimId: "preview-since-added-1",
+        proposition: "The article reports that foreign investors bought KRW 950 billion of shares during index rebalancing and lifted Q4 guidance.",
+        validAt: null,
+        invalidAt: null,
+        source: {
+          title: "머니투데이 — 2026년 11월 30일 한국 증시 수급과 MSCI 리밸런싱 분석 리포트",
+          publicationTime: "2026-11-30",
+          readArgs: { recordId: "rec-preview-since-1", revisionId: "rev-1", spanId: "span-1" },
+        },
+      };
+      const assetPageGet = bridge.assetPageGet.bind(bridge);
+      bridge.assetPageGet = async request => {
+        const loaded = await assetPageGet(request);
+        if (loaded.asset.assetId !== HANUL_ID) return loaded;
+        return {
+          ...loaded,
+          sinceRead: { counts: { added: 1 }, changes: [recentChange], lens: [], pending: 0, failed: 0, capped: false, next: "" },
+        };
+      };
+      const worldChanges = bridge.knowledgeWorldChanges.bind(bridge);
+      bridge.knowledgeWorldChanges = async request => {
+        if (request.about?.some(target => typeof target === "object" && target !== null && "asset" in target && target.asset === HANUL_ID)) {
+          return {
+            mode: "since", pair: null, from: null, to: null, endedByTo: [], newInTo: [], restated: [], notRestated: [], conflicts: [],
+            window: null, pending: 0, failed: 0, changes: [recentChange], lens: [], firstRun: false, capped: false, next: null,
+          };
+        }
+        return worldChanges(request);
+      };
+    } }),
     page("asset-page-stated-time", "Asset page: a US-dollar price whose provider stated a time, a year of history points", '.asset-quote[data-price-read="ready"] [data-price-date*="T"]', nvidiaFixture),
     page("asset-page-no-price", "Asset page: just followed, no saved read yet, so no price and no chart", '.asset-quote [data-price-note="none"]', noThesisFixture,
       { setup: settleFirstPriceSetupWithoutPrice }),
@@ -111,7 +152,7 @@ export function assetScenarios({ base, select, until, click, hasLayout, centerOn
       installAsset(bridge, noThesisFixture());
     } },
     { ...base("thread-red-line", "The Thread says a line the user set was crossed", () => select(".thread-alert"),
-      centerOn(".thread-alert", "center", '.bot-greeting[aria-busy="false"]')), setup: async bridge => {
+      centerOn(".thread-alert", "center")), setup: async bridge => {
       await prepareMorningFixture(bridge, "nothing-changed");
       installAsset(bridge, hanulFixture("crossed"));
       const original = bridge.loupistSelect.bind(bridge);

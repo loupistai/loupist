@@ -112,7 +112,8 @@
       "failed": "Couldn't load the price chart.",
       "loading": "Getting price history…",
       "empty": "No price history saved yet. Check now reads it.",
-      "short": "Only {{number}} prices are stored so far."
+      "short": "Only {{number}} prices are stored so far.",
+      "periodChange": "{{range}} change"
     },
     "open": "Open",
     "map": {
@@ -155,6 +156,15 @@
     "noModel": "{{loupist}} needs an AI account to find a price. Connect one in Settings › AI accounts.",
     "checked": "Checked {{name}}.",
     "find": "Find a price"
+  },
+  "calculation": {
+    "formula": "Formula",
+    "inputs": "Inputs",
+    "upstream": "Upstream sources",
+    "openSource": "Open source",
+    "openSavedSource": "Open saved source",
+    "datasetUnavailable": "Saved source is not available in this Loupist.",
+    "unavailable": "Details for this historical source are no longer saved."
   },
   "sinceRead": {
     "title": "Since this read",

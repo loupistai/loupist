@@ -3,6 +3,14 @@
 
 export type LearningPhase = "waiting" | "idle" | "queued" | "running";
 
+export type LearningPublication = {
+  reviewId: string,
+  recordId: string,
+  finishedAtMs: number,
+  rationale: string,
+  evidenceCount: number,
+};
+
 export type LearningSettings = { learnMethods: boolean };
 
 /** Where method learning stands for a Loupist, and why it waits. */

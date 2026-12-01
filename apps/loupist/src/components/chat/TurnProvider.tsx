@@ -36,7 +36,7 @@ function stepFor(message: ChatMessage, evidence: ChatEvidenceRef, cell: Evidence
  * steps are known: Memory opens in the Evidence reader, execution output reveals its step in
  * the thread, a quote basket opens its popover, and everything else goes up with its step.
  */
-export function TurnProvider({ message, loupistId, children }: { message: ChatMessage; loupistId: string; children: ReactNode }) {
+export function TurnProvider({ message, loupistId, inlineSteps = true, children }: { message: ChatMessage; loupistId: string; inlineSteps?: boolean; children: ReactNode }) {
   const conversation = useConversationScroll();
   const [revealedResult, setRevealedResult] = useState<RevealedResult | null>(null);
   const [quote, setQuote] = useState<{ evidence: ChatEvidenceRef; anchor: HTMLElement; pointer?: string } | null>(null);
@@ -61,10 +61,15 @@ export function TurnProvider({ message, loupistId, children }: { message: ChatMe
       case "memory": return { kind: "memory", location: target.location, title: target.title };
       // An asset page read opens that page by its id, else by its ticker.
       case "asset": return { kind: "asset", target: target.target };
-      case "step": return () => {
-        conversation?.holdScrollPosition();
-        setRevealedResult((previous) => ({ id: to.evidence.id, request: (previous?.request ?? 0) + 1, comparison }));
-      };
+      case "step":
+        if (inlineSteps) {
+          return () => {
+            conversation?.holdScrollPosition();
+            setRevealedResult((previous) => ({ id: to.evidence.id, request: (previous?.request ?? 0) + 1, comparison }));
+          };
+        }
+        // Outside a chat turn (e.g. a Markdown document in the Work panel), there is no inline step ledger; open the Evidence reader instead.
+        return { ...to, step: comparison ? { ...stepFor(current, to.evidence, to.cell), label: stepFor(current, to.evidence, to.cell)?.label ?? "", comparison } : to.step ?? stepFor(current, to.evidence, to.cell) };
       case "quote": return () => {
         // The clicked control, not document.activeElement: a mouse click in WKWebView
         // can leave focus on the page, and a snapshot of that rectangle opens off screen.
@@ -79,7 +84,7 @@ export function TurnProvider({ message, loupistId, children }: { message: ChatMe
         return { ...to, step: comparison ? { ...step, label: step?.label ?? "", comparison } : to.step ?? step };
       }
     }
-  }, [conversation, loupistId]));
+  }, [conversation, inlineSteps, loupistId]));
 
   const turn = useMemo<Turn>(() => ({
     evidenceRefs: message.evidence_refs ?? EMPTY,

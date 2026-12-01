@@ -400,10 +400,16 @@ export function LoupistSettings({
                   <Button type="button" variant="outline" size="sm" data-loupist-standing onClick={() => setStandingOpen(true)}>
                     {i18n.t("chat:standing.label")}
                   </Button>
-                  <Button type="button" variant="outline" size="sm" data-memory-reset onClick={() => setResetOpen(true)}>
-                    {i18n.t("knowledge:memoryPage.about.reset")}
-                  </Button>
                 </div>
+                <details className="knowledge-advanced" data-memory-maintenance>
+                  <summary>{i18n.t("settings:loupistSettings.learningMaintenance")}</summary>
+                  <div className="memory-maintenance-body">
+                    <p className="agent-config-description">{i18n.t("settings:loupistSettings.learningMaintenanceHint")}</p>
+                    <Button type="button" variant="outline" size="sm" data-memory-reset onClick={() => setResetOpen(true)}>
+                      {i18n.t("knowledge:memoryPage.about.reset")}
+                    </Button>
+                  </div>
+                </details>
                 <StandingSheet open={standingOpen} loupistId={selectedAgent.id} bridge={bridge} onClose={() => setStandingOpen(false)} />
                 <MemoryResetDialog bridge={bridge} loupistId={selectedAgent.id} name={selectedAgent.name} open={resetOpen} onOpenChange={setResetOpen} onChanged={onChanged} />
               </Disclosure>
@@ -422,7 +428,7 @@ export function LoupistSettings({
             </Disclosure> : null}
             {available ? <Disclosure title={i18n.t("app:navigation.worldProcessing")} open={worldOpen} onOpenChange={setWorldOpen} data-loupist-section="world">
               <div className="world-settings-card"><WorldProcessingSettings key={selectedAgent.id} bridge={bridge} loupistId={selectedAgent.id} active={worldOpen} onChanged={onChanged} onManageProviders={onManageProviders} /></div>
-              <Disclosure className="loupist-tracking-advanced" title={i18n.t("app:tracking.advanced")} data-loupist-tracking-advanced>
+              <Disclosure className="loupist-tracking-advanced" title={i18n.t("settings:loupistSettings.whatWorldTracks")} data-loupist-tracking-advanced>
                 <LoupistTracking key={`${selectedAgent.id}:tracking`} bridge={bridge} loupistId={selectedAgent.id} />
               </Disclosure>
             </Disclosure> : null}

@@ -38,18 +38,25 @@ export function ThreadCards({ message, bridge, loupistId, loupistName, host }: {
 function OfferCard({ offer, bridge, loupistId }: { offer: HomeOffer; bridge?: LoupistBridge; loupistId: string }) {
   const { t } = useTranslation("briefings");
   const { t: chatT } = useTranslation("chat");
-  const [state, setState] = useState(offer.taskId ? "on" : offer.dismissed ? "dismissed" : "open");
+  const [resolved, setResolved] = useState<{ id: string; state: "on" | "dismissed" } | null>(null);
+  const [pendingId, setPendingId] = useState<string | null>(null);
   const [error, setError] = useState(false);
+  const canonical = offer.taskId ? "on" : offer.dismissed ? "dismissed" : "open";
+  const state = canonical !== "open" ? canonical : resolved?.id === offer.id ? resolved.state : "open";
+  const busy = pendingId === offer.id;
   const expired = state === "open" && Date.now() >= Math.min(offer.expiresAtMs, offer.runAtMs ?? Infinity);
   const act = async (action: "accept" | "dismiss") => {
-    if (!bridge || state !== "open") return;
+    if (!bridge || state !== "open" || busy) return;
+    setPendingId(offer.id);
     setError(false);
     try {
       if (action === "accept") await bridge.botOfferAccept({ loupistId, offerId: offer.id });
       else await bridge.botOfferDismiss({ loupistId, offerId: offer.id });
-      setState(action === "accept" ? "on" : "dismissed");
+      setResolved({ id: offer.id, state: action === "accept" ? "on" : "dismissed" });
     } catch {
       setError(true);
+    } finally {
+      setPendingId((current) => current === offer.id ? null : current);
     }
   };
   return <section className="bot-card" data-offer={offer.id} aria-label={t("standing.offer")}>
@@ -60,34 +67,43 @@ function OfferCard({ offer, bridge, loupistId }: { offer: HomeOffer; bridge?: Lo
       <time dateTime={offer.resultsDate}>{formatDay(offer.resultsDate)}</time>
       {offer.runAtMs != null && <> · <span>{chatT("messageSchedules.nextRun", { date: formatDateTime(offer.runAtMs) })}</span></>}
     </p>}
-    {expired ? <p className="briefings-meta">{t("standing.expired")}</p> : state === "on" ? <p className="briefings-meta">{t("schedule.turnOn")}</p> : state === "open" ? <div className="thread-alert-actions">
-      <Button size="sm" onClick={() => void act("accept")}>{t("schedule.turnOn")}</Button>
-      <Button size="sm" variant="ghost" onClick={() => void act("dismiss")}>{t("standing.notNow")}</Button>
-    </div> : null}
+    {expired ? <p className="briefings-meta">{t("standing.expired")}</p>
+      : state === "on" ? <p className="briefings-meta">{chatT("messageSchedules.active")}</p>
+      : state === "dismissed" ? <p className="briefings-meta">{chatT("messageSchedules.notTurnedOn")}</p>
+      : <div className="thread-alert-actions">
+        <Button size="sm" disabled={busy} onClick={() => void act("accept")}>{t("schedule.turnOn")}</Button>
+        <Button size="sm" variant="ghost" disabled={busy} onClick={() => void act("dismiss")}>{t("standing.notNow")}</Button>
+      </div>}
     {error ? <p className="inline-error" role="alert">{t("schedule.statusFailed")}</p> : null}
   </section>;
 }
 
 function AskCard({ ask, bridge, loupistId }: { ask: HomeAsk; bridge?: LoupistBridge; loupistId: string }) {
   const { t } = useTranslation("briefings");
-  const [choice, setChoice] = useState<number | null>(ask.choice ?? null);
+  const [resolved, setResolved] = useState<{ id: string; choice: number } | null>(null);
+  const [pendingId, setPendingId] = useState<string | null>(null);
   const [error, setError] = useState(false);
+  const choice = ask.choice ?? (resolved?.id === ask.id ? resolved.choice : null);
+  const busy = pendingId === ask.id;
   const expired = choice === null && Date.now() >= ask.expiresAtMs;
   const pick = async (index: number) => {
-    if (!bridge || choice !== null) return;
+    if (!bridge || choice !== null || busy) return;
+    setPendingId(ask.id);
     setError(false);
     try {
       await bridge.botAskAnswer({ loupistId, askId: ask.id, choice: index });
-      setChoice(index);
+      setResolved({ id: ask.id, choice: index });
     } catch {
       setError(true);
+    } finally {
+      setPendingId((current) => current === ask.id ? null : current);
     }
   };
   return <section className="bot-card" data-ask={ask.id} aria-label={t("standing.ask")}>
     <div className="bot-card-kicker"><span className="bot-card-tag">{t("standing.ask")}</span></div>
     <h3>{ask.question}</h3>
     {expired ? <p className="briefings-meta">{t("standing.expired")}</p> : <div className="thread-alert-actions">
-      {ask.options.map((option, index) => <Button key={option.label} size="sm" variant={choice === index || (choice === null && index === ask.recommended) ? "default" : "outline"} disabled={choice !== null} onClick={() => void pick(index)}>
+      {ask.options.map((option, index) => <Button key={option.label} size="sm" variant={choice === index || (choice === null && index === ask.recommended) ? "default" : "outline"} disabled={choice !== null || busy} onClick={() => void pick(index)}>
         {option.label}{index === ask.recommended ? ` · ${t("standing.recommended")}` : ""}
       </Button>)}
     </div>}

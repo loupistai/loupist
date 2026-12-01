@@ -29,6 +29,8 @@ fn span_qualifiers(claim: &GraphClaim) -> impl Iterator<Item = &str> {
         .filter_map(|key| claim.qualifier(key))
 }
 
+pub(crate) mod reads;
+
 pub(super) fn seal_world(
     tx: &Transaction<'_>,
     request: SealWorld,
@@ -147,9 +149,23 @@ fn seal_world_with_origin(
                 &body,
                 request.at_ms,
             )?;
-            Ok::<_, KnowledgeError>(body)
+            let same_snapshot: bool = tx.query_row(
+                "SELECT EXISTS(SELECT 1 FROM knowledge_world_snapshots
+                               WHERE record_id = ?1 AND revision_id = ?2
+                                 AND snapshot_json = ?3 COLLATE BINARY AND revision_digest = ?4)",
+                rusqlite::params![
+                    module.record_id,
+                    id,
+                    revision.payload_json,
+                    revision.revision_digest
+                ],
+                |row| row.get(0),
+            )?;
+            Ok::<_, KnowledgeError>((body, same_snapshot.then_some(revision.payload_json)))
         })
         .transpose()?;
+    let (previous, previous_payload) = previous.unzip();
+    let previous_payload = previous_payload.flatten();
     if actor == "import" {
         let prior: std::collections::BTreeMap<_, _> = previous
             .iter()
@@ -262,6 +278,18 @@ fn seal_world_with_origin(
         &canonical_string(&payload),
         request.at_ms,
     )?;
+    super::world_tables::after_publication(
+        tx,
+        &module.record_id,
+        &request.loupist_id,
+        module
+            .head_revision_id
+            .as_deref()
+            .zip(previous_payload.as_deref()),
+        &published.revision_id,
+        &payload,
+        request.at_ms,
+    )?;
     super::search_index::index_payload(
         tx,
         None,
@@ -285,21 +313,37 @@ pub(super) fn query_world(
 ) -> KnowledgeResult<WorldGraphView> {
     let (node_limit, edge_limit, byte_limit) = query.limits()?;
     world_filters(&query).validate()?;
-    let (digest, mut body) = authorized_snapshot(
-        write.tx,
-        &query.loupist_id,
-        &query.record_id,
-        &query.revision_id,
-    )?;
-    if let Some(cutoff) = crate::commands::knowledge::as_of::Cutoff::parse(query.as_of.as_deref()) {
-        crate::commands::knowledge::as_of::project_snapshot(
-            write,
-            &query.loupist_id,
-            &query.revision_id,
-            cutoff,
-            &mut body,
-        )?;
-    }
+    let tx = write.tx;
+    authorize_revision(tx, &query.loupist_id, &query.record_id, &query.revision_id)?;
+    let (digest, body, scanned) = match (&query.center_node_id, &query.center_claim_id) {
+        (Some(center), None)
+            if query.as_of.is_none()
+                && reads::mirrors(
+                    tx,
+                    reads::Reader::CentreNode,
+                    &query.record_id,
+                    &query.revision_id,
+                )? =>
+        {
+            centre_neighbourhood(tx, &query.record_id, &query.revision_id, center)?
+        }
+        _ => {
+            let (digest, mut body) = load_snapshot_body(tx, &query.revision_id)?;
+            if let Some(cutoff) =
+                crate::commands::knowledge::as_of::Cutoff::parse(query.as_of.as_deref())
+            {
+                crate::commands::knowledge::as_of::project_snapshot(
+                    write,
+                    &query.loupist_id,
+                    &query.revision_id,
+                    cutoff,
+                    &mut body,
+                )?;
+            }
+            let scanned = (body.nodes.len(), body.claims.len());
+            (digest, body, scanned)
+        }
+    };
     if query.center_node_id.is_some() && query.center_claim_id.is_some() {
         return Err(KnowledgeError::Invalid(
             "choose a node or a relationship focus",
@@ -338,6 +382,7 @@ pub(super) fn query_world(
     page_claims(
         &query,
         &body,
+        scanned,
         &digest,
         &filter_hash,
         mode,
@@ -348,11 +393,53 @@ pub(super) fn query_world(
     )
 }
 
+/// What a centre-node query reads of World, from the tables: the centre, the
+/// claims with an endpoint at it and their endpoints. Every claim the query
+/// can return touches the centre, and every filter decides a claim from it
+/// and its endpoints, so the query pages this part as it pages the whole
+/// snapshot. The scan counts are the whole World's.
+fn centre_neighbourhood(
+    tx: &Transaction<'_>,
+    record_id: &str,
+    revision_id: &str,
+    center: &str,
+) -> KnowledgeResult<(String, WorldSnapshotBody, (usize, usize))> {
+    let digest: String = tx
+        .query_row(
+            "SELECT revision_digest FROM knowledge_world_snapshots WHERE revision_id = ?1",
+            [revision_id],
+            |row| row.get(0),
+        )
+        .optional()?
+        .ok_or(KnowledgeError::NotFound)?;
+    let claims = reads::claims_touching(tx, record_id, center)?;
+    let ids: BTreeSet<&str> = std::iter::once(center)
+        .chain(
+            claims
+                .iter()
+                .flat_map(|claim| claim.endpoints.iter().map(|end| end.node_id.as_str())),
+        )
+        .collect();
+    let nodes = reads::nodes_by_id(tx, record_id, ids)?
+        .into_values()
+        .collect();
+    let scanned = reads::counts(tx, record_id)?;
+    let body = WorldSnapshotBody {
+        nodes,
+        claims,
+        annotations: Vec::new(),
+        relation_vocabulary: Vec::new(),
+        temporal: WorldTemporal::default(),
+    };
+    Ok((digest, body, scanned))
+}
+
 // The sealed query binds its cursor digest and independent node, edge, and byte limits.
 #[allow(clippy::too_many_arguments)]
 fn page_claims(
     query: &WorldGraphQuery,
     body: &WorldSnapshotBody,
+    (nodes_scanned, claims_scanned): (usize, usize),
     digest: &str,
     filter_hash: &str,
     mode: &str,
@@ -363,8 +450,8 @@ fn page_claims(
 ) -> KnowledgeResult<WorldGraphView> {
     let scan = QueryScan {
         strategy: "sealed_snapshot_json".to_string(),
-        nodes_scanned: u32::try_from(body.nodes.len()).unwrap_or(u32::MAX),
-        claims_scanned: u32::try_from(body.claims.len()).unwrap_or(u32::MAX),
+        nodes_scanned: u32::try_from(nodes_scanned).unwrap_or(u32::MAX),
+        claims_scanned: u32::try_from(claims_scanned).unwrap_or(u32::MAX),
     };
     let filtered = filter_world(body, &world_filters(query));
     let (mut nodes_by_id, mut claims) = if let Some(center) = &query.center_claim_id {
@@ -870,12 +957,13 @@ pub(super) fn authorize_spans(
     Ok(())
 }
 
-pub(super) fn authorized_snapshot(
+/// The requested revision belongs to the owned World.
+fn authorize_revision(
     tx: &Transaction<'_>,
     loupist_id: &str,
     record_id: &str,
     revision_id: &str,
-) -> KnowledgeResult<(String, WorldSnapshotBody)> {
+) -> KnowledgeResult<()> {
     validate_loupist_id(loupist_id)?;
     validate_knowledge_id(record_id, "rec")?;
     validate_knowledge_id(revision_id, "rev")?;
@@ -883,9 +971,15 @@ pub(super) fn authorized_snapshot(
     if module.kind != RecordKind::World {
         return Err(KnowledgeError::Invalid("record is not World"));
     }
-    let stored = super::revision::load_revision(tx, revision_id)?;
-    super::authority::revision_in_record(&stored.record_id, &module.record_id)?;
-    load_snapshot_body(tx, revision_id)
+    let stored_record: String = tx
+        .query_row(
+            "SELECT record_id FROM knowledge_record_revisions WHERE revision_id = ?1",
+            [revision_id],
+            |row| row.get(0),
+        )
+        .optional()?
+        .ok_or(KnowledgeError::NotFound)?;
+    super::authority::revision_in_record(&stored_record, &module.record_id)
 }
 
 fn load_snapshot_body(

@@ -25,6 +25,43 @@ fn draft(status: TaskStatus) -> TaskDraft {
 }
 
 #[test]
+fn wave0b_handoff_query_checks_identifiers_and_owner_even_for_an_empty_list() {
+    use tauri::Manager;
+    let root = tempfile::tempdir().unwrap();
+    let state = AppState::for_persistent_test(root.path().join("profile"));
+    seed_profile(
+        &state.store,
+        &profile("loupist-a", &root.path().join("workspace"), 1),
+    );
+    let app = tauri::test::mock_builder()
+        .build(tauri::test::mock_context(tauri::test::noop_assets()))
+        .unwrap();
+    app.manage(state);
+    let query = |owner: &str, ids: &[&str]| {
+        scheduled_handoff_resolutions(
+            HandoffResolutionsRequest {
+                loupist_id: owner.into(),
+                handoff_ids: ids.iter().map(|id| (*id).into()).collect(),
+            },
+            app.state(),
+        )
+    };
+    assert!(query("loupist-a", &[]).unwrap().is_empty());
+    assert_eq!(query("missing-owner", &[]).unwrap_err().code, "not_found");
+    assert_eq!(
+        query("loupist-a", &["bot-learning-invalid/id"])
+            .unwrap_err()
+            .code,
+        "invalid_request"
+    );
+    let unknown = query("loupist-a", &["bot-learning-unknown"]).unwrap();
+    assert_eq!(
+        unknown[0].outcome,
+        crate::scheduled_tasks::types::HandoffOutcome::Unknown
+    );
+}
+
+#[test]
 fn different_schedules_share_four_worker_slots_without_overlapping_the_same_task() {
     let directory = tempfile::tempdir().unwrap();
     let workspace = tempfile::tempdir().unwrap();

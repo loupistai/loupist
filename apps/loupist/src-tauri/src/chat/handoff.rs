@@ -529,7 +529,7 @@ pub(crate) fn commit_bot(
     source: (&str, &str),
     taint: &TurnTaint,
     now: i64,
-) -> StoreResult<Handoff> {
+) -> StoreResult<(Handoff, bool)> {
     let (chat_id, message_id) = source;
     let trust = HandoffTrust::from_source(taint);
     if chat_id != super::home::home_thread_id(loupist_id) || message_id.is_empty() {
@@ -738,7 +738,7 @@ pub(crate) fn commit_link(
         },
         run,
     };
-    let handoff = commit(
+    let (handoff, _) = commit(
         transaction,
         loupist_id,
         &staged,
@@ -766,7 +766,7 @@ fn commit(
     trust: HandoffTrust,
     link_options: Option<LinkOptions>,
     now: i64,
-) -> StoreResult<Handoff> {
+) -> StoreResult<(Handoff, bool)> {
     let storage_key = match &origin {
         HandoffOrigin::UserMessage { message_id, .. } => format!("bot-turn:{message_id}"),
         HandoffOrigin::CardAction { .. } => staged.request.request_key.clone(),
@@ -820,7 +820,7 @@ fn commit(
             if !owns_target {
                 return Err(invalid("The original research session is unavailable"));
             }
-            return Ok(row);
+            return Ok((row, false));
         }
         return Err(StoreError::Conflict(
             "This research request key already belongs to another hand-off",
@@ -892,7 +892,7 @@ fn commit(
             serde_json::to_string(&handoff)?
         ],
     )?;
-    Ok(handoff)
+    Ok((handoff, true))
 }
 
 #[cfg(test)]
@@ -916,7 +916,7 @@ pub(crate) fn commit_standalone(
     let transaction = connection
         .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
         .map_err(map_internal)?;
-    let row = commit_bot(
+    let (row, _) = commit_bot(
         &transaction,
         loupist_id,
         staged,
@@ -2111,7 +2111,7 @@ mod tests {
         state.store.replace_chat(&home, &retry).unwrap();
         let mut connection = state.store.lock_loupist(id).unwrap();
         let transaction = connection.transaction().unwrap();
-        let second = commit_bot(
+        let (second, _) = commit_bot(
             &transaction,
             id,
             &staged,

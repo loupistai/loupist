@@ -183,7 +183,7 @@ describe("ChatWorkspacePanel Work tab", () => {
     expect(await screen.findByRole("heading", { name: "Saved note" })).toBeVisible();
     await user.click(screen.getByRole("button", { name: "All work" }));
     expect(onUpdateTab).toHaveBeenCalledWith(WORK_TAB_ID, expect.any(Function));
-    expect(onUpdateTab.mock.calls[0]![1]({ id: WORK_TAB_ID, kind: "work" })).toEqual({ id: WORK_TAB_ID, kind: "work" });
+    expect(onUpdateTab.mock.calls[0]![1]({ id: WORK_TAB_ID, kind: "work" })).toEqual({ id: WORK_TAB_ID, kind: "work", selection: { kind: "list" } });
   });
 
   it("moves keyboard focus into an opened item and back to its row, and keeps it on the row when the read fails", async () => {
@@ -431,15 +431,16 @@ it("opens a grid row from Work of the version shown by its ticker, through the s
   expect(openAsset).toHaveBeenCalledExactlyOnceWith({ loupistId: "loupist", ticker: "BRK.B", name: "Berkshire Hathaway" });
 });
 
-it("mixes this session's written files with published work, newest first, and opens the file in Files", async () => {
+it("mixes this session's written files with published work, newest first, and opens the file inside the unified Work tab", async () => {
   const bridge = new MockLoupistBridge({ delay_ms: 0 });
   const updated = Date.parse("2026-11-01T12:00:00Z");
   const list = vi.spyOn(bridge, "chatArtifactList").mockResolvedValue([workItem("note", "Earlier report", "markdown", updated)]);
   const onOpenFiles = vi.fn();
+  const onUpdateTab = vi.fn();
   const step = { id: "step", kind: "tool" as const, category: "files" as const, operation: "write" as const, action: "Wrote file", status: "succeeded" as const, target: null, href: null, filePath: "outputs/revenue.csv", startedAtMs: updated + 1, finishedAtMs: updated + 2 };
   const answer = { id: "answer", role: "assistant" as const, status: "complete" as const, created_at: new Date(updated + 3).toISOString(),
     content: "[Download](outputs/revenue.csv) · [Input](inputs/report.txt)", progress: { startedAtMs: updated, items: [step, { ...step, id: "unlinked", filePath: "outputs/notes.md" }, { ...step, id: "failed", status: "failed" as const, filePath: "outputs/failed.txt" }], finishedAtMs: updated + 3 } };
-  render(<ChatWorkspacePanel {...panelProps(bridge)} workMessages={[{ ...answer, id: "write", content: "" }, { ...answer, progress: undefined }]} onOpenFiles={onOpenFiles} session={{ tabs: [], active_tab_id: WORK_TAB_ID }} />);
+  render(<ChatWorkspacePanel {...panelProps(bridge)} workMessages={[{ ...answer, id: "write", content: "" }, { ...answer, progress: undefined }]} onOpenFiles={onOpenFiles} onUpdateTab={onUpdateTab} session={{ tabs: [], active_tab_id: WORK_TAB_ID }} />);
   const report = await screen.findByRole("button", { name: /Earlier report/ });
   const file = screen.getByRole("button", { name: /revenue\.csv/ });
   expect(file.compareDocumentPosition(report) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
@@ -448,7 +449,9 @@ it("mixes this session's written files with published work, newest first, and op
   expect(screen.getByRole("button", { name: /notes\.md/ })).toBeVisible();
   expect(list).toHaveBeenCalledWith("loupist", "chat");
   await userEvent.click(file);
-  expect(onOpenFiles).toHaveBeenCalledWith("outputs/revenue.csv");
+  expect(onOpenFiles).not.toHaveBeenCalled();
+  expect(onUpdateTab).toHaveBeenCalledWith(WORK_TAB_ID, expect.any(Function));
+  expect(onUpdateTab.mock.calls[0]![1]({ id: WORK_TAB_ID, kind: "work" })).toEqual({ id: WORK_TAB_ID, kind: "work", selection: { kind: "file", path: "outputs/revenue.csv" } });
 });
 
 it("lists the files Python wrote even when an answer links an existing input or a run stops early", async () => {
@@ -461,13 +464,16 @@ it("lists the files Python wrote even when an answer links an existing input or 
     content: "[Source](inputs/filing.txt)", progress: { startedAtMs: 1, items: [step,
       { ...step, id: "retained-only", filePath: "inputs/filing.txt", writtenPaths: undefined }], finishedAtMs: 2 } };
   const onOpenFiles = vi.fn();
-  render(<ChatWorkspacePanel {...panelProps(bridge)} workMessages={[answer]} onOpenFiles={onOpenFiles} session={{ tabs: [], active_tab_id: WORK_TAB_ID }} />);
+  const onUpdateTab = vi.fn();
+  render(<ChatWorkspacePanel {...panelProps(bridge)} workMessages={[answer]} onOpenFiles={onOpenFiles} onUpdateTab={onUpdateTab} session={{ tabs: [], active_tab_id: WORK_TAB_ID }} />);
   const list = await screen.findByRole("list", { name: "Work from this conversation" });
   expect(within(list).getAllByRole("button")).toHaveLength(5);
   for (const path of paths) expect(within(list).getByText(path)).toBeVisible();
   expect(within(list).queryByText("filing.txt")).toBeNull();
   await userEvent.click(within(list).getByText("report.pdf"));
-  expect(onOpenFiles).toHaveBeenCalledWith("outputs/report.pdf");
+  expect(onOpenFiles).not.toHaveBeenCalled();
+  expect(onUpdateTab).toHaveBeenCalledWith(WORK_TAB_ID, expect.any(Function));
+  expect(onUpdateTab.mock.calls[0]![1]({ id: WORK_TAB_ID, kind: "work" })).toEqual({ id: WORK_TAB_ID, kind: "work", selection: { kind: "file", path: "outputs/report.pdf" } });
 });
 
 describe("narrow overlay focus restoration", () => {

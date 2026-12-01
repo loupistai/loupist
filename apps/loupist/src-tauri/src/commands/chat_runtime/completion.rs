@@ -680,6 +680,10 @@ pub(super) async fn commit_completed_turn(turn: CompletedTurn<'_>) -> ControlFlo
             performance: None,
             feedback: None,
             tool_trace: Some(tool_trace),
+            retry_context: None,
+            historical_selections: Vec::new(),
+            continued_from: None,
+            learning_question: None,
             schedule_receipts: on_event.schedule_receipts(),
             failure_kind: None,
             host_composed,
@@ -1032,6 +1036,7 @@ pub(super) async fn commit_completed_turn(turn: CompletedTurn<'_>) -> ControlFlo
         let mut pauses = COMMIT_RETRY_PAUSES.iter();
         let mut retried = 0usize;
         let mut committed = false;
+        let mut opened_research = None;
         let finalized: Result<_, CommandError> = match prepared {
             Err(error) => Err(error),
             Ok((price_reads, discarded_prices, skipped_journal)) => loop {
@@ -1044,6 +1049,7 @@ pub(super) async fn commit_completed_turn(turn: CompletedTurn<'_>) -> ControlFlo
                     // The save writes its own reply by ID. A newer turn of a released
                     // conversation can win the row meanwhile; read it again and retry.
                     super::saves::retry_chat_cas(|| {
+                        opened_research = None;
                         let mut bot_memory_left_out = 0;
                         let expected = app_state
                             .store
@@ -1372,7 +1378,7 @@ pub(super) async fn commit_completed_turn(turn: CompletedTurn<'_>) -> ControlFlo
                                             "The original Bot request is unavailable".into(),
                                         )
                                     })?;
-                                let handoff = crate::chat::handoff::commit_bot(
+                                let (handoff, created) = crate::chat::handoff::commit_bot(
                                     transaction,
                                     task_loupist_id,
                                     staged,
@@ -1390,6 +1396,9 @@ pub(super) async fn commit_completed_turn(turn: CompletedTurn<'_>) -> ControlFlo
                                     record_commit_failure(on_event, CommitStage::Handoff, code);
                                     e
                                 })?;
+                                if created {
+                                    opened_research = Some(handoff.chat_id.clone());
+                                }
                                 Some(handoff.chat_id)
                             } else {
                                 None
@@ -1518,8 +1527,24 @@ pub(super) async fn commit_completed_turn(turn: CompletedTurn<'_>) -> ControlFlo
         {
             eprintln!("The Loupist list could not pick up the new focus yet");
         }
+        let inherit_research_composer = |message: &ChatMessage| {
+            if let (Some(thread), Some(selection)) = (
+                opened_research.as_deref(),
+                capture.research_composer_selection.as_ref(),
+            ) {
+                if message.research_session_id.as_deref() == Some(thread) {
+                    crate::commands::workspace_ui::composer_model::inherit(
+                        app_state,
+                        task_loupist_id,
+                        thread,
+                        selection,
+                    );
+                }
+            }
+        };
         match finalized {
             Ok((title_applied, completed_message, performance)) => {
+                inherit_research_composer(&completed_message);
                 app_state.graph.wake();
                 let saved_price = completed_message
                     .memory_update
@@ -1569,6 +1594,7 @@ pub(super) async fn commit_completed_turn(turn: CompletedTurn<'_>) -> ControlFlo
                     })
                 });
                 if let Some((completed_message, recovered_title, performance)) = recovered {
+                    inherit_research_composer(&completed_message);
                     emit_completed_chat(
                         on_event,
                         task_run_id,

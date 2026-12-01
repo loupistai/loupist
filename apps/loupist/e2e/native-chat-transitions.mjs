@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import englishChat from "../src/i18n/locales/en/chat.json" with { type: "json" };
 import koreanChat from "../src/i18n/locales/ko/chat.json" with { type: "json" };
 import { setWindowSize } from "./window-geometry.mjs";
 
@@ -103,7 +104,8 @@ export async function verifyChatTransitions(browser, { open, capture, cases }) {
 
   await readerScroll(browser, { turn: 1 });
   before = await record("bot-reading-history");
-  assert.ok(before.anchor >= 0 && before.anchor < 100, `The anchor is not at the top: ${JSON.stringify(before)}`);
+  assert.ok(before.anchor !== null && Math.abs(before.anchor - before.threadTop - 6) <= 1,
+    `The anchor is not at the top of the conversation viewport: ${JSON.stringify(before)}`);
   const earlierActivity = `[data-turn]:nth-child(2) ${activityButton}`;
   await browser.$(earlierActivity).click();
   await placement("docked");
@@ -165,7 +167,9 @@ export async function verifyChatTransitions(browser, { open, capture, cases }) {
   for (const locale of ["ko", "en"]) for (const nearTop of [false, true]) {
     await setWindowSize(browser, { width: 1120, height: 780 });
     await open(nearTop ? "bot-quick-answer" : "bot-activity-layout", locale);
-    const copy = `${latest} .turn-footer .message-action-bar > .message-actions button`;
+    const { copyAnswer } = (locale === "ko" ? koreanChat : englishChat).chatMessageCard;
+    const copy = `${latest} button[aria-label=${JSON.stringify(copyAnswer)}]`;
+    await waitFor(browser, selector => document.querySelector(selector)?.getClientRects().length > 0, copy);
     await browser.execute((selector) => document.querySelector(selector).focus({ preventScroll: true }), copy);
     await browser.waitUntil(async () => Boolean(await browser.execute(measureTooltip, copy)), { timeout: 5_000, interval: 50 });
     assertTooltip(await record(`answer-tooltip-${locale}-${nearTop ? "near-top" : "at-end"}-copy`, measureTooltip, copy));

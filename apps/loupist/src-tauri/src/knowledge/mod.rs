@@ -70,6 +70,7 @@ pub mod numbers;
 mod present;
 pub(crate) mod price_data;
 mod research;
+pub(crate) use research::validate_working_note_id;
 mod revision;
 pub(crate) mod schema;
 mod search_embeddings;
@@ -100,6 +101,7 @@ pub(crate) mod world_changes;
 pub(crate) use model::world_episodes;
 mod world_schema;
 mod world_source;
+pub(crate) mod world_tables;
 pub use world_source::{SourceWorldClaim, WorldSourceTarget};
 
 pub use blob::BlobStore;
@@ -1068,6 +1070,7 @@ pub fn erase_loupist_private(tx: &Transaction<'_>, loupist_id: &str) -> Knowledg
 }
 
 fn erase_guarded_rows(tx: &Transaction<'_>, loupist_id: &str) -> KnowledgeResult<u32> {
+    world_tables::erase_owner(tx, loupist_id)?;
     tx.execute(
         "DELETE FROM knowledge_world_reading_facts WHERE episode_id IN (
              SELECT episode_id FROM knowledge_world_episodes WHERE loupist_id = ?1

@@ -88,7 +88,7 @@ pub(super) const CHAT_PRE_BODY_TOTAL_TIMEOUT: Duration = crate::pi::PI_HTTP_IDLE
 // This is a SILENCE budget for the tool protocol, not a job duration limit.
 // Individual host tools enforce their own deadlines.
 // An hour exceeds World graph_jobs::LOCAL_OPERATION_BUDGET_MS (600 s) and
-// tool_executor/mcp_host.rs MCP_CALL_TIMEOUT (45 s). Every Pi event rearms it.
+// tool_executor/mcp_host.rs MCP_CALL_TIMEOUT (45 s). Matching tool updates rearm it.
 pub(super) const CHAT_TOOL_SILENCE_TIMEOUT: Duration = Duration::from_secs(60 * 60);
 pub(super) const CHAT_COMPACTION_TOTAL_TIMEOUT: Duration = Duration::from_secs(15 * 60);
 pub(super) const CHAT_TOOL_SILENCE_FAILURE: &str =
@@ -293,9 +293,9 @@ pub(super) struct ProviderWaitWatchdog {
     first_body: FirstProviderBodyWatchdog,
     idle_timeout: Duration,
     idle_deadline: Instant,
-    executing_tools: BTreeSet<String>,
+    executing_tools: BTreeMap<String, Instant>,
     anonymous_tools: usize,
-    tool_idle_deadline: Option<Instant>,
+    anonymous_deadline: Option<Instant>,
     tool_observed_at: Option<Instant>,
     compaction_depth: usize,
     compaction_deadline: Option<Instant>,
@@ -307,17 +307,25 @@ impl ProviderWaitWatchdog {
             first_body: FirstProviderBodyWatchdog::new(now),
             idle_timeout,
             idle_deadline: now + idle_timeout,
-            executing_tools: BTreeSet::new(),
+            executing_tools: BTreeMap::new(),
             anonymous_tools: 0,
-            tool_idle_deadline: None,
+            anonymous_deadline: None,
             tool_observed_at: None,
             compaction_depth: 0,
             compaction_deadline: None,
         }
     }
 
+    fn tool_deadline(&self) -> Option<Instant> {
+        self.executing_tools
+            .values()
+            .copied()
+            .chain(self.anonymous_deadline)
+            .min()
+    }
+
     pub(super) fn deadline(&self) -> Instant {
-        let deadline = if let Some(deadline) = self.tool_idle_deadline {
+        let deadline = if let Some(deadline) = self.tool_deadline() {
             deadline
         } else if self.first_body.is_active() {
             self.first_body.deadline().expect("active first body")
@@ -349,7 +357,7 @@ impl ProviderWaitWatchdog {
     pub(super) fn timeout_failure(&self) -> &'static str {
         if Some(self.deadline()) == self.compaction_deadline {
             CHAT_COMPACTION_TIMEOUT_FAILURE
-        } else if self.tool_idle_deadline.is_some() {
+        } else if self.tool_observed_at.is_some() {
             CHAT_TOOL_SILENCE_FAILURE
         } else if self.first_body.is_active() {
             self.first_body.timeout_failure()
@@ -368,9 +376,6 @@ impl ProviderWaitWatchdog {
         }
         if event.is_ok() {
             self.idle_deadline = now + self.idle_timeout;
-            if self.tool_idle_deadline.is_some() {
-                self.tool_idle_deadline = Some(now + CHAT_TOOL_SILENCE_TIMEOUT);
-            }
         }
         if pi_event_indicates_first_provider_body_progress(event) {
             self.first_body.observe_provider_body_progress();
@@ -379,21 +384,36 @@ impl ProviderWaitWatchdog {
             match payload.get("type").and_then(Value::as_str) {
                 Some("tool_execution_start") => {
                     if let Some(id) = payload.get("toolCallId").and_then(Value::as_str) {
-                        self.executing_tools.insert(id.to_owned());
+                        self.executing_tools
+                            .entry(id.to_owned())
+                            .or_insert(now + CHAT_TOOL_SILENCE_TIMEOUT);
                     } else {
                         self.anonymous_tools = self.anonymous_tools.saturating_add(1);
+                        self.anonymous_deadline
+                            .get_or_insert(now + CHAT_TOOL_SILENCE_TIMEOUT);
                     }
-                    self.tool_idle_deadline = Some(now + CHAT_TOOL_SILENCE_TIMEOUT);
                     self.tool_observed_at = Some(now);
+                }
+                Some("tool_execution_update") => {
+                    let deadline = now + CHAT_TOOL_SILENCE_TIMEOUT;
+                    if let Some(id) = payload.get("toolCallId").and_then(Value::as_str) {
+                        if let Some(tool) = self.executing_tools.get_mut(id) {
+                            *tool = deadline;
+                        }
+                    } else if self.anonymous_tools == 1 {
+                        self.anonymous_deadline = Some(deadline);
+                    }
                 }
                 Some("tool_execution_end") => {
                     if let Some(id) = payload.get("toolCallId").and_then(Value::as_str) {
                         self.executing_tools.remove(id);
                     } else {
                         self.anonymous_tools = self.anonymous_tools.saturating_sub(1);
+                        if self.anonymous_tools == 0 {
+                            self.anonymous_deadline = None;
+                        }
                     }
-                    if self.executing_tools.is_empty() && self.anonymous_tools == 0 {
-                        self.tool_idle_deadline = None;
+                    if self.tool_deadline().is_none() {
                         self.tool_observed_at = None;
                     }
                 }
@@ -421,6 +441,81 @@ impl ProviderWaitWatchdog {
 mod tests {
     use super::*;
     use FirstProviderBodyWatchdogSelectMode::{Fair, PrioritizeQueuedPiEvent, Timeout};
+
+    fn observe(watch: &mut ProviderWaitWatchdog, payload: Value) {
+        watch.observe(&Ok(PiEvent::Rpc { payload }), Instant::now());
+    }
+
+    async fn expire(watch: &ProviderWaitWatchdog, expected: Duration) {
+        let deadline = watch.deadline();
+        assert_eq!(deadline, Instant::now() + expected);
+        tokio::time::sleep_until(deadline).await;
+        assert_eq!(
+            watch.select_mode(Instant::now(), CHAT_WATCHDOG_EXPIRY_EVENT_DEFERRAL_LIMIT),
+            Timeout
+        );
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn accepted_prompt_without_provider_body_expires_at_sixty_seconds() {
+        let mut watch = ProviderWaitWatchdog::new(Instant::now(), crate::pi::PI_HTTP_IDLE_TIMEOUT);
+        tokio::time::advance(Duration::from_secs(20)).await;
+        observe(&mut watch, serde_json::json!({"type": "message_start"}));
+        expire(&watch, Duration::from_secs(40)).await;
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn hidden_provider_thinking_rearms_ordinary_idle_wait() {
+        let idle = crate::pi::PI_HTTP_IDLE_TIMEOUT;
+        let mut watch = ProviderWaitWatchdog::new(Instant::now(), idle);
+        let thinking = serde_json::json!({"type": "message_update", "assistantMessageEvent": {"type": "thinking_delta"}});
+        observe(&mut watch, thinking.clone());
+        tokio::time::advance(idle - Duration::from_secs(1)).await;
+        observe(&mut watch, thinking);
+        expire(&watch, idle).await;
+        assert!(watch.timeout_failure().contains("waiting for the model"));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn only_matching_tool_progress_rearms_a_missing_tool_end() {
+        let mut watch = ProviderWaitWatchdog::new(Instant::now(), crate::pi::PI_HTTP_IDLE_TIMEOUT);
+        observe(
+            &mut watch,
+            serde_json::json!({"type": "tool_execution_start", "toolCallId": "lost"}),
+        );
+        tokio::time::advance(CHAT_TOOL_SILENCE_TIMEOUT - Duration::from_secs(2)).await;
+        observe(
+            &mut watch,
+            serde_json::json!({"type": "tool_execution_update", "toolCallId": "lost"}),
+        );
+        assert_eq!(watch.deadline() - Instant::now(), CHAT_TOOL_SILENCE_TIMEOUT);
+        tokio::time::advance(CHAT_TOOL_SILENCE_TIMEOUT - Duration::from_secs(1)).await;
+        for payload in [
+            serde_json::json!({"type": "message_update", "assistantMessageEvent": {"type": "thinking_delta"}}),
+            serde_json::json!({"type": "tool_execution_start", "toolCallId": "other"}),
+            serde_json::json!({"type": "tool_execution_update", "toolCallId": "other"}),
+            serde_json::json!({"type": "tool_execution_end", "toolCallId": "other"}),
+        ] {
+            observe(&mut watch, payload);
+        }
+        expire(&watch, Duration::from_secs(1)).await;
+        assert_eq!(watch.timeout_failure(), CHAT_TOOL_SILENCE_FAILURE);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn compaction_after_body_progress_has_a_fixed_cap() {
+        let mut watch = ProviderWaitWatchdog::new(Instant::now(), crate::pi::PI_HTTP_IDLE_TIMEOUT);
+        observe(
+            &mut watch,
+            serde_json::json!({"type": "message_update", "assistantMessageEvent": {"type": "text_delta"}}),
+        );
+        observe(&mut watch, serde_json::json!({"type": "compaction_start"}));
+        tokio::time::advance(CHAT_COMPACTION_TOTAL_TIMEOUT - Duration::from_secs(3)).await;
+        observe(&mut watch, serde_json::json!({"type": "compaction_start"}));
+        observe(&mut watch, serde_json::json!({"type": "compaction_end"}));
+        expire(&watch, Duration::from_secs(3)).await;
+        assert_eq!(watch.timeout_failure(), CHAT_COMPACTION_TIMEOUT_FAILURE);
+    }
 
     #[tokio::test]
     async fn first_body_watchdog_bounds_pre_body_compaction_and_expiry_deferrals() {

@@ -78,6 +78,7 @@ pub(crate) struct Artifact {
     pub kind: &'static str,
     pub media_type: &'static str,
     pub bytes: u64,
+    pub created: bool,
 }
 
 #[derive(Clone, Copy)]
@@ -671,7 +672,7 @@ fn write_file(
             }
             tag_output()?;
             if create_exclusive(host_dir, name, &bytes)? {
-                record_written(path, bytes.len() as u64, report);
+                record_written(path, bytes.len() as u64, true, report);
             } else {
                 report.conflicts.push(Conflict {
                     path: path.into(),
@@ -746,7 +747,7 @@ fn write_file(
             }
             tag_output()?;
             match replace_same_inode(host_dir, name, &meta, &host_file, &bytes, stamp)? {
-                ReplaceOutcome::Wrote => record_written(path, bytes.len() as u64, report),
+                ReplaceOutcome::Wrote => record_written(path, bytes.len() as u64, false, report),
                 ReplaceOutcome::Conflict(reason) => {
                     report.conflicts.push(Conflict {
                         path: path.into(),
@@ -920,7 +921,7 @@ fn delete_if_unchanged(
     Ok(())
 }
 
-fn record_written(path: &str, bytes: u64, report: &mut WriteReport) {
+fn record_written(path: &str, bytes: u64, created: bool, report: &mut WriteReport) {
     report.changed.push(path.to_owned());
     let (kind, media_type) = if path.ends_with(".png") {
         ("chart", "image/png")
@@ -932,6 +933,7 @@ fn record_written(path: &str, bytes: u64, report: &mut WriteReport) {
         kind,
         media_type,
         bytes,
+        created,
     });
 }
 

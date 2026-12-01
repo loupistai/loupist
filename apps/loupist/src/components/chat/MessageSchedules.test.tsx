@@ -219,14 +219,28 @@ it.each([
   </ChatExecutionProvider>);
   const card = await screen.findByRole("article", { name: "Scheduled task: Harbor each weekday" });
   expect(within(card).getByText("Learning program")).toBeVisible();
-  expect(await within(card).findByText(/One/)).toBeVisible();
-  expect(within(card).getByRole("button", { name: "Show all" })).toBeVisible();
-  expect(within(card).getByText("First run starts when you turn it on")).toBeVisible();
+  expect(within(card).getByText("Waiting for your OK")).toBeVisible();
+  // Pending approval shows a compact 2-line preview, with full instructions & technical settings tucked inside collapsed Details.
+  expect(await within(card).findByText(/One/, { selector: ".learning-program-brief-preview" })).toBeVisible();
+  const details = card.querySelector<HTMLDetailsElement>(".learning-program-details")!;
+  expect(details).not.toBeNull();
+  expect(details.open).toBe(false);
+  expect(within(card).getByText("Details")).toBeVisible();
+  expect(within(card).getByText(/06:30|weekday/iu)).toBeVisible();
   expect(within(card).getByText("Semiconductors")).toBeVisible();
   expect(within(card).queryByText(/Each run is a model run/)).toBeNull();
+  // Expanding Details reveals secondary settings (and budget when present).
+  await userEvent.setup().click(within(card).getByText("Details"));
+  expect(details.open).toBe(true);
+  expect(within(details).getByText("Standard")).toBeVisible();
+  if (patch.budget) expect(within(details).getByText(/12/)).toBeVisible();
   await userEvent.setup().click(within(card).getByRole("button", { name: "Turn on" }));
   expect(confirm).toHaveBeenCalledWith({ loupist_id: loupistId, task_id: "learn-1", expected_revision: 3 });
-  expect(await within(card).findByText("On · first run started")).toBeVisible();
+  // Without a real run record, turning on shows Active rather than falsely claiming a first run started.
+  expect(await within(card).findByText("Active")).toBeVisible();
+  expect(within(card).queryByText("On · first run started")).toBeNull();
+  // Once active, the brief preview leaves the primary summary surface so the card stays compact.
+  expect(card.querySelector(".learning-program-brief-preview")).toBeNull();
 });
 
 it("declines a learning program and says to turn it on in Schedule", async () => {
@@ -363,7 +377,7 @@ it("offers Open and Ask Bot to change on an awaiting learning program card and s
   expect(await screen.findByText("Turn on Semiconductors weekly?")).toBeVisible();
   await user.click(within(card).getByRole("button", { name: "Open" }));
   expect(open).toHaveBeenCalledWith({ kind: "schedule", taskId: "learn-settle" });
-  await user.click(within(card).getByRole("button", { name: "Ask Bot to change" }));
+  await user.click(within(card).getByRole("button", { name: "Change" }));
   expect(onChangeDraft).toHaveBeenCalledWith("Change my scheduled task “Semiconductors weekly”: ");
   await user.click(within(card).getByRole("button", { name: "Turn on" }));
   await waitFor(() => expect(screen.queryByText("Turn on Semiconductors weekly?")).not.toBeInTheDocument());

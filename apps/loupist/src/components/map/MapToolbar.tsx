@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState, type KeyboardEvent } from "react";
+import { useEffect, useId, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { PlayIcon, BookOpenIcon, ChevronDownIcon, HistoryIcon, ImageIcon, ListIcon, MoreHorizontalIcon, SearchIcon, SlidersHorizontalIcon, VideoIcon } from "lucide-react";
 import type { KnowledgeMapNode } from "../../contracts/knowledge";
 import { useTranslation } from "../../i18n";
@@ -32,7 +32,7 @@ export type MapLocalControls = {
 export type MapWhatsNewControl = { count: number; open: boolean; onToggle: () => void };
 const scopeKey = { "1": "map.scope1", "2": "map.scope2", all: "map.scopeAll" } as const;
 
-export function MapToolbar({ nodes, query, onQuery, filters, onFilters, onSelect, list, onList, lenses, overlayId, onOverlay, appliedCounts, lensTitles, baseLensIds, libraryOpen, onLibrary, replayActive, onReplay, exportActions, disabled, replayDisabled = false, listDisabled = false, empty = false, local, whatsNew, asOf }: {
+export function MapToolbar({ searchSlot, nodes = [], query = "", onQuery, filters, onFilters, onSelect, list, onList, lenses, overlayId, onOverlay, appliedCounts, lensTitles, baseLensIds, libraryOpen, onLibrary, replayActive, onReplay, exportActions, disabled, replayDisabled = false, listDisabled = false, empty = false, local, whatsNew, asOf }: {
   disabled?: boolean; replayDisabled?: boolean; listDisabled?: boolean;
   /** Nothing on the Map yet: What's new, Filter and More have nothing to act on. */
   empty?: boolean;
@@ -46,7 +46,9 @@ export function MapToolbar({ nodes, query, onQuery, filters, onFilters, onSelect
   /** How many World names each Lens is already applied to, and the title to show for a base perspective. */
   appliedCounts?: Record<string, number>; lensTitles?: Record<string, string>; baseLensIds?: ReadonlySet<string>;
   libraryOpen: boolean; onLibrary: () => void;
-  nodes: KnowledgeMapNode[]; query: string; onQuery: (value: string) => void; filters: MapFilters; onFilters: (value: MapFilters) => void;
+  /** Self-contained search box that isolates typing state from the rest of the World view. */
+  searchSlot?: ReactNode;
+  nodes?: KnowledgeMapNode[]; query?: string; onQuery?: (value: string) => void; filters: MapFilters; onFilters: (value: MapFilters) => void;
   onSelect: (node: KnowledgeMapNode) => void; list: boolean; onList: () => void;
 }) {
   const { t, i18n } = useTranslation("knowledge");
@@ -61,9 +63,9 @@ export function MapToolbar({ nodes, query, onQuery, filters, onFilters, onSelect
   const emptyCurrent = empty && !asOf?.date;
   const choose = (node: KnowledgeMapNode) => { onSelect(node); setOpen(false); };
   return <div className="map-toolbar" ref={bar}>
-    <div className="map-search"><SearchIcon aria-hidden="true" /><Input disabled={disabled || emptyCurrent} role="combobox" aria-label={t("map.searchPlaceholder")} placeholder={t("map.searchPlaceholder")} value={query} aria-expanded={open && !!query.trim()} aria-controls={resultsId} aria-autocomplete="list" aria-activedescendant={open && nodes[index] ? `${resultsId}-${index}` : undefined}
+    {searchSlot ?? <div className="map-search"><SearchIcon aria-hidden="true" /><Input disabled={disabled || emptyCurrent} role="combobox" aria-label={t("map.searchPlaceholder")} placeholder={t("map.searchPlaceholder")} value={query} aria-expanded={open && !!query.trim()} aria-controls={resultsId} aria-autocomplete="list" aria-activedescendant={open && nodes[index] ? `${resultsId}-${index}` : undefined}
       onFocus={() => setOpen(true)} onBlur={(e) => { if (!e.currentTarget.parentElement?.contains(e.relatedTarget)) setOpen(false); }}
-      onChange={(e) => { onQuery(e.target.value); setOpen(true); }} onKeyDown={(e) => {
+      onChange={(e) => { onQuery?.(e.target.value); setOpen(true); }} onKeyDown={(e) => {
         // Escape closes an open result list first; with none open it reaches the Map (clearing a selection, closing a drawer).
         if (e.key === "Escape" && open && query.trim()) { setOpen(false); e.stopPropagation(); }
         if (e.key === "ArrowDown" || e.key === "ArrowUp") { e.preventDefault(); setOpen(true); setIndex((n) => Math.max(0, Math.min(nodes.length - 1, n + (e.key === "ArrowDown" ? 1 : -1)))); }
@@ -73,7 +75,7 @@ export function MapToolbar({ nodes, query, onQuery, filters, onFilters, onSelect
         {nodes.slice(0, 8).map((node, i) => <button type="button" id={`${resultsId}-${i}`} role="option" aria-selected={i === index} key={node.id} onMouseDown={(e) => e.preventDefault()} onClick={() => choose(node)}><i className={`map-swatch is-${nodeCategory(node)}`} /><span>{entityLabel(node, i18n.language)}<small>{t(`map.kind.${nodeCategory(node)}`)}</small></span></button>)}
         {!nodes.length ? <p role="status">{t("map.noMatch")}</p> : null}
       </div> : null}
-    </div>
+    </div>}
     {local ? <LocalControls local={local} disabled={disabled || emptyCurrent} scopeFolded={scopeFolded} /> : null}
     {whatsNew ? <Button className="map-toolbar-button" disabled={disabled || empty} variant="ghost" data-map-whats-new aria-expanded={whatsNew.open}
       aria-label={whatsNew.count ? t("map.whatsNewCount", { count: whatsNew.count, formattedCount: formatNumber(whatsNew.count) }) : t("map.whatsNew")} title={t("map.whatsNew")} onClick={whatsNew.onToggle}>

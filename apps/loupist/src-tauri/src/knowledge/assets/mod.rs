@@ -116,6 +116,31 @@ pub fn valid_asset_id(value: &str) -> bool {
             .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
 }
 
+/// A bounded calculation receipt retained with its owner-scoped thesis.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[serde(rename_all = "camelCase")]
+pub struct AssetCalculationEvidence {
+    pub evidence_id: String,
+    pub content_sha256: String,
+    pub operation: crate::calculations::Operation,
+    pub formulas: Vec<String>,
+    pub inputs: serde_json::Value,
+    pub upstream: Vec<AssetCalculationSource>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[serde(rename_all = "camelCase")]
+pub struct AssetCalculationSource {
+    pub evidence_id: String,
+    pub content_sha256: String,
+    pub title: String,
+    pub url: Option<String>,
+    pub provider: Option<String>,
+    pub dataset: Option<DatasetRef>,
+}
+
 /// Where a row came from: a retained dataset row, an original URL, a Source,
 /// a World claim, or a cited result of the turn that recorded it.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -145,6 +170,9 @@ pub struct AssetEvidence {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(test, ts(optional))]
     pub citation_url: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
+    pub calculation: Option<AssetCalculationEvidence>,
     /// The evidence's own date (filing, publication or observation).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(test, ts(optional))]

@@ -468,7 +468,7 @@ pub(crate) fn collect_with(
             return Err(invalid("since_after_cutoff"));
         }
     }
-    let head = load_head(tx, &query.loupist_id)?;
+    let head = load_head(tx, &query.loupist_id, query.cutoff.is_none())?;
     // A fresh read and a resume both close on the head as it is now. A page
     // cursor keeps the head it started with, so a publication between pages
     // waits for the resume cursor.
@@ -1080,13 +1080,47 @@ fn encode_cursor(cursor: &Cursor) -> String {
     format!("{CURSOR_PREFIX}{}", URL_SAFE_NO_PAD.encode(bytes))
 }
 
-fn load_head(tx: &Transaction<'_>, loupist_id: &str) -> KnowledgeResult<Option<Head>> {
+fn load_head(
+    tx: &Transaction<'_>,
+    loupist_id: &str,
+    tables: bool,
+) -> KnowledgeResult<Option<Head>> {
     let Some(world) = super::catalog::world_record(tx, loupist_id)? else {
         return Ok(None);
     };
     let Some(revision_id) = world.revision_id else {
         return Ok(None);
     };
+    if tables
+        && super::world::reads::mirrors(
+            tx,
+            super::world::reads::Reader::ChangeFeed,
+            &world.record_id,
+            &revision_id,
+        )?
+    {
+        let (revision_digest, created_at_ms) = tx.query_row(
+            "SELECT revision_digest, created_at_ms FROM knowledge_record_revisions WHERE revision_id = ?1",
+            [&revision_id],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )?;
+        let claims = super::world::reads::claims(tx, &world.record_id)?;
+        let nodes = super::world::reads::nodes(tx, &world.record_id)?;
+        return Ok(Some(Head {
+            record_id: world.record_id,
+            revision_id,
+            revision_digest,
+            created_at_ms,
+            claims: claims
+                .into_iter()
+                .map(|claim| (claim.id.clone(), claim))
+                .collect(),
+            nodes: nodes
+                .into_iter()
+                .map(|node| (node.id.clone(), node))
+                .collect(),
+        }));
+    }
     let stored = super::revision::load_revision(tx, &revision_id)?;
     let body: super::WorldSnapshotBody = super::canonical::from_json(&stored.payload_json)?;
     Ok(Some(Head {
@@ -2542,7 +2576,7 @@ pub(crate) fn between(
         .flat_map(|episode| episode.changes.ended.iter().map(|end| end.claim.clone()))
         .filter(|id| from_set.contains(id))
         .collect();
-    let head = load_head(tx, &query.loupist_id)?;
+    let head = load_head(tx, &query.loupist_id, query.cutoff.is_none())?;
     let projected = match (query.cutoff, head.as_ref()) {
         (Some(cutoff), Some(head)) if !head.revision_id.is_empty() => {
             Some(crate::commands::knowledge::as_of::world_claims_as_of(
@@ -2727,7 +2761,7 @@ pub(crate) fn comparison_delivery(
     cutoff: Option<NaiveDate>,
 ) -> KnowledgeResult<(String, String, String, Vec<GraphClaim>)> {
     let tx = write.tx;
-    let Some(head) = load_head(tx, loupist_id)? else {
+    let Some(head) = load_head(tx, loupist_id, cutoff.is_none())? else {
         return Ok((String::new(), String::new(), String::new(), Vec::new()));
     };
     let projected = match cutoff {
@@ -3054,7 +3088,7 @@ fn asset_identity(
         Err(error) => return Err(error.into()),
     };
     if let Some(entity_id) = entity_id {
-        if let Some(head) = load_head(tx, loupist_id)? {
+        if let Some(head) = load_head(tx, loupist_id, false)? {
             if let Some(node) = head.nodes.get(&entity_id) {
                 push_name(&mut names, &node.name);
                 for alias in &node.aliases {
@@ -3440,6 +3474,54 @@ pub(crate) fn ended_fields(claim: &GraphClaim) -> (bool, Option<TimePoint>) {
         (true, claim.invalid_at.clone())
     }
 }
+
+/// The claims among `object_ids` that the World revision `revision_id` holds,
+/// each with its ending mark when it has ended: what a World search hit is
+/// hydrated with. From the World tables when they mirror that revision at the
+/// head, else from its payload.
+pub(crate) fn hit_claims(
+    tx: &Transaction<'_>,
+    revision_id: &str,
+    object_ids: &BTreeSet<&str>,
+) -> KnowledgeResult<BTreeMap<String, Option<Value>>> {
+    let record_id: String = tx.query_row(
+        "SELECT record_id FROM knowledge_record_revisions WHERE revision_id = ?1",
+        [revision_id],
+        |row| row.get(0),
+    )?;
+    let claims = if super::world::reads::mirrors(
+        tx,
+        super::world::reads::Reader::SearchHits,
+        &record_id,
+        revision_id,
+    )? {
+        super::world::reads::claims_by_id(tx, &record_id, object_ids.iter().copied())?
+            .into_values()
+            .collect()
+    } else {
+        let payload: String = tx.query_row(
+            "SELECT payload_json FROM knowledge_record_revisions WHERE revision_id = ?1",
+            [revision_id],
+            |row| row.get(0),
+        )?;
+        let body: super::WorldSnapshotBody = serde_json::from_str(&payload)?;
+        body.claims
+            .into_iter()
+            .filter(|claim| object_ids.contains(claim.id.as_str()))
+            .collect::<Vec<_>>()
+    };
+    Ok(claims
+        .into_iter()
+        .map(|claim| (claim.id.clone(), ended_mark(&claim)))
+        .collect())
+}
+
+/// The World tables oracle's switch between the tables and the snapshot.
+#[cfg(test)]
+pub(crate) use super::world::reads::{
+    test_switch as world_read_path, Reader as WorldReader,
+    CLAIMS_TOUCHING_SQL as BENCH_CLAIMS_TOUCHING,
+};
 
 /// A claim the cutoff day has already passed is ended, with its end.
 pub(crate) fn ended_mark(claim: &GraphClaim) -> Option<Value> {

@@ -21,10 +21,13 @@
 .page-section-tools .message-sources > summary { padding-inline: 0; }
 .page-section-tools .message-sources ol { grid-template-columns: minmax(0, 1fr); }
 .page-section-tools .message-sources .source-row-static > span:last-child { display: grid; min-width: 0; }
-/* Forget stops competing: quiet, and shown only on the section a person is on (and on keyboard focus). */
-.page-section-tools .page-forget { margin-inline-start: auto; color: var(--gg-color-text-tertiary); font-weight: var(--gg-weight-regular); font-size: var(--gg-text-meta); opacity: 0; }
+/* Forget stays quiet and always available on touch/coarse devices; on fine-pointer hover devices it reveals on hover or focus. */
+.page-section-tools .page-forget { margin-inline-start: auto; color: var(--gg-color-text-tertiary); font-weight: var(--gg-weight-regular); font-size: var(--gg-text-meta); opacity: 1; }
 .page-section-tools .page-forget + .page-forget { margin-inline-start: 0; }
-.page-section:is(:hover, :focus-within) .page-forget, .page-forget:focus-visible { opacity: 1; }
+@media (hover: hover) and (pointer: fine) {
+  .page-section-tools .page-forget { opacity: 0; pointer-events: none; }
+  .page-section:is(:hover, :focus-within) .page-forget, .page-forget:focus-visible { opacity: 1; pointer-events: auto; }
+}
 .page-section [data-streamdown="paragraph"] { margin-block: 0 var(--gg-space-2); line-height: 1.75; }
 .page-section p { margin: 0; }
 .page-chips { display: flex; flex-wrap: wrap; gap: var(--gg-space-1) var(--gg-space-2); margin: 0 0 var(--gg-space-3); padding: 0; list-style: none; }
@@ -72,3 +75,5 @@ button.page-chip:hover { border-color: var(--gg-color-border-strong); color: var
 .section-conflict { display: grid; gap: var(--gg-space-3); min-width: 0; padding: var(--gg-space-3); border: 1px solid var(--gg-color-border-subtle); border-radius: var(--gg-radius-md); background: var(--gg-color-bg-sunken); }
 .section-conflict pre { white-space: pre-wrap; overflow-wrap: anywhere; margin: var(--gg-space-1) 0; }
 .section-conflict-actions { display: flex; flex-wrap: wrap; gap: var(--gg-space-2); margin-top: var(--gg-space-2); }
+/* A link button in a page names something; the ink accent keeps it readable on the dark surface. */
+.page-reader [data-slot="button"][data-variant="link"] { color: var(--gg-color-accent-ink); }

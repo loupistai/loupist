@@ -118,7 +118,7 @@ it("updates the tab and Loupist badge on inbox-changed, and routes inbox-open to
   vi.spyOn(bridge, "onInboxChanged").mockImplementation(handler => { listeners.push(handler); return () => {}; });
   vi.spyOn(bridge, "onInboxOpen").mockImplementation(handler => { open = handler; return () => {}; });
   const item: InboxItem = { runId: run.run_id, taskId: run.task_id, kind: "briefing", title: "Briefings", status: "succeeded", summary: run.summary, startedAtMs: run.started_at_ms, finishedAtMs: run.finished_at_ms ?? null, readAtMs: null, threadId: null, messageId: null, skippedTools: [], briefingContext: context, error: null };
-  vi.spyOn(bridge, "inboxList").mockResolvedValue({ items: [item], nextCursor: null });
+  vi.spyOn(bridge, "inboxRunGet").mockResolvedValue(item);
   const counts = vi.spyOn(bridge, "inboxUnreadCounts").mockResolvedValue([{ loupistId: "loupist-quality", count: 2 }]);
   await openApp(bridge);
   // The switcher at the top of the sidebar counts each Loupist's unread results.
@@ -134,7 +134,7 @@ it("updates the tab and Loupist badge on inbox-changed, and routes inbox-open to
   await act(async () => open({ loupistId: other.id, runId: item.runId }));
   expect(await screen.findByRole("heading", { name: "Briefing", level: 2 })).toBeVisible();
   expect(selectedLoupistButton()).toHaveTextContent(other.name);
-  expect(bridge.inboxList).toHaveBeenCalledWith(expect.objectContaining({ loupistId: other.id }));
+  expect(bridge.inboxRunGet).toHaveBeenCalledWith({ loupistId: other.id, runId: item.runId });
 });
 
 it.each([false, true])("opens the selected answer and offers the appropriate Chat action (%s)", async continued => {

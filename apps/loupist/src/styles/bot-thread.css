@@ -34,7 +34,7 @@
 .bot-col { display: flex; flex: 1 1 auto; flex-direction: column; align-items: flex-start; gap: 6px; min-width: 0; }
 .bot-col > * { max-width: 100%; }
 /* Cards, tables and questions take the column's width; bubbles and lines take their own. */
-.bot-col > :is(.bot-card, .turn-block, .chat-artifact-block, .grid-card, .connection-setup-card, .turn-footer, .message-outputs, .message-attachments, .as-of-note, .morning-ask) { align-self: stretch; }
+.bot-col > :is(.bot-card, .turn-block, .chat-artifact-block, .grid-card, .connection-setup-card, .turn-footer, .message-deliverable-shelf, .message-outputs, .message-attachments, .as-of-note, .morning-ask) { align-self: stretch; }
 .bot-col > .morning-lead { margin: 0; }
 .bot-col > .morning-ask { margin-top: var(--gg-space-3); }
 [data-surface="bot"] .bot-who { display: flex; align-items: baseline; gap: 6px; min-height: 16px; margin: 0; padding-left: 4px; }
@@ -73,12 +73,14 @@
 
 /* Settled: the footer is at most one line of evidence, with copy and feedback beside it. */
 [data-surface="bot"] .bot-col > .turn-footer { min-height: 0; margin-top: 0; }
-[data-surface="bot"] .bot-col > .turn-footer > div.message-action-bar { gap: var(--gg-space-1) var(--gg-space-2); margin-left: -4px; }
+[data-surface="bot"] .bot-col > .turn-footer > div.message-action-bar { gap: var(--gg-space-2); }
 [data-surface="bot"] .bot-col > .turn-footer > div.message-action-bar:empty { display: none; }
-[data-surface="bot"] .bot-col .message-action-bar > .memory-row:empty { display: none; }
-[data-surface="bot"] .bot-col .message-action-bar > :is(.memory-row, .message-run-state, .message-model-note) { flex-basis: 100%; }
-/* The relation pill ("A sees B") belongs to the Map, not under an answer. */
-[data-surface="bot"] .answer-map-preview { display: none; }
+[data-surface="bot"] .bot-col .message-action-bar .reply-save-slot:empty,
+[data-surface="bot"] .bot-col .message-action-bar .memory-row:empty { display: none; }
+/* Memory receipt and graph relation pill sit on their own aligned row beneath the verification bar, flush with the bubble edge. */
+[data-surface="bot"] .bot-col .message-action-bar > :is(.memory-row, .reply-save-slot[data-held], .message-run-state, .message-model-note),
+[data-surface="bot"] .bot-col .message-action-bar > .reply-save-slot > .memory-row { flex: 0 0 100%; max-width: 100%; }
+[data-surface="bot"] .bot-col .message-action-bar > .reply-save-slot[data-held] > .memory-row { flex: 1 1 100%; max-width: 100%; }
 .bot-trace { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 2px; }
 /* "2 figures checked · 1 source" is short and stays one line, so its "·" never ends a line;
    the two buttons wrap between them. */
@@ -86,6 +88,7 @@
   display: inline-flex; align-items: center; gap: 5px; min-height: 28px; padding: 0 8px; border: 0; border-radius: var(--gg-radius-sm);
   background: transparent; color: var(--gg-color-text-tertiary); font: inherit; font-size: var(--gg-text-meta); white-space: nowrap; cursor: pointer;
 }
+.bot-trace > button:first-child { padding-left: 4px; }
 .bot-trace > button:is(:hover, :focus-visible) { background: var(--gg-color-bg-hover); color: var(--gg-color-text-primary); }
 .bot-trace > button > svg { width: 14px; height: 14px; flex: none; }
 .bot-trace-open > svg { color: var(--gg-color-positive); }
@@ -100,10 +103,9 @@
   [data-surface="bot"] .message.assistant[data-bot-message]:is(:hover, :focus-within) .memory-row .chat-receipt { opacity: 1; }
 }
 [data-surface="bot"] .bot-col .chat-receipt { font-size: var(--gg-text-meta); }
-/* A reply that failed as a whole says so in a bubble of its own, its edge on the answer's
-   bubbles (the action bar it sits in starts 4 px to the left for the trace's buttons). */
+/* A reply that failed as a whole says so in a bubble of its own, aligned with the answer's bubbles. */
 [data-surface="bot"] .bot-col .message-run-state[data-kind="failed"] {
-  flex-basis: calc(100% - 4px); margin-left: 4px;
+  flex-basis: 100%;
   padding: 10px 15px; border: 1px solid var(--gg-color-border-subtle); border-radius: var(--gg-radius-bubble); border-top-left-radius: 6px;
   background: var(--gg-color-bg-raised);
 }
@@ -234,7 +236,6 @@
   border-radius: var(--radius);
 }
 
-.bot-away-block summary,
-.bot-result-menu summary {
+.bot-away-block summary {
   cursor: pointer;
 }

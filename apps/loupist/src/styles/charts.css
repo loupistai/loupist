@@ -1,6 +1,6 @@
 /* One row of chart chrome (it wraps only when the panel is very narrow), so the plot keeps its height. */
 .chart-local-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: var(--gg-space-1) 5px; padding: var(--gg-space-1) var(--gg-space-2); border-bottom: 1px solid var(--gg-color-border-subtle); font-size: var(--gg-text-caption); }
-.chart-local-toolbar button:not([data-slot="select-trigger"]) { padding: var(--gg-space-1) 7px; border: 1px solid var(--gg-color-border-subtle); border-radius: 5px; background: var(--gg-color-bg-app); color: var(--gg-color-text-primary); font-size: var(--gg-text-caption); }
+.chart-local-toolbar button:not([data-slot="select-trigger"]) { padding: var(--gg-space-1) 7px; border: 1px solid var(--gg-color-border-subtle); border-radius: var(--gg-radius-xs); background: var(--gg-color-bg-app); color: var(--gg-color-text-primary); font-size: var(--gg-text-caption); }
 .chart-local-toolbar [data-slot="select-trigger"] { max-width: 150px; }
 .chart-local-toolbar button:disabled { opacity: .4; }
 .chart-local-toolbar button[aria-pressed="true"] { background: var(--gg-color-bg-selected); color: var(--gg-color-text-primary); }

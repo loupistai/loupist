@@ -34,6 +34,9 @@ import {
   fixedTabShown,
   showEvidenceList,
   updateCurrentEvidenceEntry,
+  workFileTab,
+  workNoteTab,
+  workSelectionOf,
   workTab,
   workWorkspaceTab,
   workspaceTabButtonId,
@@ -44,6 +47,8 @@ import {
   type EvidenceWorkspaceTab,
   type WorkspacePlacement,
 } from "../../chat/workspace";
+import { writtenWorkspaceFiles } from "../../chat/deliveredFiles";
+import { useChatWorkingNote, WorkspaceWorkingNote } from "./ChatWorkingNoteContext";
 import { RELEASE_CHAT_COVER } from "../../app/releaseChatCover";
 import { defaultWorkspaceLayout, type DockKind } from "../../app/workspaceUiState";
 import { WorkspaceSources } from "./WorkspaceSources";
@@ -90,7 +95,7 @@ type Props = {
   /** Shown in the Evidence status line for this Loupist's saved Memory. */
   loupistName?: string;
   workspacePath?: string;
-  onOpenFiles?: (filePath?: string) => void;
+  onOpenFiles?: (target?: string | import("../../chat/workspace").FilesOpenTarget) => void;
   onAskFile?: (file: WorkspaceFile) => void;
   open: boolean;
   /** Charts the visible chat is still building, shown on top of the Work list. */
@@ -208,11 +213,14 @@ function ScopedChatWorkspacePanel({
   const [menuOpen, setMenuOpen] = useState(false);
   const [actionsMenuOpen, setActionsMenuOpen] = useState(false);
   const readRequest = useRef(0);
+  // Monotonic token invalidated on every Work selection/tab/open change so a late artifact pre-read
+  // can never displace a newer file/Working Note choice or reopen a closed panel.
+  const workActionToken = useRef(0);
   // The panel is keyed by Loupist and chat; a read that finishes after the scope changed must not open anything.
   const scopeLive = useRef(true);
   useEffect(() => {
     scopeLive.current = true;
-    return () => { scopeLive.current = false; };
+    return () => { scopeLive.current = false; workActionToken.current += 1; };
   }, []);
   const activeLayoutButtonRef = useRef<HTMLButtonElement>(null);
   // Expand (side-panel.md §2.4) shows the open tab as a reading column over the main area; it resets when the
@@ -226,7 +234,7 @@ function ScopedChatWorkspacePanel({
   const wasExpanded = useRef(false);
   // An earlier version of the open Work item, shown read-only; `null` is the current one.
   const [shownRevision, setShownRevision] = useState<number | null>(null);
-  const [restored, setRestored] = useState<{ from: number; to: number } | null>(null);
+  const [restored, setRestored] = useState<{ artifactId: string; threadId: string; from: number; to: number } | null>(null);
   const versionTriggerRef = useRef<HTMLButtonElement>(null);
   // "All work" replaces the open item with the list; the item's row takes focus back once the list is shown.
   const allWorkRef = useRef<HTMLButtonElement>(null);
@@ -303,7 +311,19 @@ function ScopedChatWorkspacePanel({
   const showMap = fixedShown === CHAT_MAP_TAB_ID;
   const workSelected = fixedShown === WORK_TAB_ID;
   const work = workTab(session);
-  const openWork = workSelected && work?.artifact && work.artifactThreadId ? { artifact: work.artifact, threadId: work.artifactThreadId } : undefined;
+  const workSelection = workSelectionOf(work);
+  const workSelectionSig = `${open}:${fixedShown}:${workSelection.kind}:${workSelection.kind === "artifact" ? workSelection.artifact.artifact_id : workSelection.kind === "file" ? workSelection.path : workSelection.kind === "working_note" ? (workSelection.recordId ?? "") : ""}`;
+  useEffect(() => { workActionToken.current += 1; }, [workSelectionSig]);
+  const openWork = workSelected && workSelection.kind === "artifact"
+    ? { artifact: workSelection.artifact, threadId: workSelection.producerThreadId, pinned: workSelection.pinned }
+    : undefined;
+  const openWorkFilePath = workSelected && workSelection.kind === "file" ? workSelection.path : undefined;
+  const openWorkNote = workSelected && workSelection.kind === "working_note" ? { recordId: workSelection.recordId } : undefined;
+  const writtenFilesByPath = useMemo(() => writtenWorkspaceFiles(workMessages ?? []), [workMessages]);
+  const workingNoteContext = useChatWorkingNote();
+  const workingNote = workingNoteContext && workingNoteContext.loupistId === loupistId && workingNoteContext.chatId === threadId
+    ? workingNoteContext.note
+    : null;
   const activeEvidenceTab: EvidenceWorkspaceTab | undefined = !showMap && activeTab?.kind === "evidence" ? activeTab : undefined;
   const evidenceSelected = fixedShown === EVIDENCE_TAB_ID;
   // Charts read best below the chat, everything else beside it (side-panel.md P7).
@@ -509,13 +529,19 @@ function ScopedChatWorkspacePanel({
   }, [open, overlay]);
 
   const readArtifact = useCallback(
-    async (artifactThreadId: string, artifactId: string, revision: number | null) => {
+    async (artifactThreadId: string, artifactId: string, revision: number | null, expectedDigest?: string) => {
       const request = ++readRequest.current;
       setLoadingArtifact(true);
       setReadError(null);
       try {
         const next = await bridge.chatArtifactRead(loupistId, artifactThreadId, artifactId, revision ?? undefined);
-        if (request === readRequest.current) setView(next);
+        if (request !== readRequest.current) return;
+        if (revision !== null && expectedDigest && next.revision.digest !== expectedDigest) {
+          setView(null);
+          setReadError(t("workVersions.unavailable"));
+          return;
+        }
+        setView(next);
       } catch (cause) {
         if (request === readRequest.current) {
           setView(null);
@@ -530,10 +556,22 @@ function ScopedChatWorkspacePanel({
 
   const openArtifactId = openWork?.artifact.artifact_id;
   const openArtifactThread = openWork?.threadId;
-  // A newly published revision of the open item re-reads it in place.
+  // A newly published revision of the open item re-reads it in place; a pinned historical ref opens that exact revision.
   const openArtifactRevision = openWork?.artifact.revision;
-  // Another item starts on its current version.
-  useEffect(() => { setShownRevision(null); setRestored(null); }, [openArtifactId, openArtifactThread]);
+  const openArtifactPinned = openWork?.pinned ?? false;
+  const openArtifactDigest = openWork?.artifact.digest;
+  const initialRevision = openArtifactPinned && openArtifactRevision !== undefined ? openArtifactRevision : null;
+  const [selectionAnchor, setSelectionAnchor] = useState<string>("");
+  const currentAnchor = `${openArtifactId ?? ""}:${openArtifactThread ?? ""}:${openArtifactPinned ? openArtifactRevision ?? "" : "latest"}:${openArtifactPinned ? openArtifactDigest ?? "" : ""}`;
+  if (selectionAnchor !== currentAnchor) {
+    setSelectionAnchor(currentAnchor);
+    setShownRevision(initialRevision);
+    // Restoring a pinned version advances this same Work item's selection to latest.
+    if (openArtifactPinned || restored?.artifactId !== openArtifactId
+      || restored?.threadId !== openArtifactThread || restored?.to !== openArtifactRevision) {
+      setRestored(null);
+    }
+  }
   useEffect(() => {
     if (!openArtifactId || !openArtifactThread) {
       ++readRequest.current;
@@ -542,11 +580,18 @@ function ScopedChatWorkspacePanel({
       setReadError(null);
       return;
     }
-    void readArtifact(openArtifactThread, openArtifactId, shownRevision);
+    const pinnedMismatchCheck = openArtifactPinned && shownRevision === openArtifactRevision ? openArtifactDigest : undefined;
+    void readArtifact(openArtifactThread, openArtifactId, shownRevision, pinnedMismatchCheck);
     // eslint-disable-next-line react-hooks/exhaustive-deps -- a request counter, not a DOM node: cleanup invalidates the request that is in flight.
     return () => { ++readRequest.current; };
-  }, [openArtifactId, openArtifactThread, openArtifactRevision, shownRevision, readArtifact]);
-  const showRevision = (revision: number | null) => { setRestored(null); setShownRevision(revision); };
+  }, [openArtifactId, openArtifactThread, openArtifactRevision, openArtifactPinned, openArtifactDigest, shownRevision, readArtifact]);
+  const showRevision = (revision: number | null) => {
+    setRestored(null);
+    setShownRevision(revision);
+    if (revision === null && openWork?.pinned) {
+      onUpdateTab(WORK_TAB_ID, (tab) => tab.kind === "work" && openWork ? workWorkspaceTab(openWork.artifact, openWork.threadId, false) : tab);
+    }
+  };
 
   // The full Map is a page: the chat keeps this panel as it was for the way back.
   const openFullMap = (location: KnowledgeLocation) => onOpenKnowledgePage(location);
@@ -584,13 +629,16 @@ function ScopedChatWorkspacePanel({
         {evidenceEntryShown.kind === "evidence" ? <LivePageButton evidence={evidenceEntryShown.evidence} /> : null}
       </div> : null}
       <div className="workspace-tab-body">
-      {!evidenceEntryShown ? <WorkspaceSources messages={workMessages ?? []} loupistId={loupistId} currentEvidenceId={currentSourceId} focusCurrent={returnToSource} onFocused={sourceReturned} />
+      {!evidenceEntryShown ? <WorkspaceSources messages={workMessages ?? []} loupistId={loupistId} currentEvidenceId={currentSourceId} focusCurrent={returnToSource} focusMessageId={activeEvidenceTab?.focusMessageId} focusNonce={activeEvidenceTab?.focusNonce} onFocused={sourceReturned} />
       : evidenceEntryShown.kind === "evidence" ? <WorkspaceEvidence key={evidenceEntryShown.key} evidence={evidenceEntryShown.evidence} step={evidenceEntryShown.step} onRevealStep={onRevealProgress} />
       : <WorkspaceKnowledgeReader key={`${loupistId}:${evidenceEntryShown.key}`} bridge={bridge} location={evidenceEntryShown.location} sourceOpen={evidenceEntryShown.sourceOpen} onOpen={onOpenKnowledge} onOpenPage={onOpenKnowledgePage} onAsk={onAskKnowledge} onOpenLink={onOpenLink}
         onPatch={(location) => onUpdateTab(EVIDENCE_TAB_ID, (tab) => tab.kind === "evidence" ? updateCurrentEvidenceEntry(tab, (entry) => entry.kind === "knowledge" && entry.key === evidenceEntryShown.key ? { ...entry, location } : entry) : tab)} />}
       </div>
     </div>
   ) : null;
+
+  const parentDirectory = (filePath: string) => filePath.split("/").slice(0, -1).join("/");
+  const pinnedVersionBar = Boolean(view && shownRevision !== null && view.revision.revision !== view.artifact.current_revision && !loadingArtifact && !readError);
 
   const workPanel = workSelected ? (
     <div
@@ -608,12 +656,12 @@ function ScopedChatWorkspacePanel({
           } /> : null}
           <span className="workspace-status-slot" ref={setStatusSlot} />
         </div>
-        {view && shownRevision !== null && !loadingArtifact && !readError ? <WorkVersionBar key={`${view.artifact.id}:${view.revision.revision}`} bridge={bridge} loupistId={loupistId} threadId={openWork.threadId} view={view}
+        {pinnedVersionBar && view ? <WorkVersionBar key={`${view.artifact.id}:${view.revision.revision}`} bridge={bridge} loupistId={loupistId} threadId={openWork.threadId} view={view}
           onBack={backToCurrent}
           onRestored={(next, from) => {
             setView(next);
             setShownRevision(null);
-            setRestored({ from, to: next.revision.revision });
+            setRestored({ artifactId: next.artifact.id, threadId: openWork.threadId, from, to: next.revision.revision });
             // The panel's reference follows the new current revision; answers keep the ones they showed.
             onUpdateTab(WORK_TAB_ID, (tab) => tab.kind === "work" && tab.artifactThreadId ? workWorkspaceTab(chatArtifactRef(next), tab.artifactThreadId) : tab);
             requestAnimationFrame(() => focusForKeyboard(versionTriggerRef.current));
@@ -631,21 +679,105 @@ function ScopedChatWorkspacePanel({
           <div className="artifact-panel-state" role="alert">
             <strong>{t(shownRevision === null ? "chatWorkspacePanel.couldNotOpenWorkspaceItem" : "workVersions.unavailable")}</strong>
             {shownRevision === null ? <p>{readError}</p> : null}
-            <Button type="button" variant="outline" size="sm" onClick={() => void readArtifact(openWork.threadId, openWork.artifact.artifact_id, shownRevision)}>{t("chatWorkspacePanel.tryAgain")}</Button>
+            <Button type="button" variant="outline" size="sm" onClick={() => void readArtifact(openWork.threadId, openWork.artifact.artifact_id, shownRevision, openArtifactPinned && shownRevision === openArtifactRevision ? openArtifactDigest : undefined)}>{t("chatWorkspacePanel.tryAgain")}</Button>
             {shownRevision !== null ? <Button type="button" variant="ghost" size="sm" onClick={() => showRevision(null)}>{t("workVersions.backToCurrent")}</Button> : null}
           </div>
         ) : view ? (
-          <ArtifactContent view={view} theme={theme} workspacePath={workspacePath} loupistId={loupistId} onAsk={onAskArtifact} askDisabled={askArtifactDisabled} onExport={(request) => bridge.exportSave(titledExport(request))} toolbarTarget={statusSlot} />
+          <ArtifactContent
+            view={view}
+            theme={theme}
+            workspacePath={workspacePath}
+            loupistId={loupistId}
+            sourceMessage={workMessages?.find((message) => message.id === view.revision.source_message_id)}
+            onAsk={onAskArtifact}
+            askDisabled={askArtifactDisabled}
+            onExport={(request) => bridge.exportSave(titledExport(request))}
+            toolbarTarget={statusSlot}
+          />
         ) : null}
         </div>
-      </> : <div className="workspace-tab-body"><WorkspaceWorkList bridge={bridge} loupistId={loupistId} threadId={threadId} messages={workMessages} onOpenFile={onOpenFiles} refreshKey={workRefreshKey} building={buildingWork} returnTo={returnToWork} onReturned={workReturned}
+      </> : openWorkFilePath ? (
+        <div className="workspace-tab-body workspace-work-file-body">
+          <WorkspaceFiles
+            mode="work-file"
+            bridge={bridge}
+            loupistId={loupistId}
+            rootPath={workspacePath}
+            path={parentDirectory(openWorkFilePath)}
+            filePath={openWorkFilePath}
+            writeIdentity={writtenFilesByPath.get(openWorkFilePath)?.identity}
+            backButtonRef={allWorkRef}
+            onBackToWork={() => {
+              workActionToken.current += 1;
+              setReturnToWork(`file:${openWorkFilePath}`);
+              onUpdateTab(WORK_TAB_ID, () => workWorkspaceTab());
+            }}
+            onOpenContainingFolder={(dir) => {
+              workActionToken.current += 1;
+              onOpenFiles?.({ kind: "directory", path: dir });
+            }}
+            onNavigate={(nextPath, nextFilePath) => {
+              workActionToken.current += 1;
+              if (nextFilePath) onUpdateTab(WORK_TAB_ID, () => workFileTab(nextFilePath));
+              else onOpenFiles?.({ kind: "directory", path: nextPath });
+            }}
+            onAsk={(file) => onAskFile?.(file)}
+          />
+        </div>
+      ) : openWorkNote ? <>
+        <div className="workspace-status">
+          <Button ref={allWorkRef} type="button" variant="ghost" size="sm" onClick={() => { workActionToken.current += 1; setReturnToWork("working-note"); onUpdateTab(WORK_TAB_ID, () => workWorkspaceTab()); }}>
+            <ChevronLeftIcon aria-hidden="true" />{t("workList.allWork")}
+          </Button>
+          <span className="workspace-status-text">{t("chatWorkingContext.workingNote")}</span>
+        </div>
+        <div className="workspace-tab-body">
+          <WorkspaceWorkingNote
+            bridge={bridge}
+            loupistId={loupistId}
+            threadId={threadId}
+            recordId={openWorkNote.recordId}
+            workspacePath={workspacePath}
+            onAdvanceRecordId={(nextRecordId) => {
+              workActionToken.current += 1;
+              onUpdateTab(WORK_TAB_ID, () => workNoteTab(nextRecordId));
+            }}
+            onAskForChange={workingNoteContext ? () => {
+              // Release any covering layer that marks the chat inert before focusing the composer.
+              if (overlay) {
+                onClose();
+                requestAnimationFrame(() => workingNoteContext.askForChange());
+              } else if (expanded) {
+                setExpanded(false);
+                requestAnimationFrame(() => workingNoteContext.askForChange());
+              } else {
+                workingNoteContext.askForChange();
+              }
+            } : undefined}
+          />
+        </div>
+      </> : <div className="workspace-tab-body"><WorkspaceWorkList bridge={bridge} loupistId={loupistId} threadId={threadId} messages={workMessages} workingNote={workingNote}
+        onOpenWorkingNote={(recordId) => {
+          workActionToken.current += 1;
+          onUpdateTab(WORK_TAB_ID, () => workNoteTab(recordId));
+          requestAnimationFrame(() => focusForKeyboard(allWorkRef.current));
+        }}
+        onOpenFile={(filePath) => {
+          workActionToken.current += 1;
+          onUpdateTab(WORK_TAB_ID, () => workFileTab(filePath));
+          requestAnimationFrame(() => focusForKeyboard(allWorkRef.current));
+        }}
+        refreshKey={workRefreshKey} building={buildingWork} returnTo={returnToWork} onReturned={workReturned}
         onOpen={async (artifact) => {
+          const token = ++workActionToken.current;
           // Read first: the reference the panel keeps carries the revision's digest.
           const opened = await bridge.chatArtifactRead(loupistId, artifact.chat_session_id, artifact.id);
-          if (!scopeLive.current) return;
+          if (!scopeLive.current || workActionToken.current !== token) return;
           onOpenArtifact(chatArtifactRef(opened), artifact.chat_session_id);
           // The pressed row gives way to the item; keyboard focus moves to the way back.
-          requestAnimationFrame(() => focusForKeyboard(allWorkRef.current));
+          requestAnimationFrame(() => {
+            if (scopeLive.current) focusForKeyboard(allWorkRef.current);
+          });
         }} /></div>}
     </div>
   ) : null;
@@ -659,6 +791,7 @@ function ScopedChatWorkspacePanel({
     >
       <div className="workspace-tab-body">
       {activeTab.kind === "files" ? <WorkspaceFiles bridge={bridge} loupistId={loupistId} rootPath={workspacePath} path={activeTab.path} filePath={activeTab.filePath}
+        writeIdentity={activeTab.filePath ? writtenFilesByPath.get(activeTab.filePath)?.identity : undefined}
         onNavigate={(path, filePath) => onUpdateTab(activeTab.id, (tab) => tab.kind === "files" ? { ...tab, path, filePath } : tab)}
         onAsk={(file) => onAskFile?.(file)} />
       : activeBrowserTab ? (

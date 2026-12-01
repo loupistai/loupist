@@ -31,6 +31,7 @@ import { ResearchReader } from "./components/knowledge/ResearchReader";
 import { Dialog, DialogContent, DialogTitle } from "./components/ui/dialog";
 import { Button } from "./components/ui/button";
 import { ChatMapProvider } from "./components/workspace/ChatMapContext";
+import { ChatWorkingNoteProvider } from "./components/workspace/ChatWorkingNoteContext";
 import { OpenEvidenceProvider } from "./components/chat/OpenEvidence";
 import { ChatWorkspacePanel } from "./components/workspace/ChatWorkspacePanel";
 import { ViewBoundary } from "./components/app/ViewBoundary";
@@ -46,6 +47,7 @@ import type {
   LoupistBridge,
 } from "./types";
 import { chartBlocks, gridBlocks } from "./chat/chartBlocks";
+import { workWriteRefreshKey } from "./chat/deliveredFiles";
 import { QuoteAsk } from "./components/chat/QuoteAsk";
 import { useAttention, useFinishedWhileHidden, splitChatKey } from "./app/useAttention";
 import type { AttentionItem } from "./contracts/attention";
@@ -71,7 +73,7 @@ import { useThreadActions } from "./app/useThreadActions";
 import { useWorkspacePanel } from "./app/useWorkspacePanel";
 import { useAppShortcuts } from "./app/useAppShortcuts";
 import { GLOBAL_KEYS, shortcutFor, tabShortcut } from "./app/shortcuts";
-import { chatMarkdown, exportFileName, utf8Bytes } from "./chat/exportChat";
+import { chatMarkdown, exportFileName, resolveThreadExportContext, utf8Bytes } from "./chat/exportChat";
 import { printChat } from "./components/print/printDocuments";
 import { commandErrorCode, errorMessage } from "./lib/errors";
 import { CommandPalette, type PaletteAction, type PaletteGroup } from "./components/app/CommandPalette";
@@ -266,7 +268,7 @@ function AppContent({ bridge: providedBridge }: { bridge?: LoupistBridge }) {
 
   usePersistedDraftFiles(bridge, activeDraft, selectedLoupistId, effectiveThreadId, refreshDrafts, fileWrites, setBriefingToast);
 
-  usePersistedChatDraft(bridge, activeDraft, effectiveChatKey, selectedLoupistId, effectiveThreadId,
+  const draftSaveError = usePersistedChatDraft(bridge, activeDraft, effectiveChatKey, selectedLoupistId, effectiveThreadId,
     effectiveChatKey ? workspace.selectedArtifacts[effectiveChatKey] : undefined, workspace.selectArtifactForChat,
     drafts.refresh, draftWrites);
   useEffect(() => {
@@ -277,7 +279,7 @@ function AppContent({ bridge: providedBridge }: { bridge?: LoupistBridge }) {
 
   const {
     quoteReaderSelection, addKnowledgeToChat, fixMemory, lookBack, explainDisagreement, askInChat, correctClaim,
-    askBot, askFile, askArtifact, draftSkill, openScheduledTask, requestTurn, botRequest, setBotRequest,
+    askBot, askFile, askArtifact, draftSkill, openScheduledTask, openBotPost, requestTurn, botRequest, setBotRequest,
     rememberChatMessage, startChatFor, focusOpenChat,
   } = useChatHandoffs({
     bridge, tab, setTab, dispatchSurface, navigationEpoch: surfaceNavigationEpoch, showChat, guardProfileLeave,
@@ -292,11 +294,11 @@ function AppContent({ bridge: providedBridge }: { bridge?: LoupistBridge }) {
 
   const learningNotifications = useLearningNotifications(bridge, tab === "map" ? selectedLoupistId ?? undefined : undefined, refreshKnowledge);
   const learnRequests = useMemo(() => ({ block: learnBlock(model.catalog, configuration.snapshot?.effective.chat), ask: askBot }), [model.catalog, configuration.snapshot, askBot]);
-  // The Work tab lists charts the visible chat is still building, and re-reads when it publishes.
+  // The Work tab lists charts the visible chat is still building, and re-reads when artifacts or files update.
   const workspaceMessages = threads.find((thread) => thread.id === workspaceThreadId)?.messages;
   const buildingWork = useMemo(() => (workspaceMessages ?? []).flatMap((message) => message.role === "assistant" && message.status === "streaming"
     ? [...chartBlocks(message), ...gridBlocks(message)].flatMap((block) => block.kind === "building" ? [{ key: block.key, title: block.title }] : []) : []), [workspaceMessages]);
-  const workRefreshKey = useMemo(() => (workspaceMessages ?? []).reduce((count, message) => count + (message.artifact_refs?.length ?? 0), 0), [workspaceMessages]);
+  const workRefreshKey = useMemo(() => workWriteRefreshKey(workspaceMessages), [workspaceMessages]);
   const workspaceSession = effectiveChatKey
     ? (workspace.sessions[effectiveChatKey] ?? emptyWorkspaceSession())
     : emptyWorkspaceSession();
@@ -339,12 +341,18 @@ function AppContent({ bridge: providedBridge }: { bridge?: LoupistBridge }) {
   };
   const exportThread = (thread: ChatThread, format: "md" | "pdf" = "md") => {
     const loupistName = loupists.find((item) => item.id === thread.loupist_id)?.name ?? "";
-    if (format === "pdf") {
-      void printChat(thread, loupistName).catch((cause) => reportChatFileFailure(cause, i18n.t("app:app.couldNotPrint")));
-      return;
-    }
-    void bridge.exportSave(titledExport({ suggestedName: `${exportFileName(thread.title)}.md`, kind: "md" as const, bytes: utf8Bytes(chatMarkdown(thread, loupistName)) }))
-      .then((saved) => { if (saved == null) return; }, (cause) => reportChatFileFailure(cause, i18n.t("app:app.couldNotExport")));
+    void resolveThreadExportContext(bridge, thread.loupist_id, thread, threads)
+      .catch(() => undefined)
+      .then((context) => {
+        if (format === "pdf") {
+          return printChat(thread, loupistName, context).catch((cause) => reportChatFileFailure(cause, i18n.t("app:app.couldNotPrint")));
+        }
+        return bridge.exportSave(titledExport({
+          suggestedName: `${exportFileName(thread.title)}.md`,
+          kind: "md" as const,
+          bytes: utf8Bytes(chatMarkdown(thread, loupistName, Date.now(), { context })),
+        })).then((saved) => { if (saved == null) return; }, (cause) => reportChatFileFailure(cause, i18n.t("app:app.couldNotExport")));
+      });
   };
   const activeExportThread = threads.find((thread) => thread.id === activeThreadId && thread.messages.length > 0);
   const sidebarCanToggle = useIsMobile() || tab !== "settings";
@@ -418,6 +426,7 @@ function AppContent({ bridge: providedBridge }: { bridge?: LoupistBridge }) {
     openKnowledgePage,
     openAssetPage,
     openScheduledTask,
+    openBotPost,
     showBriefing: (loupistId, runId) => { setInboxFocus({ loupistId, runId }); setTab("schedule"); },
     openSettings,
     openFollowing: () => setTab("following"),
@@ -433,7 +442,7 @@ function AppContent({ bridge: providedBridge }: { bridge?: LoupistBridge }) {
   }, [view.chatVisible, appOpen, openBrowserLink]);
   const chatViewProps = useChatViewModel({
     bridge, active: view.chatActive, theme: resolvedTheme, selectedLoupist, activeChat, recoveredChat, threads, activeThreadId,
-    effectiveThreadId, persistedThreadId, effectiveChatKey, activeDraft, progressFocus,
+    effectiveThreadId, persistedThreadId, effectiveChatKey, activeDraft, draftSaveError, progressFocus,
     chat, model, configuration, loupist, workspace, drafts, threadActions, draftWrites, fileWrites,
     refreshKnowledge, onOpenModelSettings: openModelSettings,
     onOpenChatPreferences: (loupistId) => { void openLoupistSettingsFor(loupistId, false, "chat"); },
@@ -552,6 +561,7 @@ function AppContent({ bridge: providedBridge }: { bridge?: LoupistBridge }) {
           onTabChange={(nextTab) => { if (nextTab === "settings") openSettings(); else setTab(nextTab); }}
           onSearch={openPalette}
           onMoreAttention={() => setPalette({ open: true, focus: "attention" })}
+          onAllSessions={() => setPalette({ open: true, focus: "chats" })}
           onSettingsSectionChange={changeSettingsSection}
           onExitSettings={exitSettings}
           onCreateThread={startChatFor}
@@ -573,8 +583,16 @@ function AppContent({ bridge: providedBridge }: { bridge?: LoupistBridge }) {
         <SidebarInset className="app-frame">
           <AppHeader
             tab={tab}
+            chatVisible={view.chatVisible}
             loupist={selectedLoupist}
             running={selectedLoupistId !== null && runningLoupists.has(selectedLoupistId)}
+            activeThreadRunning={Boolean(
+              view.chatVisible
+                && selectedLoupistId
+                && activeThreadId
+                && (runningThreadKeys.has(chatSessionKey(selectedLoupistId, activeThreadId))
+                  || (!visibleThread?.home && Boolean(visibleThread?.handoff_run))),
+            )}
             title={pageTitle}
             origin={sessionOrigin && selectedLoupistId ? <ScheduledSessionOrigin key={sessionOrigin.turn.run_id} bridge={bridge} loupistId={selectedLoupistId} origin={sessionOrigin} /> : null}
             back={(tab === "map" || tab === "lens" || tab === "following") && pageFromChat && !view.covered ? {
@@ -616,6 +634,7 @@ function AppContent({ bridge: providedBridge }: { bridge?: LoupistBridge }) {
           <LegacyHoldingsNotice bridge={bridge} hidden={tab === "following"} onGone={() => document.getElementById("current-location")?.focus({ preventScroll: true })} />
 
           <ChatMapProvider bridge={bridge} loupistId={selectedLoupist?.id ?? ""} chatId={workspaceThreadId ?? ""} refreshKey={knowledgeRefresh} messages={threads.find(thread => thread.id === workspaceThreadId)?.messages ?? []} onOpen={() => workspace.show(effectiveChatKey ?? undefined)} onFirstNames={() => selectedLoupist && workspaceThreadId ? workspace.revealMap(selectedLoupist.id, workspaceThreadId) : "none"}>
+          <ChatWorkingNoteProvider bridge={bridge} loupistId={selectedLoupist?.id ?? ""} chatId={workspaceThreadId ?? ""} isRunning={Boolean(effectiveChatKey && runningThreadKeys.has(effectiveChatKey))} updateKey={`${knowledgeRefresh}:${workRefreshKey}`}>
           <OpenEvidenceProvider session={workspaceSession} open={tab === "chat" && workspace.open}>
           <div
             className={`app-stage artifact-placement-${workspace.placement}`}
@@ -653,7 +672,7 @@ function AppContent({ bridge: providedBridge }: { bridge?: LoupistBridge }) {
               </Suspense></div> : null}
               {view.assetPageOpen && assetPage && selectedLoupist ? <div className="asset-page-layer" inert={view.loupistSettingsOpen || undefined} aria-hidden={view.loupistSettingsOpen || undefined} onFocus={event => { if (event.target instanceof HTMLElement) event.target.scrollIntoView({ block: "nearest", inline: "nearest" }); }}><Suspense fallback={<Spinner />}>
                 <AssetPage key={assetPage.key} bridge={bridge} loupist={selectedLoupist} target={assetPage} threads={threads}
-                  onBack={closeAssetPage}
+                  onBack={() => closeAssetPage({ restoreFocus: true })}
                   onAsk={text => { closeAssetPage(); askInChat(text); }}
                   onOpenChat={threadId => { closeAssetPage(); chat.setActiveThreadForLoupist(selectedLoupist.id, threadId); setTab("chat"); }}
                   onOpenMap={entityId => { closeAssetPage(); openKnowledgePage({ loupistId: selectedLoupist.id, surface: "world", ...(entityId ? { selection: { kind: "node", id: entityId } } : {}) }); }}
@@ -759,7 +778,7 @@ function AppContent({ bridge: providedBridge }: { bridge?: LoupistBridge }) {
                     <FollowingPage key={selectedLoupist.id} bridge={bridge} loupist={selectedLoupist} focusSearch={followingSearchFocus} onAskInChat={askInChat} onOpenTask={openScheduledTask} onOpenConnections={connectionId => openSettings("connections", { entryId: connectionId })} />
                   </div> : null}
                   {tab === "schedule" ? <div className="app-panel" id="main-panel-schedule" aria-labelledby="current-location">
-                    <ScheduleView onOpenModelSettings={() => openSettings("model")} onAskHome={text => askInChat(text, `home-${selectedLoupist.id}`)} modelCatalog={model.catalog} initialRun={inboxFocus?.loupistId === selectedLoupist.id ? inboxFocus.run : undefined} initialRunId={inboxFocus?.loupistId === selectedLoupist.id ? inboxFocus.runId ?? undefined : undefined} initialTaskId={scheduledFocus?.loupistId === selectedLoupist.id ? scheduledFocus.taskId : undefined} onInitialConsumed={() => { setInboxFocus(null); setScheduledFocus(null); }} key={`${selectedLoupist.id}:${selectedLoupist.workspace_path}`} bridge={bridge} loupist={selectedLoupist} theme={resolvedTheme}
+                    <ScheduleView covered={view.covered} onOpenModelSettings={() => openSettings("model")} onAskHome={text => askInChat(text, `home-${selectedLoupist.id}`)} modelCatalog={model.catalog} initialRun={inboxFocus?.loupistId === selectedLoupist.id ? inboxFocus.run : undefined} initialRunId={inboxFocus?.loupistId === selectedLoupist.id ? inboxFocus.runId ?? undefined : undefined} initialTaskId={scheduledFocus?.loupistId === selectedLoupist.id ? scheduledFocus.taskId : undefined} onInitialConsumed={() => { setInboxFocus(null); setScheduledFocus(null); }} key={`${selectedLoupist.id}:${selectedLoupist.workspace_path}`} bridge={bridge} loupist={selectedLoupist} theme={resolvedTheme}
                       open={(item, to, how) => {
                         const url = how?.external || (!item.threadId && to.kind === "link") ? externalUrl(to) : null;
                         return url ? openBrowserLink(url) : appOpenIn(item.threadId, to, how);
@@ -896,6 +915,7 @@ function AppContent({ bridge: providedBridge }: { bridge?: LoupistBridge }) {
               )}
           </div>
           </OpenEvidenceProvider>
+          </ChatWorkingNoteProvider>
           </ChatMapProvider>
         </SidebarInset>
         </div>

@@ -22,7 +22,10 @@ export type AppOpenShell = {
     openEvidence: (loupistId: string, threadId: string, evidence: ChatEvidenceRef, step?: EvidenceStepLink) => void;
     openBrowser: (loupistId: string, threadId: string, url?: string) => void;
     openMemory: (loupistId: string, threadId: string, location: KnowledgeLocation, title: string, figure?: SourceFigureRequest) => void;
-    openArtifact: (loupistId: string, threadId: string, artifact: ChatArtifactRef) => void;
+    openArtifact: (loupistId: string, threadId: string, artifact: ChatArtifactRef, artifactThreadId?: string, pinned?: boolean) => void;
+    openWorkFile?: (loupistId: string, threadId: string, path: string, originMessageId?: string) => void;
+    openWorkingNote?: (loupistId: string, threadId: string, recordId?: string, originMessageId?: string) => void;
+    openSourcesForMessage?: (loupistId: string, threadId: string, messageId: string) => void;
     openFiles: (loupistId: string, threadId: string, path?: string) => void;
   };
   /** Shows another chat of the selected Loupist, on the Chat tab. */
@@ -31,6 +34,7 @@ export type AppOpenShell = {
   openKnowledgePage: (location: KnowledgeLocation) => void;
   openAssetPage: (target: AssetPageTarget) => void;
   openScheduledTask: (taskId: string, handoffReceipt?: boolean) => void;
+  openBotPost?: (postId: string) => void;
   showBriefing: (loupistId: string, runId: string) => void;
   openSettings: (section: SettingsSection) => void;
   openFollowing: () => void;
@@ -104,9 +108,14 @@ async function route(shell: AppOpenShell, host: PanelHost, to: ChatDestination, 
       shell.openKnowledgePage(to.location);
       return;
     case "artifact": {
-      const chat = beside(to.threadId);
+      const chat = beside();
       if (!chat) return;
-      shell.panel.openArtifact(chat.loupistId, chat.threadId, to.artifact);
+      const producerThreadId = to.threadId ?? chat.threadId;
+      if (to.pinned || producerThreadId !== chat.threadId) {
+        shell.panel.openArtifact(chat.loupistId, chat.threadId, to.artifact, producerThreadId, Boolean(to.pinned));
+      } else {
+        shell.panel.openArtifact(chat.loupistId, chat.threadId, to.artifact);
+      }
       announce(to.artifact.title);
       return;
     }
@@ -124,8 +133,26 @@ async function route(shell: AppOpenShell, host: PanelHost, to: ChatDestination, 
     case "file": {
       const chat = beside();
       if (!chat) return;
-      shell.panel.openFiles(chat.loupistId, chat.threadId, to.path);
+      if (host === "visible" && to.path && shell.panel.openWorkFile) {
+        shell.panel.openWorkFile(chat.loupistId, chat.threadId, to.path);
+      } else {
+        shell.panel.openFiles(chat.loupistId, chat.threadId, to.path);
+      }
       announce(to.path?.split("/").at(-1) || i18n.t("chat:workspace.files"));
+      return;
+    }
+    case "sources": {
+      const chat = beside();
+      if (!chat) return;
+      shell.panel.openSourcesForMessage?.(chat.loupistId, chat.threadId, to.messageId);
+      announce(i18n.t("chat:sidePanel.tab.sources"));
+      return;
+    }
+    case "working-note": {
+      const chat = beside();
+      if (!chat) return;
+      shell.panel.openWorkingNote?.(chat.loupistId, chat.threadId, to.recordId);
+      announce(i18n.t("chat:chatWorkingContext.workingNote"));
       return;
     }
     case "asset":
@@ -133,6 +160,10 @@ async function route(shell: AppOpenShell, host: PanelHost, to: ChatDestination, 
       return;
     case "schedule":
       shell.openScheduledTask(to.taskId, to.handoffReceipt);
+      return;
+    case "bot-post":
+      if (shell.openBotPost) shell.openBotPost(to.postId);
+      else shell.openScheduledTask(to.postId, true);
       return;
     case "chat":
       if (loupistId) shell.showThread(loupistId, to.threadId);

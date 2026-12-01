@@ -4,6 +4,10 @@ import userEvent from "@testing-library/user-event";
 import i18n from "@/i18n";
 import { ExtensionAvailabilityProvider } from "@/app/extensionAvailability";
 import { AGENT_SKILLS, FIXED_AGENT_SKILLS } from "@/lib/agentSkills";
+import type { ChatDraft } from "../../app/useChatDrafts";
+import type { ComposerChip } from "../../chat/composerChips";
+import { knowledgePinKey } from "../../knowledge/location";
+import type { KnowledgePin } from "../../types";
 import { TooltipProvider } from "../ui/tooltip";
 import { ChatComposer } from "./ChatComposer";
 
@@ -294,7 +298,7 @@ describe("ChatComposer input", () => {
     await user.click(screen.getByRole("button", { name: "Send" }));
     expect(onSend).toHaveBeenCalledWith("", [expect.objectContaining({ filename: "research.pdf", mediaType: "application/pdf" })], "");
   });
-  it("selects a skill before Enter queues during an active response", async () => {
+  it("selects a skill before Enter steers during an active response", async () => {
     const user = userEvent.setup();
     const onFollowUp = vi.fn();
     const onSend = vi.fn();
@@ -310,7 +314,8 @@ describe("ChatComposer input", () => {
     expect(onSend).not.toHaveBeenCalled();
     expect(screen.queryByRole("listbox")).not.toBeInTheDocument();
     await user.keyboard("{Enter}");
-    expect(onFollowUp).toHaveBeenCalledOnce();
+    expect(onSend).toHaveBeenCalledOnce();
+    expect(onFollowUp).not.toHaveBeenCalled();
   });
 
   it("lists bundled Skills by their Korean names in the / menu and adds the Skill by id", async () => {
@@ -378,43 +383,51 @@ describe("ChatComposer input", () => {
     expect(send).toHaveAttribute("type", "submit");
   });
 
-  it("shows only stop until there is text, then queues on Enter and guides on the modifier", async () => {
+  it("shows only stop until there is text, then steers on Enter and queues on the modifier", async () => {
     const user = userEvent.setup();
     const onFollowUp = vi.fn();
     const onSend = vi.fn();
     render(<RunningComposer onFollowUp={onFollowUp} onSend={onSend} />);
     expect(screen.getByRole("button", { name: "Stop response" })).toBeVisible();
-    expect(screen.queryByRole("button", { name: "Send next" })).toBeNull();
-    expect(screen.queryByRole("button", { name: "Guide this response" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Queue" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Steer" })).toBeNull();
     const textarea = screen.getByRole("textbox", { name: "Message Loupist" });
     expect(textarea).toHaveAttribute("aria-keyshortcuts", "Enter Shift+Enter Control+Enter Meta+Enter");
     await user.type(textarea, "Hold this");
-    expect(screen.getByRole("button", { name: "Send next" })).toBeVisible();
-    expect(screen.getByRole("button", { name: "Guide this response" })).toBeEnabled();
+    expect(screen.getByRole("button", { name: "Queue" })).toBeVisible();
+    expect(screen.getByRole("button", { name: "Steer" })).toBeEnabled();
     expect(screen.getByRole("button", { name: "Stop response" })).toBeVisible();
-    expect(screen.getByText(/Enter queues this for after the reply/)).toBeVisible();
-    expect(screen.getByText(/Shift\+Enter starts a new line/)).toBeVisible();
-    const sendNext = screen.getByRole("button", { name: "Send next" });
-    const guide = screen.getByRole("button", { name: "Guide this response" });
+    const runHelp = document.querySelector(".composer-run-help");
+    expect(runHelp).toBeVisible();
+    expect(runHelp).toHaveTextContent(/Steer/);
+    expect(runHelp).toHaveTextContent(/Queue/);
+    expect(screen.queryByText(/Shift\+Enter starts a new line/)).toBeNull();
+    const queueBtn = screen.getByRole("button", { name: "Queue" });
+    const steerBtn = screen.getByRole("button", { name: "Steer" });
+    expect(steerBtn).toHaveAttribute("data-primary", "true");
     // Focus opens each tooltip on its own. Pointer grace between these adjacent
     // buttons keeps the previous tooltip in jsdom, where every box is at 0,0.
-    act(() => { sendNext.focus(); });
+    act(() => { queueBtn.focus(); });
     expect(await screen.findByRole("tooltip", { name: /Queue this for after the reply/ })).toBeVisible();
-    act(() => { guide.focus(); });
+    act(() => { steerBtn.focus(); });
     await waitFor(() => {
-      expect(screen.getByRole("tooltip", { name: /Add it to the reply in progress/ })).toBeVisible();
+      expect(screen.getByRole("tooltip", { name: /Steer the reply in progress/ })).toBeVisible();
       expect(screen.queryByRole("tooltip", { name: /Queue this for after the reply/ })).toBeNull();
     });
     act(() => { textarea.focus(); });
     await user.keyboard("{Shift>}{Enter}{/Shift}");
     expect(onFollowUp).not.toHaveBeenCalled();
+    expect(onSend).not.toHaveBeenCalled();
     expect(textarea).toHaveValue("Hold this\n");
-    await user.keyboard("{Enter}");
+    await user.keyboard("{Control>}{Enter}{/Control}");
     expect(onFollowUp).toHaveBeenCalledOnce();
     expect(onSend).not.toHaveBeenCalled();
+    await user.type(textarea, "Steer now");
+    await user.keyboard("{Enter}");
+    expect(onSend).toHaveBeenCalledOnce();
   });
 
-  it("names the Windows guide shortcut and keeps a rejected steer in the draft", async () => {
+  it("names the Windows queue shortcut and keeps a rejected steer in the draft", async () => {
     const user = userEvent.setup();
     const platform = vi.spyOn(navigator, "platform", "get").mockReturnValue("Win32");
     let resolveSend!: (sent: boolean) => void;
@@ -423,14 +436,14 @@ describe("ChatComposer input", () => {
       render(<RunningComposer onSend={onSend} />);
       const textarea = screen.getByRole("textbox", { name: "Message Loupist" });
       await user.type(textarea, "Use the annual filing");
-      expect(screen.getByText(/Ctrl\+Enter adds it to the reply in progress/)).toBeVisible();
-      await user.keyboard("{Control>}{Enter}{/Control}");
-      expect(await screen.findByText(/Waiting to reach this reply/)).toBeVisible();
+      expect(document.querySelector(".composer-run-help")).toHaveTextContent(/Ctrl\+↵/);
+      await user.keyboard("{Enter}");
+      expect(await screen.findByText(/Steering: Use the annual filing/)).toBeVisible();
       expect(textarea).toHaveValue("Use the annual filing");
-      await user.keyboard("{Control>}{Enter}{/Control}");
+      await user.keyboard("{Enter}");
       expect(onSend).toHaveBeenCalledOnce();
       await act(async () => { resolveSend(false); });
-      expect(screen.queryByText(/Waiting to reach this reply/)).toBeNull();
+      expect(screen.queryByText(/Steering: Use the annual filing/)).toBeNull();
       expect(textarea).toHaveValue("Use the annual filing");
     } finally {
       platform.mockRestore();
@@ -444,17 +457,17 @@ describe("ChatComposer input", () => {
     render(<RunningComposer onSend={onSend} />);
     const textarea = screen.getByRole("textbox", { name: "Message Loupist" });
     await user.type(textarea, "Focus on cash");
-    await user.click(screen.getByRole("button", { name: "Guide this response" }));
+    await user.click(screen.getByRole("button", { name: "Steer" }));
     // Waiting is said by the note itself.
-    expect(await screen.findByText(/Waiting to reach this reply: “Focus on cash”/)).toHaveAttribute("role", "status");
+    expect(await screen.findByText("Steering: Focus on cash")).toHaveAttribute("role", "status");
     expect(textarea).toHaveValue("Focus on cash");
     await act(async () => { resolveSend(true); });
-    // Once accepted, the conversation's Guiding row says it; the note shows it without saying it again.
-    const accepted = await screen.findByText(/Guiding this reply: “Focus on cash”/);
+    // Once accepted, the conversation's Steering card says it; the note shows it without saying it again.
+    const accepted = await screen.findByText("Steered: Focus on cash");
     expect(accepted).toBeVisible();
     expect(accepted).not.toHaveAttribute("role");
     expect(screen.queryAllByRole("status").filter((region) => region.textContent?.includes("Focus on cash"))).toEqual([]);
-    expect(screen.queryByText(/Waiting to reach this reply/)).toBeNull();
+    expect(screen.queryByText("Steering: Focus on cash")).toBeNull();
   });
 
   it("does not clear chips or schedule guidance after a steer resolves on an unmounted composer", async () => {
@@ -464,7 +477,7 @@ describe("ChatComposer input", () => {
     const onChipsChange = vi.fn();
     const view = render(<RunningComposer onSend={onSend} chips={[{ key: "skill:research", kind: "skill", id: "research", label: "Research" }]} onChipsChange={onChipsChange} />);
     await user.type(screen.getByRole("textbox", { name: "Message Loupist" }), "Focus on cash");
-    await user.click(screen.getByRole("button", { name: "Guide this response" }));
+    await user.click(screen.getByRole("button", { name: "Steer" }));
     expect(onSend).toHaveBeenCalledOnce();
     expect(onSend).toHaveBeenCalledWith(expect.any(String), [], expect.any(String), undefined, [expect.objectContaining({ id: "research" })]);
     view.unmount();
@@ -481,14 +494,14 @@ describe("ChatComposer input", () => {
     const valuation = { key: "skill:valuation", kind: "skill" as const, id: "valuation", label: "Valuation" };
     const view = render(<RunningComposer onSend={onSend} chips={[research]} onChipsChange={onChipsChange} />);
     await user.type(screen.getByRole("textbox", { name: "Message Loupist" }), "Focus on cash");
-    await user.click(screen.getByRole("button", { name: "Guide this response" }));
+    await user.click(screen.getByRole("button", { name: "Steer" }));
     expect(onSend).toHaveBeenCalledOnce();
     view.rerender(<RunningComposer onSend={onSend} chips={[research, valuation]} onChipsChange={onChipsChange} />);
     await act(async () => { resolveSend(true); });
     expect(onChipsChange).toHaveBeenCalledWith([valuation]);
   });
 
-  it("queues dropped files for the next response while the current response runs", async () => {
+  it("queues dropped files on Enter and via Queue while the current response runs", async () => {
     const user = userEvent.setup();
     const onFollowUp = vi.fn();
     const onSend = vi.fn();
@@ -498,7 +511,11 @@ describe("ChatComposer input", () => {
       dataTransfer: { types: ["Files"], files: [new File(["notes"], "notes.txt", { type: "text/plain" })] },
     });
     expect(await screen.findByText("notes.txt")).toBeVisible();
-    await user.click(await screen.findByRole("button", { name: "Send next" }));
+    const queueBtn = await screen.findByRole("button", { name: "Queue" });
+    expect(queueBtn).toHaveAttribute("data-primary", "true");
+    // When attachments block steering, Enter falls back cleanly to Queue.
+    act(() => { screen.getByRole("textbox", { name: "Message Loupist" }).focus(); });
+    await user.keyboard("{Enter}");
     expect(onFollowUp).toHaveBeenCalledWith("", [expect.objectContaining({ filename: "notes.txt" })], "");
     expect(onSend).not.toHaveBeenCalled();
   });
@@ -671,4 +688,457 @@ it("keeps bundled commands and Skills while omitting dormant user Skills from th
   await user.clear(input);
   await user.type(input, "/valuation");
   expect(screen.getByRole("option", { name: "Valuation" })).toBeVisible();
+});
+
+describe("Deep research mention truthfulness, removal and undo/redo", () => {
+  const deepSkills = [
+    { id: "deep-research", name: "Deep research", description: "Timed deep research", source: "bundled" as const },
+  ];
+
+  function MentionHarness({
+    initialPrompt = "",
+    initialPins = [] as ComponentProps<typeof ChatComposer>["knowledgePins"],
+    initialChips = [] as ComposerChip[],
+    isRunning = false,
+    onSend = vi.fn(),
+    onFollowUp = vi.fn(),
+    onRemoveKnowledgePin = vi.fn(),
+  }: {
+    initialPrompt?: string;
+    initialPins?: ComponentProps<typeof ChatComposer>["knowledgePins"];
+    initialChips?: ComposerChip[];
+    isRunning?: boolean;
+    onSend?: ComponentProps<typeof ChatComposer>["onSend"];
+    onFollowUp?: ComponentProps<typeof ChatComposer>["onFollowUp"];
+    onRemoveKnowledgePin?: (pin: NonNullable<ComponentProps<typeof ChatComposer>["knowledgePins"]>[number]) => void;
+  }) {
+    const [prompt, setPrompt] = useState(initialPrompt);
+    const [pins, setPins] = useState(initialPins ?? []);
+    const [chips, setChips] = useState<ComposerChip[]>(initialChips);
+    return (
+      <ExtensionAvailabilityProvider value={{ userSkills: false, customConnections: false }}>
+        <TooltipProvider>
+          <ChatComposer
+            prompt={prompt}
+            onPromptChange={setPrompt}
+            privateChat={false}
+            isRunning={isRunning}
+            error={null}
+            streamAnnouncement=""
+            models={[{ id: "model", provider: "test", model: "model", name: "Model", input: ["text"], reasoning: true, context_window: 10000, max_tokens: 1000, thinking_levels: ["medium"], thinking_level_map: {}, run_controls: [], credential_source: "saved" }]}
+            providers={[]}
+            modelSelection={{ model_profile_id: "model", thinking_level: "medium", run_options: {} }}
+            modelIsDefault
+            onChooseDefault={() => {}}
+            skills={deepSkills}
+            plugins={[]}
+            knowledgePins={pins}
+            onRemoveKnowledgePin={(pin) => { onRemoveKnowledgePin(pin); setPins((prev) => prev.filter((item) => item !== pin)); }}
+            onAddKnowledgePin={(pin) => setPins((prev) => [...prev, pin])}
+            chips={chips}
+            onChipsChange={setChips}
+            onPrivateChatChange={vi.fn()}
+            onModelSelectionChange={vi.fn()}
+            onSend={onSend}
+            onFollowUp={onFollowUp}
+            onAbort={vi.fn()}
+          />
+        </TooltipProvider>
+      </ExtensionAvailabilityProvider>
+    );
+  }
+
+  async function enableDeepResearch(user: ReturnType<typeof userEvent.setup>) {
+    await user.click(screen.getByRole("button", { name: "Add to this message" }));
+    await user.click(await screen.findByRole("menuitem", { name: /Deep research/ }));
+  }
+
+  const expectDeepOff = () => {
+    expect(screen.queryByRole("button", { name: "Deep research" })).toBeNull();
+    expect(screen.queryByRole("group", { name: "Deep research" })).toBeNull();
+  };
+
+  it("shows ON for comma-terminated $deep-research, materializes minutes without duplicating, and keeps blockquotes OFF", async () => {
+    const user = userEvent.setup();
+    const onSend = vi.fn();
+    render(<MentionHarness onSend={onSend} />);
+    const input = screen.getByRole("textbox", { name: "Message Loupist" });
+
+    // Blockquote stays OFF with no Row 2 Deep research toggle pill and sends no deepResearch field.
+    await user.type(input, "> $deep-research");
+    expectDeepOff();
+    await user.keyboard("{Enter}");
+    expect(onSend).toHaveBeenLastCalledWith("> $deep-research", [], "> $deep-research");
+
+    // Comma-terminated typed mention shows ON chip, lets user change limit to 60 without duplicating token.
+    await user.clear(input);
+    await user.type(input, "$deep-research, compare filings");
+    const minutes = screen.getByRole("button", { name: "Deep research · up to 30 min · Time limit" });
+    await user.click(minutes);
+    await user.click(await screen.findByRole("menuitemradio", { name: "Up to 60 min" }));
+    const updatedMinutes = screen.getByRole("button", { name: "Deep research · up to 60 min · Time limit" });
+    expect(updatedMinutes).toBeVisible();
+    expect(updatedMinutes).toHaveFocus();
+    await user.click(screen.getByRole("button", { name: "Send" }));
+    expect(onSend).toHaveBeenLastCalledWith(
+      "$deep-research, compare filings",
+      [],
+      "$deep-research, compare filings",
+      { minutes: 60 },
+      [expect.objectContaining({ id: "deep-research", minutes: 60 })],
+    );
+  });
+
+  it("prefixes $deep-research when an explicit chip sits beside $deep-researcher or $deep-research-notes, and keeps quoted mentions ordinary", async () => {
+    const user = userEvent.setup();
+    const onSend = vi.fn();
+    const { unmount } = render(<MentionHarness onSend={onSend} />);
+    const input = screen.getByRole("textbox", { name: "Message Loupist" });
+    await user.type(input, "Explain $deep-researcher");
+    expectDeepOff();
+    await enableDeepResearch(user);
+    expect(screen.getByRole("group", { name: "Deep research" })).toBeVisible();
+    await user.keyboard("{Enter}");
+    expect(onSend).toHaveBeenLastCalledWith(
+      "$deep-research\n\nExplain $deep-researcher",
+      [],
+      "Explain $deep-researcher",
+      { minutes: 30 },
+      [expect.objectContaining({ id: "deep-research" })],
+    );
+    unmount();
+
+    // Pinned blueprint fixture 1: explicit 60-minute chip + "Compare $deep-research-notes".
+    onSend.mockReset();
+    const notesView = render(<MentionHarness onSend={onSend} />);
+    await user.type(screen.getByRole("textbox", { name: "Message Loupist" }), "Compare $deep-research-notes");
+    expectDeepOff();
+    await enableDeepResearch(user);
+    await user.click(screen.getByRole("button", { name: "Deep research · up to 30 min · Time limit" }));
+    await user.click(await screen.findByRole("menuitemradio", { name: "Up to 60 min" }));
+    await user.click(screen.getByRole("button", { name: "Send" }));
+    expect(onSend).toHaveBeenCalledWith(
+      "$deep-research\n\nCompare $deep-research-notes",
+      [],
+      "Compare $deep-research-notes",
+      { minutes: 60 },
+      [expect.objectContaining({ id: "deep-research", minutes: 60 })],
+    );
+    notesView.unmount();
+
+    // Pinned blueprint fixture 2: no Deep chip + "Explain" + quote chip containing "prior $deep-research choice".
+    onSend.mockReset();
+    const quoteChipObj: ComposerChip = { key: "quote:src:prior", kind: "quote", id: "src", label: "“prior $deep-research choice”", text: "prior $deep-research choice" };
+    render(<MentionHarness initialPrompt="Explain" initialChips={[quoteChipObj]} onSend={onSend} />);
+    expectDeepOff();
+    await user.click(screen.getByRole("button", { name: "Send" }));
+    expect(onSend).toHaveBeenCalledWith(
+      "Explain “prior $deep-research choice”",
+      [],
+      "Explain “prior $deep-research choice” ",
+      undefined,
+      [quoteChipObj],
+    );
+  });
+
+  it("preserves first-line indented code examples through display, Guide eligibility, Send and Queue", async () => {
+    const user = userEvent.setup();
+    const onSend = vi.fn();
+    const onFollowUp = vi.fn();
+    const { rerender } = render(<MentionHarness isRunning={false} onSend={onSend} onFollowUp={onFollowUp} />);
+    const input = screen.getByRole("textbox", { name: "Message Loupist" });
+
+    fireEvent.change(input, { target: { value: "    $deep-research compare" } });
+    expectDeepOff();
+    await user.click(screen.getByRole("button", { name: "Send" }));
+    expect(onSend).toHaveBeenCalledWith("```\n$deep-research compare\n```", [], "    $deep-research compare");
+
+    // While running, indented code keeps Steer enabled and queues without Deep Research.
+    rerender(<MentionHarness isRunning onSend={onSend} onFollowUp={onFollowUp} />);
+    fireEvent.change(input, { target: { value: "\t$deep-research compare" } });
+    expectDeepOff();
+    expect(screen.getByRole("button", { name: "Steer" })).not.toBeDisabled();
+    await user.click(screen.getByRole("button", { name: "Queue" }));
+    expect(onFollowUp).toHaveBeenCalledWith("```\n$deep-research compare\n```", [], "\t$deep-research compare");
+  });
+
+  it("preserves protected file names, curly-quoted selections and titles with unmatched quotes through Send and Queue", async () => {
+    const user = userEvent.setup();
+    const onSend = vi.fn();
+    const onFollowUp = vi.fn();
+
+    // 1. Inline file name containing `$deep-research` stays OFF on Send and Queue.
+    const fileChip: ComposerChip = { key: "file:notes $deep-research FY.md", kind: "file", id: "notes $deep-research FY.md", label: "notes $deep-research FY.md" };
+    const fileView = render(<MentionHarness initialChips={[fileChip]} onSend={onSend} onFollowUp={onFollowUp} />);
+    expectDeepOff();
+    await user.click(screen.getByRole("button", { name: "Send" }));
+    expect(onSend).toHaveBeenCalledWith("`notes $deep-research FY.md`", [], "@notes $deep-research FY.md ", undefined, [fileChip]);
+    fileView.unmount();
+
+    onFollowUp.mockReset();
+    const fileQueueView = render(<MentionHarness isRunning initialChips={[fileChip]} onSend={onSend} onFollowUp={onFollowUp} />);
+    expectDeepOff();
+    await user.click(screen.getByRole("button", { name: "Queue" }));
+    expect(onFollowUp).toHaveBeenCalledWith("`notes $deep-research FY.md`", [], "@notes $deep-research FY.md ", undefined, [fileChip]);
+    fileQueueView.unmount();
+
+    // 2. Inline quote selection with inner curly quotes stays OFF on Send and Queue.
+    const nestedQuote: ComposerChip = { key: "quote:q1", kind: "quote", id: "q1", label: "quote", text: "He said “steady” before $deep-research choice" };
+    onSend.mockReset();
+    const quoteView = render(<MentionHarness initialChips={[nestedQuote]} onSend={onSend} onFollowUp={onFollowUp} />);
+    expectDeepOff();
+    await user.click(screen.getByRole("button", { name: "Send" }));
+    expect(onSend).toHaveBeenCalledWith("“He said “steady\\” before $deep-research choice”", [], "“He said “steady” before $deep-research choice” ", undefined, [nestedQuote]);
+    quoteView.unmount();
+
+    onFollowUp.mockReset();
+    const quoteQueueView = render(<MentionHarness isRunning initialChips={[nestedQuote]} onSend={onSend} onFollowUp={onFollowUp} />);
+    await user.click(screen.getByRole("button", { name: "Queue" }));
+    expect(onFollowUp).toHaveBeenCalledWith("“He said “steady\\” before $deep-research choice”", [], "“He said “steady” before $deep-research choice” ", undefined, [nestedQuote]);
+    quoteQueueView.unmount();
+
+    // 3. Source title with unmatched double quote does not swallow adjacent `$deep-research` on Send or Queue.
+    const forecastPin: KnowledgePin = { kind: "source", loupistId: "loupist-a", recordId: "src-f", revisionId: "rev-1", objectId: "obj-f", label: 'Forecast 12"' };
+    onSend.mockReset();
+    const titleView = render(<MentionHarness initialPins={[forecastPin]} onSend={onSend} onFollowUp={onFollowUp} />);
+    await user.type(screen.getByRole("textbox", { name: "Message Loupist" }), "$deep-research compare");
+    expect(screen.getByRole("group", { name: "Deep research" })).toBeVisible();
+    await user.click(screen.getByRole("button", { name: "Send" }));
+    expect(onSend).toHaveBeenCalledWith('“Forecast 12"” $deep-research compare', [], '⟦Forecast 12"⟧ $deep-research compare', { minutes: 30 });
+    titleView.unmount();
+
+    onFollowUp.mockReset();
+    const titleQueueView = render(<MentionHarness isRunning initialPins={[forecastPin]} onSend={onSend} onFollowUp={onFollowUp} />);
+    await user.type(screen.getByRole("textbox", { name: "Message Loupist" }), "$deep-research compare");
+    expect(screen.getByRole("group", { name: "Deep research" })).toBeVisible();
+    expect(screen.getByRole("button", { name: "Steer" })).toBeDisabled();
+    await user.click(screen.getByRole("button", { name: "Queue" }));
+    expect(onFollowUp).toHaveBeenCalledWith('“Forecast 12"” $deep-research compare', [], '⟦Forecast 12"⟧ $deep-research compare', { minutes: 30 });
+    titleQueueView.unmount();
+
+    // 4. Protected inline file inside editable inline-code stays OFF and does not close surrounding backticks.
+    const inlineCodeDraftPrompt = "Explain `the file @notes $deep-research FY.md`";
+    const fileStart = inlineCodeDraftPrompt.indexOf("@notes $deep-research FY.md");
+    const inlineCodeDraft: ChatDraft = {
+      prompt: inlineCodeDraftPrompt,
+      pins: [],
+      files: [],
+      chips: [fileChip],
+      inlineReferences: [{ key: `chip:${fileChip.key}`, kind: "file", text: "@notes $deep-research FY.md", start: fileStart, end: fileStart + "@notes $deep-research FY.md".length }],
+    };
+    onSend.mockReset();
+    function ContextDraftHarness({ draft, chips: initChips = [] as ComposerChip[], pins: initPins = [] as KnowledgePin[] }: { draft: ChatDraft; chips?: ComposerChip[]; pins?: KnowledgePin[] }) {
+      const [prompt, setPrompt] = useState(draft.prompt);
+      const [chips, setChips] = useState<ComposerChip[]>(initChips);
+      draft.prompt = prompt;
+      draft.chips = chips;
+      return (
+        <ExtensionAvailabilityProvider value={{ userSkills: false, customConnections: false }}>
+          <TooltipProvider>
+            <ChatComposer
+              attachmentDraft={draft}
+              prompt={prompt}
+              onPromptChange={(next) => { draft.prompt = next; setPrompt(next); }}
+              privateChat={false}
+              isRunning={false}
+              error={null}
+              streamAnnouncement=""
+              models={[{ id: "model", provider: "test", model: "model", name: "Model", input: ["text"], reasoning: true, context_window: 10000, max_tokens: 1000, thinking_levels: ["medium"], thinking_level_map: {}, run_controls: [], credential_source: "saved" }]}
+              providers={[]}
+              modelSelection={{ model_profile_id: "model", thinking_level: "medium", run_options: {} }}
+              modelIsDefault
+              onChooseDefault={() => {}}
+              skills={deepSkills}
+              plugins={[]}
+              knowledgePins={initPins}
+              chips={chips}
+              onChipsChange={setChips}
+              onPrivateChatChange={vi.fn()}
+              onModelSelectionChange={vi.fn()}
+              onSend={onSend}
+              onFollowUp={vi.fn()}
+              onAbort={vi.fn()}
+            />
+          </TooltipProvider>
+        </ExtensionAvailabilityProvider>
+      );
+    }
+    const codeView = render(<ContextDraftHarness draft={inlineCodeDraft} chips={[fileChip]} />);
+    expectDeepOff();
+    await user.click(screen.getByRole("button", { name: "Send" }));
+    expect(onSend).toHaveBeenCalledWith(
+      "Explain `the file notes $deep-research FY.md`",
+      [],
+      inlineCodeDraftPrompt,
+      undefined,
+      [fileChip],
+    );
+    codeView.unmount();
+
+    // 5. Protected source title with `"` inside editable curly-quoted prose stays OFF and keeps quotes intact.
+    const quotedTitleDraftPrompt = 'Please explain “Use ⟦Forecast 12"⟧ $deep-research example”';
+    const titleStart = quotedTitleDraftPrompt.indexOf('⟦Forecast 12"⟧');
+    const quotedTitleDraft: ChatDraft = {
+      prompt: quotedTitleDraftPrompt,
+      pins: [forecastPin],
+      files: [],
+      chips: [],
+      inlineReferences: [{ key: `pin:${knowledgePinKey(forecastPin)}`, kind: "source", text: '⟦Forecast 12"⟧', start: titleStart, end: titleStart + '⟦Forecast 12"⟧'.length }],
+    };
+    onSend.mockReset();
+    const quotedTitleView = render(<ContextDraftHarness draft={quotedTitleDraft} pins={[forecastPin]} />);
+    expectDeepOff();
+    await user.click(screen.getByRole("button", { name: "Send" }));
+    expect(onSend).toHaveBeenCalledWith(
+      'Please explain “Use Forecast 12" $deep-research example”',
+      [],
+      quotedTitleDraftPrompt,
+    );
+    quotedTitleView.unmount();
+
+    // 6. Leading BOM (U+FEFF) and leading NEXT LINE (U+0085) + indented code stay OFF through Send.
+    onSend.mockReset();
+    const unicodeView = render(<MentionHarness onSend={onSend} />);
+    const unicodeInput = screen.getByRole("textbox", { name: "Message Loupist" });
+    fireEvent.change(unicodeInput, { target: { value: "\uFEFF$deep-research compare" } });
+    expectDeepOff();
+    await user.click(screen.getByRole("button", { name: "Send" }));
+    expect(onSend).toHaveBeenLastCalledWith("\uFEFF$deep-research compare", [], "\uFEFF$deep-research compare");
+
+    fireEvent.change(unicodeInput, { target: { value: "\u0085\n    $deep-research compare" } });
+    expectDeepOff();
+    await user.click(screen.getByRole("button", { name: "Send" }));
+    expect(onSend).toHaveBeenLastCalledWith("```\n$deep-research compare\n```", [], "\u0085\n    $deep-research compare");
+    unicodeView.unmount();
+  });
+
+  it("ignores $deep-research inside a protected inline reference and keeps × effective", async () => {
+    const user = userEvent.setup();
+    const onSend = vi.fn();
+    const onRemovePin = vi.fn();
+    const pin: KnowledgePin = { kind: "source", loupistId: "loupist-a", recordId: "src-1", revisionId: "rev-1", objectId: "obj-1", label: "$deep-research report" };
+    render(<MentionHarness initialPins={[pin]} onSend={onSend} onRemoveKnowledgePin={onRemovePin} />);
+    const input = screen.getByRole("textbox", { name: "Message Loupist" });
+    expect(input).toHaveValue("⟦$deep-research report⟧ ");
+    expectDeepOff();
+
+    await enableDeepResearch(user);
+    expect(screen.getByRole("group", { name: "Deep research" })).toBeVisible();
+    await user.click(screen.getByRole("button", { name: "Remove deep research" }));
+    expectDeepOff();
+    expect(onRemovePin).not.toHaveBeenCalled();
+
+    await user.type(input, "summary{Enter}");
+    expect(onSend).toHaveBeenCalledWith("“$deep-research report” summary", [], "⟦$deep-research report⟧ summary");
+  });
+
+  it("removes multiple typed $deep-research mentions around an inline reference as one undoable edit preserving reference identity and selected minutes", async () => {
+    const user = userEvent.setup();
+    const onSend = vi.fn();
+    const onRemovePin = vi.fn();
+    const pin: KnowledgePin = { kind: "source", loupistId: "loupist-a", recordId: "src-q3", revisionId: "rev-1", objectId: "obj-q3", label: "Quarterly report" };
+    const initial = "$deep-research ⟦Quarterly report⟧ $deep-research Compare margins";
+    const start = initial.indexOf("⟦Quarterly report⟧");
+    const draft: ChatDraft = {
+      prompt: initial,
+      pins: [pin],
+      files: [],
+      chips: [],
+      inlineReferences: [{ key: `pin:${knowledgePinKey(pin)}`, kind: "source", text: "⟦Quarterly report⟧", start, end: start + "⟦Quarterly report⟧".length }],
+    };
+
+    function DraftedMentionHarness() {
+      const [prompt, setPrompt] = useState(initial);
+      const [pins, setPins] = useState<KnowledgePin[]>([pin]);
+      const [chips, setChips] = useState<ComposerChip[]>([]);
+      draft.prompt = prompt;
+      draft.pins = pins;
+      draft.chips = chips;
+      return (
+        <ExtensionAvailabilityProvider value={{ userSkills: false, customConnections: false }}>
+          <TooltipProvider>
+            <ChatComposer
+              attachmentDraft={draft}
+              prompt={prompt}
+              onPromptChange={(next) => { draft.prompt = next; setPrompt(next); }}
+              privateChat={false}
+              isRunning={false}
+              error={null}
+              streamAnnouncement=""
+              models={[{ id: "model", provider: "test", model: "model", name: "Model", input: ["text"], reasoning: true, context_window: 10000, max_tokens: 1000, thinking_levels: ["medium"], thinking_level_map: {}, run_controls: [], credential_source: "saved" }]}
+              providers={[]}
+              modelSelection={{ model_profile_id: "model", thinking_level: "medium", run_options: {} }}
+              modelIsDefault
+              onChooseDefault={() => {}}
+              skills={deepSkills}
+              plugins={[]}
+              knowledgePins={pins}
+              onRemoveKnowledgePin={(removed) => { onRemovePin(removed); setPins((prev) => prev.filter((item) => item !== removed)); }}
+              onAddKnowledgePin={(added) => setPins((prev) => [...prev, added])}
+              chips={chips}
+              onChipsChange={setChips}
+              onPrivateChatChange={vi.fn()}
+              onModelSelectionChange={vi.fn()}
+              onSend={onSend}
+              onFollowUp={vi.fn()}
+              onAbort={vi.fn()}
+            />
+          </TooltipProvider>
+        </ExtensionAvailabilityProvider>
+      );
+    }
+
+    render(<DraftedMentionHarness />);
+    const input = screen.getByRole("textbox", { name: "Message Loupist" });
+    expect(screen.getByRole("group", { name: "Deep research" })).toBeVisible();
+
+    // Explicitly choose 60 minutes (overriding default 30) before removing both mentions.
+    await user.click(screen.getByRole("button", { name: "Deep research · up to 30 min · Time limit" }));
+    await user.click(await screen.findByRole("menuitemradio", { name: "Up to 60 min" }));
+    expect(screen.getByRole("button", { name: "Deep research · up to 60 min · Time limit" })).toBeVisible();
+
+    // Remove both typed mentions and the 60-minute chip in one click.
+    await user.click(screen.getByRole("button", { name: "Remove deep research" }));
+    expect(input).toHaveValue("⟦Quarterly report⟧ Compare margins");
+    expect(onRemovePin).not.toHaveBeenCalled();
+    expect(draft.inlineReferences).toEqual([
+      expect.objectContaining({ text: "⟦Quarterly report⟧", start: 0, end: "⟦Quarterly report⟧".length }),
+    ]);
+    expect(screen.queryByRole("group", { name: "Deep research" })).toBeNull();
+
+    // Single Undo restores both mentions, original reference offset, AND the 60-minute budget.
+    fireEvent.keyDown(input, { key: "z", ctrlKey: true });
+    expect(input).toHaveValue(initial);
+    expect(onRemovePin).not.toHaveBeenCalled();
+    expect(draft.inlineReferences).toEqual([
+      expect.objectContaining({ text: "⟦Quarterly report⟧", start, end: start + "⟦Quarterly report⟧".length }),
+    ]);
+    expect(screen.getByRole("button", { name: "Deep research · up to 60 min · Time limit" })).toBeVisible();
+
+    // Submitting right after Undo sends the preserved 60-minute budget.
+    await user.click(screen.getByRole("button", { name: "Send" }));
+    expect(onSend).toHaveBeenLastCalledWith(
+      "$deep-research Quarterly report $deep-research Compare margins",
+      [],
+      initial,
+      { minutes: 60 },
+      [expect.objectContaining({ id: "deep-research", minutes: 60 })],
+    );
+
+    // Single Redo restores the cleaned ordinary draft AND rebased reference offset, then submits cleanly.
+    fireEvent.keyDown(input, { key: "z", ctrlKey: true, shiftKey: true });
+    expect(input).toHaveValue("⟦Quarterly report⟧ Compare margins");
+    expect(onRemovePin).not.toHaveBeenCalled();
+    expect(draft.inlineReferences).toEqual([
+      expect.objectContaining({ text: "⟦Quarterly report⟧", start: 0, end: "⟦Quarterly report⟧".length }),
+    ]);
+    expect(screen.queryByRole("group", { name: "Deep research" })).toBeNull();
+
+    await user.click(screen.getByRole("button", { name: "Send" }));
+    expect(onSend).toHaveBeenLastCalledWith(
+      "Quarterly report Compare margins",
+      [],
+      "⟦Quarterly report⟧ Compare margins",
+    );
+  });
 });

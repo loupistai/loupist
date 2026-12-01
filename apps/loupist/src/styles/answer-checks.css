@@ -51,10 +51,11 @@
 td:not([data-streamdown="table-cell"]) .number-chip { display: inline-block; min-height: 28px; line-height: 28px; font-variant-numeric: tabular-nums; }
 /* A Korean particle stays on the number's line ("8.4%였고"). */
 .number-keep { white-space: nowrap; }
-/* Long citation pills inside capped table cells wrap with their surrounding punctuation rather than overflowing. */
-[data-streamdown="table-cell"] .number-keep:has(.loupist-citation) { white-space: normal; }
-/* Keep the first citation beside its word. An exceptionally long word can still wrap inside the column. */
-.citation-keep { display: inline-block; max-width: 100%; width: max-content; overflow-wrap: anywhere; }
+/* Long citation pills inside capped table cells wrap cleanly rather than overflowing. */
+[data-streamdown="table-cell"] .number-keep:has(.loupist-citation),
+[data-streamdown="table-cell"] .citation-keep { white-space: normal; }
+/* Keep a short run of citations attached to its preceding grapheme suffix without creating an inline-block overflow box. */
+.citation-keep { display: inline; white-space: nowrap; }
 
 .number-chip-popover {
   z-index: var(--gg-z-dialog);

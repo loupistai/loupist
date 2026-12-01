@@ -189,14 +189,37 @@ export function useShellNavigation({
     else if (!CHAT_RETURN_TABS.has(prior)) setPageFromChat(false);
   }, [tab]);
   const { assetPage } = surface;
-  const closeAssetPage = () => dispatchSurface({ type: "closeAssetPage" });
+  const assetOpenerRef = useRef<HTMLElement | null>(null);
+  const restoreAssetFocusRef = useRef(false);
+  const closeAssetPage = useCallback((options?: { restoreFocus?: boolean }) => {
+    restoreAssetFocusRef.current = Boolean(options?.restoreFocus);
+    dispatchSurface({ type: "closeAssetPage" });
+  }, [dispatchSurface]);
   const assetPageKey = assetPage?.key;
   const nameAssetPage = useCallback((name: string) => { if (assetPageKey !== undefined) dispatchSurface({ type: "nameAssetPage", key: assetPageKey, name }); }, [assetPageKey, dispatchSurface]);
   const openAssetPage = useCallback((target: AssetPageTarget) => guardProfileLeave(() => {
     if (target.loupistId !== selectedLoupistId) return;
+    if (!surface.assetPage && document.activeElement instanceof HTMLElement) {
+      assetOpenerRef.current = document.activeElement;
+    }
+    restoreAssetFocusRef.current = false;
     setMemoryPage(null);
     dispatchSurface({ type: "openAssetPage", page: { ...target, key: Date.now() } });
-  }), [guardProfileLeave, selectedLoupistId, dispatchSurface]);
+  }), [guardProfileLeave, selectedLoupistId, surface.assetPage, dispatchSurface]);
+  useEffect(() => {
+    if (surface.assetPage || surface.loupistSettings || surface.gallery || surface.packReview) return;
+    if (!restoreAssetFocusRef.current) return;
+    restoreAssetFocusRef.current = false;
+    const opener = assetOpenerRef.current;
+    assetOpenerRef.current = null;
+    requestAnimationFrame(() => {
+      if (opener?.isConnected && !opener.closest("[inert], [aria-hidden='true']")) {
+        opener.focus({ preventScroll: true });
+        return;
+      }
+      document.querySelector<HTMLElement>(".app-stage-view :is(button:not(:disabled), input:not(:disabled), [tabindex='0'], h1[tabindex='-1'])")?.focus({ preventScroll: true });
+    });
+  }, [surface.assetPage, surface.loupistSettings, surface.gallery, surface.packReview]);
   const openPackReview = useCallback((result: PackOpenResult, use = false) => {
     closePackLink();
     clearDeepLink();

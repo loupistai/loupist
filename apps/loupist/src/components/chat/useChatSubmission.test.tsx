@@ -872,4 +872,274 @@ describe("useChatSubmission", () => {
     await waitFor(() => expect(submit).toHaveBeenCalledOnce());
     expect(screen.getByTestId("draft")).toHaveTextContent("My unsent analysis");
   });
+
+  it("steers a queued item on success, keeps it on failure, deduplicates double-clicks, and blocks non-steerable context", async () => {
+    const session = createChatDraftSession();
+    const thread: ChatThread = { ...emptyChatThread(loupist.id), id: "thread-steer", title: "Research" };
+    const queuedPlain = {
+      id: "q-plain",
+      text: "Check Q4 gross margin guidance",
+      createdAt: "2026-11-01T00:00:00.000Z",
+      privateChat: false,
+      modelProfileId: catalog.models[0]!.id,
+      thinkingLevel: "medium",
+      runOptions: {},
+      files: [],
+      pins: [],
+    };
+    const queuedWithFile = {
+      ...queuedPlain,
+      id: "q-file",
+      text: "Read this attachment",
+      files: [{ type: "file" as const, filename: "notes.txt", mediaType: "text/plain", url: "data:text/plain;base64,aGk=" }],
+    };
+    session.update((current) => ({
+      ...current,
+      queued: { ...current.queued, [thread.id]: [queuedPlain, queuedWithFile] },
+    }));
+
+    let resolveSteer!: (value: { id: string; text: string; createdAt: string } | null) => void;
+    const steer = vi.fn(() => new Promise<{ id: string; text: string; createdAt: string } | null>((resolve) => { resolveSteer = resolve; }));
+    const commitSteers = vi.fn();
+    const api: { steerQueued?: (id: string) => Promise<boolean>; steeringQueuedId?: string | null } = {};
+    function Harness() {
+      const submission = useChatSubmission({
+        bridge, chat, loupist, threads: [thread], activeThread: thread, activeThreadId: thread.id,
+        messages: [{ id: "asst-1", role: "assistant", content: "", created_at: "2026-11-01T00:00:00.000Z", status: "streaming" }],
+        isRunning: true, memorySaving: false, submit: vi.fn(), steer, commitSteers, retryLast: vi.fn(),
+        replaceThread: vi.fn(), deepSkillEnabled: true, onOpenChat: vi.fn(), onCreateThread: vi.fn(),
+        knowledgePins: [], modelCatalog: catalog, modelSelection, onModelUsed: vi.fn(), sessionDrafts: session,
+      });
+      api.steerQueued = submission.steerQueued;
+      api.steeringQueuedId = submission.steeringQueuedId;
+      return null;
+    }
+    render(<Harness />);
+
+    // Context-bearing queued item cannot steer.
+    await act(async () => { expect(await api.steerQueued!("q-file")).toBe(false); });
+    expect(steer).not.toHaveBeenCalled();
+
+    // Double-invocation while first steer is in flight fires only once.
+    let firstCall!: Promise<boolean>;
+    let secondCall!: Promise<boolean>;
+    await act(async () => {
+      firstCall = api.steerQueued!("q-plain");
+      secondCall = api.steerQueued!("q-plain");
+      await Promise.resolve();
+    });
+    expect(steer).toHaveBeenCalledExactlyOnceWith("Check Q4 gross margin guidance");
+    expect(api.steeringQueuedId).toBe("q-plain");
+    expect(await secondCall).toBe(false);
+
+    // Zero-loss rule: rejected/failed steer keeps the queued item intact.
+    await act(async () => { resolveSteer(null); expect(await firstCall).toBe(false); });
+    expect(session.getSnapshot().queued[thread.id]?.map((item) => item.id)).toEqual(["q-plain", "q-file"]);
+    expect(commitSteers).not.toHaveBeenCalled();
+    expect(api.steeringQueuedId).toBeNull();
+
+    // Succeeding steer commits and removes only the steered item from the queue.
+    const receipt = { id: "steer-1", text: "Check Q4 gross margin guidance", createdAt: "2026-11-01T00:00:05.000Z" };
+    steer.mockResolvedValueOnce(receipt);
+    await act(async () => { expect(await api.steerQueued!("q-plain")).toBe(true); });
+    expect(commitSteers).toHaveBeenCalledWith([receipt]);
+    expect(session.getSnapshot().queued[thread.id]?.map((item) => item.id)).toEqual(["q-file"]);
+  });
+
+  it("blocks steering for a Memory-off (privateChat) queued message on a Memory-on run", async () => {
+    const session = createChatDraftSession();
+    const thread: ChatThread = { ...emptyChatThread(loupist.id), id: "thread-private-steer", title: "Research", use_memory: true, update_memory: true };
+    const queuedPrivate = {
+      id: "q-private",
+      text: "Keep this off memory",
+      createdAt: "2026-11-01T00:00:00.000Z",
+      privateChat: true,
+      modelProfileId: catalog.models[0]!.id,
+      thinkingLevel: "medium",
+      runOptions: {},
+      files: [],
+      pins: [],
+    };
+    session.update((current) => ({
+      ...current,
+      queued: { ...current.queued, [thread.id]: [queuedPrivate] },
+    }));
+    const steer = vi.fn();
+    const api: { steerQueued?: (id: string) => Promise<boolean> } = {};
+    function Harness() {
+      const submission = useChatSubmission({
+        bridge, chat, loupist, threads: [thread], activeThread: thread, activeThreadId: thread.id,
+        messages: [{ id: "asst-1", role: "assistant", content: "", created_at: "2026-11-01T00:00:00.000Z", status: "streaming" }],
+        isRunning: true, memorySaving: false, submit: vi.fn(), steer, commitSteers: vi.fn(), retryLast: vi.fn(),
+        replaceThread: vi.fn(), deepSkillEnabled: true, onOpenChat: vi.fn(), onCreateThread: vi.fn(),
+        knowledgePins: [], modelCatalog: catalog, modelSelection, onModelUsed: vi.fn(), sessionDrafts: session,
+      });
+      api.steerQueued = submission.steerQueued;
+      return null;
+    }
+    render(<Harness />);
+    await act(async () => { expect(await api.steerQueued!("q-private")).toBe(false); });
+    expect(steer).not.toHaveBeenCalled();
+    expect(session.getSnapshot().queued[thread.id]?.map((item) => item.id)).toEqual(["q-private"]);
+  });
+
+  it("removes an accepted steered item from the captured draftSession even after Loupist switch or unmount", async () => {
+    const session = createChatDraftSession();
+    const thread: ChatThread = { ...emptyChatThread(loupist.id), id: "thread-switch-steer", title: "Research" };
+    const item = {
+      id: "q-switch",
+      text: "Check HBM4 pricing",
+      createdAt: "2026-11-01T00:00:00.000Z",
+      privateChat: false,
+      modelProfileId: catalog.models[0]!.id,
+      thinkingLevel: "medium",
+      runOptions: {},
+      files: [],
+      pins: [],
+    };
+    session.update((current) => ({ ...current, queued: { ...current.queued, [thread.id]: [item] } }));
+
+    let resolveSteer!: (value: { id: string; text: string; createdAt: string } | null) => void;
+    const steer = vi.fn(() => new Promise<{ id: string; text: string; createdAt: string } | null>((resolve) => { resolveSteer = resolve; }));
+    const commitSteers = vi.fn();
+    const api: { steerQueued?: (id: string) => Promise<boolean> } = {};
+    function Harness() {
+      const submission = useChatSubmission({
+        bridge, chat, loupist, threads: [thread], activeThread: thread, activeThreadId: thread.id,
+        messages: [{ id: "asst-1", role: "assistant", content: "", created_at: "2026-11-01T00:00:00.000Z", status: "streaming" }],
+        isRunning: true, memorySaving: false, submit: vi.fn(), steer, commitSteers, retryLast: vi.fn(),
+        replaceThread: vi.fn(), deepSkillEnabled: true, onOpenChat: vi.fn(), onCreateThread: vi.fn(),
+        knowledgePins: [], modelCatalog: catalog, modelSelection, onModelUsed: vi.fn(), sessionDrafts: session,
+      });
+      api.steerQueued = submission.steerQueued;
+      return null;
+    }
+    const view = render(<Harness />);
+    let pending!: Promise<boolean>;
+    await act(async () => {
+      pending = api.steerQueued!("q-switch");
+      await Promise.resolve();
+    });
+    // Unmount (same effect as switching away / closing panel) before steer resolves.
+    view.unmount();
+
+    const receipt = { id: "steer-unmounted", text: "Check HBM4 pricing", createdAt: "2026-11-01T00:00:05.000Z" };
+    await act(async () => {
+      resolveSteer(receipt);
+      expect(await pending).toBe(true);
+    });
+    // Captured draftSession is reconciled so returning to this thread cannot resend q-switch.
+    expect(session.getSnapshot().queued[thread.id]).toEqual([]);
+    expect(session.getSnapshot().steers[thread.id]).toEqual([receipt]);
+    expect(commitSteers).not.toHaveBeenCalled();
+  });
+
+  it("holds settlement auto-dispatch while a queued steer is in flight and resumes cleanly after acceptance or rejection", async () => {
+    const session = createChatDraftSession();
+    const thread: ChatThread = { ...emptyChatThread(loupist.id), id: "thread-settle-race", title: "Research" };
+    const q1 = {
+      id: "q-head",
+      text: "Check capex split",
+      createdAt: "2026-11-01T00:00:00.000Z",
+      privateChat: false,
+      modelProfileId: catalog.models[0]!.id,
+      thinkingLevel: "medium",
+      runOptions: {},
+      files: [],
+      pins: [],
+    };
+    const q2 = { ...q1, id: "q-next", text: "Check cash flow" };
+    session.update((current) => ({ ...current, queued: { ...current.queued, [thread.id]: [q1, q2] } }));
+
+    let resolveSteer!: (value: { id: string; text: string; createdAt: string } | null) => void;
+    const steer = vi.fn(() => new Promise<{ id: string; text: string; createdAt: string } | null>((resolve) => { resolveSteer = resolve; }));
+    const submit = vi.fn(async (_threadId: string, _text: string) => ({ accepted: true as const, runId: "run-next" }));
+    const api: { steerQueued?: (id: string) => Promise<boolean> } = {};
+    function Harness({ running }: { running: boolean }) {
+      const submission = useChatSubmission({
+        bridge, chat, loupist, threads: [thread], activeThread: thread, activeThreadId: thread.id,
+        messages: [{ id: "asst-1", role: "assistant", content: "Done.", created_at: "2026-11-01T00:00:00.000Z", status: running ? "streaming" : "complete" }],
+        isRunning: running, memorySaving: false, submit, steer, commitSteers: vi.fn(), retryLast: vi.fn(),
+        replaceThread: vi.fn(), deepSkillEnabled: true, onOpenChat: vi.fn(), onCreateThread: vi.fn(),
+        knowledgePins: [], modelCatalog: catalog, modelSelection, onModelUsed: vi.fn(), sessionDrafts: session,
+      });
+      api.steerQueued = submission.steerQueued;
+      return null;
+    }
+    const view = render(<Harness running />);
+    let pending!: Promise<boolean>;
+    await act(async () => {
+      pending = api.steerQueued!("q-head");
+      await Promise.resolve();
+    });
+
+    // Turn settles before the steer receipt arrives: settlement MUST NOT duplicate-dispatch q-head!
+    view.rerender(<Harness running={false} />);
+    await act(async () => { await Promise.resolve(); });
+    expect(submit).not.toHaveBeenCalled();
+
+    // Once steer accepts, q-head is dropped and settlement advances cleanly to q-next only.
+    const receipt = { id: "steer-race", text: "Check capex split", createdAt: "2026-11-01T00:00:05.000Z" };
+    await act(async () => {
+      resolveSteer(receipt);
+      expect(await pending).toBe(true);
+    });
+    await waitFor(() => expect(submit).toHaveBeenCalledOnce());
+    expect(submit.mock.calls[0]![1]).toBe("Check cash flow");
+  });
+
+  it("does not delete a queued item after steer acceptance if its text was edited to a newer message while steering", async () => {
+    const session = createChatDraftSession();
+    const thread: ChatThread = { ...emptyChatThread(loupist.id), id: "thread-edit-steer", title: "Research" };
+    const item = {
+      id: "q-edit",
+      text: "Original steer text",
+      createdAt: "2026-11-01T00:00:00.000Z",
+      privateChat: false,
+      modelProfileId: catalog.models[0]!.id,
+      thinkingLevel: "medium",
+      runOptions: {},
+      files: [],
+      pins: [],
+    };
+    session.update((current) => ({ ...current, queued: { ...current.queued, [thread.id]: [item] } }));
+
+    let resolveSteer!: (value: { id: string; text: string; createdAt: string } | null) => void;
+    const steer = vi.fn(() => new Promise<{ id: string; text: string; createdAt: string } | null>((resolve) => { resolveSteer = resolve; }));
+    const api: { steerQueued?: (id: string) => Promise<boolean> } = {};
+    function Harness() {
+      const submission = useChatSubmission({
+        bridge, chat, loupist, threads: [thread], activeThread: thread, activeThreadId: thread.id,
+        messages: [{ id: "asst-1", role: "assistant", content: "", created_at: "2026-11-01T00:00:00.000Z", status: "streaming" }],
+        isRunning: true, memorySaving: false, submit: vi.fn(), steer, commitSteers: vi.fn(), retryLast: vi.fn(),
+        replaceThread: vi.fn(), deepSkillEnabled: true, onOpenChat: vi.fn(), onCreateThread: vi.fn(),
+        knowledgePins: [], modelCatalog: catalog, modelSelection, onModelUsed: vi.fn(), sessionDrafts: session,
+      });
+      api.steerQueued = submission.steerQueued;
+      return null;
+    }
+    render(<Harness />);
+    let pending!: Promise<boolean>;
+    await act(async () => {
+      pending = api.steerQueued!("q-edit");
+      await Promise.resolve();
+    });
+
+    // Simulate newer edited text arriving for the same queued id before steer resolves.
+    session.update((current) => ({
+      ...current,
+      queued: {
+        ...current.queued,
+        [thread.id]: (current.queued[thread.id] ?? []).map((entry) =>
+          entry.id === "q-edit" ? { ...entry, text: "Newer edited follow-up" } : entry),
+      },
+    }));
+
+    const receipt = { id: "steer-old", text: "Original steer text", createdAt: "2026-11-01T00:00:05.000Z" };
+    await act(async () => {
+      resolveSteer(receipt);
+      expect(await pending).toBe(true);
+    });
+    expect(session.getSnapshot().queued[thread.id]).toEqual([expect.objectContaining({ id: "q-edit", text: "Newer edited follow-up" })]);
+  });
 });

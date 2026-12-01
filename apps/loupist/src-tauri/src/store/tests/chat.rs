@@ -376,6 +376,7 @@ fn chat_messages_round_trip_memory_provenance_status_and_progress_without_loss()
         receipt_id: Some("rdg_test".into()),
     };
     let progress = crate::chat::progress::ChatProgress {
+        active_plan_path: None,
         save_activity: None,
         started_at_ms: 10,
         finished_at_ms: Some(20),

@@ -9,15 +9,17 @@ use serde_json::json;
 use tokio::sync::Semaphore;
 
 use crate::{
-    app::{AppState, CommandError},
+    app::{AppState, CommandError, CommandErrorCode},
     commands::{
         chat_runtime::{send_chat, ChatAdmission, ChatEventSink},
         map_store, new_id, now_ms,
         types::{ChatSendRequest, ChatStreamEvent},
     },
-    domain::{ChatSession, MemoryPolicy},
+    domain::{ChatFailureKind, ChatSession, MemoryPolicy},
     knowledge::assets::saved_read,
+    pi::execution::PiExecutionConfig,
     runs::coordinator::RunKind,
+    scoped_config::{self, ConfigScope, ResolvedChatConfig},
 };
 
 use super::{
@@ -280,28 +282,43 @@ where
     if assets.is_empty() {
         return Ok(());
     }
-    let config = crate::commands::loupist_configuration(state, loupist)?;
-    let mut model = config.chat.model_profile_id.unwrap_or_default();
-    let mut thinking = config.chat.thinking_level.unwrap_or_default();
-    let mut run_options = config.chat.run_options;
-    // A Chat default that cannot run gives way to Auto, as in Chat.
-    if let Some(auto) =
-        crate::providers::auto::stored_fallback(state, &model, &thinking, &run_options)
-    {
-        (model, thinking, run_options) = (auto.model.id, auto.thinking_level, auto.run_options);
-    }
-    let execution = state.pi_execution(&model, &thinking, &run_options)?;
-    // An explicit model choice can still be configured after its account signs out.
-    if crate::providers::catalog::provider_credential_kind(
-        &state.pi_agent_data_dir()?,
-        &execution.model.provider,
-    )?
-    .is_none()
-    {
-        return Err(CommandError::new("signed_out", "Connect an AI account."));
-    }
-    let mut language = config.appearance.language;
+    let run_id = new_id("price-setup");
+    let config = crate::commands::loupist_configuration(state, loupist);
+    let mut language = match &config {
+        Ok(config) => config.appearance.language.clone(),
+        Err(_) => {
+            scoped_config::read_scope(&state.artifacts.app_data_dir, None, ConfigScope::Global)
+                .map_or_else(
+                    |_| "system".into(),
+                    |snapshot| snapshot.effective.appearance.language,
+                )
+        }
+    };
     crate::agent_harness::interface::resolve_language(&mut language);
+    let execution = match config
+        .map_err(|error| (error, SetupFailure::Settings))
+        .and_then(|config| setup_execution(state, config.chat))
+    {
+        Ok(execution) => execution,
+        Err((error, failure)) => {
+            let report = report_missing_prices(
+                state,
+                loupist,
+                &run_id,
+                &assets,
+                &language,
+                None,
+                Some(failure),
+            );
+            if let Err(error) = report {
+                eprintln!(
+                    "Asset price setup could not report its result: {}",
+                    error.code
+                );
+            }
+            return Err(error);
+        }
+    };
     let at = now_ms();
     let chat = ChatSession {
         id: new_id("price-setup"),
@@ -321,7 +338,6 @@ where
         updated_at_ms: at,
         bot_memory: Default::default(),
     };
-    let run_id = new_id("price-setup");
     let request = ChatSendRequest {
         deep_research: None,
         run_id: run_id.clone(),
@@ -331,9 +347,9 @@ where
         use_memory: true,
         update_memory: true,
         as_of: None,
-        model_profile_id: model,
-        thinking_level: thinking,
-        run_options,
+        model_profile_id: execution.model.id,
+        thinking_level: execution.thinking_level,
+        run_options: execution.run_options,
         mentioned_connection_ids: Vec::new(),
         attachments: Vec::new(),
         pins: Vec::new(),
@@ -343,29 +359,6 @@ where
     let loupist = loupist.to_owned();
     let deadline = tokio::time::Instant::now() + DELEGATED_DEADLINE;
     tauri::async_runtime::spawn(async move {
-        let Ok(_delegated) =
-            tokio::time::timeout_at(deadline, state.price_setup.delegated.lock()).await
-        else {
-            drop(reservation);
-            let _ =
-                report_missing_prices(&state, &loupist, &run_id, &assets, &language, None, false);
-            return;
-        };
-        let mut admission = match ChatAdmission::new(&state, &run_id, &loupist, &chat.id) {
-            Ok(admission) => admission,
-            Err(error) => {
-                eprintln!("Asset price setup could not start: {}", error.code);
-                return;
-            }
-        };
-        admission.price_setup = true;
-        if let Err(error) = state.store.create_chat(&chat) {
-            eprintln!(
-                "Asset price setup could not start: {}",
-                map_store(error).code
-            );
-            return;
-        }
         let (terminal, settled) = tokio::sync::oneshot::channel();
         let terminal = Mutex::new(Some(terminal));
         let mut sink = ChatEventSink::new(move |event| {
@@ -384,31 +377,42 @@ where
         let connect_failed = Arc::new(std::sync::atomic::AtomicBool::new(false));
         sink.price_setup_connect_failed = Some(connect_failed.clone());
         let result = tokio::time::timeout_at(deadline, async {
+            let _delegated = state.price_setup.delegated.lock().await;
+            let mut admission = ChatAdmission::new(&state, &run_id, &loupist, &chat.id)?;
+            admission.price_setup = true;
+            state.store.create_chat(&chat).map_err(map_store)?;
             send_chat(request, sink, &state, Some(admission)).await?;
             Ok::<_, CommandError>(settled.await)
         })
         .await;
-        let reply = match result {
+        let (reply, failure) = match result {
             Ok(Ok(event)) => match event {
-                Ok(
-                    ChatStreamEvent::Completed { final_text, .. }
-                    | ChatStreamEvent::Error {
-                        final_text,
-                        placeholder: false,
-                        ..
-                    },
-                ) => Some(final_text),
+                Ok(ChatStreamEvent::Completed { final_text, .. }) => (Some(final_text), None),
+                Ok(ChatStreamEvent::Error {
+                    final_text,
+                    placeholder,
+                    failure_kind,
+                    ..
+                }) => (
+                    (!placeholder).then_some(final_text),
+                    Some(SetupFailure::from_chat(failure_kind)),
+                ),
                 Ok(ChatStreamEvent::Aborted { .. }) => return,
-                _ => None,
+                _ => (None, Some(SetupFailure::Incomplete)),
             },
             Ok(Err(error)) => {
                 eprintln!("Asset price setup failed: {}", error.code);
-                None
+                (None, Some(SetupFailure::from_command(&error)))
             }
             Err(_) => {
                 let _ = state.cancel_run(&run_id, RunKind::Chat).await;
-                None
+                (None, Some(SetupFailure::TimedOut))
             }
+        };
+        let failure = if connect_failed.load(std::sync::atomic::Ordering::Relaxed) {
+            Some(SetupFailure::MarketData)
+        } else {
+            failure
         };
         let report = report_missing_prices(
             &state,
@@ -417,7 +421,7 @@ where
             &assets,
             &language,
             reply.as_deref(),
-            connect_failed.load(std::sync::atomic::Ordering::Relaxed),
+            failure,
         );
         drop(reservation);
         if let Err(error) = report {
@@ -429,6 +433,41 @@ where
         release_sessions(&state, &loupist);
     });
     Ok(())
+}
+
+fn setup_execution(
+    state: &AppState,
+    defaults: ResolvedChatConfig,
+) -> Result<PiExecutionConfig, (CommandError, SetupFailure)> {
+    let mut model = defaults.model_profile_id.unwrap_or_default();
+    let mut thinking = defaults.thinking_level.unwrap_or_default();
+    let mut run_options = defaults.run_options;
+    // A Chat default that cannot run gives way to Auto, as in Chat.
+    if let Some(auto) =
+        crate::providers::auto::stored_fallback(state, &model, &thinking, &run_options)
+    {
+        (model, thinking, run_options) = (auto.model.id, auto.thinking_level, auto.run_options);
+    }
+    let execution = state
+        .pi_execution(&model, &thinking, &run_options)
+        .map_err(|error| {
+            let failure = SetupFailure::from_command(&error);
+            (error, failure)
+        })?;
+    // A configured model can still be present after its account signs out.
+    let credential = state
+        .pi_agent_data_dir()
+        .and_then(|dir| {
+            crate::providers::catalog::provider_credential_kind(&dir, &execution.model.provider)
+        })
+        .map_err(|error| (error, SetupFailure::AiAccount))?;
+    if credential.is_none() {
+        return Err((
+            CommandError::new("signed_out", "Connect an AI account."),
+            SetupFailure::AiAccount,
+        ));
+    }
+    Ok(execution)
 }
 
 /// The setup request: the host's instructions, then one line of JSON naming
@@ -535,6 +574,72 @@ fn released_sessions(state: &AppState, loupist: &str) -> crate::store::StoreResu
     Ok(released)
 }
 
+#[derive(Clone, Copy)]
+enum SetupFailure {
+    MarketData,
+    AiAccount,
+    AiService,
+    Settings,
+    Storage,
+    TimedOut,
+    Incomplete,
+}
+
+impl SetupFailure {
+    fn from_command(error: &CommandError) -> Self {
+        match error.code {
+            CommandErrorCode::SignedOut | CommandErrorCode::ProviderUnavailable => Self::AiAccount,
+            CommandErrorCode::InvalidConfiguration
+            | CommandErrorCode::ConfigurationUnavailable
+            | CommandErrorCode::InvalidRequest => Self::Settings,
+            CommandErrorCode::PiUnavailable => Self::AiService,
+            CommandErrorCode::LoupistStorageUnavailable
+            | CommandErrorCode::StoreBusy
+            | CommandErrorCode::PrivateStorage => Self::Storage,
+            _ => Self::Incomplete,
+        }
+    }
+
+    fn from_chat(kind: ChatFailureKind) -> Self {
+        match kind {
+            ChatFailureKind::NeedsReconnect
+            | ChatFailureKind::OutOfCredit
+            | ChatFailureKind::PlanLimit
+            | ChatFailureKind::PlanNotEligible => Self::AiAccount,
+            ChatFailureKind::ProviderTimeout => Self::TimedOut,
+            ChatFailureKind::ProviderError
+            | ChatFailureKind::Offline
+            | ChatFailureKind::ProviderUnavailable
+            | ChatFailureKind::RateLimited
+            | ChatFailureKind::PiExited
+            | ChatFailureKind::ProtocolError => Self::AiService,
+            ChatFailureKind::ModelGone => Self::Settings,
+            ChatFailureKind::StoreFailed | ChatFailureKind::MemoryCommitFailed => Self::Storage,
+            _ => Self::Incomplete,
+        }
+    }
+
+    fn message(self, names: &str, language: &str, multiple: bool) -> String {
+        let price = if multiple { "prices" } else { "a price" };
+        match (self, language) {
+            (Self::MarketData, "ko") => format!("시장 데이터 플랫폼에 연결하지 못해 {names}의 가격을 가져오지 못했습니다."),
+            (Self::MarketData, _) => format!("The market data platform could not connect to look up {price} for {names}."),
+            (Self::AiAccount, "ko") => format!("{names}의 가격 조회를 마치려면 설정 › AI 계정에서 계정 상태를 확인하십시오."),
+            (Self::AiAccount, _) => format!("Check your AI account in Settings › AI accounts to finish looking up {price} for {names}."),
+            (Self::AiService, "ko") => format!("AI 서비스 오류로 {names}의 가격 조회를 마치지 못했습니다."),
+            (Self::AiService, _) => format!("The AI service could not finish looking up {price} for {names}."),
+            (Self::Settings, "ko") => format!("{names}의 가격 조회를 시작할 수 없습니다. 설정 › 대화 기본값에서 모델을 확인하십시오."),
+            (Self::Settings, _) => format!("Could not look up {price} for {names}. Check the model in Settings › Chat defaults."),
+            (Self::Storage, "ko") => format!("저장소 오류로 {names}의 가격을 저장하지 못했습니다."),
+            (Self::Storage, _) => format!("A storage error prevented saving {price} for {names}."),
+            (Self::TimedOut, "ko") => format!("시간이 초과되어 {names}의 가격 조회를 마치지 못했습니다."),
+            (Self::TimedOut, _) => format!("The price lookup timed out for {names}."),
+            (Self::Incomplete, "ko") => format!("{names}의 가격을 저장하기 전에 조회가 끝났습니다. 자산 페이지에서 다시 시도하십시오."),
+            (Self::Incomplete, _) => format!("The price lookup finished before saving {price} for {names}. Try again from the asset page."),
+        }
+    }
+}
+
 fn report_missing_prices(
     state: &AppState,
     loupist: &str,
@@ -542,7 +647,7 @@ fn report_missing_prices(
     assets: &[AssetRow],
     language: &str,
     reply: Option<&str>,
-    platform_unavailable: bool,
+    failure: Option<SetupFailure>,
 ) -> Result<(), CommandError> {
     let missing = with_assets(state, loupist, false, |tx| {
         let mut names = Vec::new();
@@ -557,29 +662,13 @@ fn report_missing_prices(
     if missing.is_empty() {
         return Ok(());
     }
-    let content = if platform_unavailable {
-        let names = missing.join(", ");
-        let reason = if language == "ko" {
-            format!("시장 데이터 플랫폼에 연결하지 못해 {names}의 가격을 가져오지 못했습니다.")
-        } else {
-            format!("The market data platform could not connect to look up a price for {names}.")
-        };
-        match reply.filter(|text| !text.trim().is_empty()) {
-            Some(detail) => format!("{reason}\n\n{detail}"),
-            None => reason,
-        }
-    } else {
-        reply.filter(|text| !text.trim().is_empty()).map_or_else(
-            || {
-                let names = missing.join(", ");
-                if language == "ko" {
-                    format!("{names}의 가격을 찾지 못했습니다.")
-                } else {
-                    format!("Could not find a price for {names}.")
-                }
-            },
-            str::to_owned,
-        )
+    let reply = reply.filter(|text| !text.trim().is_empty());
+    let reason =
+        |failure: SetupFailure| failure.message(&missing.join(", "), language, missing.len() > 1);
+    let content = match (failure, reply) {
+        (None | Some(SetupFailure::Incomplete), Some(detail)) => detail.to_owned(),
+        (Some(failure), Some(detail)) => format!("{}\n\n{detail}", reason(failure)),
+        (failure, None) => reason(failure.unwrap_or(SetupFailure::Incomplete)),
     };
     crate::chat::home::queue_price_setup_reply(state, loupist, run_id, &content)
 }
@@ -646,7 +735,7 @@ mod tests {
             std::slice::from_ref(&nvidia),
             "en",
             Some("Nvidia: saved."),
-            true,
+            Some(SetupFailure::MarketData),
         )
         .unwrap();
         assert!(ensure_home_thread(&state, loupist)
@@ -671,7 +760,7 @@ mod tests {
             &assets,
             "ko",
             Some(reply),
-            false,
+            None,
         )
         .unwrap();
         assert!(ensure_home_thread(&state, loupist)
@@ -695,7 +784,7 @@ mod tests {
             &assets,
             "en",
             None,
-            true,
+            Some(SetupFailure::MarketData),
         )
         .unwrap();
         let messages = ensure_home_thread(&state, loupist).unwrap().messages;
@@ -705,20 +794,104 @@ mod tests {
         );
 
         for (language, expected) in [
-            ("en", "Could not find a price for 삼성전자."),
-            ("ko", "삼성전자의 가격을 찾지 못했습니다."),
+            ("en", "The price lookup timed out for 삼성전자."),
+            (
+                "ko",
+                "시간이 초과되어 삼성전자의 가격 조회를 마치지 못했습니다.",
+            ),
         ] {
             let id = format!("price-setup-failed-{language}");
-            report_missing_prices(&state, loupist, &id, &assets, language, None, false).unwrap();
+            report_missing_prices(
+                &state,
+                loupist,
+                &id,
+                &assets,
+                language,
+                None,
+                Some(SetupFailure::from_chat(ChatFailureKind::ProviderTimeout)),
+            )
+            .unwrap();
             let messages = ensure_home_thread(&state, loupist).unwrap().messages;
             assert_eq!(messages.last().unwrap().content, expected);
         }
     }
 
     #[tokio::test]
+    async fn preflight_configuration_and_auth_failures_reach_bot() {
+        let root = tempfile::tempdir().unwrap();
+        let app_data = root.path().join("app");
+        let mut state = AppState::for_folder_test(app_data.clone());
+        let loupist = "loupist-a";
+        let workspace = root.path().join("workspace");
+        crate::test_fixtures::create_folder_loupist(&state.store, loupist, &workspace);
+        let asset = state
+            .store
+            .seed_followed_listing(loupist, "005930", "KRX", Some("삼성전자"))
+            .unwrap();
+        let assets = BTreeSet::from([asset.asset_id.clone()]);
+        let project_config = workspace.join(".loupist/config.toml");
+        std::fs::write(
+            app_data.join("config.toml"),
+            "[appearance]\nlanguage = 'ko'\n",
+        )
+        .unwrap();
+        std::fs::write(&project_config, "[chat]\nthinking_level = 42\n").unwrap();
+
+        let lookup = |_: super::super::wire::SavedReadCall| async { Err(PriceReadState::Failed) };
+        let error = launch_with_read(&state, loupist, &assets, false, lookup)
+            .await
+            .unwrap_err();
+        assert_eq!(error.code, "invalid_configuration");
+        let home = ensure_home_thread(&state, loupist).unwrap();
+        assert!(!home.memory_policy.use_memory && !home.memory_policy.update_memory);
+        assert_eq!(
+            home.messages[0].content,
+            "삼성전자의 가격 조회를 시작할 수 없습니다. 설정 › 대화 기본값에서 모델을 확인하십시오."
+        );
+
+        std::fs::write(&project_config, "[chat]\nmodel_profile_id = 'fixture'\n").unwrap();
+        let mut catalog = state.model_catalog().unwrap();
+        // A custom provider has no host environment credential.
+        catalog.models[0].provider = "custom-fixture".into();
+        state.set_model_catalog(catalog).unwrap();
+        Arc::make_mut(&mut state.artifacts).pi = Some(crate::app::PiArtifacts {
+            executable: root.path().join("unused-executable"),
+            runtime_dir: root.path().into(),
+            extension: root.path().join("unused-extension"),
+            provider_extension: root.path().join("unused-provider-extension"),
+            system_prompt: root.path().join("unused-prompt"),
+            provider: String::new(),
+            model: String::new(),
+            thinking_level: String::new(),
+            run_options: BTreeMap::new(),
+            provider_credential: None,
+        });
+        let auth = app_data.join("pi/auth.json");
+        crate::fs::artifact_trust::ensure_private_regular_file(&auth).unwrap();
+        std::fs::write(&auth, "{").unwrap();
+
+        let error = launch_with_read(&state, loupist, &assets, false, lookup)
+            .await
+            .unwrap_err();
+        assert_eq!(error.message, "Pi auth file is invalid");
+        let home = ensure_home_thread(&state, loupist).unwrap();
+        assert_eq!(home.messages.len(), 2);
+        assert_eq!(
+            home.messages[1].content,
+            "삼성전자의 가격 조회를 마치려면 설정 › AI 계정에서 계정 상태를 확인하십시오."
+        );
+        assert!(!state.price_setup.is_running(loupist, &asset.asset_id));
+    }
+
+    #[tokio::test]
     async fn price_setup_skips_in_flight_assets_per_loupist_and_releases_them() {
         let root = tempfile::tempdir().unwrap();
         let state = AppState::for_test(root.path().join("app"));
+        std::fs::write(
+            state.artifacts.app_data_dir.join("config.toml"),
+            "[appearance]\nlanguage = 'en'\n",
+        )
+        .unwrap();
         crate::commands::tests::seed_profile(
             &state.store,
             &crate::commands::tests::profile("loupist-a", root.path(), 1),
@@ -748,6 +921,13 @@ mod tests {
         assert!(!state.price_setup.is_running("loupist-a", &asset.asset_id));
         assert!(launch(&state, "loupist-a", &assets, true).await.is_err());
         assert!(!state.price_setup.is_running("loupist-a", &asset.asset_id));
+        let home = ensure_home_thread(&state, "loupist-a").unwrap();
+        let messages = home.messages;
+        let reply = &messages.last().unwrap().content;
+        assert!(
+            reply.contains("Samsung") && reply.contains("AI account"),
+            "{reply}"
+        );
     }
 
     #[tokio::test]
@@ -790,14 +970,18 @@ mod tests {
         );
         let asset = state
             .store
-            .seed_followed_listing(loupist, "AAPL", "US", Some("Apple"))
+            .seed_followed_listing(loupist, "005930", "KRX", Some("삼성전자"))
             .unwrap();
         let background = state.price_setup.background.acquire_many(3).await.unwrap();
         let delegated = state.price_setup.delegated.lock().await;
         let ids = BTreeSet::from([asset.asset_id.clone()]);
-        let read = launch_with_read(&state, loupist, &ids, true, |_| async {
+        let read = launch_with_read(&state, loupist, &ids, true, |call| async move {
+            if call.arguments["symbol"] == "005930.KQ" {
+                return Err(PriceReadState::Failed);
+            }
+            assert_eq!(call.arguments["symbol"], "005930.KS");
             Ok((
-                json!({"currency":"USD","structuredContent":{"results":[{"date":"2026-11-24","close":202.0}]}}),
+                json!({"currency":"KRW","structuredContent":{"results":[{"date":"2026-11-24","close":72000.0}]}}),
                 "yfinance".into(),
                 None,
                 crate::datasets::DatasetRef {
@@ -812,13 +996,12 @@ mod tests {
             .unwrap()
             .unwrap();
         assert!(!state.price_setup.is_running(loupist, &asset.asset_id));
-        assert!(with_assets(&state, loupist, false, |tx| saved_read::load(
-            tx,
-            loupist,
-            &asset.asset_id
-        ))
+        let saved = with_assets(&state, loupist, false, |tx| {
+            saved_read::load(tx, loupist, &asset.asset_id)
+        })
         .unwrap()
-        .is_some());
+        .unwrap();
+        assert_eq!(saved.price.unwrap().currency.as_deref(), Some("KRW"));
         drop((background, delegated));
     }
 

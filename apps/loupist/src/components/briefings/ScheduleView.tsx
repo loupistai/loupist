@@ -35,6 +35,8 @@ import type { ChatDestination, Open, OpenHow } from "../../chat/navigation";
 import "@/styles/briefings.css";
 
 type Props = { onOpenModelSettings?: () => void; bridge: LoupistBridge; loupist: LoupistSummary; theme: "light" | "dark";
+  /** True when a shell layer (asset page, settings, etc.) covers the mounted Schedule stage. */
+  covered?: boolean;
   /** Provider status for each task's model: an account at its plan limit or needing reconnect makes the task wait. */
   modelCatalog?: ModelCatalog | null; initialRunId?: string; initialTaskId?: string; initialRun?: ScheduledRun;
   /** Opens what a run's answer cites beside that run's own Chat. */
@@ -90,7 +92,7 @@ function RunLinks({ run, open, children }: { run: InboxItem; open: Props["open"]
  * confirmation; an alert is a custom task whose prompt states its condition. Results are read in the Thread; a run opened here shows its
  * structured briefing and full answer.
  */
-export function ScheduleView({ onOpenModelSettings, modelCatalog, bridge, loupist, theme, initialRun, initialRunId, initialTaskId, onInitialConsumed, onOpenChat, open, onOpenMap, onAskHome }: Props) {
+export function ScheduleView({ onOpenModelSettings, modelCatalog, bridge, loupist, theme, covered = false, initialRun, initialRunId, initialTaskId, onInitialConsumed, onOpenChat, open, onOpenMap, onAskHome }: Props) {
   const { t, i18n } = useTranslation("briefings");
   const [settings, setSettings] = useState<BriefingSettings | null>(null);
   const [tasks, setTasks] = useState<ScheduledTaskListItem[]>([]);
@@ -112,19 +114,37 @@ export function ScheduleView({ onOpenModelSettings, modelCatalog, bridge, loupis
   const [readerLoading, setReaderLoading] = useState(false);
   // "Print or save as PDF…" prints the reader as drawn now (shell-briefings §2.6).
   const readerRef = useRef<HTMLElement>(null);
+  const viewRef = useRef<HTMLElement>(null);
+  const detailHeadingRef = useRef<HTMLHeadingElement>(null);
+  const lastFocusedDetailRef = useRef<string | null>(null);
   const [printFailed, setPrintFailed] = useState(false);
   useEffect(() => { setPrintFailed(false); }, [selected]);
   const [readerRevision, setReaderRevision] = useState(0);
+  const [readerReadyRunId, setReaderReadyRunId] = useState<string | null>(null);
   // A run that failed is tried again by running its task now; reloading would only show the same failure.
-  const [rerun, setRerun] = useState<"starting" | "failed" | null>(null);
-  const [runRefusal, setRunRefusal] = useState<string | null>(null);
+  // Keyed to the originating reader visit so a late reply for run A never hijacks task/run B (P2-07).
+  const readerVisitRef = useRef(0);
+  const [rerunState, setRerunState] = useState<{ visit: number; runId: string; status: "starting" | "failed"; refusal: string | null } | null>(null);
   // A run's session goes with the run, so a reader opened before that finds none.
   const [continuedSession, setContinuedSession] = useState<string | null>(null);
   const [sessionGone, setSessionGone] = useState(false);
-  useEffect(() => { setRerun(null); setRunRefusal(null); setSessionGone(false); }, [selected?.runId]);
+  const visitKey = `${focusExplicit ? focusTaskId ?? "" : ""}:${selected?.runId ?? ""}`;
+  const lastVisitKey = useRef(visitKey);
+  if (lastVisitKey.current !== visitKey) {
+    lastVisitKey.current = visitKey;
+    readerVisitRef.current += 1;
+  }
+  const currentVisit = readerVisitRef.current;
+  useEffect(() => { setSessionGone(false); }, [selected?.runId]);
+  const activeRerun = selected && rerunState && rerunState.visit === currentVisit && rerunState.runId === selected.runId ? rerunState : null;
+  const rerun = activeRerun?.status ?? null;
+  const runRefusal = activeRerun?.refusal ?? null;
   const generation = useRef(0);
   const failure = briefingFailure(selected?.error || readerError, message?.failure_kind);
-  const briefingTask = tasks.find(task => task.kind === "briefing") ?? settings?.task ?? null;
+  // Resolve the selected run's own task by exact taskId, including paused/retired editions (P2-04).
+  const selectedTask = selected
+    ? (tasks.find(task => task.id === selected.taskId) ?? (settings?.task?.id === selected.taskId ? settings.task : null))
+    : null;
   const running = tasks.filter(task => task.latest_run?.status === "running");
 
   const load = useCallback(async () => {
@@ -182,7 +202,7 @@ export function ScheduleView({ onOpenModelSettings, modelCatalog, bridge, loupis
   // eslint-disable-next-line react-hooks/exhaustive-deps -- reconciles on each refresh, keyed on the open run's id and state.
   }, [tasks, history, selected?.runId, selected?.status, selected?.messageId, selected?.memorySaveSkip, selected?.discardedMemoryItems?.length, selected?.usage?.requests, selected?.budget?.outcome, selected?.undo?.undone, selected?.undo?.kept]);
 
-  // A run opened from a notification or a Thread message: find it across pages.
+  // A run opened from a notification or a Thread message: O(1) owner-scoped point lookup (P2-06).
   useEffect(() => {
     if (loading || !initialRunId) return;
     let active = true;
@@ -191,18 +211,24 @@ export function ScheduleView({ onOpenModelSettings, modelCatalog, bridge, loupis
         setSelected(inboxItemOf(initialRun)); setFocusTaskId(initialRun.task_id); setFocusExplicit(true);
         return;
       }
-      let cursor: string | null | undefined;
-      for (let page = 0; page < 10; page += 1) {
-        const result = await bridge.inboxList({ loupistId: loupist.id, cursor, limit: 100 });
-        const found = result.items.find(item => item.runId === initialRunId);
-        if (found) {
-          const runs = await bridge.scheduledTaskRuns({ loupist_id: loupist.id, task_id: found.taskId }).catch(() => []);
-          const run = runs.find(record => record.run_id === found.runId);
-          if (active) { setSelected(run ? inboxItemOf(run) : found); setFocusTaskId(found.taskId); setFocusExplicit(true); }
-          return;
-        }
-        cursor = result.nextCursor;
-        if (!cursor) break;
+      const found = bridge.inboxRunGet
+        ? await bridge.inboxRunGet({ loupistId: loupist.id, runId: initialRunId })
+        : await (async () => {
+            let cursor: string | null | undefined;
+            for (let page = 0; page < 10; page += 1) {
+              const result = await bridge.inboxList({ loupistId: loupist.id, cursor, limit: 100 });
+              const hit = result.items.find(item => item.runId === initialRunId);
+              if (hit) return hit;
+              cursor = result.nextCursor;
+              if (!cursor) break;
+            }
+            return null;
+          })();
+      if (found) {
+        const runs = await bridge.scheduledTaskRuns({ loupist_id: loupist.id, task_id: found.taskId }).catch(() => []);
+        const run = runs.find(record => record.run_id === found.runId);
+        if (active) { setSelected(run ? inboxItemOf(run) : found); setFocusTaskId(found.taskId); setFocusExplicit(true); }
+        return;
       }
       if (active) setError(true);
     };
@@ -220,17 +246,43 @@ export function ScheduleView({ onOpenModelSettings, modelCatalog, bridge, loupis
   // eslint-disable-next-line react-hooks/exhaustive-deps -- consumed once after loading; a later task list must not refocus it.
   }, [loading, initialTaskId]);
 
+  // Arm the 1-second unread acknowledgement dwell ONLY while the reader is exposed and showing actual content (P2-15).
   useEffect(() => {
-    if (!selected || selected.readAtMs !== null || selected.status === "running") return;
-    let timer: ReturnType<typeof setTimeout>;
-    const begin = () => { clearTimeout(timer); if (document.visibilityState !== "hidden") timer = setTimeout(() => { void bridge.inboxMarkRead({ loupistId: loupist.id, runIds: [selected.runId] }).then(() => setSelected(current => current && current.runId === selected.runId ? { ...current, readAtMs: Date.now() } : current)).catch(() => setError(true)); }, 1000); };
-    begin(); document.addEventListener("visibilitychange", begin);
-    return () => { clearTimeout(timer); document.removeEventListener("visibilitychange", begin); };
-  // eslint-disable-next-line react-hooks/exhaustive-deps -- keyed on the briefing's run and read state, not the object.
-  }, [bridge, loupist.id, selected?.runId, selected?.readAtMs, selected?.status]);
+    if (covered || !selected || selected.readAtMs !== null || selected.status === "running") return;
+    if (readerLoading || readerReadyRunId !== selected.runId) return;
+    const isCovered = () => covered || Boolean(viewRef.current?.closest("[inert], [aria-hidden='true']"));
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const clear = () => { if (timer !== undefined) { clearTimeout(timer); timer = undefined; } };
+    const sync = () => {
+      clear();
+      if (document.visibilityState === "hidden" || isCovered()) return;
+      timer = setTimeout(() => {
+        if (document.visibilityState === "hidden" || isCovered()) return;
+        void bridge.inboxMarkRead({ loupistId: loupist.id, runIds: [selected.runId] })
+          .then(() => setSelected(current => current && current.runId === selected.runId ? { ...current, readAtMs: Date.now() } : current))
+          .catch(() => setError(true));
+      }, 1000);
+    };
+    sync();
+    document.addEventListener("visibilitychange", sync);
+    const observer = typeof MutationObserver !== "undefined" ? new MutationObserver(sync) : null;
+    if (observer) {
+      for (let node: HTMLElement | null = viewRef.current; node; node = node.parentElement) {
+        observer.observe(node, { attributes: true, attributeFilter: ["inert", "aria-hidden"] });
+      }
+    }
+    return () => {
+      clear();
+      document.removeEventListener("visibilitychange", sync);
+      observer?.disconnect();
+    };
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- keyed on exposure, run, read state, and rendered readiness.
+  }, [bridge, loupist.id, covered, selected?.runId, selected?.readAtMs, selected?.status, readerLoading, readerReadyRunId]);
   useEffect(() => {
-    setMessage(null); setReaderError(null); if (!selected) return;
+    setMessage(null); setReaderError(null); setReaderReadyRunId(null); if (!selected) { setReaderLoading(false); return; }
     let active = true; setReaderLoading(true);
+    const runId = selected.runId;
+    const failedRun = selected.status === "failed" || selected.status === "interrupted";
     void bridge.loupistSelect(loupist.id).then(workspace => {
       if (!active) return;
       const thread = workspace.threads.find(thread => thread.id === selected.threadId);
@@ -240,11 +292,14 @@ export function ScheduleView({ onOpenModelSettings, modelCatalog, bridge, loupis
         ? { ...answer, memory_update: { status: "no_change", commitId: null, changes: [], skipReason: selected.memorySaveSkip,
           discardedMemoryItems: selected.discardedMemoryItems ?? answer.memory_update?.discardedMemoryItems } }
         : answer);
-      if (selected.status === "failed" || selected.status === "interrupted") setReaderError(selected.error || answer?.content || t("failed"));
+      if (failedRun) setReaderError(selected.error || answer?.content || t("failed"));
+      // An empty successful run (no failure, no answer message, no non-empty summary) must not mark read.
+      const hasPresentedContent = failedRun || Boolean(answer) || Boolean(selected.summary?.trim());
+      if (hasPresentedContent) setReaderReadyRunId(runId);
     }).catch(() => { if (active) setReaderError(t("loadError")); }).finally(() => { if (active) setReaderLoading(false); });
     return () => { active = false; };
   // eslint-disable-next-line react-hooks/exhaustive-deps -- keyed on the briefing's run, status and answer, not the object.
-  }, [bridge, loupist.id, selected?.runId, selected?.status, selected?.messageId, selected?.memorySaveSkip, selected?.discardedMemoryItems, readerRevision, t]);
+  }, [bridge, loupist.id, selected?.runId, selected?.status, selected?.messageId, selected?.summary, selected?.memorySaveSkip, selected?.discardedMemoryItems, readerRevision, t]);
 
   // The answer's cards (grids, conflicts, charts) read their artifacts in the run's own Chat.
   const executionScope = useMemo(() => selected?.threadId
@@ -307,6 +362,20 @@ export function ScheduleView({ onOpenModelSettings, modelCatalog, bridge, loupis
   const hiddenByFilter = ordered.some(task => scheduled(task) && !listed(task));
   const focusTask = !focusExplicit ? null : ordered.find(task => task.id === focusTaskId && !unreadableTask(task)) ?? null;
   const readerOpen = Boolean(selected) || Boolean(focusTask);
+  const detailKey = selected ? `run:${selected.runId}` : focusTask ? `task:${focusTask.id}` : null;
+  // Move keyboard focus into the detail heading on entry (list click, run open, or notification deep link).
+  useEffect(() => {
+    if (!detailKey) {
+      lastFocusedDetailRef.current = null;
+      return;
+    }
+    if (covered || lastFocusedDetailRef.current === detailKey) return;
+    if (viewRef.current?.closest("[inert], [aria-hidden='true']")) return;
+    const heading = detailHeadingRef.current;
+    if (!heading) return;
+    lastFocusedDetailRef.current = detailKey;
+    heading.focus({ preventScroll: true });
+  }, [detailKey, covered]);
   // One time zone for every timed task is named once in the header instead of on each row.
   const zones = new Set(ordered.flatMap(task => task.schedule.kind === "daily" || task.schedule.kind === "weekly" ? [task.schedule.timezone] : []));
   const sharedZone = zones.size === 1 ? [...zones][0]! : null;
@@ -314,17 +383,34 @@ export function ScheduleView({ onOpenModelSettings, modelCatalog, bridge, loupis
   const openTask = (task: ScheduledTask) => { setSelected(null); setFocusTaskId(task.id); setFocusExplicit(true); };
   const runFailed = selected?.status === "failed" || selected?.status === "interrupted";
   const taskRunning = Boolean(selected && tasks.find(task => task.id === selected.taskId)?.latest_run?.status === "running");
-  /** Runs the failed run's task once more and shows that task, where the new run appears as it runs. */
+  const closeRun = useCallback((runId?: string) => {
+    setSelected(null);
+    requestAnimationFrame(() => {
+      const target = runId ? viewRef.current?.querySelector<HTMLElement>(`[data-schedule-run="${CSS.escape(runId)}"]`) : null;
+      (target ?? detailHeadingRef.current ?? viewRef.current?.querySelector<HTMLElement>(".schedule-task-detail h2, .schedule-task-detail .briefings-back"))?.focus?.({ preventScroll: true });
+    });
+  }, []);
+  const closeTask = useCallback((taskId?: string | null) => {
+    setFocusExplicit(false);
+    setSelected(null);
+    requestAnimationFrame(() => {
+      const rowButton = taskId ? viewRef.current?.querySelector<HTMLElement>(`[data-schedule-task="${CSS.escape(taskId)}"] button.schedule-task-summary`) : null;
+      (rowButton ?? viewRef.current?.querySelector<HTMLElement>(".schedule-list button.schedule-task-summary, .schedule-filter [role='radio'][aria-checked='true'], .schedule-list button"))?.focus?.({ preventScroll: true });
+    });
+  }, []);
+  /** Runs the failed run's task once more; completion navigation and errors stay scoped to this visit (P2-07). */
   const runAgain = async (run: InboxItem) => {
-    setRerun("starting"); setRunRefusal(null);
+    const originVisit = readerVisitRef.current;
+    setRerunState({ visit: originVisit, runId: run.runId, status: "starting", refusal: null });
     try {
       await bridge.scheduledTaskRunNow({ loupist_id: loupist.id, task_id: run.taskId });
-      setRunRefusal(null);
-      setRerun(null); setSelected(null); setFocusTaskId(run.taskId); setFocusExplicit(true);
       void load(); void loadHistory(run.taskId);
+      if (readerVisitRef.current !== originVisit) return;
+      setRerunState(null);
+      setSelected(null); setFocusTaskId(run.taskId); setFocusExplicit(true);
     } catch (cause) {
-      setRunRefusal(runNowRefusal(cause));
-      setRerun("failed");
+      if (readerVisitRef.current !== originVisit) return;
+      setRerunState({ visit: originVisit, runId: run.runId, status: "failed", refusal: runNowRefusal(cause) });
     }
   };
 
@@ -445,7 +531,13 @@ export function ScheduleView({ onOpenModelSettings, modelCatalog, bridge, loupis
   const skipped = skippedToolNames(selected?.skippedTools ?? []);
   const skippedSavedKeys = skippedSavedKeyLabel(skipped.savedKeys);
 
-  return <section className="briefings-view schedule-view" aria-label={t("schedule.title")}>
+  return <section ref={viewRef} className="briefings-view schedule-view" aria-label={t("schedule.title")} onKeyDown={event => {
+    if (event.key !== "Escape" || event.defaultPrevented) return;
+    const target = event.target instanceof HTMLElement ? event.target : null;
+    if (target?.closest('[role="dialog"], [role="listbox"], [role="menu"], [data-slot="select-content"], form, input, textarea, select')) return;
+    if (selected) { event.preventDefault(); closeRun(selected.runId); }
+    else if (focusTask) { event.preventDefault(); closeTask(focusTask.id); }
+  }}>
     {ordered.length ? <header className="schedule-header">
       {headerMeta ? <p className="briefings-meta">{headerMeta}</p> : null}
       {allowance ? <p className="briefings-meta schedule-allowance" data-tone={allowance.tone} role="status">{allowance.text}</p> : null}
@@ -510,9 +602,9 @@ export function ScheduleView({ onOpenModelSettings, modelCatalog, bridge, loupis
         </section>
         {ordered.length && onAskHome ? <div className="schedule-footer"><Button variant="link" className="schedule-task-ask" data-schedule-footer-ask onClick={() => onAskHome("")}>{t("schedule.askBot")}</Button></div> : null}
       </div>
-      {readerOpen ? <div className="briefings-reader-scroll" onFocus={revealFocused}>{selected ? <article className="briefings-reader" ref={readerRef}><Button variant="ghost" className="briefings-back" data-print="omit" onClick={() => setSelected(null)}>{t("schedule.backTo", { title: focusTask ? displayTitle({ kind: focusTask.kind, title: focusTask.title }) : t("schedule.title") })}</Button><header><h2>{displayTitle(selected)}</h2><p className="briefings-meta">{formatDate(selected.startedAtMs)} · {formatTime(selected.startedAtMs)} · {loupist.name}</p></header>
+      <div className="briefings-reader-scroll" onFocus={revealFocused}>{selected ? <article className="briefings-reader" ref={readerRef}><Button variant="ghost" className="briefings-back" data-print="omit" onClick={() => closeRun(selected.runId)}>{t("schedule.backTo", { title: focusTask ? displayTitle({ kind: focusTask.kind, title: focusTask.title }) : t("schedule.title") })}</Button><header><h2 ref={detailHeadingRef} tabIndex={-1}>{displayTitle(selected)}</h2><p className="briefings-meta">{formatDate(selected.startedAtMs)} · {formatTime(selected.startedAtMs)} · {loupist.name}</p></header>
         {selected.kind === "learning" ? <LearningRunNote bridge={bridge} loupistId={loupist.id} run={selected} /> : null}
-        {selected.briefingContext?.changed ? <BriefingSections bridge={bridge} loupistId={loupist.id} context={selected.briefingContext} nextRun={briefingTask ? nextRun(briefingTask) : null} skipped={skipped.ordinary} skippedSavedKeys={skippedSavedKeys}
+        {selected.briefingContext?.changed ? <BriefingSections bridge={bridge} loupistId={loupist.id} context={selected.briefingContext} nextRun={selectedTask ? nextRun(selectedTask) : null} skipped={skipped.ordinary} skippedSavedKeys={skippedSavedKeys}
           onOpenMap={onOpenMap} onOpenCheck={(journalId, title) => void open(selected, { kind: "memory", location: { loupistId: loupist.id, surface: "note", objectId: journalId, selection: { kind: "journal", journalId } }, title })} /> : null}
         {readerLoading ? <p className="schedule-loading" role="status"><Spinner aria-hidden="true" role={undefined} />{t("loading")}</p> : readerError ? <div role="alert" className="briefings-failure"><h3>{t(`failure.title.${runKind(selected.kind)}`)}</h3>{failureReason(failure) ? <p>{failureReason(failure)}</p> : null}{failure === "auth" && onOpenModelSettings ? <Button variant="link" onClick={onOpenModelSettings}>{t("failure.models")}</Button> : null}<Disclosure className="briefings-failure-details" title={t("failure.details")}><pre>{readerError}</pre></Disclosure>
           {runFailed ? <Button data-briefing-run-again disabled={rerun === "starting" || taskRunning} onClick={() => void runAgain(selected)}>{rerun === "starting" || taskRunning ? <Spinner /> : null}{taskRunning ? t("schedule.runningNow") : t("schedule.runNow")}</Button>
@@ -552,10 +644,15 @@ export function ScheduleView({ onOpenModelSettings, modelCatalog, bridge, loupis
         // Key by task id. A revision bump from a run or another window must not unmount an open program editor.
         const controls = <ScheduleTaskControls key={focusTask.id} bridge={bridge} task={focusTask} title={displayTitle(focusTask)} running={focusTask.latest_run?.status === "running"} onAskHome={onAskHome}
           extraActions={programActions} prompt={customPrompt}
-          onChanged={() => { void load(); void loadHistory(focusTask.id); }} onDeleted={() => { setFocusExplicit(false); setFocusTaskId(null); void load(); }} />;
+          onChanged={() => { void load(); void loadHistory(focusTask.id); }} onDeleted={() => {
+            const remaining = rows.find(item => item.id !== focusTask.id);
+            setFocusTaskId(null);
+            closeTask(remaining?.id ?? null);
+            void load();
+          }} />;
         return <article className="briefings-reader schedule-task-detail" aria-label={displayTitle(focusTask)}>
-        <Button variant="ghost" className="briefings-back" onClick={() => { setFocusExplicit(false); setSelected(null); }}>{t("schedule.back")}</Button>
-        <header className="schedule-detail-header"><div><div className="schedule-detail-title"><h2>{displayTitle(focusTask)}</h2>{focusTask.kind === "briefing" && builtIn}</div>
+        <Button variant="ghost" className="briefings-back" onClick={() => closeTask(focusTask.id)}>{t("schedule.back")}</Button>
+        <header className="schedule-detail-header"><div><div className="schedule-detail-title"><h2 ref={detailHeadingRef} tabIndex={-1}>{displayTitle(focusTask)}</h2>{focusTask.kind === "briefing" && builtIn}</div>
           <p className="briefings-meta schedule-detail-status"><strong>{taskStatus(focusTask)}</strong>{[t(taskKindKey(focusTask)) === displayTitle(focusTask) ? null : t(taskKindKey(focusTask)), cadence(focusTask), nextRun(focusTask)].filter(Boolean).map(part => ` · ${part}`).join("")}</p></div>
           </header>
         {focusTask.kind !== "learning" && holdSentence(focusTask.hold?.reason) ? <p className="briefings-meta" data-hold={focusTask.hold?.reason}>{holdSentence(focusTask.hold?.reason)}</p> : null}
@@ -581,7 +678,7 @@ export function ScheduleView({ onOpenModelSettings, modelCatalog, bridge, loupis
           {runsNewestFirst(history[focusTask.id] ?? []).length ? <ol className="schedule-history" aria-label={t("schedule.history", { title: displayTitle(focusTask) })}>{runsNewestFirst(history[focusTask.id] ?? []).slice(0, HISTORY_ROWS).map(runRow)}</ol>
             : <p className="briefings-meta">{t("schedule.noRuns")}</p>}
         </>}
-      </article>; })() : null}</div> : null}
+      </article>; })() : !introductory ? <div className="schedule-empty-reader"><p>{t("schedule.selectPrompt")}</p></div> : null}</div>
     </div>}
   </section>;
 }

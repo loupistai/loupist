@@ -160,6 +160,8 @@ export type KnowledgeSourceRetainRequest = {
  */
 export type KnowledgeTablePreviewDto = { rows: number, first: string, last: string };
 
+export type LearningPublicationRequest = { loupistId: string, recordId: string };
+
 export type LensSearchHitDto = {
   recordId: string,
   revisionId: string,

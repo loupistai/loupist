@@ -39,6 +39,7 @@ const STREAM_RENDER_THROTTLE_MS = 32;
 
 // The registry-owned Chat survives navigation and view remounts.
 const pendingSteering = new WeakSet<Chat<LoupistUIMessage>>();
+const pendingEditVersions = new WeakMap<Chat<LoupistUIMessage>, string>();
 
 const markLatestAssistantAborted = (messages: LoupistUIMessage[]) => {
   let assistantIndex = messages.length - 1;
@@ -203,6 +204,8 @@ export function useLoupistChat({
       asOf?: string,
       deepResearch?: ChatSubmission["deepResearch"],
       replaceLastExchange?: ChatSubmission["replaceLastExchange"],
+      editMessageId?: ChatSubmission["editMessageId"],
+      editVisualId?: string,
     ): Promise<ChatAdmission> => {
       const capturedEpoch = chatScope.current.epoch;
       const now = new Date().toISOString();
@@ -246,6 +249,36 @@ export function useLoupistChat({
               setThreads((current) => current.map((thread) => thread.id === threadId
                 ? { ...thread, messages: thread.messages.filter((message) => !removed.has(message.id)) }
                 : thread));
+            } else if (editMessageId) {
+              const shown = chat.messages.map(fromLoupistUIMessage);
+              const cutAt = shown.findIndex((message) =>
+                message.id === editMessageId || (editVisualId !== undefined && message.id === editVisualId),
+              );
+              if (cutAt >= 0) {
+                const keptIds = new Set(shown.slice(0, cutAt).map((message) => message.id));
+                chat.messages = chat.messages.filter((message, index) => index < cutAt || message.id === optimisticId);
+                setThreads((current) => current.map((thread) => thread.id === threadId
+                  ? { ...thread, messages: thread.messages.filter((message) => keptIds.has(message.id)) }
+                  : thread));
+              }
+              // Admission commits the archived tail and replacement user together.
+              // Refresh their metadata without replacing the live answer.
+              pendingEditVersions.set(chat, optimisticId);
+              void bridge.loupistSelect(loupistId).then((workspace) => {
+                if (pendingEditVersions.get(chat) !== optimisticId) return;
+                const stored = workspace.threads.find((thread) => thread.id === threadId);
+                const index = chat.messages.findIndex((message) => message.id === optimisticId);
+                const saved = stored?.messages[index];
+                if (!stored || saved?.role !== "user" || saved.content !== text.trim()) return;
+                chat.messages = chat.messages.map((message) => message.id === optimisticId
+                  ? { ...message, metadata: { ...message.metadata, native_message_id: saved.id, created_at: saved.created_at } }
+                  : message);
+                setThreads((current) => current.map((thread) => thread.id === threadId
+                  ? { ...thread, versions: stored.versions, recovery_version_id: stored.recovery_version_id }
+                  : thread));
+              }).catch(() => undefined).finally(() => {
+                if (pendingEditVersions.get(chat) === optimisticId) pendingEditVersions.delete(chat);
+              });
             }
           }
           if (!receipt.accepted && mountedRef.current && chatScope.current.chat === chat && chatScope.current.epoch === capturedEpoch) {
@@ -272,6 +305,7 @@ export function useLoupistChat({
               selected_artifact: selectedArtifact,
               ...(asOf ? { as_of: asOf } : {}),
               ...(replaceLastExchange ? { replace_last_exchange: replaceLastExchange } : {}),
+              ...(editMessageId ? { edit_message_id: editMessageId } : {}),
               ...(deepResearch?.kind === "request" ? { deepResearch: deepResearch.request } : {}),
               ...(deepResearch?.kind === "continue" ? { deep_research_continue: true } : {}),
               pins: pins.map((pin) => ({
@@ -295,7 +329,7 @@ export function useLoupistChat({
         });
       });
     },
-    [chat, loupistId, sendMessage, setThreads],
+    [bridge, chat, loupistId, sendMessage, setThreads],
   );
 
   const commitSteers = useCallback(
@@ -455,6 +489,8 @@ export function useLoupistChat({
     prompt: string;
     files: FileUIPart[];
     replaceLastExchange: NonNullable<ChatSubmission["replaceLastExchange"]>;
+    pins?: ChatKnowledgePin[];
+    selectedArtifact?: ChatArtifactSelection;
     asOf?: string;
     deepLimitMs?: number;
   } | null> => {
@@ -496,10 +532,13 @@ export function useLoupistChat({
       }
       if (!ownsAttempt()) return null;
       const deepLimitMs = assistant.deep?.limitMs ?? assistant.turn_budget?.limitMs;
+      const retryContext = storedUser.retry_context;
       return {
         prompt: storedUser.content,
         files,
         replaceLastExchange: { user_message_id: storedUser.id, assistant_message_id: storedAssistant.id },
+        ...(retryContext?.pins ? { pins: retryContext.pins.map((pin) => ({ ...pin })) } : {}),
+        ...(retryContext?.selected_artifact ? { selectedArtifact: { ...retryContext.selected_artifact } } : {}),
         ...(storedUser.as_of ? { asOf: storedUser.as_of } : {}),
         ...(deepLimitMs ? { deepLimitMs } : {}),
       };
@@ -512,15 +551,16 @@ export function useLoupistChat({
   }, [activeThread?.id, bridge, chat, loupistId, isRunning, isStopping, messages, uiMessages]);
 
   /**
-   * Shows a thread the host just rewrote (an edit fork or another version,
-   * X18): the SDK's live messages and the thread list both take its messages.
+   * Shows the version the host switched to. Both the SDK and the thread list
+   * take its messages.
    */
   const replaceThread = useCallback((thread: ChatThread) => {
+    pendingEditVersions.delete(chat);
     setMessages((current) => fromStoreKeepingAnswers(current, thread.messages));
     setThreads((current) => current.map((candidate) => candidate.id === thread.id
-      ? { ...candidate, messages: thread.messages, versions: thread.versions ?? [], updated_at: thread.updated_at }
+      ? { ...candidate, messages: thread.messages, versions: thread.versions ?? [], recovery_version_id: thread.recovery_version_id, updated_at: thread.updated_at }
       : candidate));
-  }, [setMessages, setThreads]);
+  }, [chat, setMessages, setThreads]);
 
   return {
     replaceThread,

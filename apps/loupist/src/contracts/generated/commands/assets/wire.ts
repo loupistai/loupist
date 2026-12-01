@@ -96,6 +96,21 @@ export type AssetStoredPrice = {
   dataset: DatasetRef,
 };
 
+export type AssetUnfollowIssue =
+  | "not_followed"
+  | "task_changed"
+  | "not_track_daily"
+  | "pause_failed"
+  | "unfollow_failed";
+
+export type AssetUnfollowOutcome = {
+  unfollowed: boolean,
+  taskPaused: boolean,
+  issue?: AssetUnfollowIssue,
+};
+
+export type AssetUnfollowRequest = { loupistId: string, assetId: string, pause?: TrackDailyPause };
+
 export type AssetsListRequest = { loupistId: string };
 
 /**
@@ -164,3 +179,5 @@ export type ThinAssetPageView = {
   /** Changes about this asset since its latest move. Omitted under an as-of date. */
   sinceRead?: SinceReadBlock,
 };
+
+export type TrackDailyPause = { taskId: string, expectedRevision: number };

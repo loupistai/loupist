@@ -71,15 +71,18 @@
     "addToThisMessage": "메시지에 추가",
     "manageSkillsTools": "스킬 및 도구 관리",
     "memory": "기억",
-    "sendNext": "다음에 보내기",
-    "guideThisResponse": "지침 추가",
+    "sendNext": "다음에 전송",
+    "guideThisResponse": "스티어링",
+    "steerShort": "스티어링",
+    "queueShort": "다음에 전송",
+    "queueOnlyWithContext": "첨부·참조가 있어 다음 답변으로 예약됩니다",
     "stopResponse": "응답 중지",
     "send": "보내기",
     "messageLoupist": "Loupist에게 메시지",
     "askLoupistToAddContextForCommands": "{{loupistName}}에게 메시지",
     "askYourLoupist": "Loupist에게 메시지",
     "manageSkillsAndConnections": "스킬 및 연결 관리",
-    "useSendNextToIncludeAttachedFilesOrReferences": "첨부 파일이나 참고 자료를 다음 응답에 포함하려면 다음에 보내기를 사용하십시오.",
+    "useSendNextToIncludeAttachedFilesOrReferences": "첨부 파일이나 참고 자료를 다음 응답에 포함하려면 다음에 전송을 사용하십시오.",
     "theSelectedModelDoesNotAcceptImages": "선택한 모델은 이미지를 지원하지 않습니다.",
     "selectedWork": "선택한 작업",
     "addedToThisMessage": "메시지에 추가됨",
@@ -87,13 +90,13 @@
     "connectAModelProvider": "AI 계정 연결",
     "chooseAThinkingLevel": "추론 수준 선택",
     "chooseAModel": "모델 선택",
-    "sendNextWaitsForThisReplyGuideThisResponse": "다음에 보내기는 현재 답변이 끝날 때까지 기다립니다. 지침 추가는 지금 지침을 전달합니다.",
-    "sendNextDetail": "이 답변 다음에 보냅니다",
-    "guideThisResponseDetail": "진행 중인 답변에 지침을 넣습니다",
-    "runHelp": "{{send}}: 이 답변 다음에 보냅니다. {{guide}}: 진행 중인 답변에 지침을 넣습니다. {{newline}}: 줄을 바꿉니다.",
-    "guidancePending": "이 답변에 전달하는 중: “{{text}}”",
-    "guidanceAdmitted": "이 답변에 지침 반영 중: “{{text}}”",
-    "content": "진행 중인 응답에 지침 추가",
+    "sendNextWaitsForThisReplyGuideThisResponse": "스티어링은 진행 중인 답변에 바로 반영됩니다. 다음에 전송은 이 답변이 끝난 뒤 전송합니다.",
+    "sendNextDetail": "이 답변이 끝난 뒤 전송합니다",
+    "guideThisResponseDetail": "진행 중인 답변에 바로 반영합니다",
+    "runHelp": "{{send}}: 진행 중인 답변을 스티어링합니다. {{guide}}: 이 답변이 끝난 뒤 전송합니다. {{newline}}: 줄을 바꿉니다.",
+    "guidancePending": "스티어링 전달 중: {{text}}",
+    "guidanceAdmitted": "스티어링 반영됨: {{text}}",
+    "content": "진행 중인 응답 스티어링",
     "shortcutMove": "이동",
     "shortcutSelect": "선택",
     "shortcutClose": "닫기",
@@ -127,11 +130,13 @@
       "mapEmpty": "월드가 비어 있습니다",
       "mapClosed": "먼저 패널에서 월드를 여십시오",
       "mapFailed": "월드를 캡처하지 못했습니다. 다시 시도하십시오.",
-      "fromEvidence": "근거에서 추가",
+      "fromEvidence": "출처에서 추가",
       "mapStats_other": "월드에 {{formattedCount}}개"
     },
     "asofDetail": "그날 알 수 있었던 정보만으로 답합니다.",
-    "attachmentTooLarge": "파일은 하나에 25 MB까지 보낼 수 있습니다. 큰 파일을 빼고 다시 보내십시오."
+    "attachmentTooLarge": "파일은 하나에 25 MB까지 보낼 수 있습니다. 큰 파일을 빼고 다시 보내십시오.",
+    "draftSaveFailed": "초안을 저장하지 못했습니다. 창을 닫지 말고 다시 시도하십시오.",
+    "draftTooLarge": "초안 크기가 저장 한도를 넘었습니다. 내용을 줄이거나 큰 참고 항목을 빼십시오."
   },
   "chatConversation": {
     "conversation": "대화",
@@ -224,6 +229,8 @@
     "saveQueuedMessage": "대기 중인 메시지 저장",
     "cancelEdit": "편집 취소",
     "sendQueuedMessageNow": "대기 중인 메시지 지금 보내기",
+    "steerQueuedMessage": "진행 중인 답변 스티어링",
+    "steerBlockedContext": "첨부·참조·딥 리서치는 다음 답변으로 전송됩니다",
     "sendNextNow": "다음 메시지 보내기",
     "waitsUntilTheCurrentResponseFinishes": "현재 응답이 끝날 때까지 대기",
     "waitsUntilOnline": "다시 연결될 때까지 대기",
@@ -264,8 +271,9 @@
     "notDone": "하지 않음",
     "planDone": "완료",
     "planPending": "시작 전",
-    "guiding": "지침: “{{text}}” · 이 단계 뒤에 반영됩니다",
-    "guided": "보낸 지침: “{{text}}”"
+    "steeringBadge": "스티어링",
+    "steeredBadge": "스티어링됨",
+    "guidingHint": "이 단계 뒤에 반영됩니다"
   },
   "chatToolResult": {
     "toolResult": "도구 결과",
@@ -322,9 +330,9 @@
   },
   "memorySaving": {
     "label": "메모리에 저장 중",
-    "inProgress": "메모리에 저장 중…",
-    "waitingForChat": "메모리에 저장 중 · ‘{{title}}’ 대화가 끝나기를 기다리는 중",
-    "waitingForOthers": "메모리에 저장 중 · 이 Loupist의 다른 대화가 끝나기를 기다리는 중",
+    "inProgress": "내용 정리 중…",
+    "waitingForChat": "저장 중 · ‘{{title}}’ 대화가 끝나기를 기다리는 중",
+    "waitingForOthers": "저장 중 · 이 Loupist의 다른 대화가 끝나기를 기다리는 중",
     "skip": "저장 건너뛰기",
     "skipDetail": "답변은 그대로 두고 메모리 저장만 건너뜁니다.",
     "skipFailed": "저장을 건너뛰지 못했습니다. 다시 시도하십시오.",
@@ -344,13 +352,13 @@
       "lens_page": "렌즈 페이지",
       "principle": "원칙",
       "method": "분석 방법",
-      "world_vocabulary": "월드 용어",
+      "world_vocabulary": "추적 용어",
       "thesis": "투자 논리",
       "price_read": "시세 조회",
-      "bot_memory": "봇 기억",
+      "bot_memory": "기억해 둔 요청",
       "watchlist": "관심 자산",
       "research_focus": "리서치 초점",
-      "research_handoff": "리서치 인계"
+      "research_handoff": "대화 요약"
     },
     "skipped": {
       "user": "메모리에 저장하지 않음: 저장을 건너뛰었습니다.",
@@ -397,7 +405,11 @@
     "learned_other": "새로 배운 것 {{formattedCount}}개",
     "ideas_other": "아이디어 {{formattedCount}}개",
     "usedPages_other": "페이지 {{formattedCount}}개 사용",
-    "readPrinciples_other": "내 원칙 {{formattedCount}}개 참고"
+    "readPrinciples_other": "내 원칙 {{formattedCount}}개 참고",
+    "summaryLearnedWorld": "기억 · 배운 내용 {{learned}} · 월드 +{{world}}",
+    "summaryLearned_other": "기억 · 배운 내용 {{formattedCount}}개",
+    "summaryWorld_other": "기억 · 월드 +{{formattedCount}}",
+    "summaryUsed_other": "기억 · {{formattedCount}}개 참고"
   },
   "messageSchedules": {
     "notTurnedOn": "켜지 않음",
@@ -427,6 +439,7 @@
     "learningProgram": {
       "kicker": "학습 프로그램",
       "kickerPreset": "학습 프로그램 · {{preset}}",
+      "details": "세부 설정",
       "what": "학습 내용",
       "when": "켜면 첫 실행이 시작됩니다",
       "on": "켜짐 · 첫 실행을 시작했습니다",
@@ -445,17 +458,17 @@
     "sourceSavedCouldNotRefreshWorldStatus": "자료 저장됨 · 월드 상태를 새로고침하지 못했습니다",
     "sourceSavedCheckWorldForProcessingDetails": "자료 저장됨 · 월드에서 처리 내용을 확인하십시오",
     "refreshStatus": "상태 새로고침",
-    "queued": "월드: 대기 중",
-    "running": "월드: 관계 연결 중",
-    "completed": "월드: 관계 업데이트 완료",
-    "paused": "월드: 구성 일시정지",
-    "paused_budget": "월드: 이 자료의 구성 일시정지 (요청 한도 도달)",
+    "queued": "월드 반영 대기 중",
+    "running": "월드에 정리하는 중…",
+    "completed": "월드에 반영됨",
+    "paused": "월드 읽기가 일시정지되어 있습니다",
+    "paused_budget": "이 자료의 요청 한도에 도달해 멈췄습니다",
     "failed_before_mutation": "월드: 구성 실패",
-    "reconcile_required": "월드: 결과 불확실 — 월드에서 확인하십시오",
-    "interrupted": "자료 저장됨 · 월드 구성이 중단되었습니다",
-    "timed_out": "자료 저장됨 · 월드 구성 시간이 초과되었습니다",
-    "usage_uncertain": "자료 저장됨 · 모델 사용량을 확인할 수 없어 월드 구성이 중단되었습니다",
-    "reconciled_without_retry": "자료 저장됨 · 월드 구성이 완료되지 않았습니다",
+    "reconcile_required": "설정에서 월드 복구가 필요합니다",
+    "interrupted": "자료 저장됨 · 월드 읽기가 중단되었습니다",
+    "timed_out": "자료 저장됨 · 월드 읽기 시간이 초과되었습니다",
+    "usage_uncertain": "자료 저장됨 · 사용량 확인 전에 읽기가 중단되었습니다",
+    "reconciled_without_retry": "자료 저장됨 · 월드 읽기를 마치지 못했습니다",
     "cancelled_before_start": "월드: 구성 취소됨",
     "no_text": "자료 저장됨 · 월드에 반영할 수 있는 텍스트가 없습니다",
     "price_data": "자료 저장됨 · 가격 데이터, 월드에 추가하지 않음",
@@ -653,7 +666,10 @@
     "columnLabel": "{{value1}}열",
     "previewLimit": "최대 {{value1}}행, {{value2}}열까지 표시합니다. ",
     "dataPreviewLabel": "{{value1}} 데이터 미리보기",
-    "askAboutThis": "이 내용 질문하기"
+    "askAboutThis": "이 내용 질문하기",
+    "openContainingFolder": "포함된 폴더 열기",
+    "moreActions": "파일 작업",
+    "copy": "복사"
   },
   "workspaceKnowledgeReader": {
     "couldNotOpenThisSavedReference": "저장된 참고 자료를 열지 못했습니다. 다시 시도하십시오.",
@@ -676,7 +692,8 @@
     "document": "문서",
     "closeTab": "{{title}} 탭 닫기",
     "newContent": "{{tab}}에 새 항목",
-    "table": "표"
+    "table": "표",
+    "browseFolder": "작업 폴더 탐색"
   },
   "delimitedPreview": {
     "aFieldContainsAnUnexpectedQuoteOrTextAfter": "필드에 예상하지 못한 따옴표가 있거나 닫는 따옴표 뒤에 텍스트가 있습니다. 원문을 열어 확인하십시오.",
@@ -1077,9 +1094,10 @@
     "other": "직접 답하기",
     "placeholder": "답변 입력",
     "send": "보내기",
-    "answered": "답변함 · {{answer}}",
-    "unanswered": "답변 없음 · ‘{{option}}’(으)로 계속했습니다",
-    "unansweredAssumed": "답변 없음 · Loupist가 스스로 정해 계속했습니다",
+    "answeredLabel": "답변함",
+    "unansweredLabel": "답변 없음",
+    "unansweredContinued": "‘{{option}}’(으)로 계속했습니다",
+    "unansweredAssumedDetail": "Loupist가 스스로 정해 계속했습니다",
     "error": "이 질문은 이미 끝났습니다."
   },
   "journal": {
@@ -1525,23 +1543,7 @@
     "unmatchedFigures_other": "일치하지 않은 수치 {{count}}개",
     "failureStreak_other": "{{count}}번 연속으로 확인하지 못했습니다",
     "askAboutResult": "이 결과에 대해 묻기",
-    "moreResultActions": "추가 작업",
-    "notifyNow": "바로 알림 받기",
-    "notifyQuietly": "알림 모아 받기",
-    "notUseful": "도움이 되지 않음",
     "awayResults_other": "자리를 비운 사이 도착한 결과 {{count}}개",
-    "feedbackLabels": {
-      "tooMinor": "중요하지 않음",
-      "knew": "이미 알던 내용",
-      "wrong": "틀린 내용",
-      "stop": "지켜보기 중지"
-    },
-    "resultFeedback": {
-      "tooMinor": "{{title}}의 결과는 중요하지 않았습니다.",
-      "knew": "{{title}}의 결과는 이미 알고 있었습니다.",
-      "wrong": "{{title}}의 결과에 오류가 있습니다.",
-      "stop": "{{title}} 지켜보기를 중지하겠습니다."
-    },
     "scheduleOrigin": "예약 · {{title}} · {{time}}",
     "open": "열기",
     "couldNotFinish": "이번 실행을 끝내지 못했습니다.",
@@ -1577,6 +1579,17 @@
       "origin_unavailable": "이 조사를 요청한 메시지를 더 이상 찾을 수 없습니다. 실행하려면 다시 요청하십시오.",
       "invalid_authority": "주어진 권한으로는 시작할 수 없었습니다. 실행하려면 다시 요청하십시오.",
       "interrupted": "세션이 끝나기 전에 앱이 종료되었습니다."
+    },
+    "trigger": {
+      "running": "원인을 확인하는 중…",
+      "reason": {
+        "daily_cap": "일일 설명 한도에 도달했습니다",
+        "check_stopped": "설명 실행 전 확인이 중단되었습니다",
+        "empty_scope": "이 확인에 해당하는 팔로우 종목이 없습니다",
+        "start_failed": "설명 실행을 시작하지 못했습니다",
+        "unfinished": "설명 실행이 끝나지 않았습니다",
+        "quiet": "상세 설명 없이 조용히 기록했습니다"
+      }
     }
   },
   "chatExport": {
@@ -1852,7 +1865,7 @@
     "showAll": "모두 보기",
     "copyFormula": "계산식 복사",
     "copied": "복사됨",
-    "openEvidence": "근거에서 열기",
+    "openEvidence": "출처에서 열기",
     "published": "{{date}} 발행",
     "filedFetched": "{{provider}} · {{filed}} 공시 · {{fetched}} 조회",
     "notFound": "이 숫자가 인용한 자료에 그대로 나오지 않습니다. 자료를 확인하십시오.",
@@ -2458,7 +2471,7 @@
     }
   },
   "bot": {
-    "openActivity": "활동 보기",
+    "openActivity": "대화 세부 정보",
     "activity": "활동",
     "working": "{{label}}. 활동 보기",
     "seconds": "{{s}}초",
@@ -2522,14 +2535,14 @@
     "lineCrossed": "기준선 도달"
   },
   "standing": {
-    "open": "상시 지침",
-    "openHint": "봇이 기억해 두기로 한 내용",
-    "label": "상시 지침",
-    "close": "상시 지침 닫기",
-    "intro": "이 Loupist가 항상 염두에 두도록 알려 준 내용입니다. 여기에서 수정하거나 지울 수 있으며, 선호 사항은 브리핑과 예약 실행에도 자동으로 반영됩니다.",
-    "empty": "아직 저장된 상시 지침이 없습니다. 대화에서 봇에게 알려 주면 자동으로 기록됩니다.",
+    "open": "기억해 둔 요청",
+    "openHint": "봇이 기억해 두기로 한 요청과 맥락",
+    "label": "기억해 둔 요청",
+    "close": "기억해 둔 요청 닫기",
+    "intro": "봇이 기억해 두도록 알려 준 내용입니다. 언제든 수정하거나 지울 수 있으며, 선호 항목은 리서치 대화와 예약 실행에도 반영됩니다.",
+    "empty": "아직 기억해 둔 요청이 없습니다. 대화에서 봇에게 알려 주면 자동으로 기록됩니다.",
     "loading": "불러오는 중",
-    "loadError": "상시 지침을 불러오지 못했습니다.",
+    "loadError": "기억해 둔 요청을 불러오지 못했습니다.",
     "kinds": {
       "preference": "선호",
       "decision": "결정",
@@ -2543,15 +2556,7 @@
     "forget": "잊기",
     "saving": "저장 중",
     "saveError": "변경을 저장하지 못했습니다.",
-    "updated": "{{date}} 수정",
-    "usage": "작업별 사용량",
-    "usageEmpty": "최근 30일간 작업 사용량이 없습니다.",
-    "usageError": "작업 사용량을 읽지 못했습니다.",
-    "runs_one": "{{formattedCount}}회",
-    "runs_other": "{{formattedCount}}회",
-    "requests_one": "{{formattedCount}}회 요청",
-    "requests_other": "{{formattedCount}}회 요청",
-    "removedTask": "삭제된 작업"
+    "updated": "{{date}} 수정"
   },
   "python": {
     "reads": "파이썬에서 읽은 자료",
@@ -2692,5 +2697,24 @@
     },
     "bareMore_other": "세부 내용이 기록되지 않은 단계 {{formattedCount}}개 더 있음",
     "bareAll_other": "이 {{formattedCount}}개 단계는 세부 내용이 기록되지 않았습니다."
+  },
+  "triggerArgs": {
+    "thresholdPct": "기준 변동률(%)",
+    "threshold": "기준값",
+    "windowDays": "기간",
+    "lookbackDays": "조회 기간",
+    "direction": "방향",
+    "metric": "지표",
+    "field": "항목",
+    "symbol": "종목",
+    "symbols": "종목",
+    "currency": "통화",
+    "loadingAssets_other": "종목 {{formattedCount}}개 불러오는 중…",
+    "assetsUnavailable_other": "종목 {{formattedCount}}개(이름을 불러올 수 없음)",
+    "daysValue_other": "{{formattedCount}}일",
+    "fieldCount_other": "설정 {{formattedCount}}개",
+    "itemCount_other": "항목 {{formattedCount}}개",
+    "yes": "예",
+    "no": "아니요"
   }
 }

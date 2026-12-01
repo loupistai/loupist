@@ -89,6 +89,19 @@ export class MockScheduledTasks {
     });
     return clone({ items, nextCursor: page.length === limit ? page.at(-1)!.run_id : null });
   }
+  async inboxRunGet({ loupistId, runId }: { loupistId: string; runId: string }): Promise<InboxItem | null> {
+    if (!this.state.loupists.some(loupist => loupist.id === loupistId)) throw new Error("Loupist not found.");
+    const run = this.runs.get(runId);
+    if (!run || run.loupist_id !== loupistId || (run.quiet && run.status === "succeeded")) return null;
+    const undo = recordedMessageUndo(this.state, run.message_id);
+    return clone({
+      briefingContext: run.briefing_context, error: run.error, runId: run.run_id, taskId: run.task_id,
+      kind: run.kind, title: run.task_title, status: run.status, summary: run.summary,
+      startedAtMs: run.started_at_ms, finishedAtMs: run.finished_at_ms ?? null, readAtMs: run.read_at_ms,
+      threadId: run.thread_id, messageId: run.message_id, skippedTools: run.skipped_tools,
+      ...(undo ? { undo } : {}),
+    });
+  }
   async inboxMarkRead({ loupistId, runIds }: { loupistId: string; runIds: string[] }) {
     if (runIds.length > 100 || runIds.some(id => this.runs.get(id)?.loupist_id !== loupistId)) throw new Error("Inbox item not found.");
     for (const id of runIds) { const run = this.runs.get(id)!; if (run.status !== "running") run.read_at_ms ??= Date.now(); }

@@ -15,7 +15,7 @@ use crate::{
 };
 use chrono::Datelike;
 
-use super::learning_handoff::LEARNING_HANDOFF_PREFIX;
+use crate::scheduled_tasks::{questions, types::LEARNING_HANDOFF_PREFIX};
 
 pub(in crate::commands) struct TriggerReviewRun {
     pub test: crate::scheduled_tasks::types::TriggerDryRun,
@@ -390,26 +390,11 @@ fn refuse_saved_task_kind(kind: Option<&str>) -> Result<(), BrokerError> {
     }
 }
 
-/// A forwarded learning request leaves Bot's queue when Bot saves the program
-/// for it, declines it, or it is as old as an unanswered Bot card.
-fn expire_learning_handoffs(state: &AppState, loupist: &str) -> Result<(), BrokerError> {
-    let now = crate::commands::now_ms();
-    for question in crate::scheduled_tasks::questions::pending(state, loupist).map_err(error)? {
-        if question
-            .receipt
-            .task_id
-            .starts_with(LEARNING_HANDOFF_PREFIX)
-            && now.saturating_sub(question.created_at_ms) >= crate::chat::cards::CARD_TTL_MS
-        {
-            crate::scheduled_tasks::questions::resolve(state, loupist, &question.receipt.task_id)
-                .map_err(error)?;
-        }
-    }
-    Ok(())
-}
-
 /// How Bot answers one pending question in `schedule_list`.
-fn pending_question(question: crate::scheduled_tasks::questions::BotQuestion) -> Value {
+pub(super) fn pending_question(question: crate::scheduled_tasks::questions::BotQuestion) -> Value {
+    if let Some(record) = &question.learning_question {
+        return crate::scheduled_tasks::questions::learning_model_context(record);
+    }
     let mut entry = json!({"handoff_id":question.receipt.task_id,"title":question.receipt.title,"prompt":question.prompt,"question":question.receipt.question});
     if question
         .receipt
@@ -606,7 +591,6 @@ impl AppToolExecutor {
         }
         let state = &self.state;
         let loupist = &self.loupist_id;
-        expire_learning_handoffs(state, loupist)?;
         let (task, action) = match method {
             ToolMethod::ScheduleBriefing => {
                 if !policy.use_memory || !policy.propose_memory_updates {
@@ -728,6 +712,8 @@ impl AppToolExecutor {
                         return Err(BrokerError::invalid("question", "Provide the missing-detail question and a short self-contained request only"));
                     }
                     let receipt = crate::scheduled_tasks::types::QuestionReceipt {
+                        question_kind: None,
+                        resolution: None,
                         task_id: id,
                         title: request.title,
                         question,
@@ -739,6 +725,7 @@ impl AppToolExecutor {
                         state,
                         loupist,
                         questions::BotQuestion {
+                            learning_question: None,
                             receipt,
                             prompt,
                             model_profile_id: context.model_profile_id.clone(),
@@ -1077,7 +1064,13 @@ impl AppToolExecutor {
             ToolMethod::ScheduleDelete => {
                 let request: RevisionRequest = decode(params)?;
                 if request.task_id.starts_with(LEARNING_HANDOFF_PREFIX) {
-                    crate::scheduled_tasks::questions::resolve(state, loupist, &request.task_id)
+                    if !is_bot || request.expected_revision != 1 {
+                        return Err(BrokerError::invalid(
+                            "task_id",
+                            "Use a pending learning handoff from Bot and expected_revision 1.",
+                        ));
+                    }
+                    crate::scheduled_tasks::questions::decline(state, loupist, &request.task_id)
                         .map_err(error)?;
                     return Ok(
                         json!({"declined": true, "handoff_id": request.task_id, "saved": false,
@@ -1259,7 +1252,36 @@ impl AppToolExecutor {
             update_memory: true,
             status: TaskStatus::Paused,
         };
+        let learning_handoff_id = if request.request_key.starts_with(LEARNING_HANDOFF_PREFIX) {
+            let resolution =
+                questions::resolutions(&self.state, &self.loupist_id, &[&request.request_key])
+                    .map_err(error)?
+                    .remove(&request.request_key)
+                    .filter(|resolution| {
+                        matches!(
+                            resolution.outcome,
+                            crate::scheduled_tasks::types::HandoffOutcome::Pending
+                                | crate::scheduled_tasks::types::HandoffOutcome::Proposed
+                        )
+                    })
+                    .ok_or_else(|| {
+                        BrokerError::invalid(
+                            "request_key",
+                            "Use a pending learning handoff from Bot.",
+                        )
+                    })?;
+            if resolution.task_id.as_deref().is_some_and(|task| task != id) {
+                return Err(BrokerError::invalid(
+                    "request_key",
+                    "This learning handoff already has a proposal.",
+                ));
+            }
+            Some(request.request_key.clone())
+        } else {
+            None
+        };
         let definition = TaskDefinition {
+            learning_handoff_id,
             program: Some(LearningProgram {
                 depth: request.depth,
                 scope: request.scope,
@@ -2952,9 +2974,25 @@ mod tests {
                 replay_boundary: None,
                 replay_freshness: None,
             },
-            None,
+            Some(crate::domain::TriggerDeliveryReason::DailyCap),
         )
         .unwrap();
+        let delivery = card.delivery.as_ref().unwrap();
+        let check = delivery.trigger.as_ref().unwrap();
+        assert_eq!(
+            check.state,
+            Some(crate::domain::TriggerDeliveryState::NoExplanation)
+        );
+        assert_eq!(
+            check.reason_code,
+            Some(crate::domain::TriggerDeliveryReason::DailyCap)
+        );
+        assert_eq!(check.has_explanation_run, Some(false));
+        assert_eq!(check.scheduled_for_ms, Some(1));
+        assert_eq!(delivery.task_id, task.id);
+        assert_eq!(delivery.schedule.as_ref(), Some(&task.schedule));
+        assert_eq!(check.reading, reading);
+        assert!(card.content.is_empty() && check.reason.is_none());
         let store = &executor.state.store;
         let before = store.get_chat(&policy.session_id).unwrap().unwrap();
         let mut after = before.clone();
@@ -4123,73 +4161,30 @@ mod tests {
         (executor, policy)
     }
 
-    #[tokio::test]
-    async fn learning_program_save_round_trips_catalog_and_other_connection_references() {
-        use crate::custom_connections::{
-            config::{ParsedConnection, TransportConfig},
-            service as custom,
-        };
-
-        let temp = tempfile::tempdir().unwrap();
-        let (executor, policy) = learning_bot(&temp);
+    async fn assert_connection_scopes_round_trip(
+        temp: &tempfile::TempDir,
+        executor: AppToolExecutor,
+        policy: &ToolPolicy,
+        scopes: &[Value],
+    ) {
         let owner = &policy.loupist_id;
-        let bundled = crate::marketplace::bundled_catalog().unwrap();
-        assert!(!bundled.entries.is_empty());
-        let custom = custom::for_state(&executor.state)
-            .unwrap()
-            .add(ParsedConnection {
-                name: "Pending fixture".into(),
-                transport: TransportConfig::Http {
-                    url: "http://127.0.0.1:1/mcp".into(),
-                },
-                secrets: Default::default(),
-            })
-            .unwrap();
-        assert!(custom.pending);
-        let configured = custom::records_for_state(&executor.state).unwrap();
-        assert!(configured.iter().any(|record| record.id == custom.id));
-        let ids: BTreeSet<_> = bundled
-            .entries
-            .iter()
-            .map(|entry| entry.id.clone())
-            .chain(configured.into_iter().map(|record| record.id))
-            .chain([
-                "vendor.feed".into(),
-                "custom.v2_data".into(),
-                "custom-0123456789abcdef0123456789abcdef".into(),
-                "vendor-feed-v2".into(),
-                "Legacy_Underscore".into(),
-                "A".repeat(256),
-            ])
-            .collect();
-
-        let mut scopes: Vec<_> = ids.iter().map(|id| json!([id])).collect();
-        scopes.extend([
-            json!(["vendor.feed", &custom.id]),
-            json!([]),
-            json!("all_enabled"),
-        ]);
         let mut expected = BTreeMap::new();
-        for (index, connections) in scopes.into_iter().enumerate() {
+        for (index, connections) in scopes.iter().enumerate() {
             let mut request = learning_program(true);
             request["request_key"] = json!(format!("scope-{index}"));
             request["scope"] = json!({"connections":connections,"web":false});
             let saved = executor
-                .execute(&policy, ToolMethod::LearningProgramSave, request.clone())
+                .execute(policy, ToolMethod::LearningProgramSave, request.clone())
                 .await
                 .unwrap_or_else(|error| panic!("connections {connections}: {error}"));
             let task_id = saved["task_id"].as_str().unwrap();
             let read = executor
-                .execute(
-                    &policy,
-                    ToolMethod::ScheduleRead,
-                    json!({"task_id":task_id}),
-                )
+                .execute(policy, ToolMethod::ScheduleRead, json!({"task_id":task_id}))
                 .await
                 .unwrap();
             assert_eq!(read["receipt"]["program"]["scope"], request["scope"]);
             let retry = executor
-                .execute(&policy, ToolMethod::LearningProgramSave, request.clone())
+                .execute(policy, ToolMethod::LearningProgramSave, request.clone())
                 .await
                 .unwrap();
             assert_eq!(retry["task_id"], task_id);
@@ -4201,7 +4196,8 @@ mod tests {
         executor.state.close_for_restart_test();
         let reopened = AppState::for_persistent_test(temp.path().join("app"));
         let listed = service::list(&reopened, owner).unwrap();
-        assert_eq!(listed.len(), expected.len(), "connections tested: {ids:?}");
+        assert_eq!(listed.len(), expected.len(), "scopes tested: {scopes:?}");
+        let mut restored = Vec::new();
         for item in listed {
             let task = reopened
                 .store
@@ -4211,12 +4207,88 @@ mod tests {
             assert_eq!(task.loupist_id, *owner);
             assert_eq!(task.status, TaskStatus::Paused);
             assert!(task.awaiting_confirmation);
-            assert_eq!(json!(task.program.unwrap().scope), expected[&task.id]);
+            let scope = json!(task.program.unwrap().scope);
+            assert_eq!(scope, expected[&task.id]);
+            restored.push(scope["connections"].clone());
+        }
+        for scope in scopes {
+            assert!(
+                restored.contains(scope),
+                "Missing saved connections {scope}; restored {restored:?}"
+            );
         }
     }
 
     #[tokio::test]
-    async fn learning_program_save_refuses_invalid_fields_and_accepts_a_corrected_retry() {
+    async fn harness_contract_every_catalog_connection_round_trips() {
+        let catalog = crate::marketplace::bundled_catalog().unwrap();
+        let ids = catalog
+            .entries
+            .iter()
+            .map(|entry| entry.id.as_str())
+            .collect::<BTreeSet<_>>();
+        assert!(!ids.is_empty(), "The bundled inventory fixture must load");
+        assert_eq!(
+            ids.len(),
+            catalog.entries.len(),
+            "Duplicate bundled connector ID"
+        );
+        let scopes = ids.into_iter().map(|id| json!([id])).collect::<Vec<_>>();
+        // Keep each owner below the task quota as the catalog grows.
+        for batch in scopes.chunks(32) {
+            let temp = tempfile::tempdir().unwrap();
+            let (executor, policy) = learning_bot(&temp);
+            assert_connection_scopes_round_trip(&temp, executor, &policy, batch).await;
+        }
+    }
+
+    #[tokio::test]
+    async fn harness_contract_custom_and_synthetic_connection_references_round_trip() {
+        use crate::custom_connections::{
+            config::{ParsedConnection, TransportConfig},
+            service as custom,
+        };
+
+        let temp = tempfile::tempdir().unwrap();
+        let (executor, policy) = learning_bot(&temp);
+        let optional = custom::for_state(&executor.state)
+            .unwrap()
+            .add(ParsedConnection {
+                name: "Pending fixture".into(),
+                transport: TransportConfig::Http {
+                    url: "http://127.0.0.1:1/mcp".into(),
+                },
+                secrets: Default::default(),
+            })
+            .unwrap();
+        assert!(optional.pending);
+        let configured = custom::records_for_state(&executor.state).unwrap();
+        assert_eq!(
+            configured
+                .iter()
+                .map(|record| record.id.as_str())
+                .collect::<Vec<_>>(),
+            [optional.id.as_str()]
+        );
+        let mut scopes = configured
+            .iter()
+            .map(|record| json!([record.id]))
+            .collect::<Vec<_>>();
+        scopes.extend([
+            json!(["vendor.feed"]),
+            json!(["custom.v2_data"]),
+            json!(["vendor-feed-v2"]),
+            json!(["Legacy_Underscore"]),
+            json!(["A".repeat(256)]),
+            json!(["vendor.feed", optional.id]),
+            json!([]),
+            json!("all_enabled"),
+        ]);
+        assert_connection_scopes_round_trip(&temp, executor, &policy, &scopes).await;
+    }
+
+    #[tokio::test]
+    async fn harness_contract_invalid_learning_save_accepts_a_corrected_retry() {
         let temp = tempfile::tempdir().unwrap();
         let (executor, policy) = learning_bot(&temp);
         let mut request = learning_program(true);
@@ -4290,14 +4362,13 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn learning_program_keeps_unavailable_references_without_granting_run_access() {
+    async fn harness_contract_revocation_and_removal_keep_saved_references_without_grants() {
         use crate::{
             custom_connections::{
                 config::{ParsedConnection, TransportConfig},
                 fixture::{Response, Server},
                 service as custom,
             },
-            finance_data::openfigi::SOURCE_ID as ASSET_LOOKUP,
             scheduled_tasks::program_edit::{self, ProgramPatch},
         };
 
@@ -4314,28 +4385,34 @@ mod tests {
             }
         }).await;
         let manager = custom::for_state(&executor.state).unwrap();
-        let custom_id = manager
-            .add(ParsedConnection {
-                name: "Fixture service".into(),
-                transport: TransportConfig::Http {
-                    url: format!("{}/mcp", server.url),
-                },
-                secrets: Default::default(),
-            })
-            .unwrap()
-            .id;
-        let confirmed = manager
-            .for_connection(&custom_id)
-            .unwrap()
-            .confirm_for_loupist(&custom_id, Some(owner))
-            .await
-            .unwrap();
-        assert!(
-            !confirmed.pending && confirmed.enabled,
-            "{:#?}",
-            confirmed.last_error
-        );
-
+        let mut registered = Vec::new();
+        for name in ["Selected fixture", "Remaining fixture"] {
+            let id = manager
+                .add(ParsedConnection {
+                    name: name.into(),
+                    transport: TransportConfig::Http {
+                        url: format!("{}/mcp", server.url),
+                    },
+                    secrets: Default::default(),
+                })
+                .unwrap()
+                .id;
+            let confirmed = manager
+                .for_connection(&id)
+                .unwrap()
+                .confirm_for_loupist(&id, Some(owner))
+                .await
+                .unwrap();
+            assert!(
+                !confirmed.pending && confirmed.enabled,
+                "{:#?}",
+                confirmed.last_error
+            );
+            registered.push(id);
+        }
+        let [custom_id, remaining] = registered.as_slice() else {
+            unreachable!()
+        };
         // A profile may still hold a binding for an entry from an older catalog.
         let retired = "fixture.retired-connector";
         executor
@@ -4351,7 +4428,7 @@ mod tests {
             })
             .unwrap();
         let mut request = learning_program(true);
-        let scope = json!({"connections":[&custom_id, retired, ASSET_LOOKUP],"web":false});
+        let scope = json!({"connections":[custom_id, retired, remaining.as_str()],"web":false});
         request["scope"] = scope.clone();
         let saved = executor
             .execute(&policy, ToolMethod::LearningProgramSave, request)
@@ -4366,21 +4443,32 @@ mod tests {
             authority.restrict_to_learning_scope(task.program.as_ref().unwrap());
             authority.capability_ids
         };
+        let granted = capture(&executor.state, &read);
         assert_eq!(
-            capture(&executor.state, &read),
-            [custom_id.as_str(), ASSET_LOOKUP]
+            granted.iter().map(String::as_str).collect::<BTreeSet<_>>(),
+            BTreeSet::from([custom_id.as_str(), remaining.as_str()])
         );
+        let run = AppToolExecutor::for_host(&executor.state, owner, granted.into_iter().collect());
+        run.mcp_connect(json!({"server_id":custom_id}))
+            .await
+            .unwrap();
+        drop(run);
 
-        let mut connection = manager.for_connection(&custom_id).unwrap();
-        connection.set_enabled(&custom_id, owner, false).unwrap();
-        assert_eq!(capture(&executor.state, &read), [ASSET_LOOKUP]);
-        connection.remove(&custom_id).await.unwrap();
+        let mut connection = manager.for_connection(custom_id).unwrap();
+        connection.set_enabled(custom_id, owner, false).unwrap();
+        assert_eq!(capture(&executor.state, &read), [remaining.as_str()]);
+        connection.remove(custom_id).await.unwrap();
         drop(connection);
-        manager.forget(&custom_id);
+        manager.forget(custom_id);
         drop(manager);
-        assert!(custom::records_for_state(&executor.state)
-            .unwrap()
-            .is_empty());
+        let installed = custom::records_for_state(&executor.state).unwrap();
+        assert_eq!(
+            installed
+                .iter()
+                .map(|record| record.id.as_str())
+                .collect::<Vec<_>>(),
+            [remaining.as_str()]
+        );
         executor.state.close_for_restart_test();
 
         let reopened = AppState::for_persistent_test(temp.path().join("app"));
@@ -4410,7 +4498,7 @@ mod tests {
             .unwrap()
             .unwrap();
         assert_eq!(json!(claim.task.program.as_ref().unwrap().scope), scope);
-        assert_eq!(capture(&reopened, &claim.task), [ASSET_LOOKUP]);
+        assert_eq!(capture(&reopened, &claim.task), [remaining.as_str()]);
 
         let select = |ids| ProgramPatch {
             sources: Some(LearningScope {
@@ -4455,7 +4543,7 @@ mod tests {
             owner,
             &task.id,
             cleared.revision,
-            select(vec![custom_id, retired.into()]),
+            select(vec![custom_id.clone(), retired.into()]),
         )
         .unwrap_err();
         assert_eq!(refused.code, "invalid_request");
@@ -4545,7 +4633,10 @@ mod tests {
             &executor.state,
             "loupist-a",
             questions::BotQuestion {
+                learning_question: None,
                 receipt: QuestionReceipt {
+                    question_kind: None,
+                    resolution: None,
                     task_id: id.into(),
                     title: "Learning program request".into(),
                     question: "Shall I draft a learning program for this?".into(),
@@ -4572,7 +4663,6 @@ mod tests {
 
     #[tokio::test]
     async fn a_learning_handoff_leaves_bots_queue_when_saved_declined_or_expired() {
-        use super::learning_handoff::LEARNING_HANDOFF_PREFIX;
         let temp = tempfile::tempdir().unwrap();
         let (mut executor, mut policy) = fixture(&temp, true, "home-loupist-a");
         policy.use_memory = true;
@@ -4594,7 +4684,18 @@ mod tests {
         for id in [&saved, &declined, &fresh] {
             queue_learning_handoff(&executor, id, now);
         }
-        queue_learning_handoff(&executor, &old, now - crate::chat::cards::CARD_TTL_MS - 1);
+        queue_learning_handoff(&executor, &old, now);
+        executor
+            .state
+            .store
+            .lock()
+            .unwrap()
+            .execute(
+                "UPDATE bot_schedule_questions SET body=json_set(body, '$.created_at_ms', ?3)
+             WHERE loupist_id=?1 AND id=?2",
+                rusqlite::params!["loupist-a", old, now - crate::chat::cards::CARD_TTL_MS - 1],
+            )
+            .unwrap();
 
         let listed = executor
             .execute(&policy, ToolMethod::ScheduleList, json!({}))
@@ -4612,6 +4713,28 @@ mod tests {
             [saved.clone(), declined.clone(), fresh.clone()]
         );
 
+        let resolution = |id: &str| {
+            questions::resolutions(&executor.state, "loupist-a", &[id])
+                .unwrap()
+                .remove(id)
+                .unwrap()
+        };
+        use crate::scheduled_tasks::types::HandoffOutcome;
+        let pending = resolution(&saved);
+        assert_eq!(pending.outcome, HandoffOutcome::Pending);
+        assert_eq!(
+            pending.expires_at_ms,
+            Some(now + crate::chat::cards::CARD_TTL_MS)
+        );
+        assert_eq!(resolution(&old).outcome, HandoffOutcome::Expired);
+        assert_eq!(
+            resolution("bot-learning-legacy-missing").outcome,
+            HandoffOutcome::Unknown
+        );
+        let leftover =
+            serde_json::to_string(&questions::pending(&executor.state, "loupist-a").unwrap()[0])
+                .unwrap();
+
         let mut program = learning_program(true);
         program["request_key"] = json!(saved);
         for _ in 0..2 {
@@ -4626,6 +4749,65 @@ mod tests {
             1
         );
 
+        let proposed = resolution(&saved);
+        assert_eq!(proposed.outcome, HandoffOutcome::Proposed);
+        assert_eq!(proposed.post_id, saved);
+        let task_id = proposed.task_id.unwrap();
+        let legacy = serde_json::from_value(serde_json::json!({
+            "task_id": saved, "title": "Follow-up", "question": "What should Bot learn?"
+        }))
+        .unwrap();
+        let mut session = crate::test_fixtures::chat_session("research", "loupist-a");
+        let mut reply = crate::test_fixtures::chat_message(
+            "reply",
+            crate::domain::ChatRole::Assistant,
+            "Forwarded the request.",
+        );
+        reply
+            .schedule_receipts
+            .push(ScheduleReceipt::Question(legacy));
+        session.messages.push(reply);
+        let dto = crate::commands::types::chat_dto_with_memory(&executor.state, &session).unwrap();
+        let ScheduleReceipt::Question(question) = &dto.messages[0].schedule_receipts[0] else {
+            panic!("expected question receipt")
+        };
+        assert_eq!(
+            question.resolution.as_ref().unwrap().task_id.as_ref(),
+            Some(&task_id)
+        );
+        let task = service::get(&executor.state, "loupist-a", &task_id).unwrap();
+        assert!(task.awaiting_confirmation);
+        assert_eq!(task.status, TaskStatus::Paused);
+
+        // Simulate losing power after the owner database commits, before the
+        // catalog removes the old pending row.
+        executor
+            .state
+            .store
+            .lock()
+            .unwrap()
+            .execute(
+                "INSERT INTO bot_schedule_questions VALUES (?1,?2,?3)",
+                rusqlite::params!["loupist-a", saved, leftover],
+            )
+            .unwrap();
+        assert_eq!(resolution(&saved).outcome, HandoffOutcome::Proposed);
+        assert_eq!(queued_ids(&executor), [declined.clone(), fresh.clone()]);
+
+        let task = service::confirm(&executor.state, "loupist-a", &task_id, task.revision).unwrap();
+        assert_eq!(resolution(&saved).outcome, HandoffOutcome::Active);
+        let task = service::set_status(
+            &executor.state,
+            "loupist-a",
+            &task_id,
+            task.revision,
+            TaskStatus::Paused,
+        )
+        .unwrap();
+        assert_eq!(resolution(&saved).outcome, HandoffOutcome::Paused);
+        service::delete(&executor.state, "loupist-a", &task_id, task.revision).unwrap();
+        assert_eq!(resolution(&saved).outcome, HandoffOutcome::Deleted);
+
         for _ in 0..2 {
             let result = executor
                 .execute(
@@ -4637,10 +4819,34 @@ mod tests {
                 .unwrap();
             assert_eq!(result["declined"], true);
         }
-        assert_eq!(queued_ids(&executor), [fresh]);
+        assert_eq!(resolution(&declined).outcome, HandoffOutcome::Declined);
         assert_eq!(
-            service::list(&executor.state, "loupist-a").unwrap().len(),
-            1
+            queued_ids(&executor).as_slice(),
+            std::slice::from_ref(&fresh)
         );
+        let mut program = learning_program(true);
+        program["request_key"] = json!(fresh);
+        executor
+            .execute(&policy, ToolMethod::LearningProgramSave, program)
+            .await
+            .unwrap();
+        let id = resolution(&fresh).task_id.unwrap();
+        executor
+            .state
+            .store
+            .scheduled_proposal_set_declined("loupist-a", &id, now, true)
+            .unwrap();
+        assert_eq!(resolution(&fresh).outcome, HandoffOutcome::Declined);
+        executor
+            .state
+            .store
+            .scheduled_proposal_set_declined("loupist-a", &id, now, false)
+            .unwrap();
+        assert_eq!(resolution(&fresh).outcome, HandoffOutcome::Proposed);
+        service::discard(&executor.state, "loupist-a", &id).unwrap();
+        assert_eq!(resolution(&fresh).outcome, HandoffOutcome::Declined);
+        assert!(service::list(&executor.state, "loupist-a")
+            .unwrap()
+            .is_empty());
     }
 }

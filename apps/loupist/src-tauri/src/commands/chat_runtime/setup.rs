@@ -194,6 +194,76 @@ pub(super) fn record_saved_key_skips(
     Ok(())
 }
 
+fn history_selections(
+    state: &AppState,
+    owner: &str,
+    request: &ChatSendRequest,
+    context: &agent_harness::AgentHostContext,
+) -> Vec<crate::domain::HistoricalSelection> {
+    use crate::domain::{HistoricalSelection, HistoricalSelectionKind};
+
+    let mut selections = Vec::new();
+    if !context.explicit_skill_names.is_empty() {
+        if let Ok(catalog) = crate::commands::skills::list(
+            state,
+            &crate::scoped_config::ConfigScope::Project {
+                loupist_id: owner.into(),
+            },
+        ) {
+            for skill in catalog.skills {
+                if skill.enabled
+                    && !skill.shadowed
+                    && context.explicit_skill_names.contains(&skill.id)
+                {
+                    selections.push(HistoricalSelection {
+                        kind: if skill.source == "bundled" {
+                            HistoricalSelectionKind::BundledSkill
+                        } else {
+                            HistoricalSelectionKind::CustomSkill
+                        },
+                        id: skill.id,
+                        name: skill.name,
+                    });
+                }
+            }
+        }
+    }
+
+    let catalog = crate::marketplace::bundled_catalog().ok();
+    let runtime = &context.agent_runtime;
+    let mut seen = std::collections::BTreeSet::new();
+    for id in &request.mentioned_connection_ids {
+        if !runtime.capability_ids.contains(id) || !seen.insert(id) {
+            continue;
+        }
+        let name = runtime
+            .components
+            .iter()
+            .find(|component| component.id == *id)
+            .map(|component| &component.name)
+            .or_else(|| {
+                catalog
+                    .as_ref()?
+                    .entries
+                    .iter()
+                    .find(|entry| entry.id == *id)
+                    .map(|entry| &entry.name)
+            });
+        if let Some(name) = name {
+            selections.push(HistoricalSelection {
+                kind: HistoricalSelectionKind::Connector,
+                id: id.clone(),
+                name: name.clone(),
+            });
+        }
+    }
+    selections.retain(|s| {
+        !s.name.trim().is_empty() && s.name.len() <= 512 && !s.name.chars().any(char::is_control)
+    });
+    selections.truncate(128);
+    selections
+}
+
 /// Context gathered during setup that launch renders into the turn envelope.
 pub(super) struct TurnEnvelopeInputs {
     pub appearance: crate::scoped_config::ResolvedAppearanceConfig,
@@ -269,6 +339,8 @@ pub(super) struct AdmittedChatTurn {
     pub current_pi_images: Vec<PiImageContent>,
     pub intended_cache: Option<PiSessionCache>,
     pub should_generate_title: bool,
+    pub continue_plan_path: Option<String>,
+    pub continue_title: Option<String>,
     pub assistant_message_id: String,
 }
 
@@ -335,6 +407,8 @@ fn prepare_chat_turn(
     InteractiveChatSendRequest {
         turn: mut request,
         replace_last_exchange,
+        edit_message_id,
+        continue_from,
     }: InteractiveChatSendRequest,
     mut on_event: ChatEventSink,
     state: &AppState,
@@ -347,7 +421,10 @@ fn prepare_chat_turn(
     #[cfg(feature = "eval-harness")]
     let pi_agent_data_dir = state.pi_agent_data_dir()?;
     let interactive = admission.is_none();
-    if replace_last_exchange.is_some() && !interactive {
+    let replace = replace_last_exchange.is_some() || edit_message_id.is_some();
+    if (replace && (!interactive || continue_from.is_some()))
+        || (replace_last_exchange.is_some() && edit_message_id.is_some())
+    {
         return Err(CommandError::invalid("Chat admission binding changed"));
     }
     let chat_started_at = Instant::now();
@@ -659,6 +736,11 @@ fn prepare_chat_turn(
         &request.mentioned_connection_ids,
         &context.agent_runtime,
     );
+    let historical_selections = if interactive && !host_handoff {
+        history_selections(state, &profile.id, &request, &context)
+    } else {
+        Vec::new()
+    };
     let surface = context.surface;
     let harness = context.agent_harness;
     *phase = ChatStartPhase::Transcript;
@@ -678,6 +760,7 @@ fn prepare_chat_turn(
         ));
     }
     let expected_chat = chat.clone();
+    let mut original_retry_context = None;
     if let Some(retry) = &replace_last_exchange {
         let (user, replacement) =
             crate::domain::prepare_chat_retry_matching(&expected_chat, now_ms(), Some(retry))
@@ -685,14 +768,42 @@ fn prepare_chat_turn(
         if user.content.trim() != prompt || user.as_of != request.as_of {
             return Err(CommandError::conflict("Chat compare-and-swap"));
         }
-        super::saves::ensure_saves_kept(state, &profile.id, &chat.id, Some(&replacement))?;
+        original_retry_context = user.retry_context.clone();
+        request.selected_artifact = original_retry_context
+            .as_ref()
+            .and_then(|context| context.selected_artifact.clone());
+        request.pins = original_retry_context
+            .as_ref()
+            .map_or_else(Vec::new, |context| context.pins.clone());
         chat = replacement;
     }
-    let selected_artifact = crate::commands::artifact_context::selected_artifact_hint(
+    if let Some(message_id) = edit_message_id.as_deref() {
+        chat =
+            super::super::records::prepare_chat_edit(&expected_chat, message_id, None, now_ms())?;
+    }
+    if replace {
+        super::saves::ensure_saves_kept(state, &profile.id, &chat.id, Some(&chat))?;
+    }
+    let (continue_plan_path, continue_title) = continue_from.as_deref().map_or_else(
+        || Ok((None, None)),
+        |source| super::deep_research::prepare_continuation(&mut chat, source),
+    )?;
+    let selected_artifact = match crate::commands::artifact_context::selected_artifact_hint(
         state.store.as_ref(),
         &chat.id,
         request.selected_artifact.as_ref(),
-    )?;
+    ) {
+        Err(error)
+            if replace_last_exchange.is_some()
+                && matches!(
+                    error.code,
+                    crate::app::CommandErrorCode::NotFound | crate::app::CommandErrorCode::Conflict
+                ) =>
+        {
+            None
+        }
+        result => result?,
+    };
     let had_prior_messages = !chat.messages.is_empty();
     let retained_handoff_text = chat.messages.iter().any(|message| {
         message
@@ -724,11 +835,22 @@ fn prepare_chat_turn(
     } else {
         None
     };
-    let selected_references = if request.use_memory {
-        crate::commands::knowledge::selected_reference_hints(state, &profile.id, &request.pins)?
+    let (selected_references, admitted_pins) = if request.use_memory {
+        crate::commands::knowledge::selected_references_for_turn(state, &profile.id, &request.pins)?
     } else {
-        None
+        (None, Vec::new())
     };
+    let retry_context = original_retry_context.or_else(|| {
+        (selected_artifact.is_some() || !admitted_pins.is_empty()).then(|| {
+            crate::commands::types::ChatRetryContext {
+                selected_artifact: request
+                    .selected_artifact
+                    .clone()
+                    .filter(|_| selected_artifact.is_some()),
+                pins: admitted_pins,
+            }
+        })
+    });
     if let Some(admission) = &mut handoff {
         if (untrusted_context
             || retained_handoff_text
@@ -876,6 +998,10 @@ fn prepare_chat_turn(
         performance: None,
         feedback: None,
         tool_trace: None,
+        retry_context,
+        historical_selections,
+        continued_from: continue_from.clone(),
+        learning_question: None,
         schedule_receipts: Vec::new(),
         failure_kind: None,
         host_composed: false,
@@ -934,7 +1060,7 @@ fn prepare_chat_turn(
     if !scheduled_custom {
         chat.updated_at_ms = timestamp;
     }
-    let saved = if replace_last_exchange.is_some() {
+    let saved = if replace {
         // Commit the removal and the new request as one exact SQLite CAS.
         // A concurrent receipt invalidates the snapshot before it can be removed.
         state
@@ -961,13 +1087,15 @@ fn prepare_chat_turn(
     emit_chat_progress_snapshot(
         &on_event,
         &run_id,
-        &ChatProgressProjection::new(progress_started_at_ms),
+        &ChatProgressProjection::new(progress_started_at_ms)
+            .with_active_plan(continue_plan_path.clone()),
         0,
     );
     on_event.admitted(&chat);
     // A stopped or failed first reply titles the session from its request,
     // provisionally: the next finished reply titles it as it would an untitled one.
-    let should_generate_title = chat.takes_reply_title();
+    let should_generate_title =
+        chat.takes_reply_title() && (continue_from.is_none() || continue_title.is_some());
     let assistant_message_id = new_id("message");
     if state
         .store
@@ -1064,6 +1192,8 @@ fn prepare_chat_turn(
         current_pi_images,
         intended_cache,
         should_generate_title,
+        continue_plan_path,
+        continue_title,
         assistant_message_id,
     }))
 }
@@ -1122,6 +1252,65 @@ mod deep_research_tests {
 
     fn names(names: &[&str]) -> Vec<String> {
         names.iter().map(|name| (*name).to_owned()).collect()
+    }
+
+    #[test]
+    fn a_removed_custom_skill_keeps_its_saved_display_identity() {
+        let temp = tempfile::tempdir().unwrap();
+        let state = AppState::for_test(temp.path().join("app"));
+        let workspace = temp.path().join("workspace");
+        let owner = "loupist-history";
+        crate::test_fixtures::create_folder_loupist(&state.store, owner, &workspace);
+        let skill = workspace.join(".loupist/skills/freight-review");
+        std::fs::create_dir_all(&skill).unwrap();
+        std::fs::write(skill.join("SKILL.md"), "---\nname: freight-review\ndescription: Review freight cost changes.\n---\nReview the inputs.").unwrap();
+        std::fs::create_dir_all(skill.join("agents")).unwrap();
+        std::fs::write(
+            skill.join("agents/openai.yaml"),
+            "interface:\n  display_name: Freight Review\n",
+        )
+        .unwrap();
+        let request: ChatSendRequest = serde_json::from_value(serde_json::json!({
+            "run_id":"run", "loupist_id":owner, "thread_id":"chat", "prompt":"$freight-review Compare rates",
+            "use_memory":false, "update_memory":false, "model_profile_id":"fixture",
+            "thinking_level":"low", "run_options":{}, "attachments":[]
+        })).unwrap();
+        let snapshot =
+            agent_harness::workspace::workspace_snapshot(&workspace, &state.artifacts.app_data_dir)
+                .unwrap();
+        let context = chat_host_context(
+            &request,
+            &request.prompt,
+            ChatSurface::Session,
+            &[],
+            &[],
+            snapshot,
+        )
+        .unwrap();
+        let selections = history_selections(&state, owner, &request, &context);
+        assert_eq!(
+            selections,
+            [crate::domain::HistoricalSelection {
+                kind: crate::domain::HistoricalSelectionKind::CustomSkill,
+                id: "freight-review".into(),
+                name: "Freight Review".into(),
+            }]
+        );
+        let mut chat = crate::test_fixtures::chat_session("chat", owner);
+        let mut message =
+            crate::test_fixtures::chat_message("request", ChatRole::User, &request.prompt);
+        message.historical_selections = selections;
+        chat.messages.push(message);
+        state.store.create_chat(&chat).unwrap();
+        std::fs::remove_dir_all(&skill).unwrap();
+        assert!(history_selections(&state, owner, &request, &context).is_empty());
+        let saved = state.store.get_chat("chat").unwrap().unwrap();
+        let dto = crate::commands::types::chat_dto(&saved).unwrap();
+        assert_eq!(
+            dto.messages[0].historical_selections[0].name,
+            "Freight Review"
+        );
+        assert!(context.agent_runtime.capability_ids.is_empty());
     }
 
     #[test]

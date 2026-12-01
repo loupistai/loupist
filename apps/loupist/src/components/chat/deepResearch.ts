@@ -2,6 +2,8 @@ import i18n from "@/i18n";
 import { formatNumber } from "@/i18n/format";
 import type { ChatDeepResearch, ChatSendRequest, ChatStreamEvent, DeepResearchMinutes } from "../../contracts/chat";
 import type { ComposerChip } from "../../chat/composerChips";
+import { removeTextSpans, type ComposerInlineReference, type TextSpan } from "../../chat/composerInlineReferences";
+import { explicitSkillMentionSpans, type ProtectedTextRange } from "../../chat/composerMentions";
 import type { ChatSubmission } from "../../chat/submission";
 
 const t = i18n.getFixedT(null, "chat");
@@ -34,15 +36,52 @@ export type DeepResearchSend = NonNullable<ChatSubmission["deepResearch"]>;
 
 const OUTCOMES: readonly DeepOutcome[] = ["finished", "limit", "stopped", "failed"];
 
-/** Whether a message's text selects the Skill: the chip's mention, or the same mention typed. */
-export const selectsDeepResearch = (prompt: string) => prompt.split(/\s+/u).includes(DEEP_RESEARCH_MENTION);
+/** Exact UTF-16 source spans for effective `$deep-research` / `$skill:deep-research` mentions outside protected ranges. */
+export function deepResearchMentionSpans(
+  prompt: string,
+  protectedRanges?: readonly ProtectedTextRange[],
+): TextSpan[] {
+  return explicitSkillMentionSpans(prompt, protectedRanges)
+    .filter((span) => span.name === DEEP_RESEARCH_SKILL_ID)
+    .map(({ start, end }) => ({ start, end }));
+}
+
+/** Whether a message's text effectively selects the Skill, aligned with Rust host admission. */
+export const selectsDeepResearch = (
+  prompt: string,
+  protectedRanges?: readonly ProtectedTextRange[],
+) => deepResearchMentionSpans(prompt, protectedRanges).length > 0;
+
+/**
+ * Strip effective `$deep-research` mentions outside protected inline reference ranges,
+ * collapsing at most one adjacent horizontal space while preserving line breaks.
+ */
+export function withoutDeepResearchMentions(
+  prompt: string,
+  protectedRanges: readonly ProtectedTextRange[] = [],
+): string {
+  const spans = deepResearchMentionSpans(prompt, protectedRanges);
+  if (!spans.length) return prompt;
+  const syntheticRefs: ComposerInlineReference[] = protectedRanges.map((range, index) => ({
+    key: `protected:${index}`,
+    kind: "protected",
+    text: prompt.slice(range.start, range.end),
+    start: range.start,
+    end: range.end,
+  }));
+  return removeTextSpans(prompt, spans, syntheticRefs, { collapseSpace: true }).prompt;
+}
 
 /**
  * The request field a message carries: the chip's limit when its text selects the Skill,
  * nothing otherwise, so a message whose chip was removed is an ordinary request.
  */
-export function deepResearchRequest(prompt: string, minutes: DeepResearchMinutes): DeepResearchRequest | undefined {
-  return selectsDeepResearch(prompt) ? { minutes } : undefined;
+export function deepResearchRequest(
+  prompt: string,
+  minutes: DeepResearchMinutes,
+  protectedRanges?: readonly ProtectedTextRange[],
+): DeepResearchRequest | undefined {
+  return selectsDeepResearch(prompt, protectedRanges) ? { minutes } : undefined;
 }
 
 /** The composer chip that selects the Skill; the tray draws it as the deep research chip. */
@@ -70,10 +109,89 @@ export function parseDeepReply(value: unknown): DeepReply | undefined {
   return known ? { limitMs, outcome: known } : undefined;
 }
 
+const MAX_PLAN_PATH_BYTES = 160;
+const utf8BytesLength = (value: string) => new TextEncoder().encode(value).length;
+
+/**
+ * Matches Rust's `qualifying_plan` (`src-tauri/src/chat/progress.rs:2313-2327`):
+ * exact 3-part root-relative non-dot path `outputs/<slug>/plan.md` with no traversal,
+ * leading slash, backslashes, or control characters.
+ */
+export function isQualifyingPlanPath(path: string): boolean {
+  if (!path || path.includes("\\") || /\p{Cc}/u.test(path)) return false;
+  if (utf8BytesLength(path) > MAX_PLAN_PATH_BYTES) return false;
+  const parts = path.split("/");
+  if (parts.length !== 3) return false;
+  const [root, slug, leaf] = parts;
+  return root === "outputs" && Boolean(slug) && !slug.startsWith(".") && leaf === "plan.md";
+}
+
 /** The plan the Skill keeps at `outputs/<slug>/plan.md`, among the files a reply wrote. */
 export function deepPlanPath(writtenPaths: Iterable<string>): string | undefined {
-  for (const path of writtenPaths) if (/(?:^|\/)outputs\/[^/]+\/plan\.md$/u.test(path)) return path;
-  return undefined;
+  let latest: string | undefined;
+  for (const path of writtenPaths) if (isQualifyingPlanPath(path)) latest = path;
+  return latest;
+}
+
+type PlanProgressItem = {
+  kind: string;
+  status?: string;
+  toolName?: string;
+  operation?: string;
+  filePath?: string;
+  createdPaths?: string[];
+  finishedAtMs?: number | null;
+};
+
+/**
+ * Resolve the active research plan for a turn, matching Rust's `ChatProgress::active_plan`
+ * (`src-tauri/src/chat/progress.rs:637-662`):
+ * 1. Prefer host-authoritative `progress.activePlanPath`.
+ * 2. Legacy fallback: rank succeeded write/create steps by maximum `finishedAtMs`
+ *    (call order breaks exact-timestamp ties). A `run_python` batch with multiple distinct
+ *    qualifying `createdPaths` is ambiguous and refuses to guess. Successful writes always
+ *    outrank edits, including subsequent retirement edits to older plans.
+ * 3. If no write/create step produced a qualifying plan, fall back to the edit-only
+ *    qualifying plan with maximum `finishedAtMs`.
+ */
+export function resolveDeepPlanPath(
+  progress?: { activePlanPath?: string | null; items?: readonly PlanProgressItem[] },
+): string | undefined {
+  if (progress?.activePlanPath && isQualifyingPlanPath(progress.activePlanPath)) {
+    return progress.activePlanPath;
+  }
+  const items = progress?.items ?? [];
+  type Candidate = { path: string | undefined; ambiguous: boolean; finished: number; index: number };
+  let bestCreate: Candidate | null = null;
+  let bestEdit: Candidate | null = null;
+  const beats = (candidate: Candidate, current: Candidate | null) =>
+    !current || candidate.finished > current.finished || (candidate.finished === current.finished && candidate.index >= current.index);
+
+  items.forEach((item, index) => {
+    if (item.kind !== "tool" || item.status !== "succeeded") return;
+    const finished = typeof item.finishedAtMs === "number" && Number.isFinite(item.finishedAtMs) ? item.finishedAtMs : -1;
+    if ((item.toolName === "write" || item.operation === "write") && item.filePath && isQualifyingPlanPath(item.filePath)) {
+      const candidate: Candidate = { path: item.filePath, ambiguous: false, finished, index };
+      if (beats(candidate, bestCreate)) bestCreate = candidate;
+    } else if (item.toolName === "run_python" && item.createdPaths?.length) {
+      const qualifying = [...new Set(item.createdPaths.filter(isQualifyingPlanPath))];
+      if (qualifying.length === 1) {
+        const candidate: Candidate = { path: qualifying[0], ambiguous: false, finished, index };
+        if (beats(candidate, bestCreate)) bestCreate = candidate;
+      } else if (qualifying.length > 1) {
+        const candidate: Candidate = { path: undefined, ambiguous: true, finished, index };
+        if (beats(candidate, bestCreate)) bestCreate = candidate;
+      }
+    } else if (item.operation === "edit" && item.filePath && isQualifyingPlanPath(item.filePath)) {
+      const candidate: Candidate = { path: item.filePath, ambiguous: false, finished, index };
+      if (beats(candidate, bestEdit)) bestEdit = candidate;
+    }
+  });
+  if (bestCreate) {
+    const winner = bestCreate as Candidate;
+    return winner.ambiguous ? undefined : winner.path;
+  }
+  return (bestEdit as Candidate | null)?.path;
 }
 
 /** A stored or typed minutes value as one of the chip's limits; anything else is the default. */
@@ -132,7 +250,7 @@ export const KEEP_LEARNING_QUESTION_CHARS = 600;
 
 /** The user's question without the Skill's mention, cut to its limit at a character, never inside one. */
 export function researchQuestion(text: string): string {
-  const plain = text.split(/\s+/u).filter((word) => word && word !== DEEP_RESEARCH_MENTION).join(" ");
+  const plain = withoutDeepResearchMentions(text).replace(/\s+/gu, " ").trim();
   const chars = [...plain];
   return chars.length <= KEEP_LEARNING_QUESTION_CHARS ? plain : `${chars.slice(0, KEEP_LEARNING_QUESTION_CHARS - 1).join("").trimEnd()}…`;
 }

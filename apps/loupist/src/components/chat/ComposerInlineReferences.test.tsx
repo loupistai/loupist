@@ -42,7 +42,7 @@ it("inserts a selected file at the cursor, preserves trailing prose and sends it
   await user.click(screen.getByRole("button", { name: "Send" }));
   expect(send).toHaveBeenCalledWith("Compare reports/report.md with last year", []);
   const status = screen.getByText("Private · memory off");
-  expect(input.compareDocumentPosition(status) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  expect(input.compareDocumentPosition(status) & Node.DOCUMENT_POSITION_PRECEDING).toBeTruthy();
 });
 
 it("leaves an unfocused composer's caret to the action that hands it the keyboard", async () => {

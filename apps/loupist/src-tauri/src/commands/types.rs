@@ -9,7 +9,9 @@ use crate::{
     chat::artifacts::{ChatArtifact, ChatArtifactRef, ChatArtifactRevision},
     chat::chart::ChartDataset,
     chat::progress::{ChatProgress, ChatProgressPatch},
-    domain::{ChatMessageStatus, ChatRole, ChatSession, MemoryAccess, MemoryRefSnapshot},
+    domain::{
+        ChatMessageStatus, ChatRole, ChatSession, HomeDelivery, MemoryAccess, MemoryRefSnapshot,
+    },
     providers::catalog::ExecutionModelLock,
 };
 
@@ -130,6 +132,15 @@ pub struct MemoryRefDto {
 #[derive(Clone, Debug, Serialize)]
 #[cfg_attr(test, derive(ts_rs::TS))]
 pub struct ChatMessageDto {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
+    pub retry_context: Option<ChatRetryContext>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    #[cfg_attr(test, ts(optional = nullable))]
+    pub historical_selections: Vec<crate::domain::HistoricalSelection>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
+    pub learning_question: Option<crate::scheduled_tasks::types::LearningQuestion>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     #[cfg_attr(test, ts(optional = nullable))]
     pub tool_refusals: Vec<crate::domain::ChatToolRefusal>,
@@ -308,6 +319,10 @@ pub struct ChatThreadDto {
     #[serde(skip_serializing_if = "Vec::is_empty")]
     #[cfg_attr(test, ts(optional = nullable))]
     pub versions: Vec<ChatVersionDto>,
+    /// The root version that can restore a legacy empty pre-admission edit fork.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
+    pub recovery_version_id: Option<String>,
     pub messages: Vec<ChatMessageDto>,
     /// The Bot hand-off this research session is running, while this app runs it.
     /// Bot posts nothing until it ends, so the session is where it is followed.
@@ -485,6 +500,10 @@ pub struct InteractiveChatSendRequest {
     #[cfg_attr(test, ts(flatten))]
     pub turn: ChatSendRequest,
     pub replace_last_exchange: Option<crate::domain::ChatRetryIntent>,
+    /// Atomically archives the tail from this native user message and admits the edit.
+    pub edit_message_id: Option<String>,
+    #[cfg_attr(test, ts(skip))]
+    pub(crate) continue_from: Option<String>,
 }
 
 impl<'de> Deserialize<'de> for InteractiveChatSendRequest {
@@ -495,11 +514,17 @@ impl<'de> Deserialize<'de> for InteractiveChatSendRequest {
             .remove("replace_last_exchange")
             .map_or(Ok(None), serde_json::from_value)
             .map_err(serde::de::Error::custom)?;
+        let edit_message_id = fields
+            .remove("edit_message_id")
+            .map_or(Ok(None), serde_json::from_value)
+            .map_err(serde::de::Error::custom)?;
         let turn = serde_json::from_value(serde_json::Value::Object(fields))
             .map_err(serde::de::Error::custom)?;
         Ok(Self {
             turn,
             replace_last_exchange,
+            edit_message_id,
+            continue_from: None,
         })
     }
 }
@@ -509,6 +534,8 @@ impl From<ChatSendRequest> for InteractiveChatSendRequest {
         Self {
             turn,
             replace_last_exchange: None,
+            edit_message_id: None,
+            continue_from: None,
         }
     }
 }
@@ -530,7 +557,7 @@ pub struct ChatDeepResearchRequest {
     pub minutes: u32,
 }
 
-#[derive(Clone, Debug, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
 #[cfg_attr(test, derive(ts_rs::TS))]
 #[serde(deny_unknown_fields)]
 pub struct ChatArtifactSelection {
@@ -538,7 +565,7 @@ pub struct ChatArtifactSelection {
     pub revision: u32,
 }
 
-#[derive(Clone, Debug, Deserialize, Serialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
 #[cfg_attr(test, derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct SourceTextSelection {
@@ -547,7 +574,7 @@ pub struct SourceTextSelection {
     pub text: String,
 }
 
-#[derive(Clone, Debug, Deserialize, Serialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
 #[cfg_attr(test, derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ChatKnowledgePin {
@@ -560,6 +587,17 @@ pub struct ChatKnowledgePin {
     pub object_id: String,
     pub span_id: Option<String>,
     pub label: String,
+}
+
+/// The admitted references used again when replacing an interrupted turn.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+pub struct ChatRetryContext {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
+    pub selected_artifact: Option<ChatArtifactSelection>,
+    #[serde(default)]
+    pub pins: Vec<ChatKnowledgePin>,
 }
 
 #[derive(Clone, Debug, Deserialize)]
@@ -714,6 +752,7 @@ pub struct ChatArtifactViewDto {
     pub artifact: ChatArtifact,
     pub revision: ChatArtifactRevision,
     pub chart_dataset: Option<ChartDataset>,
+    // Markdown views also use this field for the publishing reply's cited evidence.
     /// A grid's cited evidence, from the reply that published the revision,
     /// so its number popovers open wherever the grid is shown.
     #[serde(skip_serializing_if = "Vec::is_empty")]
@@ -971,6 +1010,32 @@ pub(crate) fn chat_dto_with_memory(
     let pin = crate::chat::cards::resolve_legacy_follow_ups(state, chat)?;
     let chat = pin.as_ref();
     let mut dto = chat_dto(chat)?;
+    let ids = dto
+        .messages
+        .iter()
+        .flat_map(|message| &message.schedule_receipts)
+        .filter_map(|receipt| match receipt {
+            crate::scheduled_tasks::types::ScheduleReceipt::Question(question) => {
+                Some(question.task_id.as_str())
+            }
+            _ => None,
+        })
+        .collect::<std::collections::BTreeSet<_>>()
+        .into_iter()
+        .collect::<Vec<_>>();
+    let resolutions =
+        crate::scheduled_tasks::questions::resolutions(state, &chat.loupist_id, &ids)?;
+    for receipt in dto
+        .messages
+        .iter_mut()
+        .flat_map(|message| &mut message.schedule_receipts)
+    {
+        if let crate::scheduled_tasks::types::ScheduleReceipt::Question(question) = receipt {
+            if let Some(resolution) = resolutions.get(&question.task_id) {
+                question.resolution = Some(resolution.clone());
+            }
+        }
+    }
     crate::commands::knowledge::project_chat_memory(state, chat, &mut dto);
     super::tool_executor::number_checks::replay::project_chat(state, chat, &mut dto);
     Ok(dto)
@@ -986,10 +1051,9 @@ pub(crate) fn chat_dto(chat: &ChatSession) -> Result<ChatThreadDto, CommandError
             let (role, content) = match (message.role, &message.handoff_note) {
                 (ChatRole::User, Some(note)) if message.handoff_action.is_none() => (
                     ChatMessageRoleDto::BotHandoff,
-                    note.brief
+                    note.question
                         .as_deref()
                         .filter(|text| !text.trim().is_empty())
-                        .or(note.question.as_deref())
                         .unwrap_or(&note.title),
                 ),
                 (ChatRole::User, _) => (ChatMessageRoleDto::User, message.content.as_str()),
@@ -1002,7 +1066,23 @@ pub(crate) fn chat_dto(chat: &ChatSession) -> Result<ChatThreadDto, CommandError
                     ));
                 }
             };
+            let mut delivery = message.delivery.clone();
+            if let Some(HomeDelivery {
+                run_id,
+                run_thread_id,
+                trigger: Some(trigger),
+                ..
+            }) = &mut delivery
+            {
+                // v0.1.10 used this exact placeholder when a check created no run.
+                let synthetic = run_thread_id.is_none()
+                    && run_id.strip_prefix("check-") == Some(message.id.as_str());
+                trigger.has_explanation_run.get_or_insert(!synthetic);
+            }
             Ok(ChatMessageDto {
+                retry_context: message.retry_context.clone(),
+                historical_selections: message.historical_selections.clone(),
+                learning_question: message.learning_question.clone(),
                 tool_refusals: message.tool_refusals.clone(),
                 offline_reads: message
                     .tool_trace
@@ -1018,7 +1098,7 @@ pub(crate) fn chat_dto(chat: &ChatSession) -> Result<ChatThreadDto, CommandError
                 host_composed: message.host_composed,
                 steer: message.steer,
                 retry_after_seconds: message.retry_after_seconds,
-                delivery: message.delivery.clone(),
+                delivery,
                 replaced_model: message.replaced_model.clone(),
                 deep: message.deep,
                 alert: message.alert.clone(),
@@ -1106,6 +1186,17 @@ pub(crate) fn chat_dto(chat: &ChatSession) -> Result<ChatThreadDto, CommandError
         use_memory: chat.memory_policy.use_memory,
         update_memory: chat.memory_policy.update_memory,
         set_aside_memory: chat.set_aside_memory.clone(),
+        recovery_version_id: chat
+            .messages
+            .is_empty()
+            .then(|| {
+                chat.versions
+                    .iter()
+                    .rev()
+                    .find(|version| version.after_message_id.is_none())
+                    .map(|version| version.id.clone())
+            })
+            .flatten(),
         versions: chat
             .versions
             .iter()

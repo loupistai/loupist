@@ -2,6 +2,7 @@
 // LOUPIST_WRITE_CONTRACTS=1 cargo test --manifest-path apps/loupist/src-tauri/Cargo.toml --lib bridge_contract
 
 import type { CustomOrigin } from "../custom_connections/taint";
+import type { LearningPublication } from "../knowledge/learning";
 import type { ClaimStatus, WorldAsOfReport } from "../knowledge/model";
 import type { ExtensionCategory, ExtensionLabels } from "../knowledge/world_schema";
 import type { MapContextItem } from "../store/user_context";
@@ -54,6 +55,7 @@ export type KnowledgeMapNode = {
   watched: boolean,
   learnedAtMs?: number,
   learnedRationale?: string,
+  learningPublication?: LearningPublication,
 };
 
 export type KnowledgeMapQuery = {

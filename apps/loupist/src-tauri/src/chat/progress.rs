@@ -160,6 +160,14 @@ pub enum ChatProgressItem {
             skip_serializing_if = "Vec::is_empty"
         )]
         written_paths: Vec<String>,
+        /// Copy-back receipts for files that did not exist in the snapshot.
+        #[serde(
+            default,
+            rename = "createdPaths",
+            skip_serializing_if = "Vec::is_empty"
+        )]
+        #[cfg_attr(test, ts(optional = nullable))]
+        created_paths: Vec<String>,
         /// World names this step's acknowledged reads delivered. Host-attributed, never model input.
         #[serde(default, rename = "entityIds", skip_serializing_if = "Vec::is_empty")]
         entity_ids: Vec<String>,
@@ -239,6 +247,7 @@ impl ChatProgressItem {
             source,
             result_ids,
             written_paths,
+            created_paths,
             entity_ids,
             ..
         } = self
@@ -272,6 +281,10 @@ impl ChatProgressItem {
                 return Err(DomainError::Invalid("chat workspace path is invalid"));
             }
             if (!written_paths.is_empty() && tool_name.as_deref() != Some("run_python"))
+                || created_paths
+                    .iter()
+                    .any(|path| !written_paths.contains(path))
+                || created_paths.len() > MAX_WRITTEN_PATHS
                 || written_paths.len() > MAX_WRITTEN_PATHS
                 || written_paths.iter().any(|path| !valid_written_path(path))
             {
@@ -474,6 +487,10 @@ pub struct ChatSaveActivity {
 #[cfg_attr(test, derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub struct ChatProgress {
+    /// The workspace plan selected by a successful host-observed write.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
+    pub active_plan_path: Option<String>,
     pub started_at_ms: i64,
     #[serde(deserialize_with = "crate::domain::required_option")]
     pub finished_at_ms: Option<i64>,
@@ -575,6 +592,9 @@ fn valid_plan_label(label: &str) -> bool {
 #[cfg_attr(test, derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub struct ChatProgressPatch {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
+    pub active_plan_path: Option<String>,
     pub sequence: u64,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     #[cfg_attr(test, ts(optional = nullable))]
@@ -614,7 +634,41 @@ pub struct CommentaryAppend {
 }
 
 impl ChatProgress {
+    pub(crate) fn active_plan(&self) -> Option<&str> {
+        self.active_plan_path.as_deref().or_else(|| {
+            // Legacy progress. Successful writes outrank edits, including
+            // subsequent edits to retired plans. Finish time breaks call-order ties.
+            [ChatProgressOperation::Write, ChatProgressOperation::Edit]
+                .into_iter()
+                .find_map(|kind| {
+                    self.items
+                        .iter()
+                        .filter_map(|item| match item {
+                            ChatProgressItem::Tool {
+                                operation,
+                                file_path: Some(path),
+                                finished_at_ms,
+                                status: ChatProgressStatus::Succeeded,
+                                ..
+                            } if *operation == kind && qualifying_plan(path) => {
+                                Some((*finished_at_ms, path.as_str()))
+                            }
+                            _ => None,
+                        })
+                        .max_by_key(|(finished, _)| *finished)
+                        .map(|(_, path)| path)
+                })
+        })
+    }
+
     pub fn validate(&self, durable: bool) -> Result<(), DomainError> {
+        if self
+            .active_plan_path
+            .as_deref()
+            .is_some_and(|path| !qualifying_plan(path))
+        {
+            return Err(DomainError::Invalid("invalid active research plan path"));
+        }
         if self.started_at_ms < 0
             || self
                 .finished_at_ms
@@ -700,6 +754,7 @@ pub struct ChatProgressProjection {
     pending_remove_item_ids: Vec<String>,
     pending_finished_at_ms: Option<i64>,
     plan_dirty: bool,
+    active_plan_dirty: bool,
     approvals_dirty: bool,
     questions_dirty: bool,
     asset_names: AssetNames,
@@ -834,6 +889,7 @@ impl ChatProgressProjection {
     pub fn new(started_at_ms: i64) -> Self {
         Self {
             progress: ChatProgress {
+                active_plan_path: None,
                 save_activity: None,
                 started_at_ms,
                 finished_at_ms: None,
@@ -856,6 +912,7 @@ impl ChatProgressProjection {
             pending_remove_item_ids: Vec::new(),
             pending_finished_at_ms: None,
             plan_dirty: false,
+            active_plan_dirty: false,
             approvals_dirty: false,
             questions_dirty: false,
             asset_names: AssetNames::default(),
@@ -962,6 +1019,7 @@ impl ChatProgressProjection {
             summary: None,
             result_ids: Vec::new(),
             written_paths: Vec::new(),
+            created_paths: Vec::new(),
             entity_ids: Vec::new(),
             output_revision: None,
             detail_id: None,
@@ -1047,6 +1105,7 @@ impl ChatProgressProjection {
             tool_name,
             file_path,
             written_paths,
+            created_paths,
             started_at_ms,
             ..
         }) = self.progress.items.get_mut(index)
@@ -1062,6 +1121,7 @@ impl ChatProgressProjection {
         let started = *started_at_ms;
         *file_path = super::activity::python_artifact_path(&value);
         written_paths.clear();
+        created_paths.clear();
         let complete = super::activity::python_completed(&value);
         // Artifacts are emitted after successful copy-back. changed_files also includes deletions.
         if let Some(artifacts) = value
@@ -1069,12 +1129,15 @@ impl ChatProgressProjection {
             .and_then(Value::as_array)
             .filter(|_| complete)
         {
-            for path in artifacts
-                .iter()
-                .filter_map(|artifact| artifact.get("path")?.as_str())
-            {
+            for artifact in artifacts {
+                let Some(path) = artifact.get("path").and_then(Value::as_str) else {
+                    continue;
+                };
                 if valid_written_path(path) && !written_paths.iter().any(|saved| saved == path) {
                     written_paths.push(path.to_owned());
+                    if artifact.get("created").and_then(Value::as_bool) == Some(true) {
+                        created_paths.push(path.to_owned());
+                    }
                     if written_paths.len() == MAX_WRITTEN_PATHS {
                         break;
                     }
@@ -1117,6 +1180,7 @@ impl ChatProgressProjection {
                 summary: None,
                 result_ids: Vec::new(),
                 written_paths: Vec::new(),
+                created_paths: Vec::new(),
                 entity_ids: Vec::new(),
                 output_revision: None,
                 detail_id: None,
@@ -1150,9 +1214,12 @@ impl ChatProgressProjection {
         let Some(&index) = self.item_indices.get(&id) else {
             return;
         };
+        let mut written_plan = None;
         if let Some(ChatProgressItem::Tool {
             status,
             file_path,
+            tool_name,
+            created_paths,
             summary: item_summary,
             started_at_ms,
             finished_at_ms,
@@ -1171,6 +1238,19 @@ impl ChatProgressProjection {
                 ChatProgressStatus::Succeeded
             };
             *finished_at_ms = Some(at_ms.max(*started_at_ms));
+            if !failed {
+                if tool_name.as_deref() == Some("write") {
+                    written_plan.clone_from(file_path);
+                } else if tool_name.as_deref() == Some("run_python") {
+                    // Copy-back receives an unordered snapshot. A batch that
+                    // creates multiple plans supplies no ordering between them.
+                    let mut plans = created_paths.iter().filter(|path| qualifying_plan(path));
+                    written_plan = plans.next().filter(|_| plans.next().is_none()).cloned();
+                }
+            }
+        }
+        if let Some(path) = written_plan {
+            self.note_active_plan(&path);
         }
         if failed {
             self.set_failure_reason(tool_call_id, ChatStepFailureReason::ProviderError);
@@ -1470,6 +1550,18 @@ impl ChatProgressProjection {
         self.next_patch_sequence.saturating_sub(1)
     }
 
+    pub(crate) fn with_active_plan(mut self, path: Option<String>) -> Self {
+        self.progress.active_plan_path = path;
+        self
+    }
+
+    fn note_active_plan(&mut self, path: &str) {
+        if qualifying_plan(path) && self.progress.active_plan_path.as_deref() != Some(path) {
+            self.progress.active_plan_path = Some(path.to_owned());
+            self.active_plan_dirty = true;
+        }
+    }
+
     pub fn take_patch(&mut self) -> Option<ChatProgressPatch> {
         let dirty_item_ids = std::mem::take(&mut self.dirty_item_ids);
         let mut upsert_items = Vec::with_capacity(dirty_item_ids.len());
@@ -1511,6 +1603,9 @@ impl ChatProgressProjection {
         let plan = std::mem::take(&mut self.plan_dirty)
             .then(|| self.progress.plan.clone())
             .flatten();
+        let active_plan_path = std::mem::take(&mut self.active_plan_dirty)
+            .then(|| self.progress.active_plan_path.clone())
+            .flatten();
         let approvals =
             std::mem::take(&mut self.approvals_dirty).then(|| self.progress.approvals.clone());
         let questions =
@@ -1520,6 +1615,7 @@ impl ChatProgressProjection {
             && remove_item_ids.is_empty()
             && finished_at_ms.is_none()
             && plan.is_none()
+            && active_plan_path.is_none()
             && approvals.is_none()
             && questions.is_none()
         {
@@ -1528,6 +1624,7 @@ impl ChatProgressProjection {
         let sequence = self.next_patch_sequence;
         self.next_patch_sequence = self.next_patch_sequence.saturating_add(1);
         Some(ChatProgressPatch {
+            active_plan_path,
             sequence,
             upsert_items,
             append_text,
@@ -1592,8 +1689,10 @@ impl ChatProgressProjection {
             ChatPlanStatus::Done
         });
         self.pending_finished_at_ms = Some(closed_at);
-        (!self.progress.items.is_empty() || self.progress.plan.is_some())
-            .then(|| self.progress.clone())
+        (!self.progress.items.is_empty()
+            || self.progress.plan.is_some()
+            || self.progress.active_plan_path.is_some())
+        .then(|| self.progress.clone())
     }
 
     fn mark_dirty(&mut self, id: &str) {
@@ -2211,6 +2310,13 @@ fn safe_value(value: &str) -> Option<String> {
     Some(truncate_utf8(value, 160).to_owned())
 }
 
+fn qualifying_plan(path: &str) -> bool {
+    let mut parts = path.split('/');
+    matches!((parts.next(), parts.next(), parts.next(), parts.next()),
+        (Some("outputs"), Some(slug), Some("plan.md"), None)
+        if !slug.is_empty() && !slug.starts_with('.') && valid_written_path(path))
+}
+
 fn valid_written_path(path: &str) -> bool {
     path.len() <= MAX_PROGRESS_LABEL_BYTES
         && path != "."
@@ -2526,6 +2632,7 @@ mod tests {
             summary: None,
             result_ids: Vec::new(),
             written_paths: Vec::new(),
+            created_paths: Vec::new(),
             entity_ids: ids,
             output_revision: None,
             detail_id: None,
@@ -2913,6 +3020,60 @@ mod dataset_export_progress_tests {
     }
 
     #[test]
+    fn active_plan_follows_successful_writes_and_ignores_edits_and_failed_writes() {
+        let mut progress = ChatProgressProjection::new(1);
+        let first = "outputs/first/plan.md";
+        let second = "outputs/second/plan.md";
+        for (id, tool, path, failed) in [
+            ("a", "write", first, false),
+            ("b", "write", second, false),
+            ("c", "edit", first, false),
+            ("d", "write", "outputs/failed/plan.md", true),
+        ] {
+            let at = progress.progress.items.len() as i64 + 2;
+            progress.start_tool(id, tool, &serde_json::json!({"path": path}), None, at);
+            progress.attach_activity(
+                id,
+                crate::chat::activity::ActivityReference {
+                    detail_id: "b".repeat(32),
+                    file_path: Some(path.into()),
+                },
+            );
+            progress.finish_tool(id, failed, at + 1, None);
+        }
+        let patch = progress.take_patch().unwrap();
+        assert_eq!(patch.active_plan_path.as_deref(), Some(second));
+        let snapshot = progress.finish(10, true).unwrap();
+        let decoded: ChatProgress =
+            serde_json::from_value(serde_json::to_value(&snapshot).unwrap()).unwrap();
+        assert_eq!(decoded.active_plan(), Some(second));
+        let legacy = ChatProgress {
+            active_plan_path: None,
+            ..snapshot
+        };
+        assert_eq!(legacy.active_plan(), Some(second));
+    }
+
+    #[test]
+    fn a_python_plan_uses_copy_back_creation_metadata() {
+        let mut progress = ChatProgressProjection::new(1);
+        let first = "outputs/earlier/plan.md";
+        let second = "outputs/current/plan.md";
+        progress.start_tool("python", "run_python", &serde_json::json!({}), None, 2);
+        let result = serde_json::json!({"content": [{"type": "text", "text": serde_json::json!({
+            "status":"completed", "exit_code": 0,
+            "artifacts":[{"path":second,"created":true},{"path":first,"created":false}]
+        }).to_string()}]});
+        assert!(!progress.attach_python_result("python", &result));
+        progress.finish_tool("python", false, 3, None);
+        let patch = progress.take_patch().unwrap();
+        assert_eq!(patch.active_plan_path.as_deref(), Some(second));
+        assert!(matches!(&patch.upsert_items[0], ChatProgressItem::Tool {
+            created_paths, written_paths, ..
+        } if created_paths == &[second] && written_paths == &[second, first]));
+    }
+
+    #[test]
     fn dataset_exports_link_the_exact_file_only_after_success() {
         let mut projection = ChatProgressProjection::new(1);
         let path = format!("reports/{}/prices.csv", "a".repeat(180));
@@ -2991,6 +3152,7 @@ mod plan_tests {
             activated_at_ms: None,
         };
         let progress = |items| ChatProgress {
+            active_plan_path: None,
             save_activity: None,
             started_at_ms: 1,
             finished_at_ms: Some(2),

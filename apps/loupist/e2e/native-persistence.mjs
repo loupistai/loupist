@@ -7,7 +7,7 @@
  *            then unfollowed, the other with a reason on its page), a Journal
  *            entry, Loupist instructions and global/project settings. Bot's
  *            pre-update hand-off is stopped with its reason, the hand-off sessions
- *            show Bot’s brief and the quoted request, and Look into it on
+ *            show Bot’s question and the quoted request, and Look into it on
  *            the retained link is pressed once.
  *   restart  The same app data in a new process shows all of it; the other
  *            Loupist follows none of the folder Loupist's assets.
@@ -26,6 +26,8 @@ import { DatabaseSync } from "node:sqlite";
 import { fileURLToPath } from "node:url";
 import { remote } from "webdriverio";
 import { createWebdriverHelpers } from "./webdriver-helpers.mjs";
+import { readThreads } from "./cases/scripted-chat.mjs";
+import { assertLearningConnectorListed, readLearningTask, seedLearningConnector } from "./learning-scope-contract.mjs";
 import { setWindowSize } from "./window-geometry.mjs";
 import { focusNativeWindow } from "./native-window-focus.mjs";
 import {
@@ -87,7 +89,7 @@ const SUPPLY_REASON = "The supply agreement matters to Lamppost's production.";
 const NOT_REPEATED = "Lamppost Test Works supplies Sealed Hub.";
 const REPORTS = ["Lamppost Test Works Q2 fixture report", "Lamppost Test Works Q3 fixture report"];
 const LEARNING = {
-  modelId: "e2e-release-learning",
+  modelId: "openai/e2e-release-learning",
   program: "Lamppost supply review",
   page: "Lamppost Test Works learning notes",
   section: "supply-review",
@@ -319,11 +321,16 @@ async function openSession(title) {
 
 const isOpen = async (details) => (await details.getAttribute("open")) !== null;
 
-/** Bot's brief opens the session. The closed details preserve the original request in full. */
+/** Bot's question opens the session. The closed details preserve the original request in full. */
 async function verifyBotHandoffSession() {
   const first = await openSession(HANDOFF.botSession.title);
   await waitForText(first, "From Bot");
-  await waitForText(first, "Compare retained evidence and dated filings.");
+  const opening = await first.$(".message-content");
+  await waitForText(opening, HANDOFF.botSession.noteQuestion);
+  const owner = await browser.$("[data-testid=loupist-header-identity]").getAttribute("data-loupist-id");
+  const session = (await readThreads(browser, owner)).find((thread) => thread.title === HANDOFF.botSession.title);
+  assert.equal(session?.messages[0]?.content, HANDOFF.botSession.noteQuestion);
+  assert.equal(session?.messages[0]?.handoff_note?.brief, "Compare retained evidence and dated filings.");
   assert.equal(await (await first.$("button=Edit")).isExisting(), false);
   const note = await first.$("details.message-handoff-note");
   assert.equal(await isOpen(note), false);
@@ -519,7 +526,7 @@ async function verifyEndedSupply() {
   await openMemorySegment("pages");
   await (await visibleWithText('[data-testid="memory-page"] button[data-testid="memory-row"]', FIXTURE_SUPPLY)).click();
   const basis = await displayed('[data-testid="memory-reader"] [data-section-key="supply"][data-section-state="superseded"]');
-  await waitForText(await basis.$('[data-chip="superseded"]'), "Superseded");
+  await waitForText(await basis.$('[data-chip="superseded"]'), "Fact ended");
   await (await basis.$('[data-chip="claim"]')).click();
 
   const inspector = await displayed('aside[aria-labelledby="map-claim-title"]');
@@ -703,22 +710,30 @@ async function withLearningFixture(loupistId, action) {
 
 async function proposeLearningProgram(loupistId) {
   return withLearningFixture(loupistId, async () => {
+    const { selectedId, shape } = await seedLearningConnector(browser, loupistId, resolve(stateRoot, "app-data"));
     await openBot();
     await setField("#main-panel-chat textarea[data-chat-composer]", "Propose a program to review the saved Lamppost supply agreement.");
     await clickControl(browser, '#main-panel-chat button[aria-label="Send"]');
     const proposal = await visibleWithText('[data-learning-proposal="awaiting"]', LEARNING.program);
+    const proposals = (await host("scheduled_tasks_list", { loupist_id: loupistId })).filter(row => row.title === LEARNING.program);
+    assert.equal(proposals.length, 1);
+    const before = await readLearningTask(host, loupistId, proposals[0].id, selectedId);
+    assert.equal(before.awaiting_confirmation, true);
+    assert.equal(before.status, "paused");
+    assert.equal(before.revision, 1);
+    assert.ok(before.proposed_in_message_id, "The proposal must record its Bot reply");
     await clickButton("Turn on", proposal);
     // Bot replaces the proposal with its scheduled task receipt after approval.
     const receipt = `article[aria-label=${JSON.stringify(`Scheduled task: ${LEARNING.program}`)}]`;
     await visibleWithText(receipt, "Active");
 
-    const tasks = await host("scheduled_tasks_list", { loupist_id: loupistId });
-    const task = tasks.find(({ title }) => title === LEARNING.program);
-    assert.equal(task?.kind, "learning");
+    const task = await readLearningTask(host, loupistId, before.id, selectedId);
     assert.equal(task.status, "active");
     assert.equal(task.awaiting_confirmation, false);
+    assert.equal(task.revision, before.revision + 1);
     assert.equal(task.model_profile_id, LEARNING.modelId, "Run now must use the offline fixture");
-    return task;
+    report.learningScope = { selectedId, shape };
+    return { task, selectedId };
   });
 }
 
@@ -734,7 +749,7 @@ async function waitForLearningRun(request) {
 }
 
 async function learnAndUndo(loupistId) {
-  const task = await proposeLearningProgram(loupistId);
+  const { task, selectedId } = await proposeLearningProgram(loupistId);
   const detail = await openLearningTask(task.id);
   await (await detail.$("[data-schedule-run-now]")).click();
   const run = await waitForLearningRun({ loupist_id: loupistId, task_id: task.id });
@@ -747,7 +762,7 @@ async function learnAndUndo(loupistId) {
   await (await displayed(`button[data-schedule-run=${JSON.stringify(run.run_id)}]`)).click();
   await clickButton("Undo this run");
   await waitForText(await displayed("[data-learning-undo]"), "Undid this run");
-  const record = { taskId: task.id, runId: run.run_id, pageId: page.recordId };
+  const record = { taskId: task.id, selectedId, runId: run.run_id, pageId: page.recordId };
   await verifyLearningUndo(loupistId, record);
   return record;
 }
@@ -765,6 +780,10 @@ async function verifyLearningUndo(loupistId, record) {
 }
 
 async function verifyLearningAfterRestart(loupistId, record) {
+  await assertLearningConnectorListed(browser, record.selectedId);
+  const task = await readLearningTask(host, loupistId, record.taskId, record.selectedId);
+  assert.equal(task.status, "active");
+  assert.equal(task.awaiting_confirmation, false);
   await openLearningTask(record.taskId);
   const runs = await host("scheduled_task_runs", { loupist_id: loupistId, task_id: record.taskId });
   assert.equal(runs.find(({ run_id }) => run_id === record.runId)?.status, "succeeded");
@@ -947,8 +966,21 @@ async function followTypedAssets() {
       timeout: 10_000, timeoutMsg: `${name} was not followed as typed`,
     });
   }
-  // Each row has a visible Stop following; it acts at once, with no confirmation.
-  await (await displayed(`${FOLLOWING} button[aria-label=${JSON.stringify(`Stop following ${TYPED[0].name}`)}]`)).click();
+  // Following reloads scheduled tasks after a follow and disables removal until they settle.
+  const stopSelector = `${FOLLOWING} button[aria-label=${JSON.stringify(`Stop following ${TYPED[0].name}`)}]`;
+  await browser.waitUntil(async () => {
+    const [button] = await browser.$$(stopSelector);
+    if (!button) return false;
+    try {
+      if (!(await button.isDisplayed()) || !(await button.isEnabled())
+        || (await button.getAttribute("aria-disabled")) === "true") return false;
+      await button.click();
+      return true;
+    } catch (error) {
+      if (!/no longer attached|stale element/i.test(String(error?.message ?? error))) throw error;
+      return false;
+    }
+  }, { timeout: 10_000, interval: 100, timeoutMsg: `Stop following did not become available for ${TYPED[0].name}` });
   await browser.waitUntil(async () => !(await followedNames()).includes(TYPED[0].name), { timeout: 10_000, timeoutMsg: `${TYPED[0].name} stayed in what you follow` });
   const assetId = await browser.execute((page, name) => [...document.querySelectorAll(`${page} li[data-row-key]`)]
     .find((row) => row.querySelector(".following-name")?.textContent === name)?.getAttribute("data-row-key") ?? null, FOLLOWING, TYPED[1].name);
@@ -1293,7 +1325,7 @@ async function seed() {
     await selectLoupist(FOLDER_LOUPIST);
     await renameChat(await createJournalChat(), CHAT);
   });
-  await step("Bot stops the pre-update hand-off with its reason; hand-off sessions show Bot’s brief and the quoted request", () => verifyHandoffs(record));
+  await step("Bot stops the pre-update hand-off with its reason; hand-off sessions show Bot’s question and the quoted request", () => verifyHandoffs(record));
   await step("Look into it on the retained link opens exactly one session", async () => {
     record.linkLookInto = await lookIntoSeededLink();
     report.linkLookInto = record.linkLookInto;

@@ -348,7 +348,7 @@ async function openMaterialsFile(relativePath) {
     return (await panel.isExisting()) && await panel.isDisplayed().catch(() => false);
   }, { timeout: 20_000, timeoutMsg: "Chat materials did not open" });
   await (await displayed('#workspace-panel summary[aria-label="Add a tab"]')).click();
-  await (await childWithText(await browser.$("#workspace-panel"), '[role="menuitem"]', "Files")).click();
+  await (await childWithText(await browser.$("#workspace-panel"), '[role="menuitem"]', "Workspace folder")).click();
   const parts = relativePath.split("/").filter(Boolean);
   let current = "";
   for (let index = 0; index < parts.length; index += 1) {
@@ -605,9 +605,17 @@ try {
     let chipError = null;
     try {
       await browser.waitUntil(async () => {
-        chip = await browser.execute(() =>
-          [...document.querySelectorAll('.chat-receipt [data-receipt="names"]')].map((element) => element.textContent?.trim() ?? "").find(Boolean) ?? "",
-        );
+        chip = await browser.execute(() => {
+          const rows = [...document.querySelectorAll('[data-testid="memory-row"]')].reverse();
+          const row = rows.find((candidate) => candidate.querySelector('[data-receipt="names"]'));
+          if (!row) return "";
+          const summary = row.querySelector('[data-receipt="memory-summary"] button[aria-expanded="false"]');
+          if (summary) {
+            summary.click();
+            return "";
+          }
+          return row.querySelector('.chat-receipt [data-receipt="names"]:not(.sr-only)')?.textContent?.trim() ?? "";
+        });
         return Boolean(chip);
       }, { timeout: 180_000, interval: 2_000, timeoutMsg: `World grew to ${after?.text ?? "unknown"} but the answer receipt shows no added-names segment` });
       assert.match(chip, /[\d,]+\s+names? added to World/u);

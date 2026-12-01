@@ -504,7 +504,10 @@
     "chatsMemoryAndLocalFilesAreKeptOpen": "대화, 기억, 로컬 파일은 유지됩니다. 이 폴더를 다시 가져오면 사용할 수 있습니다.",
     "cancel": "취소",
     "removing": "제거 중…",
-    "removeLoupistTitle": "Loupist를 제거하시겠습니까?"
+    "removeLoupistTitle": "Loupist를 제거하시겠습니까?",
+    "learningMaintenance": "배운 내용 초기화",
+    "learningMaintenanceHint": "이 Loupist가 스스로 조사해 추가한 원칙, 페이지, 월드 사실, 자료를 한꺼번에 비웁니다. 대화 내역과 직접 작성·저장한 내용 및 자료, 저널, 관심 자산은 그대로 남습니다.",
+    "whatWorldTracks": "월드가 추적하는 항목"
   },
   "modelSelectionMenu": {
     "modelSettings": "모델 설정",
@@ -763,7 +766,7 @@
       "settings": "설정",
       "send": "보내기",
       "newLine": "줄 바꿈",
-      "guide": "진행 중인 답변에 지시",
+      "guide": "답변 중 다음에 전송",
       "stop": "답변 멈추기(입력창에 포커스)",
       "close": "패널이나 시트 닫기",
       "focusComposer": "입력창으로 이동(포커스가 없을 때)"
@@ -853,9 +856,12 @@
       "other": "기타 예약 작업",
       "failures": "실행 실패"
     },
-    "now": "즉시",
-    "grouped": "다음 알림에 모아 표시",
-    "botOnly": "봇에만 표시",
+    "now": "바로 알림",
+    "nowDetail": "결과가 나오면 바로 데스크톱 알림",
+    "grouped": "묶어서 알림",
+    "groupedDetail": "바로 울리지 않고 다음 알림에 함께 표시",
+    "botOnly": "알림 끄기",
+    "botOnlyDetail": "팝업 없이 앱 안에만 조용히 기록",
     "title": "알림",
     "keywords": "방해 금지 알림 모아보기 개인정보",
     "description": "봇이 언제 알림을 보내고 어떤 내용을 표시할지 정합니다.",

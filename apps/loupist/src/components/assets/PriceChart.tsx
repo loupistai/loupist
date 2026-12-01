@@ -2,7 +2,8 @@ import i18n, { useTranslation } from "@/i18n";
 import { formatNumber, formatPercent, formatPrice } from "@/i18n/format";
 import { useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent, type PointerEvent } from "react";
 import type { AssetPricePoint } from "../../contracts/assets";
-import { DIRECTION_GLYPH, priceDirection } from "../market/direction";
+import { ChangePill } from "../market/ChangePill";
+import { priceDirection } from "../market/direction";
 import { shortDay } from "./assetText";
 
 const t = i18n.getFixedT(null, "assets");
@@ -87,6 +88,8 @@ type Props = {
   /** The asset's name in the interface language. */
   name: string;
   busy?: boolean;
+  /** Suppress the last plotted price in the chart header only when identical to the hero quote above it. */
+  hidePrice?: boolean;
 };
 
 /**
@@ -96,7 +99,7 @@ type Props = {
  * keys) that names each point's date and value. Up and down colours follow the
  * price-colour setting and the sign always shows beside them.
  */
-export function PriceChart({ points, currency, range, ranges, onRange, name, busy }: Props) {
+export function PriceChart({ points, currency, range, ranges, onRange, name, busy, hidePrice = false }: Props) {
   useTranslation("assets");
   const [box, width] = useWidth();
   const [active, setActive] = useState<number | null>(null);
@@ -106,9 +109,18 @@ export function PriceChart({ points, currency, range, ranges, onRange, name, bus
 
   const first = points[0]?.value ?? 0;
   const last = points.at(-1)?.value ?? 0;
-  const change = first ? (last - first) / Math.abs(first) : 0;
-  const direction = priceDirection(change, 4);
+  const delta = last - first;
+  const change = first !== 0 ? delta / Math.abs(first) : null;
+  const direction = change !== null ? priceDirection(change, 4) : priceDirection(delta, 4);
   const percent = (value: number) => formatPercent(value, { minimumFractionDigits: 2, maximumFractionDigits: 2, signDisplay: "exceptZero" });
+  const amountDelta = (value: number) => {
+    const formatted = formatPrice(Math.abs(value), currency, { digits: "auto" });
+    return value > 0 ? `+${formatted}` : value < 0 ? `−${formatted}` : formatted;
+  };
+  const moveLabel = (value: number) => {
+    const diff = value - first;
+    return first !== 0 ? percent(diff / Math.abs(first)) : amountDelta(diff);
+  };
 
   const values = points.map(point => point.value);
   const min = Math.min(...values), max = Math.max(...values);
@@ -128,11 +140,11 @@ export function PriceChart({ points, currency, range, ranges, onRange, name, bus
   const pointPrice = (value: number) => formatPrice(value, currency, { digits: "auto" });
   const pointText = (index: number) => {
     const point = points[index]!;
-    return t("assetPage.chart.point", { date: pointDay(index), value: pointPrice(point.value), change: percent(first ? (point.value - first) / Math.abs(first) : 0) });
+    return t("assetPage.chart.point", { date: pointDay(index), value: pointPrice(point.value), change: moveLabel(point.value) });
   };
   const summary = count > 1 ? t("assetPage.chart.summary", {
     name, range: tDynamic(`assetPage.chart.rangeLong.${range}`), from: pointDay(0), to: pointDay(count - 1),
-    first: pointPrice(first), last: pointPrice(last), change: percent(change),
+    first: pointPrice(first), last: pointPrice(last), change: moveLabel(last),
     low: pointPrice(min), high: pointPrice(max),
   }) : "";
 
@@ -163,10 +175,10 @@ export function PriceChart({ points, currency, range, ranges, onRange, name, bus
 
   return <section className="price-chart" aria-label={t("assetPage.chart.label")} aria-busy={busy || undefined}>
     <div className="price-chart-head">
-      {count > 0 ? <span className="market-price gg-num">{pointPrice(last)}</span> : null}
+      {count > 0 && !hidePrice ? <span className="market-price gg-num">{pointPrice(last)}</span> : null}
       <span className="price-chart-label gg-num">
-        {tDynamic(`assetPage.chart.rangeShort.${range}`)}{" "}
-        <span className="price-chart-change" data-direction={direction}><span aria-hidden="true">{DIRECTION_GLYPH[direction]} </span>{percent(change)}</span>
+        <span>{t("assetPage.chart.periodChange", { range: tDynamic(`assetPage.chart.rangeShort.${range}`) })}</span>{" "}
+        <ChangePill percent={change} change={change === null ? delta : undefined} currency={currency} size="sm" title={count > 1 ? `${pointDay(0)} – ${pointDay(count - 1)}` : undefined} />
       </span>
       {ranges.length > 1 ? <div className="price-chart-ranges" role="group" aria-label={t("assetPage.chart.range")} onKeyDown={rangeKeys}>
         {ranges.map(choice => <button key={choice} type="button" data-range={choice} data-active={choice === range || undefined} aria-pressed={choice === range} tabIndex={choice === range ? 0 : -1}

@@ -82,7 +82,9 @@
     "unavailable_one": "{{formattedCount}} source unavailable",
     "unavailable_other": "{{formattedCount}} sources unavailable",
     "unknownReason": "No reason was provided for this stop.",
-    "staleRecord": "The source changed or was removed."
+    "staleRecord": "The source changed or was removed.",
+    "workerUnavailable": "World reading is temporarily unavailable. Try again shortly.",
+    "allowanceChanged": "Your daily allowance changed. Review the updated count and try again."
   },
   "sourceWorkspace": {
     "droppedFigures": {
@@ -133,7 +135,7 @@
     "worldUpdateNeedsReview": "World update needs review",
     "worldProcessingInterrupted": "World building was interrupted",
     "worldProcessingTimedOut": "World building timed out",
-    "worldProcessingUsageUncertain": "World building stopped because model usage could not be confirmed",
+    "worldProcessingUsageUncertain": "Reading stopped before model usage could be confirmed",
     "worldProcessingIncomplete": "World building did not finish",
     "worldProcessingCancelled": "World building cancelled",
     "noTextForWorldProcessing": "No text for World building",
@@ -228,7 +230,10 @@
     "saveSource": "Save source",
     "processingCount": "Processing · {{countText}}",
     "pastedText": "Pasted text",
-    "addToQuestion": "Add to question"
+    "addToQuestion": "Add to question",
+    "showAllSources": "Show all sources",
+    "stoppedSummary_one": "{{formattedCount}} source paused or stopped",
+    "stoppedSummary_other": "{{formattedCount}} sources paused or stopped"
   },
   "worldProcessingSettings": {
     "readyToProcess": "Ready to review sources",
@@ -314,7 +319,9 @@
     "identifiers": "Identifiers (one per line)",
     "anchorName": "Name",
     "pendingAnchorHint": "Add or clear “{{name}}” in Key companies and topics before saving.",
-    "anchorNameRequired": "Enter a name for every key company or topic."
+    "anchorNameRequired": "Enter a name for every key company or topic.",
+    "maintenanceSummary": "Research guidance & limits",
+    "stoppedSourcesHeading": "Stopped sources"
   },
   "presentation": {
     "unspecified": "Unspecified",
@@ -417,7 +424,7 @@
     "endedFact": "Ended: {{proposition}}",
     "reopenedFact": "Current again: {{proposition}}",
     "sourcesDisagree": "Sources disagree: {{summary}}",
-    "lensSuperseded": "Lens section superseded: {{page}} · {{section}}",
+    "lensSuperseded": "Needs review in Lens: {{page}} · {{section}}",
     "updating": "Updating…",
     "bounded": "Showing {{shown}} of {{total}} names",
     "error": "Couldn't load World.",
@@ -586,7 +593,9 @@
       "intro": "About this fact in my World:",
       "sources": "Sources: {{titles}}",
       "because": "This is wrong because "
-    }
+    },
+    "recoverWorld": "Recover World…",
+    "recoveringWorld": "Recovering World…"
   },
   "principles": {
     "yours": "YOUR PRINCIPLES",
@@ -623,7 +632,6 @@
   },
   "learning": {
     "heading": "How your Loupist learned this",
-    "learnedOn": "Learned on {{date}} from {{count}} research turns",
     "evidence": "Evidence",
     "showAll": "Show all {{count}}",
     "keep": "Keep",
@@ -649,7 +657,9 @@
     "showMore": "Show more",
     "showLess": "Show less",
     "openError": "Could not open this method. Try View again.",
-    "changedOn": "Changed {{date}}: {{rationale}}"
+    "changedOn": "Changed {{date}}: {{rationale}}",
+    "learnedOn_one": "Learned on {{date}} from {{formattedCount}} research turn",
+    "learnedOn_other": "Learned on {{date}} from {{formattedCount}} research turns"
   },
   "journal": {
     "yourJournal": "Your journal",
@@ -936,8 +946,8 @@
       "empty": "No history yet.",
       "learnedMethod": "Learned a method: {{title}}",
       "nothing": "Nothing worth keeping",
-      "principlesInputLimit": "Learning review skipped because saved principles exceed the input limit",
-      "methodsInputLimit": "Learning review skipped because saved methods exceed the input limit",
+      "principlesInputLimit": "Skipped automatic review because too many principles are saved",
+      "methodsInputLimit": "Skipped automatic review because too many methods are saved",
       "failed": "Couldn’t learn from new information this time",
       "taught": "You taught a principle: {{statement}}",
       "mapAdded_one": "+{{formattedCount}} name in World from {{source}}",
@@ -1029,8 +1039,8 @@
       "pageUnknown": "another page"
     },
     "contested": "Sources disagree",
-    "superseded": "Superseded",
-    "supersededDetail": "Superseded · {{date}} · {{source}}",
+    "superseded": "Fact ended",
+    "supersededDetail": "Fact ended · {{date}} · {{source}}",
     "role": {
       "check": "Check",
       "open_question": "Open question",
@@ -1148,12 +1158,12 @@
   "learningState": {
     "off": "Method learning is off for this Loupist.",
     "noSecondCase": "Loupist learns a method automatically once a second separate case confirms the pattern.",
-    "subjectsPending_one": "Waiting for {{formattedCount}} subject to be confirmed in World.",
-    "subjectsPending_other": "Waiting for {{formattedCount}} subjects to be confirmed in World.",
-    "sourcesUnread_one": "Waiting for {{formattedCount}} Source to be read into World.",
-    "sourcesUnread_other": "Waiting for {{formattedCount}} Sources to be read into World.",
+    "subjectsPending_one": "Waiting to finish checking {{formattedCount}} topic in World.",
+    "subjectsPending_other": "Waiting to finish checking {{formattedCount}} topics in World.",
+    "sourcesUnread_one": "Waiting to finish reading {{formattedCount}} Source into World.",
+    "sourcesUnread_other": "Waiting to finish reading {{formattedCount}} Sources into World.",
     "rateLimited": "Waiting for the AI account's limit, until {{time}}.",
-    "allowance": "Waiting for tomorrow's learning allowance.",
+    "allowance": "Paused for today · resumes tomorrow.",
     "loadError": "Couldn't read why method learning is waiting."
   },
   "asOf": {
@@ -1231,6 +1241,103 @@
       "keepMine": "Keep my text",
       "keepLatest": "Keep latest text",
       "replaceWithLatest": "Replace with latest"
+    }
+  },
+  "lensPage": {
+    "lead": "What this Loupist believes, how it works and what it has learned. Every answer starts from here.",
+    "groups": {
+      "principle": {
+        "explain": "Rules you taught it. It follows them in every answer.",
+        "empty": "None yet. Tell it a rule in a chat, or add one here.",
+        "kind": "Your principle"
+      },
+      "perspective": {
+        "explain": "The overall view it starts from.",
+        "empty": "Not written yet. It writes this as it learns how you invest.",
+        "kind": "Perspective"
+      },
+      "method": {
+        "explain": "Ways of checking something that it worked out from research and uses again.",
+        "empty": "None yet. It works these out as it researches.",
+        "kind": "Method"
+      },
+      "subject": {
+        "explain": "What it has learned about each company, sector or theme.",
+        "empty": "None yet. Ask about a company or a topic and its notes appear here.",
+        "kind": "Topic"
+      },
+      "idea": {
+        "explain": "Connections it has not proven yet, each with what would prove it wrong.",
+        "empty": "None yet. It files one when it sees a connection worth testing.",
+        "kind": "Idea"
+      }
+    },
+    "groupCount_one": "{{formattedCount}} item",
+    "groupCount_other": "{{formattedCount}} items",
+    "showAll_one": "Show all {{formattedCount}}",
+    "showAll_other": "Show all {{formattedCount}}",
+    "showFewer": "Show fewer",
+    "sort": {
+      "label": "Order",
+      "recent": "Newest",
+      "name": "Name"
+    },
+    "search": {
+      "none": "Nothing in the Lens matches “{{query}}”."
+    },
+    "row": {
+      "nothingWritten": "Nothing written yet",
+      "moreSections": "{{headings}} · +{{formattedCount}}",
+      "taught": "Taught {{date}}",
+      "changed": "Changed {{date}}"
+    },
+    "state": {
+      "paused": "Left out of answers",
+      "review": "Needs review",
+      "unconsulted": "Not consulted yet",
+      "pausedHint": "Left out of answers. Your Loupist will not consult this until you turn it back on."
+    },
+    "usage": {
+      "heading": "Consulted in",
+      "last": "Last consulted for an answer on {{date}}",
+      "conversationOn": "Conversation on {{date}}"
+    },
+    "origin": {
+      "heading": "Where it came from",
+      "chat": "You said this in a conversation on {{date}}.",
+      "feedback": "You wrote this after marking an answer “Not helpful” on {{date}}.",
+      "settings": "You added this on {{date}}.",
+      "open": "Open “{{title}}”"
+    },
+    "actions": {
+      "pause": "Leave out of answers",
+      "resume": "Use in answers again",
+      "pauseHint": "Keeps this here but your Loupist stops consulting it. You can turn it back on at any time.",
+      "resumeHint": "Your Loupist consults this again from the next answer.",
+      "remove": "Remove from Lens",
+      "removeHint": "Takes this out of the Lens and out of answers. It stays under Removed, where you can restore it.",
+      "more": "More actions",
+      "copyMarkdown": "Copy as Markdown",
+      "copied": "Copied as Markdown.",
+      "copyFailed": "Couldn’t copy. Try again."
+    },
+    "removed": {
+      "name": "Removed",
+      "toggle": "Removed ({{formattedCount}})",
+      "explain": "Out of the Lens and out of answers. Restore one to bring it back.",
+      "restore": "Restore",
+      "restoreItem": "Restore {{title}}",
+      "notice": "Removed “{{title}}” from the Lens. It is kept under Removed.",
+      "undo": "Undo"
+    },
+    "history": {
+      "empty": "Nothing has changed yet. What your Loupist learns and what you change will be listed here by day."
+    },
+    "failure": {
+      "changed": "This changed since you opened it. The newer version is shown now; try again if you still want the change.",
+      "gone": "This is no longer in the Lens. It may have been removed in another window.",
+      "busy": "Your Loupist is saving something else right now. Try again in a moment.",
+      "other": "Couldn’t make that change. Try again."
     }
   }
 }

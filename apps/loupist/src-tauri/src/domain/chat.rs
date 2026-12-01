@@ -631,6 +631,16 @@ pub struct ChatMessage {
     pub evidence_refs: Vec<ChatEvidenceRef>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub schedule_receipts: Vec<crate::scheduled_tasks::types::ScheduleReceipt>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub learning_question: Option<crate::scheduled_tasks::types::LearningQuestion>,
+    /// The unfinished reply targeted by the typed Continue command.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) continued_from: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub retry_context: Option<crate::commands::types::ChatRetryContext>,
+    /// Display snapshots of selections admitted for this user message.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub historical_selections: Vec<HistoricalSelection>,
     #[serde(default)]
     pub progress: Option<ChatProgress>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -697,6 +707,23 @@ pub struct ChatMessage {
     /// ordinary reply, including every reply stored before this field.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub deep: Option<ChatDeepResearch>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[serde(rename_all = "snake_case")]
+pub enum HistoricalSelectionKind {
+    BundledSkill,
+    CustomSkill,
+    Connector,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+pub struct HistoricalSelection {
+    pub kind: HistoricalSelectionKind,
+    pub id: String,
+    pub name: String,
 }
 
 /// How a deep research reply ended (docs/runtime/chat-turns.md#deep-research-time-budget).
@@ -1037,10 +1064,44 @@ pub struct HomeDelivery {
     pub trigger: Option<HomeTrigger>,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[serde(rename_all = "snake_case")]
+pub enum TriggerDeliveryState {
+    Running,
+    Succeeded,
+    Failed,
+    NoExplanation,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[serde(rename_all = "snake_case")]
+pub enum TriggerDeliveryReason {
+    DailyCap,
+    CheckStopped,
+    EmptyScope,
+    StartFailed,
+    Unfinished,
+    Quiet,
+}
+
 /// The reading a check posted, labelled as from the user's check.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(test, derive(ts_rs::TS))]
 pub struct HomeTrigger {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
+    pub state: Option<TriggerDeliveryState>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
+    pub reason_code: Option<TriggerDeliveryReason>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
+    pub has_explanation_run: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
+    pub scheduled_for_ms: Option<i64>,
     pub reading: String,
     pub as_of: String,
     pub sources: Vec<String>,
@@ -1183,6 +1244,10 @@ impl ChatMessage {
             progress: None,
             tool_refusals: Vec::new(),
             feedback: None,
+            retry_context: None,
+            historical_selections: Vec::new(),
+            continued_from: None,
+            learning_question: None,
             schedule_receipts: Vec::new(),
             performance: None,
             tool_trace: None,
@@ -1473,6 +1538,27 @@ impl ChatMessage {
                 ));
             }
         }
+        if self.historical_selections.len() > 128
+            || (self.role != ChatRole::User && !self.historical_selections.is_empty())
+            || self.historical_selections.iter().any(|s| {
+                s.id.is_empty()
+                    || s.id.len() > 256
+                    || s.id.chars().any(char::is_control)
+                    || s.name.trim().is_empty()
+                    || s.name.len() > 512
+                    || s.name.chars().any(char::is_control)
+            })
+        {
+            return Err(DomainError::Invalid("invalid historical selections"));
+        }
+        if let Some(source) = &self.continued_from {
+            require_identifier(source, "invalid continued reply id")?;
+            if self.role != ChatRole::User || self.steer {
+                return Err(DomainError::Invalid(
+                    "only a user turn can continue a reply",
+                ));
+            }
+        }
         if self.steer && self.role != ChatRole::User {
             return Err(DomainError::Invalid("only user messages can be steers"));
         }
@@ -1504,6 +1590,27 @@ impl ChatMessage {
             })
         {
             return Err(DomainError::Invalid("invalid custom tool refusals"));
+        }
+        if self.retry_context.as_ref().is_some_and(|context| {
+            self.role != ChatRole::User
+                || context.pins.len() > 8
+                || serde_json::to_vec(context).map_or(true, |bytes| bytes.len() > 80 * 1024)
+                || context.selected_artifact.as_ref().is_some_and(|artifact| {
+                    artifact.revision == 0
+                        || require_identifier(&artifact.artifact_id, "invalid retry artifact id")
+                            .is_err()
+                })
+        }) {
+            return Err(DomainError::Invalid("invalid admitted retry context"));
+        }
+        if self.learning_question.as_ref().is_some_and(|question| {
+            !self.is_bot_post()
+                || self.role != ChatRole::Assistant
+                || self.id != question.handoff_id
+                || self.content != question.request
+                || question.validate().is_err()
+        }) {
+            return Err(DomainError::Invalid("invalid learning question post"));
         }
         if self.schedule_receipts.len() > crate::scheduled_tasks::types::MAX_TASKS_PER_LOUPIST
             || (self.role == ChatRole::User && !self.schedule_receipts.is_empty())
@@ -1614,7 +1721,10 @@ impl ChatMessage {
         }
 
         require_identifier(&self.id, "chat message id is empty or unsafe")?;
-        if self.content.trim().is_empty() && self.attachments.is_empty() {
+        if self.content.trim().is_empty()
+            && self.attachments.is_empty()
+            && !(self.host_composed && self.delivery.is_some())
+        {
             return Err(DomainError::Invalid("chat message content is empty"));
         }
         if self.failure_kind.is_some()
@@ -2105,10 +2215,9 @@ impl ChatSession {
         if !self.title.is_empty() {
             return None;
         }
-        let request = self
-            .messages
-            .iter()
-            .rfind(|message| message.role == ChatRole::User && !message.steer)?;
+        let request = self.messages.iter().rfind(|message| {
+            message.role == ChatRole::User && !message.steer && message.continued_from.is_none()
+        })?;
         let filename = request
             .attachments
             .first()

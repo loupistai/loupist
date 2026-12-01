@@ -1,12 +1,14 @@
 import { claimIdForEdge, entityLabel, oneName } from "../../knowledge/mapItems";
 import { relationName } from "../map/relations";
 import i18n, { useTranslation } from "@/i18n";
-import { useEffect, useId, useState } from "react";
-import { EllipsisIcon, NetworkIcon } from "lucide-react";
+import { formatNumber } from "@/i18n/format";
+import { localizedValue } from "@/i18n/localized";
+import { useEffect, useId, useRef, useState } from "react";
+import { ChevronDownIcon, ChevronRightIcon, EllipsisIcon, NetworkIcon, TriangleAlertIcon } from "lucide-react";
 import { requestLibrary } from "../map/libraryState";
 import { Button } from "../ui/button";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "../ui/dropdown-menu";
-import type { LoupistBridge, ChatMessage, GraphJobView, LensKind, MemoryUpdateChange } from "../../types";
+import type { LoupistBridge, ChatMessage, GraphJobView, LensKind, MapKind, MemoryUpdateChange } from "../../types";
 import type { KnowledgeMapNode } from "../../contracts/knowledge";
 import { memoryChangeVerb } from "../../chat/memoryActivity";
 import { knowledgeLocationFromMemoryChange } from "../../knowledge/location";
@@ -14,23 +16,29 @@ import { chatReceipt, savesMemory, showsReceipt, thesisMovesFor, type SavedRecei
 import { useGo } from "../navigation/Open";
 import { savedAssetTarget } from "../../chat/navigation";
 import { useAssetNames } from "../assets/assetName";
+import { verdictLabel } from "../assets/assetText";
 import { declinedSensitiveMemory, useChatSetAside } from "../../chat/chatSetAside";
-import { ChatReceipt } from "./ChatReceipt";
+import { ChatReceipt, MemorySaveWarning } from "./ChatReceipt";
+import { FigureWarnings } from "./FigureWarnings";
 import { useChatMap } from "../workspace/ChatMapContext";
 import { addedMapItems } from "../../chat/chatMapData";
 import { SavedPrinciple } from "./SavedPrinciple";
 import { useLearnedDigest } from "../../chat/useLearnedDigest";
 import { LearnedCard } from "./LearnedCard";
 import { WorldProcessingStatus } from "./WorldProcessingStatus";
+import { focusForKeyboard } from "../../lib/inputModality";
 import "./memoryRow.css";
 
 const t = i18n.getFixedT(null, "chat");
+const mapKindLabel = (kind: MapKind) => localizedValue({ en: kind.label, ko: kind.labelKo }, i18n.language) ?? kind.label;
 
 type OpenPanel = "learned" | "used:principles" | "used:pages" | "saved" | null;
 
 type Props = {
   bridge?: LoupistBridge;
   active?: boolean;
+  /** Compact editorial footer disclosure: keeps warnings visible at rest and folds detail behind a summary trigger. */
+  compact?: boolean;
   loupistId: string;
   chatId?: string;
   message: ChatMessage;
@@ -41,6 +49,7 @@ type Props = {
 export function MessageMemoryRow({
   bridge,
   active = true,
+  compact = false,
   loupistId,
   chatId,
   message,
@@ -50,6 +59,9 @@ export function MessageMemoryRow({
   useTranslation("chat");
   const go = useGo();
   const chatMap = useChatMap();
+  const summaryTriggerRef = useRef<HTMLButtonElement>(null);
+  const drawerId = useId();
+  const [drawerOpen, setDrawerOpen] = useState(false);
   const additions = chatMap?.map && chatMap.loupistId === loupistId && chatMap.chatId === chatId
     ? addedMapItems(chatMap.map, chatMap.events.filter(event => event.originChatId === chatId && event.originMessageId === message.id)) : undefined;
   const nodeById = (id: string) => chatMap?.map?.nodes.find(node => node.id === id);
@@ -113,15 +125,152 @@ export function MessageMemoryRow({
   const usedItems = usedScope === "principles"
     ? receipt.usedPages.filter(page => page.kind === "principle")
     : receipt.usedPrinciples.length ? receipt.usedPages.filter(page => page.kind !== "principle") : receipt.usedPages;
+  const restoreSummaryFocus = () => focusForKeyboard(summaryTriggerRef.current);
   const undoPrinciple = async (recordId: string) => {
     if (!bridge || pendingId) return;
     setPendingId(recordId); setDismissError(null);
-    try { await bridge.principleArchive({ loupistId, recordId, archived: true }); setDismissed(current => new Set(current).add(recordId)); onWorldChanged?.(); }
+    try {
+      await bridge.principleArchive({ loupistId, recordId, archived: true });
+      setDismissed(current => new Set(current).add(recordId));
+      onWorldChanged?.();
+      requestAnimationFrame(restoreSummaryFocus);
+    }
     catch { setDismissError({ recordId, message: t("principles.error") }); }
     finally { setPendingId(null); }
   };
+
+  if (compact) {
+    const discarded = update?.discardedMemoryItems;
+    const learnedCount = (receipt.learned?.sections ?? 0)
+      + receipt.saved.reduce((sum, group) => sum + group.items.length, 0)
+      + receipt.setup.length;
+    const worldCount = receipt.names + receipt.relationships;
+    const usedCount = receipt.usedPages.length;
+    const hasExpandableDetail = learnedCount > 0 || worldCount > 0 || usedCount > 0 || Boolean(edge && source && target && relation);
+    const hasVisibleMove = receipt.thesisMoves.length > 0;
+    const summaryLabel = learnedCount > 0 && worldCount > 0
+      ? t("chatReceipt.summaryLearnedWorld", { learned: formatNumber(learnedCount), world: formatNumber(worldCount) })
+      : learnedCount > 0
+        ? t("chatReceipt.summaryLearned", { count: learnedCount, formattedCount: formatNumber(learnedCount) })
+        : worldCount > 0
+          ? t("chatReceipt.summaryWorld", { count: worldCount, formattedCount: formatNumber(worldCount) })
+          : usedCount > 0
+            ? t("chatReceipt.summaryUsed", { count: usedCount, formattedCount: formatNumber(usedCount) })
+            : null;
+    const numbersLabel = receipt.numbersToCheck
+      ? t("chatReceipt.numbersToCheck", { count: receipt.numbersToCheck, formattedCount: formatNumber(receipt.numbersToCheck) })
+      : null;
+
+    if (!drawerOpen) {
+      return (
+        <div className="memory-row memory-row-compact" data-testid="memory-row" data-expanded="false" data-print="omit">
+          <nav className="chat-receipt" data-save-skipped={skipped || Boolean(discarded?.length) || undefined} aria-label={t("chatReceipt.label")}>
+            <MemorySaveWarning reason={update?.skipReason} items={discarded} />
+            <div className="chat-receipt-line">
+              {hasExpandableDetail && summaryLabel ? (
+                <span className="chat-receipt-item" data-receipt="memory-summary">
+                  <span className="chat-receipt-separator" aria-hidden="true">·</span>
+                  <button
+                    ref={summaryTriggerRef}
+                    type="button"
+                    className="chat-receipt-segment memory-summary-trigger"
+                    data-learned={learnedCount + worldCount > 0 ? "true" : undefined}
+                    aria-expanded={false}
+                    aria-controls={drawerId}
+                    onClick={() => setDrawerOpen(true)}
+                  >
+                    <span>{summaryLabel}</span>
+                    <ChevronRightIcon aria-hidden="true" />
+                  </button>
+                </span>
+              ) : !hasVisibleMove && !skipped && savesMemory(message, saveOff) ? (
+                <span className="chat-receipt-item" data-receipt="nothing-new">
+                  <span className="chat-receipt-separator" aria-hidden="true">·</span>
+                  <span className="chat-receipt-text">{t("chatReceipt.nothingNew")}</span>
+                </span>
+              ) : null}
+              {receipt.names > 0 ? (
+                <span className="sr-only" data-receipt="names">
+                  {t("chatReceipt.names", { count: receipt.names, formattedCount: formatNumber(receipt.names) })}
+                </span>
+              ) : null}
+              {receipt.thesisMoves.map((move) => {
+                const label = move.from
+                  ? t("chatReceipt.thesisMovedFrom", { name: move.name, from: verdictLabel(move.from), verdict: verdictLabel(move.verdict) })
+                  : t("chatReceipt.thesisMoved", { name: move.name, verdict: verdictLabel(move.verdict) });
+                return (
+                  <span className="chat-receipt-item" data-receipt={`thesis:${move.assetId}`} key={`thesis:${move.assetId}`}>
+                    <span className="chat-receipt-separator" aria-hidden="true">·</span>
+                    {go ? (
+                      <button
+                        type="button"
+                        className="chat-receipt-segment"
+                        data-learned="true"
+                        onClick={() => {
+                          const target = savedAssetTarget(loupistId, { assetId: move.assetId, name: move.name }, { section: "history" });
+                          if (target) go({ kind: "asset", target });
+                        }}
+                      >
+                        {label}
+                      </button>
+                    ) : (
+                      <span className="chat-receipt-text" data-learned="true">{label}</span>
+                    )}
+                  </span>
+                );
+              })}
+              {receipt.unsavedTheses.map((unsaved) => (
+                <span className="chat-receipt-item" data-receipt={`thesis-unsaved:${unsaved.assetId}`} key={`thesis-unsaved:${unsaved.assetId}`}>
+                  <span className="chat-receipt-separator" aria-hidden="true">·</span>
+                  <span className="chat-receipt-text" data-unsaved="true">{t("chatReceipt.thesisNotSaved", { name: unsaved.name })}</span>
+                </span>
+              ))}
+              {receipt.skippedKinds.map((kind) => {
+                const label = kind.name === "journal_save"
+                  ? t("chatReceipt.journalNotSaved")
+                  : t("chatReceipt.kindNotAdded", { name: mapKindLabel(kind) });
+                return (
+                  <span className="chat-receipt-item" data-receipt={`kind-skipped:${kind.name}`} key={`kind-skipped:${kind.name}`}>
+                    <span className="chat-receipt-separator" aria-hidden="true">·</span>
+                    <span className="chat-receipt-text" data-unsaved="true">{label}</span>
+                  </span>
+                );
+              })}
+              {numbersLabel ? (
+                <span className="chat-receipt-item" data-receipt="numbers">
+                  <span className="chat-receipt-separator" aria-hidden="true">·</span>
+                  <FigureWarnings message={message} label={numbersLabel}>
+                    <button type="button" className="chat-receipt-segment chat-receipt-check">
+                      <TriangleAlertIcon aria-hidden="true" />{numbersLabel}
+                    </button>
+                  </FigureWarnings>
+                </span>
+              ) : null}
+            </div>
+          </nav>
+          {declined}
+        </div>
+      );
+    }
+  }
+
   return (
-    <div className="memory-row" data-testid="memory-row" data-expanded={expanded || usedExpanded || learnedExpanded}>
+    <div className={`memory-row${compact ? " memory-row-compact" : ""}`} data-testid="memory-row" data-expanded={compact ? true : (expanded || usedExpanded || learnedExpanded)} data-print={compact ? "omit" : undefined} id={compact ? drawerId : undefined}>
+      {compact ? (
+        <div className="memory-drawer-header">
+          <button
+            ref={summaryTriggerRef}
+            type="button"
+            className="chat-receipt-segment memory-summary-trigger"
+            aria-expanded={true}
+            aria-controls={drawerId}
+            onClick={() => setDrawerOpen(false)}
+          >
+            <span>{t("chatReceipt.label")}</span>
+            <ChevronDownIcon aria-hidden="true" />
+          </button>
+        </div>
+      ) : null}
       {!skipped && go && edge && source && target && relation ? <button type="button" className="answer-map-preview" aria-label={relation} title={relation} onClick={() => go({ kind: "page", location: {
         loupistId, surface: "world", selection: { kind: "claim", id: claimIdForEdge(edge) },
       } })}>
@@ -150,7 +299,7 @@ export function MessageMemoryRow({
         message={message}
       />
       {learnedExpanded && digest ? <LearnedCard id={learnedId} bridge={bridge} loupistId={loupistId} digest={digest}
-        onChanged={onWorldChanged} /> : null}
+        onChanged={onWorldChanged} onFocusFallback={compact ? restoreSummaryFocus : undefined} /> : null}
       {usedExpanded ? <UsedMemory id={usedId} bridge={bridge} loupistId={loupistId} refreshKey={chatMap?.map} pages={usedItems}
         onEdit={go ? viewPrinciple : undefined} onChanged={onWorldChanged} /> : null}
       {expanded ? <ul className="memory-update-changes" id={chipsId} aria-label={t("messageMemoryRow.savedInThisAnswer")}>

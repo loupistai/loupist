@@ -25,7 +25,9 @@ use crate::{
     },
     providers::custom::{self, CustomProviderRequest},
     providers::status::{self, CredentialKind, Trigger},
-    providers::support::{ManualEntry, PasteRule, ProviderSupportLease},
+    providers::support::{
+        ManualEntry, PasteRule, ProviderSupportCoordinator, ProviderSupportLease,
+    },
     web::{SearchCancel, SearchHits, SearchProviderId, WebError, WebSearchQuery, WebSource},
 };
 
@@ -226,6 +228,7 @@ pub enum ProviderConnectionEvent {
         user_code: String,
         verification_uri: String,
         expires_in_s: Option<u64>,
+        browser_opened: bool,
     },
     /// Pi waits for the address the browser shows ("Browser didn't come back?").
     ManualEntry,
@@ -573,11 +576,7 @@ pub fn provider_connect_cancel(state: State<'_, AppState>) {
 
 #[tauri::command(rename_all = "snake_case")]
 pub fn provider_connect_open_browser(state: State<'_, AppState>) -> Result<(), CommandError> {
-    let url = state
-        .provider_support
-        .oauth_authorization_url()
-        .ok_or_else(|| CommandError::conflict("no active sign-in page is ready"))?;
-    open_authorization_url(&url)
+    reopen_sign_in_page(&state.provider_support, crate::web::external_browser::open)
 }
 
 #[derive(Clone, Debug, Deserialize)]
@@ -1744,11 +1743,14 @@ fn valid_user_code(code: &str) -> bool {
 /// Records the sign-in page on the lease and opens it, exactly as Pi wrote it
 /// (Pi names Loupist on OpenAI's page from `agentName`). A browser that cannot
 /// open does not end the sign-in: the renderer offers the link to copy.
-fn present_sign_in_page(admission: &ProviderSupportLease, url: &str) -> Result<bool, CommandError> {
+fn present_sign_in_page(
+    admission: &ProviderSupportLease,
+    url: &str,
+    open_browser: impl FnOnce(&str) -> bool,
+) -> Result<bool, CommandError> {
     validate_authorization_url(url)?;
     admission.set_oauth_authorization_url(url.to_owned())?;
-    // Unit tests exercise the event path without launching a browser.
-    Ok(cfg!(test) || crate::web::external_browser::open(url).is_ok())
+    Ok(open_browser(url))
 }
 
 fn handle_provider_event(
@@ -1756,12 +1758,23 @@ fn handle_provider_event(
     oauth: Option<&OAuthSession<'_>>,
     admission: &ProviderSupportLease,
 ) -> Result<(), CommandError> {
+    handle_provider_event_with_browser(event, oauth, admission, |url| {
+        cfg!(test) || crate::web::external_browser::open(url).is_ok()
+    })
+}
+
+fn handle_provider_event_with_browser(
+    event: ExtensionProviderEvent,
+    oauth: Option<&OAuthSession<'_>>,
+    admission: &ProviderSupportLease,
+    open_browser: impl FnOnce(&str) -> bool,
+) -> Result<(), CommandError> {
     match event {
         ExtensionProviderEvent::AuthorizationUrl { url, instructions } => {
             let _ = instructions;
             let session = oauth
                 .ok_or_else(|| CommandError::internal("unexpected OAuth authorization event"))?;
-            let opened = present_sign_in_page(admission, &url)?;
+            let opened = present_sign_in_page(admission, &url, open_browser)?;
             send_event(
                 session.events,
                 ProviderConnectionEvent::OpeningBrowser {
@@ -1781,12 +1794,13 @@ fn handle_provider_event(
             if !valid_user_code(&user_code) {
                 return Err(CommandError::internal("Pi returned an invalid device code"));
             }
-            present_sign_in_page(admission, &verification_uri)?;
+            let browser_opened = present_sign_in_page(admission, &verification_uri, open_browser)?;
             send_event(
                 session.events,
                 ProviderConnectionEvent::DeviceCode {
                     user_code,
                     verification_uri,
+                    browser_opened,
                     expires_in_s: expires_in_s.filter(|seconds| *seconds <= 24 * 60 * 60),
                 },
             )
@@ -1835,12 +1849,20 @@ fn handle_provider_event(
     }
 }
 
-fn open_authorization_url(url: &str) -> Result<(), CommandError> {
-    validate_authorization_url(url)?;
-    crate::web::external_browser::open(url).map_err(|error| {
-        CommandError::internal(format!(
-            "Provider sign-in could not open the trusted authorization page: {error}"
-        ))
+fn reopen_sign_in_page(
+    coordinator: &ProviderSupportCoordinator,
+    open_browser: impl FnOnce(&str) -> std::io::Result<()>,
+) -> Result<(), CommandError> {
+    let url = coordinator
+        .oauth_authorization_url()
+        .ok_or_else(|| CommandError::conflict("no active sign-in page is ready"))?;
+    validate_authorization_url(&url)?;
+    open_browser(&url).map_err(|_| {
+        CommandError::with_detail(
+            "internal",
+            "Provider sign-in could not open the trusted authorization page",
+            serde_json::json!({ "url": url }),
+        )
     })
 }
 
@@ -2039,6 +2061,94 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn wave0b_device_code_retains_validated_url_even_when_opening_fails() {
+        let coordinator = crate::providers::support::ProviderSupportCoordinator::default();
+        let admission = coordinator.acquire_oauth().await.unwrap();
+        let (channel, events) = capture_channel();
+        let (answers, _) = tokio::sync::mpsc::unbounded_channel();
+        let session = OAuthSession {
+            provider: "xai",
+            events: &channel,
+            answers,
+            failure: Mutex::new(None),
+        };
+        let url = "https://accounts.x.ai/oauth2/device?user_code=ABCD";
+        let device = |uri: &str| ExtensionProviderEvent::DeviceCode {
+            user_code: "ABCD".into(),
+            verification_uri: uri.into(),
+            expires_in_s: Some(600),
+        };
+        assert!(handle_provider_event_with_browser(
+            device("https://example.invalid"),
+            Some(&session),
+            &admission,
+            |_| panic!("unvalidated URL")
+        )
+        .is_err());
+        for opened in [false, true] {
+            handle_provider_event_with_browser(
+                device(url),
+                Some(&session),
+                &admission,
+                |validated| {
+                    assert_eq!(validated, url);
+                    opened
+                },
+            )
+            .unwrap();
+        }
+        let wire = serde_json::to_value(&*events.lock().unwrap()).unwrap();
+        assert_eq!(wire[0]["browser_opened"], false);
+        assert_eq!(wire[1]["browser_opened"], true);
+        assert_eq!(wire[0]["verification_uri"], url);
+        assert_eq!(coordinator.oauth_authorization_url().as_deref(), Some(url));
+    }
+
+    #[tokio::test]
+    async fn failed_browser_reopen_exposes_the_live_sign_in_page() {
+        let coordinator = ProviderSupportCoordinator::default();
+        let admission = coordinator.acquire_oauth().await.unwrap();
+        let (channel, events) = capture_channel();
+        let (answers, _pasted) = tokio::sync::mpsc::unbounded_channel();
+        let session = OAuthSession {
+            provider: "openai",
+            events: &channel,
+            answers,
+            failure: Mutex::new(None),
+        };
+        let url = "https://auth.openai.com/api/accounts/authorize?state=fixture-state";
+        handle_provider_event_with_browser(
+            ExtensionProviderEvent::AuthorizationUrl {
+                url: url.into(),
+                instructions: None,
+            },
+            Some(&session),
+            &admission,
+            |opened_url| {
+                assert_eq!(opened_url, url);
+                true
+            },
+        )
+        .unwrap();
+        let wire = serde_json::to_value(&*events.lock().unwrap()).unwrap();
+        assert_eq!(wire[0]["opened"], true);
+        assert!(wire[0]["url"].is_null());
+
+        let error = reopen_sign_in_page(&coordinator, |reopened_url| {
+            assert_eq!(reopened_url, url);
+            Err(std::io::Error::other("browser unavailable"))
+        })
+        .unwrap_err();
+        let wire = serde_json::to_value(error).unwrap();
+        assert_eq!(wire["detail"]["url"], url);
+        assert!(!wire["message"].as_str().unwrap().contains(url));
+
+        coordinator.cancel_oauth();
+        let error = reopen_sign_in_page(&coordinator, |_| panic!("cancelled sign-in")).unwrap_err();
+        assert!(error.detail.is_none());
+    }
+
+    #[tokio::test]
     async fn chatgpt_sign_in_page_is_stored_exactly_as_pi_wrote_it() {
         let coordinator = crate::providers::support::ProviderSupportCoordinator::default();
         let admission = coordinator.acquire_oauth().await.unwrap();
@@ -2188,6 +2298,7 @@ mod tests {
             serde_json::json!({
                 "type": "device_code", "user_code": "WDJB-MJHT",
                 "verification_uri": "https://accounts.x.ai/oauth2/device?user_code=WDJB-MJHT",
+                "browser_opened": true,
                 "expires_in_s": 900,
             })
         );

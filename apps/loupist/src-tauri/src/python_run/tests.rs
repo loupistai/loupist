@@ -1104,6 +1104,7 @@ fn run_python_computes_with_six_offline_packages_and_writes_a_chart() {
         .iter()
         .find(|item| item["path"] == "outputs/chart.png")
         .expect("artifact");
+    assert_eq!(chart_meta["created"], true);
     assert_eq!(chart_meta["kind"], "chart");
     assert_eq!(chart_meta["media_type"], "image/png");
 }
@@ -1735,4 +1736,11 @@ print(round(random.random(), 6))
     let replay = run(&ledger, super::RoundWriteback::Disabled);
     assert_eq!(second["stdout"], replay["stdout"]);
     assert_eq!(replay["changed_files"], json!([]));
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn harness_contract_wide_python_reads_survive_chat_completion() {
+    let _worker = PYTHON_WORKER_TEST_LOCK.lock().await;
+    crate::commands::exercise_wide_dataset_turn(Some(shared_cache())).await;
 }

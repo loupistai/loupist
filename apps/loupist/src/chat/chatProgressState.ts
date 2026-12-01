@@ -92,6 +92,7 @@ export const applyChatProgressPatch = (
       ...(patch.finishedAtMs === undefined
         ? {}
         : { finishedAtMs: patch.finishedAtMs }),
+      ...(patch.activePlanPath === undefined ? {} : { activePlanPath: patch.activePlanPath }),
       ...(patch.plan === undefined ? {} : { plan: patch.plan }),
       ...(patch.approvals === undefined ? {} : { approvals: patch.approvals }),
       ...(patch.questions === undefined ? {} : { questions: patch.questions }),

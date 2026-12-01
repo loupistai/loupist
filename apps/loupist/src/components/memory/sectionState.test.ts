@@ -30,13 +30,13 @@ it("labels a check, an open question and a refutation, and nothing else", () => 
 });
 
 it("builds the superseded chip and shortens the Source before the date", () => {
-  expect(supersededChipLabel({})).toBe("Superseded");
-  expect(supersededChipLabel({ end: "2024-03-31" })).toBe("Superseded");
+  expect(supersededChipLabel({})).toBe("Fact ended");
+  expect(supersededChipLabel({ end: "2024-03-31" })).toBe("Fact ended");
   const date = dateValue("2024-03-31");
-  expect(supersededChipLabel({ end: "2024-03-31", source: "Q3 filing" })).toBe(`Superseded · ${date} · Q3 filing`);
+  expect(supersededChipLabel({ end: "2024-03-31", source: "Q3 filing" })).toBe(`Fact ended · ${date} · Q3 filing`);
   const source = "Quarterly report on the supplier's capacity and the margin that followed";
   const label = supersededChipLabel({ end: "2024-03-31", source });
-  expect(label.startsWith(`Superseded · ${date} · `)).toBe(true);
+  expect(label.startsWith(`Fact ended · ${date} · `)).toBe(true);
   expect(label.endsWith("…")).toBe(true);
   expect([...label].length).toBeLessThanOrEqual(64);
   expect(label.includes(date)).toBe(true);

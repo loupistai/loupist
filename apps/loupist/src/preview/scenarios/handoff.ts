@@ -36,8 +36,8 @@ function linkPost(): ChatMessage {
   };
 }
 
-/** The link post framed at the top of the view, above the greeting that follows host posts. */
-const showLink = centerOn(".thread-link", "start", '.bot-greeting[aria-busy="false"]');
+/** The link post framed at the top of the view. */
+const showLink = centerOn(".thread-link", "start");
 const lookInto = async () => { await showLink(); await click(".thread-link .bot-quiet-action:nth-of-type(2)"); };
 /** Look into it, then the post framed again once its outcome has grown it (a thread opened at its end keeps to it). */
 const lookIntoUntil = (outcome: string) => async () => {
@@ -94,8 +94,8 @@ function finishedCards(): ChatMessage[] {
   ];
 }
 
-/** The hand-off cards framed at the top of the view, above the greeting that follows host posts. */
-const showCards = centerOn(".thread-handoff", "start", '.bot-greeting[aria-busy="false"]');
+/** The hand-off cards framed at the top of the view. */
+const showCards = centerOn(".thread-handoff", "start");
 
 // A request past 2,000 characters whose last sentence limits the answer.
 function longRequest() {

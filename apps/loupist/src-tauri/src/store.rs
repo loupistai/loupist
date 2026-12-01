@@ -39,7 +39,7 @@ mod root_identity;
 pub(crate) use root_identity::{with_after_admission, with_before_commit};
 mod schema;
 pub(crate) mod scripts;
-mod upgrade;
+pub(crate) mod upgrade;
 pub mod user_context;
 pub(crate) use folder::StoreConnection;
 pub(crate) use host::{recorded_environment_id, AppliedConnectorConfig};

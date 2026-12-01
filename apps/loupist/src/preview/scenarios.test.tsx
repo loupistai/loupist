@@ -40,7 +40,7 @@ describe("design preview scenarios", () => {
           expect(answer?.querySelector(selector)?.closest("article.message")).toBe(answer);
         }
         expect(answer?.querySelectorAll("table")).toHaveLength(2);
-        expect(answer?.querySelector(".citation-keep")).toHaveTextContent("direction. 13");
+        expect(answer?.querySelector(".citation-keep")).toHaveTextContent("n. 13 14");
       }
       if (scenario.id === "map-from-chat") {
         expect(document.querySelector("[data-map-around]")).toHaveAttribute("title", "Around TSMC");

@@ -8,11 +8,13 @@ const LINES = Array.from({ length: 10 }, (_, index) => `Fixture line ${index + 1
 
 function controlsGeometry(field) {
   const textarea = document.querySelector(field);
-  const row = textarea.closest(".composer-footer");
+  const group = textarea.closest('[data-slot="input-group"]');
+  const row = group.querySelector(".composer-footer");
   const toolbar = row.querySelector(".composer-tools");
   const editor = textarea.getBoundingClientRect();
+  const rowRect = row.getBoundingClientRect();
   const controls = toolbar.getBoundingClientRect();
-  return { editorHeight: editor.height, rowBottom: row.getBoundingClientRect().bottom,
+  return { editorHeight: editor.height, editorBottom: editor.bottom, rowTop: rowRect.top, rowBottom: rowRect.bottom,
     addBottom: row.querySelector(".composer-add-trigger").getBoundingClientRect().bottom,
     bottom: controls.bottom, viewportHeight: innerHeight };
 }
@@ -42,6 +44,7 @@ async function seed(context) {
     assert.equal(await textarea.getValue(), LINES.join("\n"));
     const layout = await browser.execute(controlsGeometry, FIELD);
     assert.ok(layout.editorHeight > before.editorHeight, `Ten lines did not grow the composer: ${JSON.stringify(layout)}`);
+    assert.ok(layout.editorBottom <= layout.rowTop + 2, `Editor crossed into the bottom toolbar: ${JSON.stringify(layout)}`);
     assert.ok(Math.abs(layout.bottom - layout.rowBottom) <= 2 && Math.abs(layout.addBottom - layout.bottom) <= 2
       && layout.bottom <= layout.viewportHeight + 1,
       `Ten lines displaced the controls from the bottom: ${JSON.stringify(layout)}`);

@@ -52,6 +52,11 @@
       "down": "추세: 시작 {{first}}, 마지막 {{last}}, {{percent}} 하락",
       "flat": "추세: 시작 {{first}}, 마지막 {{last}}, 보합"
     },
+    "trendAmount": {
+      "up": "추세: 시작 {{first}}, 마지막 {{last}}, {{amount}} 상승",
+      "down": "추세: 시작 {{first}}, 마지막 {{last}}, {{amount}} 하락",
+      "flat": "추세: 시작 {{first}}, 마지막 {{last}}, 보합"
+    },
     "asOf": "{{date}} 기준"
   }
 }

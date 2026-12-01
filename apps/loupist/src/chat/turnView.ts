@@ -178,16 +178,21 @@ const startedAt = (message: ChatMessage) => message.progress?.startedAtMs ?? Dat
 const isCounted = isTrailStep;
 const isCardTool = (tool: string | undefined): tool is "chart_publish" | "grid_publish" => tool === "chart_publish" || tool === "grid_publish";
 
-/** Changes whenever the host reports a step, phase, plan or approval change. */
+/** Changes whenever the host reports a step, prose/commentary delta, phase, plan, or approval change. */
 function activityKey(message: ChatMessage | undefined): string {
   if (!message) return "";
   const progress = message.progress;
   const items = (progress?.items ?? []).flatMap((item) =>
-    isActionItem(item) ? [`${item.id}:${item.status}:${item.outputRevision ?? 0}`] : []);
+    isActionItem(item)
+      ? [`${item.id}:${item.status}:${item.outputRevision ?? 0}`]
+      : item.kind === "commentary"
+        ? [`c:${item.id}:${item.text.length}`]
+        : []);
   const plan = (progress?.plan?.items ?? []).map((item) => `${item.id}:${item.status}`);
   const approvals = (progress?.approvals ?? []).map((approval) => `${approval.requestId}:${approval.state}`);
   const questions = (progress?.questions ?? []).map((question) => `${question.requestId}:${question.state}`);
-  return `${message.phase ?? ""}|${items.join(",")}|${plan.join(",")}|${approvals.join(",")}|${questions.join(",")}`;
+  const proseLength = answerText(message).length;
+  return `${message.phase ?? ""}|${proseLength}|${items.join(",")}|${plan.join(",")}|${approvals.join(",")}|${questions.join(",")}`;
 }
 
 /** When the host last reported progress for this message, on this renderer's clock. */
@@ -361,18 +366,16 @@ function liveLine(state: TurnState, { message, now, lastActivityAt, holding }: T
     const target = stalled ? t("turn.stillWorking") : visibleTarget(newest.target) ?? null;
     return line("step", stepGlyph(newest), actionLabel(newest), { target, more: running.length - 1 });
   }
-  if (phase.phase === "writing") return line("writing", "writing", t("turn.writing"));
-  // An accurate last action and the clock; a long model round leaves it as it is.
+  if (phase.phase === "writing") {
+    return stalled ? line("still", "phase", t("turn.stillWorking")) : line("writing", "writing", t("turn.writing"));
+  }
+  // Between steps, expire a held note or waiting phase to Still working when the stream
+  // truly goes silent (both in Bot where notes are hidden and in Research where notes show on page).
+  if (stalled) return line("still", "phase", t("turn.stillWorking"));
   const last = lastAction(items, message, content);
   if (last?.kind === "note") {
-    const besideNote = stalled ? line("still", "phase", t("turn.stillWorking")) : line("thinking", "phase", t("turn.thinking"));
-    return { ...line("note", "phase", last.sentence), besideNote };
+    return { ...line("note", "phase", last.sentence), besideNote: line("thinking", "phase", t("turn.thinking")) };
   }
-  if (last) {
-    const label = actionLabel(last.item);
-    return line("batch", stepGlyph(last.item), last.count > 1 ? t("turn.batch", { label, count: last.count, formattedCount: formatNumber(last.count) }) : label);
-  }
-  if (stalled) return line("still", "phase", t("turn.stillWorking"));
   if (phase.phase === "waiting" && !message.phase) return line("starting", "phase", t("turn.starting"));
   return line("thinking", "phase", t("turn.thinking"));
 }

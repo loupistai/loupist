@@ -27,7 +27,14 @@ type Props = {
 
 /** Saved notes and journals are exact readers opened from their Chat context. */
 export function ResearchReader(props: Props) {
-  return <ExactResearchReader key={JSON.stringify([props.location.loupistId, props.location.selection])} {...props} />;
+  const selection = props.location.selection;
+  const scopeKey =
+    selection?.kind === "research"
+      ? `${props.location.loupistId}:research:${selection.recordId}`
+      : selection?.kind === "journal"
+        ? `${props.location.loupistId}:journal:${selection.journalId}`
+        : `${props.location.loupistId}:none`;
+  return <ExactResearchReader key={scopeKey} {...props} />;
 }
 
 function ExactResearchReader({ bridge, location, onOpen, onAsk, refreshKey = 0, onReady, onChanged, onOpenChat }: Props) {
@@ -47,7 +54,16 @@ function ExactResearchReader({ bridge, location, onOpen, onAsk, refreshKey = 0, 
   const [receiptError, setReceiptError] = useState<string | null>(null);
   const [requestedReceipt, setRequestedReceipt] = useState<string | null>(null);
   const [openingReceipt, setOpeningReceipt] = useState(false);
+  const readGeneration = useRef(0);
   const receiptGeneration = useRef(0);
+  const mountedRef = useRef(true);
+  const activeIdentity = `${location.loupistId}:${noteId ? `research:${noteId}` : journalId ? `journal:${journalId}` : "none"}`;
+  const activeIdentityRef = useRef(activeIdentity);
+  activeIdentityRef.current = activeIdentity;
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => { mountedRef.current = false; };
+  }, []);
   const readerPanel = useRef<HTMLElement>(null);
   const receiptPanel = useRef<HTMLElement>(null);
   const returnFocus = useRef<HTMLElement | null>(null);
@@ -56,27 +72,31 @@ function ExactResearchReader({ bridge, location, onOpen, onAsk, refreshKey = 0, 
   readyCallback.current = onReady;
 
   useEffect(() => {
-    let current = true;
+    const readId = ++readGeneration.current;
     receiptGeneration.current += 1;
     setError(null); setReceipt(null); setReceiptError(null); setRequestedReceipt(null); setOpeningReceipt(false);
-    if (!noteId && !journalId) { setReady(true); return; }
+    setNote(prev => (noteId && prev?.researchId === noteId ? prev : null));
+    setJournal(prev => (journalId && prev?.journalId === journalId && prev.loupistId === location.loupistId ? prev : null));
+    if (!noteId && !journalId) { setEditing(false); setJustArchived(false); setArchiveError(null); setReady(true); return; }
     setReady(false);
     const read = async () => {
       if (noteId) {
         const next = await bridge.knowledgeWorkingNoteRead({ loupistId: location.loupistId, noteId });
-        if (!current) return;
+        if (readId !== readGeneration.current) return;
         if (next.researchId !== noteId) throw new Error(t("researchReader.theRequestedWorkingNoteWasNotReturned"));
+        setJournal(null);
         setNote(next);
       } else {
         const next = await bridge.knowledgeJournalRead({ loupistId: location.loupistId, journalId: journalId! });
-        if (!current) return;
+        if (readId !== readGeneration.current) return;
         if (next.journalId !== journalId) throw new Error(t("researchReader.theRequestedJournalWasNotReturned"));
-        setJournal(current => current && current.updatedAtMs > next.updatedAtMs ? current : next);
+        setNote(null);
+        setJournal(prev => (prev && prev.loupistId === next.loupistId && prev.journalId === next.journalId && prev.updatedAtMs > next.updatedAtMs ? prev : next));
       }
     };
-    void read().catch((cause: unknown) => { if (current) setError(errorMessage(cause, t("researchReader.couldNotOpenTheSavedRecord"))); })
-      .finally(() => { if (current) setReady(true); });
-    return () => { current = false; receiptGeneration.current += 1; };
+    void read().catch((cause: unknown) => { if (readId === readGeneration.current) setError(errorMessage(cause, t("researchReader.couldNotOpenTheSavedRecord"))); })
+      .finally(() => { if (readId === readGeneration.current) setReady(true); });
+    return () => { readGeneration.current += 1; receiptGeneration.current += 1; };
   // eslint-disable-next-line react-hooks/exhaustive-deps -- `t` only words the failure; a language change must not reload.
   }, [bridge, location.loupistId, noteId, journalId, refreshKey, reload]);
 
@@ -116,19 +136,29 @@ function ExactResearchReader({ bridge, location, onOpen, onAsk, refreshKey = 0, 
   const markdown = (text: string) => <SafeMessageResponse text={text} isAnimating={false} />;
   const setArchived = async (archived: boolean) => {
     if (!journal || archiving) return;
+    const targetJournalId = journal.journalId;
+    const targetLoupistId = location.loupistId;
+    const targetIdentity = `${targetLoupistId}:journal:${targetJournalId}`;
+    const sameRecord = () => mountedRef.current && activeIdentityRef.current === targetIdentity;
     setArchiving(true);
     setArchiveError(null);
     let entry: JournalRecord;
     try {
-      entry = await bridge.journalArchive({ loupistId: location.loupistId, journalId: journal.journalId, archived });
+      entry = await bridge.journalArchive({ loupistId: targetLoupistId, journalId: targetJournalId, archived });
     } catch {
-      setArchiveError(archived ? "archive" : "restore");
+      if (sameRecord()) setArchiveError(archived ? "archive" : "restore");
       return;
-    } finally { setArchiving(false); }
-    setJournal(entry);
+    } finally {
+      if (sameRecord()) setArchiving(false);
+    }
+    if (!sameRecord() || entry.journalId !== targetJournalId) return;
+    // Supersede any overlapping read started before this write committed so stale data cannot overwrite it.
+    readGeneration.current += 1;
+    setReady(true);
+    setJournal(prev => (prev && prev.loupistId === entry.loupistId && prev.journalId === entry.journalId && prev.updatedAtMs > entry.updatedAtMs ? prev : entry));
     setJustArchived(archived);
     onChanged?.();
-    if (!archived && !justArchived) onOpen({ loupistId: location.loupistId, surface: "note" });
+    if (!archived && !justArchived) onOpen({ loupistId: targetLoupistId, surface: "note" });
   };
 
   return <section className="knowledge-research-reader" aria-label={t("researchReader.savedResearchReader")}>
@@ -150,7 +180,7 @@ function ExactResearchReader({ bridge, location, onOpen, onAsk, refreshKey = 0, 
         <Button variant="ghost" disabled={archiving} onClick={() => void setArchived(false)}>{t(justArchived ? "journal.undoArchive" : "journal.restore")}</Button>
       </div> : null}
       {archiveError ? <p role="alert">{t(archiveError === "archive" ? "journal.archiveError" : "journal.restoreError")}</p> : null}
-      {editing ? <ResearchJournalForm bridge={bridge} loupistId={location.loupistId} entry={journal} onReloaded={setJournal} onCancel={() => setEditing(false)} onSaved={entry => { setJournal(entry); setEditing(false); onChanged?.(); }} /> : <>
+      {editing ? <ResearchJournalForm key={`${location.loupistId}:${journal.journalId}`} bridge={bridge} loupistId={location.loupistId} entry={journal} onReloaded={entry => { if (entry.journalId === journalId && entry.loupistId === location.loupistId) setJournal(entry); }} onCancel={() => setEditing(false)} onSaved={entry => { if (entry.journalId === journalId && entry.loupistId === location.loupistId) { readGeneration.current += 1; setReady(true); setJournal(entry); setEditing(false); onChanged?.(); } }} /> : <>
         <JournalThenNow entry={journal} onOpenSource={(source) => openReference(sourceReference(source))} />
         {journal.reasoning ? <section aria-label={t("journal.why")}><h3>{t("journal.why")}</h3>{markdown(journal.reasoning)}</section> : null}
         <ResearchJournalCheck entry={journal} />
@@ -182,7 +212,7 @@ function SavedInputs({ inputs, openReference, markdown, onReadReceipt, openingRe
   onReadReceipt?: (receiptId: string, trigger: HTMLElement) => void;
   openingReceipt?: string | null;
 }) {
-  const { t } = useTranslation("knowledge");
+  const { t } = useTranslation(["knowledge", "app"]);
   if (!inputs.sources.length && !inputs.worlds.length && !inputs.lenses.length && !inputs.earlier?.length) return null;
   return <section className="research-evidence" aria-label={t("researchReader.evidenceAndContextUsed")}>
     <div className="research-evidence-heading"><h3>{t("researchReader.evidenceAndContext")}</h3><p>{t("researchReader.theVersionsSavedWithThisRecord")}</p></div>
@@ -192,13 +222,13 @@ function SavedInputs({ inputs, openReference, markdown, onReadReceipt, openingRe
       <div className="research-evidence-actions"><Button variant="link" onClick={() => openReference(sourceReference(source))}>{t("researchReader.openSource", { index: formatNumber(index + 1) })}</Button>
       {onReadReceipt && <Button variant="outline" disabled={Boolean(openingReceipt)} onClick={(event) => onReadReceipt(source.receiptId, event.currentTarget)}>{openingReceipt === source.receiptId ? t("researchReader.openingSource") : t("researchReader.readSavedSource")}</Button>}</div>
     </li>)}</ul></Disclosure>}
-    {inputs.worlds.length > 0 && <Disclosure className="research-evidence-group" defaultOpen title={<>World <span>{formatNumber(inputs.worlds.length)}</span></>}>
+    {inputs.worlds.length > 0 && <Disclosure className="research-evidence-group" defaultOpen title={<>{t("shell.tabs.map", { ns: "app" })} <span>{formatNumber(inputs.worlds.length)}</span></>}>
     <ul>{inputs.worlds.map((world, index) => <li key={`${world.recordId}:${world.revisionId}`}>
       <Button variant="link" onClick={() => openReference({ kind: "world", recordId: world.recordId, revisionId: world.revisionId, objectId: world.recordId })}>{t("researchReader.openWorldVersion", { index: formatNumber(index + 1) })}</Button>
       {world.nodes.length > 0 && <ul>{world.nodes.map((node) => <li key={node.id}><Button variant="link" onClick={() => openReference({ kind: "world_node", recordId: world.recordId, revisionId: world.revisionId, objectId: node.id })}>{node.name}</Button>{node.description && <p>{node.description}</p>}</li>)}</ul>}
       {world.edges.length > 0 && <ul>{world.edges.map((edge) => <li key={edge.id}><Button variant="link" onClick={() => openReference({ kind: "world_claim", recordId: world.recordId, revisionId: world.revisionId, objectId: edge.claim.id })}>{edge.claim.proposition}</Button><Badge variant="outline">{claimStatusLabel(edge.status)}</Badge></li>)}</ul>}
     </li>)}</ul></Disclosure>}
-    {inputs.lenses.length > 0 && <Disclosure className="research-evidence-group" defaultOpen title={<>Lens <span>{formatNumber(inputs.lenses.length)}</span></>}>
+    {inputs.lenses.length > 0 && <Disclosure className="research-evidence-group" defaultOpen title={<>{t("shell.tabs.lens", { ns: "app" })} <span>{formatNumber(inputs.lenses.length)}</span></>}>
     <ul>{inputs.lenses.map((lens, index) => <li key={`${lens.recordId}:${lens.revisionId}`}>
       <Button variant="link" onClick={() => openReference({ kind: "lens", recordId: lens.recordId, revisionId: lens.revisionId, objectId: lens.recordId })}>{t("researchReader.openLens", { index: formatNumber(index + 1) })}</Button>
       <p>{approachStatus(lens.status)}</p>

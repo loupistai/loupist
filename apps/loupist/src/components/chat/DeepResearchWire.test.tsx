@@ -1,6 +1,7 @@
 import { useState, type ComponentProps } from "react";
 import { flushSync } from "react-dom";
 import type { ComposerChip } from "../../chat/composerChips";
+import { knowledgePinKey } from "../../knowledge/location";
 import type { Chat } from "@ai-sdk/react";
 import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
@@ -19,7 +20,7 @@ import { completedRun } from "../../test/streamFixtures";
 // with the reply's run stubbed at `useLoupistChat`'s boundary: what reaches `submit` is
 // what the transport sends (checked against the bridge below).
 const actions = vi.hoisted(() => ({
-  submit: vi.fn(), steer: vi.fn(), commitSteers: vi.fn(), abort: vi.fn(),
+  submit: vi.fn(), steer: vi.fn(), commitSteers: vi.fn(), abort: vi.fn(), retryLast: vi.fn(),
   boundChat: null as { id?: string } | null,
 }));
 vi.mock("../../chat/useLoupistChat", () => ({
@@ -27,7 +28,7 @@ vi.mock("../../chat/useLoupistChat", () => ({
     messages: activeThread?.messages ?? [],
     messageKeys: activeThread?.messages.map((message) => message.id) ?? [],
     isRunning: activeThread?.messages.at(-1)?.status === "streaming", isStopping: false, announcement: "", error: null,
-    steer: actions.steer, commitSteers: actions.commitSteers, abort: actions.abort,
+    steer: actions.steer, commitSteers: actions.commitSteers, abort: actions.abort, retryLast: actions.retryLast,
     submit: (...args: unknown[]) => {
       actions.boundChat = chat ?? null;
       return actions.submit(...args);
@@ -39,6 +40,7 @@ beforeEach(() => {
   actions.submit.mockReset();
   actions.submit.mockResolvedValue({ accepted: true, runId: "run-1" });
   actions.abort.mockReset();
+  actions.retryLast.mockReset();
 });
 
 const MINUTE = 60_000;
@@ -81,7 +83,8 @@ const addFromPlusMenu = async () => {
 describe("the composer", () => {
   it("selects the Skill from the + menu and sends the chip's limit, starting at Chat defaults", async () => {
     renderView(await viewProps([], { memoryDefaults: { use_memory: true, update_memory: true, deep_research_minutes: 15 } }));
-    await waitFor(() => expect(screen.getByRole("button", { name: "Deep research" })).toBeVisible());
+    await waitFor(() => expect(composer()).toBeVisible());
+    expect(screen.queryByRole("button", { name: "Deep research" })).toBeNull();
     await addFromPlusMenu();
     expect(screen.getByRole("button", { name: "Deep research · up to 15 min · Time limit" })).toBeVisible();
     await user().type(composer(), `${QUESTION}{Enter}`);
@@ -91,9 +94,9 @@ describe("the composer", () => {
 
   it("selects it from the Skill list too, and sends the limit changed on the chip", async () => {
     renderView(await viewProps([]));
-    await waitFor(() => expect(screen.getByRole("button", { name: "Deep research" })).toBeVisible());
+    await waitFor(() => expect(composer()).toBeVisible());
     await user().type(composer(), "/deep");
-    await user().click(screen.getByRole("option", { name: "Deep research" }));
+    await user().click(await screen.findByRole("option", { name: "Deep research" }));
     await user().click(screen.getByRole("button", { name: "Deep research · up to 30 min · Time limit" }));
     await user().click(await screen.findByRole("menuitemradio", { name: "Up to 60 min" }));
     expect(screen.getByRole("button", { name: "Deep research · up to 60 min · Time limit" })).toBeVisible();
@@ -104,7 +107,7 @@ describe("the composer", () => {
 
   it("returns to an ordinary request, with no deep research field, once the chip is removed", async () => {
     renderView(await viewProps([]));
-    await waitFor(() => expect(screen.getByRole("button", { name: "Deep research" })).toBeVisible());
+    await waitFor(() => expect(composer()).toBeVisible());
     await addFromPlusMenu();
     await user().click(screen.getByRole("button", { name: "Remove deep research" }));
     expect(screen.queryByRole("button", { name: /Deep research · up to/u })).toBeNull();
@@ -115,7 +118,8 @@ describe("the composer", () => {
 
   it("is disabled with its reason in the + menu and the Skill list without an AI account", async () => {
     renderView(await viewProps([], { noAccount: true }));
-    await waitFor(() => expect(screen.getByRole("button", { name: "Deep research" })).toBeDisabled());
+    await waitFor(() => expect(composer()).toBeVisible());
+    expect(screen.queryByRole("button", { name: "Deep research" })).toBeNull();
     await user().click(screen.getByRole("button", { name: "Add to this message" }));
     const item = await screen.findByRole("menuitem", { name: /Deep research/u });
     expect(item).toHaveAttribute("aria-disabled", "true");
@@ -169,7 +173,7 @@ describe("the composer", () => {
       /></TooltipProvider>;
     }
     render(<Harness />);
-    // Quiet toggle pill is only shown on empty non-home Research sessions, not Bot.
+    // Borderless Deep research launcher is only shown on non-home Research sessions, not Bot.
     expect(screen.queryByRole("button", { name: "Deep research" })).toBeNull();
     await addFromPlusMenu();
     await user().type(composer(), "Investigate Nordic shipping{Enter}");
@@ -344,41 +348,24 @@ describe("the composer", () => {
     }
   });
 
-  it("keeps the frozen Bot submission snapshot isolated when an interleaved feedback send fires during delayed attachment reads", async () => {
+  it("keeps the frozen Bot submission snapshot isolated when an interleaved retry send fires during delayed attachment reads", async () => {
     const props = await viewProps([]);
-    const bridge = props.bridge as MockLoupistBridge;
-    const task = await bridge.proposeScheduledTask({
-      loupist_id: MOCK_LOUPISTS[0]!.id,
-      title: "Morning check",
-      prompt: "Check margins",
-      schedule: { kind: "interval", every_minutes: 60 },
-      target: { kind: "new_chat" },
-      model_profile_id: "model-test",
-      thinking_level: "low",
-      run_options: {},
-      use_memory: true,
-      update_memory: false,
-      status: "active",
-    });
-    const delivered: ChatMessage = {
-      id: "delivery-1",
-      role: "assistant",
+    const failedPrompt: ChatMessage = {
+      id: "failed-q-1",
+      role: "user",
       status: "complete",
-      host_composed: true,
-      content: "Margins stayed flat.",
+      content: "Check morning margins",
       created_at: "2026-03-02T08:00:00Z",
-      delivery: {
-        run_id: "run-delivery-1",
-        task_id: task.id,
-        task_title: task.title,
-        task_kind: "custom",
-        schedule: task.schedule,
-        run_thread_id: "run-thread-1",
-        status: "succeeded",
-        finished_at_ms: Date.parse("2026-03-02T08:00:00Z"),
-      },
     };
-    const botThread: ChatThread = { ...props.threads[0]!, id: "home-loupist-quality", home: true, messages: [delivered] };
+    const failedReply: ChatMessage = {
+      id: "failed-a-1",
+      role: "assistant",
+      status: "error",
+      failure_kind: "provider_error",
+      content: "",
+      created_at: "2026-03-02T08:00:05Z",
+    };
+    const botThread: ChatThread = { ...props.threads[0]!, id: "home-loupist-quality", home: true, messages: [failedPrompt, failedReply] };
     const created: ChatThread = { ...props.threads[0]!, id: "session-deep-interleaved", home: false, messages: [] };
     const held: Array<() => void> = [];
     const originalRead = FileReader.prototype.readAsDataURL;
@@ -421,16 +408,14 @@ describe("the composer", () => {
       await user().type(composer(), "{Enter}");
       expect(actions.submit).not.toHaveBeenCalled();
 
-      // Interleaved result feedback send fires on Bot while the attachment read is still pending.
-      const moreSummary = await screen.findByText("More actions");
-      await user().click(moreSummary);
-      await user().click(await screen.findByRole("button", { name: "Not useful" }));
-      await user().click(await screen.findByRole("button", { name: "Too minor" }));
+      // Interleaved preserveDraft retry send fires on Bot while the attachment read is still pending.
+      actions.retryLast.mockResolvedValueOnce({ prompt: "Check morning margins", files: [], replaceLastExchange: true });
+      await user().click(await screen.findByRole("button", { name: "Try again" }));
       await waitFor(() => expect(actions.submit).toHaveBeenCalledTimes(1));
       expect(actions.submit.mock.calls[0]![0]).toBe(botThread.id);
 
       // User also types new text and adds a new Skill chip to Bot while the file read is still pending.
-      await user().type(composer(), "\nFollow up after feedback /world");
+      await user().type(composer(), "\nFollow up after retry /world");
       await user().click(await screen.findByRole("option", { name: "World" }));
 
       // Finish the delayed attachment read: the original Deep Research submission must keep its own frozen snapshot.
@@ -441,8 +426,8 @@ describe("the composer", () => {
         text: "$deep-research\n\nInvestigate Nordic shipping",
         deepResearch: { kind: "request", request: { minutes: 30 } },
       });
-      // The interleaved feedback send did NOT steal the snapshot: newly added Bot text and World chip survive.
-      expect(botDraft.prompt.trim()).toBe("Follow up after feedback");
+      // The interleaved retry send did NOT steal the snapshot: newly added Bot text and World chip survive.
+      expect(botDraft.prompt.trim()).toBe("Follow up after retry");
       expect(botDraft.chips).toEqual([expect.objectContaining({ id: "world", kind: "skill" })]);
       await user().click(screen.getByRole("button", { name: "Return to Bot" }));
       expect(composer()).toHaveValue(botDraft.prompt);
@@ -461,6 +446,212 @@ describe("the composer", () => {
     expect(actions.submit).not.toHaveBeenCalled();
     expect(screen.getAllByText("Next: Nordlys", { exact: false }).length).toBeGreaterThan(0);
   });
+
+  it("hides the OFF-state pill on turn 2+ of a populated Research session, enables via + menu, sends on the existing thread, and returns to OFF after removal", async () => {
+    const earlierQuestion: ChatMessage = { id: "q0", role: "user", status: "complete", content: "Summarize Q3 revenue.", created_at: "2026-03-02T08:00:00Z" };
+    const earlierReply: ChatMessage = { id: "r0", role: "assistant", status: "complete", content: "Revenue grew 11%.", created_at: "2026-03-02T08:01:00Z" };
+    renderView(await viewProps([earlierQuestion, earlierReply]));
+    await waitFor(() => expect(composer()).toBeVisible());
+    expect(screen.queryByRole("button", { name: "Deep research" })).toBeNull();
+
+    await addFromPlusMenu();
+    await user().click(screen.getByRole("button", { name: "Deep research · up to 30 min · Time limit" }));
+    await user().click(await screen.findByRole("menuitemradio", { name: "Up to 60 min" }));
+    await user().type(composer(), "Deep dive into margin drivers{Enter}");
+    await waitFor(() => expect(actions.submit).toHaveBeenCalledOnce());
+    expect(actions.submit.mock.calls[0]![0]).toBe("chat");
+    expect(submitted(0)).toEqual({
+      text: "$deep-research\n\nDeep dive into margin drivers",
+      deepResearch: { kind: "request", request: { minutes: 60 } },
+    });
+
+    // After send cleanup, the active chip clears without leaving an OFF launcher; toggling and removing sends an ordinary prompt.
+    await waitFor(() => expect(screen.queryByRole("group", { name: "Deep research" })).toBeNull());
+    await addFromPlusMenu();
+    await user().click(screen.getByRole("button", { name: "Remove deep research" }));
+    expect(screen.queryByRole("group", { name: "Deep research" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Deep research" })).toBeNull();
+    await user().type(composer(), "Quick follow-up{Enter}");
+    await waitFor(() => expect(actions.submit).toHaveBeenCalledTimes(2));
+    expect(actions.submit.mock.calls[1]![0]).toBe("chat");
+    expect(submitted(1)).toEqual({ text: "Quick follow-up", deepResearch: undefined });
+  });
+
+  it("promotes Deep research sent from a running Bot into a new Research session rather than queuing on Bot", async () => {
+    const props = await viewProps([question, reply({ status: "streaming", content: "" })]);
+    const botThread: ChatThread = { ...props.threads[0]!, id: "home-loupist-quality", home: true };
+    const created: ChatThread = { ...props.threads[0]!, id: "session-deep-running-bot", home: false, messages: [] };
+    function Harness() {
+      const [threads, setThreads] = useState<ChatThread[]>([botThread]);
+      const [activeThreadId, setActiveThreadId] = useState<string>(botThread.id);
+      const [chips, setChips] = useState<ComposerChip[]>([]);
+      const onCreateThread = vi.fn(async () => {
+        setThreads((prev) => [created, ...prev]);
+        setActiveThreadId(created.id);
+        return created;
+      });
+      return <TooltipProvider><ChatView
+        {...props}
+        threads={threads}
+        setThreads={setThreads}
+        activeThreadId={activeThreadId}
+        setActiveThreadId={setActiveThreadId}
+        onCreateThread={onCreateThread}
+        draft={{ prompt: "", pins: [], files: [], chips }}
+        onChipsChange={setChips}
+      /></TooltipProvider>;
+    }
+    render(<Harness />);
+    expect(screen.queryByRole("button", { name: "Deep research" })).toBeNull();
+    await addFromPlusMenu();
+    await user().type(composer(), "Promote from busy Bot{Enter}");
+    await waitFor(() => expect(actions.submit).toHaveBeenCalledOnce());
+    expect(actions.submit.mock.calls[0]![0]).toBe("session-deep-running-bot");
+    expect(submitted(0)).toEqual({
+      text: "$deep-research\n\nPromote from busy Bot",
+      deepResearch: { kind: "request", request: { minutes: 30 } },
+    });
+  });
+
+  it("hides the Deep research launcher while activeThread is temporarily unresolved", async () => {
+    const props = await viewProps([]);
+    renderView({ ...props, activeThreadId: "missing-thread-id" });
+    await waitFor(() => expect(composer()).toBeVisible());
+    expect(screen.queryByRole("button", { name: "Deep research" })).toBeNull();
+  });
+
+  it("keeps first-line indented $deep-research ordinary on both Research and idle Bot without promoting Bot", async () => {
+    // Research session stays ordinary.
+    const researchView = renderView(await viewProps([]));
+    await waitFor(() => expect(composer()).toBeVisible());
+    await user().click(composer());
+    await user().paste("    $deep-research compare");
+    expect(screen.queryByRole("group", { name: "Deep research" })).toBeNull();
+    await user().keyboard("{Enter}");
+    await waitFor(() => expect(actions.submit).toHaveBeenCalledOnce());
+    expect(actions.submit.mock.calls[0]![0]).toBe("chat");
+    expect(submitted(0)).toEqual({ text: "```\n$deep-research compare\n```", deepResearch: undefined });
+    researchView.unmount();
+
+    // Idle Bot stays on Bot (no promotion to a new Research session).
+    actions.submit.mockClear();
+    const props = await viewProps([]);
+    const botThread: ChatThread = { ...props.threads[0]!, id: "home-loupist-quality", home: true, messages: [] };
+    const onCreateThread = vi.fn();
+    renderView({ ...props, threads: [botThread], activeThreadId: botThread.id, onCreateThread });
+    await user().click(composer());
+    await user().paste("\t$deep-research compare");
+    await user().keyboard("{Enter}");
+    await waitFor(() => expect(actions.submit).toHaveBeenCalledOnce());
+    expect(onCreateThread).not.toHaveBeenCalled();
+    expect(actions.submit.mock.calls[0]![0]).toBe("home-loupist-quality");
+    expect(submitted(0)).toEqual({ text: "```\n$deep-research compare\n```", deepResearch: undefined });
+  });
+
+  it("keeps leading U+FEFF and U+0085+indented examples ordinary on Bot without promoting", async () => {
+    const props = await viewProps([]);
+    const botThread: ChatThread = { ...props.threads[0]!, id: "home-loupist-quality", home: true, messages: [] };
+    const onCreateThread = vi.fn();
+    renderView({ ...props, threads: [botThread], activeThreadId: botThread.id, onCreateThread });
+
+    await user().click(composer());
+    await user().paste("\uFEFF$deep-research compare");
+    await user().keyboard("{Enter}");
+    await waitFor(() => expect(actions.submit).toHaveBeenCalledTimes(1));
+    expect(onCreateThread).not.toHaveBeenCalled();
+    expect(actions.submit.mock.calls[0]![0]).toBe("home-loupist-quality");
+    expect(submitted(0)).toEqual({ text: "\uFEFF$deep-research compare", deepResearch: undefined });
+
+    await user().click(composer());
+    await user().paste("\u0085\n    $deep-research compare");
+    await user().keyboard("{Enter}");
+    await waitFor(() => expect(actions.submit).toHaveBeenCalledTimes(2));
+    expect(onCreateThread).not.toHaveBeenCalled();
+    expect(actions.submit.mock.calls[1]![0]).toBe("home-loupist-quality");
+    expect(submitted(1)).toEqual({ text: "```\n$deep-research compare\n```", deepResearch: undefined });
+  });
+
+  it("keeps a curly-quoted source title example ordinary on Bot without promoting", async () => {
+    const props = await viewProps([]);
+    const botThread: ChatThread = { ...props.threads[0]!, id: "home-loupist-quality", home: true, messages: [] };
+    const pin = { kind: "source" as const, loupistId: "loupist-quality", recordId: "src-f", revisionId: "rev-1", objectId: "obj-f", label: 'Forecast 12"' };
+    const initial = 'Please explain “Use ⟦Forecast 12"⟧ $deep-research example”';
+    const start = initial.indexOf('⟦Forecast 12"⟧');
+    const botDraft = {
+      prompt: initial,
+      pins: [pin],
+      files: [],
+      chips: [] as ComposerChip[],
+      inlineReferences: [{ key: `pin:${knowledgePinKey(pin)}`, kind: "source", text: '⟦Forecast 12"⟧', start, end: start + '⟦Forecast 12"⟧'.length }],
+    };
+    const onCreateThread = vi.fn();
+    function Harness() {
+      const [, redraw] = useState(0);
+      return <TooltipProvider><ChatView
+        {...props}
+        threads={[botThread]}
+        activeThreadId={botThread.id}
+        onCreateThread={onCreateThread}
+        knowledgePins={botDraft.pins}
+        draft={botDraft}
+        initialPrompt={botDraft.prompt}
+        onDraftChange={(next) => { botDraft.prompt = next; redraw((v) => v + 1); }}
+        onChipsChange={(next) => { botDraft.chips = next; redraw((v) => v + 1); }}
+      /></TooltipProvider>;
+    }
+    render(<Harness />);
+    await waitFor(() => expect(composer()).toHaveValue(initial));
+    await user().click(screen.getByRole("button", { name: "Send" }));
+    await waitFor(() => expect(actions.submit).toHaveBeenCalledOnce());
+    expect(onCreateThread).not.toHaveBeenCalled();
+    expect(actions.submit.mock.calls[0]![0]).toBe("home-loupist-quality");
+    expect(submitted(0)).toEqual({
+      text: 'Please explain “Use Forecast 12" $deep-research example”',
+      deepResearch: undefined,
+    });
+  });
+
+  it("promotes Bot when a source title with an unmatched double quote precedes a deliberate $deep-research mention", async () => {
+    const props = await viewProps([]);
+    const botThread: ChatThread = { ...props.threads[0]!, id: "home-loupist-quality", home: true, messages: [] };
+    const created: ChatThread = { ...props.threads[0]!, id: "session-deep-forecast", home: false, messages: [] };
+    const pin = { kind: "source" as const, loupistId: "loupist-quality", recordId: "src-f", revisionId: "rev-1", objectId: "obj-f", label: 'Forecast 12"' };
+    const botDraft = { prompt: "", pins: [pin], files: [], chips: [] as ComposerChip[] };
+    const sessionDraft = { prompt: "", pins: [], files: [], chips: [] as ComposerChip[] };
+    function Harness() {
+      const [threads, setThreads] = useState<ChatThread[]>([botThread]);
+      const [activeThreadId, setActiveThreadId] = useState<string>(botThread.id);
+      const [, redraw] = useState(0);
+      const activeDraft = activeThreadId === botThread.id ? botDraft : sessionDraft;
+      const onCreateThread = vi.fn(async () => {
+        setThreads((prev) => [created, ...prev]);
+        setActiveThreadId(created.id);
+        return created;
+      });
+      return <TooltipProvider><ChatView
+        {...props}
+        threads={threads}
+        setThreads={setThreads}
+        activeThreadId={activeThreadId}
+        setActiveThreadId={setActiveThreadId}
+        onCreateThread={onCreateThread}
+        knowledgePins={activeDraft.pins}
+        draft={activeDraft}
+        initialPrompt={activeDraft.prompt}
+        onDraftChange={(next) => { activeDraft.prompt = next; redraw((v) => v + 1); }}
+        onChipsChange={(next) => { activeDraft.chips = next; redraw((v) => v + 1); }}
+      /></TooltipProvider>;
+    }
+    render(<Harness />);
+    await waitFor(() => expect(composer()).toHaveValue('⟦Forecast 12"⟧ '));
+    await user().type(composer(), "$deep-research compare{Enter}");
+    await waitFor(() => expect(actions.submit).toHaveBeenCalledOnce());
+    expect(actions.submit.mock.calls[0]![0]).toBe("session-deep-forecast");
+    expect(submitted(0)).toEqual({
+      text: '“Forecast 12"” $deep-research compare',
+      deepResearch: { kind: "request", request: { minutes: 30 } },
+    });
+  });
 });
 
 describe("the session header while such a reply runs", () => {
@@ -476,7 +667,9 @@ describe("the session header while such a reply runs", () => {
     expect(within(header).getByRole("timer")).toHaveTextContent("12:04 of 30 min");
     act(() => { vi.advanceTimersByTime(MINUTE); });
     expect(within(header).getByRole("timer")).toHaveTextContent("13:04 of 30 min");
-    expect(header.querySelector(".deep-research-header-step")?.textContent).toBeTruthy();
+    // The header keeps budget/timer/Stop without duplicating the inline live line's step label.
+    expect(header.querySelector(".deep-research-header-step")).toBeNull();
+    expect(screen.getByTestId("turn-live")).toHaveTextContent("Reading a file");
     within(header).getByRole("button", { name: "Stop" }).click();
     expect(actions.abort).toHaveBeenCalledOnce();
   });

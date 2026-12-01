@@ -9,6 +9,7 @@ import { chatSessionKey, type HostedWatchPhase } from "../chat/sessionRegistry";
 import { modelRunSelection, resolveExplicitSelection, sameRunSelection, usableCatalogModel } from "../lib/modelSelection";
 import type { ChatArtifactRef, ChatThread, LoupistBridge, LoupistSummary, ModelRunSelection } from "../types";
 import type { ChatDraft, useChatDrafts } from "./useChatDrafts";
+import type { DraftSaveError } from "./usePersistedChatDraft";
 import type { useChatSessions } from "./useChatSessions";
 import type { useConfiguration } from "./useConfiguration";
 import type { useLoupistDirectory } from "./useLoupistDirectory";
@@ -31,6 +32,7 @@ type ChatViewModelInput = {
   persistedThreadId: string | null;
   effectiveChatKey: string | null;
   activeDraft: ChatDraft | null;
+  draftSaveError?: DraftSaveError | null;
   progressFocus: string | null;
   chat: ReturnType<typeof useChatSessions>;
   model: ReturnType<typeof useModelCatalog>;
@@ -56,7 +58,7 @@ type ChatViewModelInput = {
  */
 export function useChatViewModel({
   bridge, active, theme, selectedLoupist, activeChat, recoveredChat, threads, activeThreadId,
-  effectiveThreadId, persistedThreadId, effectiveChatKey, activeDraft, progressFocus,
+  effectiveThreadId, persistedThreadId, effectiveChatKey, activeDraft, draftSaveError, progressFocus,
   chat, model, configuration, loupist, workspace, drafts, threadActions, draftWrites, fileWrites,
   refreshKnowledge, onOpenModelSettings, onOpenChatPreferences, onOpenFollowing,
 }: ChatViewModelInput): ComponentProps<typeof ChatView> | null {
@@ -278,6 +280,7 @@ export function useChatViewModel({
     onAbortRecoveredRun: abortVisibleRecoveredChat,
     onWatchHostedRun: watchHostedRun,
     draft: activeDraft ?? undefined,
+    draftSaveError: draftSaveError ?? null,
     sessionDrafts: drafts.getSession(loupistId),
     initialPrompt: activeDraft?.prompt ?? "",
     onDraftChange: changeDraft,

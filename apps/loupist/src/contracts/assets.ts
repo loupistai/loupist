@@ -34,6 +34,8 @@ export type AssetMapCounts = Wire.MapCounts;
 export type AssetPage = Wire.ThinAssetPageView;
 export type AssetsListRequest = Wire.AssetsListRequest;
 export type AssetIdRequest = Wire.AssetIdRequest;
+export type AssetUnfollowRequest = Wire.AssetUnfollowRequest;
+export type AssetUnfollowOutcome = Wire.AssetUnfollowOutcome;
 export type AssetLookupRequest = Wire.AssetLookupRequest;
 export type AssetFollowNameRequest = Wire.AssetFollowNameRequest;
 export type AssetOpenRequest = Wire.AssetOpenRequest;
@@ -51,6 +53,7 @@ export interface AssetBridge {
   /** Follows an asset the catalog already has. */
   assetFollow(request: AssetIdRequest): Promise<AssetRow>;
   assetUnfollow(request: AssetIdRequest): Promise<void>;
+  assetUnfollowWithTrackDaily?(request: AssetUnfollowRequest): Promise<AssetUnfollowOutcome>;
   /** Opening a page may replay its saved read, reusing a result under 15 minutes old. */
   assetPageGet(request: AssetOpenRequest): Promise<AssetPage>;
   /** Check now: replays without reuse, or starts the delegated price setup when there is no usable saved read. */

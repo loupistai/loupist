@@ -8,6 +8,7 @@ import { PageHeader } from "../ui/page-header";
 import { DatabaseIcon, RefreshCwIcon, SearchIcon, SlidersHorizontalIcon, XIcon } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
+import { Spinner } from "@/components/ui/spinner";
 import { SegmentedControl, SegmentedControlItem } from "../ui/segmented-control";
 import { Input } from "@/components/ui/input";
 import {
@@ -343,7 +344,8 @@ export function MarketplaceView({ bridge, loupists = [], currentLoupistId, initi
               role="status"
               aria-label={i18n.t("connections:marketplaceView.loadingConnections")}
             >
-              <span /> <span /> <span />
+              <Spinner aria-hidden="true" />
+              <span>{i18n.t("connections:marketplaceView.loadingConnections")}</span>
             </div>
           ) : discoveryGroups.length ? (
             <div className="marketplace-groups">

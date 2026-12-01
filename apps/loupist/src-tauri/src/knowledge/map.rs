@@ -65,6 +65,9 @@ pub struct KnowledgeMapNode {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[cfg_attr(test, ts(optional))]
     pub learned_rationale: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
+    pub learning_publication: Option<super::learning::LearningPublication>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -122,6 +125,7 @@ pub struct KnowledgeMap {
 pub(crate) struct MapAsOf<'a> {
     pub world: WorldSnapshotBody,
     pub recorded: &'a dyn Fn(i64) -> bool,
+    pub recorded_through_ms: i64,
 }
 
 fn edge(kind: &str, source: &str, target: &str) -> KnowledgeMapEdge {
@@ -178,6 +182,30 @@ fn query(
     query_as_of(tx, request, context, None)
 }
 
+/// The nodes and claims of the head World, which is all the map reads of it:
+/// from the World tables when they mirror the head, else from the snapshot.
+fn head_nodes_and_claims(
+    tx: &Transaction<'_>,
+    record_id: &str,
+    revision_id: &str,
+) -> KnowledgeResult<WorldSnapshotBody> {
+    if super::world::reads::mirrors(tx, super::world::reads::Reader::Map, record_id, revision_id)? {
+        return Ok(WorldSnapshotBody {
+            nodes: super::world::reads::nodes(tx, record_id)?,
+            claims: super::world::reads::claims(tx, record_id)?,
+            annotations: Vec::new(),
+            relation_vocabulary: Vec::new(),
+            temporal: Default::default(),
+        });
+    }
+    let json: String = tx.query_row(
+        "SELECT snapshot_json FROM knowledge_world_snapshots WHERE revision_id = ?1",
+        [revision_id],
+        |row| row.get(0),
+    )?;
+    Ok(serde_json::from_str(&json)?)
+}
+
 pub(super) fn query_as_of(
     tx: &Transaction<'_>,
     request: &KnowledgeMapQuery,
@@ -195,18 +223,16 @@ pub(super) fn query_as_of(
     let loupist = &request.loupist_id;
     let extension = super::graph_jobs::load_settings(tx, loupist)?.extension;
     let world = tx.query_row(
-        "SELECT snapshot.revision_id, snapshot.snapshot_json, snapshot.created_at_ms FROM knowledge_records record
+        "SELECT snapshot.revision_id, record.record_id, snapshot.created_at_ms FROM knowledge_records record
          JOIN knowledge_record_heads head ON head.record_id=record.record_id
          JOIN knowledge_world_snapshots snapshot ON snapshot.revision_id=head.revision_id
          WHERE record.owner_loupist_id=?1 AND record.kind='world' ORDER BY record.record_id LIMIT 1",
         [loupist], |row| Ok((row.get::<_,String>(0)?, row.get::<_,String>(1)?, row.get::<_,i64>(2)?)),
     ).optional()?;
-    let body: Option<WorldSnapshotBody> = match &as_of {
-        Some(as_of) => Some(as_of.world.clone()),
-        None => world
-            .as_ref()
-            .map(|(_, json, _)| serde_json::from_str(json))
-            .transpose()?,
+    let body: Option<WorldSnapshotBody> = match (&as_of, &world) {
+        (Some(as_of), _) => Some(as_of.world.clone()),
+        (None, None) => None,
+        (None, Some((revision, record, _))) => Some(head_nodes_and_claims(tx, record, revision)?),
     };
     let mut generated = context
         .updated_at_ms
@@ -337,6 +363,7 @@ pub(super) fn query_as_of(
                     watched: watched.contains(&node.id),
                     learned_at_ms: None,
                     learned_rationale: None,
+                    learning_publication: None,
                 },
             );
         }
@@ -360,7 +387,16 @@ pub(super) fn query_as_of(
             continue;
         }
         generated = generated.max(updated).max(created);
-        let learned: Option<(i64,String)>=tx.query_row("SELECT finished_at_ms,rationale FROM knowledge_learning_reviews WHERE loupist_id=?1 AND lens_record_id=?2 AND status IN ('created','refined') ORDER BY finished_at_ms DESC LIMIT 1",rusqlite::params![loupist,id],|r|Ok((r.get(0)?,r.get(1)?))).optional()?.filter(|(at, _)| recorded(*at));
+        let learned = if kind == "method" {
+            super::learning::publication_for_visible_method(
+                tx,
+                loupist,
+                &id,
+                as_of.as_ref().map(|cutoff| cutoff.recorded_through_ms),
+            )?
+        } else {
+            None
+        };
         nodes.insert(
             id.clone(),
             KnowledgeMapNode {
@@ -382,8 +418,9 @@ pub(super) fn query_as_of(
                 record_id: Some(id),
                 archived: Some(archived.is_some()),
                 watched: false,
-                learned_at_ms: learned.as_ref().map(|v| v.0),
-                learned_rationale: learned.map(|v| v.1),
+                learned_at_ms: learned.as_ref().map(|v| v.finished_at_ms),
+                learned_rationale: learned.as_ref().map(|v| v.rationale.clone()),
+                learning_publication: learned,
             },
         );
     }
@@ -428,6 +465,7 @@ pub(super) fn query_as_of(
                 watched: false,
                 learned_at_ms: None,
                 learned_rationale: None,
+                learning_publication: None,
             },
         );
     }
@@ -843,6 +881,114 @@ mod tests {
         .unwrap();
         assert!(foreign.nodes.is_empty());
         assert!(foreign.world_revision_id.is_none());
+    }
+
+    #[test]
+    fn wave0b_publication_is_shared_with_lens_and_cut_off_before_ordering() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("world.sqlite3");
+        let mut db = Connection::open(&path).unwrap();
+        db.execute_batch(&crate::knowledge::embedded_ddl()).unwrap();
+        db.execute_batch("CREATE TABLE app_settings (id TEXT PRIMARY KEY NOT NULL, data_json TEXT NOT NULL) STRICT;").unwrap();
+        let tx = db.transaction().unwrap();
+        lens(&tx, "method", false);
+        lens(&tx, "unrelated", false);
+        let publish = |id: &str, owner: &str, record: &str, status: &str, finish: i64| {
+            tx.execute(
+                "INSERT INTO knowledge_learning_reviews(review_id,loupist_id,lens_record_id,world_job_id,status,rationale,evidence_count,created_at_ms,finished_at_ms,through_event,settings_json,call_budget)
+                 VALUES (?1,?2,?3,'',?4,?1,2,60,?5,0,'{}',1)",
+                params![id, owner, record, status, finish],
+            ).unwrap();
+        };
+        publish("first", "loupist-a", "method", "created", 100);
+        publish("refined-a", "loupist-a", "method", "refined", 300);
+        publish("refined-z", "loupist-a", "method", "refined", 300);
+        publish("failed", "loupist-a", "method", "failed", 350);
+        for i in 0..205 {
+            publish(
+                &format!("other-{i:03}"),
+                "loupist-a",
+                "unrelated",
+                "refined",
+                500 + i,
+            );
+        }
+        tx.commit().unwrap();
+        drop(db);
+
+        let mut reopened = Connection::open(path).unwrap();
+        let tx = reopened.transaction().unwrap();
+        let empty_world = fixture(0, 0);
+        for (cutoff, expected) in [
+            (70, None),
+            (200, Some(("first", 100))),
+            (400, Some(("refined-z", 300))),
+        ] {
+            let known = |at| at <= cutoff;
+            let map = query_as_of(
+                &tx,
+                &request(None),
+                &MapContext::default(),
+                Some(MapAsOf {
+                    world: empty_world.clone(),
+                    recorded: &known,
+                    recorded_through_ms: cutoff,
+                }),
+            )
+            .unwrap();
+            let node = map.nodes.iter().find(|node| node.id == "method").unwrap();
+            let selected = super::super::learning::latest_publication(
+                &tx,
+                "loupist-a",
+                "method",
+                Some(cutoff),
+            )
+            .unwrap();
+            assert_eq!(node.learning_publication, selected);
+            assert_eq!(
+                selected
+                    .as_ref()
+                    .map(|item| (item.review_id.as_str(), item.finished_at_ms)),
+                expected
+            );
+            assert_eq!(node.learned_at_ms, expected.map(|(_, at)| at));
+        }
+        let map = query(&tx, &request(None), &MapContext::default()).unwrap();
+        let live = super::super::learning::latest_publication(&tx, "loupist-a", "method", None)
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            map.nodes
+                .iter()
+                .find(|node| node.id == "method")
+                .unwrap()
+                .learning_publication
+                .as_ref(),
+            Some(&live)
+        );
+        assert_eq!(live.review_id, "refined-z");
+        assert_eq!(live.rationale, "refined-z");
+        assert_eq!(live.evidence_count, 2);
+        assert!(
+            super::super::learning::latest_publication(&tx, "loupist-b", "method", None)
+                .unwrap()
+                .is_none()
+        );
+        let mut controls = super::super::memory_controls::load(&tx, "loupist-a").unwrap();
+        controls.removed.insert("method".into());
+        super::super::memory_controls::save(&tx, "loupist-a", &controls).unwrap();
+        for cutoff in [None, Some(200)] {
+            assert!(
+                super::super::learning::latest_publication(&tx, "loupist-a", "method", cutoff)
+                    .unwrap()
+                    .is_none()
+            );
+        }
+        assert!(query(&tx, &request(None), &MapContext::default())
+            .unwrap()
+            .nodes
+            .iter()
+            .all(|node| node.id != "method"));
     }
 
     #[test]

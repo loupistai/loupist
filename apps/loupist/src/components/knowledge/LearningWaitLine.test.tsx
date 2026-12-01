@@ -10,11 +10,11 @@ const waiting = (reason: LearningWaitReason): LearningState => ({ state: "waitin
 it.each<[LearningWaitReason, RegExp]>([
   [{ kind: "off" }, /^Method learning is off for this Loupist\.$/],
   [{ kind: "no_second_case" }, /^Loupist learns a method automatically once a second separate case confirms the pattern\.$/],
-  [{ kind: "subjects_pending", n: 1 }, /^Waiting for 1 subject to be confirmed in World\.$/],
-  [{ kind: "subjects_pending", n: 3 }, /^Waiting for 3 subjects to be confirmed in World\.$/],
-  [{ kind: "sources_unread", n: 12 }, /^Waiting for 12 Sources to be read into World\.$/],
+  [{ kind: "subjects_pending", n: 1 }, /^Waiting to finish checking 1 topic in World\.$/],
+  [{ kind: "subjects_pending", n: 3 }, /^Waiting to finish checking 3 topics in World\.$/],
+  [{ kind: "sources_unread", n: 12 }, /^Waiting to finish reading 12 Sources into World\.$/],
   [{ kind: "rate_limited", untilMs: Date.UTC(2026, 10, 27, 9, 30) }, /^Waiting for the AI account's limit, until Nov 27, .+\.$/],
-  [{ kind: "allowance" }, /^Waiting for tomorrow's learning allowance\.$/],
+  [{ kind: "allowance" }, /^Paused for today · resumes tomorrow\.$/],
 ])("says why method learning waits: %o", async (reason, line) => {
   render(<LearningWaitLine bridge={bridgeWith(async () => waiting(reason))} loupistId="loupist-c" />);
   expect(await screen.findByRole("status")).toHaveTextContent(line);

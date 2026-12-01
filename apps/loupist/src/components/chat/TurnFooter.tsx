@@ -149,13 +149,20 @@ export function TurnFooter({ footer: given, announce, guiding, onOpenActivity, c
             {bot ? null : <span className="turn-live-glyph"><TurnGlyph glyph={last.line.glyph} /></span>}
             <span className="turn-live-label">{last.line.label}</span>
           </p> : null}
-          <div className="message-action-bar" data-arriving={arriving || undefined}>{children}</div>
+          <div className="message-action-bar message-footer-bar" data-arriving={arriving || undefined}>{children}</div>
         </>}
       <span className="sr-only" aria-live="polite">{announced}</span>
       {/* No status of its own: the conversation log already says a row it adds, once. */}
-      {footer.kind === "live" && guiding?.length ? <div className="chat-guiding">{guiding.map((text, index) => <p key={index} className="chat-guiding-row">
-        <CornerDownRightIcon aria-hidden="true" />{t("chatProgressTimeline.guiding", { text })}
-      </p>)}</div> : null}
+      {footer.kind === "live" && guiding?.length ? <div className="chat-guiding">{guiding.map((text, index) => (
+        <div key={index} className="chat-guiding-row chat-steer-card" data-live="true">
+          <span className="chat-steer-badge">
+            <CornerDownRightIcon aria-hidden="true" />
+            <span>{t("chatProgressTimeline.steeringBadge")}</span>
+          </span>
+          <span className="chat-steer-text">{text}</span>
+          <span className="chat-steer-hint">{t("chatProgressTimeline.guidingHint")}</span>
+        </div>
+      ))}</div> : null}
     </div>
   );
 }

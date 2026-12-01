@@ -1,12 +1,19 @@
 import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "../../i18n";
 import { formatNumber } from "../../i18n/format";
-import { errorMessage } from "../../lib/errors";
+import { commandErrorCode, errorMessage } from "../../lib/errors";
 import type { GraphJobView, KnowledgeRecordSummary, LoupistBridge, SourceProcessing } from "../../types";
 import { Button } from "../ui/button";
 import { sourceHold, sourceHoldLine, sourceRetryOffered, stoppedSourceLine } from "../../knowledge/mapProcessing";
 import { sourceTitle } from "../../knowledge/hostSource";
 import { Disclosure } from "../ui/disclosure";
+
+function sourceRetryError(cause: unknown, t: (key: string) => string, fallbackKey: string): string {
+  const code = commandErrorCode(cause);
+  if (code === "world_worker_unavailable") return t("sourceRetry.workerUnavailable");
+  if (code === "allowance_changed") return t("sourceRetry.allowanceChanged");
+  return errorMessage(cause, t(fallbackKey));
+}
 
 /**
  * Asks the host to give one Source whose Map building stopped (`paused_budget`) one more
@@ -29,7 +36,7 @@ export function useSourceRetry(retry: () => Promise<GraphJobView>, onRetried: (j
     } catch (cause) {
       if (!live.current) return;
       setPending(false);
-      setError(errorMessage(cause, t("sourceRetry.couldNotTryAgain")));
+      setError(sourceRetryError(cause, t, "sourceRetry.couldNotTryAgain"));
     } finally { sending.current = false; }
   };
   return { pending, error, run };
@@ -50,11 +57,17 @@ const stopped = (record: Source) => record.objects.map(o => o.processing).find(p
   ?? record.objects.map(o => o.processing).find(p => !!p?.failure || p?.status === "paused_budget");
 const identity = (r: Source) => JSON.stringify([r.recordId, r.revisionId, stopped(r)?.jobId]);
 
-export function ContinueStoppedSources({ bridge, loupistId, records, onContinued }: {
+export const hasStoppedSources = (records: readonly Source[]) => records.some(r => Boolean(stopped(r)));
+
+export function ContinueStoppedSources({ bridge, loupistId, records, onContinued, flat = false, onActiveChange }: {
   bridge: Pick<LoupistBridge, "knowledgeCatalog" | "knowledgeGraphSettingsGet" | "knowledgeGraphRetrySources">;
   loupistId: string;
   records: Source[];
   onContinued?: () => void;
+  /** Render unavailable sources in a flat list instead of a nested `<details>` disclosure. */
+  flat?: boolean;
+  /** Notifies the parent while a bulk retry is pending, errored, or holding a result report. */
+  onActiveChange?: (active: boolean) => void;
 }) {
   const { t } = useTranslation("knowledge");
   const live = useRef(true);
@@ -64,6 +77,13 @@ export function ContinueStoppedSources({ bridge, loupistId, records, onContinued
   const [report, setReport] = useState<{ continued: number; skipped: number; lines: string[] } | null>(null);
   const [completed, setCompleted] = useState<string[]>([]);
   useEffect(() => { live.current = true; return () => { live.current = false; }; }, []);
+  const active = pending || Boolean(error) || report !== null;
+  const activeChangeRef = useRef(onActiveChange);
+  activeChangeRef.current = onActiveChange;
+  useEffect(() => {
+    activeChangeRef.current?.(active);
+  }, [active]);
+  useEffect(() => () => { activeChangeRef.current?.(false); }, []);
   // A later stop of the same job can be retried after the catalog has shown it moving again.
   useEffect(() => {
     const current = new Set(records.filter(r => sourceRetryOffered(stopped(r))).map(identity));
@@ -128,21 +148,26 @@ export function ContinueStoppedSources({ bridge, loupistId, records, onContinued
       setReport({ continued: result.continued, skipped: selected.length - ids.length + result.skipped, lines });
       onContinued?.();
     } catch (cause) {
-      if (live.current) setError(errorMessage(cause, t("sourceRetry.couldNotContinue")));
+      if (live.current) setError(sourceRetryError(cause, t, "sourceRetry.couldNotContinue"));
     } finally {
       sending.current = false;
       if (live.current) setPending(false);
     }
   };
   return <>
-    {eligible.length > 0 && <Button variant="link" disabled={pending} onClick={event => { if (event.detail < 2) void run(); }}>
+    {eligible.length > 0 && <Button type="button" variant="link" disabled={pending} onClick={event => { if (event.detail < 2) void run(); }}>
       {t("sourceRetry.reread", { count: eligible.length, formattedCount: formatNumber(eligible.length) })}
     </Button>}
     {pending && <span role="status">{t("sourceRetry.continuing")}</span>}
     {error && <span role="alert">{error}</span>}
-    {unavailable.length > 0 && <Disclosure title={t("sourceRetry.unavailable", { count: unavailable.length, formattedCount: formatNumber(unavailable.length) })}>
-      <ul>{unavailable.map(r => <li key={r.recordId}>{sourceTitle(r)} · {reason(stopped(r))}</li>)}</ul>
-    </Disclosure>}
+    {unavailable.length > 0 && (flat
+      ? <div className="source-retry-unavailable">
+          <p className="knowledge-hint">{t("sourceRetry.unavailable", { count: unavailable.length, formattedCount: formatNumber(unavailable.length) })}</p>
+          <ul>{unavailable.map(r => <li key={r.recordId}>{sourceTitle(r)} · {reason(stopped(r))}</li>)}</ul>
+        </div>
+      : <Disclosure title={t("sourceRetry.unavailable", { count: unavailable.length, formattedCount: formatNumber(unavailable.length) })}>
+          <ul>{unavailable.map(r => <li key={r.recordId}>{sourceTitle(r)} · {reason(stopped(r))}</li>)}</ul>
+        </Disclosure>)}
     {report && <div role="status">
       <span>{t("sourceRetry.result", { continued: formatNumber(report.continued), skipped: formatNumber(report.skipped) })}</span>
       {report.lines.length > 0 && <ul className="source-retry-results">{report.lines.map((line, i) => <li key={i}>{line}</li>)}</ul>}

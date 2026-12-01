@@ -165,11 +165,19 @@ export function AppDialogs({
 
   const [choosingFolder, setChoosingFolder] = useState(false);
   const [folderError, setFolderError] = useState<string | null>(null);
+  const [createdLoupistId, setCreatedLoupistId] = useState<string | null>(null);
+  const [failedStarters, setFailedStarters] = useState<string[]>([]);
+  const [followingStarters, setFollowingStarters] = useState(false);
   const folderRequest = useRef(0);
   useEffect(() => {
     folderRequest.current += 1;
     setChoosingFolder(false);
     setFolderError(null);
+    if (!createLoupistOpen) {
+      setCreatedLoupistId(null);
+      setFailedStarters([]);
+      setFollowingStarters(false);
+    }
   }, [createLoupistOpen, reconnectLoupistOpen, importLoupistOpen]);
   const chooseFolder = async () => {
     const generation = createLoupistGeneration.current;
@@ -207,37 +215,73 @@ export function AppDialogs({
     if (await onDeleteThread(threadToDelete)) setThreadToDelete(null);
   };
 
+  const createBusy = loupistMutationBusy || followingStarters;
+  const followDialogStarters = async (loupistId: string, names: readonly string[]): Promise<string[]> => {
+    if (!onFollowStarter || !names.length) return [];
+    const failed: string[] = [];
+    for (const name of names) {
+      try {
+        await onFollowStarter(loupistId, name);
+      } catch {
+        failed.push(name);
+      }
+    }
+    return failed;
+  };
+
   return (
     <>
-      <Dialog open={createLoupistOpen} onOpenChange={open => { if (!loupistMutationBusy) setCreateLoupistOpen(open); }}>
-        <DialogContent className="loupist-dialog loupist-workspace-dialog loupist-create-dialog" showCloseButton={!loupistMutationBusy} onOpenAutoFocus={focusDialogTitle} onCloseAutoFocus={event => {
+      <Dialog open={createLoupistOpen} onOpenChange={open => { if (!createBusy) setCreateLoupistOpen(open); }}>
+        <DialogContent className="loupist-dialog loupist-workspace-dialog loupist-create-dialog" showCloseButton={!createBusy} onOpenAutoFocus={focusDialogTitle} onCloseAutoFocus={event => {
           const opener = dialogs.createLoupistOpener.current;
           const target = opener?.isConnected ? opener : document.querySelector<HTMLElement>("[data-testid=loupist-header-identity]");
           if (target) { event.preventDefault(); target.focus({ preventScroll: true }); }
         }}>
           <form className="dialog-form" onKeyDown={preventComposingSubmit} onSubmit={event => {
             event.preventDefault();
-            if (!dialogs.loupistDraft.name.trim() || loupistMutationBusy) return;
+            if (createBusy) return;
             const generation = createLoupistGeneration.current;
+            if (createdLoupistId) {
+              setFollowingStarters(true);
+              void followDialogStarters(createdLoupistId, failedStarters).then(remaining => {
+                if (generation !== createLoupistGeneration.current) return;
+                setFollowingStarters(false);
+                setFailedStarters(remaining);
+                if (remaining.length === 0) setCreateLoupistOpen(false);
+              });
+              return;
+            }
+            if (!dialogs.loupistDraft.name.trim()) return;
             const draft = dialogs.loupistDraft;
             void onCreateLoupist({ name: draft.name.trim(), focus: draft.focus.trim() || undefined, avatar: draft.avatar, template: draft.template, tone: draft.tone }).then(async created => {
               if (!created) return;
+              if (generation !== createLoupistGeneration.current) return;
+              if (draft.starters.length > 0 && onFollowStarter) {
+                setFollowingStarters(true);
+                const remaining = await followDialogStarters(created, draft.starters);
+                if (generation !== createLoupistGeneration.current) return;
+                setFollowingStarters(false);
+                if (remaining.length > 0) {
+                  setCreatedLoupistId(created);
+                  setFailedStarters(remaining);
+                  return;
+                }
+              }
               if (generation === createLoupistGeneration.current) setCreateLoupistOpen(false);
-              // The picked starters belong to the new Loupist. One that does not follow can still be followed from Following.
-              for (const name of draft.starters) await onFollowStarter?.(created, name).catch(() => undefined);
             });
           }}>
             <DialogHeader><DialogTitle>{i18n.t("onboarding:wizard.newLoupist")}</DialogTitle>
               <DialogDescription>{i18n.t("onboarding:wizard.newLoupistBody")}</DialogDescription></DialogHeader>
-            <DialogBody><LoupistTemplateFields draft={dialogs.loupistDraft} onChange={dialogs.setLoupistDraft} busy={loupistMutationBusy} />
+            <DialogBody><LoupistTemplateFields draft={dialogs.loupistDraft} onChange={dialogs.setLoupistDraft} busy={createBusy || Boolean(createdLoupistId)} />
+              {failedStarters.length > 0 ? <div className="inline-error" role="alert">{i18n.t("onboarding:wizard.starterFollowFailed", { names: failedStarters.join(", ") })}</div> : null}
               {loupistMutationError && <div className="inline-error" role="alert">{loupistMutationError}</div>}</DialogBody>
-            {onUseLinkOrFile ? <div className="loupist-shared-entry" data-loupist-shared-entry><span>{i18n.t("sharing:fromShared")}</span>
-              {onBrowseGallery ? <Button type="button" variant="ghost" size="sm" disabled={loupistMutationBusy} data-browse-gallery onClick={onBrowseGallery}>{i18n.t("sharing:browseGallery")}</Button> : null}
-              <Button type="button" variant="ghost" size="sm" disabled={loupistMutationBusy} data-use-link-or-file onClick={onUseLinkOrFile}>{i18n.t("sharing:useLinkOrFile")}</Button></div> : null}
+            {onUseLinkOrFile && !createdLoupistId ? <div className="loupist-shared-entry" data-loupist-shared-entry><span>{i18n.t("sharing:fromShared")}</span>
+              {onBrowseGallery ? <Button type="button" variant="ghost" size="sm" disabled={createBusy} data-browse-gallery onClick={onBrowseGallery}>{i18n.t("sharing:browseGallery")}</Button> : null}
+              <Button type="button" variant="ghost" size="sm" disabled={createBusy} data-use-link-or-file onClick={onUseLinkOrFile}>{i18n.t("sharing:useLinkOrFile")}</Button></div> : null}
             {/* The fixed footer keeps the notice visible while the form scrolls. */}
             <DialogFooter><p className="onboarding-spending dialog-footer-note" data-background-reading>{i18n.t("onboarding:wizard.backgroundReading")}</p>
-              <Button type="button" variant="outline" disabled={loupistMutationBusy} onClick={() => setCreateLoupistOpen(false)}>{i18n.t("onboarding:wizard.cancel")}</Button>
-              <Button type="submit" disabled={loupistMutationBusy || !dialogs.loupistDraft.name.trim()}>{i18n.t(loupistMutationBusy ? "onboarding:wizard.creating" : "onboarding:wizard.create")}</Button></DialogFooter>
+              <Button type="button" variant="outline" disabled={createBusy} onClick={() => setCreateLoupistOpen(false)}>{i18n.t(createdLoupistId ? "onboarding:wizard.continue" : "onboarding:wizard.cancel")}</Button>
+              <Button type="submit" disabled={createBusy || (!createdLoupistId && !dialogs.loupistDraft.name.trim())}>{i18n.t(createBusy ? "onboarding:wizard.creating" : createdLoupistId ? "onboarding:wizard.retryStarters" : "onboarding:wizard.create")}</Button></DialogFooter>
           </form>
         </DialogContent>
       </Dialog>

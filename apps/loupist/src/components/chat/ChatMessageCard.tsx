@@ -1,6 +1,6 @@
 import { skippedSavedKeyLabel, skippedSavedKeyNames } from "../briefings/scheduledPresentation";
 import { answerSourceOrigin, answerSourceRow } from "../../chat/answerSources";
-import { answerMarkdown } from "../../chat/exportChat";
+import { answerMarkdown, publicMessageText } from "../../chat/exportChat";
 import { printAnswer } from "../print/printDocuments";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "../ui/dropdown-menu";
 import { useCopyFeedback } from "../../hooks/useCopyFeedback";
@@ -9,6 +9,7 @@ import { useExtensionAvailability } from "../../app/extensionAvailability";
 import { ApprovalCards } from "./ApprovalCard";
 import { holdTurnHeight, QuestionCards } from "./QuestionCard";
 import type { ChatThread, LoupistBridge } from "../../types";
+import type { HandoffResolution } from "../../contracts/generated/scheduled_tasks/types";
 import { formatDate, formatNumber, formatTime } from "@/i18n/format";
 import i18n, { useTranslation } from "@/i18n";
 import { isRunningPhase, isSavingPhase, replyPhaseOf } from "../../chat/replyPhase";
@@ -36,11 +37,11 @@ import { openActivitySheet, TurnArrivalProvider, useArrived, useChatSurface } fr
 import { LoupistAvatar } from "../app/LoupistAvatar";
 import { AnswerTrace } from "./ChatReceipt";
 import { needsChecking } from "../../chat/numberChecks";
-import { deliveredFiles } from "../../chat/deliveredFiles";
+import { deliveredFiles, writtenPathsForMessage } from "../../chat/deliveredFiles";
 import { DeliveredFiles } from "./DeliveredFiles";
 import { thinkingLabel } from "../../lib/modelSelection";
-import { knownComposerMentions, splitComposerMentions } from "../../chat/composerMentions";
-import { mentionLabel } from "../../chat/composerChips";
+import { splitComposerMentions } from "../../chat/composerMentions";
+import { knownTranscriptMentions, mentionLabel, type TranscriptSkillOption } from "../../chat/composerChips";
 import { fileSize } from "../../chat/fileSize";
 import type {
   ChatArtifactRef,
@@ -55,9 +56,11 @@ import { ProseSegment } from "./ProseSegment";
 import { TurnFooter } from "./TurnFooter";
 import { TurnProvider, useTurn } from "./TurnProvider";
 import { SourceRow } from "./SourceRow";
-import { useGo } from "../navigation/Open";
+import { useGo, useOpenProps } from "../navigation/Open";
+import { useWorkspacePanelOpen } from "./OpenEvidence";
+import { useWorkspaceOverlay } from "../workspace/useWorkspacePanelResize";
 import { MessageSchedules } from "./MessageSchedules";
-import { LearningHandoffPost } from "./LearningHandoffPost";
+import { LearningHandoffPost, useResolvedLearningHandoff } from "./LearningHandoffPost";
 import { learningHandoffPrompt } from "../../chat/learningHandoff";
 import { ChatArtifactBlock } from "./ChatArtifactBlock";
 import { chartBlocks, gridBlocks, sameBlock, type ChartBlock } from "../../chat/chartBlocks";
@@ -78,7 +81,7 @@ import { ResearchSessionLink } from "./ThreadLink";
 import type { LoupistAvatarId } from "../../contracts/loupist";
 import { BotHandoffOpening, HandoffNote } from "./HandoffNote";
 import { DeepResearchAfter, DeepResearchPlanLink } from "./DeepResearchControls";
-import { deepPlanPath, parseDeepReply } from "./deepResearch";
+import { parseDeepReply, resolveDeepPlanPath } from "./deepResearch";
 
 const t = i18n.getFixedT(null, "chat");
 const tUsage = i18n.getFixedT(null, "settings", "usage");
@@ -226,8 +229,10 @@ type Props = {
     messageId: string,
     attachmentId: string,
   ) => Promise<string>;
-  mentionSkills?: ReadonlyArray<{ id: string; name: string }>;
+  mentionSkills?: ReadonlyArray<TranscriptSkillOption>;
   mentionPlugins?: ReadonlyArray<{ id: string; name: string }>;
+  /** Authoritative live resolutions for question handoff receipts in this conversation. */
+  handoffResolutions?: ReadonlyMap<string, HandoffResolution>;
   onEditUser?: (message: ChatMessage) => void;
   /** Editing waits for the running reply; the control stays in place so the thread does not jump when it ends. */
   editDisabled?: boolean;
@@ -266,14 +271,16 @@ function UserMessageText({
   asOf,
   skills,
   plugins,
+  historicalSelections,
 }: {
   text: string;
   asOf?: string;
-  skills: ReadonlyArray<{ id: string; name: string }>;
+  skills: ReadonlyArray<TranscriptSkillOption>;
   plugins: ReadonlyArray<{ id: string; name: string }>;
+  historicalSelections?: ChatMessage["historical_selections"];
 }) {
   useTranslation("chat");
-  const known = knownComposerMentions(skills, plugins);
+  const known = knownTranscriptMentions(skills, plugins, historicalSelections);
   // Saved turns encode tool selections as a separate first paragraph.
   // Only move a whole paragraph of known tokens; keep mentions in prose where they were typed.
   const split = text.indexOf("\n\n");
@@ -284,15 +291,18 @@ function UserMessageText({
   return <>
     {body && <p className="message-user-text">
       {splitComposerMentions(body, known).map((part, index) => part.type === "mention" ? (
-        <span key={index} className="message-mention" data-kind={part.kind}>{mentionLabel(part.value, skills, plugins) ?? part.value}</span>
+        <span key={index} className="message-mention" data-kind={part.kind}>{mentionLabel(part.value, skills, plugins, historicalSelections) ?? part.value}</span>
       ) : (
         <span key={index}>{part.value}</span>
       ))}
     </p>}
     {(tools.length > 0 || asOf) && <div className="message-user-context">
-      {tools.map((token, index) => <span className="message-tool-label" key={index} title={token}>
-        <SlidersHorizontalIcon aria-hidden="true" />{mentionLabel(token, skills, plugins)}
-      </span>)}
+      {tools.map((token, index) => {
+        const label = mentionLabel(token, skills, plugins, historicalSelections) ?? token;
+        return <span className="message-tool-label" key={index} title={label}>
+          <SlidersHorizontalIcon aria-hidden="true" />{label}
+        </span>;
+      })}
       {asOf && <AsOfTag asOf={asOf} kind="request" />}
     </div>}
   </>;
@@ -324,6 +334,7 @@ function ChatMessageCardComponent({
   onReadAttachment,
   mentionSkills = [],
   mentionPlugins = [],
+  handoffResolutions,
   onEditUser,
   editDisabled = false,
   onEarlierVersion,
@@ -345,8 +356,12 @@ function ChatMessageCardComponent({
   useTranslation("chat");
   const { state: copyState, copy } = useCopyFeedback(message.id);
   const [printFailed, setPrintFailed] = useState(false);
+  const [detailsOpen, setDetailsOpen] = useState(false);
   const revealedResult = useTurn()?.revealedResult ?? null;
   const go = useGo();
+  const panelOpen = useWorkspacePanelOpen();
+  const overlay = useWorkspaceOverlay();
+  const sourcesOpen = useOpenProps({ kind: "sources", messageId: message.id });
   // Memory declines are told once per chat by the memory row, not as connection activity.
   const connectionRefusals = (message.tool_refusals ?? []).filter(refusal => refusal.reason !== "sensitive_memory" && refusal.reason !== "saved_key_permission");
   const skippedSavedKeys = skippedSavedKeyLabel(skippedSavedKeyNames(message.tool_refusals));
@@ -388,12 +403,32 @@ function ChatMessageCardComponent({
   // eslint-disable-next-line react-hooks/exhaustive-deps -- one request opens the sheet once.
   }, [bot, revealedRequest]);
   const settled = view.footer.kind === "settled" ? view.footer : null;
-  const copyText = settled?.copyText ?? null;
-  // Delivered files (X13): written by this answer and linked from it; a write the answer never links stays a step.
-  const writtenPaths = useMemo(() => message.role !== "assistant" ? [] : [...new Set((message.progress?.items ?? []).flatMap((item) =>
-    item.kind === "tool" && item.status === "succeeded" && (item.operation === "write" || item.operation === "edit") && item.filePath
-      ? [item.filePath] : [],
-  ))], [message.role, message.progress?.items]);
+  const handoffPrompt = bot ? learningHandoffPrompt(message) : undefined;
+  const isLearningHandoff = Boolean(bot && (message.learning_question || handoffPrompt !== undefined));
+  const resolvedHandoff = useResolvedLearningHandoff(
+    isLearningHandoff,
+    message,
+    handoffPrompt ?? null,
+    loupistId,
+    learningHandoffSource,
+    bridge,
+  );
+  const handoffExportContext = isLearningHandoff
+    ? {
+      assetNames: resolvedHandoff.assetNames,
+      learningProjection: {
+        ...(resolvedHandoff.request ? { request: resolvedHandoff.request } : {}),
+        ...(resolvedHandoff.subjects.length ? { subjects: resolvedHandoff.subjects } : {}),
+        ...(resolvedHandoff.subjectLabels ? { subjectLabels: resolvedHandoff.subjectLabels } : {}),
+        assetNames: resolvedHandoff.assetNames,
+      },
+    }
+    : undefined;
+  const copyText = settled
+    ? (isLearningHandoff ? (publicMessageText(message, handoffExportContext) || null) : settled.copyText)
+    : null;
+  // Delivered files (X13 / P2-11): written by native tools or Python and linked from this answer.
+  const writtenPaths = useMemo(() => writtenPathsForMessage(message), [message]);
   const deliveredPaths = useMemo(() => {
     if (!writtenPaths.length) return [];
     const delivered = deliveredFiles(message.content, workspacePath);
@@ -411,14 +446,17 @@ function ChatMessageCardComponent({
   const answerSegment = view.segments.find((segment) => segment.kind === "prose" && segment.tone === "answer");
   const answerText = complete && answerSegment?.kind === "prose" ? answerSegment.text : null;
   const markdownDocuments = (message.artifact_refs ?? []).filter((artifact) => artifact.kind === "markdown");
-  // A finished deep research reply leads its after-turn row with its report; the outputs row keeps the rest.
+  // Match the finished deep research report by exact (artifact_id, revision, digest), preserving all other documents/revisions.
   const deep = message.role === "assistant" && settled ? parseDeepReply(message.deep) : undefined;
   const report = deep?.outcome === "finished" ? markdownDocuments.at(-1) : undefined;
-  const documents = report ? markdownDocuments.filter((artifact) => artifact !== report) : markdownDocuments;
-  const planPath = deepPlanPath(writtenPaths);
-  const deepAfterRow = deep ? <DeepResearchAfter deep={deep} report={report} planPath={planPath} continueBlocked={deepContinueBlocked}
+  const sameArtifactRef = (left: ChatArtifactRef, right: ChatArtifactRef) =>
+    left.artifact_id === right.artifact_id && left.revision === right.revision && left.digest === right.digest;
+  const documents = report ? markdownDocuments.filter((artifact) => !sameArtifactRef(artifact, report)) : markdownDocuments;
+  const planPath = resolveDeepPlanPath(message.progress);
+  const deepAfterRow = deep ? <DeepResearchAfter deep={deep} report={report} chatId={chatId} planPath={planPath} continueBlocked={deepContinueBlocked}
     keepLearningBlocked={deepKeepLearningBlocked}
     onContinue={onDeepContinue} onKeepLearning={onDeepKeepLearning ? () => onDeepKeepLearning(report?.title) : undefined} /> : null;
+  const hasDetails = Boolean(message.execution_model || message.performance || message.host_composed);
   const executionModelTitle = message.execution_model
     ? [
         message.execution_model.name,
@@ -484,13 +522,49 @@ function ChatMessageCardComponent({
   // A card no step names (an answer stored before steps were kept) follows the answer, as before.
   const unplaced = (blocks: ChartBlock[]) => blocks.filter((block) => !block.stepId || !placedSteps.has(block.stepId));
 
-  // Guidance the reply accepted reads as the row it was while the reply ran, not a new question.
+  // Steering the reply accepted reads as a crisp timeline steer card, not a bare quoted line.
   if (message.role === "user" && message.steer) return (
-    <p data-message-id={message.id} className="chat-guiding-row chat-guided">
-      <CornerDownRightIcon aria-hidden="true" />{t("chatProgressTimeline.guided", { text: message.content })}
-    </p>
+    <div data-message-id={message.id} className="chat-guiding-row chat-guided chat-steer-card">
+      <span className="chat-steer-badge">
+        <CornerDownRightIcon aria-hidden="true" />
+        <span>{t("chatProgressTimeline.steeredBadge")}</span>
+      </span>
+      <span className="chat-steer-text">{message.content}</span>
+    </div>
   );
   if (message.role === "user" && message.scheduled) return <ScheduledTurn message={message} />;
+
+  // In Bot, defer newly authored schedule/learning proposal cards until prose drains or the turn settles.
+  const allReceipts = message.schedule_receipts ?? [];
+  const visibleReceipts = bot && view.footer.kind === "live"
+    ? allReceipts.filter((receipt) => "question_id" in receipt)
+    : allReceipts;
+  const hasShelf = Boolean(
+    visibleReceipts.length
+    || (!bot && deepAfterRow)
+    || deliveredPaths.length
+    || documents.length,
+  );
+  const deliverableShelf = hasShelf ? (
+    <div className="message-deliverable-shelf">
+      {message.role === "assistant" && visibleReceipts.length > 0 ? (
+        <MessageSchedules receipts={visibleReceipts} resolutions={handoffResolutions} onChangeDraft={onFillComposer} />
+      ) : null}
+      {!bot ? deepAfterRow : null}
+      <DeliveredFiles paths={deliveredPaths}
+        onReveal={bridge ? (path) => bridge.workspaceReveal({ loupist_id: loupistId, path }) : undefined} />
+      {documents.length > 0 ? (
+        <div className="message-outputs" aria-label={t("chatMessageCard.outputs")}>
+          {documents.map((artifact) => (
+            <button className="message-output-card" type="button" key={`${artifact.artifact_id}:${artifact.revision}:${artifact.digest}`} aria-label={t("chatMessageCard.openDocument", { title: artifact.title })} disabled={!go} onClick={() => go?.({ kind: "artifact", artifact, threadId: chatId, pinned: true })}>
+              <FileTextIcon aria-hidden="true" />
+              <span><strong>{artifact.title}</strong><small>{t("chatMessageCard.document")}</small></span>
+            </button>
+          ))}
+        </div>
+      ) : null}
+    </div>
+  ) : null;
 
   const extras = <>
       {unplaced(charts).map((block) => renderBlock("chart_publish", block, block.key))}
@@ -499,20 +573,7 @@ function ChatMessageCardComponent({
       {unplaced(grids).map((block) => renderBlock("grid_publish", block, block.key))}
 
       {researchSession && <ResearchSessionLink session={researchSession} />}
-      {message.role === "assistant" && <MessageSchedules receipts={message.schedule_receipts ?? []} onChangeDraft={onFillComposer} />}
-
-      <DeliveredFiles paths={deliveredPaths}
-        onReveal={bridge ? (path) => bridge.workspaceReveal({ loupist_id: loupistId, path }) : undefined} />
-      {documents.length > 0 ? (
-        <div className="message-outputs" aria-label={t("chatMessageCard.outputs")}>
-          {documents.map((artifact) => (
-            <button className="message-output-card" type="button" key={`${artifact.artifact_id}:${artifact.revision}`} aria-label={t("chatMessageCard.openDocument", { title: artifact.title })} disabled={!go} onClick={() => go?.({ kind: "artifact", artifact })}>
-              <FileTextIcon aria-hidden="true" />
-              <span><strong>{artifact.title}</strong><small>{t("chatMessageCard.document")}</small></span>
-            </button>
-          ))}
-        </div>
-      ) : null}
+      {deliverableShelf}
 
       {/* Sent images are thumbnails above the text (SentImages); other files stay as rows. */}
       {!!message.attachments?.some((attachment) => !attachment.media_type.startsWith("image/")) && (
@@ -537,6 +598,7 @@ function ChatMessageCardComponent({
     <MessageMemoryRow
       bridge={bridge}
       active={active}
+      compact={!bot}
       loupistId={loupistId}
       chatId={chatId}
       message={message}
@@ -544,27 +606,35 @@ function ChatMessageCardComponent({
       onWorldChanged={onWorldChanged}
     />
   </ReplySaveSlot> : null;
-  const copyAction = copyText !== null ? <div className="message-actions">
-    <AnswerActionTooltip label={copyState === "copied" ? t("chatMessageCard.copied") : t("chatMessageCard.copyAnswer")}>
+  const showActionMenu = Boolean(settled && (copyText !== null || (!bot && hasDetails)));
+  const copyAction = copyText !== null || showActionMenu ? <div className="message-actions" data-print="omit">
+    {copyText !== null ? <AnswerActionTooltip label={copyState === "copied" ? t("chatMessageCard.copied") : t("chatMessageCard.copyAnswer")}>
       <button type="button" aria-label={copyState === "copied" ? t("chatMessageCard.answerCopied") : t("chatMessageCard.copyAnswer")} onClick={() => {
         void copy(copyText);
       }}>{copyState === "copied" ? <CheckIcon /> : <CopyIcon />}</button>
-    </AnswerActionTooltip>
-    {settled ? <DropdownMenu>
+    </AnswerActionTooltip> : null}
+    {showActionMenu ? <DropdownMenu>
       <AnswerActionTooltip label={t("chatMessageCard.answerMenu")}>
         <DropdownMenuTrigger asChild><button type="button" data-answer-menu aria-label={t("chatMessageCard.answerMenu")}><MoreHorizontalIcon /></button></DropdownMenuTrigger>
       </AnswerActionTooltip>
       <DropdownMenuContent align="start">
-        <DropdownMenuItem data-answer-print onSelect={() => {
-          const printed = article.current;
-          if (!printed) return;
-          setPrintFailed(false);
-          const sources = settled.sources.map((source) => ({ title: answerSourceRow(source, loupistId).title, url: source.evidence.url }));
-          const asked = previousQuestion?.trim().replace(/\s+/gu, " ").slice(0, 80);
-          const day = Date.parse(message.created_at);
-          void printAnswer(printed, sources, [asked || loupistName, Number.isFinite(day) ? formatDate(day) : ""].filter(Boolean).join(" · ")).catch(() => setPrintFailed(true));
-        }}><PrinterIcon />{i18n.t("briefings:print")}</DropdownMenuItem>
-        <DropdownMenuItem data-answer-markdown onSelect={() => { void copy(answerMarkdown(message)); }}><FileTextIcon />{t("chatMessageCard.copyMarkdown")}</DropdownMenuItem>
+        {copyText !== null && settled ? <>
+          <DropdownMenuItem data-answer-print onSelect={() => {
+            const printed = article.current;
+            if (!printed) return;
+            setPrintFailed(false);
+            const sources = settled.sources.map((source) => ({ title: answerSourceRow(source, loupistId).title, url: source.evidence.url }));
+            const asked = previousQuestion?.trim().replace(/\s+/gu, " ").slice(0, 80);
+            const day = Date.parse(message.created_at);
+            void printAnswer(printed, sources, [asked || loupistName, Number.isFinite(day) ? formatDate(day) : ""].filter(Boolean).join(" · ")).catch(() => setPrintFailed(true));
+          }}><PrinterIcon />{i18n.t("briefings:print")}</DropdownMenuItem>
+          <DropdownMenuItem data-answer-markdown onSelect={() => { void copy(answerMarkdown(message, handoffExportContext)); }}><FileTextIcon />{t("chatMessageCard.copyMarkdown")}</DropdownMenuItem>
+        </> : null}
+        {!bot && hasDetails ? (
+          <DropdownMenuItem data-answer-details onSelect={() => setDetailsOpen(true)}>
+            <InfoIcon />{t("chatMessageCard.responseDetails")}
+          </DropdownMenuItem>
+        ) : null}
       </DropdownMenuContent>
     </DropdownMenu> : null}
     {copyState === "failed" ? <span role="alert">{t("chatMessageCard.couldNotCopySelectTheAnswerToCopyIt")}</span> : null}
@@ -591,7 +661,6 @@ function ChatMessageCardComponent({
   const nextSteps = message.role === "assistant" && complete && onNextStep ? <NextSteps loupistId={loupistId} chatId={chatId} messageId={message.id} onAsk={onNextStep} /> : null;
 
   if (bot && surface.kind === "bot") {
-    const handoffPrompt = learningHandoffPrompt(message);
     const openActivity = () => openActivitySheet({ messageId: message.id });
     const checks = message.number_checks ?? [];
     const toCheck = checks.filter(needsChecking).length;
@@ -607,8 +676,8 @@ function ChatMessageCardComponent({
             {showIdentity ? <><span>{loupistName}</span><time>{formatTime(new Date(message.created_at))}</time></> : null}
             {message.as_of ? <AsOfTag asOf={message.as_of} kind="answer" /> : null}
           </div>
-          {handoffPrompt === undefined ? transcript : <LearningHandoffPost message={message} prompt={handoffPrompt} bridge={bridge}
-            loupistId={loupistId} sourceMessageId={learningHandoffSource} />}
+          {!isLearningHandoff ? transcript : <LearningHandoffPost message={message} prompt={handoffPrompt ?? null} bridge={bridge}
+            loupistId={loupistId} sourceMessageId={learningHandoffSource} resolved={resolvedHandoff} />}
           {extras}
           {/* Settled, the thread says no step counts or failed attempts, aloud either; the sheet lists them. */}
           <TurnFooter footer={view.footer} announce={view.footer.kind === "live" ? view.announce : ""} guiding={guiding} onOpenActivity={openActivity} noteOnPage={!hideNotes}>
@@ -628,6 +697,12 @@ function ChatMessageCardComponent({
     );
   }
 
+  const sourcesCount = settled?.sources.length ?? 0;
+  const sourcesSummaryLabel = sourcesCount > 0
+    ? t("sidePanel.sources.summary", { count: sourcesCount, formattedCount: formatNumber(sourcesCount) })
+    : "";
+  const useDockedSources = panelOpen && !overlay && sourcesOpen.available;
+
   return (
     <article ref={article} data-message-id={message.id} data-latest={latest || undefined} data-entering={entering || undefined} data-turn-message="" data-phase={message.role === "assistant" ? phase : undefined}
       className={`message ${message.role} ${message.status ?? ""}`}>
@@ -638,7 +713,7 @@ function ChatMessageCardComponent({
         </> : null}
         {message.role === "assistant" && message.as_of ? <AsOfTag asOf={message.as_of} kind="answer" /> : null}
         {message.role === "assistant" && answerText ? <LateTrigger><AnswerOutline messageId={message.id} markdown={answerText} /></LateTrigger> : null}
-        {message.execution_model || message.performance || message.host_composed ? <LateTrigger><Popover>
+        {hasDetails ? <LateTrigger><Popover open={detailsOpen} onOpenChange={setDetailsOpen}>
           <PopoverTrigger asChild><button type="button" className="message-details-trigger" aria-label={t("chatMessageCard.responseDetails")} aria-description={[executionModelTitle, performanceTitle, ...tokenLines].filter(Boolean).join(" · ")}><InfoIcon /></button></PopoverTrigger>
           <PopoverContent className="message-details-panel" align="start" aria-label={t("chatMessageCard.responseDetails")}>
             <strong>{t("chatMessageCard.responseDetails")}</strong>
@@ -656,7 +731,7 @@ function ChatMessageCardComponent({
             {/* A chosen action stands for the request: the host's caption is written for the model. */}
             {message.handoff_action
               ? <p className="message-user-text" data-handoff-action={message.handoff_action.kind}>{t("handoff.choseLink")}</p>
-              : (message.content || message.as_of) && <UserMessageText text={message.content} asOf={message.as_of} skills={mentionSkills} plugins={mentionPlugins} />}
+              : (message.content || message.as_of) && <UserMessageText text={message.content} asOf={message.as_of} skills={mentionSkills} plugins={mentionPlugins} historicalSelections={message.historical_selections} />}
           </MessageContent>
         </Message>
       ) : null}
@@ -666,10 +741,18 @@ function ChatMessageCardComponent({
 
       {message.role === "assistant" ? <TurnFooter footer={view.footer} announce={saving ? "" : view.announce} guiding={guiding} noteOnPage>
         {settled ? <>
-          {settled.sources.length > 0 ? (
-            <Disclosure className="message-sources" aria-label={t("chatMessageCard.researchSources")} title={<><span>{t("chatMessageCard.sourceCount", { formattedCount: formatNumber(settled.sources.length) })}</span><span className="message-sources-site"> · {answerSourceOrigin(settled.sources[0]!)}{settled.sources.length > 1 ? ` +${formatNumber(settled.sources.length - 1)}` : ""}</span></>}>
-              <ol>{settled.sources.map((source, index) => <SourceRow key={source.evidence.id} loupistId={loupistId} source={source} number={index + 1} />)}</ol>
-            </Disclosure>
+          {sourcesCount > 0 ? (
+            useDockedSources ? (
+              <div className="message-sources message-sources-docked" aria-label={t("chatMessageCard.researchSources")} data-print="omit">
+                <button type="button" className="message-sources-trigger" onClick={(event) => sourcesOpen.activate(event)}>
+                  {sourcesSummaryLabel}
+                </button>
+              </div>
+            ) : (
+              <Disclosure className="message-sources" aria-label={t("chatMessageCard.researchSources")} title={<><span>{sourcesSummaryLabel}</span><span className="message-sources-site"> · {answerSourceOrigin(settled.sources[0]!)}{sourcesCount > 1 ? ` +${formatNumber(sourcesCount - 1)}` : ""}</span></>}>
+                <ol>{settled.sources.map((source, index) => <SourceRow key={source.evidence.id} loupistId={loupistId} source={source} number={index + 1} />)}</ol>
+              </Disclosure>
+            )
           ) : null}
           {memoryRow}
           {copyAction}
@@ -677,10 +760,9 @@ function ChatMessageCardComponent({
           {runState}
         </> : null}
       </TurnFooter> : null}
-      {deepAfterRow}
       {asOfNote}
       {nextSteps}
-      {message.role === "user" && (onEditUser || onEarlierVersion || onLaterVersion) ? <div className="message-actions message-action-bar">
+      {message.role === "user" && (onEditUser || onEarlierVersion || onLaterVersion) ? <div className="message-actions message-action-bar" data-print="omit">
         {onEditUser ? <button type="button" aria-label={t("chatMessageCard.editMessage")} title={editDisabled ? t("chatMessageCard.afterCurrentReply") : t("chatMessageCard.edit")} disabled={editDisabled} onClick={() => onEditUser(message)}>{t("chatMessageCard.edit")}</button> : null}
         {onEarlierVersion ? <button type="button" className="message-version-link" onClick={onEarlierVersion}>{t("chatBranch.earlierVersion")}</button> : null}
         {onLaterVersion ? <button type="button" className="message-version-link" onClick={onLaterVersion}>{t("chatBranch.laterVersion")}</button> : null}

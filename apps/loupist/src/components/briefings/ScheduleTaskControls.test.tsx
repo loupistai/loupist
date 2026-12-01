@@ -122,3 +122,21 @@ it("omits duplicate Checks and Tells you rows when a live trigger card sits abov
   expect(screen.getByRole("combobox", { name: "Posts to" })).toBeVisible();
   expect(screen.getByRole("combobox", { name: "Notifies" })).toBeVisible();
 });
+
+it("wires aria-describedby on notification SelectItem options while keeping the trigger text to the short label", async () => {
+  const { user } = setup(task({ delivery: { to: "bot", notify: "now" } }));
+  const trigger = screen.getByRole("combobox", { name: "Notifies" });
+  expect(trigger).toHaveTextContent("Notify right away");
+  expect(trigger).not.toHaveTextContent("Send a desktop alert");
+
+  await user.click(trigger);
+  const options = await screen.findAllByRole("option");
+  expect(options.length).toBeGreaterThanOrEqual(3);
+  for (const option of options) {
+    const describedBy = option.getAttribute("aria-describedby");
+    expect(describedBy).toBeTruthy();
+    const descEl = document.getElementById(describedBy!);
+    expect(descEl).not.toBeNull();
+    expect(descEl!.textContent?.trim().length).toBeGreaterThan(0);
+  }
+});

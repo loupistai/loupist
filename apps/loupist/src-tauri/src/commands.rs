@@ -34,6 +34,9 @@ pub(crate) mod scheduled_tasks;
 pub(crate) mod scripts;
 pub(crate) mod skills;
 mod tool_executor;
+#[cfg(all(test, unix))]
+pub(crate) use tool_executor::exercise_wide_dataset_turn;
+pub(crate) use tool_executor::number_checks::markdown_evidence_ids;
 #[cfg(feature = "eval-harness")]
 pub(crate) use tool_executor::schedules::{eval_dry_run_check, eval_save_check, ScheduleContext};
 #[cfg(test)]

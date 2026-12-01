@@ -9,17 +9,37 @@ afterEach(async () => { await act(async () => { await i18n.changeLanguage("en");
 const header = (props: Partial<Parameters<typeof AppHeader>[0]> = {}) => render(<SidebarProvider><AppHeader tab="chat" loupist={MOCK_LOUPISTS[0]!} running={false} title={null}
   onNavigate={vi.fn()} materials={null} workspaceOpen={false} workspacePlacement="side" onWorkspaceToggle={vi.fn()} onWorkspaceSplit={vi.fn()} {...props} /></SidebarProvider>);
 
-it("shows Bot without duplicating the Loupist name when sidebar is expanded, and shows avatar + name when collapsed", () => {
-  const { rerender } = header();
+it("shows Bot without Working text when sidebar is expanded, and shows avatar, name and scoped status dot when collapsed", () => {
+  const { rerender } = header({ running: true, activeThreadRunning: false });
   const banner = screen.getByRole("banner");
   expect(banner).toHaveTextContent("Bot");
+  expect(banner).not.toHaveTextContent("Working");
   expect(banner).not.toHaveTextContent(MOCK_LOUPISTS[0]!.name);
   expect(banner.querySelector("h1")).toBeNull();
+  expect(screen.queryByRole("status")).toBeNull();
   expect(screen.queryByRole("button", { name: "Standing rules" })).toBeNull();
-  rerender(<SidebarProvider open={false}><AppHeader tab="chat" loupist={MOCK_LOUPISTS[0]!} running title={null}
+  expect(screen.queryByRole("button", { name: "Preferences" })).toBeNull();
+
+  // Collapsed sidebar with idle Bot + running sibling names the background status explicitly.
+  rerender(<SidebarProvider open={false}><AppHeader tab="chat" loupist={MOCK_LOUPISTS[0]!} running activeThreadRunning={false} title={null}
     onNavigate={vi.fn()} materials={null} workspaceOpen={false} workspacePlacement="side" onWorkspaceToggle={vi.fn()} onWorkspaceSplit={vi.fn()} /></SidebarProvider>);
   expect(banner).toHaveTextContent(MOCK_LOUPISTS[0]!.name);
-  expect(banner).toHaveTextContent("Working");
+  expect(banner).not.toHaveTextContent("Working");
+  const bgDot = screen.getByRole("status", { name: `${MOCK_LOUPISTS[0]!.name} has active sessions` });
+  expect(bgDot).toHaveAttribute("data-state", "background");
+
+  // Collapsed sidebar with the active session itself running labels it Working.
+  rerender(<SidebarProvider open={false}><AppHeader tab="chat" loupist={MOCK_LOUPISTS[0]!} running activeThreadRunning title="Margin deep dive"
+    onNavigate={vi.fn()} materials={null} workspaceOpen={false} workspacePlacement="side" onWorkspaceToggle={vi.fn()} onWorkspaceSplit={vi.fn()} /></SidebarProvider>);
+  expect(banner).toHaveTextContent("Margin deep dive");
+  const activeDot = screen.getByRole("status", { name: "Working" });
+  expect(activeDot).toHaveAttribute("data-state", "active");
+
+  // When an asset or settings layer covers Chat (chatVisible={false}), the collapsed dot must NOT appear beside its title.
+  rerender(<SidebarProvider open={false}><AppHeader tab="chat" chatVisible={false} loupist={MOCK_LOUPISTS[0]!} running activeThreadRunning={false} title="NVIDIA CORP"
+    onNavigate={vi.fn()} materials={null} workspaceOpen={false} workspacePlacement="side" onWorkspaceToggle={vi.fn()} onWorkspaceSplit={vi.fn()} /></SidebarProvider>);
+  expect(banner).toHaveTextContent("NVIDIA CORP");
+  expect(banner.querySelector(".app-header-status-dot")).toBeNull();
 });
 
 it("shows a page title instead of the Loupist, and one activity control that toggles the activity sheet", async () => {

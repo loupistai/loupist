@@ -1,4 +1,5 @@
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import i18n from "../../i18n";
 import { MockLoupistBridge } from "../../bridge/mockBridge";
 import type { JournalRecord, JournalSourceRead, KnowledgeLocation, WorkingNote } from "../../types";
 import { ResearchReader } from "./ResearchReader";
@@ -165,4 +166,110 @@ it("retries receipt reads without reloading or replacing the saved journal", asy
   expect(readReceipt.mock.calls[1]).toEqual(readReceipt.mock.calls[0]);
   fireEvent.click(screen.getByRole("button", { name: "Close saved source" }));
   expect(trigger).toHaveFocus();
+});
+
+it("switches cleanly from a newer journal to an older journal and then to a working note without leaking state (P1-01)", async () => {
+  const props = { ...setup(), onChanged: vi.fn() };
+  const newerJournal: JournalRecord = {
+    journalId: "journal-newer",
+    researchId: "res-newer",
+    loupistId: "loupist-quality",
+    judgment: "Newer thesis A",
+    reasoning: "Newer reasoning",
+    entities: [],
+    originChatId: null,
+    createdAtMs: 5000,
+    updatedAtMs: 5000,
+    archived: false,
+    inputDigest: "d-newer",
+    inputs: { sources: [], worlds: [], lenses: [], earlier: [] },
+  };
+  const olderJournal: JournalRecord = {
+    journalId: "journal-older",
+    researchId: "res-older",
+    loupistId: "loupist-quality",
+    judgment: "Older thesis B",
+    reasoning: "Older reasoning",
+    entities: [],
+    originChatId: null,
+    createdAtMs: 1000,
+    updatedAtMs: 1000,
+    archived: false,
+    inputDigest: "d-older",
+    inputs: { sources: [], worlds: [], lenses: [], earlier: [] },
+  };
+  vi.spyOn(props.bridge, "knowledgeJournalRead").mockImplementation(async ({ journalId }) =>
+    journalId === "journal-newer" ? newerJournal : olderJournal,
+  );
+  const archive = vi.spyOn(props.bridge, "journalArchive").mockResolvedValue({ ...olderJournal, archived: true });
+  vi.spyOn(props.bridge, "knowledgeWorkingNoteRead").mockResolvedValue(note);
+
+  const view = render(<ResearchReader {...props} location={{ loupistId: "loupist-quality", surface: "note", selection: { kind: "journal", journalId: "journal-newer" } }} />);
+  expect(await screen.findByRole("heading", { name: "Newer thesis A" })).toBeVisible();
+
+  view.rerender(<ResearchReader {...props} location={{ loupistId: "loupist-quality", surface: "note", selection: { kind: "journal", journalId: "journal-older" } }} />);
+  expect(await screen.findByRole("heading", { name: "Older thesis B" })).toBeVisible();
+  expect(screen.queryByRole("heading", { name: "Newer thesis A" })).not.toBeInTheDocument();
+
+  fireEvent.click(screen.getByRole("button", { name: "Archive" }));
+  await waitFor(() => expect(archive).toHaveBeenCalledWith({ loupistId: "loupist-quality", journalId: "journal-older", archived: true }));
+
+  view.rerender(<ResearchReader {...props} location={noteLocation} />);
+  expect(await screen.findByRole("article", { name: "Saved research note" })).toHaveTextContent(note.markdown);
+  expect(screen.queryByRole("heading", { name: "Older thesis B" })).not.toBeInTheDocument();
+});
+
+it("localizes World and Lens disclosure headings reactively across EN and KO switches (P2-12)", async () => {
+  const props = setup();
+  try {
+    render(<ResearchReader {...props} location={journalLocation} />);
+    const journal = await screen.findByRole("article", { name: "Journal entry" });
+    expect(within(journal).getByText("World")).toBeVisible();
+    expect(within(journal).getByText("Lens")).toBeVisible();
+
+    await act(() => i18n.changeLanguage("ko"));
+    expect(within(journal).getByText("월드")).toBeVisible();
+    expect(within(journal).getByText("렌즈")).toBeVisible();
+    expect(within(journal).queryByText("World")).not.toBeInTheDocument();
+    expect(within(journal).queryByText("Lens")).not.toBeInTheDocument();
+
+    await act(() => i18n.changeLanguage("en"));
+    expect(within(journal).getByText("World")).toBeVisible();
+    expect(within(journal).getByText("Lens")).toBeVisible();
+  } finally {
+    await act(() => i18n.changeLanguage("en"));
+  }
+});
+
+it("keeps Edit and Archive responsive and reconciles writes across same-record refreshes (Finding 3)", async () => {
+  const props = { ...setup(), location: journalLocation, onChanged: vi.fn() };
+  const initial = await props.bridge.knowledgeJournalRead({ loupistId: props.location.loupistId, journalId: "journal-http" });
+  const pendingArchive = deferred<JournalRecord>();
+  const archiveSpy = vi.spyOn(props.bridge, "journalArchive").mockReturnValueOnce(pendingArchive.promise);
+
+  const view = render(<ResearchReader {...props} refreshKey={0} />);
+  const archiveButton = await screen.findByRole("button", { name: "Archive" });
+  fireEvent.click(archiveButton);
+  expect(archiveButton).toBeDisabled();
+
+  // Trigger a live shell refreshKey update on the same open journal while Archive is in flight.
+  view.rerender(<ResearchReader {...props} refreshKey={1} />);
+  await act(async () => {
+    pendingArchive.resolve({ ...initial, archived: true, updatedAtMs: initial.updatedAtMs + 10 });
+  });
+
+  // Archive must commit cleanly and Undo archive + Edit must be enabled (not stuck disabled!).
+  const undo = await screen.findByRole("button", { name: "Undo archive" });
+  expect(undo).toBeEnabled();
+  expect(props.onChanged).toHaveBeenCalledTimes(1);
+
+  // Also verify rejected write during a same-record refresh clears busy state and surfaces restore error.
+  let rejectRestore!: (err: Error) => void;
+  archiveSpy.mockReturnValueOnce(new Promise<JournalRecord>((_res, rej) => { rejectRestore = rej; }));
+  fireEvent.click(undo);
+  expect(undo).toBeDisabled();
+  view.rerender(<ResearchReader {...props} refreshKey={2} />);
+  await act(async () => { rejectRestore(new Error("Restore failed")); });
+  expect(await screen.findByRole("alert")).toHaveTextContent("Couldn't restore this entry.");
+  expect(screen.getByRole("button", { name: "Undo archive" })).toBeEnabled();
 });

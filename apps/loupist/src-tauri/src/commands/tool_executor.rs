@@ -24,6 +24,8 @@ mod dataset_export;
 mod dataset_import;
 #[cfg(test)]
 mod dataset_tests;
+#[cfg(all(test, unix))]
+pub(crate) use dataset_tests::exercise_wide_dataset_turn;
 mod datasets;
 mod discarded_memory;
 pub(super) use discarded_memory::{bounded_discarded_memory, discarded_price_reads};
@@ -175,6 +177,8 @@ pub(super) struct ToolCapture {
     pub(super) host_handoff: bool,
     pub(super) interface_locale: Option<crate::agent_harness::interface::InterfaceLocale>,
     pub(super) schedule_context: Option<schedules::ScheduleContext>,
+    pub(super) research_composer_selection:
+        Option<super::workspace_ui::composer_model::ComposerModelSelection>,
     pub(in crate::commands) staged_handoff: Mutex<Option<crate::chat::handoff::StagedHandoff>>,
     pub(super) schedule_sink:
         Option<Arc<dyn Fn(crate::scheduled_tasks::types::ScheduleReceipt) + Send + Sync>>,

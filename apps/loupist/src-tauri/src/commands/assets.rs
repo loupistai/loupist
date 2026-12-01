@@ -170,6 +170,93 @@ pub fn asset_unfollow(
     Ok(())
 }
 
+/// The asset follow lives in the catalog and the task in the owner's database.
+/// A failure after the pause reports exactly which write was committed.
+#[tauri::command(async)]
+pub fn asset_unfollow_with_track_daily(
+    state: State<'_, AppState>,
+    request: AssetUnfollowRequest,
+) -> Result<AssetUnfollowOutcome, CommandError> {
+    admit(&state, &request.loupist_id)?;
+    let owner = &request.loupist_id;
+    let asset = &request.asset_id;
+    let outcome = coordinated_unfollow(&state, &request, || {
+        state
+            .store
+            .set_asset_followed(owner, asset, None)
+            .map(|row| row.is_some_and(|row| row.followed_at_ms.is_none()))
+            .map_err(map_context_error)
+    })?;
+    if outcome.unfollowed {
+        follows_changed(&state);
+    }
+    Ok(outcome)
+}
+
+fn coordinated_unfollow(
+    state: &AppState,
+    request: &AssetUnfollowRequest,
+    unfollow: impl FnOnce() -> Result<bool, CommandError>,
+) -> Result<AssetUnfollowOutcome, CommandError> {
+    use crate::scheduled_tasks::{service, types::TaskStatus};
+    let owner = &request.loupist_id;
+    let mut outcome = AssetUnfollowOutcome {
+        unfollowed: false,
+        task_paused: false,
+        issue: None,
+    };
+    let asset = state
+        .store
+        .asset_by_id(owner, &request.asset_id)
+        .map_err(map_context_error)?
+        .ok_or_else(|| CommandError::not_found("asset"))?;
+    if asset.followed_at_ms.is_none() {
+        outcome.issue = Some(AssetUnfollowIssue::NotFollowed);
+        return Ok(outcome);
+    }
+    if let Some(pause) = &request.pause {
+        let task = service::find(state, owner, &pause.task_id)?;
+        match task {
+            Some(task)
+                if task.revision == pause.expected_revision
+                    && task.status == TaskStatus::Active
+                    && !task.awaiting_confirmation =>
+            {
+                if task.track_daily_asset() != Some(request.asset_id.as_str()) {
+                    outcome.issue = Some(AssetUnfollowIssue::NotTrackDaily);
+                    return Ok(outcome);
+                }
+            }
+            _ => {
+                outcome.issue = Some(AssetUnfollowIssue::TaskChanged);
+                return Ok(outcome);
+            }
+        }
+        match service::set_status(
+            state,
+            owner,
+            &pause.task_id,
+            pause.expected_revision,
+            TaskStatus::Paused,
+        ) {
+            Ok(_) => outcome.task_paused = true,
+            Err(error) => {
+                outcome.issue = Some(if error.code == "conflict" || error.code == "not_found" {
+                    AssetUnfollowIssue::TaskChanged
+                } else {
+                    AssetUnfollowIssue::PauseFailed
+                });
+                return Ok(outcome);
+            }
+        }
+    }
+    match unfollow() {
+        Ok(true) => outcome.unfollowed = true,
+        Ok(false) | Err(_) => outcome.issue = Some(AssetUnfollowIssue::UnfollowFailed),
+    }
+    Ok(outcome)
+}
+
 #[tauri::command]
 pub async fn asset_lookup(
     state: State<'_, AppState>,

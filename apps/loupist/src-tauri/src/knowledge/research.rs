@@ -395,13 +395,17 @@ pub(super) fn read_working_note(
     Ok(note)
 }
 
+pub(crate) fn validate_working_note_id(research_id: &str) -> KnowledgeResult<()> {
+    validate_knowledge_id(research_id, "rsh")
+}
+
 fn read_working_note_exact(
     tx: &Transaction<'_>,
     loupist_id: &str,
     research_id: &str,
 ) -> KnowledgeResult<WorkingNote> {
     validate_loupist_id(loupist_id)?;
-    validate_knowledge_id(research_id, "rsh")?;
+    validate_working_note_id(research_id)?;
     let row = tx
         .query_row(
             "SELECT research_id, origin_chat_id, body_json, record_digest, created_at_ms

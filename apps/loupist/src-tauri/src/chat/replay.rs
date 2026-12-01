@@ -67,6 +67,11 @@ impl Replay {
                         if patch.finished_at_ms.is_some() {
                             progress.finished_at_ms = patch.finished_at_ms;
                         }
+                        if patch.active_plan_path.is_some() {
+                            progress
+                                .active_plan_path
+                                .clone_from(&patch.active_plan_path);
+                        }
                         if patch.plan.is_some() {
                             progress.plan = patch.plan.clone();
                         }
@@ -167,6 +172,7 @@ mod tests {
             run_id: "run".into(),
             sequence: 0,
             progress: ChatProgress {
+                active_plan_path: None,
                 save_activity: None,
                 started_at_ms: 1,
                 finished_at_ms: None,
@@ -185,6 +191,7 @@ mod tests {
             replay.observe(&ChatStreamEvent::ProgressPatch {
                 run_id: "run".into(),
                 patch: ChatProgressPatch {
+                    active_plan_path: None,
                     sequence: index,
                     upsert_items: vec![ChatProgressItem::Commentary {
                         id: "comment".into(),
@@ -228,6 +235,7 @@ mod tests {
             run_id: "run".into(),
             sequence: 0,
             progress: ChatProgress {
+                active_plan_path: None,
                 save_activity: None,
                 started_at_ms: 1,
                 finished_at_ms: None,
@@ -243,6 +251,7 @@ mod tests {
         replay.observe(&ChatStreamEvent::ProgressPatch {
             run_id: "run".into(),
             patch: ChatProgressPatch {
+                active_plan_path: Some("outputs/current/plan.md".into()),
                 sequence: 2,
                 upsert_items: vec![],
                 append_text: vec![],
@@ -256,6 +265,7 @@ mod tests {
         replay.observe(&ChatStreamEvent::ProgressPatch {
             run_id: "run".into(),
             patch: ChatProgressPatch {
+                active_plan_path: None,
                 sequence: 1,
                 upsert_items: vec![ChatProgressItem::Commentary {
                     id: "commentary-1".into(),
@@ -274,6 +284,7 @@ mod tests {
             &events[0],
             ChatStreamEvent::Progress { sequence: 2, progress, .. }
                 if progress.items.is_empty() && progress.finished_at_ms == Some(20)
+                    && progress.active_plan_path.as_deref() == Some("outputs/current/plan.md")
         ));
     }
 }

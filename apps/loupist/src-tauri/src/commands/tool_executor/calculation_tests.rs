@@ -99,6 +99,28 @@ async fn calculation_over_a_pinned_dataset_is_a_citable_derived_result_with_line
     assert_eq!(evidence.title, "Free cash flow");
     assert_eq!(evidence.kind, crate::domain::ChatEvidenceKind::Derived);
     assert_eq!(captured.upstream_result_refs, [upstream]);
+    let registry = executor.capture.run_results.lock().await;
+    let locator = evidence::asset_calculation(&registry, &captured, &evidence).unwrap();
+    assert_eq!(locator.evidence_id, evidence.id);
+    assert_eq!(locator.content_sha256, evidence.content_sha256);
+    assert_eq!(locator.upstream[0].dataset, Some(reference));
+    let original = crate::knowledge::assets::AssetEvidence {
+        tool: evidence.tool_name,
+        title: evidence.title,
+        calculation: Some(locator),
+        ..Default::default()
+    };
+    let stored = serde_json::to_vec(&original).unwrap();
+    drop(registry);
+    drop(executor);
+    let reopened: crate::knowledge::assets::AssetEvidence =
+        serde_json::from_slice(&stored).unwrap();
+    assert_eq!(reopened, original);
+    assert!(reopened.url.is_none());
+    assert_eq!(
+        reopened.calculation.unwrap().formulas[0],
+        output["formulas"][0]
+    );
 }
 
 #[tokio::test]

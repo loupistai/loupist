@@ -1,12 +1,14 @@
 import { useState } from "react";
 import { act, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { MockLoupistBridge } from "../../bridge/mockBridge";
 import { PreviewBridge } from "../../preview/fixtures";
 import { prepareLearningFixture } from "../../preview/fixtures/learning";
 import { LearningToasts } from "./LearningToast";
 import { MapInspector } from "./MapInspector";
 import { MapView } from "./MapView";
-import { isNewMethod } from "./learningState";
+import { LensLearningPanel } from "../knowledge/LensLearningPanel";
+import { isNewMethod, useLearningState } from "./learningState";
 import type { KnowledgeLocation } from "../../types";
 
 vi.mock("./MapCanvas", () => ({ default: ({ selectedId, learnedIds, learningGlowIds }: { selectedId?: string; learnedIds?: Set<string>; learningGlowIds?: Set<string> }) => <div data-testid="learning-canvas" data-selected={selectedId} data-new={[...(learnedIds ?? [])].join(",")} data-glow={[...(learningGlowIds ?? [])].join(",")} /> }));
@@ -54,8 +56,11 @@ it("requires inline confirmation before calling the archive bridge", async () =>
 
 it("shows the latest revision summary and earlier changes for a learned method", async () => {
   const { bridge, map, node, location, catalog } = await fixture();
+  const list = bridge.learningReviewList.bind(bridge);
+  bridge.learningReviewList = async request => (await list(request)).map(review => ({ ...review, evidenceCount: 1 }));
   render(<MapInspector bridge={bridge} map={map} node={node} location={location} catalog={catalog} onSelect={vi.fn()} onClose={vi.fn()} onOpen={vi.fn()} onAsk={vi.fn()} />);
   expect(await screen.findByText(/Confirm recovery with operating cash flow/)).toBeVisible();
+  expect(screen.getByText(/from 1 research turn$/)).toBeVisible();
   expect(screen.getByText(/^Changed .*: Margin recovery alone/)).toBeVisible();
   await userEvent.click(screen.getByRole("button", { name: "Earlier changes (1)" }));
   expect(screen.getByText(/Three companies reported temporary qualification costs/)).toBeVisible();
@@ -90,4 +95,154 @@ it("moves learning toasts to a new map caption without scanning the page for str
   await act(async () => caption.remove());
   expect(container.querySelector(".learning-toasts")).not.toBeNull();
   query.mockRestore();
+});
+
+it("reconciles Lens Keep with World using knowledgeLearningPublication even after 201+ newer reviews (P1-08)", async () => {
+  const { bridge, node } = await fixture();
+  const finishedAtMs = Date.now() - 10_000;
+  const createdAtMs = finishedAtMs - 120_000;
+  // Simulate 200+ newer unrelated reviews crowding out the method from learningReviewList.
+  bridge.learningReviewList = async () =>
+    Array.from({ length: 200 }, (_, i) => ({
+      reviewId: `unrelated-${i}`,
+      status: "deferred" as const,
+      lensRecordId: null,
+      evidenceCount: 0,
+      createdAtMs: finishedAtMs + i + 1,
+    }));
+  const publicationSpy = vi.spyOn(bridge, "knowledgeLearningPublication").mockResolvedValue({
+    reviewId: "pub-1",
+    recordId: node.recordId!,
+    finishedAtMs,
+    rationale: "Cash conversion confirmed margin recovery.",
+    evidenceCount: 5,
+  });
+
+  function LensAndWorldProbe() {
+    const learning = useLearningState(bridge, "loupist-quality");
+    const worldNode = {
+      kind: "lens_method" as const,
+      recordId: node.recordId!,
+      learnedAtMs: finishedAtMs,
+      learningPublication: {
+        reviewId: "pub-1",
+        recordId: node.recordId!,
+        finishedAtMs,
+        rationale: "Cash conversion confirmed margin recovery.",
+        evidenceCount: 5,
+      },
+    };
+    return (
+      <>
+        <LensLearningPanel
+          bridge={bridge}
+          loupistId="loupist-quality"
+          node={{ kind: "lens_method", recordId: node.recordId! }}
+          onArchived={vi.fn()}
+        />
+        <output data-testid="world-new">{String(isNewMethod(worldNode, learning.acknowledged))}</output>
+      </>
+    );
+  }
+
+  render(<LensAndWorldProbe />);
+  expect(await screen.findByText(/Cash conversion confirmed margin recovery/)).toBeVisible();
+  expect(publicationSpy).toHaveBeenCalledWith({ loupistId: "loupist-quality", recordId: node.recordId });
+  expect(screen.getByTestId("world-new")).toHaveTextContent("true");
+
+  // Keep in Lens must acknowledge finishedAtMs (not older createdAtMs), clearing World's new badge.
+  expect(createdAtMs).toBeLessThan(finishedAtMs);
+  await userEvent.click(screen.getByRole("button", { name: "Keep" }));
+  expect(screen.getByRole("button", { name: "Kept" })).toBeDisabled();
+  expect(screen.getByTestId("world-new")).toHaveTextContent("false");
+});
+
+it("uses MockLoupistBridge record-first lookup with 201+ unrelated reviews and reloads Keep on same-record refinement (Finding 8)", async () => {
+  const bridge = new MockLoupistBridge({ delay_ms: 0 });
+  const loupistId = "loupist-quality";
+  const recordId = "method-refine-1";
+  const t0 = Date.now() - 60_000;
+  const firstFinished = t0 + 10_000;
+  const refinedFinished = t0 + 40_000;
+  const state = (bridge as unknown as { state: import("../../bridge/mock/state").MockBridgeState }).state;
+  // Seed 201 newer unrelated reviews plus the target method whose finishedAtMs differs from createdAtMs.
+  state.learningReviews = {
+    [loupistId]: [
+      {
+        reviewId: "rev-initial",
+        status: "created",
+        lensRecordId: recordId,
+        rationale: "Initial margin check rationale.",
+        evidenceCount: 3,
+        createdAtMs: t0,
+        finishedAtMs: firstFinished,
+      },
+      ...Array.from({ length: 201 }, (_, i) => ({
+        reviewId: `unrelated-${i}`,
+        status: "deferred" as const,
+        lensRecordId: null,
+        rationale: null,
+        evidenceCount: 0,
+        createdAtMs: t0 + 1000 + i,
+      })),
+    ],
+  };
+
+  // Real MockLoupistBridge must still find the method behind 201 newer reviews with its finishedAtMs!
+  const firstPub = await bridge.knowledgeLearningPublication({ loupistId, recordId });
+  expect(firstPub).toEqual({
+    reviewId: "rev-initial",
+    recordId,
+    finishedAtMs: firstFinished,
+    rationale: "Initial margin check rationale.",
+    evidenceCount: 3,
+  });
+
+  const view = render(
+    <LensLearningPanel
+      bridge={bridge}
+      loupistId={loupistId}
+      node={{ kind: "lens_method", recordId }}
+      revisionId="rev-1"
+      onArchived={vi.fn()}
+    />,
+  );
+  expect(await screen.findByText(/Initial margin check rationale/)).toBeVisible();
+  await userEvent.click(screen.getByRole("button", { name: "Keep" }));
+  expect(screen.getByRole("button", { name: "Kept" })).toBeDisabled();
+
+  // Publish a same-record refinement: panel must reload, display the new rationale, and re-enable Keep!
+  state.learningReviews[loupistId]!.push({
+    reviewId: "rev-refined",
+    status: "refined",
+    lensRecordId: recordId,
+    rationale: "Refined cash conversion rationale.",
+    evidenceCount: 5,
+    createdAtMs: t0 + 30_000,
+    finishedAtMs: refinedFinished,
+  });
+  act(() => {
+    bridge.emitLearningReviewFinished({
+      loupistId,
+      review: {
+        reviewId: "rev-refined",
+        status: "refined",
+        lensRecordId: recordId,
+        rationale: "Refined cash conversion rationale.",
+        evidenceCount: 5,
+        createdAtMs: t0 + 30_000,
+      },
+    });
+  });
+  view.rerender(
+    <LensLearningPanel
+      bridge={bridge}
+      loupistId={loupistId}
+      node={{ kind: "lens_method", recordId }}
+      revisionId="rev-2"
+      onArchived={vi.fn()}
+    />,
+  );
+  expect(await screen.findByText(/Refined cash conversion rationale/)).toBeVisible();
+  expect(screen.getByRole("button", { name: "Keep" })).toBeEnabled();
 });

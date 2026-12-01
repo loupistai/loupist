@@ -188,6 +188,35 @@ fn world_index(tx: &Transaction<'_>, loupist_id: &str) -> KnowledgeResult<WorldI
     Ok(index)
 }
 
+/// The World a page read checks its sections against: only the claims its
+/// sections cite, which is all [`reconcile_superseded`] looks up. They come
+/// from the World tables when those mirror the head, else from the snapshot.
+fn cited_claims(
+    tx: &Transaction<'_>,
+    loupist_id: &str,
+    body: &LensBody,
+) -> KnowledgeResult<WorldIndex> {
+    let Some((record_id, _)) =
+        super::world::reads::mirrored_head(tx, super::world::reads::Reader::LensPage, loupist_id)?
+    else {
+        return world_index(tx, loupist_id);
+    };
+    let cited: Vec<&str> = body
+        .page()
+        .into_iter()
+        .flat_map(|page| &page.sections)
+        .flat_map(|section| &section.basis.refs)
+        .filter_map(|reference| match reference {
+            BasisRef::Claim { claim_id } => Some(claim_id.as_str()),
+            _ => None,
+        })
+        .collect();
+    Ok(WorldIndex {
+        claims: super::world::reads::claims_by_id(tx, &record_id, cited)?,
+        ..WorldIndex::default()
+    })
+}
+
 /// The head revision of the Loupist's World, if one was published.
 fn world_head(tx: &Transaction<'_>, loupist_id: &str) -> KnowledgeResult<Option<String>> {
     Ok(tx
@@ -2445,7 +2474,11 @@ fn read_page_with_state(
             })
         })
     {
-        let world = world_index(tx, loupist_id)?;
+        let world = if as_of.is_none() {
+            cited_claims(tx, loupist_id, &loaded.body)?
+        } else {
+            world_index(tx, loupist_id)?
+        };
         let now = crate::local_time::now().timestamp_millis();
         reconcile_superseded(tx, loupist_id, &mut loaded.body, &world, now, None)?;
     }

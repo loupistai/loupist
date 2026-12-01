@@ -5,7 +5,7 @@ import { formatDay, formatNumber, formatPercent, formatTime } from "../../i18n/f
 import { providerShortName } from "../../chat/providerNames";
 import type { AllowanceState, OpenRouterQuota, UsageSummary, UsageSummaryRequest, UsageTotals } from "../../contracts/generated";
 import type { LoupistBridge, ModelCatalog } from "../../types";
-import { Button } from "../ui/button";
+import { SegmentedControl, SegmentedControlItem } from "../ui/segmented-control";
 import { allowanceNamesItself, backgroundLine, creditLine, holdLine, sourcesLine, worldShareLine } from "./allowanceCopy";
 
 type Period = 1 | 7 | 30;
@@ -116,13 +116,24 @@ export function UsageSettings({ bridge, catalog, active = true, onOpenProgram }:
   }, [active, readQuota]);
 
   return <div className="usage-settings">
-    <div className="usage-period" role="group" aria-label={t("usage.period")}>
-      {([1, 7, 30] as const).map(days => <Button type="button" key={days}
-        variant={period === days ? "secondary" : "ghost"} size="sm" aria-pressed={period === days}
-        onClick={() => { setPeriod(days); setManageError(false); }}>
-        {t(days === 1 ? "usage.today" : "usage.days", { days })}
-      </Button>)}
-    </div>
+    <SegmentedControl
+      className="usage-period"
+      aria-label={t("usage.period")}
+      value={String(period)}
+      onValueChange={value => {
+        const next = Number(value) as Period;
+        if (next === 1 || next === 7 || next === 30) {
+          setPeriod(next);
+          setManageError(false);
+        }
+      }}
+    >
+      {([1, 7, 30] as const).map(days => (
+        <SegmentedControlItem key={days} value={String(days)}>
+          {t(days === 1 ? "usage.today" : "usage.days", { days })}
+        </SegmentedControlItem>
+      ))}
+    </SegmentedControl>
     {active && summary === undefined ? <p role="status">{t("usage.loading")}</p> : null}
     {summary === null ? <p role="alert">{t("usage.loadError")}</p> : null}
     {summary ? <AllowanceLines allowance={summary.allowance} credit={credit} /> : null}

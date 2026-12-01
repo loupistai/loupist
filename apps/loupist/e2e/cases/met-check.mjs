@@ -12,7 +12,7 @@
 import assert from "node:assert/strict";
 import { clickControl, openMainTab, PROPOSED_CHECK, testProposedCheck } from "../native-shell.mjs";
 
-const LEARNING_MODEL = "e2e-release-learning";
+const LEARNING_MODEL = "openai/e2e-release-learning";
 const ASSET = "Lamppost Test Works";
 const FOLLOWING = "[data-testid=following-page]";
 const BOT = "[data-testid=loupist-chat-row][data-home] [data-testid=loupist-chat-button]";

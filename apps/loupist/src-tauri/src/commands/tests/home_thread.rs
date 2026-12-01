@@ -233,7 +233,7 @@ fn a_failed_run_is_posted_as_unfinished_and_a_busy_thread_receives_it_later() {
     let state = fixture(&temporary);
     let home = ensure_home_thread(&state, "loupist-a").unwrap();
     let task = service::create(&state, "loupist-a", draft("Morning notes"), None).unwrap();
-    finish_run(&state, &task.id, "", RunStatus::Failed);
+    let run_id = finish_run(&state, &task.id, "", RunStatus::Failed);
 
     // A reply running in the Thread owns it; delivery waits.
     let running = state
@@ -249,11 +249,12 @@ fn a_failed_run_is_posted_as_unfinished_and_a_busy_thread_receives_it_later() {
     assert_eq!(deliver_finished_runs(&state, "loupist-a").unwrap(), 1);
 
     let home = state.store.get_chat(&home.id).unwrap().unwrap();
-    assert_eq!(home.messages[0].content, "Morning notes could not finish.");
-    assert_eq!(
-        home.messages[0].delivery.as_ref().unwrap().status,
-        RunStatus::Failed
-    );
+    let message = &home.messages[0];
+    assert!(message.content.is_empty());
+    let delivery = message.delivery.as_ref().unwrap();
+    assert_eq!(delivery.run_id, run_id);
+    assert_eq!(delivery.task_title, "Morning notes");
+    assert_eq!(delivery.status, RunStatus::Failed);
 }
 
 #[test]
@@ -300,9 +301,10 @@ fn a_run_a_crash_cut_short_is_posted_as_unfinished_and_one_the_user_ended_is_not
     let home = state.store.get_chat(&home.id).unwrap().unwrap();
     assert_eq!(home.messages.len(), 1);
     let message = &home.messages[0];
-    assert_eq!(message.content, "Crashed check could not finish.");
+    assert!(message.content.is_empty());
     let delivery = message.delivery.as_ref().unwrap();
     assert_eq!(delivery.run_id, crashed);
+    assert_eq!(delivery.task_title, "Crashed check");
     assert_eq!(delivery.status, RunStatus::Interrupted);
     assert!(delivery.run_thread_id.is_some());
 }

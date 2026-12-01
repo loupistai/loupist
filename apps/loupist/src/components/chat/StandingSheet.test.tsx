@@ -1,7 +1,8 @@
 import { useState } from "react";
-import { render, screen, within } from "@testing-library/react";
+import { act, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import type { BotMemoryListEntry, UsageSummary } from "../../contracts/generated";
+import i18n from "@/i18n";
+import type { BotMemoryListEntry } from "../../contracts/generated";
 import type { LoupistBridge } from "../../types";
 import { StandingSheet } from "./StandingSheet";
 
@@ -11,20 +12,6 @@ const preference: BotMemoryListEntry = {
 const decision: BotMemoryListEntry = {
   id: "bm-dec", kind: "decision", text: "Wait on the basket", sinceMs: Date.UTC(2026, 10, 2), updatedMs: Date.UTC(2026, 10, 3),
 };
-
-function usage(programs: UsageSummary["programs"]): UsageSummary {
-  const totals = { runs: 0, unknownRuns: 0, requests: 0, inputTokens: 0, cachedInputTokens: 0, outputTokens: 0, costEstimate: null };
-  return {
-    fromMs: 0, toMs: 1, totals, accounts: [], days: [], surfaces: [], loupists: [], programs,
-    allowance: {
-      background: { limit: 400, used: 0, reserved: 0, state: "ok" },
-      worldChat: { limit: 300, used: 0, reserved: 0, state: "ok" },
-      worldShare: { limit: 200, used: 0 },
-      learningRunning: false,
-      providerHolds: {},
-    },
-  };
-}
 
 function bridge(entries = [preference, decision]) {
   const list = [...entries];
@@ -41,27 +28,22 @@ function bridge(entries = [preference, decision]) {
     entry.updatedMs = entry.sinceMs + 86_400_000;
     return list.map(item => ({ ...item }));
   });
-  const usageSummary = vi.fn(async () => usage([
-    { loupistId: "loupist-a", taskId: "task-brief", title: "Morning briefing", runs: 4, totals: { ...usage([]).totals, runs: 4, requests: 9 } },
-    { loupistId: "other", taskId: "task-other", title: "Someone else", runs: 2, totals: { ...usage([]).totals, runs: 2, requests: 3 } },
-    { loupistId: "loupist-a", taskId: "task-gone", title: null, runs: 1, totals: { ...usage([]).totals, runs: 1, requests: 1 } },
-  ]));
+  const usageSummary = vi.fn();
   return { bridge: { botMemoryList, botMemoryForget, botMemoryUpdate, usageSummary } as unknown as LoupistBridge, botMemoryList, botMemoryForget, botMemoryUpdate, usageSummary };
 }
 
-it("lists every entry, edits and forgets without a model call, and shows this Loupist's task usage", async () => {
+it("lists every entry, edits and forgets without a model call, and does not query task usage", async () => {
   const user = userEvent.setup();
   const api = bridge();
   const onClose = vi.fn();
   render(<StandingSheet open loupistId="loupist-a" bridge={api.bridge} onClose={onClose} />);
-  const sheet = await screen.findByRole("dialog", { name: "Standing instructions" });
+  const sheet = await screen.findByRole("dialog", { name: "Saved preferences" });
   expect(sheet).toHaveTextContent("Answer in two lines");
   expect(sheet).toHaveTextContent("Wait on the basket");
   expect(sheet).toHaveTextContent("Preference");
   expect(sheet).toHaveTextContent("Decision");
-  expect(await within(sheet).findByText("Morning briefing")).toBeVisible();
-  expect(sheet).toHaveTextContent("Removed task");
-  expect(sheet).not.toHaveTextContent("Someone else");
+  expect(sheet).not.toHaveTextContent("Task usage");
+  expect(api.usageSummary).not.toHaveBeenCalled();
 
   await user.click(within(sheet).getAllByRole("button", { name: "Edit" })[0]!);
   const field = within(sheet).getByRole("textbox", { name: "Entry text" });
@@ -77,17 +59,24 @@ it("lists every entry, edits and forgets without a model call, and shows this Lo
   expect(sheet).not.toHaveTextContent("Answer in one line");
   expect(sheet).toHaveTextContent("Wait on the basket");
 
-  await user.click(within(sheet).getByRole("button", { name: "Close standing instructions" }));
+  await user.click(within(sheet).getByRole("button", { name: "Close saved preferences" }));
   expect(onClose).toHaveBeenCalledOnce();
 });
 
-it("says when nothing is kept and when task usage is empty", async () => {
+it("says when nothing is kept and localizes labels cleanly in Korean", async () => {
   const api = bridge([]);
-  api.usageSummary.mockResolvedValue(usage([]));
   render(<StandingSheet open loupistId="loupist-a" bridge={api.bridge} onClose={vi.fn()} />);
-  const sheet = await screen.findByRole("dialog", { name: "Standing instructions" });
-  expect(await within(sheet).findByText("Nothing saved yet. Tell the Bot in conversation and it remembers automatically.")).toBeVisible();
-  expect(await within(sheet).findByText("No task usage in the last 30 days.")).toBeVisible();
+  const sheet = await screen.findByRole("dialog", { name: "Saved preferences" });
+  expect(await within(sheet).findByText("Nothing saved yet. Tell Bot in conversation and it remembers automatically.")).toBeVisible();
+  expect(api.usageSummary).not.toHaveBeenCalled();
+  await act(async () => { await i18n.changeLanguage("ko"); });
+  try {
+    const koSheet = screen.getByRole("dialog", { name: "기억해 둔 요청" });
+    expect(within(koSheet).getByRole("button", { name: "기억해 둔 요청 닫기" })).toBeVisible();
+    expect(koSheet).toHaveTextContent("아직 기억해 둔 요청이 없습니다.");
+  } finally {
+    await act(async () => { await i18n.changeLanguage("en"); });
+  }
 });
 
 it("returns focus to the trigger button when closed with Escape", async () => {
@@ -96,15 +85,15 @@ it("returns focus to the trigger button when closed with Escape", async () => {
   function Harness() {
     const [open, setOpen] = useState(false);
     return <>
-      <button type="button" onClick={() => setOpen(true)}>Open standing</button>
+      <button type="button" onClick={() => setOpen(true)}>Open preferences</button>
       <StandingSheet open={open} loupistId="loupist-a" bridge={api.bridge} onClose={() => setOpen(false)} />
     </>;
   }
   render(<Harness />);
-  const trigger = screen.getByRole("button", { name: "Open standing" });
+  const trigger = screen.getByRole("button", { name: "Open preferences" });
   await user.click(trigger);
-  expect(await screen.findByRole("dialog", { name: "Standing instructions" })).toBeVisible();
+  expect(await screen.findByRole("dialog", { name: "Saved preferences" })).toBeVisible();
   await user.keyboard("{Escape}");
-  expect(screen.queryByRole("dialog", { name: "Standing instructions" })).toBeNull();
+  expect(screen.queryByRole("dialog", { name: "Saved preferences" })).toBeNull();
   expect(trigger).toHaveFocus();
 });

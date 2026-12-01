@@ -37,6 +37,8 @@ macro_rules! command_error_codes {
 }
 
 command_error_codes! {
+    AllowanceChanged => "allowance_changed",
+    WorldWorkerUnavailable => "world_worker_unavailable",
     AddFailed => "add_failed",
     AppInstanceConflict => "app_instance_conflict",
     AsOfFuture => "as_of_future",

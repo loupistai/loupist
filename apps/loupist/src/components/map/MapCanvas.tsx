@@ -2,7 +2,7 @@ import { createLabelFrame } from "./labelFrame";
 import { conflictMark, drawnRadius, LIVE_GLOW_REACH, nodeRings, placeLabels, showMetricLabel } from "./labels";
 import { entityLabel, isDrawnRelation } from "../../knowledge/mapItems";
 import { relationName } from "./relations";
-import { useEffect, useMemo, useRef, useState, type MutableRefObject } from "react";
+import { memo, useEffect, useMemo, useRef, useState, type MutableRefObject } from "react";
 import ForceGraph, { type ForceGraphMethods } from "react-force-graph-2d";
 import type { KnowledgeMapEdge, KnowledgeMapNode } from "../../contracts/knowledge";
 import { useTranslation } from "../../i18n";
@@ -158,7 +158,7 @@ function framesNames(camera: Camera, shown: readonly PositionedNode[], size: Siz
   }).length;
   return inside * 2 >= shown.length && camera.scale * 2 >= framing(shown, size, insets).scale;
 }
-export default function MapCanvas({ nodes, edges, scopeKey, selectedId, focalId, controls, onSelect, onClear, stats, dataArrivedAt, overlayId, overlayIds, highlightIds, replayAt, compact, learnedIds, learningGlowIds, emphasisEdgeId, reserveLegend = false, reserveOverlay = false }: {
+function MapCanvas({ nodes, edges, scopeKey, selectedId, focalId, controls, onSelect, onClear, stats, dataArrivedAt, overlayId, overlayIds, highlightIds, replayAt, compact, learnedIds, learningGlowIds, emphasisEdgeId, reserveLegend = false, reserveOverlay = false }: {
   /** A relationship the inspector points at (chip hover): its line is drawn wider. */
   emphasisEdgeId?: string;
   learnedIds?: ReadonlySet<string>; learningGlowIds?: ReadonlySet<string>;
@@ -897,3 +897,5 @@ export default function MapCanvas({ nodes, edges, scopeKey, selectedId, focalId,
     {probeEnabled || drawProbe ? <output className="map-probe" data-testid="map-probe">{probe || t("map.measuring")}</output> : null}
   </div>;
 }
+
+export default memo(MapCanvas);

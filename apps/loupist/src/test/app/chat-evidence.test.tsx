@@ -117,7 +117,7 @@ describe("Loupist · Chat evidence", () => {
     };
     const openFigure = async (button: RegExp) => {
       await user.click(await screen.findByRole("button", { name: button }));
-      await user.click(within(await screen.findByRole("dialog", { name: source.title })).getByRole("button", { name: "Open in Evidence" }));
+      await user.click(within(await screen.findByRole("dialog", { name: source.title })).getByRole("button", { name: "Open in Sources" }));
     };
 
     await openFigure(/^96,169/u);
@@ -147,7 +147,9 @@ describe("Loupist · Chat evidence", () => {
     expect(read.mock.lastCall?.[0].figure).toEqual(first);
 
     const receipt = screen.getByRole("navigation", { name: "What this answer used and saved" });
-    await user.click(within(receipt).getByRole("button", { name: "Saved 1 source" }));
+    await user.click(within(receipt).getByRole("button", { name: /^Memory · 1 learned$/u, expanded: false }));
+    const expanded = screen.getByRole("navigation", { name: "What this answer used and saved" });
+    await user.click(within(expanded).getByRole("button", { name: "Saved 1 source" }));
     await expectPassage("1 of 2");
     expect(read.mock.lastCall?.[0].figure).toBeUndefined();
   });
@@ -249,7 +251,7 @@ describe("Loupist · Chat evidence", () => {
     render(<App bridge={bridge} />);
     await openChat();
     const sources = await screen.findByLabelText("Research sources");
-    expect(sources).toHaveTextContent("Sources (1)");
+    expect(sources).toHaveTextContent("1 source");
     for (const result of [search, derived]) {
       await user.click(screen.getByRole("button", { name: `Result: ${result.title}` }));
       expect(within(screen.getByLabelText("Work progress")).getByText(result.excerpt)).toBeVisible();
@@ -355,8 +357,8 @@ describe("Loupist · Chat evidence", () => {
     await emit(completed(request.run_id, answer));
     // The sources list arrives with the settled answer and names a source once, however often it was issued.
     const sources = await screen.findByLabelText("Research sources");
-    expect(sources).toHaveTextContent("Sources (1)");
-    expect(within(sources).getAllByRole("button", { name: new RegExp(evidence.title) })).toHaveLength(1);
+    await user.click(within(sources).getByRole("button", { name: "1 source" }));
+    expect(within(panel).getAllByRole("button", { name: new RegExp(evidence.title) })).toHaveLength(1);
     first.unmount();
 
     render(<App bridge={bridge} />);

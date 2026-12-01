@@ -365,6 +365,13 @@ evaluates at the next scheduled slot within its active hours. Use Run now
 to evaluate the approved script manually. A one-time follow-up keeps its
 appointed time.
 
+The asset-page Track daily preset has the host-stamped `preset` value
+`asset-daily` and one asset subject. `asset_unfollow_with_track_daily` accepts
+that task's expected revision when a pause is requested. The follow catalog
+and the task database commit separately. The response reports each committed
+write and a typed issue when one is refused or fails. Inbox notifications use
+`inbox_run_get` to look up a visible, retained run in its owner's history.
+
 Each run freezes the task definition it used. Its report policy controls quiet delivery, and its delivery destination controls whether the result enters the Bot inbox. A provider transport failure recorded as `unreachable` stays in run history and leaves the pause streak unchanged. Counted failures in one streak update one Bot card.
 
 A preset occurrence resolves its selected subjects against the live followed list. When a filings watch loses a followed asset, the host refreshes the bundled prompt’s asset slot for that run and retains its original language. The saved prompt stays intact and continues to identify the watch’s previous runs. If an explicit scope has no subjects left, the host pauses the watch.

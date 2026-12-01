@@ -31,6 +31,25 @@ const errorText = (cause: unknown) => cause instanceof Error ? cause.message
   : cause && typeof cause === "object" && "message" in cause && typeof cause.message === "string" ? cause.message
     : typeof cause === "string" ? cause : null;
 
+const validHttpUrl = (value: unknown): string | null =>
+  typeof value === "string" && /^https?:\/\//i.test(value.trim()) ? value.trim() : null;
+
+/** Extracts a host-validated recovery URL returned on reopen failure or response without widening existing bridge types. */
+function extractRecoveryUrl(value: unknown): string | null {
+  const direct = validHttpUrl(value);
+  if (direct) return direct;
+  if (!value || typeof value !== "object") return null;
+  const record = value as Record<string, unknown>;
+  for (const key of ["url", "recoveryUrl", "recovery_url", "verification_uri"]) {
+    const found = validHttpUrl(record[key]);
+    if (found) return found;
+  }
+  if (record.detail && typeof record.detail === "object") {
+    return extractRecoveryUrl(record.detail);
+  }
+  return null;
+}
+
 /**
  * One browser or device sign-in at a time (Rust admits one OAuth lease). The
  * flow ignores results that arrive after Cancel or after a newer attempt, and
@@ -70,13 +89,18 @@ export function useSignIn(bridge: SignInBridge, onConnected: (provider: string, 
       const catalog = await bridgeRef.current.providerConnect(provider, event => {
         if (id !== operation.current) return;
         if (event.type === "opening_browser") {
-          update(id, current => current.phase === "waiting" ? { ...current, opened: event.opened, url: event.url, pasteAvailable: current.pasteAvailable || !event.opened } : current);
+          update(id, current => current.phase === "waiting" ? { ...current, opened: event.opened, url: event.url ?? current.url, pasteAvailable: current.pasteAvailable || !event.opened } : current);
           clearReveal();
           if (event.opened) {
             revealTimer.current = window.setTimeout(() => update(id, current => current.phase === "waiting" ? { ...current, pasteAvailable: true } : current), signInTiming.pasteRevealMs);
           }
         } else if (event.type === "device_code") {
-          update(id, current => current.phase === "waiting" ? { ...current, device: { userCode: event.user_code, verificationUri: event.verification_uri } } : current);
+          update(id, current => current.phase === "waiting" ? {
+            ...current,
+            opened: event.browser_opened,
+            url: event.verification_uri,
+            device: { userCode: event.user_code, verificationUri: event.verification_uri },
+          } : current);
         } else if (event.type === "manual_entry") {
           update(id, current => current.phase === "waiting" ? { ...current, manual: true } : current);
         } else if (event.type === "failed") {
@@ -110,7 +134,21 @@ export function useSignIn(bridge: SignInBridge, onConnected: (provider: string, 
   }, []);
 
   const dismiss = useCallback(() => { if (!active.current) setState({ phase: "idle" }); }, []);
-  const openAgain = useCallback(() => bridgeRef.current.providerConnectOpenBrowser(), []);
+  const openAgain = useCallback(async (): Promise<boolean> => {
+    const id = operation.current;
+    try {
+      const result: unknown = await bridgeRef.current.providerConnectOpenBrowser();
+      const url = extractRecoveryUrl(result);
+      if (url) {
+        update(id, current => (current.phase === "waiting" ? { ...current, url } : current));
+      }
+      return true;
+    } catch (cause) {
+      const recoveryUrl = extractRecoveryUrl(cause);
+      update(id, current => (current.phase === "waiting" ? { ...current, opened: false, url: recoveryUrl ?? current.url } : current));
+      return false;
+    }
+  }, []);
   /** Rust validates the pasted value; it rejects with code `paste_invalid` and forwards nothing. */
   const submitCode = useCallback(async (value: string): Promise<"ok" | "invalid" | "failed"> => {
     try { await bridgeRef.current.providerConnectSubmitCode({ value: value.trim() }); return "ok"; }

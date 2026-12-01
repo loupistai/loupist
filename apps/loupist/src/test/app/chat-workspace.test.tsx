@@ -23,6 +23,12 @@ async function requestDocument(user: User, bridge: MockLoupistBridge) {
   await waitFor(() => expect(document.querySelector(".message-output-card")).toBeInTheDocument());
 }
 
+async function openRevisedDocument(user: User) {
+  const documents = () => screen.getAllByRole("button", { name: "Open document Research note" });
+  await waitFor(() => expect(documents()).toHaveLength(2));
+  await user.click(documents().at(-1)!);
+}
+
 describe("Loupist · Chat workspace", () => {
   it("restores the one-line composer after the first reply with a docked panel", async () => {
     const measure = vi.spyOn(HTMLTextAreaElement.prototype, "scrollHeight", "get").mockImplementation(function (this: HTMLTextAreaElement) {
@@ -153,6 +159,7 @@ describe("Loupist · Chat workspace", () => {
     await waitFor(() => expect(chatSend).toHaveBeenCalledTimes(2));
     expect(chatSend.mock.calls[1][0].selected_artifact).toEqual({ artifact_id: expect.any(String), revision: 1 });
     expect(screen.queryByRole("list", { name: "Added to this message" })).not.toBeInTheDocument();
+    await openRevisedDocument(user);
     await within(workspace).findByRole("button", { name: "Version 2" });
     await waitFor(() => expect(within(workspace).getByRole("button", { name: "Ask about this" })).toBeEnabled());
     await user.click(within(workspace).getByRole("button", { name: "Ask about this" }));
@@ -172,6 +179,7 @@ describe("Loupist · Chat workspace", () => {
     await waitFor(() => expect(ask).toBeEnabled());
     await user.click(ask);
     await send(user, "Update the conclusion");
+    await openRevisedDocument(user);
     await within(workspace).findByRole("button", { name: "Version 2" });
     await waitFor(() => expect(within(workspace).getByRole("button", { name: "Ask about this" })).toBeEnabled());
     await user.click(within(workspace).getByRole("button", { name: "Version 2" }));

@@ -13,23 +13,23 @@ it("replaces the saving line's text in place when the save starts and stops wait
   const view = render(<ReplySaving phase="saving" onSkip={onSkip} />);
   const line = screen.getByRole("status");
   const skip = screen.getByRole("button", { name: "Skip saving" });
-  expect(line).toHaveTextContent("Saving to Memory…");
+  expect(line).toHaveTextContent("Saving notes…");
   view.rerender(<ReplySaving phase="saving_blocked" blockingChat={blocker} onSkip={onSkip} />);
   // The same line and the same button: only the text is replaced, the old one leaving as the new one arrives.
   expect(screen.getByRole("status")).toBe(line);
   expect(screen.getByRole("button", { name: "Skip saving" })).toBe(skip);
-  expect(line.querySelector(".turn-tick-out")).toHaveTextContent("Saving to Memory…");
-  expect(line.querySelector(".turn-tick-in")).toHaveTextContent("Saving to Memory · waiting for “Freight rates in the second half” to finish");
+  expect(line.querySelector(".turn-tick-out")).toHaveTextContent("Saving notes…");
+  expect(line.querySelector(".turn-tick-in")).toHaveTextContent("Saving · waiting for “Freight rates in the second half” to finish");
   act(() => { vi.advanceTimersByTime(120); });
   expect(line.querySelector(".turn-tick-out")).toBeNull();
   view.rerender(<ReplySaving phase="saving" onSkip={onSkip} />);
   expect(screen.getByRole("status")).toBe(line);
-  expect(line.querySelector(".turn-tick-in")).toHaveTextContent("Saving to Memory…");
+  expect(line.querySelector(".turn-tick-in")).toHaveTextContent("Saving notes…");
 });
 
 it("names no conversation when the host named none", () => {
   render(<ReplySaving phase="saving_blocked" />);
-  expect(screen.getByRole("status")).toHaveTextContent("Saving to Memory · waiting for other conversations in this Loupist");
+  expect(screen.getByRole("status")).toHaveTextContent("Saving · waiting for other conversations in this Loupist");
   expect(screen.queryByRole("button", { name: "Skip saving" })).toBeNull();
 });
 

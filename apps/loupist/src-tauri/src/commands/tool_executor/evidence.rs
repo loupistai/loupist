@@ -354,6 +354,43 @@ pub(super) fn project(result: &RunResult) -> ChatEvidenceRef {
     }
 }
 
+/// Copy the formula and normalized inputs, and give every cited input an
+/// identity that survives the turn's result registry and the assistant reply.
+pub(super) fn asset_calculation(
+    registry: &RunResultRegistry,
+    result: &RunResult,
+    projected: &ChatEvidenceRef,
+) -> Option<crate::knowledge::assets::AssetCalculationEvidence> {
+    use crate::knowledge::assets::{AssetCalculationEvidence, AssetCalculationSource};
+    let operation = projected.calc_operation?;
+    let formulas = serde_json::from_value(result.payload.get("formulas")?.clone()).ok()?;
+    let inputs = result.payload.get("inputs")?.clone();
+    let upstream = result
+        .upstream_result_refs
+        .iter()
+        .map(|id| {
+            let source = project(registry.get(id)?);
+            Some(AssetCalculationSource {
+                evidence_id: source.id,
+                content_sha256: source.content_sha256,
+                title: source.title,
+                url: source.url,
+                provider: source.provider,
+                dataset: source.dataset_ref,
+            })
+        })
+        .collect::<Option<Vec<_>>>()?;
+    let saved = AssetCalculationEvidence {
+        evidence_id: projected.id.clone(),
+        content_sha256: projected.content_sha256.clone(),
+        operation,
+        formulas,
+        inputs,
+        upstream,
+    };
+    (serde_json::to_vec(&saved).ok()?.len() <= 64 * 1024).then_some(saved)
+}
+
 impl ToolCapture {
     pub(super) async fn publish_evidence(
         &self,

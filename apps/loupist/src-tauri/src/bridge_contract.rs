@@ -401,6 +401,7 @@ commands! {
         briefing_settings_get: crate::briefings::commands::LoupistRequest => crate::briefings::commands::BriefingSettings;
         briefing_settings_set: crate::briefings::commands::SettingsRequest => crate::briefings::commands::BriefingSettings;
         inbox_list: crate::briefings::commands::InboxRequest => crate::briefings::commands::InboxPage;
+        inbox_run_get: crate::briefings::commands::InboxRunRequest => Option<crate::briefings::commands::InboxItem>;
         inbox_mark_read: crate::briefings::commands::ReadRequest => ();
         inbox_unread_counts: () => Vec<crate::briefings::commands::UnreadCount>;
         briefing_resident_settings_get: () => crate::briefings::login_item::DesktopSettings;
@@ -418,6 +419,7 @@ commands! {
         assets_list: crate::commands::assets::wire::AssetsListRequest => Vec<crate::commands::assets::wire::AssetRow>;
         asset_follow_name: crate::commands::assets::wire::AssetFollowNameRequest => crate::commands::assets::wire::AssetRow;
         asset_unfollow: crate::commands::assets::wire::AssetIdRequest => ();
+        asset_unfollow_with_track_daily: crate::commands::assets::wire::AssetUnfollowRequest => crate::commands::assets::wire::AssetUnfollowOutcome;
         asset_lookup: crate::commands::assets::wire::AssetLookupRequest => crate::commands::assets::wire::AssetLookupResult;
         asset_price_check: crate::commands::assets::wire::AssetIdRequest => crate::commands::assets::wire::ThinAssetPageView;
         asset_follow: crate::commands::assets::wire::AssetIdRequest => crate::commands::assets::wire::AssetRow;
@@ -461,6 +463,7 @@ commands! {
         knowledge_graph_settings_set: crate::commands::knowledge::KnowledgeGraphSettingsRequest => crate::knowledge::GraphProcessingView;
         knowledge_growth_events: crate::knowledge::GrowthEventsQuery => crate::knowledge::GrowthEventsPage;
         knowledge_learning_state: crate::commands::knowledge::KnowledgeCatalogRequest => crate::knowledge::learning::LearningState;
+        knowledge_learning_publication: crate::commands::knowledge::LearningPublicationRequest => Option<crate::knowledge::learning::LearningPublication>;
         knowledge_journal_read: crate::commands::knowledge::KnowledgeJournalReadRequest => crate::knowledge::JournalRecord;
         knowledge_journal_source_read: crate::commands::knowledge::KnowledgeJournalSourceReadRequest => crate::commands::knowledge::JournalSourceReadDto;
         knowledge_lens_pages_for_node: crate::commands::knowledge::KnowledgeLensPagesForNodeRequest => Vec<crate::knowledge::PageSummary>;
@@ -548,6 +551,7 @@ commands! {
         learning_program_undo_all: crate::commands::scheduled_tasks::LearningProgramUndoAllRequest => crate::knowledge::ProgramUndo;
         scheduled_task_watch: crate::commands::scheduled_tasks::RunRequest => Option<crate::scheduled_tasks::WatchSnapshot>;
         scheduled_tasks_activity: crate::commands::scheduled_tasks::LoupistRequest => Vec<crate::scheduled_tasks::types::Run>;
+        scheduled_handoff_resolutions: crate::commands::scheduled_tasks::HandoffResolutionsRequest => Vec<crate::scheduled_tasks::types::HandoffResolution>;
         scheduled_tasks_list: crate::commands::scheduled_tasks::LoupistRequest => Vec<crate::scheduled_tasks::types::TaskListItem>;
         skills_create: crate::commands::skills::SkillCreateRequest => crate::skills::SkillCatalog;
         skills_delete: crate::commands::skills::SkillDeleteRequest => crate::skills::SkillCatalog;
@@ -676,6 +680,12 @@ async fn command_signatures() {
     let _: Result<wire::AssetRow, CommandError> = assets::asset_follow(any(), any());
     let _: Result<Vec<wire::AssetRow>, CommandError> = assets::assets_list(any(), any());
     let _: Result<wire::AssetRow, CommandError> = assets::asset_follow_name(any(), any());
+    let _: Result<Option<crate::briefings::commands::InboxItem>, CommandError> =
+        crate::briefings::commands::inbox_run_get(any(), any());
+    let _: Result<Option<crate::knowledge::learning::LearningPublication>, CommandError> =
+        crate::commands::knowledge::knowledge_learning_publication(any(), any());
+    let _: Result<crate::commands::assets::wire::AssetUnfollowOutcome, CommandError> =
+        assets::asset_unfollow_with_track_daily(any(), any());
     let _: Result<(), CommandError> = assets::asset_unfollow(any(), any());
     let _: Result<wire::AssetLookupResult, CommandError> = assets::asset_lookup(any(), any()).await;
     let _: Result<wire::ThinAssetPageView, CommandError> =
@@ -1344,6 +1354,8 @@ async fn command_signatures() {
             any::<crate::commands::scheduled_tasks::LoupistRequest>(),
             any(),
         );
+    let _: Result<Vec<crate::scheduled_tasks::types::HandoffResolution>, CommandError> =
+        crate::commands::scheduled_tasks::scheduled_handoff_resolutions(any(), any());
     let _: Result<Vec<crate::scheduled_tasks::types::TaskListItem>, CommandError> =
         crate::commands::scheduled_tasks::scheduled_tasks_list(
             any::<crate::commands::scheduled_tasks::LoupistRequest>(),

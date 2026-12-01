@@ -1,3 +1,4 @@
+import { CheckCircle2Icon, CircleMinusIcon } from "lucide-react";
 import { clockLabel, useNow } from "../../chat/runStatus";
 import i18n, { useTranslation } from "@/i18n";
 import { useEffect, useId, useRef, useState } from "react";
@@ -125,21 +126,33 @@ function WaitingQuestion({ question, onAnswer, focusOnArrive }: { question: Chat
   </section>;
 }
 
-function settledLine(question: ChatQuestion): string {
+function settledSummary(question: ChatQuestion): {
+  answered: boolean;
+  label: string;
+  value: string;
+} {
   const answer = question.answer;
   if (question.state === "answered" && answer) {
-    return t("questionCard.answered", { answer: "choice" in answer ? question.options[answer.choice]?.label ?? "" : answer.text });
+    return {
+      answered: true,
+      label: t("questionCard.answeredLabel"),
+      value: "choice" in answer ? question.options[answer.choice]?.label ?? "" : answer.text,
+    };
   }
   const assumed = question.recommended === undefined ? undefined : question.options[question.recommended]?.label;
-  return assumed ? t("questionCard.unanswered", { option: assumed }) : t("questionCard.unansweredAssumed");
+  return {
+    answered: false,
+    label: t("questionCard.unansweredLabel"),
+    value: assumed ? t("questionCard.unansweredContinued", { option: assumed }) : t("questionCard.unansweredAssumedDetail"),
+  };
 }
 
 /**
  * One question the agent asked mid-reply (`ask_user`): a waiting card with the
  * options, the recommended one first in emphasis, and a free-text answer; once
- * answered or expired it settles into one quiet line. The host resumes the
- * reply on the answer, and a question nobody answers continues with the
- * recommended option.
+ * answered or expired it settles into a compact framed confirmation row. The
+ * host resumes the reply on the answer, and a question nobody answers continues
+ * with the recommended option.
  */
 export function QuestionCard({ question, bridge, loupistId, focusOnArrive = false }: { question: ChatQuestion; bridge: LoupistBridge; loupistId: string; focusOnArrive?: boolean }) {
   useTranslation("chat");
@@ -151,8 +164,26 @@ export function QuestionCard({ question, bridge, loupistId, focusOnArrive = fals
 }
 
 function SettledQuestion({ question }: { question: ChatQuestion }) {
-  const ref = useSettledFocus<HTMLParagraphElement>(question.requestId);
-  return <p ref={ref} tabIndex={-1} className="question-line" data-state={question.state} data-request-id={question.requestId}>{settledLine(question)}</p>;
+  const ref = useSettledFocus<HTMLDivElement>(question.requestId);
+  const summary = settledSummary(question);
+  const prompt = question.question.trim();
+  return (
+    <div
+      ref={ref}
+      tabIndex={-1}
+      className="question-line"
+      data-state={question.state}
+      data-request-id={question.requestId}
+      title={prompt || undefined}
+    >
+      <span className="question-line-badge">
+        {summary.answered ? <CheckCircle2Icon aria-hidden="true" /> : <CircleMinusIcon aria-hidden="true" />}
+        <span>{summary.label}</span>
+      </span>
+      <span className="question-line-answer">{summary.value}</span>
+      {prompt ? <span className="question-line-prompt">{prompt}</span> : null}
+    </div>
+  );
 }
 
 export function QuestionCards({ questions, bridge, loupistId, streaming = false }: { questions: readonly ChatQuestion[]; bridge: LoupistBridge; loupistId: string; streaming?: boolean }) {

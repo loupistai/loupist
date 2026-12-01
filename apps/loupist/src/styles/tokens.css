@@ -365,11 +365,11 @@
   --chart-5: var(--gg-color-map-other);
 }
 
-/* Figures line up (X10): tables, receipts, the Map stats, briefing rows, attention counts and palette captions. */
-.gg-num, table, .chat-receipt, .map-stats, .briefing-sections, .needs-attention, .command-palette-row small { font-variant-numeric: tabular-nums; }
+/* Figures line up (X10): tables, receipts, the Map stats, briefing rows, attention counts, quotes, clocks and palette captions. */
+.gg-num, table, .chat-receipt, .map-stats, .briefing-sections, .needs-attention, .command-palette-row small, .following-quote, .asset-quote, .price-chart, .deep-research-header-clock, .loupist-citation { font-variant-numeric: tabular-nums; }
 :root:lang(ko) { word-break: keep-all; overflow-wrap: anywhere; }
 /* The UI font has no Hangul: Apple SD Gothic Neo rounds 450/520 up to Medium/SemiBold, so Korean reads heavier than Latin. */
-:root:lang(ko) { --gg-weight-regular: 400; --gg-weight-medium: 500; --gg-leading-reading: 28px; }
+:root:lang(ko) { --gg-weight-regular: 400; --gg-weight-medium: 500; --gg-weight-semibold: 560; --gg-weight-strong: 600; --gg-leading-reading: 28px; }
 * { box-sizing: border-box; }
 html, body, #root { min-height: 100%; margin: 0; }
 body {

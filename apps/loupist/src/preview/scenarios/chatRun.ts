@@ -276,8 +276,8 @@ export const chatRunScenarios: PreviewScenario[] = [
     thread.dispatchEvent(new Event("scroll"));
     await new Promise((resolve) => setTimeout(resolve, 300));
   }), setup: async (bridge) => { await prepareFixture(bridge, "streaming"); planRun(bridge); asSession(bridge); } },
-  // Between steps the live line names the last finished batch, or the note that came after it, with the timer.
-  { ...base("chat-live-batch", "Between steps, the live line names the last finished batch", () => liveLineOf("batch"), betweenSteps("batch")),
+  // Between steps the live line transitions to Thinking rather than holding past-tense step labels.
+  { ...base("chat-live-batch", "Between steps, the live line shows current thinking phase", () => liveLineOf("thinking"), betweenSteps("thinking")),
     setup: async (bridge) => { await prepareFixture(bridge, "streaming"); betweenStepsRun(bridge, false); asSession(bridge); } },
   // The note is on the page right above the line, so the reply's own line does not repeat it.
   { ...base("chat-live-note", "Between steps, a note stays on the page and the line under it reads Thinking", () =>
@@ -324,6 +324,77 @@ export const chatRunScenarios: PreviewScenario[] = [
     const trigger = await until(() => select(".composer-model-menu"), "The run-profile control did not render");
     trigger.dispatchEvent(new MouseEvent("pointerdown", { bubbles: true, button: 0 }));
   }) },
+  { ...base("composer-dock-contract", "Popovers above the populated conversation dock", () => select(".conversation-dock")),
+    setup: async bridge => {
+      await prepareFixture(bridge, "answer");
+      const list = bridge.workspaceList.bind(bridge);
+      bridge.workspaceList = async request => {
+        const directory = await list(request);
+        if (directory.path) return directory;
+        return { ...directory, entries: [{ kind: "file", path: "dock-context.md", name: "dock-context.md", size_bytes: 32 }, ...directory.entries] };
+      };
+    },
+  },
+  // Populated Research session exercising the 2-row composer toolbar across idle, docked, stress, saving and stopping states.
+  { ...base("composer-research-docked", "Populated Research session composer across idle, docked, saving and stopping states",
+      () => select(".composer-add-trigger") && select(".composer-model-menu")),
+    setup: async bridge => {
+      await prepareFixture(bridge, "answer");
+      asSession(bridge);
+      let activeObserver: ((event: Parameters<Parameters<PreviewBridge["chatSend"]>[1]>[0]) => void) | null = null;
+      let activeRunId: string | null = null;
+      bridge.chatSend = async (request, observer) => {
+        const run_id = request.run_id;
+        activeRunId = run_id;
+        activeObserver = observer;
+        observer({ type: "started", run_id });
+        observer({ type: "progress", run_id, sequence: 1, progress: { startedAtMs: Date.now() - 12_000, items: [
+          { id: "preview-read", kind: "tool", toolName: "world_read", category: "memory", operation: "read", action: "Read saved notes", target: "Hanul Precision operating report", status: "succeeded", href: null, startedAtMs: 0, finishedAtMs: null },
+          { id: "preview-page", kind: "tool", toolName: "web_fetch", category: "web", operation: "read", action: "Read a web source", running: "Reading hanul.example", target: "Q3 operating review · hanul.example", status: "running", href: null, startedAtMs: 0, finishedAtMs: null },
+        ], finishedAtMs: null } });
+        observer({ type: "phase", run_id, phase: "writing" });
+        observer({ type: "delta", run_id, text: "Hanul Precision’s revenue grew 11%, while operating margin declined. I’m checking the new line’s utilization…" });
+        window.addEventListener("preview:composer-saving", () => {
+          observer({ type: "saving", run_id, waiting_for_other_chat: false });
+        }, { once: true });
+        return { run_id };
+      };
+      bridge.chatAbort = async () => {
+        // Hold in stopping state until the rendered contract finishes probing `.composer-stopping`.
+        window.addEventListener("preview:composer-finish-stop", () => {
+          if (activeObserver && activeRunId) activeObserver({ type: "aborted", run_id: activeRunId });
+        }, { once: true });
+      };
+      const catalog = bridge.modelCatalogGet.bind(bridge);
+      bridge.modelCatalogGet = async () => {
+        const next = await catalog();
+        const extra = {
+          id: "model-long-custom",
+          provider: "openai",
+          model: "custom-ultra-long-financial-research-model-name",
+          name: "Custom Enterprise Research Model With Very Long 50c",
+          input: ["text", "image"] as ("text" | "image")[],
+          reasoning: true,
+          context_window: 200000,
+          max_tokens: 16384,
+          thinking_levels: ["low", "medium", "high"],
+          thinking_level_map: {},
+          run_controls: [],
+          credential_source: "saved" as const,
+        };
+        return { ...next, models: [...next.models, extra] };
+      };
+    },
+  },
+  // Populated Research session with no connected AI account: account-setup CTA reaches setup, Deep research disabled in + menu.
+  { ...base("composer-research-no-account", "Research session composer without an AI account",
+      () => select(".composer-add-trigger") && select("button.composer-model-menu:not([aria-haspopup])")),
+    setup: async bridge => {
+      await prepareFixture(bridge, "answer");
+      asSession(bridge);
+      for (const provider of (await bridge.modelCatalogGet()).providers) await bridge.providerDisconnect(provider.id);
+    },
+  },
   { ...base("composer-command-menu", "/ offers Memory Skills, installed Skills and the as-of date", () => select('.composer-assist[data-symbol="/"]'), async root => {
     const composer = await until(() => root.querySelector<HTMLTextAreaElement>("textarea[data-chat-composer]"), "Composer did not appear");
     Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(composer, "/");

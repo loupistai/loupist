@@ -200,6 +200,9 @@ fn a_baseline_database_upgrades_to_the_fresh_schema_with_its_data_intact() {
         )
     );
     let mut actual = data(&upgraded);
+    for table in crate::knowledge::world_tables::TABLES {
+        assert_eq!(actual.remove(table), Some(Vec::new()), "{table}");
+    }
     for name in actual.keys() {
         assert!(!matches!(
             name.as_str(),
@@ -371,6 +374,7 @@ fn world_episode_upgrade_recovers_only_proven_publications() {
         for index in indexes {
             db.execute_batch(&format!("DROP INDEX {index}")).unwrap();
         }
+        crate::store::upgrade::drop_world_tables_for_test(&db);
         db.execute_batch(
             "DROP TABLE knowledge_world_reading_facts;
              DROP TABLE knowledge_world_episodes;
@@ -648,16 +652,17 @@ fn a_successful_upgrade_keeps_its_backup_and_the_newest_prior_one() {
     let oldest = prior_backup(&directory, "20010101T000000Z");
     let older = prior_backup(&directory, "20010102T000000Z-2");
     let newest = prior_backup(&directory, "20010102T000000Z-10");
+    let ambiguous = prior_backup(&directory, "19990101T000000Z");
+    crate::store::upgrade::record_completed_for_test(&path, &[&oldest, &older, &newest]);
 
     drop(SqliteStore::open(&path).unwrap());
 
     let backup = new_backup(&directory);
     let mut kept = backups(&directory);
     kept.sort();
-    let mut expected = vec![newest.clone(), backup.clone()];
+    let mut expected = vec![ambiguous, newest.clone(), backup.clone()];
     expected.sort();
     assert_eq!(kept, expected);
-    assert_eq!(kept.len(), crate::store::upgrade::KEPT_UPGRADE_BACKUPS);
     assert!(!oldest.exists() && !older.exists());
     assert_eq!(std::fs::read(&newest).unwrap(), b"20010102T000000Z-10");
     assert_eq!(versions(&Connection::open(&backup).unwrap()), (4, 6));
@@ -705,6 +710,7 @@ fn pruning_never_touches_a_symlink_or_a_name_it_did_not_write() {
         path
     });
 
+    crate::store::upgrade::record_completed_for_test(&path, &[&prior, &link, &folder]);
     drop(SqliteStore::open(&path).unwrap());
 
     new_backup(&directory);
@@ -1296,6 +1302,9 @@ fn assert_knowledge_twelve(
     assert_eq!(versions(&upgraded).1, KNOWLEDGE_SCHEMA_VERSION);
     assert_eq!(versions(&upgraded).0, STORE_SCHEMA_VERSION);
     let mut after = rows(&upgraded);
+    for table in crate::knowledge::world_tables::TABLES {
+        after.remove(table).expect("World table");
+    }
     let episode_rows = after
         .remove("knowledge_world_episodes")
         .expect("episodes table");

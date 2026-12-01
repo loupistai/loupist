@@ -191,6 +191,10 @@ pub(crate) fn seed_e2e_knowledge_fixture(state: &AppState) -> Result<(), Command
                 performance: None,
                 feedback: None,
                 tool_trace: None,
+                retry_context: None,
+                historical_selections: Vec::new(),
+                continued_from: None,
+                learning_question: None,
                 schedule_receipts: Vec::new(),
                 delivery: None,
                 replaced_model: None,
@@ -1263,6 +1267,8 @@ pub(crate) enum FixtureSeed {
     DroppedFigures,
     /// Twelve structured reporting periods, the latest published today.
     EntityFigures,
+    /// A local file and a populated Chat, without a model call.
+    ComposerDock,
 }
 
 #[derive(Debug, serde::Deserialize)]
@@ -1322,7 +1328,82 @@ fn seed_scenario(
         FixtureSeed::EndedFact => publish_ended_fact(state, loupist_id, clock),
         FixtureSeed::DroppedFigures => publish_dropped_figures(state, loupist_id, clock),
         FixtureSeed::EntityFigures => publish_entity_figures(state, loupist_id, clock),
+        FixtureSeed::ComposerDock => seed_composer_dock(state, loupist_id, clock),
     }
+}
+
+fn seed_composer_dock(
+    state: &AppState,
+    loupist_id: &str,
+    clock: &FixtureClock,
+) -> Result<serde_json::Value, CommandError> {
+    use crate::{
+        chat::home::host_message,
+        commands::map_store,
+        domain::{ChatRole, ChatSession, MemoryPolicy},
+    };
+
+    let profile = state
+        .store
+        .get_loupist(loupist_id)
+        .map_err(map_store)?
+        .ok_or_else(|| CommandError::not_found("Loupist"))?;
+    let workspace = crate::fs::loupist_root::profile_workspace(&profile)?;
+    let fixture_root = std::fs::canonicalize(&state.artifacts.app_data_dir)
+        .map_err(map_internal)?
+        .join("loupists");
+    if !workspace.path().starts_with(fixture_root) {
+        return Err(CommandError::invalid(
+            "The composer fixture requires a managed workspace in the E2E profile.",
+        ));
+    }
+    let context_name = "dock-context.md";
+    let mut context = std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(workspace.path().join(context_name))
+        .map_err(map_internal)?;
+    std::io::Write::write_all(&mut context, b"Composer dock fixture context.\n")
+        .map_err(map_internal)?;
+
+    let mut question = host_message(
+        "dock-question",
+        "Which figures changed?".into(),
+        clock.now_ms,
+    )?;
+    question.role = ChatRole::User;
+    question.host_composed = false;
+    let report = concat!(
+        "The saved fixture has both reporting dates.\n\n",
+        "| Filing identifier | Check | Status |\n",
+        "| --- | --- | --- |\n",
+        "| `filing_revision_consolidated_domestic_operating_margin_comparison_quarterly_verified_source_2026q3` | Margin note | Retained |",
+    );
+    let mut answer = host_message("dock-answer", report.into(), clock.now_ms + 1)?;
+    answer.host_composed = false;
+    let id = crate::commands::new_id("chat-dock");
+    state
+        .store
+        .create_chat(&ChatSession {
+            id: id.clone(),
+            loupist_id: loupist_id.into(),
+            pi_session_id: uuid::Uuid::new_v4().to_string(),
+            pi_session_cache: None,
+            title: "Composer dock fixture".into(),
+            title_provisional: false,
+            memory_policy: MemoryPolicy {
+                use_memory: true,
+                update_memory: false,
+            },
+            set_aside_memory: Vec::new(),
+            versions: Vec::new(),
+            messages: vec![question, answer],
+            created_at_ms: clock.now_ms,
+            updated_at_ms: clock.now_ms + 1,
+            bot_memory: Default::default(),
+        })
+        .map_err(map_store)?;
+    Ok(serde_json::json!({"threadId": id, "contextName": context_name}))
 }
 
 fn fixture_report(

@@ -73,11 +73,13 @@ The saved passage stays in the Evidence reader (one tab per Chat with back/forwa
 history) and is one step away when the page cannot open. Citations without a usable
 URL open that reader directly. An equity price-quote basket stays an inline receipt
 and does not open the raw excerpt. Derived and saved-context results stay inline under their step. Free-form text cannot mint evidence
-authority. Chat artifacts are Markdown documents, charts and `grid` tables; a table's
-cells name evidence by id, and `chat_artifact_read` returns each retained revision
-with the cited evidence of the message that published it, so its
-[checked cells](../analysis/grids.md#grid-cells) and exports work after a reload or a Chat
-branch change. The lazily created `chat_artifact_revisions` table keeps bounded
+authority. Chat artifacts are Markdown documents, charts and `grid` tables.
+Markdown links and table cells can cite evidence by id. `chat_artifact_read`
+returns those references from the reply that published the revision so
+citations and [checked cells](../analysis/grids.md#grid-cells) work after a reload or
+a Chat branch change. Reading or restoring an older Markdown revision can
+recover its cited evidence from the publishing reply if that reply is retained.
+The lazily created `chat_artifact_revisions` table keeps bounded
 snapshots in the same database, without changing its schema version; deletion of
 an artifact cascades to its history. Publication, restore and pruning are atomic.
 A delivered `chart_publish` or `grid_publish` call also streams its staged content
@@ -196,6 +198,11 @@ saves no new Memory. The host records each receipt's kind and revision; model te
 cannot set it. A conflicting Lens update becomes a proposal. Failed or cancelled
 turns publish no staged Memory or completed delivery usage; immediate file,
 dataset-import and schedule changes have their own persistence boundaries.
+
+Editing a sent message archives its tail and records the replacement user message
+in the same admission transaction. On admission, Chat refreshes the saved
+version list and the replacement message's identity and timestamp. The answer
+continues streaming in place, and the earlier version is available at settlement.
 
 A user question or approval parks its tool call. Once all parallel broker
 calls finish or park, the Chat releases reader admission while keeping its
@@ -379,9 +386,17 @@ settled at startup recovery has no `deep`.
 `chat_deep_research_continue` takes the composer's current choices and submits the
 host-composed Continue message for the session's last reply when that is a deep
 research reply that did not finish: `$deep-research` with the interface language's
-sentence, the same limit and the same as-of date. When such a reply ends while the
-main window is not in front, the desktop notification queue receives the session's
-title and the answer's first line (`notify_deep_research` in `briefings/desktop.rs`).
+sentence, the same limit, and the same as-of date. Continue retains the
+investigation's title, including an original provisional title or a rename.
+It inherits the active plan from the reply it continues. The host records a
+successful workspace write to `outputs/<slug>/plan.md` in
+`progress.activePlanPath` and publishes changes in the progress stream. A
+Python copy-back can select a plan when it creates exactly one qualifying
+path. Edits keep the selected plan. Older progress uses the latest qualifying
+write, or an edit when no write was recorded. The Continue envelope uses
+this path directly. When such a reply ends while the main window is not in
+front, the desktop notification queue receives the session's title and the
+answer's first line (`notify_deep_research` in `briefings/desktop.rs`).
 
 ### Research hand-offs
 
@@ -404,6 +419,11 @@ retries return the same receipt and different settings conflict. After it
 finishes, fails or stops, the next click starts a fresh session and keeps the
 earlier one in history. **Try again** on a stopped link session uses the same
 scoped action and opens its new session. An unavailable link leaves storage unchanged.
+
+After either hand-off creates a session, the host copies a matching explicit
+Bot composer selection into the app profile for the session's follow-up turns.
+A session opened from Default follows Settings. The opening turn and session
+are already saved before the profile-local preference is written.
 
 Bot posts nothing while the run works. While this app holds the run, the session's
 thread carries `handoff_run`, and showing the session attaches to the same Chat
@@ -432,6 +452,17 @@ and revisions. Paused, removed, stale and Memory-off pins can be omitted.
 Attachments, as-of dates and chosen
 Skills are outside the hand-off. An interrupted or unverifiable pending hand-off
 shows a reason when it stops. The user can request the work again in a new turn.
+
+`chat_send` accepts an optional `edit_message_id` for an edited user message.
+Admission archives the old tail and appends the edited message in one SQLite
+compare-and-swap. An earlier admission failure leaves the active transcript
+intact. An empty transcript from a legacy `chat_branch` call exposes
+`recovery_version_id`, which `chat_version_switch` can restore.
+
+A user message can carry `retry_context` with its admitted artifact revision
+and Memory pins. A typed retry reads those references from the saved exchange,
+rechecks access and uses the available originals. Older messages retry without
+staged references.
 
 ## Code
 

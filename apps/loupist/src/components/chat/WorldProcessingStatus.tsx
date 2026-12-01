@@ -83,7 +83,7 @@ export function WorldProcessingStatus({ active = true, jobId: committedJobId, in
     : job?.failure || job?.status === "failed_extraction" || job?.status === "provider_error"
     ? stoppedSourceLine(job)
     : labels()[status] ?? t("worldProcessingStatus.sourceSavedCheckWorldForProcessingDetails");
-  const offerRetry = !failed && !!retrySource && (held || (job ? sourceRetryOffered(job) : status === "paused_budget"));
+  const offerRetry = !failed && !!retrySource && (Boolean(held) || (job !== null && sourceRetryOffered(job)));
   return <small role="status">
     {failed ? t("worldProcessingStatus.sourceSavedCouldNotRefreshWorldStatus") : spoken}
     {failed || ((status === "reconcile_required" || parked(status)) && jobId && readJob) ? <button type="button" onClick={() => setRetry((value) => value + 1)}>{t("worldProcessingStatus.refreshStatus")}</button> : null}

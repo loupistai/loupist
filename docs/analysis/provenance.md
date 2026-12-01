@@ -1,5 +1,9 @@
 # Provenance and cutoffs
 
+An asset thesis citation to a captured host calculation keeps the calculation's
+evidence ID and digest, formula, inputs and upstream source identities in the
+owner's asset record. The citation can be read after the chat's turn has ended.
+
 Publication time, observation period and retrieval time are different. A cutoff never backdates retrieval. Snapshots and trust tags are in [Datasets](datasets.md).
 
 Publication time, observation period and retrieval time have different meanings. A historical cutoff never backdates retrieval. Strict point-in-time finance paths exclude unknown publication times; KRX daily bars are observations known at their date's close, so under a cutoff they keep bars dated on or before it, as OpenBB price history does; providers that cannot support a historical availability request, such as `kis_read`, reject it with `as_of_unsupported`. Under a cutoff, a native result without a dated row section fails closed with `as_of_unsupported` unless it is a document filed by then, and one whose rows are all later or undated fails with `as_of_empty`; a `dart_filing_read` document is dated by its declared filing date or, failing that, the receipt date that begins its 14-digit receipt number. Price results carry declared session, timezone, bar and adjustment metadata; unknown provider semantics remain unknown.

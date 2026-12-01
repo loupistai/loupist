@@ -130,22 +130,28 @@ def met_check_reply():
                   f"[has ended]({source['citation_url']}).")
 
 
+def save_fixture_learning(request_key, title, prompt):
+    connection = json.loads((fixture_root / "learning-connection.json").read_text())
+    day = (datetime.now(timezone.utc).weekday() + 3) % 7
+    fixture_tool("fixture-program", "learning_program.save", {
+        "request_key": request_key,
+        "title": title,
+        "prompt": prompt,
+        "schedule": {"kind": "weekly", "days": [day], "hour": 12, "minute": 0, "timezone": "UTC"},
+        "depth": "light",
+        "scope": {"connections": [connection], "web": False},
+        "keeps": {"sources": False, "lens": True, "asset_reads": False},
+        "report": "every_run",
+        "delivery": {"to": "briefing"},
+    })
+
+
 def release_learning_reply(surface, envelope):
     if surface == "scheduled" and "trigger" in envelope:
         met_check_reply()
     elif surface == "bot":
-        day = (datetime.now(timezone.utc).weekday() + 3) % 7
-        fixture_tool("release-program", "learning_program.save", {
-            "request_key": "release-learning",
-            "title": "Lamppost supply review",
-            "prompt": "Review the saved Lamppost supply agreement.",
-            "schedule": {"kind": "weekly", "days": [day], "hour": 12, "minute": 0, "timezone": "UTC"},
-            "depth": "light",
-            "scope": {"connections": [], "web": False},
-            "keeps": {"sources": False, "lens": True, "asset_reads": False},
-            "report": "every_run",
-            "delivery": {"to": "briefing"},
-        })
+        save_fixture_learning("release-learning", "Lamppost supply review",
+                              "Review the saved Lamppost supply agreement.")
         finish_answer("I proposed the Lamppost supply review.")
     elif surface == "scheduled":
         subjects = envelope["learning"]["program"]["subjects"]
@@ -193,10 +199,19 @@ def native_plan_file(call_id, operation, path, content=None):
 
 
 def native_chat_reply(surface, prompt):
-    if surface == "bot":
-        finish_answer("Fixture Bot received the learning request.")
-        return False
     current = prompt.rsplit("<current_user_message>\n", 1)[-1].split("\n</current_user_message>", 1)[0]
+    if surface == "bot":
+        if "Lamppost capacity report" in current and (
+            current.startswith("Propose a learning program")
+            or current.startswith("이 심층 리서치를 최신으로 유지하는 학습 프로그램")
+        ):
+            language = "KO" if current.startswith("이 심층") else "EN"
+            save_fixture_learning("deep-research-learning", f"Lamppost report watch {language}",
+                                  "Check for changes to the saved Lamppost report.")
+            finish_answer("The Lamppost report watch is ready for review.")
+        else:
+            finish_answer("Fixture Bot received the message.")
+        return False
     korean = "심층 리서치를 계속" in current
     resume = "Continue this deep research" in current or korean
     if "Lamppost capacity" not in current and not resume:

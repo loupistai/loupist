@@ -47,7 +47,7 @@ it("shows an empty period and reads Today from local midnight", async () => {
   }));
   render(<UsageSettings bridge={{ usageSummary, providerOpenUsage: vi.fn() }} catalog={null} />);
   expect(await screen.findByText("No model usage in this period.")).toBeVisible();
-  await userEvent.click(screen.getByRole("button", { name: "Today" }));
+  await userEvent.click(screen.getByRole("radio", { name: "Today" }));
   expect(await screen.findByText("No model usage in this period.")).toBeVisible();
   const { fromMs, toMs, timeZone } = usageSummary.mock.calls.at(-1)![0];
   const midnight = new Date(toMs - 1);
@@ -68,7 +68,7 @@ it("shows check activity for a program with no model runs", async () => {
     }] };
   });
   render(<UsageSettings bridge={{ usageSummary, providerOpenUsage: vi.fn() }} catalog={null} />);
-  await userEvent.click(screen.getByRole("button", { name: "Today" }));
+  await userEvent.click(screen.getByRole("radio", { name: "Today" }));
   const programs = await screen.findByRole("region", { name: "Programs" });
   expect(within(programs).getByText("Price band")).toBeVisible();
   expect(programs).toHaveTextContent(`Last check ${formatTime(at)} · 40 checks today · 80 data reads · 0 met · Model requests 0`);

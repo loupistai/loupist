@@ -270,3 +270,99 @@ it("asks for a name when a Loupist already exists, instead of keeping the folder
   expect((await bridge.loupistList()).find(item => item.id === seeded.id)?.name).toBe("Rates desk");
   expect(screen.queryByText("workspace")).toBeNull();
 });
+
+it("shows accurate dynamic step progress for 4-step and skipped 3-step paths", async () => {
+  const unconnected = await fresh(false);
+  const user1 = userEvent.setup();
+  const view1 = render(<App bridge={unconnected} />);
+  expect(await screen.findByText("Step 1 of 4")).toBeVisible();
+  await user1.click(screen.getByRole("checkbox", { name: "I understand" }));
+  await user1.click(screen.getByRole("button", { name: "Get started" }));
+  expect(screen.getByText("Step 2 of 4")).toBeVisible();
+  await user1.click(screen.getByRole("button", { name: "Look around first" }));
+  expect(screen.getByText("Step 3 of 4")).toBeVisible();
+  await user1.click(screen.getByRole("button", { name: "Continue" }));
+  expect(screen.getByText("Step 4 of 4")).toBeVisible();
+  view1.unmount();
+
+  const connected = await fresh(true);
+  const user2 = userEvent.setup();
+  render(<App bridge={connected} />);
+  expect(await screen.findByText("Step 1 of 3")).toBeVisible();
+  await user2.click(screen.getByRole("checkbox", { name: "I understand" }));
+  await user2.click(screen.getByRole("button", { name: "Get started" }));
+  expect(screen.getByText("Step 2 of 3")).toBeVisible();
+  await user2.click(screen.getByRole("button", { name: "Continue" }));
+  expect(screen.getByText("Step 3 of 3")).toBeVisible();
+});
+
+it("reports failed starter follows without duplicating the Loupist and retries only the failed starter (P2-09)", async () => {
+  const bridge = await fresh(true);
+  const create = vi.spyOn(bridge, "loupistCreate");
+  let failEthOnce = true;
+  const originalFollow = bridge.assetFollowName.bind(bridge);
+  const follow = vi.spyOn(bridge, "assetFollowName").mockImplementation(async (request) => {
+    if (request.name === "Ethereum" && failEthOnce) {
+      failEthOnce = false;
+      throw new Error("Temporary quote outage");
+    }
+    return originalFollow(request);
+  });
+
+  const user = await start(bridge);
+  await user.click(screen.getByRole("button", { name: /^Crypto/ }));
+  await user.click(screen.getByRole("button", { name: "Follow Bitcoin" }));
+  await user.click(screen.getByRole("button", { name: "Follow Ethereum" }));
+  await user.click(screen.getByRole("button", { name: "Follow Solana" }));
+  await createLoupist(user);
+
+  const alert = await screen.findByRole("alert");
+  expect(alert).toHaveTextContent("Couldn't add to Following: Ethereum.");
+  // Visited wizard path must stay frozen at Step 3 of 3 even after parent publishes the new Loupist!
+  expect(screen.getByText("Step 3 of 3")).toBeVisible();
+  expect(create).toHaveBeenCalledTimes(1);
+  expect(follow).toHaveBeenCalledTimes(3);
+
+  await user.click(screen.getByRole("button", { name: "Retry adding" }));
+  expect(await screen.findByRole("textbox", { name: "Message Loupist" })).toBeEnabled();
+  expect(create).toHaveBeenCalledTimes(1);
+  expect(follow).toHaveBeenCalledTimes(4);
+  expect(follow.mock.calls[3]?.[0]).toEqual({ loupistId: expect.any(String), name: "Ethereum" });
+});
+
+it("keeps the New Loupist dialog open on starter follow failure and retries only the failed starter (P2-09)", async () => {
+  const bridge = new MockLoupistBridge({ delay_ms: 0 });
+  const create = vi.spyOn(bridge, "loupistCreate");
+  let failEthOnce = true;
+  const originalFollow = bridge.assetFollowName.bind(bridge);
+  const follow = vi.spyOn(bridge, "assetFollowName").mockImplementation(async (request) => {
+    if (request.name === "Ethereum" && failEthOnce) {
+      failEthOnce = false;
+      throw new Error("Temporary quote outage");
+    }
+    return originalFollow(request);
+  });
+
+  const user = userEvent.setup();
+  render(<App bridge={bridge} />);
+  await screen.findByRole("textbox", { name: "Message Loupist" });
+  await user.click(screen.getByTestId("loupist-header-identity"));
+  await user.click(await screen.findByRole("menuitem", { name: "New Loupist" }));
+  const dialog = await screen.findByRole("dialog", { name: "New Loupist" });
+  await user.click(within(dialog).getByRole("button", { name: /^Crypto/ }));
+  await user.click(within(dialog).getByRole("button", { name: "Follow Bitcoin" }));
+  await user.click(within(dialog).getByRole("button", { name: "Follow Ethereum" }));
+  await user.click(within(dialog).getByRole("button", { name: "Follow Solana" }));
+  await user.click(within(dialog).getByRole("button", { name: "Create Loupist" }));
+
+  const alert = await within(dialog).findByRole("alert");
+  expect(alert).toHaveTextContent("Couldn't add to Following: Ethereum.");
+  expect(create).toHaveBeenCalledTimes(1);
+  expect(follow).toHaveBeenCalledTimes(3);
+
+  await user.click(within(dialog).getByRole("button", { name: "Retry adding" }));
+  await waitFor(() => expect(screen.queryByRole("dialog", { name: "New Loupist" })).toBeNull());
+  expect(create).toHaveBeenCalledTimes(1);
+  expect(follow).toHaveBeenCalledTimes(4);
+  expect(follow.mock.calls[3]?.[0]).toEqual({ loupistId: expect.any(String), name: "Ethereum" });
+});

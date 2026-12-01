@@ -203,7 +203,7 @@ async fn broker_request(socket: &Path, token: &str, method: &str, params: Value)
     broker_request_attributed(socket, token, method, params, None).await
 }
 
-async fn broker_request_attributed(
+pub(super) async fn broker_request_attributed(
     socket: &Path,
     token: &str,
     method: &str,
@@ -473,8 +473,19 @@ async fn direct_saved_key_tools_refuse_with_the_permission_recovery() {
 #[cfg(unix)]
 fn python_executor(state: &AppState, temporary: &tempfile::TempDir) -> AppToolExecutor {
     static CACHE: std::sync::OnceLock<tempfile::TempDir> = std::sync::OnceLock::new();
-    let workspace = temporary.path().join("loupist");
-    let absent = temporary.path().join("absent");
+    let cache = CACHE.get_or_init(|| tempfile::tempdir().unwrap()).path();
+    python_executor_at(state, temporary.path(), "loupist", cache)
+}
+
+#[cfg(unix)]
+pub(super) fn python_executor_at(
+    state: &AppState,
+    root: &Path,
+    workspace_name: &str,
+    cache: &Path,
+) -> AppToolExecutor {
+    let workspace = root.join(workspace_name);
+    let absent = root.join("absent");
     let roots = crate::agent_harness::native_policy::NativeRoots::new(
         &workspace,
         &absent,
@@ -491,10 +502,7 @@ fn python_executor(state: &AppState, temporary: &tempfile::TempDir) -> AppToolEx
             ..ToolCapture::for_chat("python-test".into())
         }),
     );
-    Arc::make_mut(&mut executor.state.artifacts).python_cache_root = CACHE
-        .get_or_init(|| tempfile::tempdir().unwrap())
-        .path()
-        .to_path_buf();
+    Arc::make_mut(&mut executor.state.artifacts).python_cache_root = cache.to_path_buf();
     executor
 }
 

@@ -40,6 +40,7 @@ export type ChatProgressItem =
       summary?: string;
       resultIds?: string[];
       writtenPaths?: string[];
+      createdPaths?: string[];
       /** World names this step read, attributed by the host. */
       entityIds?: string[];
       outputRevision?: number;
@@ -81,6 +82,7 @@ export type ChatProgress = {
   startedAtMs: number;
   finishedAtMs: number | null;
   items: ChatProgressItem[];
+  activePlanPath?: Wire.ChatProgress["activePlanPath"];
   plan?: ChatPlan;
   approvals?: ChatApproval[];
   questions?: ChatQuestion[];
@@ -94,6 +96,7 @@ export type ChatProgressPatch = {
   appendText?: { id: string; text: string }[];
   removeItemIds?: string[];
   finishedAtMs?: number;
+  activePlanPath?: Wire.ChatProgressPatch["activePlanPath"];
   /** The whole plan whenever it changed. */
   plan?: ChatPlan;
   /** Every approval whenever one changed. */
@@ -278,6 +281,7 @@ export type AsOfReport = Wire.AsOfReport;
 
 /** The record each kind of host-posted Thread message carries. */
 export type HostPostRecords = {
+  learning_question?: Wire.LearningQuestion;
   /** Present on host-posted Thread messages. */
   delivery?: HomeDelivery;
   /** Present on a host-posted crossed-line message. */
@@ -313,7 +317,7 @@ export type ChatSaveChangedEvent = Omit<Wire.ChatSaveChangedEvent, "message"> & 
 export type ChatMessage = HostPostRecords & Pick<Wire.ChatMessageDto,
   "id" | "role" | "content" | "created_at" | "research_session_id" | "handoff_note" | "handoff_action" | "scheduled" |
   "tool_refusals" | "failure_kind" | "retry_after_seconds" | "steer" | "offline_reads" |
-  "replaced_model" | "unsaved_theses" | "as_of" | "number_checks" | "as_of_report" | "placeholder" | "deep"
+  "replaced_model" | "unsaved_theses" | "as_of" | "number_checks" | "as_of_report" | "placeholder" | "deep" | "historical_selections" | "retry_context"
 > & Partial<Pick<Wire.ChatMessageDto, "feedback" | "host_composed">> & {
   status?: Wire.ChatMessageDto["status"] | "streaming";
   memory_refs?: MemoryRef[];
@@ -388,6 +392,7 @@ export type ChatThread = {
   set_aside_memory?: string[];
   /** Edit forks (X18): the other versions of this chat's tail. */
   versions?: ChatVersionSummary[];
+  recovery_version_id?: Wire.ChatThreadDto["recovery_version_id"];
   messages: ChatMessage[];
   /** A research session's Bot hand-off at work: where it is followed, guided and stopped. */
   handoff_run?: HandoffRun;
@@ -451,6 +456,7 @@ export type ChatSendRequest = {
   pins?: ChatKnowledgePin[];
   selected_artifact?: ChatArtifactSelection;
   replace_last_exchange?: ChatRetryIntent;
+  edit_message_id?: string;
   /** The limit for a request that selects the `deep-research` Skill; absent uses Chat defaults. */
   deepResearch?: { minutes: DeepResearchMinutes };
 };

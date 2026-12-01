@@ -49,6 +49,11 @@ use crate::fs::artifact_trust::{
 };
 use crate::knowledge::KNOWLEDGE_SCHEMA_VERSION;
 
+mod backup_cohort;
+#[cfg(test)]
+pub(super) use backup_cohort::record_completed_for_test;
+pub(crate) mod knowledge_13_to_14;
+
 /// The oldest store schema the ladder upgrades (the format 0.0.1 installs use).
 pub(crate) const STORE_BASELINE_VERSION: i64 = 4;
 /// The oldest Knowledge schema the ladder upgrades.
@@ -78,6 +83,7 @@ const KNOWLEDGE_STEPS: &[Step] = &[
     knowledge_10_to_11,
     knowledge_11_to_12,
     knowledge_12_to_13,
+    knowledge_13_to_14::upgrade,
 ];
 
 const _: () = assert!(STORE_BASELINE_VERSION + STORE_STEPS.len() as i64 == STORE_SCHEMA_VERSION);
@@ -198,6 +204,9 @@ pub(super) fn upgrade_with(
     let backup = database_path
         .map(|path| write_backup(connection, path))
         .transpose()?;
+    let cohort = database_path
+        .zip(backup.as_deref())
+        .and_then(|(path, backup)| backup_cohort::Cohort::begin(path, backup));
     let foreign_keys: bool = connection.query_row("PRAGMA foreign_keys", [], |row| row.get(0))?;
     // Step 1 of SQLite's ALTER procedure: foreign keys are off for rebuilds, and
     // this pragma has no effect inside a transaction.
@@ -219,8 +228,8 @@ pub(super) fn upgrade_with(
         })
     })?;
     // Only a committed upgrade prunes: a failed one keeps every backup.
-    if let (Some(database_path), Some(backup)) = (database_path, &backup) {
-        prune_backups(database_path, backup);
+    if let (Some(cohort), Some(backup)) = (cohort, &backup) {
+        cohort.complete(backup);
     }
     Ok(backup)
 }
@@ -250,6 +259,12 @@ fn run_steps(connection: &mut Connection, ladders: &[Ladder]) -> StoreResult<()>
                     detail(&error)
                 ))
             })?;
+            if transaction.is_autocommit() {
+                return Err(StoreError::Upgrade(format!(
+                    "{} schema {found} upgrade lost its transaction",
+                    ladder.name
+                )));
+            }
             // Step 10: the step breaks no reference. A violation the file
             // already had is left for the owner's own checks (folder admission
             // refuses broken references), not turned into a stuck upgrade.
@@ -334,10 +349,6 @@ const BACKUP_MARKER: &str = ".upgrade-backup-";
 const BACKUP_STAMP_FORMAT: &str = "%Y%m%dT%H%M%SZ";
 /// The highest `-<n>` suffix a same-second backup may take.
 const BACKUP_MAX_ATTEMPT: u32 = 100;
-/// Upgrade backups each database keeps after a successful upgrade, the new one
-/// included.
-pub(super) const KEPT_UPGRADE_BACKUPS: usize = 2;
-
 /// `<file>.upgrade-backup-<UTC stamp>` beside the database, created private
 /// before SQLite writes it and synced before any step changes the original.
 fn write_backup(connection: &Connection, database_path: &Path) -> StoreResult<PathBuf> {
@@ -383,11 +394,7 @@ fn write_backup(connection: &Connection, database_path: &Path) -> StoreResult<Pa
     std::fs::File::open(&backup)
         .and_then(|file| file.sync_all())
         .map_err(|error| StoreError::Invalid(error.to_string()))?;
-    eprintln!(
-        "Loupist backed up {} before upgrading it: {}",
-        database_path.display(),
-        backup.display()
-    );
+    eprintln!("Loupist wrote a private pre-upgrade backup");
     Ok(backup)
 }
 
@@ -414,60 +421,6 @@ fn backup_order(file_name: &str, name: &str) -> Option<(String, u32)> {
         && bytes[9..15].iter().all(u8::is_ascii_digit)
         && bytes[15] == b'Z';
     well_formed.then(|| (stamp.to_owned(), attempt))
-}
-
-/// After a successful upgrade, keeps `current` and the newest other upgrade
-/// backups of `database_path` up to `KEPT_UPGRADE_BACKUPS`, and deletes the
-/// older ones. Candidates are only regular files directly beside the database
-/// whose names `backup_order` accepts; symlinks, directories and other names are
-/// never touched. The upgrade has committed by now, so a failure is logged and
-/// leaves the remaining backups in place.
-fn prune_backups(database_path: &Path, current: &Path) {
-    let (Some(parent), Some(file_name), Some(current_name)) = (
-        current.parent(),
-        database_path.file_name().and_then(|name| name.to_str()),
-        current.file_name(),
-    ) else {
-        return;
-    };
-    let entries = match std::fs::read_dir(parent) {
-        Ok(entries) => entries,
-        Err(error) => {
-            eprintln!(
-                "Loupist kept every upgrade backup of {}: {error}",
-                database_path.display()
-            );
-            return;
-        }
-    };
-    let mut older = Vec::new();
-    for entry in entries.flatten() {
-        let name = entry.file_name();
-        if name == current_name {
-            continue;
-        }
-        let Some(order) = name.to_str().and_then(|name| backup_order(file_name, name)) else {
-            continue;
-        };
-        // `DirEntry::file_type` describes the entry itself, not a link target.
-        if entry.file_type().is_ok_and(|kind| kind.is_file()) {
-            older.push((order, entry.path()));
-        }
-    }
-    older.sort_unstable_by(|left, right| right.0.cmp(&left.0));
-    for (_, path) in older.into_iter().skip(KEPT_UPGRADE_BACKUPS - 1) {
-        // Unlinking removes the directory entry and never follows a link.
-        match std::fs::remove_file(&path) {
-            Ok(()) => eprintln!(
-                "Loupist removed an older upgrade backup: {}",
-                path.display()
-            ),
-            Err(error) => eprintln!(
-                "Loupist could not remove an older upgrade backup {}: {error}",
-                path.display()
-            ),
-        }
-    }
 }
 
 // --- Store 4 → 5 ----------------------------------------------------------
@@ -1689,6 +1642,15 @@ pub(crate) fn upgrade_ladders_for_test(
     store_version: i64,
     knowledge_version: i64,
 ) {
+    upgrade_as_build_for_test(connection, store_version, knowledge_version).unwrap();
+}
+
+#[cfg(test)]
+pub(crate) fn upgrade_as_build_for_test(
+    connection: &mut Connection,
+    store_version: i64,
+    knowledge_version: i64,
+) -> StoreResult<Option<PathBuf>> {
     let store = Ladder {
         steps: &STORE_STEPS[..(store_version - STORE_BASELINE_VERSION) as usize],
         ..STORE
@@ -1697,7 +1659,16 @@ pub(crate) fn upgrade_ladders_for_test(
         steps: &KNOWLEDGE_STEPS[..(knowledge_version - KNOWLEDGE_BASELINE_VERSION) as usize],
         ..KNOWLEDGE
     };
-    upgrade_with(connection, None, &[store, knowledge]).unwrap();
+    upgrade_with(connection, None, &[store, knowledge])
+}
+
+#[cfg(test)]
+pub(crate) fn drop_world_tables_for_test(connection: &Connection) {
+    for table in crate::knowledge::world_tables::TABLES.into_iter().rev() {
+        connection
+            .execute_batch(&format!("DROP TABLE {table}"))
+            .unwrap();
+    }
 }
 
 /// Test support: gives a current database the baseline shape and versions, as
@@ -1802,6 +1773,7 @@ pub(crate) fn restore_baseline_for_test(connection: &mut Connection) {
          FROM thin_test_pages;
          DROP TABLE thin_test_pages;",
     ).unwrap();
+    drop_world_tables_for_test(&transaction);
     transaction
         .execute_batch(
             "DROP TABLE knowledge_world_reading_facts;

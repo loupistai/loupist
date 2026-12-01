@@ -128,10 +128,10 @@ it("requires a successful dry run for the pending arguments and providers before
   } })} bridge={api} loupistId="desk" taskId="task" schedule={schedule} revision={8} />);
   expect(screen.getByText("Check for an eight percent move")).toBeVisible();
   expect(screen.queryByText("Prices outside a 5 percent band")).not.toBeInTheDocument();
-  expect(screen.getByText("band_percent")).toBeVisible();
-  expect(screen.getByText("band_percent").closest("div")).toHaveTextContent("8");
+  expect(screen.getByText("Band percent")).toBeVisible();
+  expect(screen.getByText("Band percent").closest("div")).toHaveTextContent("8");
   expect(screen.queryByText("8", { selector: "code" })).toBeNull();
-  expect(screen.getByText("price (provider-b)")).toBeVisible();
+  expect(screen.getByText("Price (provider-b)")).toBeVisible();
   expect(screen.getByRole("button", { name: "Update to v4" })).toBeEnabled();
 });
 

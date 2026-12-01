@@ -31,6 +31,7 @@ export type ProviderConnectionEvent =
     user_code: string,
     verification_uri: string,
     expires_in_s: number | null,
+    browser_opened: boolean,
   }
   | { "type": "manual_entry" }
   | { "type": "failed", reason: ConnectFailure };

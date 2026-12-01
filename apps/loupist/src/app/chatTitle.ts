@@ -65,9 +65,16 @@ export const chatTitle = (thread: Pick<ChatThread, "title" | "home"> & Partial<P
     const label = skillMentionLabel(stored);
     if (label) return label;
   }
-  if (!stored && opening && !opening.attachment) {
-    const label = skillMentionLabel(opening.text);
-    if (label) return label;
+  if (!stored && opening) {
+    if (opening.attachment) {
+      const fromFile = attachmentTitle(opening.text);
+      if (fromFile) return fromFile;
+    } else {
+      const question = requestTitle(opening.text);
+      if (question) return question;
+      const label = skillMentionLabel(opening.text);
+      if (label) return label;
+    }
   }
   return stored ? thread.title : i18n.t("app:emptyChat.newChat");
 };

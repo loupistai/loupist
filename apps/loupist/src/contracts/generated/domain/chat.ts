@@ -207,6 +207,10 @@ export type FiledOutcome = { opId: string, outcome: string, key?: string };
 
 export type HandoffAction = { "kind": "link", connectionId: string };
 
+export type HistoricalSelection = { kind: HistoricalSelectionKind, id: string, name: string };
+
+export type HistoricalSelectionKind = "bundled_skill" | "custom_skill" | "connector";
+
 /**
  * One crossed line on an asset page, posted once into the home Thread. Built
  * only from the page and its move: names, the user's claim and the observed
@@ -315,6 +319,10 @@ export type HomeResultEvidence = {
 
 /** The reading a check posted, labelled as from the user's check. */
 export type HomeTrigger = {
+  state?: TriggerDeliveryState,
+  reason_code?: TriggerDeliveryReason,
+  has_explanation_run?: boolean,
+  scheduled_for_ms?: number,
   reading: string,
   as_of: string,
   sources: Array<string>,
@@ -397,6 +405,16 @@ export type SetupChange =
 export type ToolTraceOrigin = "python";
 
 export type ToolTraceOutcome = "ok" | "error";
+
+export type TriggerDeliveryReason =
+  | "daily_cap"
+  | "check_stopped"
+  | "empty_scope"
+  | "start_failed"
+  | "unfinished"
+  | "quiet";
+
+export type TriggerDeliveryState = "running" | "succeeded" | "failed" | "no_explanation";
 
 /**
  * A thesis update the tool accepted but the reply's commit did not save,

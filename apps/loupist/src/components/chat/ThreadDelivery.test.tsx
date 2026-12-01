@@ -4,6 +4,7 @@ import i18n from "@/i18n";
 import { MockLoupistBridge } from "../../bridge/mockBridge";
 import type { ChatMessage } from "../../types";
 import { ChatExecutionProvider } from "./ChatExecutionContext";
+import { BotScheduleTasks } from "./BotScheduleTasks";
 import { ThreadDelivery } from "./ThreadDelivery";
 import { destinations, renderWithOpen } from "../../test/open";
 
@@ -110,4 +111,53 @@ describe("a met check's card", () => {
     expect(explanation).toHaveTextContent("Guidance is current again.");
     expect(within(explanation).queryByRole("button")).toBeNull();
   });
+});
+
+it("keeps a finished delivery card footer to Ask about this and Open without a More actions disclosure", async () => {
+  const bridge = new MockLoupistBridge({ delay_ms: 0 });
+  const loupistId = "loupist-quality";
+  const task = await bridge.proposeScheduledTask({
+    loupist_id: loupistId,
+    title: "Morning briefing",
+    prompt: "Summarize changes.",
+    schedule: { kind: "interval", every_minutes: 60 },
+    target: { kind: "new_chat" },
+    model_profile_id: "model",
+    thinking_level: "medium",
+    run_options: {},
+    use_memory: true,
+    update_memory: false,
+    status: "active",
+  });
+  const message: ChatMessage = {
+    id: "delivery-clean-foot",
+    role: "assistant",
+    status: "complete",
+    created_at: new Date().toISOString(),
+    content: "Margins held steady.",
+    delivery: {
+      run_id: "run-clean",
+      task_id: task.id,
+      task_title: task.title,
+      task_kind: "briefing",
+      schedule: task.schedule,
+      run_thread_id: "run-thread-clean",
+      status: "succeeded",
+      finished_at_ms: Date.now(),
+    },
+  };
+  const { open } = renderWithOpen(
+    <ChatExecutionProvider value={{ bridge, loupistId, threadId: "bot", surface: "bot", theme: "light", active: true }}>
+      <BotScheduleTasks.Provider value={{ tasks: new Map([[task.id, task as never]]), refresh: vi.fn() }}>
+        <ThreadDelivery message={message} loupistName="Research" />
+      </BotScheduleTasks.Provider>
+    </ChatExecutionProvider>,
+  );
+  expect(screen.getByRole("button", { name: "Ask about this" })).toBeVisible();
+  expect(screen.getByRole("button", { name: "Open" })).toBeVisible();
+  expect(screen.queryByText("More actions")).toBeNull();
+  expect(screen.queryByRole("button", { name: "Not useful" })).toBeNull();
+  expect(document.querySelector(".bot-result-menu")).toBeNull();
+  await userEvent.setup().click(screen.getByRole("button", { name: "Ask about this" }));
+  expect(destinations(open).at(-1)).toEqual({ kind: "chat", threadId: "run-thread-clean" });
 });

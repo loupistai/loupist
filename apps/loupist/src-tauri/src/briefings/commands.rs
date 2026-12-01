@@ -422,6 +422,27 @@ pub(crate) fn inbox_list(
         next_cursor,
     })
 }
+#[derive(Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub(crate) struct InboxRunRequest {
+    loupist_id: String,
+    run_id: String,
+}
+
+#[tauri::command(async)]
+pub(crate) fn inbox_run_get(
+    request: InboxRunRequest,
+    state: State<'_, AppState>,
+) -> Result<Option<InboxItem>, CommandError> {
+    service::ensure_visible(&state, &request.loupist_id)?;
+    state
+        .store
+        .inbox_run(&request.loupist_id, &request.run_id)
+        .map(|run| run.map(Into::into))
+        .map_err(map_store)
+}
+
 #[tauri::command(async)]
 pub(crate) fn inbox_mark_read(
     request: ReadRequest,

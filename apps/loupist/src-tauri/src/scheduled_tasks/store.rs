@@ -230,6 +230,23 @@ impl SqliteStore {
         Ok((runs, next))
     }
 
+    pub(crate) fn inbox_run(&self, loupist_id: &str, run_id: &str) -> StoreResult<Option<Run>> {
+        identifier(run_id)?;
+        let connection = self.lock_loupist(loupist_id)?;
+        require_loupist(&connection, loupist_id)?;
+        let row = connection
+            .query_row(
+                &format!(
+                    "SELECT {RUN_COLUMNS} FROM scheduled_task_runs
+                      WHERE run_id=?1 AND loupist_id=?2 AND {INBOX_VISIBLE}"
+                ),
+                params![run_id, loupist_id],
+                raw_run,
+            )
+            .optional()?;
+        Ok(row.and_then(|row| readable(decode_run(&connection, row))))
+    }
+
     pub(crate) fn inbox_unread_count(&self, loupist_id: &str) -> StoreResult<u64> {
         let connection = self.lock_loupist(loupist_id)?;
         require_loupist(&connection, loupist_id)?;
@@ -627,8 +644,12 @@ impl SqliteStore {
     ) -> StoreResult<Task> {
         let mut connection = self.lock_loupist(loupist_id)?;
         let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let handoff = definition.learning_handoff_id.clone();
         let task =
             Self::create_task_in(&transaction, loupist_id, id, draft, kind, definition, now)?;
+        if let Some(handoff) = handoff {
+            super::questions::associate_proposal_in(&transaction, loupist_id, &handoff, id)?;
+        }
         transaction.commit()?;
         Ok(task)
     }
@@ -646,6 +667,7 @@ impl SqliteStore {
         identifier(id)?;
         draft.validate()?;
         let TaskDefinition {
+            learning_handoff_id: _,
             program,
             watch,
             proposed_in_message_id,
@@ -1558,10 +1580,10 @@ impl SqliteStore {
                 card,
                 claim.as_ref().map(|(claim, _)| &claim.run),
                 if empty_scope {
-                    Some("There are no followed assets left in this check.")
+                    Some(crate::domain::TriggerDeliveryReason::EmptyScope)
                 } else {
                     (occurrence.start_run && claim.is_none())
-                        .then_some("The explanation could not start.")
+                        .then_some(crate::domain::TriggerDeliveryReason::StartFailed)
                 },
                 now,
             )?;
@@ -2153,7 +2175,7 @@ fn requires_setup(error: &str) -> bool {
     )
 }
 
-fn require_loupist(connection: &Connection, loupist_id: &str) -> StoreResult<()> {
+pub(crate) fn require_loupist(connection: &Connection, loupist_id: &str) -> StoreResult<()> {
     identifier(loupist_id)?;
     if !connection.query_row(
         "SELECT EXISTS(SELECT 1 FROM loupist_profiles WHERE id=?1)",

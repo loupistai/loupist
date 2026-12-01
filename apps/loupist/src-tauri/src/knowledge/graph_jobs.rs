@@ -2592,9 +2592,7 @@ pub fn retry_sources_processing(
         ));
     }
     if settings.max_llm_calls != confirmed_llm_calls {
-        return Err(KnowledgeError::Invalid(
-            "the request allowance changed since this was confirmed",
-        ));
+        return Err(KnowledgeError::AllowanceChanged);
     }
     let mut retried = SourcesRetried::default();
     let unique: BTreeSet<&str> = record_ids.iter().map(String::as_str).collect();

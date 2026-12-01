@@ -30,7 +30,9 @@ export function signInFailureCopy(provider: string, reason: ProviderConnectFailu
  */
 export function SignInFlow({ flow, onUseApiKey }: { flow: SignInController; onUseApiKey?: () => void }) {
   const { state } = flow;
-  if (state.phase === "waiting" && state.device) return <DeviceCard flow={flow} provider={state.provider} code={state.device.userCode} />;
+  if (state.phase === "waiting" && state.device) {
+    return <DeviceCard flow={flow} provider={state.provider} code={state.device.userCode} verificationUri={state.device.verificationUri} opened={state.opened} />;
+  }
   if (state.phase === "waiting") return <WaitingCard flow={flow} />;
   if (state.phase === "error") return <SignInError flow={flow} onUseApiKey={onUseApiKey} />;
   return null;
@@ -45,6 +47,8 @@ function WaitingCard({ flow }: { flow: SignInController }) {
   const [pasteError, setPasteError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [copied, setCopied] = useState(false);
+  const [reopenFailed, setReopenFailed] = useState(false);
+  useEffect(() => { setReopenFailed(false); setCopied(false); }, [state?.provider]);
   if (!state) return null;
   const name = providerShortName(state.provider) ?? state.provider;
   const submit = async () => {
@@ -59,15 +63,21 @@ function WaitingCard({ flow }: { flow: SignInController }) {
     if (!state.url) return;
     try { await navigator.clipboard.writeText(state.url); setCopied(true); } catch { setCopied(false); }
   };
+  const handleOpenAgain = async () => {
+    setReopenFailed(false);
+    const opened = await flow.openAgain();
+    if (!opened) setReopenFailed(true);
+  };
   // Only the status line is announced; the actions and the paste form are not live.
   return <div className="signin-card" data-signin="waiting">
     <p className="signin-title" role="status" aria-live="polite"><LoaderCircleIcon className="signin-spinner animate-spin" aria-hidden="true" />{t("wizard.waitingTitle", { provider: name })}</p>
     <p className="signin-body">{t(state.provider === "openai" ? "wizard.waitingBody" : "wizard.waitingBodyOther")}</p>
     <div className="signin-actions">
-      <Button type="button" variant="outline" onClick={() => void flow.openAgain().catch(() => {})}>{t("wizard.openAgain")}</Button>
-      {!state.opened && state.url ? <Button type="button" variant="outline" data-copy-link onClick={() => void copyLink()}>{t("wizard.copyLink")}</Button> : null}
+      <Button type="button" variant="outline" onClick={() => void handleOpenAgain()}>{t("wizard.openAgain")}</Button>
+      {(!state.opened || reopenFailed) && state.url ? <Button type="button" variant="outline" data-copy-link onClick={() => void copyLink()}>{t("wizard.copyLink")}</Button> : null}
       <Button type="button" variant="ghost" data-signin-cancel onClick={() => void flow.cancel()}>{t("wizard.cancel")}</Button>
     </div>
+    {reopenFailed ? <p className="signin-paste-error" role="alert">{t(state.url ? "wizard.openBrowserFailed" : "wizard.connectError")}</p> : null}
     <span className="sr-only" aria-live="polite">{copied ? t("wizard.linkCopied") : ""}</span>
     {state.pasteAvailable && state.manual && !pasteOpen ? <button type="button" className="signin-link" data-paste-toggle onClick={() => setPasteOpen(true)}>{t("wizard.pasteToggle")}</button> : null}
     {state.pasteAvailable && state.manual && pasteOpen ? <form className="signin-paste" onSubmit={event => { event.preventDefault(); void submit(); }}>
@@ -81,23 +91,35 @@ function WaitingCard({ flow }: { flow: SignInController }) {
   </div>;
 }
 
-function DeviceCard({ flow, provider, code }: { flow: SignInController; provider: string; code: string }) {
+function DeviceCard({ flow, provider, code, verificationUri, opened }: { flow: SignInController; provider: string; code: string; verificationUri: string; opened: boolean }) {
   const { t } = useTranslation("onboarding");
-  const [copied, setCopied] = useState(false);
-  useEffect(() => setCopied(false), [code]);
-  const copy = async () => {
-    try { await navigator.clipboard.writeText(code); setCopied(true); } catch { setCopied(false); }
+  const [copied, setCopied] = useState<"code" | "link" | null>(null);
+  const [reopenFailed, setReopenFailed] = useState(false);
+  useEffect(() => { setCopied(null); setReopenFailed(false); }, [code]);
+  const copyCode = async () => {
+    try { await navigator.clipboard.writeText(code); setCopied("code"); } catch { setCopied(null); }
+  };
+  const copyLink = async () => {
+    if (!verificationUri) return;
+    try { await navigator.clipboard.writeText(verificationUri); setCopied("link"); } catch { setCopied(null); }
+  };
+  const handleOpenAgain = async () => {
+    setReopenFailed(false);
+    const ok = await flow.openAgain();
+    if (!ok) setReopenFailed(true);
   };
   return <div className="signin-card" data-signin="device">
     <p className="signin-title" role="status" aria-live="polite"><LoaderCircleIcon className="signin-spinner animate-spin" aria-hidden="true" />{t("wizard.deviceCodeTitle", { provider: providerKeyName(provider, provider) })}</p>
     {/* An output is a status: its label, spelled character by character, is announced. */}
     <output className="signin-device-code gg-num" aria-label={code.split("").join(" ")}>{code}</output>
     <div className="signin-actions">
-      <Button type="button" variant="outline" data-copy-code onClick={() => void copy()}>{t("wizard.copyCode")}</Button>
-      <Button type="button" variant="ghost" onClick={() => void flow.openAgain().catch(() => {})}>{t("wizard.openPageAgain")}</Button>
+      <Button type="button" variant="outline" data-copy-code onClick={() => void copyCode()}>{t("wizard.copyCode")}</Button>
+      {(!opened || reopenFailed) && verificationUri ? <Button type="button" variant="outline" data-copy-link onClick={() => void copyLink()}>{t("wizard.copyLink")}</Button> : null}
+      <Button type="button" variant="ghost" onClick={() => void handleOpenAgain()}>{t("wizard.openPageAgain")}</Button>
       <Button type="button" variant="ghost" data-signin-cancel onClick={() => void flow.cancel()}>{t("wizard.cancel")}</Button>
     </div>
-    <span className="sr-only" aria-live="polite">{copied ? t("wizard.codeCopied") : ""}</span>
+    {reopenFailed ? <p className="signin-paste-error" role="alert">{t(verificationUri ? "wizard.openBrowserFailed" : "wizard.connectError")}</p> : null}
+    <span className="sr-only" aria-live="polite">{copied === "code" ? t("wizard.codeCopied") : copied === "link" ? t("wizard.linkCopied") : ""}</span>
   </div>;
 }
 

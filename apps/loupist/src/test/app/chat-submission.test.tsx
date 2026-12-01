@@ -77,7 +77,7 @@ describe("Chat submission ownership", () => {
     await chooseLoupist(user, "Contrarian Value");
     await chooseLoupist(user, "Quality Compounder");
     await user.click(screen.getByRole("button", {name:"How should we read the margin decline?"}));
-    await send(user, "Second queued request", "Send next");
+    await send(user, "Second queued request", "Queue");
     const queue = screen.getByLabelText("Pending chat instructions");
     expect(within(queue).getByText("First pending request")).toBeVisible();
     expect(within(queue).getByText("Second queued request")).toBeVisible();
@@ -144,7 +144,7 @@ describe("Chat submission ownership", () => {
     await user.upload(screen.getByLabelText("Upload files"), new File(["follow-up"], "follow-up.txt", { type: "text/plain" }));
     await screen.findByRole("button", { name: "Remove follow-up.txt" });
     await screen.findByRole("button", { name: "Remove follow-up.txt" });
-    await send(user, "Read this next", "Send next");
+    await send(user, "Read this next", "Queue");
     await act(async () => running.open());
     await waitFor(() => expect(chatSend).toHaveBeenCalledTimes(2), { timeout: 30_000 });
     expect(chatSend.mock.calls[1][0]).toMatchObject({ prompt: "Read this next", attachments: [{ filename: "follow-up.txt", data_base64: btoa("follow-up") }] });
@@ -162,7 +162,7 @@ describe("Chat submission ownership", () => {
     await openApp(bridge);
     await send(user, "A initial");
     await waitFor(() => expect(chatSend).toHaveBeenCalledOnce());
-    await send(user, "A follow-up", "Send next");
+    await send(user, "A follow-up", "Queue");
     await user.click(newChatButton());
     await send(user, "B initial");
     await waitFor(() => expect(chatSend).toHaveBeenCalledTimes(2));
@@ -188,8 +188,8 @@ describe("Chat submission ownership", () => {
       await send(user, "Long analysis");
       await screen.findByRole("button", { name: "Stop response" });
       await user.type(composer(), "Guidance for original Chat");
-      await user.click(screen.getByRole("button", { name: "Guide this response" }));
-      await user.click(screen.getByRole("button", { name: "Guide this response" }));
+      await user.click(screen.getByRole("button", { name: "Steer" }));
+      await user.click(screen.getByRole("button", { name: "Steer" }));
       expect(steer).toHaveBeenCalledOnce();
       await user.click(newChatButton());
       await user.type(composer(), "Another Chat's unsent draft");

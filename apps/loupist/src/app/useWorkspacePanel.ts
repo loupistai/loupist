@@ -16,6 +16,10 @@ import {
   badgeWorkspaceTab,
   EVIDENCE_TAB_ID,
   WORK_TAB_ID,
+  workFileTab,
+  workNoteTab,
+  workSelectionKey,
+  workSelectionOf,
   workTab,
   emptyEvidenceTab,
   evidenceEntry,
@@ -57,7 +61,11 @@ export function sessionHasWorkspaceSubject(session: ChatWorkspaceSession | undef
   if (!session) return false;
   return session.tabs.some((tab) => {
     if (tab.kind === "evidence") return tab.entries.some((entry) => entry.kind === "evidence" || entry.kind === "knowledge");
-    return tab.kind === "work" && tab.artifact?.kind === "chart";
+    if (tab.kind !== "work") return false;
+    const selection = workSelectionOf(tab);
+    if (selection.kind === "file" || selection.kind === "working_note") return true;
+    if (selection.kind === "artifact") return selection.artifact.kind === "chart" || selection.pinned;
+    return tab.artifact?.kind === "chart";
   });
 }
 
@@ -279,9 +287,18 @@ export function useWorkspacePanel(bridge: LoupistBridge) {
       // The overlay sheet would take keyboard focus, so it never opens by itself.
       const canOpen = layoutRef.current.open && onScreen && !session?.dismissed && !window.matchMedia(workspaceOverlayMedia).matches;
       const open = layoutRef.current.open;
-      const reading = open && onScreen && Date.now() - lastInteraction.current < 10_000 && session?.active_tab_id !== artifactTab.id;
+      const existingWork = workTab(session);
+      const sameWorkSelection = session?.active_tab_id === artifactTab.id
+        && workSelectionKey(existingWork) === workSelectionKey(artifactTab);
+      const readingOtherWork = session?.active_tab_id === WORK_TAB_ID
+        && workSelectionOf(existingWork).kind !== "list"
+        && !sameWorkSelection;
+      const reading = open && onScreen && (
+        readingOtherWork
+        || (Date.now() - lastInteraction.current < 10_000 && !sameWorkSelection)
+      );
       if (!canOpen || reading) {
-        updateSession(key, (current) => badgeWorkspaceTab(current, artifactTab));
+        updateSession(key, (current) => badgeWorkspaceTab(current, artifactTab, Boolean(open && onScreen && readingOtherWork)));
         return;
       }
       updateSession(key, (current) => activateWorkspaceTab(current, artifactTab));
@@ -308,10 +325,35 @@ export function useWorkspacePanel(bridge: LoupistBridge) {
 
   /** Opens a chart or document in the Work tab; it may come from another chat of the Loupist. */
   const openArtifact = useCallback(
-    (loupistId: string, threadId: string, artifact: ChatArtifactRef, artifactThreadId = threadId) =>
-      openTab(loupistId, threadId, workWorkspaceTab(artifact, artifactThreadId)),
+    (loupistId: string, threadId: string, artifact: ChatArtifactRef, artifactThreadId = threadId, pinned = false) =>
+      openTab(loupistId, threadId, workWorkspaceTab(artifact, artifactThreadId, pinned)),
     [openTab],
   );
+
+  /** Opens a workspace file preview inside the unified Work tab (zero net tab increase). */
+  const openWorkFile = useCallback(
+    (loupistId: string, threadId: string, path: string, originMessageId?: string) =>
+      openTab(loupistId, threadId, workFileTab(path, originMessageId)),
+    [openTab],
+  );
+
+  /** Opens the conversation's Working Note inside the unified Work tab. */
+  const openWorkingNote = useCallback(
+    (loupistId: string, threadId: string, recordId?: string, originMessageId?: string) =>
+      openTab(loupistId, threadId, workNoteTab(recordId, originMessageId)),
+    [openTab],
+  );
+
+  /** Opens the Sources tab list focused on a specific answer's source group. */
+  const openSourcesForMessage = useCallback((loupistId: string, threadId: string, messageId: string) => {
+    const key = chatSessionKey(loupistId, threadId);
+    updateSession(key, (session) => {
+      const existing = evidenceWorkspaceTab(session) ?? emptyEvidenceTab();
+      const next = { ...existing, list: true as const, focusMessageId: messageId, focusNonce: (existing.focusNonce ?? 0) + 1 };
+      return activateWorkspaceTab(session, next);
+    });
+    show(key);
+  }, [show, updateSession]);
 
   /** Saved Memory (Sources, Lens, notes) opens in the chat's one Evidence reader. */
   const openMemory = useCallback(
@@ -320,8 +362,8 @@ export function useWorkspacePanel(bridge: LoupistBridge) {
     [openEvidenceEntry],
   );
 
-  const openFiles = useCallback((loupistId: string, threadId: string, filePath?: string) => {
-    openTab(loupistId, threadId, filesWorkspaceTab(filePath));
+  const openFiles = useCallback((loupistId: string, threadId: string, target?: string | import("../chat/workspace").FilesOpenTarget) => {
+    openTab(loupistId, threadId, filesWorkspaceTab(target));
   }, [openTab]);
   const openBrowser = useCallback(
     (loupistId: string, threadId: string, url = "") => {
@@ -575,6 +617,9 @@ export function useWorkspacePanel(bridge: LoupistBridge) {
     publishArtifact,
     revealMap,
     openArtifact,
+    openWorkFile,
+    openWorkingNote,
+    openSourcesForMessage,
     openFiles,
     openMemory,
     openEvidence,

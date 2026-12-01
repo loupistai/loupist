@@ -1,5 +1,6 @@
+import { useState } from "react";
 import i18n from "@/i18n";
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { renderHook } from "@testing-library/react";
 import { MockLoupistBridge } from "../../bridge/mockBridge";
@@ -306,4 +307,175 @@ it("groups the home thread as Bot when searching by Loupist name", async () => {
   expect(screen.queryByRole("group", { name: "Research sessions" })).toBeNull();
   await user.keyboard("{Enter}");
   expect(openThread).toHaveBeenCalledWith(loupist.id, home.id);
+});
+
+it("ignores IME composition and WebKit keyCode 229 on Arrow/Enter until ordinary Enter (P1-09)", async () => {
+  const handlers = renderPalette();
+  const input = screen.getByRole("combobox", { name: "Search" });
+  fireEvent.compositionStart(input);
+  fireEvent.keyDown(input, { key: "ArrowDown", isComposing: true });
+  fireEvent.keyDown(input, { key: "Enter", isComposing: true });
+  expect(handlers.onOpenThread).not.toHaveBeenCalled();
+  expect(handlers.onOpenChange).not.toHaveBeenCalled();
+  fireEvent.compositionEnd(input);
+
+  // WebKit can deliver keyCode 229 even with isComposing false.
+  fireEvent.keyDown(input, { key: "Enter", keyCode: 229 });
+  expect(handlers.onOpenThread).not.toHaveBeenCalled();
+  expect(handlers.onOpenChange).not.toHaveBeenCalled();
+
+  // Subsequent ordinary Enter activates the first highlighted row once.
+  fireEvent.keyDown(input, { key: "Enter" });
+  expect(handlers.onOpenThread).toHaveBeenCalledExactlyOnceWith(loupist.id, "t1");
+  expect(handlers.onOpenChange).toHaveBeenCalledExactlyOnceWith(false);
+});
+
+it("reconciles each group independently and drops archived records even when Map takes over 2 seconds (P2-08)", async () => {
+  const bridge = new MockLoupistBridge({ delay_ms: 0 });
+  const baseMap = await bridge.knowledgeMap({ loupistId: loupist.id, maxNodes: 1000 });
+  const staleEntity: KnowledgeMapNode = { id: "e-old", label: "Hanul Old", kind: "entity", entityKind: "Organization", degree: 1, watched: false };
+  const freshEntity: KnowledgeMapNode = { id: "e-new", label: "Hanul Fresh", kind: "entity", entityKind: "Organization", degree: 1, watched: false };
+
+  let resolveSlowMap: ((value: typeof baseMap) => void) | undefined;
+  let mapCall = 0;
+  vi.spyOn(bridge, "knowledgeMap").mockImplementation(async () => {
+    mapCall += 1;
+    if (mapCall === 1) return { ...baseMap, nodes: [staleEntity] };
+    return new Promise((resolve) => { resolveSlowMap = resolve; });
+  });
+  let principleCall = 0;
+  vi.spyOn(bridge, "principleList").mockImplementation(async () => {
+    principleCall += 1;
+    return principleCall === 1
+      ? [{ recordId: "p-1", statement: "Hanul archived rule", archived: false } as Principle]
+      : [{ recordId: "p-1", statement: "Hanul archived rule", archived: true } as Principle];
+  });
+  vi.spyOn(bridge, "inboxList").mockResolvedValue({ nextCursor: null, items: [] });
+
+  const handlers = { onOpenAttention: vi.fn(), onOpenThread: vi.fn(), onOpenMapNode: vi.fn(), onOpenPrinciple: vi.fn(), onOpenBriefing: vi.fn(), onOpenChange: vi.fn() };
+  const view = render(<CommandPalette open bridge={bridge} loupists={[loupist]} selectedLoupistId={loupist.id}
+    threadsByLoupist={{}} attention={[]} actions={[]} {...handlers} />);
+
+  // Warm the palette index on first opening.
+  fireEvent.change(screen.getByRole("combobox", { name: "Search" }), { target: { value: "hanul" } });
+  await waitFor(() => expect(screen.getByRole("option", { name: /Hanul Old/ })).toBeVisible());
+  expect(screen.getByRole("option", { name: /Hanul archived rule/ })).toBeVisible();
+
+  // Close and reopen: principle is now archived (resolves immediately), while Map is delayed past 2s.
+  view.rerender(<CommandPalette open={false} bridge={bridge} loupists={[loupist]} selectedLoupistId={loupist.id}
+    threadsByLoupist={{}} attention={[]} actions={[]} {...handlers} />);
+  view.rerender(<CommandPalette open bridge={bridge} loupists={[loupist]} selectedLoupistId={loupist.id}
+    threadsByLoupist={{}} attention={[]} actions={[]} {...handlers} />);
+
+  fireEvent.change(screen.getByRole("combobox", { name: "Search" }), { target: { value: "hanul" } });
+  // Principles reconciled independently without waiting for Map.
+  await waitFor(() => expect(screen.queryByRole("option", { name: /Hanul archived rule/ })).toBeNull());
+
+  // Even after a slow Map resolution, the open palette accepts the fresh map and drops stale records.
+  resolveSlowMap?.({ ...baseMap, nodes: [{ ...staleEntity, archived: true }, freshEntity] });
+  await waitFor(() => expect(screen.getByRole("option", { name: /Hanul Fresh/ })).toBeVisible());
+  expect(screen.queryByRole("option", { name: /Hanul Old/ })).toBeNull();
+});
+
+it("scopes focusGroup='chats' to all eligible research sessions of the selected owner", () => {
+  const other = MOCK_LOUPISTS[1]!;
+  const openThread = vi.fn();
+  const threads = Array.from({ length: 7 }, (_, i) =>
+    thread(`s-${i + 1}`, `Session ${i + 1}`, `2026-10-${String(20 + i).padStart(2, "0")}T00:00:00Z`),
+  );
+  const home: ChatThread = { ...thread("home", "Bot", "2026-10-30T00:00:00Z"), home: true };
+  const hidden: ChatThread = { ...thread("bg", "Scheduled run", "2026-10-30T00:00:00Z"), hide_from_recent: true };
+  const foreign: ChatThread = { ...thread("other-1", "Other Loupist Session", "2026-10-30T00:00:00Z"), loupist_id: other.id };
+  render(<CommandPalette open focusGroup="chats" bridge={new MockLoupistBridge({ delay_ms: 0 })}
+    loupists={[loupist, other]} selectedLoupistId={loupist.id}
+    threadsByLoupist={{ [loupist.id]: [home, hidden, ...threads], [other.id]: [foreign] }}
+    attention={[{ kind: "unreadResults", loupistId: loupist.id, loupistName: loupist.name, title: "", count: 2, atMs: 1 }]}
+    actions={[{ id: "settings", label: "Settings", run: vi.fn() }]}
+    onOpenAttention={vi.fn()} onOpenThread={openThread} onOpenMapNode={vi.fn()} onOpenPrinciple={vi.fn()} onOpenBriefing={vi.fn()} onOpenChange={vi.fn()} />);
+
+  const group = screen.getByRole("group", { name: "Research sessions" });
+  const options = within(group).getAllByRole("option");
+  expect(options).toHaveLength(7);
+  expect(options.map((item) => item.querySelector(".command-palette-label")?.textContent)).toEqual([
+    "Session 7", "Session 6", "Session 5", "Session 4", "Session 3", "Session 2", "Session 1",
+  ]);
+  expect(screen.queryByRole("group", { name: "Needs attention" })).toBeNull();
+  expect(screen.queryByRole("group", { name: "Actions" })).toBeNull();
+  expect(screen.queryByText("Other Loupist Session")).toBeNull();
+  fireEvent.click(options[6]!);
+  expect(openThread).toHaveBeenCalledExactlyOnceWith(loupist.id, "s-1");
+});
+
+it("never shows owner A's cached followed assets under owner B when B's read is delayed or rejected (Finding 2)", async () => {
+  const ownerA = MOCK_LOUPISTS[0]!;
+  const ownerB = MOCK_LOUPISTS[1]!;
+  const bridge = new MockLoupistBridge({ delay_ms: 0 });
+  const assetA = bridge.assets.installAsset({ name: "Owner A Corp", ticker: "OAC", exchange: "NASDAQ" });
+  let resolveB: ((rows: typeof assetA[]) => void) | undefined;
+  let rejectB = false;
+  vi.spyOn(bridge, "assetsList").mockImplementation(async ({ loupistId }) => {
+    if (loupistId === ownerA.id) return [assetA];
+    if (rejectB) throw new Error("owner B asset list unavailable");
+    return new Promise((resolve) => { resolveB = resolve; });
+  });
+  vi.spyOn(bridge, "knowledgeMap").mockResolvedValue({ nodes: [], edges: [], unmatchedWatchlist: [], counts: {} as never, worldRevisionId: null, generatedAtMs: 0 });
+  vi.spyOn(bridge, "principleList").mockResolvedValue([]);
+  vi.spyOn(bridge, "inboxList").mockResolvedValue({ nextCursor: null, items: [] });
+
+  const openAsset = vi.fn();
+  const handlers = { onOpenAttention: vi.fn(), onOpenThread: vi.fn(), onOpenMapNode: vi.fn(), onOpenPrinciple: vi.fn(), onOpenBriefing: vi.fn(), onOpenChange: vi.fn() };
+  const renderPalette = (open: boolean, selectedId: string) => (
+    <AssetPageOpenerProvider value={openAsset}>
+      <CommandPalette open={open} bridge={bridge} loupists={[ownerA, ownerB]} selectedLoupistId={selectedId}
+        threadsByLoupist={{}} attention={[]} actions={[]} {...handlers} />
+    </AssetPageOpenerProvider>
+  );
+
+  // Warm A's followed cache.
+  const view = render(renderPalette(true, ownerA.id));
+  fireEvent.change(screen.getByRole("combobox", { name: "Search" }), { target: { value: "owner a" } });
+  await waitFor(() => expect(screen.getByRole("option", { name: /Owner A Corp/ })).toBeVisible());
+
+  // Switch to B while B's read is pending: A's asset must NOT appear under B.
+  view.rerender(renderPalette(false, ownerB.id));
+  view.rerender(renderPalette(true, ownerB.id));
+  fireEvent.change(screen.getByRole("combobox", { name: "Search" }), { target: { value: "owner a" } });
+  expect(screen.queryByRole("option", { name: /Owner A Corp/ })).toBeNull();
+  expect(openAsset).not.toHaveBeenCalled();
+
+  // Resolve B with empty list, then reopen with B rejecting: still never shows A's asset.
+  await act(async () => { resolveB?.([]); });
+  expect(screen.queryByRole("option", { name: /Owner A Corp/ })).toBeNull();
+  rejectB = true;
+  view.rerender(renderPalette(false, ownerB.id));
+  view.rerender(renderPalette(true, ownerB.id));
+  fireEvent.change(screen.getByRole("combobox", { name: "Search" }), { target: { value: "owner a" } });
+  await act(async () => {});
+  expect(screen.queryByRole("option", { name: /Owner A Corp/ })).toBeNull();
+});
+
+it("restores focus to the All sessions invoker button when dismissed with Escape (Finding 9)", async () => {
+  const user = userEvent.setup();
+  const bridge = new MockLoupistBridge({ delay_ms: 0 });
+  function Harness() {
+    const [open, setOpen] = useState(false);
+    return (
+      <>
+        <button type="button" data-testid="sidebar-all-sessions" onClick={() => setOpen(true)}>All sessions (7)</button>
+        <CommandPalette open={open} focusGroup="chats" onOpenChange={setOpen} bridge={bridge}
+          loupists={[loupist]} selectedLoupistId={loupist.id}
+          threadsByLoupist={{ [loupist.id]: [thread("s-1", "Margin review", "2026-10-20T00:00:00Z")] }}
+          attention={[]} actions={[]}
+          onOpenAttention={vi.fn()} onOpenThread={vi.fn()} onOpenMapNode={vi.fn()} onOpenPrinciple={vi.fn()} onOpenBriefing={vi.fn()} />
+      </>
+    );
+  }
+  render(<Harness />);
+  const trigger = screen.getByTestId("sidebar-all-sessions");
+  trigger.focus();
+  await user.click(trigger);
+  expect(await screen.findByRole("combobox", { name: "Search" })).toBeVisible();
+  await user.keyboard("{Escape}");
+  await waitFor(() => expect(screen.queryByRole("combobox", { name: "Search" })).toBeNull());
+  await waitFor(() => expect(trigger).toHaveFocus());
 });

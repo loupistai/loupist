@@ -1372,7 +1372,30 @@ export async function learningReviewList(state: MockBridgeState, request: import
   ensure(state, request.loupistId);
   const limit = request.limit ?? 50;
   if (!Number.isInteger(limit) || limit < 1 || limit > 200) throw new Error("learning review limit must be 1–200");
-  return [];
+  const rows = state.learningReviews?.[request.loupistId] ?? [];
+  return [...rows]
+    .sort((a, b) => b.createdAtMs - a.createdAtMs)
+    .slice(0, limit)
+    .map(({ finishedAtMs: _finished, ...review }) => clone(review));
+}
+export async function knowledgeLearningPublication(
+  state: MockBridgeState,
+  request: import("../../contracts/generated").LearningPublicationRequest,
+): Promise<import("../../contracts/generated").LearningPublication | null> {
+  ensure(state, request.loupistId);
+  const rows = state.learningReviews?.[request.loupistId] ?? [];
+  // Filter by recordId before any list limit and order by completion time (`finishedAtMs`), matching Rust.
+  const latest = rows
+    .filter(item => item.lensRecordId === request.recordId && (item.status === "created" || item.status === "refined"))
+    .sort((a, b) => (b.finishedAtMs ?? b.createdAtMs) - (a.finishedAtMs ?? a.createdAtMs))[0];
+  if (!latest) return null;
+  return {
+    reviewId: latest.reviewId,
+    recordId: request.recordId,
+    finishedAtMs: latest.finishedAtMs ?? latest.createdAtMs,
+    rationale: latest.rationale ?? "",
+    evidenceCount: latest.evidenceCount,
+  };
 }
 export async function memoryLearningSettingsGet(state: MockBridgeState, request: { loupistId: string }) {
   return { learnMethods: ensure(state, request.loupistId).learnMethods ?? true };

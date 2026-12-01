@@ -20,31 +20,47 @@ fn ensure_table(connection: &Connection) -> StoreResult<()> {
 }
 
 fn snapshot_for_commit(chat: &ChatSession, commit: &ArtifactCommit) -> ChatArtifactSnapshot {
-    let evidence_refs = match &commit.revision.payload {
-        ChatArtifactPayload::Grid { grid, .. } => {
-            let cited = grid.evidence_ids();
-            chat.messages
-                .iter()
-                .chain(chat.versions.iter().flat_map(|version| &version.messages))
-                .find(|message| message.id == commit.revision.source_message_id)
-                .map(|message| {
-                    message
-                        .evidence_refs
-                        .iter()
-                        .filter(|evidence| cited.contains(&evidence.id))
-                        .cloned()
-                        .collect()
-                })
-                .unwrap_or_default()
-        }
-        _ => Vec::new(),
-    };
     ChatArtifactSnapshot {
         artifact: commit.artifact.clone(),
         revision: commit.revision.clone(),
         chart_dataset: commit.datasets.first().cloned(),
-        evidence_refs,
+        evidence_refs: snapshot_evidence(chat, &commit.revision),
         restored_from_revision_id: None,
+    }
+}
+
+fn snapshot_evidence(
+    chat: &ChatSession,
+    revision: &ChatArtifactRevision,
+) -> Vec<crate::domain::ChatEvidenceRef> {
+    let cited = match &revision.payload {
+        ChatArtifactPayload::Grid { grid, .. } => grid.evidence_ids(),
+        ChatArtifactPayload::Markdown { markdown, .. } => {
+            crate::commands::markdown_evidence_ids(markdown)
+        }
+        ChatArtifactPayload::Chart { .. } => return Vec::new(),
+    };
+    if cited.is_empty() {
+        return Vec::new();
+    }
+    chat.messages
+        .iter()
+        .chain(chat.versions.iter().flat_map(|version| &version.messages))
+        .find(|message| message.id == revision.source_message_id)
+        .into_iter()
+        .flat_map(|message| &message.evidence_refs)
+        .filter(|evidence| cited.contains(&evidence.id))
+        .cloned()
+        .collect()
+}
+
+impl ChatArtifactSnapshot {
+    pub(crate) fn hydrate_markdown_evidence(&mut self, chat: &ChatSession) {
+        if self.evidence_refs.is_empty()
+            && matches!(self.revision.payload, ChatArtifactPayload::Markdown { .. })
+        {
+            self.evidence_refs = snapshot_evidence(chat, &self.revision);
+        }
     }
 }
 
@@ -241,6 +257,7 @@ impl SqliteStore {
         let mut snapshot = read_snapshot(&transaction, id, revision_id)?.ok_or(
             StoreError::Conflict("artifact revision is no longer available"),
         )?;
+        snapshot.hydrate_markdown_evidence(chat);
         let revision = current
             .current_revision
             .checked_add(1)

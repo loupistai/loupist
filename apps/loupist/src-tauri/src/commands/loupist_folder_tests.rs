@@ -359,6 +359,7 @@ async fn remount_recovers_knowledge_twelve_before_the_regular_folder_upgrade() {
     let (temp, root, mut current, recorded) = remounted_root_fixture().await;
     let path = folder_database(&root);
     let db = rusqlite::Connection::open(&path).unwrap();
+    crate::store::upgrade::drop_world_tables_for_test(&db);
     db.execute_batch(
         "DROP TABLE knowledge_world_reading_facts;
          ALTER TABLE knowledge_world_episodes DROP COLUMN projection_at_ms;
@@ -1737,7 +1738,9 @@ async fn knowledge_twelve_folder_is_admitted_read_only_and_preserved_in_upgrade_
     let loupist = create_folder_loupist(&state, &root).await.unwrap();
     delete_loupist_inner(&state, &loupist.id).await.unwrap();
     let path = folder_database(&root);
-    rusqlite::Connection::open(&path).unwrap().execute_batch(
+    let old_db = rusqlite::Connection::open(&path).unwrap();
+    crate::store::upgrade::drop_world_tables_for_test(&old_db);
+    old_db.execute_batch(
         "DROP TABLE knowledge_world_reading_facts;
          ALTER TABLE knowledge_world_episodes DROP COLUMN projection_at_ms;
          UPDATE knowledge_schema SET version=12;
@@ -1748,6 +1751,7 @@ async fn knowledge_twelve_folder_is_admitted_read_only_and_preserved_in_upgrade_
          SELECT 'old-'||n,id,'world','job-'||n,'seal-'||n,'source','revision','span','{}',1,n
          FROM loupist_profiles CROSS JOIN history"
     ).unwrap();
+    drop(old_db);
     let bytes = fs::read(&path).unwrap();
     let workspace =
         crate::fs::loupist_root::BoundLoupistRoot::open_unbound(root.canonicalize().unwrap())
