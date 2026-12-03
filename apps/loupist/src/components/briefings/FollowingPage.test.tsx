@@ -720,6 +720,7 @@ describe("in the app", () => {
 
   it("does not show the collapsed header running dot when an asset layer covers a running Chat (Line-32 note)", async () => {
     const bridge = new MockLoupistBridge({ delay_ms: 0 });
+    const [owner] = await bridge.loupistList();
     const releaseStream = bridge.pauseChatStreams();
     const asset = bridge.assets.installAsset(NVIDIA);
     const user = userEvent.setup();
@@ -744,6 +745,11 @@ describe("in the app", () => {
       expect(asset.assetId).toBeTruthy();
     } finally {
       releaseStream();
+      // The Bot keeps running behind the asset. Let it finish before jsdom is torn down.
+      await waitFor(async () => {
+        const items = await bridge.botInboxSnapshot({ loupist_id: owner!.id });
+        expect(items[0]?.state).toBe("completed");
+      });
     }
   });
 });
