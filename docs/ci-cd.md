@@ -157,7 +157,9 @@ Rust runs `lint` (formatting and both Clippy builds), all-target tests and
 `eval` (headless eval contracts and Python sandbox tests) in parallel. On macOS,
 `tests-heavy` runs the knowledge as-of and save-order oracle suites.
 `tests-complement` runs the remaining targets, including the credential integration
-test. Each shard compiles locally and retains its own receipt. CI compares actual
+test. Each macOS shard has up to 80 minutes to compile locally and 60 minutes
+to run its tests, with a 150-minute job limit for setup and execution. Each
+retains its own receipt. CI compares actual
 libtest lists by target and exact name, including ignored registrations, to check
 nonempty, disjoint and exhaustive coverage after the sandbox exclusion. The eval leg first compiles the test binary with
 `cargo test --no-run`. Compilation and the headless suite each get a separate

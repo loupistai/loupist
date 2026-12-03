@@ -350,8 +350,8 @@ jobs:
   verify-rust-macos:
     needs: changes
     if: needs.changes.outputs.rust == 'true'
-    # Each test shard compiles locally and has separate build and execution deadlines.
-    timeout-minutes: ${{ case(matrix.partition != '', 90, 60) }}
+    # Allow a cold 80-minute build, then the existing 60-minute test deadline and setup.
+    timeout-minutes: ${{ case(matrix.partition != '', 150, 60) }}
     name: Rust ${{ matrix.leg }} (macOS)
     strategy:
       fail-fast: false
@@ -419,7 +419,7 @@ jobs:
 
       - name: Build all Rust test targets
         if: matrix.partition != ''
-        run: sh apps/loupist/scripts/check.sh rust --only embed-assets-verify,tests-build --timeout 3600
+        run: sh apps/loupist/scripts/check.sh rust --only embed-assets-verify,tests-build --timeout 4800
 
       - name: Verify desktop Rust
         run: |

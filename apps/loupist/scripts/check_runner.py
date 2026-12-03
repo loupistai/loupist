@@ -474,6 +474,7 @@ def execute(item, directory, timeout, cancelled, lock_fds=()):
         "log": f"{item['scope']}-{item['name']}.log",
     }
     process = None
+    status = None
     with (
         (directory / result["log"]).open("wb") as log,
         # A short /tmp path leaves room for UNIX socket names created by tests.
@@ -507,7 +508,6 @@ def execute(item, directory, timeout, cancelled, lock_fds=()):
                 start_new_session=True,
                 pass_fds=lock_fds,
             )
-            status = None
             while status is None and process.poll() is None:
                 if cancelled.wait(0.1):
                     status = "cancelled"
@@ -519,8 +519,8 @@ def execute(item, directory, timeout, cancelled, lock_fds=()):
             result["status"] = status or (
                 "passed" if process.returncode == 0 else "failed"
             )
-        except OSError as error:
-            result.update(status="failed", exit_code=None, error=str(error))
+        except (OSError, subprocess.SubprocessError) as error:
+            result.update(status=status or "failed", exit_code=None, error=str(error))
             log.write(str(error).encode())
         finally:
             if process is not None:
@@ -529,7 +529,7 @@ def execute(item, directory, timeout, cancelled, lock_fds=()):
                 except (OSError, subprocess.SubprocessError) as error:
                     # A cleanup failure cannot erase the command's own outcome.
                     result["command_status"] = result.get("status")
-                    result.update(status="failed", cleanup_error=str(error))
+                    result.update(status=status or "failed", cleanup_error=str(error))
                     log.write(traceback.format_exc().encode())
     result.update(
         duration_seconds=round(time.monotonic() - started, 3), finished_at=time.time()

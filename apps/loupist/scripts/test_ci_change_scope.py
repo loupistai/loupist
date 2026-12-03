@@ -551,10 +551,11 @@ class ChangeScopeTests(unittest.TestCase):
                 block = self.job_block(workflow, job)
                 legs = re.findall(r"\n            steps: (\S+)\n", block)
                 names = [name for leg in legs for name in leg.split(",")]
-                build = re.search(r"--only ([\w,-]+) --timeout 3600", block)
+                build = re.search(r"--only ([\w,-]+) --timeout (\d+)", block)
                 self.assertIsNotNone(build)
                 names += build.group(1).split(",")
                 if job == "verify-rust-macos":
+                    self.assertEqual(build.group(2), "4800")
                     self.assertEqual(names.count("tests"), 2)
                     names.remove("tests")
                     names.remove("tests-catalog")
@@ -566,6 +567,7 @@ class ChangeScopeTests(unittest.TestCase):
                         ["heavy", "complement"],
                     )
                 else:
+                    self.assertEqual(build.group(2), "3600")
                     self.assertEqual(len(legs), 3)
                     self.assertNotIn("--rust-test-partition", block)
                 self.assertEqual(sorted(names), sorted(planned))
