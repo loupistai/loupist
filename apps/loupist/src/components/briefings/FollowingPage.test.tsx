@@ -1,7 +1,8 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import i18n from "@/i18n";
-import { MockLoupistBridge } from "../../bridge/mockBridge";
+import type { MockLoupistBridge } from "../../bridge/mockBridge";
+import { createOwnedMockChatBridge } from "../../test/mockChatFixture";
 import type { LoupistSummary, ScheduledTaskListItem } from "../../types";
 import { AssetPageOpenerProvider, type OpenAssetPage } from "../assets/assetOpener";
 import { App } from "../../App";
@@ -10,7 +11,7 @@ import { FollowingPage, type FollowingPageProps } from "./FollowingPage";
 type Setup = (bridge: MockLoupistBridge, loupist: LoupistSummary) => Promise<unknown> | void;
 
 async function fixture(setup?: Setup, props: Partial<FollowingPageProps> = {}) {
-  const bridge = new MockLoupistBridge({ delay_ms: 0 });
+  const bridge = createOwnedMockChatBridge();
   const [loupist] = await bridge.loupistList() as LoupistSummary[];
   await setup?.(bridge, loupist!);
   const lookup = vi.spyOn(bridge, "assetLookup");
@@ -668,7 +669,7 @@ it("reads the list again when the host says assets changed", async () => {
 
 describe("in the app", () => {
   it("opens from Bot's Add assets to follow card with the field focused, and Ask Bot drafts into the composer", async () => {
-    const bridge = new MockLoupistBridge({ delay_ms: 0 });
+    const bridge = createOwnedMockChatBridge();
     const user = userEvent.setup();
     render(<App bridge={bridge} />);
     const card = await waitFor(() => {
@@ -686,7 +687,7 @@ describe("in the app", () => {
   });
 
   it("restores focus to the invoking Following row when returning via Asset Back (including unavailable assets) (Finding 9)", async () => {
-    const bridge = new MockLoupistBridge({ delay_ms: 0 });
+    const bridge = createOwnedMockChatBridge();
     const asset = bridge.assets.installAsset(NVIDIA);
     const user = userEvent.setup();
     render(<App bridge={bridge} />);
@@ -719,37 +720,35 @@ describe("in the app", () => {
   });
 
   it("does not show the collapsed header running dot when an asset layer covers a running Chat (Line-32 note)", async () => {
-    const bridge = new MockLoupistBridge({ delay_ms: 0 });
+    const bridge = createOwnedMockChatBridge();
     const [owner] = await bridge.loupistList();
     const releaseStream = bridge.pauseChatStreams();
     const asset = bridge.assets.installAsset(NVIDIA);
     const user = userEvent.setup();
-    try {
-      render(<App bridge={bridge} />);
-      const composer = await screen.findByRole("textbox", { name: "Message Loupist" });
-      // Collapse the sidebar so the header displays the collapsed-mode running status dot.
-      fireEvent.keyDown(window, { key: "b", metaKey: true });
-      await user.type(composer, "Check margins{Enter}");
-      const banner = screen.getByRole("banner");
-      await waitFor(() => expect(banner.querySelector(".app-header-status-dot")).toHaveAttribute("data-state", "active"));
+    render(<App bridge={bridge} />);
+    const composer = await screen.findByRole("textbox", { name: "Message Loupist" });
+    // Collapse the sidebar so the header displays the collapsed-mode running status dot.
+    fireEvent.keyDown(window, { key: "b", metaKey: true });
+    await user.type(composer, "Check margins{Enter}");
+    const banner = screen.getByRole("banner");
+    await waitFor(() => expect(banner.querySelector(".app-header-status-dot")).toHaveAttribute("data-state", "active"));
 
-      // Open the Asset page over Chat via CommandPalette while Chat is still running.
-      fireEvent.keyDown(window, { key: "k", metaKey: true });
-      const search = await screen.findByRole("combobox", { name: "Search" });
-      await user.type(search, "NVIDIA");
-      await user.click(await screen.findByRole("option", { name: /NVIDIA CORP/u }));
-      await screen.findByRole("heading", { level: 1, name: "NVIDIA CORP" });
+    // Open the Asset page over Chat via CommandPalette while Chat is still running.
+    fireEvent.keyDown(window, { key: "k", metaKey: true });
+    const search = await screen.findByRole("combobox", { name: "Search" });
+    await user.type(search, "NVIDIA");
+    await user.click(await screen.findByRole("option", { name: /NVIDIA CORP/u }));
+    await screen.findByRole("heading", { level: 1, name: "NVIDIA CORP" });
 
-      // Asset layer covers Chat: collapsed dot must NOT appear beside the asset title.
-      await waitFor(() => expect(banner.querySelector(".app-header-status-dot")).toBeNull());
-      expect(asset.assetId).toBeTruthy();
-    } finally {
-      releaseStream();
-      // The Bot keeps running behind the asset. Let it finish before jsdom is torn down.
-      await waitFor(async () => {
-        const items = await bridge.botInboxSnapshot({ loupist_id: owner!.id });
-        expect(items[0]?.state).toBe("completed");
-      });
-    }
+    // Asset layer covers Chat: collapsed dot must NOT appear beside the asset title.
+    await waitFor(() => expect(banner.querySelector(".app-header-status-dot")).toBeNull());
+    expect(asset.assetId).toBeTruthy();
+
+    releaseStream();
+    // The Bot keeps running behind the asset. Let it finish before jsdom is torn down.
+    await waitFor(async () => {
+      const items = await bridge.botInboxSnapshot({ loupist_id: owner!.id });
+      expect(items[0]?.state).toBe("completed");
+    });
   });
 });

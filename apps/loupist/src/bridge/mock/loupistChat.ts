@@ -662,8 +662,8 @@ export const chatSend = async (
       })),
     }];
   }
-  window.setTimeout(() => {
-    void streamChat(
+  const stream = new Promise<void>((resolve) => window.setTimeout(resolve, 0))
+    .then(() => streamChat(
       state,
       run_id,
       request,
@@ -673,8 +673,9 @@ export const chatSend = async (
       execution_model,
       created_at,
       answer_id,
-    );
-  }, 0);
+    ))
+    .finally(() => { state.chat_streams.delete(stream); });
+  state.chat_streams.add(stream);
   return { run_id, answer_id };
 };
 
@@ -802,6 +803,7 @@ const streamChat = async (
   created_at: string,
   message_id: string,
 ) => {
+  if (state.chat_runs.get(run_id)?.controller !== controller) return;
   const thread = state.threads[request.loupist_id]?.find(
     (item) => item.id === request.thread_id,
   );

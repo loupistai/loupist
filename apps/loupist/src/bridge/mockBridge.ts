@@ -524,6 +524,7 @@ export class MockLoupistBridge implements Contract.LoupistBridge {
   learningProgramUndoAll(request: LearningProgramUndoAllRequest) { return learningPrograms.learningProgramUndoAll(this.state, this.scheduled, request); }
   private readonly state: MockBridgeState;
   private readonly botInbox: MockBotInbox;
+  private chatDisposed = false;
   private readonly composerModels = new Map<string, Map<string, ComposerModelSelection>>();
   private lastComposerModel: ComposerModelSelection | null = null;
   private workspaceUi: Contract.WorkspaceUiState | null = null;
@@ -570,6 +571,20 @@ export class MockLoupistBridge implements Contract.LoupistBridge {
   /** Adjusts pacing of future mock stream chunks; use pauseChatStreams for lifecycle control. */
   setStreamDelay(delay_ms: number): void {
     this.state.delay_ms = delay_ms;
+  }
+
+  /** Ends test-owned Chat work even if the test failed before it released a paused reply. */
+  async disposeChatForTest() {
+    this.chatDisposed = true;
+    this.botInbox.dispose();
+    const runs = [...this.state.chat_runs];
+    this.state.chat_runs.clear();
+    delete this.state.chat_stream_gate;
+    for (const [id, { controller }] of runs) {
+      this.state.run_activities.delete(id);
+      controller.abort();
+    }
+    await Promise.all(this.state.chat_streams);
   }
 
   /** Hold newly started Chat streams until released; Stop remains active. */
@@ -1473,6 +1488,7 @@ export class MockLoupistBridge implements Contract.LoupistBridge {
     request: Contract.ChatSendRequest,
     observer: Contract.StreamObserver<Contract.ChatStreamEvent>,
   ): Promise<{ run_id: string }> {
+    if (this.chatDisposed) return Promise.reject(new Error("Mock Chat was disposed"));
     return this.sendMockChat(request, observer).then(({ run_id }) => ({ run_id }));
   }
 

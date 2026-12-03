@@ -23,6 +23,7 @@ export type MockBridgeState = {
   /** Learning review history by Loupist (unbounded; `finishedAtMs` models completion time distinct from admission `createdAtMs`). */
   learningReviews?: Record<string, Array<import("../../contracts/knowledge").LearningReview & { finishedAtMs?: number }>>;
   chat_runs: Map<string, { controller: AbortController; answer_id: string; observer: StreamObserver<ChatStreamEvent> }>;
+  chat_streams: Set<Promise<void>>;
   chat_control_receipts: WeakMap<ChatThread, Map<string, ChatControlReceipt>>;
   artifacts: Record<
     string,
@@ -50,6 +51,7 @@ export const createMockBridgeState = (delay_ms: number): MockBridgeState => ({
   loupists: clone(MOCK_LOUPISTS),
   threads: clone(MOCK_THREADS),
   chat_runs: new Map(),
+  chat_streams: new Set(),
   chat_control_receipts: new WeakMap(),
   artifacts: {},
   run_activities: new Map(),

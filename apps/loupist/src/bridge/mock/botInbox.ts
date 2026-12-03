@@ -37,6 +37,8 @@ export class MockBotInbox {
   private readonly live = new Map<string, Live>();
   private readonly listeners = new Set<(event: BotInboxChanged) => void>();
   private readonly ownerGenerations = new Map<string, number>();
+  private readonly wakeTimers = new Set<number>();
+  private disposed = false;
   private generation = 0;
   private seq = 0;
   private online = true;
@@ -218,7 +220,7 @@ export class MockBotInbox {
   }
 
   observe(owner: string, event: ChatStreamEvent) {
-    if (!this.homes.has(owner)) return;
+    if (this.disposed || !this.homes.has(owner)) return;
     if (event.type === "completed" || event.type === "aborted" || event.type === "error") {
       if (event.type !== "completed") this.hold(owner, event.type === "aborted" ? "reply_stopped" : "reply_failed");
       this.wake(owner);
@@ -226,12 +228,24 @@ export class MockBotInbox {
   }
 
   private wake(owner: string) {
+    if (this.disposed) return;
     const gen = this.generation;
     const ownerGen = this.ownerGenerations.get(owner) ?? 0;
-    window.setTimeout(() => {
+    const timer = window.setTimeout(() => {
+      this.wakeTimers.delete(timer);
       if (this.generation !== gen || (this.ownerGenerations.get(owner) ?? 0) !== ownerGen) return;
       void this.dispatch(owner);
     }, 0);
+    this.wakeTimers.add(timer);
+  }
+
+  dispose() {
+    this.disposed = true;
+    this.generation += 1;
+    for (const timer of this.wakeTimers) window.clearTimeout(timer);
+    this.wakeTimers.clear();
+    this.live.clear();
+    this.listeners.clear();
   }
 
   /** Mirrors Rust `bot_inbox::recover` on app restart without emitting live events. */

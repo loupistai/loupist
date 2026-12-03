@@ -1,11 +1,11 @@
 import { act, cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import i18n from "@/i18n";
 import { setPreviewLanguage } from "../../i18n/useLanguage";
 import { App } from "../../App";
 import { MOCK_LOUPISTS } from "../../bridge/mock/fixtures";
-import { MockLoupistBridge } from "../../bridge/mockBridge";
+import { createOwnedMockChatBridge } from "../mockChatFixture";
 import { chooseLoupist } from "../renderApp";
 import type { BotInboxChanged, BotInboxHold, BotInboxItem, ChatMessage } from "../../types";
 
@@ -16,7 +16,7 @@ afterEach(async () => {
 
 describe("Durable Bot inbox integration", () => {
   it("subscribes before snapshot, merges replay monotonically, and delivers identical prompts distinctly", async () => {
-    const bridge = new MockLoupistBridge({ delay_ms: 0 });
+    const bridge = createOwnedMockChatBridge();
     const owner = MOCK_LOUPISTS[0]!.id;
     const callOrder: string[] = [];
     const origSubscribe = bridge.onBotInboxChanged.bind(bridge);
@@ -33,7 +33,6 @@ describe("Durable Bot inbox integration", () => {
     const submit = vi.spyOn(bridge, "botSubmit");
 
     const release = bridge.pauseChatStreams();
-    onTestFinished(release);
 
     render(<App bridge={bridge} />);
     const composer = await screen.findByRole("textbox", { name: "Message Loupist" });
@@ -60,14 +59,52 @@ describe("Durable Bot inbox integration", () => {
     await waitFor(() => expect(screen.queryByRole("button", { name: "Stop response" })).toBeNull());
     await waitFor(() => expect(log.querySelector("[data-bot-queued]")).toBeNull());
     expect(within(log).getAllByText("Compare margins")).toHaveLength(3);
-    expect(await bridge.botInboxSnapshot({ loupist_id: owner })).toHaveLength(3);
+    await waitFor(async () => {
+      const inbox = await bridge.botInboxSnapshot({ loupist_id: owner });
+      expect(inbox.map(({ state }) => state)).toEqual(["completed", "completed", "completed"]);
+    });
+  });
+
+  it("closes a paused reply and a deferred Bot wake when the test owner disposes the bridge", async () => {
+    const bridge = createOwnedMockChatBridge();
+    const release = bridge.pauseChatStreams();
+    const submit = vi.spyOn(bridge, "botSubmit");
+    const events = vi.fn();
+    const chatSend = bridge.chatSend.bind(bridge);
+    const send = vi.spyOn(bridge, "chatSend").mockImplementation((request, observer) =>
+      chatSend(request, (event) => {
+        events(event);
+        observer(event);
+      }),
+    );
+    const user = userEvent.setup();
+    render(<App bridge={bridge} />);
+    const composer = await screen.findByRole("textbox", { name: "Message Loupist" });
+    await user.type(composer, "A paused reply{Enter}");
+    await screen.findByRole("button", { name: "Stop response" });
+    await waitFor(() => expect(events).toHaveBeenCalledWith(expect.objectContaining({ type: "started" })));
+    const [submission] = submit.mock.calls[0]!;
+
+    cleanup();
+    const queued = await bridge.botSubmit({
+      ...submission,
+      client_uuid: "40000000-0000-4000-8000-000000000001",
+      draft: { ...submission.draft, prompt: "Do not start this successor" },
+    });
+    expect(queued.state).toBe("queued");
+    const deliveredBeforeDisposal = events.mock.calls.length;
+    await bridge.disposeChatForTest();
+    release();
+    await new Promise<void>(resolve => window.setTimeout(resolve, 0));
+    expect(await bridge.runActivityList()).toEqual([]);
+    expect(send).toHaveBeenCalledTimes(1);
+    expect(events).toHaveBeenCalledTimes(deliveredBeforeDisposal);
   });
 
   it("recovers held and interrupted Bot items across app restart and exercises durable Edit, Withdraw, and Resume", async () => {
-    const bridge = new MockLoupistBridge({ delay_ms: 0 });
+    const bridge = createOwnedMockChatBridge();
     const owner = MOCK_LOUPISTS[0]!.id;
     const release = bridge.pauseChatStreams();
-    onTestFinished(release);
 
     const user = userEvent.setup();
     render(<App bridge={bridge} />);
@@ -137,7 +174,7 @@ describe("Durable Bot inbox integration", () => {
   });
 
   it("renders every durable Bot hold reason clearly in EN and KO without leaking across Loupists", async () => {
-    const bridge = new MockLoupistBridge({ delay_ms: 0 });
+    const bridge = createOwnedMockChatBridge();
     const loupistA = MOCK_LOUPISTS[0]!;
     const loupistB = MOCK_LOUPISTS[1]!;
 
@@ -211,7 +248,7 @@ describe("Durable Bot inbox integration", () => {
   });
 
   it("deduplicates a held Keep-learning / pendingSend submit across Loupist A -> B -> A remounts", async () => {
-    const bridge = new MockLoupistBridge({ delay_ms: 0 });
+    const bridge = createOwnedMockChatBridge();
     const loupistA = MOCK_LOUPISTS[0]!;
     const loupistB = MOCK_LOUPISTS[1]!;
 
@@ -289,7 +326,7 @@ describe("Durable Bot inbox integration", () => {
   });
 
   it("reconciles overlapping off-screen Bot finishes and terminal-first snapshots without dropping turns", async () => {
-    const bridge = new MockLoupistBridge({ delay_ms: 0 });
+    const bridge = createOwnedMockChatBridge();
     const owner = MOCK_LOUPISTS[0]!.id;
     const origSelect = bridge.loupistSelect.bind(bridge);
     const extraMessages: ChatMessage[] = [];
@@ -402,7 +439,7 @@ describe("Durable Bot inbox integration", () => {
   });
 
   it("keeps the user bubble visible during a fast host turn while chatWatch and transcript refresh are held", async () => {
-    const bridge = new MockLoupistBridge({ delay_ms: 0 });
+    const bridge = createOwnedMockChatBridge();
     const owner = MOCK_LOUPISTS[0]!.id;
     const origSelect = bridge.loupistSelect.bind(bridge);
     let holdSelect = false;
@@ -455,7 +492,7 @@ describe("Durable Bot inbox integration", () => {
   });
 
   it("does not remount or replay data-entering on a saved Home message when inbox hydration resolves late", async () => {
-    const bridge = new MockLoupistBridge({ delay_ms: 0 });
+    const bridge = createOwnedMockChatBridge();
     const owner = MOCK_LOUPISTS[0]!.id;
     const savedUser: ChatMessage = {
       id: "saved-user-1",
@@ -511,7 +548,7 @@ describe("Durable Bot inbox integration", () => {
   });
 
   it("preserves newer inline edit keystrokes typed while Save is pending and surfaces Resume errors in EN and KO", async () => {
-    const bridge = new MockLoupistBridge({ delay_ms: 0 });
+    const bridge = createOwnedMockChatBridge();
     const owner = MOCK_LOUPISTS[0]!.id;
     const heldUuid = "56565656-5656-4565-8565-565656565656";
     const heldItem: BotInboxItem = {
@@ -588,7 +625,7 @@ describe("Durable Bot inbox integration", () => {
   });
 
   it("completes a Keep-learning handoff exactly once after Loupist A -> B -> A remount during held model lookup", async () => {
-    const bridge = new MockLoupistBridge({ delay_ms: 0 });
+    const bridge = createOwnedMockChatBridge();
     const loupistA = MOCK_LOUPISTS[0]!;
     const loupistB = MOCK_LOUPISTS[1]!;
 
@@ -663,7 +700,7 @@ describe("Durable Bot inbox integration", () => {
   });
 
   it("never revives an archived edit-forked Home turn as a Starting queued row", async () => {
-    const bridge = new MockLoupistBridge({ delay_ms: 0 });
+    const bridge = createOwnedMockChatBridge();
     const user = userEvent.setup();
     render(<App bridge={bridge} />);
     const composer = await screen.findByRole("textbox", { name: "Message Loupist" });
@@ -692,10 +729,9 @@ describe("Durable Bot inbox integration", () => {
   });
 
   it("renders only one assistant article when chatWatch and transcript refresh release concurrently", async () => {
-    const bridge = new MockLoupistBridge({ delay_ms: 0 });
+    const bridge = createOwnedMockChatBridge();
     const owner = MOCK_LOUPISTS[0]!.id;
     const releaseStream = bridge.pauseChatStreams();
-    onTestFinished(releaseStream);
 
     const origWatch = bridge.chatWatch.bind(bridge);
     let holdWatch = true;
@@ -762,7 +798,7 @@ describe("Durable Bot inbox integration", () => {
   });
 
   it("keeps the inline editor open on a double revision conflict for a still-held row", async () => {
-    const bridge = new MockLoupistBridge({ delay_ms: 0 });
+    const bridge = createOwnedMockChatBridge();
     const owner = MOCK_LOUPISTS[0]!.id;
     const heldUuid = "67676767-6767-4676-8676-676767676767";
     const heldItem = (revision: number): BotInboxItem => ({
@@ -821,10 +857,9 @@ describe("Durable Bot inbox integration", () => {
   });
 
   it("retires the queued projection immediately when delayed watch and transcript release before an edit-fork", async () => {
-    const bridge = new MockLoupistBridge({ delay_ms: 0 });
+    const bridge = createOwnedMockChatBridge();
     const owner = MOCK_LOUPISTS[0]!.id;
     const releaseStream = bridge.pauseChatStreams();
-    onTestFinished(releaseStream);
 
     const origWatch = bridge.chatWatch.bind(bridge);
     let holdWatch = true;
@@ -887,7 +922,7 @@ describe("Durable Bot inbox integration", () => {
   });
 
   it("does not retry model persistence in a loop when Keep-learning persistence rejects on the same visit", async () => {
-    const bridge = new MockLoupistBridge({ delay_ms: 0 });
+    const bridge = createOwnedMockChatBridge();
     const loupistA = MOCK_LOUPISTS[0]!;
     const origSelect = bridge.loupistSelect.bind(bridge);
     vi.spyOn(bridge, "loupistSelect").mockImplementation(async (id) => {
@@ -937,7 +972,7 @@ describe("Durable Bot inbox integration", () => {
   });
 
   it("completes a Keep-learning handoff once after same-Loupist Bot -> Research -> Bot navigation during held model lookup", async () => {
-    const bridge = new MockLoupistBridge({ delay_ms: 0 });
+    const bridge = createOwnedMockChatBridge();
     const loupistA = MOCK_LOUPISTS[0]!;
     const origSelect = bridge.loupistSelect.bind(bridge);
     vi.spyOn(bridge, "loupistSelect").mockImplementation(async (id) => {
@@ -1004,7 +1039,9 @@ describe("Durable Bot inbox integration", () => {
     await act(async () => { releaseConfigRead(); });
     await waitFor(() => expect(submitSpy).toHaveBeenCalledTimes(1));
     await waitFor(async () => {
-      expect(await bridge.botInboxSnapshot({ loupist_id: loupistA.id })).toHaveLength(1);
+      expect(await bridge.botInboxSnapshot({ loupist_id: loupistA.id })).toMatchObject([
+        { state: "completed" },
+      ]);
     });
   });
 });
