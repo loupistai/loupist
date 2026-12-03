@@ -40,10 +40,32 @@ section that still relies on that claim can produce `lens_superseded`. These eve
 use the publication's existing limits and truncation counts. The host also
 reconciles previously published endings when their effective dates arrive. It
 records a `claim_ended` event at evaluation time and makes that transition and
-any Lens changes available to checks resuming the recorded change feed.
+any Lens changes available to checks resuming the recorded change feed. The
+supervisor remembers the committed head and its earliest future ending for
+each folder binding. Instant endings wake at their timestamp. Future calendar
+endings wake at the next midnight in the local time zone. A head, binding or
+clock change causes a fresh check.
 A publication that makes an ended claim current again records `claim_reopened`.
 The asset page's since-read counts it with the page's claim changes, and What's new
 lists it as "Current again: …" beside the ending it follows (`whatsNew.ts`).
+
+The host binds `claim_corrected` and `entity_corrected` to the resulting World
+revision and records the user as actor. Repeating a dispute on the same image
+binds its receipt to the existing head. Clearing a mark leaves earlier receipts
+intact. If the Clear becomes the oldest checkpoint, an earlier dated view
+can still show the mark when the host verifies its birth and publication.
+Clear records the opening dispute's time and revision in its local receipt.
+This preserves the dated mark even when the claim was already withdrawn or
+disputed by a Source and the user's action left its status unchanged.
+A retained, continuous claim can remain withdrawn across unrelated
+truncated publications. A removal closes its lifetime, so its old withdrawal
+can use only evidence from that lifetime. A new import born Disputed records
+both its birth and its independent dispute within the publication budget.
+A Source that independently disputes a relationship already marked wrong
+records its own transition. Undoing the personal mark preserves that Source's
+verdict and the publication that supplied it.
+The entity event shown in the growth feed names the action and its peer.
+Proofs used to restore private Lens and asset bindings stay in the local store.
 
 ## Saving one completed turn
 
@@ -84,67 +106,61 @@ copy-back have already happened. There is no agent shell. The answer's Memory ro
 
 ### When the commit fails
 
-Each attempt is one transaction: it lands whole or not at all, so nothing is
-committed twice. If an attempt fails because one stage refused an item
-(`invalid`), the next attempt leaves that stage out and saves the rest. A stage
-is Sources with their note or Journal entries, principles, Lens filing, Lens
-delivery and citation receipts, theses and price reads, World vocabulary, or Bot
-memory; each is left out at most once. A Lens op that cited a left-out same-turn
-Source loses that basis, as for any missing Source. The receipt, setup and a
-hand-off are never left out: their failure fails the save. If the store was busy
-past its budget (`store_busy`) or could not be written (`storage`), the whole
-commit is tried again after 1 and then 3 seconds: three attempts, about 34 seconds
-at most. An attempt that failed after its receipt was written, at the final write
-or COMMIT, is not tried again; the store is read to learn whether it landed. A
-setup preset lands with setup, so leaving World vocabulary out never lists it. The receipt tells the truth either way: a partial save lists the kept
-changes as saved and up to 32 left-out items under Not kept with their causes.
-The same per-kind rule applies to this list. A save that
-fails after its last attempt is skipped with the cause of that attempt. The run
-log keeps the first failure only when something was left out.
+The answer and its artifacts commit first. The Memory writer rechecks the
+original request, the answer, current permissions and the bases for its writes.
+A refused item and its dependent items appear under **Not kept**. Independent
+items can still land. A retained Source, its index and its graph work commit
+together. The receipt and Bot review settlement use the same transaction as
+the accepted changes. A storage failure rolls it all back. The short live
+retries wait one second and then three seconds. After an ambiguous commit,
+Rust checks the stored receipt and the ticket before attempting another write.
 
-### Pending save (planned for 0.1.9)
+### Pending saves
 
-A completed turn whose staged Memory is not kept becomes a pending save bound to
-its message, so nothing it fetched or filed is lost and no model is asked again.
-Four cases lead there: a commit that still fails after its attempts above; a save
-that waited for other conversations of the Loupist past ten minutes
-([Chat turns](../runtime/chat-turns.md#chat)); a quit while a save waits, which
-today ends it as interrupted; and a crash or kill while it waits or commits, which
-today leaves only the interrupted-save receipt. With deep research runs of up to
-30 minutes in 0.1.9, a save queued behind one must survive this way.
+An eligible interrupted save has a ticket in the folder database and an
+immutable private file containing the original admitted work. The answer
+checkpoint publishes the ticket. The Memory transaction consumes it. Replay
+uses the original delivered bytes, timestamps and user turn. It makes no model
+request and uses no additional allowance. The receipt shows the result on the
+original reply even if another turn has since finished.
 
-The stored form is a `pending_saves` row per message in the Loupist's own database,
-written with the answer checkpoint before the save waits: the staged commit inputs
-(Sources with their provenance, notes, Journal entries, principles, Lens deltas,
-theses, price reads, vocabulary, Bot memory, setup and hand-off), the turn's cutoff,
-taint and Don't-save state, and the staged Sources' delivered bytes in the private
-blob store, under the same protections as retained Sources. World, search, Lens
-reads, exports and shared Loupist packs never read it. A commit that lands deletes
-the row in its own transaction.
+Replaying a principle save preserves its optional kind and title. Older
+tickets that omit both still save the principle and use its statement as
+the receipt title.
 
-A pending save is applied on its own when the Loupist is free: after the save
-queue empties, at launch once no run of that Loupist reads or writes Memory, and
-never ahead of an older pending save of the same chat. The skipped receipt gains
-a pending flag and the notice a Save again action, which queues the same commit
-at once. Either way the commit above re-runs from the stored items under the
-stored turn's rules: it never widens what the original turn could keep, asks no
-model and charges nothing. A stale Lens edit or conflict is a per-operation
-outcome; an item refused on retry is named and left out, and the rest saves. The
-row is deleted when the save lands, when the user discards it, when its chat is
-deleted, and when Memory is reset (a retry after a reset is refused and says so).
-It expires after 7 days; one Loupist keeps at most 64 MiB of pending material,
-oldest first out, and an expired or evicted save keeps its titles under Not kept.
-Two failed turns in a chat keep two rows, applied in order. A restart keeps them,
-and folder copies and backups carry them like the rest of `.loupist/`.
+Recovery runs at launch and on idle. Only the oldest outstanding ticket in
+each Chat can run. A failed durable attempt waits one minute, five minutes,
+thirty minutes and then two hours between later attempts. **Save again** makes
+that reply due and preserves its order. **Discard** retires the ticket and
+keeps the answer. A ticket expires after seven days. Staged files and
+outstanding reservations share a 64 MiB budget per Loupist. At capacity the
+oldest dormant saves can expire early. Each Source is limited to 8 MiB.
+
+When a save targets a specific revision or value, the host compares its
+original basis with the current target inside the commit. Each accepted or
+refused item keeps its original identity and ordinal in the reply receipt.
+Later reads of the receipt can identify an accepted revision that has since
+been superseded.
 
 ## Folder portability
 
-Close the app before copying a Loupist folder, including hidden `.loupist/`. The folder
+Wait for the app to finish closing before copying a Loupist folder, including hidden `.loupist/`.
+During use, committed changes can live in the WAL. Successful close checkpoints them,
+verifies rollback-journal mode and leaves a single portable SQLite file. After an
+interrupted close, reopen the original folder with its side files and close it before
+making the copy. The folder
 contains Chats, Memory, retained originals, datasets, artifacts, attachments,
 scheduled definitions/history and the [shared Loupists](sharing.md#sharing) it added. Provider
 credentials, the GitHub sign-in, Pi caches and process leases remain app-private.
 The derived World index travels in the folder database and rebuilds on first use
 when its embedding model or revision does not match.
+
+The folder database carries the World tables and checkpoints. [Retained World revisions and checkpoints](worlds.md#retained-world-revisions-and-checkpoints)
+
+For a standalone copy of the current World, choose **Export World…** in
+**Loupist settings → Learning** and select a `.json` destination in the native
+Save dialog. Rust exports the current snapshot body, which can include retained
+World content. Copy the folder to carry the full Loupist and its history.
 
 Open a copied folder to restore its saved identity. Use Reconnect folder when
 you move a registered workspace or replace its directory with a copy at the

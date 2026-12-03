@@ -1,5 +1,4 @@
-//! Live delta path using the v1 row encoding. The frozen ladder uses its own
-//! full projector and has no dependency on the live comparison or counts.
+//! Phase 1 delta baseline for the benchmark and frozen-ladder fixture.
 
 use super::*;
 
@@ -163,27 +162,6 @@ fn write(
     store_stamp(connection, world, revision, &counts, at_ms)
 }
 
-/// Move a projection whose previous head was checked by the caller.
-pub(crate) fn apply(
-    connection: &Connection,
-    world: &str,
-    loupist: &str,
-    previous: &Value,
-    revision: &str,
-    next: &Value,
-    at_ms: i64,
-) -> KnowledgeResult<()> {
-    write(
-        connection,
-        world,
-        loupist,
-        revision,
-        at_ms,
-        &plan(previous, next)?,
-    )
-}
-
-#[cfg(test)]
 pub(crate) fn timed_apply(
     connection: &Connection,
     world: &str,

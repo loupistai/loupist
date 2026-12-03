@@ -305,11 +305,15 @@ fn summarize_with_limits(
             cost
         };
         totals.add(&data.measures, cost);
+        let surface = match data.surface {
+            UsageSurface::Briefing => UsageSurface::Scheduled,
+            surface => surface,
+        };
         if let Some(day) = local_date(finished_at_ms, zone).and_then(|date| days.get_mut(&date)) {
-            day.add(data.surface, data.measures.requests.unwrap_or(0));
+            day.add(surface, data.measures.requests.unwrap_or(0));
         }
         surfaces
-            .entry(data.surface)
+            .entry(surface)
             .or_default()
             .add(&data.measures, cost);
         loupists
@@ -496,6 +500,10 @@ mod tests {
             row.data.measures.cost_from_provider = Some(index != 1);
             store.put_model_usage(&index.to_string(), row).unwrap();
         }
+        let mut legacy = fixture_row(last - 1);
+        legacy.data.surface = UsageSurface::Briefing;
+        legacy.data.measures = Default::default();
+        store.put_model_usage("legacy-briefing", &legacy).unwrap();
         let usage = summarize(
             UsageSummaryRequest {
                 from_ms: first,
@@ -514,8 +522,19 @@ mod tests {
         .unwrap();
         assert_eq!(usage.accounts.len(), 2);
         assert_eq!(usage.surfaces.len(), 4);
+        let scheduled = usage
+            .surfaces
+            .iter()
+            .find(|entry| entry.surface == UsageSurface::Scheduled)
+            .unwrap();
+        assert_eq!(scheduled.totals.requests, 2);
+        assert_eq!(scheduled.totals.runs, 2);
+        assert!(usage
+            .surfaces
+            .iter()
+            .all(|entry| entry.surface != UsageSurface::Briefing));
         assert_eq!(usage.totals.requests, 10);
-        assert_eq!(usage.totals.unknown_runs, 4);
+        assert_eq!(usage.totals.unknown_runs, 5);
         assert_eq!(
             usage.totals.cost_estimate,
             Some(ChatCostEstimate {

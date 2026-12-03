@@ -187,7 +187,20 @@ Each call snapshots the allowed workspace files, this Chat's attachments and a s
 
 The worker has no network and no DNS. TCP, UDP and IP name lookup are disabled, and every socket address check fails. It does not inherit the host environment. The guest environment is only `HOME`, `TMPDIR`, `MPLCONFIGDIR`, `MPLBACKEND`, `PYTHONTZPATH` and `OPENBLAS_NUM_THREADS`. There is no shell and no process spawn. The module's `host.call` import returns failure for every argument. Linear memory is limited to 512 MiB. The parent caps captured output at 64 KiB. The parent kills and reaps the child on cancellation and on the wall timeout, including a blocked sleep or a module load, and the worker exits if its parent dies. The wall timeout is the call's timeout. Until this worker and runtime have compiled once in the private cache (`python-cache/compiled`, recorded in `python-cache/compiled.id` when a worker ends by itself), it adds 180 seconds for that compile: the worker's guest clock starts only after compilation, and a first call on a busy Mac took 33-51 seconds to compile. Only one Python call runs at a time in an app process; queued calls can be cancelled and wait at most their requested timeout, plus the same 180 seconds while the cache has not compiled, since the call ahead may be that compile. A broker disconnect cancels the host-owned run without dropping its cleanup or file copy-back.
 
-The offline packages are numpy, pandas, scipy, matplotlib, statsmodels and scikit-learn. The guest cannot install a package or fetch one. macOS arm64 is the release host. Linux is a development host. Both use the same wasm snapshot and a worker built for that machine.
+The offline packages include numpy, pandas, scipy, Matplotlib, statsmodels, scikit-learn and ReportLab. The guest cannot install a package or fetch one. macOS arm64 is the release host. Linux is a development host. Both use the same wasm snapshot and a worker built for that machine.
+
+Matplotlib discovers the bundled Gothic A1 Regular TrueType font in its
+read-only data directory. Its default sans-serif list starts with Gothic A1,
+and its negative tick labels use ASCII hyphens. Use
+`seaborn.set_theme(font="Gothic A1")` when setting a Seaborn theme. To set the
+font through `seaborn.set_style()`, pass `rc={"font.family": ["Gothic A1"]}`.
+The bundle contains one Regular face. Use non-italic styling for Korean
+Matplotlib labels.
+ReportLab registers the face as `GothicA1` on first import from the read-only
+runtime. It is the default for canvases, unstyled tables, and the paragraph
+styles returned by `getSampleStyleSheet()` except `Code`. The aliases
+`GothicA1-Bold`, `GothicA1-Italic`, and `GothicA1-BoldItalic` use the same
+Regular face.
 
 On macOS the worker is signed with the hardened runtime and `com.apple.security.cs.allow-unsigned-executable-memory`. Wasmtime 50 maps executable memory with W^X `mmap` rather than Apple's `MAP_JIT`, so that entitlement is required for the worker to run. The Loupist app binary does not receive it. Pi keeps its own entitlement file for the Node runtime. That file is not applied to the app.
 

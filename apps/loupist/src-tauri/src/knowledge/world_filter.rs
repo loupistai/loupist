@@ -112,9 +112,8 @@ pub(super) fn filter<'a>(
 
 fn node_matches(node: &GraphNode, search: &str) -> bool {
     search.is_empty()
-        || [&node.name, &node.description, &node.kind]
-            .into_iter()
-            .chain(node.aliases.iter())
+        || super::identity::spellings(node)
+            .chain([node.description.as_str(), node.kind.as_str()])
             .any(|text| text.to_lowercase().contains(search))
 }
 

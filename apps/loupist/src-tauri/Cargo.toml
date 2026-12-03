@@ -1,6 +1,6 @@
 [package]
 name = "loupist-desktop"
-version = "0.1.11"
+version = "0.1.12"
 edition = "2021"
 rust-version = "1.97"
 description = "Local native app for research with durable Loupist memory"
@@ -36,6 +36,10 @@ required-features = ["eval-harness"]
 name = "loupist"
 path = "src/main.rs"
 
+[[test]]
+name = "macos_edit_menu"
+harness = false
+
 [build-dependencies]
 serde_json = "1"
 sha2 = "0.11"
@@ -44,7 +48,7 @@ tauri-build = { version = "=2.7.4", features = [] }
 [dependencies]
 async-trait = "0.1"
 base64 = "0.22"
-chrono = "0.4"
+chrono = { version = "0.4", features = ["serde"] }
 iana-time-zone = "0.1"
 cfb = "0.14"
 # Firefox's legacy-encoding detector, for web text that declares no charset.
@@ -59,13 +63,15 @@ httpdate = "1.0.3"
 htmd = "0.5"
 office_oxide = { version = "=0.1.16", default-features = false }
 open = "5.4"
+parking_lot = { version = "0.12", features = ["arc_lock"] }
 pulldown-cmark = { version = "0.13.4", default-features = false }
 pdf_oxide = { version = "0.3.77", default-features = false, features = ["legacy-crypto"] }
 reqwest = { version = "0.12", default-features = false, features = ["brotli", "deflate", "gzip", "json", "rustls-tls-native-roots", "stream"] }
 # Already in the tree through tokenizers; bounded entity-name admission patterns.
 regex = "1"
-rusqlite = { version = "0.41.1", features = ["backup", "bundled"] }
+rusqlite = { version = "0.41.1", features = ["backup", "bundled", "hooks"] }
 rfd = "0.17"
+roxmltree = "0.21"
 scraper = "0.24"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
@@ -106,7 +112,7 @@ webkit2gtk = "=2.0.2"
 [target.'cfg(target_os = "macos")'.dependencies]
 block2 = "=0.6.2"
 objc2 = "=0.6.5"
-objc2-app-kit = { version = "=0.3.2", default-features = false, features = ["std", "NSBitmapImageRep", "NSImageRep", "NSPasteboard"] }
+objc2-app-kit = { version = "=0.3.2", default-features = false, features = ["std", "NSApplication", "NSBitmapImageRep", "NSEvent", "NSImageRep", "NSMenu", "NSMenuItem", "NSPasteboard"] }
 objc2-foundation = { version = "=0.3.2", default-features = false, features = ["std", "NSBundle", "NSData", "NSDictionary", "NSError", "NSString", "NSAppleEventManager", "NSAppleEventDescriptor"] }
 objc2-web-kit = { version = "=0.3.2", default-features = false, features = ["std", "WKWebView", "objc2-app-kit"] }
 objc2-user-notifications = { version = "=0.3.2", default-features = false, features = ["std", "block2", "UNUserNotificationCenter", "UNNotificationContent", "UNNotificationRequest", "UNNotificationTrigger"] }
@@ -150,5 +156,32 @@ opt-level = 3
 [profile.dev.package.libsqlite3-sys]
 opt-level = 2
 
+[profile.dev.package.rusqlite]
+opt-level = 2
+
 [profile.dev.package.sha2]
+opt-level = 2
+
+# World snapshots, canonical digests and entity admission patterns run thousands
+# of times across the oracle and storage suites; optimize these pure dependencies
+# once in target/debug/deps without slowing incremental loupist-desktop builds.
+[profile.dev.package.serde]
+opt-level = 2
+
+[profile.dev.package.serde_json]
+opt-level = 2
+
+[profile.dev.package.regex]
+opt-level = 2
+
+[profile.dev.package.regex-automata]
+opt-level = 2
+
+[profile.dev.package.aho-corasick]
+opt-level = 2
+
+[profile.dev.package.unicode-normalization]
+opt-level = 2
+
+[profile.dev.package.zlib-rs]
 opt-level = 2

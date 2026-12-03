@@ -133,7 +133,7 @@ pub(super) fn chat_host_context(
 ) -> Result<AgentHostContext, CommandError> {
     let agent_harness =
         agent_harness::snapshot("chat", skill_ids, capabilities).map_err(map_internal)?;
-    let agent_runtime = surface.restrict(
+    let mut agent_runtime = surface.restrict(
         agent_harness::AgentRuntimeProfile::new(
             "chat",
             request.use_memory,
@@ -142,6 +142,11 @@ pub(super) fn chat_host_context(
         )
         .map_err(map_internal)?,
     );
+    if request.as_of.is_some() {
+        agent_runtime
+            .core_tool_names
+            .retain(|name| !matches!(name.as_str(), "attention_resolve" | "attention_dismiss"));
+    }
     let preload_component_ids = agent_harness::preload_component_ids_for_mentions(
         &request.mentioned_connection_ids,
         capabilities,
@@ -295,9 +300,11 @@ pub(super) struct TurnEnvelopeInputs {
 /// as the single command function did: turn resources first, then the
 /// activity log, the Stop and steer channels, and the sink last.
 pub(super) struct AdmittedChatTurn {
+    pub(super) memo_on_early_exit: ClearWorldMemoOnEarlyExit,
     #[cfg(feature = "eval-harness")]
     pub pi_agent_data_dir: PathBuf,
     pub request: ChatSendRequest,
+    pub from_bot_inbox: bool,
     pub on_event: ChatEventSink,
     pub surface: crate::chat::surface::ChatSurface,
     pub host_handoff: bool,
@@ -309,6 +316,7 @@ pub(super) struct AdmittedChatTurn {
     pub chat_controls: ChatControlReceiver,
     pub cancel: tokio::sync::watch::Receiver<bool>,
     pub progress_started_at_ms: i64,
+    pub reset_witness: crate::knowledge::memory_reset::ResetWitness,
     pub prompt: String,
     pub prepared_attachments: Vec<PreparedChatAttachment>,
     pub pi_artifacts: crate::app::PiArtifacts,
@@ -420,7 +428,9 @@ fn prepare_chat_turn(
     // starting the broker.
     #[cfg(feature = "eval-harness")]
     let pi_agent_data_dir = state.pi_agent_data_dir()?;
-    let interactive = admission.is_none();
+    let interactive = admission
+        .as_ref()
+        .is_none_or(|entry| entry.bot_inbox.is_some());
     let replace = replace_last_exchange.is_some() || edit_message_id.is_some();
     if (replace && (!interactive || continue_from.is_some()))
         || (replace_last_exchange.is_some() && edit_message_id.is_some())
@@ -446,6 +456,8 @@ fn prepare_chat_turn(
         Some(_) => return Err(CommandError::invalid("Chat admission binding changed")),
         None => ChatAdmission::new(state, &run_id, &request.loupist_id, &request.thread_id)?,
     };
+    let memo_on_early_exit = admission.memo_on_early_exit;
+    let inbox = admission.bot_inbox;
     let untrusted_context = admission.untrusted_text;
     let scheduled_turn = admission.scheduled;
     let previous_run = admission.previous_run;
@@ -455,11 +467,21 @@ fn prepare_chat_turn(
         matches!(
             turn.task_kind,
             crate::scheduled_tasks::types::TaskKind::Custom
+                | crate::scheduled_tasks::types::TaskKind::Briefing
                 | crate::scheduled_tasks::types::TaskKind::Learning
         )
     });
     let mut handoff = admission.handoff;
     let host_handoff = handoff.is_some();
+    if interactive
+        && !host_handoff
+        && request.thread_id != crate::chat::home::home_thread_id(&request.loupist_id)
+        && crate::chat::handoff::opening_is_queued(state, &request.loupist_id, &request.thread_id)?
+    {
+        return Err(CommandError::conflict(
+            "This research session is waiting to start",
+        ));
+    }
     let registration = admission.registration;
     let chat_controls = admission.controls;
     let cancel = registration.cancel;
@@ -471,6 +493,12 @@ fn prepare_chat_turn(
         &run_id,
     )?;
     let progress_started_at_ms = now_ms();
+    let reset_witness = crate::store::pending_save::capture_witness(
+        &state.store,
+        &request.loupist_id,
+        progress_started_at_ms,
+    )
+    .map_err(map_store)?;
     *phase = ChatStartPhase::Request;
     let prompt = if handoff.is_some() {
         request.prompt.clone()
@@ -491,7 +519,7 @@ fn prepare_chat_turn(
         ));
     }
     *phase = ChatStartPhase::Model;
-    let level = if request.thinking_level.is_empty() {
+    let level = if request.thinking_level.is_empty() && inbox.is_none() {
         crate::providers::auto::research_level(
             state,
             &request.loupist_id,
@@ -502,24 +530,19 @@ fn prepare_chat_turn(
     };
     let pi_execution =
         state.pi_execution(&request.model_profile_id, &level, &request.run_options)?;
-    if handoff.is_some()
+    if (handoff.is_some() || inbox.is_some())
         && (request.model_profile_id != pi_execution.model.id
             || request.thinking_level != pi_execution.thinking_level
             || request.run_options != pi_execution.run_options)
     {
-        return Err(CommandError::invalid(
-            "the hand-off's selected Chat settings are unavailable",
-        ));
+        return Err(CommandError::invalid(if inbox.is_some() {
+            "the queued Bot input's selected Chat settings are unavailable"
+        } else {
+            "the hand-off's selected Chat settings are unavailable"
+        }));
     }
     if let Some(admission) = &handoff {
         request.update_memory &= !admission.trust.dont_save();
-        if request.use_memory {
-            request.pins = crate::commands::knowledge::resolve_handoff_pins(
-                state,
-                &request.loupist_id,
-                &admission.pins,
-            )?;
-        }
     }
     let pi_artifacts = pi_execution.artifacts.clone();
     let configured_model = pi_execution.model.clone();
@@ -749,107 +772,82 @@ fn prepare_chat_turn(
             .join(&profile.id)
             .join("attachments"),
     )?;
-    let mut chat = state
-        .store
-        .get_chat(&request.thread_id)
-        .map_err(map_store)?
-        .ok_or_else(|| CommandError::not_found("chat thread"))?;
-    if chat.loupist_id != profile.id {
-        return Err(CommandError::conflict(
-            "chat thread does not belong to the selected Loupist",
-        ));
-    }
-    let expected_chat = chat.clone();
-    let mut original_retry_context = None;
-    if let Some(retry) = &replace_last_exchange {
-        let (user, replacement) =
-            crate::domain::prepare_chat_retry_matching(&expected_chat, now_ms(), Some(retry))
-                .map_err(|error| CommandError::invalid(error.to_string()))?;
-        if user.content.trim() != prompt || user.as_of != request.as_of {
-            return Err(CommandError::conflict("Chat compare-and-swap"));
-        }
-        original_retry_context = user.retry_context.clone();
-        request.selected_artifact = original_retry_context
-            .as_ref()
-            .and_then(|context| context.selected_artifact.clone());
-        request.pins = original_retry_context
-            .as_ref()
-            .map_or_else(Vec::new, |context| context.pins.clone());
-        chat = replacement;
-    }
-    if let Some(message_id) = edit_message_id.as_deref() {
-        chat =
-            super::super::records::prepare_chat_edit(&expected_chat, message_id, None, now_ms())?;
-    }
-    if replace {
-        super::saves::ensure_saves_kept(state, &profile.id, &chat.id, Some(&chat))?;
-    }
-    let (continue_plan_path, continue_title) = continue_from.as_deref().map_or_else(
-        || Ok((None, None)),
-        |source| super::deep_research::prepare_continuation(&mut chat, source),
+    let as_of = request.as_of.clone();
+    let ReadTurnContext {
+        expected_chat,
+        mut chat,
+        continue_plan_path,
+        continue_title,
+        retry_context,
+        selected_artifact,
+        host_memory,
+        followed,
+        selected_references,
+        working_context,
+        bot_memory,
+        standing_preferences,
+        left_out,
+    } = read_stable_context(
+        state,
+        &profile.id,
+        request.use_memory,
+        || {
+            let mut authority = capture_chat_connector_authority(state, &profile.id)?;
+            if let Some(program) = learning_task
+                .as_ref()
+                .and_then(|task| task.program.as_ref())
+            {
+                authority.restrict_to_learning_scope(program);
+            }
+            let web = if authority
+                .capability_ids
+                .iter()
+                .any(|id| id == "community.web-research")
+            {
+                crate::marketplace::web_research_policy(state)?
+            } else {
+                Default::default()
+            };
+            let policy = pi_session_cache_runtime_policy_sha256(
+                as_of.as_deref(),
+                web,
+                &context.workspace.digest,
+                &loupist_configuration(state, &profile.id)?.execution_digest(),
+            )?;
+            Ok(policy == runtime_policy_sha256
+                && authority.sha256 == connector_authority.sha256
+                && authority.capability_ids == connector_authority.capability_ids
+                && authority.saved_keys_needing_permission
+                    == connector_authority.saved_keys_needing_permission
+                && reset_witness
+                    .current(
+                        &*state.store.lock_loupist(&profile.id).map_err(map_store)?,
+                        &profile.id,
+                    )
+                    .map_err(map_internal)?)
+        },
+        || {
+            read_turn_context(
+                state,
+                &mut request,
+                &prompt,
+                &surface,
+                inbox.as_deref(),
+                handoff.as_ref(),
+                replace_last_exchange.as_ref(),
+                edit_message_id.as_deref(),
+                continue_from.as_deref(),
+                scheduled_followed_ids.as_deref(),
+                phase,
+            )
+        },
     )?;
-    let selected_artifact = match crate::commands::artifact_context::selected_artifact_hint(
-        state.store.as_ref(),
-        &chat.id,
-        request.selected_artifact.as_ref(),
-    ) {
-        Err(error)
-            if replace_last_exchange.is_some()
-                && matches!(
-                    error.code,
-                    crate::app::CommandErrorCode::NotFound | crate::app::CommandErrorCode::Conflict
-                ) =>
-        {
-            None
-        }
-        result => result?,
-    };
     let had_prior_messages = !chat.messages.is_empty();
     let retained_handoff_text = chat.messages.iter().any(|message| {
         message
             .handoff_note
             .as_ref()
             .is_some_and(|note| note.untrusted_id.is_some())
-    });
-    *phase = ChatStartPhase::WorkspaceContext;
-    crate::commands::knowledge::validate_selected_references(&request.pins)?;
-    let cutoff = crate::commands::knowledge::as_of::Cutoff::parse(request.as_of.as_deref());
-    let mut left_out = crate::commands::knowledge::as_of::LeftOut::default();
-    let mut host_memory = crate::commands::knowledge::host_memory_context_for_turn(
-        state,
-        &profile.id,
-        &prompt,
-        request.use_memory,
-        &chat.set_aside_memory,
-        cutoff,
-    )?;
-    if let Some(memory) = &mut host_memory {
-        left_out.merge(std::mem::take(&mut memory.left_out));
-    }
-    let followed = if request.use_memory {
-        Some(agent_harness::followed_context_for(
-            state,
-            &profile.id,
-            scheduled_followed_ids.as_deref(),
-        )?)
-    } else {
-        None
-    };
-    let (selected_references, admitted_pins) = if request.use_memory {
-        crate::commands::knowledge::selected_references_for_turn(state, &profile.id, &request.pins)?
-    } else {
-        (None, Vec::new())
-    };
-    let retry_context = original_retry_context.or_else(|| {
-        (selected_artifact.is_some() || !admitted_pins.is_empty()).then(|| {
-            crate::commands::types::ChatRetryContext {
-                selected_artifact: request
-                    .selected_artifact
-                    .clone()
-                    .filter(|_| selected_artifact.is_some()),
-                pins: admitted_pins,
-            }
-        })
     });
     if let Some(admission) = &mut handoff {
         if (untrusted_context
@@ -862,47 +860,6 @@ fn prepare_chat_turn(
             admission.note.untrusted_id = Some(crate::custom_connections::taint::fresh_id());
         }
     }
-    // The Bot carries its conversation in Bot memory, not a research working note.
-    let working_context = if request.use_memory && !surface.is_bot() {
-        crate::commands::knowledge::current_working_context(state, &profile.id, &chat.id)?.filter(
-            |note| {
-                // Under an as-of date, a working note written later is left out.
-                let known = cutoff.is_none_or(|cutoff| cutoff.recorded(note.recorded_at_ms));
-                if !known {
-                    left_out.notes.insert(note.research_id.clone());
-                }
-                known
-            },
-        )
-    } else {
-        None
-    };
-    // An earlier reply's pending save: the messages it was offered are not
-    // offered again, and the entries it resolves or forgets are not shown.
-    let (pending_review, leaving) = if surface.is_bot() && request.use_memory {
-        super::saves::pending_bot_memory(state, &profile.id, &chat.id)?
-    } else {
-        Default::default()
-    };
-    let bot_memory = (surface.is_bot() && request.use_memory).then(|| {
-        let context =
-            crate::chat::bot_memory::context_after(&chat, cutoff, &pending_review, &leaving);
-        left_out.notes.extend(context.left_out.iter().cloned());
-        // A turn that cannot keep anything is not asked to review.
-        if request.update_memory {
-            context
-        } else {
-            context.without_review()
-        }
-    });
-    let standing_preferences = standing_preferences_for_turn(
-        state,
-        &profile.id,
-        &chat,
-        &surface,
-        request.use_memory,
-        cutoff,
-    )?;
     let execution_session =
         ChatExecutionSession::prepare(state.artifacts.deletion_root.clone(), &chat)?;
     // Validate activity storage before accepting the user turn, so a local
@@ -1006,6 +963,7 @@ fn prepare_chat_turn(
         failure_kind: None,
         host_composed: false,
         steer: false,
+        steering: None,
         retry_after_seconds: None,
         delivery: None,
         replaced_model: None,
@@ -1017,6 +975,7 @@ fn prepare_chat_turn(
         vocabulary: None,
         handoff: None,
         research_session_id: None,
+        research_sessions: Vec::new(),
         handoff_note: handoff.as_ref().map(|admission| admission.note.clone()),
         handoff_action: handoff
             .as_ref()
@@ -1060,6 +1019,7 @@ fn prepare_chat_turn(
     if !scheduled_custom {
         chat.updated_at_ms = timestamp;
     }
+    let assistant_message_id = new_id("message");
     let saved = if replace {
         // Commit the removal and the new request as one exact SQLite CAS.
         // A concurrent receipt invalidates the snapshot before it can be removed.
@@ -1068,7 +1028,18 @@ fn prepare_chat_turn(
             .replace_chat(&expected_chat, &chat)
             .map_err(map_store)
     } else {
-        super::saves::append_after_receipts(state, &expected_chat, &mut chat)
+        super::saves::append_after_receipts(
+            state,
+            &expected_chat,
+            &mut chat,
+            inbox.as_deref().map(|claim| {
+                (
+                    claim,
+                    user_message_id.as_str(),
+                    assistant_message_id.as_str(),
+                )
+            }),
+        )
     };
     if let Err(error) = saved {
         if let Some(pending) = pending_attachments {
@@ -1078,6 +1049,9 @@ fn prepare_chat_turn(
     }
     if let Some(pending) = pending_attachments {
         pending.commit();
+    }
+    if let Some(claim) = &inbox {
+        crate::chat::bot_inbox::publish_admitted(state, &request.loupist_id, claim);
     }
     // A Started event acknowledges the queued submission. Send it once its
     // request is durable so setup errors can keep the request and show recovery.
@@ -1096,7 +1070,6 @@ fn prepare_chat_turn(
     // provisionally: the next finished reply titles it as it would an untitled one.
     let should_generate_title =
         chat.takes_reply_title() && (continue_from.is_none() || continue_title.is_some());
-    let assistant_message_id = new_id("message");
     if state
         .store
         .set_loupist_last_model_profile(&profile.id, &configured_model.id, timestamp)
@@ -1135,9 +1108,11 @@ fn prepare_chat_turn(
     }
     let current_message = (surface.interactive() && !host_handoff).then(|| prompt.clone());
     Ok(ControlFlow::Continue(AdmittedChatTurn {
+        memo_on_early_exit,
         #[cfg(feature = "eval-harness")]
         pi_agent_data_dir,
         request,
+        from_bot_inbox: inbox.is_some(),
         on_event,
         surface,
         host_handoff,
@@ -1149,6 +1124,7 @@ fn prepare_chat_turn(
         chat_controls,
         cancel,
         progress_started_at_ms,
+        reset_witness,
         prompt,
         prepared_attachments,
         pi_artifacts,
@@ -1198,10 +1174,336 @@ fn prepare_chat_turn(
     }))
 }
 
-/// Preference entries from the home Thread, for an unattended run with Memory
-/// on. A private turn and every interactive surface receive none. The run's
-/// own chat is not a source: only the home Thread's stored preferences are.
-fn standing_preferences_for_turn(
+struct ReadTurnContext {
+    expected_chat: ChatSession,
+    chat: ChatSession,
+    continue_plan_path: Option<String>,
+    continue_title: Option<String>,
+    retry_context: Option<crate::commands::types::ChatRetryContext>,
+    selected_artifact: Option<Value>,
+    host_memory: Option<HostMemoryContext>,
+    followed: Option<Value>,
+    selected_references: Option<Value>,
+    working_context: Option<WorkingNote>,
+    bot_memory: Option<crate::chat::bot_memory::BotMemoryContext>,
+    standing_preferences: Option<crate::chat::bot_memory::StandingPreferences>,
+    left_out: crate::commands::knowledge::as_of::LeftOut,
+}
+
+#[allow(clippy::too_many_arguments)]
+fn read_turn_context(
+    state: &AppState,
+    request: &mut ChatSendRequest,
+    prompt: &str,
+    surface: &ChatSurface,
+    inbox: Option<&crate::chat::bot_inbox::Claim>,
+    handoff: Option<&crate::chat::handoff::HandoffAdmission>,
+    replace_last_exchange: Option<&crate::domain::ChatRetryIntent>,
+    edit_message_id: Option<&str>,
+    continue_from: Option<&str>,
+    scheduled_followed_ids: Option<&[String]>,
+    phase: &mut ChatStartPhase,
+) -> Result<ReadTurnContext, CommandError> {
+    let owner = request.loupist_id.as_str();
+    *phase = ChatStartPhase::Transcript;
+    if let Some(admission) = handoff.filter(|_| request.use_memory) {
+        request.pins =
+            crate::commands::knowledge::resolve_handoff_pins(state, owner, &admission.pins)?;
+    }
+    let mut chat = state
+        .store
+        .get_chat(&request.thread_id)
+        .map_err(map_store)?
+        .ok_or_else(|| CommandError::not_found("chat thread"))?;
+    if chat.loupist_id != owner {
+        return Err(CommandError::conflict(
+            "chat thread does not belong to the selected Loupist",
+        ));
+    }
+    if let Some(claim) = inbox {
+        if !surface.is_bot() {
+            return Err(CommandError::invalid("Bot inbox admission requires Home"));
+        }
+        claim.verify_chat(&chat)?;
+    }
+    let expected_chat = chat.clone();
+    let mut original_retry_context = None;
+    if let Some(retry) = replace_last_exchange {
+        let (user, replacement) =
+            crate::domain::prepare_chat_retry_matching(&expected_chat, now_ms(), Some(retry))
+                .map_err(|error| CommandError::invalid(error.to_string()))?;
+        if user.content.trim() != prompt || user.as_of != request.as_of {
+            return Err(CommandError::conflict("Chat compare-and-swap"));
+        }
+        original_retry_context = user.retry_context.clone();
+        request.selected_artifact = original_retry_context
+            .as_ref()
+            .and_then(|context| context.selected_artifact.clone());
+        request.pins = original_retry_context
+            .as_ref()
+            .map_or_else(Vec::new, |context| context.pins.clone());
+        chat = replacement;
+    }
+    if let Some(message_id) = edit_message_id {
+        chat =
+            super::super::records::prepare_chat_edit(&expected_chat, message_id, None, now_ms())?;
+    }
+    if replace_last_exchange.is_some() || edit_message_id.is_some() {
+        super::saves::ensure_saves_kept(state, owner, &chat.id, Some(&chat))?;
+    }
+    let (continue_plan_path, continue_title) = continue_from.map_or_else(
+        || Ok((None, None)),
+        |source| super::deep_research::prepare_continuation(&mut chat, source),
+    )?;
+    let selected_artifact = match crate::commands::artifact_context::selected_artifact_hint(
+        state.store.as_ref(),
+        &chat.id,
+        request.selected_artifact.as_ref(),
+    ) {
+        Err(error)
+            if replace_last_exchange.is_some()
+                && matches!(
+                    error.code,
+                    crate::app::CommandErrorCode::NotFound | crate::app::CommandErrorCode::Conflict
+                ) =>
+        {
+            None
+        }
+        result => result?,
+    };
+    *phase = ChatStartPhase::WorkspaceContext;
+    crate::commands::knowledge::validate_selected_references(&request.pins)?;
+    let cutoff = crate::commands::knowledge::as_of::Cutoff::parse(request.as_of.as_deref());
+    let mut left_out = crate::commands::knowledge::as_of::LeftOut::default();
+    let mut host_memory = crate::commands::knowledge::host_memory_context_for_turn(
+        state,
+        owner,
+        prompt,
+        request.use_memory,
+        &chat.set_aside_memory,
+        cutoff,
+    )?;
+    if let Some(memory) = &mut host_memory {
+        left_out.merge(std::mem::take(&mut memory.left_out));
+    }
+    let followed = if request.use_memory {
+        Some(agent_harness::followed_context_for(
+            state,
+            owner,
+            scheduled_followed_ids,
+        )?)
+    } else {
+        None
+    };
+    let (selected_references, admitted_pins) = if request.use_memory {
+        crate::commands::knowledge::selected_references_for_turn(state, owner, &request.pins)?
+    } else {
+        (None, Vec::new())
+    };
+    if inbox.is_some() && request.use_memory && admitted_pins.len() != request.pins.len() {
+        return Err(CommandError::conflict(
+            "A queued Bot reference is unavailable",
+        ));
+    }
+    let retry_context = original_retry_context.or_else(|| {
+        (selected_artifact.is_some() || !admitted_pins.is_empty()).then(|| {
+            crate::commands::types::ChatRetryContext {
+                selected_artifact: request
+                    .selected_artifact
+                    .clone()
+                    .filter(|_| selected_artifact.is_some()),
+                pins: admitted_pins,
+            }
+        })
+    });
+    // The Bot carries its conversation in Bot memory, not a research working note.
+    let working_context = if request.use_memory && !surface.is_bot() {
+        crate::commands::knowledge::current_working_context(state, owner, &chat.id)?.filter(
+            |note| {
+                // Under an as-of date, a working note written later is left out.
+                let known = cutoff.is_none_or(|cutoff| cutoff.recorded(note.recorded_at_ms));
+                if !known {
+                    left_out.notes.insert(note.research_id.clone());
+                }
+                known
+            },
+        )
+    } else {
+        None
+    };
+    // An earlier reply's pending save: the messages it was offered are not
+    // offered again, and the entries it resolves or forgets are not shown.
+    let (pending_review, leaving) = if surface.is_bot() && request.use_memory {
+        super::saves::pending_bot_memory(state, owner, &chat.id)?
+    } else {
+        Default::default()
+    };
+    let bot_memory = (surface.is_bot() && request.use_memory).then(|| {
+        let context =
+            crate::chat::bot_memory::context_after(&chat, cutoff, &pending_review, &leaving);
+        left_out.notes.extend(context.left_out.iter().cloned());
+        // A turn that cannot keep anything is not asked to review.
+        if request.update_memory {
+            context
+        } else {
+            context.without_review()
+        }
+    });
+    let standing_preferences =
+        standing_preferences_for_turn(state, owner, &chat, surface, request.use_memory, cutoff)?;
+
+    Ok(ReadTurnContext {
+        expected_chat,
+        chat,
+        continue_plan_path,
+        continue_title,
+        retry_context,
+        selected_artifact,
+        host_memory,
+        followed,
+        selected_references,
+        working_context,
+        bot_memory,
+        standing_preferences,
+        left_out,
+    })
+}
+
+/// Only retry the reads that supply this envelope. Registration, inbox claim,
+/// transcript admission, attachment installation and provider launch each run once.
+fn read_stable_context(
+    state: &AppState,
+    owner: &str,
+    use_memory: bool,
+    mut still_authorized: impl FnMut() -> Result<bool, CommandError>,
+    mut read: impl FnMut() -> Result<ReadTurnContext, CommandError>,
+) -> Result<ReadTurnContext, CommandError> {
+    if !use_memory {
+        return read();
+    }
+    let conflict = || {
+        CommandError::new(
+            crate::app::CommandErrorCode::TurnPreparationConflict,
+            "Memory changed while preparing this turn. Start the turn again.",
+        )
+    };
+    let mut before = setup_read_stamp(state, owner)?;
+    for attempt in 0..3 {
+        if attempt > 0 && !still_authorized()? {
+            return Err(conflict());
+        }
+        let value = match read() {
+            Err(error)
+                if !matches!(
+                    error.code,
+                    crate::app::CommandErrorCode::WorldRevisionExpired
+                        | crate::app::CommandErrorCode::MemoryRevisionExpired
+                ) =>
+            {
+                return Err(error)
+            }
+            result => result,
+        };
+        #[cfg(test)]
+        if let Ok(value) = &value {
+            context_probe::after_read(state, owner, &value.chat.id);
+        }
+        let after = setup_read_stamp(state, owner)?;
+        if before.unchanged(&after) {
+            return value;
+        }
+        if before.binding != after.binding {
+            return Err(conflict());
+        }
+        before = after;
+    }
+    Err(conflict())
+}
+
+#[derive(PartialEq, Eq)]
+struct SetupReadStamp {
+    folder: DatabaseStamp,
+    catalog: Option<DatabaseStamp>,
+    binding: String,
+}
+
+impl SetupReadStamp {
+    fn unchanged(&self, next: &Self) -> bool {
+        self.binding == next.binding
+            && self.folder.unchanged(&next.folder)
+            && match (&self.catalog, &next.catalog) {
+                (Some(a), Some(b)) => a.unchanged(b),
+                (None, None) => true,
+                _ => false,
+            }
+    }
+}
+
+#[derive(Debug, PartialEq, Eq)]
+struct DatabaseStamp {
+    external: i64,
+    schema: i64,
+    rows: i64,
+    pager: u32,
+}
+
+impl DatabaseStamp {
+    fn unchanged(&self, next: &Self) -> bool {
+        // A positive row count alone includes TEMP and rolled-back writes.
+        // A pager advance alone includes empty IMMEDIATE transactions.
+        self.external == next.external
+            && self.schema == next.schema
+            && (self.rows == next.rows || self.pager == next.pager)
+    }
+
+    fn read(connection: &rusqlite::Connection) -> Result<Self, CommandError> {
+        let error = |_| CommandError::internal("Could not snapshot turn context.");
+        let (external, schema, rows) = connection
+            .query_row(
+                "SELECT data_version, schema_version, total_changes()
+             FROM pragma_data_version, pragma_schema_version",
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+            )
+            .map_err(error)?;
+        // The SQL read refreshes the pager's view of external commits first.
+        let mut pager = 0;
+        connection
+            .file_control(Some("main"), rusqlite::FileControl::DataVersion(&mut pager))
+            .map_err(error)?;
+        Ok(Self {
+            external,
+            schema,
+            rows,
+            pager,
+        })
+    }
+}
+
+fn setup_read_stamp(state: &AppState, owner: &str) -> Result<SetupReadStamp, CommandError> {
+    let (folder, binding) = {
+        let connection = state.store.lock_loupist(owner).map_err(map_store)?;
+        (
+            DatabaseStamp::read(&connection)?,
+            crate::knowledge::call_read::binding(&connection, owner),
+        )
+    };
+    let catalog = if state.store.is_folder_catalog() {
+        Some(DatabaseStamp::read(
+            &*state.store.lock().map_err(map_store)?,
+        )?)
+    } else {
+        None
+    };
+    Ok(SetupReadStamp {
+        folder,
+        catalog,
+        binding,
+    })
+}
+
+/// Admit the home Thread’s standing preferences for research sessions and unattended runs.
+pub(super) fn standing_preferences_for_turn(
     state: &AppState,
     profile_id: &str,
     chat: &crate::domain::ChatSession,
@@ -1209,7 +1511,7 @@ fn standing_preferences_for_turn(
     use_memory: bool,
     cutoff: Option<crate::commands::knowledge::as_of::Cutoff>,
 ) -> Result<Option<crate::chat::bot_memory::StandingPreferences>, CommandError> {
-    if surface.interactive() || !use_memory {
+    if !crate::chat::bot_memory::receives_standing_preferences(surface, use_memory) {
         return Ok(None);
     }
     let home_id = crate::chat::home::home_thread_id(profile_id);
@@ -1378,6 +1680,53 @@ mod deep_research_tests {
         }
         for minutes in [0, 20, 120] {
             assert!(validate_deep_research(Some(ChatDeepResearchRequest { minutes })).is_err());
+        }
+    }
+}
+
+#[cfg(test)]
+pub(in crate::commands) mod context_probe {
+    use super::*;
+    use std::sync::{LazyLock, Mutex};
+
+    type Callback = Arc<dyn Fn(&AppState, &str, &str) + Send + Sync>;
+    static CALLBACKS: LazyLock<Mutex<std::collections::HashMap<PathBuf, Callback>>> =
+        LazyLock::new(Default::default);
+
+    pub(in crate::commands) struct Probe(PathBuf);
+
+    impl Drop for Probe {
+        fn drop(&mut self) {
+            CALLBACKS.lock().unwrap().remove(&self.0);
+        }
+    }
+
+    pub(in crate::commands) fn install(
+        state: &AppState,
+        callback: impl Fn(&AppState, &str, &str) + Send + Sync + 'static,
+    ) -> Probe {
+        let root = state.artifacts.app_data_dir.clone();
+        assert!(CALLBACKS
+            .lock()
+            .unwrap()
+            .insert(root.clone(), Arc::new(callback))
+            .is_none());
+        Probe(root)
+    }
+
+    pub(super) fn after_read(state: &AppState, owner: &str, thread: &str) {
+        let callback = CALLBACKS
+            .lock()
+            .unwrap()
+            .get(&state.artifacts.app_data_dir)
+            .cloned();
+        if let Some(callback) = callback {
+            let before = setup_read_stamp(state, owner).unwrap();
+            callback(state, owner, thread);
+            let after = setup_read_stamp(state, owner).unwrap();
+            if before != after {
+                eprintln!("synthetic context transaction: folder {:?} -> {:?}, catalog {:?} -> {:?}, same binding {}", before.folder, after.folder, before.catalog, after.catalog, before.binding == after.binding);
+            }
         }
     }
 }

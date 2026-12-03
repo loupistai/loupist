@@ -6,6 +6,76 @@ use super::*;
 const A: &str = "loupist-a";
 const B: &str = "loupist-b";
 
+#[tokio::test]
+async fn a_bare_offline_alias_and_ticker_reopen_the_same_renamed_listing_after_restart() {
+    let root = tempfile::tempdir().unwrap();
+    let app_dir = root.path().join("catalog");
+    let open = || {
+        let app = tauri::test::mock_builder()
+            .build(tauri::test::mock_context(tauri::test::noop_assets()))
+            .unwrap();
+        app.manage(AppState::for_persistent_test(app_dir.clone()));
+        app
+    };
+    let request = |name: &str, reference| AssetFollowNameRequest {
+        loupist_id: A.into(),
+        name: name.into(),
+        reference,
+        stored_only: Some(true),
+    };
+    let initial = {
+        let state = AppState::for_persistent_test(app_dir.clone());
+        crate::commands::tests::seed_profile(
+            &state.store,
+            &crate::commands::tests::profile(A, &root.path().join(A), 1),
+        );
+        let old = state
+            .store
+            .asset_follow_name(
+                A,
+                "삼전",
+                Some(AssetReferenceFields {
+                    ticker: Some("005930".into()),
+                    exchange: Some("KP".into()),
+                    ..Default::default()
+                }),
+                AssetReferenceOrigin::User,
+                2,
+            )
+            .unwrap();
+        assert!(old.reference.as_ref().unwrap().aliases.is_empty());
+        assert!(state.store.resolve_asset_name(A, &old, "삼성전자").unwrap());
+        old
+    };
+    let app = open();
+    for name in ["삼전", "삼성전자", "005930"] {
+        let found = asset_follow_name(app.state(), request(name, None)).unwrap();
+        assert_eq!(
+            (
+                found.asset_id.as_str(),
+                found.followed_at_ms,
+                found.name.as_str()
+            ),
+            (
+                initial.asset_id.as_str(),
+                initial.followed_at_ms,
+                "삼성전자"
+            )
+        );
+    }
+    assert_eq!(
+        assets_list(
+            app.state(),
+            AssetsListRequest {
+                loupist_id: A.into()
+            }
+        )
+        .unwrap()
+        .len(),
+        1
+    );
+}
+
 /// A stored price for this Loupist's page of the asset, as a finished replay leaves it.
 fn store_price(state: &AppState, loupist: &str, asset: &AssetRow) {
     with_assets(state, loupist, true, |tx| {
@@ -14,6 +84,12 @@ fn store_price(state: &AppState, loupist: &str, asset: &AssetRow) {
             tx,
             loupist,
             &saved_read::StagedPriceRead {
+                exchange: None,
+                ack_ref: None,
+                expected: None,
+                expected_follow: None,
+                needs_follow: false,
+                history_dataset: None,
                 asset_id: asset.asset_id.clone(),
                 read: serde_json::from_value(json!({
                     "state":"ready",

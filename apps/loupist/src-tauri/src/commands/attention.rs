@@ -17,7 +17,19 @@ use crate::{
     app::{AppState, CommandError},
     custom_connections::service,
     domain::{ChatRole, ChatToolRefusal, ChatToolRefusalReason, LoupistProfile},
-    store::{StoreError, StoreResult},
+    store::StoreError,
+};
+
+mod bot;
+mod projection;
+mod visits;
+#[cfg(test)]
+pub(crate) use projection::snapshot as current;
+pub(crate) use projection::{AttentionRuntime, AttentionSnapshot};
+pub(crate) use visits::{flush_closed, reset_window, visits};
+
+pub(crate) use bot::{
+    bot_pending_count, collect_bot_actionable, origin, task_matches, BotAttentionKind,
 };
 
 /// Refusals older than this stop asking for attention.
@@ -29,17 +41,17 @@ const DAY_MS: i64 = 24 * 60 * 60 * 1000;
 const NOTIFY_INTERVAL: Duration = Duration::from_secs(60);
 const PREVIEW_CHARS: usize = 60;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(test, derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub(crate) enum AttentionKind {
     Approval,
+    InteractiveApproval,
     /// A live ask_user call is waiting in this chat.
     Question,
     /// A line the user set on an asset page was crossed; shown until the page opens.
     LineCrossed,
     SavedKeyPermission,
-    BriefingConflict,
     Proposal,
     TaskPaused,
     UnreadResults,
@@ -49,7 +61,9 @@ pub(crate) enum AttentionKind {
     TriggerFailing,
     /// A newer version of a check is waiting to be turned on.
     TriggerUpdate,
-    /// A preset offer waiting on the home Thread.
+    /// A forwarded scheduling or learning request waiting on the Home Thread.
+    HandoffQuestion,
+    /// A preset offer waiting on the Home Thread.
     Offer,
     /// A question a scheduled run left on the home Thread.
     Ask,
@@ -63,6 +77,44 @@ pub(crate) enum AttentionKind {
 #[cfg_attr(test, derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct AttentionItem {
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    #[cfg_attr(test, ts(as = "Option<bool>", optional))]
+    pub submitting: bool,
+    pub scope: AttentionScope,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
+    pub question_kind: Option<crate::scheduled_tasks::types::QuestionKind>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
+    pub message_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
+    pub run_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
+    pub expires_at_ms: Option<i64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
+    pub connection_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
+    pub connection_name: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
+    pub tool_name: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
+    pub approval: Option<crate::chat::approvals::ChatApproval>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
+    pub question: Option<crate::chat::questions::ChatQuestion>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
+    pub ask: Option<crate::domain::HomeAsk>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
+    pub offer: Option<crate::domain::HomeOffer>,
+
     pub kind: AttentionKind,
     pub loupist_id: String,
     pub loupist_name: String,
@@ -70,11 +122,9 @@ pub(crate) struct AttentionItem {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[cfg_attr(test, ts(optional))]
     pub chat_id: Option<String>,
-    /// The Journal entry for a check.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    #[cfg_attr(test, ts(optional))]
-    pub record_id: Option<String>,
-    /// What the row names: a tool, the chat's title for a question, a check claim, or empty for briefings.
+    /// Stable host record or request identifier within this kind and scope.
+    pub record_id: String,
+    /// Display-safe question, action or observation.
     pub title: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     #[cfg_attr(test, ts(optional))]
@@ -82,39 +132,96 @@ pub(crate) struct AttentionItem {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[cfg_attr(test, ts(optional))]
     pub due_date: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
+    pub days_until_due: Option<i64>,
     pub at_ms: i64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
+    pub expected_revision: Option<u64>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[serde(rename_all = "camelCase")]
+pub(crate) enum AttentionScope {
+    Global,
+    Loupist(String),
+}
+
+impl AttentionItem {
+    fn new(
+        kind: AttentionKind,
+        owner: Option<&LoupistProfile>,
+        id: &str,
+        title: String,
+        at_ms: i64,
+    ) -> Self {
+        Self {
+            kind,
+            submitting: false,
+            question_kind: None,
+            scope: owner.map_or(AttentionScope::Global, |p| {
+                AttentionScope::Loupist(p.id.clone())
+            }),
+            loupist_id: owner.map(|p| p.id.clone()).unwrap_or_default(),
+            loupist_name: owner.map(|p| p.name.clone()).unwrap_or_default(),
+            record_id: id.into(),
+            title,
+            at_ms,
+            chat_id: None,
+            count: None,
+            due_date: None,
+            days_until_due: None,
+            expected_revision: None,
+            message_id: None,
+            run_id: None,
+            expires_at_ms: None,
+            connection_id: None,
+            connection_name: None,
+            tool_name: None,
+            approval: None,
+            question: None,
+            ask: None,
+            offer: None,
+        }
+    }
 }
 
 fn rank(kind: AttentionKind) -> u8 {
     match kind {
         // Approvals and questions both wait on the user's reply; newest first between them.
+        AttentionKind::InteractiveApproval | AttentionKind::Question => 0,
         AttentionKind::Approval
-        | AttentionKind::Question
         | AttentionKind::Proposal
         | AttentionKind::TaskPaused
         | AttentionKind::Offer
-        | AttentionKind::Ask => 1,
+        | AttentionKind::Ask
+        | AttentionKind::HandoffQuestion => 1,
         AttentionKind::WatchLoud | AttentionKind::WatchQuiet => 2,
-        AttentionKind::SavedKeyPermission => 0,
+        AttentionKind::SavedKeyPermission => 1,
         AttentionKind::LineCrossed => 2,
-        AttentionKind::BriefingConflict => 3,
         AttentionKind::UnreadResults => 4,
         AttentionKind::CheckDue => 5,
         AttentionKind::TriggerFailing | AttentionKind::TriggerUpdate => 1,
     }
 }
 
-/// Saved-key permission first, then waiting questions, approvals, and results.
+/// Parked interactive tools first, then durable decisions and observations.
 /// Within a kind, newest first except for checks, which sort by due date.
 pub(crate) fn sort_items(items: &mut [AttentionItem]) {
     items.sort_by(|a, b| {
-        rank(a.kind).cmp(&rank(b.kind)).then_with(|| {
-            if a.kind == AttentionKind::CheckDue {
-                a.due_date.cmp(&b.due_date)
-            } else {
-                b.at_ms.cmp(&a.at_ms)
-            }
-        })
+        rank(a.kind)
+            .cmp(&rank(b.kind))
+            .then_with(|| {
+                if a.kind == AttentionKind::CheckDue {
+                    a.due_date.cmp(&b.due_date)
+                } else {
+                    b.at_ms.cmp(&a.at_ms)
+                }
+            })
+            .then_with(|| a.loupist_id.cmp(&b.loupist_id))
+            .then_with(|| a.record_id.cmp(&b.record_id))
     });
 }
 
@@ -126,12 +233,191 @@ pub(crate) fn days_until(today: chrono::NaiveDate, by_date: &str) -> Option<i64>
 
 #[tauri::command]
 pub(crate) async fn attention_list(
-    app: tauri::AppHandle,
     state: State<'_, AppState>,
-) -> Result<Vec<AttentionItem>, CommandError> {
-    let items = collect(&state).await?;
-    show_indicator(&app, &items);
-    Ok(items)
+) -> Result<AttentionSnapshot, CommandError> {
+    crate::app::off_main_thread(&state, projection::snapshot).await
+}
+
+#[derive(Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[serde(deny_unknown_fields)]
+pub(crate) struct AttentionDismissRequest {
+    loupist_id: String,
+    kind: AttentionKind,
+    record_id: String,
+    #[cfg_attr(test, ts(optional))]
+    visit: Option<i64>,
+    #[cfg_attr(test, ts(optional))]
+    snapshot_epoch: Option<String>,
+    #[cfg_attr(test, ts(optional))]
+    snapshot_revision: Option<u64>,
+    #[cfg_attr(test, ts(optional))]
+    occurrence_at_ms: Option<i64>,
+    #[cfg_attr(test, ts(optional))]
+    due_date: Option<String>,
+    #[cfg_attr(test, ts(optional))]
+    expected_revision: Option<u64>,
+}
+
+#[tauri::command(async, rename_all = "snake_case")]
+pub(crate) fn attention_item_dismiss<R: tauri::Runtime>(
+    window: tauri::Window<R>,
+    request: AttentionDismissRequest,
+    state: State<'_, AppState>,
+) -> Result<AttentionSnapshot, CommandError> {
+    use crate::scheduled_tasks::service;
+    let _decision = state
+        .attention
+        .decisions
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+    let current = projection::sample_locked(&state)?;
+    projection::check_version(
+        &current,
+        request.snapshot_epoch.as_deref(),
+        request.snapshot_revision,
+    )?;
+    current.require_owner(&request.loupist_id)?;
+    if let Some(visit) = request.visit {
+        visits(&state).require(window.label(), &request.loupist_id, visit)?;
+    }
+    if projection::observational(request.kind) {
+        projection::acknowledge(&state, &current, &request)?;
+        return projection::sample_locked(&state);
+    }
+
+    service::ensure_visible(&state, &request.loupist_id)?;
+    let mut kind = BotAttentionKind::from_sidebar(request.kind)
+        .ok_or_else(|| CommandError::invalid("This item cannot be dismissed here"))?;
+    // The sidebar has one kind for both schedule and check proposal cards.
+    if kind == BotAttentionKind::Proposal {
+        let task = service::get(&state, &request.loupist_id, &request.record_id)?;
+        if bot::task_kind(&task, crate::commands::now_ms())
+            == Some(BotAttentionKind::TriggerProposal)
+        {
+            kind = BotAttentionKind::TriggerProposal;
+        }
+    }
+    dismiss_item(
+        &state,
+        &request.loupist_id,
+        kind,
+        &request.record_id,
+        request.expected_revision,
+        request.visit,
+    )?;
+    projection::sample_locked(&state)
+}
+
+pub(crate) fn waiting_task(
+    state: &AppState,
+    owner: &str,
+    kind: BotAttentionKind,
+    id: &str,
+    revision: Option<u64>,
+) -> Result<crate::scheduled_tasks::types::Task, CommandError> {
+    let expected = revision.filter(|&rev| rev > 0).ok_or_else(|| {
+        super::map_store(StoreError::InvalidField {
+            field: "expected_revision",
+            repair: "The revision of the waiting task",
+        })
+    })?;
+    let task = state
+        .store
+        .scheduled_task_get(owner, id)
+        .map_err(super::map_store)?
+        .ok_or_else(item_changed)?;
+    if task.revision != expected
+        || !task_matches(state, &task, kind, crate::commands::now_ms()).map_err(super::map_store)?
+    {
+        return Err(item_changed());
+    }
+    Ok(task)
+}
+
+pub(crate) fn item_changed() -> CommandError {
+    CommandError::conflict("That waiting item already changed.")
+}
+
+pub(crate) fn dismiss_item(
+    state: &AppState,
+    owner: &str,
+    kind: BotAttentionKind,
+    id: &str,
+    revision: Option<u64>,
+    visit: Option<i64>,
+) -> Result<
+    Option<(
+        crate::scheduled_tasks::types::Task,
+        crate::scheduled_tasks::types::ScheduleAction,
+    )>,
+    CommandError,
+> {
+    use crate::{
+        chat::cards,
+        scheduled_tasks::{
+            questions, service,
+            types::{NotifyPolicy, ScheduleAction, TaskStatus},
+        },
+    };
+    use BotAttentionKind::*;
+
+    match kind {
+        HandoffQuestion => {
+            questions::decline(state, owner, id)?;
+            return Ok(None);
+        }
+        Offer => {
+            cards::dismiss_offer(state, owner, id)?;
+            return Ok(None);
+        }
+        Ask => {
+            cards::dismiss_ask(state, owner, id)?;
+            return Ok(None);
+        }
+        TaskPaused | TriggerFailing => {
+            return Err(CommandError::invalid("This item cannot be dismissed here"));
+        }
+        _ => {}
+    }
+    let task = waiting_task(state, owner, kind, id, revision)?;
+    let revision = task.revision;
+    Ok(Some(match kind {
+        Proposal | TriggerProposal => {
+            if let Some(visit) = visit {
+                let _activity = state
+                    .maintenance
+                    .admit_kind(crate::runs::maintenance::MaintenanceActivityKind::ChatMutation)?;
+                state
+                    .store
+                    .scheduled_proposal_set_declined_at_revision(
+                        owner,
+                        id,
+                        visit,
+                        true,
+                        Some(revision),
+                    )
+                    .map_err(super::map_store)?;
+                crate::briefings::desktop::changed(owner);
+                return Ok(None);
+            }
+            service::discard_proposal_at_revision(state, owner, id, revision)?;
+            (task, ScheduleAction::Deleted)
+        }
+        TriggerUpdate => (
+            super::triggers::dismiss_pending(state, owner, id, revision)?,
+            ScheduleAction::Updated,
+        ),
+        WatchQuiet => (
+            service::set_status(state, owner, id, revision, TaskStatus::Paused)?,
+            ScheduleAction::Paused,
+        ),
+        WatchLoud => (
+            service::set_delivery(state, owner, id, revision, None, Some(NotifyPolicy::Digest))?,
+            ScheduleAction::Updated,
+        ),
+        _ => unreachable!("non-task attention item"),
+    }))
 }
 
 /// What the window title and the Dock badge count while the window is not
@@ -151,7 +437,11 @@ impl Indicator {
             item.kind,
             item.loupist_id,
             item.chat_id.as_deref().unwrap_or_default(),
-            item.record_id.as_deref().unwrap_or_default()
+            if item.kind == AttentionKind::UnreadResults {
+                "unread"
+            } else {
+                &item.record_id
+            }
         )
     }
 
@@ -214,21 +504,86 @@ fn paint_indicator(app: &tauri::AppHandle, window: &tauri::WebviewWindow, count:
 
 /// Recounts from Rust's list, for changes the renderer may not be awake to ask about.
 pub(crate) fn refresh_indicator(app: &tauri::AppHandle) {
+    use std::sync::atomic::Ordering;
+    let Some(state) = app.try_state::<AppState>() else {
+        return;
+    };
+    state.attention.generation.fetch_add(1, Ordering::AcqRel);
+    if state.attention.refreshing.swap(true, Ordering::AcqRel) {
+        return;
+    }
+    let app = app.clone();
+    let state = state.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || loop {
+        let started = state.attention.generation.load(Ordering::Acquire);
+        match projection::snapshot(&state) {
+            Ok(snapshot) => show_indicator(&app, &snapshot.items),
+            Err(error) => eprintln!("Could not refresh attention: {}", error.code),
+        }
+        state.attention.refreshing.store(false, Ordering::Release);
+        if started == state.attention.generation.load(Ordering::Acquire)
+            || state.attention.refreshing.swap(true, Ordering::AcqRel)
+        {
+            break;
+        }
+    });
+}
+
+/// Expiry and local-day crossings are mutations even when no UI is open.
+pub(crate) fn start_clock(app: &tauri::AppHandle) {
     let app = app.clone();
     tauri::async_runtime::spawn(async move {
-        if let Some(state) = app.try_state::<AppState>() {
-            if let Ok(items) = collect(&state).await.inspect_err(|error| {
-                eprintln!("Could not refresh attention indicator: {}", error.code);
-            }) {
-                show_indicator(&app, &items);
+        loop {
+            let Some(state) = app.try_state::<AppState>() else {
+                tokio::time::sleep(Duration::from_secs(1)).await;
+                continue;
+            };
+            let wake = state.attention.deadline_changed.notified();
+            let delay = state.attention.next_delay();
+            tokio::select! {
+                _=wake => continue,
+                _=tokio::time::sleep(delay)=>{},
+            }
+            match crate::app::off_main_thread(&state, projection::snapshot).await {
+                Ok(snapshot) => show_indicator(&app, &snapshot.items),
+                Err(_) => tokio::time::sleep(Duration::from_secs(60)).await,
             }
         }
     });
 }
 
+pub(crate) fn with_decision<T>(state: &AppState, action: impl FnOnce() -> T) -> T {
+    let _decision = state
+        .attention
+        .decisions
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+    action()
+}
+
+pub(crate) fn guarded<T>(
+    state: &AppState,
+    owner: &str,
+    epoch: Option<&str>,
+    revision: Option<u64>,
+    action: impl FnOnce() -> Result<T, CommandError>,
+) -> Result<T, CommandError> {
+    with_decision(state, || {
+        if epoch.is_some() || revision.is_some() {
+            let snapshot = projection::sample_locked(state)?;
+            projection::check_version(&snapshot, epoch, revision)?;
+            snapshot.require_owner(owner)?;
+        }
+        action()
+    })
+}
+
 /// Focus clears the title count and the badge at once; the recount then marks
 /// what is on the list as seen.
 pub(crate) fn window_event(window: &tauri::Window, event: &tauri::WindowEvent) {
+    if matches!(event, tauri::WindowEvent::Destroyed) {
+        reset_window(window.app_handle(), window.label());
+    }
     if window.label() != "main" {
         return;
     }
@@ -242,274 +597,9 @@ pub(crate) fn window_event(window: &tauri::Window, event: &tauri::WindowEvent) {
     }
 }
 
+#[cfg(test)]
 pub(crate) async fn collect(state: &AppState) -> Result<Vec<AttentionItem>, CommandError> {
-    crate::app::off_main_thread(state, collect_sync).await
-}
-
-fn collect_sync(state: &AppState) -> Result<Vec<AttentionItem>, CommandError> {
-    let now = crate::commands::now_ms();
-    let today = chrono::Local::now().date_naive();
-    let loupists = state.store.list_loupists().map_err(super::map_store)?;
-    let mut items = Vec::new();
-    crate::marketplace::reconcile_credential_presence(state)?;
-    let permission_count =
-        crate::marketplace::key_permission::entries_needing_permission(state)?.len();
-    if permission_count > 0 {
-        items.push(AttentionItem {
-            kind: AttentionKind::SavedKeyPermission,
-            loupist_id: String::new(),
-            loupist_name: String::new(),
-            chat_id: None,
-            record_id: None,
-            title: String::new(),
-            count: Some(permission_count as u64),
-            due_date: None,
-            at_ms: 0,
-        });
-    }
-    for loupist in &loupists {
-        if state.ensure_loupist_available(&loupist.id).is_err() {
-            continue;
-        }
-        match collect_loupist(state, loupist, now, today) {
-            Ok(rows) => items.extend(rows),
-            // A folder can become unavailable at any point during the reads.
-            Err(
-                StoreError::Invalid(_)
-                | StoreError::PrivateStorage(_)
-                | StoreError::EarlierVersion
-                | StoreError::NewerVersion
-                | StoreError::Conflict(_),
-            ) => continue,
-            Err(error) => return Err(super::map_store(error)),
-        }
-    }
-    sort_items(&mut items);
-    Ok(items)
-}
-
-fn collect_loupist(
-    state: &AppState,
-    loupist: &LoupistProfile,
-    now: i64,
-    today: chrono::NaiveDate,
-) -> StoreResult<Vec<AttentionItem>> {
-    let mut items = Vec::new();
-    let mut refused = Vec::new();
-    let chats = state
-        .store
-        .chats_ending_in_refusals(&loupist.id, now - WAITING_WINDOW_MS)?;
-    for (chat_id, _title, at_ms, json) in chats {
-        let refusals: Vec<ChatToolRefusal> = serde_json::from_str(&json).unwrap_or_else(|error| {
-            eprintln!("Could not decode Chat tool refusals: {error}");
-            Vec::new()
-        });
-        let needs: Vec<_> = refusals
-            .into_iter()
-            .filter(|item| item.reason == ChatToolRefusalReason::NeedsApproval)
-            .collect();
-        if !needs.is_empty() {
-            refused.push((chat_id, at_ms, needs));
-        }
-    }
-    for (chat_id, at_ms) in crate::chat::questions::waiting_chats(&loupist.id) {
-        let Some(chat) = state.store.get_chat_in_loupist(&loupist.id, &chat_id)? else {
-            continue;
-        };
-        items.push(AttentionItem {
-            kind: AttentionKind::Question,
-            loupist_id: loupist.id.clone(),
-            loupist_name: loupist.name.clone(),
-            chat_id: Some(chat_id),
-            record_id: None,
-            title: chat.title,
-            count: None,
-            due_date: None,
-            at_ms,
-        });
-    }
-    use crate::scheduled_tasks::types::{Schedule, TaskStatus};
-    let tasks = state.store.scheduled_tasks_list(&loupist.id)?;
-    for task in &tasks {
-        let kind = if task.awaiting_confirmation {
-            if task.declined_in_visit.is_some()
-                || matches!(task.schedule, Schedule::Once { at_ms } if at_ms <= now)
-            {
-                continue;
-            }
-            AttentionKind::Proposal
-        } else if task.trigger.as_ref().is_some_and(|trigger| {
-            trigger.state == crate::scheduled_tasks::types::TriggerPhase::Failing
-        }) {
-            AttentionKind::TriggerFailing
-        } else if task.trigger.as_ref().is_some_and(|trigger| {
-            trigger.state == crate::scheduled_tasks::types::TriggerPhase::UpdateProposed
-                && trigger.pending.is_some()
-        }) {
-            AttentionKind::TriggerUpdate
-        } else if task.status == TaskStatus::Paused && task.last_error.is_some() {
-            AttentionKind::TaskPaused
-        } else {
-            continue;
-        };
-        items.push(AttentionItem {
-            kind,
-            loupist_id: loupist.id.clone(),
-            loupist_name: loupist.name.clone(),
-            chat_id: None,
-            record_id: Some(task.id.clone()),
-            title: task.title.clone(),
-            count: None,
-            due_date: None,
-            at_ms: task.updated_at_ms,
-        });
-    }
-    let (count, conflict, latest) = state.store.unread_runs_summary(&loupist.id)?;
-    if count > 0 {
-        items.push(AttentionItem {
-            kind: if conflict {
-                AttentionKind::BriefingConflict
-            } else {
-                AttentionKind::UnreadResults
-            },
-            loupist_id: loupist.id.clone(),
-            loupist_name: loupist.name.clone(),
-            chat_id: None,
-            record_id: None,
-            title: String::new(),
-            count: Some(count),
-            due_date: None,
-            at_ms: latest,
-        });
-    }
-    if let Ok(crossed) = crate::commands::assets::with_assets(state, &loupist.id, false, |tx| {
-        crate::knowledge::assets::unseen_crossings(tx, &loupist.id)
-    })
-    .inspect_err(|error| eprintln!("Could not collect crossed lines: {}", error.code))
-    {
-        for (asset_id, name, at_ms) in crossed {
-            items.push(AttentionItem {
-                kind: AttentionKind::LineCrossed,
-                loupist_id: loupist.id.clone(),
-                loupist_name: loupist.name.clone(),
-                chat_id: None,
-                record_id: Some(asset_id),
-                title: name,
-                count: None,
-                due_date: None,
-                at_ms,
-            });
-        }
-    }
-    if let Ok(records) = crate::commands::knowledge::journal::open_checks(state, &loupist.id)
-        .inspect_err(|error| eprintln!("Could not collect Journal checks: {}", error.code))
-    {
-        for record in records {
-            let Some(check) = record.check else { continue };
-            // An undated line is read on its asset page, not reviewed on a day.
-            let Some(by_date) = check.by_date.clone() else {
-                continue;
-            };
-            let Some(days) = days_until(today, &by_date) else {
-                continue;
-            };
-            if days > CHECK_HORIZON_DAYS {
-                continue;
-            }
-            let title = if check.claim.trim().is_empty() {
-                record.judgment.clone()
-            } else {
-                check.claim.clone()
-            };
-            items.push(AttentionItem {
-                kind: AttentionKind::CheckDue,
-                loupist_id: loupist.id.clone(),
-                loupist_name: loupist.name.clone(),
-                chat_id: None,
-                record_id: Some(record.journal_id.clone()),
-                title,
-                count: None,
-                due_date: Some(by_date.get(..10).unwrap_or(&by_date).to_owned()),
-                at_ms: now + days * DAY_MS,
-            });
-        }
-    }
-    if let Ok(cards) = crate::chat::cards::waiting(state, &loupist.id) {
-        for card in cards {
-            items.push(AttentionItem {
-                kind: match card.kind {
-                    crate::chat::cards::WaitingKind::Offer => AttentionKind::Offer,
-                    crate::chat::cards::WaitingKind::Ask => AttentionKind::Ask,
-                },
-                loupist_id: loupist.id.clone(),
-                loupist_name: loupist.name.clone(),
-                chat_id: Some(card.chat_id),
-                record_id: Some(card.id),
-                title: card.title,
-                count: None,
-                due_date: card.results_date,
-                at_ms: card.at_ms,
-            });
-        }
-    }
-    for task in tasks {
-        if task.kind != crate::scheduled_tasks::types::TaskKind::Custom
-            || task.status != crate::scheduled_tasks::types::TaskStatus::Active
-            || task.awaiting_confirmation
-        {
-            continue;
-        }
-        let runs = match state.store.scheduled_task_runs(&loupist.id, &task.id) {
-            Ok(runs) => runs,
-            Err(StoreError::Sqlite(rusqlite::Error::QueryReturnedNoRows)) => continue,
-            Err(error) => return Err(error),
-        };
-        let Some(kind) = watch_health(
-            task.watch.report,
-            crate::briefings::desktop::notify_for(state, &task),
-            &runs,
-            now,
-        ) else {
-            continue;
-        };
-        items.push(AttentionItem {
-            kind,
-            loupist_id: loupist.id.clone(),
-            loupist_name: loupist.name.clone(),
-            chat_id: None,
-            record_id: Some(task.id),
-            title: task.title,
-            count: None,
-            due_date: None,
-            at_ms: task.updated_at_ms,
-        });
-    }
-    // Only refusals the user has not approved since still need them.
-    for (chat_id, at_ms, needs) in refused {
-        let Some(pending) = needs.iter().find(|item| {
-            service::approval_pending_for_state(
-                state,
-                &loupist.id,
-                &item.connection_id,
-                &item.tool_name,
-            )
-            .unwrap_or(false)
-        }) else {
-            continue;
-        };
-        items.push(AttentionItem {
-            kind: AttentionKind::Approval,
-            loupist_id: loupist.id.clone(),
-            loupist_name: loupist.name.clone(),
-            chat_id: Some(chat_id),
-            record_id: None,
-            title: format!("{} · {}", pending.connection_name, pending.tool_name),
-            count: None,
-            due_date: None,
-            at_ms,
-        });
-    }
-    Ok(items)
+    crate::app::off_main_thread(state, |s| Ok(projection::snapshot(s)?.items)).await
 }
 
 /// A when-met watch that has been quiet for six finished runs in a row.
@@ -523,7 +613,7 @@ pub(crate) fn watch_health(
     notify: crate::scheduled_tasks::types::NotifyPolicy,
     runs: &[crate::scheduled_tasks::types::Run],
     now: i64,
-) -> Option<AttentionKind> {
+) -> Option<(BotAttentionKind, Option<i64>)> {
     use crate::scheduled_tasks::types::{NotifyPolicy, ReportPolicy, RunStatus};
     let finished: Vec<_> = runs
         .iter()
@@ -536,21 +626,23 @@ pub(crate) fn watch_health(
             .take(QUIET_STREAK)
             .all(|run| run.quiet && run.status == RunStatus::Succeeded);
     if quiet {
-        return Some(AttentionKind::WatchQuiet);
+        return Some((BotAttentionKind::WatchQuiet, None));
     }
-    let loud = notify == NotifyPolicy::Now
-        && finished
-            .iter()
-            .filter(|run| {
-                run.status == RunStatus::Succeeded
-                    && !run.quiet
-                    && run
-                        .finished_at_ms
-                        .is_some_and(|at| now.saturating_sub(at) <= LOUD_WINDOW_MS)
-            })
-            .count()
-            >= LOUD_COUNT;
-    loud.then_some(AttentionKind::WatchLoud)
+    if notify != NotifyPolicy::Now {
+        return None;
+    }
+    let mut loud_deliveries: Vec<i64> = finished
+        .into_iter()
+        .filter(|run| run.status == RunStatus::Succeeded && !run.quiet)
+        .filter_map(|run| run.finished_at_ms)
+        .filter(|at| now.saturating_sub(*at) <= LOUD_WINDOW_MS)
+        .collect();
+    loud_deliveries.sort_unstable_by(|a, b| b.cmp(a));
+    let deadline = loud_deliveries
+        .get(LOUD_COUNT - 1)?
+        .saturating_add(LOUD_WINDOW_MS)
+        .saturating_add(1);
+    Some((BotAttentionKind::WatchLoud, Some(deadline)))
 }
 
 #[derive(Deserialize)]
@@ -702,14 +794,17 @@ mod tests {
                 &quiet,
                 now
             ),
-            Some(AttentionKind::WatchQuiet)
+            Some((BotAttentionKind::WatchQuiet, None))
         );
         let loud: Vec<_> = (0..LOUD_COUNT)
             .map(|index| run(&format!("l{index}"), now - index as i64 * 1_000, false))
             .collect();
         assert_eq!(
             watch_health(Some(ReportPolicy::WhenMet), NotifyPolicy::Now, &loud, now),
-            Some(AttentionKind::WatchLoud)
+            Some((
+                BotAttentionKind::WatchLoud,
+                Some(now - 3_000 + LOUD_WINDOW_MS + 1)
+            ))
         );
         assert_eq!(
             watch_health(
@@ -722,23 +817,176 @@ mod tests {
         );
     }
 
-    #[tokio::test]
-    async fn an_attention_store_failure_is_returned_without_raw_sqlite_details() {
-        let temporary = tempfile::tempdir().unwrap();
-        let state = AppState::for_test(temporary.path().join("app"));
+    #[test]
+    fn attention_same_tick_unread_and_declined_visits_recover_across_host_epochs() {
+        use crate::scheduled_tasks::types::{
+            Schedule, TaskDefinition, TaskDraft, TaskStatus, TaskTarget,
+        };
+        let temp = tempfile::tempdir().unwrap();
+        let owner = "attention-restart-owner";
+        let workspace = temp.path().join("workspace");
+        let app_dir = temp.path().join("app");
+        std::fs::create_dir_all(&workspace).unwrap();
+        let state = AppState::for_persistent_test(app_dir.clone());
         crate::commands::tests::seed_profile(
-            state.store.as_ref(),
-            &crate::commands::tests::profile("loupist-a", &temporary.path().join("workspace"), 1),
+            &state.store,
+            &crate::commands::tests::profile(owner, &workspace, 1),
+        );
+        let draft = TaskDraft {
+            title: "Filings".into(),
+            prompt: "Check filings.".into(),
+            schedule: Schedule::Interval { every_minutes: 5 },
+            target: TaskTarget::NewChat,
+            model_profile_id: "fixture/model".into(),
+            thinking_level: "off".into(),
+            run_options: Default::default(),
+            use_memory: false,
+            update_memory: false,
+            status: TaskStatus::Active,
+        };
+        let task = state
+            .store
+            .scheduled_task_create(owner, draft.clone(), 100)
+            .unwrap();
+        let finish_run = |state: &AppState| {
+            let run = state
+                .store
+                .scheduled_task_claim_with(owner, &task.id, 200, true, |_| Ok(()))
+                .unwrap()
+                .unwrap()
+                .0
+                .run;
+            state
+                .store
+                .scheduled_run_result(owner, &run.run_id, "Results", "message", None)
+                .unwrap();
+            state
+                .store
+                .scheduled_task_finish(owner, &run.run_id, RunStatus::Succeeded, None, 300)
+                .unwrap();
+            run.run_id
+        };
+        let first = finish_run(&state);
+        let before = projection::snapshot(&state).unwrap();
+        let acknowledge = |state: &AppState, snap: &AttentionSnapshot, run: &str| {
+            let request = serde_json::from_value(serde_json::json!({
+                "loupist_id":owner, "kind":"unreadResults", "record_id":run, "occurrence_at_ms":300
+            }))
+            .unwrap();
+            projection::acknowledge(state, snap, &request).unwrap()
+        };
+        acknowledge(&state, &before, &first);
+        let mut proposed = draft;
+        proposed.status = TaskStatus::Paused;
+        let proposal = state
+            .store
+            .scheduled_task_create_definition(
+                owner,
+                "visit-proposal",
+                proposed,
+                TaskKind::Custom,
+                TaskDefinition {
+                    proposed_in_message_id: Some("reply".into()),
+                    ..Default::default()
+                },
+                100,
+            )
+            .unwrap();
+        state
+            .store
+            .scheduled_proposal_set_declined(owner, &proposal.id, 60_003, true)
+            .unwrap();
+        state
+            .store
+            .scheduled_proposal_visit_end(owner, 77_034)
+            .unwrap();
+        let declined = projection::snapshot(&state).unwrap();
+        assert!(declined
+            .resolved
+            .iter()
+            .any(|r| r.item.record_id == proposal.id
+                && r.disposition == projection::Disposition::DeclinedThisVisit));
+        state.close_for_restart_test();
+        let state = AppState::for_persistent_test(app_dir);
+        let reboot = projection::snapshot(&state).unwrap();
+        assert_ne!(before.epoch, reboot.epoch);
+        assert!(reboot.unavailable_scopes.is_empty());
+        assert!(reboot
+            .items
+            .iter()
+            .all(|i| i.kind != AttentionKind::UnreadResults));
+        assert!(state
+            .store
+            .scheduled_task_get(owner, &proposal.id)
+            .unwrap()
+            .is_none());
+        let second = finish_run(&state);
+        let current = projection::snapshot(&state).unwrap();
+        let unread = current
+            .items
+            .iter()
+            .find(|i| i.kind == AttentionKind::UnreadResults)
+            .unwrap();
+        assert_ne!(first, second);
+        assert_eq!(unread.record_id, second);
+        assert_eq!(unread.run_id.as_deref(), Some(second.as_str()));
+        assert_eq!(unread.at_ms, 300);
+    }
+
+    #[tokio::test]
+    async fn an_attention_profile_read_failure_preserves_last_known_rows_and_marks_scope() {
+        let temp = tempfile::tempdir().unwrap();
+        let state = AppState::for_test(temp.path().join("app"));
+        let owner = "attention-unreadable";
+        let workspace = temp.path().join("workspace");
+        std::fs::create_dir_all(&workspace).unwrap();
+        crate::commands::tests::seed_profile(
+            &state.store,
+            &crate::commands::tests::profile(owner, &workspace, 1),
+        );
+        use crate::chat::cards;
+        let ask = cards::prepare_ask(cards::AskInput {
+            question: "Which period?".into(),
+            options: vec!["Week".into(), "Month".into()],
+            recommended: 0,
+        })
+        .unwrap();
+        cards::place(&state, owner, Vec::new(), Some(ask.clone())).unwrap();
+        let _wait = crate::chat::questions::register("kept-question", owner, Some("chat"), None, 2);
+        let before = projection::snapshot(&state).unwrap();
+        assert!(before.items.iter().any(|i| i.record_id == "kept-question"));
+        assert!(before.items.iter().any(|i| i.record_id == ask.id));
+        state
+            .store
+            .lock()
+            .unwrap()
+            .execute_batch("ALTER TABLE chat_sessions RENAME TO hidden_chats")
+            .unwrap();
+        let partial = projection::snapshot(&state).unwrap();
+        assert_eq!(partial.items, before.items);
+        assert_eq!(
+            partial.unavailable_scopes,
+            [AttentionScope::Loupist(owner.into())]
+        );
+        assert!(partial.revision > before.revision);
+        assert!(
+            projection::check_version(&partial, Some(&before.epoch), Some(before.revision))
+                .is_err()
+        );
+        assert!(
+            projection::check_version(&partial, Some("old-host"), Some(partial.revision)).is_err()
         );
         state
             .store
             .lock()
             .unwrap()
-            .execute_batch("DROP TABLE chat_sessions")
+            .execute_batch("ALTER TABLE hidden_chats RENAME TO chat_sessions")
             .unwrap();
-        let error = collect(&state).await.unwrap_err();
-        assert_eq!(error.code, "internal");
-        assert_eq!(error.message, "Could not access saved data.");
+        let recovered = projection::snapshot(&state).unwrap();
+        assert!(recovered.unavailable_scopes.is_empty());
+        assert_eq!(recovered.items, before.items);
+        assert!(recovered.revision > partial.revision);
+        assert_eq!(recovered, projection::snapshot(&state).unwrap());
     }
 
     #[tokio::test]
@@ -786,17 +1034,9 @@ mod tests {
     }
 
     fn item(kind: AttentionKind, at_ms: i64, due: Option<&str>) -> AttentionItem {
-        AttentionItem {
-            kind,
-            loupist_id: "g".into(),
-            loupist_name: "G".into(),
-            chat_id: None,
-            record_id: None,
-            title: String::new(),
-            count: None,
-            due_date: due.map(Into::into),
-            at_ms,
-        }
+        let mut row = AttentionItem::new(kind, None, "test", String::new(), at_ms);
+        row.due_date = due.map(Into::into);
+        row
     }
 
     #[test]
@@ -806,7 +1046,6 @@ mod tests {
             item(AttentionKind::UnreadResults, 5, None),
             item(AttentionKind::CheckDue, 0, Some("2026-11-01")),
             item(AttentionKind::Approval, 1, None),
-            item(AttentionKind::BriefingConflict, 2, None),
             item(AttentionKind::Approval, 9, None),
         ];
         sort_items(&mut items);
@@ -816,10 +1055,9 @@ mod tests {
             .collect();
         assert_eq!(order[0], (AttentionKind::Approval, 9, None));
         assert_eq!(order[1].0, AttentionKind::Approval);
-        assert_eq!(order[2].0, AttentionKind::BriefingConflict);
-        assert_eq!(order[3].0, AttentionKind::UnreadResults);
-        assert_eq!(order[4].2.as_deref(), Some("2026-11-01"));
-        assert_eq!(order[5].2.as_deref(), Some("2026-11-05"));
+        assert_eq!(order[2].0, AttentionKind::UnreadResults);
+        assert_eq!(order[3].2.as_deref(), Some("2026-11-01"));
+        assert_eq!(order[4].2.as_deref(), Some("2026-11-05"));
     }
 
     /// The window title and Dock badge count what arrived while the window was
@@ -892,7 +1130,7 @@ mod tests {
     }
 
     #[test]
-    fn only_chats_whose_last_answer_was_refused_are_read() {
+    fn retained_refusals_keep_their_attention_identity_after_a_later_message() {
         use crate::commands::tests::{chat, profile, seed_profile};
         use crate::test_fixtures::chat_message;
         let temp = tempfile::tempdir().unwrap();
@@ -909,27 +1147,30 @@ mod tests {
         let mut refused = chat("chat-refused", "loupist-a", 10);
         let mut answer = chat_message("a1", ChatRole::Assistant, "I need your OK for Filings.");
         answer.tool_refusals = vec![refusal.clone()];
+        answer.created_at_ms = 10;
         refused.messages = vec![
             chat_message("u1", ChatRole::User, "Read the filing"),
             answer.clone(),
         ];
         state.store.create_chat(&refused).unwrap();
-        // The user already replied after the refusal: nothing waits there.
-        let mut answered = chat("chat-answered", "loupist-a", 10);
-        answered.messages = vec![answer, chat_message("u2", ChatRole::User, "Never mind")];
+        let mut answered = chat("chat-answered", "loupist-a", 90);
+        let mut later = chat_message("u2", ChatRole::User, "A different question");
+        later.created_at_ms = 90;
+        answered.messages = vec![answer, later];
         state.store.create_chat(&answered).unwrap();
-        let rows = state
-            .store
-            .chats_ending_in_refusals("loupist-a", 0)
-            .unwrap();
-        assert_eq!(rows.len(), 1);
-        assert_eq!(rows[0].0, "chat-refused");
+        let rows = state.store.recent_tool_refusals("loupist-a", 0).unwrap();
+        assert_eq!(rows.len(), 2);
+        assert_eq!(rows[0].0, "chat-answered");
+        assert_eq!(rows[1].0, "chat-refused");
+        assert!(rows
+            .iter()
+            .all(|(_, message, at, _)| message == "a1" && *at == 10));
         let parsed: Vec<ChatToolRefusal> = serde_json::from_str(&rows[0].3).unwrap();
         assert_eq!(parsed, vec![refusal]);
         // Older than the window: not read.
         assert!(state
             .store
-            .chats_ending_in_refusals("loupist-a", 11)
+            .recent_tool_refusals("loupist-a", 11)
             .unwrap()
             .is_empty());
     }
@@ -987,6 +1228,184 @@ mod tests {
         crate::commands::records::delete_chat_session(&state, owner, thread, |_| Ok(())).unwrap();
         assert!(!listed().await);
         assert!(pending.await.is_err());
+    }
+
+    #[test]
+    fn attention_identical_live_labels_keep_their_owner_request_target_and_outcome() {
+        use crate::chat::{approvals::*, questions::*, waiting};
+        let temp = tempfile::tempdir().unwrap();
+        let state = AppState::for_test(temp.path().join("app"));
+        let owners = ["attention-alpha", "attention-beta"];
+        let mut approvals = Vec::new();
+        let mut questions = Vec::new();
+        for owner in owners {
+            let workspace = temp.path().join(owner);
+            std::fs::create_dir_all(&workspace).unwrap();
+            crate::commands::tests::seed_profile(
+                &state.store,
+                &crate::commands::tests::profile(owner, &workspace, 1),
+            );
+            let thread = format!("chat-{owner}");
+            state
+                .store
+                .create_chat(&crate::commands::tests::chat(&thread, owner, 1))
+                .unwrap();
+            let source = waiting::Source {
+                epoch: Some(state.instance_id.clone()),
+                owner: owner.into(),
+                chat: Some(thread),
+                run: Some(format!("run-{owner}")),
+                message: Some(format!("answer-{owner}")),
+                opening_task: None,
+            };
+            let requested_at_ms = crate::commands::now_ms();
+            approvals.push(waiting::approval(
+                source.clone(),
+                ChatApproval {
+                    request_id: format!("permit-{owner}"),
+                    item_id: Some("step-1".into()),
+                    connection_id: "custom-a".into(),
+                    connection_name: "Filings".into(),
+                    tool_name: "read".into(),
+                    target: Some("Q3".into()),
+                    state: ApprovalState::Waiting,
+                    requested_at_ms,
+                },
+            ));
+            questions.push(waiting::question(
+                source,
+                ChatQuestion {
+                    request_id: format!("ask-{owner}"),
+                    item_id: Some("step-2".into()),
+                    question: "Which period?".into(),
+                    options: vec![
+                        ChatQuestionOption {
+                            label: "Q3".into(),
+                            description: None,
+                        },
+                        ChatQuestionOption {
+                            label: "Q4".into(),
+                            description: None,
+                        },
+                    ],
+                    recommended: Some(0),
+                    state: QuestionState::Waiting,
+                    answer: None,
+                    requested_at_ms,
+                },
+            ));
+        }
+        let before = projection::snapshot(&state).unwrap();
+        assert_eq!(before.items.len(), 4);
+        for owner in owners {
+            let rows: Vec<_> = before
+                .items
+                .iter()
+                .filter(|r| r.loupist_id == owner)
+                .collect();
+            assert_eq!(rows.len(), 2);
+            assert!(rows.iter().all(
+                |r| r.message_id.as_ref() == Some(&format!("answer-{owner}"))
+                    && r.run_id.as_ref() == Some(&format!("run-{owner}"))
+                    && r.expires_at_ms.is_some()
+            ));
+            let permit = rows.iter().find_map(|r| r.approval.as_ref()).unwrap();
+            assert_eq!(permit.target.as_deref(), Some("Q3"));
+            assert!(rows
+                .iter()
+                .any(|r| r.record_id == format!("ask-{owner}") && r.title == "Which period?"));
+        }
+        assert!(decide(owners[1], "permit-attention-alpha", ApprovalDecision::Deny).is_err());
+        decide(owners[0], "permit-attention-alpha", ApprovalDecision::Deny).unwrap();
+        answer(owners[1], "ask-attention-beta", QuestionAnswer::Choice(1)).unwrap();
+        let submitted = approvals[0].try_recv().unwrap();
+        assert_eq!(submitted.decision, ApprovalDecision::Deny);
+        submitted.finish(true);
+        assert_eq!(questions[1].try_recv().unwrap(), QuestionAnswer::Choice(1));
+        let after = projection::snapshot(&state).unwrap();
+        assert!(after.revision > before.revision);
+        assert_eq!(after.items.len(), 2);
+        assert!(after.resolved.iter().any(|r| r
+            .item
+            .approval
+            .as_ref()
+            .is_some_and(|q| q.state == ApprovalState::Declined)));
+        assert!(after.resolved.iter().any(|r| r
+            .item
+            .question
+            .as_ref()
+            .is_some_and(|q| q.answer == Some(QuestionAnswer::Choice(1)))));
+        assert!(decide(owners[0], "permit-attention-alpha", ApprovalDecision::Once).is_err());
+        drop(approvals);
+        drop(questions);
+        let last = projection::snapshot(&state).unwrap();
+        assert!(last.items.is_empty());
+        assert_eq!(
+            last.resolved
+                .iter()
+                .filter(|r| r.disposition == projection::Disposition::Expired)
+                .count(),
+            2
+        );
+    }
+
+    #[test]
+    fn attention_mutations_are_one_decision_at_the_displayed_revision() {
+        use crate::chat::cards;
+        use tauri::Manager;
+        let temp = tempfile::tempdir().unwrap();
+        let owner = "guarded-owner";
+        let workspace = temp.path().join("workspace");
+        std::fs::create_dir_all(&workspace).unwrap();
+        let state = AppState::for_test(temp.path().join("app"));
+        crate::commands::tests::seed_profile(
+            &state.store,
+            &crate::commands::tests::profile(owner, &workspace, 1),
+        );
+        let ask = cards::prepare_ask(cards::AskInput {
+            question: "Which period?".into(),
+            options: vec!["Week".into(), "Month".into()],
+            recommended: 0,
+        })
+        .unwrap();
+        cards::place(&state, owner, Vec::new(), Some(ask.clone())).unwrap();
+        let app = tauri::test::mock_builder()
+            .build(tauri::test::mock_context(tauri::test::noop_assets()))
+            .unwrap();
+        app.manage(state);
+        let webview = tauri::WebviewWindowBuilder::new(&app, "main", Default::default())
+            .build()
+            .unwrap();
+        let app = app.handle().clone();
+        let before = tauri::async_runtime::block_on(attention_list(app.state())).unwrap();
+        let dismiss = || {
+            attention_item_dismiss(
+                webview.as_ref().window(),
+                serde_json::from_value(serde_json::json!({
+                    "kind":"ask","loupist_id":owner,"record_id":ask.id,
+                    "snapshot_epoch":before.epoch,"snapshot_revision":before.revision
+                }))
+                .unwrap(),
+                app.state(),
+            )
+        };
+        let results = std::thread::scope(|scope| {
+            let first = scope.spawn(dismiss);
+            let second = scope.spawn(dismiss);
+            [first.join().unwrap(), second.join().unwrap()]
+        });
+        assert_eq!(results.iter().filter(|r| r.is_ok()).count(), 1);
+        assert!(results
+            .iter()
+            .any(|r| r.as_ref().is_err_and(|e| e.code == "conflict")));
+        let after = results.into_iter().find_map(Result::ok).unwrap();
+        assert!(after.revision > before.revision);
+        assert!(!after.items.iter().any(|i| i.record_id == ask.id));
+        assert!(after
+            .resolved
+            .iter()
+            .any(|r| r.item.record_id == ask.id
+                && r.disposition == projection::Disposition::Declined));
     }
 
     #[test]

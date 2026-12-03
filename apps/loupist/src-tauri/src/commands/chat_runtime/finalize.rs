@@ -8,7 +8,8 @@ use super::stream::StreamedChatTurn;
 use super::*;
 use crate::{broker::ToolBrokerHandle, chat::activity::ActivityRecorder};
 
-pub(super) async fn finalize_chat_turn(turn: LaunchedChatTurn, streamed: StreamedChatTurn) {
+pub(super) async fn finalize_chat_turn(mut turn: LaunchedChatTurn, streamed: StreamedChatTurn) {
+    reject_queued_chat_controls(&mut turn.chat_controls);
     let notification = turn
         .capture
         .surface
@@ -111,8 +112,7 @@ async fn settle_chat_turn(turn: LaunchedChatTurn, streamed: StreamedChatTurn) {
         aborted,
         terminal_completion_claimed,
         mut failure,
-        pending_controls,
-        settled_controls,
+        instructions,
         first_text_ms,
         answer_text_ms,
         generation_ms,
@@ -129,6 +129,7 @@ async fn settle_chat_turn(turn: LaunchedChatTurn, streamed: StreamedChatTurn) {
             waiting_for_other_chat: false,
             blocking_chat_id: None,
             final_text: None,
+            steering_offsets: None,
             number_checks: None,
             save_activity: Some(crate::chat::progress::ChatSaveActivity {
                 started_at_ms: save_started_at_ms,
@@ -150,8 +151,6 @@ async fn settle_chat_turn(turn: LaunchedChatTurn, streamed: StreamedChatTurn) {
         aborted,
         completed: &mut completed,
         failure: &mut failure,
-        pending_controls,
-        settled_controls,
         pi,
         pi_events: &mut pi_events,
         broker,
@@ -165,6 +164,7 @@ async fn settle_chat_turn(turn: LaunchedChatTurn, streamed: StreamedChatTurn) {
         envelope_compacted,
     })
     .await;
+    crate::knowledge::world_store::clear_memo();
     let reply = TerminalReply {
         state: &app_state,
         on_event: &on_event,
@@ -215,6 +215,7 @@ async fn settle_chat_turn(turn: LaunchedChatTurn, streamed: StreamedChatTurn) {
             progress: &mut progress,
             failure: &mut failure,
             content: std::mem::take(&mut content),
+            instructions,
             sealed_cache,
             task_pins: &task_pins,
             task_update_memory,
@@ -296,8 +297,6 @@ struct SettleTurn<'a> {
     aborted: bool,
     completed: &'a mut bool,
     failure: &'a mut Option<String>,
-    pending_controls: HashMap<u64, (u64, ChatControlRequest)>,
-    settled_controls: BTreeMap<u64, (ChatControlRequest, bool)>,
     pi: PiProcess,
     pi_events: &'a mut tokio::sync::broadcast::Receiver<PiEvent>,
     broker: ToolBrokerHandle,
@@ -326,8 +325,6 @@ async fn settle_turn_runtime(turn: SettleTurn<'_>) -> (Option<PiSessionCache>, b
         aborted,
         completed,
         failure,
-        pending_controls,
-        settled_controls,
         pi,
         pi_events,
         broker,
@@ -396,8 +393,8 @@ async fn settle_turn_runtime(turn: SettleTurn<'_>) -> (Option<PiSessionCache>, b
     if let Some(reason) = failure.as_deref() {
         crate::pi::trace_e2e_failure("turn", reason);
     }
-    reject_pending_chat_controls(pending_controls, settled_controls);
-    let cache_entries = if *completed && !aborted {
+    // Warm replay skips SQLite's bounded, trust-aware bootstrap.
+    let cache_entries = if *completed && !aborted && !capture.turn_taint.approval_tainted() {
         read_pi_entries(&pi, pi_events, None).await.ok()
     } else {
         None
@@ -423,8 +420,7 @@ async fn settle_turn_runtime(turn: SettleTurn<'_>) -> (Option<PiSessionCache>, b
     // A Pi child owns the JSONL. Only publish a cursor after it has
     // acknowledged a settled shutdown, otherwise a still-running child
     // could append after the cursor is sealed.
-    let connector_authority_unchanged = *completed
-        && !aborted
+    let connector_authority_unchanged = cache_entries.is_some()
         && pi_stopped
         && task_connector_authority_cacheable
         && connector_authority_still_current(
@@ -433,7 +429,7 @@ async fn settle_turn_runtime(turn: SettleTurn<'_>) -> (Option<PiSessionCache>, b
             &task_connector_authority_sha256,
         )
         .await;
-    let sealed_cache = (pi_stopped && connector_authority_unchanged)
+    let sealed_cache = connector_authority_unchanged
         .then(|| {
             cache_entries.and_then(|entries| {
                 let cache_scope = PiSessionCacheScope {
@@ -465,7 +461,9 @@ async fn settle_turn_runtime(turn: SettleTurn<'_>) -> (Option<PiSessionCache>, b
         let _ = turn_resources.pi_session_mut().wipe();
     }
     let runtime_settled = activity_settled && broker_settled && mcp_settled && pi_stopped;
-    (sealed_cache.filter(|_| runtime_settled), runtime_settled)
+    // A broker request can still raise the flag while the turn shuts down.
+    let reusable = runtime_settled && !capture.turn_taint.approval_tainted();
+    (sealed_cache.filter(|_| reusable), runtime_settled)
 }
 
 async fn connector_authority_still_current(state: &AppState, loupist_id: &str, seal: &str) -> bool {

@@ -225,13 +225,10 @@ export const chatRunScenarios: PreviewScenario[] = [
       return { run_id };
     };
   } },
-  { ...base("shell-needs-attention", "The sidebar lists what waits for the user", () => select('.needs-attention .needs-attention-row[data-kind="approval"]'), async () => {
+  { ...base("shell-needs-attention", "Needs you opens the waiting worklist", () => select('.attention-worklist .needs-attention-row[data-kind="approval"]'), async () => {
     await until(() => select("textarea[data-chat-composer]"), "Chat did not initialize");
-    if (hasLayout() && document.documentElement.clientWidth < 768) await openNavigation(".needs-attention");
-  }), setup: async (bridge) => {
-    await prepareFixture(bridge, "answer");
-    prepareAttention(bridge);
-  } },
+    await click("[data-attention-entry]");
+  }), setup: prepareAttention },
   { ...base("chat-heartbeat", "Run silent for 16 seconds", () => stalledHeader() ?? (hasLayout() ? null : runningHeader()), async (root) => {
     await submitPrompt(root);
     await until(runningHeader, "Run header did not appear");
@@ -359,6 +356,9 @@ export const chatRunScenarios: PreviewScenario[] = [
         }, { once: true });
         return { run_id };
       };
+      bridge.chatSteer = () => new Promise((_resolve, reject) => {
+        window.addEventListener("preview:reject-steer", () => reject({ code: "conflict", message: "Reply ended before delivery." }), { once: true });
+      });
       bridge.chatAbort = async () => {
         // Hold in stopping state until the rendered contract finishes probing `.composer-stopping`.
         window.addEventListener("preview:composer-finish-stop", () => {
@@ -397,6 +397,7 @@ export const chatRunScenarios: PreviewScenario[] = [
   },
   { ...base("composer-command-menu", "/ offers Memory Skills, installed Skills and the as-of date", () => select('.composer-assist[data-symbol="/"]'), async root => {
     const composer = await until(() => root.querySelector<HTMLTextAreaElement>("textarea[data-chat-composer]"), "Composer did not appear");
+    composer.focus();
     Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(composer, "/");
     composer.setSelectionRange(composer.value.length, composer.value.length);
     composer.dispatchEvent(new Event("input", { bubbles: true }));
@@ -430,18 +431,20 @@ export const chatRunScenarios: PreviewScenario[] = [
       bridge.chatSend = async (request, observer) => {
         const run_id = request.run_id;
         const at = Date.now();
+        const question: import("../../types").ChatQuestion = {
+          requestId: "preview-question", itemId: "preview-ask", question: "Which period should the comparison use?",
+          options: [
+            { label: "Last 4 quarters", description: "Trailing twelve months, closest to today" },
+            { label: "Last 3 fiscal years", description: "Smooths out one-off quarters" },
+          ],
+          recommended: 0, state: "waiting", requestedAtMs: at - 6_000,
+        };
+        bridge.setLiveAttention(request, question);
         observer({ type: "started", run_id });
         observer({ type: "progress", run_id, sequence: 1, progress: {
           startedAtMs: at - 8_000,
           items: [{ id: "preview-ask", kind: "tool", toolName: "ask_user", category: "capability", operation: "generic", action: "Asked you a question", running: "Asking you a question", status: "running", startedAtMs: at - 6_000, target: null, href: null, finishedAtMs: null }],
-          questions: [{
-            requestId: "preview-question", itemId: "preview-ask", question: "Which period should the comparison use?",
-            options: [
-              { label: "Last 4 quarters", description: "Trailing twelve months, closest to today" },
-              { label: "Last 3 fiscal years", description: "Smooths out one-off quarters" },
-            ],
-            recommended: 0, state: "waiting", requestedAtMs: at - 6_000,
-          }],
+          questions: [question],
           finishedAtMs: null,
         } });
         observer({ type: "phase", run_id, phase: "tool" });
@@ -509,13 +512,13 @@ export const chatRunScenarios: PreviewScenario[] = [
     // Narrow windows keep the sidebar behind its toggle.
     if (hasLayout() && document.documentElement.clientWidth < 768) await openNavigation(".loupist-draft-dot");
   }), setup: (bridge) => prepareFixture(bridge, "answer") },
-  // While a reply runs, typing offers its three controls and the line under the message says what each key does.
-  { ...base("composer-run-typed", "While a reply runs, typed text offers Send next, Guide and Stop, and says what each does",
-    () => select(".composer-run-help") && select("button.composer-queue-action") && select("button.composer-steer-action") && select("button.composer-stop-action"), async root => {
+  // While a reply runs, typing offers its three controls.
+  { ...base("composer-run-typed", "While a reply runs, typed text offers Send next, Guide and Stop",
+    () => select("button.composer-queue-action") && select("button.composer-steer-action") && select("button.composer-stop-action"), async root => {
       await submitPrompt(root);
       await until(runningHeader, "Run header did not appear");
       await typeInComposer(root, previewKo() ? "새 생산라인만 봐 줘" : "Focus on the new line only");
-    }), setup: (bridge) => prepareFixture(bridge, "streaming") },
+    }), setup: async (bridge) => { await prepareFixture(bridge, "streaming"); asSession(bridge); } },
   // Right after Stop: the reply says it stopped and the message queued behind it is one press away.
   { ...base("chat-stopped-queue", "After Stop, the kept message waits and Send next now sends it", () => select(".chat-pending-resume") && select("button.composer-tile[data-state='send']"), async root => {
     await submitPrompt(root);
@@ -526,7 +529,7 @@ export const chatRunScenarios: PreviewScenario[] = [
     // The host's confirmed stop, as after the Stop tile: the frozen preview clock never ends the renderer's own wait for it.
     await stopPreviewRun?.();
     await until(() => select(".chat-pending-resume"), "The held queue did not offer the next message");
-  }), setup: async (bridge) => { await prepareFixture(bridge, "streaming"); stopPreviewRun = () => bridge.chatAbort("preview"); } },
+  }), setup: async (bridge) => { await prepareFixture(bridge, "streaming"); asSession(bridge); stopPreviewRun = () => bridge.chatAbort("preview"); } },
   // A queued message edited in place: Enter saves, Esc cancels, and its row keeps its place.
   { ...base("chat-queue-editing", "A queued message being edited in place", () => select(".chat-pending-editor"), async root => {
     await submitPrompt(root);
@@ -538,7 +541,7 @@ export const chatRunScenarios: PreviewScenario[] = [
     const edit = await until(() => [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find(item => item.textContent?.trim() === i18n.t("chat:chatPendingQueue.editQueuedMessage")), "Edit did not appear");
     edit.click();
     await until(() => select(".chat-pending-editor"), "The editor did not open");
-  }), setup: (bridge) => prepareFixture(bridge, "streaming") },
+  }), setup: async (bridge) => { await prepareFixture(bridge, "streaming"); asSession(bridge); } },
 ];
 
 /** Ends the streaming preview reply as the host does once a stop is confirmed. */

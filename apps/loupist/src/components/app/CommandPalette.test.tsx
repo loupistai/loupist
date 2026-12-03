@@ -6,7 +6,6 @@ import { renderHook } from "@testing-library/react";
 import { MockLoupistBridge } from "../../bridge/mockBridge";
 import { MOCK_LOUPISTS } from "../../bridge/mock/fixtures";
 import type { ChatThread, LoupistSummary } from "../../types";
-import type { AttentionItem } from "../../contracts/attention";
 import type { KnowledgeMapNode, Principle } from "../../contracts/knowledge";
 import type { InboxItem } from "../../contracts/scheduled";
 import { useAppShortcuts } from "../../app/useAppShortcuts";
@@ -18,12 +17,12 @@ import { CommandPalette, SEARCH_LOUPISTS, type PaletteAction } from "./CommandPa
 const loupist = MOCK_LOUPISTS[0]!;
 const thread = (id: string, title: string, updated: string): ChatThread => ({ id, loupist_id: loupist.id, title, updated_at: updated, use_memory: true, update_memory: true, messages: [] });
 
-function renderPalette(extra: { attention?: AttentionItem[]; actions?: PaletteAction[] } = {}) {
-  const handlers = { onOpenAttention: vi.fn(), onOpenThread: vi.fn(), onOpenMapNode: vi.fn(), onOpenPrinciple: vi.fn(), onOpenBriefing: vi.fn(), onOpenChange: vi.fn() };
+function renderPalette(extra: { actions?: PaletteAction[] } = {}) {
+  const handlers = { onOpenThread: vi.fn(), onOpenMapNode: vi.fn(), onOpenPrinciple: vi.fn(), onOpenScheduledResult: vi.fn(), onOpenChange: vi.fn() };
   const threads = [thread("t1", "Hanul margin review", "2026-10-28T00:00:00Z"), thread("t2", "Inventory days", "2026-10-27T00:00:00Z"),
     thread("t3", "Supplier map", "2026-10-26T00:00:00Z"), thread("t4", "Dividend check", "2026-10-25T00:00:00Z")];
   render(<CommandPalette open bridge={new MockLoupistBridge({ delay_ms: 0 })} loupists={[loupist]} selectedLoupistId={loupist.id}
-    threadsByLoupist={{ [loupist.id]: threads }} attention={extra.attention ?? []} actions={extra.actions ?? []} {...handlers} />);
+    threadsByLoupist={{ [loupist.id]: threads }} actions={extra.actions ?? []} {...handlers} />);
   return handlers;
 }
 
@@ -77,46 +76,48 @@ it("says when nothing matches and what to try, as a status outside the results",
   expect(screen.getByRole("listbox", { name: "Results" })).toBeVisible();
 });
 
-it("says nothing needs attention when opened on that group with nothing waiting", () => {
-  render(<CommandPalette open focusGroup="attention" bridge={new MockLoupistBridge({ delay_ms: 0 })} loupists={[loupist]} selectedLoupistId={loupist.id}
-    threadsByLoupist={{}} attention={[]} actions={[]} onOpenAttention={vi.fn()} onOpenThread={vi.fn()} onOpenMapNode={vi.fn()} onOpenPrinciple={vi.fn()} onOpenBriefing={vi.fn()} onOpenChange={vi.fn()} />);
-  expect(screen.getByRole("status")).toHaveTextContent("Nothing needs attention right now.");
-});
-
-it("moves through rows with the arrow keys and folds long groups behind More", async () => {
-  const user = userEvent.setup();
-  const attention: AttentionItem[] = Array.from({ length: 6 }, (_, index) => ({ kind: "checkDue", loupistId: loupist.id, loupistName: loupist.name, recordId: `j${index}`, title: `Check ${index}`, dueDate: "2000-01-03", atMs: index }));
-  const handlers = renderPalette({ attention });
-  const list = screen.getByRole("listbox", { name: "Results" });
-  const group = within(list).getByRole("group", { name: "Needs attention" });
-  // Four rows, then "More from Needs attention".
-  expect(within(group).getAllByRole("option")).toHaveLength(5);
-  fireEvent.click(within(group).getByRole("option", { name: /More from Needs attention/ }));
-  expect(within(within(list).getByRole("group", { name: "Needs attention" })).getAllByRole("option")).toHaveLength(6);
-  const input = screen.getByRole("combobox", { name: "Search" });
-  await user.click(input);
-  await user.keyboard("{ArrowDown}{Enter}");
-  expect(handlers.onOpenAttention).toHaveBeenCalledWith(attention[1]);
-});
-
 it("searches names on the active Loupist's World and its principles", async () => {
   const user = userEvent.setup();
   const bridge = new MockLoupistBridge({ delay_ms: 0 });
   const map = await bridge.knowledgeMap({ loupistId: loupist.id, maxNodes: 1000 });
   const name = map.nodes.find((node) => node.kind === "entity" && !node.archived);
   if (!name) return;
-  const handlers = { onOpenAttention: vi.fn(), onOpenThread: vi.fn(), onOpenMapNode: vi.fn(), onOpenPrinciple: vi.fn(), onOpenBriefing: vi.fn(), onOpenChange: vi.fn() };
-  render(<CommandPalette open bridge={bridge} loupists={[loupist]} selectedLoupistId={loupist.id} threadsByLoupist={{}} attention={[]} actions={[]} {...handlers} />);
+  const handlers = { onOpenThread: vi.fn(), onOpenMapNode: vi.fn(), onOpenPrinciple: vi.fn(), onOpenScheduledResult: vi.fn(), onOpenChange: vi.fn() };
+  render(<CommandPalette open bridge={bridge} loupists={[loupist]} selectedLoupistId={loupist.id} threadsByLoupist={{}} actions={[]} {...handlers} />);
   await user.type(screen.getByRole("combobox", { name: "Search" }), name.label.slice(0, 4));
   const group = await waitFor(() => within(screen.getByRole("listbox", { name: "Results" })).getByRole("group", { name: "World" }));
   fireEvent.click(within(group).getAllByRole("option")[0]!);
   expect(handlers.onOpenMapNode).toHaveBeenCalledWith(loupist.id, expect.objectContaining({ kind: "entity" }));
 });
 
+it("finds and opens the Morning Summary result by its displayed Korean title", async () => {
+  await i18n.changeLanguage("ko");
+  try {
+    const user = userEvent.setup();
+    const bridge = new MockLoupistBridge({ delay_ms: 0 });
+    bridge.assets.installAsset({ name: "NVIDIA", ticker: "NVDA", exchange: "NASDAQ" });
+    const task = await bridge.scheduledTaskFromPreset({ loupistId: loupist.id, preset: "morning-summary" });
+    const run = await bridge.scheduledTaskRunNow({ loupist_id: loupist.id, task_id: task.id });
+    await waitFor(async () => {
+      const inbox = await bridge.inboxList({ loupistId: loupist.id, limit: 20 });
+      expect(inbox.items).toContainEqual(expect.objectContaining({ runId: run.run_id, status: "succeeded" }));
+    });
+    const onOpenScheduledResult = vi.fn();
+    render(<CommandPalette open bridge={bridge} loupists={[loupist]} selectedLoupistId={loupist.id} threadsByLoupist={{}} actions={[]}
+      onOpenThread={vi.fn()} onOpenMapNode={vi.fn()} onOpenPrinciple={vi.fn()} onOpenScheduledResult={onOpenScheduledResult} onOpenChange={vi.fn()} />);
+    await user.type(screen.getByRole("combobox"), "아침 밤새 변화 요약");
+    const group = await screen.findByRole("group", { name: "예약 결과" });
+    await user.click(within(group).getByRole("option", { name: /아침 밤새 변화 요약/ }));
+    expect(onOpenScheduledResult).toHaveBeenCalledExactlyOnceWith(loupist.id, run.run_id);
+  } finally {
+    await act(async () => { await i18n.changeLanguage("en"); });
+  }
+});
+
 describe("search across Loupists", () => {
   const [active, other, offline] = MOCK_LOUPISTS as [LoupistSummary, LoupistSummary, LoupistSummary];
   const entity = (id: string, label: string): KnowledgeMapNode => ({ id, label, kind: "entity", entityKind: "Organization", degree: 1, watched: false });
-  const handlers = () => ({ onOpenAttention: vi.fn(), onOpenThread: vi.fn(), onOpenMapNode: vi.fn(), onOpenPrinciple: vi.fn(), onOpenBriefing: vi.fn(), onOpenChange: vi.fn() });
+  const handlers = () => ({ onOpenThread: vi.fn(), onOpenMapNode: vi.fn(), onOpenPrinciple: vi.fn(), onOpenScheduledResult: vi.fn(), onOpenChange: vi.fn() });
 
   async function searchBridge(names: Record<string, KnowledgeMapNode[]>) {
     const bridge = new MockLoupistBridge({ delay_ms: 0 });
@@ -125,7 +126,7 @@ describe("search across Loupists", () => {
     vi.spyOn(bridge, "principleList").mockImplementation(async ({ loupistId }) => loupistId === other.id
       ? [{ recordId: "p-other", statement: "Hanul capex needs a payback date", archived: false } as Principle] : []);
     vi.spyOn(bridge, "inboxList").mockImplementation(async ({ loupistId }) => ({ nextCursor: null, items: loupistId === other.id
-      ? [{ runId: "run-other", kind: "briefing", status: "succeeded", title: "Hanul weekly", startedAtMs: Date.UTC(2026, 9, 27), finishedAtMs: Date.UTC(2026, 9, 27) } as InboxItem] : [] }));
+      ? [{ runId: "run-other", kind: "custom", status: "succeeded", title: "Hanul weekly", startedAtMs: Date.UTC(2026, 9, 27), finishedAtMs: Date.UTC(2026, 9, 27) } as InboxItem] : [] }));
     return { bridge, reads };
   }
 
@@ -134,7 +135,7 @@ describe("search across Loupists", () => {
     const { bridge, reads } = await searchBridge({ [active.id]: [entity("a-hanul", "Hanul Precision")], [other.id]: [entity("o-hanul", "Hanul Holdings")], [offline.id]: [entity("x-hanul", "Hanul Offline")] });
     const opened = handlers();
     const loupists = [other, { ...offline, availability: { status: "workspace_unavailable" as const } }, active];
-    render(<CommandPalette open bridge={bridge} loupists={loupists} selectedLoupistId={active.id} threadsByLoupist={{}} attention={[]} actions={[]} {...opened} />);
+    render(<CommandPalette open bridge={bridge} loupists={loupists} selectedLoupistId={active.id} threadsByLoupist={{}} actions={[]} {...opened} />);
     await user.type(screen.getByRole("combobox", { name: "Search" }), "hanul");
     const list = screen.getByRole("listbox", { name: "Results" });
     const names = await waitFor(() => {
@@ -146,7 +147,7 @@ describe("search across Loupists", () => {
     expect(within(names).getAllByRole("option").map((row) => row.textContent)).toEqual([`Hanul Precision${active.name}`, `Hanul Holdings${other.name}`]);
     expect(reads.mock.calls.map(([request]) => request.loupistId)).toEqual([active.id, other.id]);
     expect(within(within(list).getByRole("group", { name: "Principles" })).getByRole("option")).toHaveTextContent(`Hanul capex needs a payback date${other.name}`);
-    expect(within(within(list).getByRole("group", { name: "Briefings" })).getByRole("option")).toHaveTextContent(`Hanul weekly${other.name} · Oct 27`);
+    expect(within(within(list).getByRole("group", { name: "Scheduled results" })).getByRole("option")).toHaveTextContent(`Hanul weekly${other.name} · Oct 27`);
     fireEvent.click(within(names).getByRole("option", { name: /Hanul Holdings/ }));
     expect(opened.onOpenMapNode).toHaveBeenCalledWith(other.id, expect.objectContaining({ id: "o-hanul" }));
     expect(opened.onOpenChange).toHaveBeenCalledWith(false);
@@ -158,7 +159,7 @@ describe("search across Loupists", () => {
     const { bridge, reads } = await searchBridge(Object.fromEntries(many.map((loupist) => [loupist.id, [entity(`${loupist.id}-hanul`, `Hanul ${loupist.name}`)]])));
     const answer = reads.getMockImplementation()!;
     reads.mockImplementation((request) => request.loupistId === "loupist-0" ? new Promise(() => undefined) : answer(request));
-    render(<CommandPalette open bridge={bridge} loupists={many} selectedLoupistId="loupist-3" threadsByLoupist={{}} attention={[]} actions={[]} {...handlers()} />);
+    render(<CommandPalette open bridge={bridge} loupists={many} selectedLoupistId="loupist-3" threadsByLoupist={{}} actions={[]} {...handlers()} />);
     await user.type(screen.getByRole("combobox", { name: "Search" }), "hanul");
     fireEvent.click(await screen.findByRole("option", { name: /More from World/ }));
     const names = () => within(within(screen.getByRole("listbox", { name: "Results" })).getByRole("group", { name: "World" })).getAllByRole("option");
@@ -231,8 +232,8 @@ it("lists two follows of one ticker as two rows, each opening its own asset by i
   bridge.assets.installAsset({ assetId: second, name: "Hanul Works", ticker: "HNP", exchange: "KRX" });
   const openAsset = vi.fn<OpenAssetPage>();
   render(<AssetPageOpenerProvider value={openAsset}>
-    <CommandPalette open bridge={bridge} loupists={[loupist]} selectedLoupistId={loupist.id} threadsByLoupist={{}} attention={[]} actions={[]}
-      onOpenAttention={vi.fn()} onOpenThread={vi.fn()} onOpenMapNode={vi.fn()} onOpenPrinciple={vi.fn()} onOpenBriefing={vi.fn()} onOpenChange={vi.fn()} />
+    <CommandPalette open bridge={bridge} loupists={[loupist]} selectedLoupistId={loupist.id} threadsByLoupist={{}} actions={[]}
+      onOpenThread={vi.fn()} onOpenMapNode={vi.fn()} onOpenPrinciple={vi.fn()} onOpenScheduledResult={vi.fn()} onOpenChange={vi.fn()} />
   </AssetPageOpenerProvider>);
   await user.type(screen.getByRole("combobox", { name: "Search" }), "hanul");
   const group = await screen.findByRole("group", { name: "Following" });
@@ -254,8 +255,8 @@ it("lists a Korean listing by the name its page shows in Korean, found by either
     vi.spyOn(bridge, "knowledgeMap").mockResolvedValue({ ...map, nodes: [{ id: "e-hanul", kind: "entity", label: "Hanul Precision", localNames: ["한울정밀"], entityKind: "Organization", degree: 1, watched: false }] });
     const openAsset = vi.fn<OpenAssetPage>();
     render(<AssetPageOpenerProvider value={openAsset}>
-      <CommandPalette open bridge={bridge} loupists={[loupist]} selectedLoupistId={loupist.id} threadsByLoupist={{}} attention={[]} actions={[]}
-        onOpenAttention={vi.fn()} onOpenThread={vi.fn()} onOpenMapNode={vi.fn()} onOpenPrinciple={vi.fn()} onOpenBriefing={vi.fn()} onOpenChange={vi.fn()} />
+      <CommandPalette open bridge={bridge} loupists={[loupist]} selectedLoupistId={loupist.id} threadsByLoupist={{}} actions={[]}
+        onOpenThread={vi.fn()} onOpenMapNode={vi.fn()} onOpenPrinciple={vi.fn()} onOpenScheduledResult={vi.fn()} onOpenChange={vi.fn()} />
     </AssetPageOpenerProvider>);
     const input = screen.getByRole("combobox");
     await user.type(input, "hanul");
@@ -275,8 +276,8 @@ it("captions a follow by its ticker only when its reference has one", async () =
   bridge.assets.installAsset({ name: "Harbor Logistics", ticker: "HRBR", exchange: "NYSE", exchangeName: "New York Stock Exchange" });
   const openAsset = vi.fn<OpenAssetPage>();
   render(<AssetPageOpenerProvider value={openAsset}>
-    <CommandPalette open bridge={bridge} loupists={[loupist]} selectedLoupistId={loupist.id} threadsByLoupist={{}} attention={[]} actions={[]}
-      onOpenAttention={vi.fn()} onOpenThread={vi.fn()} onOpenMapNode={vi.fn()} onOpenPrinciple={vi.fn()} onOpenBriefing={vi.fn()} onOpenChange={vi.fn()} />
+    <CommandPalette open bridge={bridge} loupists={[loupist]} selectedLoupistId={loupist.id} threadsByLoupist={{}} actions={[]}
+      onOpenThread={vi.fn()} onOpenMapNode={vi.fn()} onOpenPrinciple={vi.fn()} onOpenScheduledResult={vi.fn()} onOpenChange={vi.fn()} />
   </AssetPageOpenerProvider>);
   await user.type(screen.getByRole("combobox", { name: "Search" }), "harbor");
   const group = await screen.findByRole("group", { name: "Following" });
@@ -289,8 +290,8 @@ it("captions a follow by its ticker only when its reference has one", async () =
 
 it("names an untitled research session as the sidebar does", () => {
   render(<CommandPalette open bridge={new MockLoupistBridge({ delay_ms: 0 })} loupists={[loupist]} selectedLoupistId={loupist.id}
-    threadsByLoupist={{ [loupist.id]: [thread("t9", "", "2026-10-29T00:00:00Z")] }} attention={[]} actions={[]}
-    onOpenAttention={vi.fn()} onOpenThread={vi.fn()} onOpenMapNode={vi.fn()} onOpenPrinciple={vi.fn()} onOpenBriefing={vi.fn()} onOpenChange={vi.fn()} />);
+    threadsByLoupist={{ [loupist.id]: [thread("t9", "", "2026-10-29T00:00:00Z")] }} actions={[]}
+    onOpenThread={vi.fn()} onOpenMapNode={vi.fn()} onOpenPrinciple={vi.fn()} onOpenScheduledResult={vi.fn()} onOpenChange={vi.fn()} />);
   const list = screen.getByRole("listbox", { name: "Results" });
   expect(within(list).getAllByRole("option")[0]).toHaveTextContent("Untitled research session");
 });
@@ -300,8 +301,8 @@ it("groups the home thread as Bot when searching by Loupist name", async () => {
   const openThread = vi.fn();
   const home = { ...thread("home", "Bot", "2026-10-28T00:00:00Z"), home: true };
   render(<CommandPalette open bridge={new MockLoupistBridge({ delay_ms: 0 })} loupists={[loupist]} selectedLoupistId={loupist.id}
-    threadsByLoupist={{ [loupist.id]: [home] }} attention={[]} actions={[]} onOpenAttention={vi.fn()} onOpenThread={openThread}
-    onOpenMapNode={vi.fn()} onOpenPrinciple={vi.fn()} onOpenBriefing={vi.fn()} onOpenChange={vi.fn()} />);
+    threadsByLoupist={{ [loupist.id]: [home] }} actions={[]} onOpenThread={openThread}
+    onOpenMapNode={vi.fn()} onOpenPrinciple={vi.fn()} onOpenScheduledResult={vi.fn()} onOpenChange={vi.fn()} />);
   await user.type(screen.getByRole("combobox"), loupist.name);
   expect(within(screen.getByRole("group", { name: "Bot" })).getByRole("option")).toHaveTextContent(loupist.name);
   expect(screen.queryByRole("group", { name: "Research sessions" })).toBeNull();
@@ -352,9 +353,9 @@ it("reconciles each group independently and drops archived records even when Map
   });
   vi.spyOn(bridge, "inboxList").mockResolvedValue({ nextCursor: null, items: [] });
 
-  const handlers = { onOpenAttention: vi.fn(), onOpenThread: vi.fn(), onOpenMapNode: vi.fn(), onOpenPrinciple: vi.fn(), onOpenBriefing: vi.fn(), onOpenChange: vi.fn() };
+  const handlers = { onOpenThread: vi.fn(), onOpenMapNode: vi.fn(), onOpenPrinciple: vi.fn(), onOpenScheduledResult: vi.fn(), onOpenChange: vi.fn() };
   const view = render(<CommandPalette open bridge={bridge} loupists={[loupist]} selectedLoupistId={loupist.id}
-    threadsByLoupist={{}} attention={[]} actions={[]} {...handlers} />);
+    threadsByLoupist={{}} actions={[]} {...handlers} />);
 
   // Warm the palette index on first opening.
   fireEvent.change(screen.getByRole("combobox", { name: "Search" }), { target: { value: "hanul" } });
@@ -363,9 +364,9 @@ it("reconciles each group independently and drops archived records even when Map
 
   // Close and reopen: principle is now archived (resolves immediately), while Map is delayed past 2s.
   view.rerender(<CommandPalette open={false} bridge={bridge} loupists={[loupist]} selectedLoupistId={loupist.id}
-    threadsByLoupist={{}} attention={[]} actions={[]} {...handlers} />);
+    threadsByLoupist={{}} actions={[]} {...handlers} />);
   view.rerender(<CommandPalette open bridge={bridge} loupists={[loupist]} selectedLoupistId={loupist.id}
-    threadsByLoupist={{}} attention={[]} actions={[]} {...handlers} />);
+    threadsByLoupist={{}} actions={[]} {...handlers} />);
 
   fireEvent.change(screen.getByRole("combobox", { name: "Search" }), { target: { value: "hanul" } });
   // Principles reconciled independently without waiting for Map.
@@ -389,9 +390,8 @@ it("scopes focusGroup='chats' to all eligible research sessions of the selected 
   render(<CommandPalette open focusGroup="chats" bridge={new MockLoupistBridge({ delay_ms: 0 })}
     loupists={[loupist, other]} selectedLoupistId={loupist.id}
     threadsByLoupist={{ [loupist.id]: [home, hidden, ...threads], [other.id]: [foreign] }}
-    attention={[{ kind: "unreadResults", loupistId: loupist.id, loupistName: loupist.name, title: "", count: 2, atMs: 1 }]}
     actions={[{ id: "settings", label: "Settings", run: vi.fn() }]}
-    onOpenAttention={vi.fn()} onOpenThread={openThread} onOpenMapNode={vi.fn()} onOpenPrinciple={vi.fn()} onOpenBriefing={vi.fn()} onOpenChange={vi.fn()} />);
+    onOpenThread={openThread} onOpenMapNode={vi.fn()} onOpenPrinciple={vi.fn()} onOpenScheduledResult={vi.fn()} onOpenChange={vi.fn()} />);
 
   const group = screen.getByRole("group", { name: "Research sessions" });
   const options = within(group).getAllByRole("option");
@@ -423,11 +423,11 @@ it("never shows owner A's cached followed assets under owner B when B's read is 
   vi.spyOn(bridge, "inboxList").mockResolvedValue({ nextCursor: null, items: [] });
 
   const openAsset = vi.fn();
-  const handlers = { onOpenAttention: vi.fn(), onOpenThread: vi.fn(), onOpenMapNode: vi.fn(), onOpenPrinciple: vi.fn(), onOpenBriefing: vi.fn(), onOpenChange: vi.fn() };
+  const handlers = { onOpenThread: vi.fn(), onOpenMapNode: vi.fn(), onOpenPrinciple: vi.fn(), onOpenScheduledResult: vi.fn(), onOpenChange: vi.fn() };
   const renderPalette = (open: boolean, selectedId: string) => (
     <AssetPageOpenerProvider value={openAsset}>
       <CommandPalette open={open} bridge={bridge} loupists={[ownerA, ownerB]} selectedLoupistId={selectedId}
-        threadsByLoupist={{}} attention={[]} actions={[]} {...handlers} />
+        threadsByLoupist={{}} actions={[]} {...handlers} />
     </AssetPageOpenerProvider>
   );
 
@@ -465,8 +465,8 @@ it("restores focus to the All sessions invoker button when dismissed with Escape
         <CommandPalette open={open} focusGroup="chats" onOpenChange={setOpen} bridge={bridge}
           loupists={[loupist]} selectedLoupistId={loupist.id}
           threadsByLoupist={{ [loupist.id]: [thread("s-1", "Margin review", "2026-10-20T00:00:00Z")] }}
-          attention={[]} actions={[]}
-          onOpenAttention={vi.fn()} onOpenThread={vi.fn()} onOpenMapNode={vi.fn()} onOpenPrinciple={vi.fn()} onOpenBriefing={vi.fn()} />
+          actions={[]}
+          onOpenThread={vi.fn()} onOpenMapNode={vi.fn()} onOpenPrinciple={vi.fn()} onOpenScheduledResult={vi.fn()} />
       </>
     );
   }

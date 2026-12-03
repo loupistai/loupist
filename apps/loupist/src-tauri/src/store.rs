@@ -2,7 +2,7 @@ use std::{
     cell::Cell,
     collections::{BTreeSet, HashMap},
     path::{Path, PathBuf},
-    sync::{Mutex, MutexGuard, TryLockError},
+    sync::{Arc, Mutex, MutexGuard, TryLockError},
     time::{Duration, Instant},
 };
 
@@ -16,10 +16,7 @@ use crate::{
         ArtifactCommit, ChatArtifact, ChatArtifactRevision, MAX_CHAT_TURN_ARTIFACTS,
     },
     chat::chart::ChartDataset,
-    domain::{
-        default_loupist_capability_bindings, ChatSession, DeletionJournal,
-        LoupistCapabilityBinding, LoupistProfile, LoupistTone,
-    },
+    domain::{ChatSession, DeletionJournal, LoupistCapabilityBinding, LoupistProfile, LoupistTone},
     fs::artifact_trust::ArtifactTrustError,
     providers::catalog::ModelCatalog,
     updater::PersistedUpdateSchedule,
@@ -33,15 +30,20 @@ mod folder;
 mod host;
 pub(crate) mod legacy_holdings;
 pub(crate) mod model_usage;
+pub(crate) mod pending_save;
 pub(crate) mod provider_status;
 mod root_identity;
+pub(crate) mod save_outcomes;
 #[cfg(all(test, unix))]
 pub(crate) use root_identity::{with_after_admission, with_before_commit};
 mod schema;
 pub(crate) mod scripts;
 pub(crate) mod upgrade;
 pub mod user_context;
+pub(crate) mod world_settings;
 pub(crate) use folder::StoreConnection;
+#[cfg(test)]
+pub(crate) use folder::AFTER_ATTACHED_COMMIT;
 pub(crate) use host::{recorded_environment_id, AppliedConnectorConfig};
 pub(crate) use schema::{STORE_APPLICATION_ID, STORE_SCHEMA_VERSION};
 #[cfg(test)]
@@ -93,6 +95,8 @@ pub enum StoreError {
     LockPoisoned,
     #[error("the Chat store wait exceeded its deadline")]
     ChatSaveDeadline,
+    #[error("The Memory transaction could not access storage")]
+    SaveTransactionFailed,
     /// A development format from before the upgrade ladder; refused, never migrated.
     #[error("this Loupist was made by an earlier version of the app")]
     EarlierVersion,
@@ -151,6 +155,21 @@ fn check_chat_save_deadline() -> StoreResult<()> {
         .is_some_and(|deadline| Instant::now() >= deadline)
     {
         return Err(StoreError::ChatSaveDeadline);
+    }
+    Ok(())
+}
+
+/// SQLite retries share the absolute deadline already used for host locks.
+fn install_save_deadline(db: &mut Connection) -> StoreResult<()> {
+    if let Some(deadline) = CHAT_SAVE_DEADLINE.get() {
+        db.busy_handler(Some(move |attempt| {
+            let remaining = deadline.saturating_duration_since(Instant::now());
+            if remaining.is_zero() || attempt >= 500 {
+                return false;
+            }
+            std::thread::sleep(Duration::from_millis(10).min(remaining));
+            Instant::now() < deadline
+        }))?;
     }
     Ok(())
 }
@@ -221,6 +240,9 @@ pub(crate) fn is_app_setting_id(id: &str) -> bool {
         || id
             .strip_prefix("world_processing:")
             .is_some_and(|loupist| !loupist.is_empty())
+        || id
+            .strip_prefix("world_storage_evidence:")
+            .is_some_and(|world| !world.is_empty())
 }
 
 pub(crate) fn last_composer_model(
@@ -266,15 +288,24 @@ pub enum DeletionJournalRecord {
 }
 
 pub struct SqliteStore {
+    pub(crate) world_settings: world_settings::WorldSettingsCache,
     connection: Mutex<Connection>,
     database_path: Option<PathBuf>,
+    database_root: Option<crate::fs::loupist_root::BoundLoupistRoot>,
+    database_identity: Option<crate::domain::RootFilesystemIdentity>,
     folder_catalog: bool,
-    folders: Mutex<HashMap<String, folder::FolderConnection>>,
+    catalog_cleanup: std::sync::atomic::AtomicBool,
+    folders: folder::FolderRegistry,
+    bind_gates: Mutex<HashMap<String, Arc<Mutex<()>>>>,
+    folder_shutdown: parking_lot::RwLock<bool>,
+    /// Serializes multi-phase filesystem work with registration replacement.
+    pending_lifetimes: Mutex<HashMap<String, std::sync::Weak<Mutex<()>>>>,
     #[cfg(unix)]
     remount_attempts: root_identity::RemountAttempts,
     /// Plan-limit and out-of-credit rows the ledger refused, kept in memory
     /// until restart so their provider hold is not lost with the row.
     lost_holds: Mutex<Vec<model_usage::LostHold>>,
+    pub(crate) recovered_visit_owners: Mutex<BTreeSet<String>>,
 }
 
 fn root_identity_columns(profile: &LoupistProfile) -> (Option<String>, Option<String>) {
@@ -365,7 +396,6 @@ impl SqliteStore {
         let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let profile = update_loupist_fields_in(&transaction, id, updated_at_ms, update)?;
         transaction.commit()?;
-        drop(connection);
         self.refresh_folder_registration(&profile)?;
         Ok(profile)
     }
@@ -377,12 +407,31 @@ impl SqliteStore {
         }
         let connection = self.lock_loupist(id)?;
         let profile = loupist_profile_in(&connection, id)?;
-        drop(connection);
         self.refresh_folder_registration(&profile)
     }
 
+    fn global_blob_guard(&self) -> StoreResult<Option<pending_save::BlobGuard>> {
+        Ok(if self.folder_catalog {
+            None
+        } else {
+            self.database_root
+                .as_ref()
+                .map(|root| pending_save::blob_guard(root, false))
+                .transpose()?
+        })
+    }
+
     pub(crate) fn lock(&self) -> StoreResult<StoreConnection<'_>> {
-        Ok(StoreConnection::Global(lock_store(&self.connection)?))
+        let protocol = self.global_blob_guard()?;
+        let mut connection = StoreConnection::Global(lock_store(&self.connection)?, protocol);
+        install_save_deadline(&mut connection)?;
+        self.finish_catalog_cleanup(&connection)?;
+        self.world_settings.track_writer(&mut connection)?;
+        if !self.folder_catalog {
+            crate::knowledge::world_store::known::track_checkout(&connection);
+            crate::knowledge::world_evidence::track_publications(&connection);
+        }
+        Ok(connection)
     }
 
     pub(crate) fn database_path(&self) -> Option<&Path> {
@@ -395,6 +444,40 @@ impl SqliteStore {
         chat: &ChatSession,
         during: impl FnOnce(&rusqlite::Transaction<'_>) -> Result<(), StoreError>,
     ) -> StoreResult<()> {
+        Self::validate_chat_replacement(expected, chat)?;
+        let mut connection = self.lock_loupist(&chat.loupist_id)?;
+        let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        Self::replace_chat_in(&transaction, "main.chat_sessions", expected, chat)?;
+        during(&transaction)?;
+        transaction.commit()?;
+        crate::briefings::desktop::attention_changed();
+        Ok(())
+    }
+
+    pub(crate) fn admit_bot_inbox_chat(
+        &self,
+        expected: &ChatSession,
+        chat: &ChatSession,
+        claim: &crate::chat::bot_inbox::Claim,
+        user_id: &str,
+        answer_id: &str,
+    ) -> StoreResult<()> {
+        Self::validate_chat_replacement(expected, chat)?;
+        self.with_bot_inbox_chat(&chat.loupist_id, |tx, table| {
+            // A previous attempt can have committed before detach or WAL
+            // restoration failed. Only the exact two committed records can
+            // satisfy that retry without another turn or allowance charge.
+            if claim.is_admitted(tx, &chat.loupist_id, user_id, answer_id)?
+                && load_json_by_id::<ChatSession>(tx, table, &chat.id)?.as_ref() == Some(chat)
+            {
+                return Ok(());
+            }
+            Self::replace_chat_in(tx, table, expected, chat)?;
+            claim.admit(tx, &chat.loupist_id, user_id, answer_id)
+        })
+    }
+
+    fn validate_chat_replacement(expected: &ChatSession, chat: &ChatSession) -> StoreResult<()> {
         // The expected image can predate today's limits. The CAS below checks
         // it against the stored bytes; only the replacement must validate.
         chat.validate()
@@ -407,10 +490,18 @@ impl SqliteStore {
         {
             return Err(StoreError::Conflict("immutable Chat identity"));
         }
-        let mut connection = self.lock_loupist(&chat.loupist_id)?;
-        let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
-        let changed = transaction.execute(
-            "UPDATE chat_sessions SET updated_at_ms = ?2, data_json = ?3 WHERE id = ?1 AND loupist_id = ?4 AND data_json = ?5",
+        Ok(())
+    }
+
+    pub(crate) fn replace_chat_in(
+        tx: &rusqlite::Transaction<'_>,
+        table: &str,
+        expected: &ChatSession,
+        chat: &ChatSession,
+    ) -> StoreResult<()> {
+        pending_save::guard_replacement(tx, table, chat)?;
+        let changed = tx.execute(
+            &format!("UPDATE {table} SET updated_at_ms = ?2, data_json = ?3 WHERE id = ?1 AND loupist_id = ?4 AND data_json = ?5"),
             params![
                 chat.id,
                 chat.updated_at_ms,
@@ -422,8 +513,6 @@ impl SqliteStore {
         if changed != 1 {
             return Err(StoreError::Conflict("Chat compare-and-swap"));
         }
-        during(&transaction)?;
-        transaction.commit()?;
         Ok(())
     }
 
@@ -444,6 +533,25 @@ impl SqliteStore {
         commits: &[ArtifactCommit],
         during: impl FnOnce(&rusqlite::Transaction<'_>) -> Result<(), StoreError>,
     ) -> StoreResult<()> {
+        let mut connection = self.lock_loupist(&chat.loupist_id)?;
+        let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        Self::stage_chat_reply_in(&transaction, expected, chat, commits)?;
+        during(&transaction)?;
+        transaction.commit()?;
+        crate::briefings::desktop::attention_changed();
+        Ok(())
+    }
+
+    pub(crate) fn stage_chat_reply_in(
+        transaction: &rusqlite::Transaction<'_>,
+        expected: &ChatSession,
+        chat: &ChatSession,
+        commits: &[ArtifactCommit],
+    ) -> StoreResult<()> {
+        if commits.is_empty() {
+            Self::validate_chat_replacement(expected, chat)?;
+            return Self::replace_chat_in(transaction, "main.chat_sessions", expected, chat);
+        }
         expected
             .validate()
             .map_err(|error| StoreError::Invalid(error.to_string()))?;
@@ -483,9 +591,7 @@ impl SqliteStore {
             return Err(StoreError::Conflict("artifact message reference"));
         }
 
-        let mut connection = self.lock_loupist(&chat.loupist_id)?;
-        let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
-        let stored_chat = load_json_by_id::<ChatSession>(&transaction, "chat_sessions", &chat.id)?
+        let stored_chat = load_json_by_id::<ChatSession>(transaction, "chat_sessions", &chat.id)?
             .ok_or(StoreError::Conflict("chat session is missing"))?;
         if stored_chat != *expected
             || expected.id != chat.id
@@ -498,10 +604,11 @@ impl SqliteStore {
             return Err(StoreError::Conflict("artifact Chat update"));
         }
 
+        pending_save::guard_replacement(transaction, "main.chat_sessions", chat)?;
         for commit in commits {
-            artifact_history::retain_current(&transaction, &commit.artifact.id)?;
-            persist_artifact_commit(&transaction, chat.id.as_str(), commit)?;
-            artifact_history::retain_commit(&transaction, chat, commit)?;
+            artifact_history::retain_current(transaction, &commit.artifact.id)?;
+            persist_artifact_commit(transaction, chat.id.as_str(), commit)?;
+            artifact_history::retain_commit(transaction, chat, commit)?;
         }
         let changed = transaction.execute(
             "UPDATE chat_sessions SET updated_at_ms = ?2, data_json = ?3 WHERE id = ?1 AND data_json = ?4",
@@ -510,8 +617,6 @@ impl SqliteStore {
         if changed != 1 {
             return Err(StoreError::Conflict("artifact Chat compare-and-swap"));
         }
-        during(&transaction)?;
-        transaction.commit()?;
         Ok(())
     }
 }
@@ -709,12 +814,23 @@ impl SqliteStore {
         Ok(schedule)
     }
 
+    #[cfg(test)]
     pub fn create_loupist(&self, profile: &LoupistProfile) -> StoreResult<()> {
+        let bindings =
+            crate::domain::default_loupist_capability_bindings(&profile.id, profile.created_at_ms);
+        self.create_loupist_with_bindings(profile, &bindings)
+    }
+
+    pub(crate) fn create_loupist_with_bindings(
+        &self,
+        profile: &LoupistProfile,
+        bindings: &[LoupistCapabilityBinding],
+    ) -> StoreResult<()> {
         profile
             .validate()
             .map_err(|error| StoreError::Invalid(error.to_string()))?;
         if self.folder_catalog {
-            return self.create_folder_loupist(profile);
+            return self.create_folder_loupist(profile, bindings);
         }
         let mut connection = self.lock()?;
         let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
@@ -730,17 +846,22 @@ impl SqliteStore {
             return Err(StoreError::Conflict("Loupist already exists"));
         }
         insert_loupist_profile(&transaction, profile)?;
-        for binding in default_loupist_capability_bindings(&profile.id, profile.created_at_ms) {
+        for binding in bindings {
             binding
                 .validate()
                 .map_err(|error| StoreError::Invalid(error.to_string()))?;
+            if binding.loupist_id != profile.id {
+                return Err(StoreError::Invalid(
+                    "binding belongs to another Loupist".into(),
+                ));
+            }
             transaction.execute(
                 "INSERT INTO loupist_capability_bindings (loupist_id, entry_id, updated_at_ms, data_json) VALUES (?1, ?2, ?3, ?4)",
                 params![
                     binding.loupist_id,
                     binding.entry_id,
                     binding.updated_at_ms,
-                    to_json(&binding)?
+                    to_json(binding)?
                 ],
             )?;
         }
@@ -782,7 +903,6 @@ impl SqliteStore {
             return Err(StoreError::Conflict("loupist profile update"));
         }
         transaction.commit()?;
-        drop(connection);
         self.refresh_folder_registration(profile)?;
         Ok(())
     }
@@ -882,7 +1002,8 @@ impl SqliteStore {
             .map_err(|error| StoreError::Invalid(error.to_string()))?;
         model_usage::clear_loupist(&transaction, id)?;
         transaction.commit()?;
-        Ok(())
+        drop(connection);
+        pending_save::reconcile(self, id, crate::commands::now_ms())
     }
 
     pub fn get_loupist(&self, id: &str) -> StoreResult<Option<LoupistProfile>> {
@@ -962,7 +1083,7 @@ impl SqliteStore {
         loupist_id: &str,
         entry_id: &str,
     ) -> StoreResult<Option<LoupistCapabilityBinding>> {
-        let connection = self.lock_loupist(loupist_id)?;
+        let connection = self.lock_loupist_read(loupist_id)?;
         connection
             .query_row(
                 "SELECT data_json FROM loupist_capability_bindings WHERE loupist_id = ?1 AND entry_id = ?2",
@@ -978,7 +1099,7 @@ impl SqliteStore {
         &self,
         loupist_id: &str,
     ) -> StoreResult<Vec<LoupistCapabilityBinding>> {
-        let connection = self.lock_loupist(loupist_id)?;
+        let connection = self.lock_loupist_read(loupist_id)?;
         let mut statement = connection.prepare(
             "SELECT data_json FROM loupist_capability_bindings WHERE loupist_id = ?1 ORDER BY entry_id ASC",
         )?;
@@ -1044,14 +1165,16 @@ impl SqliteStore {
         if deleted != 1 {
             return Err(StoreError::Conflict("Chat changed before deletion"));
         }
+        pending_save::retire_chat(&transaction, loupist_id, id)?;
         crate::knowledge::note_chat_deleted_in(&transaction, loupist_id, id)
             .map_err(|error| StoreError::Invalid(error.to_string()))?;
         transaction.commit()?;
-        Ok(())
+        drop(connection);
+        pending_save::reconcile(self, loupist_id, crate::commands::now_ms())
     }
 
     pub fn get_chat(&self, id: &str) -> StoreResult<Option<ChatSession>> {
-        let connection = self.lock_record("chat_sessions", id)?;
+        let connection = self.lock_record("chat_sessions", id, true)?;
         load_json_by_id(&connection, "chat_sessions", id)
     }
 
@@ -1060,13 +1183,13 @@ impl SqliteStore {
         loupist_id: &str,
         chat_id: &str,
     ) -> StoreResult<Option<ChatSession>> {
-        let connection = self.lock_loupist(loupist_id)?;
+        let connection = self.lock_loupist_read(loupist_id)?;
         let chat = load_json_by_id::<ChatSession>(&connection, "chat_sessions", chat_id)?;
         Ok(chat.filter(|chat| chat.loupist_id == loupist_id))
     }
 
     pub fn list_chats_for_loupist(&self, loupist_id: &str) -> StoreResult<Vec<ChatSession>> {
-        let connection = self.lock_loupist(loupist_id)?;
+        let connection = self.lock_loupist_read(loupist_id)?;
         let mut statement = connection.prepare(
             "SELECT data_json FROM chat_sessions WHERE loupist_id = ?1 ORDER BY updated_at_ms DESC, id ASC",
         )?;
@@ -1082,27 +1205,28 @@ impl SqliteStore {
         Ok(chats)
     }
 
-    /// Chats updated since `since_ms` whose last message is an answer with tool refusals:
-    /// `(chat id, title, updated at, refusals JSON)`. Reads only the last message.
-    pub fn chats_ending_in_refusals(
+    /// Retained refusal occurrences keep the assistant message's clock and ID
+    /// across unrelated replies and chat renames.
+    pub fn recent_tool_refusals(
         &self,
         loupist_id: &str,
         since_ms: i64,
     ) -> StoreResult<Vec<(String, String, i64, String)>> {
-        let connection = self.lock_loupist(loupist_id)?;
+        let connection = self.lock_loupist_read(loupist_id)?;
         let mut statement = connection.prepare(
-            "SELECT id, json_extract(data_json, '$.title'), updated_at_ms,
-                    json_extract(data_json, '$.messages[#-1].toolRefusals')
-             FROM chat_sessions
-             WHERE loupist_id = ?1 AND updated_at_ms >= ?2
-               AND json_extract(data_json, '$.messages[#-1].role') = 'assistant'
-               AND json_extract(data_json, '$.messages[#-1].toolRefusals') IS NOT NULL
-             ORDER BY updated_at_ms DESC, id ASC LIMIT 50",
+            "SELECT chat.id, json_extract(msg.value,'$.id'), json_extract(msg.value,'$.createdAtMs'),
+                    json_extract(msg.value,'$.toolRefusals')
+             FROM chat_sessions AS chat, json_each(chat.data_json,'$.messages') AS msg
+             WHERE chat.loupist_id=?1 AND chat.updated_at_ms>=?2
+               AND json_extract(msg.value,'$.role')='assistant'
+               AND json_extract(msg.value,'$.createdAtMs')>?2
+               AND json_array_length(msg.value,'$.toolRefusals')>0
+             ORDER BY json_extract(msg.value,'$.createdAtMs') DESC, chat.id, msg.key"
         )?;
         let rows = statement.query_map(rusqlite::params![loupist_id, since_ms], |row| {
             Ok((
                 row.get::<_, String>(0)?,
-                row.get::<_, Option<String>>(1)?.unwrap_or_default(),
+                row.get::<_, String>(1)?,
                 row.get::<_, i64>(2)?,
                 row.get::<_, String>(3)?,
             ))
@@ -1111,12 +1235,12 @@ impl SqliteStore {
     }
 
     pub fn get_chat_artifact(&self, id: &str) -> StoreResult<Option<ChatArtifact>> {
-        let connection = self.lock_record("chat_artifacts", id)?;
+        let connection = self.lock_record("chat_artifacts", id, true)?;
         load_json_by_id(&connection, "chat_artifacts", id)
     }
 
     pub fn list_chat_artifacts(&self, chat_session_id: &str) -> StoreResult<Vec<ChatArtifact>> {
-        let connection = self.lock_record("chat_sessions", chat_session_id)?;
+        let connection = self.lock_record("chat_sessions", chat_session_id, true)?;
         let mut statement = connection.prepare(
             "SELECT data_json FROM chat_artifacts WHERE chat_session_id = ?1 ORDER BY updated_at_ms DESC, id ASC",
         )?;
@@ -1130,7 +1254,7 @@ impl SqliteStore {
         loupist_id: &str,
         limit: usize,
     ) -> StoreResult<Vec<(ChatArtifact, String)>> {
-        let connection = self.lock_loupist(loupist_id)?;
+        let connection = self.lock_loupist_read(loupist_id)?;
         let mut statement = connection.prepare(
             "SELECT a.data_json, json_extract(c.data_json, '$.title')
              FROM chat_artifacts a JOIN chat_sessions c ON c.id = a.chat_session_id

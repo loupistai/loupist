@@ -266,6 +266,13 @@ text; a BSD classifier alone is resolved against that package’s actual license
 text. Full copyright, historical and bundled-component terms remain in those
 files. This inventory is separate from the OpenBB sidecar closure above.
 
+The Python runtime also ships the unmodified Gothic A1 Regular TrueType font,
+copyright HanYang I&C Co., Ltd., under the SIL Open Font License 1.1. The
+[pinned Google Fonts source](https://github.com/google/fonts/tree/3ab2d94b73baca0964033f6bcb0346fdba01a374/ofl/gothica1)
+and SHA-256 hashes are recorded in `python-worker/runtime.json`. The
+[complete license](python-worker/fonts/GothicA1-OFL.txt) ships in the runtime's
+`LICENSES/GothicA1-OFL.txt`.
+
 | Package or library | Version | License | Bundled metadata / license source |
 | --- | --- | --- | --- |
 | numpy | 2.5.4 | BSD-3-Clause AND 0BSD AND MIT AND Zlib AND CC0-1.0 | `numpy-2.5.4.dist-info/METADATA` (License-Expression); `LICENSES/numpy.txt` |

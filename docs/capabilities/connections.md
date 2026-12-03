@@ -110,7 +110,10 @@ Deletion disables bindings before removing keys. Failed deletion remains disable
 and can be retried.
 
 When setup first makes a connector ready, available Loupists receive enabled bindings;
-later rechecks preserve individually disabled bindings. Rust rechecks readiness and
+later rechecks preserve individually disabled bindings. New Loupists start with the
+catalog's keyless defaults and enable bundled connections whose shared setup is
+already complete, including connections with an active verified credential. Each
+Loupist keeps its own saved access settings. Rust rechecks readiness and
 captured authority at admission. Save, verification and visible snapshot refresh
 are separate outcomes; UI errors must distinguish them. MCP errors use bounded
 recovery categories, not raw credential-bearing provider payloads.

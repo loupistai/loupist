@@ -15,7 +15,7 @@ it("holds the pending Send when the outbox retry is admitted and fails while ano
     await user.click(screen.getByRole("button", { name: "Send" }));
     await screen.findByRole("button", { name: "Stop response" });
     await user.type(composer(), "Earlier queued instruction");
-    await user.click(screen.getByRole("button", { name: "Queue" }));
+    await user.click(screen.getByRole("button", { name: "Queue next" }));
     await screen.findByText("Earlier queued instruction");
     await user.click(screen.getByRole("button", { name: "Stop response" }));
     await screen.findByText("Response stopped. Queued messages were kept.");

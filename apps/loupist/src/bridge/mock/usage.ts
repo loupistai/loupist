@@ -1,6 +1,16 @@
-import type { UsageSummary, UsageSummaryRequest, UsageTotals } from "../../contracts/generated";
+import type { Bucket, UsageSummary, UsageSummaryRequest, UsageTotals } from "../../contracts/generated";
+import { MOCK_DAILY_ALLOWANCE_DEFAULTS } from "./config";
 
-export function mockUsageSummary({ fromMs, toMs, timeZone }: UsageSummaryRequest, loupist?: { id: string; name: string }, learningRunning = false): UsageSummary {
+function bucket(limit: number, used: number): Bucket {
+  return { limit, used, reserved: 0, state: limit === 0 ? "off" : used >= limit ? "reached" : used * 5 >= limit * 4 ? "warning" : "ok" };
+}
+
+export function mockUsageSummary(
+  { fromMs, toMs, timeZone }: UsageSummaryRequest,
+  loupist?: { id: string; name: string },
+  learningRunning = false,
+  { background_daily_requests: background, world_chat_daily_requests: worldChat } = MOCK_DAILY_ALLOWANCE_DEFAULTS,
+): UsageSummary {
   const chat: UsageTotals = { runs: 2, unknownRuns: 0, requests: 5, inputTokens: 3200, cachedInputTokens: 4800, outputTokens: 700, costEstimate: null };
   const world: UsageTotals = { runs: 1, unknownRuns: 0, requests: 2, inputTokens: 5600, cachedInputTokens: 0, outputTokens: 1100, costEstimate: { microusd: 18300, fromProvider: true } };
   const date = new Intl.DateTimeFormat("en-CA", { timeZone, year: "numeric", month: "2-digit", day: "2-digit" }).format(toMs - 1);
@@ -19,9 +29,9 @@ export function mockUsageSummary({ fromMs, toMs, timeZone }: UsageSummaryRequest
     loupists: [{ loupistId: loupist?.id ?? null, name: loupist?.name ?? null, totals }],
     programs: [],
     allowance: {
-      background: { limit: 400, used: world.requests, reserved: 0, state: "ok" },
-      worldChat: { limit: 300, used: 0, reserved: 0, state: "ok" },
-      worldShare: { limit: 200, used: world.requests },
+      background: bucket(background, world.requests),
+      worldChat: bucket(worldChat, 0),
+      worldShare: { limit: Math.floor(background / 2), used: world.requests },
       learningRunning,
       providerHolds: {},
     },

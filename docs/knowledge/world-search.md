@@ -40,6 +40,21 @@ width, so a library cached or indexed by another model embeds its texts again on
 first use. Local inference callbacks encode their texts in bounded batches,
 sharing one model lookup for the batch.
 
+World extraction ranks relationship candidates against the two-endpoint claims in
+its admitted World. It uses the folder's FTS5 index when the complete set of
+indexed documents matches those claims, including their relation and proposition.
+Each lookup checks the owner, head revision and model stamp in the same read
+transaction as the text search. When the corpus differs, extraction ranks all
+eligible claims together in one in-memory FTS5 index. Equal BM25 scores are
+ordered by claim ID.
+
+World search can read a committed index while its folder writer is busy. If the
+index needs rebuilding and the writer is occupied, search returns the admitted
+snapshot's lexical results. Reset, shared-pack removal and restore clear old
+derived text, vectors and speculative extraction results in the transaction
+that changes the World. A Map already waiting for a provider reply settles its
+paid call and discards that reply. The next rebuild uses the current head.
+
 Fresh folders receive World processing settings from Rust. New Loupist uses these
 defaults; Loupist settings → World building exposes enablement and the model
 ([World building model](#world-building-model)). Focusing a field there scrolls it
@@ -49,13 +64,13 @@ retained text to it; account disconnection leaves Sources readable.
 credential and isolated inference boundaries.
 
 Enabling/resuming processing backfills eligible readable Sources. Already consumed
-spans and attempted jobs are not automatically extracted again. Jobs are durable
-and sequential per Loupist; their first extraction captures the latest World snapshot.
+spans and attempted jobs are not automatically extracted again. Jobs retain
+their Source binding. Resolution and publication follow the Source's chunk order.
 How the worker orders and overlaps them is in
 [Queue and interruptions](worlds.md#queue-and-interruptions).
 A chunk whose frozen budget cannot cover extraction waits without inference.
-Rust validates output and commits the new World, its derived index rows and the
-job state in one transaction.
+Rust validates output against the admitted World. Local embedding calls consume
+CPU and leave paid model-attempt accounting untouched.
 
 Until a Source's job settles, its relationships are not in World. `world_search`
 marks such a Source hit `mapPending`, and the system prompt tells the model that
@@ -141,6 +156,14 @@ thinking level Pi does not accept (`providers/world_model_list.rs`). To add a mo
 
 Recommended Loupists follow a changed list from the next startup. Chosen ones and
 the earlier lists' record do not change.
+
+Entity and relationship extraction use the World model's configured effort.
+Resolution, attributes, summaries and structured figures use low effort when
+extraction uses medium or higher and turn reasoning off when extraction uses
+low or off. If the selected model lacks that level, Loupist uses a lower
+supported level or the minimum the model requires. A configured fast model
+handles these helper calls. Summaries and figures run together in the final
+wave. An episode with no extracted entities skips relationship extraction.
 
 ## Names across languages
 

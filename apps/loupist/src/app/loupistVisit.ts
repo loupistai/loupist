@@ -1,4 +1,5 @@
 import { useEffect, useRef, useSyncExternalStore } from "react";
+import { endProposalVisit, startProposalVisit, type VisitBridge } from "./proposalDecline";
 
 /** Per-device "last seen" per Loupist. A preference, not Memory; the Map's What's new reads it too. */
 const storageKey = "loupist.loupistVisit.v1";
@@ -42,7 +43,15 @@ export function recordVisit(loupistId: string, openedAtMs: number, leftAtMs: num
  * sent a message in any of its Chats since. Not stored; `lastSeenAt` keeps
  * meaning the end of the last counted visit.
  */
-export type CurrentVisit = { openedAtMs: number; active: boolean };
+export type CurrentVisit = { id: number; openedAtMs: number; active: boolean };
+
+function openVisit(loupistId: string) {
+  // SQL and IPC both carry a positive JS-safe integer. Separate windows can
+  // open the same profile in the same millisecond.
+  const [high, low] = crypto.getRandomValues(new Uint32Array(2));
+  const id = ((high! & 0x1fffff) * 2 ** 32 + low!) || 1;
+  return { loupistId, id, openedAtMs: Date.now() };
+}
 
 const visits = new Map<string, CurrentVisit>();
 const listeners = new Set<() => void>();
@@ -78,40 +87,50 @@ export function useCurrentVisit(loupistId: string): CurrentVisit | undefined {
  * away for more than five minutes) records the visit when it lasted five minutes.
  * Each visit starts inactive, including the one that starts after the window was away.
  */
-export function useLoupistVisit(loupistId: string | null, present: boolean, closeVisit?: (loupistId: string, visit: number) => void) {
-  const visit = useRef<{ loupistId: string; openedAtMs: number } | null>(null);
+export function useLoupistVisit(loupistId: string | null, present: boolean, bridge?: VisitBridge) {
+  const visit = useRef<ReturnType<typeof openVisit> | null>(null);
   useEffect(() => {
     if (!loupistId || !present) return;
-    visit.current = { loupistId, openedAtMs: Date.now() };
-    closeVisit?.(loupistId, visit.current.openedAtMs - 1);
-    publish(loupistId, { openedAtMs: visit.current.openedAtMs, active: false });
+    const begin = () => {
+      const current = openVisit(loupistId);
+      visit.current = current;
+      if (bridge?.scheduledProposalVisitStart) startProposalVisit(bridge, loupistId, current.id);
+      publish(loupistId, { id: current.id, openedAtMs: current.openedAtMs, active: false });
+    };
+    const finish = (leftAtMs: number) => {
+      const current = visit.current;
+      if (!current) return;
+      visit.current = null;
+      if (currentVisit(loupistId)?.id === current.id) publish(loupistId, null);
+      if (bridge?.scheduledProposalVisitEnd) void endProposalVisit(bridge, loupistId, current.id).catch(() => {});
+      recordVisit(loupistId, current.openedAtMs, leftAtMs);
+    };
+    begin();
     let awaySinceMs: number | null = null;
     const leave = () => { if (awaySinceMs === null) awaySinceMs = Date.now(); };
     const back = () => {
-      if (awaySinceMs === null) return;
       const away = awaySinceMs;
       awaySinceMs = null;
-      if (Date.now() - away <= AWAY_ENDS_VISIT_MS || !visit.current) return;
-      recordVisit(visit.current.loupistId, visit.current.openedAtMs, away);
-      closeVisit?.(loupistId, visit.current.openedAtMs);
-      visit.current = { loupistId, openedAtMs: Date.now() };
-      publish(loupistId, { openedAtMs: visit.current.openedAtMs, active: false });
+      if (!visit.current) begin();
+      else if (away !== null && Date.now() - away > AWAY_ENDS_VISIT_MS) {
+        finish(away);
+        begin();
+      }
     };
+    const hide = () => finish(awaySinceMs ?? Date.now());
     const onVisibility = () => { if (document.visibilityState === "hidden") leave(); else back(); };
     window.addEventListener("blur", leave);
     window.addEventListener("focus", back);
+    window.addEventListener("pagehide", hide);
+    window.addEventListener("pageshow", back);
     document.addEventListener("visibilitychange", onVisibility);
     return () => {
       window.removeEventListener("blur", leave);
       window.removeEventListener("focus", back);
+      window.removeEventListener("pagehide", hide);
+      window.removeEventListener("pageshow", back);
       document.removeEventListener("visibilitychange", onVisibility);
-      const current = visit.current;
-      visit.current = null;
-      publish(loupistId, null);
-      if (current) {
-        closeVisit?.(loupistId, current.openedAtMs);
-        recordVisit(current.loupistId, current.openedAtMs, awaySinceMs ?? Date.now());
-      }
+      hide();
     };
-  }, [loupistId, present, closeVisit]);
+  }, [loupistId, present, bridge]);
 }

@@ -103,7 +103,7 @@ async fn workspace_capture_retains_exact_bytes_with_local_attribution_after_ackn
     executor.commit_delivery(&policy, "save").await.unwrap();
     let staged = executor.capture.staged_sources.lock().await;
     assert_eq!(staged.len(), 1);
-    assert_eq!(staged[0].bytes, contents.as_bytes());
+    assert_eq!(staged[0].bytes.as_ref(), contents.as_bytes());
     assert_eq!(
         staged[0].source_class,
         crate::knowledge::SourceClass::UserFile

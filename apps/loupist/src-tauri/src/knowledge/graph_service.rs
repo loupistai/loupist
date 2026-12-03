@@ -17,6 +17,7 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
+use futures_util::{stream::FuturesUnordered, FutureExt, StreamExt};
 use tokio::{
     sync::{Notify, Semaphore},
     task::JoinSet,
@@ -26,10 +27,12 @@ use super::blob::BlobStore;
 use super::error::{KnowledgeError, KnowledgeResult};
 use super::graph_inference::dispatch_inference;
 use super::graph_jobs::{load_settings, store_settings, GraphProcessingSettings};
-use super::world_extract::hints::FollowedInstrument;
+use super::world_extract::{hints::FollowedInstrument, ModelCharge};
 use super::KnowledgeStore;
 use crate::runs::maintenance::{MaintenanceBlocker, MaintenanceCoordinator};
 use crate::store::SqliteStore;
+
+pub(in crate::knowledge) mod deadlines;
 
 pub struct GraphSupervisor {
     // Background work owns Inner, but must not keep the application owner alive.
@@ -59,6 +62,7 @@ struct Inner {
     shutdown: Notify,
     started: AtomicBool,
     startup_recovered: std::sync::Mutex<bool>,
+    endings: deadlines::EndingCache,
     learning_events: tokio::sync::broadcast::Sender<crate::events::LearningReviewFinished>,
     schema_events: tokio::sync::broadcast::Sender<crate::events::WorldSchemaChanged>,
     stopped: AtomicBool,
@@ -69,6 +73,7 @@ struct Inner {
     reviews_in_flight: AtomicBool,
     /// World jobs in flight, by Loupist.
     running: std::sync::Mutex<HashMap<String, Worker>>,
+    live_attempts: Mutex<HashSet<String>>,
     /// Jobs that ran without progress; skipped until a wake from outside the loop.
     stalled: std::sync::Mutex<HashSet<String>>,
     /// Waiting Source spans (`revision:span`) a queue pass has already read to
@@ -99,7 +104,44 @@ const ATTENTION_WINDOW_MS: i64 = 30 * 60 * 1000;
 
 struct Worker {
     job_id: String,
-    abort: Option<tokio::task::AbortHandle>,
+    task: Option<tokio::task::JoinHandle<()>>,
+}
+
+struct LiveAttempt<'a> {
+    set: &'a Mutex<HashSet<String>>,
+    attempt_id: String,
+}
+
+impl<'a> LiveAttempt<'a> {
+    fn new(set: &'a Mutex<HashSet<String>>, attempt_id: String) -> Self {
+        set.lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .insert(attempt_id.clone());
+        Self { set, attempt_id }
+    }
+}
+
+impl Drop for LiveAttempt<'_> {
+    fn drop(&mut self) {
+        self.set
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .remove(&self.attempt_id);
+    }
+}
+
+async fn run_live_attempt<T>(
+    live: &Mutex<HashSet<String>>,
+    attempt_id: String,
+    future: impl std::future::Future<Output = KnowledgeResult<T>>,
+) -> KnowledgeResult<T> {
+    let _lease = LiveAttempt::new(live, attempt_id);
+    std::panic::AssertUnwindSafe(future)
+        .catch_unwind()
+        .await
+        .unwrap_or(Err(KnowledgeError::Invalid(
+            "World attempt stopped unexpectedly",
+        )))
 }
 
 struct WorldClaim {
@@ -212,6 +254,7 @@ impl GraphSupervisor {
             shutdown: Notify::new(),
             started: AtomicBool::new(false),
             startup_recovered: std::sync::Mutex::new(false),
+            endings: Default::default(),
             learning_events: tokio::sync::broadcast::channel(64).0,
             schema_events: tokio::sync::broadcast::channel(64).0,
             stopped: AtomicBool::new(false),
@@ -219,6 +262,7 @@ impl GraphSupervisor {
             selection: std::sync::Mutex::new(()),
             reviews_in_flight: AtomicBool::new(false),
             running: std::sync::Mutex::new(HashMap::new()),
+            live_attempts: Mutex::default(),
             stalled: std::sync::Mutex::new(HashSet::new()),
             price_read: std::sync::Mutex::new(std::collections::BTreeSet::new()),
             external: AtomicBool::new(false),
@@ -374,6 +418,21 @@ impl GraphSupervisor {
         if let Some(task) = self.inner.cancel_task() {
             let _ = task.await;
         }
+        // Selection can have entered a blocking checkout just before shutdown.
+        // Drain that selection and all lane children before the folders close.
+        let tasks = {
+            let _selection = self.inner.selection.lock().expect("World selection");
+            self.inner
+                .running
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .values_mut()
+                .filter_map(|worker| worker.task.take())
+                .collect::<Vec<_>>()
+        };
+        for task in tasks {
+            let _ = task.await;
+        }
         Ok(())
     }
 
@@ -444,11 +503,14 @@ impl GraphSupervisor {
         }
         let knowledge =
             loupist_knowledge(self.inner.store.clone(), loupist_id, &self.inner.app_data)?;
-        let revision = knowledge.get_revision(loupist_id, world_revision_id)?;
-        if revision.record_id != world_record_id || revision.kind != super::model::RecordKind::World
-        {
-            return Err(KnowledgeError::NotFound);
-        }
+        knowledge.read(|read| {
+            let world = read.owned_record(loupist_id, world_record_id)?;
+            if world.kind != super::model::RecordKind::World {
+                return Err(KnowledgeError::NotFound);
+            }
+            super::world_changes::head_revision(read.tx, world_record_id, world_revision_id)?;
+            Ok(())
+        })?;
         // Local embeddings and SQLite only: no model call. While the model is
         // still loading, answer from the snapshot rather than wait for it.
         let assets = embed_assets(self.inner.resource_dir.as_deref());
@@ -541,18 +603,6 @@ impl Inner {
         let task = self.task.lock().expect("graph task lock").take();
         if let Some(task) = &task {
             task.abort();
-        }
-        // A worker cut off here stays running in SQLite; the next start
-        // recovers it within its host allowance.
-        for worker in self
-            .running
-            .lock()
-            .unwrap_or_else(|error| error.into_inner())
-            .values()
-        {
-            if let Some(abort) = &worker.abort {
-                abort.abort();
-            }
         }
         task
     }
@@ -703,19 +753,11 @@ impl Inner {
         // A probe that is already due was offered to the last pump.
         let next_probe =
             crate::providers::status::next_probe_at(&self.store).filter(|at| *at > now_ms());
-        let next_ending = match self.store.for_each_database(|_, connection| {
-            let tx = connection.transaction()?;
-            let next = super::world_followups::reconcile_worlds(&tx, now_ms())
-                .map_err(|error| crate::store::StoreError::Invalid(error.to_string()))?;
-            tx.commit()?;
-            Ok(next)
-        }) {
-            Ok(deadlines) => deadlines.into_iter().flatten().min(),
-            Err(error) => {
-                eprintln!("Could not reconcile World endings: {error}");
-                None
-            }
-        };
+        let now = now_ms();
+        let next_ending = self.endings.next(&self.store, now).unwrap_or_else(|error| {
+            eprintln!("Could not reconcile World endings: {error}");
+            Some(now.saturating_add(30_000))
+        });
         next_learning
             .into_iter()
             .chain(next_probe)
@@ -918,12 +960,22 @@ impl Inner {
             .lock()
             .unwrap_or_else(|error| error.into_inner())
             .clone();
+        let live = self
+            .live_attempts
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone();
         let candidates = self
             .store
-            .for_each_readable_database(|_, connection| {
+            .for_each_available_writer(|_, connection| {
                 let tx = connection.transaction()?;
                 let (candidates, reclaimed) = (|| {
-                    let reclaimed = super::graph_jobs::recover_expired(&tx, now_ms(), &busy)?;
+                    let reclaimed = super::graph_jobs::recover_expired(
+                        Some(&self.store),
+                        &tx,
+                        now_ms(),
+                        &live,
+                    )?;
                     let mut rows = Vec::new();
                     for job in super::graph_jobs::queued_runnable(&tx)? {
                         let calls = super::graph_jobs::dispatch_calls(&tx, &job)?;
@@ -984,12 +1036,8 @@ impl Inner {
             .state(None, limits, now_ms())
             .map_err(|_| KnowledgeError::Invalid("could not read the daily allowance"))?;
         ready.retain(|(selected, calls)| {
-            let provider = selected
-                .settings
-                .helper_provider
-                .as_deref()
-                .filter(|provider| !provider.is_empty());
-            !super::graph_jobs::allowance_refuses(&state, &selected.job, *calls, provider)
+            super::graph_jobs::world_attempt_hold(&state, &selected.job, *calls, &selected.settings)
+                .is_none()
         });
         let ranked: Vec<_> = ready
             .iter()
@@ -999,7 +1047,23 @@ impl Inner {
             .chat_claims
             .lock()
             .unwrap_or_else(|error| error.into_inner());
-        let picked = super::graph_jobs::pick_claim(&ranked, streak).map(|job| job.job_id.clone());
+        let barriers: Vec<_> = ranked
+            .iter()
+            .filter(|j| {
+                j.document.episode_kind == "world_recovery"
+                    || j.document.episode_kind == "sealed_snapshot"
+            })
+            .cloned()
+            .collect();
+        let picked = super::graph_jobs::pick_claim(
+            if barriers.is_empty() {
+                &ranked
+            } else {
+                &barriers
+            },
+            streak,
+        )
+        .map(|job| job.job_id.clone());
         let selected = picked.and_then(|id| {
             ready
                 .into_iter()
@@ -1020,7 +1084,7 @@ impl Inner {
                     loupist,
                     Worker {
                         job_id: selected.job.job_id.clone(),
-                        abort: None,
+                        task: None,
                     },
                 );
         }
@@ -1082,7 +1146,7 @@ impl Inner {
         };
         let task = tokio::spawn(async move {
             let _claim = claim;
-            let result = inner.until_shutdown(inner.run_world_job(selected)).await;
+            let result = inner.run_world_job(selected).await;
             if !matches!(result, Ok(Some(_))) {
                 inner
                     .stalled
@@ -1098,31 +1162,173 @@ impl Inner {
             .get_mut(&loupist)
             .filter(|worker| worker.job_id == job_id)
         {
-            worker.abort = Some(task.abort_handle());
+            worker.task = Some(task);
         }
     }
 
     /// Run one selected World job to its next status. Some(job id) when it
     /// made progress; None when it stayed queued and needs a change first.
     async fn run_world_job(&self, selected: Selected) -> KnowledgeResult<Option<String>> {
-        let Selected {
+        let owner = &selected.job.loupist_id;
+        let knowledge = loupist_knowledge(self.store.clone(), owner, &self.app_data)?;
+        let followed = super::world_extract::current_followed(&knowledge, &selected.job)?;
+        let head = match super::graph_jobs::claim_lane_head(
+            &knowledge,
+            &selected.settings,
+            &selected.job.job_id,
+            now_ms(),
+            &followed,
+        )? {
+            super::graph_jobs::GraphJobClaim::Existing(job) => {
+                return Ok(made_progress(&selected.job, &job, false).then_some(job.job_id))
+            }
+            super::graph_jobs::GraphJobClaim::Acquired(job) => job,
+        };
+        let head_id = head.job_id.clone();
+        // Keep the lane's next ordered Reduce moving as Maps finish in any
+        // order. No child future is detached, even if another child panics.
+        let mut children = FuturesUnordered::new();
+        let mut ordered = Some(head);
+        let mut reducing = true;
+        let mut started_reduces = 0;
+        let mut progress = None;
+        loop {
+            if let Some(head) = ordered.take() {
+                let maps = super::graph_jobs::claim_speculative_maps(
+                    &knowledge,
+                    &selected.settings,
+                    &head,
+                    now_ms(),
+                )
+                .unwrap_or_else(|error| {
+                    eprintln!("Could not admit speculative World Maps: {error}");
+                    Vec::new()
+                });
+                // Speculative claims may have borrowed from this head's frozen
+                // grant. Give its bridge the actual remaining ceiling.
+                let head = if maps.is_empty() {
+                    head
+                } else {
+                    knowledge
+                        .read(|read| super::graph_jobs::get_job(read.tx, owner, &head.job_id))
+                        .unwrap_or(head)
+                };
+                started_reduces += usize::from(
+                    head.document.phase == Some(super::graph_jobs::AttemptPhase::Reduce),
+                );
+                children.push(self.lane_child(&knowledge, &selected, &followed, head, true));
+                for map in maps {
+                    children.push(self.lane_child(&knowledge, &selected, &followed, map, false));
+                }
+                reducing = true;
+            }
+            let Some((was_ordered, result)) = children.next().await else {
+                break;
+            };
+            if was_ordered {
+                reducing = false;
+            }
+            let completed = match result {
+                Ok(Some(_)) => {
+                    progress = Some(head_id.clone());
+                    true
+                }
+                Ok(None) => false,
+                Err(error) => {
+                    eprintln!("World attempt stopped: {error}");
+                    false
+                }
+            };
+            if reducing
+                || !completed
+                || started_reduces >= 8
+                || self.stopped.load(Ordering::Acquire)
+            {
+                continue;
+            }
+            let next = knowledge.read(|read| {
+                let mut jobs = super::graph_jobs::queued_runnable(read.tx)?;
+                jobs.retain(|job| {
+                    job.loupist_id == *owner
+                        && job.world_record_id == selected.job.world_record_id
+                        && job
+                            .document
+                            .source_binding
+                            .as_ref()
+                            .zip(selected.job.document.source_binding.as_ref())
+                            .is_some_and(|(a, b)| {
+                                a.source_revision_id == b.source_revision_id
+                                    && a.span_id == b.span_id
+                            })
+                });
+                Ok(super::graph_jobs::pick_claim(&jobs, 0)
+                    .filter(|job| job.document.map_cache.is_some())
+                    .cloned())
+            });
+            if let Ok(Some(next)) = next {
+                if let Ok(super::graph_jobs::GraphJobClaim::Acquired(next)) =
+                    super::graph_jobs::claim_lane_head(
+                        &knowledge,
+                        &selected.settings,
+                        &next.job_id,
+                        now_ms(),
+                        &followed,
+                    )
+                {
+                    ordered = Some(next);
+                }
+            }
+        }
+        Ok(progress)
+    }
+
+    async fn lane_child(
+        &self,
+        knowledge: &KnowledgeStore,
+        selected: &Selected,
+        followed: &[FollowedInstrument],
+        job: super::graph_jobs::GraphJobView,
+        ordered: bool,
+    ) -> (bool, KnowledgeResult<Option<String>>) {
+        let attempt_id = job.document.attempt_id.clone().expect("acquired attempt");
+        let future = self.run_world_phase(
+            knowledge,
             job,
-            mut settings,
-            auth_mode,
-        } = selected;
-        let knowledge = loupist_knowledge(self.store.clone(), &job.loupist_id, &self.app_data)?;
+            selected.settings.clone(),
+            selected.auth_mode.clone(),
+            followed,
+        );
+        let result = run_live_attempt(&self.live_attempts, attempt_id, future).await;
+        (ordered, result)
+    }
+
+    async fn run_world_phase(
+        &self,
+        knowledge: &KnowledgeStore,
+        job: super::graph_jobs::GraphJobView,
+        mut settings: GraphProcessingSettings,
+        auth_mode: String,
+        followed: &[FollowedInstrument],
+    ) -> KnowledgeResult<Option<String>> {
         let _activity = self
-            .maintenance
-            .admit_activity_when_available(MaintenanceBlocker {
-                id: format!("graph-{}", job.job_id),
-                kind: "graph".into(),
-                label: "World building".into(),
+            .until_shutdown(async {
+                self.maintenance
+                    .admit_activity_when_available(MaintenanceBlocker {
+                        id: format!("graph-{}", job.job_id),
+                        kind: "graph".into(),
+                        label: "World building".into(),
+                    })
+                    .await
+                    .map_err(|_| KnowledgeError::Invalid("graph activity gate is unavailable"))
             })
-            .await
-            .map_err(|_| KnowledgeError::Invalid("graph activity gate is unavailable"))?;
+            .await?;
         let started_at = now_ms();
-        let mut run_log =
-            crate::runs::log::RunLog::new("world", &job.loupist_id, &job.job_id, started_at);
+        let mut run_log = crate::runs::log::RunLog::new(
+            "world",
+            &job.loupist_id,
+            job.document.attempt_id.as_deref().expect("claimed"),
+            started_at,
+        );
         run_log.queue_wait_ms = Some(started_at.saturating_sub(job.created_at_ms).max(0) as u64);
         run_log.model = settings.helper_model.as_ref().map(|model| {
             format!(
@@ -1143,6 +1349,7 @@ impl Inner {
         let inference = self.inference.clone();
         let shared_store = self.store.clone();
         let inference_loupist = job.loupist_id.clone();
+        let binding_generation = knowledge.folder_generation;
         let frozen = settings.clone();
         let started_with = settings.clone();
         let assets = embed_assets(self.resource_dir.as_deref());
@@ -1151,49 +1358,14 @@ impl Inner {
         let account_hold: Arc<std::sync::Mutex<Option<String>>> =
             Arc::new(std::sync::Mutex::new(None));
         let callback_hold = account_hold.clone();
-        let account = Arc::new(WorldAccount::new(
-            self.store.clone(),
-            format!("world:{}:{started_at}", job.job_id),
-            job.loupist_id.clone(),
-            started_at,
-            super::graph_jobs::allowance_origin(&job.document),
-            settings
-                .helper_provider
-                .clone()
-                .filter(|provider| !provider.is_empty())
-                .unwrap_or_else(|| "unknown".into()),
-            settings
-                .helper_model
-                .clone()
-                .filter(|model| !model.is_empty())
-                .unwrap_or_else(|| "unknown".into()),
-            settings.thinking_level.clone(),
-        ));
+        run_log.world_origin = Some(super::graph_jobs::allowance_origin(&job.document));
+        let account = Arc::new(WorldAccount::new(self.store.clone(), run_log.clone()));
         let callback_account = account.clone();
-        let final_account = account.clone();
-        let on_account = move |delta: i32| {
-            let _ = account.account(delta, now_ms());
+        let on_account = {
+            let account = account.clone();
+            move |charge: &ModelCharge, delta| account.account(charge, delta)
         };
-        // The extraction hints name what this job's Loupist follows.
-        let followed = self
-            .store
-            .map_context(&job.loupist_id)
-            .map(|context| {
-                context
-                    .watchlist
-                    .into_iter()
-                    .map(|item| {
-                        let symbol = item.symbol;
-                        let name = item
-                            .display_name
-                            .filter(|name| !name.trim().is_empty())
-                            .unwrap_or_else(|| symbol.clone());
-                        FollowedInstrument { name, symbol }
-                    })
-                    .collect::<Vec<_>>()
-            })
-            .unwrap_or_default();
-        let on_inference = move |request: serde_json::Value| {
+        let on_inference = move |request: serde_json::Value, charge: Option<ModelCharge>| {
             let inference = inference.clone();
             let shared_store = shared_store.clone();
             let loupist = inference_loupist.clone();
@@ -1203,19 +1375,8 @@ impl Inner {
             let calls = callback_calls.clone();
             let stages = callback_stages.clone();
             let account_hold = callback_hold.clone();
-            // A model call whose count the ledger refused is not sent: it
-            // goes back as not sent, and the job refunds its reservation.
-            let refused = request["kind"] == "llm" && !callback_account.admit_call();
+            let account = callback_account.clone();
             async move {
-                if refused {
-                    return super::graph_inference::InferenceReply {
-                        disposition: super::graph_inference::InferenceDisposition::NotSent,
-                        body: serde_json::json!({
-                            "status": "not_sent",
-                            "message": "the call could not be counted",
-                        }),
-                    };
-                }
                 let field = |name: &str| {
                     request
                         .get(name)
@@ -1230,16 +1391,31 @@ impl Inner {
                     usage.lock().unwrap_or_else(|e| e.into_inner()).begin();
                 }
                 let sent = Instant::now();
-                let reply = current_inference(
-                    &shared_store,
-                    &loupist,
-                    &frozen,
-                    inference.as_ref(),
-                    &assets,
-                    &request,
-                )
-                .await;
-                if paid {
+                let reply = if self.stopped.load(Ordering::Acquire) {
+                    not_sent_reply(serde_json::Value::Null).await
+                } else {
+                    self.until_shutdown(async {
+                        Ok(current_inference(
+                            &shared_store,
+                            (&loupist, binding_generation),
+                            &frozen,
+                            inference.as_ref(),
+                            &assets,
+                            &request,
+                            charge.as_ref().map(|charge| &charge.model),
+                        )
+                        .await)
+                    })
+                    .await
+                    .unwrap_or_else(|_| {
+                        super::graph_inference::InferenceReply {
+                            disposition: super::graph_inference::InferenceDisposition::Uncertain,
+                            body: serde_json::json!({"status":"interrupted"}),
+                        }
+                    })
+                };
+                if let Some(charge) = charge {
+                    account.observe(&charge, &reply);
                     usage
                         .lock()
                         .unwrap_or_else(|e| e.into_inner())
@@ -1273,14 +1449,15 @@ impl Inner {
             }
         };
         let resolution = super::world_extract::ResolutionSlot::default();
-        let driven = super::world_extract::drive_job_with_account(
-            &knowledge,
+        let driven = super::world_extract::drive_preclaimed(
+            knowledge,
             &mut settings,
             &job.job_id,
             &auth_mode,
             now_ms(),
-            &followed,
+            followed,
             &embed_assets(self.resource_dir.as_deref()),
+            Some(job.clone()),
             Some(call_slots),
             Some(resolution.clone()),
             on_account,
@@ -1300,7 +1477,6 @@ impl Inner {
             .apply(&mut run_log);
         run_log.stage_ms = std::mem::take(&mut *stage_ms.lock().unwrap_or_else(|e| e.into_inner()));
         calls.record(&mut run_log);
-        run_log.world_origin = Some(super::graph_jobs::allowance_origin(&job.document));
         let account_failure = account_hold
             .lock()
             .unwrap_or_else(|error| error.into_inner())
@@ -1322,15 +1498,10 @@ impl Inner {
                 run_log.memory_changes.insert("World".into(), 1);
             }
         }
-        // The final row replaces the attempt's own ledger row: it carries the
-        // calls of the day it ends on; earlier days keep their own rows.
-        let ended_at = run_log
-            .started_at_ms
-            .saturating_add(i64::try_from(run_log.duration_ms).unwrap_or(i64::MAX));
-        run_log.requests = run_log
-            .requests
-            .map(|sent| final_account.final_requests(sent, ended_at));
-        run_log.record(self.store.as_ref());
+        if !account.record(&mut run_log) {
+            eprintln!("World model usage could not be recorded");
+        }
+        run_log.record_diagnostics(self.store.as_ref());
         if driven.as_ref().ok().is_some_and(|view| {
             view.status != super::graph_jobs::JOB_QUEUED || view.document.attempt_id.is_some()
         }) {
@@ -1443,11 +1614,12 @@ impl Inner {
             let attempt = *attempt;
             let reply = current_inference(
                 &self.store,
-                &loupist,
+                (&loupist, knowledge.folder_generation),
                 &attempt.settings,
                 self.inference.as_ref(),
                 &embed_assets(self.resource_dir.as_deref()),
                 &attempt.request,
+                None,
             )
             .await;
             let mut accounted =
@@ -1692,11 +1864,12 @@ impl Inner {
             let request = super::learning::request(&attempt)?;
             let reply = current_inference(
                 &self.store,
-                &loupist,
+                (&loupist, knowledge.folder_generation),
                 &attempt.settings,
                 self.inference.as_ref(),
                 &embed_assets(self.resource_dir.as_deref()),
                 &request,
+                None,
             )
             .await;
             let mut usage = super::graph_inference::CallLedger::default();
@@ -1760,6 +1933,7 @@ fn made_progress(
     moved_on: bool,
 ) -> bool {
     after.status != super::graph_jobs::JOB_QUEUED
+        || after.document.map_cache != before.document.map_cache
         || after.document.interrupted_attempts > before.document.interrupted_attempts
         || after.document.host_interruptions > before.document.host_interruptions
         || after.document.extraction.max_llm_calls != before.document.extraction.max_llm_calls
@@ -1768,16 +1942,14 @@ fn made_progress(
 
 pub(super) async fn current_inference(
     store: &SqliteStore,
-    loupist_id: &str,
+    (loupist_id, generation): (&str, u64),
     frozen: &GraphProcessingSettings,
     service: Option<&crate::providers::inference::ProviderInferenceService>,
     assets: &Path,
     request: &serde_json::Value,
+    charged_model: Option<&(String, String)>,
 ) -> super::graph_inference::InferenceReply {
-    let settings = store
-        .lock_loupist(loupist_id)
-        .map_err(|_| KnowledgeError::LockPoisoned)
-        .and_then(|connection| load_settings(&connection, loupist_id));
+    let settings = store.inference_settings(loupist_id);
     let Ok(settings) = settings else {
         return not_sent_reply(serde_json::json!({})).await;
     };
@@ -1788,14 +1960,15 @@ pub(super) async fn current_inference(
         .get("params")
         .cloned()
         .unwrap_or_else(|| request.clone());
-    if request
-        .pointer("/scope/loupist_id")
-        .and_then(serde_json::Value::as_str)
-        .is_some_and(|scope| scope != loupist_id)
+    if !store.is_current_folder(loupist_id, generation)
+        || request
+            .pointer("/scope/loupist_id")
+            .and_then(serde_json::Value::as_str)
+            .is_some_and(|scope| scope != loupist_id)
     {
         return not_sent_reply(serde_json::json!({})).await;
     }
-    dispatch_inference(&settings, service, assets, &request).await
+    dispatch_inference(&settings, service, assets, &request, charged_model).await
 }
 
 fn merge_quarantine(
@@ -1892,191 +2065,135 @@ fn embed_assets(resource_dir: Option<&Path>) -> PathBuf {
 pub(super) fn next_local_midnight_ms(now_ms: i64) -> Option<i64> {
     let local = crate::local_time::at_ms(now_ms)?;
     let tomorrow = local.date_naive().succ_opt()?;
-    let midnight = tomorrow
-        .and_hms_opt(0, 0, 0)?
-        .and_local_timezone(*local.offset())
-        .single()?;
-    let at = midnight.timestamp_millis();
-    Some(if at > now_ms {
-        at
-    } else {
-        at.saturating_add(86_400_000)
-    })
+    Some(crate::local_time::start_of_local_day_ms(tomorrow))
 }
 
-/// One World attempt's running ledger rows: every model call is counted
-/// before the outbox budget drops, and a call the ledger refused is never sent.
-///
-/// Each call counts on the local day it was made, in whatever time zone the
-/// day is read. The attempt's own row (the id its final record replaces)
-/// holds the calls of one quarter hour of UTC: every zone's midnight falls on
-/// a quarter hour, so those calls share a local day everywhere. When a call
-/// falls in a later quarter hour, the earlier calls first move to a row of
-/// their own, `<id>:<quarter start>`, dated by their last call.
+/// The provisional receipt, refusal and final usage share a durable, per-call
+/// identity. Concurrent Maps and same-millisecond attempts cannot overwrite it.
 pub(super) struct WorldAccount {
     store: Arc<SqliteStore>,
-    pub(super) id: String,
-    loupist_id: String,
-    started_at: i64,
-    origin: crate::scheduled_tasks::allowance::WorldOrigin,
-    provider: String,
-    model: String,
-    effort: String,
-    requests: AtomicU64,
-    /// Calls counted up whose ledger write failed and that were not yet refused.
-    unrecorded: AtomicU64,
-    day: std::sync::Mutex<AccountDay>,
+    run: crate::runs::log::RunLog,
+    calls: Mutex<BTreeMap<String, AccountedCall>>,
 }
 
-/// Every time zone's offset is a whole number of quarter hours.
-const DAY_SLOT_MS: i64 = 15 * 60_000;
-
-/// The quarter hour the attempt's own row is on.
-struct AccountDay {
-    slot: i64,
-    /// Calls counted in earlier quarter hours, each in its own row.
-    earlier: u64,
-    /// When the last call in `slot` was counted.
-    last_at_ms: i64,
+struct AccountedCall {
+    charged: bool,
+    charge: ModelCharge,
+    usage: super::graph_inference::CallLedger,
+    hold: Option<crate::providers::inference::AccountHold>,
 }
 
 impl WorldAccount {
-    #[allow(clippy::too_many_arguments)]
-    pub(super) fn new(
-        store: Arc<SqliteStore>,
-        id: String,
-        loupist_id: String,
-        started_at: i64,
-        origin: crate::scheduled_tasks::allowance::WorldOrigin,
-        provider: String,
-        model: String,
-        effort: String,
-    ) -> Self {
+    pub(super) fn new(store: Arc<SqliteStore>, run: crate::runs::log::RunLog) -> Self {
         Self {
             store,
-            id,
-            loupist_id,
-            started_at,
-            origin,
-            provider,
-            model,
-            effort,
-            requests: AtomicU64::new(0),
-            unrecorded: AtomicU64::new(0),
-            day: std::sync::Mutex::new(AccountDay {
-                slot: started_at.div_euclid(DAY_SLOT_MS),
-                earlier: 0,
-                last_at_ms: started_at,
-            }),
+            run,
+            calls: Default::default(),
         }
     }
 
-    /// Counts `delta` calls (a refund is negative) and writes the ledger row
-    /// of the day the call was made on. A counted call whose row was not
-    /// stored is refused by the next [`Self::admit_call`]; a refund whose row
-    /// was not stored leaves the ledger counting too much, never too little.
-    pub(super) fn account(&self, delta: i32, at_ms: i64) -> crate::store::StoreResult<()> {
-        let mut day = self.day.lock().unwrap_or_else(|error| error.into_inner());
-        let step = u64::from(delta.unsigned_abs());
-        let before = self.requests.load(Ordering::SeqCst);
-        let next = if delta >= 0 {
-            before.saturating_add(step)
-        } else {
-            before.saturating_sub(step)
-        };
-        self.requests.store(next, Ordering::SeqCst);
-        // A refund rewrites the row where its last counted call left it.
-        let written = (|| {
-            if delta > 0 {
-                self.move_to_day(&mut day, before, at_ms)?;
-                day.last_at_ms = at_ms;
-            }
-            self.write(&self.id, next.saturating_sub(day.earlier), day.last_at_ms)
-        })();
-        if written.is_err() && delta > 0 {
-            self.unrecorded.fetch_add(step, Ordering::SeqCst);
-        }
-        written
-    }
-
-    /// Whether the call just counted may be sent: false once for each call
-    /// whose ledger write failed.
-    pub(super) fn admit_call(&self) -> bool {
-        self.unrecorded
-            .fetch_update(Ordering::SeqCst, Ordering::SeqCst, |pending| {
-                pending.checked_sub(1)
-            })
-            .is_err()
-    }
-
-    /// The calls the attempt's final row carries when it ends at `at_ms`:
-    /// those of its own row's quarter hour, or none when that has passed and
-    /// its calls moved to their own row.
-    pub(super) fn final_requests(&self, sent: u64, at_ms: i64) -> u64 {
-        let mut day = self.day.lock().unwrap_or_else(|error| error.into_inner());
-        let counted = self.requests.load(Ordering::SeqCst);
-        // A day that cannot move keeps its calls on the final row: counted
-        // late, never lost.
-        let _ = self.move_to_day(&mut day, counted, at_ms);
-        sent.saturating_sub(day.earlier)
-    }
-
-    /// Requests counted so far, every day included.
-    #[cfg(test)]
-    pub(super) fn requests(&self) -> u64 {
-        self.requests.load(Ordering::SeqCst)
-    }
-
-    /// Before counting in a later quarter hour than the attempt's own row,
-    /// keep that row's calls on their day in a row of their own.
-    fn move_to_day(
+    pub(super) fn account(
         &self,
-        day: &mut AccountDay,
-        counted: u64,
-        at_ms: i64,
+        charge: &ModelCharge,
+        delta: i32,
     ) -> crate::store::StoreResult<()> {
-        let slot = at_ms.div_euclid(DAY_SLOT_MS);
-        if slot == day.slot {
-            return Ok(());
+        let mut pending = self.run.clone();
+        pending.model = Some(format!("{}/{}", charge.model.0, charge.model.1));
+        pending.status = "deferred".into();
+        pending.requests = Some(u64::from(delta > 0));
+        let result = self.write(charge, &pending);
+        if result.is_err() && delta > 0 {
+            return result;
         }
-        let calls = counted.saturating_sub(day.earlier);
-        if calls > 0 {
-            let id = format!("{}:{}", self.id, day.slot * DAY_SLOT_MS);
-            self.write(&id, calls, day.last_at_ms)?;
-        }
-        day.slot = slot;
-        day.earlier = counted;
-        day.last_at_ms = at_ms;
-        Ok(())
+        let mut calls = self.calls.lock().unwrap_or_else(|e| e.into_inner());
+        calls
+            .entry(charge.id.clone())
+            .or_insert_with(|| AccountedCall {
+                charge: charge.clone(),
+                charged: false,
+                usage: Default::default(),
+                hold: None,
+            })
+            .charged = delta > 0;
+        // A NotSent reply stays refused in the final receipt even if this
+        // provisional update failed and the durable refund intent must retry.
+        result
     }
 
-    fn write(&self, id: &str, requests: u64, at_ms: i64) -> crate::store::StoreResult<()> {
-        write_world_reservation(
-            &self.store,
-            &WorldReservation {
-                id,
-                loupist_id: &self.loupist_id,
-                started_at: self.started_at,
-                requests,
-                origin: self.origin,
-                provider: &self.provider,
-                model: &self.model,
-                effort: &self.effort,
-            },
-            at_ms,
-        )
+    pub(super) fn observe(
+        &self,
+        charge: &ModelCharge,
+        reply: &super::graph_inference::InferenceReply,
+    ) {
+        use crate::providers::inference::AccountHold;
+        let mut calls = self.calls.lock().unwrap_or_else(|e| e.into_inner());
+        let call = calls
+            .entry(charge.id.clone())
+            .or_insert_with(|| AccountedCall {
+                charge: charge.clone(),
+                charged: false,
+                usage: Default::default(),
+                hold: None,
+            });
+        call.usage.begin();
+        call.usage.observe(reply);
+        call.hold = match reply.body["account_hold"].as_str() {
+            Some("plan_limit") => Some(AccountHold::PlanLimit),
+            Some("out_of_credit") => Some(AccountHold::OutOfCredit),
+            _ => None,
+        };
     }
-}
 
-struct WorldReservation<'a> {
-    id: &'a str,
-    loupist_id: &'a str,
-    started_at: i64,
-    requests: u64,
-    origin: crate::scheduled_tasks::allowance::WorldOrigin,
-    provider: &'a str,
-    model: &'a str,
-    effort: &'a str,
+    pub(super) fn record(&self, log: &mut crate::runs::log::RunLog) -> bool {
+        let mut recorded = true;
+        let calls = self.calls.lock().unwrap_or_else(|e| e.into_inner());
+        for bucket in calls.values() {
+            let (provider, model) = &bucket.charge.model;
+            let profile = format!("{provider}/{model}");
+            let mut row_log = log.clone();
+            row_log.model = Some(profile.clone());
+            row_log.tokens_partial = false;
+            bucket.usage.apply(&mut row_log);
+            if bucket.charged && row_log.requests == Some(0) {
+                row_log.tokens_partial = true;
+            }
+            row_log.requests = Some(u64::from(bucket.charged));
+            let hold = bucket.hold.map(|hold| hold.as_str());
+            row_log.failure_kind = hold.map(str::to_owned).or_else(|| {
+                log.failure_kind
+                    .as_ref()
+                    .filter(|kind| !matches!(kind.as_str(), "plan_limit" | "out_of_credit"))
+                    .cloned()
+            });
+            recorded &= self.write(&bucket.charge, &row_log).is_ok();
+            let requests = row_log.requests.unwrap_or_default();
+            if requests > 0 || hold.is_some() {
+                let model = log.world_models.entry(profile).or_default();
+                model.requests += requests;
+                if let Some(hold) = hold {
+                    model.account_hold = Some(hold.into());
+                }
+            }
+        }
+        log.model = if log.world_models.len() == 1 {
+            log.world_models.keys().next().cloned()
+        } else {
+            None
+        };
+        recorded
+    }
+
+    fn write(
+        &self,
+        charge: &ModelCharge,
+        log: &crate::runs::log::RunLog,
+    ) -> crate::store::StoreResult<()> {
+        let mut row = log.model_usage_row().ok_or_else(|| {
+            crate::store::StoreError::Invalid("World usage has no model identity".into())
+        })?;
+        row.finished_at_ms = charge.at_ms;
+        self.store.put_model_usage(&charge.id, &row)
+    }
 }
 
 /// Write a sent review's usage before its reservation is released. A call that
@@ -2100,43 +2217,6 @@ pub(super) fn record_sent_review(
         ));
     }
     Ok(())
-}
-
-fn write_world_reservation(
-    store: &SqliteStore,
-    reservation: &WorldReservation<'_>,
-    now: i64,
-) -> crate::store::StoreResult<()> {
-    use crate::runs::log::UsageSurface;
-    use crate::store::model_usage::{
-        ModelUsageData, ModelUsageKind, ModelUsageMeasures, ModelUsageRow, ModelUsageStatus,
-    };
-    let row = ModelUsageRow {
-        finished_at_ms: now,
-        loupist_id: Some(reservation.loupist_id.to_owned()),
-        task_id: None,
-        data: ModelUsageData {
-            kind: ModelUsageKind::World,
-            surface: UsageSurface::World,
-            world_origin: Some(reservation.origin),
-            provider: reservation.provider.to_owned(),
-            credential_kind: None,
-            model: reservation.model.to_owned(),
-            effort: Some(reservation.effort.to_owned()),
-            chat_id: None,
-            run_id: reservation.id.to_owned(),
-            started_at_ms: reservation.started_at,
-            duration_ms: now.saturating_sub(reservation.started_at).max(0) as u64,
-            status: ModelUsageStatus::Deferred,
-            failure_kind: None,
-            measures: ModelUsageMeasures {
-                requests: Some(reservation.requests),
-                ..Default::default()
-            },
-            accounts: Vec::new(),
-        },
-    };
-    store.put_model_usage(reservation.id, &row)
 }
 
 fn now_ms() -> i64 {

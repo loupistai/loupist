@@ -744,22 +744,18 @@ fn current_snapshot(
     tx: &Transaction<'_>,
     loupist_id: &str,
 ) -> KnowledgeResult<Option<WorldSnapshotBody>> {
-    let json: Option<String> = tx
-        .query_row(
-            "SELECT snapshot_json FROM knowledge_world_snapshots
-             WHERE revision_id = (
-               SELECT h.revision_id FROM knowledge_records rec
-               JOIN knowledge_record_heads h ON h.record_id = rec.record_id
-               WHERE rec.owner_loupist_id = ?1 AND rec.kind = 'world'
-               ORDER BY rec.created_at_ms, rec.record_id LIMIT 1
-             )",
-            [loupist_id],
-            |row| row.get(0),
-        )
-        .optional()?;
-    json.map(|json| serde_json::from_str(&json))
-        .transpose()
-        .map_err(|_| KnowledgeError::Invalid("world snapshot is unreadable"))
+    let Some(world) = super::catalog::world_record(tx, loupist_id)? else {
+        return Ok(None);
+    };
+    if world.revision_id.is_none() {
+        return Ok(None);
+    }
+    super::world_store::load_body(tx, &world.record_id, super::world_store::Tier::All)
+        .map(|(_, body)| Some(body))
+        .map_err(|error| match error {
+            KnowledgeError::Json(_) => KnowledgeError::Invalid("world snapshot is unreadable"),
+            other => other,
+        })
 }
 
 #[cfg(test)]

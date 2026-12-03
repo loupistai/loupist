@@ -372,6 +372,127 @@ fn fresh_loupist_enables_only_credential_free_capabilities() {
         .any(|name| name == "dataset_import")));
 }
 
+async fn create_managed_loupist(state: &AppState, name: &str) -> String {
+    crate::commands::loupist::create_managed_loupist(
+        state,
+        crate::commands::types::LoupistCreateRequest {
+            name: name.into(),
+            focus: None,
+            avatar: None,
+            template: None,
+            tone: None,
+        },
+    )
+    .await
+    .unwrap()
+    .id
+}
+
+#[tokio::test]
+async fn new_loupists_use_verified_shared_credentials_and_keep_saved_opt_outs() {
+    let temporary = tempfile::tempdir().unwrap();
+    let root = temporary.path().join("app");
+    let state = AppState::for_folder_test(root.clone());
+    let catalog = bundled_catalog().unwrap();
+    let (entry, setup) = catalog
+        .entries
+        .iter()
+        .filter(|entry| entry.runtime.kind == MarketplaceRuntimeKind::Native)
+        .filter_map(|entry| entry.setup.as_ref().map(|setup| (entry, setup)))
+        .find(|(_, setup)| {
+            setup.config_fields.iter().all(|field| !field.required)
+                && setup.credential_fields.iter().any(|field| field.required)
+        })
+        .expect("a native catalog entry with a required credential and no required config");
+    let id = &entry.id;
+    let secrets = setup
+        .credential_fields
+        .iter()
+        .filter(|field| field.required)
+        .map(|field| (field.id.clone(), "fixture-key".to_owned()))
+        .collect();
+    let environment = &state.credential_environment;
+    crate::finance_credentials::stage(environment, id, &secrets).unwrap();
+    let pending = create_managed_loupist(&state, "Pending setup").await;
+    assert!(!binding(&state, &pending, id).enabled);
+
+    let candidate = crate::finance_credentials::candidate(environment, id)
+        .unwrap()
+        .unwrap();
+    crate::finance_credentials::finish_verification(
+        environment,
+        id,
+        candidate.revision(),
+        crate::finance_credentials::VerificationOutcome::Verified,
+        1,
+        None,
+    )
+    .unwrap();
+    let opted_out = create_managed_loupist(&state, "Opted out").await;
+    set_binding(&state, &opted_out, id, false).unwrap();
+    let reserved = crate::finance_credentials::reserve(&state, id).unwrap();
+    let new_loupist = create_managed_loupist(&state, "Connected").await;
+    drop(reserved);
+    let displayed = loupist_capability_list_for_state(&new_loupist, &state).unwrap();
+    assert!(displayed
+        .iter()
+        .any(|binding| binding.entry_id == *id && binding.enabled && binding.available));
+    assert!(execute_ids(&state, &new_loupist).contains(id));
+    assert!(!binding(&state, &opted_out, id).enabled);
+
+    state.close_for_restart_test();
+    let state = AppState::for_folder_test(root);
+    assert!(binding(&state, &new_loupist, id).enabled);
+    assert!(!binding(&state, &opted_out, id).enabled);
+    delete_credential_for_state(
+        MarketplaceCredentialRequest {
+            entry_id: id.clone(),
+        },
+        &state,
+    )
+    .unwrap();
+    let disconnected = create_managed_loupist(&state, "Disconnected").await;
+    let saved = binding(&state, &disconnected, id);
+    assert!(!saved.enabled);
+    assert!(saved.granted_permissions.is_empty());
+}
+
+#[tokio::test]
+async fn new_loupist_enables_shared_nonsecret_setup_without_a_running_sidecar() {
+    let temporary = tempfile::tempdir().unwrap();
+    let state = AppState::for_folder_test(temporary.path().join("app"));
+    let catalog = bundled_catalog().unwrap();
+    let (entry, field) = catalog
+        .entries
+        .iter()
+        .filter(|entry| entry.runtime.kind == MarketplaceRuntimeKind::BundledMcp)
+        .filter_map(|entry| entry.setup.as_ref().map(|setup| (entry, setup)))
+        .filter(|(_, setup)| setup.credential_fields.is_empty())
+        .find_map(|(entry, setup)| {
+            let required = setup
+                .config_fields
+                .iter()
+                .filter(|field| field.required)
+                .collect::<Vec<_>>();
+            match required.as_slice() {
+                [field] if field.kind == MarketplaceSetupFieldKind::Email => Some((entry, *field)),
+                _ => None,
+            }
+        })
+        .expect("a bundled catalog entry configured with a required email");
+    let status = configure(&state, &entry.id, &field.id, "research@example.test").unwrap();
+    assert_eq!(status.config_state, MarketplaceConfigState::Valid);
+    assert_eq!(
+        status.readiness,
+        MarketplaceConnectorReadiness::RuntimeUnavailable
+    );
+    let loupist_id = create_managed_loupist(&state, "Configured").await;
+    let saved = binding(&state, &loupist_id, &entry.id);
+    assert!(saved.enabled);
+    assert_eq!(saved.granted_permissions, ["execute"]);
+    assert!(!execute_ids(&state, &loupist_id).contains(&entry.id));
+}
+
 #[test]
 fn each_component_names_the_enabled_entries_it_serves() {
     let enabled = [

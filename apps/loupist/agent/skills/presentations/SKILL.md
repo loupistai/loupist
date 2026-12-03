@@ -23,5 +23,10 @@ link: name the file and page, sheet or slide beside each. A UTF-8 text or CSV fi
 to 256 KiB can be cited with `workspace_capture`; for a PDF or Office original, ask the
 user to add it with Add source, then read the saved Source.
 
-Bundled PDF/chart fonts do not cover Korean, Japanese or Chinese; use Latin labels
-or offer Word or Markdown for such content. No renderer checks font fallback.
+Matplotlib uses the bundled `Gothic A1` font for Korean (Hangul) and Latin chart
+labels (pass `font="Gothic A1"` to `seaborn.set_theme()` or
+`rc={"font.sans-serif": ["Gothic A1"]}` to `seaborn.set_style()`, and avoid
+`fontstyle="italic"` on Korean text). Bundled
+figure fonts do not cover Chinese, Japanese Kanji, or Hanja; use Latin labels or
+offer Word or Markdown for those scripts. For editable slide text, font
+rendering depends on the recipient's presentation app.

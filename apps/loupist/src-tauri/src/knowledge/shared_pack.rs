@@ -14,7 +14,7 @@ use super::model::{
     mint_id, Authorship, BindingRole, ClaimEndpoint, ClaimStatus, Coverage, CreateRecord,
     DependencyRole, EvidenceBinding, EvidenceRevision, GraphClaim, GraphNode, Qualifier,
     RecordKind, RepresentationRole, RetainMaterial, RetainNewSource, SealWorld, Selector,
-    SourceClass, TimePoint, WorldSnapshotBody,
+    SourceClass, TimePoint,
 };
 use super::{BlobStore, KnowledgeError, KnowledgeResult, Principle};
 use crate::sharing::pack::{
@@ -163,12 +163,6 @@ fn world_head(
     Ok(Some((record_id, head)))
 }
 
-fn world_body(tx: &Transaction<'_>, revision_id: &str) -> KnowledgeResult<WorldSnapshotBody> {
-    Ok(serde_json::from_str(
-        &super::revision::load_revision(tx, revision_id)?.payload_json,
-    )?)
-}
-
 pub(crate) fn export_snapshot(
     tx: &Transaction<'_>,
     loupist_id: &str,
@@ -203,10 +197,10 @@ pub(crate) fn export_snapshot(
         }
     }
     snapshot.principles = super::principles::principle_list(tx, loupist_id, false)?;
-    let Some((_, Some(revision))) = world_head(tx, loupist_id)? else {
+    let Some((world, Some(_))) = world_head(tx, loupist_id)? else {
         return Ok(snapshot);
     };
-    let body = world_body(tx, &revision)?;
+    let (_, body) = super::world_store::load_body(tx, &world, super::world_store::Tier::All)?;
     snapshot.nodes = body.nodes;
     snapshot.claims = body
         .claims
@@ -558,9 +552,10 @@ pub(crate) fn import_world(
         return Err(KnowledgeError::Invalid("world processing is busy"));
     }
     let (world_record_id, head) = ensure_world(tx, loupist_id, input.at_ms)?;
-    let previous = super::revision::load_revision(tx, &head)?;
-    let mut body: WorldSnapshotBody = serde_json::from_str(&previous.payload_json)?;
-    let mut dependencies: Vec<EvidenceRevision> = serde_json::from_str(&previous.dependency_json)?;
+    let (_, mut body) =
+        super::world_store::load_body(tx, &world_record_id, super::world_store::Tier::All)?;
+    super::world_corrections::authenticate(tx, loupist_id, &mut body.claims)?;
+    let mut dependencies = super::world_store::dependencies(tx, &world_record_id)?;
     let mut origin = json!({
         "kind": "shared_pack",
         "importId": input.import_id,
@@ -629,15 +624,16 @@ pub(crate) fn import_world(
         spans.insert(source.key.as_str(), (span, source.title.clone()));
     }
     let mut by_identifier = BTreeMap::<String, String>::new();
-    let mut by_name = BTreeMap::<(String, String), String>::new();
+    let mut by_name = BTreeMap::<(String, String), BTreeSet<String>>::new();
     for node in &body.nodes {
         for key in identifier_keys(&node_identifiers(node)) {
             by_identifier.entry(key).or_insert_with(|| node.id.clone());
         }
-        for name in std::iter::once(&node.name).chain(&node.aliases) {
+        for name in super::identity::spellings(node) {
             by_name
                 .entry((node.kind.clone(), normalized_name(name)))
-                .or_insert_with(|| node.id.clone());
+                .or_default()
+                .insert(node.id.clone());
         }
     }
     let mut entity_nodes = BTreeMap::<&str, String>::new();
@@ -646,14 +642,13 @@ pub(crate) fn import_world(
             .iter()
             .find_map(|key| by_identifier.get(key).cloned())
             .or_else(|| {
-                std::iter::once(&entity.name)
+                let matches: BTreeSet<_> = std::iter::once(&entity.name)
                     .chain(&entity.aliases)
                     .chain(&entity.local_names)
-                    .find_map(|name| {
-                        by_name
-                            .get(&(entity.kind.clone(), normalized_name(name)))
-                            .cloned()
-                    })
+                    .filter_map(|name| by_name.get(&(entity.kind.clone(), normalized_name(name))))
+                    .flatten()
+                    .collect();
+                (matches.len() == 1).then(|| (*matches.first().expect("one matching node")).clone())
             });
         let node_id = match matched {
             Some(node_id) => {
@@ -700,7 +695,8 @@ pub(crate) fn import_world(
                 }
                 by_name
                     .entry((entity.kind.clone(), normalized_name(&entity.name)))
-                    .or_insert_with(|| node_id.clone());
+                    .or_default()
+                    .insert(node_id.clone());
                 imported.nodes_added.push(node_id.clone());
                 node_id
             }
@@ -748,6 +744,7 @@ pub(crate) fn import_world(
             qualifiers: record
                 .qualifiers
                 .iter()
+                .filter(|q| !super::is_user_correction_qualifier(&q.key))
                 .map(|qualifier| Qualifier {
                     key: qualifier.key.clone(),
                     value: qualifier.value.clone(),
@@ -863,7 +860,7 @@ pub(crate) fn remove_world(
     refs: &ImportRefs,
     at_ms: i64,
 ) -> KnowledgeResult<(usize, usize)> {
-    remove_world_additions(
+    let removed = remove_world_additions(
         tx,
         blobs,
         loupist_id,
@@ -871,7 +868,10 @@ pub(crate) fn remove_world(
         at_ms,
         "import",
         Some(json!({"kind": "shared_pack_removed", "importId": import_id, "name": pack_name})),
-    )
+    )?;
+    super::revision::revoke_reads(tx, loupist_id)?;
+    super::world_store::known::clear_for_mutation(tx);
+    Ok(removed)
 }
 
 pub(crate) fn remove_world_additions(
@@ -885,13 +885,15 @@ pub(crate) fn remove_world_additions(
 ) -> KnowledgeResult<(usize, usize)> {
     let (added_nodes, added_claims, spans) = (&refs.nodes, &refs.claims, &refs.spans);
     let Some((record_id, Some(head))) = world_head(tx, loupist_id)? else {
+        super::lens::erase_source_basis(tx, loupist_id, refs, None, at_ms)?;
         return Ok((0, 0));
     };
     if world_job_running(tx, loupist_id)? {
         return Err(KnowledgeError::Invalid("world processing is busy"));
     }
-    let previous = super::revision::load_revision(tx, &head)?;
-    let mut body: WorldSnapshotBody = serde_json::from_str(&previous.payload_json)?;
+    let (_, mut body) =
+        super::world_store::load_body(tx, &record_id, super::world_store::Tier::All)?;
+    super::world_corrections::authenticate(tx, loupist_id, &mut body.claims)?;
     let before_claims = body.claims.len();
     let original_spans: BTreeSet<String> = body
         .claims
@@ -916,6 +918,7 @@ pub(crate) fn remove_world_additions(
         support_removed |= retained < claim.evidence.len();
         refs.preserve_other_claims || claim.evidence.is_empty() || retained > 0
     });
+    super::lens::erase_source_basis(tx, loupist_id, refs, Some((&record_id, &body)), at_ms)?;
     let used: BTreeSet<String> = body
         .claims
         .iter()
@@ -939,11 +942,27 @@ pub(crate) fn remove_world_additions(
         spans,
         &refs.sources,
     )?;
-    let mut dependencies: Vec<EvidenceRevision> = serde_json::from_str(&previous.dependency_json)?;
+    let mut dependencies = super::world_store::dependencies(tx, &record_id)?;
     let before_dependencies = dependencies.len();
     dependencies.retain(|dependency| !refs.sources.contains(&dependency.record_id));
     if removed == (0, 0) && !support_removed && dependencies.len() == before_dependencies {
-        return Ok(removed);
+        let erase = origin.as_ref().and_then(|value| value["kind"].as_str());
+        let pack_removal = erase == Some("shared_pack_removed")
+            || (erase == Some("memory_reset") && !added_nodes.is_empty());
+        let has_pack_refs = !(refs.sources.is_empty()
+            && spans.is_empty()
+            && added_claims.is_empty()
+            && added_nodes.is_empty());
+        if !pack_removal || !has_pack_refs || !has_world_history(tx, &record_id)? {
+            if pack_removal && has_pack_refs {
+                // Removed Sources can still have speculative jobs even when
+                // they never contributed a live relationship or checkpoint.
+                super::graph_jobs::invalidate_world_inputs(tx, loupist_id, &record_id)?;
+            }
+            return Ok(removed);
+        }
+        // A restored head can already be clear while its undo history still
+        // holds the pack. Publish the privacy boundary through the same seal.
     }
     // Pasted-source corrections replace the catalog revision in place.
     // Resealing uses the same current Source heads as ordinary publication.
@@ -972,7 +991,7 @@ pub(crate) fn remove_world_additions(
             role: DependencyRole::WorldSource,
         });
     }
-    super::world::seal_world_with_provenance(
+    super::world::seal_world_with_origin(
         tx,
         SealWorld {
             loupist_id: loupist_id.into(),
@@ -985,11 +1004,29 @@ pub(crate) fn remove_world_additions(
             dependencies,
         },
         actor,
-        origin,
-        Some(body.temporal),
+        super::world::PublicationOrigin {
+            other: origin,
+            temporal: Some(body.temporal),
+            erased_items: Some(refs),
+            ..Default::default()
+        },
+        &[],
     )?;
     super::graph_jobs::reload_world(tx, blobs, loupist_id, at_ms)?;
     Ok(removed)
+}
+
+fn has_world_history(tx: &Transaction<'_>, record_id: &str) -> KnowledgeResult<bool> {
+    Ok(tx.query_row(
+        "SELECT EXISTS(
+           SELECT 1 FROM knowledge_world_checkpoints WHERE world_record_id = ?1
+           UNION ALL SELECT 1 FROM knowledge_world_row_log WHERE world_record_id = ?1
+           UNION ALL SELECT 1 FROM knowledge_world_identity_log WHERE world_record_id = ?1
+           UNION ALL SELECT 1 FROM knowledge_world_identity_claims WHERE world_record_id = ?1
+         )",
+        [record_id],
+        |row| row.get(0),
+    )?)
 }
 
 /// What Remove would take back right now (names nothing else uses, relationships only this pack supports).
@@ -999,10 +1036,10 @@ pub(crate) fn removable_world(
     refs: &ImportRefs,
 ) -> KnowledgeResult<(usize, usize)> {
     let (added_nodes, added_claims, spans) = (&refs.nodes, &refs.claims, &refs.spans);
-    let Some((_, Some(head))) = world_head(tx, loupist_id)? else {
+    let Some((world, Some(_))) = world_head(tx, loupist_id)? else {
         return Ok((0, 0));
     };
-    let body = world_body(tx, &head)?;
+    let (_, body) = super::world_store::load_body(tx, &world, super::world_store::Tier::All)?;
     let mut links = 0;
     let mut used = BTreeSet::new();
     for claim in &body.claims {
@@ -1110,6 +1147,8 @@ pub(crate) fn create_shared_principle(
         None,
         None,
         super::PrincipleInput {
+            kind: None,
+            title: None,
             statement: statement.into(),
             why: why.map(str::to_owned),
             example: example.map(str::to_owned),
@@ -1221,6 +1260,8 @@ pub(crate) fn revise_shared_principle(
         Some(record_id),
         Some(&current.revision_id),
         super::PrincipleInput {
+            kind: None,
+            title: None,
             statement: statement.into(),
             why: why.map(str::to_owned),
             example: example.map(str::to_owned),

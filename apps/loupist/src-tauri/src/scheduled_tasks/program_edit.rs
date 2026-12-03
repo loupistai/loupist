@@ -12,8 +12,8 @@ use super::{
     schedule::next_run_after,
     service,
     types::{
-        LearningConnections, LearningDepth, LearningKeeps, LearningScope, ReportPolicy, Schedule,
-        Task, TaskDelivery, TaskKind, TaskStatus, TaskSubject,
+        DeliveryTarget, LearningConnections, LearningDepth, LearningKeeps, LearningScope,
+        ReportPolicy, Schedule, Task, TaskDelivery, TaskKind, TaskStatus, TaskSubject,
     },
 };
 use crate::{
@@ -266,35 +266,12 @@ pub(crate) fn update(
         .scheduled_task_get(loupist_id, task_id)
         .map_err(crate::commands::map_store)?
         .ok_or_else(|| CommandError::not_found("learning program"))?;
-    if current.kind != TaskKind::Learning || current.program.is_none() {
-        return Err(CommandError::invalid(
-            "Only a learning program is edited here",
-        ));
-    }
     if current.revision != revision {
         return Err(stale());
     }
-    let mut task = current.clone();
-    let changed = patch.apply(&mut task, |_| true);
-    if changed.is_empty() {
+    let Some(mut task) = patched(state, &current, &patch)? else {
         return Ok(service::present(state, current));
-    }
-    if changed.contains(&Field::Sources) {
-        let saved = &current.program.as_ref().expect("checked above").scope;
-        let next = &task.program.as_ref().expect("checked above").scope;
-        if widens(saved, next, &granted_connections(state, loupist_id)?) {
-            return Err(field_error(
-                Field::Sources,
-                "A program can use only the connections this Loupist allows",
-            ));
-        }
-    }
-    if let Err(error) = task.validate() {
-        return Err(field_error(
-            patch.refused_field(&current, &changed),
-            error.to_string(),
-        ));
-    }
+    };
     if task.schedule != current.schedule {
         task.next_run_at_ms = if task.status == TaskStatus::Active {
             let next = next_run_after(&task.schedule, now_ms())
@@ -317,6 +294,101 @@ pub(crate) fn update(
             other => crate::commands::map_store(other),
         })?;
     service::saved_task(state, saved)
+}
+
+/// Bot edits stay proposals, including edits of an already approved program.
+pub(crate) fn propose(
+    state: &AppState,
+    mut current: Task,
+    revision: u64,
+    patch: ProgramPatch,
+    message_id: &str,
+) -> Result<Task, CommandError> {
+    let _activity = state
+        .maintenance
+        .admit_kind(MaintenanceActivityKind::ChatMutation)?;
+    state.ensure_loupist_available(&current.loupist_id)?;
+    if current.revision != revision || current.declined_in_visit.is_some() {
+        return Err(CommandError::conflict("the learning proposal changed"));
+    }
+    // Validate the definition as a proposal so an already completed one-time
+    // program can get a new cadence without changing the live task.
+    let status = current.status;
+    let next_run = current.next_run_at_ms;
+    current.status = TaskStatus::Paused;
+    current.next_run_at_ms = None;
+    let Some(task) = patched(state, &current, &patch)? else {
+        current.status = status;
+        current.next_run_at_ms = next_run;
+        return Ok(current);
+    };
+    let now = now_ms();
+    if matches!(task.schedule, Schedule::Once { at_ms } if at_ms <= now) {
+        return Err(field_error(
+            Field::Schedule,
+            "a one-time proposal must be in the future",
+        ));
+    }
+    if task.awaiting_confirmation {
+        service::validate_draft(state, &task.draft())?;
+        let saved = state
+            .store
+            .scheduled_task_write(task, revision, now)
+            .map_err(crate::commands::map_store)?;
+        return service::saved_task(state, saved);
+    }
+    service::propose_change(
+        state,
+        &task,
+        revision,
+        task.draft(),
+        task.watch.clone(),
+        message_id,
+    )
+}
+
+fn patched(
+    state: &AppState,
+    current: &Task,
+    patch: &ProgramPatch,
+) -> Result<Option<Task>, CommandError> {
+    if current.kind != TaskKind::Learning || current.program.is_none() {
+        return Err(CommandError::invalid(
+            "Only a learning program is edited here",
+        ));
+    }
+    if patch
+        .delivery
+        .is_some_and(|delivery| delivery.to == DeliveryTarget::Briefing)
+    {
+        return Err(field_error(Field::Delivery, "Choose Bot or no delivery"));
+    }
+    let mut task = current.clone();
+    let changed = patch.apply(&mut task, |_| true);
+    if changed.is_empty() {
+        return Ok(None);
+    }
+    if changed.contains(&Field::Sources) {
+        let saved = &current.program.as_ref().expect("checked above").scope;
+        let next = &task.program.as_ref().expect("checked above").scope;
+        if widens(
+            saved,
+            next,
+            &granted_connections(state, &current.loupist_id)?,
+        ) {
+            return Err(field_error(
+                Field::Sources,
+                "A program can use only the connections this Loupist allows",
+            ));
+        }
+    }
+    if let Err(error) = task.validate() {
+        return Err(field_error(
+            patch.refused_field(current, &changed),
+            error.to_string(),
+        ));
+    }
+    Ok(Some(task))
 }
 
 #[cfg(test)]

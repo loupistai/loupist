@@ -209,6 +209,89 @@ describe("number popover words", () => {
     expect(streamed("")).toEqual(["text", "span(text,span(a(text)))"]);
     expect(streamed(".")).toEqual(["text", "span(text,span(a(text),text))"]);
   });
+
+  it("removes an awkward space before a Korean particle after a named citation while keeping Latin and Korean noun spacing intact", () => {
+    const named = (label: string) => ({ type: "element" as const, tagName: "a", properties: { href: "#evidence-ev" }, children: [{ type: "text" as const, value: label }] });
+    const tree = {
+      type: "root" as const,
+      children: [{
+        type: "element" as const,
+        tagName: "p",
+        properties: {},
+        children: [
+          { type: "text" as const, value: "앤트로픽은 " },
+          named("미 SEC 투자설명서"),
+          { type: "text" as const, value: " 에서 클래스 A 상장을 확인했고 " },
+          named("DART 공시"),
+          { type: "text" as const, value: " 클래스 A와 " },
+          named("SEC Prospectus"),
+          { type: "text" as const, value: " confirms it " },
+          named("재무제표"),
+          { type: "text" as const, value: " , 기준입니다." },
+        ],
+      }],
+    };
+    keepNumberParticles()(tree);
+    const paragraph = tree.children[0]!;
+    const shown = (child: (typeof paragraph.children)[number]): string =>
+      child.type === "text" ? child.value : `[${(child.children as typeof paragraph.children).map(shown).join("")}]`;
+    expect(paragraph.children.map(shown)).toEqual([
+      "앤트로픽은 ",
+      "[[미 SEC 투자설명서]에서]",
+      " 클래스 A 상장을 확인했고 ",
+      "[[DART 공시]]",
+      " 클래스 A와 ",
+      "[[SEC Prospectus]]",
+      " confirms it ",
+      "[[재무제표],]",
+      " 기준입니다.",
+    ]);
+  });
+
+  it("attaches spaced Korean particles to numbered citations and never swallows space before .NET or decimals (P2-5)", () => {
+    const link = (label: string) => ({ type: "element" as const, tagName: "a", properties: { href: "#evidence-ev" }, children: [{ type: "text" as const, value: label }] });
+    const tree = {
+      type: "root" as const,
+      children: [{
+        type: "element" as const,
+        tagName: "p",
+        properties: {},
+        children: [
+          { type: "text" as const, value: "공시 " },
+          link("1"),
+          { type: "text" as const, value: " 에서 확인되었고 " },
+          link("Microsoft"),
+          { type: "text" as const, value: " .NET 런타임과 " },
+          link("2"),
+          { type: "text" as const, value: " .NET 및 " },
+          link("3"),
+          { type: "text" as const, value: " .5% 변동입니다." },
+        ],
+      }],
+    };
+    keepNumberParticles()(tree);
+    const paragraph = tree.children[0]!;
+    const plain = (node: (typeof paragraph.children)[number]): string =>
+      node.type === "text" ? node.value : (node.children as typeof paragraph.children).map(plain).join("");
+    expect(paragraph.children.map(plain).join("")).toBe(
+      "공시 1에서 확인되었고 Microsoft .NET 런타임과 2 .NET 및 3 .5% 변동입니다.",
+    );
+  });
+
+  it("keeps a spaced closing parenthesis and its Korean particle in the citation cluster", () => {
+    const link = { type: "element" as const, tagName: "a", properties: { href: "#evidence-ev" }, children: [{ type: "text" as const, value: "1" }] };
+    const tree = { type: "root" as const, children: [{ type: "element" as const, tagName: "p", properties: {}, children: [
+      { type: "text" as const, value: "(" }, link, { type: "text" as const, value: " )에서 확인했습니다." },
+    ] }] };
+    keepNumberParticles()(tree);
+    expect(tree.children[0]!.children).toEqual([
+      {
+        type: "element", tagName: "span", properties: { className: ["number-keep"] },
+        children: [{ type: "text", value: "(" }, link, { type: "text", value: ")에서" }],
+      },
+      { type: "text", value: " 확인했습니다." },
+    ]);
+  });
 });
 
 describe("printed values", () => {

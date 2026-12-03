@@ -170,3 +170,37 @@ describe("buffered event pipe", () => {
     expect(seen).toEqual(["a", "e"]);
   });
 });
+
+describe("schedule receipt provenance", () => {
+  it.each([
+    [1, "created"],
+    [2, "viewed"],
+  ] as const)("keeps a create action only on its own revision when viewing revision %i", (revision, action) => {
+    const created = {
+      task_id: "task-1",
+      title: "HBM learning",
+      revision: 1,
+      action: "created" as const,
+      status: "paused" as const,
+      schedule: { kind: "weekly" as const, days: [1], hour: 9, minute: 0, timezone: "Asia/Seoul" },
+      target: { kind: "new_chat" as const },
+      next_run_at_ms: null,
+      use_memory: true,
+      update_memory: true,
+      awaiting_confirmation: true,
+    };
+    const { steps } = play([
+      { type: "schedule", run_id: "run-1", receipt: created },
+      { type: "schedule", run_id: "run-1", receipt: { ...created, revision, action: "viewed" } },
+      { type: "schedule", run_id: "run-1", receipt: { ...created, revision: 2, action: "updated" } },
+      { type: "schedule", run_id: "run-1", receipt: { ...created, revision: 2, action: "viewed" } },
+    ]);
+    const scheduleChunks = steps.flatMap(({ chunks }) => chunks.filter((chunk) => chunk.type === "data-schedule"));
+    expect(scheduleChunks).toEqual([
+      { type: "data-schedule", id: "task-1", data: created },
+      { type: "data-schedule", id: "task-1", data: { ...created, revision, action } },
+      { type: "data-schedule", id: "task-1", data: { ...created, revision: 2, action: "updated" } },
+      { type: "data-schedule", id: "task-1", data: { ...created, revision: 2, action: "updated" } },
+    ]);
+  });
+});

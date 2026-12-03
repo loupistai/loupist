@@ -116,6 +116,7 @@ fn a_scheduled_answer_with_skipped_memory_is_still_delivered_to_bot() {
         &super::chat_behavior::execution_model(),
         &crate::agent_harness::snapshot("chat", &[], &[]).unwrap(),
         crate::domain::ChatPerformance::default(),
+        &Default::default(),
     );
     let receipt = state
         .store
@@ -442,6 +443,8 @@ fn a_crossed_line_is_announced_once_in_the_thread_and_waits_in_needs_attention()
             tx,
             "loupist-a",
             &assets::ThesisUpdate {
+                ack_ref: None,
+                expected_revision: None,
                 asset_id: page.asset_id.clone(),
                 to: None,
                 reason: None,
@@ -490,14 +493,13 @@ fn a_crossed_line_is_announced_once_in_the_thread_and_waits_in_needs_attention()
             .into_iter()
             .any(|item| {
                 item.kind == crate::commands::attention::AttentionKind::LineCrossed
-                    && item.record_id.as_deref() == Some(asset_id.as_str())
+                    && item.record_id == asset_id
             })
     };
     assert!(crossed(&state));
-    crate::commands::assets::with_assets(&state, "loupist-a", true, |tx| {
-        assets::mark_seen(tx, "loupist-a", &asset_id, now_ms())
-    })
-    .unwrap();
+    let notifications = crate::briefings::desktop::changed_count("loupist-a");
+    crate::commands::assets::mark_page_seen(&state, "loupist-a", &asset_id).unwrap();
+    assert!(crate::briefings::desktop::changed_count("loupist-a") > notifications);
     assert!(!crossed(&state));
 }
 

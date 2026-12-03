@@ -101,23 +101,20 @@ function ThesisForm({ bridge, loupistId, page, editing, onDone, onCancel }: {
 }
 
 /**
- * The thesis card: the Loupist's read on a four-step ladder, the user's reasons
- * and the lines that would change their mind. Reasons and lines are the user's
- * Journal entries; the read is the Loupist's and moves only in Rust.
+ * The read & watchpoints card: the Loupist's read on a four-step ladder, tracked
+ * watchpoints and the conditions that would change the read. Hidden when nothing
+ * is recorded yet so the page never asks the user to author a thesis from scratch.
  */
-export function AssetThesis({ bridge, loupistId, loupistName, page, name, threads, numbers, onChanged, onUndo, onWorkItOut, onOpenEvidence, onOpenChat }: {
+export function AssetThesis({ bridge, loupistId, loupistName, page, threads, numbers, onChanged, onUndo, onOpenEvidence, onOpenChat }: {
   bridge: LoupistBridge;
   loupistId: string;
   loupistName: string;
   page: AssetPage;
-  /** The asset's name in the reader's language. */
-  name: string;
   threads: readonly ChatThread[];
   /** The page's source numbers, shared with What changed and At a glance. */
   numbers: CitationNumbers;
   onChanged: () => void;
   onUndo: (moveId: string) => void;
-  onWorkItOut: () => void;
   onOpenEvidence: EvidenceOpener;
   onOpenChat: (threadId: string) => void;
 }) {
@@ -162,32 +159,28 @@ export function AssetThesis({ bridge, loupistId, loupistName, page, name, thread
     }
   }
 
+  if (!read && page.reasons.length === 0 && page.lines.length === 0 && !archivedEntry && !archiveError) {
+    return null;
+  }
+
   return <section className="asset-thesis" aria-labelledby={titleId}>
     <div className="asset-thesis-head">
-      <h2 id={titleId} className="asset-section-label">{t("thesis.title")}</h2>
+      <h2 id={titleId} className="asset-section-label">{t("thesis.title", { loupist: loupistName })}</h2>
       {read?.latestMove ? <span className="asset-read-label"><span>{t("thesis.read", { loupist: loupistName })}</span><VerdictChip verdict={read.verdict} loupist={loupistName} /></span> : null}
     </div>
     {archiveError ? <p role="alert">{archiveError === "archive" ? t("error.archive") : tJournal("journal.restoreError")}</p> : null}
     {archivedEntry ? <div><span role="status">{tJournal("journal.archived")}</span>{" "}
       <Button type="button" variant="link" size="sm" disabled={archiveBusy} onClick={() => void setArchived(archivedEntry, false)}>{tJournal("journal.undoArchive")}</Button>
     </div> : null}
-    {/* "Thesis" and "line" are explained once, here; without a thesis the invitation below says it. */}
-    {read || page.reasons.length ? <p className="asset-thesis-hint">{t("thesis.hint")}</p> : null}
+    {read || page.reasons.length || page.lines.length ? <p className="asset-thesis-hint">{t("thesis.hint")}</p> : null}
     {read ? <>
       {read.latestMove ? <p className="asset-ladder" aria-hidden="true" data-verdict={read.verdict}>
         {VERDICT_ORDER.map(step => <span key={step} data-current={step === read.verdict || undefined}>{verdictLabel(step)}</span>)}
       </p> : null}
       {sentence}
-    </> : <div className="asset-no-thesis">
-      <p>{t("noThesis.body", { name })}</p>
-      {editing?.kind !== "reason" ? <div className="asset-no-thesis-actions">
-        <Button type="button" onClick={() => setEditing({ kind: "reason" })}><PlusIcon aria-hidden="true" />{t("reasons.add")}</Button>
-        <Button type="button" variant="ghost" onClick={onWorkItOut}>{t("noThesis.inChat")}</Button>
-      </div> : null}
-      {form("reason")}
-    </div>}
+    </> : null}
 
-    {read || page.reasons.length ? <>
+    {read || page.reasons.length || editing?.kind === "reason" ? <>
       <h3 className="asset-section-label">{t("reasons.title")}</h3>
       <ol className="asset-reasons">
         {page.reasons.map((reason, index) => editing?.kind === "reason" && editing.entry?.journalId === reason.journalId
@@ -210,7 +203,7 @@ export function AssetThesis({ bridge, loupistId, loupistName, page, name, thread
       {form("reason")}
     </> : null}
 
-    {read || page.lines.length ? <>
+    {read || page.lines.length || editing?.kind === "line" ? <>
       <h3 className="asset-section-label">{t("lines.title")}</h3>
       {!page.lines.length && editing?.kind !== "line" ? <p className="asset-lines-empty">{t("lines.empty")}</p> : null}
       <ul className="asset-lines">

@@ -1,3 +1,4 @@
+import { installTasks } from "../../test/attention";
 import { chooseSelectOption } from "@/test/selectOption";
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
@@ -7,9 +8,9 @@ import { commandError } from "../../bridge/mock/commandError";
 import { MOCK_LOUPISTS } from "../../bridge/mock/fixtures";
 import type { TaskTrigger, TriggerEvaluation } from "../../contracts/generated";
 import type { KnowledgeMap } from "../../contracts/knowledge";
-import type { InboxChangedEvent } from "../../contracts/scheduled";
 import type { ChatMessage, LoupistWorkspace, ScheduledRun, ScheduledTask, ScheduledTaskListItem } from "@/types";
 import { OpenProvider } from "../navigation/Open";
+import { scheduledModelSettings } from "./scheduledPresentation";
 import { inboxItemOf, ScheduleView } from "./ScheduleView";
 
 const loupist = MOCK_LOUPISTS[0]!;
@@ -25,10 +26,91 @@ const task = (latest: ScheduledRun) => ({
   schedule: { kind: "once", at_ms: 0 }, latest_run: latest,
 }) as unknown as ScheduledTaskListItem;
 
+it("distinguishes inherited, explicit and unresolved supported run controls", async () => {
+  const bridge = new MockLoupistBridge({ delay_ms: 0 });
+  const selection = (await bridge.modelCatalogGet()).default_selection!;
+  const row = { ...task(running), model_selection: selection, thinking_level: "", run_options: {} };
+  const inherited = scheduledModelSettings(row);
+  expect(inherited).toContain("Reasoning: Medium (default)");
+  expect(inherited).toContain("Speed: Standard (default)");
+  expect(scheduledModelSettings({ ...row, thinking_level: selection.thinking_level ?? "", run_options: selection.run_options })).toContain("Speed: Standard");
+  expect(scheduledModelSettings({ ...row, model_selection: { ...selection, run_options: { performance: "retired" } } })).toContain("Speed: Unknown");
+  expect(scheduledModelSettings({ ...row, model_selection: { ...selection, run_controls: [], thinking_levels: [] } })).toHaveLength(1);
+});
+
+it.each([
+  ["en", "Morning overnight summary", "Daily morning summary of overnight changes for followed assets.", "Add daily schedule", "Ask Bot to schedule or learn", "Daily at 8:00 AM"],
+  ["ko", "아침 밤새 변화 요약", "매일 아침 관심자산 밤새 변화 요약", "매일 예약 추가", "봇에게 예약·자동 학습 맡기기", "매일 오전 8:00"],
+] as const)("creates a regular daily schedule from the morning starter in %s", async (language, title, description, add, askTitle, cadence) => {
+  await i18n.changeLanguage(language);
+  const user = userEvent.setup();
+  const bridge = new MockLoupistBridge({ delay_ms: 0 });
+  const config = await bridge.configRead({ scope: { kind: "global" } });
+  await bridge.configUpdate({ scope: config.scope, expectedRevision: config.revision, set: { appearance: { language } }, unset: [] });
+  const request = { loupistId: loupist.id, preset: "morning-summary" } as const;
+  const fromPreset = vi.spyOn(bridge, "scheduledTaskFromPreset");
+  const runNow = vi.spyOn(bridge, "scheduledTaskRunNow");
+  const view = render(<ScheduleView bridge={bridge} loupist={loupist} theme="light" open={vi.fn()} onOpenChat={vi.fn()} onAskHome={vi.fn()} />);
+  try {
+    const button = await screen.findByRole("button", { name: add });
+    expect(button).toHaveAttribute("data-schedule-morning-starter");
+    expect(screen.getAllByRole("heading", { level: 3 }).map(heading => heading.textContent)).toEqual([title, askTitle]);
+    expect(screen.getByText(description)).toBeVisible();
+    expect(screen.queryByText(/built in|morning briefing|evening briefing|기본 제공|아침 브리핑|저녁 브리핑/i)).toBeNull();
+
+    await user.click(button);
+    const row = await screen.findByRole("button", { name: new RegExp(title) });
+    expect(row).toHaveTextContent(cadence);
+    expect(fromPreset).toHaveBeenCalledExactlyOnceWith(request);
+    const [saved] = await bridge.scheduledTasksList({ loupist_id: loupist.id });
+    expect(saved).toMatchObject({
+      kind: "custom", status: "active", preset: "morning-summary", awaiting_confirmation: false,
+      target: { kind: "new_chat" }, subjects: [], report: "every_run", latest_run: null,
+      schedule: { kind: "daily", hour: 8, minute: 0 },
+    });
+    expect(saved?.prompt).toContain(`Answer in ${language}.`);
+    expect(runNow).not.toHaveBeenCalled();
+    expect((await bridge.scheduledTaskFromPreset(request)).id).toBe(saved!.id);
+    expect(await bridge.scheduledTasksList({ loupist_id: loupist.id })).toHaveLength(1);
+  } finally {
+    view.unmount();
+    await i18n.changeLanguage("en");
+  }
+});
+
+it("shows both legacy editions as ordinary research and lets the user manage a legacy row", async () => {
+  const user = userEvent.setup();
+  const bridge = new MockLoupistBridge({ delay_ms: 0 });
+  const morning = await bridge.installLegacyBriefing(loupist.id);
+  bridge.installScheduledTask({ ...morning, id: "saved-evening", title: "Evening briefing", edition: "evening" });
+  const deleteTask = vi.spyOn(bridge, "scheduledTaskDelete");
+  render(<ScheduleView bridge={bridge} loupist={loupist} theme="light" open={vi.fn()} onOpenChat={vi.fn()} />);
+
+  const row = await screen.findByRole("button", { name: /^Briefing / });
+  expect(screen.getByRole("button", { name: /^Evening briefing / })).toBeVisible();
+  expect(screen.getByRole("heading", { name: /^Scheduled research/ })).toBeVisible();
+  expect(screen.queryByRole("heading", { name: /^Briefings/ })).toBeNull();
+  expect(screen.queryByText("Built in")).toBeNull();
+  expect(screen.queryByRole("button", { name: "Turn on" })).toBeNull();
+
+  await user.click(row);
+  const detail = await screen.findByRole("article", { name: "Briefing" });
+  expect(within(detail).getByRole("button", { name: "Run now" })).toBeEnabled();
+  expect(within(detail).getByRole("combobox", { name: "Posts to" })).toHaveTextContent("Bot");
+  await user.click(within(detail).getByRole("button", { name: "Pause" }));
+  expect(await within(detail).findByRole("button", { name: "Resume" })).toBeEnabled();
+  await user.click(within(detail).getByRole("button", { name: "More actions for Briefing" }));
+  await user.click(await screen.findByRole("menuitem", { name: "Delete…" }));
+  await user.click(within(await screen.findByRole("dialog", { name: "Delete “Briefing”?" })).getByRole("button", { name: "Delete" }));
+  await waitFor(() => expect(screen.queryByRole("article", { name: "Briefing" })).toBeNull());
+  expect(deleteTask).toHaveBeenCalledExactlyOnceWith({ loupist_id: loupist.id, task_id: morning.id, expected_revision: morning.revision + 1 });
+  expect(await bridge.scheduledTaskGet({ loupist_id: loupist.id, task_id: morning.id })).toBeNull();
+});
+
 it("lists an unreadable task in the default filter without offering task controls", async () => {
   const bridge = new MockLoupistBridge({ delay_ms: 0 });
   const unreadable: ScheduledTaskListItem = { ...task(running), id: "damaged-check", prompt: "", status: "paused", last_error: "unreadable_task", latest_run: null };
-  vi.spyOn(bridge, "scheduledTasksList").mockResolvedValue([task(running), unreadable]);
+  installTasks(bridge, [task(running), unreadable]);
   const history = vi.spyOn(bridge, "scheduledTaskRuns");
   render(<ScheduleView bridge={bridge} loupist={loupist} theme="light" initialTaskId={unreadable.id} open={vi.fn()} onOpenChat={vi.fn()} />);
 
@@ -50,7 +132,7 @@ it("shows check evaluations when no model run has started", async () => {
     state: "on", summary: "Price band", tools: [], args: {}, reads_per_check: 0, approved_versions: [],
     last: evaluation, evaluations: [],
   } as unknown as TaskTrigger;
-  vi.spyOn(bridge, "scheduledTasksList").mockResolvedValue([{ ...task(running), trigger, latest_run: null }]);
+  installTasks(bridge, [{ ...task(running), trigger, latest_run: null }]);
   const evaluations = vi.spyOn(bridge, "scheduledTriggerEvaluations").mockResolvedValue([evaluation, previous]);
   vi.spyOn(bridge, "scheduledTaskRuns").mockResolvedValue([]);
   render(<ScheduleView bridge={bridge} loupist={loupist} theme="light" initialTaskId="task-1" open={vi.fn()} onOpenChat={vi.fn()} />);
@@ -68,14 +150,12 @@ it("shows the answer of a run left open while it runs once the run finishes", as
   const user = userEvent.setup();
   const bridge = new MockLoupistBridge({ delay_ms: 0 });
   let run = running;
-  vi.spyOn(bridge, "scheduledTasksList").mockImplementation(async () => [task(run)]);
+  installTasks(bridge, [task(run)]);
   vi.spyOn(bridge, "scheduledTaskRuns").mockImplementation(async () => [run]);
   const answer: ChatMessage = { id: "answer-1", role: "assistant", status: "complete", content: "Chip demand held up this week.", created_at: new Date().toISOString() };
   const workspace = await bridge.loupistSelect(loupist.id);
   vi.spyOn(bridge, "loupistSelect").mockImplementation(async () => ({ ...workspace, threads: [{ ...workspace.threads[0]!, id: "chat-run", home: false, messages: [answer] }] }) as LoupistWorkspace);
   const markRead = vi.spyOn(bridge, "inboxMarkRead");
-  let changed: ((event: InboxChangedEvent) => void) | undefined;
-  vi.spyOn(bridge, "onInboxChanged").mockImplementation((handler) => { changed = handler; return () => undefined; });
   render(<ScheduleView bridge={bridge} loupist={loupist} theme="light" open={vi.fn()} onOpenChat={vi.fn()} />);
 
   const runningSection = await screen.findByRole("region", { name: "Running now" });
@@ -85,7 +165,7 @@ it("shows the answer of a run left open while it runs once the run finishes", as
   run = { ...running, status: "succeeded", memory_save_skip: "deadline", message_id: answer.id, finished_at_ms: Date.now(), summary: "Chip demand held up this week.",
     discarded_memory_items: [{ kind: "note", title: "Weekly chip demand" }],
   };
-  await act(async () => { changed?.({ loupistId: loupist.id }); });
+  await act(async () => { installTasks(bridge, [task(run)]); });
   expect(await screen.findByText("Chip demand held up this week.", { selector: ".message-content p" })).toBeVisible();
   expect(screen.getByText("Not saved to Memory: another conversation was still running after 10 minutes.")).toBeVisible();
   expect(screen.getByText("Anything this answer says it saved or filed was not kept.")).toBeVisible();
@@ -104,13 +184,13 @@ it("labels a task's prompt in its detail, and hides one that only repeats the ti
   const finished: ScheduledRun = { ...running, status: "succeeded", finished_at_ms: Date.now() };
   const same = { ...task(finished), prompt: "Chip news" } as ScheduledTaskListItem;
   const asked = { ...task(finished), id: "task-2", title: "Morning review", model_profile_id: "", model_selection: (await bridge.modelCatalogGet()).default_selection, prompt: "Summarize new Hanul Precision filings." } as ScheduledTaskListItem;
-  vi.spyOn(bridge, "scheduledTasksList").mockResolvedValue([same, asked]);
+  installTasks(bridge, [same, asked]);
   vi.spyOn(bridge, "scheduledTaskRuns").mockResolvedValue([]);
   render(<ScheduleView bridge={bridge} loupist={loupist} theme="light" open={vi.fn()} onOpenChat={vi.fn()} />);
 
   await user.click(await screen.findByRole("button", { name: /Morning review/ }));
   const detail = await screen.findByRole("article", { name: "Morning review" });
-  expect(within(detail).getByText("Model: GPT-5.6 Luna")).toBeVisible();
+  expect(within(detail).getByText(/Model: Auto \(GPT-5.6 Luna\).*Reasoning: .+ \(default\)/)).toBeVisible();
   expect(within(detail).queryByText("Built in")).toBeNull();
   expect(within(detail).getByRole("heading", { level: 3, name: "Prompt" })).toBeVisible();
   expect(within(detail).getByText("Summarize new Hanul Precision filings.")).toBeVisible();
@@ -130,7 +210,7 @@ it("lists no Watching item and names a briefing's followed tickers by their save
     skipped_tools: [{ name: "FRED", reason: "keychain_permission_required" }],
     briefing_context: { symbols: ["NVDA", "TSM"], principlesChecked: 0, newFacts: 0, disputedEntityIds: [], changed: { names: 0, relations: 0, conflicts: 0, rows: [] }, ahead: [] },
   };
-  vi.spyOn(bridge, "scheduledTasksList").mockResolvedValue([{ ...task(briefing), id: "briefing", kind: "briefing", title: "Briefings" } as ScheduledTaskListItem]);
+  installTasks(bridge, [{ ...task(briefing), id: "briefing", kind: "briefing", title: "Briefings" } as ScheduledTaskListItem]);
   vi.spyOn(bridge, "inboxRunGet").mockResolvedValue(inboxItemOf(briefing));
   render(<ScheduleView bridge={bridge} loupist={loupist} theme="light" open={vi.fn()} onOpenChat={vi.fn()} initialRunId="run-1" />);
 
@@ -156,7 +236,7 @@ it("names a changed relationship's relation in the interface language", async ()
     ...running, kind: "briefing", task_id: "briefing", task_title: "Briefings", status: "succeeded", finished_at_ms: Date.now(), thread_id: null, summary: "A quiet day.",
     briefing_context: { symbols: [], principlesChecked: 0, newFacts: 0, disputedEntityIds: [], changed: { names: 0, relations: 1, conflicts: 0, rows: [{ kind: "claim_added", subjectId: "c1", summary: "Tesla, Inc. lists on Nasdaq" }] }, ahead: [] },
   };
-  vi.spyOn(bridge, "scheduledTasksList").mockResolvedValue([{ ...task(briefing), id: "briefing", kind: "briefing", title: "Briefings" } as ScheduledTaskListItem]);
+  installTasks(bridge, [{ ...task(briefing), id: "briefing", kind: "briefing", title: "Briefings" } as ScheduledTaskListItem]);
   vi.spyOn(bridge, "inboxRunGet").mockResolvedValue(inboxItemOf(briefing));
   render(<ScheduleView bridge={bridge} loupist={loupist} theme="light" open={vi.fn()} onOpenChat={vi.fn()} initialRunId="run-1" />);
   expect(await screen.findByText("Tesla, Inc. → Nasdaq Global Select Market (lists on)")).toBeVisible();
@@ -168,70 +248,11 @@ it("names a changed relationship's relation in the interface language", async ()
   }
 });
 
-describe("the built-in briefing beside a custom task", () => {
-  async function scheduleWithCustomTask() {
-    const bridge = new MockLoupistBridge({ delay_ms: 0 });
-    const finished: ScheduledRun = { ...running, status: "succeeded", finished_at_ms: Date.now() };
-    const own = bridge.scheduledTasksList.bind(bridge);
-    vi.spyOn(bridge, "scheduledTasksList").mockImplementation(async request => [task(finished), ...await own(request)]);
-    vi.spyOn(bridge, "scheduledTaskRuns").mockResolvedValue([]);
-    return bridge;
-  }
-  const briefingRow = () => document.querySelector<HTMLElement>("[data-schedule-briefing]");
-
-  it("stays in the list while off, in Active and All, and Turn on there makes it today's row", async () => {
-    const user = userEvent.setup();
-    const bridge = await scheduleWithCustomTask();
-    const enable = vi.spyOn(bridge, "briefingSettingsSet");
-    render(<ScheduleView bridge={bridge} loupist={loupist} theme="light" open={vi.fn()} onOpenChat={vi.fn()} />);
-
-    const list = await screen.findByRole("region", { name: "Scheduled work" });
-    expect(within(list).getByRole("button", { name: /^Chip news/ })).toBeVisible();
-    for (const filter of ["All", "Active"]) {
-      const row = await vi.waitFor(() => { const found = briefingRow(); if (!found) throw new Error("no briefing row"); return found; });
-      expect(row).toHaveTextContent("Briefing");
-      expect(within(row).getByText("Built in")).toBeVisible();
-      expect(within(row).getByText("Off")).toBeVisible();
-      expect(within(row).getByText("Followed assets on weekday mornings.")).toBeVisible();
-      expect(within(row).getByRole("button", { name: "Turn on" })).toBeVisible();
-      // It is not scheduled while it is off, so the header counts only the custom task.
-      expect(screen.getByText(/^1 scheduled task/)).toBeVisible();
-      await user.click(screen.getByRole("radio", { name: filter }));
-    }
-
-    await user.click(within(briefingRow()!).getByRole("button", { name: "Turn on" }));
-    expect(enable).toHaveBeenCalledExactlyOnceWith({ loupistId: loupist.id, enabled: true });
-    const on = await within(list).findByRole("button", { name: /^Briefing/ });
-    expect(on.closest("li")).toHaveAttribute("data-status", "active");
-    expect(within(on).getByText("Built in")).toBeVisible();
-    expect(briefingRow()).toBeNull();
-    const evening = document.querySelector<HTMLElement>("[data-schedule-evening]");
-    expect(evening).toHaveTextContent("Evening briefing");
-    expect(within(evening!).getByText("Off")).toBeVisible();
-  });
-
-  it("offers Turn on for a briefing that was turned off, and its name still opens its runs", async () => {
-    const user = userEvent.setup();
-    const bridge = await scheduleWithCustomTask();
-    await bridge.briefingSettingsSet({ loupistId: loupist.id, enabled: false, schedule: { kind: "weekly", days: [1, 2, 3, 4, 5], hour: 8, minute: 0, timezone: "Asia/Seoul" } });
-    render(<ScheduleView bridge={bridge} loupist={loupist} theme="light" open={vi.fn()} onOpenChat={vi.fn()} />);
-
-    const row = await vi.waitFor(() => { const found = briefingRow(); if (!found) throw new Error("no briefing row"); return found; });
-    expect(within(row).getByText("Off")).toBeVisible();
-    expect(within(row).getByRole("button", { name: "Turn on" })).toBeVisible();
-    // Off sits beside Turn on at the row's end, centred with it, not on the name's line inside its button.
-    expect(within(row).getByText("Off").parentElement).toContainElement(within(row).getByRole("button", { name: "Turn on" }));
-    expect(within(row).getByRole("button", { name: /^Briefing/ })).not.toHaveTextContent("Off");
-    await user.click(within(row).getByRole("button", { name: /^Briefing/ }));
-    expect(await screen.findByRole("article", { name: "Briefing" })).toBeVisible();
-  });
-});
-
 it("tries a failed run again by running its task now, then shows that task", async () => {
   const user = userEvent.setup();
   const bridge = new MockLoupistBridge({ delay_ms: 0 });
   const failed: ScheduledRun = { ...running, status: "failed", finished_at_ms: Date.now(), error: "connect ECONNREFUSED", thread_id: null };
-  vi.spyOn(bridge, "scheduledTasksList").mockResolvedValue([task(failed)]);
+  installTasks(bridge, [task(failed)]);
   vi.spyOn(bridge, "scheduledTaskRuns").mockResolvedValue([failed]);
   vi.spyOn(bridge, "inboxRunGet").mockResolvedValue(inboxItemOf(failed));
   const runNow = vi.spyOn(bridge, "scheduledTaskRunNow").mockResolvedValue(undefined as never);
@@ -249,7 +270,7 @@ it("shows the hold on a refused rerun and never overrides it", async () => {
   const user = userEvent.setup();
   const bridge = new MockLoupistBridge({ delay_ms: 0 });
   const failed: ScheduledRun = { ...running, status: "failed", finished_at_ms: Date.now(), error: "connect ECONNREFUSED", thread_id: null };
-  vi.spyOn(bridge, "scheduledTasksList").mockResolvedValue([task(failed)]);
+  installTasks(bridge, [task(failed)]);
   vi.spyOn(bridge, "scheduledTaskRuns").mockResolvedValue([failed]);
   vi.spyOn(bridge, "inboxRunGet").mockResolvedValue(inboxItemOf(failed));
   const hold = { reason: "allowance" as const, local_day: "2026-11-25", provider: null };
@@ -270,7 +291,7 @@ it("opens Bot from the Schedule footer", async () => {
   const user = userEvent.setup();
   const bridge = new MockLoupistBridge({ delay_ms: 0 });
   const finished: ScheduledRun = { ...running, status: "succeeded", finished_at_ms: Date.now() };
-  vi.spyOn(bridge, "scheduledTasksList").mockResolvedValue([task(finished)]);
+  installTasks(bridge, [task(finished)]);
   vi.spyOn(bridge, "scheduledTaskRuns").mockResolvedValue([]);
   const onAskHome = vi.fn();
   const { container } = render(<ScheduleView bridge={bridge} loupist={loupist} theme="light" open={vi.fn()} onOpenChat={vi.fn()} onAskHome={onAskHome} />);
@@ -284,7 +305,7 @@ it("words a failed run by its task's kind, and an unknown failure by its title a
   const user = userEvent.setup();
   const bridge = new MockLoupistBridge({ delay_ms: 0 });
   const failed: ScheduledRun = { ...running, status: "failed", finished_at_ms: Date.now(), error: "An unexpected execution error", thread_id: null };
-  vi.spyOn(bridge, "scheduledTasksList").mockResolvedValue([task(failed)]);
+  installTasks(bridge, [task(failed)]);
   vi.spyOn(bridge, "scheduledTaskRuns").mockResolvedValue([failed]);
   render(<ScheduleView bridge={bridge} loupist={loupist} theme="light" open={vi.fn()} onOpenChat={vi.fn()} />);
 
@@ -300,16 +321,16 @@ it("words a failed run by its task's kind, and an unknown failure by its title a
   expect(within(failure).getByText("Details")).toBeInTheDocument();
 });
 
-it("keeps a briefing's own words for its failure and its reason", async () => {
+it("uses scheduled research wording for a legacy briefing failure", async () => {
   const bridge = new MockLoupistBridge({ delay_ms: 0 });
   const failed: ScheduledRun = { ...running, kind: "briefing", task_title: "Briefing", status: "failed", finished_at_ms: Date.now(), error: "connect ECONNREFUSED", thread_id: null };
-  vi.spyOn(bridge, "scheduledTasksList").mockResolvedValue([{ ...task(failed), kind: "briefing", title: "Briefing" } as ScheduledTaskListItem]);
+  installTasks(bridge, [{ ...task(failed), kind: "briefing", title: "Briefing" } as ScheduledTaskListItem]);
   vi.spyOn(bridge, "scheduledTaskRuns").mockResolvedValue([failed]);
   vi.spyOn(bridge, "inboxRunGet").mockResolvedValue(inboxItemOf(failed));
   render(<ScheduleView bridge={bridge} loupist={loupist} theme="light" open={vi.fn()} onOpenChat={vi.fn()} initialRunId="run-1" />);
 
   const failure = await screen.findByRole("alert");
-  expect(within(failure).getByRole("heading", { level: 3 })).toHaveTextContent("Couldn't finish this briefing");
+  expect(within(failure).getByRole("heading", { level: 3 })).toHaveTextContent("Couldn't finish this scheduled research");
   expect(within(failure).getByText("Couldn't reach your AI provider. Check your connection and try again.")).toBeVisible();
 });
 
@@ -320,7 +341,7 @@ it("marks a check that found nothing to report as quiet, never as waiting to be 
     ({ ...running, id: `row-${id}`, run_id: id, status: "succeeded", started_at_ms: at, finished_at_ms: at + 1_000, ...extra });
   const quiet = finished("quiet-run", Date.now() - 86_400_000, { quiet: true, summary: "Neither crossed its line." });
   const reported = finished("reported-run", Date.now(), { summary: "SK hynix crossed its 52-week low." });
-  vi.spyOn(bridge, "scheduledTasksList").mockResolvedValue([task(reported)]);
+  installTasks(bridge, [task(reported)]);
   vi.spyOn(bridge, "scheduledTaskRuns").mockResolvedValue([reported, quiet]);
   render(<ScheduleView bridge={bridge} loupist={loupist} theme="light" open={vi.fn()} onOpenChat={vi.fn()} />);
 
@@ -340,7 +361,7 @@ it("says a run's session was removed when Continue in Chat finds it gone with it
   const user = userEvent.setup();
   const bridge = new MockLoupistBridge({ delay_ms: 0 });
   const finished: ScheduledRun = { ...running, status: "succeeded", finished_at_ms: Date.now(), summary: "Chip demand held up." };
-  vi.spyOn(bridge, "scheduledTasksList").mockResolvedValue([task(finished)]);
+  installTasks(bridge, [task(finished)]);
   const runs = vi.spyOn(bridge, "scheduledTaskRuns").mockResolvedValue([finished]);
   vi.spyOn(bridge, "inboxRunGet").mockResolvedValue(inboxItemOf(finished));
   const onOpenChat = vi.fn(async () => false);
@@ -363,7 +384,7 @@ describe("Schedule's login hint", () => {
   it.each(["dismiss", "enable"])("remembers %s across visits and only confirms for the enabling visit", async action => {
     const bridge = new MockLoupistBridge({ delay_ms: 0 });
     bridge.resident = { ...bridge.resident, keepRunning: false, loginItem: "off" };
-    vi.spyOn(bridge, "scheduledTasksList").mockResolvedValue([task(running)]);
+    installTasks(bridge, [task(running)]);
     const view = visit(bridge);
     expect(await screen.findByText(hint)).toBeVisible();
     await userEvent.setup().click(screen.getByRole("button", { name: action === "enable" ? "Open at login" : "Dismiss" }));
@@ -385,7 +406,7 @@ describe("Schedule's login hint", () => {
     "has no hint with task %s and registration %s", async (status, loginItem) => {
       const bridge = new MockLoupistBridge({ delay_ms: 0 });
       bridge.resident.loginItem = loginItem;
-      vi.spyOn(bridge, "scheduledTasksList").mockResolvedValue([{ ...task(running), status }]);
+      installTasks(bridge, [{ ...task(running), status }]);
       visit(bridge);
       await screen.findByRole("heading", { name: "Scheduled work" });
       await act(async () => {});
@@ -393,7 +414,7 @@ describe("Schedule's login hint", () => {
     });
 });
 
-it("keeps briefings, checks and scheduled research in that order, including a briefing that is off", async () => {
+it("keeps checks and scheduled research in that order", async () => {
   const user = userEvent.setup();
   const bridge = new MockLoupistBridge({ delay_ms: 0 });
   const finished: ScheduledRun = { ...running, status: "succeeded", finished_at_ms: Date.now() };
@@ -402,7 +423,7 @@ it("keeps briefings, checks and scheduled research in that order, including a br
     ...task(finished), id: "check-1", title: "Price check", prompt: "Explain the move in full.",
     trigger: { script: { name: "price-band", version: 1, sha256: "ab" }, state: "on", summary: "Price band", tools: [], args: {}, reads_per_check: 0, approved_versions: [], when_met_summary: "Tell me the move." },
   } as unknown as ScheduledTaskListItem;
-  vi.spyOn(bridge, "scheduledTasksList").mockResolvedValue([research, check]);
+  installTasks(bridge, [research, check]);
   vi.spyOn(bridge, "scheduledTaskRuns").mockResolvedValue([]);
   vi.spyOn(bridge, "scheduledTriggerEvaluations").mockResolvedValue([]);
   render(<ScheduleView bridge={bridge} loupist={loupist} theme="light" open={vi.fn()} onOpenChat={vi.fn()} />);
@@ -415,12 +436,6 @@ it("keeps briefings, checks and scheduled research in that order, including a br
   expect(at("Checks")).toBeLessThan(at("Price check"));
   expect(at("Price check")).toBeLessThan(at("Scheduled research"));
   expect(at("Scheduled research")).toBeLessThan(at("Chip news"));
-  const available = document.querySelector("[data-schedule-available-briefings]")!;
-  expect(within(available as HTMLElement).getByText("Followed assets on weekday mornings.")).toBeVisible();
-  const off = document.querySelector<HTMLElement>("[data-schedule-briefing='off']")!;
-  expect(within(off).getAllByText("Built in")).toHaveLength(1);
-  expect(within(off).queryByText("Built in.")).toBeNull();
-
   await user.click(screen.getByRole("button", { name: /Price check/ }));
   const detail = await screen.findByRole("article", { name: "Price check" });
   expect(detail).toHaveTextContent("· Check");
@@ -486,10 +501,10 @@ it("lists a learning program after scheduled research and reads its run", async 
     hold: { reason: "plan_limit", local_day: "2026-11-25", provider: "openai" },
     trigger: { script: { name: "price", version: 1, sha256: "ab" }, state: "on", summary: "Price", tools: [], args: {}, reads_per_check: 0, approved_versions: [] },
   } as unknown as ScheduledTaskListItem;
-  vi.spyOn(bridge, "scheduledTasksList").mockResolvedValue([program, heldCheck]);
+  installTasks(bridge, [program, heldCheck]);
   vi.spyOn(bridge, "scheduledTaskRuns").mockResolvedValue([older, finished]);
   vi.spyOn(bridge, "assetsList").mockResolvedValue([{ assetId: "asset-1", name: "Northwind", reference: null, followedAtMs: 1, createdAtMs: 0 }, { assetId: "asset-2", name: "Harbor", reference: null, followedAtMs: 1, createdAtMs: 0 }] as never);
-  vi.spyOn(bridge, "usageSummary").mockResolvedValue({ allowance: { background: { limit: 400, used: 400, reserved: 0, state: "reached" }, worldChat: { limit: 300, used: 0, reserved: 0, state: "ok" }, worldShare: { used: 0, limit: 200 }, providerHolds: {} } } as never);
+  vi.spyOn(bridge, "usageSummary").mockResolvedValue({ allowance: { background: { limit: 2_000, used: 2_000, reserved: 0, state: "reached" }, worldChat: { limit: 2_000, used: 0, reserved: 0, state: "ok" }, worldShare: { used: 0, limit: 1_000 }, providerHolds: {} } } as never);
   vi.spyOn(bridge, "memoryLearned").mockResolvedValue([{ messageId: "learned-1", pages: [{ recordId: "page-1", title: "Harbor supply", kind: "subject", created: false, outcomes: [{ opId: "op-1", outcome: "added" }, { opId: "op-2", outcome: "section_key" }] }] }]);
   const open = vi.fn(async () => undefined);
   render(<OpenProvider open={open}><ScheduleView bridge={bridge} loupist={loupist} theme="light" open={vi.fn()} onOpenChat={vi.fn()} onAskHome={vi.fn()} /></OpenProvider>);
@@ -522,7 +537,7 @@ it("lists a learning program after scheduled research and reads its run", async 
   expect(within(detail).getByText("Every connection turned on for this Loupist · Web research off")).toBeVisible();
   expect(within(detail).getByText("Sources, Lens")).toBeVisible();
   expect(within(detail).getByText("When there is something new")).toBeVisible();
-  expect(within(detail).getByText("The next briefing")).toBeVisible();
+  expect(within(detail).getByText("Bot")).toBeVisible();
   expect(within(detail).getByText("Up to 12 requests a run, wrapping up near 8.")).toBeVisible();
   expect(within(detail).getByRole("button", { name: "Ask Bot to change" })).toBeVisible();
   expect(within(detail).queryByRole("combobox", { name: "Posts to" })).toBeNull();
@@ -542,7 +557,7 @@ it("undoes a learning run and keeps the stored count when that run is loaded aga
   const user = userEvent.setup();
   const bridge = new MockLoupistBridge({ delay_ms: 0 });
   const finished: ScheduledRun = { ...running, kind: "learning", message_id: "learned-undo", status: "succeeded", finished_at_ms: Date.now(), summary: "Learned it." };
-  vi.spyOn(bridge, "scheduledTasksList").mockResolvedValue([{ ...task(finished), kind: "learning" } as ScheduledTaskListItem]);
+  installTasks(bridge, [{ ...task(finished), kind: "learning" } as ScheduledTaskListItem]);
   vi.spyOn(bridge, "memoryLearned").mockResolvedValue([]);
   const undo = vi.spyOn(bridge, "memoryMessageUndo").mockResolvedValue({ undone: 2, kept: 1 });
   const first = render(<ScheduleView bridge={bridge} loupist={loupist} theme="light" open={vi.fn()} onOpenChat={vi.fn()} initialRun={finished} initialRunId={finished.run_id} />);
@@ -551,7 +566,7 @@ it("undoes a learning run and keeps the stored count when that run is loaded aga
   expect(await screen.findByText("Undid this run. 1 sections changed since and were kept.")).toBeVisible();
   first.unmount();
   const reloaded: ScheduledRun = { ...finished, undo: { undone: 2, kept: 1 } };
-  vi.mocked(bridge.scheduledTasksList).mockResolvedValue([{ ...task(reloaded), kind: "learning" } as ScheduledTaskListItem]);
+  installTasks(bridge, [{ ...task(reloaded), kind: "learning" } as ScheduledTaskListItem]);
   vi.spyOn(bridge, "scheduledTaskRuns").mockResolvedValue([reloaded]);
   render(<ScheduleView bridge={bridge} loupist={loupist} theme="light" open={vi.fn()} onOpenChat={vi.fn()} initialRun={reloaded} initialRunId={reloaded.run_id} />);
   expect(await screen.findByText("Undid this run. 1 sections changed since and were kept.")).toBeVisible();
@@ -562,7 +577,7 @@ it("undoes a learning run and keeps the stored count when that run is loaded aga
 it("shows the kept count from a loaded run without asking to undo again", async () => {
   const bridge = new MockLoupistBridge({ delay_ms: 0 });
   const finished: ScheduledRun = { ...running, kind: "learning", message_id: "learned-undo", status: "succeeded", finished_at_ms: Date.now(), summary: "Learned it.", undo: { undone: 2, kept: 4 } };
-  vi.spyOn(bridge, "scheduledTasksList").mockResolvedValue([{ ...task(finished), kind: "learning" } as ScheduledTaskListItem]);
+  installTasks(bridge, [{ ...task(finished), kind: "learning" } as ScheduledTaskListItem]);
   vi.spyOn(bridge, "memoryLearned").mockResolvedValue([]);
   const undo = vi.spyOn(bridge, "memoryMessageUndo");
   render(<ScheduleView bridge={bridge} loupist={loupist} theme="light" open={vi.fn()} onOpenChat={vi.fn()} initialRun={finished} initialRunId={finished.run_id} />);
@@ -574,8 +589,8 @@ it("shows the kept count from a loaded run without asking to undo again", async 
 it("says a learning program is waiting when the app-wide learning slot is taken", async () => {
   const bridge = new MockLoupistBridge({ delay_ms: 0 });
   const finished: ScheduledRun = { ...running, kind: "learning", status: "succeeded", finished_at_ms: Date.now(), summary: "Chip demand held up." };
-  vi.spyOn(bridge, "scheduledTasksList").mockResolvedValue([{ ...task(finished), id: "learn-1", kind: "learning", title: "Harbor each weekday" } as ScheduledTaskListItem]);
-  vi.spyOn(bridge, "usageSummary").mockResolvedValue({ allowance: { learningRunning: true, background: { limit: 400, used: 0, reserved: 0, state: "ok" }, worldChat: { limit: 300, used: 0, reserved: 0, state: "ok" }, worldShare: { used: 0, limit: 200 }, providerHolds: {} } } as never);
+  installTasks(bridge, [{ ...task(finished), id: "learn-1", kind: "learning", title: "Harbor each weekday" } as ScheduledTaskListItem]);
+  vi.spyOn(bridge, "usageSummary").mockResolvedValue({ allowance: { learningRunning: true, background: { limit: 2_000, used: 0, reserved: 0, state: "ok" }, worldChat: { limit: 2_000, used: 0, reserved: 0, state: "ok" }, worldShare: { used: 0, limit: 1_000 }, providerHolds: {} } } as never);
   render(<ScheduleView bridge={bridge} loupist={loupist} theme="light" open={vi.fn()} onOpenChat={vi.fn()} />);
   const row = (await screen.findByRole("button", { name: /Harbor each weekday/ })).closest("li")!;
   await waitFor(() => expect(row).toHaveTextContent("Waiting for another learning run"));
@@ -584,8 +599,7 @@ it("says a learning program is waiting when the app-wide learning slot is taken"
 
 it("renders the loading state inside the padded schedule column", () => {
   const bridge = new MockLoupistBridge({ delay_ms: 0 });
-  vi.spyOn(bridge, "briefingSettingsGet").mockReturnValue(new Promise(() => {}));
-  vi.spyOn(bridge, "scheduledTasksList").mockReturnValue(new Promise(() => {}));
+  vi.spyOn(bridge, "attentionList").mockReturnValue(new Promise(() => {}));
   const { container } = render(<ScheduleView bridge={bridge} loupist={loupist} theme="light" open={vi.fn()} onOpenChat={vi.fn()} />);
   const status = screen.getByRole("status");
   expect(status).toHaveClass("schedule-loading");
@@ -615,7 +629,7 @@ it("confirms awaiting proposals inline in one click and routes untested checks t
     ...proposal, id: "check-untested", title: "Untested check", revision: 5,
     trigger: { script: { name: "fact-changes", version: 1, sha256: "bb" }, state: "proposed", summary: "Fact changes", tools: [], args: {}, reads_per_check: 0, approved_versions: [] },
   } as unknown as ScheduledTaskListItem;
-  vi.spyOn(bridge, "scheduledTasksList").mockResolvedValue([proposal, updateProposal, testedCheck, untestedCheck]);
+  installTasks(bridge, [proposal, updateProposal, testedCheck, untestedCheck]);
   vi.spyOn(bridge, "scheduledTaskRuns").mockResolvedValue([]);
   vi.spyOn(bridge, "scheduledTriggerEvaluations").mockResolvedValue([]);
   const confirm = vi.spyOn(bridge, "scheduledTaskConfirm").mockResolvedValue(proposal as never);
@@ -627,11 +641,11 @@ it("confirms awaiting proposals inline in one click and routes untested checks t
 
   const proposalRow = screen.getByRole("button", { name: /Weekly summary/ }).closest("li")!;
   await user.click(within(proposalRow).getByRole("button", { name: "Turn on" }));
-  expect(confirm).toHaveBeenCalledExactlyOnceWith({ loupist_id: loupist.id, task_id: "proposal-1", expected_revision: 2 });
+  expect(confirm).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ loupist_id: loupist.id, task_id: "proposal-1", expected_revision: 2, snapshot_epoch: expect.any(String), snapshot_revision: expect.any(Number) }));
 
   const testedRow = screen.getByRole("button", { name: /Tested check/ }).closest("li")!;
   await user.click(within(testedRow).getByRole("button", { name: "Turn on" }));
-  expect(approve).toHaveBeenCalledExactlyOnceWith({ loupist_id: loupist.id, task_id: "check-tested", expected_revision: 4, version: 2, sha256: "aa" });
+  expect(approve).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ loupist_id: loupist.id, task_id: "check-tested", expected_revision: 4, version: 2, sha256: "aa", snapshot_epoch: expect.any(String), snapshot_revision: expect.any(Number) }));
 
   const untestedRow = screen.getByRole("button", { name: /Untested check/ }).closest("li")!;
   await user.click(within(untestedRow).getByRole("button", { name: "Review" }));
@@ -654,7 +668,7 @@ it("shows row outcomes and subject chips on checks and scheduled research", asyn
   } as unknown as ScheduledTaskListItem;
   const quietResearch = { ...task(quietRun), id: "quiet-row", title: "Quiet watch", subjects: [{ asset: "asset-1" }] } as unknown as ScheduledTaskListItem;
   const reportedResearch = { ...task(reportedRun), id: "reported-row", title: "Margin watch" } as unknown as ScheduledTaskListItem;
-  vi.spyOn(bridge, "scheduledTasksList").mockResolvedValue([check, quietResearch, reportedResearch]);
+  installTasks(bridge, [check, quietResearch, reportedResearch]);
   vi.spyOn(bridge, "assetsList").mockResolvedValue([{ assetId: "asset-1", name: "Northwind", reference: null, followedAtMs: 1, createdAtMs: 0 }] as never);
   render(<ScheduleView bridge={bridge} loupist={loupist} theme="light" open={vi.fn()} onOpenChat={vi.fn()} />);
 
@@ -741,7 +755,7 @@ it("resolves a briefing reader's next-run line by the selected run's exact taskI
     status: "paused", next_run_at_ms: eveningNext, schedule: { kind: "daily", hour: 18, minute: 30, timezone: "UTC" },
   } as ScheduledTaskListItem;
   // Morning appears first in task list; evening is paused so its reader must NOT show morning's next run.
-  vi.spyOn(bridge, "scheduledTasksList").mockResolvedValue([morningTask, eveningPaused]);
+  installTasks(bridge, [morningTask, eveningPaused]);
   vi.spyOn(bridge, "inboxRunGet").mockResolvedValue(inboxItemOf(eveningRun));
   render(<ScheduleView bridge={bridge} loupist={loupist} theme="light" open={vi.fn()} onOpenChat={vi.fn()} initialRunId="run-evening" />);
   const reader = await screen.findByRole("article");
@@ -752,7 +766,7 @@ it("resolves a briefing reader's next-run line by the selected run's exact taskI
 it("opens a retained notification run via O(1) inboxRunGet without scanning inboxList pages (P2-06)", async () => {
   const bridge = new MockLoupistBridge({ delay_ms: 0 });
   const deepRun: ScheduledRun = { ...running, run_id: "run-1001", task_id: "task-21", status: "succeeded", finished_at_ms: Date.now(), thread_id: null, summary: "Run #1,001 retained." };
-  vi.spyOn(bridge, "scheduledTasksList").mockResolvedValue([{ ...task(deepRun), id: "task-21", title: "Task 21" } as ScheduledTaskListItem]);
+  installTasks(bridge, [{ ...task(deepRun), id: "task-21", title: "Task 21" } as ScheduledTaskListItem]);
   vi.spyOn(bridge, "scheduledTaskRuns").mockResolvedValue([deepRun]);
   const listSpy = vi.spyOn(bridge, "inboxList");
   const getSpy = vi.spyOn(bridge, "inboxRunGet").mockResolvedValue(inboxItemOf(deepRun));
@@ -768,7 +782,7 @@ it("keeps a late Run now reply from displacing a newly selected task or pollutin
   const bridge = new MockLoupistBridge({ delay_ms: 0 });
   const failedA: ScheduledRun = { ...running, run_id: "run-a", task_id: "task-a", task_title: "Task A", status: "failed", finished_at_ms: Date.now(), error: "boom A", thread_id: null };
   const failedB: ScheduledRun = { ...running, run_id: "run-b", task_id: "task-b", task_title: "Task B", status: "failed", finished_at_ms: Date.now(), error: "boom B", thread_id: null };
-  vi.spyOn(bridge, "scheduledTasksList").mockResolvedValue([
+  installTasks(bridge, [
     { ...task(failedA), id: "task-a", title: "Task A" } as ScheduledTaskListItem,
     { ...task(failedB), id: "task-b", title: "Task B" } as ScheduledTaskListItem,
   ]);
@@ -796,7 +810,7 @@ it("arms the unread dwell timer only after the selected run report finishes load
   const bridge = new MockLoupistBridge({ delay_ms: 0 });
   const answer: ChatMessage = { id: "ans-1", role: "assistant", status: "complete", content: "Loaded report body.", created_at: new Date().toISOString() };
   const finished: ScheduledRun = { ...running, run_id: "run-read", status: "succeeded", finished_at_ms: Date.now(), message_id: answer.id, read_at_ms: null, summary: "" };
-  vi.spyOn(bridge, "scheduledTasksList").mockResolvedValue([task(finished)]);
+  installTasks(bridge, [task(finished)]);
   vi.spyOn(bridge, "scheduledTaskRuns").mockResolvedValue([finished]);
   vi.spyOn(bridge, "inboxRunGet").mockResolvedValue(inboxItemOf(finished));
   const markRead = vi.spyOn(bridge, "inboxMarkRead").mockResolvedValue(undefined);
@@ -827,7 +841,7 @@ it("does not mark unread runs read while covered or for an empty successful run,
     const answer: ChatMessage = { id: "ans-cov", role: "assistant", status: "complete", content: "Covered report body.", created_at: new Date().toISOString() };
     const unreadRun: ScheduledRun = { ...running, run_id: "run-cov", status: "succeeded", finished_at_ms: Date.now(), message_id: answer.id, read_at_ms: null, summary: "Summary text" };
     const emptyRun: ScheduledRun = { ...running, run_id: "run-empty", status: "succeeded", finished_at_ms: Date.now(), message_id: null, read_at_ms: null, summary: "" };
-    vi.spyOn(bridge, "scheduledTasksList").mockResolvedValue([task(unreadRun)]);
+    installTasks(bridge, [task(unreadRun)]);
     vi.spyOn(bridge, "scheduledTaskRuns").mockResolvedValue([unreadRun]);
     vi.spyOn(bridge, "inboxRunGet").mockImplementation(async ({ runId }) => inboxItemOf(runId === "run-empty" ? emptyRun : unreadRun));
     const markRead = vi.spyOn(bridge, "inboxMarkRead").mockResolvedValue(undefined);
@@ -885,7 +899,7 @@ it("moves focus to the detail heading on entry, supports Escape from the list wh
   const user = userEvent.setup();
   const bridge = new MockLoupistBridge({ delay_ms: 0 });
   const finished: ScheduledRun = { ...running, run_id: "run-focus", task_id: "task-focus", task_title: "Focus Task", status: "succeeded", finished_at_ms: Date.now(), summary: "Done." };
-  vi.spyOn(bridge, "scheduledTasksList").mockResolvedValue([{ ...task(finished), id: "task-focus", title: "Focus Task" } as ScheduledTaskListItem]);
+  installTasks(bridge, [{ ...task(finished), id: "task-focus", title: "Focus Task" } as ScheduledTaskListItem]);
   vi.spyOn(bridge, "scheduledTaskRuns").mockResolvedValue([finished]);
 
   render(<ScheduleView bridge={bridge} loupist={loupist} theme="light" open={vi.fn()} onOpenChat={vi.fn()} />);

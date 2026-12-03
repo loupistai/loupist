@@ -1,5 +1,4 @@
 import type { GrowthEvent, JournalRecord, KnowledgeMap, KnowledgeMapEdge, KnowledgeMapNode } from "../contracts/knowledge";
-import type { InboxItem } from "../contracts/scheduled";
 import type { AssetRow } from "../contracts/assets";
 import { claimIdForEdge, entityLabel, oneName } from "../knowledge/mapItems";
 import { isMetricNode } from "../knowledge/mapKinds";
@@ -21,14 +20,13 @@ export type MorningInputs = {
   /** Undefined on the first visit. */
   lastSeenAtMs?: number;
   /**
-   * Bot's news: only what the person follows (briefings and checks), and questions
+   * Bot's news: Journal checks and questions
    * that do not come from the Map. The Map shows its own growth.
    */
   bot?: boolean;
   map?: KnowledgeMap | null;
   /** Growth events since `lastSeenAtMs` (all of them on the first visit). */
   events?: readonly GrowthEvent[] | null;
-  briefing?: InboxItem | null;
   journal?: readonly JournalRecord[] | null;
   /** Followed assets, from Rust `assetsList`. */
   watchlist?: readonly Pick<AssetRow, "assetId" | "name">[] | null;
@@ -36,7 +34,7 @@ export type MorningInputs = {
 };
 
 export type CheckBullet = { journalId: string; claim: string; metric: string; byDate: string; byDateMs: number; daysLeft: number };
-export type QuestionTemplate = "changed" | "linked" | "explains" | "check" | "conflict" | "briefing" | "focus" | "learned" | "general" | "markets" | "risks";
+export type QuestionTemplate = "changed" | "linked" | "explains" | "check" | "conflict" | "assetUpdate" | "focus" | "learned" | "general" | "markets" | "risks";
 export type ReasonKey = "new" | "relation" | "source" | "check" | "conflict" | "watching";
 export type MorningQuestion = {
   template: QuestionTemplate;
@@ -44,9 +42,7 @@ export type MorningQuestion = {
   reason?: { key: ReasonKey; params: Record<string, string> };
 };
 export type MorningMessage = {
-  /** Every line the message shows: the briefing and each check. */
   count: number;
-  briefing?: InboxItem;
   checks: CheckBullet[];
   questions: MorningQuestion[];
 };
@@ -66,16 +62,6 @@ const startOfDay = (ms: number) => { const day = new Date(ms); day.setHours(0, 0
 export function daysUntil(byDate: string, nowMs: number) {
   const due = localDayMs(byDate);
   return Number.isFinite(due) ? Math.round((due - startOfDay(nowMs)) / DAY_MS) : Number.NaN;
-}
-
-/** A summary that opens with its own date ("October 28: …", "10월 28일: …") repeats the bullet's date. */
-const LEADING_DATE = /^(?:(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.? \d{1,2}(?:, \d{4})?|\d{4}-\d{2}-\d{2}|(?:\d{4}년 )?\d{1,2}월 \d{1,2}일)\s*[:–—-]\s*/iu;
-
-/** The first sentence of a run summary, without a leading date; the Briefings tab shows the rest. */
-export function firstSentence(text: string) {
-  const trimmed = text.trim().replace(LEADING_DATE, "");
-  const match = /^(.+?[.!?。])(\s|$)/su.exec(trimmed);
-  return (match ? match[1] : trimmed).trim();
 }
 
 const entityNodes = (map?: KnowledgeMap | null) => new Map((map?.nodes ?? []).filter((node) => node.kind === "entity" && !node.archived).map((node) => [node.id, node]));
@@ -111,7 +97,7 @@ function questionCandidates(input: MorningInputs, events: GrowthEvent[], nodes: 
   // Bot asks about what the person follows; questions built from Map entries belong to the Map and research sessions.
   if (input.bot) {
     const candidates: (MorningQuestion & { subject: string })[] = checks.map((check) => ({ template: "check", subject: `check:${check.journalId}`, params: { metric: check.metric }, reason: { key: "check", params: { date: check.byDate } } }));
-    for (const entry of input.watchlist ?? []) candidates.push({ template: "briefing", subject: `asset:${entry.assetId}`, params: { symbol: entry.name }, reason: { key: "watching", params: {} } });
+    for (const entry of input.watchlist ?? []) candidates.push({ template: "assetUpdate", subject: `asset:${entry.assetId}`, params: { symbol: entry.name }, reason: { key: "watching", params: {} } });
     for (const template of ["general", "markets", "risks"] as const) candidates.push({ template, subject: template, params: {} });
     return candidates;
   }
@@ -151,14 +137,14 @@ function questionCandidates(input: MorningInputs, events: GrowthEvent[], nodes: 
       if (subject) candidates.push({ template: "conflict", subject: subject.id, params: { name: name(subject) }, reason: { key: "conflict", params: {} } });
     }
   }
-  for (const entry of input.watchlist ?? []) candidates.push({ template: "briefing", subject: `asset:${entry.assetId}`, params: { symbol: entry.name }, reason: { key: "watching", params: {} } });
+  for (const entry of input.watchlist ?? []) candidates.push({ template: "assetUpdate", subject: `asset:${entry.assetId}`, params: { symbol: entry.name }, reason: { key: "watching", params: {} } });
   const focus = input.focus?.trim();
   if (focus && focus.length <= MAX_FOCUS_IN_QUESTION && !/[.!?。]$/u.test(focus)) candidates.push({ template: "focus", subject: "focus", params: { focus } });
   if (nodes.size) candidates.push({ template: "learned", subject: "learned", params: {} });
   // General questions keep the list at three when the Loupist has little to point at yet.
   for (const template of ["general", "markets", "risks"] as const) candidates.push({ template, subject: template, params: {} });
   // "Linked" and "explains" share the relationship reason; keep the priority order by template.
-  const order: QuestionTemplate[] = ["changed", "linked", "explains", "check", "conflict", "briefing", "focus", "learned", "general", "markets", "risks"];
+  const order: QuestionTemplate[] = ["changed", "linked", "explains", "check", "conflict", "assetUpdate", "focus", "learned", "general", "markets", "risks"];
   return candidates.sort((a, b) => order.indexOf(a.template) - order.indexOf(b.template));
 }
 
@@ -190,21 +176,17 @@ export function botNewsDue(lastActiveAtMs: number | undefined, nowMs: number) {
 }
 
 /**
- * The Loupist's news from data already on this computer: the latest briefing,
- * Journal checks, and three questions. Deterministic; no model call.
+ * Journal checks and suggested questions from data already on this computer.
  */
 export function morningMessage(input: MorningInputs, sinceLabel = ""): MorningMessage {
   const nodes = entityNodes(input.map);
   const claims = claimEdges(input.map);
   const events = relevantEvents(input.events);
   const firstDay = input.lastSeenAtMs === undefined;
-  const briefing = input.briefing && input.briefing.status === "succeeded" && (firstDay || (input.briefing.finishedAtMs ?? input.briefing.startedAtMs) > (input.lastSeenAtMs ?? 0) || input.briefing.readAtMs === null)
-    ? input.briefing : undefined;
   const checks = pendingChecks(input.journal, input.nowMs);
   const withDiff = !firstDay && events.length > 0;
   const questions = pickQuestions(questionCandidates(input, events, nodes, claims, checks, sinceLabel, withDiff));
-  const count = (briefing ? 1 : 0) + checks.length;
-  return { count, briefing, checks, questions };
+  return { count: checks.length, checks, questions };
 }
 
 /** "2:07 AM" earlier today, "Tuesday" within the last six days, else "Oct 21". */

@@ -690,3 +690,63 @@ print(first["value"] + second["value"])
         );
     }
 }
+
+#[tokio::test]
+async fn dated_dataset_slice_keeps_its_acked_revision_after_same_bytes_change_provenance() {
+    let temporary = tempfile::tempdir().unwrap();
+    let executor = executor(&temporary);
+    let early = ToolPolicy {
+        as_of: Some("2026-04-01".into()),
+        ..policy()
+    };
+    let payload = json!([{"figure":10}, {"figure":20}]);
+    let put = |payload: &Value, date: &str, label: &str| {
+        executor
+            .state
+            .store
+            .dataset_put(
+                "loupist-a",
+                "same-report",
+                payload,
+                json!({"as_of":date,"provider":label,"trust":"numeric"}),
+            )
+            .unwrap()
+    };
+    let first = put(&payload, "2026-03-31", "original filing");
+    let args =
+        |revision| json!({"dataset_id":first.dataset_id,"revision":revision,"offset":1,"limit":1});
+    let recorded = executor
+        .execute(&early, ToolMethod::DatasetQuery, args(first.revision))
+        .await
+        .unwrap();
+    let result_ref = recorded["result_ref"].as_str().unwrap();
+    let second = put(&payload, "2026-05-01", "late provenance");
+    assert_eq!(first.digest, second.digest);
+    assert_ne!(first.revision, second.revision);
+    for revision in [first.revision, second.revision] {
+        assert!(executor
+            .execute(&early, ToolMethod::DatasetQuery, args(revision))
+            .await
+            .is_err());
+    }
+    let latest = put(
+        &json!([{"figure":30}, {"figure":40}]),
+        "2026-05-02",
+        "late provenance",
+    );
+    let fresh = executor
+        .execute(&policy(), ToolMethod::DatasetQuery, args(latest.revision))
+        .await
+        .unwrap();
+    assert_eq!(fresh["rows"], json!([{"figure":40}]));
+    let captured = executor.capture.run_result(result_ref).await.unwrap();
+    assert_eq!(captured.payload["dataset_ref"], json!(first));
+    assert_eq!(captured.payload["rows"], json!([{"figure":20}]));
+    assert!(!captured.payload.to_string().contains("late provenance"));
+    let receipts = executor.capture.evidence_refs.lock().await;
+    let receipt = receipts
+        .iter()
+        .find(|item| item.id == evidence::evidence_id(result_ref))
+        .unwrap();
+    assert_eq!(receipt.dataset_ref.as_ref(), Some(&first));
+}

@@ -22,7 +22,7 @@ export function settingControls(page: ParentNode, section: SettingsSection) {
   const results = new Map<string, { result: SettingResult; element: HTMLElement }>();
   const elements = page.querySelectorAll<HTMLElement>('label, h2, h3, h4, strong, summary, button, [role="group"][aria-label], [role="switch"], select, input[aria-label], tbody th, tbody td:first-child');
   for (const element of elements) {
-    if (section === "usage" && !element.matches(".usage-period, .usage-period button, .usage-group > h2, .usage-plan button")) continue;
+    if (section === "usage" && !element.matches(".usage-period, .usage-period button, .usage-group > h2, .usage-plan button, .usage-allowance > summary, .usage-allowance label, .usage-allowance button")) continue;
     if (element.closest('[hidden]:not([data-setting-disclosure]),[aria-hidden="true"],[role="dialog"],.sr-only') || element.matches("input[type=password]")) continue;
     const heading = element.querySelector("strong, h3, h4, .skill-title");
     const label = (element.getAttribute("aria-label") || (heading && labelText(heading)) || (element.tagName === "SUMMARY" ? element.querySelector("span")?.firstChild?.textContent : element.matches("input,select") ? "" : labelText(element)))?.trim();

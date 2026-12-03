@@ -18,6 +18,7 @@ pub(crate) use folder::validate_folder;
 #[cfg(unix)]
 pub(crate) use folder::{admit_folder_schema, validate_remounted_folder};
 mod blob;
+pub(crate) mod call_read;
 mod canonical;
 mod catalog;
 pub(crate) mod connections;
@@ -51,14 +52,14 @@ pub mod learning;
 mod lens;
 pub mod lens_page;
 mod program_undo;
-pub(crate) use lens::recorded_message_undo;
+pub(crate) use lens::{recorded_message_undo, FilingBases};
 pub use lens::{IndexEntry, LearnedDigest, MessageUndo, PageRead, PageSummary, Screen};
 pub use program_undo::ProgramUndo;
 pub mod memory_controls;
 pub mod memory_reset;
 pub mod principles;
 pub use principles::{Principle, PrincipleInput};
-mod identity;
+pub(crate) mod identity;
 mod map;
 pub use growth::{GrowthEventsPage, GrowthEventsQuery};
 pub(crate) use identity::{match_items, IdentityMatch};
@@ -79,6 +80,8 @@ pub use search_index::{
     query_group_count, PreparedSearch, SearchOptions, SEARCH_LIMIT, SEARCH_WINDOW_LIMIT,
 };
 mod entity_codes;
+#[cfg(test)]
+pub(crate) use entity_codes::repair::repair_world_protected as repair_world_fixture;
 mod entity_name;
 mod schema_writer;
 pub(crate) mod shared_pack;
@@ -86,33 +89,41 @@ mod source;
 mod time;
 mod worker;
 mod world;
+pub(crate) mod world_evidence;
 pub(crate) mod world_extract;
 pub(crate) mod world_figures;
 mod world_followups;
+#[cfg(test)]
+pub(crate) use world_followups::reconcile_due_endings;
 pub(crate) use world_followups::{
-    connection_in_loupist, mark_shown as connections_mark_shown, reconcile_due_endings,
+    connection_in_loupist, mark_shown as connections_mark_shown,
     set_status as set_connection_status, to_show as connections_to_show,
 };
 pub use world_followups::{ConnectionStatus, ConnectionView};
 mod world_filter;
 pub(crate) use world_filter::{last_day, published_by};
 pub(crate) mod world_changes;
+pub(crate) mod world_corrections;
+pub(crate) mod world_entity_corrections;
+pub(crate) mod world_identity_log;
 #[cfg(feature = "e2e")]
 pub(crate) use model::world_episodes;
+pub(crate) mod world_restore;
 mod world_schema;
 mod world_source;
+pub(crate) mod world_store;
 pub(crate) mod world_tables;
 pub use world_source::{SourceWorldClaim, WorldSourceTarget};
 
 pub use blob::BlobStore;
-#[cfg(feature = "eval-harness")]
+pub(crate) use blob::PendingDir;
+#[cfg(any(test, feature = "eval-harness"))]
 pub use canonical::canonicalize_json_text;
 pub use error::{KnowledgeError, KnowledgeResult};
 #[cfg(test)]
-pub(crate) use followed::{anchor_followed, followed_text, FOLLOWED_PER_SOURCE};
+pub(crate) use followed::{anchor_followed, followed_text, FOLLOWED_PER_SOURCE, FOLLOWED_PROVIDER};
 pub(crate) use followed::{
-    followed_source_assets, title_key, FollowedAsset, FollowedState, FollowedStatus,
-    FOLLOWED_PROVIDER, UNKNOWN_MARKET,
+    followed_source_assets, title_key, FollowedAsset, FollowedState, FollowedStatus, UNKNOWN_MARKET,
 };
 pub(crate) use graph_jobs::pause_copied_processing;
 #[cfg(all(feature = "e2e", not(test)))]
@@ -130,6 +141,7 @@ pub use graph_jobs::{
 };
 pub(crate) use graph_jobs::{queued_holds, JobHold, JobOrigin};
 pub use graph_service::GraphSupervisor;
+pub(crate) use graph_service::MAX_WORLD_CALLS;
 pub use model::*;
 pub use present::present_world;
 pub use schema::embedded_ddl;
@@ -160,10 +172,12 @@ impl std::fmt::Debug for KnowledgeStore {
     }
 }
 
+#[derive(Clone)]
 pub struct KnowledgeStore {
     connection: Arc<crate::store::SqliteStore>,
     blobs: BlobStore,
     loupist_id: Option<String>,
+    folder_generation: u64,
 }
 
 pub struct KnowledgeWrite<'a> {
@@ -181,6 +195,7 @@ impl KnowledgeStore {
             connection: store,
             blobs,
             loupist_id: None,
+            folder_generation: 0,
         }
     }
 
@@ -188,12 +203,26 @@ impl KnowledgeStore {
         store: Arc<crate::store::SqliteStore>,
         blobs: BlobStore,
         loupist_id: &str,
-    ) -> Self {
-        Self {
+    ) -> KnowledgeResult<Self> {
+        let generation = if store.is_folder_catalog() {
+            let db = store
+                .lock_loupist_read(loupist_id)
+                .map_err(|_| KnowledgeError::Invalid("Loupist folder unavailable"))?;
+            if db.path().map(Path::new).and_then(Path::parent) != blobs.root().parent() {
+                return Err(KnowledgeError::Invalid(
+                    "Loupist folder changed during this operation",
+                ));
+            }
+            store.folder_generation(loupist_id)
+        } else {
+            0
+        };
+        Ok(Self {
             connection: store,
             blobs,
             loupist_id: Some(loupist_id.to_owned()),
-        }
+            folder_generation: generation,
+        })
     }
 
     pub fn for_loupist(
@@ -203,11 +232,11 @@ impl KnowledgeStore {
         let root = store
             .loupist_data_dir(loupist_id)
             .map_err(|_| KnowledgeError::Invalid("Loupist folder unavailable"))?;
-        Ok(Self {
-            connection: store,
-            blobs: BlobStore::open(root.join("knowledge-blobs"))?,
-            loupist_id: Some(loupist_id.to_owned()),
-        })
+        Self::attach_loupist(
+            store,
+            BlobStore::open(root.join("knowledge-blobs"))?,
+            loupist_id,
+        )
     }
 
     pub fn transact<T>(
@@ -240,41 +269,82 @@ impl KnowledgeStore {
         immediate: bool,
         body: impl FnOnce(&KnowledgeWrite<'_>) -> KnowledgeResult<T>,
     ) -> KnowledgeResult<T> {
-        let run = |connection: &mut Connection| -> KnowledgeResult<T> {
-            let tx = if immediate {
-                connection.transaction_with_behavior(TransactionBehavior::Immediate)?
-            } else {
-                connection.transaction()?
-            };
-            let write = KnowledgeWrite {
-                tx: &tx,
-                blobs: &self.blobs,
-            };
-            let value = body(&write)?;
-            if immediate {
-                tx.commit()?;
-            }
-            Ok(value)
-        };
         let mut connection = match self.loupist_id.as_deref() {
+            Some(loupist) if !immediate => self.connection.lock_loupist_read(loupist),
             Some(loupist) => self.connection.lock_loupist(loupist),
             None => self.connection.lock(),
         }
         .map_err(|_| KnowledgeError::LockPoisoned)?;
-        if self.connection.is_folder_catalog() && self.loupist_id.is_some() {
-            let expected = self
-                .blobs
-                .root()
-                .parent()
-                .ok_or(KnowledgeError::Invalid("Loupist blob root is invalid"))?
-                .join("loupist.sqlite3");
-            if connection.path().map(Path::new) != Some(expected.as_path()) {
-                return Err(KnowledgeError::Invalid(
-                    "Loupist folder changed during this operation",
-                ));
+        self.with_connection(&mut connection, immediate, body)
+    }
+
+    pub(crate) fn try_transact<T>(
+        &self,
+        body: impl FnOnce(&KnowledgeWrite<'_>) -> KnowledgeResult<T>,
+    ) -> KnowledgeResult<Option<T>> {
+        let Some(mut connection) = self
+            .connection
+            .try_lock_loupist(self.loupist_id.as_deref())
+            .map_err(|_| KnowledgeError::LockPoisoned)?
+        else {
+            return Ok(None);
+        };
+        // A different SQLite client can already hold the write lock.
+        let prior: u32 = connection.query_row("PRAGMA busy_timeout", [], |row| row.get(0))?;
+        connection.busy_timeout(std::time::Duration::ZERO)?;
+        let result = self.with_connection(&mut connection, true, body);
+        connection.busy_timeout(std::time::Duration::from_millis(u64::from(prior)))?;
+        match result {
+            Err(KnowledgeError::Sqlite(e))
+                if matches!(
+                    e.sqlite_error_code(),
+                    Some(rusqlite::ErrorCode::DatabaseBusy | rusqlite::ErrorCode::DatabaseLocked)
+                ) =>
+            {
+                Ok(None)
             }
+            other => other.map(Some),
         }
-        run(&mut connection)
+    }
+
+    fn with_connection<T>(
+        &self,
+        connection: &mut Connection,
+        immediate: bool,
+        body: impl FnOnce(&KnowledgeWrite<'_>) -> KnowledgeResult<T>,
+    ) -> KnowledgeResult<T> {
+        let owner = self
+            .loupist_id
+            .as_deref()
+            .filter(|_| self.connection.is_folder_catalog());
+        let stale = || KnowledgeError::Invalid("Loupist folder changed during this operation");
+        if owner
+            .is_some_and(|owner| self.folder_generation != self.connection.folder_generation(owner))
+        {
+            return Err(stale());
+        }
+        let tx = if immediate {
+            connection.transaction_with_behavior(TransactionBehavior::Immediate)?
+        } else {
+            connection.transaction()?
+        };
+        let value = body(&KnowledgeWrite {
+            tx: &tx,
+            blobs: &self.blobs,
+        })?;
+        // The host lease freezes registration, while an external filesystem
+        // move or replacement can still happen during a long transaction.
+        if owner.is_some_and(|owner| {
+            !self
+                .connection
+                .is_current_folder(owner, self.folder_generation)
+        }) {
+            return Err(stale());
+        }
+        if immediate {
+            tx.commit()?;
+        }
+        Ok(value)
     }
 
     #[cfg(any(test, feature = "eval-harness"))]
@@ -282,6 +352,7 @@ impl KnowledgeStore {
         self.transact(|write| write.create_record(request))
     }
 
+    #[cfg(any(test, feature = "eval-harness"))]
     pub fn get_revision(
         &self,
         loupist_id: &str,
@@ -371,6 +442,7 @@ impl KnowledgeStore {
         })
     }
 
+    #[cfg(test)]
     pub fn graph_note_inference(&self, job_id: &str, attempt_id: &str) -> KnowledgeResult<()> {
         self.transact(|write| graph_jobs::note_inference_attempted(write.tx, job_id, attempt_id))
     }
@@ -572,9 +644,10 @@ impl<'a> KnowledgeWrite<'a> {
     ) -> KnowledgeResult<Option<String>> {
         use rusqlite::OptionalExtension;
         self.owned_record(loupist_id, record_id)?;
+        memory_controls::require_delivery(self.tx, loupist_id, record_id)?;
         self.tx.query_row(
             "SELECT substr(d.body, 1, 65536) FROM knowledge_search_documents d
-             JOIN knowledge_record_heads h ON h.record_id = d.record_id AND h.revision_id = d.revision_id
+             JOIN knowledge_revision_intervals i ON i.record_id = d.record_id AND i.revision_id = d.revision_id
              WHERE d.kind = 'source' AND d.record_id = ?1 AND d.revision_id = ?2
                AND d.span_id = ?3 AND d.coverage != 'metadata_only' LIMIT 1",
             rusqlite::params![record_id, revision_id, span_id],
@@ -583,6 +656,7 @@ impl<'a> KnowledgeWrite<'a> {
     }
 
     /// Copies authorized current rows; rank the returned snapshot after releasing this transaction.
+    #[cfg(test)]
     pub fn prepare_search(
         &self,
         loupist_id: &str,
@@ -591,7 +665,35 @@ impl<'a> KnowledgeWrite<'a> {
         limit: usize,
         options: &SearchOptions,
     ) -> KnowledgeResult<PreparedSearch> {
-        search_index::prepare_visible(self.tx, loupist_id, scope, needle, limit, options)
+        let pin = call_read::CallReadPin::acquire(self.tx, loupist_id, options.as_of)?;
+        self.prepare_search_at(loupist_id, scope, needle, limit, options, &pin)
+    }
+
+    pub(crate) fn prepare_search_at(
+        &self,
+        owner: &str,
+        scope: &str,
+        query: &str,
+        limit: usize,
+        options: &SearchOptions,
+        pin: &call_read::CallReadPin,
+    ) -> KnowledgeResult<PreparedSearch> {
+        let mut prepared =
+            search_index::prepare_at(self.tx, owner, scope, query, limit, options, pin)?;
+        if let (Some(day), Some(world)) = (options.as_of, &pin.world) {
+            if world_store::known::has_entity_actions(self.tx, owner, &world.world_record_id)? {
+                let body = crate::commands::knowledge::as_of::search_body(
+                    self,
+                    owner,
+                    &world.revision_id,
+                    day,
+                )?;
+                let mut record = self.owned_record(owner, &world.world_record_id)?;
+                record.revision_id = Some(world.revision_id.clone());
+                prepared.project_world(&record, scope, body);
+            }
+        }
+        Ok(prepared)
     }
 
     pub fn visible_search_revisions(
@@ -622,7 +724,10 @@ impl<'a> KnowledgeWrite<'a> {
         digest: &str,
     ) -> KnowledgeResult<RecordRevision> {
         let record = authority::require_record(self.tx, loupist_id, record_id)?;
-        revision::visible_by_digest(self.tx, &record, digest)?.to_model()
+        catalog::revision_model(
+            self.tx,
+            revision::visible_by_digest(self.tx, &record, digest)?,
+        )
     }
 
     pub fn world_source_targets(
@@ -692,10 +797,27 @@ impl<'a> KnowledgeWrite<'a> {
         world::seal_world_with_actor(self.tx, request, "user", None, None, followed)
     }
 
+    pub(crate) fn seal_world_corrected(
+        &self,
+        request: SealWorld,
+    ) -> KnowledgeResult<WorldRevision> {
+        world::seal_world_with_origin(
+            self.tx,
+            request,
+            "user",
+            world::PublicationOrigin {
+                claim_correction: true,
+                ..Default::default()
+            },
+            &[],
+        )
+    }
+
     pub fn query_world(&self, query: WorldGraphQuery) -> KnowledgeResult<WorldGraphView> {
         world::query_world(self, query)
     }
 
+    #[cfg(any(test, feature = "e2e", feature = "eval-harness"))]
     pub fn file(
         &self,
         loupist_id: &str,
@@ -772,11 +894,6 @@ impl<'a> KnowledgeWrite<'a> {
     }
 
     #[cfg(test)]
-    pub fn resolve_anchors(&self, loupist_id: &str, nodes: &[GraphNode]) -> KnowledgeResult<usize> {
-        lens::resolve_anchors(self.tx, loupist_id, nodes)
-    }
-
-    #[cfg(test)]
     pub fn connections(&self, loupist_id: &str) -> KnowledgeResult<Vec<ConnectionView>> {
         world_followups::list(self.tx, loupist_id)
     }
@@ -816,7 +933,7 @@ impl<'a> KnowledgeWrite<'a> {
         node_id: &str,
         until_ms: i64,
     ) -> KnowledgeResult<Vec<PageSummary>> {
-        lens::pages_for_node_as_of(self.tx, loupist_id, node_id, until_ms)
+        lens::pages_for_node_as_of(self, loupist_id, node_id, until_ms)
     }
 
     pub fn lens_index(&self, loupist_id: &str) -> KnowledgeResult<Vec<IndexEntry>> {
@@ -1000,14 +1117,6 @@ impl<'a> KnowledgeWrite<'a> {
         )
     }
 
-    pub fn journal_due(
-        &self,
-        loupist_id: &str,
-        today: &str,
-    ) -> KnowledgeResult<Vec<JournalRecord>> {
-        journal::due(self.tx, loupist_id, today)
-    }
-
     /// Due entries and the outcome record; `known` keeps each entry as it
     /// stood at an as-of date (or drops it), and is the identity otherwise.
     pub fn journal_context(
@@ -1059,6 +1168,9 @@ pub fn note_chat_deleted_in(
 /// delete only while the erasure guard is armed.
 pub fn erase_loupist_private(tx: &Transaction<'_>, loupist_id: &str) -> KnowledgeResult<u32> {
     model::validate_loupist_id(loupist_id)?;
+    crate::store::pending_save::retire_owner(tx, loupist_id, "erased")
+        .map_err(|_| KnowledgeError::Invalid("could not erase pending Memory saves"))?;
+    world_evidence::erase_owner(tx, loupist_id)?;
     tx.execute(
         "DELETE FROM app_settings WHERE id = ?1",
         [format!("world_processing:{loupist_id}")],
@@ -1066,11 +1178,32 @@ pub fn erase_loupist_private(tx: &Transaction<'_>, loupist_id: &str) -> Knowledg
     tx.execute("UPDATE knowledge_erasure SET armed = 1 WHERE id = 1", [])?;
     let erased = erase_guarded_rows(tx, loupist_id);
     tx.execute("UPDATE knowledge_erasure SET armed = 0 WHERE id = 1", [])?;
+    if erased.is_ok() {
+        world_store::known::clear_for_mutation(tx);
+    }
     erased
 }
 
 fn erase_guarded_rows(tx: &Transaction<'_>, loupist_id: &str) -> KnowledgeResult<u32> {
+    tx.execute(
+        "DELETE FROM knowledge_read_generations WHERE loupist_id=?1",
+        [loupist_id],
+    )?;
+    call_read::erase_binding(tx, loupist_id);
+    tx.execute("DELETE FROM knowledge_read_positions WHERE world_record_id IN (SELECT record_id FROM knowledge_records WHERE owner_loupist_id=?1)",[loupist_id])?;
+    world_extract::purge_index(tx, loupist_id, None)?;
     world_tables::erase_owner(tx, loupist_id)?;
+    for table in world_store::ddl::TABLES {
+        tx.execute(
+            &format!(
+                "DELETE FROM {table} WHERE world_record_id IN (
+                     SELECT record_id FROM knowledge_records
+                     WHERE owner_loupist_id = ?1 AND kind = 'world'
+                 )"
+            ),
+            [loupist_id],
+        )?;
+    }
     tx.execute(
         "DELETE FROM knowledge_world_reading_facts WHERE episode_id IN (
              SELECT episode_id FROM knowledge_world_episodes WHERE loupist_id = ?1
@@ -1163,6 +1296,7 @@ fn erase_guarded_rows(tx: &Transaction<'_>, loupist_id: &str) -> KnowledgeResult
     // content addressed and can be shared by independent Loupist captures.
     for table in [
         "knowledge_search_documents",
+        "knowledge_revision_intervals",
         "knowledge_capture_lineage",
         "knowledge_source_spans",
     ] {
@@ -1246,10 +1380,12 @@ impl KnowledgeWrite<'_> {
                 hold: None,
             });
         }
-        let reflected: bool = self.tx.query_row(
-            "SELECT EXISTS(SELECT 1 FROM knowledge_records records JOIN knowledge_record_heads heads ON heads.record_id = records.record_id JOIN knowledge_record_revisions revisions ON revisions.revision_id = heads.revision_id JOIN json_each(revisions.dependency_json) dependency WHERE records.owner_loupist_id = ?1 AND records.kind = 'world' AND json_extract(dependency.value, '$.recordId') = ?2 AND json_extract(dependency.value, '$.role') = 'world_source')",
-            rusqlite::params![loupist_id, record_id], |row| row.get(0),
-        )?;
+        let reflected = match catalog::world_record(self.tx, loupist_id)? {
+            Some(world) => world_store::dependencies(self.tx, &world.record_id)?
+                .iter()
+                .any(|dep| dep.record_id == record_id && dep.role == DependencyRole::WorldSource),
+            None => false,
+        };
         if reflected {
             return Ok(SourceProcessing {
                 job_id: None,

@@ -33,6 +33,8 @@ use thiserror::Error;
 use tokio::net::lookup_host;
 use tokio::sync::Semaphore;
 
+use document::listing;
+
 const EXA_MCP_URL: &str = "https://mcp.exa.ai/mcp?tools=web_search_exa";
 pub(crate) const SEARCH_TIMEOUT: Duration = Duration::from_secs(20);
 pub(crate) const SEARCH_RETRY_DELAY: Duration = Duration::from_millis(750);
@@ -45,7 +47,7 @@ const MAX_FETCH_PAGE_BYTES: usize = 16 * 1024;
 pub const MAX_FETCH_EXTRACTED_BYTES: usize = crate::web::document::MAX_EXTRACTED_MARKDOWN_BYTES;
 const MAX_ALTERNATES: usize = 8;
 const FETCH_RETRY_AFTER_CAP: Duration = Duration::from_secs(3);
-const FETCH_ACCEPT: &str = "text/markdown, text/plain;q=0.9, text/html;q=0.8, application/xhtml+xml;q=0.8, text/csv;q=0.7, text/tab-separated-values;q=0.7, application/json;q=0.7, application/ld+json;q=0.7, application/x-ndjson;q=0.7, application/jsonl;q=0.7, application/xml;q=0.7, text/xml;q=0.7, application/yaml;q=0.7, application/x-yaml;q=0.7, application/pdf;q=0.6, application/zip;q=0.6, application/octet-stream;q=0.5, application/vnd.openxmlformats-officedocument.wordprocessingml.document;q=0.6, application/vnd.openxmlformats-officedocument.spreadsheetml.sheet;q=0.6, application/vnd.openxmlformats-officedocument.presentationml.presentation;q=0.6, application/msword;q=0.6, application/vnd.ms-excel;q=0.6, application/vnd.ms-powerpoint;q=0.6";
+const FETCH_ACCEPT: &str = "text/markdown, text/plain;q=0.9, text/html;q=0.8, application/xhtml+xml;q=0.8, text/csv;q=0.7, text/tab-separated-values;q=0.7, application/json;q=0.7, application/ld+json;q=0.7, application/x-ndjson;q=0.7, application/jsonl;q=0.7, application/xml;q=0.7, text/xml;q=0.7, application/rss+xml;q=0.7, application/atom+xml;q=0.7, application/yaml;q=0.7, application/x-yaml;q=0.7, application/pdf;q=0.6, application/zip;q=0.6, application/octet-stream;q=0.5, application/vnd.openxmlformats-officedocument.wordprocessingml.document;q=0.6, application/vnd.openxmlformats-officedocument.spreadsheetml.sheet;q=0.6, application/vnd.openxmlformats-officedocument.presentationml.presentation;q=0.6, application/msword;q=0.6, application/vnd.ms-excel;q=0.6, application/vnd.ms-powerpoint;q=0.6";
 const FETCH_OFFICIAL_ACCEPT: &str = "application/json, application/ld+json;q=0.9, */*;q=0.1";
 const JS_REQUIRED_PHRASES: &[&str] = &[
     "enable javascript",
@@ -101,6 +103,10 @@ pub enum WebError {
     TypeMismatch,
     #[error("web document has no extractable text layer")]
     NoTextLayer,
+    #[error("web response contains no extractable text")]
+    EmptyContent,
+    #[error("web feed could not be read as RSS or Atom entries")]
+    UnreadableFeed,
     #[error("web document content offset is outside the extracted text")]
     InvalidContentOffset,
     #[error("web request exceeded its redirect limit")]
@@ -247,7 +253,11 @@ pub(crate) struct WebFetchSnapshot {
 
 impl WebFetchSnapshot {
     pub(crate) fn page(&self, content_offset: usize) -> Result<WebFetchOutput, WebError> {
-        let (content, next_offset) = content_page(&self.content, content_offset)?;
+        let (content, next_offset) = content_page(
+            &self.content,
+            content_offset,
+            is_listing_projection(self.extraction_method),
+        )?;
         Ok(self.output(content, content_offset, next_offset))
     }
 
@@ -710,7 +720,13 @@ async fn fetch_generic(
     contact: Option<&str>,
 ) -> Result<WebFetchSnapshot, WebError> {
     let response = get_with_429_retry(requested.clone(), FETCH_ACCEPT, contact).await?;
-    if response.challenge {
+    if response.challenge
+        || response.final_url.host_str() == Some("unblock.federalregister.gov")
+        || (response.status == StatusCode::FORBIDDEN
+            && is_challenge_page(&String::from_utf8_lossy(
+                &response.bytes[..response.bytes.len().min(64 * 1024)],
+            )))
+    {
         return Err(WebError::Challenge);
     }
     if !response.status.is_success() {
@@ -771,7 +787,13 @@ async fn fetch_generic(
         },
         alternates: decoded.alternates,
         retrieved_at: now_rfc3339(),
-        published_at: source.published_at.clone().or(decoded.published_at),
+        // A search hit's date cannot make a current index or an unrendered
+        // shell eligible for an as-of read.
+        published_at: if decoded.suppress_publication {
+            None
+        } else {
+            source.published_at.clone().or(decoded.published_at)
+        },
     })
 }
 
@@ -1306,8 +1328,13 @@ struct DecodedContent {
     extraction_truncated: bool,
     alternates: Vec<WebAlternate>,
     published_at: Option<String>,
+    suppress_publication: bool,
     /// Decoding notes the content itself cannot show (see `quality_warnings`).
     warnings: Vec<&'static str>,
+}
+
+pub(crate) fn is_listing_projection(method: &str) -> bool {
+    matches!(method, "html_listing" | "json_ld_listing" | "rss" | "atom")
 }
 
 fn decode_fetched_content(
@@ -1323,8 +1350,15 @@ fn decode_fetched_content(
         || is_document_content_type(content_type)
     {
         let extracted =
-            crate::web::document::extract(bytes, content_type, MAX_FETCH_EXTRACTED_BYTES)
-                .map_err(document_error)?;
+            document::extract(bytes, content_type, MAX_FETCH_EXTRACTED_BYTES).map_err(|error| {
+                if matches!(error, document::DocumentError::NoTextLayer)
+                    && !document::looks_like_pdf(bytes)
+                {
+                    WebError::EmptyContent
+                } else {
+                    document_error(error)
+                }
+            })?;
         let extraction_method = if extracted.kind == crate::web::document::DocumentKind::Pdf {
             "pdf"
         } else if extracted.kind == crate::web::document::DocumentKind::Html {
@@ -1348,6 +1382,7 @@ fn decode_fetched_content(
             extraction_truncated: extracted.truncated,
             alternates: Vec::new(),
             published_at: None,
+            suppress_publication: false,
             warnings: Vec::new(),
         });
     }
@@ -1369,74 +1404,160 @@ fn decode_fetched_content(
     if decoded.replaced {
         warnings.push("decoding_replaced");
     }
-    let (title, content, extraction_method, alternates, published_at) = if html {
-        let document = Html::parse_document(&text);
-        if is_challenge_page(&document, &text) {
+    let mut kind = text_document_kind(content_type);
+    let mut listing_truncated = false;
+    let mut suppress_publication = false;
+    let feed = if declared_html {
+        None
+    } else {
+        listing::read_feed(&text, content_type, base_url)?
+    };
+    let (title, content, extraction_method, alternates, published_at) = if let Some(feed) = feed {
+        let title = feed.title.as_deref().and_then(usable_title).map_or_else(
+            || fallback_title.to_owned(),
+            |title| bounded_text(title, 512),
+        );
+        let (mut markdown, truncated) = feed.listing.markdown();
+        listing_truncated = truncated;
+        suppress_publication = true;
+        if feed.listing.is_empty() {
+            markdown = "This feed contains no entries.".into();
+            warnings.push("empty_feed");
+        }
+        kind = "xml";
+        (title, markdown, feed.kind, Vec::new(), None)
+    } else if html {
+        if is_challenge_page(&text) {
             return Err(WebError::Challenge);
         }
-        let page = crate::web::document::extract_html_page(&text, fallback_title);
-        // Prefer the explicit Open Graph / microdata tags; then the page's
-        // JSON-LD publication the readability parser found.
-        let published_at = html_publication_time(&document).or_else(|| {
-            page.published_time
-                .as_deref()
-                .and_then(normalized_publication_time)
-        });
-        if is_script_shell(&document, &page.markdown) {
-            warnings.push("javascript_required");
-        }
-        let title = usable_title(&page.title)
+        let document = Html::parse_document(&text);
+        let static_listing = listing::static_listing(&document, base_url);
+        let structured = listing::embedded_json_ld(&document, base_url);
+        let mut page = document::extract_html_page(&text, fallback_title);
+        let title = structured
+            .article
+            .as_ref()
+            .and_then(|article| article.title.as_deref())
+            .and_then(usable_title)
+            .or_else(|| usable_title(&page.title))
             .map(str::to_owned)
             .unwrap_or_else(|| fallback_title.to_owned());
-        (
-            title,
-            page.markdown,
-            "readability",
-            collect_alternates(&document, base_url),
-            published_at,
-        )
-    } else {
-        let extraction_method = if content_type == "text/markdown" {
-            "direct_markdown"
+        let alternates = collect_alternates(&document, base_url);
+        kind = "html";
+        let (entries, method) = if static_listing.len() >= structured.listing.len() {
+            (&static_listing, "html_listing")
         } else {
-            "direct_text"
+            (&structured.listing, "json_ld_listing")
+        };
+        let script_shell = static_listing.is_empty() && is_script_shell(&document, &page.markdown);
+        let primary_article = structured.article.is_some() || document
+            .select(
+                &Selector::parse("head meta[property='og:type' i][content='article' i], head meta[property='article:published_time' i][content]")
+                    .expect("article metadata selector"),
+            )
+            .next()
+            .is_some();
+        let discovery_listing = !primary_article && !entries.is_empty();
+        // A listing is undated even when Readability kept its links. Dates
+        // declared inside an entry describe that entry alone.
+        suppress_publication = discovery_listing || script_shell;
+        let short_extract = page.markdown.len() <= (entries.len() * 96).clamp(1024, 8192);
+        if discovery_listing
+            && (entries.len() >= 2 || script_shell || page.markdown.trim().is_empty())
+            && short_extract
+            && entries.collapsed(&page.markdown, base_url)
+        {
+            let (markdown, truncated) = entries.markdown();
+            listing_truncated = truncated;
+            (title, markdown, method, alternates, None)
+        } else {
+            let mut published_at = None;
+            if !suppress_publication {
+                let head_dates = Selector::parse(
+                    "head meta[property='article:published_time' i], head meta[itemprop='datePublished']",
+                )
+                .expect("head publication selector");
+                published_at = html_publication_times(&document, &head_dates)
+                    .next()
+                    .or_else(|| structured.article.and_then(|article| article.published_at));
+                if published_at.is_none() && entries.is_empty() {
+                    let body_dates = Selector::parse(
+                        "body meta[property='article:published_time' i], body meta[itemprop='datePublished'], body time[itemprop='datePublished']",
+                    )
+                    .expect("body publication selector");
+                    let mut dates = html_publication_times(&document, &body_dates);
+                    let first = dates.next();
+                    // An unrecognized archive can still advertise item dates in its body.
+                    suppress_publication = dates.any(|date| Some(date) != first);
+                    if !suppress_publication {
+                        published_at = first.or_else(|| {
+                            page.published_time
+                                .as_deref()
+                                .and_then(normalized_publication_time)
+                        });
+                    }
+                }
+            }
+            if script_shell {
+                warnings.push("javascript_required");
+                if page.markdown.trim().is_empty() {
+                    page.markdown = "This page needs JavaScript to render its content.".into();
+                }
+            }
+            (
+                title,
+                page.markdown,
+                "readability",
+                alternates,
+                published_at,
+            )
+        }
+    } else {
+        let structured = (content_type == "application/ld+json")
+            .then(|| listing::standalone_json_ld(&text, base_url))
+            .filter(|entries| !entries.is_empty());
+        let (content, extraction_method) = if let Some(entries) = structured {
+            let (markdown, truncated) = entries.markdown();
+            listing_truncated = truncated;
+            suppress_publication = true;
+            (markdown, "json_ld_listing")
+        } else if content_type == "text/markdown" {
+            (text, "direct_markdown")
+        } else {
+            (text, "direct_text")
         };
         (
             fallback_title.to_owned(),
-            text,
+            content,
             extraction_method,
             Vec::new(),
             None,
         )
     };
     if content.trim().is_empty() {
-        return Err(WebError::NoTextLayer);
+        return Err(WebError::EmptyContent);
     }
     let (content, extraction_truncated) = truncate_utf8(content.trim(), MAX_FETCH_EXTRACTED_BYTES);
     Ok(DecodedContent {
         title,
         content,
         charset: Some(decoded.charset),
-        document_kind: if html {
-            "html".to_owned()
-        } else {
-            text_document_kind(content_type).to_owned()
-        },
+        document_kind: kind.to_owned(),
         extraction_method,
         page_count: None,
-        extraction_truncated,
+        extraction_truncated: extraction_truncated || listing_truncated,
         alternates,
         published_at,
+        suppress_publication,
         warnings,
     })
 }
 
-fn html_publication_time(document: &Html) -> Option<String> {
-    let selector = Selector::parse(
-        "meta[property='article:published_time'], meta[itemprop='datePublished'], time[itemprop='datePublished']",
-    )
-    .ok()?;
-    document.select(&selector).take(16).find_map(|element| {
+fn html_publication_times<'a>(
+    document: &'a Html,
+    selector: &'a Selector,
+) -> impl Iterator<Item = String> + 'a {
+    document.select(selector).filter_map(|element| {
         let value = element
             .value()
             .attr("content")
@@ -1467,14 +1588,17 @@ fn normalized_publication_time(value: &str) -> Option<String> {
 
 /// Cloudflare's "Just a moment..." interstitial: a script challenge that a
 /// host-side reader can never pass, so its text is not the page.
-fn is_challenge_page(document: &Html, text: &str) -> bool {
+fn is_challenge_page(text: &str) -> bool {
+    if !text.contains("window._cf_chl_opt") && !text.contains("/cdn-cgi/challenge-platform/") {
+        return false;
+    }
+    let document = Html::parse_document(text);
     let title = Selector::parse("title")
         .ok()
         .and_then(|selector| document.select(&selector).next())
         .map(|title| title.text().collect::<String>())
         .unwrap_or_default();
     title.trim().eq_ignore_ascii_case("just a moment...")
-        && (text.contains("window._cf_chl_opt") || text.contains("/cdn-cgi/challenge-platform/"))
 }
 
 /// A page whose readable text is tiny but that ships several executable
@@ -1487,6 +1611,19 @@ fn is_script_shell(document: &Html, extracted: &str) -> bool {
         .count();
     if visible >= 500 {
         return false;
+    }
+    let mentions_javascript = |text: &str| {
+        let lower = text.to_ascii_lowercase();
+        JS_REQUIRED_PHRASES
+            .iter()
+            .any(|phrase| lower.contains(phrase))
+    };
+    if mentions_javascript(extracted)
+        || document
+            .select(&Selector::parse("noscript").expect("noscript selector"))
+            .any(|node| mentions_javascript(&node.text().collect::<String>()))
+    {
+        return true;
     }
     let Ok(selector) = Selector::parse("script") else {
         return false;
@@ -1507,6 +1644,18 @@ fn is_script_shell(document: &Html, extracted: &str) -> bool {
         })
         .count();
     executable > 3
+        || (executable > 0
+            && visible < 80
+            && document
+                .select(&Selector::parse("body [id]").expect("mount selector"))
+                .any(|node| {
+                    node.children().all(|child| {
+                        child
+                            .value()
+                            .as_text()
+                            .is_some_and(|text| text.trim().is_empty())
+                    })
+                }))
 }
 
 fn quality_warnings(content: &str, html_extract: bool) -> Vec<&'static str> {
@@ -1518,13 +1667,6 @@ fn quality_warnings(content: &str, html_extract: bool) -> Vec<&'static str> {
         .count();
     if non_whitespace < 100 {
         warnings.push("very_short");
-    }
-    let lower = trimmed.to_ascii_lowercase();
-    if JS_REQUIRED_PHRASES
-        .iter()
-        .any(|phrase| lower.contains(phrase))
-    {
-        warnings.push("javascript_required");
     }
     if html_extract && is_navigation_heavy(trimmed) {
         warnings.push("navigation_heavy");
@@ -1551,9 +1693,11 @@ fn is_navigation_heavy(content: &str) -> bool {
     link_count.saturating_mul(4) > words
 }
 
-fn collect_alternates(document: &Html, base_url: &Url) -> Vec<WebAlternate> {
+fn collect_alternates(document: &Html, page_url: &Url) -> Vec<WebAlternate> {
+    let base_url = listing::html_base(document, page_url);
     let mut seen = HashSet::new();
     let mut markdown = Vec::new();
+    let mut feeds = Vec::new();
     let mut documents = Vec::new();
     if let Ok(selector) = Selector::parse("link[rel][href]") {
         for element in document.select(&selector) {
@@ -1576,12 +1720,17 @@ fn collect_alternates(document: &Html, base_url: &Url) -> Vec<WebAlternate> {
                 if type_attr.contains("markdown") || href.to_ascii_lowercase().ends_with(".md") {
                     Some("markdown")
                 } else {
-                    alternate_document_kind(href, &type_attr)
+                    listing::feed_media_kind(&media_type(&type_attr))
+                        .or_else(|| alternate_document_kind(href, &type_attr))
                 };
             if let Some(kind) = kind {
-                if let Some(alternate) = resolve_alternate(base_url, href, kind, &mut seen) {
+                if let Some(alternate) =
+                    resolve_alternate(&base_url, page_url, href, kind, &mut seen)
+                {
                     if kind == "markdown" {
                         markdown.push(alternate);
+                    } else if matches!(kind, "atom" | "rss") {
+                        feeds.push(alternate);
                     } else {
                         documents.push(alternate);
                     }
@@ -1600,7 +1749,9 @@ fn collect_alternates(document: &Html, base_url: &Url) -> Vec<WebAlternate> {
                 .unwrap_or("")
                 .to_ascii_lowercase();
             if let Some(kind) = alternate_document_kind(href, &type_attr) {
-                if let Some(alternate) = resolve_alternate(base_url, href, kind, &mut seen) {
+                if let Some(alternate) =
+                    resolve_alternate(&base_url, page_url, href, kind, &mut seen)
+                {
                     documents.push(alternate);
                 }
             }
@@ -1608,6 +1759,7 @@ fn collect_alternates(document: &Html, base_url: &Url) -> Vec<WebAlternate> {
     }
     markdown
         .into_iter()
+        .chain(feeds)
         .chain(documents)
         .take(MAX_ALTERNATES)
         .collect()
@@ -1642,6 +1794,7 @@ fn alternate_document_kind(href: &str, type_attr: &str) -> Option<&'static str> 
 
 fn resolve_alternate(
     base_url: &Url,
+    page_url: &Url,
     href: &str,
     kind: &'static str,
     seen: &mut HashSet<String>,
@@ -1649,7 +1802,7 @@ fn resolve_alternate(
     let resolved = base_url.join(href).ok()?;
     validate_url_shape(&resolved).ok()?;
     let url = resolved.to_string();
-    if url == base_url.as_str() || !seen.insert(url.clone()) {
+    if url == page_url.as_str() || !seen.insert(url.clone()) {
         return None;
     }
     Some(WebAlternate { url, kind })
@@ -1843,7 +1996,11 @@ fn text_document_kind(content_type: &str) -> &'static str {
     }
 }
 
-fn content_page(content: &str, offset: usize) -> Result<(String, Option<usize>), WebError> {
+fn content_page(
+    content: &str,
+    offset: usize,
+    listing: bool,
+) -> Result<(String, Option<usize>), WebError> {
     if offset >= content.len() || !content.is_char_boundary(offset) {
         return Err(WebError::InvalidContentOffset);
     }
@@ -1852,6 +2009,11 @@ fn content_page(content: &str, offset: usize) -> Result<(String, Option<usize>),
         .min(content.len());
     while end > offset && !content.is_char_boundary(end) {
         end -= 1;
+    }
+    if listing && end < content.len() {
+        if let Some(newline) = content[offset..end].rfind('\n') {
+            end = offset + newline + 1;
+        }
     }
     let next_offset = (end < content.len()).then_some(end);
     Ok((content[offset..end].to_owned(), next_offset))
@@ -2382,20 +2544,464 @@ mod tests {
         let mut by_header = script::ok("text/html", b"<html><body>blocked</body></html>".to_vec());
         by_header.status = 403;
         by_header.challenge = true;
+        let mut by_body = script::ok("text/html", interstitial);
+        by_body.status = 403;
+        let mut edge = script::ok(
+            "text/html",
+            "<html><title>Access Denied</title><h1>Access Denied</h1><p>Reference #42.</p></html>",
+        );
+        edge.status = 403;
         let _guard = script::install(vec![
             (
                 "https://blocked.example.com/body",
                 vec![script::ok("text/html", interstitial.as_bytes().to_vec())],
             ),
             ("https://blocked.example.com/header", vec![by_header]),
+            ("https://blocked.example.com/403-body", vec![by_body]),
+            ("https://blocked.example.com/edge", vec![edge]),
         ]);
-        for path in ["body", "header"] {
+        for path in ["body", "header", "403-body"] {
             let source = source_from_url(&format!("https://blocked.example.com/{path}")).unwrap();
             assert!(
                 matches!(fetch(&source).await, Err(WebError::Challenge)),
                 "{path}"
             );
         }
+        let source = source_from_url("https://blocked.example.com/edge").unwrap();
+        assert!(matches!(
+            fetch(&source).await,
+            Err(WebError::ProviderStatus(403))
+        ));
+    }
+
+    #[tokio::test]
+    async fn a_static_newsroom_recovers_the_links_readability_dropped() {
+        let url = "https://publisher.example/news/";
+        let html = include_str!("web/document/fixtures/newsroom.html");
+        let old_projection = document::extract_html_page(html, "News");
+        assert!(old_projection.markdown.contains("Sign in"));
+        assert!(!old_projection.markdown.contains("/news/release-"));
+
+        let _guard = script::install(vec![(url, vec![script::ok("text/html", html)])]);
+        let page = fetch(&source_from_url(url).unwrap())
+            .await
+            .unwrap()
+            .page(0)
+            .unwrap();
+        assert_eq!(page.extraction_method, "html_listing");
+        assert_eq!(page.content.lines().count(), 28);
+        assert!(page.content.contains(
+            "2026-11-01 — [Publisher announcement 1](<https://publisher.example/news/release-1>)"
+        ));
+        assert!(page
+            .content
+            .contains("[Publisher update](<https://publisher.example/news/undated>)"));
+        for ignored in ["Sign in", "#summary", "/news/hidden"] {
+            assert!(!page.content.contains(ignored));
+        }
+        assert!(!page.quality_warnings.contains(&"javascript_required"));
+        assert_eq!(
+            page.alternates,
+            [WebAlternate {
+                kind: "atom",
+                url: "https://publisher.example/feeds/news.atom".into(),
+            }]
+        );
+        assert_eq!(script::requests().len(), 1);
+    }
+
+    #[test]
+    fn structured_news_projections_keep_item_dates_separate_from_page_publication() {
+        let base = Url::parse("https://publisher.example/news/").unwrap();
+        let page = decode_fetched_content(
+            include_bytes!("web/document/fixtures/structured-news.html"),
+            "text/html",
+            "text/html",
+            "News",
+            &base,
+        )
+        .unwrap();
+        assert_eq!(page.extraction_method, "json_ld_listing");
+        assert_eq!(page.content.lines().count(), 3);
+        assert!(page.content.contains("2026-03-12 — [Issuer reports full-year results](<https://publisher.example/news/results>)"));
+        assert!(page
+            .content
+            .contains("[Issuer filing](<https://publisher.example/news/filing>)"));
+        assert!(page
+            .content
+            .contains("[Community announcement](<https://publisher.example/news/community>)"));
+        assert!(!page.content.contains("2026-03-13"));
+        assert!(page.published_at.is_none());
+        assert!(!page.warnings.contains(&"javascript_required"));
+
+        let standalone = decode_fetched_content(
+            br#"{"@type":"NewsArticle","headline":"Direct release","url":"release","datePublished":"2026-04-01"}"#,
+            "application/ld+json", "application/ld+json", "News", &base,
+        ).unwrap();
+        assert_eq!(standalone.extraction_method, "json_ld_listing");
+        assert_eq!(
+            standalone.content,
+            "- 2026-04-01 — [Direct release](<https://publisher.example/news/release>)"
+        );
+    }
+
+    #[test]
+    fn related_release_links_do_not_replace_the_primary_article() {
+        let base = Url::parse("https://publisher.example/news/results").unwrap();
+        let related = (0..7)
+            .map(|index| {
+                format!(r#"<li><a href="/related/{index}">Previous release {index}</a></li>"#)
+            })
+            .collect::<String>();
+        let html = format!(
+            r#"<!doctype html><html><head><title>Annual results</title>
+            <meta property="og:type" content="article">
+            <meta property="article:published_time" content="2025-04-30"></head>
+            <body><main><article><h1>Annual results</h1>
+            <p>Audited profit rose by 22 percent in 2024. The board declared a dividend of
+            54 cents per share. The record date is May 14. This completes our reporting
+            obligations for 2024.</p></article><section class="related"><ul>{related}</ul></section>
+            </main></body></html>"#
+        );
+        let page = decode_fetched_content(
+            html.as_bytes(),
+            "text/html",
+            "text/html",
+            "Publisher",
+            &base,
+        )
+        .unwrap();
+        assert_eq!(page.extraction_method, "readability");
+        assert_eq!(page.published_at.as_deref(), Some("2025-04-30"));
+        assert!(page.content.contains("Audited profit rose by 22 percent"));
+        assert!(page.content.contains("54 cents per share"));
+    }
+
+    fn json_ld_article_with_related_releases(og_type: &str, identity: &str) -> DecodedContent {
+        let base = Url::parse("https://publisher.example/news/results").unwrap();
+        let html = format!(
+            r#"<!doctype html><html><head><title>Annual results</title>{og_type}
+            <script type="application/ld+json">{{"@context":"https://schema.org",
+            "@type":"NewsArticle","headline":"Prior year results","url":"/related/prior-year",
+            "datePublished":"2024-04-30"}}</script>
+            <script type="application/ld+json">{{"@context":"https://schema.org",
+            "@type":"NewsArticle","headline":"Annual results",{identity}
+            "datePublished":"2025-04-30"}}</script>
+            </head><body><main><article><h1>Annual results</h1>
+            <p>Audited profit rose by 22 percent in 2024. The board declared a dividend of
+            54 cents per share. The record date is May 14. Shareholders on the register on
+            that date will receive the cash dividend on June 2. The consolidated financial
+            statements include the results of every wholly owned subsidiary and cover the
+            twelve months ended December 31. Revenue increased in both reporting segments,
+            with most of the growth coming from higher unit sales. The audit committee
+            reviewed the statements and the board approved them before this announcement.
+            This completes our reporting obligations for 2024.</p></article></main>
+            <section class="related"><ul>
+              <li><a href="/related/prior-year">Prior year results</a></li>
+              <li><a href="/related/dividend">Prior dividend announcement</a></li>
+              <li><a href="/related/sales">Prior sales release</a></li>
+            </ul></section></body></html>"#
+        );
+        decode_fetched_content(
+            html.as_bytes(),
+            "text/html",
+            "text/html",
+            "Publisher",
+            &base,
+        )
+        .unwrap()
+    }
+
+    #[test]
+    fn json_ld_article_keeps_its_body_when_readability_drops_related_cards() {
+        let page = json_ld_article_with_related_releases(
+            "",
+            r#""mainEntityOfPage":{"@id":"/news/results"},"#,
+        );
+        assert_eq!(page.extraction_method, "readability");
+        assert_eq!(page.title, "Annual results");
+        assert!(page.content.contains("Audited profit rose by 22 percent"));
+        assert_eq!(page.published_at.as_deref(), Some("2025-04-30"));
+    }
+
+    #[test]
+    fn open_graph_article_with_related_cards_keeps_its_json_ld_publication_date() {
+        let page = json_ld_article_with_related_releases(
+            r#"<meta property="og:type" content="article">"#,
+            "",
+        );
+        assert_eq!(page.extraction_method, "readability");
+        assert_eq!(page.published_at.as_deref(), Some("2025-04-30"));
+    }
+
+    #[test]
+    fn conflicting_body_dates_cannot_date_an_unrecognized_archive() {
+        let base = Url::parse("https://publisher.example/news/archive").unwrap();
+        let html = br#"<!doctype html><html><head><title>Archive</title></head><body><main>
+            <p><time itemprop="datePublished" datetime="2024-01-01">2024-01-01</time></p>
+            <p><time itemprop="datePublished" datetime="2026-05-07">2026-05-07</time></p>
+            <p><a href="/early">Earlier press release</a> | <a href="/new">Latest annual earnings</a></p>
+            </main></body></html>"#;
+        let page =
+            decode_fetched_content(html, "text/html", "text/html", "Publisher", &base).unwrap();
+        assert_eq!(page.extraction_method, "readability");
+        assert!(page.content.contains("Latest annual earnings"));
+        assert!(page.published_at.is_none());
+        assert!(page.suppress_publication);
+    }
+
+    #[test]
+    fn javascript_shell_with_site_header_still_requires_javascript() {
+        let base = Url::parse("https://publisher.example/news/index").unwrap();
+        let html = br#"<!doctype html><html><head><title>Publisher</title>
+            <script src="/bundle.js"></script></head><body>
+            <header><ul><li><a href="/about">About</a></li><li><a href="/help">Contact</a></li></ul></header>
+            <main><div id="app"></div></main><noscript>Please enable JavaScript</noscript>
+            </body></html>"#;
+        let page =
+            decode_fetched_content(html, "text/html", "text/html", "Publisher", &base).unwrap();
+        assert_eq!(page.extraction_method, "readability");
+        assert!(page.warnings.contains(&"javascript_required"));
+    }
+
+    #[test]
+    fn repeated_visible_headline_cards_without_semantic_wrappers_are_static_content() {
+        let base = Url::parse("https://publisher.example/news/index").unwrap();
+        let html = br#"<!doctype html><html><head><title>Publisher</title>
+            <script src="/a.js"></script><script src="/b.js"></script>
+            <script src="/c.js"></script><script src="/d.js"></script></head>
+            <body><div class="news">
+            <div><a href="/story/0"><h2>Release zero</h2></a></div>
+            <div><a href="/story/1"><h2>Release one</h2></a></div>
+            <div><a href="/story/2"><h2>Release two</h2></a></div>
+            </div></body></html>"#;
+        let page =
+            decode_fetched_content(html, "text/html", "text/html", "Publisher", &base).unwrap();
+        assert!(!page.warnings.contains(&"javascript_required"));
+        for headline in ["Release zero", "Release one", "Release two"] {
+            assert!(page.content.contains(headline));
+        }
+    }
+
+    #[test]
+    fn a_self_linked_json_ld_article_cannot_stand_in_for_an_html_shell() {
+        let base = Url::parse("https://publisher.example/news/index").unwrap();
+        let html = br#"<!doctype html><html><head><title>Publisher</title>
+            <script src="/bundle.js"></script>
+            <script type="application/ld+json">{"@context":"https://schema.org",
+            "@type":"NewsArticle","headline":"Annual results","datePublished":"2025-04-30",
+            "url":"index#article"}</script></head>
+            <body><main><div id="app"></div></main><noscript>Please enable JavaScript</noscript>
+            </body></html>"#;
+        let page =
+            decode_fetched_content(html, "text/html", "text/html", "Publisher", &base).unwrap();
+        assert_eq!(page.extraction_method, "readability");
+        assert!(page.warnings.contains(&"javascript_required"));
+        assert!(page.published_at.is_none());
+        assert!(!page
+            .content
+            .contains("](<https://publisher.example/news/index>)"));
+    }
+
+    #[test]
+    fn a_standalone_json_ld_article_preserves_its_body() {
+        let base = Url::parse("https://publisher.example/news/index").unwrap();
+        for url in ["index", "/news/canonical-results"] {
+            let json = serde_json::json!({
+                "@context": "https://schema.org",
+                "@type": "NewsArticle",
+                "headline": "Annual results",
+                "datePublished": "2025-04-30",
+                "url": url,
+                "articleBody": "Audited profit rose by 22 percent in 2024."
+            })
+            .to_string();
+            let page = decode_fetched_content(
+                json.as_bytes(),
+                "application/ld+json",
+                "application/ld+json",
+                "Publisher",
+                &base,
+            )
+            .unwrap();
+            assert_eq!(page.extraction_method, "direct_text");
+            assert_eq!(page.content, json);
+        }
+    }
+
+    #[test]
+    fn advertised_feeds_resolve_relative_to_the_html_document_base() {
+        let base = Url::parse("https://publisher.example/news/index").unwrap();
+        let html = br#"<!doctype html><html><head><title>Publisher</title>
+            <base href="/ir/"><link rel="alternate" type="application/rss+xml" href="releases.xml">
+            </head><body><main><p>Publisher news</p></main></body></html>"#;
+        let page =
+            decode_fetched_content(html, "text/html", "text/html", "Publisher", &base).unwrap();
+        assert_eq!(
+            page.alternates,
+            [WebAlternate {
+                kind: "rss",
+                url: "https://publisher.example/ir/releases.xml".into()
+            }]
+        );
+    }
+
+    #[test]
+    fn rss_and_atom_return_dates_titles_and_normalized_links() {
+        let base = Url::parse("https://publisher.example/feeds/news").unwrap();
+        let rss = decode_fetched_content(
+            include_bytes!("web/document/fixtures/news.rss"),
+            "application/rss+xml; charset=utf-8",
+            "application/rss+xml",
+            "News",
+            &base,
+        )
+        .unwrap();
+        assert_eq!(rss.extraction_method, "rss");
+        assert_eq!(rss.title, "Publisher updates");
+        assert_eq!(
+            rss.content,
+            r"- 2026-03-11T16:30:00+00:00 — [Capital return \[update\]](<https://publisher.example/news/capital-return?type=release&amp;lang=en>)"
+        );
+        assert!(rss.published_at.is_none());
+
+        let atom = decode_fetched_content(
+            include_bytes!("web/document/fixtures/news.atom"),
+            "application/xml",
+            "application/xml",
+            "News",
+            &base,
+        )
+        .unwrap();
+        assert_eq!(atom.extraction_method, "atom");
+        assert_eq!(atom.title, "Publisher & partners");
+        assert_eq!(atom.content.lines().count(), 2);
+        assert!(atom.content.contains("2026-03-12T13:00:00+00:00 — [Quarterly earnings](<https://publisher.example/announcements/quarterly/results>)"));
+        assert!(atom.content.contains("Updated 2026-03-14T13:00:00+00:00 — [Upcoming meeting](<https://publisher.example/news/annual-meeting>)"));
+        assert!(atom.published_at.is_none());
+    }
+
+    #[test]
+    fn rss_items_with_a_description_and_link_survive_without_a_title() {
+        let base = Url::parse("https://publisher.example/feeds/news").unwrap();
+        for titled_item in [
+            "",
+            "<item><title>Annual report</title><link>/releases/report</link></item>",
+        ] {
+            let feed = format!(
+                r#"<rss version="2.0"><channel><title>Company disclosures</title>
+                <link>https://publisher.example</link><description>Disclosures</description>
+                {titled_item}<item><description><![CDATA[<b>Board declares a dividend</b>]]></description>
+                <link>/releases/board</link><pubDate>Wed, 11 Mar 2026 16:30:00 GMT</pubDate>
+                </item></channel></rss>"#
+            );
+            let page = decode_fetched_content(
+                feed.as_bytes(),
+                "application/rss+xml",
+                "application/rss+xml",
+                "Publisher",
+                &base,
+            )
+            .unwrap();
+            assert_eq!(page.extraction_method, "rss");
+            assert_eq!(
+                page.content.lines().count(),
+                if titled_item.is_empty() { 1 } else { 2 }
+            );
+            assert!(page.content.contains(
+                "2026-03-11T16:30:00+00:00 — [Board declares a dividend](<https://publisher.example/releases/board>)"
+            ));
+        }
+    }
+
+    #[test]
+    fn empty_html_empty_feeds_and_sitemaps_have_distinct_results() {
+        let base = Url::parse("https://publisher.example/").unwrap();
+        let decode =
+            |bytes: &[u8], media| decode_fetched_content(bytes, media, media, "Publisher", &base);
+        let shell = decode(
+            include_bytes!("web/document/fixtures/javascript-shell.html"),
+            "text/html",
+        )
+        .unwrap();
+        assert!(shell.warnings.contains(&"javascript_required"));
+        assert!(matches!(
+            decode(b"<html><body></body></html>", "text/html"),
+            Err(WebError::EmptyContent)
+        ));
+
+        let empty = decode(
+            b"<rss><channel><title>Empty updates</title></channel></rss>",
+            "application/rss+xml",
+        )
+        .unwrap();
+        assert_eq!(empty.warnings, ["empty_feed"]);
+        assert_eq!(empty.content, "This feed contains no entries.");
+        assert!(matches!(
+            decode(
+                b"<rss><channel><item></item></channel></rss>",
+                "application/rss+xml"
+            ),
+            Err(WebError::UnreadableFeed)
+        ));
+
+        let sitemap = br#"<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9"><url><loc>https://publisher.example/news/release</loc><lastmod>2026-02-01</lastmod></url></urlset>"#;
+        let page = decode(sitemap, "application/xml").unwrap();
+        assert_eq!(page.extraction_method, "direct_text");
+        assert_eq!(page.content.as_bytes(), sitemap);
+        assert!(page.published_at.is_none());
+    }
+
+    #[tokio::test]
+    async fn listing_paging_only_delivers_complete_bounded_rows_and_exact_external_links() {
+        use crate::custom_connections::taint::{
+            DeliveredLinks, TurnTaint, WebFetchGrant, WebFetchTarget,
+        };
+
+        let url = "https://publisher.example/feed";
+        let mut feed = "<rss><channel><title>Updates</title>".to_owned();
+        for number in 0..600 {
+            feed.push_str(&format!("<item><title>Issuer release {number}</title><link>https://wire.example/news/{number}?kind=release&amp;lang=en</link></item>"));
+        }
+        feed.push_str("</channel></rss>");
+        let _guard = script::install(vec![(url, vec![script::ok("application/rss+xml", feed)])]);
+        let mut source = source_from_url(url).unwrap();
+        // A discovery listing cannot inherit a single date from search metadata.
+        source.published_at = Some("2026-02-01".into());
+        let fetched = fetch(&source).await.unwrap();
+        let page = fetched.page(0).unwrap();
+        assert!(page.published_at.is_none());
+        assert!(page.extraction_truncated);
+        assert!(page.content.len() <= MAX_FETCH_PAGE_BYTES);
+        assert!(page.content.ends_with(">)\n"));
+
+        let taint = TurnTaint::default();
+        taint.mark_untrusted_text();
+        let target = "https://wire.example/news/0?kind=release&lang=en";
+        assert!(matches!(
+            taint.web_fetch_target(target),
+            WebFetchTarget::Refused(_)
+        ));
+        let mut links = DeliveredLinks::default();
+        links.scan(&page.content, None);
+        taint.note_delivered_links(links);
+        assert_eq!(
+            taint.web_fetch_target(target),
+            WebFetchTarget::Allowed(WebFetchGrant::Exact)
+        );
+        for undelivered in [
+            "https://wire.example/news/other",
+            "https://wire.example/news/511?kind=release&lang=en",
+        ] {
+            assert!(matches!(
+                taint.web_fetch_target(undelivered),
+                WebFetchTarget::Refused(_)
+            ));
+        }
+
+        let continuation = fetched.page(page.next_offset.unwrap()).unwrap();
+        assert!(continuation.content.starts_with("- [Issuer release "));
+        assert!(continuation.content.len() <= MAX_FETCH_PAGE_BYTES);
     }
 
     #[test]
@@ -2442,14 +3048,14 @@ mod tests {
         let mut reconstructed = String::new();
         let mut cursor = Some(0);
         while let Some(offset) = cursor {
-            let (page, following) = content_page(&content, offset).unwrap();
+            let (page, following) = content_page(&content, offset, false).unwrap();
             assert!(page.len() <= MAX_FETCH_PAGE_BYTES);
             reconstructed.push_str(&page);
             cursor = following;
         }
         assert_eq!(reconstructed, content);
         assert!(matches!(
-            content_page(&content, 1),
+            content_page(&content, 1, false),
             Err(WebError::InvalidContentOffset)
         ));
     }
@@ -2538,10 +3144,10 @@ mod tests {
     }
 
     #[test]
-    fn quality_warnings_flag_short_js_and_navigation_pages() {
+    fn quality_warnings_flag_short_and_navigation_pages() {
         assert_eq!(
             quality_warnings("Please enable JavaScript to continue.", true),
-            vec!["very_short", "javascript_required"]
+            vec!["very_short"]
         );
         let nav = (0..20)
             .map(|index| format!("[Home {index}](/p{index})"))

@@ -64,7 +64,7 @@ it("shows queued World work on startup and shares the running Source count with 
   const jobs = mapJobs(bridge, ["queued"]);
   render(<App bridge={bridge} />);
   const queued = await mapRow("World · building from 1 source");
-  expect(queued).toHaveAttribute("title", "World · building from 1 source");
+  expect(queued).toHaveAccessibleDescription("Updating World — reading 1 new source");
   expect(queued.querySelector("[data-slot=spinner]")).toHaveClass("thread-running", "animate-spin");
   expect(queued.querySelector("[role=status]")).toBeNull();
   await jobs.change(["running", "queued"]);
@@ -95,17 +95,24 @@ it("keeps World spinner in the collapsed rail and switches to the next Loupist's
   expect((await mapRow("World · building from 1 source")).querySelector("[data-slot=spinner]")).toBeVisible();
 });
 
-it("shows recovery without a Source count and clears it when the host settles", async () => {
+it("keeps a World click in progress when recovery starts and clears the spinner when the host settles", async () => {
+  const user = userEvent.setup();
   const bridge = new MockLoupistBridge({ delay_ms: 0 });
   const jobs = mapJobs(bridge, []);
   render(<App bridge={bridge} />);
-  await mapRow("World");
+  const world = await mapRow("World");
+  await user.pointer({ target: world, keys: "[MouseLeft>]" });
   await jobs.change([], "recovering");
   const recovery = await mapRow("World · building");
-  expect(recovery).toHaveAttribute("title", "World · building");
+  expect(recovery).toBe(world);
+  expect(recovery).toHaveAccessibleDescription("Updating World from recent sources");
   expect(recovery.querySelector("[data-slot=spinner]")).toHaveClass("thread-running");
+  await user.pointer({ keys: "[/MouseLeft]" });
+  expect(await screen.findByRole("region", { name: "World" })).toBeVisible();
   await jobs.change(["disabled", "cancelled_before_start"]);
-  expect((await mapRow("World")).querySelector("[data-slot=spinner]")).toBeNull();
+  const settled = await mapRow("World");
+  expect(settled).toBe(world);
+  expect(settled.querySelector("[data-slot=spinner]")).toBeNull();
 });
 
 const providerMessage = "World is waiting for a model: connect the one chosen for World in Settings.";
@@ -128,7 +135,8 @@ it.each([
   mapJobs(bridge, [...statuses], readiness, note ?? null);
   render(<App bridge={bridge} />);
   const row = await mapRow(label);
-  expect(row).toHaveAttribute("title", label);
+  expect(row).toHaveAccessibleDescription(label);
+  expect(row).not.toHaveAttribute("title");
   expect(row.querySelector("[data-slot=spinner]")).toBeNull();
   expect(row.querySelector("kbd")).toHaveTextContent(tabShortcut(3));
 

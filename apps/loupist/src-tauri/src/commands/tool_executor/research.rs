@@ -463,6 +463,10 @@ mod paging_tests {
         );
         assert_eq!(web_error(crate::web::WebError::NoTextLayer).to_string(),
             "tool execution failed: This document is a scan with no text layer, so it cannot be read. Look for a text version or another source.");
+        assert_eq!(
+            web_error(crate::web::WebError::EmptyContent).to_string(),
+            "tool execution failed: web response contains no extractable text"
+        );
         assert!(
             matches!(web_error(crate::web::WebError::Offline("example.com".into())), BrokerError::Offline(host) if host == "example.com")
         );

@@ -221,6 +221,9 @@ const fn default_memory_proposal_budget() -> u8 {
 pub enum ToolMethod {
     NativeAuthorize,
     NativeDeliveredText,
+    AttentionList,
+    AttentionResolve,
+    AttentionDismiss,
     ScheduleList,
     ScheduleRead,
     ScheduleCreate,
@@ -228,7 +231,6 @@ pub enum ToolMethod {
     LearningHandoff,
     ScheduleHandoff,
     ScheduleQuiet,
-    ScheduleBriefing,
     ScheduleUpdate,
     ScheduleSetStatus,
     ScheduleDelete,
@@ -386,13 +388,21 @@ pub enum BrokerError {
     ConnectionDontSave,
     #[error("request: the tool request is malformed.")]
     Malformed,
+    #[error("That waiting item already changed.")]
+    Conflict,
     #[error("{message}", message = if .field.is_empty() { .expected.clone() } else { format!("{}: {}", .field, .expected) })]
     InvalidArguments { field: String, expected: String },
+    #[error("This research request key already belongs to another hand-off. Use the original arguments to retry or a distinct key for a new session.")]
+    ResearchRequestConflict,
+    #[error("A Bot reply can open at most {limit} distinct research sessions.")]
+    ResearchHandoffLimit { limit: usize },
     #[error("{source}")]
     WithNext {
         source: Box<BrokerError>,
         next: std::borrow::Cow<'static, str>,
     },
+    #[error("{0}")]
+    WithAttentionNext(Box<BrokerError>),
     #[error("{source}")]
     WithReason {
         source: Box<BrokerError>,
@@ -589,12 +599,18 @@ impl BrokerError {
         }
     }
 
+    pub(crate) fn with_attention_next(self) -> Self {
+        Self::WithAttentionNext(Box::new(self))
+    }
+
     pub(crate) fn trace_reason(&self) -> &str {
         match self {
             Self::WithReason { source, reason } => {
                 reason.code().unwrap_or_else(|| source.trace_reason())
             }
-            Self::WithNext { source, .. } => source.trace_reason(),
+            Self::WithNext { source, .. } | Self::WithAttentionNext(source) => {
+                source.trace_reason()
+            }
             Self::ConnectionDontSave => "connection_dont_save",
             Self::ProviderApprovalRequired { .. } => "provider_service_approval",
             Self::CustomApprovalRefused { cause, .. } => cause.reason(),
@@ -746,7 +762,6 @@ struct TransactionCardinality {
     connection_setups: u8,
     questions: u8,
     filings: u8,
-    research_opens: u8,
 }
 
 impl TransactionCardinality {
@@ -802,12 +817,6 @@ impl TransactionCardinality {
                     limit: MAX_CHAT_TURN_FILINGS,
                 });
             }
-            ToolMethod::ResearchOpen if self.research_opens >= 1 => {
-                return Err(BrokerError::BudgetExceeded {
-                    tool: method.tool_name(),
-                    limit: 1,
-                });
-            }
             _ => {}
         }
         match method {
@@ -816,7 +825,6 @@ impl TransactionCardinality {
             ToolMethod::ConnectionSetup => self.connection_setups += 1,
             ToolMethod::AskUser => self.questions += 1,
             ToolMethod::LensFile => self.filings += 1,
-            ToolMethod::ResearchOpen => self.research_opens += 1,
             ToolMethod::NoteSave => self.journals += 1,
             ToolMethod::SourceSave => self.evidence_creations += 1,
             ToolMethod::PrincipleSave => self.proposals += 1,
@@ -827,7 +835,6 @@ impl TransactionCardinality {
 
     fn rollback(&mut self, method: ToolMethod) {
         match method {
-            ToolMethod::ResearchOpen => self.research_opens = self.research_opens.saturating_sub(1),
             ToolMethod::NoteSave => self.journals = self.journals.saturating_sub(1),
             ToolMethod::SourceSave => {
                 self.evidence_creations = self.evidence_creations.saturating_sub(1)
@@ -1645,6 +1652,11 @@ pub(crate) fn error_body(error: &BrokerError) -> Value {
     if let BrokerError::WithReason { source, .. } = error {
         return error_body(source);
     }
+    if let BrokerError::WithAttentionNext(source) = error {
+        let mut body = error_body(source);
+        body["next"] = json!("Leave the item waiting on its card and tell the user, in their language and without naming a button, that they can turn it on from the card or ask again in a clean message.");
+        return body;
+    }
     fn sentence(message: &str) -> String {
         let message = message.trim_end();
         if message.ends_with('.') {
@@ -1716,13 +1728,18 @@ pub(crate) fn error_body(error: &BrokerError) -> Value {
             crate::custom_connections::taint::OUTSIDE_WORKSPACE_REFUSAL,
             false,
         ),
-        BrokerError::WithNext { .. } | BrokerError::WithReason { .. } => unreachable!("handled above"),
+        BrokerError::WithNext { .. } | BrokerError::WithReason { .. } | BrokerError::WithAttentionNext(_) => unreachable!("handled above"),
         BrokerError::MethodDenied | BrokerError::MemoryDisabled | BrokerError::ProposalDisabled | BrokerError::ConnectionDontSave => ("", false),
         BrokerError::Malformed => (
             "Correct the request fields before calling again.",
             false,
         ),
-        BrokerError::InvalidArguments { .. } | BrokerError::SecContactRequired(_) | BrokerError::EmptyResult => ("", false),
+        BrokerError::InvalidArguments { .. }
+        | BrokerError::Conflict
+        | BrokerError::ResearchRequestConflict
+        | BrokerError::ResearchHandoffLimit { .. }
+        | BrokerError::SecContactRequired(_)
+        | BrokerError::EmptyResult => ("", false),
         BrokerError::ResultTooLarge { .. } => (RESULT_TOO_LARGE_NEXT, false),
         BrokerError::ProviderFailure { kind, next, .. } => {
             (next.as_ref(), *kind == ProviderFailureKind::Preparing)
@@ -1822,8 +1839,17 @@ fn error_code(error: &BrokerError) -> &'static str {
             as_of_code(expected).unwrap_or("malformed_request")
         }
         BrokerError::Malformed => "malformed_request",
-        BrokerError::WithNext { source, .. } | BrokerError::WithReason { source, .. } => {
-            error_code(source)
+        BrokerError::Conflict => "conflict",
+        BrokerError::ResearchRequestConflict => "research_request_conflict",
+        BrokerError::ResearchHandoffLimit { .. } => "research_handoff_limit",
+        BrokerError::WithNext { source, .. }
+        | BrokerError::WithReason { source, .. }
+        | BrokerError::WithAttentionNext(source) => error_code(source),
+        BrokerError::Execution(message) if message == "world_revision_expired" => {
+            "world_revision_expired"
+        }
+        BrokerError::Execution(message) if message == "memory_revision_expired" => {
+            "memory_revision_expired"
         }
         BrokerError::Execution(message) => as_of_code(message).unwrap_or("execution_failed"),
         BrokerError::PythonWorkerBusy => "execution_failed",

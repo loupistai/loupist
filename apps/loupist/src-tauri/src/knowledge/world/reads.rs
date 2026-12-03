@@ -9,7 +9,7 @@
 
 use std::collections::BTreeMap;
 
-use rusqlite::{params, OptionalExtension, Transaction};
+use rusqlite::{params, Connection, OptionalExtension};
 
 use super::super::canonical::from_json;
 use super::super::error::KnowledgeResult;
@@ -34,7 +34,7 @@ pub(crate) enum Reader {
 /// Whether `reader` of `revision_id` of the World `record_id` may read the
 /// tables: the revision is the head and the tables are stamped at it.
 pub(crate) fn mirrors(
-    tx: &Transaction<'_>,
+    tx: &Connection,
     reader: Reader,
     record_id: &str,
     revision_id: &str,
@@ -45,7 +45,7 @@ pub(crate) fn mirrors(
 }
 
 pub(crate) fn stamped_head(
-    tx: &Transaction<'_>,
+    tx: &Connection,
     record_id: &str,
     revision_id: &str,
 ) -> KnowledgeResult<bool> {
@@ -69,7 +69,7 @@ pub(crate) fn stamped_head(
 /// The head World of `loupist_id` when the tables mirror it: its record and
 /// head revision.
 pub(crate) fn mirrored_head(
-    tx: &Transaction<'_>,
+    tx: &Connection,
     reader: Reader,
     loupist_id: &str,
 ) -> KnowledgeResult<Option<(String, String)>> {
@@ -92,7 +92,7 @@ pub(crate) fn mirrored_head(
 }
 
 fn bodies<T: serde::de::DeserializeOwned>(
-    tx: &Transaction<'_>,
+    tx: &Connection,
     sql: &str,
     params: impl rusqlite::Params,
 ) -> KnowledgeResult<Vec<T>> {
@@ -106,16 +106,18 @@ fn bodies<T: serde::de::DeserializeOwned>(
 }
 
 /// Every node of the World, in id order.
-pub(crate) fn nodes(tx: &Transaction<'_>, record_id: &str) -> KnowledgeResult<Vec<GraphNode>> {
-    bodies(
+pub(crate) fn nodes(tx: &Connection, record_id: &str) -> KnowledgeResult<Vec<GraphNode>> {
+    let mut nodes = bodies(
         tx,
         "SELECT body_json FROM knowledge_world_nodes WHERE world_record_id = ?1 ORDER BY node_id",
         [record_id],
-    )
+    )?;
+    crate::knowledge::world_entity_corrections::authenticate_world(tx, record_id, &mut nodes)?;
+    Ok(nodes)
 }
 
 /// Every claim of the World, in id order.
-pub(crate) fn claims(tx: &Transaction<'_>, record_id: &str) -> KnowledgeResult<Vec<GraphClaim>> {
+pub(crate) fn claims(tx: &Connection, record_id: &str) -> KnowledgeResult<Vec<GraphClaim>> {
     bodies(
         tx,
         "SELECT body_json FROM knowledge_world_claims WHERE world_record_id = ?1 ORDER BY claim_id",
@@ -125,7 +127,7 @@ pub(crate) fn claims(tx: &Transaction<'_>, record_id: &str) -> KnowledgeResult<V
 
 /// The claims among `ids` that the World holds, by id.
 pub(crate) fn claims_by_id<'a>(
-    tx: &Transaction<'_>,
+    tx: &Connection,
     record_id: &str,
     ids: impl IntoIterator<Item = &'a str>,
 ) -> KnowledgeResult<BTreeMap<String, GraphClaim>> {
@@ -148,7 +150,7 @@ pub(crate) fn claims_by_id<'a>(
 
 /// The nodes among `ids` that the World holds, by id.
 pub(crate) fn nodes_by_id<'a>(
-    tx: &Transaction<'_>,
+    tx: &Connection,
     record_id: &str,
     ids: impl IntoIterator<Item = &'a str>,
 ) -> KnowledgeResult<BTreeMap<String, GraphNode>> {
@@ -183,7 +185,7 @@ pub(crate) const CLAIMS_TOUCHING_SQL: &str = "SELECT claim.body_json
 
 /// The claims with an endpoint at `node_id`, in id order.
 pub(crate) fn claims_touching(
-    tx: &Transaction<'_>,
+    tx: &Connection,
     record_id: &str,
     node_id: &str,
 ) -> KnowledgeResult<Vec<GraphClaim>> {
@@ -191,7 +193,7 @@ pub(crate) fn claims_touching(
 }
 
 /// How many nodes and claims the World holds.
-pub(crate) fn counts(tx: &Transaction<'_>, record_id: &str) -> KnowledgeResult<(usize, usize)> {
+pub(crate) fn counts(tx: &Connection, record_id: &str) -> KnowledgeResult<(usize, usize)> {
     let count = |table: &str| -> KnowledgeResult<usize> {
         let count: i64 = tx.query_row(
             &format!("SELECT COUNT(*) FROM {table} WHERE world_record_id = ?1"),

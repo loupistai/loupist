@@ -27,38 +27,23 @@ describe("rail data", () => {
     tool_refusals: [{ connection_id: "c1", connection_name: "Morrow", tool_name: "read_filings", reason: "needs_approval" }],
   } as unknown as ChatMessage;
 
-  it.each([true, false])("keeps saved activity and gates pending approvals (custom connections available: %s)", customConnections => {
+  it("keeps saved activity and learned items scoped to the chat", () => {
     const data = railData({
-      messages: [question, answer], customConnections, chatId: "chat", language: "ko", workspacePath: "/w",
+      messages: [question, answer], chatId: "chat", language: "ko", workspacePath: "/w",
       map, events: [event("entity_added", "morrow", 1), event("entity_added", "hanul", 2), event("claim_added", "edge-1", 3), event("lens_created", "lens-1", 4), event("entity_added", "bluehaven", 5, "other")],
     });
     expect(data.files.map((file) => [file.filename, file.kind, file.fromLoupist])).toEqual([["deck.png", "image", false], ["holdings.csv", "file", false], ["memo.md", "file", true]]);
     expect(data.using.map((item) => [item.kind, item.label])).toEqual([["principle", "Check cash flow"], ["method", "Separate durable margins"], ["connection", "Morrow research tools"]]);
     // Another chat's growth does not count here; names show their local form.
     expect(data.learned).toMatchObject({ names: 2, methods: 1, chips: [{ id: "hanul", label: "한울정밀" }, { id: "morrow", label: "morrow" }] });
-    expect(data.needs).toHaveLength(customConnections ? 1 : 0);
-    expect(data.hasCards).toBe(true);
-  });
-
-  it("counts only the waiting questions of the latest answer as needing the user", () => {
-    const ask = (state: "waiting" | "answered") => ({ requestId: `q-${state}`, question: "Which period?", options: [{ label: "A" }, { label: "B" }], state, requestedAtMs: 1 });
-    const asking = { ...answer, tool_refusals: [], progress: { ...answer.progress, questions: [ask("waiting"), ask("answered")] } } as ChatMessage;
-    const data = railData({ messages: [question, asking], chatId: "chat", language: "en", map, events: [] });
-    expect(data.questions.map((item) => item.requestId)).toEqual(["q-waiting"]);
-    expect(data.hasCards).toBe(true);
-    const settled = railData({ messages: [question, { ...asking, progress: { ...asking.progress, questions: [ask("answered")] } } as ChatMessage], chatId: "chat", language: "en", map, events: [] });
-    expect(settled.questions).toEqual([]);
   });
 
   it("has no cards for a chat with nothing attached, used or learned", () => {
     const data = railData({ messages: [{ ...question, attachments: [] }], chatId: "chat", language: "en", map, events: [] });
-    expect(data).toMatchObject({ files: [], using: [], learned: null, needs: [], hasCards: false });
+    expect(data).toMatchObject({ files: [], using: [], learned: null });
   });
 
-  it("drops an approval once a newer answer no longer asks for it", () => {
-    const later = { ...answer, id: "later", tool_refusals: [] } as ChatMessage;
-    expect(railData({ messages: [question, answer, later], customConnections: true, chatId: "chat", language: "en" }).needs).toEqual([]);
-  });
+
 });
 
 describe("activity turn", () => {

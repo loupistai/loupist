@@ -8,10 +8,13 @@
 mod bridge;
 pub(crate) mod hints;
 mod index;
-pub(in crate::knowledge) use index::discard_text_index;
+#[cfg(test)]
+pub(in crate::knowledge) use index::ensure as ensure_index_fixture;
+pub(in crate::knowledge) use index::{discard_text_index, purge as purge_index};
 mod job;
 pub(super) mod ontology;
 mod pipeline;
+pub(in crate::knowledge) use pipeline::MappedEpisode;
 mod projection;
 mod prompts;
 mod pyjson;
@@ -21,31 +24,47 @@ mod text;
 
 use std::path::Path;
 
+use rusqlite::OptionalExtension;
 use serde_json::{json, Value};
 
 use super::error::KnowledgeResult;
 use super::model::WorldSnapshotBody;
-use super::KnowledgeStore;
+use super::world_store::{self, Tier};
+use super::{KnowledgeError, KnowledgeStore};
 
 #[cfg(test)]
 pub(crate) use job::drive_job;
+#[cfg(any(test, feature = "eval-harness"))]
+pub(crate) use job::drive_job_with_account;
 #[cfg(test)]
 pub(crate) use job::drive_job_with_slots;
-pub(crate) use job::{drive_job_with_account, ResolutionSlot};
+pub(in crate::knowledge) use job::{
+    current_followed, map_inputs, map_inputs_with_scope, world_is_full,
+};
+pub(crate) use job::{drive_preclaimed, ModelCharge, ResolutionSlot};
 #[cfg(feature = "eval-harness")]
 pub(crate) use prompts::eval_override::world_prompts_sha256;
 pub(crate) use text::casefold;
 
 const QUERY_LIMIT: usize = 25;
 
-/// The canonical typed payload for a retained World revision. Callers establish
+/// The canonical body of the requested World head. Callers establish
 /// record/revision authority before reaching this internal loader.
 pub(super) fn load_body(
     tx: &rusqlite::Transaction<'_>,
     revision_id: &str,
+    tier: Tier,
 ) -> KnowledgeResult<WorldSnapshotBody> {
-    let stored = super::revision::load_revision(tx, revision_id)?;
-    Ok(serde_json::from_str(&stored.payload_json)?)
+    super::model::validate_knowledge_id(revision_id, "rev")?;
+    let world = tx
+        .query_row(
+            "SELECT record_id FROM knowledge_record_heads WHERE revision_id = ?1",
+            [revision_id],
+            |row| row.get::<_, String>(0),
+        )
+        .optional()?
+        .ok_or(KnowledgeError::NotFound)?;
+    Ok(world_store::load_body(tx, &world, tier)?.1)
 }
 
 /// Hybrid World search over the derived index for one sealed revision.
@@ -59,7 +78,14 @@ pub(crate) fn query_world(
     search_text: &str,
     assets: &Path,
 ) -> KnowledgeResult<Option<Value>> {
-    if !job::ensure_index(store, loupist_id, world_record_id, revision_id, assets)? {
+    if !job::ensure_index(
+        store,
+        loupist_id,
+        world_record_id,
+        revision_id,
+        assets,
+        false,
+    )? {
         return Ok(None);
     }
     let query = search_text.replace('\n', " ");
@@ -68,14 +94,17 @@ pub(crate) fn query_world(
         .unwrap_or_default();
     let model = index::model_stamp(assets)?;
     store.read(|read| {
-        match index::stamp(read.tx, loupist_id, world_record_id)? {
-            Some((stamped, stored)) if stamped == revision_id && stored == model => {}
-            _ => return Ok(None),
+        if !index::current(read.tx, loupist_id, world_record_id, revision_id, &model)? {
+            return Ok(None);
         }
-        let body = load_body(read.tx, revision_id)?;
+        let mut body = load_body(read.tx, revision_id, Tier::All)?;
+        super::world_corrections::authenticate(read.tx, loupist_id, &mut body.claims)?;
         let mut nodes = Vec::with_capacity(body.nodes.len());
         for node in &body.nodes {
-            nodes.push(super::graph_projection::worker_node(node)?);
+            let mut hit = super::graph_projection::worker_node(node)?;
+            hit["aliases"] =
+                serde_json::json!(super::identity::spellings(node).skip(1).collect::<Vec<_>>());
+            nodes.push(hit);
         }
         let mut claims = Vec::with_capacity(body.claims.len());
         for claim in &body.claims {
@@ -85,7 +114,7 @@ pub(crate) fn query_world(
             Vec::new()
         } else {
             let vectors = index::load_vectors(read.tx, loupist_id, world_record_id)?;
-            let (edge_hits, node_hits) = index::hybrid_hits(
+            let Ok((edge_hits, node_hits)) = index::hybrid_hits(
                 read.tx,
                 loupist_id,
                 world_record_id,
@@ -93,7 +122,9 @@ pub(crate) fn query_world(
                 &vector,
                 &vectors,
                 QUERY_LIMIT,
-            );
+            ) else {
+                return Ok(None);
+            };
             search::rank_hybrid_claims(&edge_hits, &node_hits, &claims, QUERY_LIMIT)
         };
         let view = search::page_claims(

@@ -25,40 +25,70 @@ fn draft(status: TaskStatus) -> TaskDraft {
 }
 
 #[test]
-fn wave0b_handoff_query_checks_identifiers_and_owner_even_for_an_empty_list() {
+fn attention_contract_handoff_query_accepts_both_wire_prefixes_and_preserves_owner() {
+    use crate::scheduled_tasks::{
+        questions,
+        types::{HandoffOutcome, QuestionReceipt},
+    };
     use tauri::Manager;
     let root = tempfile::tempdir().unwrap();
-    let state = AppState::for_persistent_test(root.path().join("profile"));
-    seed_profile(
-        &state.store,
-        &profile("loupist-a", &root.path().join("workspace"), 1),
-    );
+    let state = AppState::for_persistent_test(root.path().join("app"));
+    let ids = [
+        "bot-learning-11111111111111111111111111111111",
+        "bot-handoff-22222222222222222222222222222222",
+    ];
+    for owner in ["first-owner", "other-owner"] {
+        seed_profile(&state.store, &profile(owner, &root.path().join(owner), 1));
+    }
+    for id in ids {
+        questions::enqueue(
+            &state,
+            "first-owner",
+            questions::BotQuestion {
+                receipt: QuestionReceipt {
+                    task_id: id.into(),
+                    title: "Review".into(),
+                    question: "How often?".into(),
+                    question_kind: None,
+                    resolution: None,
+                },
+                prompt: "Set a weekly review".into(),
+                learning_question: None,
+                model_profile_id: "fixture".into(),
+                thinking_level: "medium".into(),
+                run_options: Default::default(),
+                use_memory: false,
+                update_memory: false,
+                created_at_ms: crate::commands::now_ms(),
+            },
+        )
+        .unwrap();
+    }
     let app = tauri::test::mock_builder()
         .build(tauri::test::mock_context(tauri::test::noop_assets()))
         .unwrap();
     app.manage(state);
-    let query = |owner: &str, ids: &[&str]| {
-        scheduled_handoff_resolutions(
-            HandoffResolutionsRequest {
-                loupist_id: owner.into(),
-                handoff_ids: ids.iter().map(|id| (*id).into()).collect(),
-            },
-            app.state(),
-        )
-    };
-    assert!(query("loupist-a", &[]).unwrap().is_empty());
-    assert_eq!(query("missing-owner", &[]).unwrap_err().code, "not_found");
-    assert_eq!(
-        query("loupist-a", &["bot-learning-invalid/id"])
-            .unwrap_err()
-            .code,
-        "invalid_request"
-    );
-    let unknown = query("loupist-a", &["bot-learning-unknown"]).unwrap();
-    assert_eq!(
-        unknown[0].outcome,
-        crate::scheduled_tasks::types::HandoffOutcome::Unknown
-    );
+    let snapshot =
+        tauri::async_runtime::block_on(crate::commands::attention::attention_list(app.state()))
+            .unwrap();
+    assert!(snapshot.handoffs["other-owner"].is_empty());
+    for id in ids {
+        let row = snapshot.handoffs["first-owner"]
+            .iter()
+            .find(|r| r.handoff_id == id)
+            .unwrap();
+        assert_eq!(row.outcome, HandoffOutcome::Pending);
+        assert_eq!(row.post_id, id);
+        assert_eq!(
+            snapshot
+                .items
+                .iter()
+                .find(|r| r.record_id == id)
+                .unwrap()
+                .title,
+            "How often?"
+        );
+    }
 }
 
 #[test]
@@ -469,7 +499,7 @@ fn learning_fixture(root: &tempfile::TempDir, folder: bool) -> (AppState, String
             "keeps": {"sources": true, "lens": true, "asset_reads": true}
           },
           "report": "when_new",
-          "delivery": {"to": "briefing"}
+          "delivery": {"to": "bot"}
         }"#,
     )
     .unwrap();

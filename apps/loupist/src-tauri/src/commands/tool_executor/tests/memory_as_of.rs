@@ -189,14 +189,26 @@ async fn a_cutoff_leaves_out_later_sources_and_world_facts_and_counts_them() {
         )
         .await
         .unwrap();
-    let records: Vec<_> = found["hits"]
-        .as_array()
-        .unwrap()
+    let hits = found["hits"].as_array().unwrap();
+    let early_hit = hits
         .iter()
-        .filter_map(|hit| hit["recordId"].as_str())
-        .collect();
-    assert!(records.contains(&early.0.as_str()), "{found}");
-    assert!(!records.contains(&later.0.as_str()), "{found}");
+        .find(|hit| hit["recordId"] == early.0)
+        .unwrap_or_else(|| panic!("missing early filing: {found}"));
+    assert!(
+        !hits.iter().any(|hit| hit["recordId"] == later.0),
+        "{found}"
+    );
+    // A revision discovered on another Source has no authority on this one,
+    // even when its requested span would fall after the cutoff.
+    let wrong_record = executor
+        .execute(
+            &cutoff,
+            ToolMethod::WorldRead,
+            json!({"scope":"source", "recordId":later.0, "revisionId":early_hit["revisionId"], "spanId":later.2}),
+        )
+        .await
+        .unwrap_err();
+    assert_eq!(wrong_record.trace_reason(), "not_found");
     // An exact read of the later filing is refused, not delivered.
     let refused = executor
         .execute(
@@ -1242,4 +1254,85 @@ async fn a_search_counts_only_later_messages_it_would_have_shown() {
     assert_eq!(ids, ["early-a"]);
     // One later answer matched; the unrelated later chat is not counted.
     assert_eq!(capture.as_of_left_out.lock().unwrap().counts().notes, 1);
+}
+
+#[tokio::test]
+async fn dated_exact_tool_read_survives_a_seal_with_its_original_view_lineage_and_revision() {
+    let temp = tempfile::tempdir().unwrap();
+    let state = seeded_state(&temp);
+    let (world, first, early, late) = later_world(&state);
+    let executor = executor_for(&state, Arc::new(ToolCapture::default()));
+    let policy = as_of("2026-04-01");
+    let args = json!({"scope":"world","recordId":world,"revisionId":first,"centerClaimId":"claim-guidance","history":true});
+    let serial = executor
+        .execute(&policy, ToolMethod::WorldRead, args.clone())
+        .await
+        .unwrap();
+    let next = knowledge(&state)
+        .transact(|w| {
+            let revision = w.get_revision("loupist-a", &first)?;
+            let mut body: crate::knowledge::WorldSnapshotBody =
+                serde_json::from_value(revision.payload)?;
+            body.claims
+                .iter_mut()
+                .find(|c| c.id == "claim-guidance")
+                .unwrap()
+                .proposition = "Second edition guidance".into();
+            w.seal_world(SealWorld {
+                loupist_id: "loupist-a".into(),
+                record_id: world.clone(),
+                expected_revision_id: Some(first.clone()),
+                at_ms: revision.created_at_ms,
+                nodes: body.nodes,
+                claims: body.claims,
+                annotations: body.annotations,
+                dependencies: revision.dependencies,
+            })
+        })
+        .unwrap();
+    let retained = executor
+        .execute(&policy, ToolMethod::WorldRead, args)
+        .await
+        .unwrap();
+    let inner = |value: &Value| {
+        let text = value["text"].as_str().unwrap();
+        serde_json::from_str::<Value>(
+            crate::custom_connections::taint::delimited_body(text).unwrap_or(text),
+        )
+        .unwrap()
+    };
+    assert_eq!(inner(&retained), inner(&serial));
+    assert_eq!(retained["lineage"], serial["lineage"]);
+    assert_eq!(retained["stale_since"], next.revision_id);
+    let view = inner(&retained);
+    assert_eq!(view["revisionId"], first);
+    assert!(view.to_string().contains(&early));
+    assert!(!view.to_string().contains(&late));
+    assert!(!view.to_string().contains("Second edition"));
+    for delivered in [&serial, &retained] {
+        let read_ref = delivered["readRef"].as_str().unwrap();
+        let memories = executor.capture.memories.lock().await;
+        let receipt = &memories[read_ref];
+        assert_eq!(receipt.revision_id, first);
+        assert_eq!(receipt.as_of.as_deref(), Some("2026-04-01"));
+        assert!(!receipt.excerpt.contains(&late));
+        drop(memories);
+        let staged = executor.capture.staged_reads.lock().await;
+        let exact = staged
+            .iter()
+            .find(|read| read.read_ref == read_ref)
+            .unwrap();
+        assert_eq!(exact.revision_id, first);
+        let AckedPayload::World {
+            view_json,
+            view_digest,
+            ..
+        } = &exact.payload
+        else {
+            panic!("expected World receipt")
+        };
+        assert_eq!(serde_json::from_str::<Value>(view_json).unwrap(), view);
+        assert_eq!(*view_digest, crate::util::sha256(view_json.as_bytes()));
+        assert!(!view_json.contains(&late));
+    }
 }

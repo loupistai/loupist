@@ -73,12 +73,26 @@ impl SqliteStore {
         let tx = db.transaction().map_err(error)?;
         let previous:Option<(String,u32,String,String)>=tx.query_row("SELECT id,revision,digest,metadata_json FROM datasets WHERE loupist_id=?1 AND request_key=?2 ORDER BY revision DESC LIMIT 1",params![loupist,request_key],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?))).optional().map_err(error)?;
         let (dataset_id, revision) = if let Some((id, rev, old, old_metadata)) = previous {
-            if old == digest
-                && (metadata.get("origin").and_then(Value::as_str) != Some("local_file")
-                    || old_metadata == metadata_json)
-            {
-                // Identical bytes keep their revision; a fresh fetch still
-                // records when those bytes were last confirmed.
+            // Admission, cutoff and receipts read by (id, revision). A byte
+            // digest alone cannot distinguish different provenance or grants.
+            // Only a provider's confirmation time can change on the same ref.
+            let same_revision = old == digest
+                && (metadata_json == old_metadata || {
+                    let mut previous: Value = serde_json::from_str(&old_metadata).map_err(error)?;
+                    let mut current = metadata.clone();
+                    if current.get("origin").and_then(Value::as_str) == Some("local_file") {
+                        false
+                    } else {
+                        if let (Some(previous), Some(current)) =
+                            (previous.as_object_mut(), current.as_object_mut())
+                        {
+                            previous.remove("fetched_at");
+                            current.remove("fetched_at");
+                        }
+                        previous == current
+                    }
+                });
+            if same_revision {
                 if old_metadata != metadata_json {
                     tx.execute(
                         "UPDATE datasets SET metadata_json=?3 WHERE loupist_id=?1 AND id=?2",

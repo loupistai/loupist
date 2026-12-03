@@ -36,8 +36,9 @@ export const TOOL_KINDS: ReadonlyMap<string, OwnKind> = new Map([
     "thesis_update", "bot_memory", "script_save"),
   ...kinds("made", "write", "edit", "artifact_publish", "chart_publish", "grid_publish", "dataset_export"),
   ...kinds("setup", "capability_load", "connection_setup", "interface_labels"),
-  ...kinds("other", "ask_user", "bot_offer", "ask_later", "research_open", "schedule_quiet", "schedule_create", "schedule_handoff", "schedule_briefing", "schedule_update",
-    "schedule_set_status", "schedule_delete", "schedule_run_now", "schedule_stop", "trigger_save", "learning_handoff", "learning_program_save"),
+  ...kinds("other", "ask_user", "bot_offer", "ask_later", "research_open", "schedule_quiet", "schedule_create", "schedule_handoff", "schedule_update",
+    "schedule_set_status", "schedule_delete", "schedule_run_now", "schedule_stop", "trigger_save", "learning_handoff", "learning_program_save",
+    "attention_list", "attention_resolve", "attention_dismiss"),
 ]);
 
 const toolBase = (tool: string | undefined) => tool?.split("__").at(-1);

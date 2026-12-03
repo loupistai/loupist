@@ -4,6 +4,7 @@
 //! the host registers the delivered result. Empty text-layer PDFs fail closed
 //! so the agent cannot treat a scan as an empty document.
 
+pub(super) mod listing;
 mod tables;
 
 use std::io::Cursor;

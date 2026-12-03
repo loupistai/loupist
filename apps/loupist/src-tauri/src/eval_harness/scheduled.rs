@@ -6,7 +6,7 @@ use crate::{
     domain::{ChatMessageStatus, ChatRole},
     scheduled_tasks::types::{
         LearningDepth, LearningKeeps, LearningProgram, LearningScope, ReportPolicy, RunStatus,
-        Schedule, TaskDefinition, TaskDelivery, TaskDraft, TaskKind, TaskStatus, TaskTarget,
+        Schedule, Task, TaskDefinition, TaskDelivery, TaskDraft, TaskKind, TaskStatus, TaskTarget,
         TaskWatch,
     },
 };
@@ -46,16 +46,18 @@ struct PreviousRunSeed {
 /// A task the fixture seeds or a turn saves is dated at the scenario clock, as
 /// scripted publications are, so a first occurrence's `previous_run` (the
 /// task's creation) is ordered with them rather than at the host's real time.
-pub(super) fn date_at_clock(
-    state: &AppState,
-    mut task: crate::scheduled_tasks::types::Task,
-) -> Result<crate::scheduled_tasks::types::Task> {
+pub(super) fn date_at_clock(state: &AppState, task: &Task) -> Result<()> {
     let Some(clock) = super::clock::local_now() else {
-        return Ok(task);
+        return Ok(());
     };
-    let revision = task.revision;
-    task.created_at_ms = clock.timestamp_millis();
-    Ok(state.store.scheduled_task_write(task, revision, now_ms())?)
+    state.store.scheduled_task_date_for_eval(
+        &task.loupist_id,
+        &task.id,
+        task.revision,
+        clock.timestamp_millis(),
+        now_ms(),
+    )?;
+    Ok(())
 }
 
 /// The saved task of a seeded program.
@@ -163,7 +165,7 @@ pub(super) fn seed_programs(
         if task.kind != TaskKind::Learning || task.awaiting_confirmation {
             return Err(format!("program {} was not saved turned on", program.id).into());
         }
-        let task = date_at_clock(state, task)?;
+        date_at_clock(state, &task)?;
         if let Some(previous) = &program.previous_run {
             let started = chrono::DateTime::parse_from_rfc3339(&previous.clock)
                 .map_err(|_| "a previous_run clock is RFC 3339")?
@@ -274,7 +276,6 @@ pub(super) async fn seed_checks(
             }
         }
         let context = crate::commands::ScheduleContext {
-            research_model: None,
             model_profile_id: model.into(),
             thinking_level: thinking.into(),
             run_options: model_run_options(state, model)?,
@@ -314,7 +315,7 @@ pub(super) async fn seed_checks(
                 test.unwrap_or_default()
             )
         })?;
-        date_at_clock(state, approved)?;
+        date_at_clock(state, &approved)?;
     }
     Ok(())
 }
@@ -416,8 +417,7 @@ pub(super) fn validate(scenario: &Scenario, session: &Session, turn: &Turn) -> R
     } else if fixture.task.is_some() || fixture.dry_run {
         return Err("only a check occurrence names a task or a dry run".into());
     }
-    if turn.briefing
-        || turn.as_of.is_some()
+    if turn.as_of.is_some()
         || !turn.attachments.is_empty()
         || scenario.sessions.len() != 1
         || (!fixture.run_existing
@@ -633,7 +633,10 @@ pub(super) async fn run(
             );
         }
         let (kind, prompt) = match fixture.kind {
-            Kind::Briefing => (TaskKind::Briefing, crate::briefings::PROMPT),
+            Kind::Briefing => (
+                TaskKind::Briefing,
+                include_str!("../../../evals/agent/fixtures/legacy-briefing-prompt.txt"),
+            ),
             Kind::Custom => (TaskKind::Custom, turn.user.as_str()),
             Kind::Learning | Kind::Check => {
                 return Err("an occurrence runs its saved program or check".into())
@@ -912,16 +915,13 @@ pub(super) async fn run(
                 return Err("expected one user and assistant pair in the scheduled Chat".into());
             };
             if fixture.kind == Kind::Briefing {
-                let context = user
-                    .content
-                    .strip_prefix(&task.prompt)
-                    .and_then(|suffix| suffix.strip_prefix('\n'))
-                    .ok_or("scheduled briefing does not contain its host template")?;
-                let data: Value = serde_json::from_str(context)?;
-                if data["appLanguage"] != record["resolved_appearance"] {
-                    return Err(
-                        "scheduled briefing appLanguage differs from resolved appearance".into(),
-                    );
+                let language = record["resolved_appearance"]
+                    .as_str()
+                    .ok_or("scheduled appearance language is missing")?;
+                if !user.content.ends_with(&format!("Answer in {language}."))
+                    || run.briefing_context.is_some()
+                {
+                    return Err("legacy briefing did not use the standalone summary prompt".into());
                 }
             }
             if user.role != ChatRole::User

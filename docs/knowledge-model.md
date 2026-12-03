@@ -10,6 +10,8 @@ storage locations are in [Architecture](architecture.md).
 - [Working files and retained knowledge](knowledge/sources-notes.md#working-files-and-retained-knowledge)
 - [Sources and exact references](knowledge/sources-notes.md#sources-and-exact-references)
 - [Worlds and graph processing](knowledge/worlds.md#worlds-and-graph-processing)
+- [World tables and readers](knowledge/worlds.md#world-tables)
+- [World restore and Source reread](knowledge/worlds.md#world-restore-and-source-reread)
 - [World search](knowledge/world-search.md)
 - [What you follow](knowledge/follow.md#what-you-follow)
 - [Memory permissions and retrieval](knowledge/memory.md#memory-permissions-and-retrieval)

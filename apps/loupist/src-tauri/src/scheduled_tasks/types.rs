@@ -28,8 +28,17 @@ pub enum DeliveryTarget {
     #[default]
     Bot,
     None,
-    /// Held for the next briefing. The run is not posted in Bot.
+    /// Legacy destination retained for saved tasks and run snapshots.
     Briefing,
+}
+
+impl DeliveryTarget {
+    pub(crate) fn effective(self) -> Self {
+        match self {
+            Self::Briefing => Self::Bot,
+            other => other,
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
@@ -72,6 +81,7 @@ pub enum WatchPreset {
     WeekInReview,
     FactChanges,
     AssetDaily,
+    MorningSummary,
 }
 
 /// A bundled learning preset, by the name of its file in `agent/learning-presets/`.
@@ -138,7 +148,7 @@ impl WatchPreset {
     }
 }
 
-/// Which built-in briefing a task is. Missing on a briefing written before
+/// Which edition a legacy briefing used. Missing on a briefing written before
 /// editions means the morning one.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
 #[cfg_attr(test, derive(ts_rs::TS))]
@@ -147,23 +157,6 @@ pub enum BriefingEdition {
     #[default]
     Morning,
     Evening,
-}
-
-impl BriefingEdition {
-    pub(crate) fn task_id(self, loupist_id: &str) -> String {
-        match self {
-            Self::Morning => format!("briefing-{loupist_id}"),
-            Self::Evening => format!("briefing-evening-{loupist_id}"),
-        }
-    }
-
-    pub(crate) fn stored_title(self) -> &'static str {
-        match self {
-            // The renderer localizes this exact host title.
-            Self::Morning => "Briefings",
-            Self::Evening => "Evening briefing",
-        }
-    }
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
@@ -581,6 +574,9 @@ pub struct TriggerDryRun {
 pub struct TriggerPending {
     pub version: u32,
     pub sha256: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
+    pub proposed_in_message_id: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(test, ts(optional))]
     pub test: Option<TriggerDryRun>,
@@ -1217,6 +1213,10 @@ pub struct Task {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(test, ts(optional))]
     pub declined_in_visit: Option<i64>,
+    /// Commit time of a decline; visit IDs are opaque window identities.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
+    pub declined_at_ms: Option<i64>,
     /// The reply that proposed it; that reply cannot turn it on in the user's place.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(test, ts(optional))]
@@ -1235,6 +1235,10 @@ pub struct Task {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(test, ts(optional))]
     pub confirmed_proposal_id: Option<String>,
+    /// Revision displayed on the proposal when it was turned on.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
+    pub confirmed_proposal_revision: Option<u64>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
@@ -1246,7 +1250,7 @@ pub(crate) struct ProposalTarget {
 
 #[derive(Clone, Default)]
 pub(crate) struct TaskDefinition {
-    pub learning_handoff_id: Option<String>,
+    pub handoff: Option<super::questions::PendingHandoff>,
     pub program: Option<LearningProgram>,
     pub watch: TaskWatch,
     pub proposed_in_message_id: Option<String>,
@@ -1357,14 +1361,6 @@ impl Task {
             program.validate(&self.watch)?;
         } else if self.kind.is_known() && self.program.is_some() {
             return Err(invalid("only learning tasks carry a learning program"));
-        }
-        if self.kind == TaskKind::Briefing
-            && (self.target != TaskTarget::Dedicated || !self.use_memory || !self.update_memory)
-        {
-            return Err(invalid("briefings require a dedicated Memory-enabled Chat"));
-        }
-        if self.kind == TaskKind::Briefing && self.trigger.is_some() {
-            return Err(invalid("a briefing does not take a check"));
         }
         if let Some(trigger) = &self.trigger {
             trigger.validate()?;
@@ -1629,6 +1625,11 @@ fn finished_at(run: &Run) -> Option<String> {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 #[cfg_attr(test, derive(ts_rs::TS))]
 pub struct TaskListItem {
+    /// Distinguishes an undecodable occurrence from a task with no runs when
+    /// constructing the revisioned attention snapshot.
+    #[serde(skip)]
+    #[cfg_attr(test, ts(skip))]
+    pub(crate) unreadable_latest_run: bool,
     #[serde(flatten)]
     pub task: Task,
     pub latest_run: Option<Run>,

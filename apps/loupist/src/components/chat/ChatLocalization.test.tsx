@@ -15,7 +15,6 @@ it("switches the Bot greeting language without changing the Loupist name", async
   const loupistId = "loupist-quality";
   const bridge = new MockLoupistBridge({ delay_ms: 0 });
   vi.spyOn(bridge, "assetsList").mockResolvedValue([]);
-  await bridge.briefingSettingsSet({ loupistId, enabled: true });
   // The empty home Thread greets; the morning message is for a Thread the user has written in.
   render(<ChatConversation home bridge={bridge} messages={[]} messageKeys={[]} loupistId={loupistId} loupistName="My research"
     onSuggestion={suggest} onReadAttachment={vi.fn()} />);

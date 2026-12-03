@@ -43,32 +43,43 @@ export function useWorldReads(bridge: LoupistBridge, location: KnowledgeLocation
   const key = JSON.stringify([loupistId, recordId, queryKey, revisionId]);
   const [result, setResult] = useState<{ key: string; graphs: WorldGraphView[] }>();
   const [errorKey, setErrorKey] = useState<string>();
-  const [retryKey, retry] = useState(0);
+  const reload = useRef<() => Promise<void>>(async () => {});
   useEffect(() => {
     const queries = JSON.parse(queryKey) as WorldRead[];
     if (!queries.length || !recordId || !revisionId) return;
     let active = true;
-    setErrorKey(undefined);
-    void readWithWorldRetry(() => Promise.all(queries.map(query => bridge.knowledgeWorldQuery({
-      loupistId, recordId, revisionId, search: "", kinds: [], relations: [], bindingRoles: [], statuses: [],
-      byteLimit: 524288, nodeLimit: 100, edgeLimit: 100, ...query,
-    }))), () => active).then(graphs => {
-      if (!active) return;
-      if (graphs.some(graph => graph.recordId !== recordId)) {
-        setErrorKey(key);
-      } else if (advance && graphs.some(graph => graph.revisionId !== revisionId)) {
-        const next = graphs[0]?.revisionId;
-        if (graphs.every(graph => graph.revisionId === next)) {
-          setResult({ key: JSON.stringify([loupistId, recordId, queryKey, next]), graphs });
+    let generation = 0;
+    const read = async () => {
+      const attempt = ++generation;
+      const current = () => active && attempt === generation;
+      setErrorKey(undefined);
+      try {
+        const graphs = await readWithWorldRetry(() => Promise.all(queries.map(query => bridge.knowledgeWorldQuery({
+          loupistId, recordId, revisionId, search: "", kinds: [], relations: [], bindingRoles: [], statuses: [],
+          byteLimit: 524288, nodeLimit: 100, edgeLimit: 100, ...query,
+        }))), current);
+        if (!current()) return;
+        if (graphs.some(graph => graph.recordId !== recordId)) {
+          setErrorKey(key);
+        } else if (advance && graphs.some(graph => graph.revisionId !== revisionId)) {
+          const next = graphs[0]?.revisionId;
+          if (graphs.every(graph => graph.revisionId === next)) {
+            setResult({ key: JSON.stringify([loupistId, recordId, queryKey, next]), graphs });
+          }
+          advance();
+        } else {
+          setResult({ key, graphs });
         }
-        advance();
-      } else {
-        setResult({ key, graphs });
+      } catch {
+        if (current()) setErrorKey(key);
       }
-    }).catch(() => { if (active) setErrorKey(key); });
-    return () => { active = false; };
-  }, [bridge, loupistId, recordId, revisionId, key, queryKey, retryKey, advance]);
-  return { graphs: result?.key === key ? result.graphs : undefined, error: errorKey === key, retry: () => retry(n => n + 1) };
+    };
+    reload.current = read;
+    void read();
+    return () => { active = false; reload.current = async () => {}; };
+  }, [bridge, loupistId, recordId, revisionId, key, queryKey, advance]);
+  const retry = useCallback(() => reload.current(), []);
+  return { graphs: result?.key === key && errorKey !== key ? result.graphs : undefined, error: errorKey === key, retry };
 }
 
 export function useMapDetail(bridge: LoupistBridge, location: KnowledgeLocation, selectedId?: string, kind: "node" | "claim" = "node", advance?: () => void) {

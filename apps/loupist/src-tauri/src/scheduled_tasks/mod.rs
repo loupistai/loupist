@@ -541,7 +541,7 @@ impl ScheduledSupervisor {
         else {
             return Ok(None);
         };
-        let mut run = claim.run;
+        let run = claim.run;
         let task = claim.task;
         let released = claim.released;
         let effective_prompt = scope.map(|scope| {
@@ -558,11 +558,9 @@ impl ScheduledSupervisor {
         {
             admission.eval_scheduled_admitted = fixture_admitted;
         }
-        // A custom run is told how its task's last run ended; the briefing has
-        // its own since-the-last-briefing facts. The facts are optional
-        // context, so a store read that fails leaves them out.
+        // Previous results are optional context for a recurring research task.
         admission.trigger = occurrence.map(|occurrence| occurrence.context);
-        if task.kind == TaskKind::Custom {
+        if matches!(task.kind, TaskKind::Custom | TaskKind::Briefing) {
             admission.previous_run = state
                 .store
                 .scheduled_task_runs_since_prompt(loupist_id, task_id, &run.run_id, &task.prompt)
@@ -586,42 +584,20 @@ impl ScheduledSupervisor {
         );
         // A run that left the history takes its session with it.
         service::release_sessions(state, loupist_id, Some(&released));
-        let prompt = if task.kind == TaskKind::Briefing {
-            match crate::briefings::build_prompt(
-                state,
-                loupist_id,
-                run.started_at_ms,
-                task.edition(),
-            )
-            .and_then(|(prompt, context)| {
-                state
+        let prompt = match effective_prompt.map_or_else(|| presets::run_prompt(state, &task), Ok) {
+            Ok(prompt) => prompt,
+            Err(error) => {
+                let finished = state
                     .store
-                    .scheduled_run_briefing_context(loupist_id, &run_id, context.clone())
+                    .scheduled_task_failed_to_start(loupist_id, &run_id, &error, now_ms())
                     .map_err(map_store)?;
-                run.briefing_context = Some(context);
-                Ok(prompt)
-            }) {
-                Ok(prompt) => prompt,
-                Err(error) => {
-                    let finished = state
-                        .store
-                        .scheduled_task_failed_to_start(loupist_id, &run_id, &error, now_ms())
-                        .map_err(map_store)?;
-                    if let Ok(mut live) = self.inner.live.lock() {
-                        live.remove(&run_id);
-                    }
-                    crate::briefings::desktop::completed(state, &finished);
-                    return Ok(Some(finished));
+                if let Ok(mut live) = self.inner.live.lock() {
+                    live.remove(&run_id);
                 }
+                crate::briefings::desktop::completed(state, &finished);
+                return Ok(Some(finished));
             }
-        } else {
-            effective_prompt.unwrap_or_else(|| task.prompt.clone())
         };
-        if let Ok(mut live) = self.inner.live.lock() {
-            if let Some(current) = live.get_mut(&run_id) {
-                current.run = run.clone();
-            }
-        }
         #[allow(unused_mut)]
         let mut sink = self.chat_event_sink(state, &run);
         #[cfg(feature = "eval-harness")]
@@ -755,7 +731,7 @@ impl ScheduledSupervisor {
         };
         let mut admission_error = None;
         let admit = |claim: &types::Claim| {
-            ChatAdmission::new(
+            ChatAdmission::new_scheduled(
                 state,
                 &claim.run.run_id,
                 &claim.run.loupist_id,

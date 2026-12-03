@@ -3,18 +3,7 @@
 
 import type { BriefingContext } from "../briefings";
 import type { MessageUndo } from "../knowledge/lens";
-import type { BriefingEdition, RunStatus, Schedule, SkippedTool, Task, TaskKind } from "../scheduled_tasks/types";
-
-export type BriefingSettings = { enabled: boolean, schedule: Schedule, task: Task | null };
-
-export type BriefingSettingsRequest = {
-  loupistId: string,
-  enabled: boolean,
-  schedule?: Schedule | null,
-  edition?: BriefingEdition,
-};
-
-export type BriefingsLoupistRequest = { loupistId: string, edition?: BriefingEdition };
+import type { RunStatus, SkippedTool, TaskKind } from "../scheduled_tasks/types";
 
 export type InboxItem = {
   briefingContext: BriefingContext | null,

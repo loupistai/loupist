@@ -6,7 +6,7 @@ A new profile starts with the panel closed. A saved layout restores through Rust
 
 The panel lists work created in the open conversation and restores only bounded references. It does not open itself for an empty state or by moving keyboard focus. The first names a chat saves open the Learned tab beside that chat when the window is at least 1280px wide and the panel is not the narrow sheet. If the user closed the panel in that chat, it stays closed. If they are already reading another tab, the Learned tab is marked instead of taking over.
 
-The Evidence reader explains extraction warnings in the interface language, including when page navigation surrounds the saved passage. Unrecognized warning codes show a general source limitation.
+The Evidence reader explains extraction warnings in the interface language on a soft warning background, including when page navigation surrounds the saved passage. Unrecognized warning codes show a general source limitation. An accent tint follows the cited words across line breaks. Markdown blockquotes use a neutral background in chat and saved readers.
 
 Readers preserve selection, focus and scroll through navigation. Workspace panel
 preferences store bounded references, not reader bodies; restoration repeats
@@ -71,7 +71,7 @@ Every list reads through the same three states: a loading line after 300 ms, an 
 ### From the answer to the panel and back
 
 1. A citation in the answer opens the panel on Sources at that source's reader, or at its live page for a web source ([Evidence and the browser](evidence-browser.md)). Focus stays on the citation, and the app's live region names what opened. The citation and the source's row in the index both carry `aria-current`.
-2. "All sources" in the reader's status row returns to the index, scrolled to the current row with focus on it. A row opens through the same `ChatDestination` as the answer's own Sources list, so both are one act with one result.
+2. "All sources" in the reader's status row returns to the index, scrolled to the current row with focus on it. A selected fill and semibold title identify that row. A row opens through the same `ChatDestination` as the answer's own Sources list, so both are one act with one result.
 3. "Show in answer" in the reader's status row scrolls the conversation to the citation, moves focus to it and marks the sentence that cites it for 2.4 seconds. In the narrow sheet it closes the panel first. The button is absent when no citation of that source is on screen in the conversation.
 4. Opening a chart or document from the answer and from the Charts & files list both end on that tab with the item open under "All work".
 

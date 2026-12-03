@@ -398,7 +398,10 @@ fn claim_record(
         qualifiers: claim
             .qualifiers
             .iter()
-            .filter(|qualifier| token(&qualifier.key, 64))
+            .filter(|qualifier| {
+                token(&qualifier.key, 64)
+                    && !crate::knowledge::is_user_correction_qualifier(&qualifier.key)
+            })
             .map(|qualifier| QualifierRecord {
                 key: qualifier.key.clone(),
                 value: line(&qualifier.value, 512),

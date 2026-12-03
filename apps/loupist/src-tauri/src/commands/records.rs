@@ -64,6 +64,7 @@ pub async fn chat_create(
             created_at_ms: timestamp,
             updated_at_ms: timestamp,
             bot_memory: Default::default(),
+            control_receipts: Default::default(),
         };
         state.store.create_chat(&chat).map_err(map_store)?;
         chat_dto_with_memory(state, &chat)
@@ -399,7 +400,9 @@ pub async fn chat_delete(
             } else {
                 Ok(())
             }
-        })
+        })?;
+        crate::chat::handoff::changed(state, &request.loupist_id);
+        Ok(())
     })
     .await
 }
@@ -460,6 +463,7 @@ pub(crate) fn delete_chat_session(
         return Err(error);
     }
     crate::chat::questions::forget_chat(loupist_id, thread_id);
+    crate::briefings::desktop::attention_changed();
     super::workspace_ui::clear_chat_drafts(state, &expected.loupist_id, &expected.id)?;
     Ok(())
 }

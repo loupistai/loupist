@@ -133,9 +133,9 @@ for line in sys.stdin:
             script = json.loads(scheduled_script.read_text())
             prompt = request["message"].rsplit("<current_user_message>\n", 1)[1].split("\n</current_user_message>", 1)[0]
             assert envelope["chat_surface"]["surface"] == "scheduled"
-            if "briefing_language" in script:
-                data = json.loads(prompt.removeprefix(script["prompt"] + "\n"))
-                assert data["appLanguage"] == script["briefing_language"]
+            if "summary_language" in script:
+                assert "overnight" in prompt
+                assert prompt.endswith(f"Answer in {script['summary_language']}.")
             else:
                 assert prompt == script["prompt"]
             with (fixture_root / "scheduled-prompts.jsonl").open("a") as output:

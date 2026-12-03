@@ -1,8 +1,9 @@
-import { render, screen, within } from "@testing-library/react";
+import { act, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { TaskTrigger, TriggerScores } from "../../contracts/generated";
 import type { ChatMessage, LoupistBridge } from "../../types";
 import { ThreadDelivery } from "./ThreadDelivery";
+import { attentionTransport } from "../../test/attention";
 import { TriggerCard } from "./TriggerCard";
 
 const schedule = { kind: "interval", every_minutes: 45 } as const;
@@ -33,24 +34,26 @@ const trigger = (patch: Partial<TaskTrigger> = {}): TaskTrigger => ({
   ...patch,
 });
 
-function bridge(extra: Partial<LoupistBridge> = {}): LoupistBridge {
+function bridge(extra: Partial<LoupistBridge> = {}, kind: "proposal" | "triggerUpdate" = "proposal", revision = 7): LoupistBridge {
+  const item = { scope: { loupist: "desk" }, kind, loupistId: "desk", loupistName: "Desk", recordId:"task", title:"Check", atMs:1, expectedRevision:revision };
+  const host = attentionTransport([item]);
   return {
     scheduledTriggerGet: async ({ version }) => ({ code: "import loupist\n", summary: "Prices", version: version ?? 3, sha256: (version === 4 ? "cd" : "ab").repeat(32), task: {} as never }),
     scheduledTriggerApprove: async () => ({ id: "task" } as never),
     scheduledTriggerTest: async () => ({ at_ms: 1, scheduled_for_ms: 1, outcome: "not_met", reading: "No asset beyond the band", evidence: {}, version: 3, sha256: "ab".repeat(32), reads: 1, coalesced: false, ledger: [] }),
     scheduledTriggerRevert: async () => ({ id: "task" } as never),
-    ...extra,
+    ...host.transport, ...extra,
   } as LoupistBridge;
 }
 
 it("shows the dry run, both versions' scores, and the code", async () => {
   const user = userEvent.setup();
-  render(<TriggerCard trigger={trigger({ state: "update_proposed", approved, pending: { version: 4, sha256: "cd".repeat(32), test: trigger().proposal_test } })} bridge={bridge()} loupistId="desk" taskId="task" schedule={schedule} revision={7} prompt="Report the move." />);
+  render(<TriggerCard trigger={trigger({ state: "update_proposed", approved, pending: { version: 4, sha256: "cd".repeat(32), test: trigger().proposal_test } })} bridge={bridge({}, "triggerUpdate")} loupistId="desk" taskId="task" schedule={schedule} revision={7} prompt="Report the move." />);
   expect(screen.getByText(/Checked on today's data: not met/)).toBeVisible();
   expect(screen.getByText(/2 days could not be replayed/)).toBeVisible();
   expect(screen.getByText(/Nov 12|2026-11-12/)).toBeVisible();
   expect(screen.getByText(/approved version was met 2 times/)).toBeVisible();
-  expect(screen.getByRole("button", { name: "Update to v4" })).toBeVisible();
+  expect(await screen.findByRole("button", { name: "Update to v4" })).toBeVisible();
   await user.click(screen.getByRole("button", { name: "View code" }));
   const code = await screen.findByText(/import loupist/);
   const controls = screen.getByRole("button", { name: "Update to v4" });
@@ -101,7 +104,7 @@ it("hides pooled scores, scores for another approved pin, and scores after appro
 it("clears the reviewed code when the displayed version changes and binds approval to the new revision", async () => {
   const user = userEvent.setup();
   const approve = vi.fn().mockResolvedValue({ id: "task" });
-  const api = bridge({ scheduledTriggerApprove: approve });
+  const api = bridge({ scheduledTriggerApprove: approve }, "proposal", 8);
   const card = (version: number, revision: number) => <TriggerCard
     trigger={trigger({ script: { name: "price-band", version, sha256: "ab".repeat(32) } })}
     bridge={api} loupistId="desk" taskId="task" schedule={schedule} revision={revision}
@@ -112,27 +115,27 @@ it("clears the reviewed code when the displayed version changes and binds approv
   rerender(card(3, 8));
   expect(screen.queryByText(/import loupist/)).not.toBeInTheDocument();
   await user.click(screen.getByRole("button", { name: "Turn on" }));
-  expect(approve).toHaveBeenCalledExactlyOnceWith({
+  expect(approve).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
     loupist_id: "desk", task_id: "task", expected_revision: 8, version: 3, sha256: "ab".repeat(32),
-  });
+  }));
 });
 
-it("requires a successful dry run for the pending arguments and providers before enabling approval", () => {
+it("requires a successful dry run for the pending arguments and providers before enabling approval", async () => {
   const pending = { version: 4, sha256: "cd".repeat(32) };
-  const api = bridge();
+  const api = bridge({}, "triggerUpdate");
   const { rerender } = render(<TriggerCard trigger={trigger({ state: "update_proposed", pending })} bridge={api} loupistId="desk" taskId="task" schedule={schedule} revision={7} />);
-  expect(screen.getByRole("button", { name: "Update to v4" })).toBeDisabled();
+  expect(await screen.findByRole("button", { name: "Update to v4" })).toBeDisabled();
   rerender(<TriggerCard trigger={trigger({ state: "update_proposed", pending: {
     ...pending, test: trigger().proposal_test,
     configuration: { summary: "Check for an eight percent move", args: { band_percent: 8 }, tools: [{ name: "price", provider: "provider-b" }], reads_per_check: 1 },
-  } })} bridge={api} loupistId="desk" taskId="task" schedule={schedule} revision={8} />);
+  } })} bridge={bridge({}, "triggerUpdate", 8)} loupistId="desk" taskId="task" schedule={schedule} revision={8} />);
   expect(screen.getByText("Check for an eight percent move")).toBeVisible();
   expect(screen.queryByText("Prices outside a 5 percent band")).not.toBeInTheDocument();
   expect(screen.getByText("Band percent")).toBeVisible();
   expect(screen.getByText("Band percent").closest("div")).toHaveTextContent("8");
   expect(screen.queryByText("8", { selector: "code" })).toBeNull();
   expect(screen.getByText("Price (provider-b)")).toBeVisible();
-  expect(screen.getByRole("button", { name: "Update to v4" })).toBeEnabled();
+  expect(await screen.findByRole("button", { name: "Update to v4" })).toBeEnabled();
 });
 
 it("shows the when-met line, hides instructions, names assets, and lists met days", async () => {
@@ -189,10 +192,11 @@ it("requests a test only for the displayed pending revision and hash", async () 
   const user = userEvent.setup();
   const testNow = vi.fn().mockRejectedValue(new Error("The check proposal changed"));
   const pending = { version: 4, sha256: "cd".repeat(32) };
-  render(<TriggerCard trigger={trigger({ state: "update_proposed", pending })} bridge={bridge({ scheduledTriggerTest: testNow })}
+  render(<TriggerCard trigger={trigger({ state: "update_proposed", pending })} bridge={bridge({ scheduledTriggerTest: testNow }, "triggerUpdate")}
     loupistId="desk" taskId="task" schedule={schedule} revision={7} />);
+  await act(async () => {});
   await user.click(screen.getByRole("button", { name: "Test now" }));
-  expect(testNow).toHaveBeenCalledExactlyOnceWith({ loupist_id: "desk", task_id: "task", expected_revision: 7, ...pending });
+  expect(testNow).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ loupist_id: "desk", task_id: "task", expected_revision: 7, ...pending }));
   expect(await screen.findByRole("alert")).toBeVisible();
 });
 
@@ -245,7 +249,7 @@ it("explains why Turn on is disabled, promotes Test now, and shows progress whil
     bridge={bridge({ scheduledTriggerTest: testNow })}
     loupistId="desk" taskId="task" schedule={schedule} revision={7}
   />);
-  expect(screen.getByRole("button", { name: "Turn on" })).toBeDisabled();
+  expect(await screen.findByRole("button", { name: "Turn on" })).toBeDisabled();
   expect(screen.getByRole("status")).toHaveTextContent("Run Test now first to check recent data, then turn it on.");
   const testButton = screen.getByRole("button", { name: "Test now" });
   expect(testButton).toHaveAttribute("data-variant", "outline");
@@ -261,6 +265,6 @@ it("explains why Turn on is disabled, promotes Test now, and shows progress whil
     bridge={bridge()}
     loupistId="desk" taskId="task" schedule={schedule} revision={7}
   />);
-  expect(screen.getByText("Fix the check in Bot or test again before turning it on.")).toBeVisible();
-  expect(screen.getByRole("button", { name: "Turn on" })).toBeDisabled();
+  expect(await screen.findByText("Fix the check in Bot or test again before turning it on.")).toBeVisible();
+  expect(await screen.findByRole("button", { name: "Turn on" })).toBeDisabled();
 });

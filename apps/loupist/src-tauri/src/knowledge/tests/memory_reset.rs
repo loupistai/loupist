@@ -1,6 +1,52 @@
 use super::*;
 use crate::knowledge::{memory_controls, memory_reset};
 
+#[test]
+fn memory_reset_and_owner_erasure_drop_memoized_cutoff_worlds() {
+    use crate::commands::knowledge::as_of::{world_claims_as_of, Cutoff};
+    use crate::knowledge::world_store::known::{memo_entry_count, with_test_memo};
+
+    const OWNER: &str = "loupist-a";
+    let (_temp, store) = open_store();
+    store
+        .transact(|write| {
+            settings_table(write);
+            Ok(())
+        })
+        .unwrap();
+    let world = new_world(&store, OWNER, Vec::new(), Vec::new());
+    let cutoff = Cutoff(chrono::NaiveDate::from_ymd_opt(2026, 1, 1).unwrap());
+    let warm = || {
+        store
+            .read(|write| {
+                // Reset can republish unchanged content to drop checkpoint history.
+                let revision = write
+                    .owned_record(OWNER, &world.record_id)?
+                    .revision_id
+                    .ok_or(KnowledgeError::NotFound)?;
+                world_claims_as_of(write, OWNER, &revision, cutoff)
+            })
+            .unwrap();
+        assert_eq!(memo_entry_count(), 1);
+    };
+    with_test_memo(|| {
+        warm();
+        let counts = store
+            .read(|write| memory_reset::preview(write.tx, OWNER))
+            .unwrap();
+        store
+            .transact(|write| memory_reset::reset(write.tx, write.blobs, OWNER, &counts, AT + 2))
+            .unwrap();
+        assert_eq!(memo_entry_count(), 0);
+
+        warm();
+        store
+            .transact(|write| erase_loupist_private(write.tx, OWNER))
+            .unwrap();
+        assert_eq!(memo_entry_count(), 0);
+    });
+}
+
 fn summarize(store: &KnowledgeStore, record_id: &str, text: &str, actor: &str, at_ms: i64) {
     use crate::knowledge::lens_page::{LensOp, PageDelta, PageTarget};
     store
@@ -143,6 +189,8 @@ fn reset_removes_only_loupist_authored_memory_and_queues_world_reload() {
                 None,
                 None,
                 PrincipleInput {
+                    kind: None,
+                    title: None,
                     statement: "Check cash conversion".into(),
                     why: None,
                     example: None,
@@ -321,6 +369,108 @@ fn reset_refuses_a_running_world_job_without_changing_lens_or_source() {
             Ok(())
         })
         .unwrap();
+}
+
+#[test]
+fn a_cleared_user_dispute_protects_the_claim_on_selective_reset_but_not_full_erasure() {
+    use crate::commands::knowledge::world_corrections::{
+        correct_claim, ClaimCorrectRequest, ClaimCorrection,
+    };
+
+    let temp = tempfile::tempdir().unwrap();
+    let state = crate::app::AppState::for_test(temp.path().join("app"));
+    let owner = "loupist-a";
+    crate::test_fixtures::create_folder_loupist(&state.store, owner, &temp.path().join("work"));
+    state
+        .store
+        .create_chat(&crate::test_fixtures::chat_session("chat-research", owner))
+        .unwrap();
+    let store = KnowledgeStore::attach(
+        state.store.clone(),
+        crate::commands::knowledge::knowledge_blobs(&state).unwrap(),
+    );
+    let mut source = source_request(owner, b"The sole evidence retained during research.");
+    source.origin_chat_id = Some("chat-research".into());
+    let source = store.retain_new_source(source).unwrap();
+    let world = create(&store, owner, RecordKind::World, "World");
+    let mut fact = claim("research-claim", "The observed relationship", "a", "b");
+    fact.evidence.push(EvidenceBinding {
+        span_id: source.span_id.clone().unwrap(),
+        role: BindingRole::Supports,
+        attribution: "Source".into(),
+        figure_check: None,
+        passage: None,
+    });
+    store
+        .transact(|write| {
+            super::super::world::seal_world_with_actor(
+                write.tx,
+                SealWorld {
+                    loupist_id: owner.into(),
+                    record_id: world.record_id.clone(),
+                    expected_revision_id: None,
+                    at_ms: AT + 1,
+                    nodes: vec![
+                        node("a", "A", "Organization", BTreeMap::new()),
+                        node("b", "B", "Organization", BTreeMap::new()),
+                    ],
+                    claims: vec![fact],
+                    annotations: vec![],
+                    dependencies: vec![EvidenceRevision {
+                        record_id: source.record_id.clone(),
+                        revision_digest: source.revision_digest.clone(),
+                        role: DependencyRole::WorldSource,
+                    }],
+                },
+                "loupist",
+                None,
+                None,
+                &[],
+            )
+        })
+        .unwrap();
+    let preview = || store.read(|r| memory_reset::preview(r.tx, owner)).unwrap();
+    let before = preview();
+    assert_eq!((before.relationships, before.sources), (1, 1));
+    for (index, action) in [ClaimCorrection::Dispute, ClaimCorrection::Clear]
+        .into_iter()
+        .enumerate()
+    {
+        correct_claim(
+            &state,
+            ClaimCorrectRequest {
+                loupist_id: owner.into(),
+                claim_id: "research-claim".into(),
+                action,
+            },
+            AT + 2 + index as i64,
+        )
+        .unwrap();
+        let after = preview();
+        assert_eq!((after.relationships, after.sources), (0, 0));
+    }
+    let counts = preview();
+    store
+        .transact(|w| memory_reset::reset(w.tx, w.blobs, owner, &counts, AT + 4))
+        .unwrap();
+    store.transact(|w| {
+        w.owned_record(owner, &source.record_id)?;
+        let head = w.owned_record(owner, &world.record_id)?.revision_id.unwrap();
+        let body: WorldSnapshotBody = serde_json::from_value(w.get_revision(owner, &head)?.payload)?;
+        let claim = body.claims.iter().find(|c| c.id == "research-claim").unwrap();
+        assert_eq!(claim.status, ClaimStatus::Active);
+        assert!(claim.qualifier(USER_DISPUTE).is_none());
+        let count = |tx: &rusqlite::Transaction<'_>| tx.query_row(
+            "SELECT count(*) FROM knowledge_growth_events WHERE loupist_id=?1 AND kind='claim_corrected'",
+            [owner], |r| r.get::<_, i64>(0),
+        );
+        assert_eq!(count(w.tx)?, 2);
+        erase_loupist_private(w.tx, owner)?;
+        assert_eq!(count(w.tx)?, 0);
+        assert!(w.owned_record(owner, &source.record_id).is_err());
+        assert!(w.owned_record(owner, &world.record_id).is_err());
+        Ok(())
+    }).unwrap();
 }
 
 #[test]

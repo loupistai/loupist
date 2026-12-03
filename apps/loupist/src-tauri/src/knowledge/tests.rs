@@ -190,6 +190,36 @@ fn world_query(loupist_id: &str, revision: &WorldRevision) -> WorldGraphQuery {
 }
 
 #[test]
+fn world_store_is_required_to_materialize_a_world_revision() {
+    let (_directory, store) = open_store();
+    let world = new_world(&store, "loupist-a", Vec::new(), Vec::new());
+    let expected = store.get_revision("loupist-a", &world.revision_id).unwrap();
+    store.transact(|write| {
+        let stored = super::revision::load_revision(write.tx, &world.revision_id)?;
+        assert!(matches!(stored.payload_json(), Err(KnowledgeError::Invalid(_))));
+        assert!(matches!(stored.to_model(), Err(KnowledgeError::Invalid(_))));
+
+        // Keep only the row projection. The catalog must get the body from
+        // the store even when the revision row cannot be parsed as a body.
+        write.tx.execute_batch(
+            "DROP TRIGGER knowledge_record_revisions_no_update;
+             UPDATE knowledge_erasure SET armed = 1 WHERE id = 1;",
+        )?;
+        write.tx.execute("UPDATE knowledge_record_revisions SET payload_json = '{' WHERE revision_id = ?1", [&world.revision_id])?;
+        write.tx.execute("DELETE FROM knowledge_world_snapshots WHERE record_id = ?1", [&world.record_id])?;
+        write.tx.execute("UPDATE knowledge_world_tables_state SET store = 'tables' WHERE world_record_id = ?1", [&world.record_id])?;
+        write.tx.execute("UPDATE knowledge_erasure SET armed = 0 WHERE id = 1", [])?;
+        let actual = write.get_revision("loupist-a", &world.revision_id)?;
+        assert_eq!(actual.revision_digest, expected.revision_digest);
+        assert_eq!(actual.payload, expected.payload);
+        assert_eq!(actual.dependencies, expected.dependencies);
+        let plan = super::memory_reset::preview(write.tx, "loupist-a")?;
+        assert_eq!(plan.relationships, 0);
+        Ok(())
+    }).unwrap();
+}
+
+#[test]
 fn concurrent_section_edits_from_one_read_keep_one_winner_and_skip_the_stale_writer() {
     let (_directory, store) = open_store();
     let original = method(&store, "loupist-a", "Shared method", "Original");
@@ -376,8 +406,16 @@ fn journal_freezes_acknowledged_inputs_after_world_and_lens_updates() {
                 "text/plain",
                 bytes,
             )?;
-            let view = write.query_world(world_query("loupist-a", &sealed))?;
-            let view_json = serde_json::to_string(&view)?;
+            let mut view = write.query_world(world_query("loupist-a", &sealed))?;
+            // The broker delivers an agent annotation without the local mark.
+            // Its original JSON must remain verifiable after saving the journal.
+            view.edges[0].user_dispute = Some(UserMark { at_ms: AT });
+            view.edges[0].status = ClaimStatus::Disputed;
+            view.edges[0].claim.status = ClaimStatus::Disputed;
+            let mut delivery = serde_json::to_value(view)?;
+            assert!(world_corrections::disputed_by_on_edges(&mut delivery));
+            delivery["edges"][0]["figure"] = serde_json::json!("not_found");
+            let view_json = serde_json::to_string(&delivery)?;
             let world_delivery = write.record_acked_world(
                 "loupist-a",
                 "turn-7",
@@ -455,7 +493,16 @@ fn journal_freezes_acknowledged_inputs_after_world_and_lens_updates() {
         .unwrap();
 
     let journal = store.get_journal("loupist-a", &journal_id).unwrap();
-    let world_input = &journal.inputs.worlds[0].edges[0].claim;
+    let frozen = &journal.inputs.worlds[0];
+    assert_eq!(
+        sha256(frozen.delivered_view_json.as_bytes()),
+        frozen.view_digest
+    );
+    let delivered: serde_json::Value = serde_json::from_str(&frozen.delivered_view_json).unwrap();
+    assert_eq!(delivered["edges"][0]["disputed_by"], "user");
+    assert_eq!(delivered["edges"][0]["figure"], "not_found");
+    assert_eq!(frozen.edges[0].user_dispute, None);
+    let world_input = &frozen.edges[0].claim;
     assert_eq!(world_input.proposition, "QUIC multiplexes streams");
     assert_eq!(
         journal.inputs.lenses[0].revision_digest,
@@ -636,10 +683,15 @@ fn world_reads_obey_revision_pins_and_loupist_ownership() {
         nodes(),
         vec![claim("claim-new", "later claim", "subject", "object")],
     );
+    let historical = store.query_world(world_query("loupist-a", &first)).unwrap();
+    assert_eq!(historical.revision_id, first.revision_id);
+    assert!(historical
+        .edges
+        .iter()
+        .any(|edge| edge.claim.id == "claim-old"));
     let source_revision = retain_text(&store, "loupist-a", b"other original").revision_id;
     let other_world = new_world(&store, "loupist-b", nodes(), Vec::new());
     for (loupist, revision_id, code) in [
-        ("loupist-a", first.revision_id.clone(), "not_found"),
         ("loupist-b", current.revision_id.clone(), "unauthorized"),
         ("loupist-a", source_revision, "unauthorized"),
         ("loupist-a", other_world.revision_id, "unauthorized"),
@@ -1374,3 +1426,83 @@ mod contest;
 mod search_recall;
 
 mod world_tables_adversarial;
+
+#[test]
+fn pinned_source_catalog_keeps_exact_bytes_and_membership_until_gc() {
+    let (_directory, store) = open_store();
+    let owner = "pin-source-owner";
+    let empty = store
+        .read(|w| call_read::CallReadPin::acquire(w.tx, owner, None))
+        .unwrap();
+    let first = retain_text(&store, owner, b"first edition");
+    let pin = store
+        .read(|w| call_read::CallReadPin::acquire(w.tx, owner, None))
+        .unwrap();
+    let old = store.get_revision(owner, &first.revision_id).unwrap();
+    let second = store
+        .retain_source(source_request(owner, b"second edition").into_capture(
+            first.record_id.clone(),
+            Some(first.revision_id.clone()),
+            Some(first.source_id.clone()),
+        ))
+        .unwrap();
+    store
+        .read(|w| {
+            empty.validate(w.tx, owner, None)?;
+            assert!(empty.record(w.tx, owner, &first.record_id).is_err());
+            assert_eq!(
+                pin.record(w.tx, owner, &first.record_id)?,
+                first.revision_id
+            );
+            assert_eq!(w.get_revision(owner, &first.revision_id)?, old);
+            assert_ne!(
+                w.get_revision(owner, &second.revision_id)?.payload,
+                old.payload
+            );
+            let (bytes, _) = w.read_revision_span_bytes(
+                &first.record_id,
+                first.span_id.as_ref().unwrap(),
+                first.selected_digest.as_ref().unwrap(),
+            )?;
+            assert_eq!(bytes, b"first edition");
+            Ok(())
+        })
+        .unwrap();
+    // Drive the real publication/pruning path at the edge of its owner window.
+    let other = method(&store, owner, "Iteration", "start");
+    store
+        .transact(|w| {
+            for i in 0..revision::RETAINED_GENERATIONS {
+                w.put_section(
+                    owner,
+                    &other.record_id,
+                    "steps",
+                    &format!("iteration {i}"),
+                    &test_support::user_origin(),
+                    AT,
+                )?;
+            }
+            Ok(())
+        })
+        .unwrap();
+    store
+        .read(|w| {
+            assert_eq!(
+                pin.validate(w.tx, owner, None).unwrap_err().code(),
+                "memory_revision_expired"
+            );
+            assert!(w.get_revision(owner, &first.revision_id).is_err());
+            let docs: i64 = w.tx.query_row(
+                "SELECT count(*) FROM knowledge_search_documents WHERE revision_id=?1",
+                [&first.revision_id],
+                |r| r.get(0),
+            )?;
+            assert_eq!(docs, 0);
+            assert_eq!(
+                w.get_revision(owner, &second.revision_id)?.revision_id,
+                second.revision_id
+            );
+            Ok(())
+        })
+        .unwrap();
+}

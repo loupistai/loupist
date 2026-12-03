@@ -4,6 +4,7 @@ import type {
   ChatArtifactRef,
   ChatThread,
   LoupistBridge,
+  LoupistWorkspace,
   ScheduledRun,
 } from "../types";
 import {
@@ -15,9 +16,12 @@ import {
   type LoupistUIMessage,
 } from "./ai-sdk";
 import { disposeRateLimitAttempts } from "./rateLimitAttempts";
+import { retainDeliveredSteering } from "./visibleSteers";
 
 /** A session view's join of a host-started run: subscribing, streaming into the Chat, or not joined. */
 export type HostedWatchPhase = "attaching" | "live" | "idle";
+
+export type WorkspaceReader = (loupistId: string, apply?: (workspace: LoupistWorkspace) => void) => Promise<LoupistWorkspace>;
 
 /** Host stream restarts one watch follows before it leaves the session to the stored thread. */
 const MAX_HOSTED_RESETS = 10;
@@ -28,7 +32,35 @@ const withoutStreamingReply = (messages: LoupistUIMessage[]) => {
   return last?.role === "assistant" && last.metadata?.status === "streaming" ? messages.slice(0, -1) : messages;
 };
 
+/**
+ * Collapse duplicate assistant entries sharing the same canonical native
+ * `answer_id` (e.g. if a concurrent transcript refresh raced with a hosted watch
+ * stream), keeping the freshest entry in its original slot.
+ */
+function dedupeAssistantMessages(messages: readonly LoupistUIMessage[]): LoupistUIMessage[] {
+  const indexByCanonicalId = new Map<string, number>();
+  const result: LoupistUIMessage[] = [];
+  let changed = false;
+  for (const message of messages) {
+    if (message.role !== "assistant") {
+      result.push(message);
+      continue;
+    }
+    const canonicalId = message.metadata?.native_message_id ?? message.id;
+    const priorIndex = indexByCanonicalId.get(canonicalId);
+    if (priorIndex !== undefined) {
+      result[priorIndex] = message;
+      changed = true;
+    } else {
+      indexByCanonicalId.set(canonicalId, result.length);
+      result.push(message);
+    }
+  }
+  return changed ? result : (messages as LoupistUIMessage[]);
+}
+
 export type ChatSessionHandlers = {
+  reconcileSaves?: (thread: ChatThread) => ChatThread;
   onArtifact: (
     loupistId: string,
     threadId: string,
@@ -49,6 +81,7 @@ export type ChatSessionHandlers = {
   onTitle: (loupistId: string, threadId: string, title: string) => void;
   onSaving?: (loupistId: string, threadId: string) => void;
   onAttachedThread?: (thread: ChatThread) => void;
+  onHostedWatchIdle?: (loupistId: string, threadId: string) => void;
 };
 
 type RegistryEntry = {
@@ -79,18 +112,22 @@ const latestAssistantTime = (messages: ChatThread["messages"]) =>
 export class ChatSessionRegistry {
   readonly #entries = new Map<string, RegistryEntry>();
   readonly #transport: TauriChatTransport;
-  readonly #bridge: LoupistBridge;
   #disposed = false;
   #lifecycleGeneration = 0;
   readonly #scheduledRuns = new Map<string, Promise<void>>();
   readonly #scheduledThreads = new Set<string>();
+  readonly #watchingHosted = new Map<string, number>();
   readonly #refreshingDeep = new Set<string>();
 
   constructor(
     bridge: LoupistBridge,
     private readonly handlers: ChatSessionHandlers,
+    private readonly readWorkspace: WorkspaceReader = async (id, apply) => {
+      const workspace = await bridge.loupistSelect(id);
+      apply?.(workspace);
+      return workspace;
+    },
   ) {
-    this.#bridge = bridge;
     this.#transport = new TauriChatTransport(
       bridge,
       (loupistId, threadId, title) => {
@@ -131,7 +168,9 @@ export class ChatSessionRegistry {
       },
       onFinish: ({ message, messages }) => {
         if (!this.#disposed) {
-          const settled = messages.map(fromLoupistUIMessage);
+          const deduped = dedupeAssistantMessages(messages);
+          if (deduped !== messages) chat.messages = deduped;
+          const settled = deduped.map(fromLoupistUIMessage);
           if (this.#scheduledThreads.has(key)) this.handlers.onMessages(loupistId, threadId, settled, true);
           else this.handlers.onMessages(loupistId, threadId, settled);
           const metadata = message.metadata;
@@ -173,6 +212,10 @@ export class ChatSessionRegistry {
     return isActiveChatStatus(this.get(loupistId, threadId)?.status);
   }
 
+  isWatchingHosted(loupistId: string, threadId: string) {
+    return (this.#watchingHosted.get(chatSessionKey(loupistId, threadId)) ?? 0) > 0;
+  }
+
   /** Join a native scheduled run without sending a prompt or changing selection. */
   resumeScheduled(run: ScheduledRun) {
     if (this.#disposed || !run.thread_id || this.#scheduledRuns.has(run.run_id) || this.isActive(run.loupist_id, run.thread_id)) return;
@@ -188,8 +231,9 @@ export class ChatSessionRegistry {
       try {
         if (this.#disposed || this.get(run.loupist_id, run.thread_id!) !== chat || isActiveChatStatus(chat.status) || chat.messages !== baselineMessages) return;
         attached = true;
-        chat.messages = connection.thread.messages.map(toLoupistUIMessage);
-        this.handlers.onAttachedThread?.(connection.thread);
+        const thread = this.handlers.reconcileSaves?.(connection.thread) ?? connection.thread;
+        chat.messages = thread.messages.map(toLoupistUIMessage);
+        this.handlers.onAttachedThread?.(thread);
         this.#scheduledThreads.add(key);
         await chat.resumeStream({ body: { scheduledConnection: connection } });
       } finally {
@@ -211,11 +255,13 @@ export class ChatSessionRegistry {
   /**
    * Joins the run the host is doing on a Chat (a research hand-off) while its session is
    * shown. The replay and the live events stream into the same Chat as a reply sent here,
-   * so the view, guidance and Stop work as they do for one. Nothing running: the stored
+   * so the view, guidance and Stop work as they do for one. Replayed instruction chunks
+   * live on the answer with its deltas and are rebuilt together on reset. Nothing running: the stored
    * thread is read again, since the run may have finished meanwhile. A host reset reloads
    * and attaches again. The returned release detaches and unsubscribes; the run goes on.
    */
   watchHosted(loupistId: string, threadId: string, onPhase: (phase: HostedWatchPhase) => void) {
+    const key = chatSessionKey(loupistId, threadId);
     let released = false;
     let current: HostedStreamConnection | null = null;
     let resets = 0;
@@ -228,8 +274,11 @@ export class ChatSessionRegistry {
       const connection = await this.#transport.prepareHosted({ loupist_id: loupistId, thread_id: threadId, subscription_id: crypto.randomUUID() })
         .catch(() => undefined);
       if (connection === null && !released) {
-        const stored = await this.#readStoredThread(loupistId, threadId);
-        if (stored && !this.#disposed) this.handlers.onAttachedThread?.(this.reconcile(stored));
+        await this.readWorkspace(loupistId, (workspace) => {
+          if (released || this.#disposed || this.get(loupistId, threadId) !== chat) return;
+          const stored = workspace.threads.find((thread) => thread.id === threadId);
+          if (stored) this.handlers.onAttachedThread?.(this.#reconcileIdle(this.handlers.reconcileSaves?.(stored) ?? stored));
+        });
       }
       if (!connection) return report("idle");
       // A refresh may have rewritten the idle Chat meanwhile; the snapshot replaces it anyway.
@@ -238,14 +287,20 @@ export class ChatSessionRegistry {
         return report("idle");
       }
       current = connection;
-      chat.messages = fromStoreKeepingAnswers(chat.messages, connection.thread.messages);
-      this.handlers.onAttachedThread?.(connection.thread);
+      const thread = this.handlers.reconcileSaves?.(connection.thread) ?? connection.thread;
+      chat.messages = fromStoreKeepingAnswers(chat.messages, thread.messages);
+      this.handlers.onAttachedThread?.(thread);
       report("live");
       try {
         await chat.resumeStream({ body: { hostedConnection: connection } });
       } finally {
         current = null;
         connection.release();
+      }
+      const deduped = dedupeAssistantMessages(chat.messages);
+      if (deduped !== chat.messages) {
+        chat.messages = deduped;
+        if (!this.#disposed) this.handlers.onMessages(loupistId, threadId, deduped.map(fromLoupistUIMessage), true);
       }
       if (released || connection.reset) {
         // The run goes on without this view: drop the reply it left half drawn.
@@ -261,16 +316,22 @@ export class ChatSessionRegistry {
       }
       report("idle");
     };
-    void attach().catch(() => report("idle"));
+    this.#watchingHosted.set(key, (this.#watchingHosted.get(key) ?? 0) + 1);
+    void attach()
+      .catch(() => report("idle"))
+      .finally(() => {
+        const nextCount = (this.#watchingHosted.get(key) ?? 1) - 1;
+        if (nextCount <= 0) {
+          this.#watchingHosted.delete(key);
+          if (!this.#disposed) this.handlers.onHostedWatchIdle?.(loupistId, threadId);
+        } else {
+          this.#watchingHosted.set(key, nextCount);
+        }
+      });
     return () => {
       released = true;
       current?.detach();
     };
-  }
-
-  async #readStoredThread(loupistId: string, threadId: string) {
-    const workspace = await this.#bridge.loupistSelect(loupistId).catch(() => undefined);
-    return workspace?.threads.find((thread) => thread.id === threadId);
   }
 
   /** The completion, error, or abort event omits `deep`; the stored reply carries its deep outcome. */
@@ -285,7 +346,8 @@ export class ChatSessionRegistry {
     if (this.#refreshingDeep.has(refreshKey)) return;
     this.#refreshingDeep.add(refreshKey);
     try {
-      const thread = await this.#readStoredThread(loupistId, threadId);
+      const workspace = await this.readWorkspace(loupistId).catch(() => undefined);
+      const thread = workspace?.threads.find((stored) => stored.id === threadId);
       if (this.#disposed || this.get(loupistId, threadId) !== chat || !thread) return;
       const targetId = nativeMessageId ?? uiMessageId;
       const targetIndex = chat.messages.findIndex((shown) => (shown.metadata?.native_message_id ?? shown.id) === targetId);
@@ -369,12 +431,27 @@ export class ChatSessionRegistry {
   }
 
   /**
-   * Refresh an idle Chat from canonical SQLite data. A live Chat is never
-   * replaced; its in-flight stream remains the freshest local projection.
+   * Refresh an idle Chat from canonical SQLite data. A live Chat or an attaching
+   * hosted watch is never replaced; its in-flight stream remains the freshest local projection.
    */
-  reconcile(thread: ChatThread) {
+  reconcile(snapshot: ChatThread) {
+    const thread = this.handlers.reconcileSaves?.(snapshot) ?? snapshot;
+    const key = chatSessionKey(thread.loupist_id, thread.id);
+    if (this.#watchingHosted.has(key)) {
+      const chat = this.ensure(thread);
+      return {
+        ...thread,
+        messages: dedupeAssistantMessages(chat.messages).map(fromLoupistUIMessage),
+      };
+    }
+    return this.#reconcileIdle(thread);
+  }
+
+  #reconcileIdle(thread: ChatThread) {
     const chat = this.ensure(thread);
-    const localMessages = chat.messages.map(fromLoupistUIMessage);
+    const deduped = dedupeAssistantMessages(chat.messages);
+    if (deduped !== chat.messages) chat.messages = deduped;
+    const localMessages = deduped.map(fromLoupistUIMessage);
     if (isActiveChatStatus(chat.status)) {
       return {
         ...thread,
@@ -396,8 +473,18 @@ export class ChatSessionRegistry {
       };
     }
 
-    chat.messages = fromStoreKeepingAnswers(chat.messages, thread.messages);
-    return thread;
+    // A released save can publish the committed references while an older
+    // workspace read is in flight. A reply keeps those references for its ID.
+    const known = new Map(localMessages.flatMap(message =>
+      message.research_sessions?.length ? [[message.id, message.research_sessions] as const] : []));
+    const messages = known.size ? thread.messages.map(message => {
+      const sessions = known.get(message.id);
+      return sessions && !message.research_sessions?.length && message.status === "complete"
+        ? { ...message, research_sessions: sessions }
+        : message;
+    }) : thread.messages;
+    chat.messages = fromStoreKeepingAnswers(deduped, messages);
+    return messages === thread.messages ? thread : { ...thread, messages };
   }
 
   /**
@@ -408,11 +495,12 @@ export class ChatSessionRegistry {
   replaceMessage(loupistId: string, threadId: string, message: ChatThread["messages"][number]) {
     const chat = this.get(loupistId, threadId);
     if (!chat) return;
-    this.#updateMessage(chat, message.id, (shown) => {
-      const stored = toLoupistUIMessage(message);
+    const updated = this.#updateMessage(chat, message.id, (shown) => {
+      const stored = toLoupistUIMessage(retainDeliveredSteering(fromLoupistUIMessage(shown), message));
       const answerKey = shown.metadata?.answer_key;
       return { ...stored, id: shown.id, metadata: { ...stored.metadata, ...(answerKey ? { answer_key: answerKey } : {}) } };
     });
+    if (updated) return fromLoupistUIMessage(updated);
   }
 
   #updateMessage(chat: Chat<LoupistUIMessage>, messageId: string, update: (shown: LoupistUIMessage) => LoupistUIMessage) {
@@ -453,5 +541,6 @@ export class ChatSessionRegistry {
     }
     this.#entries.clear();
     this.#scheduledRuns.clear();
+    this.#watchingHosted.clear();
   }
 }

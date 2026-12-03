@@ -71,3 +71,18 @@ describe("tool progress labels", () => {
     expect(Object.keys(ko.asOf.reads).sort()).toEqual(Object.keys(english.asOf.reads).sort());
   });
 });
+
+it.each([
+  ["attention_list", "Checking waiting items", "Checked waiting items", "확인 필요 항목 살피는 중", "확인 필요 항목 살핌"],
+  ["attention_resolve", "Turning on the waiting item", "Turned on the waiting item", "대기 중인 항목 켜는 중", "대기 중인 항목 켬"],
+  ["attention_dismiss", "Clearing the waiting item", "Cleared the waiting item", "대기 중인 항목 정리 중", "대기 중인 항목 정리함"],
+])("localizes both phases of %s", async (name, running, done, runningKo, doneKo) => {
+  try {
+    await i18n.changeLanguage("en");
+    expect([catalogStepLabel(name, "running"), catalogStepLabel(name, "done")]).toEqual([running, done]);
+    await i18n.changeLanguage("ko");
+    expect([catalogStepLabel(name, "running"), catalogStepLabel(name, "done")]).toEqual([runningKo, doneKo]);
+  } finally {
+    await i18n.changeLanguage("en");
+  }
+});

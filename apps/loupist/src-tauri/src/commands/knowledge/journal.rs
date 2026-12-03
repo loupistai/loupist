@@ -76,6 +76,7 @@ pub fn journal_create(
     with_loupist_knowledge(&state, &loupist, |tx, _| {
         storage::create(tx, &loupist, request.input(), crate::commands::now_ms())
     })
+    .inspect(|_| crate::briefings::desktop::attention_changed())
 }
 #[tauri::command(async)]
 pub fn journal_update(
@@ -99,6 +100,7 @@ pub fn journal_update(
             crate::commands::now_ms(),
         )
     })
+    .inspect(|_| crate::briefings::desktop::attention_changed())
 }
 #[tauri::command(async)]
 pub fn journal_archive(
@@ -115,6 +117,7 @@ pub fn journal_archive(
             crate::commands::now_ms(),
         )
     })
+    .inspect(|_| crate::briefings::desktop::attention_changed())
 }
 
 /// Journal records with a check and no outcome yet, for the attention list.

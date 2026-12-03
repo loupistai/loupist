@@ -93,6 +93,30 @@ test("inference command adds result diagnostics only for the explicit eval flag 
   assert.equal(failure.failure_kind, "invalid_json"); assert.equal(failure.phase, "json");
   assert.equal(JSON.stringify(failure).includes("private"), false);
   assert.equal(fetches, 5); assert.equal(notices.length, 0);
+
+  // The next command on the same worker reads only its own request and schema.
+  const fresh = {
+    ...request,
+    messages: [{ role: "user", content: "fresh request" }],
+    schema: { type: "object", required: ["fresh"], properties: { fresh: { type: "boolean" } }, additionalProperties: false },
+  };
+  writeFileSync(requestPath, JSON.stringify(fresh));
+  writeFileSync(resultPath, "");
+  completionText = '{"fresh":true}';
+  const stream = context.modelRegistry.streamSimple;
+  context.modelRegistry.streamSimple = (selected, modelContext, options) => {
+    const serialized = JSON.stringify(modelContext);
+    assert.ok(serialized.includes("fresh request"));
+    assert.ok(!serialized.includes("private fixture input"));
+    assert.deepEqual(modelContext.tools, []);
+    return stream(selected, modelContext, options);
+  };
+  await commands.get("loupist-provider-inference").handler("", context);
+  const next = JSON.parse(readFileSync(resultPath, "utf8"));
+  assert.equal(next.disposition, "completed");
+  assert.deepEqual(next.body, { fresh: true });
+  assert.equal(next.diagnostic, undefined);
+  assert.equal(fetches, 6);
 });
 
 test("xAI subscription OAuth skips native search without exposing the credential", async () => {

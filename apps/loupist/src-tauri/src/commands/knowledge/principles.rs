@@ -116,6 +116,8 @@ pub(super) fn create(
             None,
             None,
             PrincipleInput {
+                kind: None,
+                title: None,
                 statement: request.statement,
                 why: request.why,
                 example: request.example,
@@ -140,12 +142,14 @@ pub(super) fn update(
             Some(&request.record_id),
             Some(&request.expected_revision_id),
             PrincipleInput {
+                kind: None,
+                title: None,
                 statement: request.statement.unwrap_or(old.statement),
                 why: request.why.or(old.why),
                 example: request.example.or(old.example),
-                origin: "settings".into(),
-                origin_chat_id: None,
-                origin_message_id: None,
+                origin: old.origin,
+                origin_chat_id: old.origin_chat_id,
+                origin_message_id: old.origin_message_id,
             },
             crate::commands::now_ms(),
         )
@@ -216,7 +220,7 @@ pub(in crate::commands) fn persist_principles(
                 "create"
             }
             .into(),
-            title: saved.statement.clone(),
+            title: saved.title.unwrap_or_else(|| saved.statement.clone()),
             lesson: saved.statement,
             basis: "The user's explicitly stated research rule".into(),
             future_use: "Checked against dated facts in later research".into(),
@@ -294,9 +298,13 @@ pub(in crate::commands) fn persist_citations(
             .lens_deliveries
             .iter()
             .filter(|receipt| receipt.record_id == id);
-        let Ok(page) = write.read_page(loupist, &id) else {
-            skipped += usize::from(delivered.next().is_some());
-            continue;
+        let page = match write.read_page(loupist, &id) {
+            Ok(page) => page,
+            Err(KnowledgeError::NotFound | KnowledgeError::Unauthorized(_)) => {
+                skipped += usize::from(delivered.next().is_some());
+                continue;
+            }
+            Err(error) => return Err(error),
         };
         if page.archived
             || controls.paused.contains(&id)
@@ -333,6 +341,57 @@ mod tests {
             origin_message_id: None,
         }
     }
+
+    #[test]
+    fn principle_update_keeps_original_chat_and_feedback_attribution() {
+        let (_temp, state) = state();
+        for origin in ["chat", "feedback"] {
+            let saved = with_loupist_knowledge(&state, "loupist-a", |tx, _| {
+                storage::principle_save(
+                    tx,
+                    "loupist-a",
+                    None,
+                    None,
+                    PrincipleInput {
+                        kind: Some(storage::PrincipleKind::Principle),
+                        title: Some("Cash flow test".into()),
+                        statement: format!("Check cash flow ({origin})"),
+                        why: None,
+                        example: None,
+                        origin: origin.into(),
+                        origin_chat_id: Some("chat-a".into()),
+                        origin_message_id: Some("original-message".into()),
+                    },
+                    1,
+                )
+            })
+            .unwrap();
+            let edited = update(
+                &state,
+                PrincipleUpdateRequest {
+                    loupist_id: saved.loupist_id.clone(),
+                    record_id: saved.record_id.clone(),
+                    expected_revision_id: saved.revision_id.clone(),
+                    statement: Some(format!("Check operating cash flow ({origin})")),
+                    why: None,
+                    example: None,
+                },
+            )
+            .unwrap();
+            let actual = with_loupist_knowledge(&state, "loupist-a", |tx, _| {
+                storage::principle_read(tx, "loupist-a", &saved.record_id)
+            })
+            .unwrap();
+            assert_eq!(actual, edited);
+            assert_ne!(actual.revision_id, saved.revision_id);
+            assert_eq!(actual.title, saved.title);
+            assert_eq!(actual.kind, saved.kind);
+            assert_eq!(actual.origin, saved.origin);
+            assert_eq!(actual.origin_chat_id, saved.origin_chat_id);
+            assert_eq!(actual.origin_message_id, saved.origin_message_id);
+        }
+    }
+
     #[test]
     fn principle_commands_preserve_revisions_and_reject_forged_feedback() {
         let (_temp, state) = state();
@@ -567,18 +626,6 @@ mod tests {
 
     #[tokio::test]
     async fn principle_folder_portability_preserves_identity_origins_and_archive() {
-        fn copy_dir(from: &std::path::Path, to: &std::path::Path) {
-            std::fs::create_dir(to).unwrap();
-            for entry in std::fs::read_dir(from).unwrap() {
-                let entry = entry.unwrap();
-                let target = to.join(entry.file_name());
-                if entry.file_type().unwrap().is_dir() {
-                    copy_dir(&entry.path(), &target);
-                } else {
-                    std::fs::copy(entry.path(), target).unwrap();
-                }
-            }
-        }
         let temp = tempfile::tempdir().unwrap();
         let folder = temp.path().join("original");
         std::fs::create_dir(&folder).unwrap();
@@ -608,7 +655,7 @@ mod tests {
         .unwrap();
         drop(state);
         let copied = temp.path().join("copied");
-        copy_dir(&folder, &copied);
+        crate::test_fixtures::copy_folder(&folder, &copied);
         let reopened = AppState::for_folder_test(temp.path().join("app-b"));
         let opened = crate::commands::loupist::create_folder_loupist(&reopened, &copied)
             .await

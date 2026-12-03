@@ -13,13 +13,10 @@
     "zonedCadence": "{{cadence}} · {{timezone}}",
     "relativeTime": "{{day}} at {{time}}"
   },
-  "morning": "Morning briefing",
-  "evening": "Evening briefing",
   "custom": "Scheduled research: {{title}}",
   "run": "Run now",
   "preparing": "Preparing…",
   "preparingBody": {
-    "briefing": "Preparing your briefing…",
     "custom": "Running this research…",
     "learning": "Running this learning…"
   },
@@ -37,16 +34,13 @@
   "continue": "Continue in Chat →",
   "print": "Print or save as PDF…",
   "printFailed": "Couldn’t open printing. Try again.",
-  "setup": "Set up a briefing",
   "disclosure": "AI can be wrong. Not a licensed financial adviser.",
-  "first": "Your first briefing arrives {{time}}.",
   "loading": "Loading Schedule…",
   "loadError": "Could not load scheduled work. Please try again.",
   "noCompanies": "None",
   "conflictingEvidence": "See conflicting evidence in World ({{count}})",
   "failure": {
     "title": {
-      "briefing": "Couldn't finish this briefing",
       "custom": "Couldn't finish this scheduled research",
       "learning": "Couldn't finish this learning"
     },
@@ -78,11 +72,15 @@
     "notifyOffDetail": "Keep quietly in the app with no alert",
     "botOnAsset": "Bot on this asset",
     "filings": "Watch for filings and results",
-    "filingsDescription": "New filings and results across what you follow.",
     "lines": "Watch my lines",
     "results": "Results follow-up",
     "week": "Week in review",
     "openSession": "Open the session",
+    "autoModel": "Auto ({{model}})",
+    "unknownSetting": "Unknown",
+    "defaultValue": "{{value}} (default)",
+    "effort": "Reasoning: {{value}}",
+    "speed": "Speed: {{value}}",
     "model": "Model: {{model}}",
     "title": "Schedule",
     "summary_one": "{{formattedCount}} scheduled task",
@@ -110,15 +108,10 @@
       "updateAwaiting": "Proposed update"
     },
     "kind": {
-      "briefing": "Briefing",
       "check": "Check",
       "custom": "Scheduled research",
       "learning": "Learning"
     },
-    "sections": {
-      "briefings": "Briefings"
-    },
-    "availableBriefings": "Available briefings",
     "next": "Next: {{time}}",
     "pause": "Pause",
     "resume": "Resume",
@@ -215,24 +208,21 @@
     "waitingReconnect": "Waiting: sign-in needs reconnect",
     "moreActions": "More actions for {{title}}",
     "deleteEllipsis": "Delete…",
-    "briefingDescription": "Followed assets on weekday mornings.",
-    "eveningDescription": "Trading-day close and the next session.",
-    "ownTask": "Your own task",
-    "ownDescription": "Tell Bot what to do and when, for example: {{example}}",
-    "ownExample": "Every Monday at 8, summarize semiconductor news.",
+    "ownTask": "Ask Bot to schedule or learn",
+    "ownDescription": "Describe what to check, summarize, or keep learning automatically—for example: {{example}}",
+    "ownExample": "Keep learning about semiconductor supply chains every weekday morning.",
     "askBot": "Ask Bot",
-    "builtIn": "Built in",
     "assetBot": {
-      "empty": "Nothing tracks {{name}} automatically yet. Tell Bot what to watch or keep learning for this asset.",
+      "empty": "Let Bot watch for major moves or run regular learning on {{name}} — it tracks and organizes updates automatically.",
       "delegate": "+ Delegate tracking to Bot",
       "delegatePrompt": "Set up tracking for {{subject}}: propose the most useful scheduled checks or recurring research for this asset, and let me review before turning anything on.",
       "startersLabel": "Tracking ideas",
       "starterMoves": "Major moves & catalysts",
       "starterMovesPrompt": "Watch {{subject}} and alert me when there is a major price move or a material catalyst.",
-      "starterLines": "Check my thesis lines",
-      "starterLinesPrompt": "Check my thesis lines for {{subject}} on a schedule and tell me if any line is crossed.",
+      "starterLines": "Check watch conditions",
+      "starterLinesPrompt": "Check the watch conditions for {{subject}} on a schedule and tell me if any condition is crossed.",
       "starterLearn": "Keep learning regularly",
-      "starterLearnPrompt": "Propose a learning program to keep what we know about {{subject}} current ahead of my briefings.",
+      "starterLearnPrompt": "Set up an ongoing learning program to keep what you know about {{subject}} current, and share meaningful updates.",
       "unfollowed": "Follow {{name}} to have Bot watch or learn about it on a schedule.",
       "offline": "Offline — requests you send in Bot wait until you're back online.",
       "shared": "Shared"
@@ -267,7 +257,7 @@
         "requestLens": "Propose a learning program that keeps my Lens page “{{title}}” current."
       },
       "trackDaily": "Track daily",
-      "trackDailyLine": "Learns about {{name}} each weekday before your briefing.",
+      "trackDailyLine": "Learns about {{name}} each weekday and shares meaningful updates.",
       "followToTrack": "Follow {{name}} to track it daily.",
       "thisAsset": "this asset",
       "alsoLearned": "Also learned in: {{program}} · {{outcome}}",
@@ -325,9 +315,6 @@
         "whenNew": "When there is something new",
         "condition": "When its condition is met"
       },
-      "delivery": {
-        "briefing": "The next briefing"
-      },
       "budgetLabel": "Budget",
       "budget": "Up to {{hard}} requests a run, wrapping up near {{soft}}.",
       "outcome": {
@@ -335,6 +322,11 @@
         "updated": "Updated",
         "retired": "Retired"
       }
+    },
+    "morningStarter": {
+      "title": "Morning overnight summary",
+      "description": "Daily morning summary of overnight changes for followed assets.",
+      "add": "Add daily schedule"
     }
   },
   "sections": {
@@ -404,8 +396,6 @@
       "resultsExpected": "Results expected around {{date}}",
       "checkDue": "Check due: {{claim}}",
       "untied": "Not tied to an asset",
-      "undated": "No date",
-      "fromBriefing": "From the briefing of {{date}}",
       "open": "Open",
       "empty": "Nothing ahead for the assets you follow. Ask Bot for a results follow-up.",
       "loading": "Loading what is ahead…",
@@ -445,7 +435,7 @@
     "listLabel": "Followed assets",
     "loading": "Loading what you follow…",
     "emptyTitle": "No assets followed",
-    "emptyBody": "Search above by name or ticker to add one. Your Loupist then finds its price and covers it in briefings.",
+    "emptyBody": "Search above by name or ticker to follow an asset. Your Loupist can find its price and track changes in scheduled reports.",
     "result": {
       "follow": "Follow",
       "followed": "Following",
@@ -495,9 +485,6 @@
   },
   "standing": {
       "account": "Connect an AI account to start",
-      "watches_one": "{{count}} watch",
-      "watches_other": "{{count}} watches",
-      "briefing": "Briefing {{time}}",
       "paused_one": "{{count}} task paused",
       "paused_other": "{{count}} tasks paused",
       "failed_one": "{{count}} check couldn’t finish",
@@ -509,7 +496,6 @@
       "empty": "Nothing runs on its own yet",
       "openSchedule": "Open Schedule",
       "openRun": "Open the run",
-      "needsYou": "Needs you · {{count}}",
       "notNow": "Not now",
       "offer": "Offer",
       "ask": "Question",
@@ -518,7 +504,7 @@
       "recommended": "Suggested",
       "quiet": "{{title}} has been quiet",
       "loud": "{{title}} is notifying often",
-      "notifyQuietly": "Notify quietly"
+      "notifyQuietly": "Deliver quietly"
     },
   "programs": {
     "edit": "Edit",
@@ -610,5 +596,100 @@
       "chip": "Learned {{date}} · {{program}}",
       "open": "Opens this run in Schedule"
     }
+  },
+  "programs": {
+    "edit": "Edit",
+    "editor": {
+      "heading": "Edit learning program",
+      "description": "Changes apply from the next run. A run in progress keeps what it started with.",
+      "title": "Title",
+      "briefSize": "{{used}} KB of {{limit}} KB",
+      "aboutHint": "Up to {{formattedCount}}: followed assets, World names, Lens pages or plain names.",
+      "removeSubject": "Remove {{name}}",
+      "addName": "Add a name",
+      "addNamePlaceholder": "A name, theme or market",
+      "add": "Add",
+      "addAsset": "Add a followed asset",
+      "repeat": "Repeats",
+      "kind": {
+        "once": "Once",
+        "daily": "Every day",
+        "weekly": "On chosen days",
+        "interval": "Every few hours"
+      },
+      "days": "Days",
+      "time": "Time",
+      "every": "How often",
+      "everyHours_one": "Every hour",
+      "everyHours_other": "Every {{formattedCount}} hours",
+      "everyMinutes_one": "Every minute",
+      "everyMinutes_other": "Every {{formattedCount}} minutes",
+      "onceAt": "Runs once, on {{date}}.",
+      "timeZone": "Times are in {{zone}}.",
+      "depthHint": {
+        "light": "Fewer requests each run.",
+        "standard": "A balanced number of requests each run.",
+        "deep": "More requests each run, for a closer read."
+      },
+      "connections": "Data connections",
+      "chosenConnections_one": "Only the connection chosen for it",
+      "chosenConnections_other": "Only the {{formattedCount}} connections chosen for it",
+      "web": "Web research",
+      "save": "Save",
+      "saving": "Saving…",
+      "saveFailed": "Couldn't save your changes. Try again.",
+      "stale": "This program changed. Reload",
+      "reload": "Reload",
+      "paused": "This program is paused. Your changes apply when you resume it.",
+      "noAccount": "This program can't run until an AI account is connected. You can still edit it."
+    },
+    "problems": {
+      "titleRequired": "Give the program a title.",
+      "titleTooLong": "Use a shorter title.",
+      "titleInvalid": "Keep the title on one line.",
+      "promptRequired": "Say what to learn.",
+      "promptTooLong": "Shorten this to 8 KB or less.",
+      "subjectsTooMany": "Choose up to {{formattedCount}} subjects.",
+      "scheduleRequired": "Choose at least one day.",
+      "scheduleInvalid": "Choose a time that is still ahead.",
+      "sourcesNotGranted": "This Loupist doesn't allow these sources. Choose from the ones it allows.",
+      "keepsInvalid": "Keeping asset reads needs a followed asset under About.",
+      "fallback": "Check this field."
+    },
+    "discard": {
+      "title": "Discard your changes?",
+      "body": "Your edits to this program are not saved.",
+      "keep": "Keep editing",
+      "discard": "Discard"
+    },
+    "undoAll": {
+      "button": "Undo all runs",
+      "title": "Undo every run of “{{title}}”?",
+      "keeps": "Sources stay in the Library, and a thesis move keeps its own Undo on the asset page.",
+      "counting": "Counting what this undoes…",
+      "previewFailed": "Couldn't count what this undoes.",
+      "previewRuns_one": "{{formattedCount}} run is undone.",
+      "previewRuns_other": "{{formattedCount}} runs are undone.",
+      "previewUndone_one": "{{formattedCount}} section goes back to how it was.",
+      "previewUndone_other": "{{formattedCount}} sections go back to how they were.",
+      "previewKept_one": "{{formattedCount}} section changed since and is kept.",
+      "previewKept_other": "{{formattedCount}} sections changed since and are kept.",
+      "nothing": "There is nothing left to undo.",
+      "confirm": "Undo all runs",
+      "failed": "Couldn't undo these runs. Nothing was changed.",
+      "done": "Undid {{runs}} ({{kept}})",
+      "runs_one": "{{formattedCount}} run",
+      "runs_other": "{{formattedCount}} runs",
+      "keptSince_one": "{{formattedCount}} section changed since and was kept",
+      "keptSince_other": "{{formattedCount}} sections changed since and were kept"
+    },
+    "learned": {
+      "chip": "Learned {{date}} · {{program}}",
+      "open": "Opens this run in Schedule"
+    }
+  },
+  "legacyTitle": {
+    "morning": "Briefing",
+    "evening": "Evening briefing"
   }
 }

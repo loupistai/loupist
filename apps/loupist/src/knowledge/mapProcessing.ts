@@ -4,7 +4,7 @@ import type { GraphProcessingView, KnowledgeCatalog } from "../types";
 import { worldReadinessLabels, type WorldReadinessStatus } from "./worldReadiness";
 
 type Readiness = GraphProcessingView["readiness"];
-type WaitingReason = Exclude<WorldReadinessStatus, "ready" | "recovering"> | "awaiting_provider" | "no_account" | "paused_budget" | "failed_before_mutation" | "reconcile_required";
+type WaitingReason = Exclude<WorldReadinessStatus, "ready" | "recovering"> | SourceHold | "awaiting_provider" | "no_account" | "paused_budget" | "failed_before_mutation" | "reconcile_required";
 
 export type WorldProcessing = {
   /** A wait on the request limit names the Sources stopped there, by record: what "Continue all" continues. */
@@ -22,7 +22,9 @@ function blockedReadiness(readiness: Readiness | null): WaitingReason | undefine
   return readiness.status;
 }
 
-export function sourceDisplayStatus(status: string | undefined, readiness: Readiness | null | undefined) {
+export function sourceDisplayStatus(status: string | undefined, readiness: Readiness | null | undefined, processing?: StoppedSource | null) {
+  const hold = status === "queued" ? sourceHold(processing) : undefined;
+  if (hold) return hold;
   if (status === "paused" && readiness?.status === "disabled") return "disabled";
   if (status !== "queued" || readiness === undefined) return status;
   if (!readiness) return undefined;
@@ -31,18 +33,20 @@ export function sourceDisplayStatus(status: string | undefined, readiness: Readi
 
 export function processingSourceCount(catalog: KnowledgeCatalog | null, readiness?: Readiness | null) {
   return catalog?.sources.reduce((total, source) =>
-    total + source.objects.filter(object => isMapProcessing(sourceDisplayStatus(object.processing?.status, readiness))).length, 0) ?? 0;
+    total + source.objects.filter(object => isMapProcessing(sourceDisplayStatus(object.processing?.status, readiness, object.processing))).length, 0) ?? 0;
 }
 
 export function worldProcessing(catalog: KnowledgeCatalog | null, readiness: Readiness | null): WorldProcessing {
-  const statuses = new Set(catalog?.sources.flatMap(record => record.objects.map(object => object.processing?.status)));
-  const pending = statuses.has("queued") || statuses.has("running") || readiness?.status === "recovering";
+  const jobs = catalog?.sources.flatMap(record => record.objects.map(object => object.processing)) ?? [];
+  const statuses = new Set(jobs.map(job => job?.status === "queued" ? sourceHold(job) ?? job.status : job?.status));
+  const pending = jobs.some(job => isMapProcessing(job?.status)) || readiness?.status === "recovering";
   if (statuses.has("running") || readiness?.status === "recovering" || (statuses.has("queued") && readiness?.status === "ready")) {
     return { activity: { kind: "building", sourceCount: processingSourceCount(catalog, readiness) }, readiness, pending };
   }
   const blocked = statuses.has("queued") || statuses.has("paused") ? blockedReadiness(readiness) : undefined;
   const sourceReason = (["reconcile_required", "paused_budget", "failed_before_mutation", "paused"] as const).find(status => statuses.has(status));
-  const reason = blocked ?? sourceReason;
+  const held = [...HOLDS].find(hold => statuses.has(hold));
+  const reason = blocked ?? sourceReason ?? held;
   if (reason === "paused_budget") return { activity: { kind: "waiting", reason, stopped: stoppedSources(catalog, readiness) }, readiness, pending };
   return { activity: reason ? { kind: "waiting", reason } : { kind: "idle" }, readiness, pending };
 }
@@ -50,7 +54,7 @@ export function worldProcessing(catalog: KnowledgeCatalog | null, readiness: Rea
 /** The Sources, by record, whose World building stopped at the request limit. */
 export function stoppedSources(catalog: KnowledgeCatalog | null, readiness: Readiness | null | undefined) {
   return catalog?.sources
-    .filter(record => record.objects.some(object => sourceDisplayStatus(object.processing?.status, readiness) === "paused_budget"))
+    .filter(record => record.objects.some(object => sourceDisplayStatus(object.processing?.status, readiness, object.processing) === "paused_budget"))
     .map(record => record.recordId) ?? [];
 }
 
@@ -125,6 +129,8 @@ export function sourceRetryOffered(processing?: StoppedSource | null) {
 }
 
 export function sourceProcessingLabel(status?: string) {
+  const hold = holdName(status);
+  if (hold) return sourceHoldLine(hold);
   switch (status) {
     case "queued": case "running": return i18n.t("knowledge:sourceWorkspace.worldIsUpdating");
     case "completed": return i18n.t("knowledge:sourceWorkspace.worldUpdated");

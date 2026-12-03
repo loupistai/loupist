@@ -25,9 +25,14 @@ function renderPill(message: ChatMessage | undefined, run?: ChatRunStatus) {
     vi.advanceTimersToNextFrame();
     vi.advanceTimersToNextFrame();
   });
-  return { ...view, scrollAway: () => {
+  return { ...view, element, scrollAway: () => {
     fireEvent.wheel(element, { deltaY: -400 });
     element.scrollTop = 200;
+    fireEvent.scroll(element);
+    act(() => { vi.advanceTimersToNextFrame(); });
+  }, scrollToBottom: () => {
+    fireEvent.wheel(element, { deltaY: 400 });
+    element.scrollTop = 600;
     fireEvent.scroll(element);
     act(() => { vi.advanceTimersToNextFrame(); });
   } };
@@ -154,5 +159,32 @@ describe("what is new below", () => {
     expect(label(container)).toHaveTextContent("0:42");
     rerender(content({ ...done, id: "next-stored" }));
     expect(label(container)).toHaveTextContent("Answer ready");
+  });
+
+  it("clears Answer ready once the reader scrolls to the bottom and does not resurrect it on later scroll-up", () => {
+    const { container, scrollAway, scrollToBottom, rerender } = renderPill(streaming, { running: true });
+    scrollAway();
+    rerender(content({ ...done, id: "stored-answer" }));
+    expect(label(container)).toHaveTextContent("Answer ready");
+
+    // Reaching the bottom hides the pill and acknowledges the finished answer.
+    scrollToBottom();
+    expect(screen.queryByRole("button", { name: "Jump to latest" })).toBeNull();
+
+    // Scrolling back up later shows only Jump to latest, not stale Answer ready.
+    scrollAway();
+    expect(screen.getByRole("button", { name: "Jump to latest" })).toBeVisible();
+    expect(label(container)).toBeNull();
+  });
+
+  it("clears Answer ready when the user sends a new prompt (message becomes undefined)", () => {
+    const { container, scrollAway, rerender } = renderPill(streaming, { running: true });
+    scrollAway();
+    rerender(content({ ...done, id: "stored-answer" }));
+    expect(label(container)).toHaveTextContent("Answer ready");
+
+    // User sends a new message so latest message is a user prompt (`message={undefined}`).
+    rerender(content(undefined));
+    expect(label(container)).toBeNull();
   });
 });

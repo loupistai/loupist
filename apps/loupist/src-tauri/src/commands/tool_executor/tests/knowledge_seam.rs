@@ -13,6 +13,9 @@ pub(super) struct RetainedFixture {
 }
 
 fn knowledge(state: &AppState) -> KnowledgeStore {
+    if state.store.is_folder_catalog() {
+        return KnowledgeStore::for_loupist(state.store.clone(), "loupist-a").unwrap();
+    }
     KnowledgeStore::attach(
         state.store.clone(),
         crate::commands::knowledge::knowledge_blobs(state).unwrap(),
@@ -350,6 +353,56 @@ async fn indexed_world_search(
         .await
         .unwrap();
     (result, world.record_id)
+}
+
+#[tokio::test]
+async fn folder_world_search_with_a_cutoff_reads_while_the_publication_is_open() {
+    use std::sync::mpsc;
+    use std::time::Duration;
+
+    let temporary = tempfile::tempdir().unwrap();
+    let state = AppState::for_folder_test(temporary.path().join("app"));
+    let owner = "loupist-a";
+    crate::test_fixtures::create_folder_loupist(
+        &state.store,
+        owner,
+        &temporary.path().join("workspace"),
+    );
+    let source = retain_publisher_source(&state, b"Ada described the engine.");
+    let world = seal_world(&state, &source, &["Ada described the engine"]);
+    let executor = executor_for(&state, Arc::new(ToolCapture::default()));
+    let mut policy = policy(true, false);
+    policy.as_of = Some("2026-11-01".into());
+    let (held, started) = mpsc::channel();
+    let (release, read) = mpsc::channel();
+    let store = state.store.clone();
+    let writer = std::thread::spawn(move || {
+        let mut db = store.lock_loupist(owner).unwrap();
+        let tx = db
+            .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
+            .unwrap();
+        tx.execute("UPDATE knowledge_erasure SET armed=1", [])
+            .unwrap();
+        held.send(()).unwrap();
+        let completed = read.recv_timeout(Duration::from_secs(10)).is_ok();
+        tx.rollback().unwrap();
+        completed
+    });
+    started.recv_timeout(Duration::from_secs(10)).unwrap();
+    let result = executor
+        .world_search(&policy, json!({"query":"described", "scope":"world"}))
+        .await;
+    let _ = release.send(());
+    assert!(
+        writer.join().unwrap(),
+        "World search waited for the publication writer"
+    );
+    let page = result.unwrap();
+    assert!(page["hits"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|hit| hit["recordId"] == world.record_id));
 }
 
 #[tokio::test]

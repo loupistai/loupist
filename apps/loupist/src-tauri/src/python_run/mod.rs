@@ -54,6 +54,18 @@ static WORKERS: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(1);
 pub(crate) static PYTHON_WORKER_TEST_LOCK: tokio::sync::Mutex<()> =
     tokio::sync::Mutex::const_new(());
 
+/// One process-wide Wasmtime compiled-module cache for disposable test
+/// profiles, so only the first Python call in a test binary pays the cold
+/// Cranelift compilation cost. Tests that measure cold compilation create
+/// their own `TempDir` and pass it directly.
+#[cfg(test)]
+pub(crate) fn test_shared_cache_root() -> &'static Path {
+    static CACHE: std::sync::OnceLock<tempfile::TempDir> = std::sync::OnceLock::new();
+    CACHE
+        .get_or_init(|| tempfile::TempDir::new().expect("test python cache"))
+        .path()
+}
+
 #[derive(Debug)]
 pub(crate) struct PythonError {
     message: String,
@@ -161,6 +173,30 @@ pub(crate) async fn execute_round(
     ledger: &ledger::RunLedger,
     writeback: RoundWriteback,
 ) -> Result<Value, BrokerError> {
+    execute_turn_round(
+        roots,
+        cache_root,
+        code,
+        timeout_seconds,
+        cancel,
+        ledger,
+        writeback,
+        None,
+    )
+    .await
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) async fn execute_turn_round(
+    roots: &NativeRoots,
+    cache_root: &Path,
+    code: &str,
+    timeout_seconds: u64,
+    cancel: SearchCancel,
+    ledger: &ledger::RunLedger,
+    writeback: RoundWriteback,
+    on_file_exposure: Option<Box<dyn FnOnce() + Send>>,
+) -> Result<Value, BrokerError> {
     let bytes = serde_json::to_vec(ledger).map_err(|_| BrokerError::Malformed)?;
     if bytes.len() > ledger::MAX_LEDGER_BYTES {
         return Err(BrokerError::Execution(
@@ -179,6 +215,7 @@ pub(crate) async fn execute_round(
             writeback,
             sealed: false,
             queue_limit: None,
+            on_file_exposure,
         }),
     )
     .await
@@ -212,6 +249,7 @@ pub(crate) async fn execute_sealed(
             writeback: RoundWriteback::Disabled,
             sealed: true,
             queue_limit: Some(queue_limit),
+            on_file_exposure: None,
         }),
     )
     .await
@@ -224,6 +262,7 @@ struct Round {
     sealed: bool,
     /// How long to wait for the one worker. None uses the call's own timeout.
     queue_limit: Option<std::time::Duration>,
+    on_file_exposure: Option<Box<dyn FnOnce() + Send>>,
 }
 
 /// A broker disconnect may drop its request future. Keep the snapshot owned
@@ -304,7 +343,7 @@ async fn drive(
     cancel: SearchCancel,
     disconnected: SearchCancel,
     started: Option<tokio::sync::oneshot::Sender<PathBuf>>,
-    round: Option<Round>,
+    mut round: Option<Round>,
 ) -> Result<Value, BrokerError> {
     use std::os::unix::fs::PermissionsExt;
 
@@ -375,6 +414,15 @@ async fn drive(
     let omitted_paths = prepared.omitted.clone();
     let scan_truncated = prepared.scan_truncated;
     let untrusted_inputs = prepared.untrusted_inputs;
+    if prepared.has_file_inputs {
+        // The worker can relay any file in this snapshot through its output.
+        if let Some(admit) = round
+            .as_mut()
+            .and_then(|round| round.on_file_exposure.take())
+        {
+            admit();
+        }
+    }
     let outcome = supervise_worker(&worker, &snapshot, &bytes, wall, cancel, disconnected).await;
     if let (Ok(outcome), Some(identity)) = (&outcome, &identity) {
         // A worker that ended on its own got past compilation and saved it.

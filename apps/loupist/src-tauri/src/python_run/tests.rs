@@ -3,10 +3,7 @@ use std::{
     io::{ErrorKind, Read},
     path::{Path, PathBuf},
     process::Command,
-    sync::{
-        atomic::{AtomicBool, AtomicU64, Ordering},
-        OnceLock,
-    },
+    sync::atomic::{AtomicBool, AtomicU64, Ordering},
     time::{Duration, Instant},
 };
 
@@ -112,10 +109,7 @@ fn conflicts(report: &super::snapshot::WriteReport) -> Vec<(String, String)> {
 }
 
 fn shared_cache() -> &'static Path {
-    static CACHE: OnceLock<TempDir> = OnceLock::new();
-    CACHE
-        .get_or_init(|| TempDir::new().expect("python cache"))
-        .path()
+    super::test_shared_cache_root()
 }
 
 fn require_runtime() {
@@ -1107,6 +1101,23 @@ fn run_python_computes_with_six_offline_packages_and_writes_a_chart() {
     assert_eq!(chart_meta["created"], true);
     assert_eq!(chart_meta["kind"], "chart");
     assert_eq!(chart_meta["media_type"], "image/png");
+}
+
+#[test]
+fn run_python_renders_korean_chart_and_pdf_with_the_bundled_font() {
+    let _lock = PYTHON_WORKER_TEST_LOCK.blocking_lock();
+    require_runtime();
+    let result = run_python(
+        &sample(),
+        include_str!("../../../python-worker/korean_font_smoke.py"),
+        120,
+    );
+    assert_eq!(result["exit_code"], 0, "{result}");
+    assert_eq!(
+        result["stdout"].as_str().map(str::trim),
+        Some("korean-font-smoke-ok"),
+        "{result}"
+    );
 }
 
 #[test]

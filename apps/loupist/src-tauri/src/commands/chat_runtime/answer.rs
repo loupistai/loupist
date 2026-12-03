@@ -5,11 +5,14 @@
 //! tool is working text, whatever stop reason its provider gave: it stays a
 //! progress note and never enters the stored, exported or copied answer.
 //!
-//! A later message can still end the run again after a steer, so each final
-//! message is appended. The first one was already shown as the settled answer,
-//! and dropping it would take back text the user read as answer.
+//! The legacy plain-text answer joins its settled messages for Copy and export.
+//! Instruction events mark boundaries in that text for the ordered timeline.
 use super::progress::{emit_chat_phase, publish_progress, publish_settled_answer};
 use super::*;
+
+pub(super) fn instruction_boundary(answer: &str) -> u32 {
+    u32::try_from(answer.len()).expect("streamed Chat answer fits in a u32")
+}
 
 /// The parts of the turn that one assistant message's text reaches.
 pub(super) struct AnswerStream<'a> {
@@ -126,6 +129,7 @@ mod tests {
         deltas: Vec<String>,
         /// The commentary left in the stored progress: the notes.
         notes: Vec<String>,
+        steer_boundaries: Vec<u32>,
     }
 
     fn replay(script: &[Step<'_>]) -> Replayed {
@@ -142,6 +146,7 @@ mod tests {
         let mut announced_phase = None;
         let mut calls = 0;
         let mut stopped = false;
+        let mut steer_boundaries = Vec::new();
         for step in script {
             let mut answer = AnswerStream {
                 content: &mut content,
@@ -200,6 +205,7 @@ mod tests {
                     let message = json!({"message": {"role": "user", "content": [{"type": "text", "text": text}]}});
                     assert!(!answer.message_started(&message).unwrap());
                     assert!(answer.message_ended(&message).unwrap().is_none());
+                    steer_boundaries.push(instruction_boundary(answer.content));
                 }
             }
         }
@@ -231,6 +237,7 @@ mod tests {
             content,
             deltas,
             notes,
+            steer_boundaries,
         }
     }
 
@@ -361,6 +368,12 @@ mod tests {
                 "\n\nLe trimestre précédent affichait 3 %."
             ]
         );
+        let [seam] = replayed.steer_boundaries.as_slice() else {
+            panic!("expected one steer boundary")
+        };
+        let (before, after) = replayed.content.split_at(*seam as usize);
+        assert_eq!(before, "Les ventes ont progressé de 4 %.");
+        assert_eq!(after.trim_start(), "Le trimestre précédent affichait 3 %.");
     }
 
     /// A stopped reply keeps what was written of its answer: the text it was

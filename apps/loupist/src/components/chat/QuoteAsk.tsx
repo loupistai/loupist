@@ -25,7 +25,8 @@ type Scope = "answer" | "reader";
 function quotableContainer(element: Element | null | undefined, scope: Scope) {
   if (scope === "answer") {
     const content = element?.closest(".message.assistant .message-content");
-    const id = content?.closest("[data-message-id]")?.getAttribute("data-message-id");
+    const article = content?.closest<HTMLElement>("[data-answer-id], [data-message-id]");
+    const id = article?.dataset.answerId ?? article?.dataset.messageId;
     return content && id ? { content, id } : null;
   }
   const content = element?.closest("[data-quote-source]");

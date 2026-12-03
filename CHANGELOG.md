@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.1.12 - 2026-12-04
+
+**Workspace upgrade.** Opening a v0.1.11 workspace upgrades it to Store 15 and Knowledge 17. Keep a copy of the older workspace if you need to open it with v0.1.11.
+
+- Continue using Bot while research sessions run. Steer a session, switch between sibling sessions, and see pending questions and approvals together in Needs you.
+- Chat keeps the streamed reply in place as it finishes. Sources and saved items expand independently, and Korean tables, figures and PDF reports remain readable.
+- Following recognizes verified asset names and tickers across restarts. Price changes use a confirmed close from a prior trading session. Existing chart observations remain available after upgrade.
+- Scheduled tasks show the model, effort and speed. Historical Lens reads preserve the evidence available at the requested date when a source is later removed.
+
+- Interrupted Memory saves can resume on the original answer after restarting Loupist. The reply offers **Save again** and **Discard** while its work remains eligible. A Memory reset retires pending work and removes its staged files in an accessible folder.
+- Pending data travels with closed workspace copies. Removing an offline registration revokes its pending work on this host and leaves physical cleanup until the folder becomes available. Store 15 fences older readers, including Store 14 builds with Knowledge 15.
+- Memory search continuations can use a retained view across later publications. Knowledge 16 records non-World revision membership, and new save receipts can show individual item outcomes.
+
 ## 0.1.11 - 2026-12-02
 
 **Memory upgrade.** Loupist 0.1.11 upgrades Memory storage to Knowledge 14 and saves a backup beside each database before upgrading it. Loupist 0.1.10 cannot open a profile that 0.1.11 has opened.

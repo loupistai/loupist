@@ -1,5 +1,6 @@
 /** Preview scenarios, in the capture order `src/preview/scenarios.ts` assembles. */
 import { prepareFixture, previewKo } from "../fixtures";
+import { MockLoupistBridge } from "../../bridge/mockBridge";
 import { base, centerOn, click, openLoupistSettings, prepareAttention, select, settings, until, type PreviewScenario } from "./kit";
 
 /** Models and providers, the notice, the command palette and Settings pages. */
@@ -43,14 +44,11 @@ export const settingsPageScenarios: PreviewScenario[] = [
   { ...base("existing-user-notice", "Existing user notice", () => select("[data-notice-dialog]")), setup: async bridge => { await prepareFixture(bridge); bridge.noticeSettingsGet = async () => ({ notice_acknowledged_version: 0 }); } },
   base("settings-application", "General: menu bar, AI notice and privacy", () => select("[data-keep-running] [role=switch]:not([disabled])") && select("[data-privacy]"), root => settings(root, "general")),
   // W15.37: the ⌘K command palette and Settings › Keyboard.
-  { ...base("palette-open", "The command palette searches what needs attention, chats, names and actions", () => select('.command-palette-list [data-palette-row^="attention:"]') && select(".command-palette-list"), async (root) => {
+  { ...base("palette-open", "The command palette opens Needs you alongside chats and actions", () => select('.command-palette-list [data-palette-row="action:needs-you"]'), async (root) => {
     await until(() => root.querySelector("textarea[data-chat-composer]"), "Chat did not initialize");
     window.dispatchEvent(new KeyboardEvent("keydown", { key: "k", metaKey: true, ctrlKey: !navigator.userAgent.includes("Mac"), bubbles: true }));
-    const input = await until(() => select(".command-palette-input") as HTMLInputElement | null, "Palette did not open");
-    // One letter reaches every group in the fixture: needs attention, chats, Map names, principles and actions.
-    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, "a");
-    input.dispatchEvent(new Event("input", { bubbles: true }));
-  }), setup: async (bridge) => { await prepareFixture(bridge, "answer"); prepareAttention(bridge); } },
+    await until(() => select(".command-palette-input"), "Palette did not open");
+  }), setup: prepareAttention },
   // B82: the palette searches every Loupist; each group lists the active Loupist's rows first, each captioned.
   { ...base("palette-loupists", "The command palette finds names and principles in every Loupist", () => select('.command-palette-list [data-palette-row^="principle:"]') && select('.command-palette-list [role="group"] [data-palette-row^="map:"]') && select(".command-palette-list"), async (root) => {
     await until(() => root.querySelector("textarea[data-chat-composer]"), "Chat did not initialize");
@@ -71,4 +69,13 @@ export const settingsPageScenarios: PreviewScenario[] = [
   } },
   base("settings-keyboard", "Keyboard shortcuts", () => select(".keyboard-table"), (root) => settings(root, "keyboard")),
   base("settings-world", "World processing", () => select(".world-settings-card"), async () => { await openLoupistSettings(); await click('[data-loupist-section="world"] > summary'); select(".world-settings-card")?.scrollIntoView({ block: "start" }); }),
+  { ...base("settings-world-storage", "World storage and earlier versions", () => select('[data-testid="world-restore-row-1"]'), async () => {
+    await openLoupistSettings();
+    await click('[data-loupist-section="learning"] > summary');
+    await centerOn('[data-testid="world-storage-row"]', "center", '[data-testid="world-restore-row-1"]')();
+  }), setup: async bridge => {
+    await prepareFixture(bridge);
+    // The mock restore compares its own World head, so this flow uses the matching catalog.
+    bridge.knowledgeCatalog = request => MockLoupistBridge.prototype.knowledgeCatalog.call(bridge, request);
+  } },
 ];

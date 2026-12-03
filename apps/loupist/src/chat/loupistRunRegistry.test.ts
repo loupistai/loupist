@@ -37,6 +37,26 @@ it.each(["remove", "dispose"] as const)("ignores late activity discovery after %
   registry.dispose();
 });
 
+it("ignores a pre-deletion activity list that arrives after a child is removed", async () => {
+  const bridge = new MockLoupistBridge({ delay_ms: 0 });
+  const owner = "loupist-quality";
+  const child = chatRun("paid-run", owner, "child");
+  const sibling = chatRun("second-run", owner, "sibling");
+  let finish!: (rows: RunActivity[]) => void;
+  vi.spyOn(bridge, "runActivityList")
+    .mockResolvedValueOnce([child, sibling])
+    .mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
+  const registry = new LoupistRunRegistry(bridge);
+  await registry.hydrateActivities([owner]);
+  const pending = registry.hydrateActivities([owner]);
+  registry.removeDeletedThread(owner, child.target);
+  finish([child, sibling]);
+  await pending;
+  expect(registry.getRecoveredChat(owner, child.target)).toBeUndefined();
+  expect(registry.getRecoveredChat(owner, sibling.target)?.run_id).toBe(sibling.run_id);
+  registry.dispose();
+});
+
 it("reports hydration failure and allows the same Loupist to retry", async () => {
   const bridge = new MockLoupistBridge({ delay_ms: 0 });
   vi.spyOn(bridge, "runActivityList").mockRejectedValueOnce(new Error("temporary native failure")).mockResolvedValue([]);
@@ -86,7 +106,9 @@ it("keeps a completed recovered Chat reconciling until canonical state is applie
   let resolveCanonical!: (workspace: LoupistWorkspace) => void;
   vi.spyOn(bridge, "loupistSelect").mockImplementation(() => new Promise<LoupistWorkspace>((resolve) => { resolveCanonical = resolve; }));
   const reconciled = vi.fn();
-  const registry = new LoupistRunRegistry(bridge, { onRecoveredChatReconciled: reconciled });
+  const registry = new LoupistRunRegistry(bridge, {
+    recovery: { readWorkspace: id => bridge.loupistSelect(id), reconcile: reconciled },
+  });
 
   await registry.hydrateActivities(["loupist-quality"]);
   expect(registry.getRecoveredChat("loupist-quality", "thread-margin")?.status).toBe("running");

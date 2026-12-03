@@ -40,6 +40,7 @@ pub(super) fn empty_memory_trace() -> Result<DurableMemoryTrace, CommandError> {
     durable_memory_trace(Vec::new())
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(in crate::commands) fn emit_completed_chat(
     on_event: &ChatEventSink,
     run_id: &str,
@@ -48,6 +49,7 @@ pub(in crate::commands) fn emit_completed_chat(
     execution_model: &ExecutionModelLock,
     agent_harness: &AgentHarnessSnapshot,
     performance: ChatPerformanceDto,
+    steering_offsets: &BTreeMap<String, u32>,
 ) {
     if !message.memory_refs.is_empty() {
         let _ = on_event.send(ChatStreamEvent::Memory {
@@ -93,6 +95,7 @@ pub(in crate::commands) fn emit_completed_chat(
             .as_ref()
             .and_then(|update| update.skip_reason),
         research_session_id: message.research_session_id.clone(),
+        research_sessions: message.research_sessions.clone(),
         lens_receipts: message.lens_receipts.clone(),
         tool_refusals: message.tool_refusals.clone(),
         offline_reads: message
@@ -108,6 +111,7 @@ pub(in crate::commands) fn emit_completed_chat(
         run_id: run_id.to_owned(),
         message_id: message.id.clone(),
         final_text: message.content.clone(),
+        steering_offsets: (!steering_offsets.is_empty()).then(|| steering_offsets.clone()),
         created_at: iso_time(message.created_at_ms).unwrap_or_default(),
         execution_model: Box::new(execution_model.clone()),
         agent_harness: Box::new(agent_harness.clone()),
@@ -199,6 +203,7 @@ pub(super) fn persist_and_emit_terminal_chat(
     agent_harness: AgentHarnessSnapshot,
     progress: Option<ChatProgress>,
     terminal_status: ChatTerminalStatus,
+    steering_offsets: &BTreeMap<String, u32>,
 ) -> Result<RunStarted, CommandError> {
     let store_failed = matches!(terminal_status, ChatTerminalStatus::StoreFailed);
     // An earlier reply of this conversation may write its save receipt meanwhile.
@@ -281,6 +286,7 @@ pub(super) fn persist_and_emit_terminal_chat(
             message_id: message_id.to_owned(),
             placeholder: !store_failed && content == FAILED_CHAT_CONTENT,
             final_text: content,
+            steering_offsets: (!steering_offsets.is_empty()).then(|| steering_offsets.clone()),
             created_at: iso_time(created_at_ms).unwrap_or_default(),
             execution_model: Box::new(execution_model),
             agent_harness: Box::new(agent_harness),
@@ -319,6 +325,7 @@ pub(super) fn persist_and_emit_aborted_chat(
         agent_harness,
         progress,
         ChatTerminalStatus::Aborted,
+        &BTreeMap::new(),
     )
 }
 
@@ -348,6 +355,7 @@ pub(super) fn persist_and_emit_failed_chat(
         agent_harness,
         progress,
         ChatTerminalStatus::Error,
+        &BTreeMap::new(),
     )
 }
 
@@ -389,6 +397,7 @@ pub(super) fn persist_or_emit_failed_chat(
                 message: FAILED_CHAT_CONTENT.into(),
                 message_id: message_id.to_owned(),
                 final_text: content.to_owned(),
+                steering_offsets: None,
                 placeholder: content == FAILED_CHAT_CONTENT,
                 created_at: iso_time(now_ms()).unwrap_or_default(),
                 execution_model: Box::new(execution_model),
@@ -486,6 +495,7 @@ impl TerminalReply<'_> {
         content: String,
         execution_model: ExecutionModelLock,
         progress: Option<ChatProgress>,
+        steering_offsets: &BTreeMap<String, u32>,
     ) {
         self.on_event.set_failure_kind(ChatFailureKind::StoreFailed);
         if crate::store::bounded_chat_save(|| {
@@ -502,6 +512,7 @@ impl TerminalReply<'_> {
                 self.harness.clone(),
                 progress.clone(),
                 ChatTerminalStatus::StoreFailed,
+                steering_offsets,
             )
         })
         .is_ok()
@@ -515,6 +526,7 @@ impl TerminalReply<'_> {
             message: FAILED_CHAT_CONTENT.into(),
             message_id: self.message_id.to_owned(),
             final_text: content,
+            steering_offsets: (!steering_offsets.is_empty()).then(|| steering_offsets.clone()),
             placeholder: false,
             created_at: iso_time(now_ms()).unwrap_or_default(),
             execution_model: Box::new(execution_model),

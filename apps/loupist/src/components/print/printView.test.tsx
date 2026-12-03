@@ -92,6 +92,17 @@ describe("print to PDF (X9)", () => {
 describe("an answer on paper (plan 4.7)", () => {
   afterEach(() => { act(() => endPrint()); });
 
+  it("prints the canonical answer from each rendered segment in order", async () => {
+    const print = vi.spyOn(window, "print").mockImplementation(() => undefined);
+    const prefix = document.createElement("article");
+    prefix.innerHTML = '<div class="message-content">한울정밀 영업이익률</div>';
+    const final = document.createElement("article");
+    final.innerHTML = '<div class="message-content">재고일수 비교</div>';
+    await act(async () => { await printAnswer(final, [], "Hanul Precision", [prefix]); });
+    expect(Array.from(sheet()!.querySelectorAll(".message-content"), (node) => node.textContent)).toEqual(["한울정밀 영업이익률", "재고일수 비교"]);
+    print.mockRestore();
+  });
+
   it("keeps the chart as rendered and numbers each Source with its URL, a Source without one by its title", async () => {
     const print = vi.spyOn(window, "print").mockImplementation(() => undefined);
     const answer = document.createElement("article");

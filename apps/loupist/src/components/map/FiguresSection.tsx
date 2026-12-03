@@ -20,13 +20,16 @@ type Subject = { nodeId: string } | { assetId: string };
  * spellings of a metric. Under the World's as-of date the host reads the
  * figures through that cutoff, and the section states the date.
  */
-export function FiguresSection({ bridge, loupistId, subject, onOpen, onOpenHistory, className, level = 3, hideWhenEmpty = false, children }: {
+export function FiguresSection({ bridge, loupistId, subject, onOpen, onOpenHistory, onStateChange, refreshKey, className, level = 3, hideWhenEmpty = false, children }: {
   bridge: LoupistBridge;
   loupistId: string;
   subject: Subject;
   onOpen: (location: KnowledgeLocation) => void;
   /** The claim's history; without it the claim opens in the World, where its history is. */
   onOpenHistory?: (claimId: string) => void;
+  /** Reports whether this section is loading, empty, populated, or errored. */
+  onStateChange?: (state: "loading" | "empty" | "populated" | "error") => void;
+  refreshKey?: number;
   className?: string;
   /** The heading level where the section sits: 3 in the inspector, 2 for a page card. */
   level?: 2 | 3;
@@ -45,6 +48,7 @@ export function FiguresSection({ bridge, loupistId, subject, onOpen, onOpenHisto
   useEffect(() => {
     let live = true;
     setView("loading");
+    onStateChange?.("loading");
     setWaited(false);
     const timer = window.setTimeout(() => { if (live) setWaited(true); }, LOADING_DELAY_MS);
     const request: EntityFiguresRequest = byNode
@@ -52,10 +56,14 @@ export function FiguresSection({ bridge, loupistId, subject, onOpen, onOpenHisto
       : { loupistId, assetId: subjectId, ...(asOf ? { asOf } : {}) };
     // A bridge without this read (an older host, a partial test double) shows the error, not a crash.
     void Promise.resolve().then(() => bridge.knowledgeEntityFigures(request))
-      .then(next => { if (live) setView(next); })
-      .catch(() => { if (live) setView("error"); });
+      .then(next => {
+        if (!live) return;
+        setView(next);
+        onStateChange?.(next.rows.length || next.asOf ? "populated" : "empty");
+      })
+      .catch(() => { if (live) { setView("error"); onStateChange?.("error"); } });
     return () => { live = false; window.clearTimeout(timer); };
-  }, [bridge, loupistId, subjectId, byNode, asOf, attempt]);
+  }, [bridge, loupistId, subjectId, byNode, asOf, attempt, refreshKey, onStateChange]);
 
   const Heading = level === 2 ? "h2" : "h3";
   const heading = <Heading>{t("figures.title")}</Heading>;

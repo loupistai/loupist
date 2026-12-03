@@ -21,6 +21,108 @@
 [data-surface="bot"] .message.user .message-user-text .message-mention { color: inherit; text-decoration: underline; text-underline-offset: 3px; }
 [data-surface="bot"] .message.user .message-action-bar { justify-content: flex-end; }
 
+/* Queued Bot follow-ups share the exact user bubble geometry so settlement has zero jump. */
+.bot-queued-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: var(--gg-space-1) var(--gg-space-2);
+  margin-top: var(--gg-space-1);
+  padding-inline: 2px;
+  color: var(--gg-color-text-tertiary);
+  font-size: var(--gg-text-caption);
+  line-height: 1.4;
+}
+.bot-queued-status,
+.bot-queued-context {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.bot-queued-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--gg-space-2);
+}
+.bot-queued-action {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--gg-color-text-tertiary);
+  font: inherit;
+  cursor: pointer;
+}
+.bot-queued-action:is(:hover, :focus-visible) {
+  color: var(--gg-color-text-primary);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+.bot-queued-action:disabled {
+  opacity: 0.45;
+  cursor: default;
+  text-decoration: none;
+}
+.bot-queued-action:focus-visible {
+  outline: 2px solid var(--gg-color-focus);
+  outline-offset: 2px;
+  border-radius: var(--gg-radius-xs);
+}
+.bot-interrupted-note {
+  margin: var(--gg-space-1) 0 0;
+  padding-inline: 2px;
+  color: var(--gg-color-text-tertiary);
+  font-size: var(--gg-text-caption);
+  line-height: 1.4;
+  text-align: right;
+}
+.bot-queued-resume {
+  color: var(--gg-color-accent-ink);
+  font-weight: var(--gg-weight-medium);
+}
+.bot-queued-resume:is(:hover, :focus-visible) {
+  color: var(--gg-color-accent-ink);
+}
+.bot-queued-edit-box {
+  display: flex;
+  flex-direction: column;
+  gap: var(--gg-space-2);
+  min-width: min(320px, 70vw);
+}
+.bot-queued-editor {
+  min-height: 44px;
+  background: var(--gg-color-bg-raised);
+  color: var(--gg-color-text-primary);
+  border: 1px solid var(--gg-color-border-strong);
+  border-radius: var(--gg-radius-sm);
+  font-size: var(--gg-text-reading);
+  line-height: var(--gg-leading-reading);
+}
+.bot-queued-edit-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: var(--gg-space-1);
+}
+.bot-queued-edit-actions > button {
+  display: grid;
+  place-items: center;
+  width: var(--gg-size-control-xs);
+  height: var(--gg-size-control-xs);
+  padding: 0;
+  border: 0;
+  border-radius: var(--gg-radius-sm);
+  background: transparent;
+  color: var(--gg-color-text-on-accent);
+  cursor: pointer;
+}
+.bot-queued-edit-actions > button:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+.bot-queued-edit-actions > button > svg {
+  width: 14px;
+  height: 14px;
+}
+
 /* The Loupist's message: face, then a column with its name, bubbles, cards and the working line.
    A host post (a result, a crossed line, a hand-off, a link, the news) sits the same way. */
 [data-surface="bot"] .message.assistant:is([data-bot-message], [data-bot-post]) { display: flex; align-items: flex-start; gap: 10px; }
@@ -51,6 +153,14 @@
 }
 [data-surface="bot"] .bot-col > [data-turn-item="prose"] .message-content { width: auto; }
 [data-surface="bot"] .bot-col > [data-turn-item="prose"] + [data-turn-item="prose"] { border-top-left-radius: var(--gg-radius-bubble); }
+/* Bot turns carrying a proposal, schedule, or research-handoff card keep lead prose borderless
+   so two bordered boxes never stack awkwardly. */
+[data-surface="bot"] .message.assistant[data-bot-message][data-has-card] .bot-col > [data-turn-item="prose"] {
+  padding: 2px var(--gg-space-1);
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+}
 
 /* Working: one quiet line by the face. It opens the activity sheet. */
 .turn-live.bot-working {
@@ -77,30 +187,68 @@
 [data-surface="bot"] .bot-col > .turn-footer > div.message-action-bar:empty { display: none; }
 [data-surface="bot"] .bot-col .message-action-bar .reply-save-slot:empty,
 [data-surface="bot"] .bot-col .message-action-bar .memory-row:empty { display: none; }
-/* Memory receipt and graph relation pill sit on their own aligned row beneath the verification bar, flush with the bubble edge. */
-[data-surface="bot"] .bot-col .message-action-bar > :is(.memory-row, .reply-save-slot[data-held], .message-run-state, .message-model-note),
-[data-surface="bot"] .bot-col .message-action-bar > .reply-save-slot > .memory-row { flex: 0 0 100%; max-width: 100%; }
+/* Memory receipt and graph relation pill sit on their own aligned row beneath the verification bar, flush with the bubble edge,
+   when they hold visible content (relation chip, save warning, expanded drawer, or active save). A collapsed hover-only compact
+   receipt stays inline on the footer row so it never reserves multi-line invisible vertical void between turns. */
+[data-surface="bot"] .bot-col .message-action-bar > :is(.reply-save-slot[data-held], .message-run-state, .message-model-note),
+[data-surface="bot"] .bot-col .message-action-bar > :is(.memory-row, .reply-save-slot > .memory-row):is([data-expanded="true"], [data-has-preview="true"], [data-has-visible-receipt="true"]) {
+  flex: 0 0 100%;
+  max-width: 100%;
+}
 [data-surface="bot"] .bot-col .message-action-bar > .reply-save-slot[data-held] > .memory-row { flex: 1 1 100%; max-width: 100%; }
-.bot-trace { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 2px; }
+[data-surface="bot"] .bot-col .message-action-bar > .reply-save-slot:not([data-held]) > .memory-row-compact:not([data-expanded="true"]):not([data-has-preview="true"]):not([data-has-visible-receipt="true"]) {
+  flex: 0 1 auto;
+  max-width: 100%;
+}
+[data-surface="bot"] .bot-col .memory-row-compact[data-has-preview="true"]:not([data-expanded="true"]):not([data-has-visible-receipt="true"]) {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--gg-space-1) var(--gg-space-2);
+}
+[data-surface="bot"] .bot-col .memory-row-compact[data-has-preview="true"]:not([data-expanded="true"]) > .chat-receipt {
+  flex: 0 1 auto;
+}
+.bot-trace { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 6px; }
 /* "2 figures checked · 1 source" is short and stays one line, so its "·" never ends a line;
    the two buttons wrap between them. */
 .bot-trace > button {
-  display: inline-flex; align-items: center; gap: 5px; min-height: 28px; padding: 0 8px; border: 0; border-radius: var(--gg-radius-sm);
-  background: transparent; color: var(--gg-color-text-tertiary); font: inherit; font-size: var(--gg-text-meta); white-space: nowrap; cursor: pointer;
+  display: inline-flex; align-items: center; gap: 5px; min-height: var(--gg-size-control-sm); padding: 0 var(--gg-space-2) 0 9px;
+  border: 1px solid var(--gg-color-border-subtle); border-radius: var(--gg-radius-full);
+  background: var(--gg-color-bg-raised); color: var(--gg-color-text-secondary);
+  font: inherit; font-size: var(--gg-text-meta); font-weight: var(--gg-weight-medium); white-space: nowrap; cursor: pointer;
+  transition: background var(--gg-motion-fast) var(--gg-ease-out), border-color var(--gg-motion-fast) var(--gg-ease-out), color var(--gg-motion-fast) var(--gg-ease-out);
 }
-.bot-trace > button:first-child { padding-left: 4px; }
-.bot-trace > button:is(:hover, :focus-visible) { background: var(--gg-color-bg-hover); color: var(--gg-color-text-primary); }
+.bot-trace > button:is(:hover, :focus-visible) {
+  border-color: var(--gg-color-border-default);
+  background: var(--gg-color-bg-hover);
+  color: var(--gg-color-text-primary);
+}
+.bot-trace > button:focus-visible { outline: 2px solid var(--gg-color-focus); outline-offset: 2px; }
 .bot-trace > button > svg { width: 14px; height: 14px; flex: none; }
-.bot-trace-open > svg { color: var(--gg-color-positive); }
-.bot-trace-check { color: var(--gg-color-warning); }
-.bot-trace-check > svg { color: var(--gg-color-warning); }
+.bot-trace > button > .bot-trace-chevron { width: 12px; height: 12px; color: var(--gg-color-text-tertiary); transition: transform var(--gg-motion-fast) var(--gg-ease-out), color var(--gg-motion-fast) var(--gg-ease-out); }
+.bot-trace > button:is(:hover, :focus-visible) > .bot-trace-chevron { color: var(--gg-color-text-primary); transform: translateX(1px); }
+.bot-trace-open > svg:first-child { color: var(--gg-color-positive); }
+.bot-trace-check {
+  border-color: color-mix(in srgb, var(--gg-color-warning) 35%, var(--gg-color-border-subtle));
+  background: var(--gg-color-warning-soft);
+  color: var(--gg-color-warning);
+}
+.bot-trace-check > svg:first-child,
+.bot-trace-check > .bot-trace-chevron { color: var(--gg-color-warning); }
+.bot-trace-check:is(:hover, :focus-visible) {
+  border-color: color-mix(in srgb, var(--gg-color-warning) 55%, var(--gg-color-border-subtle));
+  background: var(--gg-color-warning-soft);
+  color: var(--gg-color-warning);
+}
 /* Copy and feedback are quiet: they show with the pointer or keyboard focus on the message. */
 @media (hover: hover) {
   [data-surface="bot"] .message.assistant[data-bot-message] .message-action-bar > .message-actions { opacity: 0; transition: opacity var(--gg-motion-fast) var(--gg-ease-out); }
   [data-surface="bot"] .message.assistant[data-bot-message]:is(:hover, :focus-within) .message-action-bar > .message-actions { opacity: 1; }
   /* What the answer saved stays one pointer away; the activity sheet lists it too. */
-  [data-surface="bot"] .message.assistant[data-bot-message] .memory-row:not([data-expanded="true"]) .chat-receipt:not([data-save-skipped]) { opacity: 0; transition: opacity var(--gg-motion-fast) var(--gg-ease-out); }
-  [data-surface="bot"] .message.assistant[data-bot-message]:is(:hover, :focus-within) .memory-row .chat-receipt { opacity: 1; }
+  [data-surface="bot"] .message.assistant[data-bot-message] :where(.memory-row:not([data-expanded="true"]):not([data-has-visible-receipt="true"]) .chat-receipt:not([data-save-skipped])) { opacity: 0; transition: opacity var(--gg-motion-fast) var(--gg-ease-out); }
+  [data-surface="bot"] .message.assistant[data-bot-message]:is(:hover, :focus-within) .memory-row .chat-receipt,
+  [data-surface="bot"] .message.assistant[data-bot-message] .memory-row .chat-receipt:is(:hover, :focus, :focus-within, :focus-visible) { opacity: 1; }
 }
 [data-surface="bot"] .bot-col .chat-receipt { font-size: var(--gg-text-meta); }
 /* A reply that failed as a whole says so in a bubble of its own, aligned with the answer's bubbles. */
@@ -182,10 +330,10 @@
 @media (prefers-reduced-motion: reduce) {
   [data-surface="bot"] .message.assistant[data-bot-message][data-entering],
   .bot-greeting[aria-busy="false"] > :not(.bot-greeting-top) { animation: none; }
+  .bot-trace > button:is(:hover, :focus-visible) > .bot-trace-chevron { transform: none; }
 }
 
-.bot-standing-strip,
-.bot-needs-you {
+.bot-standing-strip {
   border-block: 1px solid var(--border);
   padding: 0.5rem 1rem;
   color: var(--gg-color-text-secondary);
@@ -200,33 +348,6 @@
 
 .bot-standing-strip > button {
   margin-inline-start: auto;
-}
-
-.bot-needs-you ul {
-  margin: 0.25rem 0 0;
-  padding: 0;
-  list-style: none;
-}
-
-.bot-needs-you li {
-  display: flex;
-  flex-wrap: nowrap;
-  justify-content: space-between;
-  align-items: center;
-  gap: var(--gg-space-2);
-  padding-block: 0.25rem;
-}
-
-.bot-needs-you li > span {
-  min-width: 0;
-}
-
-.bot-needs-you-actions {
-  display: inline-flex;
-  flex: none;
-  flex-wrap: nowrap;
-  align-items: center;
-  gap: var(--gg-space-2);
 }
 
 .bot-away-block {

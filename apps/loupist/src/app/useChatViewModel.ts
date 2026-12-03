@@ -223,6 +223,7 @@ export function useChatViewModel({
     chat: activeChat,
     recoveredRun: recoveredChat,
     pendingSaves: chat.pendingSaves,
+    botInbox: chat.botInbox,
     onWaitForMemory: runRegistry?.waitForMemory,
     loupist: selectedLoupist,
     threads,

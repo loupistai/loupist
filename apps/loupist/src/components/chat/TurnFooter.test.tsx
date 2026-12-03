@@ -111,6 +111,17 @@ describe("the footer slot", () => {
     expect(view.container.querySelector(".turn-live-dot")).not.toBeNull();
   });
 
+  it("removes the waiting label in the same render as the committed decision", () => {
+    const waiting = { kind: "live" as const, line: line("waiting", "Waiting for you", { glyph: "waiting" }), sinceMs: 0 };
+    const view = render(<TurnFooter footer={waiting} announce="Waiting for you" />);
+    expect(view.container.querySelector("[aria-live]")).toBeEmptyDOMElement();
+    view.rerender(<TurnFooter footer={{ ...waiting, line: line("thinking", "Thinking") }} announce="Thinking" />);
+    expect(view.container).not.toHaveTextContent("Waiting for you");
+    view.rerender(<TurnFooter footer={waiting} announce="Waiting for you" />);
+    view.rerender(<TurnFooter footer={{kind: "settled", sources: [], copyText: "Done.", runState: null}} announce="" />);
+    expect(view.container).not.toHaveTextContent("Waiting for you");
+  });
+
   it("draws a settled turn read later with no entrance", () => {
     render(<TurnFooter footer={{ kind: "settled", sources: [], copyText: "Done.", runState: null }} announce=""><button>Copy answer</button></TurnFooter>);
     expect(screen.getByRole("button", { name: "Copy answer" }).parentElement).not.toHaveAttribute("data-arriving");

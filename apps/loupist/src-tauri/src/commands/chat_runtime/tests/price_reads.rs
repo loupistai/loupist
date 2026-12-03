@@ -40,23 +40,35 @@ async fn read_krx(executor: &AppToolExecutor, policy: &ToolPolicy, mut request: 
 #[tokio::test(start_paused = true)]
 async fn following_and_saving_a_price_in_one_reply() {
     for with_history in [false, true] {
-        assert_follow_and_price_save(with_history, false, false).await;
+        assert_follow_and_price_save(with_history, false, CompetingWrite::None).await;
     }
 }
 
 #[tokio::test(start_paused = true)]
 async fn pending_follow_and_price_save_survive_a_replaced_dataset_revision() {
     for with_history in [false, true] {
-        assert_follow_and_price_save(with_history, true, false).await;
+        assert_follow_and_price_save(with_history, true, CompetingWrite::None).await;
     }
 }
 
 #[tokio::test(start_paused = true)]
 async fn pending_price_save_names_the_read_it_could_not_keep_after_a_follow_conflict() {
-    assert_follow_and_price_save(true, true, true).await;
+    assert_follow_and_price_save(true, true, CompetingWrite::Follow).await;
 }
 
-async fn assert_follow_and_price_save(with_history: bool, wait: bool, conflict: bool) {
+#[tokio::test(start_paused = true)]
+async fn writes_revalidate_delivered_basis_for_the_price_read_generation() {
+    assert_follow_and_price_save(false, true, CompetingWrite::Price).await;
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum CompetingWrite {
+    None,
+    Follow,
+    Price,
+}
+
+async fn assert_follow_and_price_save(with_history: bool, wait: bool, conflict: CompetingWrite) {
     use crate::commands::tests::{profile, seed_profile};
 
     let root = tempfile::tempdir().unwrap();
@@ -117,20 +129,32 @@ async fn assert_follow_and_price_save(with_history: bool, wait: bool, conflict: 
         as_of: None,
         display_currency: None,
     };
-    let followed = executor
-        .execute(
-            &policy,
-            ToolMethod::LoupistSetup,
-            json!({"follow":[{"name":"Noeul Paper","reference":{"ticker":"990184"}}]}),
-        )
-        .await
-        .unwrap();
-    let asset_id = followed["follow"][0]["assetId"].as_str().unwrap();
-    assert!(state
-        .store
-        .asset_by_id(loupist, asset_id)
-        .unwrap()
-        .is_none());
+    let asset_id = if conflict == CompetingWrite::Price {
+        state
+            .store
+            .asset_follow_name(
+                loupist,
+                "Noeul Paper",
+                Some(serde_json::from_value(json!({"ticker":"990184"})).unwrap()),
+                crate::commands::assets::wire::AssetReferenceOrigin::Agent,
+                now_ms(),
+            )
+            .unwrap()
+            .asset_id
+    } else {
+        let followed = executor
+            .execute(
+                &policy,
+                ToolMethod::LoupistSetup,
+                json!({"follow":[{"name":"Noeul Paper","reference":{"ticker":"990184"}}]}),
+            )
+            .await
+            .unwrap();
+        let id = followed["follow"][0]["assetId"].as_str().unwrap();
+        assert!(state.store.asset_by_id(loupist, id).unwrap().is_none());
+        id.to_owned()
+    };
+    let asset_id = asset_id.as_str();
 
     let quote_request =
         json!({"symbol":"990184","market":"kospi","start":"2026-03-03","end":"2026-03-04"});
@@ -165,7 +189,7 @@ async fn assert_follow_and_price_save(with_history: bool, wait: bool, conflict: 
         .await
         .unwrap();
     assert_eq!(staged["price"]["value"], 73400.0);
-    if conflict {
+    if conflict == CompetingWrite::Follow {
         executor.execute(&policy, ToolMethod::NoteSave, json!({
             "workingNote": {"title":"Price context","markdown":"The close came from a daily quote.","changeSummary":"Kept the price context"}
         })).await.unwrap();
@@ -177,7 +201,7 @@ async fn assert_follow_and_price_save(with_history: bool, wait: bool, conflict: 
         &executor.capture,
         "I followed Noeul Paper and saved its price read.",
         wait.then_some(|| {
-            if conflict {
+            if conflict == CompetingWrite::Follow {
                 let competing = state
                     .store
                     .asset_follow_name(
@@ -189,8 +213,20 @@ async fn assert_follow_and_price_save(with_history: bool, wait: bool, conflict: 
                     )
                     .unwrap();
                 assert_ne!(competing.asset_id, asset_id);
-                let context = crate::agent_harness::followed_context(&state, loupist).unwrap();
+                let context =
+                    crate::agent_harness::followed_context_for(&state, loupist, None).unwrap();
                 assert_eq!(context["assets"][0]["price_read"], "none");
+            }
+            if conflict == CompetingWrite::Price {
+                let (asset, mut other) =
+                    executor.capture.staged_price_reads.try_lock().unwrap()[0].clone();
+                other.price.value = 75_600.0;
+                with_assets(&state, loupist, true, |tx| {
+                    crate::knowledge::assets::ensure_asset_page(tx, loupist, &asset, now_ms())?;
+                    saved_read::save(tx, loupist, &other)?;
+                    Ok(())
+                })
+                .unwrap();
             }
             // Replacing the retained revisions is stronger than aging their cache entries.
             for (request, old) in [
@@ -208,15 +244,15 @@ async fn assert_follow_and_price_save(with_history: bool, wait: bool, conflict: 
     .await;
     let update = message.memory_update.as_ref().unwrap();
     assert_eq!(update.skip_reason, None);
-    if conflict {
-        assert_eq!(
-            update.discarded_memory_items,
-            Some(vec![crate::domain::DiscardedMemoryItem {
-                kind: crate::domain::DiscardedMemoryKind::PriceRead,
-                title: "Noeul Paper".into(),
-                reason: None,
-            }]),
-        );
+    if conflict == CompetingWrite::Follow {
+        let discarded = update.discarded_memory_items.as_ref().unwrap();
+        assert_eq!(discarded.len(), 2);
+        assert!(discarded.iter().any(|item| item.kind
+            == crate::domain::DiscardedMemoryKind::Watchlist
+            && item.reason == Some(crate::domain::MemorySaveSkipReason::Conflict)));
+        assert!(discarded.iter().any(|item| item.kind
+            == crate::domain::DiscardedMemoryKind::PriceRead
+            && item.title == "Noeul Paper"));
         assert_eq!(update.status, crate::domain::MemoryUpdateStatus::Applied);
         assert_eq!(update.changes.len(), 1);
         assert_eq!(update.changes[0].title, "Price context");
@@ -234,6 +270,32 @@ async fn assert_follow_and_price_save(with_history: bool, wait: bool, conflict: 
         return;
     }
 
+    if conflict == CompetingWrite::Price {
+        let refused = update.discarded_memory_items.as_ref().unwrap();
+        assert_eq!(refused.len(), 1);
+        assert_eq!(
+            refused[0].kind,
+            crate::domain::DiscardedMemoryKind::PriceRead
+        );
+        assert_eq!(
+            refused[0].reason,
+            Some(crate::domain::MemorySaveSkipReason::Conflict)
+        );
+        assert!(update.changes.is_empty());
+        with_assets(&state, loupist, false, |tx| {
+            assert_eq!(
+                saved_read::load(tx, loupist, asset_id)?
+                    .unwrap()
+                    .price
+                    .unwrap()
+                    .value,
+                75_600.0
+            );
+            Ok(())
+        })
+        .unwrap();
+        return;
+    }
     let asset = state.store.asset_by_id(loupist, asset_id).unwrap().unwrap();
     assert_eq!(asset.name, "Noeul Paper");
     assert_eq!(
@@ -264,7 +326,7 @@ async fn assert_follow_and_price_save(with_history: bool, wait: bool, conflict: 
     assert_eq!(update.changes[0].record_id, asset_id);
     assert_eq!(update.changes[0].title, "Noeul Paper");
 
-    let context = crate::agent_harness::followed_context(&state, loupist).unwrap();
+    let context = crate::agent_harness::followed_context_for(&state, loupist, None).unwrap();
     assert!(context["assets"][0].get("price_read").is_none());
     cache_krx(
         &executor,
@@ -360,6 +422,12 @@ async fn a_saved_read_without_a_currency_takes_its_listings_on_the_next_repeat()
         json!([{"close":"73400","date":"2026-03-03"}]),
     );
     let read = saved_read::StagedPriceRead {
+        exchange: None,
+        ack_ref: None,
+        expected: None,
+        expected_follow: None,
+        needs_follow: false,
+        history_dataset: None,
         asset_id: asset.asset_id.clone(),
         read: SavedPriceRead {
             state: PriceReadState::Ready,

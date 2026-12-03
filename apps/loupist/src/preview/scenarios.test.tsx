@@ -1,6 +1,6 @@
 import i18n from "../i18n";
 import { setPreviewLanguage } from "../i18n/useLanguage";
-import { act, cleanup, fireEvent, render, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, waitFor, within } from "@testing-library/react";
 import { App } from "../App";
 import { enableSharingPreviewHarness } from "../sharing/releaseVisibility";
 
@@ -14,7 +14,7 @@ import { selectPanel } from "./scenarios/kit";
 afterEach(() => { cleanup(); localStorage.clear(); setPreviewLanguage("en"); Reflect.deleteProperty(window.navigator, "onLine"); });
 
 describe("design preview scenarios", () => {
-  for (const scenario of scenarios) for (const locale of scenario.id === "map-whats-new-sources" ? ["en", "ko"] as const : ["en"] as const) {
+  for (const scenario of scenarios) for (const locale of ["map-whats-new-sources", "settings-world-storage"].includes(scenario.id) ? ["en", "ko"] as const : ["en"] as const) {
     it(`${scenario.id}${locale === "ko" ? " (Korean)" : ""} reaches its visible landmark`, async () => {
       if (locale === "ko") setPreviewLanguage(locale);
       const bridge = new PreviewBridge({ delay_ms: 0 });
@@ -54,13 +54,26 @@ describe("design preview scenarios", () => {
       if (scenario.id === "settings-application") {
         expect(document.querySelector("#settings-section-skills")).toBeNull();
       }
+      if (scenario.id === "settings-world-storage") {
+        const row = scenario.landmark()!;
+        expect(row).toHaveTextContent(locale === "ko" ? "처음 저장한 버전" : "First saved version");
+        fireEvent.click(row);
+        await waitFor(() => expect(document.querySelector('[role="dialog"] [data-testid="world-restore-confirm"]')).toHaveAttribute("aria-disabled", "false"));
+        expect(document.querySelector('[role="dialog"]')).toHaveAccessibleName(locale === "ko" ? "이 버전으로 월드를 복원하시겠습니까?" : "Restore this version of World?");
+      }
       if (scenario.id === "connections") {
         expect(document.querySelector("[data-custom-connections]")).toBeNull();
       }
       if (scenario.id === "composer-slash-retail-skills") {
         expect(document.querySelector('.composer-assist [role="option"][aria-label="Personal fund comparison"]')).toBeNull();
       }
-      if (scenario.id === "chat-empty") expect(scenario.landmark()!.querySelectorAll("button").length).toBeGreaterThanOrEqual(3);
+      if (scenario.id === "chat-empty") {
+        const start = within(view.container).getByRole("region", { name: "Start here" });
+        const actions = within(start).getAllByRole("button");
+        expect(actions).toHaveLength(2);
+        expect(actions[0]).toHaveAccessibleName("Add assets to follow");
+        expect(actions[1]).toHaveAccessibleName(/^What matters in markets this week/);
+      }
       // Six values one Source reported about NVIDIA are one row, and no row relates a name to itself.
       if (scenario.id === "map-whats-new-reported") {
         const labels = [...document.querySelectorAll(".map-whats-new-label")].map((label) => label.textContent);
@@ -90,8 +103,8 @@ describe("design preview scenarios", () => {
         expect(document.querySelectorAll(".bot-greeting .bot-tile")).toHaveLength(3);
         expect(document.querySelector(".bot-greeting .bot-tiles")).not.toHaveTextContent(/close|%/iu);
       }
-      // The unread briefing and the two checks.
-      if (scenario.id === "thread-news") expect(document.querySelectorAll(".morning-bullets > li")).toHaveLength(3);
+      // Bot’s news lists the two pending Journal checks.
+      if (scenario.id === "thread-news") expect(document.querySelectorAll(".morning-bullets > li")).toHaveLength(2);
       if (scenario.id === "chat-streaming") await act(() => bridge.chatAbort("preview"));
       if (scenario.id === "browser-ready" || scenario.id === "browser-blocked" || scenario.id === "browser-failure") {
         expect(document.querySelector<HTMLInputElement>(".browser-toolbar input")).toHaveValue(BROWSER_ARTICLE_URL);
@@ -99,6 +112,9 @@ describe("design preview scenarios", () => {
       }
       // Three presses start one session; the opened link offers nothing more to press.
       if (scenario.id === "bot-link-opened") {
+        const sessions = await view.findAllByRole("button", { name: "Link: Hanul Precision and Morrow Components" });
+        expect(sessions).toHaveLength(1);
+        expect(scenario.landmark()).toHaveTextContent("Researching it. The result will arrive here.");
         expect(document.querySelector(".thread-link .inline-error")).toBeNull();
         expect(document.querySelectorAll(".thread-link .bot-quiet-action")).toHaveLength(1);
       }

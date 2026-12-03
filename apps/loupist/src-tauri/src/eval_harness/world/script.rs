@@ -611,8 +611,8 @@ async fn drive(
         assets,
         None,
         None,
-        |_| {},
-        |request: Value| std::future::ready(responder.lock().unwrap().answer(&request)),
+        |_, _| Ok(()),
+        |request: Value, _| std::future::ready(responder.lock().unwrap().answer(&request)),
     )
     .await?;
     let responder = responder.into_inner().unwrap();

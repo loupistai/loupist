@@ -1,5 +1,6 @@
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import i18n from "@/i18n";
 import { MockLoupistBridge } from "../../bridge/mockBridge";
 import { TooltipProvider } from "../ui/tooltip";
 import type { ChatThread, KnowledgeCatalog, LensKind, LoupistSummary, PageView, SectionView } from "../../types";
@@ -82,7 +83,7 @@ function installOwnerLens(bridge: MockLoupistBridge, loupistId: string, homeChat
     { recordId: "owner-method", usedCount: 3, lastUsedAtMs: at(2), usedIn: [{ chatId: "owner-chat-orders-1", atMs: at(2) }] },
   ];
   const revision = { revisionDigest: digest, readOnly: false, indexingState: "snapshot_only" as const, objects: [] };
-  const principleView = (): PageView => ({ recordId: principle.recordId, revisionId: principle.revisionId, revisionDigest: digest, kind: "principle", title: principle.statement,
+  const principleView = (): PageView => ({ recordId: principle.recordId, revisionId: principle.revisionId, revisionDigest: digest, kind: "principle", title: principle.title ?? principle.statement,
     archived: principle.archived, paused: paused.has(principle.recordId), learned: false, createdAtMs: principle.createdAtMs, updatedAtMs: principle.updatedAtMs,
     body: { kind: "principle", statement: principle.statement, why: principle.why ?? "", example: principle.example ?? "", origin: principle.origin },
     suggestedSections: [], anchors: [], links: [], backlinks: [], history: [] });
@@ -133,7 +134,7 @@ it("explains every group in the order of what an investor asks, with no unexplai
   const { container } = render(view());
   await row(OWNER_PRINCIPLE);
   expect(screen.getByText(/What this Loupist believes, how it works and what it has learned/)).toBeVisible();
-  expect([...container.querySelectorAll("[data-lens-group]")].map(node => node.getAttribute("data-lens-group"))).toEqual(["principle", "perspective", "method", "subject", "idea"]);
+  expect([...container.querySelectorAll("[data-lens-group]")].map(node => node.getAttribute("data-lens-group"))).toEqual(["principle", "perspective", "method", "subject", "idea", "standing-preferences"]);
   expect((await group("Your principles")).getByText("Rules you taught it. It follows them in every answer.")).toBeVisible();
   expect((await group("Methods")).getByText(/worked out from research and uses again/)).toBeVisible();
   expect((await group("Topics")).getByText("What it has learned about each company, sector or theme.")).toBeVisible();
@@ -143,6 +144,61 @@ it("explains every group in the order of what an investor asks, with no unexplai
   expect(container.querySelector(".memory-marker")).toBeNull();
   // The tab carries no bare count.
   expect(screen.getByRole("tab", { name: "Pages" })).toHaveTextContent(/^Pages$/);
+});
+
+it("opens a named principle by its title and keeps its original statement and message link", async () => {
+  const { view, user, handlers, store } = await ownerLens();
+  store.principle.title = "Cash flow confirmation";
+  store.principle.statement = "Check operating cash flow before accepting reported earnings.";
+  store.principle.originMessageId = "original-message";
+  render(view());
+  const item = await row("Cash flow confirmation");
+  expect(item).toHaveAccessibleName(/^Cash flow confirmation, Your principle/);
+  await user.click(item);
+  const reader = within(screen.getByRole("complementary", { name: "Cash flow confirmation" }));
+  expect(reader.getByRole("heading", { level: 2, name: "Cash flow confirmation" })).toHaveFocus();
+  expect(reader.getByText(store.principle.statement)).toBeVisible();
+  await user.click(reader.getByRole("button", { name: "Open “배당 성장주 비교”" }));
+  expect(handlers.onOpenChat).toHaveBeenCalledWith("owner-chat-dividend", "original-message");
+  fireEvent.change(screen.getByRole("searchbox", { name: "Search the Lens" }), { target: { value: "operating cash" } });
+  expect(await row("Cash flow confirmation")).toBeVisible();
+});
+
+it("shows and edits only Bot preferences in Lens and localizes the empty group", async () => {
+  const { bridge, loupist, view, user } = await ownerLens();
+  const loupistId = loupist.id;
+  bridge.botMemory.set(loupistId, [
+    { id: "pref-a", kind: "preference", text: "Lead with figures", sinceMs: at(2), updatedMs: at(2) },
+    { id: "decision-a", kind: "decision", text: "Wait on the basket", sinceMs: at(2), updatedMs: at(2) },
+  ]);
+  const update = vi.spyOn(bridge, "botMemoryUpdate");
+  const forget = vi.spyOn(bridge, "botMemoryForget");
+  render(view());
+  const preferences = await group("Standing preferences");
+  expect(await preferences.findByText("Lead with figures")).toBeVisible();
+  expect(preferences.getByText(/They apply in Bot, research sessions, and scheduled runs/)).toBeVisible();
+  expect(screen.queryByText("Wait on the basket")).toBeNull();
+  expect((await group("Your principles")).queryByText("Lead with figures")).toBeNull();
+
+  await user.click(preferences.getByRole("button", { name: "Edit" }));
+  const text = preferences.getByRole("textbox", { name: "Entry text" });
+  await user.clear(text);
+  await user.type(text, "Put figures in a table");
+  await user.click(preferences.getByRole("button", { name: "Save" }));
+  expect(update).toHaveBeenCalledWith({ loupistId, id: "pref-a", text: "Put figures in a table" });
+  expect(await preferences.findByText("Put figures in a table")).toBeVisible();
+
+  try {
+    await act(async () => { await i18n.changeLanguage("ko"); });
+    const korean = await group("작업 선호");
+    await user.click(korean.getByRole("button", { name: "잊기" }));
+    expect(forget).toHaveBeenCalledWith({ loupistId, id: "pref-a" });
+    expect(await korean.findByText("저장된 작업 선호가 없습니다. 봇에게 원하는 작업 방식을 말하면 여기에 표시됩니다.")).toBeVisible();
+    expect((await bridge.botMemoryList({ loupistId })).map(entry => entry.id)).toEqual(["decision-a"]);
+  } finally {
+    await act(async () => { await i18n.changeLanguage("en"); });
+  }
+  expect(preferences.getByText("No standing preferences yet. Tell Bot how you'd like it to work.")).toBeVisible();
 });
 
 it("gives a row with a summary and a row without one the same shape, and says a state in words", async () => {
@@ -493,7 +549,6 @@ it("leaves a newer Lens open when an earlier removal finishes", async () => {
 
 it("translates a mounted row preview when the interface language changes", async () => {
   const { view } = await ownerLens();
-  const i18n = (await import("../../i18n")).default;
   render(view());
   const item = await row("Calloway Cloud");
   await waitFor(() => expect(item).toHaveTextContent("Overview · Views"));

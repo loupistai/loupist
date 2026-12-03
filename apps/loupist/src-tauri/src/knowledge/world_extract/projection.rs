@@ -380,6 +380,31 @@ pub(crate) fn project_extraction(
         .collect();
     let mut inherited_figures = std::collections::BTreeSet::new();
     let mut asserted = std::collections::BTreeSet::new();
+    // Preserve the complete candidate image of corrected claims and both
+    // sides of kept pairs until the publication adapter has checked capacity.
+    let mut protected = std::collections::BTreeSet::new();
+    for prior in context.prior_claims.values() {
+        for item in prior["qualifiers"].as_array().into_iter().flatten() {
+            if item["key"]
+                .as_str()
+                .is_some_and(crate::knowledge::is_user_correction_qualifier)
+            {
+                if let Some(id) = prior["adapter_id"].as_str() {
+                    protected.insert(id.to_owned());
+                }
+                if item["key"] == crate::knowledge::USER_KEEP_CURRENT {
+                    if let Some(mark) = item["value"].as_str().and_then(|raw| {
+                        serde_json::from_str::<
+                                crate::knowledge::world_corrections::KeepCurrentMark,
+                            >(raw)
+                            .ok()
+                    }) {
+                        protected.insert(mark.pair);
+                    }
+                }
+            }
+        }
+    }
     let mut projected_claims = Vec::new();
     for edge in edges {
         let (Some(source), Some(target)) = (
@@ -463,12 +488,23 @@ pub(crate) fn project_extraction(
             .flatten()
             .filter(|item| {
                 item["key"].as_str().is_some_and(|key| {
-                    !is_temporal_qualifier(key) && (key != FIGURE || edge.figure.is_none())
+                    !is_temporal_qualifier(key)
+                        && !crate::knowledge::is_user_correction_qualifier(key)
+                        && (key != FIGURE || edge.figure.is_none())
                 })
             })
             .cloned()
             .collect();
-        let qualifiers = merge_qualifiers(qualifiers, public_qualifiers, original);
+        let qualifiers = if claim["adapter_id"]
+            .as_str()
+            .is_some_and(|id| protected.contains(id))
+        {
+            let mut proposed = qualifiers;
+            proposed.extend(with_original_relation(public_qualifiers, original));
+            proposed
+        } else {
+            merge_qualifiers(qualifiers, public_qualifiers, original)
+        };
         let mut endpoints = json!([
             {"node_id": source, "role": "source"},
             {"node_id": target, "role": "target"},

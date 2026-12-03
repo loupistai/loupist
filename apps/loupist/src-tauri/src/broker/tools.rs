@@ -237,3 +237,131 @@ mod budget_tests {
         }
     }
 }
+
+#[cfg(test)]
+mod attention_contract {
+    use super::*;
+    use crate::broker::ToolMethod;
+    use serde_json::{json, Value};
+    use std::collections::BTreeSet;
+
+    fn tool(name: &str) -> &AgentToolSpec {
+        TOOL_CATALOG
+            .tools
+            .iter()
+            .find(|tool| tool.name == name)
+            .unwrap_or_else(|| panic!("missing catalog tool {name}"))
+    }
+
+    fn strings(values: &Value) -> BTreeSet<&str> {
+        values
+            .as_array()
+            .expect("schema array")
+            .iter()
+            .map(|v| v.as_str().unwrap())
+            .collect()
+    }
+
+    #[test]
+    fn cold_bot_routes_are_core_and_available_with_memory_off() {
+        for (name, route) in [
+            ("attention_list", "attention.list"),
+            ("attention_resolve", "attention.resolve"),
+            ("attention_dismiss", "attention.dismiss"),
+        ] {
+            let spec = tool(name);
+            assert!(spec.component.is_none());
+            assert_eq!(spec.permission, ToolPermission::Always);
+            assert_eq!(spec.method.as_deref(), Some(route));
+            assert_eq!(
+                ToolMethod::parse(route)
+                    .expect("registered broker route")
+                    .tool_name(),
+                name
+            );
+        }
+    }
+
+    #[test]
+    fn attention_list_accepts_no_owner_or_query_overrides() {
+        let schema = tool("attention_list")._parameters.as_ref().unwrap();
+        assert_eq!(schema["type"], "object");
+        assert_eq!(schema["additionalProperties"], false);
+        assert_eq!(schema["properties"], json!({}));
+        assert!(strings(&schema["required"]).is_empty());
+    }
+
+    #[test]
+    fn mutation_schemas_admit_only_their_actionable_kinds_and_pins() {
+        for (name, kinds, fields) in [
+            (
+                "attention_resolve",
+                &[
+                    "proposal",
+                    "trigger_proposal",
+                    "trigger_update",
+                    "offer",
+                    "ask",
+                    "task_paused",
+                ][..],
+                &[
+                    "item_id",
+                    "kind",
+                    "expected_revision",
+                    "sha256",
+                    "version",
+                    "choice",
+                ][..],
+            ),
+            (
+                "attention_dismiss",
+                &[
+                    "proposal",
+                    "trigger_proposal",
+                    "trigger_update",
+                    "handoff_question",
+                    "offer",
+                    "ask",
+                    "watch_quiet",
+                    "watch_loud",
+                ][..],
+                &["item_id", "kind", "expected_revision"][..],
+            ),
+        ] {
+            let schema = tool(name)._parameters.as_ref().unwrap();
+            let props = &schema["properties"];
+            assert_eq!(schema["type"], "object");
+            assert_eq!(schema["additionalProperties"], false);
+            assert_eq!(
+                strings(&schema["required"]),
+                BTreeSet::from(["kind", "item_id"])
+            );
+            assert_eq!(
+                props
+                    .as_object()
+                    .unwrap()
+                    .keys()
+                    .map(String::as_str)
+                    .collect::<BTreeSet<_>>(),
+                fields.iter().copied().collect()
+            );
+            assert_eq!(
+                strings(&props["kind"]["enum"]),
+                kinds.iter().copied().collect()
+            );
+            assert_eq!(props["item_id"]["type"], "string");
+            assert_eq!(props["item_id"]["minLength"], 1);
+            assert_eq!(props["item_id"]["maxLength"], 128);
+            assert_eq!(props["expected_revision"]["minimum"], 1);
+            assert_eq!(props["expected_revision"]["type"], "integer");
+            if name == "attention_resolve" {
+                assert_eq!(props["sha256"]["pattern"], "^[a-f0-9]{64}$");
+                assert_eq!(props["version"]["type"], "integer");
+                assert_eq!(props["version"]["minimum"], 1);
+                assert_eq!(props["choice"]["type"], "integer");
+                assert_eq!(props["choice"]["minimum"], 0);
+                assert_eq!(props["choice"]["maximum"], 3);
+            }
+        }
+    }
+}

@@ -1,4 +1,4 @@
-import { act, render, screen, waitFor, within } from "@testing-library/react";
+import { ChatExecutionProvider } from "./ChatExecutionContext";import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import i18n from "@/i18n";
 import { MockLoupistBridge } from "../../bridge/mockBridge";
@@ -103,9 +103,12 @@ describe("Wave 0/1 regressions", () => {
         schedule_receipts: [receipt],
       });
       const bridge = new MockLoupistBridge({ delay_ms: 0 });
+      bridge.attentionItems = [{ kind:"handoffQuestion", loupistId:"loupist-quality", loupistName:"Desk", title:receipt.question,
+        recordId:receipt.task_id, chatId:"home-loupist-quality", atMs:1 }];
       bridge.setHandoffResolution("loupist-quality", resolution);
       const { open, unmount } = renderWithOpen(
         <TooltipProvider>
+          <ChatExecutionProvider value={{ bridge, loupistId: "loupist-quality", threadId: "research", active: true, theme: "light", surface: "session" }}>
           <ChatConversation
             loupistId="loupist-quality"
             loupistName="Loupist"
@@ -114,7 +117,7 @@ describe("Wave 0/1 regressions", () => {
             messageKeys={[message.id]}
             onSuggestion={vi.fn()}
             onReadAttachment={vi.fn(async () => "")}
-          />
+          /></ChatExecutionProvider>
         </TooltipProvider>,
       );
       await waitFor(() => expect(document.querySelector(`[data-handoff-outcome="${outcome}"]`)).not.toBeNull());
@@ -128,7 +131,7 @@ describe("Wave 0/1 regressions", () => {
         await userEvent.click(btn!);
         const last = destinations(open).at(-1);
         if (outcome === "pending" || outcome === "unknown") {
-          expect(last).toEqual({ kind: "bot-post", postId: receipt.task_id });
+          expect(last).toEqual({ kind: "bot-post", postId: receipt.task_id, ...(outcome === "pending" && { questionDraft: { id: receipt.task_id, text: receipt.question } }) });
         } else if (outcome === "declined") {
           // Declined with task not in botTasks routes to post_id, never a dead Schedule task_id.
           expect(last).toEqual({ kind: "bot-post", postId: receipt.task_id });

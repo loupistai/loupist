@@ -22,12 +22,15 @@ fn executor(temporary: &tempfile::TempDir, surface: Option<ChatSurface>) -> AppT
     capture.bound_chat_id = Some("home-loupist-a".into());
     capture.surface = surface;
     let model = state.model_catalog().unwrap().resolve("fixture").unwrap();
-    capture.schedule_context = Some(ScheduleContext {
-        research_model: Some(crate::providers::catalog::ExecutionModelLock::from_model(
+    capture.research_handoffs.get_mut().bind_model(
+        crate::providers::catalog::ExecutionModelLock::from_model(
             &model,
             "low",
             &Default::default(),
-        )),
+        ),
+        None,
+    );
+    capture.schedule_context = Some(ScheduleContext {
         model_profile_id: String::new(),
         thinking_level: String::new(),
         run_options: Default::default(),
@@ -81,7 +84,15 @@ async fn research_open_is_staged_in_the_bot_and_refused_elsewhere_by_name() {
         .unwrap();
     assert_eq!(result["staged"], true);
     assert_eq!(result["title"], "Hynix HBM supply");
-    let staged = bot.capture.staged_handoff.lock().await.clone().unwrap();
+    let staged = bot
+        .capture
+        .research_handoffs
+        .lock()
+        .await
+        .acknowledged()
+        .next()
+        .cloned()
+        .unwrap();
     assert_eq!(staged.request.request_key, "hbm-2027");
     assert_eq!(staged.run.model_profile_id, "fixture");
     assert_eq!(
@@ -122,54 +133,126 @@ async fn research_open_is_staged_in_the_bot_and_refused_elsewhere_by_name() {
             .unwrap_err()
             .to_string();
         assert!(error.contains(reason), "{error}");
-        assert!(other.capture.staged_handoff.lock().await.is_none());
+        assert!(other
+            .capture
+            .research_handoffs
+            .lock()
+            .await
+            .acknowledged()
+            .next()
+            .is_none());
     }
 }
 
-#[tokio::test]
-async fn a_second_research_open_in_one_turn_is_refused_and_the_first_stays_staged() {
-    let temporary = tempfile::tempdir().unwrap();
-    let bot = executor(&temporary, Some(ChatSurface::Bot));
-    bot.execute(&policy(), ToolMethod::ResearchOpen, arguments())
+fn sibling_arguments() -> serde_json::Value {
+    let mut sibling = arguments();
+    sibling["title"] = json!("DRAM pricing");
+    sibling["requestKey"] = json!("dram-2027");
+    sibling
+}
+
+async fn acknowledged_keys(bot: &AppToolExecutor) -> Vec<String> {
+    bot.capture
+        .research_handoffs
+        .lock()
         .await
-        .unwrap();
-    let mut second = arguments();
-    second["title"] = json!("DRAM pricing");
-    second["requestKey"] = json!("dram-2027");
-    let error = bot
-        .execute(&policy(), ToolMethod::ResearchOpen, second)
-        .await
-        .unwrap_err()
-        .to_string();
-    assert!(error.contains("one research session per reply"), "{error}");
-    let staged = bot.capture.staged_handoff.lock().await.clone().unwrap();
-    assert_eq!(staged.request.request_key, "hbm-2027");
+        .acknowledged()
+        .map(|handoff| handoff.request.request_key.clone())
+        .collect()
 }
 
 #[tokio::test]
-async fn research_open_reserves_one_delivery_and_only_an_ack_commits_it() {
+async fn a_bot_reply_reserves_at_most_four_distinct_research_sessions() {
+    let temporary = tempfile::tempdir().unwrap();
+    let bot = executor(&temporary, Some(ChatSurface::Bot));
+    let mut args = arguments();
+    for index in 1..=4 {
+        args["requestKey"] = json!(format!("child-{index}"));
+        args["question"] = json!(format!("Which suppliers serve market {index}?"));
+        bot.execute(&policy(), ToolMethod::ResearchOpen, args.clone())
+            .await
+            .unwrap();
+    }
+    bot.execute(&policy(), ToolMethod::ResearchOpen, args.clone())
+        .await
+        .unwrap();
+    args["requestKey"] = json!("child-5");
+    args["question"] = json!("Which suppliers serve market 5?");
+    let error = bot
+        .execute(&policy(), ToolMethod::ResearchOpen, args)
+        .await
+        .unwrap_err();
+    assert!(matches!(
+        error,
+        crate::broker::BrokerError::ResearchHandoffLimit { limit: 4 }
+    ));
+    let body = crate::broker::error_body(&error);
+    assert_eq!(body["code"], "research_handoff_limit");
+    assert_eq!(body["retryable"], false);
+    assert!(body["message"].as_str().unwrap().contains("at most 4"));
+    assert_eq!(
+        acknowledged_keys(&bot).await,
+        ["child-1", "child-2", "child-3", "child-4"]
+    );
+}
+
+#[tokio::test]
+async fn sequential_research_calls_stage_distinct_children() {
+    let temporary = tempfile::tempdir().unwrap();
+    let bot = executor(&temporary, Some(ChatSurface::Bot));
+    for args in [arguments(), sibling_arguments()] {
+        bot.execute(&policy(), ToolMethod::ResearchOpen, args)
+            .await
+            .unwrap();
+    }
+    assert_eq!(acknowledged_keys(&bot).await, ["hbm-2027", "dram-2027"]);
+}
+
+#[tokio::test]
+async fn parallel_research_calls_keep_reservation_order_and_independent_acknowledgements() {
+    use crate::broker::BrokerError;
+
     let temporary = tempfile::tempdir().unwrap();
     let bot = executor(&temporary, Some(ChatSurface::Bot));
     let policy = policy();
     let (first, second) = tokio::join!(
         bot.execute_for_delivery(&policy, ToolMethod::ResearchOpen, arguments(), "first"),
-        bot.execute_for_delivery(&policy, ToolMethod::ResearchOpen, arguments(), "second"),
+        bot.execute_for_delivery(
+            &policy,
+            ToolMethod::ResearchOpen,
+            sibling_arguments(),
+            "second"
+        ),
     );
-    assert_ne!(first.is_ok(), second.is_ok());
-    let winner = if first.is_ok() { "first" } else { "second" };
-    bot.discard_delivery(&policy, winner).await;
-    bot.commit_delivery(&policy, winner).await.unwrap();
-    assert!(bot.capture.staged_handoff.lock().await.is_none());
-    bot.execute_for_delivery(&policy, ToolMethod::ResearchOpen, arguments(), "retry")
-        .await
-        .unwrap();
-    bot.commit_delivery(&policy, "retry").await.unwrap();
-    let accepted = bot.capture.staged_handoff.lock().await.clone().unwrap();
-    bot.commit_delivery(&policy, "retry").await.unwrap();
+    assert!(second.is_ok());
+    assert!(acknowledged_keys(&bot).await.is_empty());
+
+    let mut retry = arguments();
+    retry["requestKey"] = json!(" hbm-2027 ");
     assert_eq!(
-        bot.capture.staged_handoff.lock().await.as_ref(),
-        Some(&accepted)
+        bot.execute_for_delivery(&policy, ToolMethod::ResearchOpen, retry, "retry")
+            .await
+            .unwrap(),
+        first.unwrap()
     );
+    let mut altered = arguments();
+    altered["brief"] = json!("A different brief");
+    let conflict = bot
+        .execute_for_delivery(&policy, ToolMethod::ResearchOpen, altered, "conflict")
+        .await
+        .unwrap_err();
+    assert!(matches!(conflict, BrokerError::ResearchRequestConflict));
+    assert_eq!(conflict.trace_reason(), "research_request_conflict");
+
+    bot.commit_delivery(&policy, "second").await.unwrap();
+    assert_eq!(acknowledged_keys(&bot).await, ["dram-2027"]);
+    bot.discard_delivery(&policy, "first").await;
+    bot.commit_delivery(&policy, "first").await.unwrap();
+    assert_eq!(acknowledged_keys(&bot).await, ["dram-2027"]);
+    bot.commit_delivery(&policy, "retry").await.unwrap();
+    bot.commit_delivery(&policy, "retry").await.unwrap();
+    bot.discard_delivery(&policy, "retry").await;
+    assert_eq!(acknowledged_keys(&bot).await, ["hbm-2027", "dram-2027"]);
 }
 
 #[test]
@@ -237,15 +320,15 @@ mod turns {
     }
 
     fn fixture() -> Fixture {
+        fixture_with_pi(include_str!("fixtures/research_open_pi.py"))
+    }
+
+    fn fixture_with_pi(pi: &str) -> Fixture {
         let temporary = tempfile::tempdir().unwrap();
         let workspace = temporary.path().join("workspace");
         initialized_workspace(&workspace, "research-handoff");
         let mut state = AppState::for_test(temporary.path().join("app"));
-        install_chat_rpc_fixture(
-            &mut state,
-            temporary.path(),
-            include_str!("fixtures/research_open_pi.py"),
-        );
+        install_chat_rpc_fixture(&mut state, temporary.path(), pi);
         let profile = profile("loupist-research", &workspace, 1);
         seed_profile(state.store.as_ref(), &profile);
         ensure_home_thread(&state, &profile.id).unwrap();
@@ -318,6 +401,10 @@ mod turns {
         }
 
         async fn settled_cards(&self) -> Vec<ChatMessage> {
+            self.wait_for_cards(1).await
+        }
+
+        async fn wait_for_cards(&self, count: usize) -> Vec<ChatMessage> {
             tokio::time::timeout(std::time::Duration::from_secs(20), async {
                 loop {
                     let home = ensure_home_thread(&self.state, &self.loupist_id).unwrap();
@@ -327,7 +414,7 @@ mod turns {
                         .filter(|message| message.handoff.is_some())
                         .cloned()
                         .collect::<Vec<_>>();
-                    if !cards.is_empty()
+                    if cards.len() == count
                         && cards.iter().all(|card| {
                             card.handoff.as_ref().unwrap().status != HandoffStatus::Running
                         })
@@ -379,6 +466,340 @@ mod turns {
     }
 
     #[tokio::test]
+    async fn one_bot_reply_commits_all_siblings_in_order_and_posts_each_once() {
+        for siblings in ["serial", "parallel"] {
+            let fixture = fixture();
+            let selection =
+                json!({"modelProfileId":"fixture","thinkingLevel":"high","runOptions":{}});
+            save_bot_choice(&fixture, Some(selection.clone()));
+            fixture.options(json!({"siblings": siblings}));
+            fixture.bot_turn("bot-siblings").await;
+
+            let rows = fixture.settled_handoffs().await;
+            assert_eq!(rows.len(), 2);
+            let reply = settled_reply(&fixture.state, "bot-siblings");
+            assert_eq!(
+                reply
+                    .research_sessions
+                    .iter()
+                    .map(|child| child.title.as_str())
+                    .collect::<Vec<_>>(),
+                ["Hynix HBM supply", "DRAM pricing"]
+            );
+            assert_ne!(
+                reply.research_sessions[0].chat_id,
+                reply.research_sessions[1].chat_id
+            );
+            let pi_ids = reply
+                .research_sessions
+                .iter()
+                .map(|child| {
+                    assert_eq!(
+                        session_choice(&fixture, &child.chat_id),
+                        Some(selection.clone())
+                    );
+                    assert!(rows.iter().any(|row| row.chat_id == child.chat_id
+                        && row.id == child.handoff_id
+                        && row.status == HandoffStatus::Done
+                        && !row.run.use_memory
+                        && !row.run.update_memory));
+                    fixture
+                        .state
+                        .store
+                        .get_chat(&child.chat_id)
+                        .unwrap()
+                        .unwrap()
+                        .pi_session_id
+                })
+                .collect::<BTreeSet<_>>();
+            assert_eq!(pi_ids.len(), 2);
+            let source = &fixture.calls()[0];
+            assert_eq!(source["result"]["ok"], true);
+            assert_eq!(source["sibling"]["ok"], true);
+            let cards = fixture.wait_for_cards(2).await;
+            let posted = cards
+                .iter()
+                .map(|card| card.handoff.as_ref().unwrap().handoff_id.as_str())
+                .collect::<BTreeSet<_>>();
+            assert_eq!(
+                posted,
+                reply
+                    .research_sessions
+                    .iter()
+                    .map(|child| child.handoff_id.as_str())
+                    .collect()
+            );
+
+            fixture.state.close_after_turns_for_restart_test().await;
+            let reopened = AppState::for_test(fixture.temporary.path().join("app"));
+            crate::chat::home::deliver_finished_runs(&reopened, &fixture.loupist_id).unwrap();
+            let home = ensure_home_thread(&reopened, &fixture.loupist_id).unwrap();
+            assert_eq!(
+                home.messages
+                    .iter()
+                    .filter(|row| row.handoff.is_some())
+                    .count(),
+                2
+            );
+            assert_eq!(
+                home.messages
+                    .iter()
+                    .find(|row| row.id == reply.id)
+                    .unwrap()
+                    .research_sessions,
+                reply.research_sessions
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn a_failed_sibling_insert_rolls_back_every_child_and_receipt() {
+        let fixture = fixture();
+        fixture.options(json!({"siblings": "parallel"}));
+        fixture
+            .state
+            .store
+            .lock_loupist(&fixture.loupist_id)
+            .unwrap()
+            .execute_batch(
+                "CREATE TRIGGER reject_sibling BEFORE INSERT ON chat_handoffs
+             WHEN json_extract(new.data_json, '$.request_key') = 'dram-2027'
+             BEGIN SELECT raise(ABORT, 'fixture rejects second child'); END;",
+            )
+            .unwrap();
+        // The fixture's temporary directory is part of the Unix socket path.
+        fixture.bot_turn("bot-rollback").await;
+        let calls = fixture.calls();
+        assert_eq!(calls.len(), 1, "the Bot must reach the fixture broker");
+        assert_eq!(calls[0]["sibling"]["ok"], true);
+        assert!(handoff::list(&fixture.state, &fixture.loupist_id)
+            .unwrap()
+            .is_empty());
+        let chats = fixture.chats();
+        assert_eq!(chats.len(), 1);
+        assert!(chats[0]
+            .messages
+            .iter()
+            .all(|row| row.research_sessions.is_empty() && row.handoff.is_none()));
+    }
+
+    #[tokio::test]
+    async fn created_children_resume_after_global_capacity_and_owner_memory_release() {
+        use crate::runs::coordinator::{RunSpec, MAX_MODEL_WORKERS};
+        use std::time::Duration;
+
+        for memory_busy in [false, true] {
+            let fixture = fixture();
+            let state = &fixture.state;
+            let register = |name: String, owner: &str, kind, target| {
+                state
+                    .run_coordinator
+                    .register(
+                        RunSpec {
+                            run_id: name,
+                            loupist_id: owner.into(),
+                            kind,
+                            target,
+                        },
+                        || Ok(()),
+                    )
+                    .unwrap()
+            };
+            let mut blocking = if memory_busy {
+                vec![register(
+                    "local-writer".into(),
+                    &fixture.loupist_id,
+                    RunKind::MemoryWrite,
+                    RunTarget::MemoryWriteSession("local-write".into()),
+                )]
+            } else {
+                (0..MAX_MODEL_WORKERS)
+                    .map(|index| {
+                        register(
+                            format!("unrelated-chat-{index}"),
+                            "another-owner",
+                            RunKind::Chat,
+                            RunTarget::ChatThread(format!("unrelated-chat-{index}")),
+                        )
+                    })
+                    .collect::<Vec<_>>()
+            };
+            let mut owners = vec![fixture.loupist_id.clone()];
+            if !memory_busy {
+                let workspace = fixture.temporary.path().join("second-workspace");
+                initialized_workspace(&workspace, "second-research");
+                let other = profile("second-research", &workspace, 2);
+                seed_profile(state.store.as_ref(), &other);
+                owners.push(other.id);
+            }
+            for owner in &owners {
+                for key in ["first", "second"] {
+                    let mut staged = handoff::staged_fixture(key);
+                    staged.request.question = format!("Examine the {owner} case.");
+                    handoff::commit_standalone(state, owner, &staged).unwrap();
+                }
+            }
+            // Startup queues even an owner whose workspace is never opened.
+            handoff::resume_created_on_startup(state);
+            tokio::time::sleep(Duration::from_millis(100)).await;
+            for owner in &owners {
+                let rows = handoff::list(state, owner).unwrap();
+                assert_eq!(rows.len(), 2);
+                assert!(rows.iter().all(|row| row.status == HandoffStatus::Created));
+            }
+
+            if memory_busy {
+                blocking.push(register(
+                    "foreign-writer".into(),
+                    "other-writer",
+                    RunKind::MemoryWrite,
+                    RunTarget::MemoryWriteSession("foreign-write".into()),
+                ));
+                drop(blocking.remove(0));
+            } else {
+                drop(blocking.pop());
+            }
+            // No workspace read or Home wake while waiting for the released slot.
+            tokio::time::timeout(Duration::from_secs(20), async {
+                loop {
+                    if owners.iter().all(|owner| {
+                        ensure_home_thread(state, owner)
+                            .unwrap()
+                            .messages
+                            .iter()
+                            .filter(|message| {
+                                message
+                                    .handoff
+                                    .as_ref()
+                                    .is_some_and(|row| row.status == HandoffStatus::Done)
+                            })
+                            .count()
+                            == 2
+                    }) {
+                        break;
+                    }
+                    tokio::time::sleep(Duration::from_millis(25)).await;
+                }
+            })
+            .await
+            .expect("queued siblings did not finish with a single released slot");
+            drop(blocking);
+            let calls = fixture.calls();
+            assert_eq!(calls.len(), 2 * owners.len());
+            if owners.len() == 2 {
+                // Pi records the admitted child's actual opening prompt before relinquishing its slot.
+                for round in calls.chunks_exact(2) {
+                    for owner in &owners {
+                        let question = format!("Examine the {owner} case.");
+                        assert_eq!(
+                            round
+                                .iter()
+                                .filter(|call| call["prompt"].as_str().unwrap().contains(&question))
+                                .count(),
+                            1,
+                            "both owners must run once before one receives its next slot"
+                        );
+                    }
+                }
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn model_gone_on_a_direct_bot_retry_or_edit_opens_children_on_auto() {
+        for edit in [false, true] {
+            let fixture = fixture();
+            super::super::chat_behavior::install_model_gone_catalog(&fixture.state);
+            let home = ensure_home_thread(&fixture.state, &fixture.loupist_id).unwrap();
+            let mut history = home.clone();
+            let prompt = "Who supplies HBM4?";
+            let user = crate::test_fixtures::chat_message("question", ChatRole::User, prompt);
+            let mut answer =
+                crate::test_fixtures::chat_message("reply", ChatRole::Assistant, "Stopped.");
+            answer.status = ChatMessageStatus::Aborted;
+            history.messages.extend([user, answer]);
+            fixture.state.store.replace_chat(&home, &history).unwrap();
+            save_bot_choice(
+                &fixture,
+                Some(json!({
+                    "modelProfileId": "openai/gone-model", "thinkingLevel": "high", "runOptions": {}
+                })),
+            );
+            let mut turn = send_request("bot-retry", &fixture.loupist_id, &home.id, prompt);
+            turn.model_profile_id = "openai/gone-model".into();
+            turn.thinking_level = "high".into();
+            let mut request = crate::commands::types::InteractiveChatSendRequest::from(turn);
+            if edit {
+                request.edit_message_id = Some("question".into());
+                request.turn.prompt = "Which HBM4 suppliers have announced capacity?".into();
+            } else {
+                request.replace_last_exchange = Some(crate::domain::ChatRetryIntent {
+                    user_message_id: "question".into(),
+                    assistant_message_id: "reply".into(),
+                });
+            }
+            fixture.options(json!({"siblings": "serial"}));
+            send_chat(
+                request,
+                ChatEventSink::new(|_| Ok(())),
+                &fixture.state,
+                None,
+            )
+            .await
+            .unwrap();
+            drain(&fixture.state).await;
+            let reply = settled_reply(&fixture.state, "bot-retry");
+            assert_eq!(reply.replaced_model.as_deref(), Some("Gone Model"));
+            let auto = reply.execution_model.unwrap();
+            assert_eq!(auto.profile_id, "openai/gpt-6.1-sol");
+            let children = fixture.settled_handoffs().await;
+            assert_eq!(children.len(), 2);
+            for child in children {
+                assert_eq!(child.status, HandoffStatus::Done);
+                assert_eq!(child.run.model_profile_id, auto.profile_id);
+                assert_eq!(child.run.thinking_level, auto.thinking_level);
+                assert_eq!(child.run.run_options, auto.run_options);
+                assert_eq!(session_choice(&fixture, &child.chat_id), None);
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn model_gone_fails_the_pinned_research_child_without_an_auto_retry() {
+        let fixture = fixture_with_pi(include_str!("fixtures/model_gone_pi.py"));
+        super::super::chat_behavior::install_model_gone_catalog(&fixture.state);
+        let mut staged = handoff::staged_fixture("pinned");
+        staged.run.model_profile_id = "openai/gone-model".into();
+        let child =
+            handoff::commit_standalone(&fixture.state, &fixture.loupist_id, &staged).unwrap();
+        handoff::send_created(&fixture.state, &fixture.loupist_id);
+        let cards = fixture.settled_cards().await;
+        assert_eq!(
+            cards[0].handoff.as_ref().unwrap().status,
+            HandoffStatus::Failed
+        );
+        let chat = fixture
+            .state
+            .store
+            .get_chat(&child.chat_id)
+            .unwrap()
+            .unwrap();
+        let reply = chat.messages.last().unwrap();
+        assert_eq!(
+            reply.failure_kind,
+            Some(crate::domain::ChatFailureKind::ModelGone)
+        );
+        assert_eq!(
+            reply.execution_model.as_ref().unwrap().profile_id,
+            "openai/gone-model"
+        );
+        assert_eq!(
+            fs::read_to_string(fixture.temporary.path().join("launches.txt")).unwrap(),
+            "gone-model\n"
+        );
+    }
+
+    #[tokio::test]
     async fn the_child_opens_with_bots_question_and_retains_its_working_brief() {
         let fixture = fixture();
         let selection = json!({"modelProfileId":"fixture","thinkingLevel":"high","runOptions":{}});
@@ -407,9 +828,12 @@ mod turns {
         // arrives with the reply's receipt once the save commits the hand-off.
         let source_turn = fixture.completions.lock().unwrap().clone();
         assert_eq!(source_turn.len(), 1, "{source_turn:?}");
-        assert!(settled_reply(&fixture.state, "bot-ok")
-            .research_session_id
-            .is_some());
+        assert_eq!(
+            settled_reply(&fixture.state, "bot-ok")
+                .research_sessions
+                .len(),
+            1
+        );
         let rows = fixture.settled_handoffs().await;
         let row = &rows[0];
         assert_eq!(session_choice(&fixture, &row.chat_id), Some(selection));
@@ -475,7 +899,7 @@ mod turns {
             .find(|message| message.role == ChatRole::Assistant && !message.host_composed)
             .unwrap();
         assert_eq!(
-            serde_json::to_value(announced).unwrap()["researchSessionId"],
+            serde_json::to_value(announced).unwrap()["researchSessions"][0]["chatId"],
             row.chat_id
         );
         let snapshot = crate::commands::types::chat_dto(&home).unwrap();
@@ -485,26 +909,24 @@ mod turns {
                 .iter()
                 .find(|m| m.id == announced.id)
                 .unwrap()
-                .research_session_id
-                .as_deref(),
-            Some(row.chat_id.as_str())
+                .research_sessions[0]
+                .chat_id,
+            row.chat_id
         );
         assert!(home
             .messages
             .iter()
-            .all(|m| m.id == announced.id || m.research_session_id.is_none()));
+            .all(|m| m.id == announced.id || m.research_sessions.is_empty()));
         assert_eq!(
-            settled_reply(&fixture.state, "bot-1")
-                .research_session_id
-                .as_deref(),
-            Some(row.chat_id.as_str())
+            settled_reply(&fixture.state, "bot-1").research_sessions[0].chat_id,
+            row.chat_id
         );
         let session = fixture.state.store.get_chat(&row.chat_id).unwrap().unwrap();
         assert_eq!(session.loupist_id, home.loupist_id);
         assert!(session
             .messages
             .iter()
-            .all(|message| message.research_session_id.is_none()));
+            .all(|message| message.research_sessions.is_empty()));
         assert_eq!(session.title, "Hynix HBM supply");
         assert_eq!(session.messages[0].role, ChatRole::User);
         assert_eq!(session.messages[0].content, request);
@@ -581,10 +1003,7 @@ mod turns {
         let reopened = AppState::for_test(fixture.temporary.path().join("app"));
         let home = ensure_home_thread(&reopened, &fixture.loupist_id).unwrap();
         let restored = home.messages.iter().find(|m| m.id == announced.id).unwrap();
-        assert_eq!(
-            restored.research_session_id.as_deref(),
-            Some(row.chat_id.as_str())
-        );
+        assert_eq!(restored.research_sessions, announced.research_sessions);
     }
 
     fn envelope(call: &serde_json::Value) -> serde_json::Value {
@@ -727,6 +1146,56 @@ mod turns {
             serde_json::from_str(history.lines().next().unwrap()).unwrap();
         assert_eq!(first["content"], request);
         assert_eq!(first["handoff_note"], note);
+    }
+
+    #[tokio::test]
+    async fn research_handoff_rebuilds_memory_before_its_only_provider_dispatch() {
+        use std::sync::{
+            atomic::{AtomicUsize, Ordering},
+            Arc,
+        };
+        let fixture = fixture();
+        let reads = Arc::new(AtomicUsize::new(0));
+        let seen = reads.clone();
+        let _probe = crate::commands::chat_runtime::setup::context_probe::install(
+            &fixture.state,
+            move |state, owner, thread| {
+                if thread != home_thread_id(owner) && seen.fetch_add(1, Ordering::SeqCst) == 0 {
+                    crate::commands::knowledge::file_test_perspective(
+                        state,
+                        owner,
+                        "Controlled revision after the first handoff read.",
+                    );
+                }
+            },
+        );
+        fixture
+            .bot_turn_with("bot-rebuild", "Research AMD.", true)
+            .await;
+        let rows = fixture.settled_handoffs().await;
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].status, HandoffStatus::Done, "{:?}", rows[0].error);
+        assert!(reads.load(Ordering::SeqCst) >= 2);
+        let calls = fixture.calls();
+        assert_eq!(calls.len(), 2, "one Bot prompt and one delegated prompt");
+        assert!(calls[1]["prompt"]
+            .as_str()
+            .unwrap()
+            .contains("Controlled revision after the first handoff read."));
+        let child = fixture
+            .state
+            .store
+            .get_chat(&rows[0].chat_id)
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            child
+                .messages
+                .iter()
+                .filter(|m| m.role == crate::domain::ChatRole::User)
+                .count(),
+            1
+        );
     }
 
     #[tokio::test]
@@ -895,16 +1364,35 @@ mod turns {
             while events.recv().await.is_some() {}
 
             let steer = "Use confirmed delivery dates instead.";
-            let accepted = state.submit_chat_control(loupist, &row.chat_id, steer.into()).await.unwrap();
+            let accepted = state.submit_chat_control(
+                loupist, &row.chat_id, run_id, "hosted-steer".into(), steer.into(),
+            ).await.unwrap();
             assert!(fixture.calls().iter().any(|call| call["steer"] == steer));
             let chat = state.store.get_chat(&row.chat_id).unwrap().unwrap();
             assert!(chat.messages.iter().any(|message| message.id == accepted.message_id && message.steer && message.content == steer));
 
-            while !matches!(other_events.recv().await.unwrap(), ChatStreamEvent::ProgressPatch { patch, .. } if !patch.upsert_items.is_empty()) {}
+            loop {
+                if let ChatStreamEvent::Instruction { run_id: observed_run, receipt } = other_events.recv().await.unwrap() {
+                    assert_eq!(&observed_run, run_id);
+                    assert_eq!(receipt.message_id, accepted.message_id);
+                    assert_eq!(receipt.steering.client_id, "hosted-steer");
+                    break;
+                }
+            }
             crate::chat::home::deliver_finished_runs(state, loupist).unwrap();
             assert!(bot_cards().is_empty(), "a delivery pass posted the running session");
             let (_, _, mut reattached) = attach("first").await;
-            while !matches!(reattached.recv().await.unwrap(), ChatStreamEvent::Progress { progress, .. } if !progress.items.is_empty()) {}
+            loop {
+                match reattached.recv().await.unwrap() {
+                    ChatStreamEvent::Instruction { receipt, .. } => {
+                        assert_eq!(receipt.message_id, accepted.message_id);
+                        assert_eq!(receipt.steering, accepted.steering);
+                        break;
+                    }
+                    ChatStreamEvent::Progress { .. } => panic!("replay omitted the ordered instruction"),
+                    _ => {}
+                }
+            }
             state.cancel_run(run_id, RunKind::Chat).await.unwrap();
             for receiver in [&mut other_events, &mut reattached] {
                 while !matches!(receiver.recv().await.unwrap(), ChatStreamEvent::Aborted { run_id: stopped, .. } if &stopped == run_id) {}
@@ -1185,12 +1673,9 @@ mod turns {
             .unwrap()
             .is_empty());
         let home = ensure_home_thread(&fixture.state, &fixture.loupist_id).unwrap();
-        assert!(home
-            .messages
-            .iter()
-            .all(|m| m.research_session_id.is_none()));
+        assert!(home.messages.iter().all(|m| m.research_sessions.is_empty()));
         assert!(fixture.completions.lock().unwrap()[0]
-            .get("research_session_id")
+            .get("research_sessions")
             .is_none());
         assert_eq!(
             home.messages.last().unwrap().status,
@@ -1201,6 +1686,7 @@ mod turns {
     #[tokio::test]
     async fn a_bot_reply_that_does_not_finish_hands_nothing_off() {
         let fixture = fixture();
+        fixture.options(json!({"siblings": "parallel"}));
         fs::write(fixture.temporary.path().join("end-without-answer"), "").unwrap();
         fixture.bot_turn("bot-stopped").await;
         let home = fixture
@@ -1209,20 +1695,51 @@ mod turns {
             .get_chat(&home_thread_id(&fixture.loupist_id))
             .unwrap()
             .unwrap();
-        assert!(home
-            .messages
-            .iter()
-            .all(|m| m.research_session_id.is_none()));
+        assert!(home.messages.iter().all(|m| m.research_sessions.is_empty()));
         assert_ne!(
             home.messages.last().unwrap().status,
             ChatMessageStatus::Complete
         );
         assert_eq!(fixture.calls().len(), 1);
         assert_eq!(fixture.calls()[0]["result"]["ok"], true);
+        assert_eq!(fixture.calls()[0]["sibling"]["ok"], true);
         assert!(handoff::list(&fixture.state, &fixture.loupist_id)
             .unwrap()
             .is_empty());
         assert_eq!(fixture.chats().len(), 1);
+    }
+
+    #[tokio::test]
+    async fn cancelling_a_bot_with_acknowledged_siblings_keeps_neither_child() {
+        let fixture = fixture();
+        fixture.options(json!({"siblings": "parallel", "wait_for_cancel": true}));
+        let run = "bot-cancel";
+        fixture
+            .send_bot(run, "Research both questions.", false)
+            .await;
+        tokio::time::timeout(std::time::Duration::from_secs(15), async {
+            while fixture.calls().is_empty() {
+                tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .unwrap();
+        assert_eq!(fixture.calls()[0]["sibling"]["ok"], true);
+        fixture.state.cancel_run(run, RunKind::Chat).await.unwrap();
+        drain(&fixture.state).await;
+        assert!(handoff::list(&fixture.state, &fixture.loupist_id)
+            .unwrap()
+            .is_empty());
+        let chats = fixture.chats();
+        assert_eq!(chats.len(), 1);
+        assert!(chats[0]
+            .messages
+            .iter()
+            .all(|row| row.research_sessions.is_empty() && row.handoff.is_none()));
+        assert_eq!(
+            chats[0].messages.last().unwrap().status,
+            ChatMessageStatus::Aborted
+        );
     }
 
     #[tokio::test]

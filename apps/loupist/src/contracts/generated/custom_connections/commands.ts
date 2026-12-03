@@ -19,6 +19,8 @@ export type AddUrlRequest = {
 };
 
 export type ApproveRequest = {
+  snapshot_epoch?: string,
+  snapshot_revision?: number,
   loupist_id: string,
   connection_id: string,
   tool_name: string,

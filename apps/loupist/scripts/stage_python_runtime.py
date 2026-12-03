@@ -33,12 +33,24 @@ BINARY = (
 )
 MARKER = ".runtime.json"
 STAGING_BUDGET = 256 * 1024 * 1024
+FONT_ASSETS = {
+    "GothicA1-Regular.ttf": "mpl-data/fonts/ttf/GothicA1-Regular.ttf",
+    "GothicA1-OFL.txt": "LICENSES/GothicA1-OFL.txt",
+}
+REPORTLAB_MODS = "lib/loupist/reportlab_mods.py"
+MPL_RC = "mpl-data/matplotlibrc"
+MPL_DEFAULTS = {
+    b"#font.family:  sans-serif": b"font.family: sans-serif",
+    b"#font.sans-serif: ": b"font.sans-serif: Gothic A1, ",
+    b"#axes.unicode_minus: True": b"axes.unicode_minus: False",
+}
 WORKER_ENTITLEMENT = "com.apple.security.cs.allow-unsigned-executable-memory"
 REQUIRED_PACKAGES = (
     "numpy",
     "pandas",
     "scipy",
     "matplotlib",
+    "reportlab",
     "statsmodels",
     "scikit-learn",
 )
@@ -48,6 +60,7 @@ ZIP_MODULES = {
     "pandas": "pandas/__init__.pyc",
     "scipy": "scipy/__init__.pyc",
     "matplotlib": "matplotlib/__init__.pyc",
+    "reportlab": "reportlab/__init__.pyc",
     "statsmodels": "statsmodels/__init__.pyc",
     "scikit-learn": "sklearn/__init__.pyc",
 }
@@ -197,6 +210,7 @@ def assert_licenses(root: Path) -> None:
 def assert_offline_packages(root: Path) -> None:
     with zipfile.ZipFile(root / "lib/python315.zip") as stdlib:
         names = set(stdlib.namelist())
+        mpl_data = stdlib.read("matplotlib/mpl-data.zip")
     missing = [
         ZIP_MODULES[name]
         for name in REQUIRED_PACKAGES
@@ -204,6 +218,18 @@ def assert_offline_packages(root: Path) -> None:
     ]
     if missing:
         raise ValueError("Offline Python runtime is missing " + ", ".join(missing))
+    with zipfile.ZipFile(io.BytesIO(mpl_data)) as bundle:
+        expected = configure_matplotlib(bundle.read("matplotlibrc"))
+    if (root / MPL_RC).read_bytes() != expected:
+        raise ValueError("Matplotlib defaults do not match the configured runtime")
+
+
+def configure_matplotlib(data: bytes) -> bytes:
+    for original, replacement in MPL_DEFAULTS.items():
+        if data.count(original) != 1:
+            raise ValueError(f"Unexpected upstream Matplotlib default: {original!r}")
+        data = data.replace(original, replacement)
+    return data
 
 
 def executable_machine(path: Path) -> str:
@@ -246,8 +272,13 @@ def verify(root: Path, source: str | None = None) -> None:
     ):
         if record["files"].get(installed) != PIN["files"][original]:
             raise ValueError("Python runtime does not match its release pin")
-    if not (root / BINARY).is_file() or not (root / "mpl-data/matplotlibrc").is_file():
-        raise ValueError("Python worker or matplotlib data is missing")
+    if not (root / BINARY).is_file():
+        raise ValueError("Python worker is missing")
+    for name, target in FONT_ASSETS.items():
+        if record["files"].get(target) != PIN["font"]["files"][name]:
+            raise ValueError(f"Python runtime font asset checksum mismatch: {name}")
+    if record["files"].get(REPORTLAB_MODS) != digest(WORKER / "reportlab_mods.py"):
+        raise ValueError("ReportLab site configuration changed")
     if source is not None and source != record.get("worker_source"):
         raise ValueError("Python worker source changed")
     assert_licenses(root)
@@ -399,7 +430,23 @@ def unpack(archive: Path, destination: Path) -> None:
                 raise ValueError("Matplotlib data exceeds the staging budget")
             target = destination / "mpl-data" / Path(*parts)
             target.parent.mkdir(parents=True, exist_ok=True)
-            target.write_bytes(data_zip.read(entry))
+            data = data_zip.read(entry)
+            if target == destination / MPL_RC:
+                data = configure_matplotlib(data)
+                total += len(data) - entry.file_size
+            target.write_bytes(data)
+    local_files = {
+        **{f"fonts/{name}": target for name, target in FONT_ASSETS.items()},
+        "reportlab_mods.py": REPORTLAB_MODS,
+    }
+    for name, target in local_files.items():
+        source = WORKER / name
+        total += source.stat().st_size
+        if total > STAGING_BUDGET:
+            raise ValueError("WASI Python runtime exceeds the staging budget")
+        installed = destination / target
+        installed.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(source, installed)
 
 
 def download_archive(destination: Path) -> None:
@@ -482,7 +529,9 @@ def smoke(root: Path) -> None:
         (base / "snapshot" / "scratch" / "matplotlib").mkdir()
         (base / "cache").mkdir()
         request = {
-            "code": SMOKE_CODE,
+            "code": (WORKER / "korean_font_smoke.py").read_text(encoding="utf-8")
+            + "\n"
+            + SMOKE_CODE,
             "timeout_seconds": 120,
             "runtime": str((root).resolve()),
             "cache": str((base / "cache").resolve()),

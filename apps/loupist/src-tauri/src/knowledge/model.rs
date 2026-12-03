@@ -25,6 +25,16 @@ pub const REOPENED_BY_SPAN: &str = "reopened_by_span";
 /// spaces, the latest [`MAX_LAPSED`].
 pub const LAPSED: &str = "lapsed";
 
+/// The user's own corrections (master plan 9.5), host-only like the temporal
+/// qualifiers: only `knowledge_world_claim_correct` writes them, and every
+/// World write keeps the stored ones (`world_corrections`).
+pub const USER_DISPUTE: &str = "user_dispute";
+pub const USER_KEEP_CURRENT: &str = "user_keep_current";
+
+pub(crate) fn is_user_correction_qualifier(key: &str) -> bool {
+    matches!(key, USER_DISPUTE | USER_KEEP_CURRENT)
+}
+
 pub(crate) fn is_temporal_qualifier(key: &str) -> bool {
     matches!(
         key,
@@ -990,6 +1000,11 @@ pub(crate) struct AssertionSources {
     /// latest [`MAX_LAPSED`] kept.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub lapsed: Vec<Lapse>,
+    /// The claim the user kept this one current against (its
+    /// `user_keep_current` qualifier, master plan 9.5), read from the claim
+    /// wherever its pairs are decided. Never stored here.
+    #[serde(skip)]
+    pub kept_current: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -1071,6 +1086,20 @@ pub(crate) struct Restated {
 pub(crate) struct PairSelection<'a> {
     pub same_assertion: bool,
     pub reaffirmed_by: &'a [AssertionWitness],
+    /// Whether the user kept the left, the right side current against the
+    /// other ("This did not end"): the reference fallback does not end it.
+    pub kept_current: [bool; 2],
+}
+
+/// [`PairSelection::kept_current`] for a pair of claims and their assertions.
+pub(crate) fn kept_current(
+    left: (&str, &AssertionSources),
+    right: (&str, &AssertionSources),
+) -> [bool; 2] {
+    [
+        left.1.kept_current.as_deref() == Some(right.0),
+        right.1.kept_current.as_deref() == Some(left.0),
+    ]
 }
 
 pub(crate) fn decide_pair(
@@ -1155,6 +1184,9 @@ pub(crate) fn decide_pair(
         ..
     } = &mut outcome
     {
+        if selection.kept_current[usize::from(!*ends_left)] {
+            return PairOutcome::Conflict;
+        }
         let (earlier, later) = if *ends_left {
             (&left, &right)
         } else {
@@ -1691,6 +1723,23 @@ pub struct GraphEdge {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(test, ts(optional))]
     pub end: Option<TimePoint>,
+    /// The user marked the claim wrong ("This is wrong"). Omitted when not.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
+    pub user_dispute: Option<UserMark>,
+    /// The user marked its reference ending as not an end ("This did not
+    /// end"). Omitted when not.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
+    pub user_keep_current: Option<UserMark>,
+}
+
+/// When the user made a stored correction.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct UserMark {
+    pub at_ms: i64,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -1778,13 +1827,39 @@ pub struct WorldGraphView {
     pub record_id: String,
     pub revision_id: String,
     pub revision_digest: String,
-    pub nodes: Vec<GraphNode>,
+    pub nodes: Vec<super::world_entity_corrections::GraphNodeView>,
     pub edges: Vec<GraphEdge>,
     pub next_cursor: Option<String>,
     pub coverage: GraphCoverage,
     pub indexing_state: IndexingState,
     pub truncated: bool,
     pub scan: QueryScan,
+}
+
+impl WorldGraphView {
+    /// Read the typed graph from an authenticated agent delivery. The raw
+    /// bytes and their digest stay in the receipt, including display-only
+    /// provenance and figure verdicts that are never stored on a GraphEdge.
+    pub(crate) fn from_delivery(bytes: &str) -> serde_json::Result<Self> {
+        let mut view: serde_json::Value = serde_json::from_str(bytes)?;
+        if let Some(edges) = view
+            .get_mut("edges")
+            .and_then(serde_json::Value::as_array_mut)
+        {
+            for edge in edges
+                .iter_mut()
+                .filter_map(serde_json::Value::as_object_mut)
+            {
+                if edge.get("disputed_by").is_some_and(|v| v == "user") {
+                    edge.remove("disputed_by");
+                }
+                if edge.get("figure").is_some_and(|v| v == "not_found") {
+                    edge.remove("figure");
+                }
+            }
+        }
+        serde_json::from_value(view)
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

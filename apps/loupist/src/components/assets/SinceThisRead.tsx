@@ -19,12 +19,13 @@ const isoDay = (ms: number) => {
 };
 
 /** What World learned after the latest move, under the thesis read. */
-export function SinceThisRead({ bridge, loupistId, page, name, onOpenSource }: {
+export function SinceThisRead({ bridge, loupistId, page, name, onOpenSource, refreshKey }: {
   bridge: LoupistBridge;
   loupistId: string;
   page: AssetPage;
   name: string;
   onOpenSource: (recordId: string) => void;
+  refreshKey?: number;
 }) {
   const { t } = useTranslation("assets");
   const go = useGo();
@@ -52,7 +53,7 @@ export function SinceThisRead({ bridge, loupistId, page, name, onOpenSource }: {
       loupistId, since, axis: "recorded", about: [{ asset: assetId }],
     }).then(view => { if (live) setFeed(view); }).catch(() => { if (live) setFeed("error"); });
     return () => { live = false; window.clearTimeout(timer); };
-  }, [bridge, loupistId, assetId, since, skipFetch, attempt]);
+  }, [bridge, loupistId, assetId, since, skipFetch, attempt, refreshKey]);
 
   if (!linked) return null;
 

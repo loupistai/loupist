@@ -21,33 +21,8 @@ export type ScheduledTaskDefinition = {
   update_memory: boolean;
   status: "active" | "paused";
 };
-export type ScheduledTaskKind = "custom" | "briefing" | "learning";
-export type ScheduledTask = Omit<ScheduledTaskDefinition, "status"> & Wire.TaskWatch & Pick<Wire.Task, "program" | "budget" | "hold"> & {
-  model_selection?: Wire.ResolvedModelSelection;
-  kind: ScheduledTaskKind;
-  id: string;
-  loupist_id: string;
-  revision: number;
-  status: ScheduledTaskStatus;
-  next_run_at_ms: number | null;
-  last_run_at_ms: number | null;
-  created_at_ms: number;
-  updated_at_ms: number;
-  last_error: string | null;
-  session_thread_id: string | null;
-  /** Created from a conversation; it stays paused until the user confirms it in the Chat card. */
-  awaiting_confirmation: boolean;
-  /** The reply that proposed it; that reply cannot turn it on in the user's place. */
-  proposed_in_message_id?: string;
-  replaces?: Wire.Task["replaces"];
-  confirmed_proposal_id?: string;
-  declined_in_visit?: number;
-  trigger?: Wire.TaskTrigger;
-  /** Absent on a briefing saved before editions means morning. */
-  edition?: "morning" | "evening";
-};
-/** A task as `scheduledTasksList` returns it, with its latest occurrence. */
-export type ScheduledTaskListItem = ScheduledTask & { latest_run: ScheduledRun | null };
+export type ScheduledTask = Wire.Task;
+export type ScheduledTaskListItem = Wire.TaskListItem;
 export type BriefingChange = Wire.BriefingChange;
 export type BriefingChanged = Wire.BriefingChanged;
 export type BriefingCheck = Wire.BriefingCheck;
@@ -85,11 +60,9 @@ export type TaskScheduleReceipt = Wire.TaskWatch & Pick<Wire.TaskReceipt, "progr
 };
 
 export type SkippedTool = Wire.SkippedTool;
-export type BriefingSettings = { enabled: boolean; schedule: ScheduledCadence; task: ScheduledTask | null };
 /** App-wide: keep the process in the menu bar after the window closes so schedules keep running. */
 /** `keepRunningChoice` is the user's explicit menu-bar choice, which the host never overrides; null keeps the automatic default. */
 export type BriefingResidentSettings = Wire.DesktopSettings;
-export type BriefingSettingsRequest = Wire.BriefingSettingsRequest;
 export type InboxItem = Wire.InboxItem;
 export type InboxRequest = Wire.InboxRequest;
 export type InboxPage = { items: InboxItem[]; nextCursor: string | null };

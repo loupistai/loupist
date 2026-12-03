@@ -84,7 +84,41 @@ pub(crate) fn embed_texts(assets: &Path, texts: &[String]) -> KnowledgeResult<Ve
 }
 
 pub(crate) fn ensure(tx: &Transaction<'_>) -> KnowledgeResult<()> {
+    if tables_exist(tx)? {
+        return Ok(());
+    }
     tx.execute_batch(DDL)?;
+    // Recreating a missing physical table drops a component of every corpus
+    // that used it. Each owner rebuilds its own rows on first use.
+    tx.execute("DELETE FROM world_index_state", [])?;
+    Ok(())
+}
+
+/// Generated tables are optional, including individually discarded FTS tables.
+/// Erasure never creates an index or deletes another owner's rows.
+pub(in crate::knowledge) fn purge(
+    tx: &Transaction<'_>,
+    owner: &str,
+    world: Option<&str>,
+) -> KnowledgeResult<()> {
+    for table in [
+        "world_index_node_text",
+        "world_index_claim_text",
+        "world_index_nodes",
+        "world_index_claims",
+        "world_index_state",
+    ] {
+        if tx.query_row(
+            "SELECT EXISTS(SELECT 1 FROM main.sqlite_schema WHERE type = 'table' AND name = ?1)",
+            [table],
+            |row| row.get(0),
+        )? {
+            tx.execute(
+                &format!("DELETE FROM main.{table} WHERE loupist_id = ?1 AND (?2 IS NULL OR world_record_id = ?2)"),
+                params![owner, world],
+            )?;
+        }
+    }
     Ok(())
 }
 
@@ -126,10 +160,26 @@ pub(in crate::knowledge) fn discard_text_index(
 
 fn tables_exist(tx: &Transaction<'_>) -> KnowledgeResult<bool> {
     Ok(tx.query_row(
-        "SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = 'world_index_state')",
+        "SELECT count(*) = 5 FROM main.sqlite_schema WHERE type = 'table'
+         AND name IN ('world_index_state','world_index_nodes','world_index_claims',
+                      'world_index_node_text','world_index_claim_text')",
         [],
         |row| row.get(0),
     )?)
+}
+
+/// The owner's admitted head and its derived stamp in one SQLite snapshot.
+pub(super) fn current(
+    tx: &Transaction<'_>,
+    owner: &str,
+    world: &str,
+    revision: &str,
+    model: &str,
+) -> KnowledgeResult<bool> {
+    let record = super::super::authority::require_record(tx, owner, world)?;
+    Ok(record.kind == super::super::model::RecordKind::World
+        && record.head_revision_id.as_deref() == Some(revision)
+        && matches!(stamp(tx, owner, world)?, Some((r, m)) if r == revision && m == model))
 }
 
 /// The revision and model the stored index was built from.
@@ -152,8 +202,8 @@ pub(crate) fn stamp(
 
 fn node_text(node: &super::super::model::GraphNode) -> (String, String, String) {
     let mut aliases: Vec<&str> = Vec::new();
-    for alias in &node.aliases {
-        if !alias.trim().is_empty() && !aliases.contains(&alias.as_str()) {
+    for alias in crate::knowledge::identity::spellings(node).skip(1) {
+        if !alias.trim().is_empty() && !aliases.contains(&alias) {
             aliases.push(alias);
         }
     }
@@ -166,9 +216,9 @@ fn node_text(node: &super::super::model::GraphNode) -> (String, String, String) 
 
 fn node_search_text(node: &super::super::model::GraphNode) -> String {
     let mut spellings = Vec::new();
-    for alias in &node.aliases {
+    for alias in crate::knowledge::identity::spellings(node).skip(1) {
         if !alias.trim().is_empty() {
-            spellings.push(alias.clone());
+            spellings.push(alias.to_owned());
         }
     }
     if let Some(original) = node
@@ -284,9 +334,9 @@ pub(crate) fn sync(
     model: &str,
     vectors: &HashMap<String, Vec<f32>>,
 ) -> KnowledgeResult<()> {
-    ensure(tx)?;
     let current =
         matches!(stamp(tx, loupist_id, world_record_id)?, Some((_, stored)) if stored == model);
+    ensure(tx)?;
     if !current {
         for table in [
             "world_index_nodes",
@@ -402,6 +452,7 @@ pub(crate) fn sync(
 }
 
 /// Stored vectors by id for the stamped revision.
+#[derive(Default)]
 pub(crate) struct Vectors {
     pub nodes: HashMap<String, Vec<f32>>,
     pub claims: HashMap<String, Vec<f32>>,
@@ -444,17 +495,47 @@ pub(crate) fn hybrid_hits(
     vector: &[f32],
     vectors: &Vectors,
     limit: usize,
-) -> (Vec<String>, Vec<String>) {
-    let bind = [loupist_id, world_record_id];
-    let claim_text = search::bm25(
-        tx,
-        "SELECT claim_id FROM world_index_claim_text WHERE world_index_claim_text MATCH ?1
-           AND loupist_id = ?2 AND world_record_id = ?3 ORDER BY bm25(world_index_claim_text)",
-        &bind,
-        query,
-        None,
-        2 * limit,
-    );
+) -> rusqlite::Result<(Vec<String>, Vec<String>)> {
+    let text_hits = |table: &str, id: &str, text: &str| -> rusqlite::Result<Vec<String>> {
+        let bind = [loupist_id, world_record_id];
+        let mixed: bool = tx.query_row(
+            &format!("SELECT EXISTS(SELECT 1 FROM {table} WHERE loupist_id IS NOT ?1 OR world_record_id IS NOT ?2)"),
+            bind, |row| row.get(0),
+        )?;
+        if mixed {
+            // In a shared database, foreign documents change inverse document
+            // frequencies even when the hit list filters every foreign ID.
+            let mut statement = tx.prepare_cached(&format!(
+                "SELECT {id}, name, {text} FROM {table} WHERE loupist_id = ?1 AND world_record_id = ?2"
+            ))?;
+            let rows = statement
+                .query_map(bind, |row| {
+                    Ok((
+                        row.get::<_, String>(0)?,
+                        row.get::<_, String>(1)?,
+                        row.get::<_, String>(2)?,
+                    ))
+                })?
+                .collect::<rusqlite::Result<Vec<_>>>()?;
+            let memory = search::MemoryClaimText::new(
+                rows.iter()
+                    .map(|(id, name, text)| (id.as_str(), name.as_str(), text.as_str())),
+            )?;
+            return super::pipeline::ClaimText::bm25(&memory, query, None, 2 * limit);
+        }
+        search::bm25(
+            tx,
+            &format!(
+                "SELECT {id} FROM {table} WHERE {table} MATCH ?1 AND loupist_id = ?2
+             AND world_record_id = ?3 ORDER BY bm25({table}), {id}"
+            ),
+            &bind,
+            query,
+            None,
+            2 * limit,
+        )
+    };
+    let claim_text = text_hits("world_index_claim_text", "claim_id", "fact")?;
     let mut claim_rows: Vec<(&String, &Vec<f32>)> = vectors.claims.iter().collect();
     claim_rows.sort_by(|left, right| left.0.cmp(right.0));
     let claim_cosine = ranked_by_similarity(
@@ -464,15 +545,11 @@ pub(crate) fn hybrid_hits(
             .map(|(id, vector)| (id.as_str(), vector.as_slice())),
         2 * limit,
     );
-    let node_text = search::bm25(
-        tx,
-        "SELECT node_id FROM world_index_node_text WHERE world_index_node_text MATCH ?1
-           AND loupist_id = ?2 AND world_record_id = ?3 ORDER BY bm25(world_index_node_text)",
-        &bind,
-        query,
-        None,
-        2 * limit,
-    );
+    let node_text = text_hits(
+        "world_index_node_text",
+        "node_id",
+        "summary || char(10) || aliases",
+    )?;
     let mut node_rows: Vec<(&String, &Vec<f32>)> = vectors.nodes.iter().collect();
     node_rows.sort_by(|left, right| left.0.cmp(right.0));
     let node_cosine = ranked_by_similarity(
@@ -490,5 +567,5 @@ pub(crate) fn hybrid_hits(
         .into_iter()
         .take(limit)
         .collect();
-    (edges, nodes)
+    Ok((edges, nodes))
 }

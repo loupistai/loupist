@@ -1,4 +1,4 @@
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
@@ -97,6 +97,7 @@ pub enum DiscardedMemoryKind {
     Source,
     LensSection,
     LensPage,
+    LensApplication,
     Principle,
     Method,
     WorldVocabulary,
@@ -203,7 +204,7 @@ impl Serialize for MemoryUpdateChange {
             map.serialize_entry("worldStatus", value)?;
         }
         if self.kind == "principle" {
-            map.serialize_entry("statement", &self.title)?;
+            map.serialize_entry("statement", &self.lesson)?;
         }
         if !self.outcomes.is_empty() {
             map.serialize_entry("outcomes", &self.outcomes)?;
@@ -347,7 +348,9 @@ impl MemoryUpdateResult {
                         matches!(
                             item.kind,
                             DiscardedMemoryKind::PriceRead | DiscardedMemoryKind::BotMemory
-                        ) || item.reason.is_some_and(MemorySaveSkipReason::is_failure)
+                        ) || item.reason.is_some_and(|reason| {
+                            reason.is_failure() || reason == MemorySaveSkipReason::PolicyChanged
+                        })
                     })
                 }),
         )?;
@@ -601,6 +604,15 @@ pub enum ChatEvidenceKind {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
+#[cfg_attr(test, derive(ts_rs::TS))]
+pub struct ResearchSessionRef {
+    pub handoff_id: String,
+    pub chat_id: String,
+    pub title: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct ChatMessage {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub tool_refusals: Vec<ChatToolRefusal>,
@@ -652,10 +664,11 @@ pub struct ChatMessage {
     pub failure_kind: Option<ChatFailureKind>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub host_composed: bool,
-    /// Guidance Pi accepted while a reply ran (⌘↩). It stays a user turn in
-    /// model history; the transcript shows it as a "Guided" row, not a bubble.
+    /// Live user guidance, including legacy messages with no delivery receipt.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub steer: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub steering: Option<ChatSteer>,
     /// For a busy (`rate_limited`) answer: how long the provider asked to
     /// wait, read from its retry hints and bounded by Rust.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -672,8 +685,15 @@ pub struct ChatMessage {
     pub alert: Option<HomeAlert>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub handoff: Option<HomeHandoff>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    /// Legacy replies only carried a child chat ID.
+    #[serde(
+        default,
+        alias = "research_session_id",
+        skip_serializing_if = "Option::is_none"
+    )]
     pub research_session_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub research_sessions: Vec<ResearchSessionRef>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) handoff_note: Option<HandoffNote>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -707,6 +727,25 @@ pub struct ChatMessage {
     /// ordinary reply, including every reply stored before this field.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub deep: Option<ChatDeepResearch>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[serde(rename_all = "camelCase")]
+pub struct ChatSteer {
+    pub client_id: String,
+    pub run_id: String,
+    pub answer_id: String,
+    /// UTF-8 byte boundary in the settled answer text at this instruction.
+    pub answer_byte_offset: u32,
+    pub delivery_state: ChatSteerDeliveryState,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[serde(rename_all = "snake_case")]
+pub enum ChatSteerDeliveryState {
+    Delivered,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -846,10 +885,17 @@ pub struct HomeOffer {
     pub expires_at_ms: i64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(test, ts(optional))]
+    pub resolved_at_ms: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
     pub task_id: Option<String>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     #[cfg_attr(test, ts(as = "Option<bool>", optional))]
     pub dismissed: bool,
+    /// The Home decision is durable. Retry its configuration write before retiring the request.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[cfg_attr(test, ts(as = "Option<bool>", optional))]
+    pub dismissal_pending: bool,
 }
 
 impl HomeOffer {
@@ -881,12 +927,18 @@ pub struct HomeAsk {
     pub expires_at_ms: i64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(test, ts(optional))]
+    pub resolved_at_ms: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
     pub choice: Option<u8>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[cfg_attr(test, ts(as = "Option<bool>", optional))]
+    pub dismissed: bool,
 }
 
 impl HomeAsk {
     pub(crate) fn open(&self, now: i64) -> bool {
-        self.choice.is_none() && now < self.expires_at_ms
+        self.choice.is_none() && !self.dismissed && now < self.expires_at_ms
     }
 }
 
@@ -1222,9 +1274,46 @@ impl ChatMessage {
         created_at_ms: i64,
         as_of: Option<String>,
     ) -> Result<Self, DomainError> {
+        Self::plain_message(
+            id,
+            ChatRole::Assistant,
+            status,
+            content,
+            created_at_ms,
+            as_of,
+        )
+    }
+
+    pub(crate) fn delivered_steer(
+        id: String,
+        content: String,
+        created_at_ms: i64,
+        steering: ChatSteer,
+    ) -> Result<Self, DomainError> {
+        let mut message = Self::plain_message(
+            id,
+            ChatRole::User,
+            ChatMessageStatus::Complete,
+            content,
+            created_at_ms,
+            None,
+        )?;
+        message.steer = true;
+        message.steering = Some(steering);
+        Ok(message)
+    }
+
+    fn plain_message(
+        id: String,
+        role: ChatRole,
+        status: ChatMessageStatus,
+        content: String,
+        created_at_ms: i64,
+        as_of: Option<String>,
+    ) -> Result<Self, DomainError> {
         Ok(Self {
             id,
-            role: ChatRole::Assistant,
+            role,
             status,
             content,
             created_at_ms,
@@ -1254,12 +1343,14 @@ impl ChatMessage {
             failure_kind: None,
             host_composed: false,
             steer: false,
+            steering: None,
             retry_after_seconds: None,
             delivery: None,
             replaced_model: None,
             alert: None,
             handoff: None,
             research_session_id: None,
+            research_sessions: Vec::new(),
             handoff_note: None,
             handoff_action: None,
             scheduled: None,
@@ -1532,10 +1623,26 @@ impl ChatMessage {
         }
         if let Some(id) = &self.research_session_id {
             require_identifier(id, "invalid research session id")?;
-            if self.role != ChatRole::Assistant || self.status != ChatMessageStatus::Complete {
-                return Err(DomainError::Invalid(
-                    "a research session link requires a completed reply",
-                ));
+        }
+        if (self.research_session_id.is_some() || !self.research_sessions.is_empty())
+            && (self.role != ChatRole::Assistant || self.status != ChatMessageStatus::Complete)
+        {
+            return Err(DomainError::Invalid(
+                "a research session link requires a completed reply",
+            ));
+        }
+        let mut handoffs = BTreeSet::new();
+        let mut chats = BTreeSet::new();
+        for session in &self.research_sessions {
+            require_identifier(&session.handoff_id, "invalid research handoff id")?;
+            require_identifier(&session.chat_id, "invalid research session id")?;
+            if session.title.trim().is_empty()
+                || session.title.chars().count() > crate::chat::handoff::MAX_TITLE_CHARS
+                || session.title.contains('\0')
+                || !handoffs.insert(&session.handoff_id)
+                || !chats.insert(&session.chat_id)
+            {
+                return Err(DomainError::Invalid("invalid research session link"));
             }
         }
         if self.historical_selections.len() > 128
@@ -1561,6 +1668,16 @@ impl ChatMessage {
         }
         if self.steer && self.role != ChatRole::User {
             return Err(DomainError::Invalid("only user messages can be steers"));
+        }
+        if let Some(steering) = &self.steering {
+            if !self.steer
+                || self.status != ChatMessageStatus::Complete
+                || steering.client_id.is_empty()
+                || steering.run_id.is_empty()
+                || steering.answer_id.is_empty()
+            {
+                return Err(DomainError::Invalid("invalid steering delivery"));
+            }
         }
         if self.retry_after_seconds.is_some_and(|seconds| {
             self.role != ChatRole::Assistant || !(1..=MAX_RETRY_AFTER_SECONDS).contains(&seconds)
@@ -2174,6 +2291,9 @@ pub struct ChatSession {
         skip_serializing_if = "crate::chat::bot_memory::BotMemory::is_empty"
     )]
     pub bot_memory: crate::chat::bot_memory::BotMemory,
+    /// Thread-local idempotency survives retries, history edits, and restart.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub(crate) control_receipts: BTreeMap<String, crate::chat::control::ChatControlRecord>,
     pub messages: Vec<ChatMessage>,
     pub created_at_ms: i64,
     pub updated_at_ms: i64,
@@ -2279,7 +2399,7 @@ impl ChatSession {
                 .messages
                 .iter()
                 .chain(self.versions.iter().flat_map(|v| &v.messages))
-                .any(|m| m.research_session_id.is_some())
+                .any(|m| m.research_session_id.is_some() || !m.research_sessions.is_empty())
         {
             return Err(DomainError::Invalid(
                 "only Bot replies can link a research session",

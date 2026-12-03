@@ -138,7 +138,9 @@ fn principle_twins(state: &AppState, loupist_id: &str, text: &str) -> Vec<BotMem
         })
         .map(|principle| BotMemoryPrinciple {
             record_id: principle.record_id,
-            title: crate::knowledge::principles::principle_title(&principle.statement),
+            title: principle.title.unwrap_or_else(|| {
+                crate::knowledge::principles::principle_title(&principle.statement)
+            }),
         })
         .collect()
 }
@@ -357,6 +359,8 @@ mod tests {
             None,
             None,
             crate::knowledge::PrincipleInput {
+                kind: None,
+                title: None,
                 statement: "  answer   in TWO lines  ".into(),
                 why: None,
                 example: None,
@@ -373,6 +377,8 @@ mod tests {
             None,
             None,
             crate::knowledge::PrincipleInput {
+                kind: None,
+                title: None,
                 statement: "Wait on the basket".into(),
                 why: None,
                 example: None,

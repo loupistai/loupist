@@ -54,6 +54,12 @@ impl ChatSurface {
     }
 
     pub(crate) fn admits_tool(&self, name: &str) -> bool {
+        if matches!(
+            name,
+            "attention_list" | "attention_resolve" | "attention_dismiss"
+        ) {
+            return self.is_bot();
+        }
         match self {
             // The Bot keeps its conversation in bot_memory; a working note is a session's research record.
             Self::Bot => !matches!(
@@ -130,7 +136,7 @@ impl ChatSurface {
             Self::PriceSetup | Self::Delegated { .. } => return json!({ "surface": self.name() }),
         }.to_owned();
         if matches!(self, Self::Scheduled) {
-            hint.push_str(" No user is writing in this run, so the task stands in for the user: the answer's language is the one the task names, or the one the task is written in when it names none. interface.language is the language of the app's screens, which the answer follows only when the task has no wording of its own, as in a briefing. The app's product names are in interface.names.");
+            hint.push_str(" No user is writing in this run, so the task stands in for the user: the answer's language is the one the task names, or the one the task is written in when it names none. interface.language is the language of the app's screens, which the answer follows only when the task has no wording of its own. The app's product names are in interface.names.");
         }
         json!({ "surface": self.name(), "hint": hint })
     }
@@ -169,6 +175,35 @@ mod tests {
             names.extend(component.tool_names.iter().cloned());
         }
         names
+    }
+
+    #[test]
+    fn attention_contract_only_bot_preloads_the_three_attention_tools() {
+        for surface in [
+            ChatSurface::Bot,
+            ChatSurface::Session,
+            ChatSurface::Scheduled,
+            ChatSurface::Delegated {
+                handoff_id: "h".into(),
+            },
+            ChatSurface::PriceSetup,
+        ] {
+            let restricted =
+                surface.restrict(AgentRuntimeProfile::new("chat", false, false, &[]).unwrap());
+            let all = tools(&restricted);
+            for name in ["attention_list", "attention_resolve", "attention_dismiss"] {
+                assert_eq!(
+                    all.iter().any(|n| n == name),
+                    surface.is_bot(),
+                    "{surface:?} {name}"
+                );
+                assert_eq!(
+                    restricted.core_tool_names.iter().any(|n| n == name),
+                    surface.is_bot(),
+                    "{surface:?} core {name}"
+                );
+            }
+        }
     }
 
     #[test]

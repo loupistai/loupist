@@ -512,13 +512,21 @@ pub(crate) fn world_kinds_block(extension: &WorldExtension) -> serde_json::Value
 pub(crate) fn visible_extension(
     connection: &rusqlite::Connection,
     loupist_id: &str,
-    visible: &dyn Fn(i64) -> bool,
+    until_ms: Option<i64>,
 ) -> KnowledgeResult<WorldExtension> {
-    Ok(recent_changes(connection, loupist_id, usize::MAX)?
-        .into_iter()
-        .find(|change| visible(change.created_at_ms))
-        .map(|change| change.after)
-        .unwrap_or_default())
+    use rusqlite::OptionalExtension;
+    let after: Option<String> = connection
+        .query_row(
+            "SELECT after_json FROM knowledge_schema_changes WHERE loupist_id=?1
+               AND (?2 IS NULL OR created_at_ms<=?2) ORDER BY rowid DESC LIMIT 1",
+            params![loupist_id, until_ms],
+            |row| row.get(0),
+        )
+        .optional()?;
+    match after {
+        Some(json) => Ok(serde_json::from_str(&json)?),
+        None => Ok(WorldExtension::default()),
+    }
 }
 
 pub(crate) fn added_labels(change: &SchemaChange) -> Vec<KindLabel> {
@@ -1446,9 +1454,9 @@ mod tests {
         );
         assert_eq!(full["added"]["types"].as_object().unwrap().len(), 4);
         assert_eq!(full["version"], 1);
-        let before = visible_extension(&tx, "loupist-a", &|at| at < 10).unwrap();
+        let before = visible_extension(&tx, "loupist-a", Some(9)).unwrap();
         assert!(before.types.is_empty());
-        let after = visible_extension(&tx, "loupist-a", &|at| at <= 10).unwrap();
+        let after = visible_extension(&tx, "loupist-a", Some(10)).unwrap();
         assert_eq!(after.types.len(), 4);
     }
 

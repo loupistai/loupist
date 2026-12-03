@@ -1,4 +1,4 @@
-/* Host posts in a Bot message (area E): the card language the briefing, alert, watch,
+/* Host posts in a Bot message (area E): the card language scheduled results, alerts, watches,
    results, link, vocabulary and delivery posts share. One raised surface with a
    hairline; in light a soft shadow, in dark none (--gg-shadow-card is flat there). Price
    colours appear only through the market primitives. */
@@ -41,6 +41,65 @@
 
 .bot-card .thread-delivery-text { margin: 0; color: var(--gg-color-text-primary); }
 .bot-card-foot .thread-delivery-source { margin: 0; }
+
+/* Finished research session handoff card: distinct result-card framing with top badge, title, and surfaced Open button. */
+.thread-handoff-card {
+  gap: var(--gg-space-2);
+  border-color: var(--gg-color-border-default);
+}
+.thread-handoff-kicker {
+  justify-content: space-between;
+  gap: var(--gg-space-2);
+}
+.thread-handoff-title {
+  margin: 0;
+  color: var(--gg-color-text-primary);
+  font-size: var(--gg-text-reading);
+  line-height: var(--gg-leading-body);
+  font-weight: var(--gg-weight-strong);
+  overflow-wrap: anywhere;
+}
+.bot-card .thread-handoff-preview {
+  color: var(--gg-color-text-secondary);
+  font-size: var(--gg-text-body);
+  line-height: var(--gg-leading-body);
+}
+.thread-handoff-open {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: var(--gg-space-1);
+  min-height: var(--gg-size-control-sm);
+  margin-inline-start: auto;
+  padding: 0 10px;
+  border: 1px solid var(--gg-color-border-subtle);
+  border-radius: var(--gg-radius-sm);
+  background: var(--gg-color-bg-sunken);
+  color: var(--gg-color-text-primary);
+  font: inherit;
+  font-size: var(--gg-text-meta);
+  font-weight: var(--gg-weight-medium);
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background var(--gg-motion-fast) var(--gg-ease-out), border-color var(--gg-motion-fast) var(--gg-ease-out), color var(--gg-motion-fast) var(--gg-ease-out);
+}
+.thread-handoff-open > svg {
+  width: 13px;
+  height: 13px;
+  color: var(--gg-color-text-tertiary);
+}
+.thread-handoff-open:is(:hover, :focus-visible) {
+  border-color: var(--gg-color-accent-line);
+  background: var(--gg-color-accent-soft);
+  color: var(--gg-color-accent-ink);
+}
+.thread-handoff-open:is(:hover, :focus-visible) > svg {
+  color: var(--gg-color-accent-ink);
+}
+.thread-handoff-open:focus-visible {
+  outline: 2px solid var(--gg-color-focus);
+  outline-offset: 2px;
+}
 
 /* "a · b · c" (MetaLine in components/chat/BotPost.tsx): every item carries its "·" in front,
    and the row starts one separator to the left of a clipping box, so the "·" of whichever item
@@ -85,7 +144,8 @@ article.message-schedule .message-schedule-head-meta {
   gap: var(--gg-space-2);
   flex: none;
 }
-article.message-schedule .message-schedule-status {
+article.message-schedule .message-schedule-status,
+.handoff-post-status {
   display: inline-flex;
   align-items: center;
   min-height: 24px;
@@ -205,10 +265,6 @@ article.message-schedule > .message-schedule-actions {
   color: var(--gg-color-text-secondary);
   font-size: var(--gg-text-meta);
   line-height: var(--gg-leading-body);
-  display: -webkit-box;
-  -webkit-line-clamp: 2;
-  -webkit-box-orient: vertical;
-  overflow: hidden;
   overflow-wrap: anywhere;
 }
 .learning-program-details {

@@ -202,13 +202,20 @@ impl SqliteStore {
     }
 
     pub(crate) fn put_model_usage(&self, id: &str, row: &ModelUsageRow) -> StoreResult<()> {
-        let connection = self.lock()?;
-        if let Err(error) = write_model_usage(&connection, id, row) {
+        let mut connection = self.lock()?;
+        let tx = connection.transaction()?;
+        if let Err(error) = write_model_usage(&tx, id, row) {
             self.remember_lost_hold(row);
             return Err(error);
         }
         let mut last_prune = LAST_PRUNE.lock().unwrap_or_else(|error| error.into_inner());
-        prune_due(&connection, crate::commands::now_ms(), &mut last_prune)
+        // A caller settles a paid reservation only after this receipt succeeds.
+        // A retention error must roll back the receipt with the cleanup.
+        let mut next_prune = *last_prune;
+        prune_due(&tx, crate::commands::now_ms(), &mut next_prune)?;
+        tx.commit()?;
+        *last_prune = next_prune;
+        Ok(())
     }
 
     /// A refused row that failed on a plan limit or out of credit still holds

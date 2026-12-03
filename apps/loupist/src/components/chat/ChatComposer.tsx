@@ -1,4 +1,5 @@
 import i18n, { useTranslation } from "@/i18n";
+import type { UnsentSteer } from "../../chat/draftSession";
 import type { ChatDraft } from "../../app/useChatDrafts";
 import {
   EyeOffIcon,
@@ -58,7 +59,7 @@ import {
   type MapScreenshot,
   type ReadClipboardImage,
 } from "./ComposerAttachments";
-import { ComposerAddMenu, ComposerRunExtras, ComposerTile } from "./ComposerControls";
+import { ComposerAddMenu, ComposerBotStop, ComposerRunExtras, ComposerTile } from "./ComposerControls";
 import { hasSteeringBlocker } from "./steerability";
 import { useComposerAssist } from "./useComposerAssist";
 
@@ -67,6 +68,8 @@ export type { EvidenceSourceOption, IncomingFiles, MapScreenshot };
 const t = i18n.getFixedT(null, "chat");
 
 type Props = {
+  /** Bot never shows Steer/Queue controls; Enter always sends a follow-up. */
+  surface?: "bot" | "session";
   attachmentDraft?: ChatDraft;
   inputLabel?: string;
   placeholder?: string;
@@ -78,6 +81,12 @@ type Props = {
   error: string | null;
   sendDisabledReason?: string;
   streamAnnouncement: string;
+  pendingSteering?: boolean;
+  waitingForSteerRun?: boolean;
+  steerAnnouncement?: "queued" | "delivered" | "restored";
+  unsentSteer?: UnsentSteer;
+  onRestoreSteer?: () => void;
+  onDismissSteer?: () => void;
   models: ConfiguredModel[];
   providers: ModelProviderOption[];
   modelSelection: ModelRunSelection;
@@ -162,6 +171,7 @@ function fitPromptHeight(textarea: HTMLTextAreaElement) {
 
 
 export function ChatComposer({
+  surface = "session",
   attachmentDraft,
   inputLabel = t("chatComposer.messageLoupist"),
   placeholder = t("chatComposer.askLoupistToAddContextForCommands", { loupistName: "Loupist" }),
@@ -173,6 +183,12 @@ export function ChatComposer({
   error,
   sendDisabledReason,
   streamAnnouncement,
+  pendingSteering = false,
+  waitingForSteerRun = false,
+  steerAnnouncement,
+  unsentSteer,
+  onRestoreSteer,
+  onDismissSteer,
   models,
   providers,
   modelSelection,
@@ -264,22 +280,16 @@ export function ChatComposer({
   // Deep research, like files and references, makes Send queue the message rather than guide the reply.
   const hasAttachedContext = hasSteeringBlocker({
     hasFiles: attachmentCount > 0,
-    hasPins: knowledgePins.length > 0,
+    hasPins: knowledgePins.length > 0 || inline.references.length > 0,
     hasSelectedArtifact: Boolean(selectedArtifact),
     hasAsOf: Boolean(asOf),
     hasDeepResearch: Boolean(deepChip) || typedDeepMention,
   });
 
-  const steering = useRef(false);
   const mountedRef = useRef(true);
-  const admittedTimer = useRef<number | null>(null);
-  const [guidance, setGuidance] = useState<{ text: string; phase: "pending" | "admitted" } | null>(null);
   useEffect(() => {
     mountedRef.current = true;
-    return () => {
-      mountedRef.current = false;
-      if (admittedTimer.current !== null) window.clearTimeout(admittedTimer.current);
-    };
+    return () => { mountedRef.current = false; };
   }, []);
   const selectedModel = models.find(
     (model) => model.id === modelSelection.model_profile_id,
@@ -403,46 +413,11 @@ export function ChatComposer({
     keepComposerFocus();
   };
 
-  const showAdmitted = (text: string) => {
-    setGuidance({ text, phase: "admitted" });
-    if (admittedTimer.current !== null) window.clearTimeout(admittedTimer.current);
-    admittedTimer.current = window.setTimeout(() => {
-      admittedTimer.current = null;
-      setGuidance((current) => current?.phase === "admitted" && current.text === text ? null : current);
-    }, 1600);
-  };
-
+  const isBot = surface === "bot";
   const steerCurrent = () => {
-    // A second press while the first is still waiting must not drop the draft or start another steer.
-    // The keyboard shortcut reaches here without the Guide button's disabled state.
-    if (steering.current || sendDisabledReason) return;
-    const source = prompt;
-    const text = composeSubmission(source, ownedChips, inline.references);
-    if (!text) return;
-    if (hasAttachedContext) {
-      setAttachmentError(t("chatComposer.useSendNextToIncludeAttachedFilesOrReferences"));
-      return;
-    }
-    if (admittedTimer.current !== null) {
-      window.clearTimeout(admittedTimer.current);
-      admittedTimer.current = null;
-    }
-    steering.current = true;
-    setGuidance({ text, phase: "pending" });
+    if (!canSteer || pendingSteering || waitingForSteerRun || !submission) return;
     const submittedChips = [...ownedChipsRef.current];
-    const finish = (sent: boolean | void) => {
-      steering.current = false;
-      // The composer can unmount while the steer is in flight (thread switch). The
-      // cleanup already cleared the admitted timer; do not schedule another or set state.
-      if (!mountedRef.current) return;
-      if (sent === false) {
-        setGuidance((current) => current?.phase === "pending" && current.text === text ? null : current);
-        return;
-      }
-      updateChips(ownedChipsRef.current.filter((chip) => !submittedChips.includes(chip)));
-      showAdmitted(text);
-    };
-    void Promise.resolve(onSend(text, [], source, undefined, submittedChips)).then(finish, () => finish(false));
+    void onSend(submission, [], prompt, undefined, submittedChips);
     keepComposerFocus();
   };
 
@@ -472,7 +447,7 @@ export function ChatComposer({
       onAbort();
       return;
     }
-    // Enter queues. ⌘Enter / Ctrl+Enter guides the reply in progress. Shift+Enter stays a new line.
+    // Enter guides the reply in progress when steerable; ⌘Enter / Ctrl+Enter queues for the next turn; Shift+Enter inserts a newline.
     if (isRunning && event.key === "Enter" && !event.shiftKey) {
       event.preventDefault();
       if (canSteer && !(event.metaKey || event.ctrlKey)) steerCurrent();
@@ -482,9 +457,11 @@ export function ChatComposer({
 
   const submission = composeSubmission(prompt, ownedChips, inline.references);
   const showSend = isRunning && !sendDisabledReason && (Boolean(submission) || attachmentCount > 0);
-  const showGuide = isRunning && !isSaving && Boolean(submission);
-  const canSteer = showGuide && !sendDisabledReason && !hasAttachedContext;
-  const showRunHelp = isRunning && (Boolean(submission) || hasAttachedContext);
+  const showRunHelp = !isBot && isRunning && !isSaving;
+  const showGuide = showRunHelp && (Boolean(submission) || pendingSteering);
+  const canSteer = showRunHelp && !isStopping && !sendDisabledReason && !hasAttachedContext;
+  const guideWaiting = waitingForSteerRun && canSteer;
+  const botSplitActions = isBot && isRunning && showSend;
 
   return (
     // Not aria-busy while a reply runs: the reply is what changes, and a busy composer would hold back
@@ -503,6 +480,11 @@ export function ChatComposer({
       <span className="sr-only" role="status" aria-live="polite">
         {streamAnnouncement}
       </span>
+      {!isBot ? <span className="sr-only" data-steer-announcement="" aria-live="polite">
+        {steerAnnouncement === "queued" ? t("chatSteer.queuedAnnouncement")
+          : steerAnnouncement === "delivered" ? t("chatSteer.deliveredAnnouncement")
+          : steerAnnouncement === "restored" ? t("chatSteer.restoredNotice") : null}
+      </span> : null}
 
       {(error || attachmentError) && (
         <Alert variant="destructive" className="composer-error" role="alert">
@@ -592,12 +574,12 @@ export function ChatComposer({
 
         {/* Band 0: optional top context strip (0px when empty). */}
         <ComposerAttachmentTray onFilesChange={onFilesChange} />
-        {/* Waiting is said here. Once accepted, the Guiding row the conversation log adds says it,
-            so the accepted note is a new element that only shows. */}
-        {guidance ? (
-          <p key={guidance.phase} className="composer-guidance" data-state={guidance.phase} role={guidance.phase === "pending" ? "status" : undefined} title={guidance.text}>
-            {t(guidance.phase === "pending" ? "chatComposer.guidancePending" : "chatComposer.guidanceAdmitted", { text: guidance.text })}
-          </p>
+        {!isBot && unsentSteer ? (
+          <div className="composer-unsent-steer">
+            <p>{unsentSteer.restored ? t("chatSteer.restoredNotice") : t("chatSteer.unsentNotice", { text: unsentSteer.text })}</p>
+            {!unsentSteer.restored ? <button type="button" onMouseDown={preserveComposerFocus} onClick={onRestoreSteer}>{t("chatSteer.restoreAction")}</button> : null}
+            <button type="button" onMouseDown={preserveComposerFocus} onClick={onDismissSteer}>{t("chatSteer.dismissAction")}</button>
+          </div>
         ) : null}
         {privateChat ? <div className="composer-private-status"><span className="composer-private-chip">
           <EyeOffIcon aria-hidden="true" /><span>{t("chatComposer.privateChip")}</span>
@@ -629,11 +611,11 @@ export function ChatComposer({
               ref={textareaRef}
               data-chat-composer="true" aria-label={inputLabel} rows={1}
               aria-describedby={showRunHelp ? runHelpId : undefined}
-              aria-keyshortcuts={isRunning ? "Enter Shift+Enter Control+Enter Meta+Enter" : "Enter Shift+Enter"}
+              aria-keyshortcuts={isRunning && !isBot ? "Enter Shift+Enter Control+Enter Meta+Enter" : "Enter Shift+Enter"}
               aria-autocomplete="list"
               aria-controls={assist.activeTrigger ? assistId : undefined}
               aria-activedescendant={assist.activeTrigger && assist.assistOptions.length ? `${assistId}-${assist.activeOption}` : undefined}
-              placeholder={asOf ? t("asOf.placeholder", { date: formatAsOf(asOf) }) : !accountConnected && onOpenModelSettings ? t("chatComposer.connectToAsk") : placeholder}
+              placeholder={showRunHelp ? t("chatComposer.steerPlaceholder") : asOf ? t("asOf.placeholder", { date: formatAsOf(asOf) }) : !accountConnected && onOpenModelSettings ? t("chatComposer.connectToAsk") : placeholder}
               value={prompt}
               onChange={handlePromptChange}
               onSelect={event => inline.rememberSelection(event.currentTarget)}
@@ -652,20 +634,10 @@ export function ChatComposer({
           </div>
           <ComposerInlineReferenceControls items={inlineItems} onRemove={(key) => { inline.remove(key); keepComposerFocus(); }} />
           {showRunHelp ? (
-            <p id={runHelpId} className="composer-run-help">
-              {isSaving ? (
-                <><kbd>{shortcutFor("send").replace("Enter", "↵")}</kbd><span>{t("chatComposer.queueShort")}</span></>
-              ) : hasAttachedContext ? (
-                <><kbd>{shortcutFor("send").replace("Enter", "↵")}</kbd><span>{t("chatComposer.queueShort")}</span><span className="composer-run-help-sep" aria-hidden="true">·</span><span>{t("chatComposer.queueOnlyWithContext")}</span></>
-              ) : (
-                <>
-                  <kbd>{shortcutFor("send").replace("Enter", "↵")}</kbd>
-                  <span>{t("chatComposer.steerShort")}</span>
-                  <span className="composer-run-help-sep" aria-hidden="true">·</span>
-                  <kbd>{shortcutFor("guide").replace("Enter", "↵")}</kbd>
-                  <span>{t("chatComposer.queueShort")}</span>
-                </>
-              )}
+            <p id={runHelpId} className={guideWaiting ? "composer-run-status" : "sr-only"}>
+              {guideWaiting ? t("chatComposer.waitingForReplyToStart") : hasAttachedContext
+                ? t("chatComposer.queueOnlyWithContext")
+                : t("chatComposer.runHelp", { send: shortcutFor("send"), guide: shortcutFor("guide"), newline: shortcutFor("newLine") })}
             </p>
           ) : null}
         </PromptInputBody>
@@ -710,17 +682,25 @@ export function ChatComposer({
               onManageModels={onOpenModelSettings} isDefault={modelIsDefault} onChooseDefault={onChooseDefault} />
           ) : (
             <div className="composer-run-actions">
-              {isRunning ? <ComposerRunExtras
+              {isBot ? (
+                botSplitActions ? <ComposerBotStop
+                  saving={isSaving}
+                  stopping={isStopping}
+                  onAbort={onAbort}
+                  onPreserveFocus={preserveComposerFocus}
+                /> : null
+              ) : isRunning ? <ComposerRunExtras
                 showSend={showSend}
                 showGuide={showGuide}
                 canSteer={canSteer}
-                guidePending={guidance?.phase === "pending"}
+                guidePending={pendingSteering}
+                guideWaiting={guideWaiting}
                 onQueue={queueFollowUp}
                 onSteer={steerCurrent}
                 onPreserveFocus={preserveComposerFocus}
               /> : null}
               <ComposerTile
-                running={isRunning}
+                running={isRunning && !botSplitActions}
                 saving={isSaving}
                 stopping={isStopping}
                 prompt={submission}

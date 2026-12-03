@@ -111,7 +111,7 @@ pub(crate) fn prepare_offer(
 ) -> Result<HomeOffer, CommandError> {
     if matches!(
         input.preset,
-        WatchPreset::PriceMove | WatchPreset::AssetDaily
+        WatchPreset::PriceMove | WatchPreset::AssetDaily | WatchPreset::MorningSummary
     ) {
         return Err(CommandError::invalid("Choose an offer preset"));
     }
@@ -170,7 +170,9 @@ pub(crate) fn prepare_offer(
         created_at_ms: now,
         expires_at_ms: now.saturating_add(CARD_TTL_MS),
         task_id: None,
+        resolved_at_ms: None,
         dismissed: false,
+        dismissal_pending: false,
     })
 }
 
@@ -210,6 +212,8 @@ pub(crate) fn prepare_ask(input: AskInput) -> Result<HomeAsk, CommandError> {
         created_at_ms: now,
         expires_at_ms: now.saturating_add(CARD_TTL_MS),
         choice: None,
+        resolved_at_ms: None,
+        dismissed: false,
     })
 }
 
@@ -334,6 +338,7 @@ fn mutate_home<T>(
             Err(StoreError::Conflict("Chat compare-and-swap")) => continue,
             Err(error) => return Err(map_store(error)),
             Ok(()) => {
+                crate::commands::chat_runtime::publish_message_update(state, &home, &chat);
                 crate::briefings::desktop::changed(loupist_id);
                 return Ok(result);
             }
@@ -346,11 +351,34 @@ pub(crate) fn accept(
     loupist_id: &str,
     offer_id: &str,
 ) -> Result<Task, CommandError> {
+    accept_with_origin(state, loupist_id, offer_id, None)
+}
+
+pub(crate) fn accept_attention(
+    state: &AppState,
+    loupist_id: &str,
+    offer_id: &str,
+    before_ms: i64,
+    reply_id: &str,
+) -> Result<Task, CommandError> {
+    accept_with_origin(state, loupist_id, offer_id, Some((before_ms, reply_id)))
+}
+
+fn accept_with_origin(
+    state: &AppState,
+    loupist_id: &str,
+    offer_id: &str,
+    origin: Option<(i64, &str)>,
+) -> Result<Task, CommandError> {
     let offer = find_offer(state, loupist_id, offer_id)?;
     if let Some(id) = offer.task_id {
+        if origin.is_some() {
+            return Err(CommandError::conflict("This offer is already on"));
+        }
         return service::get(state, loupist_id, &id);
     }
     require_open_offer(&offer)?;
+    require_earlier(offer.created_at_ms, origin.map(|(before, _)| before))?;
     let run_at_ms = offer.run_at_ms;
     if offer.preset == WatchPreset::ResultsFollowUp && run_at_ms.is_none() {
         return Err(CommandError::invalid(
@@ -373,6 +401,11 @@ pub(crate) fn accept(
         run_at_ms,
     )?;
     crate::commands::scheduled_tasks::attach_preset_check(state, loupist_id, &mut prepared)?;
+    if let Some((_, reply_id)) = origin {
+        if prepared.definition.proposed_in_message_id.is_some() {
+            prepared.definition.proposed_in_message_id = Some(reply_id.to_owned());
+        }
+    }
     let crate::commands::scheduled_tasks::PreparedPreset {
         id: task_id,
         draft,
@@ -387,10 +420,15 @@ pub(crate) fn accept(
         |messages| {
             let offer = offer_mut(messages, offer_id)?;
             if let Some(id) = &offer.task_id {
+                if origin.is_some() {
+                    return Err(CommandError::conflict("This offer is already on"));
+                }
                 return Ok(id.clone());
             }
             require_open_offer(offer)?;
+            require_earlier(offer.created_at_ms, origin.map(|(before, _)| before))?;
             offer.task_id = Some(task_id.clone());
+            offer.resolved_at_ms = Some(now_ms());
             Ok(task_id.clone())
         },
         |tx, id| {
@@ -412,6 +450,13 @@ pub(crate) fn accept(
         Some(task) => service::saved_task(state, task),
         None => service::get(state, loupist_id, &id),
     }
+}
+
+fn require_earlier(created_at_ms: i64, before_ms: Option<i64>) -> Result<(), CommandError> {
+    if before_ms.is_some_and(|before| created_at_ms >= before) {
+        return Err(CommandError::conflict("The waiting card changed"));
+    }
+    Ok(())
 }
 
 fn require_open_offer(offer: &HomeOffer) -> Result<(), CommandError> {
@@ -436,7 +481,7 @@ fn offer_mut<'a>(
         .ok_or_else(|| CommandError::not_found("offer"))
 }
 
-pub(crate) fn dismiss(
+pub(crate) fn dismiss_offer(
     state: &AppState,
     loupist_id: &str,
     offer_id: &str,
@@ -446,12 +491,17 @@ pub(crate) fn dismiss(
         loupist_id,
         |messages| {
             let offer = offer_mut(messages, offer_id)?;
+            if offer.dismissed && !offer.dismissal_pending {
+                return Err(CommandError::conflict("This offer was declined"));
+            }
             if !offer.dismissed {
                 if offer.task_id.is_some() {
                     return Err(CommandError::conflict("This offer is already on"));
                 }
                 require_open_offer(offer)?;
+                offer.resolved_at_ms = Some(now_ms());
                 offer.dismissed = true;
+                offer.dismissal_pending = true;
             }
             Ok(offer_key(
                 offer.preset,
@@ -467,6 +517,15 @@ pub(crate) fn dismiss(
         &directory,
         loupist_id,
         &key,
+    )?;
+    mutate_home(
+        state,
+        loupist_id,
+        |messages| {
+            offer_mut(messages, offer_id)?.dismissal_pending = false;
+            Ok(())
+        },
+        |_, _| Ok(()),
     )
 }
 
@@ -476,16 +535,36 @@ pub(crate) fn answer(
     ask_id: &str,
     choice: u8,
 ) -> Result<(), CommandError> {
+    answer_before(state, loupist_id, ask_id, choice, None)
+}
+
+pub(crate) fn answer_attention(
+    state: &AppState,
+    loupist_id: &str,
+    ask_id: &str,
+    choice: u8,
+    before_ms: i64,
+) -> Result<(), CommandError> {
+    answer_before(state, loupist_id, ask_id, choice, Some(before_ms))
+}
+
+fn answer_before(
+    state: &AppState,
+    loupist_id: &str,
+    ask_id: &str,
+    choice: u8,
+    before_ms: Option<i64>,
+) -> Result<(), CommandError> {
     mutate_home(
         state,
         loupist_id,
         |messages| {
-            let ask = messages
-                .iter_mut()
-                .find_map(|message| message.ask.as_mut().filter(|ask| ask.id == ask_id))
-                .ok_or_else(|| CommandError::not_found("question"))?;
+            let ask = ask_mut(messages, ask_id)?;
+            if ask.dismissed {
+                return Err(CommandError::conflict("This question was dismissed"));
+            }
             if let Some(existing) = ask.choice {
-                return if existing == choice {
+                return if before_ms.is_none() && existing == choice {
                     Ok(())
                 } else {
                     Err(CommandError::conflict("This question was already answered"))
@@ -494,14 +573,44 @@ pub(crate) fn answer(
             if now_ms() >= ask.expires_at_ms {
                 return Err(CommandError::conflict("This question has expired"));
             }
+            require_earlier(ask.created_at_ms, before_ms)?;
             if ask.options.get(usize::from(choice)).is_none() {
                 return Err(CommandError::invalid("Choose one of the listed answers"));
             }
+            ask.resolved_at_ms = Some(now_ms());
             ask.choice = Some(choice);
             Ok(())
         },
         |_, _| Ok(()),
     )
+}
+
+pub(crate) fn dismiss_ask(
+    state: &AppState,
+    loupist_id: &str,
+    ask_id: &str,
+) -> Result<(), CommandError> {
+    mutate_home(
+        state,
+        loupist_id,
+        |messages| {
+            let ask = ask_mut(messages, ask_id)?;
+            if !ask.open(now_ms()) {
+                return Err(CommandError::conflict("The waiting card changed"));
+            }
+            ask.resolved_at_ms = Some(now_ms());
+            ask.dismissed = true;
+            Ok(())
+        },
+        |_, _| Ok(()),
+    )
+}
+
+fn ask_mut<'a>(messages: &'a mut [ChatMessage], id: &str) -> Result<&'a mut HomeAsk, CommandError> {
+    messages
+        .iter_mut()
+        .find_map(|message| message.ask.as_mut().filter(|ask| ask.id == id))
+        .ok_or_else(|| CommandError::not_found("question"))
 }
 
 fn find_offer(
@@ -520,56 +629,63 @@ fn find_offer(
 }
 
 pub(crate) struct WaitingCard {
+    pub message_id: String,
     pub kind: WaitingKind,
     pub id: String,
     pub title: String,
     pub at_ms: i64,
-    pub results_date: Option<String>,
-    pub chat_id: String,
 }
 
 pub(crate) enum WaitingKind {
-    Offer,
-    Ask,
+    Offer(HomeOffer),
+    Ask(HomeAsk),
 }
 
 pub(crate) fn waiting(
     state: &AppState,
     loupist_id: &str,
 ) -> Result<Vec<WaitingCard>, CommandError> {
+    let now = now_ms();
+    Ok(attention_cards(state, loupist_id)?
+        .into_iter()
+        .filter(|card| match &card.kind {
+            WaitingKind::Offer(offer) => offer.open(now) || offer.dismissal_pending,
+            WaitingKind::Ask(ask) => ask.open(now),
+        })
+        .collect())
+}
+
+pub(crate) fn attention_cards(
+    state: &AppState,
+    loupist_id: &str,
+) -> Result<Vec<WaitingCard>, CommandError> {
     let id = super::home::home_thread_id(loupist_id);
-    let Some(home) = state.store.get_chat(&id).map_err(map_store)? else {
+    let Some(home) = state
+        .store
+        .get_chat_in_loupist(loupist_id, &id)
+        .map_err(map_store)?
+    else {
         return Ok(Vec::new());
     };
-    if home.loupist_id != loupist_id {
-        return Ok(Vec::new());
-    }
-    let now = now_ms();
     let mut cards = Vec::new();
     for message in &home.messages {
         for offer in &message.offers {
-            if offer.open(now) {
-                cards.push(WaitingCard {
-                    kind: WaitingKind::Offer,
-                    id: offer.id.clone(),
-                    title: format!("{} · {}", offer.asset_name, preset_name(offer.preset)),
-                    at_ms: offer.created_at_ms,
-                    results_date: offer.results_date.clone(),
-                    chat_id: home.id.clone(),
-                });
-            }
+            cards.push(WaitingCard {
+                message_id: message.id.clone(),
+                kind: WaitingKind::Offer(offer.clone()),
+                id: offer.id.clone(),
+                title: format!("{} · {}", offer.asset_name, preset_name(offer.preset)),
+                at_ms: offer.created_at_ms,
+            });
         }
         if let Some(ask) = &message.ask {
-            if ask.open(now) {
-                cards.push(WaitingCard {
-                    kind: WaitingKind::Ask,
-                    id: ask.id.clone(),
-                    title: ask.question.clone(),
-                    at_ms: ask.created_at_ms,
-                    results_date: None,
-                    chat_id: home.id.clone(),
-                });
-            }
+            cards.push(WaitingCard {
+                message_id: message.id.clone(),
+                kind: WaitingKind::Ask(ask.clone()),
+                id: ask.id.clone(),
+                title: ask.question.clone(),
+                at_ms: ask.created_at_ms,
+            });
         }
     }
     Ok(cards)

@@ -69,11 +69,15 @@ impl PermissionBatch {
 pub(crate) fn entries_needing_permission(
     state: &AppState,
 ) -> Result<Vec<MarketplaceEntryDto>, CommandError> {
-    Ok(bundled_catalog()?
-        .entries
-        .into_iter()
-        .filter(|entry| finance_credentials::needs_permission(state, &entry.id))
-        .collect())
+    let mut entries = Vec::new();
+    for entry in bundled_catalog()?.entries {
+        if finance_credentials::permission_status(state, &entry.id)
+            .map_err(super::credentials::credential_store_error)?
+        {
+            entries.push(entry);
+        }
+    }
+    Ok(entries)
 }
 
 #[derive(Clone, Serialize)]
@@ -120,6 +124,7 @@ pub(super) fn run_batch(
         let result = finance_credentials::reserve(state, &entry.id).and_then(|_item| {
             finance_credentials::read_saved_key_permission(state, &entry.id, &batch.cancelled)
         });
+        crate::briefings::desktop::attention_changed();
         if !progress(PermissionProgress {
             settled: index + 1,
             total,

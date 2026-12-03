@@ -72,7 +72,10 @@ pub struct CustomOrigin {
 pub struct TurnTaint {
     tainted: AtomicBool,
     pub(crate) custom_outbound: tokio::sync::Mutex<()>,
-    untrusted_text: AtomicBool,
+    fresh_untrusted_text: AtomicBool,
+    replayed_untrusted_text: AtomicBool,
+    /// Material that can steer a reply, even when the general text tier stays clean.
+    approval_tainted: AtomicBool,
     memory_blocked: AtomicBool,
     /// A missing answer never grants destructive authority later in this reply.
     unanswered_question: AtomicBool,
@@ -239,6 +242,7 @@ pub enum WebFetchGrant {
 
 impl TurnTaint {
     pub fn mark(&self, connection_id: &str, name: &str, dont_save: bool) {
+        self.mark_approval_tainted();
         *self.origin.lock().unwrap_or_else(|e| e.into_inner()) = Some(CustomOrigin {
             kind: "custom_connection".into(),
             connection_id: connection_id.into(),
@@ -263,12 +267,33 @@ impl TurnTaint {
     }
 
     pub fn mark_untrusted_text(&self) {
-        self.untrusted_text.store(true, Ordering::Release);
+        self.mark_approval_tainted();
+        self.fresh_untrusted_text.store(true, Ordering::Release);
+    }
+
+    pub(crate) fn mark_replayed_untrusted_text(&self) {
+        self.mark_approval_tainted();
+        self.replayed_untrusted_text.store(true, Ordering::Release);
+    }
+
+    pub fn mark_approval_tainted(&self) {
+        self.approval_tainted.store(true, Ordering::Release);
+    }
+
+    pub(crate) fn approval_tainted(&self) -> bool {
+        self.approval_tainted.load(Ordering::Acquire)
+    }
+
+    pub(crate) fn has_pending_or_unanswered_question(&self) -> bool {
+        // An unanswered call sets the flag before dropping its counter.
+        self.pending_questions.load(Ordering::Acquire) > 0
+            || self.unanswered_question.load(Ordering::Acquire)
     }
 
     /// Whether third-party text reached the model this turn.
     pub fn untrusted_text(&self) -> bool {
-        self.untrusted_text.load(Ordering::Acquire)
+        self.fresh_untrusted_text.load(Ordering::Acquire)
+            || self.replayed_untrusted_text.load(Ordering::Acquire)
     }
 
     /// The native policy's view of this reply.
@@ -283,10 +308,16 @@ impl TurnTaint {
         }
     }
 
-    /// A reply or export derived from either tier remains third-party text
-    /// when it is read in another turn (without restoring a server grant).
+    /// Whether either trust tier is active, including replayed context.
     pub fn has_untrusted_content(&self) -> bool {
         self.untrusted_text() || self.tainted.load(Ordering::Acquire)
+    }
+
+    /// Receipt for material newly admitted this turn. Automatic history replay
+    /// pauses tools while the originating reply is in context and keeps that
+    /// origin's receipt on the originating reply.
+    pub(crate) fn has_fresh_untrusted_content(&self) -> bool {
+        self.fresh_untrusted_text.load(Ordering::Acquire) || self.tainted.load(Ordering::Acquire)
     }
 
     /// Sites named in the user's own message for this turn: a full URL counts
@@ -472,17 +503,26 @@ impl TurnTaint {
         {
             return Err(BrokerError::MethodDenied);
         }
-        // Read the counter before the flag: an unanswered call sets the flag
-        // before dropping its counter, leaving no settlement gap.
-        let pending_question = self.pending_questions.load(Ordering::Acquire) > 0;
-        if (pending_question || self.unanswered_question.load(Ordering::Acquire))
-            && destructive_change(method, params)
-        {
+        if self.has_pending_or_unanswered_question() && destructive_change(method, params) {
             return Err(BrokerError::invalid("", "The user did not answer, so this change was not made.")
                 .with_next("The user did not answer. Finish the reply and say what you need answered; do not retry this change in this reply."));
         }
+        if matches!(
+            method,
+            ToolMethod::AttentionResolve | ToolMethod::AttentionDismiss
+        ) {
+            if self.has_untrusted_content() {
+                return Err(BrokerError::UntrustedTextPaused.with_attention_next());
+            }
+            if self.approval_tainted() || self.memory_blocked() {
+                return Err(BrokerError::Execution(
+                    "This reply read a file, attachment or shared pack, so only the user can turn this item on from its card.".into(),
+                )
+                .with_attention_next());
+            }
+        }
         let tainted = self.tainted.load(Ordering::Acquire);
-        let untrusted_text = self.untrusted_text.load(Ordering::Acquire);
+        let untrusted_text = self.untrusted_text();
         if tainted && outbound_capable(method, params) {
             return Err(BrokerError::OutboundPaused);
         }
@@ -496,13 +536,17 @@ impl TurnTaint {
     }
 }
 
-/// Explicit changes to standing work and Memory. Ordinary saves and work
-/// products (artifact revision, native writes/edits and Python) stay available.
+/// Explicit changes to standing work, Memory and attention decisions. Ordinary
+/// saves and work products (artifact revision, native writes/edits and Python)
+/// stay available.
 fn destructive_change(method: ToolMethod, params: &Value) -> bool {
     match method {
-        ToolMethod::ScheduleDelete | ToolMethod::ScheduleStop | ToolMethod::ScheduleUpdate => true,
+        ToolMethod::ScheduleDelete
+        | ToolMethod::ScheduleStop
+        | ToolMethod::ScheduleUpdate
+        | ToolMethod::AttentionResolve
+        | ToolMethod::AttentionDismiss => true,
         ToolMethod::ScheduleSetStatus => params["status"] == "paused",
-        ToolMethod::ScheduleBriefing => params["enabled"] == false,
         ToolMethod::BotMemory => params["changes"].as_array().is_some_and(|changes| {
             changes.iter().any(|change| {
                 matches!(
@@ -676,6 +720,23 @@ pub fn carries_untrusted_text(
         ResultText::ThirdParty => true,
         ResultText::ByRoute => bundled_text_tool(params, bundled),
     }
+}
+
+/// These reads can return material to the model. Reserve the approval pause
+/// at admission, even while the provider or file read is still pending.
+pub(crate) fn pauses_attention_approval(
+    method: ToolMethod,
+    params: &Value,
+    bundled: &BTreeMap<String, BundledMcpRuntime>,
+) -> bool {
+    carries_untrusted_text(method, params, bundled)
+        || match method {
+            ToolMethod::WorkspaceCapture
+            | ToolMethod::DatasetImport
+            | ToolMethod::PastedCapture => true,
+            ToolMethod::McpConnect | ToolMethod::McpCall => custom_server(params),
+            _ => false,
+        }
 }
 
 /// Dataset metadata key for the trust class of the retained material.
@@ -1243,15 +1304,19 @@ mod tests {
         use crate::broker::{tools::TOOL_CATALOG, BrokerError, ToolMethod};
         use serde_json::json;
         let state = super::TurnTaint::default();
-        let refused = [
-            (ToolMethod::ScheduleDelete, json!({})),
-            (ToolMethod::ScheduleStop, json!({})),
+        let refused_without_args = [
+            ToolMethod::ScheduleDelete,
+            ToolMethod::ScheduleStop,
+            ToolMethod::ScheduleUpdate,
+            ToolMethod::AttentionResolve,
+            ToolMethod::AttentionDismiss,
+        ];
+        let refused_with_args = [
             (
                 ToolMethod::ScheduleUpdate,
                 json!({"title":"A clearer title"}),
             ),
             (ToolMethod::ScheduleSetStatus, json!({"status":"paused"})),
-            (ToolMethod::ScheduleBriefing, json!({"enabled":false})),
             (
                 ToolMethod::BotMemory,
                 json!({"changes":[{"action":"forget","id":"entry"}]}),
@@ -1274,33 +1339,40 @@ mod tests {
             ),
             (ToolMethod::LoupistSetup, json!({"focus":"A new focus"})),
         ];
-        for (method, params) in &refused {
-            state.enforce(*method, params).unwrap();
+        let empty = json!({});
+        let refused = refused_without_args
+            .into_iter()
+            .map(|method| (method, &empty))
+            .chain(
+                refused_with_args
+                    .iter()
+                    .map(|(method, params)| (*method, params)),
+            );
+        for (method, params) in refused.clone() {
+            state.enforce(method, params).unwrap();
         }
         state.mark_unanswered_question();
-        for (method, params) in &refused {
-            let error = state.enforce(*method, params).unwrap_err();
+        for (method, params) in refused {
+            let error = state.enforce(method, params).unwrap_err();
             assert!(matches!(error, BrokerError::WithNext { source, next }
                 if matches!(*source, BrokerError::InvalidArguments { ref field, .. } if field.is_empty())
                     && next.contains("did not answer") && next.contains("Finish the reply")));
         }
-        // Exhaustive negative corpus: no other catalog method changes policy.
+        // Check the empty-argument decision for every registered catalog method.
         for tool in &TOOL_CATALOG.tools {
             let Some(method) = ToolMethod::from_tool_name(&tool.name) else {
                 continue;
             };
-            if !matches!(
-                method,
-                ToolMethod::ScheduleDelete | ToolMethod::ScheduleStop | ToolMethod::ScheduleUpdate
-            ) {
-                state
-                    .enforce(method, &json!({}))
-                    .unwrap_or_else(|error| panic!("{}: {error}", tool.name));
-            }
+            let result = state.enforce(method, &empty);
+            assert_eq!(
+                result.is_err(),
+                refused_without_args.contains(&method),
+                "{}: {result:?}",
+                tool.name
+            );
         }
         for (method, params) in [
             (ToolMethod::ScheduleSetStatus, json!({"status":"active"})),
-            (ToolMethod::ScheduleBriefing, json!({"enabled":true})),
             (
                 ToolMethod::BotMemory,
                 json!({"changes":[{"action":"remember","text":"A preference"}]}),

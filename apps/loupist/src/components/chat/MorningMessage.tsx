@@ -1,22 +1,20 @@
-import { formatDate, formatNumber, formatTime } from "@/i18n/format";
+import { attentionKey, isAttentionUnavailable, useAttentionState } from "../../app/useAttention";
+import { formatDate, formatNumber } from "@/i18n/format";
 import i18n, { useTranslation, Trans } from "@/i18n";
-import { useEffect, useId, useMemo, useState, type ReactNode } from "react";
+import { useEffect, useId, useMemo, useState } from "react";
 import { ArrowRightIcon } from "lucide-react";
 import type { LoupistBridge, LoupistTemplateId } from "../../types";
 import type { GrowthEvent, JournalRecord, KnowledgeMap } from "../../contracts/knowledge";
-import type { InboxItem } from "../../contracts/scheduled";
 import type { AssetRow } from "../../contracts/assets";
 import { lastSeenAt, useCurrentVisit } from "../../app/loupistVisit";
 import { readKnowledgeMap } from "../../knowledge/mapRead";
-import { botNewsDue, daysUntil, firstSentence, localDayMs, morningMessage, sinceDayOptions, type CheckBullet, type MorningQuestion } from "../../chat/morningMessage";
+import { botNewsDue, daysUntil, localDayMs, morningMessage, sinceDayOptions, type CheckBullet, type MorningQuestion } from "../../chat/morningMessage";
 import { useGo } from "../navigation/Open";
 import { BotPostBody } from "./BotPost";
 import "@/styles/bot-cards.css";
 import "@/styles/briefings.css";
 
 const t = i18n.getFixedT(null, "chat");
-/** The Briefings tab owns the name of the scheduled briefing. */
-const tBriefings = i18n.getFixedT(null, "briefings");
 const tDynamic = t as unknown as (key: string, options?: Record<string, unknown>) => string;
 const MAX_EVENT_PAGES = 4;
 
@@ -45,15 +43,12 @@ type Props = {
   /** Puts the question into the composer; it never sends. */
   onAsk: (question: string) => void;
   /**
-   * `news`: closes Bot's conversation after an absence when a briefing arrived or
-   * a check is due, otherwise nothing.
+   * `news`: closes Bot's conversation after an absence when a Journal check is due.
    * `questions`: an empty research session offers only the questions.
    */
   mode?: "news" | "questions";
   /** When the person last wrote in this conversation: news waits for a real absence after it. */
   lastWroteAtMs?: number;
-  /** Runs already posted in the Thread: their briefing is not repeated as a bullet (one message per event). */
-  deliveredRunIds?: readonly string[];
   /** Called once every section has loaded, so the Thread can keep its end in view. */
   onSettled?: () => void;
   /** The template the Loupist was made from: its subject can be a question. */
@@ -64,11 +59,11 @@ type Props = {
 
 /**
  * Bot's news after an absence, or an empty research session's questions, from data
- * on this computer: the latest briefing, Journal checks, and three questions. It
- * is not saved; the person's next message answers it.
+ * on this computer: Journal checks and suggested questions.
  */
-export function MorningMessage({ bridge, loupistId, loupistName, onAsk, mode = "news", lastWroteAtMs, deliveredRunIds, onSettled, template, refreshRevision = 0 }: Props) {
+export function MorningMessage({ bridge, loupistId, loupistName, onAsk, mode = "news", lastWroteAtMs, onSettled, template, refreshRevision = 0 }: Props) {
   const go = useGo();
+  const attention = useAttentionState(bridge);
   const openJournal = (journalId: string, title: string) => go?.({ kind: "memory", location: { loupistId, surface: "note", objectId: journalId, selection: { kind: "journal", journalId } }, title });
   const { i18n: instance } = useTranslation("chat");
   const language = instance.language;
@@ -89,7 +84,7 @@ export function MorningMessage({ bridge, loupistId, loupistName, onAsk, mode = "
   const [shown, setShown] = useState(false);
 
   // Bot's news leaves the Map's growth to the Map; only a research session's questions read it.
-  const map = useLoad<KnowledgeMap | null>(async () => due ? await readKnowledgeMap(bridge, loupistId) : null, `map:${loupistId}:${due}`);
+  const map = useLoad<KnowledgeMap | null>(async () => !news && due ? await readKnowledgeMap(bridge, loupistId) : null, `map:${loupistId}:${news}:${due}`);
   const events = useLoad<GrowthEvent[]>(async () => {
     if (news) return [];
     const all: GrowthEvent[] = [];
@@ -102,24 +97,18 @@ export function MorningMessage({ bridge, loupistId, loupistName, onAsk, mode = "
     }
     return all;
   }, `events:${loupistId}:${news}:${lastSeenAtMs ?? "first"}`);
-  const inbox = useLoad<InboxItem | null>(async () => {
-    if (!due) return null;
-    const page = await bridge.inboxList({ loupistId, limit: 10 });
-    return page.items.find((item) => item.kind === "briefing" && item.status === "succeeded") ?? null;
-  }, `inbox:${loupistId}:${due}`);
   const journal = useLoad<JournalRecord[]>(async () => due ? await bridge.journalList({ loupistId }) : [], `journal:${loupistId}:${due}`);
   const watchlist = useLoad<AssetRow[]>(async () => due ? await bridge.assetsList({ loupistId }) : [], `watchlist:${loupistId}:${due}`, refreshRevision);
 
   const sinceLabel = lastSeenAtMs === undefined ? "" : formatDate(lastSeenAtMs, sinceDayOptions(lastSeenAtMs, nowMs));
-  const briefing = inbox.value && deliveredRunIds?.includes(inbox.value.runId) ? null : inbox.value;
   // A free-text focus reads badly inside "What matters in … this week?"; a preset names its subject.
   const focusSubject = template && template !== "custom" ? tDynamic(`today.focusSubject.${template}`) : undefined;
   const message = useMemo(() => morningMessage({
     language, nowMs, lastSeenAtMs, focus: focusSubject, bot: news,
-    map: map.value, events: events.value, briefing, journal: journal.value, watchlist: watchlist.value,
-  }, sinceLabel), [language, nowMs, lastSeenAtMs, focusSubject, news, map.value, events.value, briefing, journal.value, watchlist.value, sinceLabel]);
+    map: map.value, events: events.value, journal: journal.value, watchlist: watchlist.value,
+  }, sinceLabel), [language, nowMs, lastSeenAtMs, focusSubject, news, map.value, events.value, journal.value, watchlist.value, sinceLabel]);
 
-  const allSettled = [map, events, inbox, journal, watchlist].every((load) => load.status !== "loading");
+  const allSettled = [map, events, journal, watchlist].every((load) => load.status !== "loading");
   const showing = news && due && allSettled && message.count > 0 && (shown || !working);
   useEffect(() => { if (showing) setShown(true); }, [showing]);
   // eslint-disable-next-line react-hooks/exhaustive-deps -- reports settling once; `onSettled` is the parent's inline callback.
@@ -145,15 +134,6 @@ export function MorningMessage({ bridge, loupistId, loupistName, onAsk, mode = "
   // Nothing while the person is using the app, and nothing when nothing they follow has news.
   if (!showing) return null;
 
-  const bullets: { key: string; node: ReactNode }[] = [];
-  if (message.briefing) {
-    const run = message.briefing;
-    bullets.push({ key: "briefing", node: <>
-      <span>{t("today.briefingBullet", { title: tBriefings("morning"), date: `${shortDate(run.finishedAtMs ?? run.startedAtMs)}, ${formatTime(run.finishedAtMs ?? run.startedAtMs)}` })} {firstSentence(run.summary)}</span>
-      {go ? <button type="button" className="morning-link" onClick={() => go({ kind: "briefing", runId: run.runId })}>{t("today.open")}</button> : null}
-    </> });
-  }
-  for (const check of message.checks) bullets.push({ key: `check:${check.journalId}`, node: <CheckLine check={check} onReview={() => openJournal(check.journalId, check.claim)} /> });
   // Korean has no singular plural form, and "한 가지" reads better than "1가지".
   const lead = message.count === 1 ? t("today.leadOne", { day: sinceLabel })
     : t("today.lead", { count: message.count, formattedCount: formatNumber(message.count), day: sinceLabel });
@@ -161,9 +141,13 @@ export function MorningMessage({ bridge, loupistId, loupistName, onAsk, mode = "
     <article className="message assistant morning-message" data-bot-post="" aria-label={t("today.label", { loupist: loupistName })}>
       <BotPostBody loupistName={loupistName} at={nowMs}>
         <p className="morning-lead bot-bubble">{lead}</p>
-        {/* One card: the briefing that arrived and the checks coming due. */}
         <div className="bot-card morning-card">
-          <ul className="morning-bullets">{bullets.map((bullet) => <li key={bullet.key}>{bullet.node}</li>)}</ul>
+          <ul className="morning-bullets">{message.checks.map(check => {
+            const item = attention.items.find(row => row.kind === "checkDue" && row.loupistId === loupistId
+              && row.recordId === check.journalId && row.dueDate === check.byDate.slice(0, 10));
+            const blocked = Boolean(attention.error || item && (isAttentionUnavailable(attention.snapshot, item) || attention.submitting.has(attentionKey(item))));
+            return <li key={check.journalId}><CheckLine check={check} disabled={blocked} onReview={item ? () => openJournal(check.journalId, item.title) : undefined} /></li>;
+          })}</ul>
         </div>
         {ask}
       </BotPostBody>
@@ -171,7 +155,7 @@ export function MorningMessage({ bridge, loupistId, loupistName, onAsk, mode = "
   );
 }
 
-function CheckLine({ check, onReview }: { check: CheckBullet; onReview: () => void }) {
+function CheckLine({ check, disabled, onReview }: { check: CheckBullet; disabled: boolean; onReview?: () => void }) {
   const textId = useId();
   const date = shortDate(check.byDateMs);
   // Only "Overdue" takes the warning color; the sentence stays readable.
@@ -181,7 +165,7 @@ function CheckLine({ check, onReview }: { check: CheckBullet; onReview: () => vo
   // Each Review says which check it opens: the line beside it describes it.
   return <>
     <span id={textId}>{text}</span>
-    <button type="button" className="morning-link" aria-label={t("today.reviewCheck")} aria-describedby={textId} onClick={onReview}>{t("today.review")}</button>
+    {onReview && <button type="button" className="morning-link" disabled={disabled} aria-label={t("today.reviewCheck")} aria-describedby={textId} onClick={onReview}>{t("today.review")}</button>}
   </>;
 }
 

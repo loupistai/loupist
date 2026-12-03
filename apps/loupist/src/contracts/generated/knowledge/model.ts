@@ -73,6 +73,13 @@ export type GraphEdge = {
   /** `true` when the claim is no longer current. Omitted while it is. */
   ended?: boolean,
   end?: TimePoint,
+  /** The user marked the claim wrong ("This is wrong"). Omitted when not. */
+  userDispute?: UserMark,
+  /**
+   * The user marked its reference ending as not an end ("This did not
+   * end"). Omitted when not.
+   */
+  userKeepCurrent?: UserMark,
 };
 
 export type GraphNode = {
@@ -213,6 +220,9 @@ export type RetainedSource = {
 export type TimePoint = { precision: TimePrecision, value?: string | null, approximate?: boolean };
 
 export type TimePrecision = "unknown" | "year" | "month" | "date" | "instant";
+
+/** When the user made a stored correction. */
+export type UserMark = { atMs: number };
 
 export type WorkingNote = {
   laterNotes?: Array<LaterNote>,

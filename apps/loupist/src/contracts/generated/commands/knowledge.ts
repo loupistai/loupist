@@ -6,7 +6,8 @@ import type { CustomOrigin } from "../custom_connections/taint";
 import type { SourceProcessing } from "../knowledge";
 import type { GraphPublicSettings } from "../knowledge/graph_jobs";
 import type { LensKind } from "../knowledge/lens_page";
-import type { GraphCoverage, GraphEdge, GraphNode, IndexingState, JournalSourceInput, ProvidedOrigin, QueryScan, RecordKind, TimePoint, WorldAsOfReport } from "../knowledge/model";
+import type { GraphCoverage, GraphEdge, IndexingState, JournalSourceInput, ProvidedOrigin, QueryScan, RecordKind, TimePoint, WorldAsOfReport } from "../knowledge/model";
+import type { GraphNodeView } from "../knowledge/world_entity_corrections";
 import type { SourceWorldClaim, WorldSourceTarget } from "../knowledge/world_source";
 
 export type JournalSourceReadDto = {
@@ -247,7 +248,7 @@ export type WorldQueryDto = {
   recordId: string,
   revisionId: string,
   revisionDigest: string,
-  nodes: Array<GraphNode>,
+  nodes: Array<GraphNodeView>,
   edges: Array<GraphEdge>,
   nextCursor: string | null,
   coverage: GraphCoverage,

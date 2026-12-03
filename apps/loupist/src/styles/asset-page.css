@@ -1,6 +1,7 @@
 /* Asset page (docs/knowledge/asset-pages.md): a page over the current tab. The name and the last
-   close lead; the chart, key figures and What changed fill the main column; asking, the thesis,
-   alerts and the Map sit in a 320 px column beside it, under it below 1024 px. */
+   close lead; the chart, learning status/empty research card, read history, key figures, recent
+   World changes and report comparisons fill the main column; asking, populated read/watchpoints,
+   Bot tracking and the World line sit in a 320 px column beside it, under it below 1024 px. */
 .app-stage-main:has(> .asset-page-layer) { position: relative; }
 .asset-page-layer { position: absolute; inset: 0; z-index: calc(var(--gg-z-sticky) + 1); overflow: auto; background: var(--gg-color-bg-app); scroll-padding-block: 24px; }
 .asset-page-layer :is(input, textarea, select, button) { scroll-margin-block: 24px; }
@@ -20,9 +21,7 @@
 /* The class menu, Follow and Stop following keep their hit area but sit at the same gap as the other meta items. */
 .asset-page-meta-row .asset-meta-action { margin-inline: calc(-1 * var(--gg-space-2)); }
 .asset-page-actions { display: flex; flex-wrap: wrap; align-items: center; gap: var(--gg-space-2); margin-inline-start: auto; }
-.asset-page-actions > span { display: inline-flex; }
 .asset-page-actions [data-slot="button"] { height: var(--gg-size-control-lg); padding-inline: var(--gg-space-3); border-radius: var(--gg-radius-md); font-size: var(--gg-text-control); font-weight: var(--gg-weight-semibold); }
-.asset-check { gap: var(--gg-space-2); color: var(--gg-color-text-secondary); }
 .asset-page-offline { margin: var(--gg-space-2) 0 0; color: var(--gg-color-text-secondary); font-size: var(--gg-text-caption); }
 .asset-action-error { margin: var(--gg-space-3) 0 0; max-width: var(--gg-size-reading-column); }
 
@@ -38,14 +37,13 @@
 .asset-quote-note { flex-basis: 100%; margin: 0; color: var(--gg-color-text-secondary); font-size: var(--gg-text-body); line-height: var(--gg-leading-body); }
 /* Focus lands on the line, not a control, when the control the user pressed went away: no ring around text. */
 .asset-quote:focus-visible, .asset-quote-note:focus-visible { outline: none !important; }
-/* Check now keeps focus while it checks (aria-disabled), and looks unavailable. */
-.asset-quote-note [data-slot="button"][aria-disabled="true"], .asset-check[aria-disabled="true"] { opacity: .5; cursor: default; }
+.asset-quote-note [data-slot="button"][aria-disabled="true"] { opacity: .5; cursor: default; }
 
 .asset-page-body { display: grid; grid-template-columns: minmax(0, 1fr) var(--gg-size-mini-map); gap: var(--gg-space-5); align-items: start; margin-top: var(--gg-space-5); }
 .asset-page-main, .asset-page-side { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--gg-space-4); min-width: 0; }
 
 /* Cards: hairline and soft shadow in light, a lighter surface with a hairline in dark. */
-.asset-card, .asset-page-side > .asset-thesis, .asset-page-side > .since-read, .asset-page-side > .report-changes { padding: var(--gg-space-4); border: 1px solid var(--gg-color-border-subtle); border-radius: var(--gg-radius-lg); background: var(--gg-color-bg-raised); box-shadow: var(--gg-shadow-card); }
+.asset-card, .asset-page-side > .asset-thesis, .asset-page-main > .since-read, .asset-page-main > .report-changes { padding: var(--gg-space-4); border: 1px solid var(--gg-color-border-subtle); border-radius: var(--gg-radius-lg); background: var(--gg-color-bg-raised); box-shadow: var(--gg-shadow-card); }
 .since-read, .report-changes { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--gg-space-3); min-width: 0; }
 .since-read > section, .report-changes > section { min-width: 0; }
 .since-read .map-segmented { display: flex; flex-wrap: wrap; justify-self: start; width: fit-content; max-width: 100%; min-width: 0; height: auto; }
@@ -63,7 +61,7 @@
 .asset-card { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--gg-space-3); min-width: 0; }
 /* AssetFigures already sits inside a bordered .asset-card; omit the nested frame. */
 .asset-card > .figures-scroll { border: 0; border-radius: 0; }
-.asset-card-title, .asset-page-side .asset-thesis-head > .asset-section-label { margin: 0; color: var(--gg-color-text-primary); font-size: var(--gg-text-body); line-height: var(--gg-leading-body); font-weight: var(--gg-weight-strong); letter-spacing: 0; text-transform: none; }
+.asset-card-title, .asset-page-side .asset-thesis-head > .asset-section-label, .since-read > h2, .report-changes > h2 { margin: 0; color: var(--gg-color-text-primary); font-size: var(--gg-text-body); line-height: var(--gg-leading-body); font-weight: var(--gg-weight-strong); letter-spacing: 0; text-transform: none; }
 .asset-section-label { margin: 0; color: var(--gg-color-text-tertiary); font-size: var(--gg-text-caption); font-weight: var(--gg-weight-medium); letter-spacing: .06em; text-transform: uppercase; }
 .asset-page:lang(ko) .asset-section-label { letter-spacing: 0; text-transform: none; }
 .asset-meta { margin: 2px 0 0; color: var(--gg-color-text-secondary); font-size: var(--gg-text-meta); line-height: var(--gg-leading-meta); overflow-wrap: anywhere; }
@@ -72,8 +70,18 @@
 
 /* Price chart (PriceChart.tsx). The SVG is sized by its attributes from the measured width. */
 .asset-chart-card { padding-bottom: var(--gg-space-2); }
+.asset-chart-placeholder, .asset-chart-empty { gap: var(--gg-space-2); padding-bottom: var(--gg-space-4); }
+.asset-chart-placeholder-body { margin: 0; color: var(--gg-color-text-secondary); font-size: var(--gg-text-body); line-height: var(--gg-leading-body); max-width: var(--gg-size-reading-column); }
 .asset-chart-skeleton { display: grid; align-content: center; justify-items: center; height: 240px; }
 .asset-chart-skeleton p { margin: 0; color: var(--gg-color-text-secondary); font-size: var(--gg-text-meta); }
+
+/* Research & AI learning cards in the main column when nothing is extracted yet. */
+.asset-learning-status, .asset-learning-empty { gap: var(--gg-space-3); }
+.asset-learning-head { display: flex; align-items: center; gap: var(--gg-space-2); min-width: 0; }
+.asset-learning-head [data-slot="spinner"] { flex: none; color: var(--gg-color-accent-ink); }
+.asset-learning-body { margin: 0; color: var(--gg-color-text-secondary); font-size: var(--gg-text-body); line-height: var(--gg-leading-body); max-width: var(--gg-size-reading-column); }
+.asset-learning-actions { display: flex; flex-wrap: wrap; align-items: center; gap: var(--gg-space-2); }
+.asset-learning-status .asset-learning-actions { margin-inline-start: calc(-1 * var(--gg-space-2)); }
 .price-chart { display: grid; gap: var(--gg-space-1); min-width: 0; }
 .price-chart-head { display: flex; flex-wrap: wrap; align-items: center; gap: var(--gg-space-2); }
 .price-chart-label { display: inline-flex; flex-wrap: wrap; align-items: center; gap: var(--gg-space-2); color: var(--gg-color-text-secondary); font-size: var(--gg-text-control); font-weight: var(--gg-weight-semibold); }
@@ -138,10 +146,8 @@
 .asset-line-warning { width: 16px; height: 16px; }
 @keyframes asset-crossed-flash { from { background: var(--gg-color-negative-soft); } to { background: var(--gg-color-bg-sunken); } }
 .asset-lines-empty { margin: 0; color: var(--gg-color-text-secondary); font-size: var(--gg-text-body); line-height: var(--gg-leading-body); }
-.asset-thesis-add, .asset-no-thesis-actions, .asset-thesis-form-actions { display: flex; flex-wrap: wrap; gap: var(--gg-space-2); }
+.asset-thesis-add, .asset-thesis-form-actions { display: flex; flex-wrap: wrap; gap: var(--gg-space-2); }
 .asset-thesis-add { margin-inline-start: calc(-1 * var(--gg-space-2)); }
-.asset-no-thesis { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--gg-space-3); min-width: 0; }
-.asset-no-thesis p { margin: 0; font-size: var(--gg-text-body); line-height: var(--gg-leading-body); color: var(--gg-color-text-secondary); }
 .asset-thesis-form { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--gg-space-2); min-width: 0; padding: var(--gg-space-3); border: 1px solid var(--gg-color-border-subtle); border-radius: var(--gg-radius-md); animation: asset-open var(--gg-motion-normal) var(--gg-ease-in-out); }
 .asset-thesis-form label { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--gg-space-1); min-width: 0; color: var(--gg-color-text-secondary); font-size: var(--gg-text-meta); }
 .asset-thesis-form-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(120px, 100%), 1fr)); gap: var(--gg-space-2); }
@@ -210,10 +216,8 @@
 @media (max-width: 1023px) {
   .asset-page-body { grid-template-columns: minmax(0, 1fr); }
 }
-/* Narrow: the check is an icon, rows put the date and kind on one line above the sentence. */
 @media (max-width: 760px) {
   .asset-page { padding-inline: var(--gg-space-4); }
-  .asset-check-text { display: none; }
   .asset-quote .market-price[data-size="figure"] { font-size: var(--gg-text-display); line-height: var(--gg-leading-display); }
 }
 

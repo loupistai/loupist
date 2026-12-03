@@ -64,6 +64,7 @@ fn saving_serializes_the_finished_answer_with_its_number_marks() {
         waiting_for_other_chat: true,
         blocking_chat_id: Some("chat-older".into()),
         final_text: Some("Services were [96,169](#evidence-ev_sales).".into()),
+        steering_offsets: Some(BTreeMap::from([("instruction".into(), 14)])),
         number_checks: Some(vec![serde_json::from_value(number_check.clone()).unwrap()]),
         save_activity: Some(ChatSaveActivity {
             started_at_ms: 1000,
@@ -80,6 +81,7 @@ fn saving_serializes_the_finished_answer_with_its_number_marks() {
             "waiting_for_other_chat": true,
             "blocking_chat_id": "chat-older",
             "final_text": "Services were [96,169](#evidence-ev_sales).",
+            "steering_offsets": {"instruction": 14},
             "number_checks": [number_check],
             "save_activity": {
                 "startedAtMs": 1000, "finishedAtMs": null,
@@ -101,6 +103,7 @@ fn roots(collector: &mut Collector<'_>) {
         crate::app::CommandError,
         crate::events::LearningReviewFinished,
         crate::events::ChatSaveChanged,
+        crate::chat::bot_inbox::BotInboxChanged,
         crate::commands::assets::wire::AssetOpenRequest,
         crate::commands::assets::wire::AssetLookupCandidate,
         crate::commands::assets::wire::AssetPricePoint,
@@ -110,12 +113,9 @@ fn roots(collector: &mut Collector<'_>) {
         crate::events::WorldSchemaChanged,
         crate::agent_harness::AgentSkillSummary,
         crate::app_menu::AppMenuContext,
-        crate::briefings::commands::BriefingSettings,
         crate::briefings::commands::InboxPage,
         crate::briefings::commands::InboxRequest,
-        crate::briefings::commands::LoupistRequest,
         crate::briefings::commands::ReadRequest,
-        crate::briefings::commands::SettingsRequest,
         crate::briefings::commands::UnreadCount,
         crate::briefings::desktop::InboxChanged,
         crate::briefings::desktop::InboxOpen,
@@ -379,6 +379,8 @@ fn roots(collector: &mut Collector<'_>) {
         crate::web::browser::BrowserTabOpenRequest,
         crate::web::browser::BrowserTabRequest,
         crate::web::browser::BrowserTabState,
+        crate::commands::knowledge::world_corrections::ClaimCorrectRequest,
+        crate::commands::knowledge::world_entity_corrections::EntityCorrectRequest,
         crate::commands::knowledge::lens_edit::LensSectionEditRequest,
     }
 }
@@ -396,10 +398,7 @@ macro_rules! commands {
 commands! {
         app_menu_update: crate::app_menu::AppMenuContext => ();
         bot_offer_accept: crate::commands::cards::OfferRequest => crate::scheduled_tasks::types::Task;
-        bot_offer_dismiss: crate::commands::cards::OfferRequest => ();
         bot_ask_answer: crate::commands::cards::AskAnswerRequest => ();
-        briefing_settings_get: crate::briefings::commands::LoupistRequest => crate::briefings::commands::BriefingSettings;
-        briefing_settings_set: crate::briefings::commands::SettingsRequest => crate::briefings::commands::BriefingSettings;
         inbox_list: crate::briefings::commands::InboxRequest => crate::briefings::commands::InboxPage;
         inbox_run_get: crate::briefings::commands::InboxRunRequest => Option<crate::briefings::commands::InboxItem>;
         inbox_mark_read: crate::briefings::commands::ReadRequest => ();
@@ -429,12 +428,21 @@ commands! {
         watchlist_quotes: crate::commands::assets::wire::AssetsListRequest => Vec<crate::commands::assets::wire::StoredAssetQuote>;
         asset_price_series: crate::commands::assets::wire::AssetPriceSeriesRequest => Vec<crate::commands::assets::wire::AssetPricePoint>;
         asset_verdict_undo: crate::commands::assets::AssetVerdictUndoRequest => crate::commands::assets::wire::ThinAssetPageView;
-        attention_list: () => Vec<crate::commands::attention::AttentionItem>;
+        attention_list: () => crate::commands::attention::AttentionSnapshot;
+        attention_item_dismiss: crate::commands::attention::AttentionDismissRequest => crate::commands::attention::AttentionSnapshot;
         attention_notify: crate::commands::attention::NotifyRequest => bool;
         chat_abort: () => ();
         chat_retry_last: crate::commands::chat_runtime::ChatRetryRequest => crate::commands::chat_runtime::ChatRetryReceipt;
         chat_deep_research_continue: crate::commands::chat_runtime::deep_research::ChatDeepResearchContinueRequest => crate::commands::types::RunStarted;
         chat_saves: crate::commands::types::ChatSavesRequest => Vec<crate::commands::types::ChatSaveState>;
+        chat_save_retry: crate::commands::types::ChatSaveRequest => ();
+        chat_save_discard: crate::commands::types::ChatSaveRequest => ();
+        bot_submit: crate::commands::bot_inbox::BotInboxSubmitRequest => crate::chat::bot_inbox::BotInboxItem;
+        bot_inbox_snapshot: crate::commands::bot_inbox::BotInboxRequest => Vec<crate::chat::bot_inbox::BotInboxItem>;
+        bot_inbox_edit: crate::commands::bot_inbox::BotInboxEditRequest => crate::chat::bot_inbox::BotInboxItem;
+        bot_inbox_withdraw: crate::commands::bot_inbox::BotInboxEntryRequest => crate::chat::bot_inbox::BotInboxItem;
+        bot_inbox_resume: crate::commands::bot_inbox::BotInboxRequest => Vec<crate::chat::bot_inbox::BotInboxItem>;
+        bot_inbox_connectivity: crate::commands::bot_inbox::BotInboxConnectivityRequest => ();
         chat_send: crate::commands::types::InteractiveChatSendRequest => crate::commands::types::RunStarted;
         chat_steer: crate::commands::types::ChatControlRequestDto => crate::commands::types::ChatControlReceiptDto;
         chat_unwatch: crate::commands::types::ChatWatchRequest => ();
@@ -531,6 +539,7 @@ commands! {
         scheduled_task_confirm: crate::commands::scheduled_tasks::RevisionRequest => crate::scheduled_tasks::types::Task;
         scheduled_task_delete: crate::commands::scheduled_tasks::RevisionRequest => ();
         scheduled_proposal_set_declined: crate::commands::scheduled_tasks::ProposalDeclineRequest => ();
+        scheduled_proposal_visit_start: crate::commands::scheduled_tasks::ProposalVisitRequest => ();
         scheduled_proposal_visit_end: crate::commands::scheduled_tasks::ProposalVisitRequest => ();
         scheduled_task_discard: crate::commands::scheduled_tasks::TaskRequest => ();
         notification_permission_settings_open: () => ();
@@ -551,7 +560,6 @@ commands! {
         learning_program_undo_all: crate::commands::scheduled_tasks::LearningProgramUndoAllRequest => crate::knowledge::ProgramUndo;
         scheduled_task_watch: crate::commands::scheduled_tasks::RunRequest => Option<crate::scheduled_tasks::WatchSnapshot>;
         scheduled_tasks_activity: crate::commands::scheduled_tasks::LoupistRequest => Vec<crate::scheduled_tasks::types::Run>;
-        scheduled_handoff_resolutions: crate::commands::scheduled_tasks::HandoffResolutionsRequest => Vec<crate::scheduled_tasks::types::HandoffResolution>;
         scheduled_tasks_list: crate::commands::scheduled_tasks::LoupistRequest => Vec<crate::scheduled_tasks::types::TaskListItem>;
         skills_create: crate::commands::skills::SkillCreateRequest => crate::skills::SkillCatalog;
         skills_delete: crate::commands::skills::SkillDeleteRequest => crate::skills::SkillCatalog;
@@ -667,8 +675,15 @@ commands! {
         site_favicon: () => Option<String>;
         world_keep_awake_get: () => crate::power::KeepAwakeStatus;
         world_keep_awake_set: crate::commands::power::WorldKeepAwakeRequest => crate::power::KeepAwakeStatus;
+        knowledge_world_claim_correct: crate::commands::knowledge::world_corrections::ClaimCorrectRequest => ();
+        knowledge_world_entity_correct: crate::commands::knowledge::world_entity_corrections::EntityCorrectRequest => ();
         lens_section_edit: crate::commands::knowledge::lens_edit::LensSectionEditRequest => ();
         knowledge_entity_figures: crate::knowledge::world_figures::EntityFiguresRequest => crate::knowledge::world_figures::EntityFigures;
+        knowledge_world_storage_health: crate::commands::knowledge::world_storage::WorldStorageHealthRequest => crate::commands::knowledge::world_storage::WorldStorageHealth;
+        knowledge_world_checkpoints: crate::commands::knowledge::KnowledgeCatalogRequest => crate::knowledge::world_restore::WorldCheckpoints;
+        knowledge_world_restore: crate::commands::knowledge::world_restore::WorldRestoreRequest => crate::knowledge::world_restore::WorldRestorePreview;
+        knowledge_world_reread_sources: crate::commands::knowledge::world_restore::WorldRereadSourcesRequest => crate::knowledge::SourcesRetried;
+        knowledge_world_export: crate::commands::knowledge::KnowledgeCatalogRequest => Option<String>;
 }
 
 /// Never called: it compiles only while each command takes the request and
@@ -676,6 +691,17 @@ commands! {
 #[allow(dead_code, clippy::diverging_sub_expression)]
 async fn command_signatures() {
     use crate::commands::assets::{self, wire};
+    use crate::commands::knowledge::{world_restore, world_storage};
+    let _: Result<crate::knowledge::world_restore::WorldCheckpoints, CommandError> =
+        world_restore::knowledge_world_checkpoints(any(), any());
+    let _: Result<crate::knowledge::world_restore::WorldRestorePreview, CommandError> =
+        world_restore::knowledge_world_restore(any(), any());
+    let _: Result<crate::knowledge::SourcesRetried, CommandError> =
+        world_restore::knowledge_world_reread_sources(any(), any());
+    let _: Result<Option<String>, CommandError> =
+        world_restore::knowledge_world_export(any(), any()).await;
+    let _: Result<world_storage::WorldStorageHealth, CommandError> =
+        world_storage::knowledge_world_storage_health(any(), any());
     let _: Result<wire::ThinAssetPageView, CommandError> = assets::asset_entity_set(any(), any());
     let _: Result<wire::AssetRow, CommandError> = assets::asset_follow(any(), any());
     let _: Result<Vec<wire::AssetRow>, CommandError> = assets::assets_list(any(), any());
@@ -714,18 +740,7 @@ async fn command_signatures() {
     }
     let _: Result<crate::scheduled_tasks::types::Task, CommandError> =
         crate::commands::cards::bot_offer_accept(any(), any()).await;
-    let _: Result<(), CommandError> = crate::commands::cards::bot_offer_dismiss(any(), any());
     let _: Result<(), CommandError> = crate::commands::cards::bot_ask_answer(any(), any());
-    let _: Result<crate::briefings::commands::BriefingSettings, CommandError> =
-        crate::briefings::commands::briefing_settings_get(
-            any::<crate::briefings::commands::LoupistRequest>(),
-            any(),
-        );
-    let _: Result<crate::briefings::commands::BriefingSettings, CommandError> =
-        crate::briefings::commands::briefing_settings_set(
-            any::<crate::briefings::commands::SettingsRequest>(),
-            any(),
-        );
     let _: Result<crate::briefings::commands::InboxPage, CommandError> =
         crate::briefings::commands::inbox_list(
             any::<crate::briefings::commands::InboxRequest>(),
@@ -770,7 +785,8 @@ async fn command_signatures() {
     let _: Result<(), CommandError> = crate::commands::approvals::chat_approval_decide(
         any::<crate::commands::approvals::ApprovalDecideRequest>(),
         any(),
-    );
+    )
+    .await;
     let _: Result<Vec<crate::commands::assets::wire::StoredAssetQuote>, CommandError> =
         crate::commands::assets::watchlist_quotes(
             any::<tauri::State<'_, crate::app::AppState>>(),
@@ -795,19 +811,45 @@ async fn command_signatures() {
             any(),
             any::<crate::commands::assets::AssetVerdictUndoRequest>(),
         );
-    let _: Result<Vec<crate::commands::attention::AttentionItem>, CommandError> =
-        crate::commands::attention::attention_list(any(), any()).await;
+    let _: Result<crate::commands::attention::AttentionSnapshot, CommandError> =
+        crate::commands::attention::attention_list(any()).await;
+    let _: Result<crate::commands::attention::AttentionSnapshot, CommandError> =
+        crate::commands::attention::attention_item_dismiss(
+            any::<tauri::Window>(),
+            any::<crate::commands::attention::AttentionDismissRequest>(),
+            any(),
+        );
     let _: Result<bool, CommandError> = crate::commands::attention::attention_notify(
         any::<crate::commands::attention::NotifyRequest>(),
         any(),
         any(),
     );
+    let _: Result<crate::chat::bot_inbox::BotInboxItem, CommandError> =
+        crate::commands::bot_inbox::bot_submit(any(), any());
+    let _: Result<Vec<crate::chat::bot_inbox::BotInboxItem>, CommandError> =
+        crate::commands::bot_inbox::bot_inbox_snapshot(any(), any());
+    let _: Result<crate::chat::bot_inbox::BotInboxItem, CommandError> =
+        crate::commands::bot_inbox::bot_inbox_edit(any(), any());
+    let _: Result<crate::chat::bot_inbox::BotInboxItem, CommandError> =
+        crate::commands::bot_inbox::bot_inbox_withdraw(any(), any());
+    let _: Result<Vec<crate::chat::bot_inbox::BotInboxItem>, CommandError> =
+        crate::commands::bot_inbox::bot_inbox_resume(any(), any());
+    let _: Result<(), CommandError> =
+        crate::commands::bot_inbox::bot_inbox_connectivity(any(), any());
     let _: Result<(), CommandError> = crate::commands::chat_runtime::chat_abort(any(), any()).await;
     let _: Result<Vec<crate::commands::types::ChatSaveState>, CommandError> =
         crate::commands::chat_runtime::saves::chat_saves(
             any::<crate::commands::types::ChatSavesRequest>(),
             any(),
         );
+    let _: Result<(), CommandError> = crate::commands::chat_runtime::saves::chat_save_retry(
+        any::<crate::commands::types::ChatSaveRequest>(),
+        any(),
+    );
+    let _: Result<(), CommandError> = crate::commands::chat_runtime::saves::chat_save_discard(
+        any::<crate::commands::types::ChatSaveRequest>(),
+        any(),
+    );
     let _: Result<crate::commands::chat_runtime::ChatRetryReceipt, CommandError> =
         crate::commands::chat_runtime::chat_retry_last(
             any::<crate::commands::chat_runtime::ChatRetryRequest>(),
@@ -1282,9 +1324,23 @@ async fn command_signatures() {
         any(),
     );
     let _: Result<(), CommandError> =
-        crate::commands::scheduled_tasks::scheduled_proposal_set_declined(any(), any());
+        crate::commands::scheduled_tasks::scheduled_proposal_set_declined(
+            any::<tauri::Window>(),
+            any(),
+            any(),
+        );
     let _: Result<(), CommandError> =
-        crate::commands::scheduled_tasks::scheduled_proposal_visit_end(any(), any());
+        crate::commands::scheduled_tasks::scheduled_proposal_visit_start(
+            any::<tauri::Window>(),
+            any(),
+            any(),
+        );
+    let _: Result<(), CommandError> =
+        crate::commands::scheduled_tasks::scheduled_proposal_visit_end(
+            any::<tauri::Window>(),
+            any(),
+            any(),
+        );
     let _: Result<(), CommandError> = crate::commands::scheduled_tasks::scheduled_task_discard(
         any::<crate::commands::scheduled_tasks::TaskRequest>(),
         any(),
@@ -1354,8 +1410,6 @@ async fn command_signatures() {
             any::<crate::commands::scheduled_tasks::LoupistRequest>(),
             any(),
         );
-    let _: Result<Vec<crate::scheduled_tasks::types::HandoffResolution>, CommandError> =
-        crate::commands::scheduled_tasks::scheduled_handoff_resolutions(any(), any());
     let _: Result<Vec<crate::scheduled_tasks::types::TaskListItem>, CommandError> =
         crate::commands::scheduled_tasks::scheduled_tasks_list(
             any::<crate::commands::scheduled_tasks::LoupistRequest>(),
@@ -1861,6 +1915,16 @@ async fn command_signatures() {
         crate::commands::power::world_keep_awake_set(
             any::<crate::commands::power::WorldKeepAwakeRequest>(),
             any(),
+        );
+    let _: Result<(), CommandError> =
+        crate::commands::knowledge::world_corrections::knowledge_world_claim_correct(
+            any::<crate::commands::knowledge::world_corrections::ClaimCorrectRequest>(),
+            any(),
+        );
+    let _: Result<(), CommandError> =
+        crate::commands::knowledge::world_entity_corrections::knowledge_world_entity_correct(
+            any(),
+            any::<crate::commands::knowledge::world_entity_corrections::EntityCorrectRequest>(),
         );
     let _: Result<(), CommandError> = crate::commands::knowledge::lens_edit::lens_section_edit(
         any(),

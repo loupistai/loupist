@@ -19,9 +19,34 @@ pub(crate) struct Stored {
     pub generation: String,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, Deserialize)]
+#[serde(tag = "kind", content = "value", rename_all = "snake_case")]
+pub(crate) enum PriceBasis {
+    Absent,
+    Generation(String),
+}
+
+pub(crate) fn basis(tx: &Transaction<'_>, owner: &str, asset: &str) -> KnowledgeResult<PriceBasis> {
+    Ok(load(tx, owner, asset)?.map_or(PriceBasis::Absent, |saved| {
+        PriceBasis::Generation(saved.generation)
+    }))
+}
+
+#[derive(Clone, Debug, serde::Serialize, Deserialize)]
 pub(crate) struct StagedPriceRead {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ack_ref: Option<String>,
+    #[serde(default)]
+    pub expected: Option<PriceBasis>,
+    #[serde(default)]
+    pub expected_follow: Option<String>,
+    #[serde(default)]
+    pub needs_follow: bool,
+    #[serde(default)]
+    pub history_dataset: Option<crate::datasets::DatasetRef>,
     pub asset_id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub exchange: Option<String>,
     pub read: SavedPriceRead,
     pub price: AssetStoredPrice,
     pub history: Vec<AssetPricePoint>,
@@ -67,11 +92,18 @@ fn add_points(
     points: &[AssetPricePoint],
 ) -> KnowledgeResult<()> {
     let mut statement = tx.prepare_cached(
-        "INSERT INTO knowledge_asset_price_points(loupist_id,asset_id,fact_date,value)
-         VALUES(?1,?2,?3,?4) ON CONFLICT(loupist_id,asset_id,fact_date) DO UPDATE SET value=excluded.value",
+        "INSERT INTO knowledge_asset_price_points(loupist_id,asset_id,fact_date,value,close_value)
+         VALUES(?1,?2,?3,?4,?5) ON CONFLICT(loupist_id,asset_id,fact_date) DO UPDATE SET
+         value=excluded.value,close_value=COALESCE(excluded.close_value,knowledge_asset_price_points.close_value)",
     )?;
     for point in points {
-        statement.execute(params![loupist, asset, point.date, point.value])?;
+        statement.execute(params![
+            loupist,
+            asset,
+            point.date,
+            point.value,
+            point.close
+        ])?;
     }
     Ok(())
 }
@@ -91,7 +123,7 @@ pub(crate) fn points_through(
     cutoff: Option<NaiveDate>,
 ) -> KnowledgeResult<Vec<AssetPricePoint>> {
     let mut statement = tx.prepare(
-        "SELECT fact_date,value FROM knowledge_asset_price_points
+        "SELECT fact_date,value,close_value FROM knowledge_asset_price_points
          WHERE loupist_id=?1 AND asset_id=?2 AND (?3 IS NULL OR fact_date <= ?3)
          ORDER BY fact_date DESC LIMIT 4000",
     )?;
@@ -101,6 +133,7 @@ pub(crate) fn points_through(
             Ok(AssetPricePoint {
                 date: row.get(0)?,
                 value: row.get(1)?,
+                close: row.get(2)?,
             })
         },
     )?;
@@ -146,9 +179,35 @@ fn price_date(date: &str) -> Option<NaiveDateTime> {
     parsed?.and_hms_opt(0, 0, 0)
 }
 
-pub(crate) fn point(price: &AssetStoredPrice) -> Option<AssetPricePoint> {
+fn session_date(date: &str, market: Option<&str>) -> Option<NaiveDate> {
+    if let (Some(zone), Ok(instant)) = (
+        market.and_then(crate::market_calendar::time_zone),
+        DateTime::parse_from_rfc3339(date),
+    ) {
+        return Some(instant.with_timezone(&zone).date_naive());
+    }
+    Some(price_date(date)?.date())
+}
+
+fn confirmed_close(
+    kind: Option<AssetQuoteKind>,
+    value: f64,
+    date: NaiveDate,
+    market: Option<&str>,
+) -> Option<f64> {
+    (kind == Some(AssetQuoteKind::Close)
+        && market.is_none_or(|m| {
+            crate::market_calendar::time_zone(m).is_none()
+                || crate::market_calendar::is_trading_day(m, date)
+        }))
+    .then_some(value)
+}
+
+pub(crate) fn point(price: &AssetStoredPrice, market: Option<&str>) -> Option<AssetPricePoint> {
+    let date = session_date(&price.date, market)?;
     Some(AssetPricePoint {
-        date: price_date(&price.date)?.date().to_string(),
+        date: date.to_string(),
+        close: confirmed_close(price.kind, price.value, date, market),
         value: price.value,
     })
 }
@@ -161,10 +220,14 @@ pub(crate) fn save(
 ) -> KnowledgeResult<bool> {
     let asset = &staged.asset_id;
     let previous = load(tx, loupist, asset)?;
-    if previous
-        .as_ref()
-        .is_some_and(|stored| stored.read.current != staged.read.current)
-    {
+    if previous.as_ref().is_some_and(|stored| {
+        stored.read.current != staged.read.current
+            || stored.read.history != staged.read.history
+            || stored
+                .price
+                .as_ref()
+                .is_some_and(|old| old.currency != staged.price.currency)
+    }) {
         tx.execute(
             "DELETE FROM knowledge_asset_price_points WHERE loupist_id=?1 AND asset_id=?2",
             params![loupist, asset],
@@ -177,7 +240,7 @@ pub(crate) fn save(
         params![loupist, asset, serde_json::to_string(&staged.read)?, serde_json::to_string(&staged.price)?, super::mint_id("apr")],
     )?;
     add_points(tx, loupist, asset, &staged.history)?;
-    if let Some(point) = point(&staged.price) {
+    if let Some(point) = point(&staged.price, staged.exchange.as_deref()) {
         add_points(tx, loupist, asset, &[point])?;
     }
     super::bump(tx, loupist, asset)?;
@@ -190,6 +253,7 @@ pub(crate) fn settle(
     asset: &str,
     expected: &Stored,
     result: Result<AssetStoredPrice, PriceReadState>,
+    market: Option<&str>,
 ) -> KnowledgeResult<bool> {
     let mut read = expected.read.clone();
     let price = match result {
@@ -203,6 +267,20 @@ pub(crate) fn settle(
         }
     };
     if read == expected.read && price == expected.price {
+        // A replay can confirm a previously unclassified observation from a v16 cache.
+        if let Some(observation) = price
+            .as_ref()
+            .filter(|_| read.state == PriceReadState::Ready)
+            .and_then(|price| point(price, market))
+            .filter(|p| p.close.is_some())
+        {
+            return Ok(tx.execute(
+                "UPDATE knowledge_asset_price_points SET close_value=?4 WHERE loupist_id=?1
+                 AND asset_id=?2 AND fact_date=?3 AND close_value IS NULL AND EXISTS (
+                    SELECT 1 FROM knowledge_saved_price_reads WHERE loupist_id=?1 AND asset_id=?2 AND generation=?5)",
+                params![loupist, asset, observation.date, observation.close, expected.generation],
+            )? > 0);
+        }
         return Ok(false);
     }
     if tx.execute(
@@ -220,10 +298,21 @@ pub(crate) fn settle(
     {
         return Ok(false);
     }
+    if expected
+        .price
+        .as_ref()
+        .zip(price.as_ref())
+        .is_some_and(|(old, new)| old.currency != new.currency)
+    {
+        tx.execute(
+            "DELETE FROM knowledge_asset_price_points WHERE loupist_id=?1 AND asset_id=?2",
+            params![loupist, asset],
+        )?;
+    }
     if let Some(point) = price
         .as_ref()
         .filter(|_| read.state == PriceReadState::Ready)
-        .and_then(point)
+        .and_then(|price| point(price, market))
     {
         add_points(tx, loupist, asset, &[point])?;
     }
@@ -237,13 +326,17 @@ pub(crate) fn settle_history(
     asset: &str,
     expected: &Stored,
     points: &[AssetPricePoint],
+    market: Option<&str>,
 ) -> KnowledgeResult<()> {
     if let Some(stored) = load(tx, loupist, asset)?.filter(|stored| {
-        stored.read.current == expected.read.current && stored.read.history == expected.read.history
+        stored.read.current == expected.read.current
+            && stored.read.history == expected.read.history
+            && stored.price.as_ref().and_then(|p| p.currency.as_ref())
+                == expected.price.as_ref().and_then(|p| p.currency.as_ref())
     }) {
         add_points(tx, loupist, asset, points)?;
         // An overlapping current replay can settle first. Its point still wins that day.
-        if let Some(point) = stored.price.as_ref().and_then(point) {
+        if let Some(point) = stored.price.as_ref().and_then(|price| point(price, market)) {
             add_points(tx, loupist, asset, &[point])?;
         }
     }
@@ -342,7 +435,12 @@ fn dated_prices<'a>(
                     && date.chars().count() <= 96
                     && !date.chars().any(char::is_control)
             });
-        let parsed = date.and_then(price_date);
+        let parsed = date.and_then(|value| {
+            DateTime::parse_from_rfc3339(value)
+                .ok()
+                .map(|time| time.naive_utc())
+                .or_else(|| price_date(value))
+        });
         if require_date && parsed.is_none() {
             return Err(asset_error(
                 "price_fields",
@@ -464,12 +562,13 @@ pub(crate) fn quoted_currencies<'a>(payload: &'a Value, symbol: &str) -> Vec<&'a
 pub(crate) fn history(
     payload: &Value,
     fields: &PriceFields,
+    market: Option<&str>,
 ) -> KnowledgeResult<Vec<AssetPricePoint>> {
     let mut prices = dated_prices(payload, fields, true)?;
     prices.sort_by_key(|price| price.parsed);
     let points: BTreeMap<_, _> = prices
         .into_iter()
-        .filter_map(|price| Some((price.parsed?.date(), price.value)))
+        .filter_map(|price| Some((session_date(price.date, market)?, price.value)))
         .collect();
     if points.is_empty() {
         return Err(asset_error("price_fields", "No dated numbers were found."));
@@ -480,6 +579,7 @@ pub(crate) fn history(
         .take(4000)
         .map(|(date, value)| AssetPricePoint {
             date: date.to_string(),
+            close: confirmed_close(quote_kind(&fields.value), value, date, market),
             value,
         })
         .collect();
@@ -596,7 +696,7 @@ mod tests {
         );
         assert_eq!(serde_json::to_value(&price).unwrap()["kind"], "close");
         assert_eq!(payload["bars"][0]["close"], "73400");
-        let points = history(&payload, &fields()).unwrap();
+        let points = history(&payload, &fields(), None).unwrap();
         assert_eq!(
             points.iter().map(|point| point.value).collect::<Vec<_>>(),
             vec![73100.0, 73400.0]
@@ -641,6 +741,49 @@ mod tests {
     }
 
     #[test]
+    fn only_a_session_close_can_replace_the_comparison_for_intraday_observations() {
+        let payload = json!({"bars":[
+            {"date":"2026-11-26","close":650, "bid":645},
+            {"date":"2026-11-27T17:00:00-05:00","close":700, "bid":698},
+            {"date":"2026-11-27T23:00:00+02:00","close":690, "bid":689},
+            {"date":"2026-12-01T00:10:00Z","close":719.51, "bid":718},
+        ]});
+        let fields = fields();
+        let points = history(&payload, &fields, Some("NASDAQ")).unwrap();
+        assert_eq!(
+            points
+                .iter()
+                .map(|p| (p.date.as_str(), p.close))
+                .collect::<Vec<_>>(),
+            [
+                ("2026-11-26", None),
+                ("2026-11-27", Some(700.0)),
+                ("2026-11-30", Some(719.51))
+            ]
+        );
+        let bid = history(
+            &payload,
+            &PriceFields {
+                value: "/bid".into(),
+                ..fields
+            },
+            Some("NASDAQ"),
+        )
+        .unwrap();
+        assert!(bid.iter().all(|p| p.close.is_none()));
+        let mut db = rusqlite::Connection::open_in_memory().unwrap();
+        db.execute_batch(super::super::READ_DDL).unwrap();
+        db.execute_batch(super::super::CLOSE_DDL).unwrap();
+        let tx = db.transaction().unwrap();
+        for _ in 0..2 {
+            add_points(&tx, "owner", "mu", &points).unwrap();
+            add_points(&tx, "owner", "mu", &bid).unwrap();
+        }
+        let saved = super::points(&tx, "owner", "mu").unwrap();
+        assert_eq!((saved[1].value, saved[1].close), (698.0, Some(700.0)));
+    }
+
+    #[test]
     fn price_rows_use_calendar_order_and_reject_ambiguous_dates() {
         let mut payload = json!({"bars":[
             {"close":100,"date":"2026-01-13T15:30:00+09:00"},
@@ -651,7 +794,7 @@ mod tests {
         let latest = price(&payload, &fields(), "KRX".into(), None, fixture_dataset()).unwrap();
         assert_eq!(latest.value, 100.0);
         assert_eq!(latest.date, "2026-01-13T15:30:00+09:00");
-        let chart = history(&payload, &fields()).unwrap();
+        let chart = history(&payload, &fields(), None).unwrap();
         assert_eq!(
             chart
                 .iter()
@@ -666,7 +809,7 @@ mod tests {
         payload["bars"][1]["date"] = json!("01/02/2026");
         for error in [
             price(&payload, &fields(), "KRX".into(), None, fixture_dataset()).unwrap_err(),
-            history(&payload, &fields()).unwrap_err(),
+            history(&payload, &fields(), None).unwrap_err(),
         ] {
             assert!(
                 matches!(error, crate::knowledge::KnowledgeError::AssetField { expected, .. } if expected.contains("ISO dates"))
@@ -707,7 +850,13 @@ mod tests {
             &tx,
             "l",
             &StagedPriceRead {
+                ack_ref: None,
+                expected: None,
+                expected_follow: None,
+                needs_follow: false,
+                history_dataset: None,
                 asset_id: asset.asset_id.clone(),
+                exchange: Some("KRX".into()),
                 read: SavedPriceRead {
                     state: PriceReadState::Ready,
                     current: call.clone(),
@@ -721,10 +870,18 @@ mod tests {
         .unwrap();
         let id = &asset.asset_id;
         let original = load(&tx, "l", id).unwrap().unwrap();
-        assert!(settle(&tx, "l", id, &original, Err(PriceReadState::Failed)).unwrap());
-        assert!(!settle(&tx, "l", id, &original, Ok(price.clone())).unwrap());
+        assert!(settle(&tx, "l", id, &original, Err(PriceReadState::Failed), None).unwrap());
+        assert!(!settle(&tx, "l", id, &original, Ok(price.clone()), None).unwrap());
         let failed = load(&tx, "l", id).unwrap().unwrap();
-        assert!(settle(&tx, "l", id, &failed, Err(PriceReadState::NeedsConnection)).unwrap());
+        assert!(settle(
+            &tx,
+            "l",
+            id,
+            &failed,
+            Err(PriceReadState::NeedsConnection),
+            None
+        )
+        .unwrap());
         let revoked = load(&tx, "l", id).unwrap().unwrap();
         assert_eq!(revoked.read.state, PriceReadState::NeedsConnection);
         assert_eq!(revoked.price, Some(price.clone()));
@@ -734,7 +891,7 @@ mod tests {
             value: 74_100.0,
             ..price
         };
-        assert!(settle(&tx, "l", id, &revoked, Ok(newer)).unwrap());
+        assert!(settle(&tx, "l", id, &revoked, Ok(newer), None).unwrap());
         settle_history(
             &tx,
             "l",
@@ -744,12 +901,15 @@ mod tests {
                 AssetPricePoint {
                     date: "2026-03-02".into(),
                     value: 73_100.0,
+                    close: Some(73_100.0),
                 },
                 AssetPricePoint {
                     date: "2026-03-03".into(),
                     value: 73_400.0,
+                    close: Some(73_400.0),
                 },
             ],
+            None,
         )
         .unwrap();
         assert_eq!(

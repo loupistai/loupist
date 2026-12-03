@@ -1,5 +1,6 @@
 import { act, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { admissionRefusal } from "../../chat/submission";
 import { MockLoupistBridge } from "../../bridge/mockBridge";
 import type { ChatThread, RunActivity } from "../../types";
 import { chooseLoupist, newChatButton, openApp } from "../renderApp";
@@ -17,6 +18,26 @@ const gate = () => {
 };
 
 describe("Chat submission ownership", () => {
+  it.each(["A response is already active", "The queued request no longer exists"])("preserves a distinct conflict: %s", message => {
+    expect(admissionRefusal({ code: "conflict", message }, "Cannot send")).toEqual({ accepted: false, error: message, code: "conflict" });
+  });
+  it("keeps a refused research request in one recovery state and retries the original text once", async () => {
+    const user = userEvent.setup();
+    const bridge = new MockLoupistBridge({ delay_ms: 0 });
+    const hostMessage = "Memory changed while preparing this turn";
+    const chatSend = vi.spyOn(bridge, "chatSend").mockRejectedValueOnce({ code: "turn_preparation_conflict", message: hostMessage });
+    await openApp(bridge);
+    await user.click(newChatButton());
+    await send(user, "Read the AMD filing");
+    const queue = await screen.findByRole("group", { name: "Pending chat instructions" });
+    expect(within(queue).getByText("Read the AMD filing")).toBeVisible();
+    expect(screen.getAllByText(/changed while preparing the request/)).toHaveLength(1);
+    expect(screen.queryByText(hostMessage, { exact: false })).toBeNull();
+    await user.click(within(queue).getByRole("button", { name: "Send next now" }));
+    await waitFor(() => expect(queue).not.toBeInTheDocument());
+    expect(chatSend.mock.calls.map(([request]) => request.prompt)).toEqual(["Read the AMD filing", "Read the AMD filing"]);
+  });
+
   it("resumes the queue in order only after its last Memory writer finishes", async () => {
     const user = userEvent.setup();
     const bridge = new MockLoupistBridge({ delay_ms: 0 });
@@ -77,7 +98,7 @@ describe("Chat submission ownership", () => {
     await chooseLoupist(user, "Contrarian Value");
     await chooseLoupist(user, "Quality Compounder");
     await user.click(screen.getByRole("button", {name:"How should we read the margin decline?"}));
-    await send(user, "Second queued request", "Queue");
+    await send(user, "Second queued request", "Queue next");
     const queue = screen.getByLabelText("Pending chat instructions");
     expect(within(queue).getByText("First pending request")).toBeVisible();
     expect(within(queue).getByText("Second queued request")).toBeVisible();
@@ -144,7 +165,7 @@ describe("Chat submission ownership", () => {
     await user.upload(screen.getByLabelText("Upload files"), new File(["follow-up"], "follow-up.txt", { type: "text/plain" }));
     await screen.findByRole("button", { name: "Remove follow-up.txt" });
     await screen.findByRole("button", { name: "Remove follow-up.txt" });
-    await send(user, "Read this next", "Queue");
+    await send(user, "Read this next", "Queue next");
     await act(async () => running.open());
     await waitFor(() => expect(chatSend).toHaveBeenCalledTimes(2), { timeout: 30_000 });
     expect(chatSend.mock.calls[1][0]).toMatchObject({ prompt: "Read this next", attachments: [{ filename: "follow-up.txt", data_base64: btoa("follow-up") }] });
@@ -162,7 +183,7 @@ describe("Chat submission ownership", () => {
     await openApp(bridge);
     await send(user, "A initial");
     await waitFor(() => expect(chatSend).toHaveBeenCalledOnce());
-    await send(user, "A follow-up", "Queue");
+    await send(user, "A follow-up", "Queue next");
     await user.click(newChatButton());
     await send(user, "B initial");
     await waitFor(() => expect(chatSend).toHaveBeenCalledTimes(2));
@@ -188,8 +209,8 @@ describe("Chat submission ownership", () => {
       await send(user, "Long analysis");
       await screen.findByRole("button", { name: "Stop response" });
       await user.type(composer(), "Guidance for original Chat");
-      await user.click(screen.getByRole("button", { name: "Steer" }));
-      await user.click(screen.getByRole("button", { name: "Steer" }));
+      await user.click(screen.getByRole("button", { name: "Guide now" }));
+      await user.click(screen.getByRole("button", { name: "Guide now" }));
       expect(steer).toHaveBeenCalledOnce();
       await user.click(newChatButton());
       await user.type(composer(), "Another Chat's unsent draft");
@@ -198,7 +219,8 @@ describe("Chat submission ownership", () => {
       expect(within(screen.getByLabelText("Conversation")).queryByText("Guidance for original Chat")).toBeNull();
       await user.click(screen.getByRole("button", { name: "How should we read the margin decline?" }));
       expect(composer()).toHaveValue("");
-      expect(within(screen.getByLabelText("Conversation")).getAllByText(/Guidance for original Chat/)).toHaveLength(1);
+      const delivered = await within(screen.getByLabelText("Conversation")).findByText("Guidance for original Chat");
+      expect(delivered.closest("article")).toHaveAttribute("data-steer-state", "delivered");
     } finally {
       bridge.setStreamDelay(0);
     }

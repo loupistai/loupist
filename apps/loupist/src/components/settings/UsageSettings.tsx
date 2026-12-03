@@ -1,14 +1,34 @@
 import { useEffect, useId, useState, type ReactNode } from "react";
 import { ExternalLinkIcon } from "lucide-react";
+import { useConfiguration } from "../../app/useConfiguration";
 import { useTranslation } from "../../i18n";
 import { formatDay, formatNumber, formatPercent, formatTime } from "../../i18n/format";
 import { providerShortName } from "../../chat/providerNames";
+import { commandErrorCode } from "../../lib/errors";
 import type { AllowanceState, OpenRouterQuota, UsageSummary, UsageSummaryRequest, UsageTotals } from "../../contracts/generated";
-import type { LoupistBridge, ModelCatalog } from "../../types";
+import type { ConfigScope, LoupistBridge, ModelCatalog } from "../../types";
+import { Button } from "../ui/button";
+import { Disclosure } from "../ui/disclosure";
 import { SegmentedControl, SegmentedControlItem } from "../ui/segmented-control";
+import { ConfigurationDiagnostics, NumberSetting } from "./AgentSettings";
 import { allowanceNamesItself, backgroundLine, creditLine, holdLine, sourcesLine, worldShareLine } from "./allowanceCopy";
 
 type Period = 1 | 7 | 30;
+const MAX_DAILY_REQUESTS = 0xffff_ffff; // The host accepts a u32.
+const GLOBAL_SCOPE: ConfigScope = { kind: "global" };
+
+/** The host's refusal of a daily allowance below the per-source call limit; null for any other failure. */
+export function dailyAllowanceRefusal(
+  cause: unknown,
+  t: (key: string, options?: Record<string, unknown>) => string,
+): string | null {
+  if (commandErrorCode(cause) !== "invalid_configuration" || !cause || typeof cause !== "object" || !("detail" in cause)) return null;
+  const detail = cause.detail as { reason?: unknown; minimum?: unknown } | null;
+  if (detail?.reason === "below_source_call_limit" && typeof detail.minimum === "number") {
+    return t("usage.allowance.limitRefused", { minimum: formatNumber(detail.minimum) });
+  }
+  return null;
+}
 
 function usageRange(period: Period, now = Date.now()): UsageSummaryRequest {
   const start = new Date(now);
@@ -25,6 +45,7 @@ export function useUsageSummary(
   bridge: Pick<LoupistBridge, "usageSummary">,
   period: Period,
   enabled: boolean,
+  configRevision?: string,
 ) {
   const [result, setResult] = useState<{ period: Period; summary: UsageSummary | null }>();
   useEffect(() => {
@@ -35,7 +56,7 @@ export function useUsageSummary(
       () => { if (current) setResult({ period, summary: null }); },
     );
     return () => { current = false; };
-  }, [bridge, period, enabled]);
+  }, [bridge, period, enabled, configRevision]);
   return result?.period === period ? result.summary : undefined;
 }
 
@@ -76,7 +97,7 @@ function DailyRequests({ days }: { days: UsageSummary["days"] }) {
 }
 
 type Props = {
-  bridge: Pick<LoupistBridge, "usageSummary" | "providerOpenUsage"> & Partial<Pick<LoupistBridge, "providerQuotaRead">>;
+  bridge: LoupistBridge;
   catalog: ModelCatalog | null;
   active?: boolean;
   onOpenProgram?: (loupistId: string, taskId: string) => void;
@@ -86,27 +107,49 @@ function AllowanceLines({ allowance, credit }: { allowance: AllowanceState; cred
   const { t } = useTranslation("settings");
   const backgroundNamed = allowanceNamesItself(allowance.background.state);
   const sourcesNamed = allowanceNamesItself(allowance.worldChat.state);
-  return <UsageGroup title={t("usage.allowance.title")}>
-    <ul className="usage-list">
-      <li className="usage-row" data-allowance="background" data-state={allowance.background.state}>
-        {backgroundNamed ? <span>{backgroundLine(allowance.background)}</span> : <><span>{t("usage.allowance.background")}</span><span className="usage-value">{backgroundLine(allowance.background)}</span></>}
-      </li>
-      <li className="usage-row" data-allowance="sources" data-state={allowance.worldChat.state}>
-        {sourcesNamed ? <span>{sourcesLine(allowance.worldChat)}</span> : <><span>{t("usage.allowance.sources")}</span><span className="usage-value">{sourcesLine(allowance.worldChat)}</span></>}
-      </li>
-      {allowance.background.state === "off" ? null : <li className="usage-row" data-allowance="world"><span>{worldShareLine(allowance.worldShare)}</span></li>}
-      {Object.entries(allowance.providerHolds).map(([key, hold]) => <li key={key} className="usage-row" data-allowance-hold={hold.reason}><span>{holdLine(hold)}</span></li>)}
-      {credit ? <li className="usage-row" data-allowance="credit"><span>{creditLine(credit)}</span></li> : null}
-    </ul>
-  </UsageGroup>;
+  return <ul className="usage-list">
+    <li className="usage-row" data-allowance="background" data-state={allowance.background.state}>
+      {backgroundNamed ? <span>{backgroundLine(allowance.background)}</span> : <><span>{t("usage.allowance.background")}</span><span className="usage-value">{backgroundLine(allowance.background)}</span></>}
+    </li>
+    <li className="usage-row" data-allowance="sources" data-state={allowance.worldChat.state}>
+      {sourcesNamed ? <span>{sourcesLine(allowance.worldChat)}</span> : <><span>{t("usage.allowance.sources")}</span><span className="usage-value">{sourcesLine(allowance.worldChat)}</span></>}
+    </li>
+    {allowance.background.state === "off" ? null : <li className="usage-row" data-allowance="world"><span>{worldShareLine(allowance.worldShare)}</span></li>}
+    {Object.entries(allowance.providerHolds).map(([key, hold]) => <li key={key} className="usage-row" data-allowance-hold={hold.reason}><span>{holdLine(hold)}</span></li>)}
+    {credit ? <li className="usage-row" data-allowance="credit"><span>{creditLine(credit)}</span></li> : null}
+  </ul>;
+}
+
+function DailyAllowanceSettings({ config }: { config: ReturnType<typeof useConfiguration> }) {
+  const { t } = useTranslation("settings");
+  const { snapshot, busy, error, errorCause } = config;
+  const message = dailyAllowanceRefusal(errorCause, t) ?? error;
+  const fields = [
+    { path: "background_daily_requests", label: t("usage.allowance.backgroundLimit") },
+    { path: "world_chat_daily_requests", label: t("usage.allowance.sourcesLimit") },
+  ] as const;
+  return <Disclosure className="usage-allowance" title={t("usage.allowance.editLimits")} description={t("usage.allowance.limitHint")}>
+    {message ? <div role="alert" className="inline-error">
+      <p>{message}</p>
+      <Button variant="outline" size="sm" disabled={busy} onClick={() => void config.reload()}>{t("agentSettings.reload")}</Button>
+    </div> : null}
+    <ConfigurationDiagnostics snapshot={snapshot} />
+    {snapshot ? <div className="agent-config-fields">{fields.map(({ path, label }) =>
+      <NumberSetting key={path} snapshot={snapshot} path={path} label={label}
+        max={MAX_DAILY_REQUESTS} disabled={busy || snapshot.diagnostics.length > 0}
+        onSave={(_, value) => config.update({ [path]: value })}
+        onReset={() => void config.update({}, [[path]])} />
+    )}</div> : null}
+  </Disclosure>;
 }
 
 export function UsageSettings({ bridge, catalog, active = true, onOpenProgram }: Props) {
   const { t } = useTranslation("settings");
+  const config = useConfiguration(bridge, GLOBAL_SCOPE);
   const [period, setPeriod] = useState<Period>(7);
   const [manageError, setManageError] = useState(false);
   const [credit, setCredit] = useState<OpenRouterQuota | null>(null);
-  const summary = useUsageSummary(bridge, period, active);
+  const summary = useUsageSummary(bridge, period, active, config.snapshot?.revision);
   const readQuota = bridge.providerQuotaRead;
   useEffect(() => {
     if (!active || !readQuota) { setCredit(null); return; }
@@ -136,7 +179,10 @@ export function UsageSettings({ bridge, catalog, active = true, onOpenProgram }:
     </SegmentedControl>
     {active && summary === undefined ? <p role="status">{t("usage.loading")}</p> : null}
     {summary === null ? <p role="alert">{t("usage.loadError")}</p> : null}
-    {summary ? <AllowanceLines allowance={summary.allowance} credit={credit} /> : null}
+    <UsageGroup title={t("usage.allowance.title")}>
+      {summary ? <AllowanceLines allowance={summary.allowance} credit={credit} /> : null}
+      <DailyAllowanceSettings config={config} />
+    </UsageGroup>
     {manageError ? <p role="alert">{t("usage.manageError")}</p> : null}
     {summary && summary.totals.runs === 0 && summary.programs.length === 0 ? <p role="status">{t("usage.empty")}</p> : null}
     {summary && summary.totals.runs > 0 ? <>

@@ -462,7 +462,13 @@ pub async fn provider_configure(
             &admission,
             None,
         )
-        .await?;
+        .await;
+        state
+            .artifacts
+            .inference_pool
+            .invalidate(&request.provider)
+            .await;
+        let result = result?;
         if result.result_type != "credential_updated" || result.provider != request.provider {
             return Err(CommandError::internal(
                 "Pi returned the wrong credential update result",
@@ -554,6 +560,11 @@ pub async fn provider_connect(
             };
         }
     };
+    state
+        .artifacts
+        .inference_pool
+        .invalidate(&request.provider)
+        .await;
     if result.result_type != "credential_updated" || result.provider != request.provider {
         return Err(CommandError::internal("Pi returned the wrong OAuth result"));
     }
@@ -696,7 +707,13 @@ pub async fn provider_disconnect(
         &admission,
         None,
     )
-    .await?;
+    .await;
+    state
+        .artifacts
+        .inference_pool
+        .invalidate(&request.provider)
+        .await;
+    let result = result?;
     if result.result_type != "credential_updated" || result.provider != request.provider {
         return Err(CommandError::internal(
             "Pi returned the wrong logout result",

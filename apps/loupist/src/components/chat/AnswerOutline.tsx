@@ -26,7 +26,10 @@ export function AnswerOutline({ messageId, markdown }: { messageId: string; mark
     // The answer's prose may be split around cards and follow a narration preamble; the
     // second heading of the same name is the second one rendered with that name.
     const occurrence = rows.slice(0, index).filter((row) => row.text === text).length;
-    const headings = [...(article?.querySelectorAll<HTMLElement>(".message-content:not(.message-narration) :is(h2, h3)") ?? [])];
+    const prefixes = Array.from(article?.closest(".turn")?.querySelectorAll<HTMLElement>('[data-answer-segment="prefix"]') ?? [])
+      .filter((segment) => segment.dataset.answerId === messageId);
+    const headings = [...prefixes, ...(article ? [article] : [])].flatMap((segment) =>
+      Array.from(segment.querySelectorAll<HTMLElement>(".message-content:not(.message-narration) :is(h2, h3)")));
     const heading = headings.filter((element) => element.textContent?.trim() === text)[occurrence];
     jumped.current = Boolean(heading);
     setOpen(false);

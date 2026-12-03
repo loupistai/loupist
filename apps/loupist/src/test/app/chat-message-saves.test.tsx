@@ -72,7 +72,7 @@ it("frees the conversation once the answer is stored and keeps the wait and Skip
 
   const first = within((await screen.findByText("Margins fell on input costs.")).closest("article")!);
   const status = await first.findByRole("status");
-  await waitFor(() => expect(status).toHaveTextContent(`Saving · waiting for “${BLOCKER}” to finish`));
+  await waitFor(() => expect(status).toHaveTextContent(`Waiting for a Memory step in “${BLOCKER}”`));
   const skipHere = first.getByRole("button", { name: "Skip saving" });
   expect(skipHere).toHaveAttribute("title", "Keep the answer and skip saving it to Memory.");
   // The conversation takes its next message while that reply waits to save.
@@ -81,7 +81,7 @@ it("frees the conversation once the answer is stored and keeps the wait and Skip
   await user.type(screen.getByRole("textbox", { name: "Message Loupist" }), "And last year?{Enter}");
   expect(await screen.findByText("Last year they held.")).toBeVisible();
   expect(send).toHaveBeenCalledTimes(2);
-  expect(status).toHaveTextContent(`Saving · waiting for “${BLOCKER}” to finish`);
+  expect(status).toHaveTextContent(`Waiting for a Memory step in “${BLOCKER}”`);
 
   await user.click(skipHere);
   expect(skip).toHaveBeenCalledExactlyOnceWith(runs[0]);
@@ -103,7 +103,7 @@ it("names the session it waits on from that session's request while its first re
   render(<App bridge={bridge} />);
   await user.click(await screen.findByRole("button", { name: SESSION }));
   const status = within((await screen.findByText("Margins fell on input costs.")).closest("article")!).getByRole("status");
-  await waitFor(() => expect(status).toHaveTextContent("Saving · waiting for “Compare Coca-Cola and PepsiCo using…” to finish"));
+  await waitFor(() => expect(status).toHaveTextContent("Waiting for a Memory step in “Compare Coca-Cola and PepsiCo using…”"));
   expect(within(status).getByRole("link", { name: "Compare Coca-Cola and PepsiCo using…" })).toBeVisible();
 });
 
@@ -131,7 +131,7 @@ it("names a research session started in this window from its request while its f
   act(() => bridge.emitChatSave({ loupist_id: LOUPIST, thread_id: THREAD, message_id: "answer-1", run_id: "run-1",
     pending: { ...pending("run-1", "answer-1"), blocking_chat_id: session, save_activity: { ...activity, blockingChatId: session } } }));
   const status = within((await screen.findByText("Margins fell on input costs.")).closest("article")!).getByRole("status");
-  await waitFor(() => expect(status).toHaveTextContent("Saving · waiting for “Compare Microsoft and Alphabet using…” to finish"));
+  await waitFor(() => expect(status).toHaveTextContent("Waiting for a Memory step in “Compare Microsoft and Alphabet using…”"));
 });
 
 it("shows a save still waiting after the conversation is opened again, until its receipt arrives", async () => {
@@ -144,7 +144,7 @@ it("shows a save still waiting after the conversation is opened again, until its
   render(<App bridge={bridge} />);
   await user.click(await screen.findByRole("button", { name: SESSION }));
   const card = within((await screen.findByText("Margins fell on input costs.")).closest("article")!);
-  await waitFor(() => expect(card.getByRole("status")).toHaveTextContent(`Saving · waiting for “${BLOCKER}” to finish`));
+  await waitFor(() => expect(card.getByRole("status")).toHaveTextContent(`Waiting for a Memory step in “${BLOCKER}”`));
   // The receipt a quit would leave stays hidden while the save still waits.
   expect(card.queryByText(/Saving to Memory was interrupted/)).toBeNull();
   expect(card.getByRole("button", { name: "Skip saving" })).toBeEnabled();
@@ -162,4 +162,25 @@ it("shows a save still waiting after the conversation is opened again, until its
     message: stored("answer-1", "Margins fell on input costs.") }));
   await waitFor(() => expect(card.queryByRole("button", { name: "Skip saving" })).toBeNull());
   expect(screen.getByRole("button", { name: "Edit message" })).toBeEnabled();
+});
+
+it("refetches the canonical receipt after Save again even when the completion event is missed", async () => {
+  const user = userEvent.setup();
+  const message: ChatMessage = { ...stored("durable", "The checkpointed answer."), pendingSave: "pending", saveGeneration: 1 };
+  const bridge = setup([{ id: "question", role: "user", status: "complete", created_at: message.created_at, content: "Compare margins." }, message]);
+  const save = vi.spyOn(bridge, "chatSaveRetry").mockImplementation(async () => {
+    message.saveGeneration = 3;
+    delete message.pendingSave;
+    message.memory_update = { status: "applied", commitId: "canonical", changes: [{
+      kind: "Research", operation: "create", title: "Independent note", recordId: "n", lesson: "", basis: "", futureUse: "",
+    }] };
+  });
+  render(<App bridge={bridge} />);
+  await user.click(await screen.findByRole("button", { name: SESSION }));
+  const row = within((await screen.findByText(message.content)).closest("article")!);
+  await user.click(row.getByRole("button", { name: "Save again" }));
+  expect(save).toHaveBeenCalledExactlyOnceWith({ loupist_id: LOUPIST, thread_id: THREAD, message_id: message.id });
+  expect(await row.findByRole("button", { name: "Memory · 1 learned" })).toBeVisible();
+  expect(row.queryByRole("button", { name: "Discard" })).toBeNull();
+  expect(screen.getByRole("textbox", { name: "Message Loupist" })).toBeEnabled();
 });

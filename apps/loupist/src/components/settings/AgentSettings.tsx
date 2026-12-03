@@ -45,7 +45,7 @@ function SettingField({ snapshot, path, relatedPaths = [], label, description, d
   </div>;
 }
 
-function NumberSetting(props: FieldProps & { max: number; onDirtyChange: (path: string, dirty: boolean) => void; onSave: (path: string, value: number) => Promise<boolean> }) {
+export function NumberSetting(props: FieldProps & { max: number; onDirtyChange?: (path: string, dirty: boolean) => void; onSave: (path: string, value: number) => Promise<boolean> }) {
   useTranslation("settings");
   const effective = Number(leaf(props.snapshot.effective, props.path));
   const [value, setValue] = useState(String(effective));
@@ -54,8 +54,8 @@ function NumberSetting(props: FieldProps & { max: number; onDirtyChange: (path: 
   const valid = value.trim() !== "" && Number.isSafeInteger(number) && number >= 0 && number <= props.max;
   const dirty = !valid || number !== effective;
   const { onDirtyChange, path } = props;
-  useEffect(() => { onDirtyChange(path, dirty); }, [onDirtyChange, path, dirty]);
-  useEffect(() => () => onDirtyChange(path, false), [onDirtyChange, path]);
+  useEffect(() => { onDirtyChange?.(path, dirty); }, [onDirtyChange, path, dirty]);
+  useEffect(() => () => onDirtyChange?.(path, false), [onDirtyChange, path]);
   return <SettingField {...props}><div className="agent-config-number"><Input id={`config-${props.path}`} type="number" aria-describedby={props.description ? `config-description-${props.path}` : undefined} min={0} max={props.max} step={1} disabled={props.disabled} value={value} onChange={(event) => setValue(event.target.value)} aria-invalid={!valid} /><Button size="sm" variant="outline" disabled={props.disabled || !valid || number === effective} onClick={() => void props.onSave(props.path, number)} aria-label={i18n.t("settings:agentSettings.saveLabel", { label: props.label })}>{i18n.t("settings:agentSettings.save")}</Button></div></SettingField>;
 }
 

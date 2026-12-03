@@ -43,17 +43,15 @@ generated schemas/build output untouched. Prefer deleting obsolete pre-1.0 paths
 
 ## Pull requests
 
-Before handoff, run `scripts/verify.sh --affected` on the final source tree. It
+Before handoff on macOS, run `scripts/verify.sh --affected` on the final source tree. It
 runs the repository checks and the web, python and rust scopes that CI's path
 classifier selects for the changes since `origin/main`; an unclassified path
-selects every scope ([gate](docs/dev/checks.md#broader-checks)). Linux cloud agents
-(Codex, Claude or Cursor) start from the pinned
-[cloud setup](docs/dev/checks.md#setup-across-development-hosts). On either
-host, run `npm --prefix apps/loupist/e2e run test:native` when UI flow, bridge or
-persistence changes; add persistence coverage for storage/restart changes.
-PR CI checks shared code on Linux. Native UI is checked on macOS after merge;
-Linux GUI CI is an explicit cloud-validation dispatch, so it does not substitute
-for an agent's affected native check ([CI](docs/ci-cd.md#ci)). Record the host and
+selects every scope ([gate](docs/dev/checks.md#broader-checks)). Run
+`npm --prefix apps/loupist/e2e run test:native` on macOS when UI flow, bridge or
+persistence changes. Add persistence coverage for storage/restart changes.
+PR CI checks affected web/Python on Ubuntu and Rust, native UI and unsigned packaging
+on macOS. Linux developers can use the [cloud setup](docs/dev/checks.md#setup-across-development-hosts)
+for optional Rust and WebKitGTK diagnostics ([CI](docs/ci-cd.md#ci)). Record the host and
 unrun platform boundaries. Commit, push or release only on request; a task that
 asks for a PR covers pushing its own branch.
 Name the branch `<tool>/<topic>`, sign off with `git commit -s`, target `main`, and

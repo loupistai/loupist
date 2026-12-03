@@ -16,8 +16,7 @@ and cutoff (for `kis_read`, also the same credential revision, environment and
 account, by digest) when it was fetched at most that long ago and marks the result
 `reused`. Freshness is checked from metadata before loading the payload; reusable
 bytes still pass their digest check. The host removes the argument before the
-provider sees the request; without it every call fetches. A refetch that returns identical bytes keeps the dataset revision
-and updates its `fetched_at`. Each native dataset records the cutoff it was
+provider sees the request. Without it every call fetches. A provider refetch keeps the revision when only `fetched_at` changes. A change in bytes, cutoff, provider or other provenance creates a new revision. Receipts keep the revision and slice they delivered. Each native dataset records the cutoff it was
 fetched under. In a turn with a cutoff, `calculate`, `dataset_describe`,
 `dataset_query` and `dataset_export` accept only revisions recorded under a
 cutoff on or before it and refuse others with `as_of_unsupported`, so a value

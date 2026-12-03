@@ -137,7 +137,7 @@ async fn pasted_text_is_kept_as_the_users_own_bytes_in_a_user_provided_source() 
     let source = &staged[0];
     assert_eq!(source.source_class, SourceClass::UserProvided);
     assert_eq!(source.authorship, Authorship::User);
-    assert_eq!(source.bytes, BODY.as_bytes());
+    assert_eq!(source.bytes.as_ref(), BODY.as_bytes());
     assert_eq!(source.origin, URL);
     assert_eq!(source.provider_identity, "user");
     assert_eq!(source.material_role, "excerpt");

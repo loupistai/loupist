@@ -70,7 +70,7 @@ it("keeps a finished answer usable while the save waits and preserves it when th
   await act(async () => {
     emit({ type: "memory_update", run_id: runId, result: { status: "no_change", commitId: null, changes: [] } });
   });
-  const saving = await screen.findByText("Saving notes…");
+  const saving = await screen.findByText("Saving to Memory", { selector: '[role="status"] .turn-live-label' });
   const status = saving.closest<HTMLElement>('[role="status"]')!;
   const card = within(saving.closest("article")!);
   expect(card.queryByTestId("turn-live")).toBeNull();
@@ -81,19 +81,19 @@ it("keeps a finished answer usable while the save waits and preserves it when th
 
   try {
     act(() => { setPreviewLanguage("ko"); });
-    expect(await screen.findByText("내용 정리 중…")).toBeVisible();
+    expect(await within(status).findByText("메모리에 저장 중")).toBeVisible();
     expect(await screen.findByRole("button", { name: "저장 건너뛰기" })).toBeEnabled();
     expect(session).toHaveAttribute("title", "메모리에 저장 중");
     await publishSaving(true);
-    await waitFor(() => expect(status).toHaveTextContent("저장 중 · 이 Loupist의 다른 대화가 끝나기를 기다리는 중"));
+    await waitFor(() => expect(status).toHaveTextContent("이 Loupist의 다른 메모리 작업을 기다리는 중"));
     await publishSaving(true, "chat-blocker");
-    await waitFor(() => expect(status).toHaveTextContent(`저장 중 · ‘${title}’ 대화가 끝나기를 기다리는 중`));
+    await waitFor(() => expect(status).toHaveTextContent(`‘${title}’ 대화에서 메모리 작업을 마치기를 기다리는 중`));
   } finally {
     act(() => { setPreviewLanguage("en"); });
   }
-  await waitFor(() => expect(status).toHaveTextContent(`Saving · waiting for “${title}” to finish`));
+  await waitFor(() => expect(status).toHaveTextContent(`Waiting for a Memory step in “${title}”`));
   await publishSaving(true);
-  await waitFor(() => expect(status).toHaveTextContent("Saving · waiting for other conversations in this Loupist"));
+  await waitFor(() => expect(status).toHaveTextContent("Waiting for other Memory steps in this Loupist"));
   await publishSaving(true, "chat-blocker");
   await user.click(await within(status).findByRole("link", { name: title }));
   expect(await screen.findByRole("heading", { name: title })).toBeVisible();

@@ -58,7 +58,7 @@ export function thesisMovesFor(events: readonly GrowthEvent[] | undefined, messa
 
 export function chatReceipt(message: ChatMessage, additions?: MapAdditions, options: { saveOff?: boolean; thesisMoves?: ThesisMove[]; learned?: LearnedDigest } = {}): ChatReceiptData {
   const update = message.memory_update;
-  const skipped = Boolean(update?.skipReason);
+  const skipped = Boolean(update?.skipReason || message.pendingSave || message.pendingSaveReason);
   // A chat with saving off (private) cannot have saved anything; never claim it did.
   const applied = update?.status === "applied" && !options.saveOff && !skipped;
   const changes = applied ? update.changes : [];
@@ -96,7 +96,7 @@ export function chatReceipt(message: ChatMessage, additions?: MapAdditions, opti
     learned,
     saved,
     numbersToCheck: toCheck,
-    empty: !names && !relationships && !thesisMoves.length && !unsavedTheses.length && !skippedKinds.length && !setup.length && !usedPages.length && !learned && !saved.length && !toCheck && !update?.discardedMemoryItems?.length,
+    empty: !message.itemOutcomes?.length && !message.pendingSave && !message.pendingSaveReason && !names && !relationships && !thesisMoves.length && !unsavedTheses.length && !skippedKinds.length && !setup.length && !usedPages.length && !learned && !saved.length && !toCheck && !update?.discardedMemoryItems?.length,
   };
 }
 
@@ -105,4 +105,4 @@ export const showsReceipt = (message: ChatMessage) =>
   message.role === "assistant" && message.status !== "streaming" && message.status !== "error" && message.status !== "aborted";
 
 /** "Nothing new saved" is a fact only when the turn was allowed to save. */
-export const savesMemory = (message: ChatMessage, saveOff = false) => !saveOff && message.memory_update !== undefined && !message.memory_update.skipReason;
+export const savesMemory = (message: ChatMessage, saveOff = false) => !saveOff && !message.pendingSave && !message.pendingSaveReason && message.memory_update !== undefined && !message.memory_update.skipReason;

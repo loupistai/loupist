@@ -10,7 +10,7 @@ import type { Hold } from "../scheduled_tasks/allowance";
 export type AllLearningConnections = "all_enabled";
 
 /**
- * Which built-in briefing a task is. Missing on a briefing written before
+ * Which edition a legacy briefing used. Missing on a briefing written before
  * editions means the morning one.
  */
 export type BriefingEdition = "morning" | "evening";
@@ -208,6 +208,8 @@ export type Task = {
    */
   awaiting_confirmation: boolean,
   declined_in_visit?: number,
+  /** Commit time of a decline; visit IDs are opaque window identities. */
+  declined_at_ms?: number,
   /** The reply that proposed it; that reply cannot turn it on in the user's place. */
   proposed_in_message_id?: string,
   trigger?: TaskTrigger,
@@ -216,6 +218,8 @@ export type Task = {
   replaces?: ProposalTarget,
   /** Lets the most recent approved edit card continue to open this task. */
   confirmed_proposal_id?: string,
+  /** Revision displayed on the proposal when it was turned on. */
+  confirmed_proposal_revision?: number,
   report?: ReportPolicy,
   delivery?: TaskDelivery,
   subjects?: Array<TaskSubject>,
@@ -276,6 +280,8 @@ export type TaskListItem = {
    */
   awaiting_confirmation: boolean,
   declined_in_visit?: number,
+  /** Commit time of a decline; visit IDs are opaque window identities. */
+  declined_at_ms?: number,
   /** The reply that proposed it; that reply cannot turn it on in the user's place. */
   proposed_in_message_id?: string,
   trigger?: TaskTrigger,
@@ -284,6 +290,8 @@ export type TaskListItem = {
   replaces?: ProposalTarget,
   /** Lets the most recent approved edit card continue to open this task. */
   confirmed_proposal_id?: string,
+  /** Revision displayed on the proposal when it was turned on. */
+  confirmed_proposal_revision?: number,
   report?: ReportPolicy,
   delivery?: TaskDelivery,
   subjects?: Array<TaskSubject>,
@@ -457,6 +465,7 @@ export type TriggerOutcome =
 export type TriggerPending = {
   version: number,
   sha256: string,
+  proposed_in_message_id?: string,
   test?: TriggerDryRun,
   configuration?: TriggerConfiguration,
 };
@@ -488,4 +497,5 @@ export type WatchPreset =
   | "price-move"
   | "week-in-review"
   | "fact-changes"
-  | "asset-daily";
+  | "asset-daily"
+  | "morning-summary";

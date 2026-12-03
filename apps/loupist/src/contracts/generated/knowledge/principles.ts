@@ -6,6 +6,8 @@ export type Principle = {
   revisionId: string,
   loupistId: string,
   statement: string,
+  kind?: PrincipleKind,
+  title?: string,
   why?: string,
   example?: string,
   origin: string,
@@ -15,3 +17,5 @@ export type Principle = {
   updatedAtMs: number,
   archived: boolean,
 };
+
+export type PrincipleKind = "principle";

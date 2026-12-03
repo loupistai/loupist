@@ -3,6 +3,7 @@ import { MockLoupistBridge } from "../bridge/mockBridge";
 import type { ChatStreamEvent, ChatThread, ChatWatchRequest, ChatWatchSnapshot, StreamObserver } from "../types";
 import { ChatSessionRegistry, type HostedWatchPhase } from "./sessionRegistry";
 import { fromLoupistUIMessage } from "./ai-sdk";
+import { buildDisplayTimeline, deliveredSteerMessage } from "./visibleSteers";
 import { completedRun } from "../test/streamFixtures";
 
 const RUN = "handoff-1a2b3c4d";
@@ -13,7 +14,7 @@ const session = (extra: ChatThread["messages"] = []): ChatThread => ({
 });
 const progress = (action: string, sequence: number): ChatStreamEvent => ({ type: "progress", run_id: RUN, sequence, progress: { startedAtMs: 1_000, finishedAtMs: null,
   items: [{ id: `step-${sequence}`, kind: "tool", category: "web", operation: "search", action, status: "running", detailId: `detail-${sequence}`, target: null, href: null, startedAtMs: 1_000, finishedAtMs: null }] } });
-const completed = (text: string): ChatStreamEvent => ({ type: "completed", ...completedRun, run_id: RUN, message_id: "answer", final_text: text, created_at: "2026-11-18T09:05:00Z",
+const completed = (text: string): Extract<ChatStreamEvent, { type: "completed" }> => ({ type: "completed", ...completedRun, run_id: RUN, message_id: "answer", final_text: text, created_at: "2026-11-18T09:05:00Z",
   execution_model: { profile_id: "model-test", name: "Test model", provider: "test", model: "test-model", thinking_level: "medium", run_options: {} },
   agent_harness: { schema: "loupist-harness/1", mode: "chat", skill_ids: [], capability_ids: [], digest: "a".repeat(64) } });
 const handlers = () => ({ onArtifact: vi.fn(), onMessages: vi.fn(), onStatus: vi.fn(), onTitle: vi.fn(), onAttachedThread: vi.fn() });
@@ -111,6 +112,56 @@ it("reloads the snapshot and attaches again when the host resets the stream", as
   host.live()(completed("Done."));
   await waitFor(() => expect(chat.status).toBe("ready"));
   registry.dispose();
+});
+
+it("replays a Korean delta, delivered instruction and delta in order through reset and cold reopen", async () => {
+  const bridge = new MockLoupistBridge({ delay_ms: 0 });
+  const before = "한울정밀 영업이익률 📈";
+  const after = "재고일수 비교 🧮";
+  const repaired = before + ".";
+  const bytes = (text: string) => new TextEncoder().encode(text).length;
+  const receipt = { message_id: "guide", prompt: "신규 생산라인도 확인해 주세요.", mode: "steer" as const, created_at: "2026-11-18T09:02:00Z",
+    steering: { clientId: "durable-guide", runId: RUN, answerId: "answer", answerByteOffset: bytes(before), deliveryState: "delivered" as const } };
+  const replay: ChatStreamEvent[] = [
+    { type: "started", run_id: RUN },
+    { type: "delta", run_id: RUN, text: before },
+    { type: "instruction", run_id: RUN, receipt },
+    { type: "delta", run_id: RUN, text: after },
+  ];
+  const savedInstruction = deliveredSteerMessage({ ...receipt, steering: { ...receipt.steering, answerByteOffset: bytes(repaired) } });
+  const host = hostedRun(bridge, [
+    { thread: session(), replay },
+    { thread: session([deliveredSteerMessage(receipt)]), replay },
+  ]);
+  const registry = new ChatSessionRegistry(bridge, handlers());
+  const chat = registry.ensure(session());
+  const read = (messages: ChatThread["messages"], timeline?: ChatThread["timeline"]) =>
+    buildDisplayTimeline(messages, messages.map(message => message.id), timeline)
+      .slice(1).map(entry => entry.kind === "answer_segment" ? entry.slice.text : entry.message.content);
+  registry.watchHosted("loupist-quality", "chat-hbm", () => {});
+  await waitFor(() => expect(read(shown(registry))).toEqual([before, receipt.prompt, after]));
+  host.live()({ type: "stream_reset", run_id: RUN });
+  await waitFor(() => expect(host.watch).toHaveBeenCalledTimes(2));
+  await waitFor(() => expect(read(shown(registry))).toEqual([before, receipt.prompt, after]));
+  const offsets = { [receipt.message_id]: bytes(repaired) };
+  host.live()({ type: "saving", run_id: RUN, waiting_for_other_chat: false, final_text: repaired + after, steering_offsets: offsets });
+  await waitFor(() => expect(read(shown(registry))).toEqual([repaired, receipt.prompt, after]));
+  host.live()({ ...completed(repaired + after), steering_offsets: offsets });
+  await waitFor(() => expect(chat.status).toBe("ready"));
+  expect(read(shown(registry))).toEqual([repaired, receipt.prompt, after]);
+  registry.dispose();
+
+  const saved = session([savedInstruction, { id: "answer", role: "assistant", content: repaired + after, created_at: receipt.created_at, status: "complete" }]);
+  saved.timeline = [
+    { kind: "message", message_id: "request" },
+    { kind: "answer", message_id: "answer", start_byte: 0, end_byte: bytes(repaired) },
+    { kind: "message", message_id: "guide" },
+    { kind: "answer", message_id: "answer", start_byte: bytes(repaired), end_byte: bytes(repaired + after) },
+  ];
+  const reopened = new ChatSessionRegistry(bridge, handlers());
+  reopened.ensure(saved);
+  expect(read(shown(reopened), saved.timeline)).toEqual([repaired, receipt.prompt, after]);
+  reopened.dispose();
 });
 
 it("shows the stored thread when the run finished before the view joined it", async () => {

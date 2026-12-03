@@ -206,6 +206,7 @@ pub(crate) fn seed_e2e_knowledge_fixture(state: &AppState) -> Result<(), Command
                 vocabulary: None,
                 handoff: None,
                 research_session_id: None,
+                research_sessions: Vec::new(),
                 handoff_note: None,
                 handoff_action: None,
                 scheduled: None,
@@ -215,6 +216,7 @@ pub(crate) fn seed_e2e_knowledge_fixture(state: &AppState) -> Result<(), Command
                 failure_kind: None,
                 host_composed: false,
                 steer: false,
+                steering: None,
                 retry_after_seconds: None,
                 id: id.into(),
                 role,
@@ -258,6 +260,7 @@ pub(crate) fn seed_e2e_knowledge_fixture(state: &AppState) -> Result<(), Command
         created_at_ms: 10,
         updated_at_ms: 10,
         bot_memory: Default::default(),
+        control_receipts: Default::default(),
     };
     state
         .store
@@ -283,7 +286,7 @@ pub(crate) fn seed_e2e_knowledge_fixture(state: &AppState) -> Result<(), Command
             revision_digest,
             capture_id,
             representation_id,
-            bytes: text.to_vec(),
+            bytes: text.as_slice().into(),
             media_type: "text/plain".into(),
             selected_digest: selected,
             coverage: "included_full".into(),
@@ -304,6 +307,7 @@ pub(crate) fn seed_e2e_knowledge_fixture(state: &AppState) -> Result<(), Command
         assumptions: "This turn acknowledged the span.".into(),
         evaluation: "The world claim cites that span.".into(),
         journal: Some(crate::commands::tool_executor::StagedResearchJournal {
+            ack_ref: None, expected_follow: None, needs_follow: false,
             thesis: None,
             at_ms: 1,
             check: Some(crate::knowledge::journal::fixture_prediction()),
@@ -346,6 +350,7 @@ pub(crate) fn seed_e2e_knowledge_fixture(state: &AppState) -> Result<(), Command
     seed_launch_scenarios(state, &loupist_id)?;
     if persistence {
         use crate::domain::{ChatMessageStatus, ChatRole};
+        crate::commands::chat_runtime::pending_save::seed_e2e_pending_save(state, &loupist_id)?;
 
         state
             .store
@@ -551,6 +556,14 @@ fn seed_handoff_fixture(state: &AppState, loupist_id: &str) -> Result<(), Comman
     user.role = ChatRole::User;
     user.host_composed = false;
     updated.messages.push(user.clone());
+    // The link is an announcement. Settle the seeded user's ordinary turn first.
+    let mut reply = host_message(
+        "fixture-answer",
+        "The retained sources are available for comparison.".into(),
+        now,
+    )?;
+    reply.host_composed = false;
+    updated.messages.push(reply);
     let mut post = host_message("fixture-link", "A retained World link.".into(), now)?;
     let path = vec![
         HomeLinkHop {
@@ -647,6 +660,7 @@ fn seed_handoff_fixture(state: &AppState, loupist_id: &str) -> Result<(), Comman
             created_at_ms: now,
             updated_at_ms: now,
             bot_memory: Default::default(),
+            control_receipts: Default::default(),
         }
     };
     let chats = [
@@ -1401,6 +1415,7 @@ fn seed_composer_dock(
             created_at_ms: clock.now_ms,
             updated_at_ms: clock.now_ms + 1,
             bot_memory: Default::default(),
+            control_receipts: Default::default(),
         })
         .map_err(map_store)?;
     Ok(serde_json::json!({"threadId": id, "contextName": context_name}))

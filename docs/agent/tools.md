@@ -14,6 +14,17 @@ files. The English entries must equal the catalog, so a tool that gains progress
 needs both locales; labels the host composes itself (`Opened {connection}`, `Reading
 {host}`) stay as sent. Rust derives the permitted surface;
 service handlers independently validate arguments, ownership and evidence.
+Bot Home has three core waiting-item tools. `attention_list` returns the owner's
+open proposals, checks, handoffs, offers, questions and watch alerts without
+saved readings or failure diagnostics. A count in the turn envelope points Bot
+to the list. `attention_resolve` and `attention_dismiss` require a clean direct
+user turn in that Home conversation. Approval requires a prior-turn item, the
+current task revision and, for a check, the reviewed script version and hash.
+Activating a briefing or learning replacement requires both Memory grants,
+including when the replacement is stored as a custom proposal.
+After a card click or newer revision wins, the tool directs Bot to relist the
+items. `schedule_update` can narrow a learning proposal in place. The original
+proposal remains subject to confirmation.
 Host-handled `as_of` treats null as absent and rejects other non-string values;
 non-null optional `world_read` revision, span and center-node IDs must be bounded
 strings.

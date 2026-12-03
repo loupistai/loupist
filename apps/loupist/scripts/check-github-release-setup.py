@@ -34,22 +34,6 @@ REPOSITORY_PATTERN = re.compile(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+")
 SECRET_REFERENCE = re.compile(r"\bsecrets\.([A-Z][A-Z0-9_]*)\b")
 GITHUB_ACTIONS_INTEGRATION_ID = 15368
 MAIN_REQUIRED_STATUS_CHECK_CONTEXTS = frozenset(("Source and product contracts",))
-# Pull requests never report these, so requiring one blocks every merge.
-CHECKS_ABSENT_FROM_PULL_REQUESTS = frozenset(
-    (
-        "Native macOS interaction",
-        "Package smoke (aarch64-apple-darwin)",
-        "Rust contracts (macOS)",
-        "Rust lint (macOS)",
-        "Rust tests (macOS)",
-        "Rust tests-heavy (macOS)",
-        "Rust tests-complement (macOS)",
-        "Rust eval (macOS)",
-        "Native Linux interaction (WebKitGTK)",
-        "Native Windows interaction",
-        "Package smoke (x86_64-pc-windows-msvc)",
-    )
-)
 MAIN_BRANCH_RULE_TYPES = frozenset(
     ("pull_request", "required_status_checks", "non_fast_forward")
 )
@@ -654,7 +638,11 @@ def audit_release_setup(
     if isinstance(main_legacy_protection, dict):
         status = main_legacy_protection.get("required_status_checks")
         if isinstance(status, dict):
-            required_contexts.update(status.get("contexts") or [])
+            required_contexts.update(
+                string_items(
+                    status.get("contexts", []), "legacy required check contexts"
+                )
+            )
             for check in status.get("checks") or []:
                 if isinstance(check, dict) and isinstance(check.get("context"), str):
                     required_contexts.add(check["context"])
@@ -669,13 +657,13 @@ def audit_release_setup(
             for check in rule.get("parameters", {}).get("required_status_checks", []):
                 if isinstance(check.get("context"), str):
                     required_contexts.add(check["context"])
-    unreported_checks = required_contexts & CHECKS_ABSENT_FROM_PULL_REQUESTS
-    if unreported_checks:
+    extra_checks = required_contexts - MAIN_REQUIRED_STATUS_CHECK_CONTEXTS
+    if extra_checks:
         add(
             "error",
-            "checks absent from pull requests",
+            "unexpected required checks",
             "remove these requirements from main rulesets and branch protection: "
-            + ", ".join(sorted(unreported_checks)),
+            + ", ".join(sorted(extra_checks)),
         )
 
     release_tag_ref = "refs/tags/v0.0.1"

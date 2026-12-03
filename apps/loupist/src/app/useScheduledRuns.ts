@@ -9,14 +9,14 @@ const windowVisible = () => document.visibilityState !== "hidden";
 export function useScheduledRuns(bridge: LoupistBridge, loupistId: string | null, chat: ChatSessions) {
   const tracked = useRef(new Map<string, ScheduledRun>());
   const [activity, setActivity] = useState<{ loupistId: string; titles: string[] } | null>(null);
-  const { chatRegistry, runRegistry, setThreadsForLoupist, threadsByLoupistRef, activeThreadIdsRef, setActiveThreadForLoupist } = chat;
+  const { chatRegistry, runRegistry, setThreadsForLoupist, threadsByLoupistRef, activeThreadIdsRef, setActiveThreadForLoupist, readWorkspace } = chat;
 
   /** Reads the Loupist's chats again; resolves with the ids the host has now. */
   const refreshThreads = useCallback(async (id: string) => {
     // Captured before the read, so a session opened while it is in flight is not
     // treated as one the host deleted. A running turn's refresh must not close it.
     const presentAtRead = new Set((threadsByLoupistRef.current[id] ?? []).map((thread) => thread.id));
-    const workspace = await bridge.loupistSelect(id);
+    const workspace = await readWorkspace(id);
     const known = new Set(workspace.threads.map((thread) => thread.id));
     const active = activeThreadIdsRef.current[id];
     // A session the host deleted (a scheduled run's, gone with its run or task) is not left open empty.
@@ -31,7 +31,7 @@ export function useScheduledRuns(bridge: LoupistBridge, loupistId: string | null
     });
     if (gone && activeThreadIdsRef.current[id] === active) setActiveThreadForLoupist(id, null);
     return known;
-  }, [bridge, chatRegistry, setThreadsForLoupist, threadsByLoupistRef, activeThreadIdsRef, setActiveThreadForLoupist]);
+  }, [readWorkspace, chatRegistry, setThreadsForLoupist, threadsByLoupistRef, activeThreadIdsRef, setActiveThreadForLoupist]);
 
   useEffect(() => {
     if (!loupistId) return;
@@ -93,9 +93,12 @@ export function useScheduledRuns(bridge: LoupistBridge, loupistId: string | null
     void poll();
     document.addEventListener("visibilitychange", visibilityChanged);
     window.addEventListener("focus", focused);
-    const unsubscribe = bridge.onInboxChanged(event => { if (event.loupistId === loupistId) void refreshAfterHostWrite(); });
+    const unsubscribe = bridge.onInboxChanged(event => {
+      if (event.loupistId === loupistId) void refreshAfterHostWrite();
+      else if (threadsByLoupistRef.current[event.loupistId]) void refreshThreads(event.loupistId).catch(() => undefined);
+    });
     return () => { active = false; clearTimeout(timer); document.removeEventListener("visibilitychange", visibilityChanged); window.removeEventListener("focus", focused); unsubscribe(); };
-  }, [bridge, chatRegistry, loupistId, refreshThreads, runRegistry]);
+  }, [bridge, chatRegistry, loupistId, refreshThreads, runRegistry, threadsByLoupistRef]);
 
   return { refreshThreads, runningTitles: activity?.loupistId === loupistId ? activity.titles : undefined };
 }

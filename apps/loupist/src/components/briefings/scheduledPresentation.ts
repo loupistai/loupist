@@ -1,4 +1,5 @@
 import i18n from "@/i18n";
+import { thinkingLabel, runChoiceLabel } from "../../lib/modelSelection";
 import { connectionText } from "@/lib/connectionCopy";
 import type { ChatToolRefusal } from "../../contracts/chat";
 import type { SkippedTool } from "../../contracts/scheduled";
@@ -6,7 +7,7 @@ import type { LearningBudget, LearningProgram, LearningScope, TaskTrigger, Watch
 import { formatDate, formatDateTime, formatNumber, formatRelative, formatTime } from "@/i18n/format";
 import type { ScheduledCadence, ScheduledTaskListItem } from "../../types";
 
-export { scheduledTaskTitle, subjectChipModel } from "../../lib/scheduledLabels";
+export { editableSubjectChips, scheduledTaskTitle, subjectChipModel } from "../../lib/scheduledLabels";
 
 /** Locale key a bundled check shows until a saved `when_met_summary` replaces it. */
 const PRESET_WHEN_MET_KEY = {
@@ -39,29 +40,26 @@ export function tellsYouKey(task: { trigger?: unknown; report?: string | null })
   return task.report === "when_met" ? "schedule.whenMet" as const : "schedule.everyRun" as const;
 }
 
-/** A learning program stays learning. A task with a check is a check. A briefing stays a briefing. Other tasks are scheduled research. */
+/** A learning program stays learning. A task with a check is a check. Other tasks are scheduled research. */
 export function taskKindKey(task: { kind: string; trigger?: unknown }) {
   if (task.kind === "learning") return "schedule.kind.learning" as const;
-  if (task.kind === "briefing") return "schedule.kind.briefing" as const;
-  if (task.trigger) return "schedule.kind.check" as const;
+  if (task.kind !== "briefing" && task.trigger) return "schedule.kind.check" as const;
   return "schedule.kind.custom" as const;
 }
 
-export type ScheduleSection = "briefings" | "checks" | "research" | "learning";
+export type ScheduleSection = "checks" | "research" | "learning";
 
-/** Briefings, checks, scheduled research, then learning. The same order under Active and All. */
-export const SCHEDULE_SECTIONS = ["briefings", "checks", "research", "learning"] as const satisfies readonly ScheduleSection[];
+/** Checks, scheduled research, then learning. The same order under Active and All. */
+export const SCHEDULE_SECTIONS = ["checks", "research", "learning"] as const satisfies readonly ScheduleSection[];
 
 export function scheduleSection(task: { kind: string; trigger?: unknown }): ScheduleSection {
-  if (task.kind === "briefing") return "briefings";
   if (task.kind === "learning") return "learning";
-  if (task.trigger) return "checks";
+  if (task.kind !== "briefing" && task.trigger) return "checks";
   return "research";
 }
 
-/** A run is worded by its task's kind: a briefing, a learning program, or scheduled research. */
-export function runWording(kind: string): "briefing" | "learning" | "custom" {
-  if (kind === "briefing") return "briefing";
+/** Wording for a learning run or a scheduled research run. */
+export function runWording(kind: string): "learning" | "custom" {
   if (kind === "learning") return "learning";
   return "custom";
 }
@@ -389,7 +387,6 @@ export function learningReportText(report: string | null | undefined): string {
 
 export function learningDeliveryText(to: string | null | undefined): string {
   if (to === "none") return i18n.t("briefings:schedule.postSchedule");
-  if (to === "briefing") return i18n.t("briefings:schedule.learning.delivery.briefing");
   return i18n.t("briefings:schedule.postBot");
 }
 
@@ -431,4 +428,28 @@ export function runUndoText(kept: number) {
 
 export function runsNewestFirst<T extends { started_at_ms: number; id?: string }>(runs: readonly T[]): T[] {
   return [...runs].sort((left, right) => right.started_at_ms - left.started_at_ms || (right.id ?? "").localeCompare(left.id ?? ""));
+}
+
+/** Only describe controls the host resolved against the current catalog. */
+export function scheduledModelSettings(task: ScheduledTaskListItem): string[] {
+  const selection = task.model_selection;
+  const name = selection?.model?.name ?? i18n.t(selection?.unavailable_reason === "no_connected_account"
+    ? "chat:chatModelMenu.noAccount" : "chat:chatPendingQueue.unavailableModel");
+  const lines = [i18n.t("briefings:schedule.model", { model: selection?.is_default && selection.model
+    ? i18n.t("briefings:schedule.autoModel", { model: name }) : name })];
+  if (!selection?.model) return lines;
+  const level = selection.thinking_level;
+  const setting = (value: string, inherited: boolean) => inherited
+    ? i18n.t("briefings:schedule.defaultValue", { value }) : value;
+  if (selection.thinking_levels.length) {
+    const value = level && selection.thinking_levels.includes(level)
+      ? setting(thinkingLabel(level), !task.thinking_level) : i18n.t("briefings:schedule.unknownSetting");
+    lines.push(i18n.t("briefings:schedule.effort", { value }));
+  }
+  const speed = selection.run_controls.find(control => control.id === "performance");
+  const choice = speed?.choices.find(option => option.id === selection.run_options.performance);
+  if (speed) lines.push(i18n.t("briefings:schedule.speed", {
+    value: choice ? setting(runChoiceLabel(speed, choice), !task.run_options?.performance) : i18n.t("briefings:schedule.unknownSetting"),
+  }));
+  return lines;
 }

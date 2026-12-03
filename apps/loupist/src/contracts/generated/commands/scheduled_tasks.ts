@@ -13,8 +13,6 @@ export type DeliveryRequest = {
   notify?: NotifyPolicy | null,
 };
 
-export type HandoffResolutionsRequest = { loupist_id: string, handoff_ids: Array<string> };
-
 export type LearningProgramUndoAllRequest = {
   loupistId: string,
   taskId: string,
@@ -53,12 +51,20 @@ export type ProposalDeclineRequest = {
   loupist_id: string,
   task_id: string,
   visit: number,
+  snapshot_epoch?: string,
+  snapshot_revision?: number,
   declined: boolean,
 };
 
 export type ProposalVisitRequest = { loupist_id: string, visit: number };
 
-export type RevisionRequest = { loupist_id: string, task_id: string, expected_revision: number };
+export type RevisionRequest = {
+  snapshot_epoch?: string,
+  snapshot_revision?: number,
+  loupist_id: string,
+  task_id: string,
+  expected_revision: number,
+};
 
 export type RunNowRequest = { loupist_id: string, task_id: string, confirm?: boolean };
 
@@ -67,6 +73,8 @@ export type RunRequest = { loupist_id: string, task_id: string, run_id: string }
 export type ScheduledTasksLoupistRequest = { loupist_id: string };
 
 export type StatusRequest = {
+  snapshot_epoch?: string,
+  snapshot_revision?: number,
   loupist_id: string,
   task_id: string,
   expected_revision: number,
@@ -77,9 +85,17 @@ export type TaskRequest = { loupist_id: string, task_id: string };
 
 export type TriggerGetRequest = { loupist_id: string, task_id: string, version: number | null };
 
-export type TriggerRevertRequest = { loupistId: string, taskId: string, toVersion: number };
+export type TriggerRevertRequest = {
+  snapshot_epoch?: string,
+  snapshot_revision?: number,
+  loupistId: string,
+  taskId: string,
+  toVersion: number,
+};
 
 export type TriggerReviewRequest = {
+  snapshot_epoch?: string,
+  snapshot_revision?: number,
   loupist_id: string,
   task_id: string,
   expected_revision: number,

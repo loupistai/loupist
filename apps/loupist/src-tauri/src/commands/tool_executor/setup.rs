@@ -3,7 +3,9 @@ use rusqlite::Transaction;
 use super::*;
 use crate::{
     chat::surface::ChatSurface,
-    commands::assets::wire::{AssetReferenceFields, AssetReferenceOrigin, AssetRow},
+    commands::assets::wire::{
+        AssetLookupCandidate, AssetReferenceFields, AssetReferenceOrigin, AssetRow,
+    },
     domain::{LoupistTemplate, MapKind, SetupChange},
     store::user_context,
 };
@@ -12,8 +14,14 @@ const MAX_ASSETS: usize = 10;
 const MAX_FOCUS_CHARS: usize = 280;
 
 /// One checked `loupist_setup` call, applied when the reply commits.
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]
 pub(in crate::commands) struct StagedSetup {
+    #[serde(default)]
+    pub ack_ref: Option<String>,
+    #[serde(default)]
+    pub follow_bases: std::collections::BTreeMap<String, String>,
+    #[serde(default)]
+    pub focus_basis: Option<String>,
     pub follow: Vec<AssetRow>,
     pub unfollow: Vec<AssetRow>,
     pub focus: Option<String>,
@@ -52,7 +60,11 @@ fn invalid(field: impl Into<String>, expected: &str) -> BrokerError {
     }
 }
 
-fn parse(params: Value, current: &[AssetRow]) -> Result<StagedSetup, BrokerError> {
+fn parse(
+    params: Value,
+    current: &[AssetRow],
+    candidates: &BTreeMap<String, AssetLookupCandidate>,
+) -> Result<StagedSetup, BrokerError> {
     let request: Input = serde_json::from_value(params)
         .map_err(|_| invalid("loupist_setup", "Use follow, unfollow, focus or preset."))?;
     if request.follow.len() > MAX_ASSETS || request.unfollow.len() > MAX_ASSETS {
@@ -61,14 +73,35 @@ fn parse(params: Value, current: &[AssetRow]) -> Result<StagedSetup, BrokerError
     let mut planned = current.to_vec();
     let mut follow = Vec::new();
     for requested in request.follow {
-        let asset = user_context::plan_follow(
-            &planned,
-            &requested.name,
-            requested.reference,
-            AssetReferenceOrigin::Agent,
-            crate::commands::now_ms(),
-        )
-        .map_err(store_error)?;
+        let candidate = requested
+            .reference
+            .as_ref()
+            .and_then(|reference| candidates.get(reference.figi.as_ref()?));
+        let (name, fields, origin) = if let Some(candidate) = candidate {
+            (
+                candidate.name.as_str(),
+                Some(AssetReferenceFields {
+                    figi: Some(candidate.figi.clone()),
+                    ticker: candidate.ticker.clone(),
+                    exchange: candidate.exchange.clone(),
+                    exchange_name: candidate.exchange_name.clone(),
+                    security_type: candidate.security_type.clone(),
+                }),
+                AssetReferenceOrigin::Openfigi,
+            )
+        } else {
+            (
+                requested.name.as_str(),
+                requested.reference,
+                AssetReferenceOrigin::Agent,
+            )
+        };
+        let mut asset =
+            user_context::plan_follow(&planned, name, fields, origin, crate::commands::now_ms())
+                .map_err(store_error)?;
+        if candidate.is_some() {
+            asset.remember_name(&requested.name);
+        }
         if follow
             .iter()
             .any(|row: &AssetRow| row.asset_id == asset.asset_id)
@@ -141,7 +174,7 @@ fn parse(params: Value, current: &[AssetRow]) -> Result<StagedSetup, BrokerError
         unfollow,
         focus,
         preset,
-        user_message_id: None,
+        ..Default::default()
     })
 }
 
@@ -170,14 +203,31 @@ impl AppToolExecutor {
             return Err(BrokerError::ProposalDisabled);
         }
         // Follow and unfollow act on this Loupist's own list.
-        let mut staged = parse(
-            params,
-            &self
+        let candidates = self.capture.listing_candidates.lock().await.clone();
+        let mut staged = {
+            let mut db = self.state.store.lock().map_err(store_error)?;
+            let tx = db.transaction().map_err(|e| store_error(e.into()))?;
+            let rows = user_context::rows(&tx, &self.loupist_id).map_err(store_error)?;
+            let mut plan = parse(params, &rows, &candidates)?;
+            for row in plan.follow.iter().chain(&plan.unfollow) {
+                plan.follow_bases.insert(
+                    row.asset_id.clone(),
+                    user_context::follow_basis(&tx, "main", &self.loupist_id, &row.asset_id)
+                        .map_err(store_error)?,
+                );
+            }
+            plan
+        };
+        if staged.focus.is_some() || staged.preset.is_some() {
+            let profile = self
                 .state
                 .store
-                .assets_list(&self.loupist_id, false)
-                .map_err(store_error)?,
-        )?;
+                .get_loupist(&self.loupist_id)
+                .map_err(store_error)?
+                .ok_or_else(|| BrokerError::Execution("Loupist unavailable".into()))?;
+            staged.focus_basis = Some(crate::util::sha256(profile.focus.as_bytes()));
+        }
+        staged.ack_ref = Some(delivery_id.to_owned());
         staged.user_message_id = self.capture.principle_user_message_id.clone();
         let result = json!({
             "status": "staged",
@@ -195,52 +245,38 @@ impl AppToolExecutor {
     }
 }
 
-pub(crate) fn apply_watchlist(
-    state: &AppState,
-    loupist_id: &str,
-    setup: &StagedSetup,
-) -> Vec<(SetupChange, String)> {
-    let mut changes = Vec::new();
-    for asset in &setup.unfollow {
-        if state
-            .store
-            .set_asset_followed(loupist_id, &asset.asset_id, None)
-            .is_ok_and(|asset| asset.is_some())
-        {
-            let item = user_context::MapContextItem::from(asset);
-            changes.push((
-                SetupChange::Unfollowed {
-                    symbol: label(&item, &asset.name),
-                    market: (!item.market.is_empty()).then_some(item.market),
-                },
-                watchlist_label(asset),
-            ));
-        }
+pub(crate) fn commit_watch_item(
+    tx: &Transaction<'_>,
+    schema: &str,
+    owner: &str,
+    asset: &AssetRow,
+    follow: bool,
+    at_ms: i64,
+) -> crate::store::StoreResult<Option<SetupChange>> {
+    if follow {
+        let Some(saved) = user_context::apply_follow_in(tx, schema, owner, asset, at_ms)? else {
+            return Ok(None);
+        };
+        let item = user_context::MapContextItem::from(&saved);
+        Ok(Some(SetupChange::Followed {
+            symbol: label(&item, &saved.name),
+            market: (!item.market.is_empty()).then_some(item.market),
+            name: Some(saved.name),
+        }))
+    } else if user_context::unfollow_in(tx, schema, owner, asset)? {
+        let item = user_context::MapContextItem::from(asset);
+        Ok(Some(SetupChange::Unfollowed {
+            symbol: label(&item, &asset.name),
+            market: (!item.market.is_empty()).then_some(item.market),
+        }))
+    } else {
+        Err(crate::store::StoreError::Conflict(
+            "The follow changed during this reply",
+        ))
     }
-    for staged in &setup.follow {
-        if let Ok(Some(asset)) =
-            state
-                .store
-                .apply_asset_follow(loupist_id, staged, crate::commands::now_ms())
-        {
-            let item = user_context::MapContextItem::from(&asset);
-            changes.push((
-                SetupChange::Followed {
-                    symbol: label(&item, &asset.name),
-                    market: (!item.market.is_empty()).then_some(item.market),
-                    name: Some(asset.name),
-                },
-                watchlist_label(staged),
-            ));
-        }
-    }
-    if !changes.is_empty() {
-        crate::commands::assets::follows_changed(state);
-    }
-    changes
 }
 
-pub(super) fn watchlist_label(asset: &AssetRow) -> String {
+pub(in crate::commands) fn watchlist_label(asset: &AssetRow) -> String {
     label(&user_context::MapContextItem::from(asset), &asset.name)
         .chars()
         .map(|ch| if ch.is_control() { ' ' } else { ch })
@@ -270,7 +306,15 @@ pub(crate) fn commit_turn(
     setup: &StagedSetup,
 ) -> Result<(Vec<SetupChange>, Vec<MapKind>), crate::store::StoreError> {
     let knowledge = |error: crate::knowledge::KnowledgeError| {
-        crate::store::StoreError::Invalid(error.to_string())
+        use crate::{knowledge::KnowledgeError, store::StoreError};
+        match error {
+            KnowledgeError::Sqlite(e) => StoreError::Sqlite(e),
+            KnowledgeError::Json(e) => StoreError::Json(e),
+            KnowledgeError::PrivateStorage(e) => StoreError::PrivateStorage(e),
+            KnowledgeError::LockPoisoned => StoreError::LockPoisoned,
+            KnowledgeError::Io(_) => StoreError::SaveTransactionFailed,
+            other => StoreError::Invalid(other.to_string()),
+        }
     };
     let mut changes = Vec::new();
     let mut skipped = Vec::new();
@@ -280,7 +324,13 @@ pub(crate) fn commit_turn(
         setup.preset.and_then(LoupistTemplate::default_focus),
     ) {
         (Some(focus), _) => Some(focus.as_str()),
-        (None, Some(default)) if current.trim().is_empty() => Some(default),
+        (None, Some(default))
+            if current.trim().is_empty()
+                && setup.focus_basis.as_deref()
+                    == Some(crate::util::sha256(current.as_bytes()).as_str()) =>
+        {
+            Some(default)
+        }
         _ => None,
     };
     if let Some(focus) = focus {

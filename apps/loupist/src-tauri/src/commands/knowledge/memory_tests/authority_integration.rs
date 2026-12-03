@@ -74,6 +74,10 @@ fn newer_captures_keep_world_citations_readable_and_refuse_historical_or_foreign
         Ok((world.record_id, sealed.revision_id))
     })
     .unwrap();
+    let admitted = read_loupist_knowledge(&state, "loupist-a", |tx, _| {
+        crate::knowledge::call_read::CallReadPin::acquire(tx, "loupist-a", None)
+    })
+    .unwrap();
     let second = retain_capture(&state, Some(&first), "newer capture", 5);
 
     let target = with_loupist_knowledge(&state, "loupist-a", |tx, blobs| {
@@ -139,6 +143,19 @@ fn newer_captures_keep_world_citations_readable_and_refuse_historical_or_foreign
         span_id: Some(span.into()),
         ..empty_read(&first.record_id)
     };
+    // The call admitted before publication can still finish against the exact
+    // Source bytes it saw. A fresh call cannot use that revision ID as a grant.
+    let (text, historical) = read_loupist_knowledge(&state, "loupist-a", |tx, blobs| {
+        prepare_read_in(
+            &KnowledgeWrite::bind(tx, blobs),
+            "loupist-a",
+            &source_request(&first.revision_id, &span),
+            &admitted,
+        )
+    })
+    .unwrap();
+    assert_eq!(text, "historical cited bytes");
+    assert_eq!(historical.revision_id, first.revision_id);
     for span in [&span, &second_span] {
         assert_eq!(
             host_prepare_read(
@@ -160,6 +177,6 @@ fn newer_captures_keep_world_citations_readable_and_refuse_historical_or_foreign
     assert!(matches!(
         current.payload,
         crate::commands::tool_executor::AckedPayload::Source { ref bytes, .. }
-            if bytes == b"newer capture"
+            if bytes.as_ref() == b"newer capture"
     ));
 }

@@ -144,9 +144,8 @@ fn edge(kind: &str, source: &str, target: &str) -> KnowledgeMapEdge {
     }
 }
 
-fn local_names(aliases: &[String]) -> Vec<String> {
+fn local_names<'a>(aliases: impl Iterator<Item = &'a str>) -> Vec<String> {
     aliases
-        .iter()
         .filter_map(|alias| {
             let clipped: String = alias.trim().chars().take(80).collect();
             let outside_latin = clipped
@@ -198,12 +197,7 @@ fn head_nodes_and_claims(
             temporal: Default::default(),
         });
     }
-    let json: String = tx.query_row(
-        "SELECT snapshot_json FROM knowledge_world_snapshots WHERE revision_id = ?1",
-        [revision_id],
-        |row| row.get(0),
-    )?;
-    Ok(serde_json::from_str(&json)?)
+    Ok(super::world_store::load_body(tx, record_id, super::world_store::Tier::All)?.1)
 }
 
 pub(super) fn query_as_of(
@@ -223,9 +217,9 @@ pub(super) fn query_as_of(
     let loupist = &request.loupist_id;
     let extension = super::graph_jobs::load_settings(tx, loupist)?.extension;
     let world = tx.query_row(
-        "SELECT snapshot.revision_id, record.record_id, snapshot.created_at_ms FROM knowledge_records record
+        "SELECT head.revision_id, record.record_id, revision.created_at_ms FROM knowledge_records record
          JOIN knowledge_record_heads head ON head.record_id=record.record_id
-         JOIN knowledge_world_snapshots snapshot ON snapshot.revision_id=head.revision_id
+         JOIN knowledge_record_revisions revision ON revision.revision_id=head.revision_id
          WHERE record.owner_loupist_id=?1 AND record.kind='world' ORDER BY record.record_id LIMIT 1",
         [loupist], |row| Ok((row.get::<_,String>(0)?, row.get::<_,String>(1)?, row.get::<_,i64>(2)?)),
     ).optional()?;
@@ -349,7 +343,7 @@ pub(super) fn query_as_of(
                     id: node.id.clone(),
                     kind: "entity".into(),
                     label: node.name.clone(),
-                    local_names: local_names(&node.aliases),
+                    local_names: local_names(super::identity::spellings(node).skip(1)),
                     entity_kind: Some(node.kind.clone()),
                     category_override,
                     kind_labels,

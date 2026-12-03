@@ -2,7 +2,7 @@ import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { useTranslation } from "@/i18n";
 import { formatNumber } from "@/i18n/format";
 import { LEARNING_PROGRAM_LIMITS, type ProgramField } from "../../contracts/scheduled";
-import type { LearningDepth, ReportPolicy, DeliveryTarget, TaskSubject } from "../../contracts/generated";
+import type { LearningDepth, ReportPolicy, TaskSubject } from "../../contracts/generated";
 import type { LoupistBridge, ScheduledTask } from "../../types";
 import { Button } from "../ui/button";
 import { Dialog, DialogBody, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "../ui/dialog";
@@ -14,7 +14,7 @@ import { Switch } from "../ui/switch";
 import { Textarea } from "../ui/textarea";
 import { LearningCadenceField } from "./LearningCadenceField";
 import { briefBytes, draftProblems, patchIsEmpty, programDraft, programPatch, saveRefusal, type FieldProblems, type ProgramDraft } from "./learningProgramDraft";
-import { learningDeliveryText, learningDepthText, learningReportText, subjectChipModel } from "./scheduledPresentation";
+import { editableSubjectChips, learningDeliveryText, learningDepthText, learningReportText } from "./scheduledPresentation";
 
 type ProblemKey = "titleRequired" | "titleTooLong" | "titleInvalid" | "promptRequired" | "promptTooLong" | "subjectsTooMany"
   | "scheduleRequired" | "scheduleInvalid" | "sourcesNotGranted" | "keepsInvalid" | "fallback";
@@ -29,7 +29,7 @@ const PROBLEM_KEYS: Partial<Record<string, ProblemKey>> = {
 };
 const DEPTHS: LearningDepth[] = ["light", "standard", "deep"];
 const REPORTS: ReportPolicy[] = ["when_new", "every_run", "on_condition"];
-const DELIVERIES: DeliveryTarget[] = ["bot", "briefing", "none"];
+const DELIVERIES: ProgramDraft["delivery"][] = ["bot", "none"];
 
 /**
  * The program editor, opened from a program's detail in Schedule. A direct edit needs no proposal:
@@ -117,7 +117,7 @@ export function LearningProgramEditor({ bridge, task, names, open, onOpenChange,
     addSubject({ name: value });
     setName("");
   };
-  const chips = subjectChipModel(draft.subjects, names, draft.subjects.length).shown;
+  const chips = editableSubjectChips(draft.subjects, names);
   const followed = [...names].filter(([assetId]) => !draft.subjects.some(subject => "asset" in subject && subject.asset === assetId));
   const selected = draft.connections === "all_enabled" ? null : draft.connections;
   const storedSelection = base.program && base.program.scope.connections !== "all_enabled" ? base.program.scope.connections : null;
@@ -159,10 +159,10 @@ export function LearningProgramEditor({ bridge, task, names, open, onOpenChange,
           <div className="form-field" role="group" aria-labelledby={`${id}-about`} data-program-field="subjects">
             <span id={`${id}-about`} className="schedule-section-label">{t("schedule.learning.about")}</span>
             <p className="field-hint">{t("programs.editor.aboutHint", { formattedCount: formatNumber(LEARNING_PROGRAM_LIMITS.subjects) })}</p>
-            {chips.length ? <ul className="schedule-subject-chips">{chips.map((chip, index) => <li key={chip.key}>
+            {chips.length ? <ul className="schedule-subject-chips">{chips.map((chip) => <li key={chip.key}>
               <span className="schedule-subject-chip">{chip.label}
                 <Button type="button" variant="ghost" size="icon-sm" disabled={disabled} aria-label={t("programs.editor.removeSubject", { name: chip.label })}
-                  onClick={() => change("subjects", draft.subjects.filter((_, at) => at !== index), "subjects")}>×</Button></span>
+                  onClick={() => change("subjects", draft.subjects.filter((_, at) => at !== chip.index), "subjects")}>×</Button></span>
             </li>)}</ul> : null}
             <div className="schedule-subject-chips">
               <Input aria-label={t("programs.editor.addName")} placeholder={t("programs.editor.addNamePlaceholder")} value={name} disabled={disabled}
@@ -219,7 +219,7 @@ export function LearningProgramEditor({ bridge, task, names, open, onOpenChange,
 
           <div className="form-field" data-program-field="delivery">
             <span className="schedule-section-label" id={`${id}-delivery`}>{t("schedule.learning.delivers")}</span>
-            <SelectField aria-labelledby={`${id}-delivery`} value={draft.delivery} disabled={disabled} {...fieldProps("delivery")} onValueChange={value => change("delivery", value as DeliveryTarget, "delivery")}>
+            <SelectField aria-labelledby={`${id}-delivery`} value={draft.delivery} disabled={disabled} {...fieldProps("delivery")} onValueChange={value => change("delivery", value as ProgramDraft["delivery"], "delivery")}>
               {DELIVERIES.map(to => <SelectItem key={to} value={to}>{learningDeliveryText(to)}</SelectItem>)}
             </SelectField>
             {problemLine("delivery")}

@@ -12,7 +12,7 @@ use serde::Deserialize;
 use serde_json::json;
 use tauri::State;
 
-use super::{map_store, now_ms, tool_executor::AppToolExecutor};
+use super::{map_sqlite, map_store, now_ms, tool_executor::AppToolExecutor};
 use crate::{
     app::{AppState, CommandError},
     broker::ToolPolicy,
@@ -27,6 +27,9 @@ use wire::*;
 
 fn map_assets(error: KnowledgeError) -> CommandError {
     match error {
+        KnowledgeError::Sqlite(error) if super::knowledge::sqlite_is_busy(&error) => {
+            map_sqlite(error)
+        }
         KnowledgeError::NotFound => CommandError::not_found("asset page"),
         KnowledgeError::RevisionConflict { .. } => CommandError::conflict(error.to_string()),
         KnowledgeError::AssetField { code, expected }
@@ -42,18 +45,21 @@ pub(crate) fn with_assets<T>(
     write: bool,
     body: impl FnOnce(&Transaction<'_>) -> KnowledgeResult<T>,
 ) -> Result<T, CommandError> {
-    let mut connection = state.store.lock_loupist(loupist_id).map_err(map_store)?;
+    let mut connection = if write {
+        state.store.lock_loupist(loupist_id)
+    } else {
+        state.store.lock_loupist_read(loupist_id)
+    }
+    .map_err(map_store)?;
     let transaction = if write {
         connection.transaction_with_behavior(TransactionBehavior::Immediate)
     } else {
         connection.transaction()
     }
-    .map_err(|error| CommandError::internal(error.to_string()))?;
+    .map_err(map_sqlite)?;
     let value = body(&transaction).map_err(map_assets)?;
     if write {
-        transaction
-            .commit()
-            .map_err(|error| CommandError::internal(error.to_string()))?;
+        transaction.commit().map_err(map_sqlite)?;
     }
     Ok(value)
 }
@@ -76,6 +82,7 @@ fn map_context_error(error: crate::store::StoreError) -> CommandError {
 }
 
 pub(crate) fn changed() {
+    crate::briefings::desktop::attention_changed();
     crate::briefings::desktop::emit(crate::events::ASSETS_CHANGED, ());
 }
 
@@ -388,24 +395,37 @@ pub(in crate::commands) fn page_by_entity(
 ) -> Result<ThinAssetPageView, CommandError> {
     admit(state, loupist_id)?;
     let cutoff = crate::commands::knowledge::as_of::Cutoff::requested(as_of)?;
-    // Under a date a name the cutoff projection does not know has no read.
-    if let Some(cutoff) = cutoff {
-        if !crate::commands::knowledge::inspector_as_of::node_known_by(
-            state, loupist_id, entity_id, cutoff,
-        )? {
-            return Err(map_assets(KnowledgeError::NotFound));
-        }
-    }
     let catalog = state
         .store
         .assets_list(loupist_id, false)
         .map_err(map_context_error)?;
+    let blobs = cutoff
+        .map(|_| crate::commands::knowledge::knowledge_blobs_for_loupist(state, loupist_id))
+        .transpose()?;
     let page = with_assets(state, loupist_id, false, |tx| {
         let pages = assets::list_pages(tx, loupist_id)?;
-        let Some(world) = assets::world(tx, loupist_id)? else {
-            return Err(KnowledgeError::NotFound);
+        let dated = if let Some((day, blobs)) = cutoff.zip(blobs.as_ref()) {
+            crate::commands::knowledge::inspector_as_of::asset_identity(
+                &crate::knowledge::KnowledgeWrite::bind(tx, blobs),
+                loupist_id,
+                entity_id,
+                day,
+            )?
+        } else {
+            None
         };
-        for page in pages {
+        let (world, references) = match dated {
+            Some((nodes, moves)) => (nodes, Some(moves)),
+            None => (
+                assets::world(tx, loupist_id)?.ok_or(KnowledgeError::NotFound)?,
+                None,
+            ),
+        };
+        for mut page in pages {
+            if let (Some(refs), Some(binding)) = (&references, &page.entity_id) {
+                page.entity_id =
+                    Some(refs.asset(&page.asset_id, page.created_at_ms, binding.clone())?);
+            }
             let asset = catalog
                 .iter()
                 .find(|asset| asset.asset_id == page.asset_id)
@@ -485,15 +505,55 @@ pub async fn asset_price_series(
             saved_read::load(tx, loupist, asset)
         })?
     };
-    if let Some((stored, call)) = stored
-        .as_ref()
-        .and_then(|stored| stored.read.history.as_ref().map(|call| (stored, call)))
-    {
-        if let Ok((payload, _, _, _)) = replay(&state, loupist, call, Some(900)).await {
-            if let Ok(points) = saved_read::history(&payload, &call.fields) {
+    if let Some(stored) = stored {
+        let row = state
+            .store
+            .asset_by_id(loupist, asset)
+            .map_err(map_context_error)?;
+        let fallback = row
+            .as_ref()
+            .filter(|row| {
+                row.followed_at_ms.is_some()
+                    && stored.price.as_ref().is_some_and(|p| p.currency.is_some())
+            })
+            .and_then(listed::fallback_history_call);
+        if let Some(call) = stored.read.history.as_ref().or(fallback.as_ref()) {
+            let (payload, _, _, _) =
+                replay(&state, loupist, call, Some(900))
+                    .await
+                    .map_err(|error| {
+                        CommandError::new(
+                            if error == PriceReadState::NeedsConnection {
+                                "connection_unavailable"
+                            } else {
+                                "market_data_unavailable"
+                            },
+                            "Could not refresh the saved price history.",
+                        )
+                    })?;
+            let comparable = stored.read.history.is_some()
+                || payload["currency"]
+                    .as_str()
+                    .zip(stored.price.as_ref().and_then(|p| p.currency.as_deref()))
+                    .is_some_and(|(a, b)| a.eq_ignore_ascii_case(b));
+            if comparable {
+                let market = row
+                    .as_ref()
+                    .and_then(|r| r.reference.as_ref())
+                    .and_then(|r| r.fields.exchange.as_deref());
+                let points =
+                    saved_read::history(&payload, &call.fields, market).map_err(map_assets)?;
                 with_assets(&state, loupist, true, |tx| {
-                    saved_read::settle_history(tx, loupist, asset, stored, &points)
+                    saved_read::settle_history(tx, loupist, asset, &stored, &points, market)
                 })?;
+                if let Some(row) = &row {
+                    listed::apply_registered_name(
+                        &state,
+                        loupist,
+                        row,
+                        listed::registered_name(row, call, &payload).as_deref(),
+                    )?;
+                }
             }
         }
     }
@@ -540,17 +600,24 @@ pub(crate) async fn replay_current(
     else {
         return Ok(());
     };
-    let listing = state
+    let row = state
         .store
         .asset_by_id(loupist, asset)
-        .map_err(map_context_error)?
-        .and_then(|row| row.reference)
-        .map(|reference| reference.fields);
+        .map_err(map_context_error)?;
+    let listing = row
+        .as_ref()
+        .and_then(|row| row.reference.as_ref())
+        .map(|r| &r.fields);
+    let market = listing.and_then(|r| r.exchange.as_deref());
     let result = replay(state, loupist, &stored.read.current, max_age).await;
+    let name = result
+        .as_ref()
+        .ok()
+        .and_then(|result| listed::registered_name(row.as_ref()?, &stored.read.current, &result.0));
     let points = result.as_ref().ok().and_then(|(payload, _, _, _)| {
         let history = stored.read.history.as_ref()?;
         (history == &stored.read.current)
-            .then(|| saved_read::history(payload, &history.fields).ok())
+            .then(|| saved_read::history(payload, &history.fields, market).ok())
             .flatten()
     });
     let result = result.and_then(|result| {
@@ -558,18 +625,21 @@ pub(crate) async fn replay_current(
             result,
             &stored.read.current,
             stored.read.quoted_currency.as_deref(),
-            listing.as_ref(),
+            listing,
         )
         .map_err(|_| PriceReadState::Failed)
     });
     if with_assets(state, loupist, true, |tx| {
-        let changed = saved_read::settle(tx, loupist, asset, &stored, result)?;
+        let changed = saved_read::settle(tx, loupist, asset, &stored, result, market)?;
         if let Some(points) = points {
-            saved_read::settle_history(tx, loupist, asset, &stored, &points)?;
+            saved_read::settle_history(tx, loupist, asset, &stored, &points, market)?;
         }
         Ok(changed)
     })? {
         changed();
+    }
+    if let Some(row) = &row {
+        listed::apply_registered_name(state, loupist, row, name.as_deref())?;
     }
     Ok(())
 }
@@ -719,9 +789,21 @@ pub fn asset_page_seen(
     request: AssetIdRequest,
 ) -> Result<(), CommandError> {
     admit(&state, &request.loupist_id)?;
-    with_assets(&state, &request.loupist_id, true, |tx| {
-        assets::mark_seen(tx, &request.loupist_id, &request.asset_id, now_ms()).map(|_| ())
-    })
+    mark_page_seen(&state, &request.loupist_id, &request.asset_id)
+}
+
+pub(super) fn mark_page_seen(
+    state: &AppState,
+    owner: &str,
+    asset: &str,
+) -> Result<(), CommandError> {
+    let seen = with_assets(state, owner, true, |tx| {
+        assets::mark_seen(tx, owner, asset, now_ms())
+    })?;
+    if seen > 0 {
+        crate::briefings::desktop::changed(owner);
+    }
+    Ok(())
 }
 
 /// What a turn's asset work did when the reply committed.
@@ -780,9 +862,11 @@ pub(crate) fn commit_turn(
         } else {
             // The user may have undone or written something since the tool call;
             // an update that no longer fits is not forced.
-            assets::check_update(tx, loupist_id, update)
-                .err()
-                .map(|error| error.code())
+            match assets::check_update(tx, loupist_id, update) {
+                Ok(_) => None,
+                Err(error @ KnowledgeError::AssetField { .. }) => Some(error.code()),
+                Err(error) => return Err(error),
+            }
         };
         if let Some(reason) = refused {
             let name = assets::get_page(tx, loupist_id, &update.asset_id)?

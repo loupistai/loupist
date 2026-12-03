@@ -1,3 +1,4 @@
+import { useState } from "react";
 import { ChevronsUpDownIcon, PlusIcon, Settings2Icon } from "lucide-react";
 import i18n, { useTranslation } from "@/i18n";
 import { formatNumber } from "@/i18n/format";
@@ -5,6 +6,7 @@ import {
   DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuRadioGroup,
   DropdownMenuRadioItem, DropdownMenuSeparator, DropdownMenuTrigger,
 } from "../ui/dropdown-menu";
+import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "../ui/tooltip";
 import { loupistIdentity, loupistOptionLabel } from "../../lib/loupistFolder";
 import type { LoupistSummary } from "../../types";
 import { LoupistAvatar } from "./LoupistAvatar";
@@ -25,26 +27,42 @@ export function LoupistSwitcher({ loupist, loupists, runningLoupists, unreadCoun
   onSettings: () => void;
 }) {
   useTranslation();
+  const [menuOpen, setMenuOpen] = useState(false);
+  const [tooltipOpen, setTooltipOpen] = useState(false);
   const { label, distinction } = loupistIdentity(loupist, loupists);
   const focus = distinction || loupist.philosophy.trim();
-  // Unread briefings for the current Loupist show on its Schedule row; the switcher marks the others.
+  // Unread scheduled results for the current Loupist show on its Schedule row; the switcher marks the others.
   const otherUnread = loupists.some(item => item.id !== loupist.id && (unreadCounts[item.id] ?? 0) > 0);
+  const tooltipSide = iconOnly ? "right" : "bottom";
   return <nav className="loupist-header-selector" data-testid="loupist-header-selector" aria-label={i18n.t("app:shell.loupists")}>
-    <DropdownMenu>
-      <DropdownMenuTrigger asChild>
-        <button type="button" className="loupist-header-identity" data-testid="loupist-header-identity" data-loupist-id={loupist.id} data-active={active || undefined}
-          title={i18n.t("app:shell.switchLoupist")} aria-label={iconOnly || distinction ? label : undefined}>
-          <span className="loupist-header-avatar">
-            <LoupistAvatar loupist={loupist} size={32} busy={runningLoupists.has(loupist.id)} />
-            {otherUnread ? <span className="loupist-switcher-unread" aria-hidden="true" /> : null}
-          </span>
-          {iconOnly ? null : <>
-            <span className="loupist-identity-text"><strong>{loupist.name}</strong>{focus ? <small>{focus}</small> : null}</span>
-            <ChevronsUpDownIcon className="loupist-switcher-icon" aria-hidden="true" />
-          </>}
-        </button>
-      </DropdownMenuTrigger>
-      <DropdownMenuContent className="loupist-switcher-menu" align="start" side={iconOnly ? "right" : "bottom"}>
+    <TooltipProvider delayDuration={300}>
+      <DropdownMenu open={menuOpen} onOpenChange={(next) => { setMenuOpen(next); if (next) setTooltipOpen(false); }}>
+        <Tooltip open={!menuOpen && tooltipOpen} onOpenChange={(next) => setTooltipOpen(menuOpen ? false : next)}>
+          <TooltipTrigger asChild>
+            <DropdownMenuTrigger asChild>
+              <button type="button" className="loupist-header-identity" data-testid="loupist-header-identity" data-loupist-id={loupist.id} data-active={active || undefined}
+                aria-label={iconOnly || distinction ? label : undefined}>
+                <span className="loupist-header-avatar">
+                  <LoupistAvatar loupist={loupist} size={32} busy={runningLoupists.has(loupist.id)} />
+                  {otherUnread ? <span className="loupist-switcher-unread" aria-hidden="true" /> : null}
+                </span>
+                {iconOnly ? null : <>
+                  <span className="loupist-identity-text"><strong>{loupist.name}</strong>{focus ? <small>{focus}</small> : null}</span>
+                  <ChevronsUpDownIcon className="loupist-switcher-icon" aria-hidden="true" />
+                </>}
+              </button>
+            </DropdownMenuTrigger>
+          </TooltipTrigger>
+          <TooltipContent
+            side={tooltipSide}
+            align="start"
+            sideOffset={6}
+            collisionPadding={{ top: 52, right: 8, bottom: 8, left: 8 }}
+          >
+            {i18n.t("app:shell.switchLoupist")}
+          </TooltipContent>
+        </Tooltip>
+        <DropdownMenuContent className="loupist-switcher-menu" align="start" side={tooltipSide}>
         <DropdownMenuLabel>{i18n.t("app:shell.loupists")}</DropdownMenuLabel>
         <DropdownMenuRadioGroup value={loupist.id}>
           {loupists.map(item => {
@@ -68,7 +86,8 @@ export function LoupistSwitcher({ loupist, loupists, runningLoupists, unreadCoun
         <DropdownMenuItem data-header-loupist-settings onSelect={onSettings}><Settings2Icon aria-hidden="true" />{i18n.t("app:shell.loupistSettings")}</DropdownMenuItem>
         <DropdownMenuItem className="loupist-header-new" data-testid="loupist-header-new" onSelect={onCreate}><PlusIcon aria-hidden="true" />{i18n.t("app:shell.newLoupist")}</DropdownMenuItem>
       </DropdownMenuContent>
-    </DropdownMenu>
+      </DropdownMenu>
+    </TooltipProvider>
     {/* Background work stays announced while the switcher is closed. */}
     {loupists.filter(item => runningLoupists.has(item.id)).map(item => <span key={item.id} className="sr-only" role="status" aria-label={i18n.t("app:loupistNavigationGroup.hasActiveSessions", { label: loupistOptionLabel(item, loupists) })} />)}
   </nav>;

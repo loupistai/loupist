@@ -1,7 +1,8 @@
 # Sidebar
 
-The sidebar runs the full height of the window and is the map of the product, in this order: the Loupist (its face, name and focus; the row opens the switcher), Search (⌘K), Needs attention, then one row each for Bot (⌘1), Following (⌘2), World (⌘3), Lens (⌘4) and Schedule (⌘5, with the selected Loupist's unread scheduled results as a count), then Research sessions under their own heading with a plus (New research, ⌘N; its tooltip says new research digs into one question and that scheduled runs live in Schedule and continued runs also appear here), then Settings at the foot. With no research sessions, the list says what new research is for instead of showing a bare heading. Settings replaces the sidebar with its own sections and a Back row; it opens on General, which holds the menu-bar setting, says in one sentence that research stays on this Mac, puts where each kind of data goes behind a disclosure, offers the AI notice again and, on a computer whose holdings were exported, keeps the export date with Show file and Save a copy… ([holdings export](../runtime/storage-authority.md)). The pseudo-locale (en-XA) is offered in Appearance only in development builds and the preview.
+The sidebar runs the full height of the window and is the map of the product, in this order: the Loupist (its face, name and focus; the row opens the switcher), Search (⌘K), then one row each for Bot (⌘1), Following (⌘2), World (⌘3), Lens (⌘4) and Schedule (⌘5, with the selected Loupist's unread scheduled results as a count), then Needs you and Research sessions under their own heading with a plus (New research, ⌘N; its tooltip says new research digs into one question and that scheduled runs live in Schedule and continued runs also appear here), then Settings at the foot. With no research sessions, the list says what new research is for instead of showing a bare heading. Settings replaces the sidebar with its own sections and a Back row; it opens on General, which holds the menu-bar setting, says in one sentence that research stays on this Mac, puts where each kind of data goes behind a disclosure, offers the AI notice again and, on a computer whose holdings were exported, keeps the export date with Show file and Save a copy… ([holdings export](../runtime/storage-authority.md)). The pseudo-locale (en-XA) is offered in Appearance only in development builds and the preview.
 Every row is a destination: the place on screen is a raised row with an accent icon, and choosing it again keeps it open. World and Lens are full pages in the main area (`map` and `lens` in `AppTab`, `src/app/navigation.ts`), each under its own page header; the conversation’s view of World, Evidence and Work stay in its [side panel](workspace-panel.md). Following opens the `following` page (no ⌘ key).
+The Following, World, Lens and Schedule rows show their name and any shortcut in a tooltip. When World or Schedule reports activity, the tooltip shows that status and the button stays in place, so a press already in progress still opens the destination.
 From 940px the sidebar starts expanded; from 700px (the window minimum) to 939px it starts as a 76px icon rail with the face, Search, the places, the plus and Settings on one centerline (`useSidebarOpen` in `AppNavigation.tsx`; each width range keeps its own choice; ⌘B and View › Toggle Sidebar fold and restore it). In the rail each item is only its icon: hover, keyboard focus and press do not reveal another control, and a click anywhere on the item opens it. Research sessions are not listed in the rail. Only previews narrower than 640px make it a drawer. On macOS the window controls (placed at x 12, y 22) sit over the sidebar's first 44px row, an empty drag region; no control sits under them. From 940px the expanded sidebar has no toggle button; while it is a rail or a drawer, and below 940px after the toggle has expanded the rail, the toggle sits at the start of the page header, so the button that expanded the rail folds it back.
 The sidebar's right edge is its resize handle (`SidebarResizeHandle`): an 8px target with a col-resize cursor that shows a 2px accent line on hover, keyboard focus and while dragging. That line is its only focus mark (the app-wide focus ring would box the sidebar's own content), and it starts below the window-control row. Dragging sets the labelled width between 208px (the face row and "Research sessions" with its plus fit in English and Korean) and about a third of the window, at most 420px; CSS holds the same limits as the window changes. Ending a drag left of 140px folds it into the icon rail, and dragging out of the rail restores it. Double-click returns to 248px. A plain click does nothing, so the edge never toggles by accident. It is a focusable vertical separator (`aria-valuemin` 76, the rail; `aria-valuemax` the current limit; `aria-valuenow` the width): the arrow keys step along a 20px grid from 208px that passes through the 248px default, so one press back returns to it (left of 208px folds to the rail, right from the rail restores 208px), Home folds to the rail and End goes to the widest. While dragging only the root's `--loupist-sidebar-width` changes, transitions are off and the page column reflows with it. The width is a per-machine window preference kept in local storage (`loupist.sidebarWidth`) beside the last view and conversation; the default is not stored.
 Each page starts with one 56px header (`AppHeader`) that identifies the current Loupist, conversation or page. On Bot it is the Loupist's face and name (its focus is in the sidebar), and "Working" with the face's ring while it has a run. A research session, Following, World, Lens, Schedule, an asset page and Settings show their title. A World or Lens page entered from a conversation leads its header with "Back to chat" (대화로 돌아가기), which returns to that conversation with its draft and panel as they were; moving between World and Lens keeps it, and a page entered from anywhere else has none. The page below does not repeat it: a Settings section opens with its one-line description (the section name stays an off-screen heading for assistive technology), and Loupist settings heads its page with the Loupist's name. A conversation's header has three actions. **Split top and bottom** and **Split left and right** open chat materials in the selected position. Pressing the active split again closes the panel. **Activity** toggles the [activity sheet](chat-composer.md#activity-sheet). The sheet's In use tab also opens chat materials. The header owns ⌘1–⌘5 and ⌘\, and is a drag region.
@@ -18,7 +19,9 @@ The Loupist at the top of the sidebar opens the switcher (`LoupistSwitcher`): ev
 
 ### Running replies
 
-A research session's row shows a small spinner while a reply runs in it, the open session's
+A Bot reply can add several sessions at once. They appear as separate sessions
+in the owner's list and in All sessions, and opening one leaves its siblings
+available. A research session's row shows a small spinner while a reply runs in it, the open session's
 row included. The renderer knows a run from what it already holds, without polling of its own
 (`AppNavigation.tsx`):
 
@@ -51,15 +54,31 @@ draft", "Running"), since a button's own marks are not read inside it.
 
 ## Needs attention
 
-The sidebar's "Needs attention" group (at most five rows) comes from the Rust
-`attention_list` command: refused tools still waiting for approval (re-checked with the
-connection service), interactive chats with a live `ask_user` request
-(`question`, until the user answers, the wait ends, or its task or session is deleted), crossed
-asset-page lines (`lineCrossed`, until the page
-is opened), unread scheduled results (flagged when a briefing found a conflict),
-and dated Journal checks due within seven days or overdue. Dismissing a due check remembers the journal, the check, and its due date, so a later refresh with a new timestamp does not bring that check back. Dismissing any other row remembers the timestamp that was on screen, so an event that arrived after that snapshot still shows. The renderer
-writes each as one sentence naming the Loupist (and the connection or check claim),
-wrapping to two lines. Each chat row
+**Needs you · N** opens one workspace worklist. The count stays visible on the
+collapsed icon rail. With the sidebar offscreen, the entry moves to the page
+header. Settings and the ⌘K palette open the same list. There is one row per
+waiting identity, with the owner's name and the question or action. Saved-key
+permission belongs to the workspace. Opening a row focuses its exact decision
+or opens the same review directly when the chat card is still arriving.
+
+Rust publishes an attention snapshot with a host epoch and monotone revision.
+A live connection approval carries the request and its options. A refusal from
+an earlier turn leads to the specific connection and tool. Allowing or denying
+that tool clears its pending reviews for the same Loupist. Live questions,
+forwarded questions, task proposals and dated observations keep their own IDs.
+A scope that temporarily cannot be read retains its last known rows and is
+marked unavailable. The sidebar count, worklist, inline controls and turn
+Activity read the same committed snapshot. Returning to the window refreshes
+that snapshot while the live listener stays attached. A provider status change also
+refreshes the snapshot so an open Schedule shows the model that will run and whether
+its account is waiting. A pending decision disables
+other controls for that identity until the host response is reconciled.
+Proposal Undo belongs to the window and visit that declined it. Closing or
+reloading that window ends its visit. Another window's Undo remains available there.
+Opening an asset, changing a connection grant or reading a result updates the
+corresponding entry. A new blocking request is announced without moving focus.
+
+Each chat row
 shows one status at its end, first match: the spinner while a reply runs
 ([running replies](#running-replies)), a grey dot for a run that finished out of sight
 (another chat or page showing, or the window hidden; a visible window behind another app
@@ -78,11 +97,10 @@ Settings › Keyboard list those same destinations.
 `APP_DESTINATIONS` and a page entry. `src/app/useAppSurface.ts` holds the page and the layers over it
 (Loupist settings, an asset page, the Gallery, a pack review) and derives what the
 sidebar, the workspace panel and the stage may show. ⌘K opens the command palette (also from the
-sidebar search and the "n more" row of Needs attention). The narrow navigation
+sidebar search). The narrow navigation
 sheet is not a modal, so ⌘K, the tab keys and the panel shortcut still work
-while that sheet is open, and ⌘B still closes it. The search field keeps its 52px height and the result list scrolls. The dialog and its field are named Search, as the sidebar row is. When nothing matches, a status line under the field says so and suggests another word, a ticker or a session title; opened from "n more" with nothing waiting, it says nothing needs attention. Results are grouped into Needs
-attention, Bot (home threads), Research sessions, Following (opens the asset page), World names, Principles,
-Briefings and Actions, four rows per group. A research session is found by its title, and by its Loupist's name only from two typed characters (one letter is in most names), with title matches first; Following lists an asset by the name its page shows and finds it by either name. Searching for `map` or `지도` finds the Open World action. Actions include New Journal entry, which opens World's Library on its Journal tab with the new-entry form open. World names, Principles and Briefings come from every available Loupist, at most eight (the active one first, then sidebar order), each read through its own `knowledge_map`, `principle_list` and `inbox_list` when the palette opens; a Loupist that has not answered within 2 s is left out of that opening. In each group the active Loupist's rows come first and every row names its Loupist; opening another Loupist's result selects that Loupist first.
+while that sheet is open, and ⌘B still closes it. The search field keeps its 52px height and the result list scrolls. The dialog and its field are named Search, as the sidebar row is. When nothing matches, a status line under the field says so and suggests another word, a ticker or a session title. Results are grouped into Bot (home threads), Research sessions, Following (opens the asset page), World names, Principles,
+Scheduled results and Actions, four rows per group. A research session is found by its title, and by its Loupist's name only from two typed characters (one letter is in most names), with title matches first; Following lists an asset by the name its page shows and finds it by either name. Searching for `map` or `지도` finds the Open World action. Actions include the global Needs you worklist and New Journal entry, which opens World's Library on its Journal tab with the new-entry form open. World names, Principles and successful scheduled results come from every available Loupist, at most eight (the active one first, then sidebar order), each read through its own `knowledge_map`, `principle_list` and `inbox_list` when the palette opens; a Loupist that has not answered within 2 s is left out of that opening. In each group the active Loupist's rows come first and every row names its Loupist; opening another Loupist's result selects that Loupist first.
 "/" focuses the composer when no text field has focus.
 
 ### Native menu and keyboard shortcuts
@@ -97,8 +115,10 @@ the native window and disables AppKit’s automatic full-screen item.
 AppKit also adds AutoFill, Start Dictation… and Emoji & Symbols to the Edit menu,
 titled in the bundle’s development language (English) whatever the interface
 language. The app turns off the last two at launch and, after setting each menu,
-removes the AutoFill item AppKit appends (`keep_own_edit_items` in
-`src-tauri/src/app_menu/macos.rs`), so Edit lists only the table’s items, each once.
+keeps the standard Edit items by their Cocoa actions, so AppKit insertions cannot
+displace the localized commands. Edit stays available even while the main window
+is hidden or a panel has focus. Its Undo, Redo, Cut, Copy, Paste and Select All
+items send native actions to the current first responder.
 File › New Loupist opens the creation dialog. File › Print
 (⌘P) uses the command palette’s chat print action when that action is available.
 Close Window (⌘W) sends the same close request as the red window button,
@@ -146,10 +166,10 @@ cells](../analysis/grids.md#grid-cells)), and a chart (inline card or the panel'
 through "Save as PNG…": the drawn chart at 2× with a footer band (title, date · Loupist,
 AI notice), from the snapshot its engine leaves (`components/charts/chartSnapshot.ts`).
 PDF has no generator: "Print or save as PDF…" (a chat's sidebar menu and the palette,
-the briefing reader) draws a light-theme sheet outside the app (`components/print/`) and
+the scheduled result reader) draws a light-theme sheet outside the app (`components/print/`) and
 calls `window.print()`; print media shows only that sheet, so the system print dialog
 offers Save as PDF. A chat prints the transcript of its Markdown export with the AI
-notice after the footnotes; a briefing prints the reader as drawn, without its controls.
+notice after the footnotes; a scheduled result prints the reader as drawn, without its controls.
 On macOS Tauri routes `window.print()` to `plugin:webview|print`, which the main
 capability allows (`core:webview:allow-print`). One reduced-motion
 guard in the tokens stops CSS animation and transition; a status spinner stays on screen as a

@@ -30,7 +30,7 @@ fn exhausted(
             for _ in 0..settings.max_llm_calls {
                 reserve_model_call(write.tx, &first.job_id, &attempt)?;
             }
-            pause_exhausted_attempt(write.tx, &first.job_id, &attempt, at_ms + 1)
+            pause_exhausted_attempt(write.tx, &first.job_id, &attempt, false, at_ms + 1)
         })
         .unwrap();
     let jobs = store
@@ -220,7 +220,7 @@ fn continue_all_gives_each_stopped_source_one_fresh_allowance_and_skips_what_try
             for _ in 0..8 {
                 reserve_model_call(write.tx, &b.jobs[0], &attempt)?;
             }
-            pause_exhausted_attempt(write.tx, &b.jobs[0], &attempt, T + 101)
+            pause_exhausted_attempt(write.tx, &b.jobs[0], &attempt, false, T + 101)
         })
         .unwrap();
     let statuses: Vec<String> = [&a, &b, &c, &d]

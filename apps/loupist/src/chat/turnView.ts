@@ -479,14 +479,15 @@ export function deriveTurnView(input: TurnInput): TurnView {
   };
   const questions = progress?.questions ?? [];
   const approvals = (progress?.approvals ?? []).filter(approval => input.customConnections || approval.state !== "waiting");
-  const placed = new Set<string>();
+  const placedQuestions = new Set<string>();
+  const placedApprovals = new Set<string>();
   const placeAsks = (itemId: string) => {
-    for (const question of questions) if (question.itemId === itemId && !placed.has(question.requestId)) {
-      placed.add(question.requestId);
+    for (const question of questions) if (question.itemId === itemId && !placedQuestions.has(question.requestId)) {
+      placedQuestions.add(question.requestId);
       segments.push({ kind: "question", key: `question:${question.requestId}`, question });
     }
-    for (const approval of approvals) if (approval.itemId === itemId && !placed.has(approval.requestId)) {
-      placed.add(approval.requestId);
+    for (const approval of approvals) if (approval.itemId === itemId && !placedApprovals.has(approval.requestId)) {
+      placedApprovals.add(approval.requestId);
       segments.push({ kind: "approval", key: `approval:${approval.requestId}`, approval });
     }
   };
@@ -522,8 +523,8 @@ export function deriveTurnView(input: TurnInput): TurnView {
     placedLedger.memoryReads = memoryReads;
   }
   // A question or approval no step names is appended where it was asked: the end of the turn so far.
-  for (const question of questions) if (!placed.has(question.requestId)) segments.push({ kind: "question", key: `question:${question.requestId}`, question });
-  for (const approval of approvals) if (!placed.has(approval.requestId)) segments.push({ kind: "approval", key: `approval:${approval.requestId}`, approval });
+  for (const question of questions) if (!placedQuestions.has(question.requestId)) segments.push({ kind: "question", key: `question:${question.requestId}`, question });
+  for (const approval of approvals) if (!placedApprovals.has(approval.requestId)) segments.push({ kind: "approval", key: `approval:${approval.requestId}`, approval });
   if (!liveDraft && content) {
     pushProse({ kind: "prose", key: answerKey ?? "answer", text: content, tone: "answer", streaming, checks: message.number_checks });
   }

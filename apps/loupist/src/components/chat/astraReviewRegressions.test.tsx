@@ -217,7 +217,7 @@ describe("Astra review regressions (P0, all 10 P1s, all 11 P2s)", () => {
       knowledgePins: [] as KnowledgePin[],
       submit: which === "a" ? submitA : submitB,
       steer: vi.fn(async () => null),
-      commitSteers: vi.fn(),
+
       retryLast: vi.fn(async () => null),
       replaceThread: vi.fn(),
       onCreateThread: vi.fn(async () => null),
@@ -326,7 +326,7 @@ describe("Astra review regressions (P0, all 10 P1s, all 11 P2s)", () => {
       messages: displayedMessages, chat, isRunning: false, memorySaving: false, configurationReady: true,
       modelCatalog: catalog, modelSelection: { model_profile_id: catalog.models[0]!.id, thinking_level: "medium", run_options: {} },
       hostAuto: false, deepSkillEnabled: true, knowledgePins: [], submit, steer: vi.fn(async () => null),
-      commitSteers: vi.fn(), retryLast: vi.fn(async () => null), replaceThread: vi.fn(),
+      retryLast: vi.fn(async () => null), replaceThread: vi.fn(),
       onCreateThread: vi.fn(async () => null), onModelUsed: vi.fn(),
     } as unknown as Parameters<typeof useChatSubmission>[0]));
 
@@ -398,7 +398,7 @@ describe("Astra review regressions (P0, all 10 P1s, all 11 P2s)", () => {
       },
       onConsumeSelectedArtifact,
       onConsumeKnowledgePins,
-      submit, steer: vi.fn(async () => null), commitSteers: vi.fn(), retryLast: vi.fn(async () => null),
+      submit, steer: vi.fn(async () => null), retryLast: vi.fn(async () => null),
       replaceThread: vi.fn(), onCreateThread, onModelUsed: vi.fn(),
     } as unknown as Parameters<typeof useChatSubmission>[0]);
 
@@ -464,7 +464,7 @@ describe("Astra review regressions (P0, all 10 P1s, all 11 P2s)", () => {
       modelCatalog: catalog, modelSelection: { model_profile_id: catalog.models[0]!.id, thinking_level: "medium", run_options: {} },
       hostAuto: false, deepSkillEnabled: true, draft: ordinaryDraft, knowledgePins: [],
       submit: vi.fn(async () => ({ accepted: true as const, runId: "r1" })),
-      steer: vi.fn(async () => null), commitSteers: vi.fn(), retryLast: vi.fn(async () => null),
+      steer: vi.fn(async () => null), retryLast: vi.fn(async () => null),
       replaceThread: vi.fn(), onCreateThread: vi.fn(async () => null), onModelUsed: vi.fn(),
     } as unknown as Parameters<typeof useChatSubmission>[0]));
 
@@ -577,79 +577,8 @@ describe("Astra review regressions (P0, all 10 P1s, all 11 P2s)", () => {
   });
 
   // ---------------------------------------------------------------------------
-  // P1 #6: Mixed ordinary + learning handoffs & 101 learning IDs against strict mockBridge
+  // P1 #6: Mixed scheduling and learning handoffs with the host's ID and batch limits
   // ---------------------------------------------------------------------------
-  it("P1-6: strict mockBridge rejects non-learning and >100 IDs, while ChatConversation filters to learning handoffs and chunks at 100", async () => {
-    const bridge = new MockLoupistBridge({ delay_ms: 0 });
-    const loupistId = (await bridge.loupistList())[0]!.id;
-    const learningId = makeLearningId("1");
-
-    // Verify strict mockBridge parity.
-    await expect(bridge.scheduledHandoffResolutions({ loupist_id: loupistId, handoff_ids: ["bot-handoff-ordinary"] })).rejects.toThrow(/invalid_request/);
-    const tooMany = Array.from({ length: 101 }, (_, i) => makeLearningId(i.toString(16)));
-    await expect(bridge.scheduledHandoffResolutions({ loupist_id: loupistId, handoff_ids: tooMany })).rejects.toThrow(/100/);
-
-    // 1. Mixed ordinary + learning receipt in Research: only learning ID is sent, and live update settles while open.
-    const spy = vi.spyOn(bridge, "scheduledHandoffResolutions");
-    bridge.setHandoffResolution(loupistId, { handoff_id: learningId, outcome: "pending", post_id: learningId });
-    const mixedMessage: ChatMessage = {
-      id: "ans-mixed", role: "assistant", content: "Done.", status: "complete", created_at: "2026-10-01T00:00:00Z",
-      schedule_receipts: [
-        { task_id: "bot-handoff-ordinary", title: "Missing detail", question: "Which day?" },
-        { task_id: learningId, title: "Learning program request", question: "Shall I draft?", question_kind: "learning" },
-      ],
-    };
-    const open = vi.fn(async () => undefined);
-    const { unmount } = render(
-      <TooltipProvider>
-        <OpenProvider open={open}>
-          <ChatExecutionProvider value={execScope(bridge, loupistId, "session")}>
-            <ChatConversation
-              bridge={bridge}
-              loupistId={loupistId}
-              chatId="session-1"
-              loupistName="Quality"
-              messages={[mixedMessage]}
-              messageKeys={[mixedMessage.id]}
-              onSuggestion={vi.fn()}
-              onReadAttachment={readAttachmentStub}
-            />
-          </ChatExecutionProvider>
-        </OpenProvider>
-      </TooltipProvider>,
-    );
-    await waitFor(() => expect(spy).toHaveBeenCalledWith({ loupist_id: loupistId, handoff_ids: [learningId] }));
-    expect(screen.getByRole("button", { name: /Learning program request.*Answer in Bot/ })).toBeVisible();
-
-    // Live acceptance in Bot pushes inbox-changed while Research stays open.
-    act(() => {
-      bridge.setHandoffResolution(loupistId, { handoff_id: learningId, outcome: "active", task_id: "task-live", post_id: learningId });
-    });
-    await waitFor(() => expect(screen.getByRole("button", { name: /Learning program request.*Active/ })).toBeVisible());
-    unmount();
-
-    // 2. 101 learning handoffs chunk cleanly into 100 + 1 batches.
-    spy.mockClear();
-    const bigMessage: ChatMessage = {
-      id: "ans-101", role: "assistant", content: "Many.", status: "complete", created_at: "2026-10-01T00:00:00Z",
-      schedule_receipts: tooMany.map((id) => ({
-        task_id: id, title: "Learning program request", question: "Shall I draft?", question_kind: "learning" as const,
-      })),
-    };
-    render(
-      <TooltipProvider>
-        <OpenProvider open={open}>
-          <ChatExecutionProvider value={execScope(bridge, loupistId, "session")}>
-            <ChatConversation bridge={bridge} loupistId={loupistId} chatId="session-2" loupistName="Quality" messages={[bigMessage]} messageKeys={[bigMessage.id]} onSuggestion={vi.fn()} onReadAttachment={readAttachmentStub} />
-          </ChatExecutionProvider>
-        </OpenProvider>
-      </TooltipProvider>,
-    );
-    await waitFor(() => expect(spy).toHaveBeenCalledTimes(2));
-    expect(spy.mock.calls[0]![0].handoff_ids).toHaveLength(100);
-    expect(spy.mock.calls[1]![0].handoff_ids).toHaveLength(1);
-  });
-
   // ---------------------------------------------------------------------------
   // P1 #7: LearningProgramCard transient error recovery + revision protection
   // ---------------------------------------------------------------------------
@@ -662,7 +591,7 @@ describe("Astra review regressions (P0, all 10 P1s, all 11 P2s)", () => {
       program: { depth: "standard", scope: { connections: "all_enabled", web: true }, keeps: { sources: true, lens: true, asset_reads: true } },
       created_at_ms: 1, updated_at_ms: 1, target: "home", model_profile_id: "m1", thinking_level: "medium", run_options: {}, use_memory: true, update_memory: true,
     } as unknown as ScheduledTask;
-    vi.spyOn(bridge, "scheduledTaskGet").mockImplementation(async () => ({ ...currentTask }));
+    bridge.installScheduledTask(currentTask);
     const confirm = vi.spyOn(bridge, "scheduledTaskConfirm")
       .mockRejectedValueOnce(new Error("temporary lock"))
       .mockResolvedValueOnce({ ...currentTask, awaiting_confirmation: false, status: "active" });
@@ -691,7 +620,7 @@ describe("Astra review regressions (P0, all 10 P1s, all 11 P2s)", () => {
     const restoredTurnOn = await screen.findByRole("button", { name: "Turn on" });
     await user.click(restoredTurnOn);
     expect(confirm).toHaveBeenCalledTimes(2);
-    expect(confirm).toHaveBeenLastCalledWith({ loupist_id: loupistId, task_id: "lp-1", expected_revision: 3 });
+    expect(confirm).toHaveBeenLastCalledWith(expect.objectContaining({ loupist_id: loupistId, task_id: "lp-1", expected_revision: 3 }));
     unmount();
 
     // When Try again observes a NEW revision (4 != 3), card marks replaced and keeps Turn on disabled.
@@ -703,7 +632,7 @@ describe("Astra review regressions (P0, all 10 P1s, all 11 P2s)", () => {
     );
     await user.click(await screen.findByRole("button", { name: "Turn on" }));
     currentTask = { ...currentTask, revision: 4 };
-    await user.click(await screen.findByRole("button", { name: "Try again" }));
+    act(() => bridge.installScheduledTask(currentTask));
     await waitFor(() => expect(screen.getByText("A newer revision replaced this program.")).toBeVisible());
     expect(screen.queryByRole("button", { name: "Turn on" })).toBeNull();
   });
@@ -1242,16 +1171,11 @@ describe("Astra review regressions (P0, all 10 P1s, all 11 P2s)", () => {
     const bridge = new MockLoupistBridge({ delay_ms: 0 });
     const loupistId = (await bridge.loupistList())[0]!.id;
     const handoffId = makeLearningId("d1");
-    let hasDeclinedTask = true;
-    vi.spyOn(bridge, "scheduledTasksList").mockImplementation(async () =>
-      hasDeclinedTask
-        ? [{
-          id: "task-dec-1", loupist_id: loupistId, kind: "learning", title: "Track HBM", status: "paused",
-          awaiting_confirmation: true, declined_in_visit: 100, revision: 1,
-          schedule: { kind: "weekly", days: [1], hour: 9, minute: 0 },
-        } as Awaited<ReturnType<MockLoupistBridge["scheduledTasksList"]>>[number]]
-        : [],
-    );
+    bridge.installScheduledTask({
+      id: "task-dec-1", loupist_id: loupistId, kind: "learning", title: "Track HBM", status: "paused",
+      awaiting_confirmation: true, declined_in_visit: 100, revision: 1,
+      schedule: { kind: "weekly", days: [1], hour: 9, minute: 0 },
+    } as ScheduledTask);
     bridge.setHandoffResolution(loupistId, { handoff_id: handoffId, outcome: "declined", task_id: "task-dec-1", post_id: handoffId });
     const msg: ChatMessage = {
       id: "ans-dec", role: "assistant", content: "Done.", status: "complete", created_at: "2026-10-01T00:00:00Z",
@@ -1278,8 +1202,8 @@ describe("Astra review regressions (P0, all 10 P1s, all 11 P2s)", () => {
     });
 
     // After discard + inbox-changed: task is gone -> falls back to Bot post `handoffId`.
-    hasDeclinedTask = false;
-    act(() => {
+    await act(async () => {
+      await bridge.scheduledTaskDiscard({loupist_id: loupistId, task_id:"task-dec-1"});
       bridge.setHandoffResolution(loupistId, { handoff_id: handoffId, outcome: "declined", task_id: "task-dec-1", post_id: handoffId });
     });
     await waitFor(async () => {

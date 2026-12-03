@@ -71,13 +71,14 @@ function localizedAnswers() {
   return messages;
 }
 
-/** The morning briefing as the Loupist posts it into the home Thread. */
+/** A scheduled research result as it appears in the home Thread. */
 export function previewDelivery(): ChatMessage {
-  const summary = localizeInbox(previewInboxItems)[0]!.summary;
+  const run = localizeInbox(previewInboxItems).find(item => item.runId === "preview-custom-1")!;
+  const finished = run.finishedAtMs ?? run.startedAtMs;
   return {
-    id: "preview-delivery", role: "assistant", status: "complete", host_composed: true, created_at: new Date(FIXTURE_TIME - 3_600_000).toISOString(),
-    content: summary.replace(/^[^:]{1,20}:\s*/u, ""),
-    delivery: { run_id: "preview-briefing-1", task_id: "preview-briefing", task_title: "Briefings", task_kind: "briefing", schedule: { kind: "weekly", days: [1, 2, 3, 4, 5], hour: 8, minute: 0, timezone: "Asia/Seoul" }, run_thread_id: "preview-briefings", status: "succeeded", finished_at_ms: FIXTURE_TIME - 3_600_000 },
+    id: "preview-delivery", role: "assistant", status: "complete", host_composed: true, created_at: new Date(finished).toISOString(),
+    content: run.summary,
+    delivery: { run_id: run.runId, task_id: run.taskId, task_title: run.title, task_kind: "custom", schedule: { kind: "weekly", days: [1], hour: 7, minute: 30, timezone: "Asia/Seoul" }, run_thread_id: run.threadId, status: "succeeded", finished_at_ms: finished },
   };
 }
 
@@ -175,28 +176,54 @@ export class PreviewBridge extends MockLoupistBridge {
     for (const edge of map.edges) if (edge.relation === "supplies" && edge.source === "map-entity-00" && edge.target === "map-entity-01") edge.relation = "associated_with";
     return map;
   }
-  private previewInboxHandlers = new Set<(event: import("../types").InboxChangedEvent) => void>();
-  override onInboxChanged(handler: (event: import("../types").InboxChangedEvent) => void) {
-    const off = super.onInboxChanged(handler); this.previewInboxHandlers.add(handler);
-    return () => { off(); this.previewInboxHandlers.delete(handler); };
-  }
   private readonly previewInbox = localizeInbox(previewInboxItems);
-  override async inboxList({ cursor, limit }: InboxRequest): Promise<InboxPage> {
+  override async inboxList(request: InboxRequest): Promise<InboxPage> {
+    if (this.installed) return super.inboxList(request);
+    const { cursor, limit } = request;
     const start = cursor ? this.previewInbox.findIndex(item => item.runId === cursor) + 1 : 0;
     const items = this.previewInbox.slice(start, start + limit).map(item => this.includeBriefingBody && item.kind === "briefing" && item.messageId === "preview-answer" ? { ...item, messageId: "preview-briefing-body" } : item);
     return structuredClone({ items, nextCursor: start + limit < this.previewInbox.length ? items.at(-1)!.runId : null });
   }
-  override async inboxMarkRead({ runIds }: { loupistId: string; runIds: string[] }) {
-    for (const item of this.previewInbox) if (runIds.includes(item.runId)) item.readAtMs ??= Date.now();
-    this.previewInboxHandlers.forEach(handler => handler({ loupistId: "loupist-quality" }));
+  override async inboxMarkRead({ loupistId, runIds }: { loupistId: string; runIds: string[] }) {
+    await this.installScheduleFixtures();
+    await super.inboxMarkRead({ loupistId, runIds });
   }
   override async inboxUnreadCounts() {
+    if (this.installed) return super.inboxUnreadCounts();
     const loupists = await this.loupistList();
     return loupists.map((loupist, index) => ({ loupistId: loupist.id, count: index === 0 ? this.previewInbox.filter(item => item.readAtMs === null).length : this.manyLoupists && index === 2 ? 103 : 0 }));
   }
 
   /** Tasks for the Schedule tab, built from the same runs the inbox lists. */
   scheduleTasks: "preview" | "none" = "preview";
+  private installing?: Promise<void>;
+  private installed = false;
+
+  // A scenario can override its tasks, latest status or run receipts before
+  // opening the app. Commit the finished fixture into the host projection once.
+  private installScheduleFixtures() {
+    return this.installing ??= this.seedSchedules().catch(error => { this.installing = undefined; throw error; });
+  }
+  private async seedSchedules() {
+    const loupist_id = "loupist-quality";
+    if ((await this.loupistList()).some(owner => owner.id === loupist_id)) {
+      const saved = await super.scheduledTasksList({ loupist_id });
+      const rows = new Map(saved.map(row => [row.id, row]));
+      for (const row of await this.scheduledTasksList({ loupist_id })) rows.set(row.id, row);
+      for (const row of rows.values()) {
+        const { latest_run, ...task } = row;
+        const runs = await this.scheduledTaskRuns({ loupist_id, task_id: row.id });
+        const byId = new Map(runs.map(run => [run.run_id, run]));
+        if (latest_run) byId.set(latest_run.run_id, latest_run);
+        this.installScheduledTask(task, [...byId.values()]);
+      }
+    }
+    this.installed = true;
+  }
+  override async attentionList() {
+    await this.installScheduleFixtures();
+    return super.attentionList();
+  }
   private previewRuns(): ScheduledRun[] {
     return this.previewInbox.map(item => ({
       id: item.runId, run_id: item.runId, task_id: item.taskId, loupist_id: "loupist-quality", task_revision: 1, task_title: item.title,
@@ -207,7 +234,7 @@ export class PreviewBridge extends MockLoupistBridge {
     }));
   }
   override async scheduledTasksList({ loupist_id }: { loupist_id: string }): Promise<ScheduledTaskListItem[]> {
-    if (this.scheduleTasks === "none") return super.scheduledTasksList({ loupist_id });
+    if (this.installed || this.scheduleTasks === "none") return super.scheduledTasksList({ loupist_id });
     const runs = this.previewRuns();
     const { default_selection } = await this.modelCatalogGet();
     const weekly = { kind: "weekly" as const, days: [1, 2, 3, 4, 5], hour: 8, minute: 0, timezone: "Asia/Seoul" };
@@ -226,13 +253,12 @@ export class PreviewBridge extends MockLoupistBridge {
       task("preview-task-1", "custom", previewKo() ? "주간 공급 능력 비교" : "Weekly supplier capacity comparison", { kind: "weekly", days: [5], hour: 17, minute: 0, timezone: "Asia/Seoul" }, "paused"),
     ];
   }
-  override async scheduledTaskRuns({ task_id }: { loupist_id: string; task_id: string }) {
+  override async scheduledTaskRuns({ loupist_id, task_id }: { loupist_id: string; task_id: string }) {
+    if (this.installed) return super.scheduledTaskRuns({ loupist_id, task_id });
     return this.previewRuns().filter(run => run.task_id === task_id);
   }
 
   conversation: "empty" | "answer" | "streaming" = "empty";
-  /** The answer accepted guidance while it ran. */
-  guidedAnswer = false;
   manyLoupists = false;
   manyChats = false;
   private stopStream?: () => void;
@@ -248,12 +274,6 @@ export class PreviewBridge extends MockLoupistBridge {
     const workspace = await super.loupistSelect(loupistId);
     const titles = this.manyChats || this.manyLoupists ? ["Q3 margin review", "HBM supply map", "Foundry capacity outlook", "Quarterly cash conversion", "Customer concentration", "Advanced packaging demand", "Capital expenditure plans"] : [this.conversation === "answer" ? "Reading Hanul Precision’s margin decline" : ""];
     const messages = this.conversation === "answer" ? localizedAnswers() : [];
-    if (this.conversation === "answer" && this.guidedAnswer) {
-      // Guidance the reply accepted while it ran: Rust stores it before the answer, marked as a steer.
-      const at = messages.findIndex(message => message.id === "preview-answer");
-      messages.splice(at < 0 ? messages.length : at, 0, { id: "preview-steer", role: "user", status: "complete", steer: true,
-        content: previewKo() ? "새 생산라인만 봐 줘" : "Focus on the new line only", created_at: "2026-10-28T00:00:30Z" });
-    }
     if (this.includeBriefingBody) messages.push(briefingBodyMessage());
     // The first preview conversation is the Loupist's home Thread, where a Loupist opens.
     return { ...workspace, threads: titles.map((title, i) => ({ id: i ? `preview-chat-${i}` : "preview-chat", loupist_id: loupistId, home: i === 0, title, updated_at: `2026-10-${28 - i}T00:00:00Z`, use_memory: true, update_memory: true, messages: structuredClone(i === 0 ? messages : []) })) };

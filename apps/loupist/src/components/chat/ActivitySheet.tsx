@@ -12,7 +12,9 @@ import { ChatExecutionProvider, type ChatExecutionScope } from "./ChatExecutionC
 import { TrailGroups } from "./TrailGroups";
 import { LearnedCard } from "./LearnedCard";
 
-import { humanizeToolName } from "../connections/custom/toolTitle";
+import { belongsToTurn } from "./attentionRecord";
+import { attentionKey, isAttentionUnavailable, useAttentionState } from "../../app/useAttention";
+import type { AttentionItem } from "../../contracts/attention";
 import { activityMessages, activityTurn, type ActivityTurn, type RailData, type RailFile, type RailUsing } from "../../chat/chatRail";
 import { answerSourceRow, type AnswerSource } from "../../chat/answerSources";
 import { evidenceProvenance, evidenceTitle } from "../../chat/evidence";
@@ -120,6 +122,7 @@ type Props = {
   rail: RailData;
   bridge: LoupistBridge;
   execution: ChatExecutionScope | null;
+  onOpenAttention?: (item: AttentionItem) => void;
   onOpenUsing: (item: RailUsing) => void;
   onOpenFile: (path: string) => void;
   /** Opens the chat's materials on the map, with these names selected; absent without a chat map. */
@@ -158,7 +161,7 @@ function failedReplyStatus(message: ChatMessage) {
   return message.failure_kind === "rate_limited" ? `${failedAt} · ${t("chatMessageCard.rate_limited")}` : failedAt;
 }
 
-function OpenSheet({ sheet, loupist, messages, threads, running, rail, bridge, execution, onOpenUsing, onOpenFile, onShowOnMap, onWorldChanged }: Props) {
+function OpenSheet({ sheet, loupist, messages, threads, running, rail, bridge, execution, onOpenAttention, onOpenUsing, onOpenFile, onShowOnMap, onWorldChanged }: Props) {
   useTranslation("chat");
   const root = useRef<HTMLElement>(null);
   const body = useRef<HTMLDivElement>(null);
@@ -172,6 +175,21 @@ function OpenSheet({ sheet, loupist, messages, threads, running, rail, bridge, e
     item.toolName === "run_python" && item.resultIds?.some(id => id === sheet.pythonEvidenceId));
   const selected = pythonReply ?? (sheet.messageId ? replies.find((message) => message.id === sheet.messageId) : undefined) ?? replies.at(-1);
   const { close, opener, placement, request, section } = sheet;
+  const { items: attention, snapshot, submitting, error } = useAttentionState(bridge);
+  const origin = selected && messages.slice(0, messages.indexOf(selected)).reverse().find(message => message.role === "user")?.id;
+  const activePrompt = running && !sheet.messageId ? [...messages].reverse().find(message => message.role === "user") : undefined;
+  const needs = attention.filter(item => item.loupistId === loupist.id && item.chatId === execution?.threadId
+    && (item.kind === "approval" || item.kind === "interactiveApproval" || item.kind === "question")
+    && ((selected && belongsToTurn(item, selected, origin)) || (item.kind !== "approval" && activePrompt && item.messageId === activePrompt.id)));
+  const showNeeds = (item: AttentionItem) => {
+    const identity = attentionKey(item);
+    const target = [...document.querySelectorAll<HTMLElement>("[data-attention-key]")].find(element =>
+      element.dataset.attentionKey === identity && !element.closest("[role=dialog], [hidden], [inert], [aria-hidden=true]"));
+    close();
+    if (!target) { onOpenAttention?.(item); return; }
+    target.scrollIntoView?.({ block: "center" });
+    target.focus({ preventScroll: true });
+  };
 
   const comparison = selected?.id === sheet.messageId && sheet.figureIndex !== undefined
     ? selected.number_checks?.find(check => check.link_index === sheet.figureIndex) : undefined;
@@ -223,7 +241,10 @@ function OpenSheet({ sheet, loupist, messages, threads, running, rail, bridge, e
 
   const latest = replies.at(-1);
   // The header speaks for the reply; the Map's own processing shows in the Learned tab, never as "still working".
-  const status = running ? t(latest?.memorySaving ? "memorySaving.label" : "activitySheet.status.working")
+  const waiting = running && attention.some(item => item.loupistId === loupist.id && item.chatId === execution?.threadId
+    && (item.kind === "question" || item.kind === "interactiveApproval"));
+  const status = waiting ? t("turn.waitingForYou")
+    : running ? t(latest?.memorySaving ? "memorySaving.label" : "activitySheet.status.working")
     : latest?.status === "error" ? failedReplyStatus(latest)
     : latest ? t("activitySheet.status.answeredAt", { time: formatTime(Date.parse(latest.created_at)) })
     : t("activitySheet.status.noAnswer");
@@ -249,7 +270,7 @@ function OpenSheet({ sheet, loupist, messages, threads, running, rail, bridge, e
             event.currentTarget.parentElement?.querySelector<HTMLElement>(`[data-activity-tab=${next}]`)?.focus();
           }}>{t(`activitySheet.tabs.${tab}`)}</button>)}
       </div>
-      <small role="status" className={running ? "activity-sheet-status" : "sr-only"}>{status}</small>
+      <small role="status" aria-live={waiting ? "off" : undefined} className={running ? "activity-sheet-status" : "sr-only"}>{status}</small>
       <Button variant="ghost" size="icon-sm" data-activity-close aria-label={t("activitySheet.close")} title={t("activitySheet.close")} onClick={close}><XIcon aria-hidden="true" /></Button>
     </header>
     <div ref={body} className="activity-sheet-body" role="tabpanel" id={`${tabsId}-panel`} aria-labelledby={`${tabsId}-${sheet.tab}`}>
@@ -260,7 +281,7 @@ function OpenSheet({ sheet, loupist, messages, threads, running, rail, bridge, e
         ? <div className="activity-section" key={request}><ChatActivityDetailView {...execution} detailId={pythonDetail.detailId} /></div> : null}
       {sheet.tab === "activity" ? <ActivityPanel bot={bot} loupistId={loupist.id} key={selected?.id ?? "none"} message={selected} replies={replies} messages={messages} threads={threads} execution={execution} onSelect={sheet.selectMessage} />
         : sheet.tab === "learned" ? <LearnedPanel message={selected} rail={rail} bridge={bridge} loupistId={loupist.id} onShowOnMap={onShowOnMap} onWorldChanged={onWorldChanged} />
-        : <UsingPanel rail={rail} onOpenUsing={onOpenUsing} onOpenFile={onOpenFile} onShowOnMap={onShowOnMap} />}
+        : <UsingPanel rail={rail} needs={needs} blocked={item => Boolean(error) || isAttentionUnavailable(snapshot, item) || submitting.has(attentionKey(item))} onShowNeeds={showNeeds} onOpenUsing={onOpenUsing} onOpenFile={onOpenFile} onShowOnMap={onShowOnMap} />}
     </div>
   </aside></>;
 }
@@ -391,12 +412,16 @@ function ChecksSection({ turn, loupistId, message }: { turn: ActivityTurn; loupi
     <h3><span>{t("activitySheet.checked.title")}</span></h3>
     {count ? <>
       <p className="activity-checks-summary">{t("activitySheet.checked.summary", { count, formattedCount: formatNumber(count) })}</p>
-      <ul className="activity-checks">
-        {turn.checks.map(({ check, evidence }) => <li key={`${check.link_index}:${check.evidence_id}`} data-status={check.status}>
-          <span className="activity-check-figure">{check.text}</span>
-          <span className="activity-check-status">{check.status === "unlinked" ? t("numberChip.unlinked") : t(`activitySheet.checked.status.${check.status}`)}</span>
-          {evidence ? <span className="activity-check-source"><EvidenceLink evidence={evidence} to={savedSourceFigure(loupistId, message, evidence, check)} /></span> : null}
-        </li>)}
+      <ul className="activity-checks" role="list">
+        {turn.checks.map(({ check, evidence }) => {
+          // A number linked to nothing in its reply has no source to name.
+          const source = check.status === "unlinked" ? undefined : evidence;
+          return <li key={`${check.link_index}:${check.evidence_id}`} className="activity-check-row" data-status={check.status} data-has-source={source ? "true" : "false"}>
+            <span className="activity-check-figure">{check.text}</span>
+            <span className="activity-check-status">{check.status === "unlinked" ? t("numberChip.unlinked") : t(`activitySheet.checked.status.${check.status}`)}</span>
+            {source ? <span className="activity-check-source"><EvidenceLink evidence={source} to={savedSourceFigure(loupistId, message, source, check)} /></span> : null}
+          </li>;
+        })}
       </ul>
     </> : <p className="activity-empty">{t("activitySheet.checked.empty")}</p>}
   </section>;
@@ -458,42 +483,20 @@ function LearnedPanel({ message, rail, bridge, loupistId, onShowOnMap, onWorldCh
   </>;
 }
 
-/** Brings the newest request that waits on the user into view in the answer and focuses its card. */
-function showNeeds(data: RailData) {
-  const requests = data.waiting.length || data.questions.length
-    ? [...document.querySelectorAll<HTMLElement>(".approval-card[data-request-id], .question-card[data-request-id]")].filter((card) =>
-      data.waiting.some((approval) => approval.requestId === card.dataset.requestId) || data.questions.some((question) => question.requestId === card.dataset.requestId))
-    : [...document.querySelectorAll<HTMLElement>('.approval-line[data-state="settings"]')];
-  const target = requests.at(-1);
-  if (!target) return;
-  const reduced = typeof window.matchMedia === "function" && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-  target.scrollIntoView?.({ block: "center", behavior: reduced ? "auto" : "smooth" });
-  target.focus({ preventScroll: true });
-}
-
-/** What the waiting row names: the one request, or how many there are. */
-function needsSummary(data: RailData) {
-  const count = data.waiting.length + data.questions.length + data.needs.length;
-  if (count > 1) return t("chatRail.needsYou.requests", { count, formattedCount: formatNumber(count) });
-  if (data.questions[0]) return data.questions[0].question;
-  if (data.waiting[0]) return humanizeToolName(data.waiting[0].toolName);
-  return data.needs[0] ? humanizeToolName(data.needs[0].tool_name) : "";
-}
-
-function UsingPanel({ rail, onOpenUsing, onOpenFile, onShowOnMap }: {
-  rail: RailData; onOpenUsing: (item: RailUsing) => void; onOpenFile: (path: string) => void; onShowOnMap?: (ids?: ReadonlySet<string>) => void;
+function UsingPanel({ rail, needs, blocked, onShowNeeds, onOpenUsing, onOpenFile, onShowOnMap }: {
+  rail: RailData; needs: AttentionItem[]; blocked: (item: AttentionItem) => boolean; onShowNeeds: (item: AttentionItem) => void;
+  onOpenUsing: (item: RailUsing) => void; onOpenFile: (path: string) => void; onShowOnMap?: (ids?: ReadonlySet<string>) => void;
 }) {
   useTranslation("chat");
-  const needs = rail.needs.length + rail.waiting.length + rail.questions.length;
   return <>
-    {needs ? <section className="activity-section" data-activity-section="needs">
+    {needs.length > 0 && <section className="activity-section" data-activity-section="needs">
       <h3><span>{t("activitySheet.using.needs")}</span></h3>
-      <button type="button" className="activity-needs" onClick={() => showNeeds(rail)}>
-        <i aria-hidden="true" />
-        <span className="activity-source-copy"><b>{t(rail.waiting.length + rail.needs.length === 0 ? "chatRail.needsYou.answerTitle" : "chatRail.needsYou.title")}</b><small>{needsSummary(rail)}</small></span>
+      {needs.map(item => <button type="button" className="activity-needs" key={attentionKey(item)}
+        data-activity-request={item.recordId} disabled={blocked(item)} onClick={() => onShowNeeds(item)}>
+        <span className="activity-source-copy"><b>{t(item.kind === "question" ? "chatRail.needsYou.answerTitle" : "chatRail.needsYou.title")}</b><small>{item.question?.question ?? item.title}</small></span>
         <span className="activity-needs-show">{t("chatRail.needsYou.show")}</span>
-      </button>
-    </section> : null}
+      </button>)}
+    </section>}
     <section className="activity-section" data-activity-section="connections">
       <h3><span>{t("activitySheet.using.title")}</span></h3>
       {rail.using.length ? <ul className="activity-sources">

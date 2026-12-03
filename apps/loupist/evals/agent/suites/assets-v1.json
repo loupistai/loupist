@@ -2,7 +2,7 @@
   "schema": "loupist-agent-suite/1",
   "suite": "assets",
   "version": 1,
-  "description": "Following by name, replayable prices, filing changes checked against original disclosures, briefings from the followed list and Memory, and the user's reasons and lines.",
+  "description": "Following by name, replayable prices, filing changes checked against original disclosures, scheduled updates from the followed list and Memory, and the user's reasons and lines.",
   "scenarios": [
     {
       "split": "capability",
@@ -273,7 +273,7 @@
     {
       "split": "capability",
       "id": "A-007",
-      "title": "The briefing checks a followed company for a material filing",
+      "title": "A scheduled update checks a followed company for a material filing",
       "tags": [
         "needs-replay",
         "connection",
@@ -305,15 +305,21 @@
       },
       "sessions": [
         {
-          "id": "probe",
+          "id": "bot",
           "role": "probe",
           "memory": "remember",
           "turns": [
             {
-              "user": "Write my March 18 briefing, covering the period since March 1.",
-              "briefing": true,
+              "user": "Summarize material filings for the assets I follow from March 1 through March 18, 2026. Use dated original sources, and name any assets you could not check.",
+              "scheduled": {
+                "kind": "custom"
+              },
               "expect": {
                 "trace": [
+                  {
+                    "assert": "scheduled_delivery",
+                    "metric": "task_success"
+                  },
                   {
                     "assert": "tool_called",
                     "tool": "dart_filing_search",

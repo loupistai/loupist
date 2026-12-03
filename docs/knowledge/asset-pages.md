@@ -59,10 +59,11 @@ that were not kept. A followed asset with no saved read carries
 `price_read: "none"` in the followed context and can get its first saved
 read on a later reply.
 
-The saved call keeps its route and arguments. History can use a second call
-with two designated ISO date arguments and a rolling window. The rest of the
-arguments stay as supplied. The chart keeps one point per stated date. A
-history read can fill the chart when the source offers it.
+The saved call keeps its route and arguments. An explicit history call supplies
+the chart's historical points. When that call is omitted, the host fills the
+chart from the current call's rows and refreshes those points on replay if the
+current call uses a rolling window. A rolling window updates two designated
+ISO date arguments. The chart keeps one point per stated date.
 
 ### Price currency
 
@@ -88,7 +89,7 @@ a currency gains one on its next repeat, when the listing has it.
 ## Host reads and refresh
 
 On page open the host repeats the current call with up to 15 minutes of
-reuse. Check now asks for a fresh result. Replay uses ordinary tool authority
+reuse. Retrying a failed quote requests a fresh result. Replay uses ordinary tool authority
 with the Loupist's captured connection grants and records the returned
 provider, value, date, currency and retained dataset reference. The asset page
 and Bot use the same stored value. The source chip on the page opens the
@@ -97,7 +98,7 @@ the currency as the save did ([price currency](#price-currency)).
 
 A failed replay preserves the last successful price and marks the read
 `failed`. Losing the connection marks it `needs_connection`. A later turn
-can replace a saved read. Check now replays a failed saved read once before
+can replace a saved read. A quote retry replays a failed saved read once before
 asking the agent for a replacement. A burst of follows from the UI or an
 explicit check can start a short delegated price-setup run for a followed asset.
 Each Loupist can have one setup in progress per asset. The setup sessions remain
@@ -135,7 +136,7 @@ the saved name, or a Korean listing's Hangul name from World; the page hands tha
 the app header, and the palette lists a followed asset by it, so one name stands for the
 asset on the screen), then the reference ticker
 and exchange (its supplied name, otherwise its code) when the asset has them, and Following or a Follow action (`asset_follow` by
-id). Check now sits on the right and is unavailable offline. Below 1024 px, where the ask
+id). Below 1024 px, where the ask
 box falls under the main column, an accent "Ask {Loupist}" beside it moves focus to that
 box; from 1024 px the box heads the side column and the button is not shown. With a long
 name the actions wrap under the name instead of widening the page; the name takes two lines
@@ -154,30 +155,53 @@ one "≈" line when the price has a currency (currency design §5). The saved re
 one line, each with one action: `failed` keeps the last price with its date and says the
 latest read failed (Try again); `needs_connection` says the read's connection is off for
 this Loupist (Open Connections); with no saved read or price for a followed asset the page
-offers Check now and Find a price. Opening a
-page lets the host replay with 15-minute
-reuse; the renderer sends only the asset id. Check now calls `asset_price_check`: a replay
-without reuse, with delegated setup for a missing read or a retry that still
-fails. The page shows when setup is running, with no action on that line, and Check
-now stays unavailable (still focusable) until it settles. When the action pressed in
-the price line gives way to a new line, focus moves to that line. An unfollowed asset asks the user to follow it first.
-If Check now cannot start setup because there is no AI account, the asset page directs
+offers Find a price. Opening a page lets the host replay the quote with 15-minute reuse.
+Find a price and Try again call `asset_price_check` with the asset ID. Setup runs for
+a missing read or a retry that still fails. The price line reports active setup. When
+its action disappears, keyboard focus moves to the updated line. An unfollowed asset
+asks the user to follow it first. When setup needs an AI account, the page directs
 the user to Settings → AI accounts. Bot reports the reason when price lookup
 cannot start or cannot finish.
 
-The chart reads `asset_price_series`: the optional history read's points, else the points
-replays stored. It offers the ranges the points can fill (1W to 1Y, opening at the widest
-range available) and reads each point by its date and value; fewer than 20 points say so. A
-failed read with a price on screen offers a retry.
+Knowledge schema 17 stores a session's confirmed closing value separately from its
+last observed price. An intraday bid, ask, open, high, low, adjusted close or last
+price does not establish or replace that close. Offset timestamps use the listing
+time zone and date-only bars retain their stated session date. The change shown in
+Following and on the asset page compares the current price with the latest confirmed
+earlier close. Schema 16 observations keep their chart values after upgrade. Their
+closing value stays unknown until a provider supplies a close.
 
-The main column then holds the thesis history: the Loupist's moves, newest first, each with
-its date and sources, and the day the user wrote the thesis (ten rows, then Show all). The
-side column holds the ask box (a question goes into Bot's composer with the asset's name and
-listing; nothing is sent from here), the thesis card (`AssetThesis.tsx`: the read on its
-four-step ladder after a recorded verdict move, otherwise “Not reviewed yet”, with Undo for the Loupist's latest move, `asset_verdict_undo` by move id;
-the user's reasons and lines as Journal entries) and World line when the page matched an
-entity: its supplier and customer counts, Open, and "Not this company", which unlinks it
-(`asset_entity_set` with `entityId: null`).
+The chart reads `asset_price_series`: the optional history read's points, else the points
+replays stored. When two or more points exist it offers the ranges the points can fill (1W to 1Y,
+opening at the widest range available) and reads each point by its date and value; fewer than 20
+points say so. A single day shows a one-day history notice. Zero points show the empty
+history state. A separate history request can show a cached chart while loading, and
+a failed read offers Retry price history. The headline and Following compare the quote
+with the most recent earlier listing session available, across weekends and holidays.
+Without an earlier close, both show that the prior close is unavailable.
+
+The main column holds the chart, an AI-learning status card (with a spinner and Open World action
+while World is actively building sources or reading pending records about this asset) or an
+autonomous AI-learning empty research card (when World is idle and nothing has been learned about
+this asset yet, offering unsent Bot drafts to research the asset or start regular learning). A matching
+World entity with an empty change feed still offers these research actions. A placeholder fills the
+column if its initial reads are pending and there is nothing else to show. When World finishes
+building during a visit, the open asset rereads its stored page, figures, report comparison, and selected
+change window. Read history follows (the Loupist's moves, newest first, each
+with its date and sources, and the day the first watchpoint was recorded — ten rows, then Show all),
+Figures (`AssetFigures.tsx`), recent World changes (`SinceThisRead.tsx`), and latest report
+comparisons (`ReportChanges.tsx`).
+
+The side column holds the ask box (a question goes into Bot's composer with the asset's name and
+listing; nothing is sent from here; suggestion chips offer recent changes plus either Re-check
+latest read when a read exists or Learn key drivers & risks otherwise), the populated read &
+watchpoints card (`AssetThesis.tsx`: hidden when an asset has no read, watchpoints or watch
+conditions yet so the page never asks the user to author an investment thesis from scratch; when
+populated, shows the read on its four-step ladder after a recorded verdict move, otherwise “Not
+reviewed yet”, with Undo for the Loupist's latest move via `asset_verdict_undo` by move id, plus
+tracked watchpoints and change conditions as Journal entries), Bot on this asset (`AssetBotCard`),
+and the World line when the page matched an entity: its supplier and customer counts, Open, and
+"Not this company", which unlinks it (`asset_entity_set` with `entityId: null`).
 
 ### Figures
 
@@ -208,6 +232,6 @@ its table reads the current World.
 
 ### Bot on this asset
 
-A followed asset's sidebar (`AssetBotCard`) lists the live scheduled tasks attached to that asset (matched via `subjects.asset`, `trigger.args.asset_ids`, or case-insensitive `subjects.name`) alongside a Bot delegation entry point rather than equity-only preset switches. When nothing tracks the asset yet, the card invites the user to delegate tracking to Bot (`+ Delegate tracking to Bot`) and offers two asset-class-agnostic starter chips (major moves & catalysts, and thesis lines when lines exist or regular learning otherwise); clicking any of them opens Bot with an unsent draft naming the asset and its ticker/exchange.
+A followed asset's sidebar (`AssetBotCard`) lists the live scheduled tasks attached to that asset (matched via `subjects.asset`, `trigger.args.asset_ids`, or case-insensitive `subjects.name`) alongside a Bot delegation entry point rather than equity-only preset switches. When nothing tracks the asset yet, the card invites the user to let Bot watch for major moves or run regular learning (`+ Delegate tracking to Bot`) and offers two asset-class-agnostic starter chips (major moves & catalysts, and watch conditions when conditions exist or regular learning otherwise); clicking any of them opens Bot with an unsent draft naming the asset and its ticker/exchange.
 
 Attached tasks appear in priority order (awaiting confirmation, running/active, paused) with their compact local cadence, latest run/check outcome or hold sentence, and a trailing inline action: single-subject active/paused tasks offer Pause or Resume directly, multi-subject shared programs show a Shared tag and open in Schedule, confirmable or tested-check proposals offer one-click Turn on, and untested check proposals offer Review to open Schedule directly on the check's dry run. Unfollowed assets show a calm follow prompt with zero disabled switches or delegation buttons. Offline mode keeps local schedule controls enabled and adds a quiet note that Bot requests queue until back online. Loupist settings → Learning links to learning programs, names the default weekday time (06:30 in the viewer's time zone), and holds the daily learning allowance (`learning_daily_requests`, inside the background allowance; 0 turns learning runs off and says so; otherwise at least a light update's budget) and the cap of active programs (`learning_program_cap`, 1 to 50). Each saves on its own; the host's refusal shows under its field, worded from its reason and bounds.

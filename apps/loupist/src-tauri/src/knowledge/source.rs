@@ -139,14 +139,17 @@ fn retain_capture(
         None => None,
         Some(material) => {
             let digest = blobs.store(tx, &material.bytes, &material.media_type, request.at_ms)?;
-            let selected =
-                select_bytes(&material.bytes, &material.selector, &material.document_id)?;
-            Some((
-                digest,
-                digest_bytes(&selected),
-                mint_id("rep"),
-                mint_id("spn"),
-            ))
+            let selected_digest = match &material.selector {
+                Selector::ByteRange { start: 0, end } if *end == material.bytes.len() as u64 => {
+                    digest.clone()
+                }
+                selector => digest_bytes(&select_bytes(
+                    &material.bytes,
+                    selector,
+                    &material.document_id,
+                )?),
+            };
+            Some((digest, selected_digest, mint_id("rep"), mint_id("spn")))
         }
     };
     let (material_digest, representation_id, span_id, selected_digest) = match &prepared {
@@ -372,7 +375,7 @@ pub(super) fn list_sources(
         return Ok(Vec::new());
     };
     let revision = super::revision::load_revision(tx, &revision_id)?;
-    let payload: SourceRecordPayload = from_json(&revision.payload_json)?;
+    let payload: SourceRecordPayload = from_json(revision.payload_json()?)?;
     let source = payload.source;
     Ok(vec![SourceSummary {
         capture_count: source.captures.len() as u32,
@@ -484,6 +487,68 @@ pub(super) struct SpanMaterial {
     pub received_at_ms: i64,
 }
 
+/// An admitted job keeps the historical revision ID for attribution. Knowledge
+/// 15 replaces the Source catalog on edits while retaining immutable captures.
+/// Check the current owner's visible catalog again whenever its head changes.
+pub(super) fn require_job_binding(
+    tx: &Transaction<'_>,
+    owner: &str,
+    binding: &super::graph_jobs::StoredSourceBinding,
+    verified_head: Option<&std::sync::OnceLock<String>>,
+) -> KnowledgeResult<()> {
+    let record = require_record(tx, owner, &binding.source_record_id)?;
+    let head = record.head_revision_id.ok_or(KnowledgeError::NotFound)?;
+    if record.kind != RecordKind::Source {
+        return Err(KnowledgeError::NotFound);
+    }
+    if verified_head.and_then(|proof| proof.get()) == Some(&head) {
+        return Ok(());
+    }
+    let stored = super::revision::load_revision(tx, &head)?;
+    let payload: SourceRecordPayload = from_json(stored.payload_json()?)?;
+    let matched = payload.source.source_id == binding.source_id
+        && payload.source.captures.iter().any(|capture| {
+            capture.capture_id == binding.capture_id
+                && capture.representations.iter().any(|representation| {
+                    representation.representation_id == binding.representation_id
+                        && representation
+                            .spans
+                            .iter()
+                            .any(|span| span.span_id == binding.span_id)
+                })
+        });
+    if !matched {
+        return Err(KnowledgeError::NotFound);
+    }
+    if let Some(proof) = verified_head {
+        let _ = proof.set(head);
+    }
+    Ok(())
+}
+
+pub(super) fn load_job_span(
+    read: &super::KnowledgeWrite<'_>,
+    owner: &str,
+    binding: &super::graph_jobs::StoredSourceBinding,
+) -> KnowledgeResult<SpanMaterial> {
+    let record = require_record(read.tx, owner, &binding.source_record_id)?;
+    let head = record.head_revision_id.ok_or(KnowledgeError::NotFound)?;
+    let material = read_closed_revision_span(
+        read.tx,
+        read.blobs,
+        &binding.source_record_id,
+        &head,
+        &binding.span_id,
+    )?;
+    if material.source_id != binding.source_id
+        || material.capture_id != binding.capture_id
+        || material.representation_id != binding.representation_id
+    {
+        return Err(KnowledgeError::NotFound);
+    }
+    Ok(material)
+}
+
 /// Copy one span from the selected Source revision.
 ///
 /// Membership, selector, digest, provider, and publication time come from that
@@ -524,7 +589,7 @@ pub(super) fn read_closed_revision_span(
     if stored.kind != RecordKind::Source {
         return Err(KnowledgeError::Invalid("record is not a Source"));
     }
-    let payload: SourceRecordPayload = from_json(&stored.payload_json)?;
+    let payload: SourceRecordPayload = from_json(stored.payload_json()?)?;
     let mut matched = None;
     let source = &payload.source;
     for capture in &source.captures {
@@ -590,14 +655,28 @@ pub(super) fn read_closed_revision_span(
     if let Some(time) = &publication_time {
         validate_time_point(time)?;
     }
-    let stored_bytes = blobs.read(&representation_digest)?;
-    if digest_bytes(&stored_bytes) != representation_digest {
-        return Err(KnowledgeError::DigestMismatch);
-    }
-    let selected = select_bytes(&stored_bytes, &selector, &document_id)?;
-    if digest_bytes(&selected) != selected_digest {
-        return Err(KnowledgeError::DigestMismatch);
-    }
+    // The writer's prepared full-range bytes were already hashed, synced and
+    // bound to this exact retained name. Other selectors still verify their
+    // selected digest independently.
+    let selected = match blobs.prepared_bytes(&representation_digest)? {
+        Some(bytes)
+            if selected_digest == representation_digest
+                && matches!(selector, Selector::ByteRange { start: 0, end } if end == bytes.len() as u64) =>
+        {
+            bytes.to_vec()
+        }
+        _ => {
+            let bytes = blobs.read(&representation_digest)?;
+            if digest_bytes(&bytes) != representation_digest {
+                return Err(KnowledgeError::DigestMismatch);
+            }
+            let selected = select_bytes(&bytes, &selector, &document_id)?;
+            if digest_bytes(&selected) != selected_digest {
+                return Err(KnowledgeError::DigestMismatch);
+            }
+            selected
+        }
+    };
     Ok(SpanMaterial {
         source_id,
         title,
@@ -813,7 +892,7 @@ fn representation_visible(
     if revision.kind != super::model::RecordKind::Source {
         return Ok(false);
     }
-    let payload: SourceRecordPayload = from_json(&revision.payload_json)?;
+    let payload: SourceRecordPayload = from_json(revision.payload_json()?)?;
     Ok(payload.source.captures.iter().any(|capture| {
         capture
             .representations
@@ -1025,7 +1104,7 @@ fn ensure_capture_visible(
         return Err(KnowledgeError::NotFound);
     };
     let revision: StoredRevision = super::revision::load_revision(tx, &revision_id)?;
-    let payload: SourceRecordPayload = from_json(&revision.payload_json)?;
+    let payload: SourceRecordPayload = from_json(revision.payload_json()?)?;
     if payload
         .source
         .captures
@@ -1415,8 +1494,11 @@ fn verify_acquisition_identity(
 ) -> KnowledgeResult<SourceRecordPayload> {
     let payload: String = tx
         .query_row(
-            "SELECT payload_json FROM knowledge_record_revisions WHERE record_id = ?1",
-            [&saved.record_id],
+            "SELECT r.payload_json FROM knowledge_records m
+             JOIN knowledge_record_heads h ON h.record_id=m.record_id
+             JOIN knowledge_record_revisions r ON r.record_id=h.record_id AND r.revision_id=h.revision_id
+             WHERE m.kind='source' AND m.record_id=?1 AND m.owner_loupist_id=?2",
+            params![saved.record_id, loupist_id],
             |row| row.get(0),
         )
         .optional()?
@@ -1661,7 +1743,7 @@ fn has_identical_capture(
         return Ok(false);
     };
     let revision = super::revision::load_revision(tx, head)?;
-    let payload: SourceRecordPayload = from_json(&revision.payload_json)?;
+    let payload: SourceRecordPayload = from_json(revision.payload_json()?)?;
     if payload.source.source_class != request.source_class {
         return Ok(false);
     }

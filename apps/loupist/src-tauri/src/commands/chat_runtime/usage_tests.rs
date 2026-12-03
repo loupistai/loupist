@@ -309,7 +309,7 @@ fn chat_surface_follows_the_admitted_work() {
     );
     for (task_kind, surface) in [
         (TaskKind::Custom, UsageSurface::Scheduled),
-        (TaskKind::Briefing, UsageSurface::Briefing),
+        (TaskKind::Briefing, UsageSurface::Scheduled),
     ] {
         let scheduled = crate::domain::ScheduledTurn {
             task_id: "task".into(),

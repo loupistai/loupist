@@ -139,3 +139,11 @@ it.each([
 it("keeps the existing label for a custom read with no recorded connection", () => {
   expect(sourceIdentityLabel(evidenceFixture({ tool_name: "docs_search", provider: undefined, url: undefined }))).toBe("Web");
 });
+
+
+it("identifies retained Federal Register access walls while preserving document titles", () => {
+  const title = "Federal Register :: Request Access";
+  expect(evidenceTitle(evidenceFixture({ title, url: "https://www.federalregister.gov/documents/2026/01/01/test" }))).toBe("Federal Register access request page");
+  expect(evidenceTitle(evidenceFixture({ title: "Please verify", url: "https://unblock.federalregister.gov/" }))).toBe("Federal Register access request page");
+  expect(evidenceTitle(evidenceFixture({ title: "Final rule", url: "https://www.federalregister.gov/documents/2026/01/01/test" }))).toBe("Final rule");
+});

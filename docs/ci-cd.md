@@ -92,20 +92,12 @@ rather than adding a broader long-lived credential to every release job.
 
 ## CI
 
-Pull requests run shared web, Python and Rust contracts on Linux, selected by
-changed paths. They never wait for a macOS runner. Linux WebKitGTK UI validation
-is available on demand for cloud-development changes; it is not repeated on every
-PR and main push. The `main` push run, manual
-`workflow_dispatch` and the release call also run the macOS Rust contracts, native
-interaction and package smoke for the selected scopes. Use a pre-merge macOS
-dispatch for changes with macOS risk or for a diagnostic rehearsal. Run `gh workflow run ci.yml --ref <branch>`; a dispatch runs
-all source and macOS checks. Add `-f linux_native=true` to also exercise Linux
-WebKitGTK interaction and persistence under Xvfb. Every run's first job runs
-`check.sh repository`: guide links, scope regression tests, cloud setup syntax,
-credential boundaries and Node pins, without installing npm, OpenBB or Rust
-dependencies. `scripts/verify.sh --affected` runs the same scope and classifier
-locally ([handoff gate](dev/checks.md#broader-checks)). The Linux Rust checks do not
-need a display.
+Pull requests and pushes to `main` run the affected web and Python contracts on
+Ubuntu. macOS Apple Silicon runs the affected Rust contracts, WKWebView interaction
+and persistence suites, and unsigned DMG smoke. Every run starts on Ubuntu with
+`check.sh repository` to check guide links, scope regressions, cloud setup syntax,
+credential boundaries and Node pins. This job needs no npm, OpenBB or Rust install.
+The [local source gate](dev/checks.md#broader-checks) uses the same path classifier.
 
 | Changed surface | Selected checks beyond the always-on repository checks |
 | --- | --- |
@@ -114,33 +106,33 @@ need a display.
 | Renderer/agent JavaScript unit tests | Web |
 | Rust test modules or the headless harness | Rust |
 | OpenBB tests or Python script tests | Python |
-| Production Rust | Rust, native interaction and packaging |
+| Tauri renderer bridge and generated bridge contracts | Web, Rust and native interaction |
+| Production Rust under `src-tauri/src/` | Web bridge contracts, Rust, native interaction and packaging |
+| Renderer menu and translation files embedded in production Rust | Web, Rust, native interaction and packaging |
+| English onboarding translations read by the Rust preset test | Web, Rust and native interaction |
+| Runtime cache helper | Python, native interaction and packaging |
+| Packaged agent-resource verifier | Python and packaging |
 | OpenBB runtime | Python, Rust, native interaction and packaging |
 | Agent instructions/Skills or Marketplace assets | Web, Rust, native interaction and packaging |
-| App dependencies, toolchain files, workflows, staging scripts, or unknown paths | All |
+| App dependencies, toolchain files, CI/release workflows, staging scripts, or unknown paths | All release scopes |
 
 Mixed changes take the union of their scopes. Shared renderer contract fixtures
 also select Rust, and agent eval fixtures select Web and Rust. Inline Rust tests
 in production files retain native/package checks. PRs use a merge-base diff;
 `main` pushes diff from the last successful `main` push run. Deleted and renamed source paths
 remain in scope. Missing history or classification errors select all checks.
-Native interaction runs on macOS outside pull requests and on Linux only for an
-explicit `workflow_dispatch` with `linux_native=true`. Automatic Linux Rust tests
-remain required: they exercise shared persistence, process ownership and worker
-isolation on the host used by cloud agents. Packaging runs only outside pull requests.
+A newer PR or main push cancels the older run. When a rerun cannot establish a
+prior green ancestor, it checks every release scope.
 
-Rust, uv and Ubuntu package caches are saved only by `main` runs; pull requests restore
-them without uploading branch copies. The signed build shares the package-smoke
-dependency cache. Official package CI has one explicit macOS job. Unselected jobs are skipped. The source gate,
-`Source and product contracts`, accepts a skip only for a scope the classifier
-deselected, a macOS job on a pull request, or the opt-in Linux native job, and
-fails on any other result,
-including `cancelled` and `abandoned`. A newer pull-request or `main` push cancels
-the older run. A `main` run classifies every change since the last successful
-`main` push run, so a cancelled run's changes stay in scope, and a burst of merges
-runs the macOS jobs once. Manual `workflow_dispatch` and a full release validation
-call run all source and macOS checks; only the explicit dispatch option adds Linux GUI validation. When GitHub cannot assign a macOS runner, the job ends cancelled and
-the `main` run fails; rerun it with `gh run rerun <run-id> --failed`.
+`Source and product contracts` waits for the classifier and all jobs. A selected
+job must succeed and a deselected job must be skipped. A failed classifier,
+unexpected skip, failure or cancellation prevents a passing aggregate.
+The manual `ci.yml` dispatch runs all five release scopes. The release workflow
+requests all five through `workflow_call` for the same commit. Linux Rust and
+WebKitGTK diagnostics each require an explicit manual dispatch input.
+
+Rust, uv and Ubuntu package caches can be saved on `main`. The signed build shares
+the package-smoke dependency cache.
 Actions are pinned to commit SHAs. Toolchain pins:
 Node 26.13.0 LTS (root `.nvmrc`), Rust 1.97.1, uv 0.11.2,
 Syft 1.50.0. Node setup in CI and release validation/signature verification reads
@@ -186,13 +178,11 @@ Tauri's GTK/WebKitGTK development libraries; the [Linux development
 procedure](dev/checks.md#linux-cloud-development) uses the same source gate.
 These gates make no paid model calls. See [broader checks](dev/checks.md#broader-checks).
 
-For cloud-native validation, run
-`gh workflow run ci.yml --ref <branch> -f linux_native=true`.
-`Native Linux interaction (WebKitGTK)` then runs `test:native:full` and
-`test:persistence` with no `DISPLAY`, so the GUI lease starts a private Xvfb.
-The [same commands](../apps/loupist/e2e/README.md#run-native-suites-on-linux) remain
-available to Codex, Claude and Cursor cloud agents while implementing UI, bridge
-or storage changes. Linux does not qualify the macOS release surface.
+Run `gh workflow run ci.yml --ref <branch>` for all shared and macOS checks.
+Add `-f linux_rust=true` for the Linux Rust matrix or `-f linux_native=true` for
+WebKitGTK interaction and persistence under Xvfb. Pass both flags to run both Linux
+diagnostics. Developers can also run the [Linux suites locally](../apps/loupist/e2e/README.md#run-native-suites-on-linux)
+when investigating host-specific behavior.
 
 The macOS native job runs the full development-renderer suite and persistence
 suite, then requires `test:native:release`. This core smoke builds the renderer
@@ -211,15 +201,12 @@ or invalid cache rebuilds from pinned sources. Caches contain only staged resour
 never `.venv`, credentials or user data. Signed release jobs do not use this cache:
 they stage afresh with their signing identity after full exact-commit CI.
 
-The Rust test legs on Linux and macOS and `native-e2e-linux` restore the staged
-embedding model from its own cache before staging, keyed on the OS and the hashes
-of `src/knowledge/embed_assets/pin.json`, its `NOTICE`, `stage-embed-assets.py` and
-`check_embed_assets.py`, with no fallback keys. `stage-embed-assets.py --ensure`
-then checks every restored file against the pins and downloads the 265 MB upstream
-model only on a miss or a mismatch. The Linux `tests` leg and macOS `tests-heavy` shard save the key after staging,
-on main pushes only. The heavy shard is the sole macOS writer of the shared Rust
-test and uv caches. The macOS native and package jobs carry the
-model in their runtime cache above, and signed release jobs download it afresh.
+The macOS Rust runtime legs restore the pinned embedding model from an exact cache
+key covering the OS, model pin, notice, stager and verifier. Staging checks every
+restored file and downloads the 265 MB model on a miss or mismatch. On main pushes
+the heavy shard saves the verified model. It also owns the shared Rust test and uv
+cache writes on macOS. The native and package jobs carry the model in their runtime
+cache. Signed release jobs and the optional Linux diagnostics stage from the pins.
 [GitHub cache access rules](https://docs.github.com/en/actions/reference/workflows-and-actions/dependency-caching)
 and the [Rust cache key contract](https://github.com/Swatinem/rust-cache#example-usage)
 explain the trusted-main writes and cache selection. Tests and eval use the same
@@ -241,10 +228,11 @@ no provider or connector credentials; the live release journeys
 acceptance step rather than CI input.
 
 A release tag requires a successful protected `main` push run of `ci.yml` at
-the exact commit. The source aggregate emits `Certify full release coverage v1`
-only when a main push selects every release scope and all required checks pass.
-The release validator verifies the successful step in the unique aggregate job
-of that run attempt. Without that proof, including on a green documentation-only
+the exact commit. The aggregate emits `Certify full release coverage v2` when
+a main push selects and passes Ubuntu web/Python and macOS Rust/native/package.
+The validator accepts one successful certificate in the unique aggregate job of
+that run attempt. Historical v1 certificates prove the same checks plus Linux Rust.
+Without that proof, including on a green documentation-only
 push, it calls the same-commit `ci.yml` with `full: true` before signing. The
 call receives no signing or provider secrets. `run_full_ci=true` forces a new
 full check on dispatch and signing then requires that call to succeed.
@@ -284,11 +272,9 @@ respectively; signed package preflight has a 60 minute limit.
 Official installers and automatic-update manifests include only macOS Apple
 Silicon. Asset and qualification verifiers require this exact platform set.
 
-The only required check is `Source and product contracts`, owned by GitHub Actions,
-with no bypass. Pull requests never report `Native macOS interaction`,
-`Package smoke (aarch64-apple-darwin)`, the macOS Rust lint, test shards and eval jobs,
-`Native Linux interaction (WebKitGTK)`, so no `main` ruleset or legacy branch protection may require them. The
-read-only release audit flags them.
+The only required status check on `main` is the GitHub Actions aggregate
+`Source and product contracts`, with no bypass. The read-only release setup audit
+checks both rulesets and legacy branch protection for additional required contexts.
 
 ### Timing baseline (2026-11-09)
 
@@ -336,9 +322,6 @@ After creating a macOS bundle, run:
 ```sh
 sh apps/loupist/scripts/check-macos-app-bundle.sh "/path/to/Loupist.app"
 ```
-
-`native-e2e-linux` stages that runtime only when the native job is selected.
-`verify-rust` still runs the offline runtime check on Linux when native is skipped.
 
 The script checks Pi/OpenBB, the pinned Python runtime, the embedding inventory
 and its pinned digests, safe links, architecture, launchers and signatures, then runs

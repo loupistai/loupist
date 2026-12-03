@@ -8,17 +8,23 @@ pub(crate) mod deep_research;
 mod finalize;
 mod launch;
 mod model_gone;
+pub(crate) mod pending_save;
 mod pi_dispatch;
 mod pi_launch;
 mod progress;
+mod save_scheduler;
 pub(crate) mod saves;
-mod setup;
+pub(super) mod setup;
 mod stream;
 mod terminal;
 mod watchdog;
 
-pub(super) use controls::*;
+#[cfg(test)]
+pub(super) use controls::deliver_fixture_chat_control;
+pub(crate) use controls::replay_chat_control;
+use controls::{reject_queued_chat_controls, remap_steering_offsets};
 pub(super) use pi_launch::*;
+pub(crate) use saves::publish_message_update;
 pub(super) use terminal::*;
 use watchdog::*;
 
@@ -27,7 +33,7 @@ use progress::{
 };
 
 use std::{
-    collections::{BTreeMap, HashMap},
+    collections::BTreeMap,
     ops::ControlFlow,
     path::{Path, PathBuf},
     pin::Pin,
@@ -65,7 +71,9 @@ use crate::{
     runs::coordinator::{RunKind, RunRegistration, RunTarget},
     runs::log::{ChatStartFailure, ChatStartPhase, UsageSurface},
 };
-use tokio::time::{timeout, Instant};
+#[cfg(test)]
+use tokio::time::timeout;
+use tokio::time::Instant;
 
 use super::{
     attachments::{
@@ -194,7 +202,21 @@ impl ChatEventSink {
                 .iter_mut()
                 .find(|previous| previous.id() == receipt.id())
             {
-                *previous = receipt.clone();
+                let mut merged = receipt.clone();
+                if let (
+                    crate::scheduled_tasks::types::ScheduleReceipt::Task(prev),
+                    crate::scheduled_tasks::types::ScheduleReceipt::Task(next),
+                ) = (&*previous, &mut merged)
+                {
+                    // A read can carry forward the action that produced this revision.
+                    if prev.revision == next.revision
+                        && prev.action != crate::scheduled_tasks::types::ScheduleAction::Viewed
+                        && next.action == crate::scheduled_tasks::types::ScheduleAction::Viewed
+                    {
+                        next.action = prev.action;
+                    }
+                }
+                *previous = merged;
             } else if receipts.len() < crate::scheduled_tasks::types::MAX_TASKS_PER_LOUPIST {
                 receipts.push(receipt.clone());
             }
@@ -659,15 +681,30 @@ pub async fn chat_steer(
 ) -> Result<ChatControlReceiptDto, CommandError> {
     let loupist_id = require_text(&request.loupist_id, "Loupist", 512)?;
     let thread_id = require_text(&request.thread_id, "Chat thread", 512)?;
+    if thread_id == crate::chat::home::home_thread_id(&loupist_id) {
+        return Err(CommandError::invalid(
+            "Send a follow-up message in Bot. Use a Research Session to guide a running reply.",
+        ));
+    }
     let prompt = require_text(&request.prompt, "prompt", MAX_PROMPT_BYTES)?;
+    let run_id = validated_chat_run_id(&request.expected_run_id)?;
+    let client_id = require_text(&request.client_id, "instruction ID", 256)?;
     let accepted = state
-        .submit_chat_control(&loupist_id, &thread_id, prompt.clone())
+        .submit_chat_control(&loupist_id, &thread_id, &run_id, client_id, prompt.clone())
         .await?;
+    chat_control_receipt(accepted, prompt)
+}
+
+fn chat_control_receipt(
+    accepted: AcceptedChatControl,
+    prompt: String,
+) -> Result<ChatControlReceiptDto, CommandError> {
     Ok(ChatControlReceiptDto {
         message_id: accepted.message_id,
         prompt,
         created_at: iso_time(accepted.created_at_ms)?,
         mode: ChatControlModeDto::Steer,
+        steering: accepted.steering,
     })
 }
 
@@ -715,11 +752,13 @@ fn validate_watch_request(request: &ChatWatchRequest) -> Result<(), CommandError
 /// Scheduled claims obtain this while their SQLite transaction is still open,
 /// so a busy target rolls back the occurrence instead of consuming it.
 pub(crate) struct ChatAdmission {
+    memo_on_early_exit: ClearWorldMemoOnEarlyExit,
     run_id: String,
     loupist_id: String,
     thread_id: String,
     registration: RunRegistration,
     controls: ChatControlReceiver,
+    pub(crate) bot_inbox: Option<Arc<crate::chat::bot_inbox::Claim>>,
     pub(crate) untrusted_text: bool,
     /// The scheduled run this turn is; its request is then the task's, not the user's.
     pub(crate) scheduled: Option<crate::domain::ScheduledTurn>,
@@ -735,6 +774,23 @@ pub(crate) struct ChatAdmission {
     pub(crate) handoff: Option<crate::chat::handoff::HandoffAdmission>,
 }
 
+/// Setup and launch can end before the streaming turn owns finalization.
+struct ClearWorldMemoOnEarlyExit(bool);
+
+impl ClearWorldMemoOnEarlyExit {
+    fn launched(mut self) {
+        self.0 = false;
+    }
+}
+
+impl Drop for ClearWorldMemoOnEarlyExit {
+    fn drop(&mut self) {
+        if self.0 {
+            crate::knowledge::world_store::clear_memo();
+        }
+    }
+}
+
 impl ChatAdmission {
     pub(crate) fn cancellation(&self) -> tokio::sync::watch::Receiver<bool> {
         self.registration.cancel.clone()
@@ -746,22 +802,44 @@ impl ChatAdmission {
         loupist_id: &str,
         thread_id: &str,
     ) -> Result<Self, CommandError> {
+        Self::register(state, run_id, loupist_id, thread_id, false)
+    }
+
+    pub(crate) fn new_scheduled(
+        state: &AppState,
+        run_id: &str,
+        loupist_id: &str,
+        thread_id: &str,
+    ) -> Result<Self, CommandError> {
+        Self::register(state, run_id, loupist_id, thread_id, true)
+    }
+
+    fn register(
+        state: &AppState,
+        run_id: &str,
+        loupist_id: &str,
+        thread_id: &str,
+        scheduled: bool,
+    ) -> Result<Self, CommandError> {
         let run_id = validated_chat_run_id(run_id)?;
         require_text(loupist_id, "Loupist", 512)?;
         require_text(thread_id, "Chat thread", 512)?;
         let (control, controls) = chat_control_channel();
-        let registration = state.register_chat_run(
+        let registration = state.register_chat_workload(
             run_id.clone(),
             loupist_id.to_owned(),
             thread_id.to_owned(),
             control,
+            scheduled,
         )?;
         Ok(Self {
+            memo_on_early_exit: ClearWorldMemoOnEarlyExit(true),
             run_id,
             loupist_id: loupist_id.to_owned(),
             thread_id: thread_id.to_owned(),
             registration,
             controls,
+            bot_inbox: None,
             untrusted_text: false,
             scheduled: None,
             #[cfg(feature = "eval-harness")]
@@ -805,12 +883,27 @@ impl ChatStartError {
 /// presentation delivery; admission, persistence and tool authority stay here.
 pub(crate) async fn send_chat(
     request: impl Into<InteractiveChatSendRequest>,
-    on_event: ChatEventSink,
+    mut on_event: ChatEventSink,
     state: &AppState,
     admission: Option<ChatAdmission>,
 ) -> Result<RunStarted, CommandError> {
     let request = request.into();
     let turn = &request.turn;
+    let from_inbox = admission
+        .as_ref()
+        .is_some_and(|admission| admission.bot_inbox.is_some());
+    if turn.thread_id == crate::chat::home::home_thread_id(&turn.loupist_id)
+        && (admission.is_none() || from_inbox)
+    {
+        let publish = on_event.send.clone();
+        let state = state.clone();
+        let owner = turn.loupist_id.clone();
+        let run_id = turn.run_id.clone();
+        on_event.send = Arc::new(move |event| {
+            crate::chat::bot_inbox::terminal(&state, &owner, &run_id, from_inbox, &event);
+            publish(event)
+        });
+    }
     let on_event = on_event.with_provider_outcome({
         let state = state.clone();
         move |model, failure| crate::providers::status::record_chat_outcome(&state, model, failure)
@@ -868,7 +961,6 @@ fn chat_usage_surface(
 ) -> (UsageSurface, Option<String>) {
     if let Some(turn) = scheduled {
         let surface = match turn.task_kind {
-            crate::scheduled_tasks::types::TaskKind::Briefing => UsageSurface::Briefing,
             crate::scheduled_tasks::types::TaskKind::Learning => UsageSurface::Learning,
             _ => UsageSurface::Scheduled,
         };
@@ -1023,6 +1115,9 @@ pub fn chat_retry_last(
 #[tauri::command(rename_all = "snake_case")]
 pub async fn chat_abort(run_id: String, state: State<'_, AppState>) -> Result<(), CommandError> {
     validated_chat_run_id(&run_id)?;
+    if let Some(owner) = state.run_coordinator.active_home_owner(&run_id)? {
+        crate::chat::bot_inbox::pause_for_stop(&state, &owner, &run_id)?;
+    }
     state.cancel_run(&run_id, RunKind::Chat).await
 }
 

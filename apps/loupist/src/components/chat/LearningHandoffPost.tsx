@@ -1,11 +1,15 @@
-import { useEffect, useMemo, useState } from "react";
+import { ResolutionTime } from "./ResolutionTime";
+import { useLayoutEffect, useMemo, useState } from "react";
 import { useTranslation } from "@/i18n";
 import { Message, MessageContent } from "@/components/ai-elements/message";
 import { formatLearningSubjectLabels, learningHandoffSubjectStart, verifiedLearningHandoff } from "../../chat/learningHandoff";
 import { assetTicker } from "../../contracts/assets";
-import type { TaskSubject } from "../../contracts/generated";
+import type { HandoffOutcome, TaskSubject } from "../../contracts/generated";
 import type { ChatMessage, LoupistBridge } from "../../types";
 import { useAssetNames } from "../assets/assetName";
+import { currentVisit, useCurrentVisit } from "../../app/loupistVisit";
+import { useChatExecution } from "./ChatExecutionContext";
+import "@/styles/bot-cards.css";
 
 type Props = {
   message: ChatMessage;
@@ -15,6 +19,8 @@ type Props = {
   bridge?: LoupistBridge;
   /** Pre-resolved display model shared with Copy / Copy as Markdown when rendered from ChatMessageCard. */
   resolved?: ResolvedLearningHandoff;
+  outcome?: HandoffOutcome;
+  settledAt?: number;
 };
 
 type Verified = NonNullable<Awaited<ReturnType<typeof verifiedLearningHandoff>>>;
@@ -36,21 +42,24 @@ export function useResolvedLearningHandoff(
   bridge?: LoupistBridge,
 ): ResolvedLearningHandoff {
   useTranslation("chat");
+  const scope = useChatExecution();
+  const visit = useCurrentVisit(loupistId)?.id;
+  const lookupScope = JSON.stringify([loupistId, scope?.threadId, scope?.active, visit]);
   const typed = enabled ? message.learning_question : undefined;
   const at = enabled && !typed && prompt !== null ? learningHandoffSubjectStart(prompt) : -1;
-  const legacyKey = JSON.stringify([loupistId, message.id, sourceMessageId, prompt]);
+  const legacyKey = JSON.stringify([lookupScope, message.id, sourceMessageId, prompt]);
   const [verified, setVerified] = useState<{ key: string; post: Verified }>();
-  const [assetRows, setAssetRows] = useState<{ owner: string; rows: AssetRows }>();
+  const [assetRows, setAssetRows] = useState<{ scope: string; bridge: LoupistBridge; rows: AssetRows }>();
 
   // Legacy pre-v0.1.11 verification runs only when the typed record is absent.
-  useEffect(() => {
-    if (!enabled || typed || prompt === null || at < 0 || !sourceMessageId) return;
+  useLayoutEffect(() => {
+    if (!enabled || scope?.active === false || typed || prompt === null || at < 0 || !sourceMessageId) return;
     let live = true;
     void verifiedLearningHandoff(prompt, at, message.id, loupistId, sourceMessageId).then((post) => {
-      if (live && post) setVerified({ key: legacyKey, post });
+      if (live && post && currentVisit(loupistId)?.id === visit) setVerified({ key: legacyKey, post });
     }).catch(() => undefined);
     return () => { live = false; };
-  }, [at, enabled, legacyKey, loupistId, message.id, prompt, sourceMessageId, typed]);
+  }, [at, enabled, legacyKey, loupistId, message.id, prompt, scope?.active, sourceMessageId, typed, visit]);
 
   const currentLegacy = enabled && !typed && verified?.key === legacyKey ? verified.post : undefined;
   const subjects: readonly TaskSubject[] = useMemo(
@@ -60,18 +69,18 @@ export function useResolvedLearningHandoff(
   const hasAssets = enabled && subjects.some((subject) => "asset" in subject);
 
   // Resolve asset labels independently of whether the card renders so first paint is never blocked.
-  useEffect(() => {
-    if (!hasAssets || !bridge) return;
+  useLayoutEffect(() => {
+    if (!hasAssets || !bridge || scope?.active === false) return;
     let live = true;
     void bridge.assetsList({ loupistId }).then((rows) => {
-      if (live) setAssetRows({ owner: loupistId, rows });
+      if (live && currentVisit(loupistId)?.id === visit) setAssetRows({ scope: lookupScope, bridge, rows });
     }).catch(() => undefined);
     return () => { live = false; };
-  }, [bridge, hasAssets, loupistId]);
+  }, [bridge, hasAssets, lookupScope, loupistId, scope?.active, visit]);
 
   const rows = useMemo(
-    () => (enabled && assetRows?.owner === loupistId ? assetRows.rows : []),
-    [enabled, assetRows, loupistId],
+    () => (enabled && assetRows?.scope === lookupScope && assetRows.bridge === bridge ? assetRows.rows : []),
+    [enabled, assetRows, bridge, lookupScope],
   );
   const nameOf = useAssetNames(bridge, loupistId, rows.length > 0);
   const assetNames = useMemo(() => new Map(rows.map((row) => [row.assetId, nameOf({
@@ -94,7 +103,25 @@ export function useResolvedLearningHandoff(
   return { request, subjects, subjectLabels, assetNames };
 }
 
-export function LearningHandoffPost({ message, prompt, loupistId, sourceMessageId, bridge, resolved }: Props) {
+export function handoffStatusKey(outcome?: HandoffOutcome) {
+  switch (outcome) {
+    case "proposed": return "learningHandoff.proposed";
+    case "active": return "messageSchedules.active";
+    case "paused": return "messageSchedules.paused";
+    case "completed": return "messageSchedules.completed";
+    case "declined": return "messageSchedules.notTurnedOn";
+    case "deleted": return "messageSchedules.deleted";
+    case "expired": return "messageSchedules.expired";
+  }
+}
+
+export function HandoffStatus({ outcome, at }: { outcome?: HandoffOutcome; at?: number }) {
+  const { t } = useTranslation("chat");
+  const key = handoffStatusKey(outcome);
+  return key ? <><span className="handoff-post-status" data-handoff-outcome={outcome}>{t(key)}</span> <ResolutionTime at={at} /></> : null;
+}
+
+export function LearningHandoffPost({ message, prompt, loupistId, sourceMessageId, bridge, resolved, outcome, settledAt }: Props) {
   const { t } = useTranslation("chat");
   const localResolved = useResolvedLearningHandoff(!resolved, message, prompt, loupistId, sourceMessageId, bridge);
   const model = resolved ?? localResolved;
@@ -104,7 +131,7 @@ export function LearningHandoffPost({ message, prompt, loupistId, sourceMessageI
       <strong>{t("learningHandoff.title")}</strong>
       {model.request ? <p className="message-user-text">{model.request}</p> : null}
       {model.subjectLabels ? <p className="message-user-text">{t("learningHandoff.subjects", { subjects: model.subjectLabels })}</p> : null}
-      <p>{t("learningHandoff.question")}</p>
+      {handoffStatusKey(outcome) ? <div><HandoffStatus outcome={outcome} at={settledAt} /></div> : outcome === "pending" && <p>{t("learningHandoff.question")}</p>}
     </MessageContent>
   </Message>;
 }

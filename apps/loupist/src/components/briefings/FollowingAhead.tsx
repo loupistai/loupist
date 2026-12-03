@@ -1,10 +1,8 @@
 import { useEffect, useState } from "react";
 import { useTranslation } from "@/i18n";
-import { formatDate, formatDay } from "@/i18n/format";
+import { formatDay } from "@/i18n/format";
 import type { AssetRow } from "../../contracts/assets";
 import type { JournalRecord } from "../../contracts/knowledge";
-import type { BriefingCheck } from "../../contracts/generated/briefings";
-import type { InboxItem } from "../../contracts/scheduled";
 import type { LoupistBridge, ScheduledTaskListItem } from "../../types";
 import { useAssetPageOpener } from "../assets/assetOpener";
 import { Button } from "../ui/button";
@@ -12,15 +10,13 @@ import { Spinner } from "../ui/spinner";
 
 const HORIZON_DAYS = 60;
 const DAY_MS = 86_400_000;
-/** Inbox pages read to find the newest briefing; older briefings say nothing about what is ahead now. */
-const BRIEFING_PAGES = 5;
 
 export type AheadEntry = {
   id: string;
   atMs: number;
-  /** Local calendar day, YYYY-MM-DD; empty for an undated check. */
+  /** Local calendar day, YYYY-MM-DD. */
   day: string;
-  bucket: "overdue" | "today" | "tomorrow" | "date" | "undated";
+  bucket: "overdue" | "today" | "tomorrow" | "date";
   kind: "follow-up" | "results" | "check";
   /** A results row: whether the day is announced or only expected. */
   estimated?: boolean;
@@ -30,29 +26,7 @@ export type AheadEntry = {
   assetId?: string;
   taskId?: string;
   untied?: boolean;
-  /** When the newest briefing that listed this check ran. */
-  briefingAtMs?: number;
 };
-
-/** The newest briefing's Ahead section: when it ran and the checks it listed. */
-export type BriefingAhead = { atMs: number; ahead: readonly BriefingCheck[] };
-
-/** The newest inbox item that is a briefing with its sections, or null. */
-export function newestBriefing(items: readonly InboxItem[]): BriefingAhead | null {
-  const item = items.find(entry => entry.kind === "briefing" && entry.briefingContext);
-  return item?.briefingContext ? { atMs: item.finishedAtMs ?? item.startedAtMs, ahead: item.briefingContext.ahead } : null;
-}
-
-async function readNewestBriefing(bridge: LoupistBridge, loupistId: string) {
-  let cursor: string | null = null;
-  for (let page = 0; page < BRIEFING_PAGES; page += 1) {
-    const result = await bridge.inboxList({ loupistId, cursor, limit: 50 });
-    const found = newestBriefing(result.items);
-    if (found || !result.nextCursor) return found;
-    cursor = result.nextCursor;
-  }
-  return null;
-}
 
 const calendarDay = (ms: number) => {
   const date = new Date(ms);
@@ -72,19 +46,12 @@ const storedDay = (value: string) => {
   return Date.UTC(year, month - 1, date);
 };
 
-/**
- * Results follow-ups and dated journal checks for the next 60 days, overdue first, then
- * the newest briefing's Ahead rows (plan 4.7): a check the Journal already lists here is
- * marked as from that briefing, an undated one is added last, and one resolved, archived
- * or deleted since is left out. `assets_list` has no entity id, so a check is tied only by
- * `thesis.assetId`.
- */
+/** Results follow-ups and dated Journal checks within the next 60 days, with overdue checks first. */
 export function aheadEntries(input: {
   now: number;
   tasks: readonly ScheduledTaskListItem[];
   journal: readonly JournalRecord[];
   assets: readonly Pick<AssetRow, "assetId">[];
-  briefing?: BriefingAhead | null;
 }): AheadEntry[] {
   const today = calendarDay(input.now);
   const last = today + (HORIZON_DAYS - 1) * DAY_MS;
@@ -115,24 +82,7 @@ export function aheadEntries(input: {
       detail: "", claim: entry.check?.claim ?? "", assetId, untied: !assetId,
     });
   }
-  const listed = new Map(rows.map(row => [row.id, row]));
-  for (const item of input.briefing?.ahead ?? []) {
-    const entry = input.journal.find(record => record.journalId === item.journalId);
-    if (!entry || entry.outcome || entry.archived) continue;
-    const id = `journal:${item.journalId}`;
-    const shown = listed.get(id);
-    if (shown) { shown.briefingAtMs = input.briefing!.atMs; continue; }
-    const stamp = item.byDate ? storedDay(item.byDate) : null;
-    if (stamp != null && !keep(stamp)) continue;
-    const assetId = entry.thesis?.assetId && followed.has(entry.thesis.assetId) ? entry.thesis.assetId : undefined;
-    const row: AheadEntry = {
-      id, atMs: stamp ?? input.briefing!.atMs, day: stamp == null ? "" : dayKey(stamp), bucket: stamp == null ? "undated" : bucketOf(stamp), kind: "check",
-      detail: "", claim: entry.check?.claim || item.title, assetId, untied: !assetId, briefingAtMs: input.briefing!.atMs,
-    };
-    listed.set(id, row);
-    rows.push(row);
-  }
-  const order = { overdue: 0, today: 1, tomorrow: 2, date: 3, undated: 4 };
+  const order = { overdue: 0, today: 1, tomorrow: 2, date: 3 };
   return rows.sort((left, right) => order[left.bucket] - order[right.bucket] || left.day.localeCompare(right.day) || left.atMs - right.atMs);
 }
 
@@ -162,11 +112,10 @@ export function FollowingAhead({ bridge, loupistId, assets, now, onOpenTask }: {
     void Promise.all([
       bridge.scheduledTasksList({ loupist_id: loupistId }),
       bridge.journalList({ loupistId }),
-      readNewestBriefing(bridge, loupistId),
-    ]).then(([tasks, journal, briefing]) => {
+    ]).then(([tasks, journal]) => {
       if (!live) return;
       window.clearTimeout(timer);
-      setEntries(aheadEntries({ now: clock, tasks, journal, assets, briefing }));
+      setEntries(aheadEntries({ now: clock, tasks, journal, assets }));
     }).catch(() => {
       if (!live) return;
       window.clearTimeout(timer);
@@ -200,7 +149,6 @@ export function FollowingAhead({ bridge, loupistId, assets, now, onOpenTask }: {
             {entry.assetId ? <button type="button" className="following-ahead-asset" onClick={() => openAsset?.({ loupistId, assetId: entry.assetId!, name: assetName(entry.assetId!) })}>{assetName(entry.assetId)}</button>
               : entry.untied ? <span className="following-ahead-untied">{t("following.ahead.untied")}</span> : null}
             {entry.detail ? <span className="following-ahead-detail">{entry.detail}</span> : null}
-            {entry.briefingAtMs != null ? <span className="following-ahead-from">{t("following.ahead.fromBriefing", { date: formatDate(entry.briefingAtMs, { year: undefined, month: "short", day: "numeric" }) })}</span> : null}
             {entry.kind === "follow-up" && entry.taskId ? <Button variant="ghost" size="sm" onClick={() => onOpenTask?.(entry.taskId!)}>{t("following.ahead.open")}</Button> : null}
           </li>)}
         </ul>

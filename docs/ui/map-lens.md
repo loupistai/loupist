@@ -98,8 +98,12 @@ entity type.
 
 Companies and markets with a connection to another name offer a Relationships view beside Facts:
 claims grouped by relation, one row per counterpart ranked by weight, then degree,
-then name, six per group then "+n more", line weight by claim weight and dashed when
-disputed; Lens entries applied to the name (`applies_to`) close Other on one "Lenses applied" line with dotted rules in the method colour; pointing at a counterpart or Lens entry (hover or focus) widens its line on the canvas to 2.5 px (a Lens line stays dotted in the method colour); clicking a counterpart walks there and Back retraces. Clicking a Lens opens its document.
+then name, six per group then "+n more". A short horizontal line beside each name is
+solid for a claim, dashed for a disputed claim and dotted in the method colour for an
+applied Lens. Its thickness reflects claim weight in the supplier and customer groups.
+Applied Lens entries (`applies_to`) close Other on one "Lenses applied" line. Hover or
+keyboard focus widens the matching canvas line to 2.5 px. Clicking a counterpart
+opens its inspector and Back retraces the visit. Clicking a Lens opens its document.
 
 The Library drawer has three tabs: Sources, Journal (your entries) and Notes (the Loupist's research notes). A Journal selection, a Journal change in a chat receipt and the palette's "New Journal entry" open the Journal tab; the palette action also opens its new-entry form (`requestLibrary` in `components/map/libraryState.ts`).
 When the canvas is narrower than 720 px, Library covers it. Closing Library reveals World again.
@@ -113,6 +117,13 @@ In the claim inspector a support whose figure World did not find says "Figure no
 cited passage"; its Open source carries the claim's passage when the host knows it, and the
 reader then shows and marks that passage. A passage that does not fit the saved text, or a
 saved section that does not start at the Source's start, opens the Source as before.
+In a live World, “Mark as wrong” records a dispute on the selected claim.
+“This did not end” is available when the claim has a reference ending and names
+the claim that superseded it. The inspector reads the updated edge, shows
+the date of the user's correction and offers Undo. Selecting an as-of date
+shows the marks in force on that day and hides the editing controls.
+Entity corrections share one release gate. The isolated development journey
+enables personal aliases, joins, separation and undo of an eligible user join.
 The claim inspector offers "Tell Loupist this is wrong" for a claim in any state: it
 puts the claim's proposition, its dates and its Source titles, quoted, into the composer
 of the current research session (a new one when the current Chat is Bot or none), with

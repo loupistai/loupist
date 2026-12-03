@@ -24,9 +24,11 @@ async function requestDocument(user: User, bridge: MockLoupistBridge) {
 }
 
 async function openRevisedDocument(user: User) {
-  const documents = () => screen.getAllByRole("button", { name: "Open document Research note" });
-  await waitFor(() => expect(documents()).toHaveLength(2));
-  await user.click(documents().at(-1)!);
+  // Let the revision stream render its second card before checking both accessible names.
+  await waitFor(() => expect(document.querySelectorAll(".message-output-card").length).toBe(2));
+  const documents = screen.getAllByRole("button", { name: "Open document Research note" });
+  expect(documents).toHaveLength(2);
+  await user.click(documents[1]!);
 }
 
 describe("Loupist · Chat workspace", () => {

@@ -13,7 +13,6 @@ function input(overrides: Partial<ShellNavigationInput> = {}): ShellNavigationIn
     bridge: { onInboxOpen: vi.fn(() => () => {}), loupistList: vi.fn(async () => []) } as unknown as ShellNavigationInput["bridge"],
     guardProfileLeave: (leave) => leave(),
     userSkills: false,
-    customConnections: false,
     loupist: {
       loupists: [{ id: "lou" }],
       selectedLoupist: { id: "lou", availability: { status: "available" } },
@@ -77,11 +76,11 @@ describe("useShellNavigation", () => {
     expect(result.current.pendingLearningLocation).toBeUndefined();
 
     selectLoupist.mockResolvedValue(false);
-    await act(async () => { await result.current.openBriefing("other", "run-2"); });
+    await act(async () => { await result.current.openScheduledResult("other", "run-2"); });
     expect(result.current.tab).toBe("following");
     expect(result.current.inboxFocus).toBeNull();
 
-    await act(async () => { await result.current.openBriefing("lou", "run-3"); });
+    await act(async () => { await result.current.openScheduledResult("lou", "run-3"); });
     expect(result.current.tab).toBe("schedule");
     expect(result.current.inboxFocus).toEqual({ loupistId: "lou", runId: "run-3" });
     expect(selectLoupist).toHaveBeenCalledTimes(2);
@@ -107,12 +106,12 @@ describe("useShellNavigation", () => {
     await act(async () => { resolveSelect(false); await pending; });
     expect(result.current.tab).toBe("following");
 
-    const question = { kind: "question" as const, loupistId: "other", loupistName: "Other", chatId: "chat-1", title: "Ask", atMs: 1 };
+    const question = { kind: "question" as const, scope: { loupist: "other" }, loupistId: "other", loupistName: "Other", chatId: "chat-1", recordId: "other-question", title: "Ask", atMs: 1 };
     act(() => { pending = result.current.openAttention(question); });
     await act(async () => { resolveSelect(false); await pending; });
     expect(result.current.tab).toBe("following");
 
-    const proposal = { kind: "proposal" as const, loupistId: "other", loupistName: "Other", recordId: "task-1", title: "Proposal", atMs: 2 };
+    const proposal = { kind: "proposal" as const, scope: { loupist: "other" }, loupistId: "other", loupistName: "Other", recordId: "task-1", title: "Proposal", atMs: 2 };
     act(() => { pending = result.current.openAttention(proposal); });
     await act(async () => { resolveSelect(false); await pending; });
     expect(result.current.tab).toBe("following");
@@ -132,7 +131,7 @@ describe("useShellNavigation", () => {
     props.loupist = { ...props.loupist, selectLoupist } as unknown as LoupistDirectory;
     const { result } = renderHook(() => useShellNavigation(props));
 
-    const price = { kind: "lineCrossed" as const, loupistId: "other", loupistName: "Other", recordId: "asset-1", title: "Price", atMs: 1 };
+    const price = { kind: "lineCrossed" as const, scope: { loupist: "other" }, loupistId: "other", loupistName: "Other", recordId: "asset-1", title: "Price", atMs: 1 };
     let pending: Promise<void> = Promise.resolve();
     act(() => { pending = result.current.openAttention(price); });
     act(() => { result.current.setTab("following"); });
@@ -140,7 +139,7 @@ describe("useShellNavigation", () => {
     expect(result.current.tab).toBe("following");
     expect(result.current.assetPage).toBeNull();
 
-    const due = { kind: "checkDue" as const, loupistId: "other", loupistName: "Other", recordId: "note-1", title: "Due", atMs: 2 };
+    const due = { kind: "checkDue" as const, scope: { loupist: "other" }, loupistId: "other", loupistName: "Other", recordId: "note-1", title: "Due", atMs: 2 };
     act(() => { pending = result.current.openAttention(due); });
     act(() => { result.current.setTab("following"); });
     await act(async () => { resolveSelect(true); await pending; });
@@ -159,7 +158,7 @@ describe("useShellNavigation", () => {
 
     await act(async () => {
       await result.current.openAttention({
-        kind: "ask",
+        kind: "ask", scope: { loupist: "lou" },
         loupistId: "lou",
         loupistName: "Crypto",
         chatId: "home-lou",
@@ -188,7 +187,7 @@ describe("useShellNavigation", () => {
     const { result, unmount } = renderHook(() => useShellNavigation(input({ onAttentionChatTarget })));
     await act(async () => {
       await result.current.openAttention({
-        kind: "ask", loupistId: "lou", loupistName: "Crypto", chatId: "home-lou", recordId: "ask-42", title: "Which exchange?", atMs: 100,
+        kind: "ask", scope: { loupist: "lou" }, loupistId: "lou", loupistName: "Crypto", chatId: "home-lou", recordId: "ask-42", title: "Which exchange?", atMs: 100,
       });
     });
     expect(order).toEqual(["release", "target"]);
@@ -201,25 +200,25 @@ describe("useShellNavigation", () => {
     const { result } = renderHook(() => useShellNavigation(input({ onAttentionChatTarget })));
     await act(async () => {
       await result.current.openAttention({
-        kind: "question", loupistId: "lou", loupistName: "Crypto", chatId: "home-lou", title: "Which period?", atMs: 100,
+        kind: "question", scope: { loupist: "lou" }, loupistId: "lou", loupistName: "Crypto", chatId: "home-lou", recordId: "question-2", title: "Which period?", atMs: 100,
       });
     });
     expect(onAttentionChatTarget).toHaveBeenCalledWith(expect.objectContaining({
-      selector: ".question-card[data-request-id]",
+      selector: expect.stringContaining("question-2"),
       focusInteractive: true,
     }));
   });
 
   it("targets a settings-only approval refusal when custom connections are on", async () => {
     const onAttentionChatTarget = vi.fn();
-    const { result } = renderHook(() => useShellNavigation(input({ customConnections: true, onAttentionChatTarget })));
+    const { result } = renderHook(() => useShellNavigation(input({ onAttentionChatTarget })));
     await act(async () => {
       await result.current.openAttention({
-        kind: "approval", loupistId: "lou", loupistName: "Crypto", chatId: "home-lou", title: "Company filings", atMs: 100,
+        kind: "approval", scope: { loupist: "lou" }, loupistId: "lou", loupistName: "Crypto", chatId: "home-lou", recordId: "refusal-42", title: "Company filings", atMs: 100,
       });
     });
     expect(onAttentionChatTarget).toHaveBeenCalledWith(expect.objectContaining({
-      selector: '.approval-card[data-request-id], .approval-line[data-state="settings"]',
+      selector: expect.stringContaining("refusal-42"),
       focusInteractive: true,
     }));
   });

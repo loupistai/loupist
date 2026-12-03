@@ -37,6 +37,7 @@ pub(crate) fn controls_changed(
 ) -> bool {
     saved.helper_provider != frozen.helper_provider
         || saved.helper_model != frozen.helper_model
+        || saved.fast_model != frozen.fast_model
         || saved.thinking_level != frozen.thinking_level
         || saved.run_options != frozen.run_options
         || saved.max_llm_calls != frozen.max_llm_calls
@@ -99,14 +100,24 @@ const MAX_PROMPT_CHARS: usize = 192 * 1024;
 const MAX_EMBEDDING_CHARS: usize = 8_000;
 pub(super) const MAX_ANSWER_TOKENS: u32 = 8_192;
 const REASONING_ALLOWANCE_TOKENS: u32 = 8_192;
+const HELPER_REASONING_ALLOWANCE_TOKENS: u32 = 2_048;
 // Graphiti asks for answer tokens; reasoning APIs share that cap with hidden
 // thinking. Reserve room without allowing worker-controlled unbounded output.
-fn output_allowance(requested: Option<u64>, thinking_level: &str) -> u32 {
+fn output_allowance(requested: Option<u64>, thinking_level: &str, small: bool) -> u32 {
     let answer = requested.unwrap_or(256).clamp(1, MAX_ANSWER_TOKENS as u64) as u32;
-    if thinking_level == "off" {
-        answer
-    } else {
-        answer + REASONING_ALLOWANCE_TOKENS
+    answer
+        + match (thinking_level, small) {
+            ("off", _) => 0,
+            (_, true) => HELPER_REASONING_ALLOWANCE_TOKENS,
+            (_, false) => REASONING_ALLOWANCE_TOKENS,
+        }
+}
+
+fn extraction_thinking_level(configured: &str, small: bool) -> &str {
+    match (configured, small) {
+        (_, false) => configured,
+        ("medium" | "high" | "xhigh" | "max", true) => "low",
+        (_, true) => "off",
     }
 }
 
@@ -171,22 +182,17 @@ fn embed_locally(
 
 /// Small Graphiti calls may name the saved fast model. Any other profile stays
 /// on the Loupist's processing model, so the worker cannot select an arbitrary one.
-fn dispatch_provider(settings: &GraphProcessingSettings, request: &Value) -> (String, String) {
+pub(super) fn dispatch_provider(
+    settings: &GraphProcessingSettings,
+    request: &Value,
+) -> (String, String) {
     let requested = request
         .get("model_profile")
         .and_then(Value::as_str)
         .unwrap_or("");
-    if let Some(saved) = settings
-        .fast_model
-        .as_deref()
-        .filter(|saved| !saved.is_empty())
-    {
-        if saved == requested {
-            if let Some((provider, model)) = saved.split_once('/') {
-                if !provider.is_empty() && !model.is_empty() {
-                    return (provider.to_string(), model.to_string());
-                }
-            }
+    if request["small"] == true && settings.fast_model.as_deref() == Some(requested) {
+        if let Some((provider, model)) = settings.fast_model_route() {
+            return (provider.to_string(), model.to_string());
         }
     }
     (
@@ -200,6 +206,7 @@ pub async fn dispatch_inference(
     service: Option<&crate::providers::inference::ProviderInferenceService>,
     assets: &Path,
     request: &Value,
+    charged_model: Option<&(String, String)>,
 ) -> InferenceReply {
     let kind = request.get("kind").and_then(Value::as_str).unwrap_or("");
     if kind == "embedding" && settings.embedding_profile == LOCAL_EMBEDDING_PROFILE {
@@ -258,7 +265,39 @@ pub async fn dispatch_inference(
         Some(Value::Null) | None => json!({"type":"object"}),
         _ => return not_sent("World response schema is invalid"),
     };
-    let (provider, model) = dispatch_provider(settings, request);
+    // A World episode already reserved this exact provider and model before
+    // entering the shared inference queue. Reviews resolve their own route.
+    let (provider, model) = charged_model
+        .cloned()
+        .unwrap_or_else(|| dispatch_provider(settings, request));
+    let small = request["small"].as_bool().unwrap_or(false);
+    let desired = extraction_thinking_level(&settings.thinking_level, small);
+    let mut thinking_level = desired.to_owned();
+    let mut run_options = settings.run_options.clone();
+    if small {
+        if let Ok(selected) = service.model(&provider, &model) {
+            // Some models require reasoning or do not expose low. Use the
+            // nearest cheaper available level, or the model's minimum.
+            if selected.validate_thinking_level(desired).is_err() {
+                let levels = crate::providers::catalog::PI_THINKING_LEVELS;
+                let preferred = levels
+                    .iter()
+                    .position(|level| *level == desired)
+                    .unwrap_or(0);
+                if let Some(level) = levels[..preferred]
+                    .iter()
+                    .rev()
+                    .chain(&levels[preferred..])
+                    .find(|level| selected.validate_thinking_level(level).is_ok())
+                {
+                    thinking_level = (*level).to_owned();
+                }
+            }
+            if selected.validate_run_options(&run_options).is_err() {
+                run_options = selected.default_run_options();
+            }
+        }
+    }
     let reply = service
         .infer(crate::providers::inference::ProviderInferenceRequest {
             provider,
@@ -267,11 +306,12 @@ pub async fn dispatch_inference(
             schema,
             max_output_tokens: output_allowance(
                 request.get("max_tokens").and_then(Value::as_u64),
-                &settings.thinking_level,
+                &thinking_level,
+                small,
             ),
             timeout_ms,
-            thinking_level: settings.thinking_level.clone(),
-            run_options: settings.run_options.clone(),
+            thinking_level,
+            run_options,
         })
         .await;
     provider_reply(reply)
@@ -301,6 +341,11 @@ pub(super) fn provider_reply(
     };
     if let Some(kind) = reply.failure_kind {
         body["failure_kind"] = json!(kind);
+        if kind == crate::providers::inference::InferenceFailureKind::TimedOut
+            && reply.disposition == ProviderInferenceDisposition::Uncertain
+        {
+            body["status"] = json!("timed_out");
+        }
     }
     if let Some(hold) = reply.account_hold {
         body["account_hold"] = json!(hold.as_str());
@@ -957,10 +1002,45 @@ mod tests {
 
     #[test]
     fn reasoning_has_answer_room_with_a_bounded_total_allowance() {
-        assert_eq!(output_allowance(Some(4096), "off"), 4096);
-        assert_eq!(output_allowance(Some(4096), "high"), 12_288);
-        assert_eq!(output_allowance(Some(u64::MAX), "max"), 16_384);
-        assert_eq!(output_allowance(Some(u64::MAX), "off"), 8_192);
+        assert_eq!(output_allowance(Some(4096), "off", false), 4096);
+        assert_eq!(output_allowance(Some(4096), "high", false), 12_288);
+        assert_eq!(output_allowance(Some(u64::MAX), "max", false), 16_384);
+        assert_eq!(output_allowance(Some(u64::MAX), "off", false), 8_192);
+    }
+
+    #[test]
+    fn extraction_keeps_configured_reasoning_and_helpers_use_less() {
+        for (configured, helper) in [
+            ("high", "low"),
+            ("medium", "low"),
+            ("low", "off"),
+            ("off", "off"),
+        ] {
+            assert_eq!(extraction_thinking_level(configured, false), configured);
+            assert_eq!(extraction_thinking_level(configured, true), helper);
+        }
+        assert_eq!(output_allowance(Some(4096), "low", true), 6144);
+        assert_eq!(output_allowance(Some(4096), "off", true), 4096);
+    }
+
+    #[test]
+    fn the_explicit_fast_model_only_routes_helper_calls() {
+        let settings = GraphProcessingSettings {
+            helper_provider: Some("openai".into()),
+            helper_model: Some("main".into()),
+            fast_model: Some("anthropic/fast".into()),
+            ..Default::default()
+        };
+        let fast = json!({"small": true, "model_profile": "anthropic/fast"});
+        assert_eq!(
+            dispatch_provider(&settings, &fast),
+            ("anthropic".into(), "fast".into())
+        );
+        let core = json!({"small": false, "model_profile": "anthropic/fast"});
+        assert_eq!(
+            dispatch_provider(&settings, &core),
+            ("openai".into(), "main".into())
+        );
     }
 
     #[test]
@@ -1191,11 +1271,11 @@ mod tests {
         let assets = crate::knowledge::staged_embed_assets();
         let mut settings = GraphProcessingSettings::default();
         let request = json!({"kind":"embedding", "inputs":["Ada described the engine"]});
-        let reply = dispatch_inference(&settings, None, &assets, &request).await;
+        let reply = dispatch_inference(&settings, None, &assets, &request, None).await;
         assert_eq!(reply.disposition, InferenceDisposition::Completed);
         settings.paused = true;
         assert_eq!(
-            dispatch_inference(&settings, None, &assets, &request)
+            dispatch_inference(&settings, None, &assets, &request, None)
                 .await
                 .disposition,
             InferenceDisposition::NotSent
@@ -1203,7 +1283,7 @@ mod tests {
         settings.paused = false;
         settings.max_embedding_calls = 0;
         assert_eq!(
-            dispatch_inference(&settings, None, &assets, &request)
+            dispatch_inference(&settings, None, &assets, &request, None)
                 .await
                 .disposition,
             InferenceDisposition::NotSent

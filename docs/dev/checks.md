@@ -4,7 +4,7 @@ The repository gate installs locked dependencies and compares the source tree be
 
 ## Broader checks
 
-`scripts/verify.sh --affected` is the handoff gate. It always runs the `repository`
+`scripts/verify.sh --affected` is the macOS handoff gate and is also available on Linux for local diagnostics. It always runs the `repository`
 scope (guide links, change-scope regressions, cloud setup syntax, credential
 boundaries and toolchain pins: the checks CI's first job runs for every change),
 then only the web, python and rust scopes that
@@ -25,6 +25,25 @@ three scopes one after another (web → python → rust). Rust includes feature-
 headless contracts without paid calls. The Rust check has separate all-target
 build and test steps, `tests-build` and `tests`. The local and Linux test command
 runs as one partition. macOS CI alone splits execution into two shards.
+Default macOS `cargo test` includes the AppKit Edit menu contract in its own
+main-thread test harness. Run it on its own with `cargo test --test macos_edit_menu`
+from `apps/loupist/src-tauri/`.
+
+For a World storage benchmark, run `LOUPIST_BENCH_COMMIT=$(git rev-parse HEAD)
+cargo run --release --example world_bench -- --claims 10000 --nodes 1500` from
+`apps/loupist/src-tauri/` with the release build inputs staged. The JSON includes
+five-run medians, machine model and build commit. It reports the number of
+distinct row texts embedded in each fresh World index and times the one-time
+model load separately. The Knowledge 14 → 15 sample times the complete
+upgrade, including the first checkpoint and commit. The backup has a separate
+timing. Verification, round trip, and replay each have their own timing and
+budget. The synthetic cutoff reads use two evidence bindings per claim, with
+enough sources and spans at the reference sizes to exercise multiple batches.
+Pass `--profile <folder copy>`
+to add aggregate structure counts from a closed, read-only copy with
+`loupist.sqlite3` at its root or inside `.loupist/`. Pass `--assert-budgets` to
+return a failing exit status if a budget is exceeded or lacks a measurement.
+Run this check manually on the reference Mac.
 
 The web scope's `node-contracts` step includes root `scripts/*.test.mjs` contracts.
 The `boundaries` step enforces renderer import boundaries with
@@ -92,8 +111,8 @@ passes. Never change a rubric merely to make a candidate pass.
 
 Record the host and source revision or fingerprint with check results. A later
 source change invalidates affected evidence; rerun those checks before handoff.
-Local and cloud sessions use the affected gate plus native checks when the changed
-behavior reaches the bridge, UI or persistence. A renderer-only mock pass cannot
+On macOS, add the affected native checks when the changed behavior reaches the
+bridge, UI or persistence. Linux developers can reproduce host-specific issues under Xvfb. A renderer-only mock pass cannot
 replace those checks.
 
 ### Work loops
@@ -208,14 +227,10 @@ To drive the real app on Linux, run the native suites or `up.sh` from
 [Run native suites on Linux](../../apps/loupist/e2e/README.md#run-native-suites-on-linux).
 They need only the `xvfb` package above; the launchers start a private display.
 
-Pull-request CI runs shared Rust, Python and web contracts on Ubuntu; the `main`
-run adds macOS Rust, WKWebView/native interaction and packaging, and releases add
-signing. Linux native UI is opt-in CI:
-`gh workflow run ci.yml --ref <branch> -f linux_native=true`. Codex, Claude and
-Cursor cloud sessions still run the affected native suites locally under Xvfb;
-removing the repeated GUI CI job does not remove Linux development support or
-claim macOS qualification. See the [CI placement and timing rationale](../ci-cd.md#ci).
-Linux is a development and test host, not a release target. The Linux GTK dependency advisory remains
+Pull requests and `main` run affected web/Python checks on Ubuntu and Rust,
+WKWebView interaction, persistence and unsigned packaging on macOS. For Linux
+diagnostics, dispatch `ci.yml` with `linux_rust=true`, `linux_native=true`, or
+both. The [CI guide](../ci-cd.md#ci) lists the commands. The Linux GTK dependency advisory remains
 documented in [Dependency security review](dependencies.md#dependency-security-review).
 
 ### Generated storage
@@ -245,12 +260,18 @@ contracts and `python-runtime-verify` execute on macOS and Linux without a
 package download during the check. The Rust check verifies the staged tree.
 Setup builds the worker when the pin or the worker source changed. Both steps
 run as the checkout user. On Linux CI that user is not root. The apt install
-earlier in the job is the root step. `verify-rust` remains the Linux runtime
-proof if the native job becomes opt-in. When `native-e2e-linux` is selected,
+earlier in the job is the root step. The optional Linux Rust tests verify the
+offline runtime. When `native-e2e-linux` is selected,
 that job also runs `--ensure` as the runner user before the GUI suite.
 `--verify` checks the signed worker bytes against the current worker source.
 `apps/loupist/scripts/python-worker-crate-licenses.json` records each registry
 crate's SPDX license because `Cargo.lock` v4 has no license field.
+
+Staging copies the vendored Gothic A1 Regular font and its SIL OFL 1.1 license
+and verifies both against `apps/loupist/python-worker/runtime.json`. A local
+WASI archive passed with `--archive` supplies the only external staging input
+for the Python files. The staged and packaged worker's `--smoke` check renders
+a Korean chart and validates an embedded Korean PDF font inside WASI.
 
 Runtime archive downloads retry HTTP 502/503/504 at most three times with one-
 and two-second backoff. Both runtimes retry through GitHub's fixed release

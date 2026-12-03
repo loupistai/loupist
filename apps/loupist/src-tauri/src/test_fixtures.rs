@@ -5,6 +5,22 @@ use crate::domain::{
     memory_refs_digest, ChatMessage, ChatMessageStatus, ChatRole, ChatSession, LoupistProfile,
     MemoryPolicy, RootFilesystemIdentity,
 };
+use std::{fs, path::Path};
+
+/// A portable copy keeps the permissions of private pending-save directories.
+pub(crate) fn copy_folder(source: &Path, destination: &Path) {
+    fs::create_dir(destination).unwrap();
+    fs::set_permissions(destination, fs::metadata(source).unwrap().permissions()).unwrap();
+    for entry in fs::read_dir(source).unwrap() {
+        let entry = entry.unwrap();
+        let to = destination.join(entry.file_name());
+        if entry.file_type().unwrap().is_dir() {
+            copy_folder(&entry.path(), &to);
+        } else {
+            fs::copy(entry.path(), to).unwrap();
+        }
+    }
+}
 
 /// A Loupist whose workspace path is not opened. Tests that need a real folder
 /// bind one through the app's folder commands instead.
@@ -47,6 +63,7 @@ pub(crate) fn chat_session(id: &str, loupist_id: &str) -> ChatSession {
         created_at_ms: 1,
         updated_at_ms: 1,
         bot_memory: Default::default(),
+        control_receipts: Default::default(),
     }
 }
 
@@ -100,6 +117,7 @@ pub(crate) fn chat_message(id: &str, role: ChatRole, content: &str) -> ChatMessa
         failure_kind: None,
         host_composed: false,
         steer: false,
+        steering: None,
         retry_after_seconds: None,
         delivery: None,
         replaced_model: None,
@@ -111,6 +129,7 @@ pub(crate) fn chat_message(id: &str, role: ChatRole, content: &str) -> ChatMessa
         vocabulary: None,
         handoff: None,
         research_session_id: None,
+        research_sessions: Vec::new(),
         handoff_note: None,
         handoff_action: None,
         scheduled: None,

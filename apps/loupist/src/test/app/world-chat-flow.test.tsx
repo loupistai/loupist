@@ -145,10 +145,11 @@ describe("World and Lens in the single Chat flow", () => {
       await screen.findByRole("button", { name: "Stop response" });
       await attachSource(user);
       await user.type(composer(), "Include this source");
-      expect(screen.getByRole("button", { name: "Steer" })).toBeDisabled();
-      await user.click(screen.getByRole("button", { name: "Queue" }));
+      await user.keyboard("{Enter}");
       expect(steer).not.toHaveBeenCalled();
-      expect(screen.getByLabelText("Pending chat instructions")).toHaveTextContent("Include this source");
+      expect(screen.queryByLabelText("Pending chat instructions")).toBeNull();
+      const log = screen.getByRole("log", { name: "Conversation" });
+      expect(log.querySelector("[data-bot-queued]")).toHaveTextContent("Include this source");
       expect(chatSend).toHaveBeenCalledOnce();
       await user.click(screen.getByRole("button", { name: "Stop response" }));
     } finally { resume(); }

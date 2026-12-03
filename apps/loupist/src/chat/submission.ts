@@ -26,6 +26,9 @@ export type ChatSubmission = {
   deepResearch?: { kind: "request"; request: NonNullable<ChatSendRequest["deepResearch"]> } | { kind: "continue" };
 };
 
+/** Stable turn/message key shared by a queued Bot bubble and its admitted user message. */
+export const botQueuedTurnKey = (id: string) => `user-${id}`;
+
 export type ChatAdmission =
   | { accepted: true; runId: string }
   | { accepted: false; error: string; code?: CommandErrorCode };
@@ -33,6 +36,7 @@ export type ChatAdmission =
 export function admissionRefusal(cause: unknown, fallback: string): Extract<ChatAdmission, { accepted: false }> {
   const code = commandErrorCode(cause);
   const error = code === "memory_busy" ? i18n.t("chat:chatView.waitingForMemory")
+    : code === "turn_preparation_conflict" ? i18n.t("chat:chatView.admissionConflict")
     : code === "attachment_too_large" ? i18n.t("chat:chatComposer.attachmentTooLarge") : errorMessage(cause, fallback);
   return { accepted: false, error, ...(code && { code }) };
 }

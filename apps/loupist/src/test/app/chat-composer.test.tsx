@@ -67,23 +67,19 @@ describe("Loupist · Chat composer", () => {
       await openApp(bridge);
       await send(user, "Start the long analysis");
       await screen.findByRole("button", { name: "Stop response" });
-      expect(screen.queryByRole("button", { name: "Steer" })).toBeNull();
-      expect(screen.queryByRole("button", { name: "Queue" })).toBeNull();
+      expect(screen.queryByRole("button", { name: "Guide now" })).toBeNull();
+      expect(screen.queryByRole("button", { name: "Queue next" })).toBeNull();
 
       await user.type(composer(), "Focus on downside risk");
-      await user.click(screen.getByRole("button", { name: "Steer" }));
+      await user.click(screen.getByRole("button", { name: "Guide now" }));
       await waitFor(() => expect(chatSteer).toHaveBeenCalledWith(expect.objectContaining({ prompt: "Focus on downside risk", thread_id: "thread-margin" })));
       expect(composer()).toHaveValue("");
-      // Steering waits inside the running reply's timeline until it applies.
-      const guidingRow = within(screen.getByLabelText("Conversation")).getByText(/Focus on downside risk/).closest(".chat-guiding-row");
-      expect(guidingRow).toBeTruthy();
-      expect(guidingRow).toHaveClass("chat-steer-card");
-      // Said once: the conversation log adds the card, and no status region repeats the steering.
-      expect(screen.getByRole("log", { name: "Conversation" })).toContainElement(guidingRow as HTMLElement);
-      await waitFor(() => expect(screen.queryAllByRole("status").filter((region) => /downside risk|Guidance sent/.test(region.textContent ?? ""))).toEqual([]));
+      const delivered = await screen.findByText("Focus on downside risk");
+      expect(delivered.closest(".message.user")).toHaveAttribute("data-steer-state", "delivered");
+      expect(screen.getByText("Guidance applied")).toHaveAttribute("aria-live", "polite");
 
       await user.type(composer(), "Queue this next");
-      await user.click(screen.getByRole("button", { name: "Queue" }));
+      await user.click(screen.getByRole("button", { name: "Queue next" }));
       const queue = screen.getByLabelText("Pending chat instructions");
       expect(within(queue).getByText("Queue this next")).toBeVisible();
       expect(chatSend).toHaveBeenCalledTimes(1);
@@ -91,6 +87,48 @@ describe("Loupist · Chat composer", () => {
       await waitFor(() => expect(chatSend).toHaveBeenCalledTimes(2), { timeout: 15_000 });
       expect(chatSend.mock.calls[1][0]).toMatchObject({ prompt: "Queue this next" });
       expect(chatSteer).toHaveBeenCalledTimes(1);
+    } finally {
+      release();
+    }
+  });
+
+  it.each([false, true])("restores an instruction stopped before delivery without replacing a newer draft (%s)", async (newerDraft) => {
+    const user = userEvent.setup();
+    const bridge = new MockLoupistBridge({ delay_ms: 0 });
+    const release = bridge.pauseChatStreams();
+    try {
+      let rejectSteer!: (cause: unknown) => void;
+      const steer = vi.spyOn(bridge, "chatSteer").mockImplementation(() => new Promise((_resolve, reject) => { rejectSteer = reject; }));
+      const stop = bridge.chatAbort.bind(bridge);
+      vi.spyOn(bridge, "chatAbort").mockImplementation(async (runId) => {
+        await stop(runId);
+        rejectSteer({ code: "conflict", message: "The reply ended before delivery." });
+      });
+      await openApp(bridge);
+      await send(user, "Start an inventory review");
+      await screen.findByRole("button", { name: "Stop response" });
+      await user.type(composer(), "Check inventory days");
+      await user.keyboard("{Enter}");
+      await waitFor(() => expect(steer).toHaveBeenCalledOnce());
+      expect(composer()).toHaveValue("");
+      expect(composer()).toHaveFocus();
+      expect(screen.getByText("Queued · applies next step").closest(".message.user")).toHaveAttribute("data-steer-state", "queued");
+      const guide = screen.getByRole("button", { name: "Guide now" });
+      expect(guide).toBeDisabled();
+      expect(guide).toHaveAttribute("aria-busy", "true");
+      if (newerDraft) await user.type(composer(), "Read the next filing");
+      await user.click(screen.getByRole("button", { name: "Stop response" }));
+      if (newerDraft) {
+        expect(await screen.findByText("Not sent before the reply ended: Check inventory days")).toBeVisible();
+        expect(composer()).toHaveValue("Read the next filing");
+        await user.click(screen.getByRole("button", { name: "Restore" }));
+      }
+      await waitFor(() => expect(composer()).toHaveValue(newerDraft ? "Read the next filing\n\nCheck inventory days" : "Check inventory days"));
+      expect(document.querySelector("[data-steer-state]")).toBeNull();
+      expect(document.querySelector(".composer-unsent-steer")).toHaveTextContent("Reply ended before this applied — restored to your draft.");
+      await user.click(screen.getByRole("button", { name: "Dismiss" }));
+      expect(composer()).toHaveFocus();
+      expect(document.querySelector(".composer-unsent-steer")).toBeNull();
     } finally {
       release();
     }
@@ -109,7 +147,7 @@ describe("Loupist · Chat composer", () => {
     await screen.findByRole("button", { name: "Remove queued.txt" });
     await screen.findByText("queued.txt");
     await user.type(composer(), "Use this next");
-    await user.click(screen.getByRole("button", { name: "Queue" }));
+    await user.click(screen.getByRole("button", { name: "Queue next" }));
     expect(within(screen.getByLabelText("Pending chat instructions")).getByText(/Memory off/)).toHaveTextContent("1 file");
     await togglePrivateChat();
     await chooseModelOption(user, "Medium");

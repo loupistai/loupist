@@ -1,10 +1,26 @@
 import { defineConfig } from "vitest/config";
 import react from "@vitejs/plugin-react";
 import tailwindcss from "@tailwindcss/vite";
+import { readFileSync } from "node:fs";
 import { fileURLToPath, URL } from "node:url";
+
+// These are the versions admitted by this build. The health command returns evidence only.
+function schemaVersion(path: string, constant: string) {
+  const source = readFileSync(new URL(path, import.meta.url), "utf8");
+  const version = source.match(new RegExp(`^pub(?:\\(crate\\))? const ${constant}: i64 = (\\d+);`, "m"))?.[1];
+  if (!version) throw new Error(`Missing ${constant} in ${path}`);
+  return Number(version);
+}
 
 export default defineConfig({
   plugins: [react(), tailwindcss()],
+  define: {
+    __WORLD_STORAGE_REPORT_VERSIONS__: JSON.stringify({
+      appVersion: JSON.parse(readFileSync(new URL("./src-tauri/tauri.conf.json", import.meta.url), "utf8")).version,
+      knowledgeVersion: schemaVersion("./src-tauri/src/knowledge/schema.rs", "KNOWLEDGE_SCHEMA_VERSION"),
+      storeVersion: schemaVersion("./src-tauri/src/store/schema.rs", "STORE_SCHEMA_VERSION"),
+    }),
+  },
   resolve: {
     alias: {
       "@": fileURLToPath(new URL("./src", import.meta.url)),
@@ -14,6 +30,8 @@ export default defineConfig({
   // Scan only the app's pages: ignored e2e artifacts hold stale HTML whose failed scan makes Vite reload mid-run.
   optimizeDeps: {
     entries: ["index.html", "preview.html"],
+    // Discover the lazy answer renderer before a streaming conversation is mounted.
+    include: ["streamdown", "@streamdown/cjk", "@streamdown/code", "@streamdown/math", "@streamdown/mermaid"],
   },
   server: {
     port: 1420,

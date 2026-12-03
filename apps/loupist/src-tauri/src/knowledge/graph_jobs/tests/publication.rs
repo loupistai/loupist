@@ -54,6 +54,197 @@ fn prepare(store: &KnowledgeStore, settings: &GraphProcessingSettings) -> Public
 }
 
 #[test]
+fn source_dispute_in_an_artifact_is_distinct_from_a_copied_user_status() {
+    use crate::knowledge::{ClaimStatus, USER_DISPUTE};
+    let span = "spn_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+    let mut artifact: Value = serde_json::from_str(&world_artifact(&[span, span])).unwrap();
+    let claims = artifact["claims"].as_array_mut().unwrap();
+    let mut prior = BTreeMap::new();
+    for claim in &mut *claims {
+        prior.insert(
+            claim["adapter_id"].as_str().unwrap().to_owned(),
+            Some(ClaimStatus::Active),
+        );
+        claim["status"] = json!("disputed");
+    }
+    claims[0]["qualifiers"] = json!([{"key": USER_DISPUTE, "value": r#"{"atMs":10}"#}]);
+    let ((_, claims, _), _) = project_artifact(&artifact.to_string(), &[], true, &prior).unwrap();
+    assert_eq!(claims.len(), 2);
+    assert_eq!(claims[0].status, ClaimStatus::Active);
+    assert_eq!(claims[1].status, ClaimStatus::Disputed);
+    assert!(claims.iter().all(|c| c.qualifier(USER_DISPUTE).is_none()));
+}
+
+#[test]
+fn host_extraction_rejects_a_second_conflict_that_displaces_a_kept_partners_fact() {
+    use crate::knowledge::{
+        world_corrections as corrections, Qualifier, SealWorld, WorldSnapshotBody,
+        CONFLICTS_WITH_CLAIM,
+    };
+    let (_dir, store) = open();
+    let mut settings = enabled();
+    let source = source_module(&store, LOUPIST);
+    let (span, source_rev) = retain(
+        &store,
+        LOUPIST,
+        &source,
+        None,
+        b"Two original relationships",
+    );
+    let (world, empty) = world(&store, LOUPIST);
+    let first = add(
+        &store,
+        &settings,
+        LOUPIST,
+        &world,
+        &empty,
+        &source,
+        &source_rev,
+        &span,
+    );
+    let artifact = world_artifact(&[&span, &span]);
+    let first = publish(&store, &mut settings, &first, &artifact, AT).unwrap();
+    let revision = store
+        .get_revision(LOUPIST, first.document.sealed_revision_id.as_ref().unwrap())
+        .unwrap();
+    let mut body: WorldSnapshotBody = serde_json::from_value(revision.payload).unwrap();
+    let old = body.claims[0].id.clone();
+    let partner = body.claims[1].id.clone();
+    let ordinary: Vec<Qualifier> = (0..15)
+        .map(|n| Qualifier {
+            key: format!("field{n}"),
+            value: n.to_string(),
+        })
+        .collect();
+    body.claims[1].qualifiers = ordinary.clone();
+    body.claims[1].qualifiers.push(Qualifier {
+        key: CONFLICTS_WITH_CLAIM.into(),
+        value: old.clone(),
+    });
+    let standing = corrections::Standing {
+        dispute: None,
+        keep_current: Some(corrections::KeepCurrentMark {
+            at_ms: AT + 110,
+            pair: partner.clone(),
+        }),
+    };
+    standing.apply(&mut body.claims[0]);
+    let kept = store
+        .transact(|write| {
+            let original = body.claims[0].clone();
+            let kept = write.seal_world_corrected(SealWorld {
+                loupist_id: LOUPIST.into(),
+                record_id: world.clone(),
+                expected_revision_id: first.document.sealed_revision_id.clone(),
+                nodes: body.nodes,
+                claims: body.claims,
+                annotations: body.annotations,
+                dependencies: revision.dependencies,
+                at_ms: AT + 110,
+            })?;
+            corrections::record(
+                write.tx,
+                LOUPIST,
+                &world,
+                &original,
+                corrections::Action::KeepCurrent,
+                Some(&partner),
+                AT + 110,
+                &kept.revision_id,
+            )?;
+            Ok(kept)
+        })
+        .unwrap();
+    let second_source = source_module(&store, LOUPIST);
+    let (second_span, second_rev) = retain(
+        &store,
+        LOUPIST,
+        &second_source,
+        None,
+        b"Independently supported conflict",
+    );
+    let job = add(
+        &store,
+        &settings,
+        LOUPIST,
+        &world,
+        &kept.revision_id,
+        &second_source,
+        &second_rev,
+        &second_span,
+    );
+    let running = claim(&store, &settings, &job.job_id, AT + 200);
+    let attempt = running.document.attempt_id.as_deref().unwrap();
+    store.graph_note_inference(&job.job_id, attempt).unwrap();
+    let mut output: Value = serde_json::from_str(&artifact).unwrap();
+    let third_id = "clm_eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee";
+    let mut third = output["claims"][1].clone();
+    third["adapter_id"] = json!(third_id);
+    third["proposition"] = json!("Ada returned to the engine.");
+    third["evidence"][0]["span_id"] = json!(second_span);
+    output["claims"].as_array_mut().unwrap().push(third);
+    let mut qualifiers = serde_json::to_value(&ordinary).unwrap();
+    qualifiers.as_array_mut().unwrap().extend([
+        json!({"key": CONFLICTS_WITH_CLAIM,"value":old}),
+        json!({"key":CONFLICTS_WITH_CLAIM,"value":third_id}),
+    ]);
+    output["claims"][1]["qualifiers"] = qualifiers;
+    let output = output.to_string();
+    let growth = || {
+        store
+            .read(|write| {
+                Ok(write.tx.query_row(
+                    "SELECT COUNT(*) FROM knowledge_growth_events WHERE loupist_id=?1",
+                    [LOUPIST],
+                    |r| r.get::<_, i64>(0),
+                )?)
+            })
+            .unwrap()
+    };
+    let before = growth();
+    let result = store.transact(|write| {
+        publish_host_extraction(
+            write,
+            &mut settings,
+            &job.job_id,
+            attempt,
+            &output,
+            &sha256(output.as_bytes()),
+            AT + 300,
+            false,
+            &[],
+            crate::knowledge::world_episodes::AcceptedReading {
+                projected_at_ms: AT + 300,
+                claims: Default::default(),
+                inherited_figures: Default::default(),
+            },
+        )
+    });
+    assert!(
+        matches!(
+            result,
+            Err(KnowledgeError::Invalid("claim qualifiers are invalid"))
+        ),
+        "{result:?}"
+    );
+    assert_eq!(head(&store, LOUPIST, &world), kept.revision_id);
+    assert_eq!(growth(), before);
+    let saved: WorldSnapshotBody = serde_json::from_value(
+        store
+            .get_revision(LOUPIST, &kept.revision_id)
+            .unwrap()
+            .payload,
+    )
+    .unwrap();
+    let partner = saved
+        .claims
+        .iter()
+        .find(|claim| claim.id == partner)
+        .unwrap();
+    assert!(ordinary.iter().all(|q| partner.qualifiers.contains(q)));
+}
+
+#[test]
 fn rebuild_projection_keeps_closed_sources_directed_roles_and_unknown_recording_times() {
     let (_dir, store) = open();
     let mut settings = enabled();

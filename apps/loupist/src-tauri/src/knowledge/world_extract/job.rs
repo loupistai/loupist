@@ -29,13 +29,17 @@ use super::super::model::{
     SUPERSEDED_BY_SPAN,
 };
 use super::super::world_episodes::{EndBasis, ReferenceBasis};
+use super::super::world_identity_log::{ClaimMove, ResolutionOrigin, Resolved};
+use super::super::world_store::Tier;
 use super::super::KnowledgeStore;
-use super::bridge::{Answered, Bridge, BridgeConfig, StageRecord, Stop};
+use super::bridge::{
+    Answered, Bridge, BridgeConfig, StageRecord, Stop, EMBEDDING_CALL_BUDGET, MODEL_CALL_BUDGET,
+};
 use super::hints::{extraction_hints, FollowedInstrument};
 use super::ontology::{extraction_instructions, merged_schema, Hints, Schema};
 use super::pipeline::{self, Edge, Episode, FigureDrops, Graph, Node, PreviousEpisode};
 use super::projection::{self, Binding, Context};
-use super::search::MemoryClaimText;
+use super::search::{ClaimIndex, StoredClaimText};
 use super::{index, load_body, text};
 use crate::util::sha256;
 
@@ -62,19 +66,10 @@ async fn blocking<T: Send + 'static>(
         + Send
         + 'static,
 ) -> KnowledgeResult<T> {
-    let connection = store.connection.clone();
-    let root = store.blobs.root().to_path_buf();
-    let loupist_id = store.loupist_id.clone();
+    let store = store.clone();
     let mut owned_settings = settings.clone();
     let (result, updated) = tokio::task::spawn_blocking(move || {
-        let result = super::super::blob::BlobStore::open(root).and_then(|blobs| {
-            let store = KnowledgeStore {
-                connection,
-                blobs,
-                loupist_id,
-            };
-            work(&store, &mut owned_settings)
-        });
+        let result = work(&store, &mut owned_settings);
         (result, owned_settings)
     })
     .await
@@ -95,7 +90,7 @@ pub(crate) async fn drive_job<F, Fut>(
     now_ms: i64,
     followed: &[FollowedInstrument],
     assets: &Path,
-    on_inference: F,
+    mut on_inference: F,
 ) -> KnowledgeResult<GraphJobView>
 where
     F: FnMut(Value) -> Fut,
@@ -111,8 +106,11 @@ where
         assets,
         None,
         None,
-        |_| {},
-        on_inference,
+        |_, _| Ok(()),
+        |request, _| {
+            let timeout = Duration::from_millis(request["timeout_ms"].as_u64().unwrap());
+            inference_timeout(timeout, on_inference(request))
+        },
     )
     .await
 }
@@ -129,7 +127,7 @@ pub(crate) async fn drive_job_with_slots<F, Fut>(
     assets: &Path,
     call_slots: Option<Arc<Semaphore>>,
     resolution: Option<ResolutionSlot>,
-    on_inference: F,
+    mut on_inference: F,
 ) -> KnowledgeResult<GraphJobView>
 where
     F: FnMut(Value) -> Fut,
@@ -145,14 +143,39 @@ where
         assets,
         call_slots,
         resolution,
-        |_| {},
-        on_inference,
+        |_, _| Ok(()),
+        |request, _| {
+            let timeout = Duration::from_millis(request["timeout_ms"].as_u64().unwrap());
+            inference_timeout(timeout, on_inference(request))
+        },
     )
     .await
 }
 
-/// `on_account` runs before the outbox budget drops and after a refund, so the
-/// daily allowance's ledger includes a call before the reservation shrinks.
+/// Identity and reservation time of a paid World call, reused on refund.
+#[derive(Clone)]
+pub(crate) struct ModelCharge {
+    pub(in crate::knowledge) id: String,
+    pub(in crate::knowledge) model: (String, String),
+    pub(in crate::knowledge) at_ms: i64,
+}
+
+impl ModelCharge {
+    pub(in crate::knowledge) fn new(attempt: &str, model: (String, String), at_ms: i64) -> Self {
+        Self {
+            id: format!(
+                "world:{attempt}:{}",
+                crate::knowledge::model::mint_id("call")
+            ),
+            model,
+            at_ms,
+        }
+    }
+}
+
+/// `on_account` transfers one call between the daily ledger and the outbox
+/// reservation under the allowance admission lock.
+#[cfg(any(test, feature = "eval-harness"))]
 #[allow(clippy::too_many_arguments)]
 pub(crate) async fn drive_job_with_account<F, Fut, A>(
     store: &KnowledgeStore,
@@ -168,19 +191,60 @@ pub(crate) async fn drive_job_with_account<F, Fut, A>(
     on_inference: F,
 ) -> KnowledgeResult<GraphJobView>
 where
-    F: FnMut(Value) -> Fut,
+    F: FnMut(Value, Option<ModelCharge>) -> Fut,
     Fut: std::future::Future<Output = InferenceReply>,
-    A: FnMut(i32),
+    A: Fn(&ModelCharge, i32) -> crate::store::StoreResult<()> + Send + Sync + 'static,
+{
+    drive_preclaimed(
+        store,
+        settings,
+        job_id,
+        auth_mode,
+        now_ms,
+        followed,
+        assets,
+        None,
+        call_slots,
+        resolution,
+        on_account,
+        on_inference,
+    )
+    .await
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) async fn drive_preclaimed<F, Fut, A>(
+    store: &KnowledgeStore,
+    settings: &mut GraphProcessingSettings,
+    job_id: &str,
+    auth_mode: &str,
+    now_ms: i64,
+    followed: &[FollowedInstrument],
+    assets: &Path,
+    preclaimed: Option<GraphJobView>,
+    call_slots: Option<Arc<Semaphore>>,
+    resolution: Option<ResolutionSlot>,
+    on_account: A,
+    on_inference: F,
+) -> KnowledgeResult<GraphJobView>
+where
+    F: FnMut(Value, Option<ModelCharge>) -> Fut,
+    Fut: std::future::Future<Output = InferenceReply>,
+    A: Fn(&ModelCharge, i32) -> crate::store::StoreResult<()> + Send + Sync + 'static,
 {
     let opened_at = SystemTime::now();
     let owned_id = job_id.to_owned();
-    let job = match blocking(store, settings, move |store, settings| {
-        store.graph_claim_running(settings, &owned_id, now_ms)
-    })
-    .await?
-    {
-        graph_jobs::GraphJobClaim::Acquired(job) => job,
-        graph_jobs::GraphJobClaim::Existing(job) => return Ok(job),
+    let job = if let Some(job) = preclaimed {
+        job
+    } else {
+        match blocking(store, settings, move |store, settings| {
+            store.graph_claim_running(settings, &owned_id, now_ms)
+        })
+        .await?
+        {
+            graph_jobs::GraphJobClaim::Acquired(job) => job,
+            graph_jobs::GraphJobClaim::Existing(job) => return Ok(job),
+        }
     };
     let result = drive_claimed(
         store,
@@ -230,13 +294,13 @@ async fn drive_claimed<F, Fut, A>(
     call_slots: Option<Arc<Semaphore>>,
     resolution: Option<ResolutionSlot>,
     mut on_inference: F,
-    mut on_account: A,
+    on_account: A,
     opened_at: SystemTime,
 ) -> KnowledgeResult<GraphJobView>
 where
-    F: FnMut(Value) -> Fut,
+    F: FnMut(Value, Option<ModelCharge>) -> Fut,
     Fut: std::future::Future<Output = InferenceReply>,
-    A: FnMut(i32),
+    A: Fn(&ModelCharge, i32) -> crate::store::StoreResult<()> + Send + Sync + 'static,
 {
     let job_id = job.job_id.as_str();
     let attempt_id = job.document.attempt_id.clone().unwrap_or_default();
@@ -274,11 +338,13 @@ where
             now_ms,
         );
     }
-    let revision = job.world_revision_id.clone();
+    let world = job.world_record_id.clone();
+    let owner = job.loupist_id.clone();
     let full = match blocking(store, settings, move |store, _| {
         store.read(|read| {
-            let body = super::load_body(read.tx, &revision)?;
-            Ok(world_is_full(body.nodes.len(), body.claims.len()))
+            let (nodes, claims) =
+                crate::knowledge::world_store::live_size(read.tx, &owner, &world)?;
+            Ok(world_is_full(nodes, claims))
         })
     })
     .await
@@ -294,7 +360,16 @@ where
     let owned_followed = followed.to_vec();
     let owned_assets = assets.to_path_buf();
     let prepared = match blocking(store, settings, move |store, settings| {
-        prepare(store, settings, &owned_job, &owned_followed, &owned_assets)
+        if owned_job.document.phase == Some(graph_jobs::AttemptPhase::Map) {
+            store
+                .read(|read| map_inputs(read, settings, &owned_job, &owned_followed))
+                .map(Box::new)
+                .map(PhaseWork::Map)
+        } else {
+            prepare(store, settings, &owned_job, &owned_followed, &owned_assets)
+                .map(Box::new)
+                .map(PhaseWork::Reduce)
+        }
     })
     .await
     {
@@ -305,6 +380,12 @@ where
     let wall_started = SystemTime::now();
     let call_timeout = Duration::from_millis(opened.extraction.timeout_ms);
     let (requests, mut incoming) = mpsc::channel::<(Value, oneshot::Sender<Answered>)>(1);
+    let phase_digest = match &prepared {
+        PhaseWork::Map(map) => Some(map.digest.clone()),
+        PhaseWork::Reduce(_) => opened.map_cache.as_ref().map(|m| m.input_digest.clone()),
+    };
+    let source_head = std::sync::OnceLock::new();
+    let frozen = settings.clone();
     let config = BridgeConfig {
         scope: json!({
             "loupist_id": job.loupist_id,
@@ -313,12 +394,23 @@ where
         }),
         operation_id: job.job_id.clone(),
         profile: opened.extraction.model_profile.clone(),
-        fast_profile: prepared.hints.fast_model.clone(),
+        fast_profile: match &prepared {
+            PhaseWork::Map(map) => map.hints.fast_model.clone(),
+            PhaseWork::Reduce(episode) => episode.hints.fast_model.clone(),
+        },
         timeout_ms: opened.extraction.timeout_ms,
-        max_llm_calls: opened.extraction.max_llm_calls,
+        max_llm_calls: opened
+            .daily_llm_calls
+            .unwrap_or(opened.extraction.max_llm_calls),
         max_embedding_calls: opened.extraction.max_embedding_calls,
     };
     let task = tokio::task::spawn_blocking(move || run_pipeline(prepared, config, requests));
+    let on_account = Arc::new(on_account);
+    let current_ms = || {
+        now_ms.saturating_add(
+            i64::try_from(opened_at.elapsed().unwrap_or_default().as_millis()).unwrap_or(i64::MAX),
+        )
+    };
     tokio::pin!(task);
     let mut uncertain = false;
     let mut timed_out = false;
@@ -340,42 +432,67 @@ where
                     let _ = reply.send(Answered { reply: not_sent(), elapsed: Duration::ZERO });
                     continue;
                 }
-                if model {
-                    // The ledger counts this call before the outbox budget drops.
-                    on_account(1);
-                }
-                if blocking(store, settings, move |store, _| {
-                    if model {
-                        store.transact(|write| graph_jobs::reserve_model_call(write.tx, &owned_id, &attempt))
-                    } else {
-                        store.graph_note_inference(&owned_id, &attempt)
-                    }
-                }).await.is_err() {
-                    if model {
-                        on_account(-1);
-                    }
-                    blocked = true;
+                let charge = model.then(|| ModelCharge::new(&attempt_id, graph_inference::dispatch_provider(settings, &request), current_ms()));
+                let account = on_account.clone();
+                let reservation = charge.clone();
+                let admitted = if let Some(reservation) = reservation {
+                    blocking(store, settings, move |store, _| {
+                        graph_jobs::account_model_call(store, &owned_id, &attempt, &reservation.id, || account(&reservation, 1))
+                    }).await
+                } else {
+                    // A local CPU embedding spends no allowance and does not
+                    // turn an undispatched model attempt into a paid retry.
+                    Ok(true)
+                };
+                if !matches!(admitted, Ok(true)) {
+                    blocked |= admitted.is_err();
                     let _ = reply.send(Answered { reply: not_sent(), elapsed: Duration::ZERO });
                     continue;
                 }
                 let received = Instant::now();
-                let call = on_inference(request);
+                let call = on_inference(request, charge.clone());
                 let slots = call_slots.clone();
+                let digest = phase_digest.as_deref();
+                let frozen = &frozen;
+                let source_head = &source_head;
                 in_flight.push(async move {
-                    let outcome = call_after_permit(slots, model, call_timeout, call).await;
-                    (outcome, reply, received, model)
+                    let call = async move {
+                        if model {
+                            if let Some(digest) = digest {
+                                if !phase_dispatch_allowed(store, job, frozen, digest, source_head)
+                                    .unwrap_or(false) {
+                                    return graph_inference::settings_changed_reply();
+                                }
+                            }
+                            // Pi owns the paid call's deadline after checkout.
+                            call.await
+                        } else {
+                            inference_timeout(call_timeout, call).await
+                        }
+                    };
+                    let outcome = call_after_permit(slots, model, call).await;
+                    (outcome, reply, received, charge)
                 });
             }
-            Some((response, reply, received, model)) = in_flight.next(), if !in_flight.is_empty() => {
-                if model && response.disposition == InferenceDisposition::NotSent {
-                    store.transact(|write| graph_jobs::refund_model_call(write.tx, job_id, &attempt_id))?;
-                    // The call is back in the reservation before it leaves the ledger.
-                    on_account(-1);
+            Some((response, reply, received, charge)) = in_flight.next(), if !in_flight.is_empty() => {
+                let paid_request = charge.is_some();
+                match (charge, &response.disposition) {
+                    (Some(charge), InferenceDisposition::NotSent) => {
+                        let owned_id = job_id.to_owned();
+                        let attempt = attempt_id.clone();
+                        let account = on_account.clone();
+                        blocking(store, settings, move |store, _| {
+                            graph_jobs::refund_accounted_model_call(store, &owned_id, &attempt, &charge.id, || {
+                                account(&charge, -1)
+                            })
+                        }).await?;
+                    }
+                    (None, disposition) if *disposition != InferenceDisposition::NotSent => {
+                        embedding_calls += 1;
+                    }
+                    _ => {}
                 }
-                if !model && response.disposition != InferenceDisposition::NotSent {
-                    embedding_calls += 1;
-                }
-                if response.disposition == InferenceDisposition::Uncertain
+                if paid_request && response.disposition == InferenceDisposition::Uncertain
                     && graph_inference::model_output_failure(&response).is_none()
                 {
                     uncertain = true;
@@ -386,14 +503,19 @@ where
             }
         }
     };
-    let now_ms = now_ms.saturating_add(
-        i64::try_from(opened_at.elapsed().unwrap_or_default().as_millis()).unwrap_or(i64::MAX),
-    );
+    let now_ms = current_ms();
     let Ok(ran) = joined else {
         return finish(store, settings, job, &attempt_id, true, now_ms);
     };
+    if opened.phase == Some(graph_jobs::AttemptPhase::Map) {
+        if let Some(stopped) =
+            store.transact(|w| graph_jobs::settle_superseded_map(w.tx, job, settings))?
+        {
+            return Ok(stopped);
+        }
+    }
     write_stage_log(job_id, &ran.stages, started.elapsed(), &ran.result);
-    if let (Some(slot), Ok(extracted)) = (&resolution, &ran.result) {
+    if let (Some(slot), Ok(PhaseResult::Reduced(extracted))) = (&resolution, &ran.result) {
         *slot.lock().unwrap_or_else(|error| error.into_inner()) = Some(extracted.resolution);
     }
     let uncertain = uncertain || ran.uncertain;
@@ -424,11 +546,50 @@ where
             return Ok(settled.job);
         }
     }
-    let extracted = match ran.result {
-        Ok(extracted) => extracted,
-        Err(Stop::BudgetExceeded(_)) if !uncertain => {
+    if !uncertain && matches!(ran.result, Err(Stop::BudgetExceeded(MODEL_CALL_BUDGET))) {
+        if let Some(granted_calls) = opened
+            .daily_llm_calls
+            .filter(|calls| *calls < opened.extraction.max_llm_calls)
+        {
             return store.transact(|write| {
-                graph_jobs::pause_exhausted_attempt(write.tx, job_id, &attempt_id, now_ms)
+                graph_jobs::defer_daily_exhaustion(
+                    write.tx,
+                    settings,
+                    job_id,
+                    &attempt_id,
+                    granted_calls,
+                    now_ms,
+                )
+            });
+        }
+    }
+    let extracted = match ran.result {
+        Ok(PhaseResult::Map(digest, mapped)) => {
+            let current = current_followed(store, job)?;
+            let cache = graph_jobs::MapCache {
+                input_digest: digest,
+                previous_episode_key: opened.previous_episode_key.clone(),
+                calls_spent: ran.stages.len() as u32,
+                stage_ms: ran
+                    .stages
+                    .into_iter()
+                    .map(|s| (s.stage.to_owned(), s.ms))
+                    .collect(),
+                mapped,
+            };
+            return store
+                .transact(|write| graph_jobs::finish_map(write, settings, job, cache, &current));
+        }
+        Ok(PhaseResult::Reduced(extracted)) => *extracted,
+        Err(Stop::BudgetExceeded(budget)) if !uncertain => {
+            return store.transact(|write| {
+                graph_jobs::pause_exhausted_attempt(
+                    write.tx,
+                    job_id,
+                    &attempt_id,
+                    budget == EMBEDDING_CALL_BUDGET,
+                    now_ms,
+                )
             });
         }
         Err(_) => {
@@ -474,6 +635,11 @@ where
             now_ms,
         );
     }
+    let extraction_hints = if opened.phase.is_some() {
+        current_followed(store, job)?
+    } else {
+        followed.to_owned()
+    };
     let mut vectors = extracted.vectors;
     let owned_job = job.clone();
     let attempt = attempt_id.clone();
@@ -481,7 +647,40 @@ where
     let committed = blocking(store, settings, move |store, settings| {
         let followed = store.followed_items(&owned_job.loupist_id);
         store.transact(|write| {
-            let finished = graph_jobs::publish_host_extraction(
+            if let Some(cache) = &owned_job.document.map_cache {
+                // A conflicting head is reconciled by the ordinary publication path.
+                // With the same head, require the exact prompt and scope at settlement.
+                let world = crate::knowledge::authority::require_record(
+                    write.tx,
+                    &owned_job.loupist_id,
+                    &owned_job.world_record_id,
+                )?;
+                let current = graph_jobs::saved_settings(write.tx, &owned_job.loupist_id)?
+                    .unwrap_or_else(|| settings.clone());
+                if world.head_revision_id.as_deref() == Some(&owned_job.world_revision_id)
+                    && !graph_jobs::active_phase_inputs(
+                        write,
+                        &owned_job,
+                        &current,
+                        &extraction_hints,
+                        &cache.input_digest,
+                        None,
+                    )?
+                {
+                    return graph_jobs::finish_unpublished(
+                        write.tx,
+                        settings,
+                        &owned_job.job_id,
+                        &attempt,
+                        Unpublished {
+                            settings_changed: true,
+                            ..Default::default()
+                        },
+                        now_ms,
+                    );
+                }
+            }
+            let finished = graph_jobs::publish_host_extraction_with_resolutions(
                 write,
                 settings,
                 &owned_job.job_id,
@@ -492,10 +691,19 @@ where
                 uncertain,
                 &followed,
                 extracted.reading,
+                extracted.resolutions,
             )?;
             if finished.status == graph_jobs::JOB_COMPLETED {
-                if let Some(revision) = finished.document.sealed_revision_id.as_deref() {
-                    index_revision(write, &owned_job, revision, &assets, &mut vectors)?;
+                let last = publish_empty_successors(
+                    write,
+                    settings,
+                    &finished,
+                    now_ms,
+                    &extraction_hints,
+                    &followed,
+                )?;
+                if let Some(revision) = last.document.sealed_revision_id.as_deref() {
+                    index_revision(write, &last, revision, &assets, &mut vectors)?;
                 }
             }
             Ok(finished)
@@ -508,12 +716,80 @@ where
     }
 }
 
-/// Waiting for a shared paid-call slot consumes no provider timeout. The
-/// provider future is first polled only after the permit has been acquired.
+/// Every episode has its own real publication and receipts. A ready empty
+/// successor needs no provider response and can be reduced against that
+/// admitted head inside the same transaction. A paid Reduce starts only after
+/// the preceding prefix is durable.
+fn publish_empty_successors(
+    write: &crate::knowledge::KnowledgeWrite<'_>,
+    settings: &mut GraphProcessingSettings,
+    first: &GraphJobView,
+    at: i64,
+    hints: &[FollowedInstrument],
+    followed: &[crate::store::user_context::MapContextItem],
+) -> KnowledgeResult<GraphJobView> {
+    const MAX_COALESCED_CHUNKS: usize = 8;
+    let mut last = first.clone();
+    for _ in 1..MAX_COALESCED_CHUNKS {
+        // A refused or malformed successor cannot roll back an already-paid
+        // prefix. Its queued row survives with its real predecessor committed.
+        write.tx.execute_batch("SAVEPOINT empty_successor")?;
+        let successor = (|| -> KnowledgeResult<Option<GraphJobView>> {
+            let Some(job) = graph_jobs::claim_empty_successor(write, settings, &last, at, hints)?
+            else {
+                return Ok(None);
+            };
+            let prepared = prepare_in(write, settings, &job, hints, None)?;
+            let output = pipeline::Output {
+                links: prepared.graph.links.clone(),
+                ..Default::default()
+            };
+            let extracted = project_output(&prepared, output, None)
+                .map_err(|_| KnowledgeError::Invalid("empty World projection failed"))?;
+            if !extracted.claims.is_empty()
+                || !artifact_has_bound_episode(&job.document, &extracted.artifact)
+            {
+                return Err(KnowledgeError::Invalid("invalid empty World episode"));
+            }
+            let next = graph_jobs::publish_host_extraction_with_resolutions(
+                write,
+                settings,
+                &job.job_id,
+                job.document.attempt_id.as_deref().unwrap_or_default(),
+                &extracted.artifact,
+                &extracted.digest,
+                at,
+                false,
+                followed,
+                extracted.reading,
+                extracted.resolutions,
+            )?;
+            Ok(Some(next))
+        })();
+        match successor {
+            Ok(result) => {
+                write.tx.execute_batch("RELEASE empty_successor")?;
+                let Some(next) = result.filter(|job| job.status == graph_jobs::JOB_COMPLETED)
+                else {
+                    break;
+                };
+                last = next;
+            }
+            Err(_) => {
+                write
+                    .tx
+                    .execute_batch("ROLLBACK TO empty_successor; RELEASE empty_successor")?;
+                break;
+            }
+        }
+    }
+    Ok(last)
+}
+
+/// Wait for a shared paid-call slot before polling the provider future.
 async fn call_after_permit(
     slots: Option<Arc<Semaphore>>,
     paid: bool,
-    timeout: Duration,
     call: impl std::future::Future<Output = InferenceReply>,
 ) -> InferenceReply {
     let _permit = if let Some(slots) = slots.filter(|_| paid) {
@@ -524,6 +800,13 @@ async fn call_after_permit(
     } else {
         None
     };
+    call.await
+}
+
+async fn inference_timeout(
+    timeout: Duration,
+    call: impl std::future::Future<Output = InferenceReply>,
+) -> InferenceReply {
     tokio::time::timeout(timeout, call)
         .await
         .unwrap_or_else(|_| InferenceReply {
@@ -620,7 +903,7 @@ fn precompute(
 ) -> KnowledgeResult<HashMap<String, Vec<f32>>> {
     let model = index::model_stamp(assets)?;
     let texts = store.read(|read| {
-        let body = load_body(read.tx, revision)?;
+        let body = load_body(read.tx, revision, Tier::All)?;
         index::missing_texts(
             read.tx,
             &job.loupist_id,
@@ -642,7 +925,7 @@ fn index_revision(
     vectors: &mut HashMap<String, Vec<f32>>,
 ) -> KnowledgeResult<()> {
     let model = index::model_stamp(assets)?;
-    let body = load_body(write.tx, revision)?;
+    let body = load_body(write.tx, revision, Tier::All)?;
     let missing: Vec<String> = index::missing_texts(
         write.tx,
         &job.loupist_id,
@@ -675,33 +958,33 @@ pub(crate) fn ensure_index(
     world_record_id: &str,
     revision: &str,
     assets: &Path,
+    wait_for_writer: bool,
 ) -> KnowledgeResult<bool> {
     let model = index::model_stamp(assets)?;
-    let current = store.read(|read| {
-        Ok(matches!(
-            index::stamp(read.tx, loupist_id, world_record_id)?,
-            Some((stamped, stored)) if stamped == revision && stored == model
-        ))
-    })?;
-    if current {
-        return Ok(true);
-    }
     let texts = store.read(|read| {
-        let body = load_body(read.tx, revision)?;
-        index::missing_texts(read.tx, loupist_id, world_record_id, &body, &model)
+        if index::current(read.tx, loupist_id, world_record_id, revision, &model)? {
+            return Ok(None);
+        }
+        let (head, body) =
+            super::super::world_store::load_body(read.tx, world_record_id, Tier::All)?;
+        if head.revision_id != revision {
+            return Err(KnowledgeError::NotFound);
+        }
+        index::missing_texts(read.tx, loupist_id, world_record_id, &body, &model).map(Some)
     })?;
+    let Some(texts) = texts else { return Ok(true) };
     let mut vectors: HashMap<String, Vec<f32>> = texts
         .iter()
         .cloned()
         .zip(index::embed_texts(assets, &texts)?)
         .collect();
-    store.transact(|write| {
+    let rebuild = |write: &super::super::KnowledgeWrite<'_>| {
         let head = super::super::authority::require_record(write.tx, loupist_id, world_record_id)?
             .head_revision_id;
         if head.as_deref() != Some(revision) {
             return Ok(false);
         }
-        let body = load_body(write.tx, revision)?;
+        let body = load_body(write.tx, revision, Tier::All)?;
         let missing: Vec<String> =
             index::missing_texts(write.tx, loupist_id, world_record_id, &body, &model)?
                 .into_iter()
@@ -720,11 +1003,203 @@ pub(crate) fn ensure_index(
             &vectors,
         )?;
         Ok(true)
-    })
+    };
+    if wait_for_writer {
+        store.transact(rebuild)
+    } else {
+        Ok(store.try_transact(rebuild)?.unwrap_or(false))
+    }
 }
 
 /// Everything the blocking task needs, owned.
+pub(in crate::knowledge) fn current_followed(
+    store: &KnowledgeStore,
+    job: &GraphJobView,
+) -> KnowledgeResult<Vec<FollowedInstrument>> {
+    Ok(store
+        .connection
+        .map_context(&job.loupist_id)
+        .map_err(|_| KnowledgeError::Invalid("could not read followed instruments"))?
+        .watchlist
+        .into_iter()
+        .map(|item| {
+            let symbol = item.symbol;
+            let name = item
+                .display_name
+                .filter(|s| !s.trim().is_empty())
+                .unwrap_or_else(|| symbol.clone());
+            FollowedInstrument { name, symbol }
+        })
+        .collect())
+}
+
+fn phase_dispatch_allowed(
+    store: &KnowledgeStore,
+    job: &GraphJobView,
+    frozen: &GraphProcessingSettings,
+    digest: &str,
+    source_head: &std::sync::OnceLock<String>,
+) -> KnowledgeResult<bool> {
+    let followed = current_followed(store, job)?;
+    store.connection.with_cached_inference_settings(
+        &job.loupist_id,
+        store.folder_generation,
+        |cached| {
+            store.read(|read| {
+                let saved;
+                let current = match cached {
+                    Some(settings) => settings,
+                    None => {
+                        saved = graph_jobs::saved_settings(read.tx, &job.loupist_id)?;
+                        saved.as_ref().unwrap_or(frozen)
+                    }
+                };
+                graph_jobs::active_phase_inputs(
+                    read,
+                    job,
+                    current,
+                    &followed,
+                    digest,
+                    Some(source_head),
+                )
+            })
+        },
+    )
+}
+
+pub(in crate::knowledge) struct MapInputs {
+    pub(in crate::knowledge) digest: String,
+    hints: Hints,
+    schema: Schema,
+    instructions: String,
+    episode: Episode,
+    previous: Vec<PreviousEpisode>,
+}
+
+/// Freeze only data that enters the two paid extraction prompts. Changes to an
+/// unrelated World fact leave an already-paid Map usable.
+pub(in crate::knowledge) fn map_inputs(
+    write: &crate::knowledge::KnowledgeWrite<'_>,
+    settings: &GraphProcessingSettings,
+    job: &GraphJobView,
+    followed: &[FollowedInstrument],
+) -> KnowledgeResult<MapInputs> {
+    map_inputs_with_scope(write, settings, job, followed, None)
+}
+
+pub(in crate::knowledge) fn map_inputs_with_scope(
+    write: &crate::knowledge::KnowledgeWrite<'_>,
+    settings: &GraphProcessingSettings,
+    job: &GraphJobView,
+    followed: &[FollowedInstrument],
+    verified_head: Option<&std::sync::OnceLock<String>>,
+) -> KnowledgeResult<MapInputs> {
+    let tx = write.tx;
+    let document = &job.document;
+    let binding = document
+        .source_binding
+        .as_ref()
+        .ok_or(KnowledgeError::Invalid(
+            "graph episode has no source binding",
+        ))?;
+    let world =
+        crate::knowledge::authority::require_record(tx, &job.loupist_id, &job.world_record_id)?;
+    crate::knowledge::authority::require_edit(&world, &job.loupist_id)?;
+    crate::knowledge::source::require_job_binding(tx, &job.loupist_id, binding, verified_head)?;
+    if binding.payload_digest != sha256(document.body.as_bytes()) {
+        return Err(KnowledgeError::DigestMismatch);
+    }
+    let previous = graph_jobs::predecessor(tx, job)?;
+    let previous = match previous {
+        Some(p)
+            if matches!(
+                p.status.as_str(),
+                graph_jobs::JOB_QUEUED | graph_jobs::JOB_RUNNING | graph_jobs::JOB_COMPLETED
+            ) =>
+        {
+            Some(p.document)
+        }
+        Some(p)
+            if p.status == graph_jobs::JOB_RECONCILED || p.status == graph_jobs::JOB_CANCELLED =>
+        {
+            None
+        }
+        Some(_) => {
+            return Err(KnowledgeError::Invalid(
+                "graph predecessor is not available",
+            ))
+        }
+        None if document.previous_episode_key.is_some() => {
+            return Err(KnowledgeError::Invalid("graph predecessor is missing"))
+        }
+        None => None,
+    };
+    let observed = crate::knowledge::world_store::observed_relations(
+        tx,
+        &job.loupist_id,
+        &job.world_record_id,
+    )?;
+    let hint_data = extraction_hints(settings, &document.body, &observed, followed);
+    let hints = Hints::from_value(&hint_data);
+    let schema = merged_schema(&hints.extension);
+    let instructions = extraction_instructions(&hints);
+    let digest = crate::knowledge::canonical::digest_json(&json!({
+        "version":1, "prompts":super::prompts::map_prompt_digest(), "owner":job.loupist_id, "world":job.world_record_id,
+        "generation":document.generation_id,"key":document.episode_key,
+        "binding":binding,"range":[document.char_start,document.char_end],
+        "body":document.body,"reference":document.reference_time,"basis":document.reference_basis(),
+        "previousKey":document.previous_episode_key,
+        "previous": previous.as_ref().map(|p|json!([p.source_binding,p.char_start,p.char_end,p.body,p.reference_time])),
+        "schema":schema,"instructions":instructions,"hints":hint_data,
+        "provider":settings.helper_provider,"model":settings.helper_model,
+        "profile":settings.helper_model_profile_id,"thinking":settings.thinking_level,
+        "options":settings.run_options,"timeout":settings.timeout_ms,
+    }))?;
+    let episode = Episode {
+        key: document.episode_key.clone(),
+        content: document.body.clone(),
+        valid_at: text::from_isoformat(&document.reference_time)
+            .ok_or(KnowledgeError::Invalid("graph reference time is invalid"))?,
+        source: Some(pipeline::EpisodeSource {
+            source_id: binding.source_record_id.clone(),
+            witness: AssertionWitness {
+                span: binding.span_id.clone(),
+                publication: document
+                    .publication_time
+                    .clone()
+                    .filter(|_| document.reference_basis() == ReferenceBasis::Published)
+                    .and_then(|t| stored_time(Some(&t))),
+            },
+            basis: document.reference_basis(),
+        }),
+    };
+    let previous = previous
+        .into_iter()
+        .map(|p| PreviousEpisode {
+            content: p.body,
+            valid_at: text::from_isoformat(&p.reference_time),
+        })
+        .collect();
+    Ok(MapInputs {
+        digest,
+        hints,
+        schema,
+        instructions,
+        episode,
+        previous,
+    })
+}
+
+enum PhaseWork {
+    Map(Box<MapInputs>),
+    Reduce(Box<Prepared>),
+}
+enum PhaseResult {
+    Map(String, pipeline::MappedEpisode),
+    Reduced(Box<Extracted>),
+}
 struct Prepared {
+    text_index: Option<ClaimIndex>,
     hints: Hints,
     schema: Schema,
     instructions: String,
@@ -744,6 +1219,7 @@ struct Prepared {
 struct Extracted {
     claims: Vec<Value>,
     reading: crate::knowledge::world_episodes::AcceptedReading,
+    resolutions: Vec<Resolved>,
     artifact: String,
     digest: String,
     vectors: HashMap<String, Vec<f32>>,
@@ -758,7 +1234,7 @@ struct Extracted {
 pub(crate) type ResolutionSlot = Arc<std::sync::Mutex<Option<pipeline::ResolutionTally>>>;
 
 struct Ran {
-    result: Result<Extracted, Stop>,
+    result: Result<PhaseResult, Stop>,
     uncertain: bool,
     /// A paid model call went out (completed or uncertain).
     paid: bool,
@@ -772,6 +1248,40 @@ fn prepare(
     followed: &[FollowedInstrument],
     assets: &Path,
 ) -> KnowledgeResult<Prepared> {
+    let nonempty = job
+        .document
+        .map_cache
+        .as_ref()
+        .is_none_or(|cache| !cache.mapped.is_empty());
+    let text_index = if nonempty {
+        ensure_index(
+            store,
+            &job.loupist_id,
+            &job.world_record_id,
+            &job.world_revision_id,
+            assets,
+            true,
+        )?;
+        Some(ClaimIndex {
+            store: store.clone(),
+            owner: job.loupist_id.clone(),
+            world: job.world_record_id.clone(),
+            revision: job.world_revision_id.clone(),
+            model: index::model_stamp(assets)?,
+        })
+    } else {
+        None
+    };
+    store.read(|read| prepare_in(read, settings, job, followed, text_index))
+}
+
+fn prepare_in(
+    read: &crate::knowledge::KnowledgeWrite<'_>,
+    settings: &GraphProcessingSettings,
+    job: &GraphJobView,
+    followed: &[FollowedInstrument],
+    text_index: Option<ClaimIndex>,
+) -> KnowledgeResult<Prepared> {
     let document = job.document.clone();
     let binding = document
         .source_binding
@@ -779,48 +1289,45 @@ fn prepare(
         .ok_or(KnowledgeError::Invalid(
             "graph episode has no source binding",
         ))?;
-    let (body, span_sources, source_text) = store.read(|read| {
-        let source_text = if document.chunk_count.is_some_and(|count| count > 1) {
-            let material = super::super::source::load_revision_span(
-                read.tx,
-                read.blobs,
-                &job.loupist_id,
-                &binding.source_record_id,
-                &binding.source_revision_id,
-                &binding.span_id,
-            )?;
-            String::from_utf8(material.bytes).ok()
-        } else {
-            None
-        };
-        let body = load_body(read.tx, &job.world_revision_id)?;
-        let mut span_sources = HashMap::new();
-        for claim in &body.claims {
-            if body.temporal.assertions.contains_key(&claim.id) {
-                continue;
-            }
-            for span in claim
-                .evidence
-                .iter()
-                .map(|binding| binding.span_id.as_str())
-                .chain(claim.qualifier(SUPERSEDED_BY_SPAN))
-            {
-                if !span_sources.contains_key(span) {
-                    span_sources.insert(
-                        span.to_owned(),
-                        stored_witness(read.tx, &job.loupist_id, span)?,
-                    );
-                }
+    let source_text = if document.chunk_count.is_some_and(|count| count > 1) {
+        let material = super::super::source::load_job_span(read, &job.loupist_id, &binding)?;
+        String::from_utf8(material.bytes).ok()
+    } else {
+        None
+    };
+    let mut body = load_body(read.tx, &job.world_revision_id, Tier::Live)?;
+    super::super::world_corrections::authenticate(read.tx, &job.loupist_id, &mut body.claims)?;
+    for claim in &mut body.claims {
+        if let Some(status) =
+            super::super::world_corrections::reading_status(read.tx, &job.loupist_id, claim)?
+        {
+            claim.status = status;
+        }
+    }
+    let mut span_sources = HashMap::new();
+    for claim in &body.claims {
+        if body.temporal.assertions.contains_key(&claim.id) {
+            continue;
+        }
+        for span in claim
+            .evidence
+            .iter()
+            .map(|binding| binding.span_id.as_str())
+            .chain(claim.qualifier(SUPERSEDED_BY_SPAN))
+        {
+            if !span_sources.contains_key(span) {
+                span_sources.insert(
+                    span.to_owned(),
+                    stored_witness(read.tx, &job.loupist_id, span)?,
+                );
             }
         }
-        Ok((body, span_sources, source_text))
-    })?;
-    // Earlier snapshots counted single-name facts in the stored vocabulary.
-    let observed = super::super::world::relation_vocabulary(&body.claims)
-        .iter()
-        .take(16)
-        .map(|item| item.relation.clone())
-        .collect::<Vec<_>>();
+    }
+    let observed = super::super::world_store::observed_relations(
+        read.tx,
+        &job.loupist_id,
+        &job.world_record_id,
+    )?;
     let hints = Hints::from_value(&extraction_hints(
         settings,
         &document.body,
@@ -831,22 +1338,23 @@ fn prepare(
     let instructions = extraction_instructions(&hints);
     let valid_at = text::from_isoformat(&document.reference_time)
         .ok_or(KnowledgeError::Invalid("graph reference time is invalid"))?;
-    ensure_index(
-        store,
-        &job.loupist_id,
-        &job.world_record_id,
-        &job.world_revision_id,
-        assets,
-    )?;
-    let (vectors, previous) = store.read(|read| {
-        let vectors = index::load_vectors(read.tx, &job.loupist_id, &job.world_record_id)?;
-        let previous = match &document.previous_episode_key {
-            Some(key) => previous_episode(read.tx, &job.loupist_id, key)?,
-            None => Vec::new(),
-        };
-        Ok((vectors, previous))
-    })?;
+    let vectors = if text_index.is_some() {
+        index::load_vectors(read.tx, &job.loupist_id, &job.world_record_id)?
+    } else {
+        Default::default()
+    };
+    let previous = graph_jobs::predecessor(read.tx, job)?
+        .filter(|p| p.status == graph_jobs::JOB_COMPLETED)
+        .map(|p| PreviousEpisode {
+            content: p.document.body,
+            valid_at: text::from_isoformat(&p.document.reference_time),
+        })
+        .into_iter()
+        .collect();
     let mut graph = Graph {
+        separations: crate::knowledge::world_entity_corrections::Separations::from_nodes(
+            &body.nodes,
+        ),
         links: body.temporal.links.clone(),
         ..Graph::default()
     };
@@ -890,7 +1398,7 @@ fn prepare(
                 episodes.push(evidence.span_id.clone());
             }
         }
-        let assertions = body
+        let mut assertions = body
             .temporal
             .assertions
             .get(&claim.id)
@@ -928,6 +1436,8 @@ fn prepare(
                 }
                 assertions
             });
+        assertions.kept_current =
+            super::super::world_corrections::keep_current(claim).map(|mark| mark.pair);
         let ending = claim
             .invalid_at
             .as_ref()
@@ -981,6 +1491,7 @@ fn prepare(
         );
     }
     Ok(Prepared {
+        text_index,
         hints,
         schema,
         instructions,
@@ -1013,34 +1524,6 @@ fn prepare(
         binding,
         source_text,
     })
-}
-
-/// The completed chunk named by `previous_episode_key`, as Graphiti's
-/// previous-episode context.
-fn previous_episode(
-    tx: &rusqlite::Transaction<'_>,
-    loupist_id: &str,
-    key: &str,
-) -> KnowledgeResult<Vec<PreviousEpisode>> {
-    use rusqlite::OptionalExtension;
-    let payload: Option<String> = tx
-        .query_row(
-            "SELECT payload_json FROM knowledge_graph_outbox
-             WHERE loupist_id = ?1 AND status = 'completed'
-               AND json_extract(payload_json, '$.episodeKey') = ?2
-             ORDER BY created_at_ms DESC LIMIT 1",
-            rusqlite::params![loupist_id, key],
-            |row| row.get(0),
-        )
-        .optional()?;
-    let Some(payload) = payload else {
-        return Ok(Vec::new());
-    };
-    let document: JobDocument = serde_json::from_str(&payload)?;
-    Ok(vec![PreviousEpisode {
-        content: document.body,
-        valid_at: text::from_isoformat(&document.reference_time),
-    }])
 }
 
 /// A stored node as Graphiti read it back from the index.
@@ -1101,7 +1584,7 @@ pub(crate) fn stored_node(node: &GraphNode, schema: &Schema, vector: Option<&Vec
         }
         spellings.push(spelling.to_string());
     };
-    for alias in &node.aliases {
+    for alias in crate::knowledge::identity::spellings(node).skip(1) {
         keep_spelling(alias);
     }
     if let Some(original) = node.properties.get("original_name").and_then(Value::as_str) {
@@ -1166,7 +1649,7 @@ fn wire_time(time: Option<&TimePoint>) -> KnowledgeResult<Option<Value>> {
 }
 
 fn run_pipeline(
-    prepared: Prepared,
+    prepared: PhaseWork,
     config: BridgeConfig,
     requests: mpsc::Sender<(Value, oneshot::Sender<Answered>)>,
 ) -> Ran {
@@ -1195,7 +1678,21 @@ fn run_pipeline(
             .collect()
     };
     let mut bridge = Bridge::concurrent(config, &mut infer);
-    let result = extract(&prepared, &mut bridge);
+    let result = match prepared {
+        PhaseWork::Map(map) => pipeline::extract_map(
+            pipeline::MapInput {
+                episode: &map.episode,
+                previous: &map.previous,
+                schema: &map.schema,
+                instructions: &map.instructions,
+            },
+            &mut bridge,
+        )
+        .map(|output| PhaseResult::Map(map.digest, output)),
+        PhaseWork::Reduce(prepared) => extract(&prepared, &mut bridge)
+            .map(Box::new)
+            .map(PhaseResult::Reduced),
+    };
     Ran {
         result,
         uncertain: bridge.uncertain,
@@ -1205,33 +1702,46 @@ fn run_pipeline(
 }
 
 fn extract(prepared: &Prepared, bridge: &mut Bridge<'_>) -> Result<Extracted, Stop> {
-    let text = MemoryClaimText::new(
-        prepared
-            .graph
-            .edges
-            .iter()
-            .map(|edge| (edge.uuid.as_str(), edge.name.as_str(), edge.fact.as_str())),
-    )
-    .map_err(|_| Stop::Rejected("claim text index is unavailable"))?;
+    let text = StoredClaimText::new(prepared.text_index.as_ref(), &prepared.graph.edges);
     // The whole Source is scanned once for this chunk's figures, however many facts it has.
     let source = prepared
         .source_text
         .as_deref()
         .map(crate::knowledge::numbers::FigurePassage::new);
-    let output = pipeline::add_episode(
-        pipeline::Input {
-            episode: prepared.episode.clone(),
-            previous: prepared.previous.clone(),
-            schema: &prepared.schema,
-            instructions: prepared.instructions.clone(),
-            graph: prepared.graph.clone(),
-            text: &text,
-            source: source
-                .as_ref()
-                .map(|source| source as &dyn figure_check::Passage),
-        },
-        bridge,
-    )?;
+    let input = pipeline::Input {
+        episode: prepared.episode.clone(),
+        previous: prepared.previous.clone(),
+        schema: &prepared.schema,
+        instructions: prepared.instructions.clone(),
+        graph: prepared.graph.clone(),
+        text: &text,
+        source: source
+            .as_ref()
+            .map(|source| source as &dyn figure_check::Passage),
+    };
+    let output = match &prepared.document.map_cache {
+        Some(cache) => pipeline::reduce_episode(input, &cache.mapped, bridge)?,
+        None => pipeline::add_episode(input, bridge)?,
+    };
+    project_output(prepared, output, source.as_ref())
+}
+
+fn project_output(
+    prepared: &Prepared,
+    mut output: pipeline::Output,
+    source: Option<&crate::knowledge::numbers::FigurePassage<'_>>,
+) -> Result<Extracted, Stop> {
+    // A user spelling was searchable input. Promote it to a machine alias only if
+    // this reading independently supplied that spelling.
+    for node in &mut output.nodes {
+        node.spellings.retain(|spelling| {
+            !prepared.graph.separations.user_only(&node.uuid, spelling)
+                || output
+                    .resolutions
+                    .iter()
+                    .any(|r| r.survivor_uuid == node.uuid && r.mention.name == *spelling)
+        });
+    }
     let document = &prepared.document;
     let publication = wire_time(document.publication_time.as_ref())
         .map_err(|_| Stop::Rejected("publication time is invalid"))?
@@ -1265,11 +1775,7 @@ fn extract(prepared: &Prepared, bridge: &mut Bridge<'_>) -> Result<Extracted, St
     let mut figures = output.figures.clone();
     let chunk = crate::knowledge::numbers::FigurePassage::new(&prepared.episode.content);
     let mut passages: Vec<&dyn figure_check::Passage> = vec![&chunk];
-    passages.extend(
-        source
-            .as_ref()
-            .map(|source| source as &dyn figure_check::Passage),
-    );
+    passages.extend(source.map(|s| s as &dyn figure_check::Passage));
     check_support(
         &mut projected.claims,
         &prepared.prior_claims,
@@ -1279,6 +1785,7 @@ fn extract(prepared: &Prepared, bridge: &mut Bridge<'_>) -> Result<Extracted, St
         &mut figures,
         &mut projected.asserted,
     );
+    let resolutions = project_resolutions(prepared, output.resolutions, &projected);
     // _merge_graph: stored rows, then this episode's projection by id.
     let mut nodes: HashMap<String, Value> = prepared.prior_nodes.clone();
     for node in &projected.nodes {
@@ -1378,6 +1885,7 @@ fn extract(prepared: &Prepared, bridge: &mut Bridge<'_>) -> Result<Extracted, St
             claims: projected.asserted,
             inherited_figures: projected.inherited_figures,
         },
+        resolutions,
         claims: projected.claims,
         artifact,
         digest,
@@ -1396,6 +1904,88 @@ fn extract(prepared: &Prepared, bridge: &mut Bridge<'_>) -> Result<Extracted, St
             })
             .collect(),
     })
+}
+
+fn project_resolutions(
+    prepared: &Prepared,
+    resolutions: Vec<pipeline::Resolution>,
+    projected: &projection::Projection,
+) -> Vec<Resolved> {
+    if resolutions.is_empty() {
+        return Vec::new();
+    }
+    let [nodes, claims] = [&projected.nodes, &projected.claims].map(|rows| {
+        rows.iter()
+            .filter_map(|row| row["adapter_id"].as_str().map(|id| (id, row)))
+            .collect::<HashMap<_, _>>()
+    });
+    let mut attributed_aliases = std::collections::HashSet::new();
+    resolutions
+        .into_iter()
+        .filter_map(|resolution| {
+            let prior_node = prepared.prior_nodes.get(&resolution.survivor_uuid);
+            let survivor_node_id = prior_node
+                .and_then(|node| node["adapter_id"].as_str())
+                .map(str::to_owned)
+                .unwrap_or_else(|| projection::adapter_id("nod_", &resolution.survivor_uuid));
+            let node = nodes.get(survivor_node_id.as_str())?;
+            let added_aliases = if resolution.origin == ResolutionOrigin::Resolver {
+                projection::cap_aliases(std::slice::from_ref(&resolution.mention.name))
+                    .into_iter()
+                    .filter(|alias| {
+                        let has_alias = |node: &Value| {
+                            node["aliases"].as_array().is_some_and(|aliases| {
+                                aliases
+                                    .iter()
+                                    .any(|stored| stored.as_str() == Some(alias.as_str()))
+                            })
+                        };
+                        has_alias(node)
+                            && !prior_node.is_some_and(has_alias)
+                            && attributed_aliases.insert((survivor_node_id.clone(), alias.clone()))
+                    })
+                    .collect()
+            } else {
+                Vec::new()
+            };
+            let endpoints = resolution
+                .claims
+                .into_iter()
+                .filter_map(|(runtime, position)| {
+                    if prepared.prior_claims.contains_key(&runtime) {
+                        return None;
+                    }
+                    let claim_id = projection::adapter_id("clm_", &runtime);
+                    let claim = claims.get(claim_id.as_str())?;
+                    let carried = if matches!(
+                        prepared.binding.binding_role.as_str(),
+                        "supports" | "extracted_from"
+                    ) {
+                        projected.asserted.contains(&claim_id)
+                    } else {
+                        claim["evidence"].as_array()?.iter().any(|evidence| {
+                            evidence["span_id"].as_str() == Some(prepared.binding.span_id.as_str())
+                        })
+                    };
+                    let endpoint = &claim["endpoints"][position];
+                    if !carried || endpoint["node_id"].as_str() != Some(survivor_node_id.as_str()) {
+                        return None;
+                    }
+                    Some(ClaimMove {
+                        claim_id,
+                        role: endpoint["role"].as_str()?.to_owned(),
+                    })
+                })
+                .collect();
+            Some(Resolved {
+                origin: resolution.origin,
+                mention: resolution.mention,
+                survivor_node_id,
+                added_aliases,
+                endpoints,
+            })
+        })
+        .collect()
 }
 
 /// The chunk of its Source a job extracts from, when the job records it.
@@ -1515,7 +2105,7 @@ fn write_stage_log(
     job_id: &str,
     stages: &[StageRecord],
     elapsed: Duration,
-    result: &Result<Extracted, Stop>,
+    result: &Result<PhaseResult, Stop>,
 ) {
     #[cfg(any(debug_assertions, feature = "eval-harness"))]
     {
@@ -1545,7 +2135,7 @@ fn write_stage_log(
             "ms": elapsed.as_millis() as u64,
             "engine": "rust",
         });
-        if let Ok(extracted) = result {
+        if let Ok(PhaseResult::Reduced(extracted)) = result {
             done["claims"] = json!(extracted.claims.len());
         }
         records.push(done);
@@ -1626,19 +2216,217 @@ fn recorded_now_ms() -> i64 {
 }
 
 #[cfg(test)]
+impl KnowledgeStore {
+    /// A real extraction and publication with a scripted bridge and in-memory candidate vectors.
+    pub(in crate::knowledge) fn scripted_identity_publication(
+        &self,
+        settings: &mut GraphProcessingSettings,
+        job: &GraphJobView,
+        reasserted_id: &str,
+        same_chunk: bool,
+        at_ms: i64,
+    ) -> KnowledgeResult<GraphJobView> {
+        use crate::knowledge::graph_projection::{worker_claim, worker_node};
+        let body = self.read(|read| load_body(read.tx, &job.world_revision_id, Tier::Live))?;
+        let old = body
+            .claims
+            .iter()
+            .find(|claim| claim.id == reasserted_id)
+            .unwrap();
+        let target = body
+            .nodes
+            .iter()
+            .find(|node| node.id == old.endpoints[1].node_id)
+            .unwrap();
+        let aliases = "Redwood Automotive";
+        let novel_fact = "Redwood Automotive inspects Tailspin Works.";
+        let mut mentions = vec![
+            json!({"name": aliases, "entity_type_id": 0}),
+            json!({"name": target.name, "entity_type_id": 0}),
+        ];
+        if same_chunk {
+            mentions.insert(
+                1,
+                json!({"name": "Redwood Automotive Corporation", "entity_type_id": 0}),
+            );
+        }
+        let mut infer = |request: Value| {
+            let body = if request["kind"] == "embedding" {
+                let vectors: Vec<_> = request["inputs"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .map(|input| {
+                        if input == target.name.as_str() {
+                            [0.0, 1.0]
+                        } else {
+                            [1.0, 0.0]
+                        }
+                    })
+                    .collect();
+                json!({"status": "ok", "vectors": vectors})
+            } else {
+                let reply = match request["stage"].as_str().unwrap() {
+                    "extract_nodes" => json!({"extracted_entities": mentions}),
+                    "dedupe_nodes" => json!({"entity_resolutions": [
+                        {"id": 0, "name": aliases, "duplicate_candidate_id": 0},
+                        {"id": 1, "name": target.name, "duplicate_candidate_id": 1}
+                    ]}),
+                    "extract_edges" => json!({"edges": [
+                        {"source_entity_name": aliases, "target_entity_name": target.name,
+                         "relation_type": old.relation, "fact": old.proposition},
+                        {"source_entity_name": aliases, "target_entity_name": target.name,
+                         "relation_type": "INSPECTS", "fact": novel_fact}
+                    ]}),
+                    "resolve_edges" => json!({"duplicate_facts": [], "contradicted_facts": []}),
+                    stage => panic!("unexpected stage {stage}"),
+                };
+                json!({"status": "ok", "json_object": reply})
+            };
+            InferenceReply {
+                disposition: InferenceDisposition::Completed,
+                body,
+            }
+        };
+        let schema = Schema {
+            entity_types: vec![],
+            edge_types: vec![],
+            edge_map: vec![],
+        };
+        let vector = vec![1.0, 0.0];
+        let target_vector = vec![0.0, 1.0];
+        let binding = job.document.source_binding.clone().unwrap();
+        let prepared = Prepared {
+            text_index: None,
+            hints: Hints::from_value(&json!({})),
+            graph: Graph {
+                separations: Default::default(),
+                nodes: body
+                    .nodes
+                    .iter()
+                    .map(|node| {
+                        let embedding = if node.id == target.id {
+                            Some(&target_vector)
+                        } else {
+                            (node.id == old.endpoints[0].node_id).then_some(&vector)
+                        };
+                        stored_node(node, &schema, embedding)
+                    })
+                    .collect(),
+                edges: vec![Edge {
+                    uuid: old.id.clone(),
+                    source: old.endpoints[0].node_id.clone(),
+                    target: target.id.clone(),
+                    name: old.relation.clone(),
+                    fact: old.proposition.clone(),
+                    episodes: Vec::new(),
+                    valid_at: None,
+                    invalid_at: None,
+                    expired_at: None,
+                    fact_embedding: Some(vector.clone()),
+                    assertions: AssertionSources::default(),
+                    ending: None,
+                    conflicts: Vec::new(),
+                    figure: None,
+                }],
+                links: Vec::new(),
+            },
+            schema,
+            instructions: String::new(),
+            episode: Episode {
+                key: job.document.episode_key.clone(),
+                content: job.document.body.clone(),
+                valid_at: TimePoint::from_unix_ms(at_ms),
+                source: Some(pipeline::EpisodeSource {
+                    source_id: binding.source_id.clone(),
+                    witness: AssertionWitness {
+                        span: binding.span_id.clone(),
+                        publication: job.document.publication_time.clone(),
+                    },
+                    basis: job.document.reference_basis(),
+                }),
+            },
+            previous: Vec::new(),
+            prior_nodes: body
+                .nodes
+                .iter()
+                .map(|node| Ok((node.id.clone(), worker_node(node)?)))
+                .collect::<KnowledgeResult<_>>()?,
+            prior_claims: body
+                .claims
+                .iter()
+                .map(|claim| Ok((claim.id.clone(), worker_claim(claim)?)))
+                .collect::<KnowledgeResult<_>>()?,
+            annotations: json!([]),
+            scope: json!({}),
+            document: job.document.clone(),
+            binding,
+            source_text: None,
+        };
+        let mut bridge = Bridge::new(
+            BridgeConfig {
+                scope: json!({}),
+                operation_id: job.job_id.clone(),
+                profile: "fixture".into(),
+                fast_profile: String::new(),
+                timeout_ms: 10_000,
+                max_llm_calls: 16,
+                max_embedding_calls: 16,
+            },
+            &mut infer,
+        );
+        let result = extract(&prepared, &mut bridge).unwrap();
+        assert_eq!(result.resolutions.len(), 1 + usize::from(same_chunk));
+        assert!(
+            result.reading.claims.contains(reasserted_id),
+            "the old claim was reasserted"
+        );
+        for resolution in &result.resolutions {
+            assert_eq!(resolution.endpoints.len(), 1);
+            assert!(resolution
+                .endpoints
+                .iter()
+                .all(|endpoint| endpoint.claim_id != reasserted_id));
+        }
+        let attempt = self
+            .graph_mark_running(settings, &job.job_id, at_ms)?
+            .document
+            .attempt_id
+            .expect("scripted attempt started");
+        self.graph_note_inference(&job.job_id, &attempt)?;
+        self.transact(|write| {
+            graph_jobs::publish_host_extraction_with_resolutions(
+                write,
+                settings,
+                &job.job_id,
+                &attempt,
+                &result.artifact,
+                &result.digest,
+                at_ms,
+                false,
+                &[],
+                result.reading,
+                result.resolutions,
+            )
+        })
+    }
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
 
     #[tokio::test(start_paused = true)]
     async fn a_queued_call_gets_its_full_timeout_after_the_permit() {
         let slots = Arc::new(Semaphore::new(0));
-        let future = call_after_permit(Some(slots.clone()), true, Duration::from_secs(1), async {
+        let call = inference_timeout(Duration::from_secs(1), async {
             tokio::time::sleep(Duration::from_millis(900)).await;
             InferenceReply {
                 disposition: InferenceDisposition::Completed,
                 body: json!({}),
             }
         });
+        let future = call_after_permit(Some(slots.clone()), true, call);
         tokio::pin!(future);
         tokio::select! {
             _ = &mut future => panic!("the call cannot start without a slot"),
@@ -1653,15 +2441,14 @@ mod tests {
         let reply = call_after_permit(
             Some(Arc::new(Semaphore::new(1))),
             true,
-            Duration::from_secs(1),
-            std::future::pending(),
+            inference_timeout(Duration::from_secs(1), std::future::pending()),
         )
         .await;
         assert_eq!(reply.disposition, InferenceDisposition::Uncertain);
         assert_eq!(reply.body["status"], "timed_out");
         let slots = Arc::new(Semaphore::new(0));
         slots.close();
-        let reply = call_after_permit(Some(slots), true, Duration::from_secs(1), async {
+        let reply = call_after_permit(Some(slots), true, async {
             panic!("a closed queue cannot poll the provider")
         })
         .await;

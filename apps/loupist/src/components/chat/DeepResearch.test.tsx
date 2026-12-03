@@ -402,12 +402,6 @@ describe("decisions", () => {
     expect(quotedTitlePayload).toBe('Please explain “Use Forecast 12" $deep-research example”');
     expect(selectsDeepResearch(quotedTitlePayload)).toBe(false);
 
-    // Linear-time scanning on pathological list-marker lines (32 KiB < 20 ms).
-    const longListLine = `${"- ".repeat(16_384)}compare`;
-    const startedAt = performance.now();
-    expect(explicitSkillMentionSpans(longListLine)).toEqual([]);
-    expect(performance.now() - startedAt).toBeLessThan(20);
-
     // Multi-mention removal rebases each deletion right-to-left so inline references between mentions survive.
     const multiPrompt = "$deep-research ⟦Quarterly report⟧ $deep-research Compare margins";
     const qrStart = multiPrompt.indexOf("⟦Quarterly report⟧");
@@ -423,4 +417,16 @@ describe("decisions", () => {
     expect(composeSubmission(removed.prompt, [], removed.references)).toBe("Quarterly report Compare margins");
   });
 
+  it("scans a 32 KiB line of list markers within 20 ms", () => {
+    const longListLine = `${"- ".repeat(16_384)}compare`;
+    // Time only the scanner. The median tolerates one pause in the test worker.
+    const durations = Array.from({ length: 3 }, () => {
+      const start = performance.now();
+      const spans = explicitSkillMentionSpans(longListLine);
+      const elapsed = performance.now() - start;
+      expect(spans).toEqual([]);
+      return elapsed;
+    });
+    expect(durations.sort((a, b) => a - b)[1]).toBeLessThan(20);
+  });
 });

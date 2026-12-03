@@ -4,6 +4,8 @@
 export type QuestionAnswerRequest = {
   loupist_id: string,
   request_id: string,
+  snapshot_epoch?: string,
+  snapshot_revision?: number,
   choice?: number | null,
   text?: string | null,
 };

@@ -1,6 +1,7 @@
 # Home Thread
 
-When a check is met, Rust posts a card at once with the reading, its as-of date and "from your check". The agent run fills that same card using its typed trigger delivery state (`running`, `succeeded`, `failed`, `no_explanation`) and localized `reason_code`; when no explanation run was created (`has_explanation_run: false`), Open navigates to the check in Schedule instead of a missing run. In Bot, newly authored proposal cards wait until the reply's prose stream has drained (or the turn settles on stop, failure or zero prose) before mounting, and Bot's greeting appears only on an empty Bot conversation. Sending from the bottom of Bot follows the new turn cleanly without false Jump-to-latest indicators.
+When a check is met, Rust posts a card at once with the reading, its as-of date and "from your check". The agent run fills that same card using its typed trigger delivery state (`running`, `succeeded`, `failed`, `no_explanation`) and localized `reason_code`; when no explanation run was created (`has_explanation_run: false`), Open navigates to the check in Schedule instead of a missing run. A streamed proposal receipt can appear while Bot is still writing. Its controls become available when the host commits the proposal. The greeting appears only on an empty Bot conversation. Sending from the bottom of Bot follows the new turn cleanly without false Jump-to-latest indicators.
+An accepted edit in Bot also scrolls to the bottom and follows the new reply.
 
 The persistent home Thread appears as Bot (봇). Each Loupist has one Bot. Research sessions have separate titles and drafts. The app restores the selected conversation and its unsent draft on restart, including attached files, the exact inline references, the selected work, Skills and the as-of date. Scheduled results, crossed lines and the morning message are host posts, not model calls.
 
@@ -18,8 +19,8 @@ same SQLite transaction as their Thread messages.
 Posting takes the chat-mutation lock; while a reply runs in the Thread, delivery
 waits for the next completion or workspace load. A reply whose answer is stored and
 whose save waits on its own no longer holds the Thread, so posts follow it at once
-([saves that wait on their own](../runtime/chat-turns.md#saves-that-wait-on-their-own)). The post names Schedule, the task and the run’s finish date and time. Open shows the exact run in Schedule. A failed run says "This run couldn't finish." A post whose task or run has been removed keeps its preview and explains that the record was removed when opened. Seeing a delivery for one second marks it read, as does opening its run reader.
-Bot’s task cards share the current Schedule list by task ID. A changed tool receipt refreshes that list for every card, including when a deletion replaces a read at the same task revision. Active tasks show their next run. A deleted task card shows its title and a muted Deleted label. Cards omit status while the list loads. Task cards, delivery posts and Needs attention use Schedule’s localized briefing title and preserve custom titles. For an unopened Loupist, the briefing task’s dedicated session ID identifies its attention row.
+([saves that wait on their own](../runtime/chat-turns.md#saves-that-wait-on-their-own)). The post names Schedule, the task and the run’s finish date and time. Open shows the exact run in Schedule. A failed run says "This run couldn't finish." A post whose task or run has been removed keeps its preview and explains that the record was removed when opened. A delivery visible for one second is marked read when the host saves the change. A failed write retries while the card remains visible. Opening the run reader also marks it read, including on a webview that cannot report card visibility.
+Bot’s task cards share the current Schedule list by task ID. A changed tool receipt refreshes that list for every card, including when a deletion replaces a read at the same task revision. Active tasks show their next run. A deleted task card shows its title and a muted Deleted label. Cards omit status while the list loads. Task cards, delivery posts and Needs attention preserve saved task titles, with localized labels for the original legacy briefing names.
 
 A [price lookup](../knowledge/asset-pages.md#host-reads-and-refresh) that cannot
 start or leaves an asset without a ready read uses the same delivery pass.
@@ -34,12 +35,13 @@ was set, the fact date and the first source. Undone crossings are never announce
 reads "{name} crossed the line you set on {date}: … Thesis marked Broken." with
 Review thesis and Undo (by move id, while it is the latest move); there is no OS
 notification.
-A research hand-off (`src-tauri/src/chat/handoff.rs`) posts nothing in Bot while its
-session works. The Bot reply that started it says the research was handed over and that
-its result arrives here. The host stores the session ID on that reply (`research_session_id`).
-Directly below the acknowledgement, one button opens the session and shows its current title.
-While the session carries a hand-off run, the second line reads “Researching it. The result will arrive here.”
-After the run ends, the title stays linked. Removing the session removes the button.
+A research hand-off (`src-tauri/src/chat/handoff.rs`) starts from a Bot reply
+that names each research session and tells the user its result will arrive here.
+Below that reply, one row per session opens it by ID in the order Bot requested it.
+The row can use the title stored with the reply while the session loads. It shows
+whether the session is waiting to start, researching, complete, failed or stopped.
+Opening a row looks up a missing session and leaves the current chat selected
+if the session is unavailable.
 The session’s Chat holds its guidance and Stop controls. When the session ends, the host posts one message with a `handoff`
 record (`handoffId`, `chatId`, `title`, `status`, optional `connectionId`, `stopReason` and
 `learned`), timed when it ended (`ThreadHandoff.tsx`). A finished session's post leads with
@@ -52,7 +54,8 @@ when the app quit is posted as finished with that answer. Both scheduled results
 completed hand-offs preview the first prose paragraph as plain text, up to 280 characters,
 skipping headings, tables and lists. When the host shortens a preview or generates a
 40-character session title from the first prompt line, after leading bundled Skill mentions, it ends at a whole word and
-adds an ellipsis within the limit. Text without spaces ends at a grapheme boundary. A file name is shortened the same way and keeps a `$` that looks like a Skill mention. A short bold-only label can serve as the preview if no
+adds a Unicode ellipsis within the limit. Bot keeps the host's truncation boundary.
+Text without spaces ends at a grapheme boundary. A file name is shortened the same way and keeps a `$` that looks like a Skill mention. A short bold-only label can serve as the preview if no
 paragraph follows it. When the preview is empty the host stores "Session ended: {title}." in the history. Bot hides that fallback and its older "Researched: {title}." wording.
 The `done` status records that the child turn ended with an answer. A child may answer
 only part of the request. "Learned n things" counts changed sections, not pages, in the
@@ -62,7 +65,7 @@ to run it." (`before_update`: "Opened before an update."; also `origin_unavailab
 `invalid_authority`); it keeps Open and is never retried. No post offers Retry: the user
 asks Bot again, and a link offers Look into it again. The Bot's
 `research_open` tool and the bridge's `research_handoff_start` both commit through the
-same function; the Bot is never selected and its draft never changes. A finished
+same function. The current selection and draft stay in place until the user opens a session. A finished
 `delivery` record may carry the same optional `learned` digest.
 The opening DTO projects Bot's public question in `content` with role
 `bot_handoff`. If the question is unavailable, it uses the title. The separate
@@ -78,13 +81,18 @@ claims with localized relation names, and the far end. The session starts
 with a localized title naming both ends.
 While this app holds a hand-off's run, its session's thread carries `handoff_run`
 (`handoff_id`, `run_id`, optional `connection_id`) in the workspace listing and in the joined
-snapshot. Such a session is joined while it is shown: the renderer subscribes
+snapshot. The workspace also carries each session's stored `research_handoff` state.
+A World link shows its latest occurrence across the session list and Bot’s result
+posts. If a session opens and its status refresh fails, the link says the status is
+unavailable until a newer snapshot or result arrives. When several sibling links
+are opened during a workspace read, the most recent click selects the session. A running
+session is joined while it is shown: the renderer subscribes
 with `chat_watch` under a fresh `subscription_id`, and the host replays the run's ordinary
 Chat events before the live ones into that session's Chat (`watchHosted` in
 `src/chat/sessionRegistry.ts`, `src/chat/useHostedRun.ts`). The work so far and then the
-work as it happens read exactly as a reply sent there, and so do its controls: Guide
-(⌘Enter) sends `chat_steer` and Enter queues a message for after the run, with no model
-needed for guidance, and Stop aborts the run by its id. A host-started run never asks the
+work as it happens read exactly as a reply sent there. Enter sends plain-text
+guidance through `chat_steer`. ⌘Enter or Ctrl+Enter queues the next turn.
+Guidance uses the running reply's model, and Stop aborts the run by its id. A host-started run never asks the
 user a question; guidance is the way in. Showing another chat detaches with `chat_unwatch`
 and drops the half-drawn reply, and the run goes on; coming back joins again. Bot has no
 Stop and no guidance for a hand-off: its composer always talks to Bot. A `stream_reset`
@@ -172,10 +180,8 @@ carries none. `assets-changed` reads the list and its prices again. A card names
 ("Where NVIDIA stands") and fills the composer, without sending, with the user's own request
 ("Where does NVIDIA stand? Give me the price, results and news in brief."). A new user's cards,
 under "Start here", are the remaining setup steps:
-Connect an AI account (without one), Add assets to follow (opens Following), Get a morning
-briefing (while it is off) and one sample question. With assets
-followed the cards, under "Suggested questions", are where the first followed asset stands, this morning's briefing (or Get a
-morning briefing while it is off), another asset's next earnings date and the week's biggest movers; a
+Connect an AI account (without one), Add assets to follow (opens Following) and one sample question. With assets
+followed, suggested questions include where the first followed asset stands, overnight changes for followed assets, another asset’s next earnings date and the week’s biggest movers. A
 quiet line offers to teach a principle until one is saved or the line is hidden
 (`loupist.bot.principleHidden.v1:{loupistId}` in `localStorage`; hiding it moves the keyboard
 to the last card). Steps, the greeting and the date are read again each time Bot
@@ -189,10 +195,7 @@ began, or at least an hour before it on an earlier local day (the first open of 
 in which the person has sent a message in any Chat of the Loupist (a send, a steer or a retry the
 host accepted) is a working visit and shows no news, including news still loading when the message
 was sent; news already on screen stays. It also needs something to say and goes away once the
-person writes. It concerns only what the person follows: under a lead sentence
-("2 things since Thursday."), one card holds the latest briefing and pending dated Journal
-checks. The lead counts exactly the lines the card shows. Prices are on the tiles and the asset
-pages, not in the news. World's
+person writes. It shows pending dated Journal checks under a lead sentence that counts the lines on the card ("2 things since Thursday."). Scheduled results arrive separately in the Thread. Prices are on the tiles and asset pages. World's
 growth (names and relationships added) is not news here, and Bot's suggested questions are about
 followed assets and checks, never built from World entries; World's What's new shows its growth.
 An empty research session shows only the
@@ -205,7 +208,7 @@ visit, including one that starts after the window was away, begins inactive.
 ## Bot quick asks
 
 Most questions in the Bot are quick asks (how an asset stands, why it moved, a
-figure, what changed, a short briefing, a follow-up, what a term means), and the
+figure, what changed, a short update, a follow-up, what a term means), and the
 Bot answers them in seconds from one read, without researching, filing or saving
 ([prompt rule](../agent/prompt.md#quick-asks-in-the-bot)). How long the answer is
 and what form it takes are the agent's to judge from the question and the user's
@@ -224,7 +227,7 @@ rows those reads add to a followed asset's page, and [Bot memory](#bot-memory).
 What does not: the model's own synthesis. A quick ask writes no Lens page and
 retains no Source, so World does not grow from it. Those come from research
 sessions, a file the user hands over, an explicit request to keep something,
-scheduled briefings and scheduled tasks. A Loupist used only for quick asks therefore
+scheduled tasks. A Loupist used only for quick asks therefore
 has a full conversation and full asset pages and a thin Lens.
 
 ## Bot memory
@@ -333,9 +336,14 @@ surface), so it receives the block.
 
 ## Watches and background results
 
-The standing strip reads the selected Loupist's saved Schedule tasks. It shows work currently checking, recent quiet checks and tasks that paused after a failure. **Needs you** brings proposals, paused tasks, preset offers, questions a run left, and watches that have been quiet for six reports or loud for four delivered results in a week, alongside other items that need attention. **Turn on** confirms the displayed proposal revision or the displayed offer in the host, and **Not now** declines it; either one removes that item from Needs you and from the sidebar together. A proposal row in Needs you reads its title, timing, and revision from one Schedule snapshot. **Not now** on an offer records that the same preset and asset are not offered again. **Change** fills the composer for the user's review. An offer card names a bundled preset and a followed asset. Results follow-up cards show the results date and the run time resolved by the host. The first display or acceptance of an older card pins its missing run time in storage for future reads and acceptance. Needs you opens results follow-up cards for review. Accepting records the decision and creates that preset's task in one database transaction. Declining reserves the card before updating project configuration. A retry can finish the configuration write without reopening the card. A question card stores the chosen option on the original card. The option wording came from the model and does not enter user-authored history or standing preferences. Each reply or run can reserve two distinct offers and each run can leave one question. The host gates both free-text card tools after outside text or a Don't Save result.
+The standing strip reads the selected Loupist's saved Schedule tasks. It shows work currently checking, recent quiet checks and tasks that paused after a failure. The global **Needs you · N** entry opens the same worklist from Bot, Research and Settings. The composer stays available below the conversation. Proposals, live approvals and questions, offers, failed tasks and watch alerts keep one identity across the worklist and the contextual review. **Turn on** confirms the displayed proposal revision or offer. **Not now** on an offer records that the same preset and asset are not offered again. **Change** fills the composer for the user's review. An offer card names a bundled preset and a followed asset. Results follow-up cards show the results date and the run time resolved by the host. The first display or acceptance of an older card pins its missing run time in storage for future reads and acceptance. Needs you opens results follow-up cards for review. Accepting records the decision and creates that preset's task in one database transaction. Declining reserves the card before updating project configuration. A retry can finish the configuration write without reopening the card. A question card stores the chosen option on the original card. The option wording came from the model and does not enter user-authored history or standing preferences. Each reply or run can reserve two distinct offers and each run can leave one question. The host gates both free-text card tools after outside text or a Don't Save result.
 
 A result card links to the original run and shows the host's checked and unmatched figures. **Ask about this** opens the run's conversation. Per-task notification and pause actions reuse the Schedule controls. After an absence, results can be read together in a collapsible block.
+
+Within a reply, a schedule read retains the action of an earlier change to the
+same revision. A read of another revision stays a read. A standalone read in
+older history can show a proposal, and the turn that actually creates or updates
+that revision can still show its receipt.
 
 **Settings › Notifications** holds the app-wide quiet hours, daily cap and details switch. Each scheduled task selects its own notification policy. The host uses the interface's notification templates and decides when to deliver.
 Each delivery accepted by the OS uses one slot. If the OS refuses the request
@@ -343,9 +351,13 @@ or delivery fails, the result stays queued for another attempt. The queue
 reserves each delivery before submitting it to the operating system. New
 results can join the queue while the submission waits for acknowledgement.
 
-Notification defaults are editable by kind in Settings. Line crossings, filings and results, and briefings initially notify now. Other scheduled work and failed runs initially wait for the next digest. A watch with an explicit notification setting keeps that setting when the defaults change.
+Notification defaults are editable by kind in Settings. The initial defaults notify right away for line crossings, filings and results. Other scheduled work, including legacy tasks, and failed runs initially wait for the daily digest. A watch with an explicit notification setting keeps that setting when the defaults change.
 
-**Not now** hides the proposal for this visit and offers **Undo** on its message. Leaving the visit removes a declined proposal. An undone proposal still waits for **Turn on**.
+Forwarded scheduling and learning questions appear in **Needs you**. Opening a row returns to its exact Bot post. When a busy Bot has yet to publish the post, the worklist opens its composer with the question attached. Dismissing it replaces the open question with its status and updates the receipt in the originating Research session. Offers and questions update their original Bot cards even while a later reply streams.
+
+**Not now** declines the revision shown on the card. A declined watch or routine offers **Undo** on its message in Bot and Research during that visit. Rapid changes to the same proposal save the latest choice after the write in progress. When the user leaves, the visit waits for the last accepted choice before removing proposals that are still declined. An undone proposal still waits for **Turn on**. Research and Bot both read the owner's revisioned attention state. The card for an earlier schedule proposal still shows **Replaced** when the edited proposal turns on.
+
+For a scripted check, **Test now** saves the review on the live Bot card and leaves the proposal pending. **Turn on** approves the reviewed version and script hash.
 
 The host suppresses scheduled-result and line-crossing notifications while the focused main window shows that Loupist’s Bot. Viewing another Loupist or another page uses the ordinary notification rules.
 

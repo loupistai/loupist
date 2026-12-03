@@ -552,10 +552,9 @@ pub(crate) fn shared_lens_for(
     loupist_id: &str,
     records: Option<&BTreeSet<String>>,
 ) -> rusqlite::Result<BTreeMap<String, (String, bool)>> {
-    ensure(tx)?;
     let mut statement = tx.prepare(
-        "SELECT p.lens_record_id, i.name, p.flags FROM pack_items p
-         JOIN pack_imports i ON i.import_id = p.import_id
+        "SELECT p.lens_record_id, i.name, p.flags FROM main.pack_items p
+         JOIN main.pack_imports i ON i.import_id = p.import_id
          WHERE p.loupist_id = ?1 AND p.state = 'accepted' AND p.lens_record_id IS NOT NULL
            AND (?2 IS NULL OR p.lens_record_id IN (SELECT value FROM json_each(?2)))",
     )?;
@@ -589,10 +588,9 @@ pub(crate) fn shared_world_for(
     loupist_id: &str,
     records: Option<&BTreeSet<String>>,
 ) -> rusqlite::Result<SharedWorld> {
-    ensure(tx)?;
     let mut statement = tx.prepare(
-        "SELECT w.kind, w.subject_id, i.name FROM pack_world_items w
-         JOIN pack_imports i ON i.import_id = w.import_id
+        "SELECT w.kind, w.subject_id, i.name FROM main.pack_world_items w
+         JOIN main.pack_imports i ON i.import_id = w.import_id
          WHERE w.loupist_id = ?1 AND (?2 IS NULL OR w.subject_id IN (SELECT value FROM json_each(?2)))",
     )?;
     let rows = statement.query_map(

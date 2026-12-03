@@ -1,6 +1,6 @@
 # Scheduled runs
 
-Scheduled work reuses ordinary Chat admission. Scheduled research and briefings use the AI account for each run.
+Scheduled work reuses ordinary Chat admission. Scheduled research uses the AI account for each run.
 The process has to be running, including while the window is hidden. The Schedule page is [Schedule](../ui/schedule.md).
 
 ## Process lifetime
@@ -32,15 +32,15 @@ procfs. Windows uses kill-on-close Job Objects for worker trees. Other Unix
 hosts fail closed with `UnsupportedPlatform`.
 
 Keep running in the menu bar starts off. With no explicit choice, enabling the
-first briefing or custom task turns it on automatically. The host preserves an
+first active schedule turns it on automatically. The host preserves an
 explicit menu-bar choice. The settings response carries
 `keepRunningChoice: null` for the automatic default, or the user's explicit boolean;
 `keepRunning` is the effective value. Old files without the choice field retain their
 stored boolean as an explicit choice, because its origin cannot be recovered.
 Closing the main window hides it while the effective setting is on.
 Menu Quit and Cmd+Q exit. The tray menu opens the app, selects a Loupist's Schedule
-page, or quits. A finished briefing posts an OS notification when permission is
-granted. That notification does not open the item. Tray selection emits the
+page, or quits. A finished scheduled run can post an OS notification according
+to its notification policy and OS permissions. That notification does not open the item. Tray selection emits the
 typed `inbox-open` event. Schedules run only while the app process is running,
 including while the window is hidden.
 
@@ -157,25 +157,32 @@ load still waiting.
 
 ### Scheduled Chats
 
-Scheduled work reuses ordinary Chat admission, execution and persistence. The task view and schedule tools resolve the requested model against the current catalog when read. An unset task keeps following the host default, including after an account change. The tool receipt names the current model profile or gives its unavailability reason. New briefings keep an unset Chat model unset. A saved
+Scheduled work reuses ordinary Chat admission, execution and persistence. The task view and schedule tools resolve the requested model against the current catalog when read. An unset task keeps following the host default, including after an account change. The tool receipt names the current model profile or gives its unavailability reason. A saved
 definition has title, prompt, schedule, target, model/reasoning options and separate
 Memory read/save flags. Supported schedules are once, interval, daily and weekly;
 daily/weekly use IANA time zones. A wall time inside a forward gap runs at the first valid instant of that local day; a repeated hour runs at its earlier instant; a local date with no valid instant is skipped. A run can target a new Chat per run, the task's
 own continuing Chat, or an existing Chat. Your Loupist manages schedules in Bot.
 
+The Filings and results preset checks the regulatory record for each issuer and
+period first, then the issuer's own releases. If the original is unavailable
+and the run relies on press coverage, it identifies the unverified claim or
+period. It reports coverage gaps and goes quiet only after checking every
+issuer in scope.
+
 Run sessions. A fresh task (`new_chat`) gets a new Chat for every run. A
-continuing task (`dedicated_chat`, which the briefing always is) creates its own
+continuing task (`dedicated_chat`) creates its own
 Chat on the first run and reuses it, so a run sees the earlier runs' requests and
 answers within the usual [transcript bound](../agent/context.md#context-assembly-and-bounds).
-Every custom run after the first, fresh or continuing, also receives a short
+Every custom task or legacy briefing run after the first, fresh or continuing, also receives a short
 `previous_run` record of how the task's last run ended and what last reached the
 user ([context delivery](../agent/context-delivery.md)); beyond that a fresh run
 carries nothing from earlier runs except what Memory kept. The run's
 request is stored as a user message with a `scheduled` record (task, run, title,
 kind), because the user did not write it then: the session shows it as "Scheduled
-run: {task}", a custom task's prompt behind Request and the briefing's host request
-not at all, and it has no Edit (`ScheduledTurn.tsx`); a Markdown export or print
-heads it the same way (`exportChat.ts`). A Chat the scheduler made
+run: {task}". Custom prompts appear behind Request. Legacy briefing requests
+stay hidden, including historical host context. Scheduled requests have no
+Edit (`ScheduledTurn.tsx`). Markdown export and print use the same heading
+(`exportChat.ts`). A Chat the scheduler made
 (`scheduled-chat-…`) stays out of Research sessions (`hide_from_recent` in
 `commands/types.rs`) while every user message in it is such a request; a message
 the user writes there (a reply or guidance) makes it a research session like any
@@ -212,8 +219,7 @@ hand-offs use the Session surface. A `created` row with no run is sent once by
 the next delivery pass in Bot, a `running` row whose run is gone is marked
 interrupted, and a run that started is never sent again. Legacy
 confirmation-pending tasks remain paused. Bot proposes activations and recurring
-edits for the user to confirm, including briefings and schedules handed off
-from Chat. An existing task keeps its approved definition while a replacement
+edits for the user to confirm, including schedules handed off from Chat. An existing task keeps its approved definition while a replacement
 waits. A triggered watch also keeps its approved script and check settings
 until a schedule edit is confirmed. Script approval binds the check card’s task revision, version, and hash. The host rejects a stale review and generic schedule controls leave unapproved checks paused.
 
@@ -224,21 +230,23 @@ A replacement is applied in the same transaction that consumes its proposal. A t
 Every schedule created by Bot or handed off from Chat waits for user confirmation, including requests to save it paused. The host blocks both manual and automatic runs until that first confirmation. Run now attempts admission immediately; it is not a durable manual-run queue.
 Pause prevents future starts; Stop cancels the current run separately. Run now also
 starts a paused task without turning on its future weekday schedule. Task detail offers Run now and Pause/Resume; a completed one-time task needs an
-edit before it can resume. Custom tasks have Delete under More, with confirmation,
+edit before it can resume. Scheduled tasks have Delete under More, with confirmation,
 disabled while running; it takes the task's run history and the run sessions the
-user never wrote in ([run sessions](#scheduled-chats)). Briefing settings turn each edition, morning or evening, on or off. A run delivered `to: briefing` is not posted in Bot; the next briefing lists it under `backgroundRuns`. The user can
-ask Bot to change a task's timing or prompt.
+user never wrote in ([run sessions](#scheduled-chats)). The user can ask Bot to
+change a task's timing or prompt.
 The scheduler sleeps until the next due occurrence or a schedule-change signal,
 with a 60-second maximum to recheck folders and wall-clock changes; an overdue
 occurrence blocked on admission retries after five seconds. Task lists batch
 profile and Chat ownership checks, preserving per-row corruption isolation.
 
-Background work has an app-wide local-day allowance of 400 model requests
+Background work has an app-wide local-day allowance of 2,000 model requests
 by default. The World share is half of that amount. Automatic reading of
-Sources saved in Chat has a separate allowance of 300 requests. Zero turns
-off automatic work in that allowance. Each running task reserves the request
-budget set when it starts, and each running World attempt reserves its
-remaining Source call budget. The shared usage ledger counts finished work.
+Sources saved in Chat has a separate default allowance of 2,000 requests.
+Use **Edit daily limits** under Settings → Usage → Allowance to change either
+app-wide limit. Zero turns off automatic work in that allowance. Each running
+task reserves the request budget set when it starts, and each running World
+attempt reserves its remaining Source call budget. The shared usage ledger
+counts finished work.
 A background run that ended without its usage row in the ledger, after a crash
 or a refused write, counts its frozen request budget for that local day, the
 most it can have spent. A World model call whose count the ledger refuses is
@@ -297,30 +305,35 @@ the app exits before the OS displays its notification. Only a user-stopped run s
 interruptions say "couldn't finish". There is no meaningful-change filter, saved
 per-task connection allowlist, or per-task native-execution preference.
 
-Scheduled task kinds include custom tasks, briefings and
-[learning programs](../knowledge/learning.md).
+New scheduled tasks are custom tasks or [learning programs](../knowledge/learning.md).
 A learning program keeps its depth, connection and web scope, and Memory
 save choices on its task. It opens a fresh Memory-enabled Chat for each run.
 Schedule shows the program's request budget and the usage recorded for each run.
 Up to 20 programs can be active in each Loupist. A budget cancellation records
 an interrupted run with a cancelled budget outcome.
 
-A Loupist has one morning briefing
-and one evening briefing, each with its own Memory-enabled Chat. The morning
-default is 08:00 and the evening default is 18:00, Monday through Friday in the
-device time zone. Morning rows written before editions stay morning. At run time Rust supplies
-the date and the start of the latest successful briefing across both editions,
-both at the user's UTC offset, and the elapsed time since then. Growth and
-background results use that same lower bound, so results that finish while a
-briefing is running can appear in the next one. The 12 background slots take
-reports delivered to the briefing first, then quiet checks. Each group is ordered
-newest first. Rust also supplies the followed names and reference
-fields with saved-read state, principles, up to 40 World growth summaries, and up
-to five due Journal pointers. The briefing context keeps up to 20 disputed
-entity IDs for the World filter. The unattended agent chooses its own data reads
-and reports what it could check.
+The `morning-summary` starter in Schedule creates an ordinary recurring task at 08:00 in
+the device time zone, with a fresh Chat per run. It reports overnight changes
+for followed assets. If the watchlist is empty when the task comes due, the
+scheduler pauses it before starting a model run. Bot uses `schedule_create`
+with a prompt and cadence to define its own recurring summary. The command
+palette finds starter results by the title shown in the current app language.
 
-Unattended runs, both briefing and custom, may call only the fixed allowlist
+Previously saved briefing tasks retain their kind, cadence, edition and run
+history in the existing SQLite schema. The regular schedule controls can
+edit, pause, resume or delete them. When the entire saved prompt matches a
+template shipped in an earlier release, the scheduler substitutes a self-contained
+summary request in the current app language for that run. A missing edition
+uses morning wording. Evening tasks summarize the day and the next trading
+day. Edited prompts run as saved. Historical briefing context stays on past
+run records. Legacy delivery set to `briefing` resolves to Bot on new runs
+and trigger results. Historical runs delivered to briefings retain their
+inbox visibility. Usage shows legacy briefing totals under Scheduled.
+Previously saved briefing notification defaults still load. Legacy briefing
+tasks use the general default, and scheduled digests are due at 18:00 local
+time.
+
+Unattended runs may call only the fixed allowlist
 (`briefings/policy.rs`, reading each method's `unattended` column in
 `broker/tool_class.rs`): read-only data tools, `calculate`, `run_python`, and selected Memory reads and saves
 (including `asset_page_read`, `thesis_update` and `price_read_save`).
@@ -345,7 +358,8 @@ failed and interrupted receipts share one unread state.
 
 An alert is a custom task with a prompt specifying its condition and the evidence
 to check. A run that completes the check and finds nothing to report can call
-`schedule_quiet`. The first run and every run of an explicit `every_run` task require a report. The host also refuses quiet delivery if any tool was skipped or a
+`schedule_quiet`. Legacy briefing tasks follow the same quiet rules. The first
+run and every run of an explicit `every_run` task require a report. The host also refuses quiet delivery if any tool was skipped or a
 data call was attempted without any acknowledged original data result. The
 reply and its Memory still commit if the run can no longer be marked quiet.
 The quiet decision belongs to the saved answer. It can survive a skipped

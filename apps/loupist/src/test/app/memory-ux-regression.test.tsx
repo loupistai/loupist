@@ -120,12 +120,13 @@ it("renders bilingual Lens groups and Learning saved preferences without jargon 
       />
     </TooltipProvider>,
   );
-  await waitFor(() => {
-    expect(lensView.container.querySelectorAll("[data-lens-group]")).toHaveLength(5);
-  });
+  const lens = within(lensView.container);
+  expect(await lens.findByRole("region", { name: "Standing preferences" })).toBeVisible();
+  expect(lensView.container.querySelectorAll("[data-lens-group]")).toHaveLength(6);
   await act(async () => { await i18n.changeLanguage("ko"); });
   expect(lensView.container.querySelector('[data-lens-group="principle"]')).toHaveTextContent("내 원칙");
   expect(lensView.container.querySelector('[data-lens-group="method"]')).toHaveTextContent("분석 방법");
+  expect(lens.getByRole("region", { name: "작업 선호" })).toBeVisible();
   lensView.unmount();
 
   const settingsView = render(

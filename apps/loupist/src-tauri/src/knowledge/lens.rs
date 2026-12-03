@@ -26,6 +26,9 @@ use super::model::{
 };
 use super::revision::{load_revision, publish_revision, StoredRevision};
 
+mod source_erasure;
+pub(super) use source_erasure::erase_source_basis;
+
 const HISTORY_LIMIT: usize = 20;
 const LINK_LIMIT: usize = 64;
 
@@ -114,7 +117,7 @@ fn load(tx: &Transaction<'_>, loupist_id: &str, record_id: &str) -> KnowledgeRes
         .map(|id| load_revision(tx, id))
         .transpose()?;
     let body = match (&revision, kind.page_kind()) {
-        (Some(revision), _) => LensBody::from_payload(kind, from_json(&revision.payload_json)?)?,
+        (Some(revision), _) => LensBody::from_payload(kind, from_json(revision.payload_json()?)?)?,
         (None, Some(page_kind)) => LensBody::empty(page_kind, 0),
         (None, None) => return Err(KnowledgeError::NotFound),
     };
@@ -132,7 +135,7 @@ fn load(tx: &Transaction<'_>, loupist_id: &str, record_id: &str) -> KnowledgeRes
 #[derive(Default)]
 struct WorldIndex {
     ids: BTreeSet<String>,
-    names: BTreeMap<String, String>,
+    names: BTreeMap<String, Option<String>>,
     labels: BTreeMap<String, String>,
     nodes: Vec<NodeIdentity>,
     active_claims: BTreeSet<String>,
@@ -154,17 +157,11 @@ pub(super) fn world_body(
     tx: &Transaction<'_>,
     loupist_id: &str,
 ) -> KnowledgeResult<Option<WorldSnapshotBody>> {
-    let payload: Option<String> = tx
-        .query_row(
-            "SELECT v.payload_json FROM knowledge_records r
-             JOIN knowledge_record_heads h ON h.record_id = r.record_id
-             JOIN knowledge_record_revisions v ON v.revision_id = h.revision_id
-             WHERE r.owner_loupist_id = ?1 AND r.kind = 'world'",
-            [loupist_id],
-            |row| row.get(0),
-        )
-        .optional()?;
-    payload.map(|payload| from_json(&payload)).transpose()
+    let Some((record, _)) = world_head(tx, loupist_id)? else {
+        return Ok(None);
+    };
+    super::world_store::load_body(tx, &record, super::world_store::Tier::All)
+        .map(|(_, body)| Some(body))
 }
 
 fn world_index(tx: &Transaction<'_>, loupist_id: &str) -> KnowledgeResult<WorldIndex> {
@@ -212,20 +209,23 @@ fn cited_claims(
         })
         .collect();
     Ok(WorldIndex {
-        claims: super::world::reads::claims_by_id(tx, &record_id, cited)?,
+        claims: super::world_store::claims(tx, &record_id, cited)?,
         ..WorldIndex::default()
     })
 }
 
-/// The head revision of the Loupist's World, if one was published.
-fn world_head(tx: &Transaction<'_>, loupist_id: &str) -> KnowledgeResult<Option<String>> {
+/// The record and head revision of the Loupist's World, if one was published.
+pub(super) fn world_head(
+    tx: &Transaction<'_>,
+    loupist_id: &str,
+) -> KnowledgeResult<Option<(String, String)>> {
     Ok(tx
         .query_row(
-            "SELECT h.revision_id FROM knowledge_records r
+            "SELECT r.record_id, h.revision_id FROM knowledge_records r
              JOIN knowledge_record_heads h ON h.record_id = r.record_id
              WHERE r.owner_loupist_id = ?1 AND r.kind = 'world'",
             [loupist_id],
-            |row| row.get(0),
+            |row| Ok((row.get(0)?, row.get(1)?)),
         )
         .optional()?)
 }
@@ -235,23 +235,50 @@ fn world_head(tx: &Transaction<'_>, loupist_id: &str) -> KnowledgeResult<Option<
 /// aliases, the component of nodes whose keys meet, and the companies whose
 /// names may name a pending page's subject. Method learning reads it to see
 /// when two nodes might spell one company and who a pending page is about.
-/// None when no World was published. The World is parsed once per revision,
-/// not on every filing.
+/// None when no World was published. Its nodes are loaded once per revision.
 pub(super) fn world_identity<R>(
     tx: &Transaction<'_>,
     loupist_id: &str,
     read: impl FnOnce(&mut super::identity::WorldIdentity) -> R,
 ) -> KnowledgeResult<Option<R>> {
-    let Some(revision) = world_head(tx, loupist_id)? else {
+    let Some((record, revision)) = world_head(tx, loupist_id)? else {
         return Ok(None);
     };
     super::identity::with_world_identity(
         loupist_id,
         &revision,
-        || from_json(&load_revision(tx, &revision)?.payload_json),
+        || world_nodes(tx, &record, &revision),
         read,
     )
     .map(Some)
+}
+
+/// The full node catalog for matching names and symbols across the World.
+pub(super) fn world_nodes(
+    tx: &Transaction<'_>,
+    record: &str,
+    revision: &str,
+) -> KnowledgeResult<Vec<GraphNode>> {
+    if super::world::reads::stamped_head(tx, record, revision)? {
+        return super::world::reads::nodes(tx, record);
+    }
+    let (head, body) = super::world_store::load_body(tx, record, super::world_store::Tier::Live)?;
+    if head.revision_id != revision {
+        return Err(KnowledgeError::NotFound);
+    }
+    Ok(body.nodes)
+}
+
+impl super::KnowledgeWrite<'_> {
+    pub(crate) fn owned_world_nodes(&self, loupist_id: &str) -> KnowledgeResult<Vec<GraphNode>> {
+        let Some(world) = super::catalog::world_record(self.tx, loupist_id)? else {
+            return Ok(Vec::new());
+        };
+        let Some(revision) = world.revision_id else {
+            return Ok(Vec::new());
+        };
+        world_nodes(self.tx, &world.record_id, &revision)
+    }
 }
 
 fn index_nodes(index: &mut WorldIndex, nodes: &[GraphNode]) {
@@ -259,11 +286,16 @@ fn index_nodes(index: &mut WorldIndex, nodes: &[GraphNode]) {
         index.ids.insert(node.id.clone());
         index.labels.insert(node.id.clone(), node.name.clone());
         let mut keys = BTreeSet::new();
-        for name in std::iter::once(&node.name).chain(&node.aliases) {
+        for name in super::identity::spellings(node) {
             index
                 .names
                 .entry(fold_lens_title(name))
-                .or_insert_with(|| node.id.clone());
+                .and_modify(|id| {
+                    if id.as_deref() != Some(&node.id) {
+                        *id = None;
+                    }
+                })
+                .or_insert_with(|| Some(node.id.clone()));
             keys.extend(entity_name_keys(name));
         }
         let mut codes = Codes::of_node(
@@ -274,6 +306,7 @@ fn index_nodes(index: &mut WorldIndex, nodes: &[GraphNode]) {
                 .map(|(key, value)| (key.as_str(), value)),
         );
         codes.add_spellings(node.aliases.iter().map(String::as_str));
+        codes.add_names(super::world_entity_corrections::user_aliases(node));
         index.nodes.push(NodeIdentity {
             id: node.id.clone(),
             keys,
@@ -301,7 +334,7 @@ fn spelling_matches(spelling: &Spelling, node: &NodeIdentity) -> bool {
 fn node_for_name(index: &WorldIndex, name: &str) -> Option<String> {
     let fold = fold_lens_title(name);
     if let Some(id) = index.names.get(&fold) {
-        return Some(id.clone());
+        return id.clone();
     }
     let spelling = spelling_of(name);
     let mut hits: Vec<&str> = index
@@ -1021,6 +1054,7 @@ fn fold(
     base: &LensBody,
     ops: &[LensOp],
     refused: &BTreeSet<usize>,
+    declined: &BTreeMap<usize, OpOutcome>,
     ctx: &ApplyContext,
     sections: Option<&BTreeMap<usize, SectionFiling>>,
     grounded: bool,
@@ -1028,6 +1062,13 @@ fn fold(
     let mut body = base.clone();
     let mut steps = Vec::with_capacity(ops.len());
     for (index, op) in ops.iter().enumerate() {
+        if let Some(outcome) = declined.get(&index) {
+            steps.push(Step {
+                outcome: outcome.clone(),
+                before: body.clone(),
+            });
+            continue;
+        }
         if refused.contains(&index) {
             steps.push(Step {
                 outcome: OpOutcome::RefusedText,
@@ -1063,6 +1104,7 @@ pub(super) fn file(
         deltas,
         at_ms,
         FilingWrite {
+            expected: None,
             undoes_op_id: None,
             sections: None,
             admit: true,
@@ -1087,11 +1129,19 @@ pub(super) fn file_as_held(
         deltas,
         at_ms,
         FilingWrite {
+            expected: None,
             undoes_op_id: None,
             sections: None,
             admit: false,
         },
     )
+}
+
+/// Exact operation digests and missing Source dependencies for each page in a turn.
+#[derive(Clone, Copy)]
+pub(crate) struct FilingBases<'a> {
+    pub(crate) operations: &'a [BTreeMap<usize, String>],
+    pub(crate) dependencies: &'a [BTreeSet<usize>],
 }
 
 impl super::KnowledgeWrite<'_> {
@@ -1102,14 +1152,8 @@ impl super::KnowledgeWrite<'_> {
         deltas: Vec<PageDelta>,
         at_ms: i64,
         sections: &[BTreeMap<usize, SectionFiling>],
+        expected: FilingBases<'_>,
     ) -> KnowledgeResult<Vec<FiledPage>> {
-        if sections.iter().all(BTreeMap::is_empty)
-            && deltas
-                .iter()
-                .all(|delta| matches!(delta.target, PageTarget::Existing { .. }))
-        {
-            return self.file(loupist_id, origin, deltas, at_ms);
-        }
         file_impl(
             self.tx,
             loupist_id,
@@ -1119,6 +1163,7 @@ impl super::KnowledgeWrite<'_> {
             FilingWrite {
                 undoes_op_id: None,
                 sections: Some(sections),
+                expected: Some(expected),
                 admit: true,
             },
         )
@@ -1126,6 +1171,7 @@ impl super::KnowledgeWrite<'_> {
 }
 
 struct FilingWrite<'a> {
+    expected: Option<FilingBases<'a>>,
     undoes_op_id: Option<&'a str>,
     sections: Option<&'a [BTreeMap<usize, SectionFiling>]>,
     /// A new create is refused when it is an existing subject. Seeding a
@@ -1142,6 +1188,7 @@ fn file_impl(
     write: FilingWrite<'_>,
 ) -> KnowledgeResult<Vec<FiledPage>> {
     let FilingWrite {
+        expected,
         undoes_op_id,
         sections,
         admit,
@@ -1179,7 +1226,12 @@ fn file_impl(
                 continue;
             }
         }
-        let resolved = resolve_target(tx, loupist_id, &delta.target, &mut world, admit)?;
+        let resolved = match resolve_target(tx, loupist_id, &delta.target, &mut world, admit) {
+            Err(KnowledgeError::ExistingPage { record_id, .. }) if expected.is_some() => {
+                Resolved::Found(Box::new(load(tx, loupist_id, &record_id)?))
+            }
+            result => result?,
+        };
         let (kind, base, record) = match &resolved {
             Resolved::Found(loaded) => {
                 require_edit(&loaded.record, loupist_id)?;
@@ -1231,10 +1283,48 @@ fn file_impl(
             add_only: record.is_some() && matches!(delta.target, PageTarget::Create { .. }),
             fallen_claims: fallen_claims(tx, loupist_id, &delta.ops, &mut world)?,
         };
+        let mut declined = BTreeMap::new();
+        if let Some(FilingBases {
+            operations: basis,
+            dependencies,
+        }) = expected
+        {
+            for (op_index, op) in delta.ops.iter().enumerate() {
+                if dependencies
+                    .get(index)
+                    .is_some_and(|missing| missing.contains(&op_index))
+                {
+                    if let Some(key) = op.key() {
+                        declined.insert(op_index, OpOutcome::RefusedBasis { key: key.clone() });
+                    }
+                } else if matches!(op, LensOp::Summary { .. } | LensOp::IdeaStatus { .. })
+                    && matches!(delta.target, PageTarget::Existing { .. })
+                {
+                    let delivered = basis.get(index).and_then(|fields| fields.get(&op_index));
+                    let current = match &resolved {
+                        Resolved::Found(loaded) => {
+                            loaded.revision.as_ref().map(|r| &r.revision_digest)
+                        }
+                        Resolved::Pending { .. } => None,
+                    };
+                    if delivered.is_none() || delivered != current {
+                        declined.insert(op_index, OpOutcome::SkippedStale { key: None });
+                    }
+                }
+            }
+        }
         let section_filing = sections.and_then(|sections| sections.get(index));
         // An evidence-backed section can be filed after the open question it
         // grounds. Only accepted puts can satisfy that condition.
-        let (mut next, mut steps) = fold(&base, &delta.ops, &refused, &ctx, section_filing, true)?;
+        let (mut next, mut steps) = fold(
+            &base,
+            &delta.ops,
+            &refused,
+            &declined,
+            &ctx,
+            section_filing,
+            true,
+        )?;
         let grounded = |body: &LensBody| {
             body.page()
                 .is_some_and(super::lens_page::Page::has_grounded_section)
@@ -1243,7 +1333,15 @@ fn file_impl(
             && !grounded(&base)
             && !grounded(&next)
         {
-            (next, steps) = fold(&base, &delta.ops, &refused, &ctx, section_filing, false)?;
+            (next, steps) = fold(
+                &base,
+                &delta.ops,
+                &refused,
+                &declined,
+                &ctx,
+                section_filing,
+                false,
+            )?;
         }
         if record.is_none() && section_filing.is_some() && next.summary().trim().is_empty() {
             for step in &mut steps {
@@ -1677,6 +1775,8 @@ fn change_world_pages(
         if next == loaded.body {
             continue;
         }
+        // Capture the effective edit time before publishing can prune its revision.
+        let updated_at = dated_update_time(tx, &record_id, at_ms, None, i64::MAX)?.unwrap_or(0);
         let payload = next.to_payload()?;
         let published = publish_revision(
             tx,
@@ -1687,6 +1787,7 @@ fn change_world_pages(
             &[],
             at_ms,
         )?;
+        stamp_dated_update(tx, &record_id, &published.revision_id, updated_at)?;
         // Publishing drops the record's search documents; without this the
         // page stays out of `lens_search` until its next filing.
         super::search_index::index_payload(
@@ -1745,29 +1846,56 @@ pub(super) fn resolve_anchors(
     tx: &Transaction<'_>,
     loupist_id: &str,
     nodes: &[GraphNode],
+    at_ms: i64,
 ) -> KnowledgeResult<usize> {
     let mut index = WorldIndex::default();
     index_nodes(&mut index, nodes);
     let mut statement = tx.prepare(
-        "SELECT rowid, name_fold FROM knowledge_lens_anchors
+        "SELECT rowid, record_id, name_fold FROM knowledge_lens_anchors
          WHERE loupist_id = ?1 AND role = 'subject' AND node_id IS NULL AND name_fold <> ''",
     )?;
     let pending = statement
         .query_map([loupist_id], |row| {
-            Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?))
+            Ok((
+                row.get::<_, i64>(0)?,
+                row.get::<_, String>(1)?,
+                row.get::<_, String>(2)?,
+            ))
         })?
         .collect::<Result<Vec<_>, _>>()?;
     drop(statement);
-    let mut resolved = 0;
-    for (rowid, name_fold) in pending {
-        if let Some(node_id) = node_for_name(&index, &name_fold) {
-            resolved += tx.execute(
-                "UPDATE OR IGNORE knowledge_lens_anchors SET node_id = ?1 WHERE rowid = ?2",
-                params![node_id, rowid],
+    let mut moves = Vec::new();
+    let mut pages = BTreeSet::new();
+    for (rowid, record, name_fold) in pending {
+        let Some(node) = node_for_name(&index, &name_fold) else {
+            continue;
+        };
+        // Preserve UPDATE OR IGNORE when the same anchor is already resolved.
+        let duplicate:bool=tx.query_row("SELECT EXISTS(SELECT 1 FROM knowledge_lens_anchors a
+            JOIN knowledge_lens_anchors pending ON a.record_id=pending.record_id AND a.role=pending.role
+                AND a.name_fold=pending.name_fold AND a.turn_id IS pending.turn_id
+            WHERE pending.rowid=?1 AND a.node_id=?2)",params![rowid,node],|r|r.get(0))?;
+        if !duplicate {
+            pages.insert(record);
+            moves.push((rowid, node));
+        }
+    }
+    if !moves.is_empty() {
+        super::entity_codes::repair::publish_lens_retargets(
+            tx,
+            loupist_id,
+            &BTreeMap::new(),
+            &pages,
+            at_ms,
+        )?;
+        for (rowid, node) in &moves {
+            tx.execute(
+                "UPDATE knowledge_lens_anchors SET node_id=?1 WHERE rowid=?2",
+                params![node, rowid],
             )?;
         }
     }
-    Ok(resolved)
+    Ok(moves.len())
 }
 
 /// Whether a live subject or idea page still has a subject anchor the World
@@ -1818,7 +1946,10 @@ pub(super) fn subject_spellings_changed(
             .iter()
             .filter(|node| confirmed.contains(&node.id))
             .map(|node| {
-                let aliases = node.aliases.iter().cloned().collect();
+                let aliases = super::identity::spellings(node)
+                    .skip(1)
+                    .map(str::to_owned)
+                    .collect();
                 (node.id.clone(), (node.name.clone(), aliases))
             })
             .collect()
@@ -2085,6 +2216,8 @@ impl LensBodyView {
                 example,
                 origin,
             } => LensBody::Principle(super::principles::PrincipleInput {
+                kind: None,
+                title: None,
                 statement: statement.clone(),
                 why: Some(why.clone()).filter(|t| !t.is_empty()),
                 example: Some(example.clone()).filter(|t| !t.is_empty()),
@@ -2164,7 +2297,221 @@ pub(super) fn read_page(
     loupist_id: &str,
     record_id: &str,
 ) -> KnowledgeResult<PageRead> {
-    read_page_with_state(tx, loupist_id, record_id, true, None)
+    read_page_with_state(tx, loupist_id, record_id, true).map(|(page, _)| page)
+}
+
+/// Record the effective edit time on this publication. World identity changes
+/// advance it and automatic section-state changes carry it forward.
+pub(super) fn stamp_dated_update(
+    tx: &Transaction<'_>,
+    record: &str,
+    revision: &str,
+    at_ms: i64,
+) -> KnowledgeResult<()> {
+    tx.execute(
+        "UPDATE knowledge_revision_intervals
+         SET lens_projection=json_set(COALESCE(lens_projection,'{}'),'$.effectiveUpdatedAtMs',?3)
+         WHERE record_id=?1 AND revision_id=?2",
+        params![record, revision, at_ms],
+    )?;
+    Ok(())
+}
+
+fn dated_update_time(
+    tx: &Transaction<'_>,
+    record: &str,
+    until_ms: i64,
+    log_end: Option<i64>,
+    generation: i64,
+) -> KnowledgeResult<Option<i64>> {
+    // Old revisions lack an edit receipt. The event heuristic applies only
+    // to those rows. Filing times remain bounded by the selected log position.
+    Ok(tx.query_row(
+        "SELECT MAX(at) FROM (
+          SELECT MAX(created_at_ms) AS at FROM knowledge_lens_log
+            WHERE record_id=?1 AND created_at_ms<=?2 AND rowid<=COALESCE(?3,9223372036854775807)
+          UNION ALL SELECT MAX(COALESCE(i.lens_projection->>'$.effectiveUpdatedAtMs',r.created_at_ms))
+            FROM knowledge_revision_intervals i JOIN knowledge_record_revisions r USING(record_id,revision_id)
+            WHERE i.record_id=?1 AND i.first_generation<=?4 AND r.created_at_ms<=?2
+              AND (i.lens_projection->>'$.effectiveUpdatedAtMs' IS NOT NULL OR NOT EXISTS (
+                SELECT 1 FROM knowledge_growth_events e WHERE e.record_id=?1
+                 AND e.at_ms=r.created_at_ms AND e.kind IN ('lens_contested','lens_superseded'))))",
+        params![record, until_ms, log_end, generation],
+        |row| row.get(0),
+    )?)
+}
+
+/// Freeze the metadata that lives outside the immutable Lens payload, including
+/// the ordered log at the moment this revision ceases to be the head.
+pub(super) fn retain_page(
+    tx: &Transaction<'_>,
+    owner: &str,
+    record: &str,
+    revision: &str,
+) -> KnowledgeResult<()> {
+    let has_metadata: bool = tx.query_row(
+        "SELECT EXISTS(SELECT 1 FROM knowledge_lens_metadata WHERE record_id=?1)",
+        [record],
+        |r| r.get(0),
+    )?;
+    if !has_metadata {
+        return Ok(());
+    }
+    let (page, times) = read_page_with_state(tx, owner, record, false)?;
+    let mut metadata = serde_json::to_value(&page)?;
+    let mut marks = serde_json::Map::new();
+    for section in page.body.sections() {
+        if section.learned.is_some() || section.user_edited.is_some() {
+            marks.insert(
+                section.key.as_str().into(),
+                serde_json::json!({"learned":section.learned,"userEdited":section.user_edited}),
+            );
+        }
+    }
+    let fields = metadata.as_object_mut().ok_or(super::call_read::EXPIRED)?;
+    fields.insert("anchorTimes".into(), to_value(&times)?);
+    fields.remove("body");
+    fields.remove("history");
+    fields.insert("sectionMarks".into(), Value::Object(marks));
+    tx.execute(
+        "UPDATE knowledge_revision_intervals
+        SET lens_projection=json_set(?1,
+            '$.effectiveUpdatedAtMs',lens_projection->>'$.effectiveUpdatedAtMs',
+            '$.legacyIdentitySeq',lens_projection->>'$.legacyIdentitySeq')
+        WHERE record_id=?2 AND revision_id=?3",
+        params![metadata.to_string(), record, revision],
+    )?;
+    Ok(())
+}
+
+impl super::KnowledgeWrite<'_> {
+    pub(crate) fn require_active_lens(&self, owner: &str, record: &str) -> KnowledgeResult<()> {
+        let record = require_record(self.tx, owner, record)?;
+        if record.kind != RecordKind::Lens || record.archived_at_ms.is_some() {
+            return Err(KnowledgeError::NotFound);
+        }
+        Ok(())
+    }
+
+    /// Publication order breaks ties between revisions written at the same
+    /// millisecond. Older K15 pages can still require dated log replay.
+    pub(crate) fn lens_revision_at(
+        &self,
+        owner: &str,
+        record: &str,
+        until_ms: i64,
+    ) -> KnowledgeResult<Option<String>> {
+        let module = require_record(self.tx, owner, record)?;
+        if module.kind != RecordKind::Lens {
+            return Err(KnowledgeError::NotFound);
+        }
+        if self.lens_kind(owner, record)? == LensKind::Principle {
+            return Ok(module.head_revision_id);
+        }
+        Ok(self.tx.query_row("SELECT i.revision_id FROM knowledge_revision_intervals i JOIN knowledge_record_revisions r USING(record_id,revision_id)
+            WHERE i.record_id=?1 AND (r.created_at_ms<=?2 OR i.first_generation=0) ORDER BY i.first_generation DESC LIMIT 1",params![record,until_ms],|r|r.get(0)).optional()?)
+    }
+
+    pub(crate) fn read_page_revision(
+        &self,
+        owner: &str,
+        record: &str,
+        revision: &str,
+    ) -> KnowledgeResult<PageRead> {
+        let module = require_record(self.tx, owner, record)?;
+        super::memory_controls::require_delivery(self.tx, owner, record)?;
+        if module.archived_at_ms.is_some() {
+            return Err(KnowledgeError::NotFound);
+        }
+        if module.head_revision_id.as_deref() == Some(revision) {
+            return read_page(self.tx, owner, record);
+        }
+        self.retained_page(owner, record, revision, None)
+    }
+
+    fn retained_page(
+        &self,
+        owner: &str,
+        record: &str,
+        revision: &str,
+        until: Option<i64>,
+    ) -> KnowledgeResult<PageRead> {
+        let (json,end):(String,i64)=self.tx.query_row("SELECT lens_projection,lens_log_end FROM knowledge_revision_intervals
+            WHERE record_id=?1 AND revision_id=?2 AND end_generation IS NOT NULL AND lens_projection IS NOT NULL",
+            params![record,revision],|r|Ok((r.get(0)?,r.get(1)?))).optional()?.ok_or(super::call_read::EXPIRED)?;
+        let saved = load_revision(self.tx, revision)?;
+        let kind = lens_kind(self.tx, owner, record)?;
+        let body = LensBody::from_payload(kind, from_json(saved.payload_json()?)?)?;
+        let mut body = serde_json::to_value(LensBodyView::of(&body))?;
+        let mut metadata: Value = from_json(&json)?;
+        let fields = metadata.as_object_mut().ok_or(super::call_read::EXPIRED)?;
+        if let Some(marks) = fields.remove("sectionMarks") {
+            for section in body
+                .get_mut("sections")
+                .and_then(Value::as_array_mut)
+                .into_iter()
+                .flatten()
+            {
+                if let Some(mark) = section["key"].as_str().and_then(|key| marks.get(key)) {
+                    for name in ["learned", "userEdited"] {
+                        if !mark[name].is_null() {
+                            section[name] = mark[name].clone();
+                        }
+                    }
+                }
+            }
+        }
+        fields.insert("body".into(), body);
+        fields.insert(
+            "history".into(),
+            serde_json::to_value(history_until(self.tx, record, HISTORY_LIMIT, end)?)?,
+        );
+        let times = fields
+            .remove("anchorTimes")
+            .map(serde_json::from_value::<Vec<i64>>)
+            .transpose()?;
+        let mut page: PageRead = serde_json::from_value(metadata)?;
+        if saved.record_id != record
+            || page.record_id != record
+            || page.revision_id != revision
+            || page.revision_digest != saved.revision_digest
+            || page.kind != kind
+        {
+            return Err(super::call_read::EXPIRED);
+        }
+        if let Some(until) = until {
+            if let Some(times) = times {
+                filter_anchor_times(&mut page, times, until)?;
+            } else {
+                // Old retained snapshots predate anchorTimes. Subject anchors are
+                // created with the page. An applied anchor needs its own dated receipt.
+                let references =
+                    super::world_entity_corrections::DatedReferences::load(self.tx, owner, until)?;
+                let mut kept = Vec::new();
+                for anchor in std::mem::take(&mut page.anchors) {
+                    if anchor.role == AnchorRole::Applied {
+                        let known = match anchor.node_id.as_deref() {
+                            Some(node) => references.anchored_pages(self.tx, owner, node, until)?,
+                            None => None,
+                        };
+                        let eligible = if let Some(known) = known {
+                            known.contains(&(record.to_owned(), "applied".to_owned()))
+                        } else {
+                            self.tx.query_row("SELECT EXISTS(SELECT 1 FROM knowledge_lens_anchors
+                                WHERE loupist_id=?1 AND record_id=?2 AND role='applied' AND node_id IS ?3 AND created_at_ms<=?4)",
+                                params![owner,record,anchor.node_id,until], |row| row.get(0))?
+                        };
+                        if !eligible {
+                            continue;
+                        }
+                    }
+                    kept.push(anchor);
+                }
+                page.anchors = kept;
+            }
+        }
+        Ok(page)
+    }
 }
 
 impl super::KnowledgeWrite<'_> {
@@ -2174,21 +2521,71 @@ impl super::KnowledgeWrite<'_> {
         loupist_id: &str,
         record_id: &str,
     ) -> KnowledgeResult<PageRead> {
-        read_page_with_state(self.tx, loupist_id, record_id, false, None)
+        read_page_with_state(self.tx, loupist_id, record_id, false).map(|(page, _)| page)
     }
 
-    /// The page as it stood at `until_ms` (the end of a cutoff day): each
-    /// section as the first change after then found it (from the Lens log), and
-    /// each Superseded or Contested state the dated Lens events had reached.
-    /// Only the head revision is kept, so the page is rebuilt from it.
+    /// Select a retained publication first. Only the imported Knowledge 15 head
+    /// (generation zero) can represent pre-membership filing history.
     pub(crate) fn read_lens_page_as_of(
         &self,
-        loupist_id: &str,
-        record_id: &str,
+        owner: &str,
+        record: &str,
         until_ms: i64,
         replayed: Option<&super::world_changes::LensReplay>,
     ) -> KnowledgeResult<PageRead> {
-        let mut page = read_page_with_state(self.tx, loupist_id, record_id, false, Some(until_ms))?;
+        let revision = self
+            .lens_revision_at(owner, record, until_ms)?
+            .ok_or(super::call_read::EXPIRED)?;
+        self.read_dated_lens_revision(owner, record, &revision, until_ms, replayed)
+    }
+
+    pub(crate) fn read_dated_lens_revision(
+        &self,
+        owner: &str,
+        record: &str,
+        revision: &str,
+        until_ms: i64,
+        replayed: Option<&super::world_changes::LensReplay>,
+    ) -> KnowledgeResult<PageRead> {
+        let module = require_record(self.tx, owner, record)?;
+        let kind = self.lens_kind(owner, record)?;
+        let (published, generation, log_end): (i64, i64, Option<i64>) = self.tx
+            .query_row(
+                "SELECT r.created_at_ms, i.first_generation, i.lens_log_end
+                 FROM knowledge_revision_intervals i JOIN knowledge_record_revisions r USING(record_id,revision_id)
+                 WHERE i.record_id=?1 AND i.revision_id=?2",
+                params![record, revision],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+            )
+            .optional()?
+            .ok_or(super::call_read::EXPIRED)?;
+        let published_later = kind != LensKind::Principle && published > until_ms;
+        if published_later && generation != 0 {
+            return Err(super::call_read::EXPIRED);
+        }
+        let until = (kind != LensKind::Principle).then_some(until_ms);
+        let head = module.head_revision_id.as_deref() == Some(revision);
+        let mut page = if head {
+            let (mut page, times) = read_page_with_state(self.tx, owner, record, false)?;
+            if let Some(until) = until {
+                filter_anchor_times(&mut page, times, until)?;
+            }
+            page
+        } else {
+            self.retained_page(owner, record, revision, until)?
+        };
+        if kind == LensKind::Principle {
+            return Ok(page);
+        }
+        if page.created_at_ms > until_ms {
+            return Err(super::call_read::EXPIRED);
+        }
+        if generation == 0 {
+            self.project_imported_page(owner, &mut page, until_ms, published_later, log_end)?;
+        }
+        page.updated_at_ms = dated_update_time(self.tx, record, until_ms, log_end, generation)?
+            .unwrap_or(page.created_at_ms)
+            .max(page.created_at_ms);
         // After a reading the cutoff does not know, the dated events follow the
         // full World's history: the replay's transitions decide from then on.
         if let Some(replayed) = replayed {
@@ -2201,7 +2598,7 @@ impl super::KnowledgeWrite<'_> {
             };
             for section in sections.iter_mut() {
                 let state =
-                    replayed.state_at(self.tx, record_id, section.key.as_str(), until_ms)?;
+                    replayed.state_at(self.tx, &page.record_id, section.key.as_str(), until_ms)?;
                 let (contested, contested_claim_ids, since_ms, claim_ids) = match state {
                     SectionState::Current => (false, Vec::new(), None, None),
                     // As `SectionView::of` shows it: a contested section names
@@ -2221,6 +2618,88 @@ impl super::KnowledgeWrite<'_> {
         Ok(page)
     }
 
+    // Generation zero is the single head imported from Knowledge 15. Its filing
+    // log is the only record of earlier text. Cap replay at that head's own log.
+    fn project_imported_page(
+        &self,
+        owner: &str,
+        page: &mut PageRead,
+        until_ms: i64,
+        roll_back: bool,
+        log_end: Option<i64>,
+    ) -> KnowledgeResult<()> {
+        let record = page.record_id.as_str();
+        let revision = page.revision_id.as_str();
+        let saved = load_revision(self.tx, revision)?;
+        let mut body = LensBody::from_payload(page.kind, from_json(saved.payload_json()?)?)?;
+        if roll_back {
+            page_as_of(self.tx, record, &mut body, until_ms, log_end)?;
+        }
+        let (lens, world) = links(&body);
+        let mut ids = world.clone();
+        ids.extend(page.anchors.iter().filter_map(|a| a.node_id.clone()));
+        // Only legacy identity rewrites can make the imported baseline unsafe
+        // to replay. For an older import with no recorded boundary, a World
+        // read position still proves that later decisions were versioned.
+        if !ids.is_empty() {
+            let ambiguous: bool = self.tx.query_row(
+                "WITH legacy AS (
+                   SELECT r.record_id, COALESCE(b.lens_projection->>'$.legacyIdentitySeq',
+                        (SELECT MIN(p.seq) FROM knowledge_read_positions p WHERE p.world_record_id=r.record_id),
+                        9223372036854775807) AS seq
+                   FROM knowledge_records r CROSS JOIN knowledge_revision_intervals b
+                   WHERE r.owner_loupist_id=?1 AND r.kind='world' AND b.record_id=?4 AND b.first_generation=0
+                 )
+                 SELECT EXISTS(SELECT 1 FROM knowledge_world_identity_log i
+                 JOIN legacy l ON l.record_id=i.world_record_id
+                 WHERE i.kind='merged'
+                   AND ((i.at_ms>?2 AND i.seq<=l.seq) OR (i.undone_at_ms>?2 AND i.undone_seq<=l.seq))
+                   AND (i.survivor_node_id IN (SELECT value FROM json_each(?3)) OR
+                        i.absorbed_node_id IN (SELECT value FROM json_each(?3))))",
+                params![owner, until_ms, serde_json::to_string(&ids)?, record],
+                |r| r.get(0),
+            )?;
+            if ambiguous {
+                return Err(super::call_read::EXPIRED);
+            }
+        }
+        if !roll_back {
+            return Ok(());
+        }
+        let learned = page
+            .body
+            .sections()
+            .iter()
+            .filter_map(|section| {
+                section
+                    .learned
+                    .as_ref()
+                    .filter(|mark| mark.at_ms <= until_ms)
+                    .map(|mark| (section.key.as_str().to_owned(), mark.clone()))
+            })
+            .collect();
+        page.body = LensBodyView::of(&body)
+            .with_learned(learned)
+            .with_user_edits(&user_edits(self.tx, record, Some(until_ms))?);
+        page.links = lookup_links(self.tx, owner, &lens)?;
+        let mut missing = world;
+        page.anchors.retain(|anchor| {
+            anchor.role != AnchorRole::Mention
+                || anchor
+                    .node_id
+                    .as_ref()
+                    .is_some_and(|node| missing.remove(node))
+        });
+        for node in missing {
+            page.anchors.push(AnchorView {
+                role: AnchorRole::Mention,
+                node_id: Some(node),
+                name: String::new(),
+            });
+        }
+        Ok(())
+    }
+
     /// Each Lens section a replay to `until_ms` follows: page, title, key, when
     /// it was filed, and the claims and spans its basis cites, as it stood then.
     pub(crate) fn lens_sections_for_replay(
@@ -2233,9 +2712,13 @@ impl super::KnowledgeWrite<'_> {
             if entry.kind == LensKind::Principle || entry.created_at_ms > until_ms {
                 continue;
             }
-            let mut loaded = load(self.tx, loupist_id, &entry.record_id)?;
-            page_as_of(self.tx, &entry.record_id, &mut loaded.body, until_ms)?;
-            let Some(page) = loaded.body.page() else {
+            let body = match self.read_lens_page_as_of(loupist_id, &entry.record_id, until_ms, None)
+            {
+                Ok(page) => page.body.to_body(),
+                Err(KnowledgeError::Invalid("memory_revision_expired")) => continue,
+                Err(error) => return Err(error),
+            };
+            let Some(page) = body.page() else {
                 continue;
             };
             for section in &page.sections {
@@ -2279,16 +2762,17 @@ fn page_as_of(
     record_id: &str,
     body: &mut LensBody,
     until_ms: i64,
+    log_end: Option<i64>,
 ) -> KnowledgeResult<()> {
     let Some(page) = body.page_mut() else {
         return Ok(());
     };
     let mut statement = tx.prepare(
         "SELECT op_json ->> '$.op', section_key, before_json FROM knowledge_lens_log
-         WHERE record_id = ?1 AND created_at_ms > ?2 ORDER BY created_at_ms, rowid",
+         WHERE record_id = ?1 AND created_at_ms > ?2 AND rowid<=COALESCE(?3,9223372036854775807) ORDER BY created_at_ms, rowid",
     )?;
     let rows = statement
-        .query_map(params![record_id, until_ms], |row| {
+        .query_map(params![record_id, until_ms, log_end], |row| {
             Ok((
                 row.get::<_, Option<String>>(0)?,
                 row.get::<_, Option<String>>(1)?,
@@ -2340,6 +2824,22 @@ fn page_as_of(
         };
         if since.is_some_and(|since| since > until_ms) {
             section.state = state_from_events(tx, record_id, section.key.as_str(), until_ms, None)?;
+        } else if let SectionState::Contested { since_ms, .. } = &section.state {
+            // A second contested claim keeps the original since_ms. Use the
+            // dated events for this interval so the later claim does not
+            // appear on an earlier page. Retain an imported section whose
+            // initial state has no local event.
+            let dated = state_from_events(
+                tx,
+                record_id,
+                section.key.as_str(),
+                until_ms,
+                Some((*since_ms, SectionState::Current)),
+            )?;
+            if matches!(&dated, SectionState::Contested { since_ms: first, .. } if first == since_ms)
+            {
+                section.state = dated;
+            }
         }
     }
     Ok(())
@@ -2427,12 +2927,8 @@ fn read_page_with_state(
     loupist_id: &str,
     record_id: &str,
     project_current: bool,
-    as_of: Option<i64>,
-) -> KnowledgeResult<PageRead> {
+) -> KnowledgeResult<(PageRead, Vec<i64>)> {
     let mut loaded = load(tx, loupist_id, record_id)?;
-    if let Some(until_ms) = as_of {
-        page_as_of(tx, record_id, &mut loaded.body, until_ms)?;
-    }
     let Some(revision) = loaded.revision else {
         return Err(KnowledgeError::NotFound);
     };
@@ -2446,19 +2942,6 @@ fn read_page_with_state(
         [record_id],
         |row| row.get(0),
     )?;
-    // As of a cutoff the page was last changed by the last filing then.
-    let updated_at_ms = match as_of {
-        Some(until_ms) => tx
-            .query_row(
-                "SELECT MAX(created_at_ms) FROM knowledge_lens_log
-                 WHERE record_id = ?1 AND created_at_ms <= ?2",
-                params![record_id, until_ms],
-                |row| row.get::<_, Option<i64>>(0),
-            )?
-            .unwrap_or(created_at_ms)
-            .max(created_at_ms),
-        None => updated_at_ms,
-    };
     let paused = super::memory_controls::load(tx, loupist_id)?
         .paused
         .contains(record_id);
@@ -2474,49 +2957,61 @@ fn read_page_with_state(
             })
         })
     {
-        let world = if as_of.is_none() {
-            cited_claims(tx, loupist_id, &loaded.body)?
-        } else {
-            world_index(tx, loupist_id)?
-        };
+        let world = cited_claims(tx, loupist_id, &loaded.body)?;
         let now = crate::local_time::now().timestamp_millis();
         reconcile_superseded(tx, loupist_id, &mut loaded.body, &world, now, None)?;
     }
     let (lens_links, _) = links(&loaded.body);
-    Ok(PageRead {
-        record_id: record_id.to_owned(),
-        revision_id: revision.revision_id,
-        revision_digest: revision.revision_digest,
-        kind: loaded.kind,
-        title: loaded.record.title,
-        archived,
-        paused,
-        learned,
-        created_at_ms,
-        updated_at_ms,
-        body: LensBodyView::of(&loaded.body)
-            .with_learned(super::learned_marks::learned_marks(
-                tx, loupist_id, record_id,
-            )?)
-            .with_user_edits(&user_edits(tx, record_id, as_of)?),
-        suggested_sections: super::lens_page::suggested_sections(loaded.kind)
-            .iter()
-            .map(|key| (*key).to_owned())
-            .collect(),
-        anchors: anchors_of(tx, loupist_id, record_id)?,
-        links: lookup_links(tx, loupist_id, &lens_links)?,
-        backlinks: backlinks_of(tx, loupist_id, record_id)?,
-        history: history(tx, record_id, HISTORY_LIMIT)?,
-    })
+    let (anchors, times) = anchors_of(tx, loupist_id, record_id)?;
+    Ok((
+        PageRead {
+            record_id: record_id.to_owned(),
+            revision_id: revision.revision_id,
+            revision_digest: revision.revision_digest,
+            kind: loaded.kind,
+            title: loaded.record.title,
+            archived,
+            paused,
+            learned,
+            created_at_ms,
+            updated_at_ms,
+            body: LensBodyView::of(&loaded.body)
+                .with_learned(super::learned_marks::learned_marks(
+                    tx, loupist_id, record_id,
+                )?)
+                .with_user_edits(&user_edits(tx, record_id, None)?),
+            suggested_sections: super::lens_page::suggested_sections(loaded.kind)
+                .iter()
+                .map(|key| (*key).to_owned())
+                .collect(),
+            anchors,
+            links: lookup_links(tx, loupist_id, &lens_links)?,
+            backlinks: backlinks_of(tx, loupist_id, record_id)?,
+            history: history(tx, record_id, HISTORY_LIMIT)?,
+        },
+        times,
+    ))
+}
+
+fn filter_anchor_times(page: &mut PageRead, times: Vec<i64>, until: i64) -> KnowledgeResult<()> {
+    if times.len() != page.anchors.len() {
+        return Err(super::call_read::EXPIRED);
+    }
+    page.anchors = std::mem::take(&mut page.anchors)
+        .into_iter()
+        .zip(times)
+        .filter_map(|(a, time)| (a.role == AnchorRole::Mention || time <= until).then_some(a))
+        .collect();
+    Ok(())
 }
 
 fn anchors_of(
     tx: &Transaction<'_>,
     loupist_id: &str,
     record_id: &str,
-) -> KnowledgeResult<Vec<AnchorView>> {
+) -> KnowledgeResult<(Vec<AnchorView>, Vec<i64>)> {
     let mut statement = tx.prepare(
-        "SELECT role, node_id, name_fold FROM knowledge_lens_anchors
+        "SELECT role, node_id, name_fold, MIN(created_at_ms) FROM knowledge_lens_anchors
          WHERE loupist_id = ?1 AND record_id = ?2
          GROUP BY role, node_id, name_fold ORDER BY role, node_id, name_fold",
     )?;
@@ -2526,13 +3021,16 @@ fn anchors_of(
                 row.get::<_, String>(0)?,
                 row.get::<_, Option<String>>(1)?,
                 row.get::<_, String>(2)?,
+                row.get::<_, i64>(3)?,
             ))
         })?
         .collect::<Result<Vec<_>, _>>()?;
     drop(statement);
     let mut labels: Option<BTreeMap<String, String>> = None;
     let mut anchors = Vec::new();
-    for (role, node_id, name_fold) in rows {
+    let mut times = Vec::with_capacity(rows.len());
+    for (role, node_id, name_fold, created) in rows {
+        times.push(created);
         let role = match role.as_str() {
             "subject" => AnchorRole::Subject,
             "mention" => AnchorRole::Mention,
@@ -2557,7 +3055,7 @@ fn anchors_of(
             name,
         });
     }
-    Ok(anchors)
+    Ok((anchors, times))
 }
 
 fn lookup_links(
@@ -2627,13 +3125,22 @@ pub(super) fn history(
     record_id: &str,
     limit: usize,
 ) -> KnowledgeResult<Vec<LensLogEntry>> {
+    history_until(tx, record_id, limit, i64::MAX)
+}
+
+fn history_until(
+    tx: &Transaction<'_>,
+    record_id: &str,
+    limit: usize,
+    end: i64,
+) -> KnowledgeResult<Vec<LensLogEntry>> {
     let mut statement = tx.prepare(
         "SELECT op_id, op_json ->> '$.op', outcome, section_key, origin, chat_id, message_id, created_at_ms, undoes_op_id,
                 COALESCE(NULLIF(op_json ->> '$.heading', ''), before_json ->> '$.heading')
-         FROM knowledge_lens_log WHERE record_id = ?1
+         FROM knowledge_lens_log WHERE record_id = ?1 AND rowid<=?3 AND outcome <> 'erased'
          ORDER BY created_at_ms DESC, rowid DESC LIMIT ?2",
     )?;
-    let rows = statement.query_map(params![record_id, limit as i64], |row| {
+    let rows = statement.query_map(params![record_id, limit as i64, end], |row| {
         let key: Option<String> = row.get(3)?;
         let recorded: Option<String> = row.get(9)?;
         let section_heading = key.as_deref().map(|key| {
@@ -2779,6 +3286,7 @@ pub(super) fn edit_section(
         }],
         at_ms,
         FilingWrite {
+            expected: None,
             undoes_op_id: None,
             sections: Some(&[filing]),
             admit: true,
@@ -3030,6 +3538,7 @@ fn undo_one(
         }],
         at_ms,
         FilingWrite {
+            expected: None,
             undoes_op_id: Some(op_id),
             sections: Some(&[sections]),
             admit: true,
@@ -3328,6 +3837,7 @@ pub(super) fn forget_section(
         }],
         at_ms,
     )?;
+    super::revision::revoke_reads(tx, loupist_id)?;
     read_page(tx, loupist_id, record_id)
 }
 
@@ -3481,62 +3991,53 @@ pub(super) fn pages_for_node(
 }
 
 /// [`pages_for_node`] as it stood at `until_ms` (the end of a cutoff day): a
-/// page that existed then and was not archived by then, about the node then
-/// (a subject or applied anchor recorded by then, or a `world:` link in the
-/// page as the Lens log rolls it back), with the summary it had. A principle
+/// page that existed then and was not archived by then, with membership and
+/// summary from the same publication. A principle
 /// applies as it is today. The caller decides that the node itself was known.
 pub(super) fn pages_for_node_as_of(
-    tx: &Transaction<'_>,
+    write: &super::KnowledgeWrite<'_>,
     loupist_id: &str,
     node_id: &str,
     until_ms: i64,
 ) -> KnowledgeResult<Vec<PageSummary>> {
+    let tx = write.tx;
     let mut statement = tx.prepare(
-        "SELECT m.record_id, m.title, m.kind, m.archived_at_ms, r.created_at_ms,
-            EXISTS(SELECT 1 FROM knowledge_lens_anchors a WHERE a.record_id = m.record_id
-                AND a.loupist_id = ?1 AND a.node_id = ?2
-                AND (m.kind = 'principle' OR (a.role IN ('subject', 'applied') AND a.created_at_ms <= ?3)))
-         FROM knowledge_lens_metadata m JOIN knowledge_records r ON r.record_id = m.record_id
-         WHERE m.loupist_id = ?1 AND r.owner_loupist_id = ?1
-         ORDER BY m.updated_at_ms DESC, m.record_id",
-    )?;
-    let rows = statement
-        .query_map(params![loupist_id, node_id, until_ms], |row| {
-            Ok((
-                row.get::<_, String>(0)?,
-                row.get::<_, String>(1)?,
-                row.get::<_, String>(2)?,
-                row.get::<_, Option<i64>>(3)?,
-                row.get::<_, i64>(4)?,
-                row.get::<_, bool>(5)?,
-            ))
-        })?
-        .collect::<Result<Vec<_>, _>>()?;
-    drop(statement);
+        "SELECT m.record_id FROM knowledge_lens_metadata m JOIN knowledge_records r USING(record_id)
+         WHERE m.loupist_id=?1 AND r.owner_loupist_id=?1 AND
+           ((m.kind='principle' AND m.archived_at_ms IS NULL) OR
+            (m.kind<>'principle' AND r.created_at_ms<=?2 AND (m.archived_at_ms IS NULL OR m.archived_at_ms>?2)))
+           AND (EXISTS(SELECT 1 FROM knowledge_lens_anchors a WHERE a.loupist_id=?1
+                      AND a.record_id=m.record_id AND a.node_id=?3)
+                OR EXISTS(SELECT 1 FROM knowledge_revision_intervals i WHERE i.record_id=m.record_id AND
+                   (i.first_generation=0 OR EXISTS(SELECT 1 FROM json_each(i.lens_projection,'$.anchors') a
+                                               WHERE a.value->>'$.nodeId'=?3))))
+         ORDER BY m.updated_at_ms DESC,m.record_id")?;
+    let ids = statement
+        .query_map(params![loupist_id, until_ms, node_id], |r| r.get(0))?
+        .collect::<rusqlite::Result<Vec<String>>>()?;
     let removed = super::memory_controls::load(tx, loupist_id)?.removed;
     let mut pages = Vec::new();
-    for (record_id, title, kind, archived_at_ms, created_at_ms, anchored) in rows {
-        let Some(kind) = LensKind::parse(&kind) else {
+    for id in ids {
+        if removed.contains(&id) {
             continue;
+        }
+        let page = match write.read_lens_page_as_of(loupist_id, &id, until_ms, None) {
+            Ok(page) => page,
+            Err(KnowledgeError::Invalid("memory_revision_expired")) => continue,
+            Err(error) => return Err(error),
         };
-        let today = kind == LensKind::Principle;
-        let archived = archived_at_ms.is_some_and(|at| today || at <= until_ms);
-        if removed.contains(&record_id) || archived || (!today && created_at_ms > until_ms) {
-            continue;
+        if page
+            .anchors
+            .iter()
+            .any(|a| a.node_id.as_deref() == Some(node_id))
+        {
+            pages.push(PageSummary {
+                record_id: id,
+                summary: page.body.summary().to_owned(),
+                title: page.title,
+                kind: page.kind,
+            });
         }
-        let mut body = load(tx, loupist_id, &record_id)?.body;
-        if !today {
-            page_as_of(tx, &record_id, &mut body, until_ms)?;
-        }
-        if !anchored && (today || !links(&body).1.contains(node_id)) {
-            continue;
-        }
-        pages.push(PageSummary {
-            record_id,
-            title,
-            kind,
-            summary: body.summary(),
-        });
     }
     Ok(pages)
 }
@@ -3669,6 +4170,7 @@ pub(super) fn set_lens_archived(
         "UPDATE knowledge_lens_metadata SET archived_at_ms = ?1, updated_at_ms = ?2 WHERE record_id = ?3 AND loupist_id = ?4",
         params![archived.then_some(at_ms), at_ms, record_id, loupist_id],
     )?;
+    super::revision::invalidate_read_pins(tx, loupist_id)?;
     let mut event = super::growth::GrowthEvent::new(
         loupist_id,
         record_id,
@@ -4596,9 +5098,21 @@ mod tests {
                 dependencies: Vec::new(),
             })
             .unwrap();
+        // The earlier day still has the unresolved name; the publication binds it.
+        store
+            .read(|w| {
+                let before = w.read_lens_page_as_of(LOUPIST, &id, 6, None)?;
+                let after = w.read_lens_page_as_of(LOUPIST, &id, 7, None)?;
+                assert!(before.anchors[0].node_id.is_none());
+                assert_eq!(after.anchors[0].node_id.as_deref(), Some(node.id.as_str()));
+                assert_ne!(before.revision_id, after.revision_id);
+                assert_eq!(after.updated_at_ms, 7);
+                Ok(())
+            })
+            .unwrap();
         // The publication itself resolved the anchor; a second pass finds nothing pending.
         let resolved = store
-            .transact(|write| write.resolve_anchors(LOUPIST, std::slice::from_ref(&node)))
+            .transact(|write| resolve_anchors(write.tx, LOUPIST, std::slice::from_ref(&node), 7))
             .unwrap();
         assert_eq!(resolved, 0);
         file_in(
@@ -4871,6 +5385,8 @@ mod tests {
                 None,
                 None,
                 crate::knowledge::PrincipleInput {
+                    kind: None,
+                    title: None,
                     statement: "Check cash".into(),
                     why: Some(format!("Because of {}", sealed.snapshot_id)),
                     example: None,
@@ -5215,6 +5731,67 @@ mod tests {
             ),
             Err(KnowledgeError::Invalid(_))
         ));
+    }
+
+    #[test]
+    fn archive_invalidates_pins_and_preserves_the_retained_lens_publication() {
+        let (_dir, store) = store();
+        let filed = file_in(
+            &store,
+            &user(),
+            vec![PageDelta {
+                target: PageTarget::Create {
+                    kind: PageKind::Idea,
+                    title: "Demand".into(),
+                    anchors: Vec::new(),
+                },
+                ops: vec![LensOp::Summary {
+                    text: "Earlier assessment.".into(),
+                }],
+            }],
+            1,
+        );
+        let id = &filed[0].record_id;
+        file_in(
+            &store,
+            &user(),
+            vec![existing(
+                id,
+                vec![LensOp::Summary {
+                    text: "Revised assessment.".into(),
+                }],
+            )],
+            2,
+        );
+        let pin = store
+            .read(|write| super::super::call_read::CallReadPin::acquire(write.tx, LOUPIST, None))
+            .unwrap();
+        store
+            .transact(|write| {
+                write.set_lens_archived(LOUPIST, id, true, "Archive for later.", 3, "user")?;
+                assert!(matches!(
+                    pin.validate(write.tx, LOUPIST, None),
+                    Err(KnowledgeError::Invalid("memory_revision_expired"))
+                ));
+                assert!(matches!(
+                    write.require_active_lens(LOUPIST, id),
+                    Err(KnowledgeError::NotFound)
+                ));
+                Ok(())
+            })
+            .unwrap();
+        for restore in [false, true] {
+            store
+                .transact(|write| {
+                    if restore {
+                        write.set_lens_archived(LOUPIST, id, false, "Restore.", 4, "user")?;
+                    }
+                    let historical = write.read_lens_page_as_of(LOUPIST, id, 1, None)?;
+                    assert_eq!(historical.body.summary(), "Earlier assessment.");
+                    Ok(())
+                })
+                .unwrap();
+        }
     }
 
     #[test]

@@ -21,20 +21,24 @@ it("saves notification privacy and quiet hours separately from residence", async
   });
 });
 
-it("inherits quiet notification defaults and saves changes by kind", async () => {
+it("saves visible defaults and preserves the legacy briefing value", async () => {
   const bridge = new MockLoupistBridge({ delay_ms: 0 });
+  await bridge.briefingResidentSettingsSet({ notifications: {
+    quietHours: { start: "22:00", end: "07:00" }, dailyCap: 6, showDetails: true,
+    defaults: { crossedLine: "now", filings: "now", briefing: "off", other: "digest", failures: "digest" },
+  } });
   render(<NotificationsSettings bridge={bridge} />);
   const user = userEvent.setup();
   const defaults = within(screen.getByRole("group", { name: "Defaults by kind" }));
-  expect(defaults.getAllByRole("combobox")).toHaveLength(5);
-  const briefing = defaults.getByRole("combobox", { name: "Briefing" });
-  await waitFor(() => expect(briefing).toBeEnabled());
-  expect(briefing).toHaveTextContent(/^Notify right away$/);
-  expect(screen.getByRole("combobox", { name: "Other scheduled work" })).toHaveTextContent(/^Bundle with next alert$/);
+  expect(defaults.getAllByRole("combobox")).toHaveLength(4);
+  expect(defaults.queryByRole("combobox", { name: /briefing/i })).toBeNull();
+  const other = defaults.getByRole("combobox", { name: "Other scheduled work" });
+  await waitFor(() => expect(other).toBeEnabled());
+  expect(other).toHaveTextContent(/^Bundle with next alert$/);
   const failures = screen.getByRole("combobox", { name: "Failed runs" });
   expect(failures).toHaveTextContent(/^Bundle with next alert$/);
-  await chooseSelectOption(user, briefing, "No desktop alert");
-  await waitFor(() => expect(briefing).toHaveTextContent(/^No desktop alert$/));
+  await chooseSelectOption(user, other, "No desktop alert");
+  await waitFor(() => expect(other).toHaveTextContent(/^No desktop alert$/));
   await chooseSelectOption(user, failures, "Notify right away");
   await waitFor(() => expect(failures).toHaveTextContent(/^Notify right away$/));
   const cap = screen.getByRole("combobox", { name: "Daily cap" });
@@ -42,7 +46,7 @@ it("inherits quiet notification defaults and saves changes by kind", async () =>
   await waitFor(() => expect(cap).toHaveTextContent("4"));
   expect((await bridge.briefingResidentSettingsGet()).notifications?.dailyCap).toBe(4);
   expect((await bridge.briefingResidentSettingsGet()).notifications?.defaults).toEqual({
-    crossedLine: "now", filings: "now", briefing: "off", other: "digest", failures: "now",
+    crossedLine: "now", filings: "now", briefing: "off", other: "off", failures: "now",
   });
 });
 

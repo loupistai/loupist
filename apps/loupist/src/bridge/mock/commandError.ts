@@ -11,3 +11,9 @@ export const commandError = (code: CommandErrorCode, message: string, detail?: C
 export const rejectCommand = (code: CommandErrorCode, message: string): never => {
   throw commandError(code, message);
 };
+
+export const worldRestoreBusy = () =>
+  commandError("world_restore_busy", "A World job is running. Pause World processing and try again.");
+
+export const worldRestoreUnavailable = () =>
+  commandError("world_restore_unavailable", "This World checkpoint is unavailable.");

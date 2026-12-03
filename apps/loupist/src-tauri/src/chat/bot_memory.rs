@@ -114,7 +114,7 @@ pub struct BotMemoryEntry {
     pub updated_ms: i64,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) enum BotMemoryAction {
     Remember(BotMemoryNote),
     /// New wording for an entry; its kind stays.
@@ -134,13 +134,20 @@ pub(crate) enum BotMemoryAction {
 
 /// One change a reply asked for, checked against the shown memory when staged
 /// and applied again when the reply commits.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct StagedBotMemory {
     pub entry_id: String,
     pub action: BotMemoryAction,
 }
 
 impl StagedBotMemory {
+    pub(crate) fn removes_entry(&self) -> bool {
+        matches!(
+            self.action,
+            BotMemoryAction::Forget | BotMemoryAction::ForgetMatching(_) | BotMemoryAction::Resolve
+        )
+    }
+
     /// Old envelopes and rolling summaries may still carry the replaced text.
     /// Rebuild from the canonical transcript after a committed correction,
     /// resolution or forget; remembering a new item only needs a fresh envelope.
@@ -158,6 +165,10 @@ pub(crate) struct Leaving {
 }
 
 impl Leaving {
+    pub(crate) fn extend_ids(&mut self, ids: Vec<String>) {
+        self.ids.extend(ids);
+    }
+
     pub(crate) fn of(staged: &[StagedBotMemory]) -> Self {
         let mut leaving = Self::default();
         for change in staged {
@@ -178,7 +189,7 @@ impl Leaving {
     }
 
     /// The stored entries this takes out of `memory`.
-    fn entries_in(&self, memory: &BotMemory) -> BTreeSet<String> {
+    pub(crate) fn entries_in(&self, memory: &BotMemory) -> BTreeSet<String> {
         let mut ids = self.ids.clone();
         for words in &self.matching {
             ids.extend(memory.matching(words));
@@ -363,26 +374,101 @@ impl BotMemory {
         Ok(())
     }
 
-    /// Applies one reply's changes one at a time to memory an earlier reply's
-    /// save changed since they were checked. A change that no longer applies
-    /// (its entry is gone, or there is no room) is left out; the count of those
-    /// is returned. A malformed change still fails the whole reply.
-    fn apply_each(
-        &mut self,
-        messages: &[ChatMessage],
-        reply_id: &str,
-        at_ms: i64,
-        staged: &[StagedBotMemory],
-    ) -> Result<usize, String> {
-        let mut left_out = 0;
-        for change in staged {
-            match self.apply_one(messages, reply_id, at_ms, change) {
-                Ok(()) => {}
-                Err(Refusal::Stale(_)) => left_out += 1,
-                Err(Refusal::Invalid(message)) => return Err(message),
+    /// Only the entries an admitted edit might touch belong in its pending file.
+    pub(crate) fn basis_for(&self, edits: &[StagedBotMemory]) -> Self {
+        let mut ids = BTreeSet::new();
+        for edit in edits {
+            match &edit.action {
+                BotMemoryAction::ForgetMatching(words) => ids.extend(self.matching(words)),
+                _ => {
+                    ids.insert(edit.entry_id.clone());
+                }
             }
         }
-        Ok(left_out)
+        Self {
+            changes: self
+                .changes
+                .iter()
+                .filter(|entry| ids.contains(&entry.entry_id))
+                .cloned()
+                .collect(),
+            unreviewed: Vec::new(),
+        }
+    }
+
+    pub(crate) fn context_digest(&self) -> String {
+        crate::util::sha256(
+            &serde_json::to_vec(&self.changes)
+                .expect("Bot changes contain only serializable values"),
+        )
+    }
+
+    /// Preserve the admitted ordering, but compare each entry independently with
+    /// its original history. A wildcard forget can touch only entries it matched then.
+    pub(crate) fn apply_on_basis(
+        &mut self,
+        messages: &[ChatMessage],
+        reply: &str,
+        at_ms: i64,
+        basis: Option<&Self>,
+        edits: &[StagedBotMemory],
+    ) -> Vec<(String, crate::commands::types::SaveItemStatus, bool)> {
+        use crate::commands::types::SaveItemStatus as Status;
+        let mut basis = basis.cloned();
+        let mut outcomes = Vec::new();
+        for edit in edits {
+            let operations = match &edit.action {
+                BotMemoryAction::ForgetMatching(words) => {
+                    let Some(original) = &basis else {
+                        outcomes.push((reply.to_owned(), Status::Moved, false));
+                        continue;
+                    };
+                    let ids = original.matching(words);
+                    if ids.is_empty() {
+                        outcomes.push((reply.to_owned(), Status::AlreadyKnown, false));
+                    }
+                    ids.into_iter()
+                        .map(|entry_id| StagedBotMemory {
+                            entry_id,
+                            action: BotMemoryAction::Forget,
+                        })
+                        .collect()
+                }
+                _ => vec![edit.clone()],
+            };
+            for op in operations {
+                let id = &op.entry_id;
+                let current = self.changes.iter().filter(|change| &change.entry_id == id);
+                let valid = match &basis {
+                    Some(basis) => basis
+                        .changes
+                        .iter()
+                        .filter(|change| &change.entry_id == id)
+                        .eq(current),
+                    None => {
+                        matches!(op.action, BotMemoryAction::Remember(_)) && current.count() == 0
+                    }
+                };
+                let status = if valid {
+                    match self.apply_one(messages, reply, at_ms, &op) {
+                        Ok(()) => Status::Applied,
+                        Err(Refusal::Stale(_)) => Status::Moved,
+                        Err(Refusal::Invalid(_)) => Status::Refused,
+                    }
+                } else {
+                    Status::Moved
+                };
+                outcomes.push((
+                    id.clone(),
+                    status,
+                    status == Status::Applied && op.invalidates_session_context(),
+                ));
+                if let Some(original) = &mut basis {
+                    let _ = original.apply_one(messages, reply, at_ms, &op);
+                }
+            }
+        }
+        outcomes
     }
 
     /// A refused change leaves this memory as it was.
@@ -668,60 +754,8 @@ pub(crate) fn settle_reply(
     reviewed: &[String],
     remembered_user_message: Option<&str>,
 ) -> Result<(), String> {
-    settle(
-        chat,
-        reply_id,
-        at_ms,
-        Batch::Whole(staged),
-        reviewed,
-        remembered_user_message,
-    )
-    .map(|_| ())
-}
-
-/// [`settle_reply`] for a reply whose changes were checked against Bot memory
-/// that an earlier reply's save has changed since. Each change applies on its
-/// own; one that no longer applies (its entry is gone, or memory is full) is
-/// left out, and the count of those is returned for the reply's receipt.
-pub(crate) fn settle_reply_after(
-    chat: &mut crate::domain::ChatSession,
-    reply_id: &str,
-    at_ms: i64,
-    staged: &[StagedBotMemory],
-    reviewed: &[String],
-    remembered_user_message: Option<&str>,
-) -> Result<usize, String> {
-    settle(
-        chat,
-        reply_id,
-        at_ms,
-        Batch::Each(staged),
-        reviewed,
-        remembered_user_message,
-    )
-}
-
-enum Batch<'a> {
-    Whole(&'a [StagedBotMemory]),
-    Each(&'a [StagedBotMemory]),
-}
-
-fn settle(
-    chat: &mut crate::domain::ChatSession,
-    reply_id: &str,
-    at_ms: i64,
-    batch: Batch<'_>,
-    reviewed: &[String],
-    remembered_user_message: Option<&str>,
-) -> Result<usize, String> {
     let mut memory = chat.bot_memory.clone();
-    let left_out = match batch {
-        Batch::Whole(staged) => {
-            memory.apply(&chat.messages, reply_id, at_ms, staged)?;
-            0
-        }
-        Batch::Each(staged) => memory.apply_each(&chat.messages, reply_id, at_ms, staged)?,
-    };
+    memory.apply(&chat.messages, reply_id, at_ms, staged)?;
     memory.unreviewed.retain(|id| !reviewed.contains(id));
     if let Some(id) = remembered_user_message {
         // A later reply's save can settle first; the queue stays oldest first.
@@ -739,7 +773,7 @@ fn settle(
     }
     memory.prune(&chat.messages, &chat.versions);
     chat.bot_memory = memory;
-    Ok(left_out)
+    Ok(())
 }
 
 /// The context of a turn with no earlier reply's save pending.
@@ -1063,6 +1097,62 @@ mod tests {
             ..chat_message(&reply_id, ChatRole::Assistant, reply)
         });
         settle_reply(chat, &reply_id, at_ms, staged, &[], Some(&user)).unwrap();
+    }
+
+    #[test]
+    fn writes_revalidate_delivered_basis_for_individual_bot_entries() {
+        use crate::commands::types::SaveItemStatus as Status;
+        let mut chat = bot();
+        turn(
+            &mut chat,
+            1,
+            1,
+            "Noted",
+            &[
+                remember("bm-one", BotMemoryKind::Preference, "First note", "u1"),
+                remember("bm-two", BotMemoryKind::Open, "Second note", "u1"),
+            ],
+        );
+        let original = chat.bot_memory.clone();
+        turn(
+            &mut chat,
+            2,
+            2,
+            "Updated",
+            &[
+                update("bm-one", "Competing wording", "u2"),
+                remember("bm-three", BotMemoryKind::Open, "New note", "u2"),
+            ],
+        );
+        let results = chat.bot_memory.apply_on_basis(
+            &chat.messages,
+            "r2",
+            3,
+            Some(&original),
+            &[
+                update("bm-one", "Older wording", "u1"),
+                update("bm-two", "Updated independently", "u1"),
+                change(
+                    "",
+                    BotMemoryAction::ForgetMatching("New note".to_lowercase()),
+                ),
+            ],
+        );
+        assert_eq!(
+            results
+                .iter()
+                .map(|(id, status, _)| (id.as_str(), *status))
+                .collect::<Vec<_>>(),
+            [
+                ("bm-one", Status::Moved),
+                ("bm-two", Status::Applied),
+                ("r2", Status::AlreadyKnown)
+            ]
+        );
+        let entries = chat.bot_memory.entries(|_| true);
+        assert!(entries.iter().any(|e| e.text == "Competing wording"));
+        assert!(entries.iter().any(|e| e.text == "Updated independently"));
+        assert!(entries.iter().any(|e| e.text == "New note"));
     }
 
     fn shown(chat: &ChatSession) -> Vec<(String, String)> {

@@ -10,15 +10,14 @@ import { commandError } from "../../bridge/mock/commandError";
 import { TooltipProvider } from "../ui/tooltip";
 import type { ChatThread, LoupistSummary, ScheduledTaskListItem } from "../../types";
 import type { AssetPageTarget } from "../../contracts/assets";
+import type { WorldProcessing } from "../../knowledge/mapProcessing";
 import { failedFixture, hanulFixture, nameOnlyFixture, needsConnectionFixture, noCurrencyFixture, noThesisFixture, nvidiaFixture, type AssetFixture } from "../../preview/assets";
 import { AssetPage } from "./AssetPage";
 
-const printReader = vi.hoisted(() => vi.fn(async (_source: HTMLElement, _title: string) => undefined));
-vi.mock("../print/printDocuments", () => ({ printReader }));
 import { InspectorThesis } from "./InspectorThesis";
 
 /** Installs the fixture for the first Loupist and opens its page by id (or by `target`). */
-async function fixture(asset: AssetFixture, { target, configure }: { target?: Partial<AssetPageTarget>; configure?: (bridge: MockLoupistBridge, loupist: LoupistSummary) => void } = {}) {
+async function fixture(asset: AssetFixture, { target, configure, mapProcessing }: { target?: Partial<AssetPageTarget>; configure?: (bridge: MockLoupistBridge, loupist: LoupistSummary) => void; mapProcessing?: WorldProcessing["activity"] } = {}) {
   const bridge = new MockLoupistBridge({ delay_ms: 0 });
   const [loupist] = await bridge.loupistList() as LoupistSummary[];
   bridge.assets.installAsset(asset.asset);
@@ -30,10 +29,10 @@ async function fixture(asset: AssetFixture, { target, configure }: { target?: Pa
     get: vi.spyOn(bridge, "assetPageGet"), check: vi.spyOn(bridge, "assetPriceCheck"), series: vi.spyOn(bridge, "assetPriceSeries"), seen: vi.spyOn(bridge, "assetPageSeen"),
   };
   const handlers = { onBack: vi.fn(), onAsk: vi.fn(), onOpenChat: vi.fn(), onOpenMap: vi.fn(), onOpenLink: vi.fn(), onOpenSource: vi.fn(), onOpenConnections: vi.fn() };
-  const pageAt = (target: Partial<AssetPageTarget> = { assetId: asset.asset.assetId }) =>
-    <TooltipProvider><AssetPage bridge={bridge} loupist={loupist!} target={{ loupistId: loupist!.id, ...target }} threads={threads} {...handlers} /></TooltipProvider>;
+  const pageAt = (target: Partial<AssetPageTarget> = { assetId: asset.asset.assetId }, activity = mapProcessing) =>
+    <TooltipProvider><AssetPage bridge={bridge} loupist={loupist!} target={{ loupistId: loupist!.id, ...target }} threads={threads} mapProcessing={activity} {...handlers} /></TooltipProvider>;
   const view = render(pageAt(target));
-  return { bridge, loupist: loupist!, handlers, spies, user: userEvent.setup(), openTarget: (next: Partial<AssetPageTarget>) => view.rerender(pageAt(next)) };
+  return { bridge, loupist: loupist!, handlers, spies, user: userEvent.setup(), openTarget: (next: Partial<AssetPageTarget>, activity = mapProcessing) => view.rerender(pageAt(next, activity)), setWorldActivity: (activity: WorldProcessing["activity"]) => view.rerender(pageAt(target, activity)) };
 }
 
 const opened = (name: string) => screen.findByRole("region", { name: i18n.t("assets:page.label", { name }) });
@@ -41,19 +40,20 @@ const quote = (page: HTMLElement) => page.querySelector<HTMLElement>(".asset-quo
 
 afterEach(() => { Reflect.deleteProperty(window.navigator, "onLine"); });
 
-it("restores an archived reason to the asset and keeps Undo available after a failed restore", async () => {
-  const asset = noThesisFixture();
+it("restores an archived watchpoint to the asset and keeps Undo available after a failed restore", async () => {
+  const asset = nameOnlyFixture();
   const { bridge, loupist, user } = await fixture(asset);
-  const page = await opened("Corvane Systems");
+  const page = await opened(asset.asset.name);
   const judgment = "Recurring revenue can cover the refinancing";
-  await user.click(within(page).getByRole("button", { name: "Add a reason" }));
-  await user.type(within(page).getByRole("textbox", { name: "Your reason" }), judgment);
+  await user.click(within(page).getByRole("button", { name: "Add watchpoint" }));
+  await user.type(within(page).getByRole("textbox", { name: "Watchpoint" }), judgment);
   await user.click(within(page).getByRole("button", { name: "Save entry" }));
   expect(await within(page).findByText(judgment)).toBeVisible();
   const [entry] = await bridge.journalList({ loupistId: loupist.id });
   const request = { loupistId: loupist.id, journalId: entry!.journalId };
   const archive = vi.spyOn(bridge, "journalArchive");
-  await user.click(within(page).getByRole("button", { name: "More for this item" }));
+  const addedRow = within(page).getByText(judgment).closest("li")!;
+  await user.click(within(addedRow).getByRole("button", { name: "More for this item" }));
   await user.click(await screen.findByRole("menuitem", { name: "Archive" }));
   await waitFor(() => expect(within(page).queryByText(judgment)).toBeNull());
   expect(archive).toHaveBeenLastCalledWith({ ...request, archived: true });
@@ -65,6 +65,32 @@ it("restores an archived reason to the asset and keeps Undo available after a fa
   expect(await within(page).findByText(judgment)).toBeVisible();
   expect(archive).toHaveBeenLastCalledWith({ ...request, archived: false });
   expect(undo).not.toBeInTheDocument();
+});
+
+it("loads missing history on a quote-only Micron listing and retries only the series", async () => {
+  const base = nvidiaFixture();
+  const asset: AssetFixture = {
+    asset: { ...base.asset, name: "Micron Technology", ticker: "MU", exchange: "NASDAQ" },
+    price: { ...base.price!, savedRead: mockSavedRead("ready", "equity_quote", false),
+      price: { ...base.price!.price!, value: 719.51, date: "2026-12-01T00:10:00Z" },
+      next: undefined, points: [{ value: 719.51, date: "2026-11-30" }] },
+  };
+  const { spies, user } = await fixture(asset, { configure(bridge) {
+    let live = 0;
+    const cached = bridge.assetPriceSeries.bind(bridge);
+    vi.spyOn(bridge, "assetPriceSeries").mockImplementation(async request => {
+      if (request.storedOnly) return cached(request);
+      if (!live++) throw new Error("History provider unavailable");
+      return [{ value: 690, close: 700, date: "2026-11-27" }, { value: 719.51, date: "2026-11-30" }];
+    });
+  } });
+  const page = await opened(asset.asset.name);
+  const retry = await within(page).findByRole("button", { name: i18n.t("assets:assetPage.chart.retry") });
+  await user.click(retry);
+  expect(await within(quote(page)).findByTitle("vs close on Nov 27")).toHaveTextContent("Up 19.51 · 2.79%");
+  expect(spies.series.mock.calls.filter(([request]) => !request.storedOnly)).toHaveLength(2);
+  expect(spies.check).not.toHaveBeenCalled();
+  expect(page.querySelector("[data-price-chart-region]")).toHaveFocus();
 });
 
 it("shows the stored price as the replayed result states it: value, currency, stated date, provider and its source", async () => {
@@ -211,20 +237,6 @@ it("shows the same localized quote in the receipt with its exact stored value be
   } finally { await i18n.changeLanguage("en"); }
 });
 
-it("replays on Check now without reuse and shows what the replay stated", async () => {
-  const asset = nvidiaFixture();
-  const { spies, loupist, user } = await fixture(asset);
-  const page = await opened("NVIDIA CORP");
-  await user.click(within(page).getByRole("button", { name: "Check now" }));
-  await waitFor(() => expect(quote(page)).toHaveTextContent("$160.42"));
-  expect(spies.check).toHaveBeenCalledTimes(1);
-  expect(spies.check).toHaveBeenCalledWith({ loupistId: loupist.id, assetId: asset.asset.assetId });
-  // The `assets-changed` the replay emitted reread the page and never started another check.
-  await waitFor(() => expect(spies.get).toHaveBeenCalledWith({ loupistId: loupist.id, assetId: asset.asset.assetId, storedOnly: true }));
-  await waitFor(() => expect(spies.series).toHaveBeenCalledWith({ loupistId: loupist.id, assetId: asset.asset.assetId, storedOnly: true }));
-  expect(spies.check).toHaveBeenCalledTimes(1);
-});
-
 it("automatically loads a followed listing's first price and chart", async () => {
   const asset = noThesisFixture();
   const { bridge, loupist, spies } = await fixture(asset, { configure: bridge => {
@@ -258,7 +270,7 @@ it("shows the delegated setup status until a followed listing's price arrives", 
   expect(page.querySelector(".price-chart")).toBeNull();
   const note = await waitFor(() => { const element = quote(page).querySelector<HTMLElement>('[data-price-note="setup"]'); expect(element).not.toBeNull(); return element!; });
   expect(note).toHaveTextContent(`${loupist.name} is looking for a way to read the price of Corvane Systems.`);
-  expect(within(page).getByRole("button", { name: "Check now" })).toHaveAttribute("aria-disabled", "true");
+  expect(within(page).queryByRole("button", { name: "Check now" })).toBeNull();
   // The line offers no second, disabled way to do what is already running.
   expect(within(note).queryByRole("button")).toBeNull();
   expect(bridge.assets.setups.at(-1)).toEqual({ loupistId: loupist.id, assetIds: [asset.asset.assetId], reason: "check" });
@@ -267,7 +279,7 @@ it("shows the delegated setup status until a followed listing's price arrives", 
   act(() => bridge.assets.finishSetup(loupist.id, asset.asset.assetId));
   await waitFor(() => expect(quote(page)).toHaveTextContent("$18.40"));
   expect(quote(page).querySelector("[data-price-note]")).toBeNull();
-  expect(within(page).getByRole("button", { name: "Check now" })).not.toHaveAttribute("aria-disabled");
+  expect(within(page.querySelector(".asset-page-header")!).queryByRole("button", { name: "Check now" })).toBeNull();
 });
 
 it("keeps the newly opened asset when the previous asset's automatic check finishes", async () => {
@@ -281,7 +293,7 @@ it("keeps the newly opened asset when the previous asset's automatic check finis
     };
   } });
   const oldPage = await opened("Corvane Systems");
-  await waitFor(() => expect(within(oldPage).getByRole("button", { name: "Check now" })).toHaveAttribute("aria-busy", "true"));
+  await waitFor(() => expect(quote(oldPage).querySelector('[data-price-note="checking"]')).toBeVisible());
   expect(spies.check).toHaveBeenCalledExactlyOnceWith({ loupistId: loupist.id, assetId: first.asset.assetId });
 
   const second = nvidiaFixture();
@@ -290,9 +302,38 @@ it("keeps the newly opened asset when the previous asset's automatic check finis
   openTarget({ assetId: second.asset.assetId });
   const newPage = await opened("NVIDIA CORP");
   await act(async () => { finish(); });
-  expect(within(newPage).getByRole("button", { name: "Check now" })).not.toHaveAttribute("aria-busy");
+  expect(within(newPage).queryByRole("button", { name: "Check now" })).toBeNull();
   expect(quote(newPage)).toHaveTextContent("$160.00");
   expect(oldPage).not.toBeInTheDocument();
+});
+
+it("retains a quote retry after a thrown provider check", async () => {
+  const { spies, user } = await fixture(failedFixture(), { configure: bridge => {
+    vi.spyOn(bridge, "assetPriceCheck").mockRejectedValueOnce(new Error("provider unavailable"));
+  } });
+  const price = quote(await opened("Hanul Precision"));
+  await user.click(within(price).getByRole("button", { name: "Try again" }));
+  const failure = await within(price).findByRole("alert");
+  await user.click(within(failure).getByRole("button", { name: "Try again" }));
+  expect(spies.check).toHaveBeenCalledTimes(2);
+});
+
+it("shows stored history arriving after a rejected refresh alongside the retry", async () => {
+  let release!: () => void;
+  const gate = new Promise<void>(resolve => { release = resolve; });
+  await fixture(nvidiaFixture(), { configure: bridge => {
+    const stored = bridge.assetPriceSeries.bind(bridge);
+    bridge.assetPriceSeries = async request => {
+      if (!request.storedOnly) throw new Error("offline");
+      await gate;
+      return stored(request);
+    };
+  } });
+  const page = await opened("NVIDIA CORP");
+  const retry = await within(page).findByRole("button", { name: i18n.t("assets:assetPage.chart.retry") });
+  await act(async () => release());
+  expect(page.querySelector(".price-chart-line")).toBeVisible();
+  expect(within(page).getByRole("button", { name: retry.textContent! })).toBeVisible();
 });
 
 it("draws the stored chart even while a separate history refresh is pending", async () => {
@@ -314,7 +355,7 @@ it("offline: keeps a followed listing's Korean empty state without starting a pr
   try {
     const { spies, loupist } = await fixture(noThesisFixture());
     const note = quote(await opened("Corvane Systems")).querySelector('[data-price-note="none"]');
-    expect(note).toHaveTextContent("지금 확인 또는 가격 찾기를 누르면");
+    expect(note).toHaveTextContent("가격 찾기를 누르면");
     expect(note).toHaveTextContent("방법을 찾지 못하면 봇에서 이유를 알려 드립니다.");
     expect(note).not.toHaveTextContent("관심 자산에 추가");
     expect(spies.check).not.toHaveBeenCalled();
@@ -354,9 +395,9 @@ it("keeps the last good price and tries setup only after the saved read fails ag
   expect(quote(page).querySelector('[data-price-note="failed"]')).toHaveTextContent("The latest read from");
   await user.click(within(quote(page)).getByRole("button", { name: "Try again" }));
   await waitFor(() => expect(bridge.assets.setups.at(-1)?.reason).toBe("check"));
-  expect(within(page).getByRole("button", { name: "Check now" })).toHaveAttribute("aria-disabled", "true");
+  expect(quote(page).querySelector('[data-price-note="setup"]')).toBeVisible();
   act(() => bridge.assets.finishSetup(loupist.id, asset.asset.assetId));
-  await waitFor(() => expect(within(page).getByRole("button", { name: "Check now" })).not.toHaveAttribute("aria-disabled"));
+  await waitFor(() => expect(within(page).queryByRole("button", { name: "Check now" })).toBeNull());
 });
 
 it("keeps focus in the price line when the action pressed there gives way to the setup note", async () => {
@@ -367,20 +408,6 @@ it("keeps focus in the price line when the action pressed there gives way to the
   await user.click(retry);
   const note = await waitFor(() => { const element = quote(page).querySelector<HTMLElement>('[data-price-note="setup"]'); expect(element).not.toBeNull(); return element!; });
   await waitFor(() => expect(note).toHaveFocus());
-});
-
-it("keeps focus on Check now while it checks", async () => {
-  const { bridge, user, spies } = await fixture(nvidiaFixture(), { configure: bridge => { bridge.assets.checkHold = true; } });
-  const page = await opened("NVIDIA CORP");
-  const check = within(page).getByRole("button", { name: "Check now" });
-  await user.click(check);
-  await waitFor(() => expect(check).toHaveAttribute("aria-busy", "true"));
-  expect(check).toHaveFocus();
-  // A second press while busy sends nothing more.
-  await user.click(check);
-  expect(spies.check).toHaveBeenCalledTimes(1);
-  bridge.assets.checkHold = false;
-  await waitFor(() => expect(check).not.toHaveAttribute("aria-busy"));
 });
 
 it("names the Loupist when a failed saved read never stated a price", async () => {
@@ -399,7 +426,7 @@ it("recovers a failed saved read with one replay and skips price setup", async (
   asset.price!.replay = "ready";
   const { bridge, user } = await fixture(asset);
   const page = await opened("Hanul Precision");
-  await user.click(within(page).getByRole("button", { name: "Check now" }));
+  await user.click(within(quote(page)).getByRole("button", { name: "Try again" }));
   await waitFor(() => expect(quote(page)).toHaveAttribute("data-price-read", "ready"));
   expect(bridge.assets.setups).toHaveLength(0);
 });
@@ -416,10 +443,10 @@ it("tells the user to follow an unfollowed asset before delegating tracking to B
 it("asks the user to follow an unfollowed asset when checking its price", async () => {
   const asset = noThesisFixture();
   asset.asset.followed = false;
-  const { bridge, spies, user } = await fixture(asset);
+  const { bridge, spies } = await fixture(asset);
   const page = await opened("Corvane Systems");
   expect(spies.check).not.toHaveBeenCalled();
-  await user.click(within(page).getByRole("button", { name: "Check now" }));
+  expect(within(page).queryByRole("button", { name: "Check now" })).toBeNull();
   expect(await within(quote(page)).findByRole("status")).toHaveTextContent("Follow this asset to check its price.");
   expect(bridge.assets.setups).toHaveLength(0);
 });
@@ -451,8 +478,8 @@ it("offline: shows the stored price and leaves Check now unavailable", async () 
   const page = await opened("Hanul Precision");
   expect(page.querySelector(".asset-page-offline")).toBeVisible();
   // "Needs a connection" would read as a data connection; the network is what is missing.
-  expect(page.querySelector(".asset-page-offline")).toHaveTextContent("Check now works again when you're back online.");
-  expect(within(page.querySelector(".asset-page-header")!).getByRole("button", { name: "Check now" })).toBeDisabled();
+  expect(page.querySelector(".asset-page-offline")).toHaveTextContent("You're offline. Showing the stored price.");
+  expect(within(page.querySelector(".asset-page-header")!).queryByRole("button", { name: "Check now" })).toBeNull();
   expect(spies.check).not.toHaveBeenCalled();
 });
 
@@ -487,7 +514,7 @@ it("undoes the Loupist's latest move by its id, and unlinks the page from its Wo
   const undo = vi.spyOn(bridge, "assetVerdictUndo");
   const unlink = vi.spyOn(bridge, "assetEntitySet");
   const page = await opened("Hanul Precision");
-  expect(within(page).getByRole("heading", { name: "Thesis history" }).parentElement).toHaveTextContent("Holding up → Weakening · the quarterly report shows operating margin 14.8%");
+  expect(within(page).getByRole("heading", { name: "Read history" }).parentElement).toHaveTextContent("Holding up → Weakening · the quarterly report shows operating margin 14.8%");
   await user.click(within(page).getByRole("button", { name: "Undo" }));
   await waitFor(() => expect(undo).toHaveBeenCalledWith({ loupistId: loupist.id, assetId: asset.asset.assetId, moveId: "preview-move-1" }));
   await waitFor(() => expect(within(page).queryByRole("button", { name: "Undo" })).toBeNull());
@@ -752,17 +779,7 @@ it("shows a loading state for price history while that read is still open", asyn
   expect(page.querySelector(".asset-chart-skeleton")).toBeVisible();
   act(() => release([]));
   await waitFor(() => expect(page.querySelector(".asset-chart-skeleton")).toBeNull());
-  expect(page).toHaveTextContent("No price history saved yet. Check now reads it.");
-});
-
-it("prints the drawn page and shows the briefing's error line when printing fails", async () => {
-  const { user } = await fixture(nvidiaFixture());
-  const page = await opened("NVIDIA CORP");
-  await user.click(within(page).getByRole("button", { name: "Print or save as PDF…" }));
-  expect(printReader).toHaveBeenCalledWith(page, expect.stringMatching(/^NVIDIA CORP · /));
-  printReader.mockRejectedValueOnce(new Error("blocked"));
-  await user.click(within(page).getByRole("button", { name: "Print or save as PDF…" }));
-  expect(await within(page).findByRole("alert")).toHaveTextContent("Couldn’t open printing. Try again.");
+  expect(page).toHaveTextContent("No price history saved yet.");
 });
 
 it("withholds the verdict until a thesis has a recorded review", async () => {
@@ -773,13 +790,13 @@ it("withholds the verdict until a thesis has a recorded review", async () => {
   expect(within(page).queryByText("Holding up")).toBeNull();
 });
 
-it("saves the direction picked for a thesis line", async () => {
+it("saves the direction picked for a watch condition", async () => {
   const asset = hanulFixture();
   const { bridge, user } = await fixture(asset);
   const create = vi.spyOn(bridge, "journalCreate");
   const page = await opened(asset.asset.name);
-  await user.click(within(page).getByRole("button", { name: "Add a line" }));
-  const form = within(page).getByRole("form", { name: "Add a line" });
+  await user.click(within(page).getByRole("button", { name: "Add condition" }));
+  const form = within(page).getByRole("form", { name: "Add condition" });
   await user.type(within(form).getByRole("textbox", { name: "What to watch" }), "Margin falls");
   await user.type(within(form).getByRole("textbox", { name: "Metric" }), "Margin");
   await user.type(within(form).getByRole("spinbutton", { name: "Threshold" }), "50");
@@ -797,4 +814,225 @@ it("hides the Figures card on the asset page when no structured figures exist", 
   await waitFor(() => expect(bridge.knowledgeEntityFigures).toHaveBeenCalled());
   expect(within(page).queryByRole("region", { name: "Figures" })).toBeNull();
   expect(within(page).queryByText("No structured figures yet")).toBeNull();
+});
+
+it("shows one stored point once and updates the chart when more history arrives", async () => {
+  const asset = nvidiaFixture();
+  asset.price = {
+    price: {
+      value: 475.46, kind: "close", date: "2026-12-01", currency: "USD", currencySource: "result",
+      provider: "yfinance", sourceUrl: null, dataset: { dataset_id: "single-pt", revision: 1, digest: "d1" },
+    },
+    savedRead: mockSavedRead("ready", "equity_quote", false),
+    points: [{ date: "2026-12-01", value: 475.46 }],
+  };
+  const { bridge, loupist, spies } = await fixture(asset);
+  const page = await opened("NVIDIA CORP");
+  const placeholder = await waitFor(() => {
+    const el = page.querySelector<HTMLElement>('.asset-chart-placeholder[data-chart-state="single"]');
+    expect(el).not.toBeNull();
+    return el!;
+  });
+  expect(placeholder).toHaveClass("asset-card");
+  expect(placeholder).not.toHaveTextContent("$475.46");
+  expect(placeholder).toHaveTextContent("1 price recorded so far");
+  expect(within(page).queryByRole("button", { name: "Check now" })).toBeNull();
+  expect(within(page).queryByRole("button", { name: /Print or save/ })).toBeNull();
+  expect(spies.check).not.toHaveBeenCalled();
+  // A completed lookup can replace the placeholder with a usable chart.
+  bridge.assets.installPrice(loupist.id, asset.asset.assetId, nvidiaFixture().price!);
+  act(() => bridge.assets.finishSetup(loupist.id, asset.asset.assetId));
+  await waitFor(() => expect(page.querySelector(".price-chart-line")).toBeVisible());
+});
+
+it("frames a zero-point chart card and hides its inline Check now button when offline", async () => {
+  Object.defineProperty(window.navigator, "onLine", { configurable: true, get: () => false });
+  const asset = noThesisFixture();
+  await fixture(asset, { configure: bridge => {
+    vi.spyOn(bridge, "knowledgeEntityFigures").mockResolvedValue({ asOf: null, rows: [] });
+  } });
+  const page = await opened("Corvane Systems");
+  const emptyCard = await waitFor(() => {
+    const el = page.querySelector<HTMLElement>('.asset-chart-empty[data-chart-state="empty"]');
+    expect(el).not.toBeNull();
+    return el!;
+  });
+  expect(emptyCard).toHaveClass("asset-card");
+  expect(emptyCard).toHaveTextContent("No price history saved yet.");
+  expect(within(emptyCard).queryByRole("button", { name: "Check now" })).toBeNull();
+});
+
+it("renders the AI-learning status card in the main column while World is building, and never leaves the main column blank", async () => {
+  const asset = nvidiaFixture();
+  asset.price = {
+    price: {
+      value: 475.46, kind: "close", date: "2026-12-01", currency: "USD", currencySource: "result",
+      provider: "yfinance", sourceUrl: null, dataset: { dataset_id: "single-pt", revision: 1, digest: "d1" },
+    },
+    savedRead: mockSavedRead("ready", "equity_quote", false),
+    points: [{ date: "2026-12-01", value: 475.46 }],
+  };
+  const { handlers, loupist, user } = await fixture(asset, {
+    mapProcessing: { kind: "building", sourceCount: 2 },
+    configure: bridge => {
+      vi.spyOn(bridge, "knowledgeEntityFigures").mockResolvedValue({ asOf: null, rows: [] });
+    },
+  });
+  const page = await opened("NVIDIA CORP");
+  const main = page.querySelector<HTMLElement>(".asset-page-main")!;
+  const statusCard = await waitFor(() => {
+    const el = main.querySelector<HTMLElement>(".asset-learning-status");
+    expect(el).not.toBeNull();
+    return el!;
+  });
+  expect(statusCard.querySelector('[data-slot="spinner"]')).not.toBeNull();
+  expect(statusCard).toHaveTextContent(`${loupist.name} is reading and learning`);
+  expect(statusCard).toHaveTextContent("World is processing saved sources. Key figures and updates about NVIDIA CORP will appear here as they are extracted.");
+  await user.click(within(statusCard).getByRole("button", { name: "Open World" }));
+  expect(handlers.onOpenMap).toHaveBeenCalledWith(undefined);
+});
+
+it("renders the autonomous AI-learning empty research card when idle with no learned research, and hides empty AssetThesis", async () => {
+  const asset = nvidiaFixture();
+  asset.page = { entityId: "map-entity-00", map: { suppliers: 0, customers: 0 } };
+  const { handlers, loupist, user } = await fixture(asset, {
+    mapProcessing: { kind: "idle" },
+    configure: bridge => {
+      vi.spyOn(bridge, "knowledgeEntityFigures").mockResolvedValue({ asOf: null, rows: [] });
+    },
+  });
+  const page = await opened("NVIDIA CORP");
+  const main = page.querySelector<HTMLElement>(".asset-page-main")!;
+  const side = page.querySelector<HTMLElement>(".asset-page-side")!;
+  expect(await within(main).findByText(/Nothing changed in World since/u)).toBeVisible();
+  expect(side.querySelector(".asset-thesis")).toBeNull();
+  expect(within(side).queryByRole("button", { name: "Help me write my thesis" })).toBeNull();
+
+  const emptyResearch = await waitFor(() => {
+    const el = main.querySelector<HTMLElement>(".asset-learning-empty");
+    expect(el).not.toBeNull();
+    return el!;
+  });
+  expect(emptyResearch).toHaveTextContent("Nothing learned about NVIDIA CORP yet");
+  await user.click(within(emptyResearch).getByRole("button", { name: `Ask ${loupist.name} to research` }));
+  expect(handlers.onAsk).toHaveBeenLastCalledWith(expect.stringContaining("NVIDIA CORP (NVDA, US)"));
+
+  await user.click(within(emptyResearch).getByRole("button", { name: "Start regular learning" }));
+  expect(handlers.onAsk).toHaveBeenLastCalledWith(expect.stringContaining("learning program"));
+
+  await user.click(within(side).getByRole("button", { name: "Learn key drivers & risks" }));
+  expect(handlers.onAsk).toHaveBeenLastCalledWith(expect.stringContaining("key business drivers"));
+});
+
+it("shows a main-column placeholder immediately while idle reads are still pending", async () => {
+  const pending = new Promise<never>(() => {});
+  await fixture(nvidiaFixture(), {
+    mapProcessing: { kind: "idle" },
+    configure: bridge => {
+      vi.spyOn(bridge, "assetPriceSeries").mockReturnValue(pending);
+      vi.spyOn(bridge, "knowledgeEntityFigures").mockReturnValue(pending);
+      vi.spyOn(bridge, "knowledgeWorldChanges").mockReturnValue(pending);
+    },
+  });
+  const page = await opened("NVIDIA CORP");
+  const main = page.querySelector<HTMLElement>(".asset-page-main")!;
+  expect(main.querySelector('.asset-skeleton-card[aria-busy="true"]')).toBeVisible();
+  expect(within(main).queryByText(/Nothing learned|is reading and learning/u)).toBeNull();
+});
+
+it("rereads the stored page, figures, report pair and selected World window when processing finishes", async () => {
+  const asset = nvidiaFixture();
+  asset.page = { entityId: "map-entity-00", map: { suppliers: 0, customers: 0 } };
+  let finished = false;
+  const newClaim = { kind: "added", claimId: "claim-after-world", proposition: "World added a supply agreement." };
+  const { bridge, loupist, spies, user, setWorldActivity } = await fixture(asset, {
+    mapProcessing: { kind: "building", sourceCount: 1 },
+    configure: bridge => {
+      const figures = bridge.knowledgeEntityFigures.bind(bridge);
+      vi.spyOn(bridge, "knowledgeEntityFigures").mockImplementation(request => finished ? figures(request) : Promise.resolve({ asOf: null, rows: [] }));
+      const changes = bridge.knowledgeWorldChanges.bind(bridge);
+      vi.spyOn(bridge, "knowledgeWorldChanges").mockImplementation(async request => {
+        const result = await changes(request);
+        if (!finished) return result;
+        if (!request.between) return { ...result, changes: [newClaim] };
+        return { ...result, pair: { from: "old-report", to: "new-report" }, to: { recordId: "new-report", title: "Newly processed report", publicationTime: null, episodes: 1, pending: false } };
+      });
+    },
+  });
+  const page = await opened("NVIDIA CORP");
+  expect(await within(page).findByRole("heading", { name: `${loupist.name} is reading and learning` })).toBeVisible();
+  const feed = within(page).getByRole("region", { name: "Recent changes" });
+  const sinceDate = within(feed).getByRole("button", { name: "Since a date…" });
+  await user.click(sinceDate);
+  expect(await within(feed).findByText(/Nothing changed in World since/u)).toBeVisible();
+
+  finished = true;
+  bridge.assets.install(loupist.id, asset.asset.assetId, { ...asset.page, map: { suppliers: 1, customers: 0 } });
+  await act(async () => { setWorldActivity({ kind: "idle" }); });
+
+  expect(await within(page).findByRole("rowheader", { name: /Umsatzerlöse/u })).toBeVisible();
+  expect(await within(page).findByText("Newly processed report")).toBeVisible();
+  expect(await within(feed).findByText(newClaim.proposition)).toBeVisible();
+  expect(sinceDate).toHaveAttribute("aria-pressed", "true");
+  expect(await within(page).findByText("World · 1 supplier")).toBeVisible();
+  expect(within(page).queryByText(/Nothing learned|is reading and learning/u)).toBeNull();
+  expect(spies.get.mock.calls.map(([request]) => request)).toEqual([
+    { loupistId: loupist.id, assetId: asset.asset.assetId },
+    { loupistId: loupist.id, assetId: asset.asset.assetId, storedOnly: true },
+  ]);
+  expect(spies.check).not.toHaveBeenCalled();
+});
+
+it("keeps a late World refresh scoped to the asset visit that started it", async () => {
+  const first = nvidiaFixture();
+  let finish = () => {};
+  const held = new Promise<void>(resolve => { finish = resolve; });
+  const { bridge, loupist, spies, openTarget, setWorldActivity } = await fixture(first, {
+    mapProcessing: { kind: "building", sourceCount: 1 },
+    configure: bridge => {
+      const read = bridge.assetPageGet.bind(bridge);
+      bridge.assetPageGet = async request => {
+        if (request.assetId === first.asset.assetId && request.storedOnly) await held;
+        return read(request);
+      };
+    },
+  });
+  await opened("NVIDIA CORP");
+  setWorldActivity({ kind: "idle" });
+  await waitFor(() => expect(spies.get).toHaveBeenCalledWith({ loupistId: loupist.id, assetId: first.asset.assetId, storedOnly: true }));
+
+  const second = hanulFixture();
+  bridge.assets.installAsset(second.asset);
+  bridge.assets.installPrice(loupist.id, second.asset.assetId, second.price!);
+  openTarget({ assetId: second.asset.assetId }, { kind: "idle" });
+  const page = await opened(second.asset.name);
+  await act(async () => { finish(); });
+  expect(page).toBeVisible();
+  expect(spies.get.mock.calls.filter(([request]) => request.assetId === second.asset.assetId)).toEqual([[{ loupistId: loupist.id, assetId: second.asset.assetId }]]);
+  expect(spies.seen.mock.calls.filter(([request]) => request.assetId === first.asset.assetId)).toHaveLength(1);
+});
+
+it("places SinceThisRead and ReportChanges in the main column and shows Re-check latest read when a read exists", async () => {
+  const asset = hanulFixture();
+  const { handlers, user } = await fixture(asset, { configure: bridge => {
+    vi.spyOn(bridge, "knowledgeWorldChanges").mockResolvedValue({
+      mode: "between",
+      pair: { from: "rec-q3", to: "rec-q4" },
+      from: { recordId: "rec-q3", title: "Q3 report", publicationTime: "2025-11-01", episodes: 1, pending: false },
+      to: { recordId: "rec-q4", title: "Q4 report", publicationTime: "2026-02-28", episodes: 1, pending: false },
+      endedByTo: [], newInTo: [], restated: [], notRestated: [], conflicts: [],
+      window: null, pending: 0, failed: 0, changes: [], lens: [], firstRun: false, capped: false, next: null,
+    });
+  } });
+  const page = await opened("Hanul Precision");
+  const main = page.querySelector<HTMLElement>(".asset-page-main")!;
+  const side = page.querySelector<HTMLElement>(".asset-page-side")!;
+  await waitFor(() => expect(main.querySelector(".report-changes")).not.toBeNull());
+  expect(main.querySelector(".since-read")).not.toBeNull();
+  expect(side.querySelector(".since-read")).toBeNull();
+  expect(side.querySelector(".report-changes")).toBeNull();
+  expect(side.querySelector(".asset-thesis")).not.toBeNull();
+
+  await user.click(within(side).getByRole("button", { name: "Re-check latest read" }));
+  expect(handlers.onAsk).toHaveBeenLastCalledWith("Hanul Precision (HNP, KS) Re-check latest read");
 });

@@ -14,16 +14,18 @@ use super::model::{
     CONFLICTS_WITH_CLAIM, END_BASIS, MAX_WORLD_CLAIMS, MAX_WORLD_NODES, REOPENED_BY_SPAN,
     SUPERSEDED_BY_CLAIM, SUPERSEDED_BY_SPAN,
 };
-use super::revision::{normalize_dependencies, publish_revision, visible_by_digest};
+use super::revision::{normalize_dependencies, publish_revision};
 use super::world_episodes::WorldEpisode;
 use super::world_filter::{filter as filter_world, WorldFilters};
+use super::world_store::{self, Snapshot, Store, Tier};
+use super::world_tables::Publication;
 use crate::store::user_context::MapContextItem;
 
 /// Qualifiers whose value is the span of a Source: checked as an id when a
 /// World is sealed and, like evidence, visible to the owner.
 const SPAN_QUALIFIERS: [&str; 2] = [SUPERSEDED_BY_SPAN, REOPENED_BY_SPAN];
 
-fn span_qualifiers(claim: &GraphClaim) -> impl Iterator<Item = &str> {
+pub(super) fn span_qualifiers(claim: &GraphClaim) -> impl Iterator<Item = &str> {
     SPAN_QUALIFIERS
         .into_iter()
         .filter_map(|key| claim.qualifier(key))
@@ -38,15 +40,21 @@ pub(super) fn seal_world(
     seal_world_with_actor(tx, request, "user", None, None, &[])
 }
 
+pub(super) use super::world_identity_log::{write as write_identity_decisions, IdentityDecision};
+
 #[derive(Default)]
-struct PublicationOrigin<'a> {
-    chat_id: Option<&'a str>,
-    message_id: Option<&'a str>,
-    source: Option<WorldGrowthSource>,
-    other: Option<serde_json::Value>,
-    episode: Option<WorldEpisode>,
-    reading: Option<super::world_episodes::AcceptedReading>,
-    temporal: Option<WorldTemporal>,
+pub(super) struct PublicationOrigin<'a> {
+    pub(super) entity_authority: Option<super::world_entity_corrections::Authorized>,
+    pub(super) erased_items: Option<&'a super::shared_pack::ImportRefs>,
+    pub(super) claim_correction: bool,
+    pub(super) chat_id: Option<&'a str>,
+    pub(super) message_id: Option<&'a str>,
+    pub(super) source: Option<WorldGrowthSource>,
+    pub(super) other: Option<serde_json::Value>,
+    pub(super) episode: Option<WorldEpisode>,
+    pub(super) reading: Option<super::world_episodes::AcceptedReading>,
+    pub(super) temporal: Option<WorldTemporal>,
+    pub(super) identity_decisions: &'a [IdentityDecision],
 }
 
 pub(super) fn seal_world_with_actor(
@@ -93,7 +101,7 @@ pub(super) fn seal_world_from_source(
             episode: Some(episode),
             reading,
             temporal,
-            other: None,
+            ..PublicationOrigin::default()
         },
         followed,
     )
@@ -121,7 +129,7 @@ pub(super) fn seal_world_with_provenance(
     )
 }
 
-fn seal_world_with_origin(
+pub(super) fn seal_world_with_origin(
     tx: &Transaction<'_>,
     mut request: SealWorld,
     actor: &str,
@@ -136,36 +144,138 @@ fn seal_world_with_origin(
         return Err(KnowledgeError::Invalid("record is not World"));
     }
     require_edit(&module, &request.loupist_id)?;
-    let previous = module
-        .head_revision_id
-        .as_deref()
-        .map(|id| {
-            let revision = super::revision::load_revision(tx, id)?;
-            let body = from_json::<WorldSnapshotBody>(&revision.payload_json)?;
-            super::world_followups::reconcile_effective_ends(
+    match world_store::store(tx, &module.record_id)? {
+        Store::Snapshot => {}
+        Store::Tables => {
+            return Err(KnowledgeError::Invalid(
+                "table-backed World publication is unsupported",
+            ))
+        }
+    }
+    let history_origin = match origin
+        .other
+        .as_ref()
+        .and_then(|value| value.get("kind"))
+        .and_then(serde_json::Value::as_str)
+    {
+        Some("memory_reset") => "reset",
+        Some("shared_pack_removed") => "pack_removal",
+        Some("world_restore") => "restore",
+        Some("repair" | "world_repair") => "repair",
+        Some("correction" | "world_correction") => "correction",
+        Some("split" | "world_split") => "split",
+        _ if origin.claim_correction => "correction",
+        _ => match actor {
+            "processing" => "extraction",
+            "import" => "pack",
+            _ => "fixture",
+        },
+    };
+    let previous_head = world_store::publication_head(tx, &module.record_id)?;
+    if let Some(head) = &previous_head {
+        super::world_followups::reconcile_effective_ends_at(
+            tx,
+            &request.loupist_id,
+            &module.record_id,
+            &head.revision.revision_id,
+            head.revision.at_ms,
+            &head.body,
+            request.at_ms,
+        )?;
+    }
+    // Keep the exact previous storage image for the table diff. Only the
+    // authenticated copy may supply authority to the next publication.
+    let stored_prior = previous_head.as_ref().map(|head| &head.body);
+    let mut authenticated = stored_prior
+        .filter(|body| {
+            body.claims.iter().any(|c| {
+                c.qualifiers
+                    .iter()
+                    .any(|q| super::model::is_user_correction_qualifier(&q.key))
+            })
+        })
+        .cloned();
+    if let Some(prior) = &mut authenticated {
+        super::world_corrections::authenticate(tx, &request.loupist_id, &mut prior.claims)?;
+        if history_origin == "restore" {
+            let seq = origin
+                .other
+                .as_ref()
+                .and_then(|v| v["checkpointSeq"].as_i64())
+                .ok_or(KnowledgeError::Invalid("missing restore checkpoint"))?;
+            let revision = module
+                .head_revision_id
+                .as_deref()
+                .ok_or(KnowledgeError::NotFound)?;
+            super::world_restore::restrict_standing(
                 tx,
                 &request.loupist_id,
-                &revision,
-                &body,
-                request.at_ms,
+                &module.record_id,
+                revision,
+                seq,
+                prior,
             )?;
-            let same_snapshot: bool = tx.query_row(
-                "SELECT EXISTS(SELECT 1 FROM knowledge_world_snapshots
-                               WHERE record_id = ?1 AND revision_id = ?2
-                                 AND snapshot_json = ?3 COLLATE BINARY AND revision_digest = ?4)",
-                rusqlite::params![
-                    module.record_id,
-                    id,
-                    revision.payload_json,
-                    revision.revision_digest
-                ],
-                |row| row.get(0),
+        }
+    }
+    let previous = authenticated.as_ref().or(stored_prior);
+    if origin.entity_authority.is_none() {
+        super::world_entity_corrections::prepare_seal(
+            tx,
+            &request.loupist_id,
+            &module.record_id,
+            previous,
+            &mut request.nodes,
+            matches!(history_origin, "reset" | "pack_removal"),
+        )?;
+        if let Some(erased) = origin.erased_items {
+            super::world_entity_corrections::erase_absorbed(
+                tx,
+                &module.record_id,
+                erased,
+                &mut request.nodes,
             )?;
-            Ok::<_, KnowledgeError>((body, same_snapshot.then_some(revision.payload_json)))
-        })
-        .transpose()?;
-    let (previous, previous_payload) = previous.unzip();
-    let previous_payload = previous_payload.flatten();
+        }
+        if history_origin == "restore" {
+            let checkpoint = origin
+                .other
+                .as_ref()
+                .and_then(|v| v["checkpointSeq"].as_i64())
+                .ok_or(KnowledgeError::Invalid("missing restore checkpoint"))?;
+            let revision = module
+                .head_revision_id
+                .as_deref()
+                .ok_or(KnowledgeError::NotFound)?;
+            super::world_entity_corrections::restrict_restored(
+                tx,
+                &request.loupist_id,
+                &module.record_id,
+                revision,
+                checkpoint,
+                &mut request.nodes,
+            )?;
+        }
+    }
+    let source_disputes = match (&origin.source, &origin.episode, authenticated.as_ref()) {
+        (Some(source), Some(episode), Some(prior))
+            if actor == "processing"
+                && !episode.backfilled
+                && episode.loupist_id == request.loupist_id
+                && episode.world_record_id == request.record_id
+                && source.record_id == episode.source_record_id
+                && source.revision_id == episode.source_revision_id =>
+        {
+            super::world_corrections::new_source_disputes(
+                tx,
+                &request.loupist_id,
+                prior,
+                &request.claims,
+            )?
+        }
+        _ => BTreeSet::new(),
+    };
+    if !origin.claim_correction {
+        super::world_corrections::reserve(previous, &mut request.claims);
+    }
     if actor == "import" {
         let prior: std::collections::BTreeMap<_, _> = previous
             .iter()
@@ -225,6 +335,20 @@ fn seal_world_with_origin(
     authorize_spans(tx, &request.loupist_id, &body)?;
     let dependencies = validate_world_dependencies(tx, &request.loupist_id, &request.dependencies)?;
     let payload = to_value(&body)?;
+    let check_keeps = !origin.claim_correction
+        && body
+            .claims
+            .iter()
+            .any(|claim| super::world_corrections::keep_current(claim).is_some());
+    let prior_capacity = match previous {
+        Some(prior) if check_keeps => crate::commands::knowledge::as_of::unrepresentable_keeps(
+            tx,
+            &request.loupist_id,
+            &module.record_id,
+            prior,
+        )?,
+        _ => BTreeSet::new(),
+    };
     let published = publish_revision(
         tx,
         &module,
@@ -250,7 +374,7 @@ fn seal_world_with_origin(
         source: origin.source,
         fact_subject_id: None,
     });
-    let changes = super::growth::world_diff(tx, &event, previous.as_ref(), &body)?;
+    let changes = super::growth::world_diff(tx, &event, previous, &body, &source_disputes)?;
     if let Some(mut episode) = origin.episode {
         episode.sealed_revision_id = published.revision_id.clone();
         episode.changes = changes;
@@ -260,36 +384,68 @@ fn seal_world_with_origin(
             origin.reading.as_ref().map(|r| (r, &body)),
         )?;
     }
-    super::world_followups::after_seal(
-        tx,
-        &request.loupist_id,
-        previous.as_ref(),
-        &body,
-        followed,
-        request.at_ms,
-    )?;
     let snapshot_id = mint_id("snp");
+    let snapshot_json = canonical_string(&payload);
     insert_snapshot(
         tx,
         &snapshot_id,
         &module.record_id,
         &published.revision_id,
         &published.revision_digest,
-        &canonical_string(&payload),
+        &snapshot_json,
         request.at_ms,
     )?;
+    super::world_followups::after_seal(
+        tx,
+        &request.loupist_id,
+        previous,
+        &body,
+        followed,
+        request.at_ms,
+    )?;
+    let revision = published.reference(request.at_ms);
+    let dependency_json = world_store::encode(&dependencies)?;
     super::world_tables::after_publication(
         tx,
-        &module.record_id,
-        &request.loupist_id,
-        module
-            .head_revision_id
-            .as_deref()
-            .zip(previous_payload.as_deref()),
-        &published.revision_id,
-        &payload,
-        request.at_ms,
+        Publication {
+            world: &module.record_id,
+            owner: &request.loupist_id,
+            previous: previous_head.as_ref(),
+            payload: &payload,
+            body: &body,
+            dependencies: &dependencies,
+            next: Snapshot {
+                revision: &revision,
+                snapshot_json: &snapshot_json,
+                dependency_json: &dependency_json,
+            },
+            origin: history_origin,
+            identity_decisions: origin.identity_decisions,
+        },
     )?;
+    if check_keeps {
+        let failures = crate::commands::knowledge::as_of::unrepresentable_keeps(
+            tx,
+            &request.loupist_id,
+            &module.record_id,
+            &body,
+        )?;
+        if !failures.is_subset(&prior_capacity) {
+            return Err(KnowledgeError::Invalid("claim qualifiers are invalid"));
+        }
+    }
+    if let Some(entity) = origin.entity_authority {
+        entity.record(
+            tx,
+            &request.loupist_id,
+            &module.record_id,
+            &published.revision_id,
+            request.at_ms,
+        )?;
+    }
+    if matches!(history_origin, "reset" | "pack_removal") {
+        super::world_extract::purge_index(tx, &request.loupist_id, Some(&module.record_id))?;
+    }
     super::search_index::index_payload(
         tx,
         None,
@@ -314,8 +470,13 @@ pub(super) fn query_world(
     let (node_limit, edge_limit, byte_limit) = query.limits()?;
     world_filters(&query).validate()?;
     let tx = write.tx;
-    authorize_revision(tx, &query.loupist_id, &query.record_id, &query.revision_id)?;
-    let (digest, body, scanned) = match (&query.center_node_id, &query.center_claim_id) {
+    let pin = world_store::WorldPin::revision(
+        tx,
+        &query.loupist_id,
+        &query.record_id,
+        &query.revision_id,
+    )?;
+    let (digest, mut body, scanned) = match (&query.center_node_id, &query.center_claim_id) {
         (Some(center), None)
             if query.as_of.is_none()
                 && reads::mirrors(
@@ -328,7 +489,14 @@ pub(super) fn query_world(
             centre_neighbourhood(tx, &query.record_id, &query.revision_id, center)?
         }
         _ => {
-            let (digest, mut body) = load_snapshot_body(tx, &query.revision_id)?;
+            let digest = pin.validate(tx, &query.loupist_id)?.revision_digest;
+            let mut body = if super::revision::current_head(tx, &query.record_id)?.as_deref()
+                == Some(&pin.revision_id)
+            {
+                world_store::load_body(tx, &query.record_id, Tier::All)?.1
+            } else {
+                pin.document(tx, &query.loupist_id)?.0
+            };
             if let Some(cutoff) =
                 crate::commands::knowledge::as_of::Cutoff::parse(query.as_of.as_deref())
             {
@@ -344,6 +512,17 @@ pub(super) fn query_world(
             (digest, body, scanned)
         }
     };
+    if query.as_of.is_none() {
+        super::world_corrections::authenticate(tx, &query.loupist_id, &mut body.claims)?;
+    }
+    if query.as_of.is_none() {
+        super::world_entity_corrections::prepare_view(
+            tx,
+            &query.record_id,
+            &query.revision_id,
+            &mut body.nodes,
+        )?;
+    }
     if query.center_node_id.is_some() && query.center_claim_id.is_some() {
         return Err(KnowledgeError::Invalid(
             "choose a node or a relationship focus",
@@ -406,13 +585,13 @@ fn centre_neighbourhood(
 ) -> KnowledgeResult<(String, WorldSnapshotBody, (usize, usize))> {
     let digest: String = tx
         .query_row(
-            "SELECT revision_digest FROM knowledge_world_snapshots WHERE revision_id = ?1",
-            [revision_id],
+            "SELECT revision_digest FROM knowledge_record_revisions WHERE revision_id = ?1 AND record_id = ?2",
+            params![revision_id, record_id],
             |row| row.get(0),
         )
         .optional()?
         .ok_or(KnowledgeError::NotFound)?;
-    let claims = reads::claims_touching(tx, record_id, center)?;
+    let claims = world_store::claims_of_node(tx, record_id, center)?;
     let ids: BTreeSet<&str> = std::iter::once(center)
         .chain(
             claims
@@ -420,7 +599,7 @@ fn centre_neighbourhood(
                 .flat_map(|claim| claim.endpoints.iter().map(|end| end.node_id.as_str())),
         )
         .collect();
-    let nodes = reads::nodes_by_id(tx, record_id, ids)?
+    let nodes = world_store::nodes(tx, record_id, ids)?
         .into_values()
         .collect();
     let scanned = reads::counts(tx, record_id)?;
@@ -646,12 +825,19 @@ fn edge_from_claim(claim: &GraphClaim, projected: bool) -> GraphEdge {
         let (ended, end) = super::world_changes::ended_fields(claim);
         (ended.then_some(true), end)
     };
+    let marks = super::world_corrections::ViewMarks::of(claim);
+    let mut visible = claim.clone();
+    visible
+        .qualifiers
+        .retain(|q| !super::model::is_user_correction_qualifier(&q.key));
     GraphEdge {
         id: claim.id.clone(),
         relation: claim.relation.clone(),
         endpoints: claim.endpoints.clone(),
         status: claim.status,
-        claim: claim.clone(),
+        claim: visible,
+        user_dispute: marks.dispute,
+        user_keep_current: marks.keep_current,
         ended,
         end,
     }
@@ -671,7 +857,10 @@ fn assemble_view(
         record_id: query.record_id.clone(),
         revision_id: query.revision_id.clone(),
         revision_digest: digest.to_string(),
-        nodes: nodes.values().map(|node| (**node).clone()).collect(),
+        nodes: nodes
+            .values()
+            .map(|node| super::world_entity_corrections::GraphNodeView::from(*node))
+            .collect(),
         edges: edges.to_vec(),
         next_cursor,
         coverage: GraphCoverage::SealedSnapshot,
@@ -889,7 +1078,14 @@ pub(super) fn validate_world_dependencies(
     let dependencies = normalize_dependencies(dependencies, RecordKind::World)?;
     for dependency in &dependencies {
         let module = require_record(tx, loupist_id, &dependency.record_id)?;
-        let revision = visible_by_digest(tx, &module, &dependency.revision_digest)?;
+        let head = module
+            .head_revision_id
+            .as_deref()
+            .ok_or(KnowledgeError::NotFound)?;
+        let revision = super::revision::load_revision(tx, head)?;
+        if revision.revision_digest != dependency.revision_digest {
+            return Err(KnowledgeError::NotFound);
+        }
         let matches = matches!(
             (dependency.role, revision.kind),
             (DependencyRole::WorldSource, RecordKind::Source)
@@ -955,48 +1151,6 @@ pub(super) fn authorize_spans(
         }
     }
     Ok(())
-}
-
-/// The requested revision belongs to the owned World.
-fn authorize_revision(
-    tx: &Transaction<'_>,
-    loupist_id: &str,
-    record_id: &str,
-    revision_id: &str,
-) -> KnowledgeResult<()> {
-    validate_loupist_id(loupist_id)?;
-    validate_knowledge_id(record_id, "rec")?;
-    validate_knowledge_id(revision_id, "rev")?;
-    let module = require_record(tx, loupist_id, record_id)?;
-    if module.kind != RecordKind::World {
-        return Err(KnowledgeError::Invalid("record is not World"));
-    }
-    let stored_record: String = tx
-        .query_row(
-            "SELECT record_id FROM knowledge_record_revisions WHERE revision_id = ?1",
-            [revision_id],
-            |row| row.get(0),
-        )
-        .optional()?
-        .ok_or(KnowledgeError::NotFound)?;
-    super::authority::revision_in_record(&stored_record, &module.record_id)
-}
-
-fn load_snapshot_body(
-    tx: &Transaction<'_>,
-    revision_id: &str,
-) -> KnowledgeResult<(String, WorldSnapshotBody)> {
-    let row = tx
-        .query_row(
-            "SELECT revision_digest, snapshot_json FROM knowledge_world_snapshots WHERE revision_id = ?1",
-            [revision_id],
-            |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?)),
-        )
-        .optional()?;
-    let Some((digest, json)) = row else {
-        return Err(KnowledgeError::NotFound);
-    };
-    Ok((digest, from_json(&json)?))
 }
 
 fn world_filters(query: &WorldGraphQuery) -> WorldFilters<'_> {

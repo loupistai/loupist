@@ -165,7 +165,7 @@ fn validate_folder_rows(
     let mut revisions = connection.prepare(
         "SELECT m.kind, r.revision_digest, r.payload_json, r.dependency_json
          FROM knowledge_record_revisions r
-         JOIN knowledge_records m ON m.record_id = r.record_id",
+         JOIN knowledge_records m ON m.record_id = r.record_id AND m.kind <> 'world'",
     )?;
     let mut rows = revisions.query([])?;
     while let Some(row) = rows.next()? {
@@ -177,6 +177,7 @@ fn validate_folder_rows(
             return Err(KnowledgeError::DigestMismatch);
         }
     }
+    super::world_store::validate_revision_digests(connection)?;
     let mut notes =
         connection.prepare("SELECT body_json, record_digest FROM knowledge_research_records")?;
     let mut rows = notes.query([])?;

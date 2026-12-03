@@ -87,9 +87,10 @@ Loupist removes its follows with its registration; a copied folder opened in
 another app brings its pages and no follows ([What you follow](../knowledge/follow.md#what-you-follow)).
 
 Rust routes canonical operations to the owning Loupist. An exclusive folder lock
-prevents concurrent app instances from writing the same data. Loupist databases use
-full synchronous rollback journaling. Removing a Loupist unregisters it and preserves
-its folder, Chats and Memory. Import can reopen an app-created workspace directly
+prevents concurrent app instances from writing the same data. Bound Loupist
+databases use full-synchronous WAL. Successful close drains readers, checkpoints
+the WAL and converts the file to a full-synchronous rollback journal. Removing
+a Loupist unregisters it and preserves its folder, Chats and Memory. Import can reopen an app-created workspace directly
 under this profile's `loupists/` directory only when it contains a valid existing
 Loupist; the profile root and disposable runtime folders remain private. Missing
 or replaced folders require reconnection, which validates the
@@ -103,7 +104,9 @@ the Chat in its canonical database and hold that database lock through the
 profile-local write, serializing with deletion. Composer model preferences use the
 same ownership check and lock order. The catalog creates `composer_model_selections`
 on first use, keyed by Loupist and Chat. It stores the model profile, thinking level,
-and run options. An absent row means the Loupist's default. The catalog also records
+and run options. A child without an override can inherit a profile-local selection
+through the opaque seed stored with its hand-off. An explicit Default overrides
+inheritance. Resetting composer preferences also clears that scope’s seeds. The catalog also records
 the last submitted selection in `app_settings` under `last_composer_model`, with
 both records written in one transaction on send. The store version stays unchanged.
 The catalog's `app_settings` row `desktop_notification_queue` keeps pending
@@ -129,8 +132,8 @@ features or the agent.
 
 The global `catalog.sqlite3` and every folder's `loupist.sqlite3` share one schema
 (`initialize_schema` in `store/schema.rs`) and one upgrade ladder
-(`store/upgrade.rs`). The store schema is version 14 (`PRAGMA user_version`), the
-Knowledge schema version 14 (`knowledge_schema`) and the Knowledge format version 1.
+(`store/upgrade.rs`). The store schema is version 15 (`PRAGMA user_version`), the
+Knowledge schema version 16 (`knowledge_schema`) and the Knowledge format version 1.
 A fresh database is created at the current versions.
 
 The global `app_settings` entry `default_model:<loupist_id>` records the last
@@ -234,6 +237,19 @@ The forward step creates an empty table and leaves Knowledge unchanged. The
 Loupist database owns each version's code, hash, origin and run metadata.
 [Saved Python scripts](../capabilities/scripts.md) describes the library.
 
+Store 15 indexes reserved local `pending-save/v1/` settings by owner, thread
+and checkpoint order. The same numbered migration covers the catalog,
+registered folders and import rehearsal. A Store 14 reader, including one
+that understands Knowledge 15, refuses the upgraded database. Private staged
+files live under `.loupist/knowledge-blobs/pending-v1/`. The host records
+cleanup before unlinking files and keeps their quota charged until removal.
+A save at quota can still prepare retained Sources before entering the writer.
+Its temporary claim records the generated nonce and candidate digests. It charges
+zero pending payload bytes because it creates no private manifest. On restart,
+cleanup checks each claimed digest against committed references and other live
+claims before unlinking it. Repeated references to the same payload range share
+one checked representation on disk and in the replay reader.
+
 Knowledge 9 keeps asset pages, thesis moves, Journal entries and line readings.
 It removes host financial observations, filing section deltas, watching and
 results records. Saved price reads and their chart points start empty.
@@ -247,13 +263,38 @@ Knowledge 11 records the World revision and, where a Source job published it,
 the Source's identity on growth events. Existing events keep their original
 rows and have no recorded publication.
 
-Knowledge 14 projects a World head into five derived tables. The frozen
-upgrade preserves the original revision, snapshot and reading bytes and
-stamps each successful build at its exact head. A World with unreadable or
-divergent head bytes remains eligible for its snapshot readers. An older
-Knowledge 13 build refuses the upgraded database before writing.
-[World table readers](../knowledge/worlds.md#world-table-readers) describes the
-five current-head read paths and their fallback.
+Knowledge 15 is Storage Phase 2 Release A. The frozen 14 → 15 step adds nine
+tables and five columns for the complete World projection, retained history,
+checkpoints and identity decisions. The upgrade copies the head snapshot into
+its first checkpoint and builds the projection and history baseline in a
+per-World savepoint. If the projection build fails and the upgrade transaction
+survives, the step keeps the prior projection and copies the available
+checkpoint byte for byte. The sealed snapshot and revision payload still
+define the World. A Knowledge 14 build refuses the upgraded database as newer.
+The pre-upgrade backup is the supported way back. [World tables](../knowledge/worlds.md#world-tables)
+
+A storage check can rebuild a readable head and start a fresh history baseline
+when the old chain is missing or damaged.
+
+Knowledge 16 retains earlier non-World revision rows, their search documents
+and each revision’s interval of visibility. The migration opens an interval
+for each existing non-World head. A logical Memory call captures the folder
+binding, owner incarnation, generation and World publication together. A
+continuation uses that same view. Reset and erasure invalidate older views.
+World reconstruction goes through the World store and its retained checkpoint
+and publication history.
+
+World storage checks keep content-free evidence in the folder's
+`world_storage_evidence:<world_record_id>` setting. During publication, a
+savepoint isolates a statement-local failure to record evidence. If SQLite
+rolls back the publication transaction, the error stops publication before
+search indexing. A successful repair is verified again and the latest result
+reflects the repaired head. The earlier mismatch stays in the evidence.
+
+Knowledge 14 introduced five derived tables for a World head. Its frozen
+13 → 14 migration kept original revision, snapshot and reading bytes and
+stamped each successful backfill at its exact head. Heads with unreadable or
+divergent bytes were left on the snapshot path.
 
 Knowledge 13 adds the projection millisecond and the accepted fact set to each new
 World episode. Membership is inserted before its episode in the same transaction.
@@ -271,6 +312,7 @@ skipped and counted, and the upgrade still finishes. At startup the host logs
 the job ID and error kind for malformed outbox JSON. Learning recovery skips
 those payloads when checking which Sources the World processed. An unreadable
 running job stays stored and is skipped while other interrupted jobs recover.
+World reload also skips malformed payloads when it clears cached extraction inputs.
 Replacing a World head keeps its episodes, and owner erasure deletes them.
 Episode readers honor Source removal in Memory reset.
 
@@ -337,18 +379,19 @@ Store 6 adds covering indexes for Source lookups by `span_id` and
 `representation_id`. They are non-unique because retained material may appear in
 several records; the normal backup and one-step transaction rules apply.
 
-Folder connections start in DELETE journal mode and leave it there on reopen;
-the catalog uses WAL. Record reads check already bound folders for ownership before
-opening other registrations. A failed ownership probe is skipped so an unavailable
-folder cannot block records in another folder; a located owner still passes the
-folder and database identity checks.
+A bound folder admits one canonical writer and up to four read-only connections.
+Readers see committed WAL snapshots while that Loupist publishes a World. Other
+Loupists have independent writers. Checkout verifies the pinned database and folder
+identity. Closing a binding drains its checkouts before checkpointing and restoring
+DELETE mode. An attached catalog/folder write temporarily applies the same conversion
+for an atomic rollback-journal commit. A busy checkpoint or mode change fails
+the close and preserves the binding and side files for recovery. A retry after
+commit checks the persistent folder registration or Bot inbox claim and Chat
+before repeating the operation.
 
-Each Loupist database has one connection, and every folder connection sits behind
-one host lock that a transaction holds until it commits. A World publication holds
-it while it seals and indexes the whole World, so the wait grows with the World.
-That wait is on the host lock: SQLite's five-second busy timeout applies only to a
-second connection to the same file (admission's read-only check and registration's
-attached write). Tauri runs a command declared without `async` inside IPC dispatch,
+Record lookup probes bound folders before opening other registrations. SQLite and
+folder-lock waits still occur during storage operations.
+Tauri runs a command declared without `async` inside IPC dispatch,
 which in the app is the main thread, where AppKit, accessibility and clicks wait
 for it. A command that reads or writes a database, a file or the keychain is
 therefore `#[tauri::command(async)]`; only in-memory, menu and open-a-page commands
@@ -395,6 +438,22 @@ A failed catalog upgrade also shows a native dialog before the app quits. A set-
 catalog's folder registrations are not carried: only an earlier build wrote that
 catalog, so its folders are earlier formats too. Downgrades are not supported: an
 older build refuses data a newer build upgraded, and the backup is the way back.
+
+### World storage release gate
+
+Release A keeps writing snapshots while the app gathers local evidence for the
+complete projection and retained history. Before cutting Release B, the owner's
+and development profiles must run Release A for at least 14 days with zero
+rebuild, round-trip and replay mismatches and zero failed storage publications.
+Investigate every storage report received and get the owner's go-ahead. A fix to
+the delta or projection after a mismatch restarts the soak under the corrected
+version. [World storage diagnostics](../dev/diagnostics.md#world-storage-diagnostics)
+
+Release B is the planned World-by-World switch to authoritative rows. Its
+per-World conversion gate also requires at least seven days on the complete
+projection and successful round trips on two distinct local days. A World that
+fails conversion stays on the snapshot path. The archive tier, higher caps,
+revision pins and pipeline-merge splitting belong to Release B.
 
 ### Stored JSON
 
@@ -478,6 +537,12 @@ SQL addresses stored JSON by serde name (`json_extract`, `json_set`, partial
 indexes such as one briefing per edition on `$.kind` and `$.edition`). `store/tests/chat.rs` and
 `scheduled_tasks/tests.rs` serialize the real types and check each path and value
 the SQL uses, so a serde rename fails a test instead of a query.
+
+Home questions store dismissal independently of the chosen option. Pending
+check updates store the reply that proposed the update, separate from the
+running check's origin. The owner database tracks the outcome of both forwarded
+scheduling and learning questions. Creating a draft and associating it with the
+pending question share a transaction. Older JSON records can omit the new fields.
 
 ### Scoped configuration
 

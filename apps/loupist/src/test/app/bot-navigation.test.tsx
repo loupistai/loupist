@@ -67,7 +67,7 @@ it("opens a new user's Bot after the notice and skips watchlist and scheduling s
   const bridge = new MockLoupistBridge({ delay_ms: 0, notice_acknowledged_version: 0 });
   for (const profile of await bridge.loupistList()) await bridge.loupistDelete({ loupist_id: profile.id });
   const create = vi.spyOn(bridge, "loupistCreate");
-  const schedule = vi.spyOn(bridge, "briefingSettingsSet");
+  const schedule = vi.spyOn(bridge, "scheduledTaskFromPreset");
   const updateMenu = vi.spyOn(bridge, "appMenuUpdate");
   const user = userEvent.setup();
   render(<App bridge={bridge} />);

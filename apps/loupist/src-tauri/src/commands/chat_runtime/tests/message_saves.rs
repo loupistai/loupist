@@ -294,9 +294,12 @@ impl Fixture {
         if principle {
             executor.capture.staged_principles.lock().await.push(
                 crate::commands::tool_executor::StagedPrinciple {
+                    ack_ref: None,
                     record_id: principle_id.clone(),
                     expected_revision_id: None,
                     input: crate::knowledge::PrincipleInput {
+                        kind: None,
+                        title: None,
                         statement: format!("Check the cash flow statement {index}"),
                         why: None,
                         example: None,
@@ -368,6 +371,7 @@ impl Fixture {
                 progress: &mut progress,
                 failure: &mut failure,
                 content: format!("Answer {index}."),
+                instructions: Vec::new(),
                 sealed_cache,
                 task_pins: &[],
                 task_update_memory: true,
@@ -1010,7 +1014,7 @@ fn a_receipt_written_meanwhile_is_kept_under_the_next_user_message() {
         .replace_chat(&expected, &receipted)
         .unwrap();
     let mut chat = next(&expected);
-    saves::append_after_receipts(&fixture.state, &expected, &mut chat).unwrap();
+    saves::append_after_receipts(&fixture.state, &expected, &mut chat, None).unwrap();
     let stored = fixture.stored();
     assert_eq!(stored, chat);
     assert_eq!(
@@ -1022,7 +1026,7 @@ fn a_receipt_written_meanwhile_is_kept_under_the_next_user_message() {
     // Any other change keeps the conflict.
     let mut chat = next(&expected);
     assert_eq!(
-        saves::append_after_receipts(&fixture.state, &expected, &mut chat)
+        saves::append_after_receipts(&fixture.state, &expected, &mut chat, None)
             .unwrap_err()
             .code,
         "conflict"
@@ -1041,10 +1045,10 @@ fn left_out_bot_memory(receipt: &MemoryUpdateResult) -> bool {
         .discarded_memory_items
         .as_ref()
         .is_some_and(|items| {
-            items.contains(&crate::domain::DiscardedMemoryItem {
-                kind: crate::domain::DiscardedMemoryKind::BotMemory,
-                title: "Bot".into(),
-                reason: None,
+            items.iter().any(|item| {
+                item.kind == crate::domain::DiscardedMemoryKind::BotMemory
+                    && item.reason == Some(crate::domain::MemorySaveSkipReason::Conflict)
+                    && item.title.starts_with("Bot memory ")
             })
         })
 }

@@ -1,9 +1,11 @@
 import i18n from "@/i18n";
+import { newerSaveReceipt } from "./pendingSaves";
 import type { FileUIPart, UIMessage } from "ai";
 import type {
   AgentHarnessSnapshot,
   ChatAttachment,
   ChatEvidenceRef,
+  ChatControlReceipt,
   ChatArtifactRef,
   ChatArtifactView,
   ChatMessage,
@@ -33,7 +35,7 @@ const HOST_POST_FIELDS = Object.keys(HOST_POST_KEYS) as (keyof HostPostRecords)[
 const hostPostRecords = (source: HostPostRecords | undefined): HostPostRecords =>
   Object.fromEntries(HOST_POST_FIELDS.filter((field) => source?.[field]).map((field) => [field, source![field]]));
 
-export type LoupistChatMetadata = HostPostRecords & Pick<ChatMessage, "research_session_id" | "handoff_note" | "handoff_action" | "scheduled" | "historical_selections" | "retry_context"> & {
+export type LoupistChatMetadata = HostPostRecords & Pick<ChatMessage, "itemOutcomes" | "pendingSave" | "pendingSaveReason" | "saveGeneration" | "research_session_id" | "research_sessions" | "handoff_note" | "handoff_action" | "scheduled" | "historical_selections" | "retry_context"> & {
   tool_refusals?: ChatMessage["tool_refusals"];
   offline_reads?: boolean;
   replaced_model?: string;
@@ -45,6 +47,7 @@ export type LoupistChatMetadata = HostPostRecords & Pick<ChatMessage, "research_
   /** A host-authored request occupies a request slot in the SDK transcript. */
   host_role?: "bot_handoff";
   native_message_id?: string;
+  liveRunId?: string;
   created_at?: string;
   status?: ChatMessage["status"];
   memory_revision?: string;
@@ -57,8 +60,10 @@ export type LoupistChatMetadata = HostPostRecords & Pick<ChatMessage, "research_
   failure_kind?: ChatMessage["failure_kind"];
   retry_after_seconds?: number;
   steer?: boolean;
+  steering?: ChatMessage["steering"];
   host_composed?: boolean;
   final_text?: string;
+  steering_offsets?: ChatMessage["steering_offsets"];
   /** `final_text` is the host's failure placeholder (`ChatMessage.placeholder`). */
   placeholder?: boolean;
   progress?: ChatProgress;
@@ -82,6 +87,7 @@ export type LoupistChatData = {
   artifact: ChatArtifactRef;
   staged_artifact: ChatArtifactView;
   evidence: ChatEvidenceRef;
+  instruction: ChatControlReceipt;
   schedule: import("../types").ScheduleReceipt;
   run: { run_id: string };
   performance: ChatPerformance;
@@ -113,14 +119,28 @@ export function fromStoreKeepingAnswers(current: readonly LoupistUIMessage[], st
   // that id (its view's key) when the saved message in its place is the same one.
   const clientId = (message: ChatMessage, index: number) => {
     const shown = current[index];
-    if (!shown || shown.metadata?.native_message_id || storedIds.has(shown.id) || (shown.metadata?.host_role ?? shown.role) !== message.role) return undefined;
-    if (message.role === "user" && fromLoupistUIMessage(shown).content !== message.content) return undefined;
+    if (!shown || storedIds.has(shown.id) || (shown.metadata?.host_role ?? shown.role) !== message.role) return undefined;
+    if (message.role === "user") {
+      if (shown.metadata?.native_message_id && shown.metadata.native_message_id !== message.id) return undefined;
+      if (fromLoupistUIMessage(shown).content !== message.content) return undefined;
+      return shown.id;
+    }
+    if (shown.metadata?.native_message_id) return undefined;
     return shown.id;
   };
   const answerKeys = new Map<string, string>();
+  // Stored instruction messages shift the answer's array index. Carry its SDK
+  // identity across that refresh so the split segments keep their React keys.
+  const steeredAnswerIds = new Set(stored.flatMap((message) => message.steering ? [message.steering.answerId] : []));
+  const streamedIds = new Map<string, string>();
   const unsavedAnswers = new Map<string, string>();
+  const versioned = new Map<string, LoupistUIMessage>();
   for (const [index, message] of current.entries()) {
     const metadata = message.metadata;
+    if (metadata?.saveGeneration !== undefined) versioned.set(metadata.native_message_id ?? message.id, message);
+    if (metadata?.native_message_id && steeredAnswerIds.has(metadata.native_message_id) && message.role === "assistant") {
+      streamedIds.set(metadata.native_message_id, message.id);
+    }
     if (metadata?.answer_key) {
       const native = metadata.native_message_id ?? (stored[index] && clientId(stored[index], index) ? stored[index].id : message.id);
       answerKeys.set(native, metadata.answer_key);
@@ -131,13 +151,14 @@ export function fromStoreKeepingAnswers(current: readonly LoupistUIMessage[], st
     }
   }
   return stored.map((message, index) => {
-    const ui = toLoupistUIMessage(message);
+    const shown = versioned.get(message.id);
+    const ui = toLoupistUIMessage(shown ? newerSaveReceipt(message, fromLoupistUIMessage(shown)) : message);
     const answerKey = answerKeys.get(message.id);
     const unsavedText = message.failure_kind === "store_failed" && message.placeholder
       ? unsavedAnswers.get(message.id) : undefined;
     return {
       ...ui,
-      id: clientId(message, index) ?? ui.id,
+      id: streamedIds.get(message.id) ?? clientId(message, index) ?? ui.id,
       metadata: {
         ...ui.metadata,
         ...(answerKey ? { answer_key: answerKey } : {}),
@@ -159,6 +180,10 @@ export const toLoupistUIMessage = (message: ChatMessage): LoupistUIMessage => {
     metadata: {
       ...(message.role === "bot_handoff" ? { host_role: message.role } : {}),
       native_message_id: message.id,
+      itemOutcomes: message.itemOutcomes,
+      pendingSave: message.pendingSave,
+      pendingSaveReason: message.pendingSaveReason,
+      saveGeneration: message.saveGeneration,
       created_at: message.created_at,
       status: message.status ?? "complete",
       memory_revision: message.memory_revision,
@@ -172,9 +197,12 @@ export const toLoupistUIMessage = (message: ChatMessage): LoupistUIMessage => {
       retry_after_seconds: message.retry_after_seconds,
       ...(message.placeholder ? { placeholder: true } : {}),
       steer: message.steer,
+      steering: message.steering,
+      steering_offsets: message.steering_offsets,
       host_composed: message.host_composed,
       ...hostPostRecords(message),
       ...(message.research_session_id ? { research_session_id: message.research_session_id } : {}),
+      ...(message.research_sessions?.length ? { research_sessions: message.research_sessions } : {}),
       ...(message.handoff_note ? { handoff_note: message.handoff_note } : {}),
       ...(message.handoff_action ? { handoff_action: message.handoff_action } : {}),
       ...(message.scheduled ? { scheduled: message.scheduled } : {}),
@@ -193,6 +221,8 @@ export const toLoupistUIMessage = (message: ChatMessage): LoupistUIMessage => {
     },
     parts: [
       { type: "text", text: message.content, state: "done" },
+      ...(message.run_id ? [{ type: "data-run" as const, data: { run_id: message.run_id } }] : []),
+      ...(message.delivered_instructions?.map((data) => ({ type: "data-instruction" as const, id: data.steering.clientId, data })) ?? []),
       ...(message.attachments?.map((attachment) => ({
         type: "data-attachment" as const,
         id: attachment.id,
@@ -240,6 +270,8 @@ export const fromLoupistUIMessage = (message: LoupistUIMessage): ChatMessage => 
   const stagedArtifacts: ChatArtifactView[] = [];
   const attachmentParts: ChatAttachment[] = [];
   const fileAttachments: ChatAttachment[] = [];
+  let runId: string | undefined;
+  const instructions: ChatControlReceipt[] = [];
   const scheduleReceipts: LoupistChatData["schedule"][] = [];
   const evidenceRefs: ChatEvidenceRef[] = [];
   let memoryRefs: MemoryRef[] | undefined;
@@ -254,6 +286,8 @@ export const fromLoupistUIMessage = (message: LoupistUIMessage): ChatMessage => 
       case "data-artifact": artifactRefs.push(part.data); break;
       case "data-staged_artifact": stagedArtifacts.push(part.data); break;
       case "data-attachment": attachmentParts.push(part.data); break;
+      case "data-run": runId = part.data.run_id; break;
+      case "data-instruction": instructions.push(part.data); break;
       case "data-schedule": scheduleReceipts.push(part.data); break;
       case "data-evidence": evidenceRefs.push(part.data); break;
       case "file": {
@@ -282,6 +316,7 @@ export const fromLoupistUIMessage = (message: LoupistUIMessage): ChatMessage => 
   const discardedMemoryItems = message.metadata?.discardedMemoryItems ?? memoryUpdate?.discardedMemoryItems;
   return {
     id: message.metadata?.native_message_id ?? message.id,
+    ...(message.metadata?.liveRunId && { liveRunId: message.metadata.liveRunId }),
     role: message.metadata?.host_role ?? (message.role === "assistant" ? "assistant" : "user"),
     content:
       message.role === "assistant" && message.metadata?.final_text !== undefined
@@ -290,6 +325,10 @@ export const fromLoupistUIMessage = (message: LoupistUIMessage): ChatMessage => 
     ...(message.metadata?.placeholder ? { placeholder: true } : {}),
     created_at: message.metadata?.created_at ?? UNKNOWN_MESSAGE_CREATED_AT,
     status,
+    itemOutcomes: message.metadata?.itemOutcomes,
+    pendingSave: message.metadata?.pendingSave,
+    pendingSaveReason: message.metadata?.pendingSaveReason,
+    saveGeneration: message.metadata?.saveGeneration,
     memory_refs: memoryRefs,
     lens_receipts: message.metadata?.lens_receipts,
     schedule_receipts: scheduleReceipts,
@@ -307,9 +346,14 @@ export const fromLoupistUIMessage = (message: LoupistUIMessage): ChatMessage => 
     failure_kind: message.metadata?.failure_kind,
     retry_after_seconds: message.metadata?.retry_after_seconds,
     steer: message.metadata?.steer,
+    steering: message.metadata?.steering,
+    ...(runId ? { run_id: runId } : {}),
+    ...(instructions.length ? { delivered_instructions: instructions } : {}),
+    ...(message.metadata?.steering_offsets ? { steering_offsets: message.metadata.steering_offsets } : {}),
     host_composed: message.metadata?.host_composed,
     ...hostPostRecords(message.metadata),
     ...(message.metadata?.research_session_id ? { research_session_id: message.metadata.research_session_id } : {}),
+    ...(message.metadata?.research_sessions?.length ? { research_sessions: message.metadata.research_sessions } : {}),
     ...(message.metadata?.handoff_note ? { handoff_note: message.metadata.handoff_note } : {}),
     ...(message.metadata?.handoff_action ? { handoff_action: message.metadata.handoff_action } : {}),
     ...(message.metadata?.scheduled ? { scheduled: message.metadata.scheduled } : {}),

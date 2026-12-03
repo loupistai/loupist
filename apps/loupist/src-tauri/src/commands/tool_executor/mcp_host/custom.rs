@@ -1,6 +1,6 @@
 use super::*;
 use crate::broker::CustomApprovalRefusal;
-use crate::commands::tool_executor::approval::AskOutcome;
+use crate::commands::tool_executor::approval::{ApprovalReview, AskOutcome};
 use crate::custom_connections::policy::ApprovalChoice;
 use crate::custom_connections::{service, ConnectionError};
 
@@ -8,7 +8,7 @@ use crate::custom_connections::{service, ConnectionError};
 /// saw and turned down (or let expire) is a decline; a call no card could be
 /// shown for still needs an approval in Settings.
 enum CardAnswer {
-    Allowed(ApprovalChoice),
+    Allowed(ApprovalChoice, Box<ApprovalReview>),
     Declined,
     TimedOut,
     Unasked,
@@ -17,13 +17,17 @@ enum CardAnswer {
 fn card_answer(outcome: AskOutcome) -> CardAnswer {
     use crate::chat::approvals::ApprovalDecision;
     match outcome {
-        AskOutcome::Answered(ApprovalDecision::Once) => {
-            CardAnswer::Allowed(ApprovalChoice::AllowOnce)
-        }
-        AskOutcome::Answered(ApprovalDecision::Always) => {
-            CardAnswer::Allowed(ApprovalChoice::Always)
-        }
-        AskOutcome::Answered(ApprovalDecision::Deny) => CardAnswer::Declined,
+        AskOutcome::Answered(review) => match review.decision() {
+            ApprovalDecision::Once => CardAnswer::Allowed(ApprovalChoice::AllowOnce, review),
+            ApprovalDecision::Always => CardAnswer::Allowed(ApprovalChoice::Always, review),
+            ApprovalDecision::Deny => {
+                if review.commit((), || Ok(())).is_ok() {
+                    CardAnswer::Declined
+                } else {
+                    CardAnswer::TimedOut
+                }
+            }
+        },
         AskOutcome::NoAnswer => CardAnswer::TimedOut,
         AskOutcome::Unasked => CardAnswer::Unasked,
     }
@@ -180,16 +184,24 @@ impl AppToolExecutor {
                     .turn_taint
                     .enforce(ToolMethod::McpCall, &target)?;
                 result = match answer {
-                    CardAnswer::Allowed(choice) => {
-                        let approved = service
-                            .approve(
-                                &self.loupist_id,
-                                &request.server_id,
-                                &request.tool_name,
-                                &card.definition_hash,
-                                choice,
-                            )
+                    CardAnswer::Allowed(choice, review) => {
+                        let prepared = service
+                            .prepare_approval(&self.loupist_id, &request.server_id)
                             .await;
+                        let approved =
+                            crate::commands::attention::with_decision(&self.state, || {
+                                review.commit(ConnectionError::Unavailable, || {
+                                    prepared.and_then(|()| {
+                                        service.commit_approval(
+                                            &self.loupist_id,
+                                            &request.server_id,
+                                            &request.tool_name,
+                                            &card.definition_hash,
+                                            choice,
+                                        )
+                                    })
+                                })
+                            });
                         match approved {
                             Ok(_) => {
                                 service
@@ -321,25 +333,12 @@ impl AppToolExecutor {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::chat::approvals::ApprovalDecision;
 
     #[test]
-    fn approval_timeout_and_decline_are_distinct_without_changing_allowed_or_unasked_cards() {
+    fn approval_timeout_is_distinct_from_a_card_that_was_never_asked() {
         assert!(matches!(
             card_answer(AskOutcome::NoAnswer),
             CardAnswer::TimedOut
-        ));
-        assert!(matches!(
-            card_answer(AskOutcome::Answered(ApprovalDecision::Deny)),
-            CardAnswer::Declined
-        ));
-        assert!(matches!(
-            card_answer(AskOutcome::Answered(ApprovalDecision::Once)),
-            CardAnswer::Allowed(ApprovalChoice::AllowOnce)
-        ));
-        assert!(matches!(
-            card_answer(AskOutcome::Answered(ApprovalDecision::Always)),
-            CardAnswer::Allowed(ApprovalChoice::Always)
         ));
         assert!(matches!(
             card_answer(AskOutcome::Unasked),

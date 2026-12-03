@@ -7,6 +7,7 @@ import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { assertScenarioContract, assertScenarioSplit, expectations, isHeldoutSuitePath, isKoreanUserTurn, toolNames, userCorpus } from './suite-contract.mjs';
 import { grade } from './grade.mjs';
+import { expectedLegacySummary } from './scheduled-evidence.mjs';
 import { validateSuite, isNegativeAssertion } from './eval-contract.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -1288,7 +1289,7 @@ test('navigation labels come from the screen; the ordinary Source follow-up has 
   }
 });
 
-test('each scheduled appearance has a host briefing and a pair of otherwise identical saved custom requests', () => {
+test('each scheduled appearance has a legacy summary and a pair of otherwise identical saved custom requests', () => {
   const suite = loaded.find(file => file.json.suite === 'scheduled-language').json;
   for (const appearance of ['en', 'ko']) {
     const select = label => suite.scenarios.find(item => item.id === `F3-RUN-${label}-${appearance.toUpperCase()}`);
@@ -1300,7 +1301,6 @@ test('each scheduled appearance has a host briefing and a pair of otherwise iden
       assert.equal(session.id, 'bot');
       assert.equal(session.turns.length, 1);
       const [turn] = session.turns;
-      assert.equal(turn.briefing, undefined);
       assert.equal(turn.scheduled.kind, label === 'BRIEF' ? 'briefing' : 'custom');
       assert.ok(turn.expect.trace.some(check => check.assert === 'scheduled_delivery'));
       const other = appearance === 'ko' ? 'en' : 'ko';
@@ -1345,16 +1345,17 @@ test('a completed interactive answer in the expected language cannot establish a
 });
 
 
-test('scheduled delivery grade binds the saved request, terminal session reply and persisted Bot summary', () => {
+test('scheduled delivery grade binds the saved request, terminal session reply and persisted Bot summary', async () => {
   const suite = loaded.find(file => file.json.suite === 'scheduled-language').json;
+  const stock = await readFile(join(here, 'fixtures', 'legacy-briefing-prompt.txt'), 'utf8');
   for (const scenario of suite.scenarios) {
     const [session] = scenario.sessions;
     const [turn] = session.turns;
     const language = turn.expect.answer[0].language;
     const answer = language === 'en' ? 'Three million credits remained after equipment spending.' : '설비에 쓴 금액을 빼면 삼백만 크레디트가 남았습니다.';
     const kind = turn.scheduled.kind;
-    const prompt = kind === 'briefing' ? 'Fixture host briefing template' : turn.user;
-    const admitted = kind === 'briefing' ? prompt + '\n' + JSON.stringify({ appLanguage: scenario.language }) : prompt;
+    const prompt = kind === 'briefing' ? stock : turn.user;
+    const admitted = kind === 'briefing' ? expectedLegacySummary(scenario.language) : prompt;
     const identity = { task_id: 'task-1', run_id: 'once-1' };
     const trace = observedTurn(suite, scenario, session, 0, {
       answer: answer + '\n\nFull explanation in the originating session.',
@@ -1373,6 +1374,11 @@ test('scheduled delivery grade binds the saved request, terminal session reply a
     });
     const deliveryPasses = input => grade(suite, [input]).results.find(row => row.assert === 'scheduled_delivery').pass;
     assert.ok(grade(suite, [trace]).results.every(row => row.pass === true), scenario.id);
+    if (kind === 'briefing') {
+      const unrelated = structuredClone(trace);
+      unrelated.saved_task.prompt = unrelated.admission.prompt = 'Summarize the latest weather forecast.';
+      assert.equal(deliveryPasses(unrelated), false, scenario.id);
+    }
     for (const change of [
       input => { input.admission.surface = 'bot'; },
       input => { input.deliveries = []; },
@@ -1386,8 +1392,8 @@ test('scheduled delivery grade binds the saved request, terminal session reply a
       input => { input.delivered_summary = input.session_answer.content; },
       input => { input.session_answer.host_composed = true; },
       input => { input.runs[0].summary = ''; input.deliveries[0].content = input.delivered_summary = 'The task finished.'; },
-      input => { input.saved_task.prompt = input.saved_task.prompt.split(' Write the update')[0] + ' Edited.'; },
-      input => { input.admission.prompt = kind === 'briefing' ? admitted.replace(scenario.language, 'fr') : admitted + ' Edited.'; },
+      input => { input.saved_task.prompt = kind === 'briefing' ? 'An edited legacy request.' : input.saved_task.prompt.split(' Write the update')[0] + ' Edited.'; },
+      input => { input.admission.prompt = kind === 'briefing' ? expectedLegacySummary('fr') : admitted + ' Edited.'; },
     ]) {
       const changed = structuredClone(trace);
       change(changed);

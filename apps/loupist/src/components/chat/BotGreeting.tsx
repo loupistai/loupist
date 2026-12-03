@@ -38,7 +38,6 @@ type Props = {
 type Read = {
   watchlist: AssetRow[];
   quotes: StoredAssetQuote[];
-  briefingOn: boolean | null;
   principles: number | null;
 };
 
@@ -93,10 +92,9 @@ export function BotGreeting({ bridge, loupistId, loupist, onAsk, accountConnecte
     void Promise.all([
       Promise.resolve().then(() => bridge.assetsList({ loupistId })).catch(() => [] as AssetRow[]),
       Promise.resolve().then(() => bridge.watchlistQuotes({ loupistId })).catch(() => [] as StoredAssetQuote[]),
-      bridge.briefingSettingsGet({ loupistId }).then((settings) => settings.enabled, () => null),
       Promise.resolve().then(() => bridge.principleList?.({ loupistId })).then((list) => list?.length ?? null, () => null),
-    ]).then(([watchlist, quotes, briefingOn, principles]) => {
-      if (current) setRead({ watchlist, quotes, briefingOn, principles });
+    ]).then(([watchlist, quotes, principles]) => {
+      if (current) setRead({ watchlist, quotes, principles });
     });
     return () => { current = false; };
   }, [bridge, loupistId, refreshRevision, changedRevision]);
@@ -116,10 +114,8 @@ export function BotGreeting({ bridge, loupistId, loupist, onAsk, accountConnecte
     // The card names the question; the composer gets it as the user's own request.
     const ask = (key: string, label: string, hint: string | undefined, prompt: string): Card => ({ key, label, hint, run: () => onAsk(prompt) });
     if (!accountConnected && onConnectAccount) cards.push({ key: "connect", label: t("bot.greeting.setup.connect.label"), run: onConnectAccount });
-    const setupBriefing: Card = { key: "setup-briefing", label: t("bot.greeting.setup.briefing.label"), hint: t("bot.greeting.setup.briefing.hint"), run: () => onAsk(t("today.setup.briefing.insert")) };
     if (!followed.length) {
       if (onOpenFollowing) cards.push({ key: "follow", label: t("bot.greeting.setup.follow.label"), run: onOpenFollowing });
-      if (read.briefingOn === false) cards.push(setupBriefing);
       cards.push(ask("markets", t("bot.greeting.ask.markets.label"), t("bot.greeting.ask.markets.hint"), t("bot.greeting.ask.markets.prompt")));
     } else {
       const lead = followed[0]!;
@@ -135,15 +131,14 @@ export function BotGreeting({ bridge, loupistId, loupist, onAsk, accountConnecte
         },
       });
       cards.push(ask("status", t("bot.greeting.ask.status.label", { name: lead.name }), t("bot.greeting.ask.status.hint"), t("bot.greeting.ask.status.prompt", { name: lead.name })));
-      cards.push(read.briefingOn === false ? setupBriefing
-        : ask("briefing", t("bot.greeting.ask.briefing.label"), undefined, t("bot.greeting.ask.briefing.prompt")));
+      cards.push(ask("overnight", t("bot.greeting.ask.overnight.label"), undefined, t("bot.greeting.ask.overnight.prompt")));
       const next = followed.find((item) => item !== lead);
       if (next) cards.push(ask("earnings", t("bot.greeting.ask.earnings.label", { name: next.name }), t("bot.greeting.ask.earnings.hint"), t("bot.greeting.ask.earnings.prompt", { name: next.name })));
       if (followed.length > 1) cards.push(ask("movers", t("bot.greeting.ask.movers.label"), t("bot.greeting.ask.movers.hint"), t("bot.greeting.ask.movers.prompt")));
     }
   }
   const shownCards = cards.slice(0, MAX_ASKS);
-  // A new user's cards are mostly first steps (follow, briefing, account), not questions.
+  // A new user's cards are mostly first steps (follow, account), not questions.
   const asksLabel = followed.length ? t("bot.greeting.asks") : t("bot.greeting.start");
   // The principle step stays a quiet line once the user follows something, until it is done or hidden.
   const offerPrinciple = Boolean(read && followed.length && read.principles === 0 && !principleOff);

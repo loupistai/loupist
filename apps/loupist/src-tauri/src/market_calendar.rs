@@ -46,10 +46,12 @@ fn table() -> &'static Table {
     })
 }
 
-const KRX_MARKETS: &[&str] = &["KRX", "XKRX", "KOSPI", "KOSDAQ", "KONEX", "KS", "KQ"];
+const KRX_MARKETS: &[&str] = &[
+    "KRX", "XKRX", "KOSPI", "KOSDAQ", "KONEX", "KS", "KQ", "KP", "KSC", "KOE", "KR",
+];
 const US_MARKETS: &[&str] = &[
     "US", "USA", "NYSE", "NASDAQ", "AMEX", "NYSEARCA", "ARCA", "BATS", "CBOE", "NMS", "NYQ",
-    "XNAS", "XNYS",
+    "XNAS", "XNYS", "UA", "UN", "UQ", "UW", "NGM", "NCM", "ASE", "PCX", "XASE", "ARCX",
 ];
 
 fn calendar_for(market: &str) -> Option<&'static MarketCalendar> {
@@ -62,6 +64,15 @@ fn calendar_for(market: &str) -> Option<&'static MarketCalendar> {
         return None;
     };
     table().markets.get(id)
+}
+
+/// Session zone for offset-bearing quote timestamps. Date-only bars already state a session.
+pub(crate) fn time_zone(market: &str) -> Option<chrono_tz::Tz> {
+    match market.trim().to_ascii_uppercase().as_str() {
+        "JP" | "JT" | "XTKS" => Some(chrono_tz::Asia::Tokyo),
+        "LN" | "XLON" => Some(chrono_tz::Europe::London),
+        _ => calendar_for(market)?.time_zone.parse().ok(),
+    }
 }
 
 /// Whether `market` trades on `day`: a weekday that is not a published holiday.

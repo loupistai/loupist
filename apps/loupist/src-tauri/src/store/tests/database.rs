@@ -5,6 +5,15 @@ use crate::store::STORE_SCHEMA_VERSION;
 use rusqlite::Connection;
 
 #[test]
+fn app_setting_ids_recognize_world_storage_evidence_with_a_world_id() {
+    use crate::store::is_app_setting_id;
+
+    assert!(is_app_setting_id("world_storage_evidence:rec_world"));
+    assert!(!is_app_setting_id("world_storage_evidence:"));
+    assert!(!is_app_setting_id("world-storage-evidence:rec_world"));
+}
+
+#[test]
 fn linked_sqlite_includes_the_crafted_wal_memory_disclosure_fix() {
     let version = rusqlite::version();
     let parts: Vec<u32> = version

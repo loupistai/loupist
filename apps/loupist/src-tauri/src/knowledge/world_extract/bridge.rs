@@ -16,6 +16,9 @@ use super::prompts::Message;
 use super::pyjson::Py;
 use super::text::replace_unusable;
 
+pub(super) const MODEL_CALL_BUDGET: &str = "llm call budget is exhausted";
+pub(super) const EMBEDDING_CALL_BUDGET: &str = "embedding call budget is exhausted";
+
 /// Why an extraction stopped. The worker raised `InferenceStop` for these and a
 /// generic exception for an invalid model result; neither is retried.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -48,8 +51,7 @@ const MAX_FRAME_BYTES: usize = 2_000_000;
 const MAX_EMBED_TEXTS: usize = 256;
 const EMBED_CACHE_LIMIT: usize = 1024;
 
-/// A reply the host made up for a call it stopped at its time limit
-/// (`call_after_permit` in `job.rs`).
+/// A dispatched call that reached its execution deadline.
 fn timed_out(reply: &InferenceReply) -> bool {
     reply.disposition == InferenceDisposition::Uncertain && reply.body["status"] == "timed_out"
 }
@@ -250,10 +252,10 @@ impl<'a> Bridge<'a> {
         let kind = request["kind"].as_str().unwrap_or("").to_string();
         if kind == "llm" {
             if self.llm_calls >= self.max_llm_calls {
-                return Err(Stop::BudgetExceeded("llm call budget is exhausted"));
+                return Err(Stop::BudgetExceeded(MODEL_CALL_BUDGET));
             }
         } else if self.embedding_calls >= self.max_embedding_calls {
-            return Err(Stop::BudgetExceeded("embedding call budget is exhausted"));
+            return Err(Stop::BudgetExceeded(EMBEDDING_CALL_BUDGET));
         }
         let reply = self.infer.one(request);
         self.settle(&kind, reply)
@@ -267,7 +269,7 @@ impl<'a> Bridge<'a> {
                 if let Some(kind) = super::super::graph_inference::model_output_failure(&reply) {
                     return Err(Stop::ModelOutput(kind));
                 }
-                self.uncertain = true;
+                self.uncertain |= kind == "llm";
                 Err(Stop::Uncertain)
             }
             InferenceDisposition::Completed => {
@@ -284,7 +286,7 @@ impl<'a> Bridge<'a> {
                         .is_none()
                 {
                     // The host's worker client refused such a reply as uncertain.
-                    self.uncertain = true;
+                    self.uncertain |= kind == "llm";
                     return Err(Stop::Uncertain);
                 }
                 Ok(reply.body)
@@ -317,7 +319,7 @@ impl<'a> Bridge<'a> {
         let mut budget = self.max_llm_calls.saturating_sub(self.llm_calls);
         for (index, call) in calls.into_iter().enumerate() {
             if budget == 0 {
-                results[index] = Some(Err(Stop::BudgetExceeded("llm call budget is exhausted")));
+                results[index] = Some(Err(Stop::BudgetExceeded(MODEL_CALL_BUDGET)));
                 continue;
             }
             budget -= 1;
@@ -374,6 +376,7 @@ impl<'a> Bridge<'a> {
         };
         let mut request = self.callback("llm", &profile);
         request["stage"] = json!(call.stage);
+        request["small"] = json!(call.small);
         request["messages"] = Value::Array(
             messages
                 .iter()
@@ -594,7 +597,7 @@ mod tests {
         bridge.llm_calls = 1;
         assert_eq!(
             bridge.llm(call()),
-            Err(Stop::BudgetExceeded("llm call budget is exhausted"))
+            Err(Stop::BudgetExceeded(MODEL_CALL_BUDGET))
         );
         drop(bridge);
         assert_eq!(calls, 1);
@@ -656,10 +659,7 @@ mod tests {
         // The budget is taken in call order: a call past it is never sent.
         let results = bridge.llm_many(vec![call("resolve_edges"), call("attributes")]);
         assert!(results[0].is_ok());
-        assert_eq!(
-            results[1],
-            Err(Stop::BudgetExceeded("llm call budget is exhausted"))
-        );
+        assert_eq!(results[1], Err(Stop::BudgetExceeded(MODEL_CALL_BUDGET)));
         drop(bridge);
         assert_eq!(
             batches,

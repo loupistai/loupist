@@ -33,8 +33,10 @@ const _: () = assert!(
         <= crate::domain::MAX_MEMORY_UPDATE_CHANGES
 );
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub(in crate::commands) struct StagedFiling {
+    #[serde(default)]
+    pub ack_ref: Option<String>,
     pub deltas: Vec<PageDelta>,
     /// Span refs whose Source is saved in this same turn: the record exists
     /// only once the reply commits, so the ref is completed there.
@@ -43,14 +45,16 @@ pub(in crate::commands) struct StagedFiling {
     pub said_ops: FilingNotes,
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub(in crate::commands) struct FilingNotes {
     /// (page, op) of retire and summary ops that cite the user's teaching.
     said: BTreeSet<(usize, usize)>,
     sections: Vec<BTreeMap<usize, SectionFiling>>,
+    #[serde(default)]
+    expected: Vec<BTreeMap<usize, String>>,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub(in crate::commands) struct PendingSpan {
     page: usize,
     op: usize,
@@ -145,11 +149,13 @@ enum OpInput {
         said: bool,
     },
     Summary {
+        expected: Option<String>,
         text: String,
         #[serde(default)]
         said: bool,
     },
     IdeaStatus {
+        expected: Option<String>,
         status: IdeaStatus,
         why: String,
     },
@@ -221,6 +227,7 @@ pub(super) struct TurnHandles {
     source_reads: BTreeMap<String, SourceHandle>,
     /// Pages exact-read by the model this turn, by record id, with their titles.
     lens_reads: BTreeMap<String, String>,
+    lens_digests: BTreeMap<String, String>,
     /// Pages the turn saw: exact reads and the standing context.
     lens_known: BTreeSet<String>,
     save_refs: BTreeSet<String>,
@@ -229,6 +236,49 @@ pub(super) struct TurnHandles {
     /// The user message a `said` basis names; None without one or unattended.
     said: Option<String>,
     unattended: bool,
+}
+
+impl StagedFiling {
+    pub(in crate::commands) fn independent_ops(
+        &self,
+        reads: &[StagedKnowledgeRead],
+    ) -> Vec<(Self, crate::domain::DiscardedMemoryKind, String)> {
+        let mut pages = Vec::new();
+        for (page, delta) in self.deltas.iter().enumerate() {
+            let mut staged = self.clone();
+            staged.deltas = vec![delta.clone()];
+            staged.pending_spans.retain(|span| span.page == page);
+            for span in &mut staged.pending_spans {
+                span.page = 0;
+            }
+            staged.said_ops.said = self
+                .said_ops
+                .said
+                .iter()
+                .filter(|(p, _)| *p == page)
+                .map(|(_, op)| (0, *op))
+                .collect();
+            staged.said_ops.expected = vec![self
+                .said_ops
+                .expected
+                .get(page)
+                .cloned()
+                .unwrap_or_default()];
+            staged.said_ops.sections = vec![self
+                .said_ops
+                .sections
+                .get(page)
+                .cloned()
+                .unwrap_or_default()];
+            let labels = super::discarded_memory::filing_labels(&staged, reads);
+            let (kind, title) = labels
+                .first()
+                .map(|item| (item.kind, item.title.clone()))
+                .unwrap_or((crate::domain::DiscardedMemoryKind::LensPage, "Lens".into()));
+            pages.push((staged, kind, title));
+        }
+        pages
+    }
 }
 
 impl AppToolExecutor {
@@ -260,6 +310,7 @@ impl AppToolExecutor {
         .map_or_else(crate::local_time::today, |cutoff| cutoff.0);
         let (mut filing, pages, number_checks) = resolve(request, &handles, date)?;
         self.screen(&policy.loupist_id, &mut filing, &handles)?;
+        filing.ack_ref = Some(delivery_id.to_owned());
         self.reserve_budget(delivery_id, &filing).await?;
         self.capture
             .stage(delivery_id, |pending| pending.filings.push(filing))
@@ -358,6 +409,18 @@ impl AppToolExecutor {
             }
             let Some(record_id) = screen.existing else {
                 if matches!(delta.target, PageTarget::Create { .. })
+                    && filing
+                        .said_ops
+                        .expected
+                        .get(index)
+                        .is_some_and(|ops| !ops.is_empty())
+                {
+                    return Err(BrokerError::invalid(
+                        format!("pages[{index}].ops"),
+                        "omit expected on a new page",
+                    ));
+                }
+                if matches!(delta.target, PageTarget::Create { .. })
                     && !delta
                         .ops
                         .iter()
@@ -371,6 +434,23 @@ impl AppToolExecutor {
                 continue;
             };
             if handles.lens_reads.contains_key(&record_id) {
+                if let Some(op) = delta.ops.iter().enumerate().find_map(|(op, kind)| {
+                    (matches!(kind, LensOp::Summary { .. } | LensOp::IdeaStatus { .. })
+                        && filing
+                            .said_ops
+                            .expected
+                            .get(index)
+                            .and_then(|m| m.get(&op))
+                            .is_none_or(|given| {
+                                Some(given) != handles.lens_digests.get(&record_id)
+                            }))
+                    .then_some(op)
+                }) {
+                    return Err(BrokerError::invalid(
+                        format!("pages[{index}].ops[{op}].expected"),
+                        "the revisionDigest returned by this turn's exact lens_read",
+                    ));
+                }
                 delta.target = PageTarget::Existing { record_id };
             } else if let Some(op) = delta
                 .ops
@@ -469,11 +549,16 @@ impl AppToolExecutor {
                             record_id: read.record_id.clone(),
                             revision_digest: revision_digest.clone(),
                             span_id: read.span_id.clone(),
-                            text: String::from_utf8(bytes.clone()).ok(),
+                            text: std::str::from_utf8(bytes).ok().map(str::to_owned),
                         },
                     );
                 }
-                AckedPayload::Lens { .. } => {
+                AckedPayload::Lens {
+                    revision_digest, ..
+                } => {
+                    handles
+                        .lens_digests
+                        .insert(read.record_id.clone(), revision_digest.clone());
                     handles
                         .lens_reads
                         .insert(read.record_id.clone(), read.title.clone());
@@ -489,8 +574,10 @@ impl AppToolExecutor {
         }
         for source in self.capture.staged_sources.lock().await.iter() {
             handles.save_refs.insert(source.request_ref.clone());
-            if let Ok(text) = String::from_utf8(source.bytes.clone()) {
-                handles.saved_texts.insert(source.request_ref.clone(), text);
+            if let Ok(text) = std::str::from_utf8(&source.bytes) {
+                handles
+                    .saved_texts
+                    .insert(source.request_ref.clone(), text.to_owned());
             }
         }
         if !handles.unattended {
@@ -677,6 +764,7 @@ fn resolve(
         let creating = matches!(target, PageTarget::Create { .. });
         let mut ops = Vec::with_capacity(page.ops.len());
         let mut sections = BTreeMap::new();
+        let mut bases = BTreeMap::new();
         for (op_index, op) in page.ops.into_iter().enumerate() {
             let field = |name: &str| format!("pages[{page_index}].ops[{op_index}].{name}");
             let section_key = |key: &str, name: &str| {
@@ -687,6 +775,24 @@ fn resolve(
                     )
                 })
             };
+            if let OpInput::Summary { expected, .. } | OpInput::IdeaStatus { expected, .. } = &op {
+                match &target {
+                    PageTarget::Existing { record_id }
+                        if expected
+                            .as_ref()
+                            .is_none_or(|e| Some(e) != handles.lens_digests.get(record_id)) =>
+                    {
+                        return Err(BrokerError::invalid(
+                            field("expected"),
+                            "the revisionDigest returned by this turn's exact lens_read",
+                        ));
+                    }
+                    _ => {}
+                }
+                if let Some(digest) = expected {
+                    bases.insert(op_index, digest.clone());
+                }
+            }
             let op = match op {
                 OpInput::Put {
                     key,
@@ -801,7 +907,7 @@ fn resolve(
                         why,
                     }
                 }
-                OpInput::Summary { text, said } => {
+                OpInput::Summary { text, said, .. } => {
                     if text.trim().is_empty() {
                         return Err(BrokerError::invalid(field("text"), "a non-empty summary"));
                     }
@@ -811,7 +917,7 @@ fn resolve(
                     }
                     LensOp::Summary { text }
                 }
-                OpInput::IdeaStatus { status, why } => LensOp::IdeaStatus { status, why },
+                OpInput::IdeaStatus { status, why, .. } => LensOp::IdeaStatus { status, why },
             };
             ops.push(op);
         }
@@ -826,9 +932,11 @@ fn resolve(
         }));
         deltas.push(delta);
         notes.sections.push(sections);
+        notes.expected.push(bases);
     }
     Ok((
         StagedFiling {
+            ack_ref: None,
             deltas,
             pending_spans,
             rationale: request.rationale.trim().to_owned(),
@@ -956,10 +1064,15 @@ pub(crate) fn commit_turn(
     at_ms: i64,
     staged: &[StagedFiling],
     retained: &[(String, crate::knowledge::RetainedSource)],
-) -> Result<Vec<crate::domain::MemoryUpdateChange>, crate::knowledge::KnowledgeError> {
+) -> Result<
+    (Vec<crate::domain::MemoryUpdateChange>, Vec<FiledPage>),
+    crate::knowledge::KnowledgeError,
+> {
     let mut deltas = Vec::new();
     let mut rationales = Vec::new();
     let mut sections = Vec::new();
+    let mut expected = Vec::new();
+    let mut dependencies = Vec::new();
     for filing in staged {
         let mut filing_deltas = filing.deltas.clone();
         let mut dropped: BTreeMap<(usize, usize), BTreeSet<usize>> = BTreeMap::new();
@@ -994,30 +1107,45 @@ pub(crate) fn commit_turn(
                 }
             }
         }
-        for ((page, op), indices) in dropped {
-            if let Some(LensOp::Put { basis, .. }) = filing_deltas
-                .get_mut(page)
-                .and_then(|delta| delta.ops.get_mut(op))
-            {
-                let mut index = 0;
-                basis.refs.retain(|_| {
-                    let keep = !indices.contains(&index);
-                    index += 1;
-                    keep
-                });
-            }
+        for page in 0..filing_deltas.len() {
+            dependencies.push(
+                dropped
+                    .keys()
+                    .filter(|(p, _)| *p == page)
+                    .map(|(_, op)| *op)
+                    .collect(),
+            );
+            expected.push(
+                filing
+                    .said_ops
+                    .expected
+                    .get(page)
+                    .cloned()
+                    .unwrap_or_default(),
+            );
         }
         rationales.push(filing.rationale.as_str());
         sections.extend(filing.said_ops.sections.iter().cloned());
         deltas.extend(filing_deltas);
     }
     if deltas.is_empty() {
-        return Ok(Vec::new());
+        return Ok((Vec::new(), Vec::new()));
     }
-    let filed = crate::knowledge::KnowledgeWrite::bind(tx, blobs)
-        .file_turn_sections(loupist_id, origin, deltas, at_ms, &sections)?;
-    crate::knowledge::learning::enqueue(tx, loupist_id, at_ms)?;
-    Ok(changes(filed, &rationales.join(" ")))
+    let filed = crate::knowledge::KnowledgeWrite::bind(tx, blobs).file_turn_sections(
+        loupist_id,
+        origin,
+        deltas,
+        at_ms,
+        &sections,
+        crate::knowledge::FilingBases {
+            operations: &expected,
+            dependencies: &dependencies,
+        },
+    )?;
+    if filed.iter().any(|p| p.changed) {
+        crate::knowledge::learning::enqueue(tx, loupist_id, at_ms)?;
+    }
+    Ok((changes(filed.clone(), &rationales.join(" ")), filed))
 }
 
 /// One Memory change per filed page: two deltas to the same page in one turn

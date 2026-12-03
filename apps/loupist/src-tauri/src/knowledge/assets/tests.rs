@@ -95,6 +95,8 @@ fn update(
     date: &str,
 ) -> ThesisUpdate {
     ThesisUpdate {
+        ack_ref: None,
+        expected_revision: None,
         asset_id: asset.into(),
         to,
         reason: to.map(|_| {
@@ -466,8 +468,8 @@ fn a_line_needs_a_number_and_only_lines_may_skip_the_date() {
         "journal_thesis"
     );
     // Undated lines never appear among due Journal checks.
-    assert!(store
-        .read(|w| journal::due(w.tx, LOUPIST, "2030-01-01"))
-        .unwrap()
-        .is_empty());
+    let context = store
+        .read(|w| w.journal_context(LOUPIST, "2030-01-01", &mut Some))
+        .unwrap();
+    assert_eq!(context["dueJournals"], serde_json::json!([]));
 }

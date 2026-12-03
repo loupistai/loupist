@@ -12,13 +12,10 @@
     "zonedCadence": "{{cadence}} · {{timezone}}",
     "relativeTime": "{{day}} {{time}}"
   },
-  "morning": "아침 브리핑",
-  "evening": "저녁 브리핑",
   "custom": "예약 리서치: {{title}}",
   "run": "지금 실행",
   "preparing": "준비 중…",
   "preparingBody": {
-    "briefing": "브리핑을 준비하는 중…",
     "custom": "리서치를 실행하는 중…",
     "learning": "학습을 실행하는 중…"
   },
@@ -36,16 +33,13 @@
   "continue": "대화에서 이어가기 →",
   "print": "인쇄 또는 PDF로 저장…",
   "printFailed": "인쇄를 열지 못했습니다. 다시 시도하십시오.",
-  "setup": "브리핑 설정",
   "disclosure": "AI는 틀릴 수 있습니다. 투자자문업자가 아닙니다.",
-  "first": "첫 브리핑은 {{time}}에 도착합니다.",
   "loading": "예약을 불러오는 중…",
   "loadError": "예약 작업을 불러오지 못했습니다. 다시 시도하십시오.",
   "noCompanies": "없음",
   "conflictingEvidence": "월드에서 상충하는 근거 보기 ({{count}})",
   "failure": {
     "title": {
-      "briefing": "브리핑을 끝내지 못했습니다",
       "custom": "예약 리서치를 끝내지 못했습니다",
       "learning": "학습을 끝내지 못했습니다"
     },
@@ -77,11 +71,15 @@
     "notifyOffDetail": "팝업 없이 앱 안에만 조용히 기록",
     "botOnAsset": "자동 확인 및 학습",
     "filings": "공시와 실적 지켜보기",
-    "filingsDescription": "관심 자산의 새 공시와 실적을 확인합니다.",
     "lines": "기준 지켜보기",
     "results": "실적 후속",
     "week": "한 주 돌아보기",
     "openSession": "세션 열기",
+    "autoModel": "자동 ({{model}})",
+    "unknownSetting": "확인할 수 없음",
+    "defaultValue": "{{value}} (기본값)",
+    "effort": "사고 수준: {{value}}",
+    "speed": "응답 속도: {{value}}",
     "model": "모델: {{model}}",
     "title": "예약",
     "summary_other": "예약 작업 {{formattedCount}}개",
@@ -103,19 +101,14 @@
       "active": "사용 중",
       "paused": "일시정지",
       "completed": "완료",
-      "awaiting": "켜기 대기",
+      "awaiting": "승인 대기 중",
       "updateAwaiting": "변경 제안"
     },
     "kind": {
-      "briefing": "브리핑",
       "check": "확인",
       "custom": "예약 리서치",
       "learning": "학습"
     },
-    "sections": {
-      "briefings": "브리핑"
-    },
-    "availableBriefings": "사용 가능한 브리핑",
     "next": "다음: {{time}}",
     "pause": "일시정지",
     "resume": "다시 시작",
@@ -211,24 +204,21 @@
     "waitingReconnect": "대기 중: 다시 로그인 필요",
     "moreActions": "{{title}} 더 보기",
     "deleteEllipsis": "삭제…",
-    "briefingDescription": "평일 아침 관심 자산 요약.",
-    "eveningDescription": "장 마감 및 다음 거래일 요약.",
-    "ownTask": "나만의 작업",
-    "ownDescription": "봇에 할 일과 시간을 알려 주십시오. 예: “{{example}}”",
-    "ownExample": "매주 월요일 오전 8시에 반도체 뉴스를 정리해 줘",
+    "ownTask": "봇에게 예약·자동 학습 맡기기",
+    "ownDescription": "정기 확인, 요약, 또는 스스로 계속 학습할 주제를 봇에게 알려 주십시오. 예: “{{example}}”",
+    "ownExample": "평일 아침마다 반도체 공급망 변화를 스스로 학습해서 정리해 줘.",
     "askBot": "봇에 요청",
-    "builtIn": "기본 제공",
     "assetBot": {
-      "empty": "아직 {{name}}에 설정된 자동 추적이나 학습이 없습니다. 지켜볼 조건이나 정리할 주제를 봇에게 맡겨 보십시오.",
+      "empty": "{{name}}의 주요 변동 알림이나 정기 학습을 봇에게 맡기면 스스로 추적하고 정리합니다.",
       "delegate": "+ 봇에게 추적 맡기기",
       "delegatePrompt": "{{subject}} 추적을 맡기고 싶어. 이 자산의 성격에 맞는 조건 점검이나 정기 리서치·학습을 제안해 줘.",
       "startersLabel": "추적 예시",
       "starterMoves": "주요 변동·이슈 알림",
       "starterMovesPrompt": "{{subject}}에 큰 가격 변동이나 중요한 이슈가 생기면 알려 주도록 예약을 제안해 줘.",
-      "starterLines": "내 기준선 점검",
-      "starterLinesPrompt": "{{subject}}에 적어 둔 내 기준선을 주기적으로 점검하고 넘는 항목이 있으면 알려 줘.",
+      "starterLines": "설정한 조건 점검",
+      "starterLinesPrompt": "{{subject}}에 설정된 조건을 주기적으로 점검하고 넘는 항목이 있으면 알려 줘.",
       "starterLearn": "정기 학습·정리",
-      "starterLearnPrompt": "브리핑 전에 {{subject}}의 최신 흐름과 핵심 사실을 꾸준히 학습하는 프로그램을 제안해 줘.",
+      "starterLearnPrompt": "{{subject}}에 관한 지식을 스스로 최신 상태로 유지하고 중요한 변화가 있으면 알려 주는 학습 프로그램을 만들어 줘.",
       "unfollowed": "{{name}} 추적을 봇에게 맡기려면 먼저 관심 자산에 추가하십시오.",
       "offline": "오프라인 상태입니다. 봇에서 보낸 요청은 다시 연결되면 전달됩니다.",
       "shared": "공통"
@@ -263,7 +253,7 @@
         "requestLens": "렌즈 페이지 “{{title}}”: 이 페이지를 최신으로 유지하는 학습 프로그램을 제안해 줘."
       },
       "trackDaily": "매일 학습",
-      "trackDailyLine": "평일마다 브리핑 전에 {{name}}에 대해 학습합니다.",
+      "trackDailyLine": "평일마다 {{name}}에 대해 스스로 학습하고 중요한 변화가 있으면 알려 줍니다.",
       "followToTrack": "매일 학습하려면 {{name}}을(를) 관심 자산에 추가하십시오.",
       "thisAsset": "이 자산",
       "alsoLearned": "다른 프로그램: {{program}} · {{outcome}}",
@@ -321,9 +311,6 @@
         "whenNew": "새 내용이 있을 때",
         "condition": "조건이 맞을 때"
       },
-      "delivery": {
-        "briefing": "다음 브리핑"
-      },
       "budgetLabel": "한도",
       "budget": "실행당 최대 {{hard}}회 요청하며, {{soft}}회쯤에서 마무리합니다.",
       "outcome": {
@@ -331,6 +318,11 @@
         "updated": "수정",
         "retired": "제외"
       }
+    },
+    "morningStarter": {
+      "title": "아침 밤새 변화 요약",
+      "description": "매일 아침 관심자산 밤새 변화 요약",
+      "add": "매일 예약 추가"
     }
   },
   "sections": {
@@ -397,8 +389,6 @@
       "resultsExpected": "실적 발표 예정: {{date}} 전후",
       "checkDue": "점검 기한: {{claim}}",
       "untied": "자산과 연결되지 않음",
-      "undated": "날짜 없음",
-      "fromBriefing": "{{date}} 브리핑에서",
       "open": "열기",
       "empty": "관심 자산에 예정된 일정이 없습니다. 봇에게 실적 후속 확인을 요청할 수 있습니다.",
       "loading": "예정된 일정을 불러오는 중…",
@@ -438,7 +428,7 @@
     "listLabel": "관심 자산 목록",
     "loading": "관심 자산을 불러오는 중…",
     "emptyTitle": "관심 자산 없음",
-    "emptyBody": "위에서 이름이나 티커로 검색해 추가하십시오. 추가하면 Loupist가 가격을 찾고 브리핑에서 다룹니다.",
+    "emptyBody": "관심자산을 추가하려면 위에서 이름이나 종목 코드로 검색하십시오. 루피스트가 가격을 찾고 예약 보고서에 변화를 정리합니다.",
     "result": {
       "follow": "관심 추가",
       "followed": "관심 자산에 있음",
@@ -487,8 +477,6 @@
   },
   "standing": {
     "account": "AI 계정을 연결하면 시작할 수 있습니다",
-    "watches_other": "지켜보기 {{count}}개",
-    "briefing": "브리핑 {{time}}",
     "paused_other": "일시정지 {{count}}개",
     "failed_other": "완료하지 못한 확인 {{count}}개",
     "running": "{{title}} 확인 중 · {{elapsed}}",
@@ -497,7 +485,6 @@
     "empty": "아직 자동으로 실행되는 작업이 없습니다",
     "openSchedule": "예약 열기",
     "openRun": "실행 열기",
-    "needsYou": "확인 필요 · {{count}}",
     "notNow": "나중에",
     "offer": "제안",
     "ask": "질문",
@@ -506,7 +493,7 @@
     "recommended": "추천",
     "quiet": "{{title}} · 오래 조용함",
     "loud": "{{title}} · 알림이 잦음",
-    "notifyQuietly": "조용히 알림"
+    "notifyQuietly": "조용히 전달"
   },
   "programs": {
     "edit": "편집",
@@ -598,5 +585,9 @@
       "chip": "{{date}} 학습 · {{program}}",
       "open": "예약에서 이 실행을 엽니다"
     }
+  },
+  "legacyTitle": {
+    "morning": "브리핑",
+    "evening": "저녁 브리핑"
   }
 }

@@ -47,9 +47,10 @@ openpyxl, creates new workbooks with XlsxWriter, reads legacy `.xls` with xlrd
 (`use_mmap=False` because WASI has no memory mapping), and handles CSV/TSV with
 pandas. `pdf` extracts/copies pages with pypdf, extracts tables with pdfplumber,
 and creates text PDFs with reportlab. Worker round-trip tests cover these operations.
-They do not provide an office renderer, OCR, format conversion or spreadsheet
-formula recalculation; bundled figure/PDF fonts do not cover Korean, Japanese or
-Chinese. Python and attachment extraction provide file/page/sheet/slide locators, not
+Bundled figure and PDF fonts cover Korean (Hangul) and Latin through Gothic A1.
+Chinese, Japanese Kanji, and Hanja fall outside that coverage. The file
+workflows have no office renderer, OCR, format conversion or spreadsheet formula
+recalculation. Python and attachment extraction provide file/page/sheet/slide locators, not
 citation links. UTF-8 text/CSV up to 256 KiB can use `workspace_capture`; PDF and
 Office originals need Add source and an exact saved Source read. The Word Skill id differs from `documents`, the Markdown
 publishing capability. Settings owns imports; no model Skill downloads or installs

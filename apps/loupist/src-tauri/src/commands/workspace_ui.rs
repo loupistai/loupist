@@ -346,11 +346,14 @@ fn require_draft_chat(
 fn with_draft_chat<T>(
     state: &AppState,
     id: &DraftIdentity,
-    access: impl FnOnce(&mut rusqlite::Connection) -> Result<T, CommandError>,
+    access: impl FnOnce(
+        &mut rusqlite::Connection,
+        Option<&rusqlite::Connection>,
+    ) -> Result<T, CommandError>,
 ) -> Result<T, CommandError> {
     if id.thread_id == "__empty-chat__" {
         let mut catalog = state.store.lock().map_err(map_store)?;
-        return access(&mut catalog);
+        return access(&mut catalog, None);
     }
     let mut owner = state
         .store
@@ -359,10 +362,10 @@ fn with_draft_chat<T>(
     require_draft_chat(&owner, id)?;
     let result = if state.store.is_folder_catalog() {
         let mut catalog = state.store.lock().map_err(map_store)?;
-        access(&mut catalog)
+        access(&mut catalog, Some(&owner))
     } else {
         // The single-database store already holds the profile connection.
-        access(&mut owner)
+        access(&mut owner, None)
     };
     drop(owner);
     result
@@ -458,7 +461,7 @@ fn write_draft_files(
     files: &[DraftAttachment],
 ) -> Result<(), CommandError> {
     let json = serde_json::to_string(files).map_err(map_internal)?;
-    with_draft_chat(state, request, |db| {
+    with_draft_chat(state, request, |db, _| {
         if files.is_empty() {
             db.execute("DELETE FROM composer_draft_files WHERE loupist_id=?1 AND thread_id=?2", [&request.loupist_id,&request.thread_id])
         } else {
@@ -640,7 +643,7 @@ pub fn chat_draft_write(
         return Err(CommandError::invalid("draft is too long"));
     }
     draft_table(&state, &request)?;
-    with_draft_chat(&state, &request, |connection| {
+    with_draft_chat(&state, &request, |connection, _| {
         let tx = connection.transaction().map_err(map_internal)?;
         let key = [&request.loupist_id, &request.thread_id];
         if draft.prompt.is_empty() && context.is_none() {

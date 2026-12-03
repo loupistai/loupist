@@ -25,11 +25,13 @@ const claimRow = (claim: ChangeClaim, source: ChangeSource | null, group: Change
 });
 
 /** The asset's latest report against the one before it. Nothing when there is no pair. */
-export function ReportChanges({ bridge, loupistId, assetId, onOpenSource }: {
+export function ReportChanges({ bridge, loupistId, assetId, onOpenSource, onStateChange, refreshKey }: {
   bridge: LoupistBridge;
   loupistId: string;
   assetId: string;
   onOpenSource: (recordId: string) => void;
+  onStateChange?: (state: "loading" | "empty" | "populated" | "error") => void;
+  refreshKey?: number;
 }) {
   const { t } = useTranslation("assets");
   const [view, setView] = useState<WorldChangesView | "loading" | "error">("loading");
@@ -39,13 +41,18 @@ export function ReportChanges({ bridge, loupistId, assetId, onOpenSource }: {
   useEffect(() => {
     let live = true;
     setView("loading");
+    onStateChange?.("loading");
     setWaited(false);
     const timer = window.setTimeout(() => { if (live) setWaited(true); }, 300);
     void bridge.knowledgeWorldChanges({ loupistId, between: { asset: assetId } })
-      .then(next => { if (live) setView(next); })
-      .catch(() => { if (live) setView("error"); });
+      .then(next => {
+        if (!live) return;
+        setView(next);
+        onStateChange?.(next.pair ? "populated" : "empty");
+      })
+      .catch(() => { if (live) { setView("error"); onStateChange?.("error"); } });
     return () => { live = false; window.clearTimeout(timer); };
-  }, [bridge, loupistId, assetId, attempt]);
+  }, [bridge, loupistId, assetId, attempt, refreshKey, onStateChange]);
 
   if (view === "error") return <section className="report-changes" aria-label={t("reportChanges.title")}>
     <h2>{t("reportChanges.title")}</h2>

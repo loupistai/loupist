@@ -37,7 +37,7 @@ function sheetSteps(at: number): ChatProgressItem[] {
   ];
 }
 
-/** The fixture's answer with the steps above, three checked figures, and a sent image and a written file. */
+/** The fixture's answer with the steps above, mixed checked figures (matched, unlinked, Python, long title, not found), and optional attachments. */
 function sheetAnswer(bridge: PreviewBridge, { files = false } = {}) {
   const swatch = (color: string) => `data:image/svg+xml,${encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" width="96" height="96"><rect width="96" height="96" fill="${color}"/><path d="M12 72 L36 44 L52 58 L84 22" stroke="white" stroke-width="6" fill="none"/></svg>`)}`;
   const original = bridge.loupistSelect.bind(bridge);
@@ -47,11 +47,24 @@ function sheetAnswer(bridge: PreviewBridge, { files = false } = {}) {
     if (answer?.role === "assistant") {
       const at = Date.parse(answer.created_at) - 12_000;
       const evidenceId = answer.evidence_refs?.[0]?.id ?? "";
+      const pythonId = `ev_${"b".repeat(32)}`;
+      const longSourceId = `ev_${"c".repeat(32)}`;
+      const tradeId = `ev_${"d".repeat(32)}`;
+      answer.evidence_refs = [
+        ...(answer.evidence_refs ?? []),
+        { id: pythonId, title: "run python", kind: "derived", tool_name: "run_python", provider: "loupist", retrieved_at: "2026-10-28T00:00:05Z", excerpt: "+7.04%", excerpt_truncated: false, content_sha256: "c".repeat(64), warnings: [] },
+        { id: longSourceId, title: previewKo() ? "외국인 2.9조 순매수 '3개월만에 최대'…삼전보다 닉스 더 샀다" : "Foreign investors net-bought ₩2.9T, three-month high led by HBM demand", kind: "original", url: "https://market.example/flows", provider: "Market Desk", tool_name: "web_fetch", retrieved_at: "2026-10-28T00:00:06Z", excerpt: "1조 3,805억 원", excerpt_truncated: false, content_sha256: "d".repeat(64), warnings: [] },
+        { id: tradeId, title: previewKo() ? "11월 수출입 동향" : "November trade trends", kind: "original", url: "https://trade.example/november", provider: "Trade Ministry", tool_name: "web_fetch", retrieved_at: "2026-10-28T00:00:07Z", excerpt: "-8%", excerpt_truncated: false, content_sha256: "e".repeat(64), warnings: [] },
+      ];
       answer.progress = { startedAtMs: at, finishedAtMs: at + 11_400, items: sheetSteps(at) };
       answer.number_checks = [
         { link_index: 0, text: "14.8%", evidence_id: evidenceId, kind: "passage", status: "matched" },
-        { link_index: 1, text: previewKo() ? "1,842억 원" : "₩184.2 billion", evidence_id: evidenceId, kind: "passage", status: "matched" },
-        { link_index: 2, text: previewKo() ? "54일" : "54 days", evidence_id: evidenceId, kind: "passage", status: "matched" },
+        { link_index: 1, text: previewKo() ? "5,596억 원" : "₩184.2 billion", evidence_id: "", kind: "passage", status: "matched" },
+        { link_index: 2, text: "+11.44%", evidence_id: "", kind: "passage", status: "unlinked" },
+        { link_index: 3, text: "+7.04%", evidence_id: pythonId, kind: "step", status: "matched" },
+        { link_index: 4, text: previewKo() ? "1조 3,805억 원" : "₩1.38 trillion", evidence_id: longSourceId, kind: "passage", status: "matched" },
+        { link_index: 5, text: "-8%", evidence_id: tradeId, kind: "passage", status: "not_found" },
+        { link_index: 6, text: "$1,234,567,890,123.45", evidence_id: evidenceId, kind: "passage", status: "matched" },
       ];
       if (files) answer.content = `${answer.content}\n\n${previewKo() ? "비교 내용은 [q3-memo.md](notes/q3-memo.md)에 적어 두었습니다." : "I wrote the comparison to [q3-memo.md](notes/q3-memo.md)."}`;
     }
@@ -74,12 +87,12 @@ function earlierTurns(bridge: PreviewBridge) {
     "테슬라(TSLA), 이 기업 앞으로 팔로우해줘",
     "팔로우한 테슬라(TSLA)의 최근 거래일 종가를 내장 시장 데이터로 확인하고 자산 페이지에 저장해 줘",
     "테슬라(TSLA)를 앞으로 평일마다 오전 8시 30분(이 Mac의 한국 시간)에 확인하고 지난 실행 이후 바뀐 점을 봇에 요약해 줘",
-    "테슬라 사용자 지정 예약은 그대로 두고, 기본 제공 평일 아침 브리핑도 켜서 평일마다 둘 다 받게 해 줘",
+    "테슬라 예약은 그대로 두고, 관심자산의 밤새 변화를 매일 아침 요약하는 예약을 추가해 줘",
   ] : [
     "Follow Tesla (TSLA) for this Loupist",
     "What is the saved Nvidia price on its Following page now, and when was it last checked against the market?",
     "Every weekday at 8:30 Korea time, check Tesla (TSLA) for anything that changed since the previous run and summarize it in Bot",
-    "Keep the custom Tesla weekday schedule as it is, and also turn on the built-in weekday morning briefing so both arrive every weekday",
+    "Keep the Tesla weekday schedule and add a separate daily morning summary of overnight changes for followed assets",
   ];
   const original = bridge.loupistSelect.bind(bridge);
   bridge.loupistSelect = async loupistId => {
@@ -328,7 +341,7 @@ export const activitySheetScenarios: PreviewScenario[] = [
     await click('[data-palette-row="action:print-chat"]');
     await until(() => document.querySelector(".print-sheet .print-document [data-streamdown]"), "The print sheet did not render");
   }), setup: (bridge) => prepareFixture(bridge, "answer"), media: "print" },
-  { ...base("briefing-print-view", "A briefing printed for Save as PDF", printLandmark, async root => {
+  { ...base("briefing-print-view", "A legacy scheduled result printed for Save as PDF", printLandmark, async root => {
     await until(() => root.querySelector("textarea[data-chat-composer]"), "Chat did not initialize");
     window.print = () => undefined;
     await openScheduleRun(root, "preview-briefing-1");
@@ -337,8 +350,6 @@ export const activitySheetScenarios: PreviewScenario[] = [
   }), setup: async bridge => {
     await prepareFixture(bridge, "answer");
     bridge.includeBriefingBody = true;
-    const [loupist] = await bridge.loupistList();
-    await bridge.briefingSettingsSet({ loupistId: loupist!.id, enabled: true });
   }, media: "print" },
   { ...base("composer-attach-tray", "Attached files show their real sizes in the tray", () => select(".composer-attachments .composer-file-size"), async root => {
     await until(() => root.querySelector("textarea[data-chat-composer]"), "Chat did not initialize");

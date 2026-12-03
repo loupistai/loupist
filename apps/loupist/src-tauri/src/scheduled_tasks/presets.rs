@@ -20,9 +20,12 @@ struct Template {
     title: String,
     terms: String,
     prompt: String,
+    source_guidance: Option<String>,
     report: ReportPolicy,
     #[serde(default)]
     days: Vec<u8>,
+    #[serde(default)]
+    daily: bool,
     #[serde(default)]
     hour: u8,
     #[serde(default)]
@@ -34,6 +37,15 @@ struct Template {
     /// Locale key for the one line a check shows as "When it is met".
     #[serde(default)]
     when_met_summary_key: Option<String>,
+}
+
+impl Template {
+    fn prompt_with_source_guidance(&self) -> String {
+        self.source_guidance.as_ref().map_or_else(
+            || self.prompt.clone(),
+            |guidance| format!("{guidance}\n\n{}", self.prompt),
+        )
+    }
 }
 
 /// The locale key a bundled check shows until a saved `when_met_summary` replaces it.
@@ -105,8 +117,14 @@ fn scope_from_followed(
         && names.len() < subjects.len()
     {
         let template = template_for(WatchPreset::FilingsAndResults)?;
-        refill_filings(&task.prompt, &template.prompt, &names)
-            .unwrap_or_else(|| task.prompt.clone())
+        refill_filings(
+            &task.prompt,
+            &template.prompt_with_source_guidance(),
+            &names,
+        )
+        // Older saved presets carry the exact template without its added source guidance.
+        .or_else(|| refill_filings(&task.prompt, &template.prompt, &names))
+        .unwrap_or_else(|| task.prompt.clone())
     } else {
         task.prompt.clone()
     };
@@ -165,6 +183,47 @@ fn valid_language(language: &str) -> bool {
             .all(|c| c.is_alphabetic() || matches!(c, '-' | ' '))
 }
 
+/// Resolve the saved app language for an unattended preset.
+fn app_language(state: &AppState, loupist_id: &str) -> Result<String, CommandError> {
+    let mut language = crate::commands::loupist_configuration(state, loupist_id)?
+        .appearance
+        .language;
+    crate::agent_harness::interface::resolve_language(&mut language);
+    Ok(language)
+}
+
+pub(super) fn run_prompt(state: &AppState, task: &Task) -> Result<String, CommandError> {
+    const LEGACY_PROMPT_DIGESTS: &str =
+        include_str!("../../../agent/compatibility/legacy-briefing-prompt-digests.txt");
+    if task.kind != TaskKind::Briefing {
+        return Ok(task.prompt.clone());
+    }
+    let digest = crate::util::sha256(task.prompt.as_bytes());
+    if !LEGACY_PROMPT_DIGESTS.lines().any(|known| known == digest) {
+        return Ok(task.prompt.clone());
+    }
+    // Only a verbatim shipped prompt expects the old host JSON. Keep the
+    // saved definition and historical run snapshots intact.
+    let language = app_language(state, &task.loupist_id)?;
+    let template = template_for(WatchPreset::MorningSummary)?;
+    Ok(summary_prompt(&template, &language, task.edition()))
+}
+
+fn summary_prompt(template: &Template, language: &str, edition: BriefingEdition) -> String {
+    template
+        .prompt
+        .replace("{period}", summary_period(edition))
+        .replace("{assets}", "every asset the user follows")
+        .replace("{language}", language)
+}
+
+fn summary_period(edition: BriefingEdition) -> &'static str {
+    match edition {
+        BriefingEdition::Morning => "overnight and what is scheduled for today",
+        BriefingEdition::Evening => "during the day and what is scheduled for the next trading day",
+    }
+}
+
 pub(crate) fn fill(
     state: &AppState,
     loupist_id: &str,
@@ -173,10 +232,7 @@ pub(crate) fn fill(
     params: PresetParams,
     run_at_ms: Option<i64>,
 ) -> Result<FilledPreset, CommandError> {
-    let mut language = crate::commands::loupist_configuration(state, loupist_id)?
-        .appearance
-        .language;
-    crate::agent_harness::interface::resolve_language(&mut language);
+    let language = app_language(state, loupist_id)?;
     let followed = state
         .store
         .assets_list(loupist_id, true)
@@ -303,6 +359,7 @@ fn fill_template(
     run_at_ms: Option<i64>,
 ) -> Result<FilledPreset, CommandError> {
     let template = template_for(preset)?;
+    let template_prompt = template.prompt_with_source_guidance();
     let language = params.language.as_deref().unwrap_or(default_language);
     if !valid_language(language) {
         return Err(CommandError::invalid("Invalid watch language"));
@@ -332,6 +389,12 @@ fn fill_template(
         }
         if let Some(every_minutes) = template.every_minutes {
             Schedule::Interval { every_minutes }
+        } else if template.daily {
+            Schedule::Daily {
+                hour: template.hour,
+                minute: template.minute,
+                timezone: timezone.to_string(),
+            }
         } else {
             Schedule::Weekly {
                 days: template.days,
@@ -350,6 +413,7 @@ fn fill_template(
         "asset" => names.first().copied().unwrap_or(""),
         "assets" => &assets,
         "results_date" => params.results_date.as_deref().unwrap_or(""),
+        "period" => summary_period(BriefingEdition::Morning),
         "language" => language,
         _ => "",
     };
@@ -366,7 +430,7 @@ fn fill_template(
     };
     Ok(FilledPreset {
         title: render(&template.title),
-        prompt: render(&template.prompt),
+        prompt: render(&template_prompt),
         schedule,
         watch: TaskWatch {
             delivery: None,
@@ -396,6 +460,9 @@ fn template_for(preset: WatchPreset) -> Result<Template, CommandError> {
         WatchPreset::FactChanges => {
             include_str!("../../../agent/watch-presets/fact-changes.json")
         }
+        WatchPreset::MorningSummary => {
+            include_str!("../../../agent/watch-presets/morning-summary.json")
+        }
         WatchPreset::AssetDaily => return Err(CommandError::invalid("Choose a watch preset")),
     };
     serde_json::from_str(bundled)
@@ -405,6 +472,61 @@ fn template_for(preset: WatchPreset) -> Result<Template, CommandError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn legacy_briefing_prompt_is_standalone_in_the_app_language_until_edited() {
+        let root = tempfile::tempdir().unwrap();
+        let state = AppState::for_test(root.path().join("app"));
+        let loupist = "legacy-summary";
+        let workspace = root.path().join("workspace");
+        std::fs::create_dir_all(workspace.join(".loupist")).unwrap();
+        crate::test_fixtures::create_folder_loupist(&state.store, loupist, &workspace);
+        std::fs::write(
+            state.artifacts.app_data_dir.join("config.toml"),
+            "[appearance]\nlanguage = \"ko\"\n",
+        )
+        .unwrap();
+        let mut task = state
+            .store
+            .scheduled_task_create_kind(
+                loupist,
+                "briefing-legacy-summary",
+                TaskDraft {
+                    title: "Briefings".into(),
+                    prompt: include_str!(
+                        "../../../evals/agent/fixtures/legacy-briefing-prompt.txt"
+                    )
+                    .into(),
+                    schedule: Schedule::Interval {
+                        every_minutes: 24 * 60,
+                    },
+                    target: TaskTarget::Dedicated,
+                    model_profile_id: String::new(),
+                    thinking_level: String::new(),
+                    run_options: Default::default(),
+                    use_memory: true,
+                    update_memory: true,
+                    status: TaskStatus::Active,
+                },
+                TaskKind::Briefing,
+                1,
+            )
+            .unwrap();
+        let morning = run_prompt(&state, &task).unwrap();
+        assert!(morning.contains("overnight and what is scheduled for today"));
+        assert!(morning.contains("every asset the user follows"));
+        assert!(morning.ends_with("Answer in ko."));
+        assert!(!morning.contains("JSON"));
+        task.edition = Some(BriefingEdition::Evening);
+        let evening = run_prompt(&state, &task).unwrap();
+        assert!(evening.contains("during the day and what is scheduled for the next trading day"));
+        assert!(evening.ends_with("Answer in ko."));
+        task.prompt
+            .push_str("\nRead only official filings. Answer in English.");
+        assert_eq!(run_prompt(&state, &task).unwrap(), task.prompt);
+        task.prompt = "This is a scheduled briefing. Use one dated official filing.".into();
+        assert_eq!(run_prompt(&state, &task).unwrap(), task.prompt);
+    }
 
     #[test]
     fn a_named_price_move_preset_keeps_the_subject_and_resolves_only_that_follow() {
@@ -531,6 +653,9 @@ mod tests {
             .set_asset_followed(id, &gone.asset_id, None)
             .unwrap();
         let scope = live_scope(&state, &task).unwrap().unwrap();
+        assert!(scope
+            .prompt
+            .contains("Start with the configured filings connections"));
         assert!(scope.prompt.contains("among Live, Explicit name"));
         assert!(!scope.prompt.contains("Gone"));
         assert!(scope.prompt.ends_with("Answer in Korean."));
@@ -560,6 +685,11 @@ mod tests {
         let edited = format!("{}\nRead the full appendix.", task.prompt);
         let template = template_for(WatchPreset::FilingsAndResults).unwrap();
         assert!(refill_filings(&edited, &template.prompt, &["Live"]).is_none());
+        let mut old_task = task;
+        old_task.prompt = old_task.prompt.split_once("\n\n").unwrap().1.to_owned();
+        let old_scope = live_scope(&state, &old_task).unwrap().unwrap();
+        assert!(old_scope.prompt.contains("among Live, Explicit name"));
+        assert!(!old_scope.prompt.contains("Gone"));
     }
 
     #[test]

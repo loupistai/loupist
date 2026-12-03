@@ -25,7 +25,7 @@ function pageOf(entry: JournalRecord): AssetPage {
 }
 
 function renderThesis(bridge: MockLoupistBridge, entry: JournalRecord) {
-  render(<AssetThesis bridge={bridge} loupistId={LOUPIST} loupistName="Ada" page={pageOf(entry)} name="Hanul Precision" threads={[]} numbers={() => 1} onChanged={vi.fn()} onUndo={vi.fn()} onWorkItOut={vi.fn()} onOpenEvidence={vi.fn()} onOpenChat={vi.fn()} />);
+  render(<AssetThesis bridge={bridge} loupistId={LOUPIST} loupistName="Ada" page={pageOf(entry)} threads={[]} numbers={() => 1} onChanged={vi.fn()} onUndo={vi.fn()} onOpenEvidence={vi.fn()} onOpenChat={vi.fn()} />);
 }
 
 async function edit(user: ReturnType<typeof userEvent.setup>) {
@@ -65,7 +65,7 @@ it("keeps Journal reasoning and linked names when a reason is edited", async () 
   });
   renderThesis(bridge, entry);
   await edit(user);
-  const text = screen.getByRole("textbox", { name: "Your reason" });
+  const text = screen.getByRole("textbox", { name: "Watchpoint" });
   await user.clear(text);
   await user.type(text, "Margins can recover next year");
   await user.click(screen.getByRole("button", { name: "Save entry" }));
@@ -101,5 +101,29 @@ it("does not let a stale asset edit overwrite a newer Journal entry", async () =
   expect(await screen.findByRole("alert")).toHaveTextContent("Couldn't save this entry");
   const stored = await bridge.knowledgeJournalRead({ loupistId: LOUPIST, journalId: entry.journalId });
   expect(stored).toEqual(newer);
-  expect(within(screen.getByRole("form", { name: "Add a line" })).getByRole("textbox", { name: "What to watch" })).toHaveValue("Typed over the newer entry");
+  expect(within(screen.getByRole("form", { name: "Add condition" })).getByRole("textbox", { name: "What to watch" })).toHaveValue("Typed over the newer entry");
+});
+
+it("renders nothing when read, watchpoints and conditions are all empty, and frames populated entries as the Loupist's read & notes", async () => {
+  const bridge = new MockLoupistBridge({ delay_ms: 0 });
+  const emptyPage: AssetPage = {
+    asset: { assetId: ASSET, name: "Hanul Precision", reference: null, followedAtMs: 1, createdAtMs: 1 },
+    priceSetupRunning: false, currentPrice: null, savedRead: null, entityId: null,
+    reasons: [], lines: [], read: null, history: [], map: null, revision: 1,
+  };
+  const { container, rerender } = render(
+    <AssetThesis bridge={bridge} loupistId={LOUPIST} loupistName="Ada" page={emptyPage} threads={[]} numbers={() => 1} onChanged={vi.fn()} onUndo={vi.fn()} onOpenEvidence={vi.fn()} onOpenChat={vi.fn()} />,
+  );
+  expect(container).toBeEmptyDOMElement();
+
+  const entry = await bridge.journalCreate({
+    loupistId: LOUPIST, judgment: "Margins can recover",
+    thesis: { assetId: ASSET, role: "reason" },
+  });
+  rerender(
+    <AssetThesis bridge={bridge} loupistId={LOUPIST} loupistName="Ada" page={pageOf(entry)} threads={[]} numbers={() => 1} onChanged={vi.fn()} onUndo={vi.fn()} onOpenEvidence={vi.fn()} onOpenChat={vi.fn()} />,
+  );
+  expect(screen.getByRole("heading", { level: 2, name: "Ada's read & notes" })).toBeVisible();
+  expect(screen.getByRole("heading", { level: 3, name: "Watchpoints" })).toBeVisible();
+  expect(screen.getByRole("heading", { level: 3, name: "Change conditions" })).toBeVisible();
 });

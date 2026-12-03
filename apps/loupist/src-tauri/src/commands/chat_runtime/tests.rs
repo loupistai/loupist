@@ -6,6 +6,40 @@ use FirstProviderBodyWatchdogSelectMode::{Fair, Timeout};
 mod admission;
 #[cfg(all(target_os = "macos", target_arch = "aarch64", debug_assertions))]
 mod interruption;
+#[cfg(all(target_os = "macos", target_arch = "aarch64", debug_assertions))]
+mod steering;
+
+#[test]
+fn attention_contract_as_of_bot_runtime_omits_settlement_tools() {
+    let root = tempfile::tempdir().unwrap();
+    let mut request = crate::commands::tests::chat_behavior::send_request(
+        "attention-visibility",
+        "loupist-a",
+        "home-loupist-a",
+        "Review the waiting items.",
+    );
+    for cutoff in [None, Some("2026-01-01")] {
+        request.as_of = cutoff.map(str::to_owned);
+        let runtime = setup::chat_host_context(
+            &request,
+            &request.prompt,
+            crate::chat::surface::ChatSurface::Bot,
+            &[],
+            &[],
+            agent_harness::workspace::workspace_snapshot(root.path(), root.path()).unwrap(),
+        )
+        .unwrap()
+        .agent_runtime;
+        for name in ["attention_resolve", "attention_dismiss"] {
+            let visible = runtime
+                .core_tool_names
+                .iter()
+                .chain(runtime.components.iter().flat_map(|c| &c.tool_names))
+                .any(|tool| tool == name);
+            assert_eq!(visible, cutoff.is_none(), "{name} as of {cutoff:?}");
+        }
+    }
+}
 
 #[test]
 fn price_setup_host_context_starts_the_extension_with_bundled_capabilities() {
@@ -493,16 +527,6 @@ async fn interface_labels_follow_turn_origin_and_freeze_the_admitted_appearance(
         let ControlFlow::Continue(mut launched) = launched else {
             panic!("fixture turn did not launch");
         };
-        let seed = launched.gone_retry.as_ref().unwrap();
-        let envelope: Value = serde_json::from_str(&seed.turn_envelope).unwrap();
-        if expected.interactive() {
-            assert!(envelope.get("interface").is_none());
-        } else {
-            assert_eq!(envelope["interface"]["language"], "ko");
-            assert_eq!(envelope["interface"]["names"]["world"], "월드");
-            assert!(seed.current_prompt.contains("Write the answer in French."));
-        }
-
         let executor = crate::commands::tool_executor::AppToolExecutor {
             state: state.clone(),
             capture: launched.capture.clone(),
@@ -524,6 +548,21 @@ async fn interface_labels_follow_turn_origin_and_freeze_the_admitted_appearance(
             _ => assert!(result.is_err()),
         }
         let streamed = stream::stream_chat_turn(&mut launched).await;
+        let prompt = std::fs::read_to_string(
+            temp.path()
+                .join(format!("{}-prompt.txt", launched.execution_model.model)),
+        )
+        .unwrap();
+        let (_, after) = prompt.split_once("<turn_envelope>\n").unwrap();
+        let (raw, _) = after.split_once("\n</turn_envelope>").unwrap();
+        let envelope: Value = serde_json::from_str(raw).unwrap();
+        if expected.interactive() {
+            assert!(envelope.get("interface").is_none());
+        } else {
+            assert_eq!(envelope["interface"]["language"], "ko");
+            assert_eq!(envelope["interface"]["names"]["world"], "월드");
+            assert!(prompt.contains("Write the answer in French."));
+        }
         finalize::finalize_chat_turn(launched, streamed).await;
     }
 }
@@ -531,11 +570,14 @@ async fn interface_labels_follow_turn_origin_and_freeze_the_admitted_appearance(
 #[cfg(all(target_os = "macos", target_arch = "aarch64", debug_assertions))]
 #[tokio::test]
 async fn a_stopped_reply_with_a_settle_failure_is_persisted_and_emitted_once() {
+    use crate::commands::knowledge::{as_of, with_loupist_knowledge};
     use crate::commands::tests::{
         chat,
         chat_behavior::{install_chat_rpc_fixture, send_request},
         initialized_workspace, profile, seed_profile,
     };
+    use crate::knowledge::world_store::known::{memo_entry_count, test_memo};
+    use crate::knowledge::{CreateRecord, KnowledgeWrite, RecordKind, SealWorld};
     let temporary = tempfile::tempdir().unwrap();
     let workspace = temporary.path().join("workspace");
     initialized_workspace(&workspace, "abort-settle-failure");
@@ -576,6 +618,38 @@ async fn a_stopped_reply_with_a_settle_failure_is_persisted_and_emitted_once() {
         .cancel_run("abort-settle", RunKind::Chat)
         .await
         .unwrap();
+    let _memo = test_memo();
+    let at_ms = now_ms();
+    let world = with_loupist_knowledge(&state, &profile.id, |tx, blobs| {
+        let write = KnowledgeWrite::bind(tx, blobs);
+        let record = write.create_record(CreateRecord {
+            loupist_id: profile.id.clone(),
+            kind: RecordKind::World,
+            title: "World".into(),
+            at_ms,
+        })?;
+        write.seal_world(SealWorld {
+            loupist_id: profile.id.clone(),
+            record_id: record.record_id,
+            expected_revision_id: None,
+            at_ms,
+            nodes: Vec::new(),
+            claims: Vec::new(),
+            annotations: Vec::new(),
+            dependencies: Vec::new(),
+        })
+    })
+    .unwrap();
+    with_loupist_knowledge(&state, &profile.id, |tx, blobs| {
+        as_of::world_claims_as_of(
+            &KnowledgeWrite::bind(tx, blobs),
+            &profile.id,
+            &world.revision_id,
+            as_of::Cutoff(chrono::NaiveDate::from_ymd_opt(2026, 1, 1).unwrap()),
+        )
+    })
+    .unwrap();
+    assert_eq!(memo_entry_count(), 1);
     finalize::finalize_chat_turn(
         launched,
         stream::StreamedChatTurn {
@@ -585,8 +659,7 @@ async fn a_stopped_reply_with_a_settle_failure_is_persisted_and_emitted_once() {
             aborted: true,
             terminal_completion_claimed: false,
             failure: Some("settle failed".into()),
-            pending_controls: HashMap::new(),
-            settled_controls: BTreeMap::new(),
+            instructions: Vec::new(),
             first_text_ms: None,
             answer_text_ms: None,
             generation_ms: None,
@@ -597,6 +670,7 @@ async fn a_stopped_reply_with_a_settle_failure_is_persisted_and_emitted_once() {
         },
     )
     .await;
+    assert_eq!(memo_entry_count(), 0);
     let chat = state.store.get_chat("chat-a").unwrap().unwrap();
     assert_eq!(chat.messages.len(), 2);
     assert_eq!(chat.messages[1].status, ChatMessageStatus::Aborted);
@@ -1331,10 +1405,13 @@ async fn assert_pending_reply_is_kept(
             });
         capture.staged_principles.lock().await.push(
             crate::commands::tool_executor::StagedPrinciple {
+                ack_ref: None,
                 record_id: staged_id.clone(),
                 expected_revision_id: (expected_skip == Some(MemorySaveSkipReason::Invalid))
                     .then(|| format!("rev_{}", uuid::Uuid::new_v4().simple())),
                 input: crate::knowledge::PrincipleInput {
+                    kind: None,
+                    title: None,
                     statement: "Check cash flow in both years".into(),
                     why: None,
                     example: None,
@@ -1415,6 +1492,7 @@ async fn assert_pending_reply_is_kept(
             progress: &mut progress,
             failure: &mut failure,
             content: "The chart compares both years.".into(),
+            instructions: Vec::new(),
             sealed_cache: None,
             task_pins: &[],
             task_update_memory: true,
@@ -1693,6 +1771,7 @@ fn terminal_replies_keep_acknowledged_records_across_reopen_without_a_renderer()
             crate::agent_harness::snapshot("chat", &[], &[]).unwrap(),
             None,
             terminal,
+            &BTreeMap::new(),
         )
         .unwrap();
     }
@@ -1712,6 +1791,69 @@ fn terminal_replies_keep_acknowledged_records_across_reopen_without_a_renderer()
         let trace = message.tool_trace.as_ref().unwrap();
         assert_eq!(trace.entries[0].name, "capability_load");
         assert_eq!(trace.entries[1].outcome, ToolTraceOutcome::Error);
+    }
+}
+
+#[test]
+fn schedule_receipt_preserves_mutation_action_only_for_the_same_revision() {
+    use crate::scheduled_tasks::types::{
+        Schedule, ScheduleAction, ScheduleReceipt, TaskReceipt, TaskStatus, TaskTarget,
+    };
+    let created = TaskReceipt {
+        program: None,
+        budget: None,
+        watch: Default::default(),
+        task_id: "task-learn-1".into(),
+        title: "HBM learning".into(),
+        revision: 1,
+        action: ScheduleAction::Created,
+        status: TaskStatus::Paused,
+        schedule: Schedule::Interval { every_minutes: 60 },
+        target: TaskTarget::NewChat,
+        next_run_at_ms: None,
+        use_memory: true,
+        update_memory: true,
+        awaiting_confirmation: true,
+        trigger: None,
+    };
+    for (revision, expected_action) in [(1, ScheduleAction::Created), (2, ScheduleAction::Viewed)] {
+        let sink = ChatEventSink::new(|_| Ok(()));
+        let viewed = TaskReceipt {
+            revision,
+            action: ScheduleAction::Viewed,
+            ..created.clone()
+        };
+        let send = |task| {
+            sink.send(ChatStreamEvent::Schedule {
+                run_id: "run-1".into(),
+                receipt: ScheduleReceipt::Task(task),
+            })
+            .unwrap();
+        };
+        send(created.clone());
+        send(viewed.clone());
+        assert_eq!(
+            sink.schedule_receipts(),
+            vec![ScheduleReceipt::Task(TaskReceipt {
+                action: expected_action,
+                ..viewed
+            })]
+        );
+
+        let updated = TaskReceipt {
+            revision: 2,
+            action: ScheduleAction::Updated,
+            ..created.clone()
+        };
+        send(updated.clone());
+        send(TaskReceipt {
+            action: ScheduleAction::Viewed,
+            ..updated.clone()
+        });
+        assert_eq!(
+            sink.schedule_receipts(),
+            vec![ScheduleReceipt::Task(updated)]
+        );
     }
 }
 
@@ -2283,6 +2425,7 @@ pub(in crate::commands) async fn commit_wide_evidence_reply(
         progress: &mut ChatProgressProjection::new(now_ms()),
         failure: &mut failure,
         content,
+        instructions: Vec::new(),
         sealed_cache: None,
         task_pins: &[],
         task_update_memory: false,

@@ -139,12 +139,9 @@ export function useThreadActions(
         loupist_id: thread.loupist_id,
         thread_id: thread.id,
       });
-      const remaining = (threadsByLoupistRef.current[thread.loupist_id] ?? []).filter(
-        (item) => item.id !== thread.id,
-      );
-      chatRegistry.remove(thread.loupist_id, thread.id);
+      chat.removeDeletedThread(thread.loupist_id, thread.id);
+      const remaining = threadsByLoupistRef.current[thread.loupist_id] ?? [];
       chatRegistry.ensure(emptyChatThread(thread.loupist_id));
-      setThreadsForLoupist(thread.loupist_id, remaining);
       if (activeThreadIdsRef.current[thread.loupist_id] === thread.id) {
         setActiveThreadForLoupist(
           thread.loupist_id,

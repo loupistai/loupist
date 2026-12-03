@@ -24,6 +24,17 @@ def selected(paths, **kwargs):
     return {scope for scope, enabled in classify(paths, **kwargs).items() if enabled}
 
 
+def condition_matches(expression, values):
+    """Exercise workflow comparisons and boolean operators with fixture values."""
+    expression = " ".join(expression.splitlines())
+    for variable, value in values.items():
+        expression = expression.replace(variable, repr(value))
+    result = subprocess.run(["bash", "-c", "[[ " + expression + " ]]"])
+    if result.returncode not in (0, 1):
+        raise ValueError(f"Invalid fixture expression: {expression}")
+    return result.returncode == 0
+
+
 class ChangeScopeTests(unittest.TestCase):
     def test_change_scope_matrix(self) -> None:
         cases = (
@@ -42,6 +53,22 @@ class ChangeScopeTests(unittest.TestCase):
             (["apps/loupist/src/App.tsx"], {"web", "native"}),
             (["apps/loupist/src/styles.css"], {"web", "native"}),
             (["apps/loupist/vite.config.ts"], {"web", "native"}),
+            (["apps/loupist/src/bridge/tauriBridge.ts"], {"web", "rust", "native"}),
+            (["apps/loupist/src/bridge/events.ts"], {"web", "rust", "native"}),
+            (["apps/loupist/src/bridge/tauriBridge.test.ts"], {"web"}),
+            (
+                ["apps/loupist/src/app/nativeMenu.json"],
+                {"web", "rust", "native", "packaging"},
+            ),
+            (
+                ["apps/loupist/src/i18n/locales/ko/agent.json"],
+                {"web", "rust", "native", "packaging"},
+            ),
+            (
+                ["apps/loupist/src/i18n/locales/en/onboarding.json"],
+                {"web", "rust", "native"},
+            ),
+            (["apps/loupist/src/i18n/locales/ko/onboarding.json"], {"web", "native"}),
             (["apps/loupist/src/App.test.tsx"], {"web"}),
             (["apps/loupist/src/test/setup.ts"], {"web"}),
             (["apps/loupist/agent/pi-settings.test.mjs"], {"web"}),
@@ -52,7 +79,10 @@ class ChangeScopeTests(unittest.TestCase):
             (["apps/loupist/src-tauri/src/eval_harness/replay_scenarios.rs"], {"rust"}),
             (["apps/loupist/openbb/tests/test_server.py"], {"python"}),
             (["apps/loupist/scripts/test_ci_change_scope.py"], {"python"}),
-            (["apps/loupist/src-tauri/src/lib.rs"], {"rust", "native", "packaging"}),
+            (
+                ["apps/loupist/src-tauri/src/lib.rs"],
+                {"web", "rust", "native", "packaging"},
+            ),
             (
                 ["src/knowledge/embed_assets/model.onnx"],
                 {"rust", "native", "packaging"},
@@ -82,7 +112,32 @@ class ChangeScopeTests(unittest.TestCase):
             (["apps/loupist/e2e/native-smoke.mjs"], {"web", "python", "native"}),
             (
                 ["apps/loupist/src-tauri/tauri.conf.json"],
+                ALL,
+            ),
+            (["apps/loupist/src-tauri/tauri.e2e.conf.json"], ALL),
+            (
+                ["apps/loupist/src-tauri/Cargo.lock"],
                 {"python", "rust", "native", "packaging"},
+            ),
+            (
+                ["apps/loupist/scripts/ci_runtime_cache.py"],
+                {"python", "native", "packaging"},
+            ),
+            (
+                ["apps/loupist/scripts/check_agent_resources.py"],
+                {"python", "packaging"},
+            ),
+            (
+                ["apps/loupist/scripts/package-macos-release.py"],
+                {"python", "packaging"},
+            ),
+            (
+                ["apps/loupist/scripts/python-worker-crate-licenses.json"],
+                {"python", "rust", "native", "packaging"},
+            ),
+            (
+                ["apps/loupist/scripts/verify-pi-security.mjs"],
+                {"web", "native", "packaging"},
             ),
             (["apps/loupist/THIRD_PARTY_NOTICES.md"], {"python", "packaging"}),
             ([".nvmrc"], ALL),
@@ -165,7 +220,7 @@ class ChangeScopeTests(unittest.TestCase):
             self.assertEqual(selected(git_changed_files(base, head, root=repo)), set())
             self.assertEqual(
                 selected(git_changed_files(base, head, root=repo, merge_base=False)),
-                {"rust", "native", "packaging"},
+                {"web", "rust", "native", "packaging"},
             )
 
     def test_missing_or_unavailable_history_fails_to_full(self) -> None:
@@ -232,123 +287,185 @@ class ChangeScopeTests(unittest.TestCase):
             expression = gate.replace(
                 "!cancelled()", "'true' == " + repr(str(not cancelled).lower())
             )
-            for variable, value in values.items():
-                expression = expression.replace(variable, repr(value))
-            result = subprocess.run(["bash", "-c", "[[ " + expression + " ]]"])
-            self.assertEqual(result.returncode, 0 if allowed else 1, values)
+            self.assertEqual(condition_matches(expression, values), allowed, values)
         ci = (root / ".github/workflows/ci.yml").read_text()
         self.assertIn("  workflow_call:", ci)
-        self.assertIn("inputs.full || github.event_name == 'workflow_dispatch'", ci)
+        force = re.search(
+            r"CI_FORCE_FULL: \$\{\{ \((.*?)\) && '1' \|\| '0' \}\}", ci
+        ).group(1)
+        for event, full, expected in (
+            ("pull_request", "", False),
+            ("push", "", False),
+            ("workflow_dispatch", "", True),
+            ("push", "true", True),  # reusable CI called by a release tag
+            ("workflow_dispatch", "true", True),  # release rehearsal
+            ("pull_request", "false", False),  # explicitly scoped reusable call
+        ):
+            self.assertEqual(
+                condition_matches(
+                    force, {"inputs.full": full, "github.event_name": event}
+                ),
+                expected,
+            )
         self.assertNotIn("secrets.", ci)
 
-    def test_selected_failure_or_unexpected_skip_cannot_pass_source_gate(self) -> None:
-        # Execute the workflow's gate with simulated GitHub job results. Checking
-        # only job-level `if` strings would miss a gate that accepts all skips.
-        workflow = (SCRIPTS.parents[2] / ".github/workflows/ci.yml").read_text()
-        gate = workflow.split("      - name: Require every selected check\n", 1)[1]
-        gate, marker = gate.split("      - name: Certify full release coverage v1\n", 1)
-        script = textwrap.dedent(gate.split("        run: |\n", 1)[1])
-        marker_guard = marker.split("        run:", 1)[0]
-        self.assertIn("github.event_name == 'push'", marker_guard)
-        self.assertIn("github.ref == 'refs/heads/main'", marker_guard)
-        for scope in ("web", "python", "rust", "native", "packaging", "macos"):
-            self.assertIn(f"needs.changes.outputs.{scope} == 'true'", marker_guard)
-        for job in (
-            "verify-web",
-            "verify-python",
-            "verify-rust",
-            "verify-rust-macos",
-            "native-e2e",
-            "package-smoke",
-        ):
-            self.assertIn(f"needs.{job}.result == 'success'", marker_guard)
-        scopes = (
-            "WEB",
-            "PYTHON",
-            "RUST",
-            "RUST_MACOS",
-            "NATIVE_LINUX",
-            "NATIVE",
-            "PACKAGE",
+    def test_scheduling_and_aggregate_use_the_same_scope_and_job_results(self):
+        ci = (SCRIPTS.parents[2] / ".github/workflows/ci.yml").read_text()
+        changes = self.job_block(ci, "changes")
+        verify = self.job_block(ci, "verify")
+        self.assertIn("    runs-on: ubuntu", changes)
+        self.assertIn("    runs-on: ubuntu", verify)
+        self.assertIn("    if: always()\n", verify.split("    steps:", 1)[0])
+        self.assertIn("if: cancelled()\n        run: exit 1", verify)
+        self.assertIn(
+            "name: Require every selected check\n        if: always()", verify
         )
-        for required, result, success in (
-            ("false", "skipped", True),
-            ("true", "success", True),
-            ("true", "skipped", False),
-            ("true", "failure", False),
-            ("true", "cancelled", False),
-            ("true", "abandoned", False),
-            ("false", "failure", False),
-            ("false", "success", False),
-            ("", "skipped", False),
-        ):
-            for scope in scopes:
-                with self.subTest(scope=scope, required=required, result=result):
-                    environment = dict(os.environ)
-                    for name in scopes:
-                        environment[f"{name}_REQUIRED"] = "false"
-                        environment[f"{name}_RESULT"] = "skipped"
-                    environment[f"{scope}_REQUIRED"] = required
-                    environment[f"{scope}_RESULT"] = result
-                    completed = subprocess.run(
-                        [
-                            "bash",
-                            "-c",
-                            script.replace("${{ needs.changes.result }}", "success"),
-                        ],
-                        env=environment,
-                        capture_output=True,
-                        text=True,
-                    )
-                    self.assertEqual(
-                        completed.returncode == 0, success, completed.stderr
-                    )
-        for name in (
-            "verify-web",
-            "verify-python",
-            "verify-rust",
-            "verify-rust-macos",
-            "native-e2e-linux",
-            "native-e2e",
-            "package-smoke",
-        ):
-            self.assertIn(f"      - {name}\n", self.job_block(workflow, "verify"))
 
-    def test_pull_requests_never_wait_for_macos_runners(self) -> None:
-        workflow = (SCRIPTS.parents[2] / ".github/workflows/ci.yml").read_text()
-        self.assertIn("macos=${{ github.event_name != 'pull_request' }}", workflow)
-        macos_jobs = [
-            job
-            for job in re.findall(r"\n  ([A-Za-z0-9_-]+):\n", workflow)
-            if "runs-on: macos" in self.job_block(workflow, job)
-        ]
+        # The scheduler, aggregate inputs and release marker refer to real job IDs.
+        jobs = {
+            "web": ("verify-web", "ubuntu"),
+            "python": ("verify-python", "ubuntu"),
+            "rust": ("verify-rust-macos", "macos"),
+            "native": ("native-e2e", "macos"),
+            "packaging": ("package-smoke", "macos"),
+            "linux_rust": ("verify-rust", "ubuntu"),
+            "linux_native": ("native-e2e-linux", "ubuntu"),
+        }
         self.assertEqual(
-            sorted(macos_jobs), ["native-e2e", "package-smoke", "verify-rust-macos"]
+            set(re.findall(r"^      - ([\w-]+)$", verify, re.M)),
+            {"changes"} | {job for job, _ in jobs.values()},
         )
-        for job in macos_jobs:
-            condition = (
-                self.job_block(workflow, job)
-                .split("\n    if: ", 1)[1]
-                .split("\n", 1)[0]
-            )
-            self.assertIn("needs.changes.outputs.macos == 'true'", condition, job)
-        # Linux GUI validation is explicit; shared Rust/worker tests remain automatic.
-        linux_native = self.job_block(workflow, "native-e2e-linux")
-        self.assertIn("runs-on: ubuntu", linux_native)
-        self.assertIn("needs.changes.outputs.linux_native == 'true'", linux_native)
+        self.assertEqual(
+            set(re.findall(r"^  ([\w-]+):$", ci.split("\njobs:\n")[1], re.M)),
+            {"changes", "verify"} | {job for job, _ in jobs.values()},
+        )
+        gate, marker = verify.split("      - name: Certify full release coverage v2\n")
+        script = textwrap.dedent(
+            gate.split("        run: |\n", 1)[1].split("      - name:", 1)[0]
+        )
+        env_prefix = {}
+        for scope, (job, os_name) in jobs.items():
+            block = self.job_block(ci, job)
+            self.assertIn("    needs: changes\n", block)
+            self.assertIn(f"    runs-on: {os_name}", block)
+            self.assertIn(f"    if: needs.changes.outputs.{scope} == 'true'\n", block)
+            prefix = re.search(
+                rf"(\w+)_REQUIRED: \$\{{\{{ needs.changes.outputs\.{scope} \}}\}}", gate
+            ).group(1)
+            self.assertIn(f"{prefix}_RESULT: ${{{{ needs.{job}.result }}}}", gate)
+            env_prefix[scope] = prefix
+            if scope in ALL:
+                self.assertIn(
+                    f"{scope}: ${{{{ steps.scope.outputs.{scope} }}}}", changes
+                )
+                self.assertIn(f"needs.changes.outputs.{scope} == 'true'", marker)
+                self.assertIn(f"needs.{job}.result == 'success'", marker)
+            else:
+                self.assertNotIn(f"needs.{job}.", marker)
         self.assertIn(
-            "linux_native=${{ github.event_name == 'workflow_dispatch' && inputs.linux_native }}",
-            self.job_block(workflow, "changes"),
+            "github.event_name == 'push' && github.ref == 'refs/heads/main'", marker
         )
-        self.assertIn("      linux_native:\n", workflow)
-        self.assertIn(
-            "if: needs.changes.outputs.rust == 'true'\n",
-            self.job_block(workflow, "verify-rust"),
+        guard = marker.split("if: >-\n", 1)[1].split("        run:", 1)[0]
+        full = {"github.event_name": "push", "github.ref": "refs/heads/main"}
+        for scope in ALL:
+            full[f"needs.changes.outputs.{scope}"] = "true"
+            full[f"needs.{jobs[scope][0]}.result"] = "success"
+        self.assertTrue(condition_matches(guard, full))
+        alternatives = {
+            "push": ("pull_request", "workflow_dispatch"),
+            "refs/heads/main": ("refs/tags/v0.1.12",),
+            "true": ("false", ""),
+            "success": ("cancelled", "skipped", "failure"),
+        }
+        for key, value in full.items():
+            for other in alternatives[value]:
+                self.assertFalse(
+                    condition_matches(guard, {**full, key: other}), (key, other)
+                )
+
+        def run_gate(selected, *, results=None, classified="success", missing=None):
+            env = {}
+            for scope, prefix in env_prefix.items():
+                required = scope in selected
+                env[f"{prefix}_REQUIRED"] = (
+                    "" if scope == missing else str(required).lower()
+                )
+                env[f"{prefix}_RESULT"] = (results or {}).get(
+                    scope, "success" if required else "skipped"
+                )
+            return subprocess.run(
+                [
+                    "bash",
+                    "-c",
+                    script.replace("${{ needs.changes.result }}", classified),
+                ],
+                env={**os.environ, **env},
+                capture_output=True,
+            ).returncode
+
+        for paths in (
+            ["docs/ci-cd.md"],
+            [
+                "apps/loupist/src/test/setup.ts",
+                "apps/loupist/openbb/tests/test_server.py",
+            ],
+            ["apps/loupist/src-tauri/src/store/tests.rs"],
+            ["apps/loupist/src/styles.css"],
+            ["NOTICE", "apps/loupist/src/App.tsx"],
+            ["apps/loupist/scripts/check_agent_resources.py"],
+            [".github/workflows/ci.yml"],
+        ):
+            scopes = selected(paths)
+            with self.subTest(paths=paths):
+                self.assertEqual(run_gate(scopes), 0)
+        for scope in jobs:
+            with self.subTest(scope=scope):
+                self.assertEqual(run_gate({scope}), 0)
+                for result in ("skipped", "failure", "cancelled", "abandoned", ""):
+                    self.assertNotEqual(run_gate({scope}, results={scope: result}), 0)
+                for result in ("success", "failure", "cancelled"):
+                    self.assertNotEqual(run_gate(set(), results={scope: result}), 0)
+                self.assertNotEqual(run_gate(set(), missing=scope), 0)
+        for result in ("skipped", "failure", "cancelled"):
+            self.assertNotEqual(run_gate(set(), classified=result), 0)
+
+    def test_linux_inputs_schedule_only_requested_dispatch_jobs(self):
+        ci = (SCRIPTS.parents[2] / ".github/workflows/ci.yml").read_text()
+        dispatch, call = ci.split("  workflow_dispatch:\n")[1].split(
+            "  workflow_call:\n"
         )
-        self.assertIn(
-            "NATIVE_LINUX_REQUIRED: ${{ needs.changes.outputs.native == 'true' && needs.changes.outputs.linux_native == 'true' }}",
-            self.job_block(workflow, "verify"),
-        )
+        call = call.split("permissions:", 1)[0]
+        self.assertIn("      full:\n", call)
+        changes = self.job_block(ci, "changes")
+        for scope in ("linux_rust", "linux_native"):
+            with self.subTest(scope=scope):
+                self.assertRegex(
+                    dispatch,
+                    rf"      {scope}:\n        description:[^\n]*\n        type: boolean\n        default: false",
+                )
+                self.assertNotIn(scope, call)
+                guard = re.search(
+                    rf"      {scope}: \$\{{\{{ toJSON\((.*?)\) \}}\}}", changes
+                ).group(1)
+                for event in ("pull_request", "push", "workflow_dispatch"):
+                    for rust, native in (
+                        (False, False),
+                        (True, False),
+                        (False, True),
+                        (True, True),
+                    ):
+                        flags = {"linux_rust": rust, "linux_native": native}
+                        values = {
+                            "github.event_name": event,
+                            **{
+                                f"inputs.{name}": str(flag).lower()
+                                for name, flag in flags.items()
+                            },
+                        }
+                        ran = condition_matches(guard, values)
+                        self.assertEqual(
+                            ran, event == "workflow_dispatch" and flags[scope]
+                        )
 
     def test_a_cancelled_main_run_leaves_its_changes_in_scope(self) -> None:
         # Main pushes cancel older runs, so each must classify from the last green
@@ -364,6 +481,37 @@ class ChangeScopeTests(unittest.TestCase):
             changes,
         )
         self.assertNotIn("github.event.before", workflow)
+
+        step = changes.split("        id: base\n")[1].split("      - name:", 1)[0]
+        lookup = textwrap.dedent(step.split("        run: |\n")[1])
+        # Simulate the API reply, including the case where a rerun sees newer main.
+        stub = 'gh() { test "$FIXTURE_BASE" != failed || return 1; echo "$FIXTURE_BASE"; }\n'
+        with tempfile.TemporaryDirectory() as directory:
+            repo = Path(directory)
+            self._git(repo, "init", "-b", "main")
+            commits = []
+            for contents in ("base", "candidate", "later"):
+                (repo / "README.md").write_text(contents)
+                commits.append(self.commit(repo))
+            base, head, later = commits
+            output = repo / "outputs"
+            for response in (base, head, later, "", "failed"):
+                output.write_text("")
+                subprocess.run(
+                    ["bash", "-ec", stub + lookup],
+                    cwd=repo,
+                    check=True,
+                    env={
+                        **os.environ,
+                        "GITHUB_SHA": head,
+                        "FIXTURE_BASE": response,
+                        "GITHUB_REPOSITORY": "fixture/repo",
+                        "GITHUB_OUTPUT": str(output),
+                    },
+                )
+                self.assertEqual(
+                    output.read_text(), f"sha={base}\n" if response == base else ""
+                )
 
     def test_web_legs_cover_every_step_and_balance_build_work(self) -> None:
         workflow = (SCRIPTS.parents[2] / ".github/workflows/ci.yml").read_text()

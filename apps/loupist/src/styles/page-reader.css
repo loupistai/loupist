@@ -46,7 +46,6 @@ button.page-chip:hover { border-color: var(--gg-color-border-strong); color: var
 .page-contested[data-chip="superseded"] { color: var(--gg-color-text-secondary); }
 .page-contested:disabled { cursor: default; }
 .page-contested svg { width: 12px; height: 12px; }
-.page-section[data-contested] { box-shadow: -2px 0 0 var(--gg-color-map-edge-disputed); padding-left: var(--gg-space-3); }
 .page-uncertainty { margin: var(--gg-space-1) 0 0; color: var(--gg-color-text-secondary); font-size: var(--gg-text-meta); font-style: italic; }
 .page-principle-statement { margin: 0; font-size: var(--gg-text-reading); }
 .page-forgot { display: flex; align-items: center; gap: var(--gg-space-2); margin: 0; padding: var(--gg-space-2) var(--gg-space-3); border-radius: var(--gg-radius-sm); background: var(--gg-color-bg-hover); color: var(--gg-color-text-secondary); font-size: var(--gg-text-control); }

@@ -8,6 +8,22 @@ vi.mock("@tauri-apps/api/event", () => ({ listen: vi.fn(() => Promise.resolve(()
 
 beforeEach(() => vi.mocked(invoke).mockReset());
 
+it("sends only the correction intent in the native request envelope", async () => {
+  const bridge = createLoupistBridge();
+  vi.mocked(invoke).mockResolvedValue(null);
+  for (const action of ["dispute", "keep_current", "clear"] as const) {
+    const request = { loupistId: "owner", claimId: "claim", action };
+    await bridge.knowledgeWorldClaimCorrect(request);
+    expect(invoke).toHaveBeenLastCalledWith("knowledge_world_claim_correct", { request });
+  }
+  for (const action of ["add_alias", "remove_alias", "merge", "split", "keep_apart", "clear_keep_apart"] as const) {
+    const target = action === "add_alias" || action === "remove_alias" ? { alias: "별칭" } : { otherNodeId: "other" };
+    const request = { loupistId: "owner", nodeId: "survivor", action, ...target };
+    await bridge.knowledgeWorldEntityCorrect(request);
+    expect(invoke).toHaveBeenLastCalledWith("knowledge_world_entity_correct", { request });
+  }
+});
+
 it("passes typed intent to native commands in the request envelope", async () => {
   const bridge = createLoupistBridge();
   vi.mocked(invoke).mockResolvedValue(undefined);
@@ -15,6 +31,14 @@ it("passes typed intent to native commands in the request envelope", async () =>
   expect(invoke).toHaveBeenLastCalledWith("knowledge_source_selection_resolve", { request: { source: { loupistId: "a", recordId: "r", revisionId: "v", spanId: "s", purpose: "renderer_inspection" }, selection: { startUtf16: 2, endUtf16: 8, text: "phrase" } } });
   await bridge.knowledgeMap({ loupistId: "loupist-quality", maxNodes: 120 });
   expect(invoke).toHaveBeenLastCalledWith("knowledge_map", { request: { loupistId: "loupist-quality", maxNodes: 120 } });
+  const save = { loupist_id: "owner", thread_id: "thread", message_id: "reply" };
+  await bridge.chatSaveRetry(save);
+  expect(invoke).toHaveBeenLastCalledWith("chat_save_retry", { request: save });
+  await bridge.chatSaveDiscard(save);
+  expect(invoke).toHaveBeenLastCalledWith("chat_save_discard", { request: save });
+  const reread = { loupistId: "loupist-quality", restoredRevisionId: "rev-restored", recordIds: ["rec-source"], maxLlmCalls: 32 };
+  await bridge.knowledgeWorldRereadSources(reread);
+  expect(invoke).toHaveBeenLastCalledWith("knowledge_world_reread_sources", { request: reread });
   await bridge.workspaceUiWrite({ version: 1, panels: {} } as never);
   expect(invoke).toHaveBeenLastCalledWith("workspace_ui_write", { request: { state: { version: 1, panels: {} } } });
   await bridge.loupistSelect("loupist-quality");
@@ -79,6 +103,13 @@ it("passes Track daily as a typed scheduled preset", async () => {
   const request = { loupistId: "a", preset: "asset-daily", subjects: [{ asset: "ast_123" }] } as const;
   await bridge.scheduledTaskFromPreset({ ...request, subjects: [...request.subjects] });
   expect(invoke).toHaveBeenLastCalledWith("scheduled_task_from_preset", { request });
+});
+
+it("passes the morning summary preset without a renderer task definition", async () => {
+  const bridge = createLoupistBridge();
+  const request = { loupistId: "a", preset: "morning-summary" } as const;
+  await bridge.scheduledTaskFromPreset(request);
+  expect(invoke).toHaveBeenCalledExactlyOnceWith("scheduled_task_from_preset", { request });
 });
 
 it("sends confirmation on the explicit Run now request", async () => {
@@ -202,4 +233,49 @@ it("sends legacy export intent without paths and subscribes to host status", asy
   expect(unlisten).toHaveBeenCalledOnce();
   callback({ event: "legacy-holdings-changed", id: 1, payload: status });
   expect(handler).toHaveBeenCalledOnce();
+});
+
+it.each([
+  ["onBotInboxChanged", "bot-inbox-changed", { loupist_id: "a", item: { client_uuid: "11111111-1111-4111-8111-111111111111" } }],
+  ["onAttentionChanged", "attention-changed", { epoch: "current", revision: 12, items: [], unavailableScopes: [], resolved: [], tasks: [], handoffs: {} }],
+  ["onProviderStatus", "provider-status", { provider: "openai", status: { state: "needs_reconnect" } }],
+] as const)("%s retries attachment and signals ready only once Tauri listens", async (method, name, payload) => {
+  const { listen } = await import("@tauri-apps/api/event");
+  vi.mocked(invoke).mockResolvedValue(undefined);
+  vi.mocked(listen).mockClear();
+  const bridge = createLoupistBridge();
+  const handler = vi.fn();
+  const ready = vi.fn();
+  const unlisten = vi.fn();
+
+  vi.mocked(listen)
+    .mockRejectedValueOnce(new Error("listener bridge unavailable"))
+    .mockResolvedValueOnce(unlisten);
+
+  const stop = bridge[method](handler, ready);
+  // Flush the first rejected listen attempt: ready MUST NOT fire on failure.
+  await Promise.resolve();
+  await Promise.resolve();
+  expect(ready).not.toHaveBeenCalled();
+
+  // Retry succeeds and only then reports ready + delivers live events.
+  await vi.waitFor(() => expect(ready).toHaveBeenCalledTimes(1));
+  expect(vi.mocked(listen)).toHaveBeenCalledTimes(2);
+  const callback = vi.mocked(listen).mock.calls.at(-1)![1];
+  expect(listen).toHaveBeenLastCalledWith(name, expect.any(Function));
+  callback({ event: name, id: 2, payload });
+  expect(handler).toHaveBeenCalledWith(payload);
+
+  stop();
+  expect(unlisten).toHaveBeenCalledOnce();
+});
+
+it("sends the owner and displayed item identity to attention_item_dismiss", async () => {
+  const bridge = createLoupistBridge();
+  const request = { loupist_id: "owner", kind: "handoffQuestion", record_id: "bot-handoff-" + "a".repeat(32),
+    snapshot_epoch: "current", snapshot_revision: 7 } as const;
+  const snapshot = { epoch: "current", revision: 8, items: [], unavailableScopes: [], resolved: [], tasks: [], handoffs: {} };
+  vi.mocked(invoke).mockResolvedValueOnce(snapshot);
+  await expect(bridge.attentionItemDismiss(request)).resolves.toEqual(snapshot);
+  expect(invoke).toHaveBeenCalledExactlyOnceWith("attention_item_dismiss", { request });
 });

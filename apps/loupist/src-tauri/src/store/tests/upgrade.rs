@@ -1,5 +1,6 @@
 //! The upgrade ladder from the frozen baseline (store 4, Knowledge 6).
 use super::*;
+use crate::knowledge::world_store::ddl;
 use crate::knowledge::KNOWLEDGE_SCHEMA_VERSION;
 use crate::store::upgrade::{normalize_sql, BASELINE_FIXTURE};
 use crate::store::STORE_SCHEMA_VERSION;
@@ -67,6 +68,20 @@ fn data(connection: &Connection) -> BTreeMap<String, Vec<Vec<Value>>> {
     rows
 }
 
+/// These older profiles have one owner and no published non-World head.
+fn check_initial_read_membership(tables: &mut BTreeMap<String, Vec<Vec<Value>>>) {
+    let owners = tables.remove("knowledge_read_generations").unwrap();
+    assert_eq!(owners.len(), 1);
+    let [_, Value::Text(owner), Value::Integer(0), Value::Text(incarnation)] = owners[0].as_slice()
+    else {
+        panic!("unexpected initial read generation: {owners:?}");
+    };
+    assert_eq!(owner, "loupist-a");
+    assert!(!incarnation.is_empty());
+    assert_eq!(tables.remove("knowledge_revision_intervals"), Some(vec![]));
+    assert_eq!(tables.remove("knowledge_read_positions"), Some(vec![]));
+}
+
 /// Every row of every table, by rowid.
 fn rows(connection: &Connection) -> BTreeMap<String, Vec<Vec<Value>>> {
     let tables = {
@@ -104,7 +119,7 @@ fn rows(connection: &Connection) -> BTreeMap<String, Vec<Vec<Value>>> {
 }
 
 /// Every schema object with its whitespace-, case- and quote-normalized SQL.
-fn shape(connection: &Connection) -> BTreeMap<(String, String), Option<String>> {
+pub(super) fn shape(connection: &Connection) -> BTreeMap<(String, String), Option<String>> {
     let mut statement = connection
         .prepare("SELECT type, name, sql FROM sqlite_schema WHERE tbl_name NOT LIKE 'retired_%'")
         .unwrap();
@@ -172,6 +187,83 @@ fn unexpected_baseline() -> String {
 }
 
 #[test]
+fn asset_close_upgrade_preserves_unknown_v16_values_through_refresh_and_restart() {
+    let temporary = tempfile::tempdir().unwrap();
+    // The private trunk at ca9fe7eaa has store 14 / Knowledge 15.
+    for old_versions in [Some((14, 15)), Some((15, 16)), None] {
+        let directory = temporary
+            .path()
+            .join(format!("from-{}", old_versions.map_or(17, |(_, k)| k)));
+        std::fs::create_dir(&directory).unwrap();
+        let db_path = if let Some((store_version, version)) = old_versions {
+            let path = baseline_database(&directory, BASELINE_FIXTURE);
+            let mut old = Connection::open(&path).unwrap();
+            crate::store::upgrade::upgrade_ladders_for_test(&mut old, store_version, version);
+            assert_eq!(versions(&old), (store_version, version));
+            old.execute(
+                "INSERT INTO knowledge_asset_price_points VALUES ('owner','mu','2026-11-27',698)",
+                [],
+            )
+            .unwrap();
+            path
+        } else {
+            directory.join("catalog.sqlite3")
+        };
+        let store = SqliteStore::open(&db_path).unwrap();
+        let db = store.lock().unwrap();
+        assert_eq!(versions(&db).1, KNOWLEDGE_SCHEMA_VERSION);
+        assert!(db
+            .prepare("SELECT * FROM knowledge_read_positions LIMIT 0")
+            .is_ok());
+        if old_versions.is_some() {
+            let prior: (f64, Option<f64>) = db.query_row("SELECT value,close_value FROM knowledge_asset_price_points WHERE asset_id='mu'", [], |r| Ok((r.get(0)?, r.get(1)?))).unwrap();
+            assert_eq!(prior, (698.0, None));
+        }
+        let recipe = serde_json::json!({"state":"ready", "current":{"tool":"quote","server":null,"arguments":{},
+            "fields":{"value":"/last","date":"/date","currency":null,"rows":null},"rolling":null},"history":null});
+        db.execute(
+            "INSERT INTO knowledge_saved_price_reads VALUES ('owner','mu',?1,NULL,'read-1')",
+            [recipe.to_string()],
+        )
+        .unwrap();
+        drop(db);
+        {
+            use crate::knowledge::assets::saved_read;
+            let mut db = store.lock().unwrap();
+            let tx = db.transaction().unwrap();
+            let saved = saved_read::load(&tx, "owner", "mu").unwrap().unwrap();
+            let daily = serde_json::json!({"date":"2026-11-27","close":700,"last":699});
+            for selector in ["/close", "/last", "/last"] {
+                let fields = crate::commands::assets::wire::PriceFields {
+                    value: selector.into(),
+                    date: "/date".into(),
+                    rows: None,
+                    currency: None,
+                };
+                let observations = saved_read::history(&daily, &fields, Some("NASDAQ")).unwrap();
+                saved_read::settle_history(
+                    &tx,
+                    "owner",
+                    "mu",
+                    &saved,
+                    &observations,
+                    Some("NASDAQ"),
+                )
+                .unwrap();
+            }
+            tx.commit().unwrap();
+        }
+        drop(store);
+        let store = SqliteStore::open(&db_path).unwrap();
+        let mut db = store.lock().unwrap();
+        let tx = db.transaction().unwrap();
+        let points = crate::knowledge::assets::saved_read::points(&tx, "owner", "mu").unwrap();
+        assert_eq!(points.len(), 1);
+        assert_eq!((points[0].value, points[0].close), (699.0, Some(700.0)));
+    }
+}
+
+#[test]
 fn a_baseline_database_upgrades_to_the_fresh_schema_with_its_data_intact() {
     let temporary = tempfile::tempdir().unwrap();
     let directory = temporary.path().join("app-data");
@@ -200,7 +292,11 @@ fn a_baseline_database_upgrades_to_the_fresh_schema_with_its_data_intact() {
         )
     );
     let mut actual = data(&upgraded);
-    for table in crate::knowledge::world_tables::TABLES {
+    check_initial_read_membership(&mut actual);
+    for table in crate::knowledge::world_tables::TABLES
+        .into_iter()
+        .chain(ddl::TABLES.iter().copied())
+    {
         assert_eq!(actual.remove(table), Some(Vec::new()), "{table}");
     }
     for name in actual.keys() {
@@ -1302,7 +1398,11 @@ fn assert_knowledge_twelve(
     assert_eq!(versions(&upgraded).1, KNOWLEDGE_SCHEMA_VERSION);
     assert_eq!(versions(&upgraded).0, STORE_SCHEMA_VERSION);
     let mut after = rows(&upgraded);
-    for table in crate::knowledge::world_tables::TABLES {
+    check_initial_read_membership(&mut after);
+    for table in crate::knowledge::world_tables::TABLES
+        .into_iter()
+        .chain(ddl::TABLES.iter().copied())
+    {
         after.remove(table).expect("World table");
     }
     let episode_rows = after

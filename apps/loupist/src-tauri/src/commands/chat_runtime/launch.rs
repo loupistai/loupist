@@ -5,6 +5,8 @@ use super::setup::{AdmittedChatTurn, TurnEnvelopeInputs};
 use super::*;
 use crate::{broker::ToolBrokerHandle, chat::activity::ActivityRecorder, domain::LoupistProfile};
 
+const PENDING_ATTENTION_HINT: &str = "Items are waiting in Needs you. When the user approves, changes, answers, cancels or replaces one (such as \"turn it on\", \"change it to 8am and turn it on\", \"cancel that\" or \"just check it once now\"), call attention_list first.";
+
 /// A card a tool call shows while it waits for the user.
 pub(super) enum CardUpdate {
     Approval(crate::chat::approvals::ChatApproval),
@@ -97,6 +99,8 @@ pub(super) async fn launch_chat_turn(
     // Bound in setup's creation order: an early exit drops the turn resources
     // first and the sink last, as when setup and launch were one function.
     let AdmittedChatTurn {
+        memo_on_early_exit,
+        from_bot_inbox,
         #[cfg(feature = "eval-harness")]
         pi_agent_data_dir,
         request,
@@ -111,6 +115,7 @@ pub(super) async fn launch_chat_turn(
         chat_controls,
         mut cancel,
         progress_started_at_ms,
+        reset_witness,
         prompt,
         prepared_attachments,
         pi_artifacts,
@@ -163,6 +168,7 @@ pub(super) async fn launch_chat_turn(
     agent_harness::interface::resolve_language(&mut envelope.appearance.language);
     let capture = {
         let mut capture = ToolCapture::for_chat(assistant_message_id.clone());
+        capture.reset_witness = Some(reset_witness);
         let budget = crate::runs::budget::for_chat(&profile.id, &chat.id);
         let learning = budget.as_ref().and_then(|budget| budget.learning());
         // A store miss leaves the bounds unset so this run still starts.
@@ -170,6 +176,9 @@ pub(super) async fn launch_chat_turn(
         capture.unattended_run_id = (!surface.interactive()).then(|| run_id.clone());
         capture.surface = Some(surface.clone());
         capture.host_handoff = host_handoff;
+        if !prepared_attachments.is_empty() || !current_pi_images.is_empty() {
+            capture.turn_taint.mark_approval_tainted();
+        }
         capture.interface_locale = surface.interactive().then(|| {
             agent_harness::interface::InterfaceLocale::from_language(&envelope.appearance.language)
         });
@@ -203,8 +212,7 @@ pub(super) async fn launch_chat_turn(
             capture.eval_native_read = on_event.eval_native_read.clone();
         }
         // Sites the user names stay readable after third-party text arrives.
-        // A host briefing prompt includes observation text, not a user message;
-        // its embedded URLs must not be admitted as sites the user typed.
+        // URLs in untrusted context do not confer the same authority.
         if !untrusted_context
             && chat
                 .messages
@@ -228,18 +236,25 @@ pub(super) async fn launch_chat_turn(
             .map(|memory| memory.reviewed.clone())
             .unwrap_or_default();
         capture.bot_memory_basis = surface.is_bot().then(|| chat.bot_memory.clone());
-        let research_model = surface.is_bot().then(|| pi_execution.model_lock());
-        capture.research_composer_selection = research_model.as_ref().and_then(|model| {
-            crate::commands::workspace_ui::composer_model::for_bot_request(
+        if surface.is_bot() {
+            let model = pi_execution.model_lock();
+            match crate::commands::workspace_ui::composer_model::for_bot_request(
                 state,
                 &profile.id,
                 &request.model_profile_id,
-                model,
-            )
-        });
+                &model,
+            ) {
+                Ok(selection) => capture
+                    .research_handoffs
+                    .get_mut()
+                    .bind_model(model, selection),
+                Err(error) => {
+                    eprintln!("Could not verify the Bot composer selection for research ({error})")
+                }
+            }
+        }
         capture.schedule_context =
             Some(crate::commands::tool_executor::schedules::ScheduleContext {
-                research_model,
                 model_profile_id: request.model_profile_id.clone(),
                 thinking_level: request.thinking_level.clone(),
                 run_options: request.run_options.clone(),
@@ -448,7 +463,7 @@ pub(super) async fn launch_chat_turn(
         resumed,
     );
     let turn_envelope = agent_harness::render_turn_context(&turn_envelope);
-    let pi_prompt = match pi_chat_turn_prompt(
+    let pi_prompt = match crate::commands::attachments::pi_chat_turn_prompt_with_material(
         &current_prompt,
         &turn_envelope,
         is_handoff,
@@ -461,7 +476,10 @@ pub(super) async fn launch_chat_turn(
             historical_images: &mut historical_images,
         }),
     ) {
-        Ok(prompt) => prompt,
+        Ok((prompt, material)) => {
+            material.admit(&capture);
+            prompt
+        }
         Err(error) => {
             on_event.set_failure_kind(classify_turn_failure(
                 &CommandError::internal(error.to_string()),
@@ -547,16 +565,17 @@ pub(super) async fn launch_chat_turn(
     // entire transcript or base64 image strings on every turn.
     let mut history = std::mem::take(&mut chat.messages);
     history.pop();
-    let gone_retry = Box::new(super::model_gone::GoneRetrySeed {
-        pi_config,
-        turn_envelope: full_turn_envelope,
-        is_handoff,
-        current_prompt,
-        chat_id: chat.id.clone(),
-        history,
-        chat_attachments,
-        current_image_bytes,
-        current_pi_images: pi_images.split_off(historical_image_count),
+    let gone_retry = (!from_bot_inbox && !host_handoff).then(|| {
+        Box::new(super::model_gone::GoneRetrySeed {
+            pi_config,
+            turn_envelope: full_turn_envelope,
+            current_prompt,
+            chat_id: chat.id.clone(),
+            history,
+            chat_attachments,
+            current_image_bytes,
+            current_pi_images: pi_images.split_off(historical_image_count),
+        })
     });
     let task_connector_authority_sha256 = connector_authority.sha256;
     let task_connector_authority_cacheable = connector_authority.cacheable;
@@ -571,6 +590,7 @@ pub(super) async fn launch_chat_turn(
             },
         )
     });
+    memo_on_early_exit.launched();
     Ok(ControlFlow::Continue(LaunchedChatTurn {
         progress_started_at_ms,
         provider_wait_started_at,
@@ -613,37 +633,16 @@ pub(super) async fn launch_chat_turn(
         fallback_title,
         continue_plan_path,
         pins: task_pins,
-        gone_retry: Some(gone_retry),
+        gone_retry,
         carried_progress: None,
     }))
-}
-
-/// Preference entries from the home Thread for a research session. A missing
-/// home Thread delivers none. Entries a pending home save will forget are left
-/// out, as they are for an unattended run.
-fn standing_preferences_for_research(
-    state: &AppState,
-    profile_id: &str,
-    cutoff: Option<crate::commands::knowledge::as_of::Cutoff>,
-) -> Result<Option<crate::chat::bot_memory::StandingPreferences>, CommandError> {
-    let home_id = crate::chat::home::home_thread_id(profile_id);
-    let Some(home) = state.store.get_chat(&home_id).map_err(map_store)? else {
-        return Ok(None);
-    };
-    if home.loupist_id != profile_id {
-        return Ok(None);
-    }
-    let (_, leaving) = super::saves::pending_bot_memory(state, profile_id, &home.id)?;
-    Ok(crate::chat::bot_memory::standing_preferences(
-        true, true, &home, cutoff, &leaving,
-    ))
 }
 
 /// Renders the per-turn context envelope sent with the prompt: live time, the
 /// Memory index and charter, selected references, working notes, the Journal,
 /// the selected artifact, principles and the Loupist's voice. The charter
 /// delivery and principle context are admitted into `capture` here, before
-/// Pi starts. Only the Journal read can fail.
+/// Pi starts.
 pub(super) async fn build_turn_envelope(
     inputs: TurnEnvelopeInputs,
     state: &AppState,
@@ -784,18 +783,6 @@ pub(super) async fn build_turn_envelope(
         }
         None => turn_envelope,
     };
-    // Setup fills this for an unattended run. A research session is interactive,
-    // so setup leaves it empty; the same block is loaded here. The Bot keeps
-    // `bot_memory` and does not also receive this one.
-    let standing_preferences = match standing_preferences {
-        Some(standing) => Some(standing),
-        None if crate::chat::bot_memory::receives_standing_preferences(surface, use_memory)
-            && surface.interactive() =>
-        {
-            standing_preferences_for_research(state, &profile.id, capture.cutoff())?
-        }
-        None => None,
-    };
     let turn_envelope = match standing_preferences {
         Some(standing) => {
             standing.protect(&capture.turn_taint);
@@ -814,27 +801,9 @@ pub(super) async fn build_turn_envelope(
             .map(|memory| memory.relevant.as_slice())
             .unwrap_or_default(),
     );
-    let turn_envelope = if use_memory {
-        let cutoff = capture.cutoff();
-        let extension = state
-            .store
-            .lock_loupist(&profile.id)
-            .ok()
-            .and_then(|connection| {
-                crate::knowledge::visible_extension(&connection, &profile.id, &|at| {
-                    cutoff.is_none_or(|cutoff| cutoff.recorded(at))
-                })
-                .ok()
-            });
-        match extension {
-            Some(extension) => agent_harness::attach_world_kinds(
-                &turn_envelope,
-                &crate::knowledge::world_kinds_block(&extension),
-            ),
-            None => turn_envelope,
-        }
-    } else {
-        turn_envelope
+    let turn_envelope = match &host_memory {
+        Some(memory) => agent_harness::attach_world_kinds(&turn_envelope, &memory.world_kinds),
+        None => turn_envelope,
     };
     let turn_envelope = crate::commands::knowledge::attach_selected_references(
         &turn_envelope,
@@ -844,14 +813,13 @@ pub(super) async fn build_turn_envelope(
         &turn_envelope,
         working_context.as_ref(),
     );
-    let (turn_envelope, journal_left_out) =
-        crate::commands::knowledge::working_notes::attach_journal_context_as_of(
-            state,
-            &profile.id,
+    let turn_envelope = match &host_memory {
+        Some(memory) => crate::commands::knowledge::working_notes::attach_journal_fields(
             &turn_envelope,
-            capture.cutoff(),
-        )?;
-    capture.note_left_out(journal_left_out);
+            &memory.journal_context,
+        )?,
+        None => turn_envelope,
+    };
     let turn_envelope = crate::commands::artifact_context::attach_selected_artifact(
         &turn_envelope,
         selected_artifact,
@@ -892,6 +860,25 @@ pub(super) async fn build_turn_envelope(
         profile.tone,
         followed.as_ref(),
     );
+    if let Some(memory) = host_memory {
+        crate::commands::knowledge::with_loupist_knowledge(state, &profile.id, |tx, _| {
+            memory.pin.validate(tx, &profile.id, memory.pin.cutoff)
+        })?;
+    }
+    if turn_envelope.contains("<<shared id=") {
+        capture.turn_taint.mark_approval_tainted();
+    }
+    if surface.is_bot() {
+        let count = crate::commands::attention::bot_pending_count(state, &profile.id)?;
+        if count > 0 {
+            let mut fields: Value = serde_json::from_str(&turn_envelope).map_err(map_internal)?;
+            fields[agent_harness::PENDING_ATTENTION_BLOCK] = serde_json::json!({
+                "count": count,
+                "hint": PENDING_ATTENTION_HINT,
+            });
+            return Ok(fields.to_string());
+        }
+    }
     Ok(turn_envelope)
 }
 
@@ -951,6 +938,58 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn attention_contract_cold_envelope_counts_only_this_bots_open_items() {
+        use crate::chat::{cards, surface::ChatSurface};
+        let temporary = tempfile::tempdir().unwrap();
+        let state = AppState::for_test(temporary.path().join("app"));
+        let owner = profile("owner", &temporary.path().join("owner"), 1);
+        let other = profile("other", &temporary.path().join("other"), 1);
+        let question = "Scheduled question text, private to this card";
+        for p in [&owner, &other] {
+            seed_profile(&state.store, p);
+            let ask = cards::prepare_ask(cards::AskInput {
+                question: question.into(),
+                options: vec!["First".into(), "Second".into()],
+                recommended: 0,
+            })
+            .unwrap();
+            cards::place(&state, &p.id, vec![], Some(ask)).unwrap();
+        }
+        let envelope = async |surface: ChatSurface| {
+            let body = build_turn_envelope(
+                inputs(),
+                &state,
+                &owner,
+                false,
+                &surface,
+                &ToolCapture::default(),
+            )
+            .await
+            .unwrap();
+            serde_json::from_str::<Value>(&body).unwrap()
+        };
+        assert!(envelope(ChatSurface::Session)
+            .await
+            .get("pending_attention")
+            .is_none());
+        let bot = envelope(ChatSurface::Bot).await;
+        assert_eq!(
+            bot["pending_attention"],
+            serde_json::json!({
+                "count": 1,
+                "hint": "Items are waiting in Needs you. When the user approves, changes, answers, cancels or replaces one (such as \"turn it on\", \"change it to 8am and turn it on\", \"cancel that\" or \"just check it once now\"), call attention_list first."
+            })
+        );
+        assert!(!bot.to_string().contains(question));
+        let ask = cards::waiting(&state, &owner.id).unwrap().pop().unwrap();
+        cards::answer(&state, &owner.id, &ask.id, 1).unwrap();
+        assert!(envelope(ChatSurface::Bot)
+            .await
+            .get("pending_attention")
+            .is_none());
+    }
+
+    #[tokio::test]
     async fn a_research_turn_receives_standing_preferences_until_forget_and_keeps_them_out_of_urls()
     {
         let temporary = tempfile::tempdir().unwrap();
@@ -984,8 +1023,18 @@ mod tests {
         state.store.replace_chat(&expected, &home).unwrap();
 
         let capture = ToolCapture::default();
+        let mut admitted = inputs();
+        admitted.standing_preferences = super::super::setup::standing_preferences_for_turn(
+            &state,
+            &loupist.id,
+            &home,
+            &ChatSurface::Session,
+            true,
+            None,
+        )
+        .unwrap();
         let envelope = build_turn_envelope(
-            inputs(),
+            admitted,
             &state,
             &loupist,
             true,
@@ -1036,8 +1085,19 @@ mod tests {
             },
         )
         .unwrap();
+        let mut fresh = inputs();
+        let home = state.store.get_chat(&home.id).unwrap().unwrap();
+        fresh.standing_preferences = super::super::setup::standing_preferences_for_turn(
+            &state,
+            &loupist.id,
+            &home,
+            &ChatSurface::Session,
+            true,
+            None,
+        )
+        .unwrap();
         let again = build_turn_envelope(
-            inputs(),
+            fresh,
             &state,
             &loupist,
             true,

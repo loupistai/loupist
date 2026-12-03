@@ -10,6 +10,7 @@ import { Button } from "../ui/button";
 import { Input } from "../ui/input";
 import { SegmentedControl, SegmentedControlItem } from "../ui/segmented-control";
 import { PrincipleForm } from "../map/PrincipleForm";
+import { StandingEntries } from "../chat/StandingEntries";
 import type { PackImportView, PackSuggestionGroup } from "../../contracts/sharing";
 import { sharingReleaseVisible } from "../../sharing/releaseVisibility";
 import { ShareSheet } from "../sharing/ShareSheet";
@@ -181,7 +182,7 @@ export function MemoryPage({ bridge, loupist, threads, initialItem, onOpenChat, 
   useEffect(() => bridge.onLearningReviewFinished(event => { if (event.loupistId === loupistId) setRefresh(value => value + 1); }), [bridge, loupistId]);
 
   const everything = useMemo<LensItem[]>(() => !data ? [] : [
-    ...data.principles.map(principle => ({ kind: "principle" as const, id: principle.recordId, revisionId: principle.revisionId, title: principle.statement, summary: principle.why ?? "",
+    ...data.principles.map(principle => ({ kind: "principle" as const, id: principle.recordId, revisionId: principle.revisionId, title: principle.title ?? principle.statement, summary: principle.why ?? "",
       updatedAtMs: principle.updatedAtMs, paused: data.paused.has(principle.recordId), archived: principle.archived, principle })),
     ...data.catalog.lenses.filter(lens => lens.lensKind && lens.lensKind !== "principle").map(lens => ({
       kind: lens.lensKind as LensKind, id: lens.recordId, revisionId: lens.revisionId, title: lens.title, summary: lens.summary ?? "", updatedAtMs: lens.updatedAtMs,
@@ -215,7 +216,9 @@ export function MemoryPage({ bridge, loupist, threads, initialItem, onOpenChat, 
     return () => { live = false; clearTimeout(timer); };
   // eslint-disable-next-line react-hooks/exhaustive-deps -- `terms` follows `query`.
   }, [bridge, loupistId, query]);
-  const shown = items.filter(item => !terms || (item.kind === "principle" ? `${item.title} ${item.summary}`.toLowerCase().includes(terms) : hits?.has(item.id)));
+  const shown = items.filter(item => !terms || (item.principle
+    ? `${item.title} ${item.principle.statement} ${item.summary}`.toLowerCase().includes(terms)
+    : hits?.has(item.id)));
   const selected = shown.find(item => item.id === selectedId);
   const groups = shownGroups(shown, { order, searching: Boolean(terms), expanded, selectedId: selected?.id });
   // Rows on screen read their page; a principle arrives whole in the list.
@@ -299,8 +302,15 @@ export function MemoryPage({ bridge, loupist, threads, initialItem, onOpenChat, 
           adder={group => group.add !== "principle" ? null : addingPrinciple ? <PrincipleForm bridge={bridge} loupistId={loupistId} onCancel={() => setAddingPrinciple(false)}
             onSaved={saved => { setAddingPrinciple(false); open(saved.recordId); changed(); }} />
             : <Button variant="outline" size="sm" data-add-principle onClick={() => setAddingPrinciple(true)}>{t("memoryPage.principles.add")}</Button>}
-          after={showSharing ? <SharedPacks ref={sharedRef} bridge={bridge} loupistId={loupistId} imports={data.imports} indexConfigured={data.indexConfigured}
-            onChanged={imports => { setData(current => current && { ...current, imports }); changed(); }} /> : null} />
+          after={<>
+            {!terms ? <section className="memory-page-group lens-standing-preferences" data-lens-group="standing-preferences" aria-label={t("memoryPage.standing.title")}>
+              <div className="lens-group-head"><h2 className="memory-group-label">{t("memoryPage.standing.title")}</h2></div>
+              <p className="lens-group-explain">{t("memoryPage.standing.explain", { name: loupist.name })}</p>
+              <StandingEntries key={loupistId} bridge={bridge} loupistId={loupistId} onlyPreferences empty={t("memoryPage.standing.empty")} />
+            </section> : null}
+            {showSharing ? <SharedPacks ref={sharedRef} bridge={bridge} loupistId={loupistId} imports={data.imports} indexConfigured={data.indexConfigured}
+              onChanged={imports => { setData(current => current && { ...current, imports }); changed(); }} /> : null}
+          </>} />
         {terms && !selected && selectedId ? <div className="memory-reader" data-testid="memory-reader">
           <p className="memory-empty">{t("memoryPage.filteredReader")}</p>
         </div> : <LensReader item={selected} takeFocus={chosen} bridge={bridge} loupistId={loupistId} usage={data.usage} threads={threads} onOpenChat={onOpenChat} onChanged={changed} onRemoved={noteRemoval} onClose={() => setCompactReader(false)} backLabel={t("memoryPage.tabs.pages")} catalog={data.catalog} onOpenKnowledge={openKnowledge} onOpenPage={open} onAsk={onAsk}

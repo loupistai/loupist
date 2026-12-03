@@ -11,8 +11,8 @@ Loupist is licensed under AGPL-3.0-only. See [Licensing](LICENSING.md) for app c
 - Prefer deleting obsolete pre-1.0 paths over compatibility shims.
 - Prove behavior with tests. Avoid wording and implementation locks; reserve source scans for release pins and security invariants.
 - Update docs when the product story changes.
-- Run `scripts/verify.sh --affected` before requesting review. It checks the
-  scopes your changes select, with the same path classifier as PR CI.
+- On macOS, run `scripts/verify.sh --affected` before requesting review. The same
+  command is available for local Linux diagnostics. Record the checks and host you used.
 - Never include credentials, databases, user memory, staged executables, or generated build output.
 
 ## Branches and pull requests
@@ -27,8 +27,8 @@ commit messages, pull requests, review comments and code comments in English.
 
 Merging requires the `Source and product contracts` check to pass and review
 conversations to be resolved. The branch does not need to be current with `main`.
-Pull requests run Linux checks only; macOS native and package checks run after
-merge ([CI](docs/ci-cd.md#ci)). `gh pr merge --auto --squash` lands a PR when the
+Pull requests run affected web and Python checks on Ubuntu and Rust, native UI
+and unsigned packaging checks on macOS ([CI](docs/ci-cd.md#ci)). `gh pr merge --auto --squash` lands a PR when the
 check passes. Squash merge preserves a linear history; GitHub deletes the merged
 branch. Direct pushes, force pushes and branch deletion are blocked on `main`,
 including for administrators. While the project has one maintainer, another

@@ -158,3 +158,30 @@ it("names a moved read after the relationships and opens the asset page at its h
   await userEvent.setup().click(within(receipt).getByRole("button", { name: "Hanul Precision: Weakening" }));
   expect(onOpenThesis).toHaveBeenCalledWith(move);
 });
+
+it("keeps each host outcome in order, including equal titles with different outcomes, in English and Korean", async () => {
+  const message: import("../../types").ChatMessage = { id: "answer", role: "assistant", created_at: "", content: "Answer.",
+    itemOutcomes: (["applied", "already_known", "moved", "dependent", "refused", "overwritten_since"] as const)
+      .map((outcome, ordinal) => ({ itemRef: `ref-${ordinal}`, ordinal, title: "Quarterly review",
+        kind: ordinal === 3 ? "lens_application" : "source", outcome, target: "private-target", revision: "internal-revision" })),
+  };
+  render(<ChatReceipt receipt={chatReceipt(message)} showNothingNew listId="saved" listExpanded={false} usedListId="used"
+    onToggleUsed={vi.fn()} onSaved={vi.fn()} message={message} {...panels} />);
+  try {
+    const rows = screen.getAllByRole("listitem");
+    expect(rows.map(row => row.textContent)).toEqual([
+      "Source · Quarterly review · Saved", "Source · Quarterly review · Already saved",
+      "Source · Quarterly review · Not kept · Changed since this reply",
+      "Lens application · Quarterly review · Not kept · A required item was not saved",
+      "Source · Quarterly review · Not kept · Save declined", "Source · Quarterly review · Changed after saving",
+    ]);
+    expect(screen.queryByText("Nothing new saved")).toBeNull();
+    await act(async () => { await i18n.changeLanguage("ko"); });
+    expect(rows[1]).toHaveTextContent("이미 저장됨");
+    expect(rows[2]).toHaveTextContent("답변 이후 변경됨");
+    expect(rows[3]).toHaveTextContent("렌즈 적용");
+    expect(rows[5]).toHaveTextContent("저장한 뒤 변경됨");
+  } finally {
+    await act(async () => { await i18n.changeLanguage("en"); });
+  }
+});

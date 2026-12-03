@@ -34,8 +34,7 @@ When Bot also passes `slots` to `learning_program_save`, the preset must be a
 bundled learning preset: the host fills its brief and subject through the same
 fill as `scheduled_task_from_preset`, and Bot gives no `prompt`. Bot's title,
 schedule, depth, scope, keeps, report and delivery stand. The same zone
-fallback answers `schedule_list.local_timezone` and the digest's next-briefing
-estimate.
+fallback answers `schedule_list.local_timezone` and sets the daily digest time.
 
 ## Budget and delivery
 
@@ -54,8 +53,7 @@ data reads and allows the approved saves. The host stops the run after eight
 more requests, five minutes at the hard level, or 30 minutes overall. A run
 stopped for its budget discards staged Memory changes.
 
-A program can report to Bot, to the next briefing, or only in Schedule.
-Briefing delivery falls back to Bot when the briefing is off at admission.
+A program can report to Bot or only in Schedule. The host delivers results from programs with the saved legacy `briefing` setting to Bot.
 The first run and programs set to report every time require an answer.
 Every program run stays in Schedule with its outcome and recorded usage.
 
@@ -105,9 +103,10 @@ The owner-scoped resolution links the research receipt to the Bot post or
 the resulting proposal. Proposal creation commits the link with the task
 before the catalog queue row is cleaned up. The host reads the current
 proposal, active, paused and terminal state on the receipt. An older handoff
-with neither a queue row nor a resolution reads as unknown. The
-`scheduled_handoff_resolutions` command refreshes live receipts after the
-owner's `inbox-changed` event and when pending receipts pass `expires_at_ms`.
+with neither a queue row nor a resolution reads as unknown. The host includes
+each owner's handoff resolutions in its revisioned attention snapshot. The
+research receipt, Bot post and Needs you worklist observe the same commit
+when a pending handoff settles or expires.
 Pending receipts route directly to the Loupist's Bot thread at `post_id` rather
 than Schedule; `proposed`, `active`, `paused`, and `completed` resolutions route
 to `task_id` (and `declined` routes to `task_id` only while that task remains in

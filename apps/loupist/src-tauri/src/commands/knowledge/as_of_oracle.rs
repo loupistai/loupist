@@ -35,6 +35,7 @@ use serde_json::{json, Value};
 
 use crate::app::AppState;
 use crate::broker::{ToolExecutor, ToolMethod, ToolPolicy};
+use crate::commands::knowledge::world_corrections::ClaimCorrection;
 use crate::commands::tool_executor::{AckedPayload, AppToolExecutor, ToolCapture};
 use crate::knowledge::world_episodes::{
     EpisodeChanges, EpisodeModel, ReferenceBasis, WorldEpisode,
@@ -49,6 +50,7 @@ use crate::knowledge::{
     SourceClass, StatedEnd, TimePoint, TimePrecision, WorldTemporal, CONFLICTS_WITH_CLAIM,
     END_BASIS, LAPSED, REOPENED_AT, SUPERSEDED_BY_CLAIM, SUPERSEDED_BY_SPAN,
 };
+use crate::knowledge::{kept_current, USER_DISPUTE, USER_KEEP_CURRENT};
 
 pub(in crate::commands) const LOUPIST: &str = "loupist-a";
 const SESSION: &str = "chat-oracle";
@@ -99,19 +101,38 @@ impl Rng {
     }
 }
 
+/// Default seed count per property: 200 in CI or when `LOUPIST_FULL_ORACLES=1`
+/// (the batch gate), and `fast_default` in local `cargo test` runs so routine
+/// branch checks stay fast while keeping deterministic named/regression cases.
+/// `LOUPIST_ORACLE_SEEDS` always overrides both.
+pub(crate) fn oracle_seed_count(fast_default: u64) -> u64 {
+    if let Some(count) = std::env::var("LOUPIST_ORACLE_SEEDS")
+        .ok()
+        .and_then(|value| value.parse().ok())
+    {
+        return count;
+    }
+    let full = std::env::var("LOUPIST_FULL_ORACLES")
+        .is_ok_and(|v| v == "1" || v.eq_ignore_ascii_case("true"))
+        || std::env::var("CI").is_ok_and(|v| v == "1" || v.eq_ignore_ascii_case("true"));
+    if full {
+        200
+    } else {
+        fast_default
+    }
+}
+
 /// The seeds a property runs: `LOUPIST_ORACLE_SEED` alone, or the first
-/// `LOUPIST_ORACLE_SEEDS` (default 200) of the property's own sequence.
-pub(in crate::commands) fn seeds(property: &str) -> Vec<u64> {
+/// `LOUPIST_ORACLE_SEEDS` (200 in CI / `LOUPIST_FULL_ORACLES=1`, `fast_default`
+/// locally) of the property's own sequence.
+pub(in crate::commands) fn seeds_with_default(property: &str, fast_default: u64) -> Vec<u64> {
     if let Some(seed) = std::env::var("LOUPIST_ORACLE_SEED")
         .ok()
         .and_then(|value| value.parse().ok())
     {
         return vec![seed];
     }
-    let count: u64 = std::env::var("LOUPIST_ORACLE_SEEDS")
-        .ok()
-        .and_then(|value| value.parse().ok())
-        .unwrap_or(200);
+    let count = oracle_seed_count(fast_default);
     let base = property
         .bytes()
         .fold(0xcbf2_9ce4_8422_2325u64, |hash, byte| {
@@ -121,43 +142,101 @@ pub(in crate::commands) fn seeds(property: &str) -> Vec<u64> {
     (0..count).map(|index| base * 10_000 + index).collect()
 }
 
+/// Bounds total active oracle worker threads across concurrent `libtest`
+/// threads so 6 parallel oracle tests do not spawn 48 SQLite threads on an
+/// 8-core Mac, while a single trailing test still scales up to all cores.
+static ACTIVE_ORACLE_WORKERS: std::sync::atomic::AtomicUsize =
+    std::sync::atomic::AtomicUsize::new(0);
+
+struct WorkerSlot;
+
+impl WorkerSlot {
+    fn acquire_unconditional() -> Self {
+        ACTIVE_ORACLE_WORKERS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        Self
+    }
+
+    fn try_acquire(limit: usize) -> Option<Self> {
+        ACTIVE_ORACLE_WORKERS
+            .fetch_update(
+                std::sync::atomic::Ordering::Relaxed,
+                std::sync::atomic::Ordering::Relaxed,
+                |active| (active < limit).then_some(active + 1),
+            )
+            .ok()
+            .map(|_| Self)
+    }
+}
+
+impl Drop for WorkerSlot {
+    fn drop(&mut self) {
+        ACTIVE_ORACLE_WORKERS.fetch_sub(1, std::sync::atomic::Ordering::Relaxed);
+    }
+}
+
 /// Runs `check` for every seed and fails once with each failing seed and its
 /// first difference, so a report can list them.
 pub(in crate::commands) fn for_each_seed(
     property: &str,
     check: impl Fn(u64) -> Result<(), String> + Sync,
 ) {
-    let seeds = seeds(property);
-    let workers = std::thread::available_parallelism()
+    for_each_seed_with_default(property, 24, check);
+}
+
+pub(in crate::commands) fn for_each_seed_with_default(
+    property: &str,
+    fast_default: u64,
+    check: impl Fn(u64) -> Result<(), String> + Sync,
+) {
+    let seeds = seeds_with_default(property, fast_default);
+    let max_workers = std::thread::available_parallelism()
         .map_or(4, |count| count.get())
         .clamp(1, 8);
     let next = std::sync::atomic::AtomicUsize::new(0);
     let found = std::sync::Mutex::new(Vec::new());
+    let run_one = |seed: u64| {
+        let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| check(seed)));
+        let failure = match outcome {
+            Ok(Ok(())) => None,
+            Ok(Err(message)) => Some(message),
+            Err(panic) => Some(format!(
+                "panicked: {}",
+                panic
+                    .downcast_ref::<String>()
+                    .cloned()
+                    .or_else(|| panic.downcast_ref::<&str>().map(|text| (*text).to_owned()))
+                    .unwrap_or_else(|| "panic".into())
+            )),
+        };
+        if let Some(message) = failure {
+            eprintln!("oracle mismatch {property} seed {seed}: {message}");
+            found.lock().unwrap().push((seed, message));
+        }
+    };
     std::thread::scope(|scope| {
-        for _ in 0..workers {
+        for _ in 1..max_workers {
             scope.spawn(|| loop {
+                if next.load(std::sync::atomic::Ordering::Relaxed) >= seeds.len() {
+                    break;
+                }
+                let Some(_slot) = WorkerSlot::try_acquire(max_workers) else {
+                    std::thread::sleep(std::time::Duration::from_millis(5));
+                    continue;
+                };
                 let index = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
                 let Some(seed) = seeds.get(index).copied() else {
                     break;
                 };
-                let outcome =
-                    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| check(seed)));
-                let failure = match outcome {
-                    Ok(Ok(())) => None,
-                    Ok(Err(message)) => Some(message),
-                    Err(panic) => Some(format!(
-                        "panicked: {}",
-                        panic
-                            .downcast_ref::<String>()
-                            .cloned()
-                            .or_else(|| panic.downcast_ref::<&str>().map(|text| (*text).to_owned()))
-                            .unwrap_or_else(|| "panic".into())
-                    )),
-                };
-                if let Some(message) = failure {
-                    found.lock().unwrap().push((seed, message));
-                }
+                run_one(seed);
             });
+        }
+        let _primary = WorkerSlot::acquire_unconditional();
+        loop {
+            let index = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            let Some(seed) = seeds.get(index).copied() else {
+                break;
+            };
+            run_one(seed);
         }
     });
     let mut failures = found.into_inner().unwrap();
@@ -247,6 +326,16 @@ pub(in crate::commands) struct LensSpec {
     pub spans: Vec<(String, usize)>,
 }
 
+/// The user's correction of a claim (master plan 9.5), made at `at_ms` through
+/// `knowledge_world_claim_correct`. A prefix World holds the ones made by its
+/// cutoff that the full World accepted.
+#[derive(Clone, Debug)]
+pub(in crate::commands) struct CorrectionSpec {
+    pub claim: usize,
+    pub action: ClaimCorrection,
+    pub at_ms: i64,
+}
+
 /// A later capture of a Source's record: a new title, URL and publication.
 #[derive(Clone, Debug)]
 pub(in crate::commands) struct Recapture {
@@ -269,6 +358,7 @@ pub(in crate::commands) struct Spec {
     /// A Source a Memory reset removed after ingestion.
     pub reset: Option<usize>,
     pub recaptures: Vec<Recapture>,
+    pub corrections: Vec<CorrectionSpec>,
     pub cutoffs: Vec<NaiveDate>,
     /// Each structured figure's metric names the canary of the Source that
     /// first asserted its claim (the taint oracle's figure route). Off, a
@@ -449,6 +539,7 @@ impl Spec {
             statuses: Vec::new(),
             lens: None,
             reset: None,
+            corrections: Vec::new(),
             recaptures: Vec::new(),
             cutoffs: Vec::new(),
             figure_label_canary: false,
@@ -774,6 +865,18 @@ impl Spec {
         for source in &mut sources {
             source.figure_not_found = figures.chance(1, 5);
         }
+        let corrections = generate_corrections(seed, &sources, &claims, &links, &statuses);
+        for correction in &corrections {
+            if let Some(day) = crate::local_time::date_at_ms(correction.at_ms) {
+                cutoffs.insert(day);
+                cutoffs.insert(day.pred_opt().unwrap());
+            }
+        }
+        let corrections: Vec<CorrectionSpec> = if std::env::var("NOCORR").is_ok() {
+            Vec::new()
+        } else {
+            corrections
+        };
         Self {
             seed,
             nodes,
@@ -784,6 +887,7 @@ impl Spec {
             lens,
             reset,
             recaptures: Vec::new(),
+            corrections,
             cutoffs: cutoffs.into_iter().collect(),
             figure_label_canary: false,
         }
@@ -852,6 +956,15 @@ impl Spec {
         if let Some(reset) = self.reset {
             lines.push(format!("reset S{reset}"));
         }
+        for correction in &self.corrections {
+            lines.push(format!(
+                "{} {:?} at {} ({})",
+                self.claims[correction.claim].id,
+                correction.action,
+                day(correction.at_ms),
+                correction.at_ms
+            ));
+        }
         lines.join("\n")
     }
 
@@ -879,20 +992,147 @@ impl Spec {
             .map(|(index, source)| (index, source.ingest_at_ms))
             .collect();
         ingest.sort_by_key(|(index, at)| (*at, *index));
+        let mut corrections: Vec<usize> = (0..self.corrections.len()).collect();
+        corrections.sort_by_key(|index| (self.corrections[*index].at_ms, *index));
         Plan {
             ingest,
             lens_at: self.lens.as_ref().map(|lens| lens.at_ms),
             reset: self.reset,
+            corrections,
         }
     }
 
-    /// The prefix World's plan: the same reads, only Sources known by `cutoff`.
+    /// The prefix World's plan: the same reads, only Sources known by
+    /// `cutoff`, and the corrections made by then.
     pub(in crate::commands) fn prefix_plan(&self, cutoff: NaiveDate) -> Plan {
         let mut plan = self.plan();
         plan.ingest
             .retain(|(index, _)| self.known_by(*index, cutoff));
+        plan.corrections.retain(|index| {
+            crate::local_time::date_at_ms(self.corrections[*index].at_ms)
+                .is_some_and(|day| day <= cutoff)
+        });
         plan
     }
+
+    /// The prefix World of `cutoff` for a full World already built: the user
+    /// made only the corrections the full World offered.
+    pub(in crate::commands) fn prefix_of(&self, full: &Built, cutoff: NaiveDate) -> Plan {
+        let mut plan = self.prefix_plan(cutoff);
+        plan.corrections
+            .retain(|index| full.applied.contains(index));
+        plan
+    }
+}
+
+/// The user's corrections: a dispute of a claim already read, a keep-current
+/// of one side of a selected pair, each sometimes cleared later. A claim kept
+/// current has no stated end and is in no other pair, so its one ending is
+/// the pair's. Additional operations overlap independent status transitions and
+/// include attempts before the claim was available.
+/// Every correction comes before the Memory reset. From its own stream, so
+/// the Worlds of earlier seeds stay as they were.
+fn generate_corrections(
+    seed: u64,
+    sources: &[SourceSpec],
+    claims: &[ClaimSpec],
+    links: &[LinkSpec],
+    statuses: &[StatusSpec],
+) -> Vec<CorrectionSpec> {
+    let free = |claim: usize| statuses.iter().all(|status| status.claim != claim);
+    let mut rng = Rng::new(seed ^ 0x0c04_4ec7);
+    let last = sources
+        .iter()
+        .map(|source| source.ingest_at_ms)
+        .max()
+        .unwrap_or(0);
+    let read = |claim: usize| {
+        claims[claim]
+            .asserted_by
+            .iter()
+            .map(|by| sources[*by].ingest_at_ms)
+            .max()
+            .unwrap_or(i64::MIN)
+    };
+    let after = |rng: &mut Rng, earliest: i64| {
+        let latest = last + 30 * 60_000;
+        if earliest >= latest {
+            latest
+        } else {
+            earliest + 1 + (rng.next() % (latest - earliest) as u64) as i64
+        }
+    };
+    let mut corrections = Vec::new();
+    let maybe_clear = |rng: &mut Rng, corrections: &mut Vec<CorrectionSpec>, claim, at_ms| {
+        if rng.chance(1, 3) {
+            corrections.push(CorrectionSpec {
+                claim,
+                action: ClaimCorrection::Clear,
+                at_ms: after(rng, at_ms),
+            });
+        }
+    };
+    let disputable: Vec<usize> = (0..claims.len()).filter(|claim| free(*claim)).collect();
+    if rng.chance(1, 2) && !disputable.is_empty() {
+        let claim = disputable[rng.below(disputable.len())];
+        let at_ms = after(&mut rng, read(claim));
+        corrections.push(CorrectionSpec {
+            claim,
+            action: ClaimCorrection::Dispute,
+            at_ms,
+        });
+        if seed.is_multiple_of(3) {
+            corrections.push(CorrectionSpec {
+                claim,
+                action: ClaimCorrection::Dispute,
+                at_ms,
+            });
+        }
+        maybe_clear(&mut rng, &mut corrections, claim, at_ms);
+    }
+    let linked = |claim: usize| {
+        links
+            .iter()
+            .filter(|link| link.left == claim || link.right == claim)
+            .count()
+    };
+    let candidates: Vec<(usize, usize)> = links
+        .iter()
+        .flat_map(|link| [(link.left, link.right), (link.right, link.left)])
+        .filter(|(claim, _)| {
+            claims[*claim].stated_end.is_none() && linked(*claim) == 1 && free(*claim)
+        })
+        .collect();
+    if !candidates.is_empty() && rng.chance(1, 2) {
+        let (claim, other) = candidates[rng.below(candidates.len())];
+        let at_ms = after(&mut rng, read(claim).max(read(other)));
+        corrections.push(CorrectionSpec {
+            claim,
+            action: ClaimCorrection::KeepCurrent,
+            at_ms,
+        });
+        maybe_clear(&mut rng, &mut corrections, claim, at_ms);
+    }
+    let mut overlap = Rng::new(seed ^ 0x5a17_f39c);
+    if !statuses.is_empty() && overlap.chance(1, 3) {
+        let transition = &statuses[overlap.below(statuses.len())];
+        let when = sources[transition.witness].ingest_at_ms;
+        for (action, delta) in [(ClaimCorrection::Dispute, -1), (ClaimCorrection::Clear, 1)] {
+            corrections.push(CorrectionSpec {
+                claim: transition.claim,
+                action,
+                at_ms: when + delta,
+            });
+        }
+    }
+    if !claims.is_empty() && overlap.chance(1, 5) {
+        corrections.push(CorrectionSpec {
+            claim: overlap.below(claims.len()),
+            action: ClaimCorrection::Clear,
+            at_ms: sources.iter().map(|s| s.ingest_at_ms).min().unwrap_or(1) - 1,
+        });
+    }
+    corrections
 }
 
 /// The user's calendar day of a publication, from the design: an instant
@@ -930,6 +1170,8 @@ pub(in crate::commands) struct Plan {
     pub ingest: Vec<(usize, i64)>,
     pub lens_at: Option<i64>,
     pub reset: Option<usize>,
+    /// Indices into `Spec::corrections`, in the order they were made.
+    pub corrections: Vec<usize>,
 }
 
 // ---------------------------------------------------------------------------
@@ -944,6 +1186,8 @@ pub(in crate::commands) struct Built {
     pub lens: Option<String>,
     /// Stored id → stable name, longest first.
     pub names: Vec<(String, String)>,
+    /// The corrections this World offered and stored.
+    pub applied: BTreeSet<usize>,
 }
 
 pub(in crate::commands) fn knowledge(state: &AppState) -> KnowledgeStore {
@@ -954,7 +1198,7 @@ fn retain(store: &KnowledgeStore, source: &SourceSpec) -> RetainedSource {
     store.retain_new_source(filing_request(source)).unwrap()
 }
 
-fn filing_request(source: &SourceSpec) -> RetainNewSource {
+pub(super) fn filing_request(source: &SourceSpec) -> RetainNewSource {
     let bytes = source.text.clone().into_bytes();
     let end = bytes.len() as u64;
     RetainNewSource {
@@ -1017,6 +1261,7 @@ fn snapshot(
     previous: &BTreeMap<String, GraphClaim>,
     at_ms: i64,
     statuses: &BTreeMap<usize, ClaimStatus>,
+    kept: &BTreeMap<String, String>,
 ) -> Snapshot {
     let known: BTreeSet<usize> = read.iter().copied().collect();
     let mut assertions = BTreeMap::new();
@@ -1059,6 +1304,8 @@ fn snapshot(
                 });
             }
         }
+        // As the pipeline reads it from the stored claim (master plan 9.5).
+        sources.kept_current = kept.get(&claim.id).cloned();
         assertions.insert(claim.id.clone(), sources);
         present.insert(index, by);
     }
@@ -1131,6 +1378,10 @@ fn snapshot(
             PairSelection {
                 same_assertion: link.same_assertion,
                 reaffirmed_by: &link.reaffirmed_by,
+                kept_current: kept_current(
+                    (&link.left, &assertions[&link.left]),
+                    (&link.right, &assertions[&link.right]),
+                ),
             },
         );
         effects.record(
@@ -1318,6 +1569,66 @@ fn build_reading_epoch(
     projected: Option<&dyn Fn(usize, i64) -> (i64, bool)>,
     capture: impl Fn(&KnowledgeStore, usize, &BTreeMap<usize, RetainedSource>) -> RetainedSource,
 ) -> Built {
+    build_reading_store(
+        spec,
+        plan,
+        create_state,
+        retain_upfront,
+        projected,
+        capture,
+        StorePlan::SNAPSHOT,
+    )
+}
+
+#[derive(Clone, Copy, Debug)]
+struct StorePlan {
+    convert_after: Option<usize>,
+}
+
+impl StorePlan {
+    const SNAPSHOT: Self = Self {
+        convert_after: None,
+    };
+
+    fn matrix(seed: u64, readings: usize) -> [Self; 3] {
+        let mut rng = Rng::new(seed ^ 0x2214_993f_50e5);
+        [
+            Self::SNAPSHOT,
+            Self {
+                convert_after: Some(0),
+            },
+            Self {
+                convert_after: Some(1 + rng.below(readings.max(1))),
+            },
+        ]
+    }
+}
+
+fn switch_store(
+    tx: &rusqlite::Transaction<'_>,
+    world: &str,
+    tables: bool,
+) -> crate::knowledge::KnowledgeResult<()> {
+    let tag = if tables { "tables" } else { "snapshot" };
+    assert_eq!(
+        tx.execute(
+            "UPDATE knowledge_world_tables_state SET store=?1 WHERE world_record_id=?2",
+            rusqlite::params![tag, world],
+        )?,
+        1
+    );
+    Ok(())
+}
+
+fn build_reading_store(
+    spec: &Spec,
+    plan: &Plan,
+    create_state: fn(std::path::PathBuf) -> AppState,
+    retain_upfront: bool,
+    projected: Option<&dyn Fn(usize, i64) -> (i64, bool)>,
+    capture: impl Fn(&KnowledgeStore, usize, &BTreeMap<usize, RetainedSource>) -> RetainedSource,
+    storage: StorePlan,
+) -> Built {
     let dir = tempfile::tempdir().unwrap();
     let state = create_state(dir.path().join("app"));
     let workspace = dir.path().join("workspace");
@@ -1359,17 +1670,61 @@ fn build_reading_epoch(
             Ok((record.record_id, sealed.revision_id))
         })
         .unwrap();
+    // Release A keeps publishing snapshots. Exercise the relational reader
+    // at the conversion point, then let the snapshot writer maintain the mirror.
+    let check_conversion = |at: usize| {
+        if storage.convert_after == Some(at) {
+            store
+                .transact(|write| {
+                    let tx = write.transaction();
+                    let before = crate::knowledge::world_store::load_body(
+                        tx,
+                        &world,
+                        crate::knowledge::world_store::Tier::All,
+                    )?
+                    .1;
+                    switch_store(tx, &world, true)?;
+                    let after = crate::knowledge::world_store::load_body(
+                        tx,
+                        &world,
+                        crate::knowledge::world_store::Tier::All,
+                    )?
+                    .1;
+                    assert_eq!(before, after, "store plan {storage:?}");
+                    switch_store(tx, &world, false)
+                })
+                .unwrap_or_else(|error| panic!("store plan {storage:?}: {error}"));
+        }
+    };
+    check_conversion(0);
     let mut read = Vec::new();
     let mut previous: BTreeMap<String, GraphClaim> = BTreeMap::new();
     let mut head: Option<String> = Some(empty);
     let mut statuses: BTreeMap<usize, ClaimStatus> = BTreeMap::new();
     let mut lens = None;
     let mut lens_pending = plan.lens_at;
+    let mut applied = BTreeSet::new();
+    let mut corrections = plan.corrections.iter().copied().peekable();
+    let mut correct_until = |limit: i64, head: &mut Option<String>| {
+        while let Some(index) = corrections.next_if(|index| spec.corrections[*index].at_ms < limit)
+        {
+            if correct(spec, &state, index) {
+                applied.insert(index);
+            }
+            *head = super::with_loupist_knowledge(&state, LOUPIST, |tx, _| {
+                crate::knowledge::world_changes::world_head_revision(tx, LOUPIST)
+            })
+            .unwrap();
+        }
+    };
+
     for (index, at_ms) in &plan.ingest {
         if let Some(lens_at) = lens_pending.filter(|lens_at| lens_at < at_ms) {
+            correct_until(lens_at, &mut head);
             lens = file_lens(spec, &store, &previous, &read, &retained, lens_at);
             lens_pending = None;
         }
+        correct_until(*at_ms, &mut head);
         if !retain_upfront {
             retained.insert(*index, capture(&store, *index, &retained));
         }
@@ -1385,7 +1740,8 @@ fn build_reading_epoch(
                 statuses.insert(status.claim, status.status);
             }
         }
-        let mut snapshot = snapshot(spec, &retained, &read, &previous, *at_ms, &statuses);
+        let kept = stored_keep_marks(&state);
+        let mut snapshot = snapshot(spec, &retained, &read, &previous, *at_ms, &statuses, &kept);
         let reading = projected.and_then(|clock| {
             let (projected_at_ms, complete) = clock(*index, *at_ms);
             for c in &mut snapshot.claims {
@@ -1495,10 +1851,13 @@ fn build_reading_epoch(
             .into_iter()
             .map(|claim| (claim.id.clone(), claim))
             .collect();
+        check_conversion(read.len());
     }
     if let Some(lens_at) = lens_pending {
+        correct_until(lens_at, &mut head);
         lens = file_lens(spec, &store, &previous, &read, &retained, lens_at);
     }
+    correct_until(i64::MAX, &mut head);
     for recapture in &spec.recaptures {
         let Some(target) = retained.get(&recapture.source) else {
             continue;
@@ -1566,6 +1925,11 @@ fn build_reading_epoch(
         })
         .unwrap();
     }
+    if storage.convert_after.is_some() {
+        store
+            .transact(|write| switch_store(write.transaction(), &world, true))
+            .unwrap_or_else(|error| panic!("store plan {storage:?}: {error}"));
+    }
     let mut names = Vec::new();
     for (index, source) in &retained {
         names.push((source.record_id.clone(), format!("S{index}")));
@@ -1601,6 +1965,117 @@ fn build_reading_epoch(
         sources: retained,
         lens,
         names,
+        applied,
+    }
+}
+
+/// The stored World head's keep-current marks, claim to pair.
+fn load_published_world(
+    write: &crate::knowledge::KnowledgeWrite<'_>,
+    revision: &str,
+) -> crate::knowledge::KnowledgeResult<(crate::knowledge::WorldSnapshotBody, Vec<EvidenceRevision>)>
+{
+    use crate::knowledge::world_store::{self, Tier};
+    let tx = write.transaction();
+    let (world, _) = world_store::known::world_revision(tx, LOUPIST, revision)?;
+    let body = world_store::load_body(tx, &world, Tier::All)?.1;
+    let dependencies = world_store::dependencies(tx, &world)?;
+    Ok((body, dependencies))
+}
+
+fn stored_keep_marks(state: &AppState) -> BTreeMap<String, String> {
+    let head = super::with_loupist_knowledge(state, LOUPIST, |tx, _| {
+        crate::knowledge::world_changes::world_head_revision(tx, LOUPIST)
+    })
+    .unwrap();
+    let Some(head) = head else {
+        return BTreeMap::new();
+    };
+    let (body, _) = knowledge(state)
+        .read(|write| load_published_world(write, &head))
+        .unwrap();
+    body.claims
+        .iter()
+        .filter_map(|claim| {
+            let mark = crate::knowledge::world_corrections::keep_current(claim)?;
+            Some((claim.id.clone(), mark.pair))
+        })
+        .collect()
+}
+
+/// Makes one correction through the command, at its time, and checks the
+/// reference: `dispute` is offered on a claim World holds, `keep_current` on
+/// one whose ending's basis is `reference`, `clear` on one with a correction.
+/// Returns whether it was offered and stored.
+fn correct(spec: &Spec, state: &AppState, index: usize) -> bool {
+    use crate::commands::knowledge::world_corrections::{correct_claim, ClaimCorrectRequest};
+    let correction = &spec.corrections[index];
+    let claim_id = spec.claims[correction.claim].id.clone();
+    let head = super::with_loupist_knowledge(state, LOUPIST, |tx, _| {
+        crate::knowledge::world_changes::world_head_revision(tx, LOUPIST)
+    })
+    .unwrap();
+    let stored = knowledge(state)
+        .read(|write| {
+            let Some(head) = &head else {
+                return Ok(None);
+            };
+            let (body, _) = load_published_world(write, head)?;
+            Ok(body.claims.into_iter().find(|claim| claim.id == claim_id))
+        })
+        .unwrap();
+    let offered = stored
+        .as_ref()
+        .is_some_and(|claim| match correction.action {
+            ClaimCorrection::Dispute => true,
+            ClaimCorrection::KeepCurrent => {
+                claim.invalid_at.is_some() && claim.qualifier(END_BASIS) == Some("reference")
+            }
+            ClaimCorrection::Clear => {
+                claim.qualifier(USER_DISPUTE).is_some()
+                    || claim.qualifier(USER_KEEP_CURRENT).is_some()
+            }
+        });
+    // The expected number comes from user actions, independently of the
+    // claim's current mark. Include two accepted actions in the same millisecond.
+    let dispute_count = || {
+        state
+            .store
+            .lock_loupist(LOUPIST)
+            .unwrap()
+            .query_row(
+                "SELECT count(*) FROM knowledge_growth_events
+             WHERE loupist_id = ?1 AND subject_id = ?2 AND kind = 'claim_corrected'
+               AND actor = 'user' AND origin ->> 'action' = 'dispute'",
+                rusqlite::params![LOUPIST, claim_id],
+                |row| row.get::<_, i64>(0),
+            )
+            .unwrap()
+    };
+    let count = (correction.action == ClaimCorrection::Dispute).then(dispute_count);
+    let result = correct_claim(
+        state,
+        ClaimCorrectRequest {
+            loupist_id: LOUPIST.into(),
+            claim_id: claim_id.clone(),
+            action: correction.action,
+        },
+        correction.at_ms,
+    );
+    if let Some(before) = count {
+        assert_eq!(dispute_count(), before + i64::from(offered));
+    }
+    match (offered, result) {
+        (true, Ok(())) => true,
+        (false, Err(error))
+            if matches!(error.code.as_str(), "not_found" | "correction_not_offered") =>
+        {
+            false
+        }
+        (offered, result) => panic!(
+            "seed {} correction {claim_id} {:?} at {}: offered {offered}, got {result:?}",
+            spec.seed, correction.action, correction.at_ms
+        ),
     }
 }
 
@@ -1750,11 +2225,24 @@ pub(in crate::commands) fn run_tool(
     method: ToolMethod,
     params: Value,
 ) -> Answer {
+    run_in_turn(&turn_executor(built, cutoff), cutoff, method, params)
+}
+
+fn turn_executor(built: &Built, cutoff: Option<NaiveDate>) -> AppToolExecutor {
     let mut executor = executor(built);
     // The host gives the capture the turn's date as well as the policy.
     let mut capture = ToolCapture::default();
     capture.turn_as_of = cutoff.map(|day| day.to_string());
     executor.capture = Arc::new(capture);
+    executor
+}
+
+fn run_in_turn(
+    executor: &AppToolExecutor,
+    cutoff: Option<NaiveDate>,
+    method: ToolMethod,
+    params: Value,
+) -> Answer {
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()
@@ -1852,6 +2340,7 @@ pub(in crate::commands) const READERS: &[ReaderRow] = &[
     ReaderRow { name: "knowledge_followed_status", entry: "knowledge_followed_status", how: Covered::Outside("followed names and their price state") },
     ReaderRow { name: "knowledge_memory_controls", entry: "knowledge_memory_controls", how: Covered::Outside("Memory settings") },
     ReaderRow { name: "knowledge_memory_usage", entry: "knowledge_memory_usage", how: Covered::Outside("counts of saved items") },
+    ReaderRow { name: "knowledge_world_storage_health", entry: "knowledge_world_storage_health", how: Covered::Outside("content-free World storage diagnostics") },
     ReaderRow { name: "knowledge_memory_reset_preview", entry: "knowledge_memory_reset_preview", how: Covered::Outside("counts a reset would remove") },
     ReaderRow { name: "knowledge_graph_job", entry: "knowledge_graph_job", how: Covered::Outside("job state of extraction") },
     ReaderRow { name: "knowledge_learning_state", entry: "knowledge_learning_state", how: Covered::Outside("method learning's phase and a count of cases: no World claim, Source text or Lens state") },
@@ -1860,12 +2349,17 @@ pub(in crate::commands) const READERS: &[ReaderRow] = &[
     ReaderRow { name: "knowledge_source_selection_resolve", entry: "knowledge_source_selection_resolve", how: Covered::Same("knowledge_source_read") },
     ReaderRow { name: "knowledge_source_export", entry: "knowledge_source_export", how: Covered::Outside("writes a Source copy the user asked for") },
     ReaderRow { name: "knowledge writes", entry: "knowledge_connection_dismiss knowledge_graph_pause knowledge_graph_recover knowledge_graph_retry_source knowledge_graph_retry_sources knowledge_graph_settings_set knowledge_lens_archive knowledge_lens_pause knowledge_memory_reset knowledge_source_retain", how: Covered::Outside("writes: no read of World") },
+    ReaderRow { name: "corrections", entry: "knowledge_world_claim_correct knowledge_world_entity_correct", how: Covered::Outside("user corrections are writes; read back through map, search and history") },
     ReaderRow { name: "knowledge_fixture", entry: "knowledge_fixture", how: Covered::Outside("e2e seed") },
     ReaderRow { name: "knowledge_lens_pages_for_node.asOf", entry: "knowledge_lens_pages_for_node", how: Covered::Cutoff },
     ReaderRow { name: "asset_page_get.asOf", entry: "asset_page_get", how: Covered::Cutoff },
     ReaderRow { name: "world_read.figures", entry: "world_read", how: Covered::Cutoff },
     ReaderRow { name: "knowledge_entity_figures.asOf", entry: "knowledge_entity_figures", how: Covered::Cutoff },
     ReaderRow { name: "knowledge_entity_figures", entry: "knowledge_entity_figures", how: Covered::Current },
+    ReaderRow { name: "knowledge_world_checkpoints", entry: "knowledge_world_checkpoints", how: Covered::Outside("World checkpoint metadata for Settings") },
+    ReaderRow { name: "knowledge_world_restore", entry: "knowledge_world_restore", how: Covered::Outside("a user-directed World restore or its preview") },
+    ReaderRow { name: "knowledge_world_reread_sources", entry: "knowledge_world_reread_sources", how: Covered::Outside("queues completed Source reads after a user-directed World restore") },
+    ReaderRow { name: "knowledge_world_export", entry: "knowledge_world_export", how: Covered::Outside("writes a World copy the user asked for") },
 ];
 
 // ---------------------------------------------------------------------------
@@ -2212,15 +2706,8 @@ fn read_all(spec: &Spec, built: &Built, cutoff: NaiveDate) -> Vec<(String, Answe
     answers
 }
 
-/// World's renderer reads under its As of date: the World view, the map and
-/// the change feed History reads. Under no date they read today's World.
-fn renderer_reads(built: &Built, cutoff: Option<NaiveDate>) -> Vec<(String, Answer)> {
+fn renderer_world_reads(built: &Built, cutoff: Option<NaiveDate>) -> [Value; 2] {
     let as_of = cutoff.map(|day| day.to_string());
-    let answer = |result: Result<Value, crate::app::CommandError>| Answer {
-        result: result.unwrap_or_else(|error| json!({"error": error.code.as_str()})),
-        receipts: Vec::new(),
-        staged: String::new(),
-    };
     let query: crate::knowledge::WorldGraphQuery = serde_json::from_value(json!({
         "loupistId": LOUPIST, "recordId": built.world, "revisionId": "", "asOf": as_of,
     }))
@@ -2241,6 +2728,19 @@ fn renderer_reads(built: &Built, cutoff: Option<NaiveDate>) -> Vec<(String, Answ
         map.as_object_mut().unwrap().remove("generatedAtMs");
         map
     });
+    [view, map].map(|result| result.unwrap_or_else(|error| json!({"error": error.code.as_str()})))
+}
+
+/// World's renderer reads under its As of date: the World view, the map and
+/// the change feed History reads. Under no date they read today's World.
+fn renderer_reads(built: &Built, cutoff: Option<NaiveDate>) -> Vec<(String, Answer)> {
+    let as_of = cutoff.map(|day| day.to_string());
+    let answer = |result: Result<Value, crate::app::CommandError>| Answer {
+        result: result.unwrap_or_else(|error| json!({"error": error.code.as_str()})),
+        receipts: Vec::new(),
+        staged: String::new(),
+    };
+    let [view, map] = renderer_world_reads(built, cutoff);
     let changes = super::world_changes::read_world_changes(
         &built.state,
         serde_json::from_value(json!({
@@ -2250,8 +2750,8 @@ fn renderer_reads(built: &Built, cutoff: Option<NaiveDate>) -> Vec<(String, Answ
     )
     .map(|view| serde_json::to_value(view).unwrap());
     let mut reads = vec![
-        ("knowledge_world_query.asOf".to_owned(), answer(view)),
-        ("knowledge_map.asOf".to_owned(), answer(map)),
+        ("knowledge_world_query.asOf".to_owned(), answer(Ok(view))),
+        ("knowledge_map.asOf".to_owned(), answer(Ok(map))),
         ("knowledge_world_changes.asOf".to_owned(), answer(changes)),
     ];
     for node in fixed_nodes() {
@@ -2297,8 +2797,18 @@ fn sort_hits(result: &mut Value) {
 fn compare(spec: &Spec, cutoff: NaiveDate, full: &Built, prefix: &Built) -> Result<(), String> {
     let left = read_all(spec, full, cutoff);
     let right = read_all(spec, prefix, cutoff);
+    compare_views(cutoff, full, prefix, &left, &right)
+}
+
+fn compare_views(
+    cutoff: NaiveDate,
+    full: &Built,
+    prefix: &Built,
+    left: &[(String, Answer)],
+    right: &[(String, Answer)],
+) -> Result<(), String> {
     let mut differences = Vec::new();
-    for ((name, a), (_, b)) in left.iter().zip(&right) {
+    for ((name, a), (_, b)) in left.iter().zip(right) {
         let x = normalize(
             &json!({"result": a.result, "receipts": a.receipts}),
             &full.names,
@@ -2322,13 +2832,30 @@ fn compare(spec: &Spec, cutoff: NaiveDate, full: &Built, prefix: &Built) -> Resu
 }
 
 fn build_with_complete_readings(spec: &Spec, plan: &Plan) -> Built {
-    build_reading_epoch(
+    build_complete_for_store(spec, plan, StorePlan::SNAPSHOT)
+}
+
+fn build_complete_for_store(spec: &Spec, plan: &Plan, storage: StorePlan) -> Built {
+    build_reading_store(
         spec,
         plan,
         AppState::for_test,
         true,
         Some(&|_, seal| (seal - 1, true)),
         |store, index, _| retain(store, &spec.sources[index]),
+        storage,
+    )
+}
+
+fn build_for_store(spec: &Spec, plan: &Plan, storage: StorePlan) -> Built {
+    build_reading_store(
+        spec,
+        plan,
+        AppState::for_test,
+        true,
+        None,
+        |store, index, _| retain(store, &spec.sources[index]),
+        storage,
     )
 }
 
@@ -2343,24 +2870,724 @@ fn compare_prefix_worlds(mut spec: Spec) -> Result<(), String> {
             .asserted_by
             .sort_by_key(|index| (spec.sources[*index].ingest_at_ms, *index));
     }
-    let full = build_with_complete_readings(&spec, &spec.plan());
-    let mut differences = Vec::new();
+    let plan = spec.plan();
+    let full = StorePlan::matrix(spec.seed, plan.ingest.len())
+        .map(|storage| (storage, build_complete_for_store(&spec, &plan, storage)));
     for cutoff in &spec.cutoffs {
-        let prefix = build_with_complete_readings(&spec, &spec.prefix_plan(*cutoff));
-        if let Err(found) = compare(&spec, *cutoff, &full, &prefix) {
-            differences.push(found);
+        let prefix_plan = spec.prefix_of(&full[0].1, *cutoff);
+        let prefix = [
+            StorePlan::SNAPSHOT,
+            StorePlan {
+                convert_after: Some(0),
+            },
+        ]
+        .map(|storage| {
+            (
+                storage,
+                build_complete_for_store(&spec, &prefix_plan, storage),
+            )
+        });
+        let prefix_views = prefix
+            .each_ref()
+            .map(|(_, built)| read_all(&spec, built, *cutoff));
+        for (full_store, built) in &full {
+            let left = read_all(&spec, built, *cutoff);
+            for ((prefix_store, prefix), right) in prefix.iter().zip(&prefix_views) {
+                compare_views(*cutoff, built, prefix, &left, right).map_err(|diff| {
+                    format!("full {full_store:?}, prefix {prefix_store:?}: {diff}")
+                })?;
+            }
         }
     }
-    if differences.is_empty() {
-        Ok(())
-    } else {
-        Err(differences.join("\n"))
-    }
+    Ok(())
 }
 
 #[test]
 fn p1_every_reader_under_a_cutoff_equals_the_prefix_world() {
     for_each_seed("p1", |seed| compare_prefix_worlds(Spec::generate(seed)));
+}
+
+#[path = "as_of_oracle/findings/source_erasure_lens_history.rs"]
+mod source_erasure_lens_history;
+
+#[test]
+#[ignore = "full 200-seed cutoff oracle sweep; runs by default in CI and LOUPIST_FULL_ORACLES=1"]
+fn p1_every_reader_under_a_cutoff_equals_the_prefix_world_200_seeds() {
+    for_each_seed_with_default("p1", 200, |seed| {
+        compare_prefix_worlds(Spec::generate(seed))
+    });
+}
+
+#[test]
+fn l1_known_input_matches_the_visible_filter_and_preserves_source_targets() {
+    use crate::knowledge::world_store::{self, known, Tier};
+
+    for_each_seed("l1", |seed| {
+        let spec = Spec::generate(seed);
+        let plan = spec.plan();
+        let built = build(&spec, &plan);
+        let check = || {
+            knowledge(&built.state).transact(|write| {
+                let tx = write.transaction();
+                let (revision, full) = world_store::load_body(tx, &built.world, Tier::All)?;
+                let evidence: BTreeMap<_, _> = full
+                    .claims
+                    .iter()
+                    .map(|claim| {
+                        let spans: BTreeSet<_> =
+                            claim.evidence.iter().map(|b| b.span_id.clone()).collect();
+                        (claim.id.clone(), spans.into_iter().collect::<Vec<_>>())
+                    })
+                    .collect();
+                let wanted: Vec<String> = evidence
+                    .values()
+                    .flatten()
+                    .map(String::as_str)
+                    .chain(
+                        full.claims
+                            .iter()
+                            .filter_map(|claim| claim.qualifier(SUPERSEDED_BY_SPAN)),
+                    )
+                    .chain(full.temporal.witness_spans())
+                    .chain(
+                        full.annotations
+                            .iter()
+                            .flat_map(|a| a.source_span_ids.iter().map(String::as_str)),
+                    )
+                    .collect::<BTreeSet<_>>()
+                    .into_iter()
+                    .map(str::to_owned)
+                    .collect();
+
+                for chunk in wanted.chunks(256) {
+                    assert!(known::verify_source_targets(
+                        write,
+                        LOUPIST,
+                        &built.world,
+                        &revision.revision_id,
+                        chunk
+                    )?);
+                }
+                for cutoff in &spec.cutoffs {
+                    let admitted: BTreeSet<_> = built
+                        .sources
+                        .iter()
+                        .filter(|(index, _)| {
+                            spec.reset != Some(**index) && spec.known_by(**index, *cutoff)
+                        })
+                        .filter_map(|(_, source)| source.span_id.as_deref())
+                        .collect();
+                    let mut expected = full.clone();
+                    expected.claims.retain(|claim| {
+                        claim
+                            .evidence
+                            .iter()
+                            .any(|b| admitted.contains(b.span_id.as_str()))
+                    });
+                    let visible: BTreeSet<_> =
+                        expected.claims.iter().map(|c| c.id.as_str()).collect();
+                    expected
+                        .temporal
+                        .assertions
+                        .retain(|id, _| visible.contains(id.as_str()));
+                    expected.temporal.links.retain(|link| {
+                        visible.contains(link.left.as_str())
+                            && visible.contains(link.right.as_str())
+                    });
+                    expected.relation_vocabulary = known::visible_vocabulary(&expected.claims);
+                    let input = world_store::load_known_input(
+                        write,
+                        LOUPIST,
+                        built.world.clone(),
+                        Some(super::as_of::Cutoff(*cutoff)),
+                    )?;
+                    assert_eq!(input.body, expected, "body under {cutoff}");
+                    assert_eq!(input.evidence_spans, evidence, "evidence under {cutoff}");
+                    assert_eq!(
+                        input.all_claims,
+                        evidence.keys().cloned().collect(),
+                        "IDs under {cutoff}"
+                    );
+                    assert_eq!(
+                        input.first_read,
+                        write.first_episode_ms_by_span(LOUPIST, &built.world)?
+                    );
+                }
+                Ok(())
+            })
+        };
+        for storage in [
+            StorePlan::SNAPSHOT,
+            StorePlan {
+                convert_after: Some(0),
+            },
+        ] {
+            knowledge(&built.state)
+                .transact(|write| {
+                    switch_store(
+                        write.transaction(),
+                        &built.world,
+                        storage.convert_after.is_some(),
+                    )
+                })
+                .map_err(|error| format!("{storage:?}: {error}"))?;
+            let evaluated = std::panic::catch_unwind(std::panic::AssertUnwindSafe(check));
+            match evaluated {
+                Ok(Ok(())) => {}
+                Ok(Err(error)) => return Err(format!("{storage:?}: {error}")),
+                Err(panic) => {
+                    return Err(format!(
+                        "{storage:?}: {}",
+                        panic
+                            .downcast_ref::<String>()
+                            .map_or("failed L1", String::as_str)
+                    ))
+                }
+            }
+        }
+        Ok(())
+    });
+}
+
+#[test]
+fn l1_table_cutoff_recovers_an_evicted_passage_and_hidden_sibling_clock() {
+    use crate::knowledge::world_store::{self, Tier};
+
+    let spec = Spec::manual(
+        vec![
+            source(
+                "creator",
+                Authorship::Publisher,
+                Some("2026-04-01"),
+                "2026-01-02",
+            ),
+            source(
+                "legacy",
+                Authorship::Publisher,
+                Some("2026-02-01"),
+                "2026-02-02",
+            ),
+            source(
+                "evicted",
+                Authorship::Publisher,
+                Some("2026-02-03"),
+                "2026-02-04",
+            ),
+            source(
+                "late",
+                Authorship::Publisher,
+                Some("2026-04-02"),
+                "2026-04-03",
+            ),
+        ],
+        vec![
+            claim("clock", [2, 0], &[0, 1]),
+            claim("sibling", [3, 0], &[1, 3]),
+            claim("evicted", [2, 1], &[2, 3]),
+            claim("unread", [3, 1], &[3]),
+        ],
+    );
+    let built = build_reading_epoch(
+        &spec,
+        &spec.plan(),
+        AppState::for_test,
+        true,
+        Some(&|index, seal| (seal - 1_000, index == 2)),
+        |store, index, _| retain(store, &spec.sources[index]),
+    );
+    let store = knowledge(&built.state);
+    let cutoff = super::as_of::Cutoff(reopened_rows::day("2026-03-01"));
+    let late = built.sources[&3].span_id.as_deref().unwrap();
+    let evicted = built.sources[&2].span_id.as_deref().unwrap();
+    store.transact(|write| {
+        let tx = write.transaction();
+        let (head, mut body) = world_store::load_body(tx, &built.world, Tier::All)?;
+        for claim in &mut body.claims {
+            if matches!(claim.id.as_str(), "sibling" | "evicted") {
+                claim.evidence.retain(|binding| binding.span_id == late);
+            }
+        }
+        let sealed = write.seal_world(SealWorld {
+            loupist_id: LOUPIST.into(),
+            record_id: built.world.clone(),
+            expected_revision_id: Some(head.revision_id),
+            at_ms: head.at_ms + 1,
+            nodes: body.nodes,
+            claims: body.claims,
+            annotations: body.annotations,
+            dependencies: world_store::dependencies(tx, &built.world)?,
+        })?;
+        let (_, mut expected) = world_store::load_body(tx, &built.world, Tier::All)?;
+        assert_eq!(
+            expected.claims.iter().find(|c| c.id == "sibling").unwrap().recorded_at_ms,
+            Some(spec.sources[1].ingest_at_ms - 1_000)
+        );
+        assert!(expected.claims.iter().find(|c| c.id == "evicted").unwrap()
+            .evidence.iter().all(|b| b.span_id == late));
+        expected.claims.retain(|claim| matches!(claim.id.as_str(), "clock" | "evicted"));
+        expected.temporal.assertions.retain(|id, _| matches!(id.as_str(), "clock" | "evicted"));
+        expected.relation_vocabulary = world_store::known::visible_vocabulary(&expected.claims);
+
+        for tables in [false, true] {
+            switch_store(tx, &built.world, tables)?;
+            if tables {
+                // A full GraphClaim decode would fail for the two invisible
+                // rows. The proof and the stored clock need only specific fields.
+                tx.execute(
+                    "UPDATE knowledge_world_claims SET body_json=json_set(body_json, '$.attribution', 42)
+                     WHERE world_record_id=?1 AND claim_id IN ('sibling', 'unread')",
+                    [&built.world],
+                )?;
+            }
+            let input = world_store::load_known_input(write, LOUPIST, built.world.clone(), Some(cutoff))?;
+            assert_eq!(input.body, expected, "tables={tables}");
+            let projected = super::as_of::world_claims_as_of(write, LOUPIST, &sealed.revision_id, cutoff)?;
+            assert_eq!(projected["evicted"].evidence[0].span_id, evicted, "tables={tables}");
+            assert_eq!(
+                projected["clock"].recorded_at_ms,
+                Some(spec.sources[1].ingest_at_ms - 1_000),
+                "tables={tables}"
+            );
+        }
+        Ok(())
+    }).unwrap();
+}
+
+#[test]
+fn as_of_world_memo_loads_once_and_reloads_after_publication() {
+    use crate::knowledge::world_store::known::{with_test_memo, LOADS};
+
+    let spec = Spec::generate(12);
+    let built = build(&spec, &spec.plan());
+    let store = knowledge(&built.state);
+    let cutoff = super::as_of::Cutoff(spec.cutoffs[0]);
+    let read = || {
+        store.read(|write| {
+            let head = write
+                .owned_record(LOUPIST, &built.world)?
+                .revision_id
+                .unwrap();
+            super::as_of::world_claims_as_of(write, LOUPIST, &head, cutoff)
+        })
+    };
+    with_test_memo(|| {
+        LOADS.with(|loads| loads.set(0));
+        assert_eq!(read().unwrap(), read().unwrap());
+        LOADS.with(|loads| assert_eq!(loads.get(), 1));
+        store
+            .transact(|write| {
+                let (head, body) = crate::knowledge::world_store::load_body(
+                    write.transaction(),
+                    &built.world,
+                    crate::knowledge::world_store::Tier::All,
+                )?;
+                write.seal_world(SealWorld {
+                    loupist_id: LOUPIST.into(),
+                    record_id: built.world.clone(),
+                    expected_revision_id: Some(head.revision_id),
+                    at_ms: head.at_ms + 1,
+                    nodes: body.nodes,
+                    claims: body.claims,
+                    annotations: body.annotations,
+                    dependencies: crate::knowledge::world_store::dependencies(
+                        write.transaction(),
+                        &built.world,
+                    )?,
+                })?;
+                Ok(())
+            })
+            .unwrap();
+        read().unwrap();
+        LOADS.with(|loads| assert_eq!(loads.get(), 2));
+    });
+}
+
+fn single_claim_world() -> Built {
+    let spec = Spec::manual(
+        vec![source(
+            "memo",
+            Authorship::Publisher,
+            Some("2026-01-10"),
+            "2026-01-11",
+        )],
+        vec![claim("visible", [2, 0], &[0])],
+    );
+    build(&spec, &spec.plan())
+}
+
+#[test]
+fn as_of_world_memo_ignores_uncommitted_projections() {
+    use crate::knowledge::world_store::known::with_test_memo;
+    use crate::knowledge::KnowledgeError;
+
+    let built = single_claim_world();
+    let store = knowledge(&built.state);
+    let cutoff = super::as_of::Cutoff(reopened_rows::day("2026-02-01"));
+    let read = |write: &crate::knowledge::KnowledgeWrite<'_>| {
+        let head = write
+            .owned_record(LOUPIST, &built.world)?
+            .revision_id
+            .unwrap();
+        super::as_of::world_claims_as_of(write, LOUPIST, &head, cutoff)
+    };
+    let committed = store.read(read).unwrap();
+    for warm in [false, true] {
+        with_test_memo(|| {
+            if warm {
+                assert_eq!(store.read(read).unwrap(), committed);
+            }
+            let rolled_back = store.transact(|write| {
+                let tx = write.transaction();
+                tx.execute_batch("DROP TRIGGER knowledge_world_snapshots_no_update")?;
+                tx.execute(
+                    "UPDATE knowledge_world_snapshots
+                     SET snapshot_json = json_set(snapshot_json, '$.claims[0].proposition', 'uncommitted')
+                     WHERE record_id = ?1 AND revision_id = (
+                       SELECT revision_id FROM knowledge_record_heads WHERE record_id = ?1
+                     )",
+                    [&built.world],
+                )?;
+                assert_eq!(read(write)?["visible"].proposition, "uncommitted");
+                Err::<(), _>(KnowledgeError::Invalid("force rollback"))
+            });
+            assert!(matches!(
+                rolled_back,
+                Err(KnowledgeError::Invalid("force rollback"))
+            ));
+            assert_eq!(store.read(read).unwrap(), committed);
+        });
+    }
+}
+
+#[test]
+fn as_of_world_pinned_wal_reader_cannot_repopulate_removed_memo() {
+    use crate::knowledge::{memory_controls, world_store::known};
+    let built = single_claim_world();
+    let reader = knowledge(&built.state);
+    let writer = KnowledgeStore::open(built.state.store.database_path().unwrap()).unwrap();
+    let cutoff = super::as_of::Cutoff(reopened_rows::day("2026-02-01"));
+    let source = &built.sources[&0].record_id;
+    known::with_test_memo(|| {
+        reader
+            .read(|old| {
+                let head = old
+                    .owned_record(LOUPIST, &built.world)?
+                    .revision_id
+                    .unwrap();
+                writer.transact(|w| {
+                    let mut controls = memory_controls::load(w.transaction(), LOUPIST)?;
+                    controls.removed.insert(source.clone());
+                    memory_controls::save(w.transaction(), LOUPIST, &controls)?;
+                    known::clear_for_mutation(w.transaction());
+                    Ok(())
+                })?;
+                known::LOADS.with(|loads| loads.set(0));
+                for _ in 0..2 {
+                    assert!(
+                        super::as_of::world_claims_as_of(old, LOUPIST, &head, cutoff)?
+                            .contains_key("visible")
+                    );
+                }
+                // The borrower keeps its original snapshot. Both old reads must
+                // bypass the memo after the removal commits.
+                known::LOADS.with(|loads| assert_eq!(loads.get(), 2));
+                Ok(())
+            })
+            .unwrap();
+        for _ in 0..2 {
+            reader.read(|w| {
+                let head = w.owned_record(LOUPIST, &built.world)?.revision_id.unwrap();
+                assert!(super::as_of::world_claims_as_of(w, LOUPIST, &head, cutoff)?.is_empty());
+                Ok(())
+            }).unwrap();
+        }
+        known::LOADS.with(|loads| assert_eq!(loads.get(), 3));
+    });
+}
+
+#[test]
+fn as_of_world_memo_invalidates_without_a_world_publication() {
+    use crate::knowledge::world_store::{
+        clear_memo,
+        known::{with_test_memo, LOADS},
+    };
+    use crate::knowledge::{memory_controls, world_episodes};
+
+    let built = single_claim_world();
+    let store = knowledge(&built.state);
+    let source = &built.sources[&0].record_id;
+    let cutoff = super::as_of::Cutoff(reopened_rows::day("2026-02-01"));
+    let read = || {
+        store.read(|write| {
+            let head = write
+                .owned_record(LOUPIST, &built.world)?
+                .revision_id
+                .unwrap();
+            super::as_of::world_claims_as_of(write, LOUPIST, &head, cutoff)
+        })
+    };
+    with_test_memo(|| {
+        LOADS.with(|loads| loads.set(0));
+        let before = read().unwrap();
+        assert_eq!(before, read().unwrap());
+        LOADS.with(|loads| assert_eq!(loads.get(), 1));
+        store
+            .transact(|write| {
+                let tx = write.transaction();
+                let mut episode = world_episodes::by_source(tx, LOUPIST, source)?.remove(0);
+                let rowid = |id: &str| {
+                    tx.query_row(
+                        "SELECT rowid FROM knowledge_world_episodes WHERE episode_id=?1",
+                        [id],
+                        |row| row.get::<_, i64>(0),
+                    )
+                };
+                let old_rowid = rowid(&episode.episode_id)?;
+                tx.execute_batch("UPDATE knowledge_erasure SET armed=1 WHERE id=1")?;
+                tx.execute(
+                    "DELETE FROM knowledge_world_episodes WHERE episode_id=?1",
+                    [&episode.episode_id],
+                )?;
+                tx.execute_batch("UPDATE knowledge_erasure SET armed=0 WHERE id=1")?;
+                episode.episode_id = "eps_recreated".into();
+                episode.created_at_ms += 1_000;
+                write.insert_world_episode(&episode)?;
+                assert_eq!(rowid(&episode.episode_id)?, old_rowid);
+                Ok(())
+            })
+            .unwrap();
+        assert!(read().unwrap()["visible"].recorded_at_ms > before["visible"].recorded_at_ms);
+        LOADS.with(|loads| assert_eq!(loads.get(), 2));
+        store
+            .transact(|write| {
+                let mut controls = memory_controls::load(write.transaction(), LOUPIST)?;
+                controls.removed.insert(source.clone());
+                memory_controls::save(write.transaction(), LOUPIST, &controls)
+            })
+            .unwrap();
+        assert!(read().unwrap().is_empty());
+        LOADS.with(|loads| assert_eq!(loads.get(), 3));
+        clear_memo();
+        assert!(read().unwrap().is_empty());
+        LOADS.with(|loads| assert_eq!(loads.get(), 4));
+    });
+}
+
+#[test]
+fn as_of_world_reads_no_source_payload() {
+    use crate::knowledge::world_store::known::{with_test_memo, SOURCE_PAYLOAD_PARSES};
+
+    let mut spec = Spec::generate(12);
+    spec.reset = None;
+    let built = build(&spec, &spec.plan());
+    let store = knowledge(&built.state);
+    let cutoff = super::as_of::Cutoff(*spec.cutoffs.last().unwrap());
+    let read = |write: &crate::knowledge::KnowledgeWrite<'_>| {
+        let head = write
+            .owned_record(LOUPIST, &built.world)?
+            .revision_id
+            .unwrap();
+        super::as_of::world_claims_as_of(write, LOUPIST, &head, cutoff)
+    };
+    let expected = with_test_memo(|| store.read(read)).unwrap();
+    assert!(!expected.is_empty());
+    with_test_memo(|| {
+        store.transact(|write| {
+            let tx = write.transaction();
+            // Deliberately make all Source bodies unreadable as catalogs.
+            tx.execute_batch("DROP TRIGGER IF EXISTS knowledge_record_revisions_no_update")?;
+            tx.execute(
+                "UPDATE knowledge_record_revisions SET payload_json = '{'
+             WHERE record_id IN (SELECT record_id FROM knowledge_records WHERE kind = 'source')",
+                [],
+            )?;
+            for tables in [false, true] {
+                switch_store(tx, &built.world, tables)?;
+                if tables {
+                    tx.execute(
+                        "UPDATE knowledge_record_revisions SET payload_json = '{' WHERE record_id = ?1",
+                        [&built.world],
+                    )?;
+                    tx.execute_batch("UPDATE knowledge_erasure SET armed = 1 WHERE id = 1")?;
+                    tx.execute("DELETE FROM knowledge_world_snapshots WHERE record_id = ?1", [&built.world])?;
+                    tx.execute_batch("UPDATE knowledge_erasure SET armed = 0 WHERE id = 1")?;
+                }
+                SOURCE_PAYLOAD_PARSES.with(|count| count.set(0));
+                assert_eq!(read(write)?, expected);
+                SOURCE_PAYLOAD_PARSES.with(|count| assert_eq!(count.get(), 0));
+            }
+            Ok(())
+        })
+    })
+    .unwrap();
+}
+
+/// P6: what a renderer read under a cutoff reports as left out is what the
+/// prefix World lacks: the relationships of today's World it does not hold,
+/// and the Sources asserting a relationship that the cutoff does not know. The
+/// prefix World under the same cutoff leaves nothing out.
+/// The claims whose user dispute stands at `cutoff` (none: today): the
+/// stored disputes made by then, each not cleared by then.
+fn user_disputed(spec: &Spec, built: &Built, cutoff: Option<NaiveDate>) -> BTreeSet<String> {
+    let mut disputed = BTreeSet::new();
+    let mut made: Vec<&usize> = built.applied.iter().collect();
+    made.sort_by_key(|index| (spec.corrections[**index].at_ms, **index));
+    for index in made {
+        let correction = &spec.corrections[*index];
+        let by_then = cutoff.is_none_or(|cutoff| {
+            crate::local_time::date_at_ms(correction.at_ms).is_some_and(|day| day <= cutoff)
+        });
+        if !by_then {
+            continue;
+        }
+        let id = spec.claims[correction.claim].id.clone();
+        match correction.action {
+            ClaimCorrection::Dispute => {
+                disputed.insert(id);
+            }
+            ClaimCorrection::Clear => {
+                disputed.remove(&id);
+            }
+            ClaimCorrection::KeepCurrent => {}
+        }
+    }
+    disputed
+}
+
+/// Each World edge and World hit of an agent read: its claim id, status (none
+/// on a hit) and `disputed_by`.
+fn agent_edges(value: &Value, found: &mut Vec<(String, Value, Value)>) {
+    match value {
+        Value::Object(object) => {
+            let by = object.get("disputed_by").cloned().unwrap_or(Value::Null);
+            if let (Some(claim), Some(status)) = (object.get("claim"), object.get("status")) {
+                if let Some(id) = claim.get("id").and_then(Value::as_str) {
+                    found.push((id.to_owned(), status.clone(), by.clone()));
+                }
+            }
+            // A World search hit is one claim; its status is not part of it.
+            if object.get("scope").and_then(Value::as_str) == Some("world") {
+                if let Some(id) = object
+                    .get("readArgs")
+                    .and_then(|args| args.get("centerClaimId"))
+                    .and_then(Value::as_str)
+                {
+                    found.push((id.to_owned(), Value::Null, by));
+                }
+            }
+            for item in object.values() {
+                agent_edges(item, found);
+            }
+        }
+        Value::Array(items) => items.iter().for_each(|item| agent_edges(item, found)),
+        Value::String(text) if text.starts_with('{') || text.starts_with("<<untrusted id=") => {
+            if let Ok(parsed) = serde_json::from_str::<Value>(&undelimited(text)) {
+                agent_edges(&parsed, found);
+            }
+        }
+        _ => {}
+    }
+}
+
+/// P8 (master plan 9.5): a correction counts under a cutoff only when it was
+/// made by the cutoff's date. A claim whose user dispute stands reads as
+/// disputed, by the user, in `world_read` edges and `world_search` hits; no other
+/// claim says so; and today a claim kept current shows no ending.
+#[test]
+fn p8_a_correction_reads_in_every_agent_read_from_its_date() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    let attempted = AtomicUsize::new(0);
+    let applied = AtomicUsize::new(0);
+    let no_actions = AtomicUsize::new(0);
+    let check = |seed| {
+        let spec = Spec::generate(seed);
+        if spec.corrections.is_empty() {
+            no_actions.fetch_add(1, Ordering::Relaxed);
+            eprintln!("oracle skip {seed} (correction read): no user actions");
+            return Ok(());
+        }
+        let full = build(&spec, &spec.plan());
+        attempted.fetch_add(spec.corrections.len(), Ordering::Relaxed);
+        applied.fetch_add(full.applied.len(), Ordering::Relaxed);
+        let mut differences = Vec::new();
+        for cutoff in std::iter::once(None).chain(spec.cutoffs.iter().copied().map(Some)) {
+            let disputed = user_disputed(&spec, &full, cutoff);
+            let reads = [
+                (
+                    "world_read",
+                    run_tool(
+                        &full,
+                        cutoff,
+                        ToolMethod::WorldRead,
+                        json!({"scope": "world", "recordId": full.world}),
+                    ),
+                ),
+                (
+                    "world_search",
+                    run_tool(
+                        &full,
+                        cutoff,
+                        ToolMethod::WorldSearch,
+                        json!({"query": SEARCH_WORD, "scope": "world"}),
+                    ),
+                ),
+            ];
+            for (name, answer) in &reads {
+                let mut edges = Vec::new();
+                agent_edges(&answer.result, &mut edges);
+                for (id, status, by) in edges {
+                    let wanted = disputed.contains(&id);
+                    let shows = by == json!("user")
+                        && (status.is_null()
+                            || matches!(status.as_str(), Some("disputed" | "withdrawn")));
+                    if wanted != shows || (!wanted && !by.is_null()) {
+                        differences.push(format!(
+                            "P8 {name} at cutoff {cutoff:?}: {id} status {status} disputed_by {by}, user dispute stands {wanted}"
+                        ));
+                    }
+                }
+            }
+        }
+        let kept: BTreeSet<String> = {
+            let mut kept = BTreeSet::new();
+            let mut made: Vec<&usize> = full.applied.iter().collect();
+            made.sort_by_key(|index| (spec.corrections[**index].at_ms, **index));
+            for index in made {
+                let correction = &spec.corrections[*index];
+                let id = spec.claims[correction.claim].id.clone();
+                match correction.action {
+                    ClaimCorrection::KeepCurrent => {
+                        kept.insert(id);
+                    }
+                    ClaimCorrection::Clear => {
+                        kept.remove(&id);
+                    }
+                    ClaimCorrection::Dispute => {}
+                }
+            }
+            kept
+        };
+        let today = claim_states(&full, None, &BTreeSet::new());
+        for id in &kept {
+            if let Some(row) = today.get(id) {
+                if !row["end"].is_null() || !row["invalidAt"].is_null() {
+                    differences.push(format!("P8 kept current {id} still ends: {row}"));
+                }
+            }
+        }
+        if differences.is_empty() {
+            Ok(())
+        } else {
+            Err(differences.join("\n"))
+        }
+    };
+    let outcome = std::panic::catch_unwind(|| for_each_seed("p8", check));
+    let attempted = attempted.load(Ordering::Relaxed);
+    let applied = applied.load(Ordering::Relaxed);
+    eprintln!("P8 user actions attempted={attempted} applied={applied} refused={} seeds_without_actions={}", attempted-applied, no_actions.load(Ordering::Relaxed));
+    if let Err(panic) = outcome {
+        std::panic::resume_unwind(panic);
+    }
 }
 
 /// P6: what a renderer read under a cutoff reports as left out is what the
@@ -2370,39 +3597,57 @@ fn p1_every_reader_under_a_cutoff_equals_the_prefix_world() {
 #[test]
 fn p6_an_as_of_report_counts_what_the_prefix_world_lacks() {
     let edges = |built: &Built| {
-        let answers = renderer_reads(built, None);
-        answers[0].1.result["edges"].as_array().map_or(0, Vec::len)
+        renderer_world_reads(built, None)[0]["edges"]
+            .as_array()
+            .map_or(0, Vec::len)
     };
-    let report = |built: &Built, cutoff: NaiveDate, row: usize| {
-        renderer_reads(built, Some(cutoff))[row].1.result["asOfReport"].clone()
+    let reports = |built: &Built, cutoff: NaiveDate| {
+        renderer_world_reads(built, Some(cutoff)).map(|value| value["asOfReport"].clone())
     };
     for_each_seed("p6", |seed| {
         let spec = Spec::generate(seed);
-        let full = build(&spec, &spec.plan());
-        let today = edges(&full);
+        let plan = spec.plan();
+        let full = StorePlan::matrix(seed, plan.ingest.len()).map(|storage| {
+            let built = build_for_store(&spec, &plan, storage);
+            let count = edges(&built);
+            (storage, built, count)
+        });
         for cutoff in &spec.cutoffs {
-            let prefix = build(&spec, &spec.prefix_plan(*cutoff));
-            let asserts = |index: usize| spec.reset != Some(index);
-            let later_sources: BTreeSet<usize> = spec
+            let later_sources: BTreeSet<_> = spec
                 .claims
                 .iter()
                 .flat_map(|claim| claim.asserted_by.iter().copied())
-                .filter(|by| asserts(*by) && !spec.known_by(*by, *cutoff))
+                .filter(|by| spec.reset != Some(*by) && !spec.known_by(*by, *cutoff))
                 .collect();
-            let expected = json!({
-                "facts": today - edges(&prefix),
-                "sources": later_sources.len(),
-            });
-            for row in [0, 1] {
-                let found = report(&full, *cutoff, row);
-                if found != expected {
-                    return Err(format!(
-                        "P6 row {row} at cutoff {cutoff}: {found}, expected {expected}"
-                    ));
+            let full_reports = full.each_ref().map(|(_, built, _)| reports(built, *cutoff));
+            for prefix_store in [
+                StorePlan::SNAPSHOT,
+                StorePlan {
+                    convert_after: Some(0),
+                },
+            ] {
+                let prefix =
+                    build_for_store(&spec, &spec.prefix_of(&full[0].1, *cutoff), prefix_store);
+                let prefix_edges = edges(&prefix);
+                for (row, found) in reports(&prefix, *cutoff).iter().enumerate() {
+                    if *found != json!({"facts": 0, "sources": 0}) {
+                        return Err(format!(
+                            "P6 prefix {prefix_store:?}, row {row} at {cutoff}: {found}"
+                        ));
+                    }
                 }
-                let none = report(&prefix, *cutoff, row);
-                if none != json!({"facts": 0, "sources": 0}) {
-                    return Err(format!("P6 prefix row {row} at cutoff {cutoff}: {none}"));
+                for ((storage, _, today_edges), found) in full.iter().zip(&full_reports) {
+                    let expected = json!({
+                        "facts": today_edges - prefix_edges,
+                        "sources": later_sources.len(),
+                    });
+                    for (row, report) in found.iter().enumerate() {
+                        if *report != expected {
+                            return Err(format!(
+                                "P6 full {storage:?}, prefix {prefix_store:?}, row {row} at {cutoff}: {report}, expected {expected}"
+                            ));
+                        }
+                    }
                 }
             }
         }
@@ -2424,46 +3669,54 @@ fn hidden_canaries(spec: &Spec, cutoff: NaiveDate) -> Vec<&str> {
 fn p2_no_later_or_removed_source_reaches_a_result_or_its_receipt() {
     for_each_seed("p2", |seed| {
         let spec = Spec::generate(seed);
-        let full = build(&spec, &spec.plan());
-        for cutoff in &spec.cutoffs {
-            let hidden = hidden_canaries(&spec, *cutoff);
-            let mut answers = read_all(&spec, &full, *cutoff);
-            // A later Source read by its id is refused without its text.
-            for (index, source) in &full.sources {
-                if spec.known_by(*index, *cutoff) {
-                    continue;
-                }
-                answers.push((
-                    format!("world_read.source S{index}"),
-                    run_tool(
-                        &full,
-                        Some(*cutoff),
-                        ToolMethod::WorldRead,
-                        json!({"scope": "source", "recordId": source.record_id, "spanId": source.span_id}),
-                    ),
-                ));
-                answers.push((
-                    format!("world_changes.between to S{index}"),
-                    run_tool(
-                        &full,
-                        Some(*cutoff),
-                        ToolMethod::WorldChanges,
-                        json!({"between": {"to": source.record_id}}),
-                    ),
-                ));
-            }
-            for (name, answer) in answers {
-                let text = format!("{} {:?} {}", answer.result, answer.receipts, answer.staged);
-                if let Some(canary) = hidden.iter().find(|canary| text.contains(**canary)) {
-                    return Err(format!(
-                        "P2 {name} at cutoff {cutoff} shows {canary}: {}",
-                        short(&answer.result)
-                    ));
-                }
-            }
+        let plan = spec.plan();
+        for storage in StorePlan::matrix(seed, plan.ingest.len()) {
+            let full = build_for_store(&spec, &plan, storage);
+            check_no_later_canaries(&spec, &full).map_err(|diff| format!("{storage:?}: {diff}"))?;
         }
         Ok(())
     });
+}
+
+fn check_no_later_canaries(spec: &Spec, full: &Built) -> Result<(), String> {
+    for cutoff in &spec.cutoffs {
+        let hidden = hidden_canaries(spec, *cutoff);
+        let mut answers = read_all(spec, full, *cutoff);
+        // A later Source read by its id is refused without its text.
+        for (index, source) in &full.sources {
+            if spec.known_by(*index, *cutoff) {
+                continue;
+            }
+            answers.push((
+                format!("world_read.source S{index}"),
+                run_tool(
+                    full,
+                    Some(*cutoff),
+                    ToolMethod::WorldRead,
+                    json!({"scope": "source", "recordId": source.record_id, "spanId": source.span_id}),
+                ),
+            ));
+            answers.push((
+                format!("world_changes.between to S{index}"),
+                run_tool(
+                    full,
+                    Some(*cutoff),
+                    ToolMethod::WorldChanges,
+                    json!({"between": {"to": source.record_id}}),
+                ),
+            ));
+        }
+        for (name, answer) in answers {
+            let text = format!("{} {:?} {}", answer.result, answer.receipts, answer.staged);
+            if let Some(canary) = hidden.iter().find(|canary| text.contains(**canary)) {
+                return Err(format!(
+                    "P2 {name} at cutoff {cutoff} shows {canary}: {}",
+                    short(&answer.result)
+                ));
+            }
+        }
+    }
+    Ok(())
 }
 
 /// The claims of the World view as the order-independent facts: evidence,
@@ -2530,7 +3783,10 @@ fn p3_every_ingestion_order_gives_one_world() {
             .filter(|(index, _)| !transitions.contains_key(index))
             .map(|(_, claim)| claim.id.clone())
             .collect();
-        let reference = build(&spec, &spec.plan());
+        // Ingestion order alone: the user's corrections follow time (P1, P8).
+        let mut plan = spec.plan();
+        plan.corrections.clear();
+        let reference = build(&spec, &plan);
         let mut rng = Rng::new(seed ^ 0x5eed);
         let mut order: Vec<usize> = (0..spec.sources.len()).collect();
         rng.shuffle(&mut order);
@@ -2548,6 +3804,7 @@ fn p3_every_ingestion_order_gives_one_world() {
                 .collect(),
             lens_at: None,
             reset: spec.reset,
+            corrections: Vec::new(),
         };
         let other = build(&spec, &shuffled);
         for cutoff in std::iter::once(None).chain(spec.cutoffs.iter().copied().map(Some)) {
@@ -2582,60 +3839,76 @@ fn feed_rows(answer: &Answer) -> Vec<Value> {
 fn p4_paging_a_feed_yields_each_row_once() {
     for_each_seed("p4", |seed| {
         let spec = Spec::generate(seed);
-        let full = build(&spec, &spec.plan());
-        let cutoffs = std::iter::once(None).chain(spec.cutoffs.iter().copied().map(Some));
-        for cutoff in cutoffs {
-            for axis in ["recorded", "published"] {
-                let whole = run_tool(
-                    &full,
-                    cutoff,
-                    ToolMethod::WorldChanges,
-                    json!({"since": "2025-12-01", "axis": axis, "limit": 50}),
-                );
-                let expected: Vec<Value> = feed_rows(&whole)
-                    .iter()
-                    .map(|row| normalize(row, &full.names))
-                    .collect();
-                let mut seen = Vec::new();
-                let mut since = json!("2025-12-01");
-                for _ in 0..200 {
-                    let page = run_tool(
-                        &full,
-                        cutoff,
-                        ToolMethod::WorldChanges,
-                        json!({"since": since, "axis": axis, "limit": 2}),
-                    );
-                    if page.result.get("error").is_some() {
-                        return Err(format!("P4 {axis} {cutoff:?}: {}", page.result));
-                    }
-                    seen.extend(
-                        feed_rows(&page)
-                            .iter()
-                            .map(|row| normalize(row, &full.names)),
-                    );
-                    if page.result["capped"] != true {
-                        break;
-                    }
-                    since = page.result["next"].clone();
-                }
-                let key = |rows: &[Value]| {
-                    let mut keys: Vec<String> = rows.iter().map(Value::to_string).collect();
-                    keys.sort();
-                    keys
-                };
-                if key(&seen) != key(&expected) {
-                    return Err(format!(
-                        "P4 {axis} at {cutoff:?}: pages {} rows, one page {} rows\npages: {}\nwhole: {}",
-                        seen.len(),
-                        expected.len(),
-                        short(&json!(seen)),
-                        short(&json!(expected))
-                    ));
-                }
-            }
+        let plan = spec.plan();
+        for storage in StorePlan::matrix(seed, plan.ingest.len()) {
+            let full = build_for_store(&spec, &plan, storage);
+            check_feed_pages(&spec, &full).map_err(|diff| format!("{storage:?}: {diff}"))?;
         }
         Ok(())
     });
+}
+
+#[test]
+fn a_dated_change_feed_keeps_the_same_rows_across_page_boundaries() {
+    let spec = Spec::generate(8777290110);
+    let full = build_for_store(&spec, &spec.plan(), StorePlan::SNAPSHOT);
+    check_feed_pages(&spec, &full).unwrap();
+}
+
+fn check_feed_pages(spec: &Spec, full: &Built) -> Result<(), String> {
+    let cutoffs = std::iter::once(None).chain(spec.cutoffs.iter().copied().map(Some));
+    for cutoff in cutoffs {
+        for axis in ["recorded", "published"] {
+            let whole = run_tool(
+                full,
+                cutoff,
+                ToolMethod::WorldChanges,
+                json!({"since": "2025-12-01", "axis": axis, "limit": 50}),
+            );
+            let expected: Vec<Value> = feed_rows(&whole)
+                .iter()
+                .map(|row| normalize(row, &full.names))
+                .collect();
+            let mut seen = Vec::new();
+            let mut since = json!("2025-12-01");
+            let turn = turn_executor(full, cutoff);
+            for _ in 0..200 {
+                let page = run_in_turn(
+                    &turn,
+                    cutoff,
+                    ToolMethod::WorldChanges,
+                    json!({"since": since, "axis": axis, "limit": 2}),
+                );
+                if page.result.get("error").is_some() {
+                    return Err(format!("P4 {axis} {cutoff:?}: {}", page.result));
+                }
+                seen.extend(
+                    feed_rows(&page)
+                        .iter()
+                        .map(|row| normalize(row, &full.names)),
+                );
+                if page.result["capped"] != true {
+                    break;
+                }
+                since = page.result["next"].clone();
+            }
+            let mut missing = BTreeMap::<String, i32>::new();
+            for row in &expected {
+                *missing.entry(row.to_string()).or_default() += 1;
+            }
+            for row in &seen {
+                *missing.entry(row.to_string()).or_default() -= 1;
+            }
+            missing.retain(|_, count| *count != 0);
+            if !missing.is_empty() {
+                return Err(format!(
+                    "P4 {axis} at {cutoff:?}: pages {} rows, one page {} rows\nunpaged minus paged: {missing:?}",
+                    seen.len(), expected.len(),
+                ));
+            }
+        }
+    }
+    Ok(())
 }
 
 /// P1b: on the prefix World the cutoff only applies the effective-date rule,
@@ -2648,6 +3921,7 @@ fn p1b_on_the_prefix_world_a_cutoff_hides_only_endings_not_yet_effective() {
         let spec = Spec::generate(seed);
         if spec.reset.is_some() {
             // A reset World: P5 states what the live view keeps of it.
+            eprintln!("oracle skip {seed} (p1b): reset covered by P5");
             return Ok(());
         }
         for cutoff in &spec.cutoffs {
@@ -2704,6 +3978,7 @@ fn p5_a_reset_source_leaves_no_ending_or_conflict_in_the_live_world() {
     for_each_seed("p5", |seed| {
         let spec = Spec::generate(seed);
         let Some(reset) = spec.reset else {
+            eprintln!("oracle skip {seed} (p5): no reset");
             return Ok(());
         };
         let built = build(&spec, &spec.plan());
@@ -2759,6 +4034,7 @@ fn p7_a_lens_alert_names_each_newly_attached_claim_once() {
     for_each_seed("p7", |seed| {
         let spec = Spec::generate(seed);
         if spec.lens.is_none() {
+            eprintln!("oracle skip {seed} (p7): no Lens");
             return Ok(());
         }
         let built = build(&spec, &spec.plan());
@@ -2824,10 +4100,14 @@ fn p8_a_section_citing_an_ended_claim_is_not_current_unless_it_answers_the_endin
             || !spec.statuses.is_empty()
             || !spec.recaptures.is_empty()
         {
+            eprintln!(
+                "oracle skip {seed} (ended Lens citation): requires a Lens and stable endings"
+            );
             return Ok(());
         }
         let built = build(&spec, &spec.plan());
         let Some(record) = built.lens.clone() else {
+            eprintln!("oracle skip {seed} (ended Lens citation): no filed Lens");
             return Ok(());
         };
         let last_read = spec
@@ -3206,6 +4486,8 @@ fn file_inspector_until(
             tx,
             LOUPIST,
             &ThesisUpdate {
+                ack_ref: None,
+                expected_revision: None,
                 asset_id: asset.asset_id.clone(),
                 to: Some(Verdict::Weakening),
                 reason: Some("The yard's order book fell by a third in the quarter.".into()),
@@ -3280,6 +4562,7 @@ fn p8_the_inspector_reads_notes_and_thesis_as_they_stood() {
     for_each_seed("p8", |seed| {
         let spec = Spec::generate(seed);
         let Some(inspector) = InspectorSpec::generate(seed, spec.nodes.len()) else {
+            eprintln!("oracle skip {seed} (inspector): no inspector actions");
             return Ok(());
         };
         let undo_at = inspector.moved_at_ms + 2 * 86_400_000;
@@ -3302,7 +4585,7 @@ fn p8_the_inspector_reads_notes_and_thesis_as_they_stood() {
         let mut differences = Vec::new();
         for cutoff in &spec.cutoffs {
             let end = super::as_of::Cutoff(*cutoff).end_ms();
-            let plan = spec.prefix_plan(*cutoff);
+            let plan = spec.prefix_of(&full, *cutoff);
             let held = spec.claims.iter().any(|claim| {
                 claim.endpoints.contains(&inspector.node)
                     && claim
@@ -3797,6 +5080,7 @@ mod inspector_findings {
 #[cfg(test)]
 mod findings {
     use super::*;
+    use crate::commands::knowledge::world_corrections::{correct_claim, ClaimCorrectRequest};
 
     fn day(value: &str) -> NaiveDate {
         NaiveDate::parse_from_str(value, "%Y-%m-%d").unwrap()
@@ -4119,7 +5403,24 @@ mod findings {
             status: ClaimStatus::Withdrawn,
             witness: 1,
         });
+        // The same retained Source also contains a January capture. Only
+        // the May span witnessed this particular World transition.
+        spec.recaptures.push(Recapture {
+            source: 1,
+            title: "January edition".into(),
+            url: "https://filings.example.test/january-edition".into(),
+            publication: date("2026-01-12"),
+            at_ms: local_ms(day("2026-06-01"), 9, 0),
+        });
         let built = build(&spec, &spec.plan());
+        assert_eq!(
+            world_edge(&built, Some(day("2026-04-30")), "held")["status"],
+            "active"
+        );
+        assert_eq!(
+            world_edge(&built, Some(day("2026-05-31")), "held")["status"],
+            "withdrawn"
+        );
         let answer = run_tool(
             &built,
             Some(day("2026-02-28")),
@@ -4214,6 +5515,16 @@ mod findings {
     fn r1_16_a_june_end_learned_in_march_supersedes_its_section_when_june_arrives() {
         let spec = june_notice();
         let built = build(&spec, &spec.plan());
+        // The live graph worker reconciles due endings independently of reads.
+        knowledge(&built.state)
+            .transact(|write| {
+                crate::knowledge::reconcile_due_endings(
+                    write.transaction(),
+                    LOUPIST,
+                    local_ms(day("2026-06-16"), 12, 0),
+                )
+            })
+            .unwrap();
         let live = run_tool(
             &built,
             None,
@@ -4343,9 +5654,10 @@ mod findings {
             assert!(expected.len() >= 2, "{}", whole.result);
             let mut paged = Vec::new();
             let mut since = json!("2025-12-01");
+            let turn = turn_executor(&built, None);
             for _ in 0..20 {
-                let page = run_tool(
-                    &built,
+                let page = run_in_turn(
+                    &turn,
                     None,
                     ToolMethod::WorldChanges,
                     json!({"since": since, "axis": axis, "kinds": ["conflict"], "limit": 1}),
@@ -4486,7 +5798,7 @@ mod findings {
             let spec = restated(witnessed);
             let full = build(&spec, &spec.plan());
             for cutoff in ["2026-02-20", APRIL] {
-                let prefix = build(&spec, &spec.prefix_plan(day(cutoff)));
+                let prefix = build(&spec, &spec.prefix_of(&full, day(cutoff)));
                 if let Err(found) = compare(&spec, day(cutoff), &full, &prefix) {
                     panic!("witnessed {witnessed} cutoff {cutoff}: {found}");
                 }
@@ -4560,6 +5872,7 @@ mod findings {
                         .collect(),
                     lens_at: None,
                     reset: None,
+                    corrections: Vec::new(),
                 };
                 let other = claim_states(&build(&spec, &plan), None, &BTreeSet::new());
                 if let Some(difference) = first_difference(&reference, &other, "") {
@@ -5413,6 +6726,1911 @@ mod findings {
             march.result
         );
     }
+
+    // --- The user's corrections (master plan 9.5) -------------------------
+
+    /// A January filing names one CFO; a March filing names another for the
+    /// same company, the same assertion: the January claim ends by reference.
+    fn successor() -> Spec {
+        let mut spec = Spec::manual(
+            vec![
+                publisher("janfiling", "2026-01-15", "2026-01-16"),
+                publisher("marfiling", "2026-03-10", "2026-03-11"),
+                publisher("junfiling", "2026-06-01", "2026-06-02"),
+            ],
+            vec![
+                claim("old", [2, 0], &[0]),
+                claim("new", [3, 0], &[1]),
+                claim("other", [2, 1], &[2]),
+            ],
+        );
+        spec.links.push(LinkSpec {
+            left: 0,
+            right: 1,
+            selected_by: 1,
+            same_by: Some(1),
+            also_same_by: Vec::new(),
+        });
+        spec
+    }
+
+    fn correction(claim: usize, action: ClaimCorrection, day_value: &str) -> CorrectionSpec {
+        CorrectionSpec {
+            claim,
+            action,
+            at_ms: local_ms(day(day_value), 9, 0),
+        }
+    }
+
+    fn world_edge(built: &Built, cutoff: Option<NaiveDate>, id: &str) -> Value {
+        let answer = run_tool(
+            built,
+            cutoff,
+            ToolMethod::WorldRead,
+            json!({"scope": "world", "recordId": built.world}),
+        );
+        edge(&view(&answer), id).cloned().unwrap_or(Value::Null)
+    }
+
+    #[test]
+    fn a_dispute_reads_disputed_by_the_user_from_its_day_and_survives_later_readings() {
+        let mut spec = successor();
+        // Made between the March and June readings; June publishes again.
+        spec.corrections
+            .push(correction(1, ClaimCorrection::Dispute, "2026-04-20"));
+        let built = build(&spec, &spec.plan());
+        assert_eq!(built.applied, BTreeSet::from([0]));
+        let today = world_edge(&built, None, "new");
+        assert_eq!(today["status"], "disputed", "{today}");
+        assert_eq!(today["disputed_by"], "user", "{today}");
+        let qualifiers = today["claim"]["qualifiers"].to_string();
+        assert!(
+            !qualifiers.contains("user_dispute"),
+            "the mark stays on this Mac: {qualifiers}"
+        );
+        let before = world_edge(&built, Some(day("2026-04-19")), "new");
+        assert_eq!(before["status"], "active", "{before}");
+        assert!(before.get("disputed_by").is_none(), "{before}");
+        let after = world_edge(&built, Some(day("2026-04-20")), "new");
+        assert_eq!(after["disputed_by"], "user", "{after}");
+        let hits = run_tool(
+            &built,
+            None,
+            ToolMethod::WorldSearch,
+            json!({"query": SEARCH_WORD, "scope": "world"}),
+        );
+        let mut edges = Vec::new();
+        agent_edges(&hits.result, &mut edges);
+        let by: Vec<_> = edges
+            .iter()
+            .filter(|(id, ..)| id == "new")
+            .map(|(_, _, by)| by.clone())
+            .collect();
+        assert!(
+            !by.is_empty() && by.iter().all(|by| by == "user"),
+            "{}",
+            hits.result
+        );
+        let feed = run_tool(
+            &built,
+            None,
+            ToolMethod::WorldChanges,
+            json!({"since": "2026-01-01"}),
+        );
+        assert!(
+            feed.result.to_string().contains(r#""disputed_by":"user""#),
+            "{}",
+            feed.result
+        );
+        let comparison = run_tool(
+            &built,
+            None,
+            ToolMethod::WorldChanges,
+            json!({"between":{"from":built.sources[&0].record_id,"to":built.sources[&1].record_id}}),
+        );
+        for read in [feed, comparison] {
+            let fact = edge(&read.receipts[0], "new").expect("new claim in the change receipt");
+            assert_eq!(fact["disputed_by"], "user", "{fact}");
+            assert!(fact.get("userDispute").is_none());
+            assert!(fact.get("userKeepCurrent").is_none());
+            assert!(!fact["claim"]["qualifiers"]
+                .to_string()
+                .contains("user_dispute"));
+        }
+    }
+
+    #[test]
+    fn keep_current_withdraws_only_a_reference_ending_and_clear_brings_it_back() {
+        let mut spec = successor();
+        // "new" has no ending: not offered. "old" ends by reference: kept.
+        spec.corrections
+            .push(correction(1, ClaimCorrection::KeepCurrent, "2026-04-20"));
+        spec.corrections
+            .push(correction(0, ClaimCorrection::KeepCurrent, "2026-04-21"));
+        let built = build(&spec, &spec.plan());
+        assert_eq!(built.applied, BTreeSet::from([1]));
+        let kept = world_edge(&built, None, "old");
+        assert!(
+            kept["end"].is_null() && kept["claim"]["invalidAt"].is_null(),
+            "{kept}"
+        );
+        assert!(
+            kept["claim"]["qualifiers"]
+                .to_string()
+                .contains(CONFLICTS_WITH_CLAIM),
+            "the pair is a conflict while the mark stands: {kept}"
+        );
+        let april = world_edge(&built, Some(day("2026-04-20")), "old");
+        assert!(
+            !april["end"].is_null(),
+            "the mark counts from its day: {april}"
+        );
+        spec.corrections
+            .push(correction(0, ClaimCorrection::Clear, "2026-06-10"));
+        let cleared = build(&spec, &spec.plan());
+        let ended = world_edge(&cleared, None, "old");
+        assert!(!ended["end"].is_null(), "{ended}");
+        let may = world_edge(&cleared, Some(day("2026-05-01")), "old");
+        assert!(may["end"].is_null(), "kept current in May: {may}");
+    }
+
+    #[test]
+    fn keep_then_later_stated_end_only_attributes_the_ending_it_withdrew() {
+        let mut spec = successor();
+        spec.claims[0].asserted_by.push(2);
+        let stated = date("2026-05-20");
+        spec.claims[0].stated_end = Some((2, stated.clone()));
+        spec.corrections
+            .push(correction(0, ClaimCorrection::KeepCurrent, "2026-04-20"));
+        let built = build(&spec, &spec.plan());
+        assert_eq!(built.applied, BTreeSet::from([0]));
+        let read = |cutoff| {
+            let views = renderer_reads(&built, Some(day(cutoff)));
+            edge(&views[0].1.result, "old").unwrap().clone()
+        };
+        let april = read("2026-04-30");
+        assert!(
+            april["end"].is_null() && april["userKeepCurrent"].is_object(),
+            "{april}"
+        );
+        let june = read("2026-06-10");
+        assert_eq!(june["end"], serde_json::to_value(stated).unwrap(), "{june}");
+        assert!(june["userKeepCurrent"].is_null(), "{june}");
+    }
+
+    #[test]
+    fn filing_with_a_disputed_claim_is_contested_on_both_sides_of_a_hidden_read() {
+        for hidden_day in ["2026-04-15", "2026-05-10"] {
+            let mut spec = successor();
+            spec.sources
+                .push(source("hidden", Authorship::Publisher, None, hidden_day));
+            spec.corrections
+                .push(correction(1, ClaimCorrection::Dispute, "2026-04-20"));
+            spec.lens = Some(LensSpec {
+                at_ms: local_ms(day("2026-04-22"), 12, 0),
+                sections: vec![("evidence-for".into(), vec![0, 1])],
+                quote: None,
+                by_turn: false,
+                spans: Vec::new(),
+            });
+            let built = build(&spec, &spec.plan());
+            let cutoff = Some(day("2026-06-10"));
+            let page = run_tool(
+                &built,
+                cutoff,
+                ToolMethod::LensRead,
+                json!({"recordId":built.lens}),
+            );
+            let view = view(&page);
+            let section = &view["body"]["sections"][0];
+            assert_eq!(
+                section["contestedClaimIds"],
+                json!(["new"]),
+                "{hidden_day}: {section}"
+            );
+            assert!(section["claimIds"].is_null(), "{section}");
+            let feed = run_tool(
+                &built,
+                cutoff,
+                ToolMethod::WorldChanges,
+                json!({"since":"2026-04-20"}),
+            );
+            assert!(
+                feed.result["lens"].as_array().is_none_or(Vec::is_empty),
+                "filing added no alert: {}",
+                feed.result
+            );
+        }
+    }
+
+    #[test]
+    fn each_valid_dispute_records_one_event_and_the_first_mark_survives_restart() {
+        let mut spec = successor();
+        let mut built = build(&spec, &spec.plan());
+        let first = correction(1, ClaimCorrection::Dispute, "2026-07-01");
+        let second = correction(1, ClaimCorrection::Dispute, "2026-07-02");
+        let times = [first.at_ms, second.at_ms];
+        spec.corrections = vec![first, second];
+        let events = |state: &AppState| {
+            let db = state.store.lock_loupist(LOUPIST).unwrap();
+            let mut query = db
+                .prepare(
+                    "SELECT at_ms, actor, origin FROM knowledge_growth_events
+                 WHERE loupist_id = ?1 AND kind = 'claim_corrected' AND subject_id = 'new'
+                 ORDER BY at_ms, rowid",
+                )
+                .unwrap();
+            let rows = query
+                .query_map([LOUPIST], |row| {
+                    Ok((
+                        row.get::<_, i64>(0)?,
+                        row.get::<_, String>(1)?,
+                        row.get::<_, String>(2)?,
+                    ))
+                })
+                .unwrap();
+            rows.map(|row| {
+                let (at, actor, raw) = row.unwrap();
+                assert_eq!(actor, "user");
+                assert_eq!(
+                    serde_json::from_str::<Value>(&raw).unwrap(),
+                    json!({"kind":"claim_correction", "action":"dispute"})
+                );
+                at
+            })
+            .collect::<Vec<_>>()
+        };
+        assert!(events(&built.state).is_empty());
+        built
+            .state
+            .store
+            .lock_loupist(LOUPIST)
+            .unwrap()
+            .execute_batch(
+                "CREATE TEMP TRIGGER fail_corrected_world BEFORE INSERT ON knowledge_world_snapshots
+                 BEGIN SELECT RAISE(ABORT, 'simulated storage failure'); END;",
+            )
+            .unwrap();
+        let failed = correct_claim(
+            &built.state,
+            ClaimCorrectRequest {
+                loupist_id: LOUPIST.into(),
+                claim_id: "new".into(),
+                action: ClaimCorrection::Dispute,
+            },
+            times[0],
+        );
+        assert!(failed.is_err());
+        assert!(events(&built.state).is_empty());
+        assert!(world_edge(&built, None, "new").get("disputed_by").is_none());
+        built
+            .state
+            .store
+            .lock_loupist(LOUPIST)
+            .unwrap()
+            .execute_batch("DROP TRIGGER fail_corrected_world")
+            .unwrap();
+        for index in 0..times.len() {
+            assert!(correct(&spec, &built.state, index));
+            assert_eq!(events(&built.state), times[..=index]);
+        }
+        let app_dir = built._dir.path().join("app");
+        built.state.close_for_restart_test();
+        built.state = AppState::for_persistent_test(app_dir);
+        assert_eq!(events(&built.state), times);
+        let head = super::super::with_loupist_knowledge(&built.state, LOUPIST, |tx, _| {
+            crate::knowledge::world_changes::world_head_revision(tx, LOUPIST)
+        })
+        .unwrap()
+        .unwrap();
+        let (body, _) = knowledge(&built.state)
+            .read(|write| load_published_world(write, &head))
+            .unwrap();
+        let claim = body.claims.iter().find(|claim| claim.id == "new").unwrap();
+        let mark: Value = serde_json::from_str(claim.qualifier(USER_DISPUTE).unwrap()).unwrap();
+        assert_eq!(mark, json!({"atMs": times[0]}));
+        assert_eq!(world_edge(&built, None, "new")["disputed_by"], "user");
+        for (date, expected) in [
+            ("2026-06-30", None),
+            ("2026-07-01", Some("user")),
+            ("2026-07-02", Some("user")),
+        ] {
+            assert_eq!(
+                world_edge(&built, Some(day(date)), "new")["disputed_by"].as_str(),
+                expected
+            );
+        }
+    }
+
+    #[test]
+    fn repeat_dispute_after_clock_step_back_keeps_the_first_mark_and_can_clear() {
+        let spec = successor();
+        let mut built = build_with_store(&spec, &spec.plan(), AppState::for_persistent_test);
+        let at = local_ms(day("2026-07-01"), 12, 0);
+        let submit = |state: &AppState, action, at| {
+            correct_claim(
+                state,
+                ClaimCorrectRequest {
+                    loupist_id: LOUPIST.into(),
+                    claim_id: "new".into(),
+                    action,
+                },
+                at,
+            )
+        };
+        submit(&built.state, ClaimCorrection::Dispute, at).unwrap();
+        submit(&built.state, ClaimCorrection::Dispute, at - 1).unwrap();
+        let dir = built._dir.path().join("app");
+        built.state.close_for_restart_test();
+        built.state = AppState::for_persistent_test(dir);
+        super::super::with_loupist_knowledge(&built.state, LOUPIST, |tx, _| {
+            let events = crate::knowledge::world_corrections::history(tx, LOUPIST, "new")?;
+            assert_eq!(
+                events.iter().map(|item| item.at_ms).collect::<Vec<_>>(),
+                [at, at - 1]
+            );
+            Ok(())
+        })
+        .unwrap();
+        assert_eq!(world_edge(&built, None, "new")["disputed_by"], "user");
+        submit(&built.state, ClaimCorrection::Clear, at + 1).unwrap();
+        assert!(world_edge(&built, None, "new").get("disputed_by").is_none());
+    }
+
+    #[test]
+    fn ambiguous_legacy_import_keeps_the_witnessed_index_hit_and_source() {
+        let spec = Spec::manual(
+            vec![publisher("original", "2026-01-10", "2026-01-11")],
+            vec![claim("imported", [2, 0], &[0])],
+        );
+        let built = build(&spec, &spec.plan());
+        // Reconstruct the frozen import's lone claim_added event in this
+        // fixture. A real import with the same missing row is exercised by
+        // the shared-pack tests.
+        super::super::with_loupist_knowledge(&built.state, LOUPIST, |tx, _| {
+            let trigger: String = tx.query_row("SELECT sql FROM sqlite_schema WHERE name='knowledge_growth_events_no_update'", [], |r| r.get(0))?;
+            tx.execute_batch("DROP TRIGGER knowledge_growth_events_no_update")?;
+            assert_eq!(tx.execute("UPDATE knowledge_growth_events SET actor='import' WHERE loupist_id=?1 AND subject_id='imported' AND kind='claim_added'", [LOUPIST])?, 1);
+            tx.execute_batch(&trigger)?;
+            Ok(())
+        }).unwrap();
+        let head = publish_claims(&built, local_ms(day("2026-05-11"), 12, 0), |claims| {
+            claims[0].status = ClaimStatus::Withdrawn;
+        })
+        .unwrap();
+        let source = &built.sources[&0];
+        let fact = json!({"scope":"world", "recordId": built.world, "revisionId": head.revision_id, "objectId":"imported", "title":"Original claim"});
+        let source_hit = json!({"scope":"source", "recordId":source.record_id, "revisionId":source.revision_id, "spanId":source.span_id});
+        let mut typed = fact.clone();
+        typed["status"] = json!("withdrawn");
+        let mut hits = vec![fact.clone(), typed, source_hit.clone()];
+        let mut removed = super::super::as_of::LeftOut::default();
+        super::super::as_of::filter_hits(
+            &built.state,
+            LOUPIST,
+            &mut hits,
+            super::super::as_of::Cutoff(day("2026-04-01")),
+            &mut removed,
+        )
+        .unwrap();
+        assert_eq!(hits, vec![fact, source_hit]);
+        assert!(removed.facts.is_empty());
+    }
+
+    #[test]
+    fn dated_evidence_roles_filter_before_the_first_page() {
+        let spec = Spec::manual(
+            vec![
+                publisher("january", "2026-01-10", "2026-01-11"),
+                publisher("may", "2026-05-10", "2026-05-11"),
+            ],
+            vec![claim("a", [2, 0], &[0, 1]), claim("z", [3, 0], &[0])],
+        );
+        let built = build(&spec, &spec.plan());
+        publish_claims(&built, local_ms(day("2026-05-12"), 12, 0), |claims| {
+            for claim in claims {
+                claim.evidence.last_mut().unwrap().role = BindingRole::Supports;
+            }
+        })
+        .unwrap();
+        for statuses in [json!([]), json!(["active", "withdrawn", "disputed"])] {
+            let query = serde_json::from_value(json!({
+                "loupistId": LOUPIST, "recordId": built.world, "revisionId": "",
+                "asOf": "2026-04-01", "bindingRoles": ["supports"], "edgeLimit": 1,
+                "statuses": statuses
+            }))
+            .unwrap();
+            let view = super::super::world_query(&built.state, query).unwrap().view;
+            assert_eq!(view.edges.len(), 1);
+            assert_eq!(view.edges[0].claim.id, "z");
+            assert!(view.next_cursor.is_none());
+        }
+    }
+
+    #[test]
+    fn as_of_browse_filters_projected_dispute_status() {
+        let mut spec = successor();
+        spec.corrections
+            .push(correction(0, ClaimCorrection::Dispute, "2026-04-20"));
+        let built = build(&spec, &spec.plan());
+        for (date, expected) in [("2026-02-15", "active"), ("2026-04-20", "disputed")] {
+            for status in ["active", "disputed"] {
+                let query = serde_json::from_value(json!({
+                    "loupistId": LOUPIST, "recordId": built.world, "revisionId": "",
+                    "asOf": date, "statuses": [status]
+                }))
+                .unwrap();
+                let view = super::super::world_query(&built.state, query).unwrap().view;
+                assert!(view
+                    .edges
+                    .iter()
+                    .all(|edge| serde_json::to_value(edge.status).unwrap() == status));
+                assert_eq!(
+                    view.edges.iter().any(|edge| edge.claim.id == "old"),
+                    status == expected
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn a_stated_ending_is_not_offered_keep_current() {
+        let mut spec = cfo();
+        spec.corrections
+            .push(correction(0, ClaimCorrection::KeepCurrent, "2026-05-10"));
+        spec.corrections
+            .push(correction(0, ClaimCorrection::Clear, "2026-05-11"));
+        let built = build(&spec, &spec.plan());
+        assert!(built.applied.is_empty());
+        assert!(!world_edge(&built, None, "cfo")["end"].is_null());
+    }
+
+    #[test]
+    fn a_legacy_reference_ending_without_reversible_witnesses_refuses_only_keep_current() {
+        let spec = successor();
+        let built = build(&spec, &spec.plan());
+        let store = knowledge(&built.state);
+        let head = super::super::with_loupist_knowledge(&built.state, LOUPIST, |tx, _| {
+            crate::knowledge::world_changes::world_head_revision(tx, LOUPIST)
+        })
+        .unwrap()
+        .unwrap();
+        let (mut body, dependencies) = store
+            .read(|write| load_published_world(write, &head))
+            .unwrap();
+        // These legacy IDs have a stored reference ending and no pair selection in history.
+        for claim in &mut body.claims {
+            if claim.id == "old" {
+                claim.id = "legacy-old".into();
+                for q in &mut claim.qualifiers {
+                    if q.key == SUPERSEDED_BY_CLAIM {
+                        q.value = "legacy-new".into();
+                    }
+                }
+            } else if claim.id == "new" {
+                claim.id = "legacy-new".into();
+            }
+        }
+        let at = local_ms(day("2026-07-01"), 9, 0);
+        store
+            .seal_world(SealWorld {
+                loupist_id: LOUPIST.into(),
+                record_id: built.world.clone(),
+                expected_revision_id: Some(head),
+                at_ms: at,
+                nodes: body.nodes,
+                claims: body.claims,
+                annotations: body.annotations,
+                dependencies,
+            })
+            .unwrap();
+        let submit = |action| {
+            correct_claim(
+                &built.state,
+                ClaimCorrectRequest {
+                    loupist_id: LOUPIST.into(),
+                    claim_id: "legacy-old".into(),
+                    action,
+                },
+                at + 1,
+            )
+        };
+        let count = || {
+            built
+                .state
+                .store
+                .lock_loupist(LOUPIST)
+                .unwrap()
+                .query_row(
+                    "SELECT count(*) FROM knowledge_growth_events WHERE loupist_id=?1
+                 AND subject_id='legacy-old' AND kind='claim_corrected'",
+                    [LOUPIST],
+                    |row| row.get::<_, i64>(0),
+                )
+                .unwrap()
+        };
+        let prior = world_edge(&built, None, "legacy-old");
+        assert_eq!(prior["end"]["value"], "2026-03-10", "{prior}");
+        assert_eq!(
+            submit(ClaimCorrection::KeepCurrent).unwrap_err().code,
+            "correction_not_offered"
+        );
+        assert_eq!(count(), 0);
+        assert_eq!(world_edge(&built, None, "legacy-old")["end"], prior["end"]);
+        submit(ClaimCorrection::Dispute).unwrap();
+        submit(ClaimCorrection::Clear).unwrap();
+        assert_eq!(count(), 2);
+        assert_eq!(world_edge(&built, None, "legacy-old")["end"], prior["end"]);
+    }
+
+    #[test]
+    fn the_earlier_reference_ending_stays_in_history_across_keep_current_and_clear() {
+        let mut spec = successor();
+        spec.corrections = vec![
+            correction(0, ClaimCorrection::KeepCurrent, "2026-04-21"),
+            correction(0, ClaimCorrection::Clear, "2026-06-10"),
+        ];
+        let built = build(&spec, &spec.plan());
+        for (when, ended) in [
+            ("2026-04-20", true),
+            ("2026-04-21", false),
+            ("2026-06-10", true),
+        ] {
+            let cutoff = Some(day(when));
+            let edge = world_edge(&built, cutoff, "old");
+            assert_eq!(!edge["end"].is_null(), ended, "{when}: {edge}");
+            if when == "2026-06-10" {
+                let expiry = edge["claim"]["expiredAt"]["value"].as_str().unwrap();
+                assert!(expiry.starts_with(when), "{when}: {edge}");
+            }
+            let feed = run_tool(
+                &built,
+                cutoff,
+                ToolMethod::WorldChanges,
+                json!({"since":"2026-03-01", "kinds":["ended"]}),
+            );
+            let rows = feed_rows(&feed);
+            assert!(
+                rows.iter().any(|row| row["claimId"] == "old"
+                    && row["episodeId"] == "eps_oracle_1"
+                    && row["ending"]["basis"] == "reference"
+                    && row["ending"]["byClaimId"] == "new"),
+                "{when}: {rows:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn clearing_a_keep_between_readings_does_not_credit_the_next_source_with_the_ending() {
+        let mut spec = successor();
+        // The June cutoff excludes this April reading, forcing replay of later episodes.
+        spec.sources
+            .push(publisher("unseen", "2026-08-01", "2026-04-03"));
+        spec.sources
+            .push(publisher("aprilnote", "2026-04-23", "2026-04-24"));
+        spec.claims.push(claim("hidden", [2, 1], &[3]));
+        spec.claims.push(claim("april", [3, 1], &[4]));
+        spec.corrections = vec![
+            correction(0, ClaimCorrection::KeepCurrent, "2026-04-21"),
+            correction(0, ClaimCorrection::Clear, "2026-05-21"),
+        ];
+        let built = build(&spec, &spec.plan());
+        assert_eq!(built.applied, BTreeSet::from([0, 1]));
+        for axis in ["recorded", "published"] {
+            let feed = run_tool(
+                &built,
+                Some(day("2026-06-10")),
+                ToolMethod::WorldChanges,
+                json!({"since": "2026-03-01", "axis": axis, "kinds": ["ended"]}),
+            );
+            let rows = feed_rows(&feed);
+            let origins: Vec<_> = rows
+                .iter()
+                .filter(|row| row["claimId"] == "old")
+                .map(|row| row["episodeId"].as_str().unwrap())
+                .collect();
+            assert_eq!(origins, ["eps_oracle_1"], "{axis}: {rows:?}");
+        }
+    }
+
+    #[test]
+    fn a_dispute_contests_the_lens_section_that_cites_it() {
+        let mut spec = successor();
+        spec.lens = Some(LensSpec {
+            at_ms: local_ms(day("2026-03-20"), 18, 0),
+            sections: vec![("evidence-for".into(), vec![1])],
+            quote: None,
+            by_turn: false,
+            spans: Vec::new(),
+        });
+        spec.corrections
+            .push(correction(1, ClaimCorrection::Dispute, "2026-04-20"));
+        let built = build(&spec, &spec.plan());
+        let lens = built.lens.clone().unwrap();
+        let read = run_tool(
+            &built,
+            None,
+            ToolMethod::LensRead,
+            json!({"recordId": lens}),
+        );
+        let text: Value = serde_json::from_str(read.result["text"].as_str().unwrap()).unwrap();
+        assert_eq!(text["body"]["sections"][0]["contested"], true, "{text}");
+        assert_eq!(read.result["disputed_by"]["new"], "user", "{}", read.result);
+        let march = run_tool(
+            &built,
+            Some(day("2026-04-01")),
+            ToolMethod::LensRead,
+            json!({"recordId": lens}),
+        );
+        assert!(
+            march.result.get("disputed_by").is_none(),
+            "{}",
+            march.result
+        );
+    }
+
+    #[test]
+    fn a_surviving_pair_never_reopens_an_episode_hidden_by_its_capture() {
+        use crate::knowledge::world_changes::{self, Axis, ChangeKind, FeedQuery, Since};
+        let mut spec = successor();
+        spec.corrections
+            .push(correction(0, ClaimCorrection::KeepCurrent, "2026-04-21"));
+        let built = build(&spec, &spec.plan());
+        let query = FeedQuery {
+            loupist_id: LOUPIST.into(),
+            since: Since::Date(day("2026-03-01")),
+            axis: Axis::Recorded,
+            axis_explicit: true,
+            about: Vec::new(),
+            kinds: Some(BTreeSet::from([ChangeKind::Ended])),
+            limit: 30,
+            first_run: false,
+            cutoff: Some(day("2026-06-10")),
+        };
+        super::super::with_loupist_knowledge(&built.state, LOUPIST, |tx, _| {
+            let mut collected = world_changes::collect(tx, &query)?;
+            assert!(collected.claims.contains_key("old") && collected.claims.contains_key("new"));
+            let before: Vec<_> = collected.drafts.iter().map(|draft| draft.hide).collect();
+            world_changes::keep_known_episodes(&mut collected, |source, _, _| {
+                Ok(source != built.sources[&1].record_id)
+            })?;
+            let hidden: Vec<_> = collected
+                .drafts
+                .iter()
+                .enumerate()
+                .filter(|(i, draft)| !before[*i] && draft.hide)
+                .map(|(i, _)| i)
+                .collect();
+            assert!(!hidden.is_empty());
+            world_changes::conceal_endings(&mut collected);
+            assert!(hidden.iter().all(|i| collected.drafts[*i].hide));
+            Ok(())
+        })
+        .unwrap();
+    }
+
+    #[test]
+    fn opening_a_legacy_snapshot_requires_local_correction_history_for_its_reserved_names() {
+        let spec = successor();
+        let mut built = build(&spec, &spec.plan());
+        let head = super::super::with_loupist_knowledge(&built.state, LOUPIST, |tx, _| {
+            crate::knowledge::world_changes::world_head_revision(tx, LOUPIST)
+        })
+        .unwrap()
+        .unwrap();
+        let store = knowledge(&built.state);
+        let (mut body, dependencies) = store
+            .read(|write| load_published_world(write, &head))
+            .unwrap();
+        let legacy = body
+            .claims
+            .iter_mut()
+            .find(|claim| claim.id == "old")
+            .unwrap();
+        legacy.qualifiers.extend([
+            Qualifier {
+                key: USER_DISPUTE.into(),
+                value: r#"{"atMs":11}"#.into(),
+            },
+            Qualifier {
+                key: USER_KEEP_CURRENT.into(),
+                value: r#"{"atMs":12,"pair":"new"}"#.into(),
+            },
+        ]);
+        let mut request = SealWorld {
+            loupist_id: LOUPIST.into(),
+            record_id: built.world.clone(),
+            expected_revision_id: Some(head),
+            at_ms: local_ms(day("2026-07-01"), 9, 0),
+            nodes: body.nodes,
+            claims: body.claims,
+            annotations: body.annotations,
+            dependencies,
+        };
+        // This fixture stores the old snapshot shape with no local correction event.
+        let stored = store
+            .transact(|write| write.seal_world_corrected(request.clone()))
+            .unwrap();
+        drop(store);
+        let app_dir = built._dir.path().join("app");
+        built.state.close_for_restart_test();
+        built.state = AppState::for_persistent_test(app_dir);
+        for cutoff in [None, Some(day("2026-07-01"))] {
+            let edge = world_edge(&built, cutoff, "old");
+            assert!(
+                edge.get("disputed_by").is_none() && !edge["end"].is_null(),
+                "{edge}"
+            );
+        }
+        let clear = correct_claim(
+            &built.state,
+            ClaimCorrectRequest {
+                loupist_id: LOUPIST.into(),
+                claim_id: "old".into(),
+                action: ClaimCorrection::Clear,
+            },
+            request.at_ms + 1,
+        )
+        .unwrap_err();
+        assert_eq!(clear.code, "correction_not_offered");
+        request.expected_revision_id = Some(stored.revision_id);
+        request.at_ms += 2;
+        let reopened = knowledge(&built.state);
+        let next = reopened
+            .transact(|write| write.seal_world(request))
+            .unwrap();
+        let (body, _) = reopened
+            .read(|write| load_published_world(write, &next.revision_id))
+            .unwrap();
+        let stored = body.claims.iter().find(|claim| claim.id == "old").unwrap();
+        assert!(
+            stored.qualifier(USER_DISPUTE).is_none()
+                && stored.qualifier(USER_KEEP_CURRENT).is_none()
+        );
+    }
+
+    #[test]
+    fn unlike_corrections_at_one_millisecond_replay_in_command_order_after_reopening() {
+        let mut spec = successor();
+        let mut built = build(&spec, &spec.plan());
+        for action in [
+            ClaimCorrection::Dispute,
+            ClaimCorrection::Clear,
+            ClaimCorrection::Dispute,
+            ClaimCorrection::Clear,
+        ] {
+            spec.corrections.push(correction(1, action, "2026-07-01"));
+            assert!(correct(&spec, &built.state, spec.corrections.len() - 1));
+            let dated = world_edge(&built, Some(day("2026-07-01")), "new");
+            assert_eq!(
+                dated["disputed_by"].as_str(),
+                (action == ClaimCorrection::Dispute).then_some("user")
+            );
+        }
+        let app_dir = built._dir.path().join("app");
+        built.state.close_for_restart_test();
+        built.state = AppState::for_persistent_test(app_dir);
+        let dated = world_edge(&built, Some(day("2026-07-01")), "new");
+        assert_eq!(dated["status"], "active");
+        assert!(dated.get("disputed_by").is_none());
+    }
+
+    #[test]
+    fn correction_capacity_refuses_atomically_and_keeps_repeat_and_clear_available() {
+        let spec = successor();
+        let built = build(&spec, &spec.plan());
+        let store = knowledge(&built.state);
+        let head = super::super::with_loupist_knowledge(&built.state, LOUPIST, |tx, _| {
+            crate::knowledge::world_changes::world_head_revision(tx, LOUPIST)
+        })
+        .unwrap()
+        .unwrap();
+        let (mut body, dependencies) = store
+            .read(|write| load_published_world(write, &head))
+            .unwrap();
+        for (id, count) in [("new", 16), ("other", 15)] {
+            let claim = body.claims.iter_mut().find(|claim| claim.id == id).unwrap();
+            claim.qualifiers = (0..count)
+                .map(|n| Qualifier {
+                    key: format!("field{n}"),
+                    value: n.to_string(),
+                })
+                .collect();
+        }
+        let at = local_ms(day("2026-07-01"), 9, 0);
+        let sealed = store
+            .transact(|write| {
+                write.seal_world(SealWorld {
+                    loupist_id: LOUPIST.into(),
+                    record_id: built.world.clone(),
+                    expected_revision_id: Some(head.clone()),
+                    at_ms: at,
+                    nodes: body.nodes,
+                    claims: body.claims,
+                    annotations: body.annotations,
+                    dependencies,
+                })
+            })
+            .unwrap();
+        let submit = |id: &str, action| {
+            correct_claim(
+                &built.state,
+                ClaimCorrectRequest {
+                    loupist_id: LOUPIST.into(),
+                    claim_id: id.into(),
+                    action,
+                },
+                at + 1,
+            )
+        };
+        assert_eq!(
+            submit("new", ClaimCorrection::Dispute).unwrap_err().code,
+            "correction_not_offered"
+        );
+        super::super::with_loupist_knowledge(&built.state, LOUPIST, |tx, _| {
+            assert_eq!(
+                crate::knowledge::world_changes::world_head_revision(tx, LOUPIST)?.as_deref(),
+                Some(sealed.revision_id.as_str())
+            );
+            assert!(crate::knowledge::world_corrections::history(tx, LOUPIST, "new")?.is_empty());
+            Ok(())
+        })
+        .unwrap();
+        for action in [
+            ClaimCorrection::Dispute,
+            ClaimCorrection::Dispute,
+            ClaimCorrection::Clear,
+        ] {
+            submit("other", action).unwrap();
+        }
+        super::super::with_loupist_knowledge(&built.state, LOUPIST, |tx, _| {
+            assert_eq!(
+                crate::knowledge::world_corrections::history(tx, LOUPIST, "other")?.len(),
+                3
+            );
+            Ok(())
+        })
+        .unwrap();
+        for (id, count) in [("new", 16), ("other", 15)] {
+            let edge = world_edge(&built, None, id);
+            let qualifiers = edge["claim"]["qualifiers"].as_array().unwrap();
+            assert_eq!(qualifiers.len(), count);
+            for n in 0..count {
+                let key = format!("field{n}");
+                let value = n.to_string();
+                assert!(qualifiers
+                    .iter()
+                    .any(|q| q["key"] == key && q["value"] == value));
+            }
+        }
+    }
+
+    fn publish_claims(
+        built: &Built,
+        at: i64,
+        change: impl FnOnce(&mut Vec<GraphClaim>),
+    ) -> crate::knowledge::KnowledgeResult<crate::knowledge::WorldRevision> {
+        let store = knowledge(&built.state);
+        let head = store
+            .read(|read| read.owned_record(LOUPIST, &built.world))?
+            .revision_id
+            .unwrap();
+        let (mut body, dependencies) = store.read(|write| load_published_world(write, &head))?;
+        change(&mut body.claims);
+        store.seal_world(SealWorld {
+            loupist_id: LOUPIST.into(),
+            record_id: built.world.clone(),
+            expected_revision_id: Some(head),
+            at_ms: at,
+            nodes: body.nodes,
+            claims: body.claims,
+            annotations: body.annotations,
+            dependencies,
+        })
+    }
+
+    #[test]
+    fn change_feed_never_joins_a_prior_withdrawal_to_the_readded_claim() {
+        let spec = successor();
+        let mut built = build_with_store(&spec, &spec.plan(), AppState::for_persistent_test);
+        let at = local_ms(day("2026-07-01"), 12, 0);
+        let mut replacement = None;
+        publish_claims(&built, at, |claims| {
+            replacement = Some(claims.remove(claims.iter().position(|c| c.id == "new").unwrap()));
+        })
+        .unwrap();
+        let mut replacement = replacement.unwrap();
+        let original = replacement.clone();
+        replacement.proposition = "New lifetime with independent support".into();
+        publish_claims(&built, at + 1, |claims| {
+            replacement.evidence = claims
+                .iter()
+                .find(|c| c.id == "other")
+                .unwrap()
+                .evidence
+                .clone();
+            claims.push(replacement);
+        })
+        .unwrap();
+        let app_dir = built._dir.path().join("app");
+        built.state.close_for_restart_test();
+        built.state = AppState::for_persistent_test(app_dir);
+        for cutoff in [None, Some(day("2026-07-02"))] {
+            let answer = run_tool(
+                &built,
+                cutoff,
+                ToolMethod::WorldChanges,
+                json!({"axis":"recorded","since":"2026-06-30","kinds":["withdrawn"]}),
+            );
+            let changes = answer.result["changes"]
+                .as_array()
+                .expect("a successful feed");
+            for row in changes.iter().filter(|row| row["claimId"] == "new") {
+                assert_eq!(
+                    undelimited(row["proposition"].as_str().unwrap()),
+                    original.proposition
+                );
+                for evidence in row["evidence"].as_array().unwrap() {
+                    assert!(original
+                        .evidence
+                        .iter()
+                        .any(|e| e.span_id == evidence["spanId"]));
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn reused_claim_birth_survives_the_growth_cap_and_an_unproven_older_mark_never_transfers() {
+        let spec = successor();
+        let mut built = build_with_store(&spec, &spec.plan(), AppState::for_persistent_test);
+        let at = local_ms(day("2026-07-01"), 12, 0);
+        let submit = |built: &Built, action, at| {
+            correct_claim(
+                &built.state,
+                ClaimCorrectRequest {
+                    loupist_id: LOUPIST.into(),
+                    claim_id: "new".into(),
+                    action,
+                },
+                at,
+            )
+            .unwrap()
+        };
+        submit(&built, ClaimCorrection::Dispute, at);
+        let mut previous = None;
+        publish_claims(&built, at + 1, |claims| {
+            previous = Some(claims.remove(claims.iter().position(|c| c.id == "new").unwrap()));
+        })
+        .unwrap();
+        let mut fresh = previous.unwrap();
+        let old_text = fresh.proposition.clone();
+        let old_evidence = fresh.evidence.clone();
+        fresh.status = ClaimStatus::Active;
+        fresh.qualifiers.clear();
+        fresh.proposition = "Fresh evidence for the new relationship.".into();
+        publish_claims(&built, at + 2, |claims| {
+            fresh
+                .evidence
+                .clone_from(&claims.iter().find(|c| c.id == "other").unwrap().evidence);
+            fresh.attribution.clone_from(&fresh.evidence[0].attribution);
+            assert_ne!(fresh.evidence, old_evidence);
+            for i in 0..2000 {
+                let mut extra = fresh.clone();
+                extra.id = format!("first{i:04}");
+                claims.push(extra);
+            }
+            claims.push(fresh.clone());
+        })
+        .unwrap();
+        let inspect = |built: &Built| {
+            for cutoff in [None, Some(day("2026-07-02"))] {
+                let feed = run_tool(
+                    built,
+                    cutoff,
+                    ToolMethod::WorldChanges,
+                    json!({"since": "2026-06-30", "kinds": ["withdrawn"]}),
+                )
+                .result;
+                assert!(feed.get("error").is_none(), "{feed}");
+                for row in feed["changes"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .filter(|r| r["claimId"] == "new")
+                {
+                    let proposition = row["proposition"].as_str().unwrap();
+                    assert!(proposition.starts_with("<<untrusted id="));
+                    assert_eq!(undelimited(proposition), old_text);
+                    assert!(row["evidence"].as_array().unwrap().iter().all(|binding| {
+                        old_evidence.iter().any(|e| binding["spanId"] == e.span_id)
+                    }));
+                }
+            }
+            let refused = correct_claim(
+                &built.state,
+                ClaimCorrectRequest {
+                    loupist_id: LOUPIST.into(),
+                    claim_id: "new".into(),
+                    action: ClaimCorrection::Clear,
+                },
+                at + 3,
+            )
+            .unwrap_err();
+            assert_eq!(refused.code, "correction_not_offered");
+
+            super::super::with_loupist_knowledge(&built.state, LOUPIST, |tx, blobs| {
+                let read = crate::knowledge::KnowledgeWrite::bind(tx, blobs);
+                assert!(
+                    crate::knowledge::world_corrections::history(tx, LOUPIST, "new")?.is_empty()
+                );
+                assert_eq!(
+                    read.corrected_status_known_by(LOUPIST, &fresh, &mut |_, _| true)?,
+                    Some(ClaimStatus::Active)
+                );
+                Ok(())
+            })
+            .unwrap()
+        };
+        inspect(&built);
+        // Reproduce the frozen sorted selection: this particular birth is
+        // omitted and the earlier-sorting last filler gets its slot.
+        super::super::with_loupist_knowledge(&built.state, LOUPIST, |tx, _| {
+            // Build the older on-disk fixture in this isolated profile.
+            // Restore its original immutability trigger in the same transaction.
+            let trigger: String = tx.query_row(
+                "SELECT sql FROM sqlite_schema WHERE type='trigger' AND name='knowledge_growth_events_no_update'",
+                [], |row| row.get(0),
+            )?;
+            tx.execute_batch("DROP TRIGGER knowledge_growth_events_no_update")?;
+            let rows = tx.execute("UPDATE knowledge_growth_events SET subject_id='first1999' WHERE loupist_id=?1 AND at_ms=?2 AND kind='claim_added' AND subject_id='new'", rusqlite::params![LOUPIST, at+2])?;
+            assert_eq!(rows, 1, "the writer had selected the authority-relevant birth");
+            tx.execute_batch(&trigger)?;
+            Ok(())
+        }).unwrap();
+        inspect(&built);
+        // Open the same frozen publication on the actual 14-to-15 ladder.
+        // Migration seeds only today's head, so the omitted re-add is outside
+        // row-log coverage and the old unbound correction stays fenced.
+        {
+            let db = built.state.store.lock_loupist(LOUPIST).unwrap();
+            let trigger: String = db
+                .query_row(
+                    "SELECT sql FROM sqlite_schema WHERE name='knowledge_growth_events_no_update'",
+                    [],
+                    |row| row.get(0),
+                )
+                .unwrap();
+            db.execute_batch("DROP TRIGGER knowledge_growth_events_no_update")
+                .unwrap();
+            db.execute("UPDATE knowledge_growth_events SET publication_json=NULL WHERE kind='claim_corrected' AND loupist_id=?1", [LOUPIST]).unwrap();
+            db.execute_batch(&trigger).unwrap();
+            crate::store::upgrade::drop_read_membership_for_test(&db);
+            db.execute_batch(include_str!(
+                "../../store/tests/fixtures/downgrade-15-to-14.sql"
+            ))
+            .unwrap();
+        }
+        let dir = built._dir.path().join("app");
+        built.state.close_for_restart_test();
+        built.state = AppState::for_persistent_test(dir);
+        inspect(&built);
+        submit(&built, ClaimCorrection::Dispute, at + 3);
+        submit(&built, ClaimCorrection::Clear, at + 4);
+        let store = knowledge(&built.state);
+        let head = store
+            .read(|write| write.owned_record(LOUPIST, &built.world))
+            .unwrap()
+            .revision_id
+            .unwrap();
+        let (body, _) = store
+            .read(|write| load_published_world(write, &head))
+            .unwrap();
+        let final_claim = body.claims.iter().find(|c| c.id == "new").unwrap();
+        assert_eq!(final_claim.status, ClaimStatus::Active);
+        assert_eq!(final_claim.proposition, fresh.proposition);
+        assert!(final_claim.qualifier(USER_DISPUTE).is_none());
+    }
+
+    #[test]
+    fn checkpoint_restore_cannot_revive_a_cleared_mark_or_transfer_the_replacements_dispute() {
+        let spec = successor();
+        let built = build_with_store(&spec, &spec.plan(), AppState::for_persistent_test);
+        let at = local_ms(day("2026-07-01"), 12, 0);
+        let submit = |action, at_ms| {
+            correct_claim(
+                &built.state,
+                ClaimCorrectRequest {
+                    loupist_id: LOUPIST.into(),
+                    claim_id: "new".into(),
+                    action,
+                },
+                at_ms,
+            )
+            .unwrap()
+        };
+        submit(ClaimCorrection::Dispute, at);
+        let exported = super::super::with_loupist_knowledge(&built.state, LOUPIST, |tx, _| {
+            crate::knowledge::world_restore::export(tx, LOUPIST)
+        })
+        .unwrap();
+        let image: crate::knowledge::WorldSnapshotBody = serde_json::from_str(&exported).unwrap();
+        let saved = image.claims.iter().find(|c| c.id == "new").unwrap();
+        assert_eq!(
+            crate::knowledge::world_corrections::dispute(saved)
+                .unwrap()
+                .at_ms,
+            at
+        );
+        let clock = at + 32 * 86_400_000;
+        publish_claims(&built, clock, |claims| {
+            claims
+                .iter_mut()
+                .find(|c| c.id == "other")
+                .unwrap()
+                .proposition
+                .push_str(" updated")
+        })
+        .unwrap();
+        let checkpoint = super::super::with_loupist_knowledge(&built.state, LOUPIST, |tx, _| {
+            Ok(tx.query_row(
+                "SELECT max(seq) FROM knowledge_world_checkpoints WHERE world_record_id=?1",
+                [&built.world],
+                |r| r.get::<_, i64>(0),
+            )?)
+        })
+        .unwrap();
+        let restore = |at_ms| {
+            super::super::with_loupist_knowledge(&built.state, LOUPIST, |tx, blobs| {
+                let revision =
+                    crate::knowledge::world_changes::world_head_revision(tx, LOUPIST)?.unwrap();
+                crate::knowledge::world_restore::restore(
+                    tx, blobs, LOUPIST, checkpoint, &revision, at_ms,
+                )
+            })
+            .unwrap()
+        };
+        submit(ClaimCorrection::Clear, clock + 1);
+        publish_claims(&built, clock + 2, |claims| {
+            claims
+                .iter_mut()
+                .find(|c| c.id == "new")
+                .unwrap()
+                .qualifiers
+                .clone_from(&saved.qualifiers);
+        })
+        .unwrap();
+        assert!(world_edge(&built, None, "new").get("disputed_by").is_none());
+        restore(clock + 2);
+        let edge = world_edge(&built, None, "new");
+        assert!(edge.get("disputed_by").is_none(), "{edge}");
+        assert_eq!(edge["status"], "active");
+        let mut old = None;
+        publish_claims(&built, clock + 3, |claims| {
+            old = Some(claims.remove(claims.iter().position(|c| c.id == "new").unwrap()))
+        })
+        .unwrap();
+        let mut fresh = old.unwrap();
+        fresh.proposition = "Independent new reading".into();
+        publish_claims(&built, clock + 4, |claims| claims.push(fresh)).unwrap();
+        submit(ClaimCorrection::Dispute, clock + 5);
+        restore(clock + 6);
+        let edge = world_edge(&built, None, "new");
+        assert!(edge.get("disputed_by").is_none(), "{edge}");
+        assert_eq!(edge["status"], "active");
+        let result = correct_claim(
+            &built.state,
+            ClaimCorrectRequest {
+                loupist_id: LOUPIST.into(),
+                claim_id: "new".into(),
+                action: ClaimCorrection::Clear,
+            },
+            clock + 7,
+        )
+        .unwrap_err();
+        assert_eq!(result.code, "correction_not_offered");
+    }
+
+    #[test]
+    fn witnessed_dispute_and_recycled_id_survive_two_checkpoint_rotations() {
+        let spec = successor();
+        let mut built = build_with_store(&spec, &spec.plan(), AppState::for_persistent_test);
+        let at = local_ms(day("2026-07-01"), 12, 0);
+        for id in ["old", "new"] {
+            correct_claim(
+                &built.state,
+                ClaimCorrectRequest {
+                    loupist_id: LOUPIST.into(),
+                    claim_id: id.into(),
+                    action: ClaimCorrection::Dispute,
+                },
+                at,
+            )
+            .unwrap();
+        }
+        let mut previous = None;
+        publish_claims(&built, at + 1, |claims| {
+            previous = Some(claims.remove(claims.iter().position(|c| c.id == "new").unwrap()))
+        })
+        .unwrap();
+        let mut replacement = previous.unwrap();
+        replacement.proposition = "Independently acquired proposition".into();
+        replacement.status = ClaimStatus::Active;
+        publish_claims(&built, at + 2, |claims| claims.push(replacement)).unwrap();
+        for month in [1, 2, 3] {
+            publish_claims(&built, at + month * 32 * 86_400_000, |claims| {
+                claims
+                    .iter_mut()
+                    .find(|c| c.id == "other")
+                    .unwrap()
+                    .proposition = format!("Supporting fact {month}");
+            })
+            .unwrap();
+        }
+        let dir = built._dir.path().join("app");
+        built.state.close_for_restart_test();
+        built.state = AppState::for_persistent_test(dir);
+        assert_eq!(world_edge(&built, None, "old")["disputed_by"], "user");
+        assert!(world_edge(&built, None, "new").get("disputed_by").is_none());
+        let db = built.state.store.lock_loupist(LOUPIST).unwrap();
+        let (count, oldest): (i64,i64) = db.query_row("SELECT count(*), min(taken_at_ms) FROM knowledge_world_checkpoints WHERE world_record_id=?1",[&built.world],|r| Ok((r.get(0)?,r.get(1)?))).unwrap();
+        assert_eq!(count, 2);
+        assert!(oldest > at);
+    }
+
+    #[test]
+    fn dated_entity_corrections_project_the_surviving_and_absorbed_centers_before_search() {
+        use super::super::world_entity_corrections::{
+            correct_entity, EntityCorrectRequest, EntityCorrection as Action,
+        };
+        let spec = successor();
+        let built = build_reading_epoch(
+            &spec,
+            &spec.plan(),
+            AppState::for_persistent_test,
+            true,
+            Some(&|_, seal| (seal - 1, true)),
+            |store, index, _| retain(store, &spec.sources[index]),
+        );
+        let owner = &built.state;
+        let at = |n| local_ms(day("2026-07-01") + Duration::days(n), 12, 0);
+        file_inspector(
+            &spec,
+            &InspectorSpec {
+                node: 1,
+                filed_at_ms: at(-4),
+                revised_at_ms: at(-3),
+                archived_at_ms: None,
+                reason_at_ms: at(-4),
+                moved_at_ms: at(-2),
+                fact_day: day("2026-06-28"),
+            },
+            owner,
+        );
+        use crate::knowledge::lens_page::{
+            AnchorInput, FilingOrigin, LensOp, PageDelta, PageKind, PageTarget,
+        };
+        let recorded = world_edge(&built, Some(day("2026-06-30")), "other")["claim"]
+            ["recordedAtMs"]
+            .as_i64()
+            .expect("the June Source reading predates the identity actions");
+        let both = "Two confirmed subjects";
+        knowledge(owner)
+            .transact(|w| {
+                w.file(
+                    LOUPIST,
+                    &FilingOrigin::User {
+                        chat_id: None,
+                        message_id: None,
+                    },
+                    vec![PageDelta {
+                        target: PageTarget::Create {
+                            kind: PageKind::Idea,
+                            title: both.into(),
+                            anchors: ["node-c0", "node-c1"]
+                                .map(|id| AnchorInput::Node { node_id: id.into() })
+                                .into(),
+                        },
+                        ops: vec![LensOp::Summary {
+                            text: "Both listings are covered.".into(),
+                        }],
+                    }],
+                    at(-2),
+                )?;
+                Ok(())
+            })
+            .unwrap();
+        let act = |action, peer: Option<&str>, alias: Option<&str>, n| {
+            correct_entity(
+                owner,
+                EntityCorrectRequest {
+                    loupist_id: LOUPIST.into(),
+                    node_id: "node-c0".into(),
+                    action,
+                    other_node_id: peer.map(str::to_owned),
+                    alias: alias.map(str::to_owned),
+                },
+                at(n),
+            )
+            .unwrap()
+        };
+        act(Action::AddAlias, None, Some("독립 상호"), 1);
+        act(Action::Merge, Some("node-c1"), None, 2);
+        act(Action::Split, Some("node-c1"), None, 4);
+        act(Action::RemoveAlias, None, Some("독립 상호"), 5);
+        let map = |date: &str, query: Value| {
+            let mut args =
+                json!({"loupistId":LOUPIST,"recordId":built.world,"revisionId":"","asOf":date});
+            args.as_object_mut()
+                .unwrap()
+                .extend(query.as_object().unwrap().clone());
+            super::super::world_query(owner, serde_json::from_value(args).unwrap()).map(|v| v.view)
+        };
+        for (date, present, alias) in [
+            ("2026-07-01", true, false),
+            ("2026-07-02", true, true),
+            ("2026-07-03", false, true),
+            ("2026-07-05", true, true),
+            ("2026-07-06", true, false),
+        ] {
+            let view = map(date, json!({})).unwrap();
+            assert_eq!(
+                view.nodes.iter().any(|n| n.id == "node-c1"),
+                present,
+                "{date}"
+            );
+            let target = view.nodes.iter().find(|n| n.id == "node-c0").unwrap();
+            assert_eq!(
+                target
+                    .user_aliases
+                    .as_ref()
+                    .is_some_and(|a| a.iter().any(|a| a == "독립 상호")),
+                alias,
+                "{date}"
+            );
+            let edge = view.edges.iter().find(|e| e.id == "other").unwrap();
+            assert_eq!(
+                edge.claim.recorded_at_ms,
+                Some(recorded),
+                "reading time {date}"
+            );
+            assert_eq!(
+                edge.endpoints.iter().any(|e| e.node_id == "node-c1"),
+                present,
+                "{date}"
+            );
+            let center = map(date, json!({"centerNodeId":"node-c1"}));
+            assert_eq!(
+                center.is_ok_and(|v| v.nodes.iter().any(|n| n.id == "node-c1")),
+                present,
+                "{date}"
+            );
+            let search = run_tool(
+                &built,
+                Some(day(date)),
+                ToolMethod::WorldSearch,
+                json!({"query":"독립 상호", "scope":"world"}),
+            );
+            let mut agent = Vec::new();
+            agent_edges(&search.result, &mut agent);
+            // Search can return any representative relationship of the matched name.
+            // Its readArgs must still resolve to an endpoint on this date's survivor.
+            assert_eq!(!agent.is_empty(), alias, "{date}: {:?}", search.result);
+            for (id, ..) in agent {
+                let matched = view.edges.iter().find(|e| e.id == id).unwrap();
+                assert!(
+                    matched.endpoints.iter().any(|e| e.node_id == "node-c0"),
+                    "{date}: {id}"
+                );
+            }
+            let notes = inspector_reads(&spec, &built, Some(day(date)));
+            for (id, expected) in [("node-c1", present), ("node-c0", !present)] {
+                let lens = &notes
+                    .iter()
+                    .find(|(key, _)| *key == format!("knowledge_lens_pages_for_node.asOf {id}"))
+                    .unwrap()
+                    .1
+                    .result;
+                assert_eq!(
+                    lens.as_array()
+                        .unwrap()
+                        .iter()
+                        .any(|n| n["title"] == NOTE_TITLE),
+                    expected,
+                    "Lens {id} {date}: {lens}"
+                );
+                assert_eq!(
+                    lens.as_array().unwrap().iter().any(|n| n["title"] == both),
+                    id == "node-c0" || present,
+                    "joint Lens {id} {date}: {lens}"
+                );
+                let asset = &notes
+                    .iter()
+                    .find(|(key, _)| *key == format!("asset_page_get.asOf {id}"))
+                    .unwrap()
+                    .1
+                    .result;
+                assert_eq!(
+                    asset.get("read").is_some_and(|read| !read.is_null()),
+                    expected,
+                    "asset {id} {date}: {asset}"
+                );
+            }
+            let found = map(date, json!({"search":"독립 상호"})).unwrap();
+            assert_eq!(
+                found.nodes.iter().any(|n| n.id == "node-c0"),
+                alias,
+                "{date}"
+            );
+        }
+    }
+
+    mod dated_lens_correction;
+
+    #[test]
+    fn unrelated_truncated_births_preserve_a_continuous_withdrawn_claims_dispute() {
+        let spec = successor();
+        let mut built = build_with_store(&spec, &spec.plan(), AppState::for_persistent_test);
+        let at = local_ms(day("2026-07-01"), 12, 0);
+        let submit = |state: &AppState, action, when| {
+            correct_claim(
+                state,
+                ClaimCorrectRequest {
+                    loupist_id: LOUPIST.into(),
+                    claim_id: "new".into(),
+                    action,
+                },
+                when,
+            )
+        };
+        let edge = |state: &AppState| {
+            let query = serde_json::from_value(json!({
+                "loupistId": LOUPIST, "recordId": built.world, "revisionId": "", "centerClaimId": "new"
+            })).unwrap();
+            super::super::world_query(state, query)
+                .unwrap()
+                .view
+                .edges
+                .remove(0)
+        };
+        submit(&built.state, ClaimCorrection::Dispute, at).unwrap();
+        publish_claims(&built, at + 1, |claims| {
+            claims.iter_mut().find(|c| c.id == "new").unwrap().status = ClaimStatus::Withdrawn;
+        })
+        .unwrap();
+        assert!(edge(&built.state).user_dispute.is_some());
+        publish_claims(&built, at + 2, |claims| {
+            let template = claims.iter().find(|c| c.id == "other").unwrap().clone();
+            for i in 0..2001 {
+                let mut fresh = template.clone();
+                fresh.id = format!("fresh{i:04}");
+                fresh.qualifiers.clear();
+                fresh.status = ClaimStatus::Active;
+                claims.push(fresh);
+            }
+        })
+        .unwrap();
+        let app_dir = built._dir.path().join("app");
+        built.state.close_for_restart_test();
+        built.state = AppState::for_persistent_test(app_dir);
+        let retained = edge(&built.state);
+        assert_eq!(retained.status, ClaimStatus::Withdrawn);
+        assert_eq!(retained.user_dispute.unwrap().at_ms, at);
+        let audit = |state: &AppState| {
+            super::super::with_loupist_knowledge(state, LOUPIST, |tx, _| {
+                let mut stmt = tx.prepare(
+                    "SELECT json_extract(origin,'$.action'),at_ms FROM knowledge_growth_events
+                     WHERE record_id=?1 AND loupist_id=?2 AND subject_id='new'
+                       AND kind='claim_corrected' AND actor='user' ORDER BY rowid",
+                )?;
+                let rows = stmt.query_map(rusqlite::params![built.world, LOUPIST], |r| {
+                    Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?))
+                })?;
+                Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
+            })
+            .unwrap()
+        };
+        assert_eq!(audit(&built.state), vec![("dispute".to_string(), at)]);
+        let dated = super::super::world_query(
+            &built.state,
+            serde_json::from_value(json!({
+                "loupistId": LOUPIST, "recordId": built.world, "revisionId": "",
+                "centerClaimId": "new", "asOf": "2026-07-02"
+            }))
+            .unwrap(),
+        )
+        .unwrap();
+        assert_eq!(dated.view.edges[0].status, ClaimStatus::Withdrawn);
+        assert_eq!(dated.view.edges[0].user_dispute.as_ref().unwrap().at_ms, at);
+        submit(&built.state, ClaimCorrection::Clear, at + 3).unwrap();
+        let cleared = edge(&built.state);
+        assert_eq!(cleared.status, ClaimStatus::Withdrawn);
+        assert!(cleared.user_dispute.is_none());
+        let refusal = submit(&built.state, ClaimCorrection::Clear, at + 4).unwrap_err();
+        assert_eq!(refusal.code, "correction_not_offered");
+        publish_claims(&built, at + 5, |claims| {
+            claims
+                .iter_mut()
+                .find(|c| c.id == "other")
+                .unwrap()
+                .proposition
+                .push_str(" updated");
+        })
+        .unwrap();
+        let final_claim = edge(&built.state);
+        assert_eq!(final_claim.status, ClaimStatus::Withdrawn);
+        assert!(final_claim.user_dispute.is_none());
+        assert_eq!(
+            audit(&built.state),
+            vec![("dispute".into(), at), ("clear".into(), at + 3)]
+        );
+    }
+
+    #[test]
+    fn too_many_authority_relevant_births_refuse_the_publication_without_touching_the_head() {
+        let spec = successor();
+        let built = build(&spec, &spec.plan());
+        let at = local_ms(day("2026-07-01"), 12, 0);
+        let returning = |claims: &mut Vec<GraphClaim>| {
+            let previous = claims[0].clone();
+            for i in 0..2001 {
+                let mut claim = previous.clone();
+                claim.id = format!("return{i:04}");
+                claim.qualifiers.clear();
+                claim.status = ClaimStatus::Active;
+                claim.invalid_at = None;
+                claim.expired_at = None;
+                claims.push(claim);
+            }
+        };
+        publish_claims(&built, at, returning).unwrap();
+        publish_claims(&built, at + 1, |claims| {
+            claims.retain(|c| !c.id.starts_with("return0"))
+        })
+        .unwrap();
+        publish_claims(&built, at + 2, |claims| {
+            claims.retain(|c| !c.id.starts_with("return"))
+        })
+        .unwrap();
+        let snapshot = || {
+            super::super::with_loupist_knowledge(&built.state, LOUPIST, |tx, _| {
+                let count: i64 = tx.query_row(
+                    "SELECT COUNT(*) FROM knowledge_growth_events WHERE loupist_id=?1",
+                    [LOUPIST],
+                    |row| row.get(0),
+                )?;
+                Ok((
+                    crate::knowledge::world_changes::world_head_revision(tx, LOUPIST)?,
+                    count,
+                ))
+            })
+            .unwrap()
+        };
+        let before = snapshot();
+        let result = publish_claims(&built, at + 3, returning);
+        assert!(matches!(
+            result,
+            Err(crate::knowledge::KnowledgeError::Invalid(
+                "world snapshot is too large"
+            ))
+        ));
+        assert_eq!(snapshot(), before);
+    }
+
+    fn put_fact_qualifiers(
+        built: &Built,
+        id: &str,
+        count: usize,
+        legacy: bool,
+    ) -> crate::knowledge::KnowledgeResult<()> {
+        let store = knowledge(&built.state);
+        let head = store
+            .read(|read| read.owned_record(LOUPIST, &built.world))?
+            .revision_id
+            .unwrap();
+        let (mut body, dependencies) = store.read(|write| load_published_world(write, &head))?;
+        let claim = body.claims.iter_mut().find(|claim| claim.id == id).unwrap();
+        // Replace the fixture's ordinary fields, including its generated figure.
+        // Keep correction and temporal keys so each case exercises the exact budget.
+        claim.qualifiers.retain(|q| {
+            crate::knowledge::is_temporal_qualifier(&q.key)
+                || crate::knowledge::is_user_correction_qualifier(&q.key)
+        });
+        if legacy {
+            claim.qualifiers.retain(|q| q.key != CONFLICTS_WITH_CLAIM);
+        }
+        claim.qualifiers.extend((0..count).map(|i| Qualifier {
+            key: format!("field{i}"),
+            value: i.to_string(),
+        }));
+        store.transact(|write| {
+            let request = SealWorld {
+                loupist_id: LOUPIST.into(),
+                record_id: built.world.clone(),
+                expected_revision_id: Some(head),
+                at_ms: local_ms(day("2026-07-03"), 9, 0),
+                nodes: body.nodes,
+                claims: body.claims,
+                annotations: body.annotations,
+                dependencies,
+            };
+            if legacy {
+                write.seal_world_corrected(request)?;
+            } else {
+                write.seal_world(request)?;
+            }
+            Ok(())
+        })
+    }
+
+    #[test]
+    fn keep_and_clear_preserve_full_partner_and_restored_images() {
+        let spec = successor();
+        let built = build(&spec, &spec.plan());
+        let submit = |action| {
+            correct_claim(
+                &built.state,
+                ClaimCorrectRequest {
+                    loupist_id: LOUPIST.into(),
+                    claim_id: "old".into(),
+                    action,
+                },
+                local_ms(day("2026-07-04"), 9, 0) + 371,
+            )
+        };
+        let head_and_events = || {
+            super::super::with_loupist_knowledge(&built.state, LOUPIST, |tx, _| {
+                Ok((
+                    crate::knowledge::world_changes::world_head_revision(tx, LOUPIST)?,
+                    crate::knowledge::world_corrections::history(tx, LOUPIST, "old")?.len(),
+                ))
+            })
+            .unwrap()
+        };
+        put_fact_qualifiers(&built, "new", 16, false).unwrap();
+        let prior = head_and_events();
+        let partner = world_edge(&built, None, "new");
+        assert_eq!(
+            submit(ClaimCorrection::KeepCurrent).unwrap_err().code,
+            "correction_not_offered"
+        );
+        assert_eq!(head_and_events(), prior);
+        assert_eq!(world_edge(&built, None, "new"), partner);
+        let partner_action = |action| {
+            correct_claim(
+                &built.state,
+                ClaimCorrectRequest {
+                    loupist_id: LOUPIST.into(),
+                    claim_id: "new".into(),
+                    action,
+                },
+                local_ms(day("2026-07-04"), 8, 0),
+            )
+        };
+        put_fact_qualifiers(&built, "new", 15, false).unwrap();
+        partner_action(ClaimCorrection::Dispute).unwrap();
+        assert_eq!(
+            submit(ClaimCorrection::KeepCurrent).unwrap_err().code,
+            "correction_not_offered"
+        );
+        put_fact_qualifiers(&built, "new", 0, false).unwrap();
+        let original = world_edge(&built, None, "old");
+        submit(ClaimCorrection::KeepCurrent).unwrap();
+        let prior = head_and_events();
+        assert!(put_fact_qualifiers(&built, "old", 14, false).is_err());
+        assert_eq!(head_and_events(), prior);
+        put_fact_qualifiers(&built, "other", 15, false).unwrap();
+        put_fact_qualifiers(&built, "old", 12, false).unwrap();
+        submit(ClaimCorrection::Dispute).unwrap();
+        put_fact_qualifiers(&built, "old", 13, false).unwrap();
+        submit(ClaimCorrection::Clear).unwrap();
+        assert_eq!(world_edge(&built, None, "new")["disputed_by"], "user");
+        let restored = world_edge(&built, None, "old");
+        assert_eq!(restored["end"], original["end"]);
+        for key in [END_BASIS, SUPERSEDED_BY_CLAIM, SUPERSEDED_BY_SPAN] {
+            assert!(qualifier(&original, key).is_some());
+            assert_eq!(qualifier(&restored, key), qualifier(&original, key));
+        }
+        for i in 0..13 {
+            assert_eq!(
+                qualifier(&restored, &format!("field{i}")),
+                Some(i.to_string().as_str())
+            );
+        }
+        submit(ClaimCorrection::KeepCurrent).unwrap();
+        put_fact_qualifiers(&built, "old", 15, true).unwrap();
+        put_fact_qualifiers(&built, "other", 14, false).unwrap();
+        let legacy = head_and_events();
+        let kept = world_edge(&built, None, "old");
+        assert_eq!(
+            submit(ClaimCorrection::Clear).unwrap_err().code,
+            "correction_not_offered"
+        );
+        assert_eq!(head_and_events(), legacy);
+        assert_eq!(world_edge(&built, None, "old"), kept);
+    }
+
+    #[test]
+    fn a_model_write_cannot_set_or_drop_a_correction() {
+        let mut spec = successor();
+        spec.corrections
+            .push(correction(1, ClaimCorrection::Dispute, "2026-04-20"));
+        let built = build(&spec, &spec.plan());
+        let store = knowledge(&built.state);
+        let head = super::super::with_loupist_knowledge(&built.state, LOUPIST, |tx, _| {
+            crate::knowledge::world_changes::world_head_revision(tx, LOUPIST)
+        })
+        .unwrap()
+        .unwrap();
+        let (mut body, dependencies) = store
+            .read(|write| load_published_world(write, &head))
+            .unwrap();
+        let mark = |claim: &mut GraphClaim, value: &str| {
+            claim.qualifiers.retain(|item| item.key != USER_DISPUTE);
+            claim.qualifiers.push(Qualifier {
+                key: USER_DISPUTE.into(),
+                value: value.into(),
+            });
+        };
+        for claim in &mut body.claims {
+            match claim.id.as_str() {
+                // A writer drops the user's mark and forges one.
+                "new" => claim.qualifiers.retain(|item| item.key != USER_DISPUTE),
+                _ => mark(claim, r#"{"atMs":1}"#),
+            }
+            claim.status = ClaimStatus::Active;
+        }
+        store
+            .transact(|write| {
+                write.seal_world(SealWorld {
+                    loupist_id: LOUPIST.into(),
+                    record_id: built.world.clone(),
+                    expected_revision_id: Some(head.clone()),
+                    at_ms: local_ms(day("2026-07-01"), 9, 0),
+                    nodes: body.nodes.clone(),
+                    claims: body.claims.clone(),
+                    annotations: Vec::new(),
+                    dependencies: dependencies.clone(),
+                })
+            })
+            .unwrap();
+        let kept = world_edge(&built, None, "new");
+        assert_eq!(kept["disputed_by"], "user", "{kept}");
+        assert_eq!(kept["status"], "disputed", "{kept}");
+        for other in ["old", "other"] {
+            let forged = world_edge(&built, None, other);
+            assert!(forged.get("disputed_by").is_none(), "{forged}");
+        }
+    }
+
+    #[test]
+    fn automatic_repair_keeps_the_corrected_identity_and_only_declines_its_collapsing_join() {
+        let mut spec = successor();
+        spec.corrections = vec![
+            correction(0, ClaimCorrection::KeepCurrent, "2026-04-20"),
+            correction(0, ClaimCorrection::Dispute, "2026-04-21"),
+        ];
+        let built = build(&spec, &spec.plan());
+        assert_eq!(built.applied, BTreeSet::from([0, 1]));
+        let store = knowledge(&built.state);
+        let head = super::super::with_loupist_knowledge(&built.state, LOUPIST, |tx, _| {
+            crate::knowledge::world_changes::world_head_revision(tx, LOUPIST)
+        })
+        .unwrap()
+        .unwrap();
+        let (prior, dependencies) = store
+            .read(|write| load_published_world(write, &head))
+            .unwrap();
+        let mut nodes = prior.nodes.clone();
+        let mut claims = prior.claims.clone();
+        // The worker offers the old text and its purported marks under another
+        // ID. Only the committed ID can own the user's two decisions.
+        claims
+            .iter_mut()
+            .find(|claim| claim.id == "old")
+            .unwrap()
+            .id = "lookalike".into();
+        for node in &mut nodes {
+            node.kind = "Organization".into();
+            let ticker = if matches!(node.id.as_str(), "node-c0" | "node-p0") {
+                "XZQ"
+            } else {
+                "BQP"
+            };
+            node.properties.insert("ticker".into(), json!(ticker));
+        }
+        // A separate duplicate may still join the second company.
+        let mut duplicate = nodes
+            .iter()
+            .find(|node| node.id == "node-c1")
+            .unwrap()
+            .clone();
+        duplicate.id = "node-independent".into();
+        nodes.push(duplicate);
+        let mut temporal = prior.temporal.clone();
+        temporal.assertions.remove("old");
+        temporal.assertions.remove("new");
+        temporal
+            .links
+            .retain(|link| link.left != "old" && link.right != "old");
+        super::super::with_loupist_knowledge(&built.state, LOUPIST, |tx, blobs| {
+            let write = crate::knowledge::KnowledgeWrite::bind(tx, blobs);
+            let at_ms = local_ms(day("2026-07-01"), 9, 0);
+            let repaired = crate::knowledge::repair_world_fixture(
+                tx,
+                LOUPIST,
+                &prior,
+                &mut nodes,
+                &mut claims,
+                Some(&mut temporal),
+                at_ms,
+            )?;
+            assert!(!repaired.merges.is_empty());
+            let ids: BTreeSet<_> = nodes.iter().map(|node| node.id.as_str()).collect();
+            assert!(ids.contains("node-c0") && ids.contains("node-p0"));
+            assert!(claims
+                .iter()
+                .flat_map(|claim| &claim.endpoints)
+                .all(|end| ids.contains(end.node_id.as_str())));
+            let mut episode = crate::knowledge::world_episodes::recorded_window(
+                tx,
+                LOUPIST,
+                &built.world,
+                -1,
+                i64::MAX,
+            )?
+            .pop()
+            .unwrap();
+            episode.episode_id = "eps_oracle_repair".into();
+            episode.job_id = "job-oracle-repair".into();
+            episode.created_at_ms = at_ms;
+            episode.previous_revision_id = Some(head.clone());
+            episode.sealed_revision_id.clear();
+            episode.changes = EpisodeChanges::default();
+            write.publish_world_from_source(
+                SealWorld {
+                    loupist_id: LOUPIST.into(),
+                    record_id: built.world.clone(),
+                    expected_revision_id: Some(head.clone()),
+                    at_ms,
+                    nodes: nodes.clone(),
+                    claims: claims.clone(),
+                    annotations: Vec::new(),
+                    dependencies: dependencies.clone(),
+                },
+                &built.sources[&2],
+                &spec.sources[2].title,
+                episode,
+                temporal.clone(),
+                None,
+            )
+        })
+        .unwrap();
+        let stored = world_edge(&built, None, "old");
+        assert_eq!(stored["disputed_by"], "user", "{stored}");
+        assert!(stored["end"].is_null(), "{stored}");
+        assert!(world_edge(&built, None, "lookalike")
+            .get("disputed_by")
+            .is_none());
+        let before = world_edge(&built, Some(day("2026-04-19")), "old");
+        assert!(
+            !before["end"].is_null() && before.get("disputed_by").is_none(),
+            "{before}"
+        );
+        let after = world_edge(&built, Some(day("2026-04-21")), "old");
+        assert!(
+            after["end"].is_null() && after["disputed_by"] == "user",
+            "{after}"
+        );
+        spec.corrections
+            .push(correction(0, ClaimCorrection::Clear, "2026-07-02"));
+        assert!(correct(&spec, &built.state, 2));
+        let cleared = world_edge(&built, None, "old");
+        assert!(
+            !cleared["end"].is_null() && cleared.get("disputed_by").is_none(),
+            "{cleared}"
+        );
+    }
 }
 
 /// Generator support for the feed's `reopened` rows (master plan 9.10), from
@@ -5698,9 +8916,10 @@ mod reopened_rows {
                 } else {
                     vec![("ended", "x", 1)]
                 };
+                let turn = turn_executor(b, cutoff.map(day));
                 for (index, (kind, id, source)) in events.iter().enumerate() {
-                    let page = run_tool(
-                        b,
+                    let page = run_in_turn(
+                        &turn,
                         cutoff.map(day),
                         ToolMethod::WorldChanges,
                         json!({"since":since,"axis":axis,"kinds":["ended","reopened"],"limit":1}),

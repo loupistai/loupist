@@ -52,7 +52,10 @@ export function previewPoints({ end = lastWeekday(), last, days, seed = 7, volat
   for (let index = 1; index < dates.length; index += 1) walk.push(walk[index - 1]! * (1 + 0.0006 + (random() - 0.5) * 2 * volatility));
   const scale = last / walk.at(-1)!;
   const factor = 10 ** digits;
-  return dates.map((date, index) => ({ date, value: Math.round(walk[index]! * scale * factor) / factor }));
+  return dates.map((date, index) => {
+    const close = Math.round(walk[index]! * scale * factor) / factor;
+    return { date, value: close, close };
+  });
 }
 
 /**

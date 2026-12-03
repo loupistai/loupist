@@ -1,5 +1,6 @@
 import i18n from "@/i18n";
 import type { UIMessageChunk } from "ai";
+import type { TaskScheduleReceipt } from "../contracts/scheduled";
 import type { ChatArtifactRef, ChatMessage, ChatProgressItem, ChatStreamEvent } from "../types";
 import { RUNTIME_STOP_MARKER, type LoupistChatData, type LoupistChatMetadata } from "./aiMessageProjection";
 import { applyChatProgressPatch, applyChatProgressSnapshot, pruneSettledCommentary, type ChatProgressStreamState } from "./chatProgressState";
@@ -22,6 +23,7 @@ export type ChatStreamState = {
   answerKey: string | undefined;
   publishedCommentary: ReadonlySet<string>;
   settledCommentary: ReadonlySet<string>;
+  scheduleActions: ReadonlyMap<string, Pick<TaskScheduleReceipt, "revision" | "action">>;
 };
 
 export type ChatStreamEffect =
@@ -59,19 +61,20 @@ export function createChatStreamState(responseId: string): ChatStreamState {
     answerKey: undefined,
     publishedCommentary: new Set(),
     settledCommentary: new Set(),
+    scheduleActions: new Map(),
   };
 }
 
 const idle = (state: ChatStreamState): ChatStreamReduction => ({ state, chunks: [], effects: [] });
 
-const begin = (state: ChatStreamState, createdAt: string | undefined, now: () => string): { state: ChatStreamState; chunks: Chunk[] } => {
+const begin = (state: ChatStreamState, createdAt: string | undefined, now: () => string, runId?: string): { state: ChatStreamState; chunks: Chunk[] } => {
   if (state.started) return { state, chunks: [] };
   return {
     state: { ...state, started: true },
     chunks: [{
       type: "start",
       messageId: state.responseId,
-      messageMetadata: { created_at: createdAt ?? now(), status: "streaming" },
+      messageMetadata: { created_at: createdAt ?? now(), status: "streaming", liveRunId: runId },
     }],
   };
 };
@@ -166,6 +169,7 @@ export function reduceChatStreamFailure(
         ? {
             native_message_id: terminal.message_id,
             final_text: terminal.final_text,
+            ...(terminal.steering_offsets ? { steering_offsets: terminal.steering_offsets } : {}),
             ...(terminal.placeholder ? { placeholder: true as const } : {}),
             created_at: terminal.created_at,
             execution_model: terminal.execution_model,
@@ -197,10 +201,10 @@ export function reduceChatStreamEvent(
   if (event.run_id !== options.runId) return idle(state);
   const effects: ChatStreamEffect[] = [{ type: "admit" }];
   if (event.type === "started") {
-    const opened = begin(state, undefined, now);
+    const opened = begin(state, undefined, now, event.run_id);
     return {
       state: opened.state,
-      chunks: [...opened.chunks, { type: "data-run", data: { run_id: event.run_id }, transient: true }],
+      chunks: [...opened.chunks, { type: "data-run", data: { run_id: event.run_id } }],
       effects: [...effects, { type: "abort_if_aborted" }],
     };
   }
@@ -212,11 +216,26 @@ export function reduceChatStreamEvent(
     return { ...failed, effects: [...effects, ...failed.effects] };
   }
 
-  const opened = begin(state, event.type === "completed" ? event.created_at : undefined, now);
+  const opened = begin(state, event.type === "completed" ? event.created_at : undefined, now, event.run_id);
   let next = opened.state;
   const chunks = [...opened.chunks];
+  if (event.type === "instruction") {
+    chunks.push({ type: "data-instruction", id: event.receipt.steering.clientId, data: event.receipt });
+    return { state: next, chunks, effects };
+  }
   if (event.type === "schedule") {
-    chunks.push({ type: "data-schedule", id: event.receipt.task_id, data: event.receipt });
+    let receipt = event.receipt;
+    if (!("question" in receipt)) {
+      const prior = next.scheduleActions.get(receipt.task_id);
+      if (receipt.action === "viewed" && prior?.revision === receipt.revision) {
+        receipt = { ...receipt, action: prior.action };
+      } else {
+        const updatedActions = new Map(next.scheduleActions);
+        updatedActions.set(receipt.task_id, { revision: receipt.revision, action: receipt.action });
+        next = { ...next, scheduleActions: updatedActions };
+      }
+    }
+    chunks.push({ type: "data-schedule", id: receipt.task_id, data: receipt });
     return { state: next, chunks, effects };
   }
   if (event.type === "evidence") {
@@ -259,13 +278,14 @@ export function reduceChatStreamEvent(
     return { state: next, chunks, effects };
   }
   if (event.type === "saving") {
-    const { run_id, waiting_for_other_chat, blocking_chat_id, final_text, number_checks, save_activity } = event;
+    const { run_id, waiting_for_other_chat, blocking_chat_id, final_text, steering_offsets, number_checks, save_activity } = event;
     chunks.push({
       type: "message-metadata",
       messageMetadata: {
         // The SDK merges metadata. Null clears a blocker from an earlier saving event.
         memorySaving: { run_id, waiting_for_other_chat, blocking_chat_id: blocking_chat_id ?? null },
         ...(final_text !== undefined ? { final_text } : {}),
+        ...(steering_offsets ? { steering_offsets } : {}),
         ...(number_checks !== undefined ? { number_checks } : {}),
         ...(save_activity ? { saveActivity: { ...save_activity, blockingChatId: save_activity.blockingChatId ?? null } } : {}),
       },
@@ -323,12 +343,14 @@ export function reduceChatStreamEvent(
       messageMetadata: {
         native_message_id: event.message_id,
         final_text: event.final_text,
+        ...(event.steering_offsets ? { steering_offsets: event.steering_offsets } : {}),
         created_at: event.created_at,
         status: "complete",
         memorySaveSkip: event.memory_save_skip,
         discardedMemoryItems: event.discarded_memory_items,
         ...(event.save_activity ? { saveActivity: { ...event.save_activity, blockingChatId: event.save_activity.blockingChatId ?? null } } : {}),
         research_session_id: event.research_session_id,
+        research_sessions: event.research_sessions,
         lens_receipts: event.lens_receipts,
         execution_model: event.execution_model,
         agent_harness: event.agent_harness,

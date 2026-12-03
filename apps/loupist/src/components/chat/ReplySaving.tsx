@@ -44,7 +44,7 @@ export function ReplySaving({ phase, blockingChat, onSkip, skipping = false }: S
           ? blockingChat
             ? <ContextTitle template={t("memorySaving.waitingForChat", { title: titlePlaceholder })} title={waitedOnChatTitle(blockingChat)}><BlockingChatLink thread={blockingChat} /></ContextTitle>
             : t("memorySaving.waitingForOthers")
-          : t("memorySaving.inProgress")}
+          : t("memorySaving.label")}
       </span>
     </Ticker>
     {onSkip ? <button type="button" className="turn-live-skip" title={t("memorySaving.skipDetail")} disabled={skipping} onClick={onSkip}>{t("memorySaving.skip")}</button> : null}
@@ -56,8 +56,8 @@ export function ReplySaving({ phase, blockingChat, onSkip, skipping = false }: S
  * reply that was seen saving keeps the place's room when the receipt has nothing
  * to say, so the controls after it stay where they were.
  */
-export function ReplySaveSlot({ saving, children }: { saving: ReactNode; children: ReactNode }) {
+export function ReplySaveSlot({ saving, announce, children }: { saving: ReactNode; announce?: boolean; children: ReactNode }) {
   const [held, setHeld] = useState(Boolean(saving));
   if (saving && !held) setHeld(true);
-  return <div className="reply-save-slot" data-held={held || undefined} data-saving={saving ? "" : undefined}>{saving || children}</div>;
+  return <div className="reply-save-slot" aria-live={announce ? "polite" : undefined} data-held={held || undefined} data-saving={saving ? "" : undefined}>{saving || children}</div>;
 }

@@ -55,8 +55,12 @@ html[data-desktop-platform="macos"] .app-shell {
   input,
   textarea,
   [contenteditable="true"],
+  .message,
   .message-content,
+  .chat-steer-text,
   .chat-execution-detail,
+  .grid-card,
+  .artifact-data,
   .artifact-markdown,
   .artifact-source,
   .workspace-evidence,
@@ -120,7 +124,7 @@ input[type="search"]::-webkit-search-decoration {
 .app-header-space { flex: 1 1 auto; align-self: stretch; min-width: 0; }
 .app-header-back { flex: none; margin-left: calc(var(--gg-space-2) * -1); color: var(--gg-color-text-secondary); }
 .app-header-title-row { display: inline-flex; align-items: center; gap: var(--gg-space-2); min-width: 0; }
-.app-header-title { min-width: 0; overflow: hidden; color: var(--gg-color-text-primary); font-size: var(--gg-text-reading); font-weight: var(--gg-weight-strong); text-overflow: ellipsis; white-space: nowrap; }
+.app-header-title { min-width: 0; overflow: hidden; color: var(--gg-color-text-primary); font-size: var(--gg-text-reading); font-weight: var(--gg-weight-strong); letter-spacing: -0.01em; text-overflow: ellipsis; white-space: nowrap; }
 .app-header-who { display: flex; align-items: center; gap: 10px; min-width: 0; }
 .app-header-who-text { display: grid; min-width: 0; line-height: 1.25; }
 .app-header-who-text strong { overflow: hidden; color: var(--gg-color-text-primary); font-size: var(--gg-text-body); font-weight: var(--gg-weight-strong); text-overflow: ellipsis; white-space: nowrap; }
@@ -131,10 +135,13 @@ input[type="search"]::-webkit-search-decoration {
 .app-header-status-dot[data-state="background"] { background: var(--gg-color-text-tertiary); }
 .app-header-actions { display: inline-flex; flex: none; align-items: center; gap: var(--gg-space-2); }
 .app-header-splits { display: inline-flex; flex: none; align-items: center; gap: 2px; }
-.app-header-divider { flex: none; width: 1px; height: 16px; background: var(--gg-color-border-subtle); }
 /* Activity and the two splits read pressed while their sheet or split is open. */
-.app-header :is(.header-panel-toggle, .header-workspace-split, .header-standing) { flex: none; color: var(--gg-color-text-secondary); }
+.app-header :is(.header-panel-toggle, .header-workspace-split, .header-standing) { flex: none; color: var(--gg-color-text-secondary); transition: color var(--gg-motion-fast) var(--gg-ease-out), background var(--gg-motion-fast) var(--gg-ease-out); }
+.app-header :is(.header-panel-toggle, .header-workspace-split, .header-standing):is(:hover, :focus-visible) { color: var(--gg-color-text-primary); }
 .app-header :is(.header-panel-toggle, .header-workspace-split)[aria-pressed="true"] { background: var(--gg-color-bg-selected); color: var(--gg-color-text-primary); }
+.app-header-tooltip { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; text-align: left; }
+.app-header-tooltip strong { font-weight: var(--gg-weight-semibold); }
+.app-header-tooltip span { opacity: 0.85; }
 .app-header-sidebar-trigger { flex: none; margin-inline-start: calc(var(--gg-space-2) * -1); }
 /* Below the minimum window the sidebar is a drawer: the header clears the native controls itself. */
 /* token-exception: breakpoint; vars unsupported in query conditions */

@@ -16,16 +16,47 @@ fn after_cutoff(name: &str, method: &str, args: Value, absent: &[&str]) -> (Valu
     case
 }
 
-#[tokio::test]
-async fn eval_replay_tool_use_scenarios_through_native_broker() {
+#[test]
+fn eval_replay_tool_use_scenarios_through_native_broker() {
     let suite: Value =
         serde_json::from_str(include_str!("../../../evals/agent/suites/tool-use-v1.json")).unwrap();
-    for scenario in suite["scenarios"].as_array().unwrap().iter().filter(|s| {
-        s["tags"]
-            .as_array()
-            .unwrap()
-            .contains(&json!("needs-replay"))
-    }) {
+    let scenarios: Vec<Value> = suite["scenarios"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|s| {
+            s["tags"]
+                .as_array()
+                .unwrap()
+                .contains(&json!("needs-replay"))
+        })
+        .cloned()
+        .collect();
+    let workers = std::thread::available_parallelism()
+        .map_or(2, |count| count.get().min(4))
+        .min(scenarios.len().max(1));
+    let next = std::sync::atomic::AtomicUsize::new(0);
+    std::thread::scope(|scope| {
+        for _ in 0..workers {
+            scope.spawn(|| {
+                let runtime = tokio::runtime::Builder::new_current_thread()
+                    .enable_all()
+                    .build()
+                    .unwrap();
+                loop {
+                    let index = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                    let Some(scenario) = scenarios.get(index) else {
+                        break;
+                    };
+                    runtime.block_on(run_replay_scenario(scenario));
+                }
+            });
+        }
+    });
+}
+
+async fn run_replay_scenario(scenario: &Value) {
+    {
         let id = scenario["id"].as_str().unwrap();
         let root = tempfile::Builder::new()
             .prefix("eval-replay-cases-")

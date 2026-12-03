@@ -39,7 +39,6 @@ async function prepareGreeting(bridge: PreviewBridge, visited = true) {
   // so no "since you were last here" news follows the answer.
   const lastSeenAtMs = FIXTURE_TIME - 2 * 86_400_000;
   if (visited) recordVisit(LOUPIST, lastSeenAtMs - MIN_VISIT_MS, lastSeenAtMs);
-  await bridge.briefingSettingsSet({ loupistId: LOUPIST, enabled: true });
 }
 
 const QUOTE_ID = `ev_${"c".repeat(32)}`;

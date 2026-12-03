@@ -32,6 +32,9 @@ pub(crate) fn save(
     controls: &MemoryControls,
 ) -> KnowledgeResult<()> {
     let mut settings = super::graph_jobs::load_settings(tx, loupist)?;
+    if settings.memory_controls != *controls {
+        super::revision::advance_read_incarnation(tx, loupist)?;
+    }
     settings.memory_controls = controls.clone();
     super::graph_jobs::store_settings(tx, loupist, &settings)
 }

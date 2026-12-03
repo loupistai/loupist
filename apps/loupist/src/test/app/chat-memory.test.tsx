@@ -208,7 +208,8 @@ describe("Loupist · Chat memory", () => {
     expect(read).toHaveBeenCalledWith({ loupistId: "loupist-quality", journalId: "journal-private" });
   });
 
-  it("opens the exact saved Source and Journal from Research updates", async () => {
+  it("shows saved Journal and Source content in the open drawer and lets it close and reopen", async () => {
+    const user = userEvent.setup();
     const bridge = await withFirstMessage((message) => {
       message.memory_update = { status: "applied", commitId: "receipt", changes: [
         { recordId: "source-check", kind: "Source", operation: "create", title: "Source check", lesson: "", basis: "", futureUse: "",
@@ -228,10 +229,17 @@ describe("Loupist · Chat memory", () => {
       acquiredAt: null,
     });
     await openApp(bridge);
-    await userEvent.click(await screen.findByRole("button", { name: "Memory · 2 learned", expanded: false }));
-    await userEvent.click(screen.getByRole("button", { name: "Saved 1 source" }));
-    expect(screen.getByText("Saved to your journal: “Hold the quality call”")).toBeVisible();
-    await userEvent.click(screen.getByRole("button", { name: "Source check" }));
+    const savedLabel = "Saved in this answer";
+    const journalReceipt = "Saved to your journal: “Hold the quality call”";
+    const drawer = await screen.findByRole("button", { name: "What this answer used and saved", expanded: true });
+    expect(within(screen.getByRole("list", { name: savedLabel })).getByText(journalReceipt)).toBeVisible();
+    await user.click(drawer);
+    expect(screen.queryByRole("list", { name: savedLabel })).not.toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Memory · 2 learned", expanded: false }));
+    expect(screen.getByRole("button", { name: "What this answer used and saved", expanded: true })).toBeVisible();
+    const saved = within(screen.getByRole("list", { name: savedLabel }));
+    expect(saved.getByText(journalReceipt)).toBeVisible();
+    await user.click(saved.getByRole("button", { name: "Source check" }));
     expect(await within(await screen.findByLabelText("Source reader")).findByText("Exact retained statement")).toBeVisible();
     expect(read).toHaveBeenCalledWith(expect.objectContaining({ recordId: "source-collection", revisionId: "source-revision", sourceId: "source-check", spanId: "retained-span", purpose: "renderer_inspection" }));
   });

@@ -50,13 +50,12 @@ const NATIVE_FINANCE_READS: [ToolMethod; 15] = [
     M::DartDividends,
     M::DartReportItems,
 ];
-const SCHEDULE_CHANGES: [ToolMethod; 9] = [
+const SCHEDULE_CHANGES: [ToolMethod; 8] = [
     M::ScheduleCreate,
     M::LearningProgramSave,
     M::LearningHandoff,
     M::TriggerSave,
     M::ScheduleHandoff,
-    M::ScheduleBriefing,
     M::ScheduleUpdate,
     M::ScheduleRunNow,
     M::ScheduleSetStatus,
@@ -171,12 +170,16 @@ fn every_method_keeps_its_reviewed_turn_gates_and_run_policy() {
         let mcp = matches!(method, M::McpConnect | M::McpCall);
         assert_eq!(
             class.reach == Reach::Outbound,
-            outbound.contains(&method),
+            outbound.contains(&method) || method.tool_name() == "attention_resolve",
             "{method:?} reach"
         );
         let after_text = if mcp {
             AfterText::CustomPaused
         } else if SCHEDULE_CHANGES.contains(&method)
+            || matches!(
+                method.tool_name().as_str(),
+                "attention_resolve" | "attention_dismiss"
+            )
             || matches!(
                 method,
                 M::ScheduleDelete | M::ScheduleStop | M::BotOffer | M::AskLater

@@ -1472,6 +1472,9 @@ impl ChatProgressProjection {
         mut approval: crate::chat::approvals::ChatApproval,
     ) -> bool {
         approval.item_id = tool_call_id.and_then(|call| self.tool_items.get(call).cloned());
+        if let Some(item_id) = &approval.item_id {
+            super::waiting::place(&approval.request_id, item_id);
+        }
         if let Some(existing) = self
             .progress
             .approvals
@@ -1499,6 +1502,9 @@ impl ChatProgressProjection {
         mut question: crate::chat::questions::ChatQuestion,
     ) -> bool {
         question.item_id = tool_call_id.and_then(|call| self.tool_items.get(call).cloned());
+        if let Some(item_id) = &question.item_id {
+            super::waiting::place(&question.request_id, item_id);
+        }
         if let Some(existing) = self
             .progress
             .questions

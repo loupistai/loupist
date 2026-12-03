@@ -94,6 +94,8 @@ it("names a counterpart in full on its chip and leaves truncation to the chip's 
   const long = { ...map, nodes: [...nodes, company("shin", "Shin-Etsu Chemical Co.")], edges: [...map.edges, claim("c8", "shin", "tsmc", "SUPPLIES")] } as KnowledgeMap;
   render(<MapRelationships map={long} node={nodes[0]!} onSelect={vi.fn()} />);
   expect(screen.getByRole("button", { name: "Shin-Etsu Chemical Co." })).toHaveTextContent(/^Shin-Etsu Chemical Co\.$/);
+  expect(screen.getByRole("button", { name: "NVIDIA" })).toHaveAccessibleDescription("Disputed");
+  expect(screen.getByRole("button", { name: "Cash first" })).toHaveAccessibleDescription("Lenses applied");
 });
 
 it("points the canvas at a relationship while a chip is hovered or focused", async () => {

@@ -239,12 +239,12 @@ fn the_editor_and_learning_program_save_share_one_validation_table() {
             None,
         ),
         (
-            "a deep, every-run program delivered to the briefing",
+            "a deep, every-run program delivered to Bot",
             ProgramPatch {
                 depth: Some(LearningDepth::Deep),
                 report: Some(ReportPolicy::EveryRun),
                 delivery: Some(TaskDelivery {
-                    to: DeliveryTarget::Briefing,
+                    to: DeliveryTarget::Bot,
                     notify: None,
                 }),
                 ..ProgramPatch::default()
@@ -316,6 +316,52 @@ fn the_editor_and_learning_program_save_share_one_validation_table() {
             (refused, edited) => panic!("{name}: expected refusal {refused:?}, got {edited:?}"),
         }
     }
+}
+
+#[test]
+fn an_edit_rejects_explicit_briefing_delivery_and_preserves_a_saved_destination() {
+    let (_directory, state) = state();
+    let legacy = TaskDelivery {
+        to: DeliveryTarget::Briefing,
+        notify: None,
+    };
+    let mut def = definition();
+    def.watch.delivery = Some(legacy);
+    let task = state
+        .store
+        .scheduled_task_create_definition(
+            OWNER,
+            "learning-legacy",
+            draft(),
+            TaskKind::Learning,
+            def,
+            1,
+        )
+        .unwrap();
+    let error = update(
+        &state,
+        OWNER,
+        &task.id,
+        task.revision,
+        ProgramPatch {
+            delivery: Some(legacy),
+            ..ProgramPatch::default()
+        },
+    )
+    .unwrap_err();
+    assert_eq!(field(&error), Some("delivery"));
+    let edited = update(
+        &state,
+        OWNER,
+        &task.id,
+        task.revision,
+        ProgramPatch {
+            title: Some("Semiconductor contracts".into()),
+            ..ProgramPatch::default()
+        },
+    )
+    .unwrap();
+    assert_eq!(edited.delivery(), legacy);
 }
 
 #[test]

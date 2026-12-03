@@ -12,7 +12,7 @@ it("patches only what changed, and keeps the delivery's notify choice", () => {
   const draft = programDraft(task);
   expect(programPatch(task, draft)).toEqual({});
   expect(programPatch(task, { ...draft, title: "  Inflación subyacente  " })).toEqual({});
-  expect(programPatch(task, { ...draft, delivery: "briefing" })).toEqual({ delivery: { to: "briefing", notify: "digest" } });
+  expect(programPatch(task, { ...draft, delivery: "none" })).toEqual({ delivery: { to: "none", notify: "digest" } });
   expect(programPatch(task, { ...draft, web: true })).toEqual({ sources: { connections: ["fixture.stats"], web: true } });
   expect(programPatch(task, { ...draft, depth: "deep", keeps: { sources: true, lens: true, asset_reads: false } })).toEqual({ depth: "deep", keeps: { sources: true, lens: true, asset_reads: false } });
 });
@@ -30,4 +30,11 @@ it("reads a refusal as stale, a named field, or neither", () => {
   expect(saveRefusal(commandError("invalid_request", "x", { field: "schedule", reason: "an active one-time schedule must be in the future" }))).toEqual({ kind: "field", field: "schedule" });
   expect(saveRefusal(commandError("invalid_request", "x", { field: "model", reason: "invalid" }))).toEqual({ kind: "other" });
   expect(saveRefusal(new Error("offline"))).toEqual({ kind: "other" });
+});
+
+it("opens a legacy briefing delivery as Bot without rewriting it on unrelated edits", () => {
+  const legacy = { ...task, delivery: { to: "briefing", notify: "digest" } } satisfies ScheduledTask;
+  const draft = programDraft(legacy);
+  expect(draft.delivery).toBe("bot");
+  expect(programPatch(legacy, { ...draft, title: "Weekly update" })).toEqual({ title: "Weekly update" });
 });

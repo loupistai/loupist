@@ -104,7 +104,6 @@ impl LiveChats {
 
 impl Drop for LiveLease {
     fn drop(&mut self) {
-        self.chat.close();
         if let Some(registry) = self.registry.upgrade() {
             let mut runs = registry.lock().unwrap_or_else(|error| error.into_inner());
             if runs
@@ -114,6 +113,7 @@ impl Drop for LiveLease {
                 runs.remove(&self.key);
             }
         }
+        self.chat.close();
     }
 }
 
@@ -256,6 +256,56 @@ mod tests {
         assert!(chats.holds("loupist", "thread", "run"));
         drop(lease);
         assert!(!chats.holds("loupist", "thread", "run"));
+    }
+
+    #[tokio::test]
+    async fn hosted_replay_preserves_answer_boundaries_and_instruction_identity() {
+        use crate::{
+            commands::types::{ChatControlModeDto, ChatControlReceiptDto},
+            domain::{ChatSteer, ChatSteerDeliveryState},
+        };
+        let chats = LiveChats::default();
+        let lease = chats.start("loupist", "thread", "run");
+        lease
+            .chat
+            .set_baseline(chat_dto(&chat_session("thread", "loupist")).unwrap());
+        let steering = ChatSteer {
+            client_id: "client".into(),
+            run_id: "run".into(),
+            answer_id: "answer".into(),
+            answer_byte_offset: 5,
+            delivery_state: ChatSteerDeliveryState::Delivered,
+        };
+        lease.chat.publish(delta("first"));
+        lease.chat.publish(ChatStreamEvent::Instruction {
+            run_id: "run".into(),
+            receipt: ChatControlReceiptDto {
+                message_id: "steer".into(),
+                prompt: "compare".into(),
+                created_at: "2026-12-02T00:00:00Z".into(),
+                mode: ChatControlModeDto::Steer,
+                steering: steering.clone(),
+            },
+        });
+        lease.chat.publish(delta("\n\nsecond"));
+        let (observe, mut replay) = tokio::sync::mpsc::unbounded_channel();
+        let initial = chats
+            .attach(request("ordered"), move |event| {
+                observe.send(event).map_err(|_| ())
+            })
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(initial.thread.messages.is_empty());
+        assert!(
+            matches!(replay.recv().await, Some(ChatStreamEvent::Delta { text, .. }) if text == "first")
+        );
+        assert!(
+            matches!(replay.recv().await, Some(ChatStreamEvent::Instruction { receipt, .. }) if receipt.steering == steering)
+        );
+        assert!(
+            matches!(replay.recv().await, Some(ChatStreamEvent::Delta { text, .. }) if text == "\n\nsecond")
+        );
     }
 
     #[tokio::test]

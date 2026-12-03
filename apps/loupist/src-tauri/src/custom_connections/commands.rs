@@ -113,6 +113,10 @@ pub struct EnabledRequest {
 #[cfg_attr(test, derive(ts_rs::TS))]
 #[serde(deny_unknown_fields)]
 pub struct ApproveRequest {
+    #[cfg_attr(test, ts(optional))]
+    pub snapshot_epoch: Option<String>,
+    #[cfg_attr(test, ts(optional))]
+    pub snapshot_revision: Option<u64>,
     pub loupist_id: String,
     pub connection_id: String,
     pub tool_name: String,
@@ -314,19 +318,30 @@ pub async fn custom_tool_approve(
     crate::extension_availability::require_custom_connections()?;
     state.ensure_loupist_available(&request.loupist_id)?;
     let manager = for_state(&state).map_err(error)?;
-    let result = manager
+    let mut service = manager
         .for_connection(&request.connection_id)
-        .map_err(error)?
-        .approve(
-            &request.loupist_id,
-            &request.connection_id,
-            &request.tool_name,
-            &request.definition_hash,
-            request.choice,
-        )
+        .map_err(error)?;
+    service
+        .prepare_approval(&request.loupist_id, &request.connection_id)
         .await
-        .map_err(error);
-    result
+        .map_err(error)?;
+    crate::commands::attention::guarded(
+        &state,
+        &request.loupist_id,
+        request.snapshot_epoch.as_deref(),
+        request.snapshot_revision,
+        || {
+            service
+                .commit_approval(
+                    &request.loupist_id,
+                    &request.connection_id,
+                    &request.tool_name,
+                    &request.definition_hash,
+                    request.choice,
+                )
+                .map_err(error)
+        },
+    )
 }
 
 #[tauri::command(rename_all = "snake_case")]

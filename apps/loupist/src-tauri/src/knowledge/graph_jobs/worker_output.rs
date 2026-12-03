@@ -3,7 +3,7 @@
 //! names and aliases are capped. Unreadable nodes and claims, and claims whose
 //! endpoints were dropped, do not block the rest of the World.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 use serde_json::{json, Value};
 
@@ -11,7 +11,8 @@ use super::clip;
 use crate::knowledge::error::{KnowledgeError, KnowledgeResult};
 use crate::knowledge::lens::fold_lens_title;
 use crate::knowledge::model::{
-    is_temporal_qualifier, GraphClaim, GraphNode, Qualifier, TopicAnnotation, WorldTemporal,
+    is_temporal_qualifier, ClaimStatus, GraphClaim, GraphNode, Qualifier, TopicAnnotation,
+    WorldTemporal, USER_DISPUTE,
 };
 use crate::knowledge::worker::{adapt_worker_claim, adapt_worker_node};
 
@@ -184,7 +185,7 @@ pub(super) fn project_worker_artifact(
     artifact_utf8: &str,
     previous_nodes: &[GraphNode],
 ) -> KnowledgeResult<WorkerProjection> {
-    let (rows, _) = project_artifact(artifact_utf8, previous_nodes, false)?;
+    let (rows, _) = project_artifact(artifact_utf8, previous_nodes, false, &Default::default())?;
     Ok(rows)
 }
 
@@ -192,6 +193,7 @@ pub(super) fn project_artifact(
     artifact_utf8: &str,
     previous_nodes: &[GraphNode],
     host: bool,
+    protected: &BTreeMap<String, Option<ClaimStatus>>,
 ) -> KnowledgeResult<(WorkerProjection, Option<WorldTemporal>)> {
     let snapshot: Value = serde_json::from_str(artifact_utf8)?;
     let temporal = if host {
@@ -251,10 +253,21 @@ pub(super) fn project_artifact(
         .and_then(Value::as_array)
         .ok_or(KnowledgeError::Invalid("snapshot claims are invalid"))?
     {
+        let protected = claim["adapter_id"]
+            .as_str()
+            .and_then(|id| protected.get(id));
         let mut claim = claim.clone();
         let mut temporal_qualifiers = Vec::new();
+        let mut carries_dispute = false;
         if let Some(items) = claim.get_mut("qualifiers").and_then(Value::as_array_mut) {
             items.retain(|item| {
+                carries_dispute |= item["key"].as_str() == Some(USER_DISPUTE);
+                if item["key"]
+                    .as_str()
+                    .is_some_and(crate::knowledge::is_user_correction_qualifier)
+                {
+                    return false;
+                }
                 if !item["key"].as_str().is_some_and(is_temporal_qualifier) {
                     return true;
                 }
@@ -267,8 +280,19 @@ pub(super) fn project_artifact(
             });
         }
         sanitize_worker_claim(&mut claim);
+        if protected.is_some()
+            && claim["qualifiers"].as_array().map_or(0, Vec::len) + temporal_qualifiers.len()
+                > QUALIFIER_CAP
+        {
+            return Err(KnowledgeError::Invalid("claim qualifiers are invalid"));
+        }
         match adapt_worker_claim(&claim) {
             Ok(mut adapted) => {
+                if carries_dispute && adapted.status == ClaimStatus::Disputed {
+                    if let Some(status) = protected.copied().flatten() {
+                        adapted.status = status;
+                    }
+                }
                 adapted
                     .qualifiers
                     .truncate(QUALIFIER_CAP.saturating_sub(temporal_qualifiers.len()));

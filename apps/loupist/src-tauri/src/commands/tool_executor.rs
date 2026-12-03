@@ -2,6 +2,7 @@ mod approval;
 mod artifacts;
 mod as_of_turn;
 pub(super) mod assets;
+mod attention;
 mod price_reads;
 pub(in crate::commands) use price_reads::commit_price_reads;
 mod arguments;
@@ -28,7 +29,7 @@ mod dataset_tests;
 pub(crate) use dataset_tests::exercise_wide_dataset_turn;
 mod datasets;
 mod discarded_memory;
-pub(super) use discarded_memory::{bounded_discarded_memory, discarded_price_reads};
+pub(super) use discarded_memory::bounded_discarded_memory;
 mod errors;
 mod evidence;
 pub(in crate::commands) use evidence::evidence_id;
@@ -43,7 +44,6 @@ mod mcp_host;
 pub(crate) use mcp_host::prewarm_market_data;
 mod memory_reads;
 mod memory_saves;
-pub(super) use memory_saves::finish_setup_theses;
 #[cfg(test)]
 pub(crate) use memory_saves::source_save_origin;
 pub(in crate::commands) mod number_checks;
@@ -54,7 +54,8 @@ pub(super) mod schedules;
 mod setup;
 pub(super) use setup::StagedSetup;
 mod connection_setup;
-pub(crate) use setup::{apply_watchlist as apply_setup_watchlist, commit_turn as commit_setup};
+pub(super) use setup::watchlist_label;
+pub(crate) use setup::{commit_turn as commit_setup, commit_watch_item};
 mod python_reads;
 pub(in crate::commands) use python_reads::CheckRun;
 pub(in crate::commands) use schedules::spawn_dry_run;
@@ -64,6 +65,8 @@ pub(in crate::commands) use workspace::NativeGate;
 mod world_schema;
 #[cfg(test)]
 mod world_schema_tests;
+pub(in crate::commands) use world_schema::commit_kind;
+#[cfg(test)]
 pub(crate) use world_schema::commit_turn as commit_vocabulary;
 pub(super) use world_schema::StagedVocabulary;
 
@@ -156,6 +159,9 @@ pub(super) type QuestionSink =
 
 #[derive(Default)]
 pub(super) struct ToolCapture {
+    discovery_windows: crate::knowledge::call_read::DiscoveryWindows,
+    feed_scope: crate::knowledge::world_changes::FeedScope,
+    pub(super) reset_witness: Option<crate::knowledge::memory_reset::ResetWitness>,
     #[cfg(feature = "eval-harness")]
     pub(in crate::commands) eval_native_read:
         Option<Arc<super::chat_runtime::EvalNativeReadCallback>>,
@@ -177,9 +183,7 @@ pub(super) struct ToolCapture {
     pub(super) host_handoff: bool,
     pub(super) interface_locale: Option<crate::agent_harness::interface::InterfaceLocale>,
     pub(super) schedule_context: Option<schedules::ScheduleContext>,
-    pub(super) research_composer_selection:
-        Option<super::workspace_ui::composer_model::ComposerModelSelection>,
-    pub(in crate::commands) staged_handoff: Mutex<Option<crate::chat::handoff::StagedHandoff>>,
+    pub(in crate::commands) research_handoffs: Mutex<ResearchReservations>,
     pub(super) schedule_sink:
         Option<Arc<dyn Fn(crate::scheduled_tasks::types::ScheduleReceipt) + Send + Sync>>,
     pub(super) memories: Mutex<HashMap<String, MemoryRefSnapshot>>,
@@ -210,9 +214,13 @@ pub(super) struct ToolCapture {
     /// Standing Lens body admitted with the turn envelope. This is not a tool ACK.
     pub(super) context_reads: Mutex<Vec<StagedKnowledgeRead>>,
     pub(super) staged_research: Mutex<Option<StagedResearch>>,
+    pub(super) note_delivery: Mutex<Option<String>>,
     /// One Journal entry or a same-asset reason/line pair; reserve until discarded.
     journal_delivery: Mutex<Vec<(String, StagedResearchJournal)>>,
     pub(super) staged_principles: Mutex<Vec<StagedPrinciple>>,
+    listing_candidates:
+        Mutex<BTreeMap<String, crate::commands::assets::wire::AssetLookupCandidate>>,
+    asset_read_versions: Mutex<BTreeMap<String, i64>>,
     /// Checked thesis updates, committed with the reply.
     pub(in crate::commands) staged_theses:
         Mutex<Vec<(String, crate::knowledge::assets::ThesisUpdate)>>,
@@ -293,14 +301,92 @@ struct PendingToolCapture {
     research: Option<StagedResearch>,
     thesis_pair: Option<StagedResearchJournal>,
     principles: Vec<StagedPrinciple>,
+    listing_candidates: Vec<crate::commands::assets::wire::AssetLookupCandidate>,
+    asset_read_versions: BTreeMap<String, i64>,
     theses: Vec<(String, crate::knowledge::assets::ThesisUpdate)>,
     vocabulary: Vec<StagedVocabulary>,
     filings: Vec<StagedFiling>,
     setup: Option<StagedSetup>,
     artifacts: Vec<ArtifactCommit>,
     artifact_reads: BTreeSet<(String, u32)>,
-    handoff: Option<crate::chat::handoff::StagedHandoff>,
     call_id: Option<String>,
+}
+
+pub(super) const MAX_RESEARCH_HANDOFFS_PER_REPLY: usize = 4;
+
+type StagedHandoff = crate::chat::handoff::StagedHandoff;
+
+/// Reservation order belongs to the request. Each attempted delivery owns
+/// only its own ACK token, including retries of an existing request.
+#[derive(Default)]
+pub(in crate::commands) struct ResearchReservations {
+    model: Option<crate::providers::catalog::ExecutionModelLock>,
+    pub(super) composer_selection:
+        Option<super::workspace_ui::composer_model::ComposerModelSelection>,
+    ordered: Vec<ResearchReservation>,
+}
+
+struct ResearchReservation {
+    handoff: StagedHandoff,
+    pending: BTreeSet<String>,
+    acknowledged: bool,
+}
+
+impl ResearchReservations {
+    /// Bind child execution and composer inheritance together before this Pi receives its prompt.
+    pub(super) fn bind_model(
+        &mut self,
+        model: crate::providers::catalog::ExecutionModelLock,
+        selection: Option<super::workspace_ui::composer_model::ComposerModelSelection>,
+    ) {
+        self.model = Some(model);
+        self.composer_selection = selection;
+    }
+
+    pub(in crate::commands) fn reserve(
+        &mut self,
+        handoff: StagedHandoff,
+        delivery_id: &str,
+    ) -> Result<(), BrokerError> {
+        if let Some(entry) = self
+            .ordered
+            .iter_mut()
+            .find(|entry| entry.handoff.request.request_key == handoff.request.request_key)
+        {
+            if entry.handoff != handoff {
+                return Err(BrokerError::ResearchRequestConflict);
+            }
+            entry.pending.insert(delivery_id.to_owned());
+        } else {
+            if self.ordered.len() >= MAX_RESEARCH_HANDOFFS_PER_REPLY {
+                return Err(BrokerError::ResearchHandoffLimit {
+                    limit: MAX_RESEARCH_HANDOFFS_PER_REPLY,
+                });
+            }
+            self.ordered.push(ResearchReservation {
+                handoff,
+                pending: BTreeSet::from([delivery_id.to_owned()]),
+                acknowledged: false,
+            });
+        }
+        Ok(())
+    }
+
+    pub(in crate::commands) fn settle(&mut self, delivery_id: &str, acknowledged: bool) {
+        self.ordered.retain_mut(|entry| {
+            if entry.pending.remove(delivery_id) {
+                entry.acknowledged |= acknowledged;
+            }
+            entry.acknowledged || !entry.pending.is_empty()
+        });
+    }
+
+    pub(in crate::commands) fn acknowledged(&self) -> impl Iterator<Item = &StagedHandoff> {
+        self.ordered
+            .iter()
+            .filter(|entry| entry.acknowledged)
+            .map(|entry| &entry.handoff)
+    }
 }
 
 struct CapturedRunResult {
@@ -367,13 +453,14 @@ impl RunResultRegistry {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub(super) struct StagedSource {
     pub(super) custom_origin: Option<crate::custom_connections::taint::CustomOrigin>,
     pub(super) source_class: crate::knowledge::SourceClass,
     pub(super) authorship: crate::knowledge::Authorship,
     pub(super) title: String,
-    pub(super) bytes: Vec<u8>,
+    #[serde(skip)]
+    pub(super) bytes: std::sync::Arc<[u8]>,
     pub(super) media_type: String,
     pub(super) origin: String,
     pub(super) coverage: String,
@@ -390,13 +477,14 @@ pub(super) struct StagedSource {
     pub(super) admitted: crate::knowledge::JobOrigin,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 pub(super) enum AckedPayload {
     Source {
         revision_digest: String,
         capture_id: String,
         representation_id: String,
-        bytes: Vec<u8>,
+        #[serde(skip)]
+        bytes: std::sync::Arc<[u8]>,
         media_type: String,
         selected_digest: String,
         coverage: String,
@@ -424,7 +512,7 @@ pub(super) enum AckedPayload {
     },
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 pub(super) struct StagedKnowledgeRead {
     /// Host reference returned to the model. Citations name this, not a module id.
     pub(super) read_ref: String,
@@ -485,14 +573,20 @@ impl StagedKnowledgeRead {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub(super) struct StagedEarlierJournal {
     pub(super) read_ref: String,
     pub(super) relation: String,
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub(super) struct StagedResearchJournal {
+    #[serde(default)]
+    pub(super) ack_ref: Option<String>,
+    #[serde(default)]
+    pub(super) expected_follow: Option<String>,
+    #[serde(default)]
+    pub(super) needs_follow: bool,
     /// Host clock captured at tool time and retained as the Journal timestamp.
     pub(super) at_ms: i64,
     pub(super) check: Option<crate::knowledge::JournalCheck>,
@@ -511,7 +605,7 @@ pub(super) struct StagedResearchJournal {
     pub(super) entities: Vec<String>,
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub(super) struct StagedResearch {
     pub(super) thesis_pair: Option<StagedResearchJournal>,
     pub(super) observations: String,
@@ -688,6 +782,10 @@ impl ToolCapture {
 
     async fn discard_delivery(&self, delivery_id: &str) {
         self.pending_deliveries.lock().await.remove(delivery_id);
+        self.research_handoffs
+            .lock()
+            .await
+            .settle(delivery_id, false);
         let mut journal = self.journal_delivery.lock().await;
         journal.retain(|(delivery, _)| delivery != delivery_id);
         drop(journal);
@@ -702,6 +800,10 @@ impl ToolCapture {
 
     async fn commit_delivery(&self, delivery_id: &str) {
         self.staged_bot_memory.lock().await.deliver(delivery_id);
+        self.research_handoffs
+            .lock()
+            .await
+            .settle(delivery_id, true);
         // Keep the reservation transfer atomic with staging: both paths acquire
         // the registry before pending deliveries, so no concurrent call can
         // reserve the slot between removal and committed insertion.
@@ -751,9 +853,6 @@ impl ToolCapture {
                     artifacts.push(commit.clone());
                 }
             }
-        }
-        if let Some(handoff) = pending.handoff.take() {
-            *self.staged_handoff.lock().await = Some(handoff);
         }
         drop(pending_deliveries);
         drop(registry);
@@ -805,8 +904,24 @@ impl ToolCapture {
         if !pending.staged_reads.is_empty() {
             self.staged_reads.lock().await.extend(pending.staged_reads);
         }
+        if !pending.listing_candidates.is_empty() {
+            let mut candidates = self.listing_candidates.lock().await;
+            candidates.extend(
+                pending
+                    .listing_candidates
+                    .into_iter()
+                    .map(|item| (item.figi.clone(), item)),
+            );
+        }
         self.note_reads.lock().await.extend(pending.note_reads);
+        self.asset_read_versions
+            .lock()
+            .await
+            .extend(pending.asset_read_versions);
         if let Some(mut research) = pending.research {
+            if research.working_note.is_some() {
+                *self.note_delivery.lock().await = Some(delivery_id.to_owned());
+            }
             let mut staged = self.staged_research.lock().await;
             if let Some(existing) = staged.as_mut() {
                 if research.journal.is_some() {
@@ -923,10 +1038,11 @@ impl ToolCapture {
             .schedule_context
             .as_ref()
             .ok_or_else(|| BrokerError::invalid("research_open", "This reply has no research-session context. Continue in this Chat and tell the user no session was opened."))?;
-        let model = context.research_model.as_ref().ok_or_else(|| {
+        let mut handoffs = self.research_handoffs.lock().await;
+        let model = handoffs.model.as_ref().ok_or_else(|| {
             BrokerError::invalid(
                 "research_open",
-                "This reply has no admitted research model.",
+                "The model settings for a research session could not be verified.",
             )
         })?;
         let staged = crate::chat::handoff::StagedHandoff {
@@ -945,16 +1061,7 @@ impl ToolCapture {
             "requestKey": staged.request.request_key,
             "notice": "The session opens when this reply finishes and its result arrives here. Tell the user the session title; do not repeat the research in this reply."
         });
-        let mut pending = self.pending_deliveries.lock().await;
-        if self.staged_handoff.lock().await.is_some()
-            || pending.values().any(|delivery| delivery.handoff.is_some())
-        {
-            return Err(BrokerError::Execution(
-                "This reply already opens a research session: one research session per reply."
-                    .into(),
-            ));
-        }
-        pending.entry(delivery_id.to_owned()).or_default().handoff = Some(staged);
+        handoffs.reserve(staged, delivery_id)?;
         Ok(result)
     }
 }
@@ -1210,6 +1317,15 @@ fn erased_schedule<'a>(
     Box::pin(executor.schedule_tool(policy, method, params))
 }
 
+#[inline(never)]
+fn erased_attention_resolve<'a>(
+    executor: &'a AppToolExecutor,
+    policy: &'a ToolPolicy,
+    params: Value,
+) -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<Value, BrokerError>> + Send + 'a>> {
+    Box::pin(executor.attention_resolve(policy, params))
+}
+
 impl AppToolExecutor {
     /// File and local dataset/index work must not occupy an async worker.
     async fn blocking_tool<F>(&self, operation: F) -> Result<Value, BrokerError>
@@ -1273,6 +1389,13 @@ impl AppToolExecutor {
             self.require_saved_key_permission(vendor.source_id)?;
         }
         refuse_sensitive_memory(&self.capture, method, &params)?;
+        if crate::custom_connections::taint::pauses_attention_approval(
+            method,
+            &params,
+            &self.state.artifacts.mcp_runtimes,
+        ) {
+            self.capture.turn_taint.mark_approval_tainted();
+        }
         if policy.as_of.is_some() {
             self.capture
                 .as_of_turn
@@ -1321,12 +1444,14 @@ impl AppToolExecutor {
             ToolMethod::NativeDeliveredText => {
                 return self.native_delivered_text(&params, delivery_id).await;
             }
+            ToolMethod::AttentionList => self.attention_list(policy, params),
+            ToolMethod::AttentionResolve => erased_attention_resolve(self, policy, params).await,
+            ToolMethod::AttentionDismiss => self.attention_dismiss(policy, params),
             ToolMethod::ScheduleList
             | ToolMethod::ScheduleRead
             | ToolMethod::ScheduleCreate
             | ToolMethod::LearningProgramSave
             | ToolMethod::ScheduleHandoff
-            | ToolMethod::ScheduleBriefing
             | ToolMethod::ScheduleUpdate
             | ToolMethod::ScheduleSetStatus
             | ToolMethod::ScheduleDelete
@@ -1412,7 +1537,7 @@ impl AppToolExecutor {
                 self.conversation_memory(policy, params, delivery_id).await
             }
             ToolMethod::ScheduleQuiet => self.schedule_quiet(policy, params, delivery_id).await,
-            ToolMethod::AssetLookup => self.asset_lookup(params).await,
+            ToolMethod::AssetLookup => self.asset_lookup(params, delivery_id).await,
             ToolMethod::PriceReadSave => self.stage_price_read(policy, params, delivery_id).await,
             ToolMethod::AssetPageRead => self.asset_page_read(policy, params, delivery_id).await,
             ToolMethod::FxRate => Box::pin(self.fx_rate(policy, params, delivery_id)).await,
@@ -1663,7 +1788,7 @@ impl AppToolExecutor {
                 .stage(delivery_id, |pending| pending.web_links = links)
                 .await;
         }
-        if self.capture.turn_taint.has_untrusted_content() {
+        if self.capture.turn_taint.has_fresh_untrusted_content() {
             self.capture.tool_trace.mark_untrusted_text();
         }
         Ok(delivered)

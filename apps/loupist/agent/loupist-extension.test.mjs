@@ -809,6 +809,43 @@ test("native Pi exposes the registered Lens schema after rejection and only disp
   assert.equal(session.messages.filter((item) => item.role === "toolResult" && item.isError).length, 2);
 });
 
+test("Memory discovery cursors and exact Lens write bases reach the host unchanged", async (t) => {
+  useHostContext(t, runtimeContext("chat", ["capability_load", "lens_read", "lens_search", "world_search"], BUNDLED_COMPONENTS));
+  const digest = "042f".repeat(16);
+  const cursor = "pinned-results-1";
+  const received = await startToolBroker(t, (call) => call.method === "lens.read"
+    ? { recordId: "rec_idea", revisionDigest: digest }
+    : { nextCursor: cursor });
+  const { registered } = loadExtension();
+  const validate = (tool, args) => validateToolArguments(tool, { id: "check", name: tool.name, arguments: args });
+  const read = await registered.get("lens_read").execute("exact", { recordId: "rec_idea" });
+  const expected = read.details.revisionDigest;
+  assert.equal(expected, digest);
+  const file = registered.get("lens_file");
+  const ops = [
+    { op: "summary", expected, text: "Capacity constrains growth." },
+    { op: "idea_status", expected, status: "supported", why: "The filing confirms the limit." },
+  ];
+  const params = { pages: [{ page: { recordId: "rec_idea" }, ops }], rationale: "Update after reading the filing." };
+  assert.deepEqual(validate(file, structuredClone(params)), params);
+  await file.execute("file", params);
+  assert.deepEqual(received.at(-1).params, params);
+  for (const [index] of ops.entries()) {
+    const bad = structuredClone(params);
+    bad.pages[0].ops[index].expected = "short";
+    assert.throws(() => validate(file, bad));
+  }
+  for (const name of ["world_search", "lens_search"]) {
+    const tool = registered.get(name);
+    const first = await tool.execute("start", { query: "capacity" });
+    const next = { query: "capacity", cursor: first.details.nextCursor };
+    assert.deepEqual(validate(tool, next), next);
+    await tool.execute("continue", next);
+    assert.deepEqual(received.at(-1).params, { query: "capacity", cursor });
+    assert.throws(() => validate(tool, { ...next, cursor: "x".repeat(129) }));
+  }
+});
+
 test("scoped dataset, finance and chart calls reach the broker unchanged and cannot forge scope", async (t) => {
   useHostContext(t, runtimeContext("chat", ["capability_load"], BUNDLED_COMPONENTS));
   const received = await startToolBroker(t, (request) => ({ status: "queued", acknowledged: request.params }));
@@ -1272,31 +1309,42 @@ test("first provider request omits on-demand schemas and measures the active too
   t.diagnostic(`first-provider-tools ${JSON.stringify(measurements)}`);
 });
 
-test("Bot's weekday morning briefing chip loads schedules and submits within one user turn", async (t) => {
+test("Bot loads ordinary schedules to create a weekday morning summary in one user turn", async (t) => {
   const schedule = { kind: "weekly", days: [1, 2, 3, 4, 5], hour: 8, minute: 0, timezone: "Asia/Seoul" };
-  const frames = await startToolBroker(t, () => ({ enabled: true, schedule }));
+  const draft = {
+    request_key: "morning-summary",
+    title: "Weekday morning summary",
+    status: "active",
+    prompt: "Summarize overnight changes for followed assets, with dates and sources. Answer in English.",
+    report: "every_run",
+    session_mode: "fresh",
+    schedule,
+  };
+  const frames = await startToolBroker(t, () => ({ status: "paused", awaiting_confirmation: true }));
   const call = (name, args) => fauxAssistantMessage(fauxToolCall(name, args), { stopReason: "toolUse" });
   let requests = 0;
   const messages = await promptNativeSession(t, catalogResearchContext(), [
     (context) => {
       requests++;
-      assert(!getCurrentTools(context.messages).some((tool) => tool.name === "schedule_briefing"));
+      assert(!getCurrentTools(context.messages).some((tool) => tool.name === "schedule_create"));
       return call("capability_load", { id: "schedules" });
     },
     (context) => {
       requests++;
-      assert(getCurrentTools(context.messages).some((tool) => tool.name === "schedule_briefing"));
-      return call("schedule_briefing", { enabled: true, schedule });
+      const names = getCurrentTools(context.messages).map((tool) => tool.name);
+      assert(names.includes("schedule_create"));
+      assert(!names.includes("schedule_briefing"));
+      return call("schedule_create", draft);
     },
     (context) => {
       requests++;
       assert.equal(context.messages.findLast((message) => message.role === "toolResult").isError, false);
-      return fauxAssistantMessage("The weekday briefing is set for 08:00 Asia/Seoul.");
+      return fauxAssistantMessage("Turn on the proposed weekday summary to run it at 08:00 Asia/Seoul.");
     },
-  ], "Turn on a weekday morning briefing at 8");
+  ], "Summarize overnight changes for what I follow every weekday at 8");
   assert.equal(requests, 3);
   assert.equal(messages.filter((message) => message.role === "user").length, 1);
-  assert.deepEqual(frames.map(({ method, params }) => ({ method, params })), [{ method: "schedule.briefing", params: { enabled: true, schedule } }]);
+  assert.deepEqual(frames.map(({ method, params }) => ({ method, params })), [{ method: "schedule.create", params: draft }]);
 });
 
 

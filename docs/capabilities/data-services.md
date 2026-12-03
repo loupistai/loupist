@@ -279,12 +279,34 @@ decodes text the way a browser picks an encoding: byte-order mark, HTTP charset,
 an HTML `<meta>` charset, UTF-8, then chardetng's guess. The guess reads
 undeclared EUC-KR or Shift_JIS pages and CSV files. A few invalid bytes become
 U+FFFD with the `decoding_replaced` warning. One request budget covers every
-redirect hop. A Cloudflare challenge (header or interstitial) fails with a clear
-error instead of returning the interstitial. Inline `data:` payloads become a
-media-type and size marker. A page with almost no readable text but more than
-three executable scripts gets `javascript_required`. Publication comes from the
-page's article meta tags, then its schema.org JSON-LD `datePublished`, never a
-modified time. Anthropic native search uses the basic `web_search_20250305` tool
+redirect hop. A Cloudflare challenge (header or recognized interstitial) returns
+a challenge error. Other HTTP 403 responses keep their HTTP status. Inline
+`data:` payloads become a media-type and size marker. The HTML reader compares
+links in Readability's output against repeated entries in the downloaded HTML
+and schema.org JSON-LD. When Readability drops most of a listing and extracts
+little else, the reader returns the listing's titles, links and available dates.
+This includes archives with dates in definition terms and links in their descriptions.
+Page-level article metadata keeps the primary article body when the page also
+has related links. JSON-LD article metadata tied to the fetched URL or the page's
+headline can establish the primary article and supply its date. Downloaded
+entries, including repeated headline cards, suppress `javascript_required`.
+A shell with site navigation or a self-link in its article metadata can still
+require JavaScript. Standalone JSON-LD with an article body is read as text.
+Empty HTML reports no extractable text.
+
+Advertised RSS and Atom feeds resolve against the HTML document base and are
+returned in `alternates`. Reading a feed returns bounded title and link entries
+with the dates the feed supplies, or `empty_feed` for a feed with no items. An
+untitled RSS item with a link uses its description as the label. Recovered
+listings and feed entries page through the usual fetch result and render as
+readable content in saved Sources. Their links follow the exact-URL delivery
+rules. Listings have no single publication date and cannot be used as as-of
+pages, including when Readability preserves their links or search supplies a
+date. Conflicting publication dates in the body leave the page undated unless
+page-level metadata supplies its date. Individual articles can use publication
+metadata scoped to the page.
+Feed update times and sitemap `lastmod` do not establish publication.
+Anthropic native search uses the basic `web_search_20250305` tool
 on the cheapest available model (Haiku 5.5 first, at low effort) with
 `max_uses: 3`. Absolute `page_age` text becomes a date.
 

@@ -14,7 +14,7 @@ export function useConfiguration(bridge: LoupistBridge, scope: ConfigScope) {
   const stableScope = useRef(scope);
   stableScope.current = scope;
   const [state, setState] = useState<{ key: string; snapshot: ConfigSnapshot | null }>({ key, snapshot: null });
-  const [error, setError] = useState<string | null>(null);
+  const [failure, setFailure] = useState<{ message: string; cause: unknown } | null>(null);
   const [busy, setBusy] = useState(false);
   const epoch = useRef(0);
   const snapshot = state.key === key ? state.snapshot : null;
@@ -27,10 +27,10 @@ export function useConfiguration(bridge: LoupistBridge, scope: ConfigScope) {
       const next = await bridge.configRead({ scope: stableScope.current });
       if (requestEpoch !== epoch.current) return;
       setState({ key, snapshot: next });
-      setError(null);
+      setFailure(null);
       return next;
     } catch (cause) {
-      if (requestEpoch === epoch.current) setError(errorMessage(cause, i18n.t("app:useConfiguration.couldNotReadConfiguration")));
+      if (requestEpoch === epoch.current) setFailure({ message: errorMessage(cause, i18n.t("app:useConfiguration.couldNotReadConfiguration")), cause });
     }
   }, [bridge, key]);
 
@@ -58,7 +58,7 @@ export function useConfiguration(bridge: LoupistBridge, scope: ConfigScope) {
     if (!current || current.diagnostics.length) return false;
     const requestEpoch = ++epoch.current;
     setBusy(true);
-    setError(null);
+    setFailure(null);
     try {
       const next = await bridge.configUpdate({ scope: current.scope, expectedRevision: current.revision, set, unset });
       if (requestEpoch === epoch.current) setState({ key, snapshot: next });
@@ -73,7 +73,7 @@ export function useConfiguration(bridge: LoupistBridge, scope: ConfigScope) {
             if (requestEpoch === epoch.current) setState({ key, snapshot: next });
           } catch { /* Keep the saved-file error visible until a successful reload. */ }
         }
-        if (requestEpoch === epoch.current) setError(errorMessage(cause, i18n.t("app:useConfiguration.couldNotSaveConfigurationReloadAndTryAgain")));
+        if (requestEpoch === epoch.current) setFailure({ message: errorMessage(cause, i18n.t("app:useConfiguration.couldNotSaveConfigurationReloadAndTryAgain")), cause });
       }
       // The file changed even if this scope closed. Other consumers need its new
       // revision; this reader already refreshed and must retain the save diagnostic.
@@ -86,8 +86,8 @@ export function useConfiguration(bridge: LoupistBridge, scope: ConfigScope) {
 
   const reveal = useCallback(async () => {
     try { await bridge.configReveal({ scope: stableScope.current }); }
-    catch (cause) { setError(errorMessage(cause, i18n.t("app:useConfiguration.couldNotOpenTheConfigurationFolder"))); }
+    catch (cause) { setFailure({ message: errorMessage(cause, i18n.t("app:useConfiguration.couldNotOpenTheConfigurationFolder")), cause }); }
   }, [bridge]);
 
-  return { snapshot, error, busy, reload, update, reveal };
+  return { snapshot, error: failure?.message ?? null, errorCause: failure?.cause ?? null, busy, reload, update, reveal };
 }

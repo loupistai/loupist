@@ -297,6 +297,13 @@ older backups of the same database.
 [Schema versions and upgrades](runtime/storage-authority.md#schema-versions-and-upgrades)
 owns the rules.
 
+Store 15 is the first pending-save-aware format. Restore a pre-upgrade
+database to a clean private root when rolling back. A closed copy that
+includes `.loupist/` carries its own staged files. Reset and removal from an
+accessible workspace clean up pending data. Removing an offline registration
+records revocation on the host. Its bytes remain on the disconnected device
+until it is available again.
+
 Downgrades are not supported. A build refuses data a newer build saved: the
 catalog shows a native dialog and the app quits, and a folder lists as
 `newer_version`. Neither is changed. A value added to an extensible enumeration

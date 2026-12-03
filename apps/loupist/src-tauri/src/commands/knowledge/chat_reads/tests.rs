@@ -37,6 +37,47 @@ fn method(state: &AppState, title: &str, body: &str, at_ms: i64) -> crate::knowl
     .unwrap()
 }
 
+#[test]
+fn a_world_read_keeps_the_error_code_for_a_cross_record_revision() {
+    let (_dir, state) = fixture();
+    let loupist = "loupist-a";
+    let lens = method(&state, "Other record", "Steps for another record.", 1);
+    let world = with_loupist_knowledge(&state, loupist, |tx, blobs| {
+        KnowledgeWrite::bind(tx, blobs).create_record(crate::knowledge::CreateRecord {
+            loupist_id: loupist.into(),
+            kind: RecordKind::World,
+            title: "World".into(),
+            at_ms: 1,
+        })
+    })
+    .unwrap();
+    let request = HostReadRequest {
+        scope: "world".into(),
+        record_id: world.record_id.clone(),
+        revision_id: Some(lens.revision_id.clone()),
+        span_id: None,
+        search: String::new(),
+        center_node_id: None,
+        center_claim_id: None,
+        kinds: Vec::new(),
+        relations: Vec::new(),
+        binding_roles: Vec::new(),
+        statuses: Vec::new(),
+        node_limit: None,
+        edge_limit: None,
+        byte_limit: None,
+        lens_status: String::new(),
+        as_of: None,
+    };
+    let error = host_prepare_read(&state, loupist, &request).unwrap_err();
+    assert_eq!(error.code, "invalid");
+    assert!(error.message.contains("revision belongs to another record"));
+    let result = json!({"recordId": world.record_id, "revisionId": lens.revision_id});
+    let error = returning_world_sources(&state, loupist, &result, None, None).unwrap_err();
+    assert_eq!(error.code, "unauthorized");
+    assert!(error.message.contains("World revision mismatch"));
+}
+
 fn note(state: &AppState, loupist: &str, chat_id: &str, title: &str, body: &str) -> String {
     state.store.create_chat(&chat(chat_id, loupist, 1)).unwrap();
     with_loupist_knowledge(state, loupist, |tx, blobs| {

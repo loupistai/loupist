@@ -2,12 +2,14 @@
 //! then matched-entity neighborhoods (`rank_hybrid_claims`), paged with both
 //! endpoint nodes per claim (`page_claims`).
 
+use std::cell::{Cell, OnceCell};
 use std::collections::{HashMap, HashSet, VecDeque};
 
 use rusqlite::{params_from_iter, Connection};
 use serde_json::{json, Value};
 
-use super::pipeline::ClaimText;
+use super::pipeline::{ClaimText, Edge};
+use crate::knowledge::{KnowledgeResult, KnowledgeStore};
 
 /// The reciprocal-rank constant `rank_hybrid_claims` and the host fuse with.
 const RRF_K: f64 = 60.0;
@@ -65,25 +67,135 @@ pub(crate) fn bm25(
     query: &str,
     allowed: Option<&HashSet<String>>,
     limit: usize,
-) -> Vec<String> {
+) -> rusqlite::Result<Vec<String>> {
     let expression = fts_query(query);
-    if expression.is_empty() {
-        return Vec::new();
+    if expression.is_empty() || limit == 0 {
+        return Ok(Vec::new());
     }
     let mut values: Vec<String> = vec![expression];
     values.extend(bind.iter().map(|value| value.to_string()));
-    let Ok(mut statement) = connection.prepare(sql) else {
-        return Vec::new();
-    };
-    let Ok(rows) = statement.query_map(params_from_iter(values.iter()), |row| {
+    let mut statement = connection.prepare_cached(sql)?;
+    let rows = statement.query_map(params_from_iter(values.iter()), |row| {
         row.get::<_, String>(0)
-    }) else {
-        return Vec::new();
-    };
-    rows.filter_map(Result::ok)
-        .filter(|id| allowed.is_none_or(|allowed| allowed.contains(id)))
-        .take(limit)
-        .collect()
+    })?;
+    let mut ids = Vec::new();
+    for id in rows {
+        let id = id?;
+        if allowed.is_none_or(|allowed| allowed.contains(&id)) {
+            ids.push(id);
+            if ids.len() == limit {
+                break;
+            }
+        }
+    }
+    Ok(ids)
+}
+
+pub(super) struct ClaimIndex {
+    pub store: KnowledgeStore,
+    pub owner: String,
+    pub world: String,
+    pub revision: String,
+    pub model: String,
+}
+
+/// BM25 document frequencies cover the entire FTS table. Owner/World WHERE
+/// clauses alone cannot remove another document's influence on ranking.
+pub(super) struct StoredClaimText<'a> {
+    index: Option<&'a ClaimIndex>,
+    edges: &'a [Edge],
+    verified: Cell<bool>,
+    memory: OnceCell<MemoryClaimText>,
+}
+
+impl<'a> StoredClaimText<'a> {
+    pub(super) fn new(index: Option<&'a ClaimIndex>, edges: &'a [Edge]) -> Self {
+        Self {
+            index,
+            edges,
+            verified: Cell::new(false),
+            memory: OnceCell::new(),
+        }
+    }
+
+    #[cfg(test)]
+    pub(super) fn used_persistent_corpus(&self) -> bool {
+        self.verified.get() && self.memory.get().is_none()
+    }
+
+    fn stored(
+        &self,
+        index: &ClaimIndex,
+        query: &str,
+        allowed: Option<&HashSet<String>>,
+        limit: usize,
+    ) -> KnowledgeResult<Option<Vec<String>>> {
+        index.store.read(|read| {
+            if !super::index::current(read.tx, &index.owner, &index.world, &index.revision, &index.model)? {
+                return Ok(None);
+            }
+            // Count the table-wide corpus, including other owners in legacy
+            // shared databases, without reading their text into this job.
+            let total: i64 = read.tx.query_row("SELECT count(*) FROM main.world_index_claim_text_docsize",
+                [], |row| row.get(0))?;
+            if usize::try_from(total).ok() != Some(self.edges.len()) {
+                return Ok(None);
+            }
+            if !self.verified.get() {
+                let mut expected: HashMap<_, _> = self.edges.iter().map(|edge|
+                    (edge.uuid.as_str(), (edge.name.as_str(), edge.fact.as_str()))).collect();
+                let mut statement = read.tx.prepare_cached(
+                    "SELECT claim_id, name, fact FROM world_index_claim_text WHERE loupist_id = ?1 AND world_record_id = ?2",
+                )?;
+                let mut rows = statement.query([&index.owner, &index.world])?;
+                while let Some(row) = rows.next()? {
+                    let id: String = row.get(0)?;
+                    let name: String = row.get(1)?;
+                    let fact: String = row.get(2)?;
+                    if expected.remove(id.as_str()) != Some((name.as_str(), fact.as_str())) {
+                        return Ok(None);
+                    }
+                }
+                if !expected.is_empty() {
+                    return Ok(None);
+                }
+                self.verified.set(true);
+            }
+            // Production writes replace a corpus and its revision/model stamp
+            // atomically. Check that stamp and the global count on every MATCH.
+            Ok(Some(bm25(read.tx,
+                "SELECT claim_id FROM world_index_claim_text WHERE world_index_claim_text MATCH ?1
+                 AND loupist_id = ?2 AND world_record_id = ?3 ORDER BY bm25(world_index_claim_text), claim_id",
+                &[&index.owner, &index.world], query, allowed, limit)?))
+        })
+    }
+}
+
+impl ClaimText for StoredClaimText<'_> {
+    fn bm25(
+        &self,
+        query: &str,
+        allowed: Option<&HashSet<String>>,
+        limit: usize,
+    ) -> rusqlite::Result<Vec<String>> {
+        if self.memory.get().is_none() {
+            if let Some(index) = self.index {
+                if let Ok(Some(hits)) = self.stored(index, query, allowed, limit) {
+                    return Ok(hits);
+                }
+            }
+            let memory = MemoryClaimText::new(
+                self.edges
+                    .iter()
+                    .map(|edge| (edge.uuid.as_str(), edge.name.as_str(), edge.fact.as_str())),
+            )?;
+            self.memory.set(memory).ok();
+        }
+        self.memory
+            .get()
+            .expect("initialized claim index")
+            .bm25(query, allowed, limit)
+    }
 }
 
 /// An in-memory FTS5 copy of the stored claim text for one extraction, so the
@@ -115,10 +227,15 @@ impl MemoryClaimText {
 }
 
 impl ClaimText for MemoryClaimText {
-    fn bm25(&self, query: &str, allowed: Option<&HashSet<String>>, limit: usize) -> Vec<String> {
+    fn bm25(
+        &self,
+        query: &str,
+        allowed: Option<&HashSet<String>>,
+        limit: usize,
+    ) -> rusqlite::Result<Vec<String>> {
         bm25(
             &self.connection,
-            "SELECT claim_id FROM claim_text WHERE claim_text MATCH ?1 ORDER BY bm25(claim_text)",
+            "SELECT claim_id FROM claim_text WHERE claim_text MATCH ?1 ORDER BY bm25(claim_text), claim_id",
             &[],
             query,
             allowed,
@@ -328,13 +445,34 @@ mod tests {
             .into_iter(),
         )
         .unwrap();
-        let hits = text.bm25("Hanbit supplies", None, 10);
+        let hits = text.bm25("Hanbit supplies", None, 10).unwrap();
         assert_eq!(hits.first().map(String::as_str), Some("c1"));
         assert!(hits.contains(&"c2".to_string()));
         let allowed: HashSet<String> = ["c2".to_string()].into();
         assert_eq!(
-            text.bm25("Hanbit supplies", Some(&allowed), 10),
+            text.bm25("Hanbit supplies", Some(&allowed), 10).unwrap(),
             vec!["c2".to_string()]
+        );
+    }
+
+    #[test]
+    fn filtering_other_documents_after_bm25_changes_eligible_order() {
+        let eligible = [("a", "", "amber"), ("b", "", "bronze"), ("c", "", "bronze")];
+        let ids = eligible.iter().map(|(id, _, _)| id.to_string()).collect();
+        let exact = MemoryClaimText::new(eligible.into_iter()).unwrap();
+        let mixed = MemoryClaimText::new(
+            eligible
+                .into_iter()
+                .chain(["d", "e", "f", "g", "h"].map(|id| (id, "", "amber"))),
+        )
+        .unwrap();
+        assert_eq!(
+            exact.bm25("amber bronze", Some(&ids), 3).unwrap(),
+            ["a", "b", "c"]
+        );
+        assert_eq!(
+            mixed.bm25("amber bronze", Some(&ids), 3).unwrap(),
+            ["b", "c", "a"]
         );
     }
 

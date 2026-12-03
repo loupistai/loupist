@@ -64,6 +64,27 @@ fn template(name: &str) -> &'static str {
         .expect("a bundled template")
 }
 
+/// Both extraction prompts, their response schemas and common instructions.
+pub(super) fn map_prompt_digest() -> &'static str {
+    static DIGEST: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    DIGEST.get_or_init(|| {
+        let input = serde_json::json!([
+            template("extract_text.system.txt"),
+            template("extract_text.user.txt"),
+            template("extract_edges.system.txt"),
+            template("extract_edges.user.txt"),
+            fact_policy(),
+            DO_NOT_ESCAPE_UNICODE,
+            super::ontology::ENGLISH_EXTRACTION_RULE,
+            super::schema::extracted_entities().to_value(),
+            super::schema::extracted_edges().to_value(),
+            super::bridge::DEFAULT_MAX_TOKENS,
+            super::bridge::EXTRACT_EDGES_MAX_TOKENS,
+        ]);
+        crate::util::sha256(input.to_string().as_bytes())
+    })
+}
+
 /// The fact policy that opens every World model call.
 #[allow(
     dead_code,

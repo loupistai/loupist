@@ -9,6 +9,7 @@ import type { Review } from "./knowledge/learning";
  * save is applied or skipped. Its stream ended when the answer was stored.
  */
 export type ChatSaveChangedEvent = {
+  generation?: number,
   loupist_id: string,
   thread_id: string,
   message_id: string,

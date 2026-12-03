@@ -132,7 +132,11 @@ it.each([
 });
 
 it("names methods one way in both languages", () => {
-  const text = JSON.stringify(resources);
-  expect(text).not.toContain("작업 방식");
-  expect(text).not.toMatch(/ways? of working/i);
+  const { standing } = resources.ko.knowledge.memoryPage;
+  // The preferences description and empty state use 작업 방식 to describe how Bot works.
+  const copy = JSON.stringify(resources, (_key, value: unknown) =>
+    value === standing ? { ...standing, explain: undefined, empty: undefined } : value,
+  );
+  expect(copy).not.toContain("작업 방식");
+  expect(JSON.stringify(resources)).not.toMatch(/ways? of working/i);
 });

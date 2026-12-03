@@ -142,7 +142,18 @@ fn execute_deletion(
     }
 
     if let Err(error) = delete_target(store) {
-        if rollback_paths(root, &paths).is_ok() {
+        // A COMMIT result can be lost, or the pending-file cleanup following
+        // it can fail. Restore detached data only on positive proof the
+        // target still exists. Otherwise retain the journal for recovery.
+        let still_present = match prepared.kind {
+            DeletionKind::Chat | DeletionKind::ChatRuntime => store
+                .get_chat_in_loupist(&prepared.loupist_id, &prepared.target_id)
+                .map(|chat| chat.is_some()),
+            DeletionKind::Loupist => store
+                .get_loupist_recorded(&prepared.loupist_id)
+                .map(|profile| profile.is_some()),
+        };
+        if matches!(still_present, Ok(true)) && rollback_paths(root, &paths).is_ok() {
             store
                 .delete_deletion_journal(&detached)
                 .map_err(map_store)?;
@@ -150,8 +161,7 @@ fn execute_deletion(
         return Err(map_store(error));
     }
 
-    // Once SQLite commits absence, restoration would resurrect bytes without
-    // authority. Cleanup therefore remains retryable in the durable journal.
+    // Once SQLite commits absence a failed unlink remains retryable in the journal.
     cleanup_paths(root, &paths)?;
     if let Some(runtime_root) = runtime_root {
         cleanup_runtime_paths(runtime_root, &chat_runtime_paths(&prepared))?;
@@ -276,6 +286,14 @@ pub fn recover(
             }
             // A committed deletion with cleanup failure remains absent and is
             // retried on a later startup; it must not block unrelated Loupists.
+            continue;
+        }
+        if !target_exists
+            && (!store.is_folder_catalog()
+                || matches!(journal.kind, DeletionKind::Chat | DeletionKind::ChatRuntime))
+            && super::pending_save::reconcile(store, &journal.loupist_id, crate::commands::now_ms())
+                .is_err()
+        {
             continue;
         }
         if let Err(error) = store.delete_deletion_journal(&journal) {

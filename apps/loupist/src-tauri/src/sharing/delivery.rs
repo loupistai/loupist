@@ -102,8 +102,22 @@ impl Shared {
         records: Option<&BTreeSet<String>>,
     ) -> Self {
         let known = (|| {
-            let mut connection = state.store.lock_loupist(loupist_id).ok()?;
+            let mut connection = state.store.lock_loupist_read(loupist_id).ok()?;
             let tx = connection.transaction().ok()?;
+            // Sharing creates its tables together on first use. Read provenance
+            // in one snapshot, including the never-initialized case. A partial
+            // or unreadable provenance store still takes the flagged fallback.
+            let initialized: bool = tx
+                .query_row(
+                    "SELECT EXISTS(SELECT 1 FROM main.sqlite_schema WHERE name IN
+                 ('share_identity','pack_imports','pack_items','pack_world_items'))",
+                    [],
+                    |row| row.get(0),
+                )
+                .ok()?;
+            if !initialized {
+                return Some(Known::default());
+            }
             let lens = super::store::shared_lens_for(&tx, loupist_id, records).ok()?;
             let world = super::store::shared_world_for(&tx, loupist_id, records).ok()?;
             tx.commit().ok()?;
@@ -312,19 +326,17 @@ impl Shared {
         }
     }
 
-    /// Wraps every shared field of one Memory tool delivery (lens and World
-    /// search and reads); true when the delivery raises the tier.
-    pub(crate) fn mark_delivery(&self, delivered: &mut Value) -> bool {
-        self.wrap_delivery(delivered, None)
-    }
-
-    fn wrap_delivery(&self, delivered: &mut Value, links: Option<&mut DeliveredLinks>) -> bool {
+    fn wrap_delivery(
+        &self,
+        delivered: &mut Value,
+        links: Option<&mut DeliveredLinks>,
+    ) -> (bool, bool) {
         let mut delivery = Delivery {
             links,
             ..Delivery::default()
         };
         self.walk(delivered, None, &mut delivery);
-        delivery.pauses
+        (delivery.wrapped, delivery.pauses)
     }
 }
 
@@ -397,9 +409,12 @@ pub(crate) fn deliver(
 ) {
     let mut records = BTreeSet::new();
     delivery_records(delivered, &mut records);
-    if Shared::load_records(state, loupist_id, Some(&records)).wrap_delivery(delivered, Some(links))
-    {
+    let (wrapped, pauses) = Shared::load_records(state, loupist_id, Some(&records))
+        .wrap_delivery(delivered, Some(links));
+    if pauses {
         taint.mark_untrusted_text();
+    } else if wrapped {
+        taint.mark_approval_tainted();
     }
 }
 
@@ -409,6 +424,8 @@ mod tests {
 
     fn principle(id: &str, statement: &str) -> crate::knowledge::Principle {
         crate::knowledge::Principle {
+            kind: None,
+            title: None,
             record_id: id.into(),
             revision_id: format!("rev_{id}"),
             loupist_id: "loupist-a".into(),
@@ -422,6 +439,36 @@ mod tests {
             updated_at_ms: 1,
             archived: false,
         }
+    }
+
+    #[test]
+    fn provenance_reads_leave_a_fresh_folder_untouched_and_fail_closed_on_partial_tables() {
+        let temp = tempfile::tempdir().unwrap();
+        let state = AppState::for_folder_test(temp.path().join("app"));
+        let owner = "delivery-fresh";
+        crate::test_fixtures::create_folder_loupist(
+            &state.store,
+            owner,
+            &temp.path().join("workspace"),
+        );
+        let fresh = Shared::load(&state, owner);
+        assert_eq!(fresh.lens("record"), None);
+        let db = state.store.lock_loupist(owner).unwrap();
+        let tables: i64 = db
+            .query_row(
+                "SELECT count(*) FROM main.sqlite_schema WHERE name IN
+            ('share_identity','pack_imports','pack_items','pack_world_items')",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(tables, 0);
+        db.execute("CREATE TABLE pack_imports(import_id TEXT PRIMARY KEY)", [])
+            .unwrap();
+        drop(db);
+        let partial = Shared::load(&state, owner);
+        assert_eq!(partial.lens("record"), Some(UNKNOWN_PACK));
+        assert!(partial.flagged("record"));
     }
 
     #[test]
@@ -539,7 +586,11 @@ mod tests {
         assert!(pauses);
         assert_eq!(wrapped.matches("<<end shared id=").count(), 2);
         let mut read = serde_json::json!({"scope": "lens", "recordId": "rec_own", "text": "Steps"});
-        assert!(failed.mark_delivery(&mut read));
+        assert!(
+            failed
+                .wrap_delivery(&mut read, Some(&mut DeliveredLinks::default()))
+                .1
+        );
         assert!(read["text"].as_str().unwrap().starts_with("<<shared id="));
     }
 }

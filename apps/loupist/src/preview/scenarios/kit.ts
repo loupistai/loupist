@@ -1,6 +1,7 @@
 /** Shared preview scenario helpers: landmarks, waits, navigation and the `base` scenario. */
 import type { ReactElement } from "react";
 import { prepareFixture, PreviewBridge, previewKo } from "../fixtures";
+import { prepareCustomConnectionFixture } from "../fixtures/connections";
 import type { ChatApproval, ChatProgressItem } from "../../contracts/chat";
 import type { GrowthEvent, KnowledgeMapEdge, KnowledgeMapNode } from "../../contracts/knowledge";
 
@@ -203,7 +204,9 @@ export function approvalRun(bridge: PreviewBridge) {
     const run_id = request.run_id;
     const at = Date.now();
     observer({ type: "started", run_id });
-    observer({ type: "progress", run_id, sequence: 1, progress: { startedAtMs: at - 30_000, items: approvalSteps(at, "running"), approvals: [approvalFor("waiting", at)], finishedAtMs: null } });
+    const approval = approvalFor("waiting", at);
+    bridge.setLiveAttention(request, approval);
+    observer({ type: "progress", run_id, sequence: 1, progress: { startedAtMs: at - 30_000, items: approvalSteps(at, "running"), approvals: [approval], finishedAtMs: null } });
     observer({ type: "phase", run_id, phase: "tool" });
     return { run_id };
   };
@@ -277,16 +280,23 @@ export function chatResearchMap(bridge: PreviewBridge, events: () => GrowthEvent
 
 export const chatGrowth = (index: number, originMessageId: string, atMs: number): GrowthEvent => ({ eventId: `chat-growth-${index}`, loupistId: "loupist-quality", originChatId: "preview-chat", originMessageId, atMs, kind: "entity_added", subjectId: `chat-node-${index}`, recordId: "preview-world", actor: "loupist", summary: "", beforeSummary: null, afterSummary: null });
 
-/** What waits for the user, as Rust's `attention_list` reports it: an approval, an answer that asked a question, briefing conflicts and a check due soon. */
-export function prepareAttention(bridge: PreviewBridge) {
-  bridge.extensionFlags.customConnectionsAvailable = true;
+/** One routable permission review, one live question, unread runs and a dated Journal check. */
+export async function prepareAttention(bridge: PreviewBridge) {
+  await prepareCustomConnectionFixture(bridge, "chat-needs-approval");
+  bridge.manyChats = true;
   const ko = previewKo();
-  bridge.attentionItems = [
-    { kind: "approval", loupistId: "loupist-quality", loupistName: "Quality Compounder", chatId: "preview-chat", title: ko ? "기업 공시 · read_filing" : "Company filings · read_filing", atMs: Date.now() },
-    { kind: "question", loupistId: "loupist-quality", loupistName: "Quality Compounder", chatId: "preview-chat-1", title: ko ? "모로 부품 공급망 점검" : "Morrow Components supplier check", atMs: Date.now() - 600_000 },
-    { kind: "briefingConflict", loupistId: "loupist-quality", loupistName: "Quality Compounder", count: 2, title: "", atMs: Date.now() - 3_600_000 },
-    { kind: "checkDue", loupistId: "loupist-quality", loupistName: "Quality Compounder", recordId: "preview-journal", title: ko ? "한울정밀의 재고일수가 50일 아래로 내려간다" : "Hanul’s inventory days fall below 50", dueDate: new Date(Date.now() + 2 * 86_400_000).toISOString().slice(0, 10), atMs: Date.now() },
-  ];
+  const at = Date.now();
+  const prompt = ko ? "모로 부품의 어느 공급업체를 먼저 확인할까요?" : "Which Morrow Components supplier should I check first?";
+  bridge.setLiveAttention({ loupist_id: "loupist-quality", thread_id: "preview-chat-1", run_id: "supplier-run" }, {
+    requestId: "preview-supplier", question: prompt, state: "waiting", requestedAtMs: at - 60_000,
+    options: [{ label: ko ? "한울정밀" : "Hanul Precision" }, { label: ko ? "다른 공급업체" : "Another supplier" }],
+  });
+  const claim = ko ? "한울정밀의 재고일수가 50일 아래로 내려간다" : "Hanul’s inventory days fall below 50";
+  const today = new Date(at);
+  const byDate = new Date(Date.UTC(today.getFullYear(), today.getMonth(), today.getDate() + 2)).toISOString().slice(0, 10);
+  await bridge.journalCreate({ loupistId: "loupist-quality", judgment: claim, check: {
+    claim, metric: ko ? "재고일수" : "Inventory days", direction: "below", threshold: 50, byDate,
+  } });
 }
 
 /**

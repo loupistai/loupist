@@ -5,7 +5,7 @@ use std::{
 };
 
 use chrono::{DateTime, NaiveDate, Offset};
-use rusqlite::{Connection, OpenFlags};
+use rusqlite::Connection;
 use serde::{Deserialize, Serialize};
 
 use crate::{
@@ -19,8 +19,8 @@ use crate::{
 
 const DAY_MS: i64 = 86_400_000;
 pub(crate) const START_FLOOR: u32 = 5;
-pub(crate) const DEFAULT_BACKGROUND: u32 = 400;
-pub(crate) const DEFAULT_WORLD_CHAT: u32 = 300;
+pub(crate) const DEFAULT_BACKGROUND: u32 = 2_000;
+pub(crate) const DEFAULT_WORLD_CHAT: u32 = 2_000;
 
 /// Ended runs older than this cannot fall on any local day the allowance reads.
 fn ended_runs_since_ms() -> i64 {
@@ -32,6 +32,12 @@ fn ended_runs_since_ms() -> i64 {
 // Each registered Loupist holds its running rows in its own database. All
 // admission paths take this lock before opening their write transaction.
 static CLAIMS: Mutex<()> = Mutex::new(());
+
+/// Serialize admission with transfers between a folder's running reservation
+/// and the shared ledger. Acquire before taking either database lock.
+pub(crate) fn lock_claims() -> StoreResult<MutexGuard<'static, ()>> {
+    CLAIMS.lock().map_err(|_| StoreError::LockPoisoned)
+}
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -207,23 +213,30 @@ pub(crate) fn admit_world_attempt(
     calls: u32,
     provider: Option<&str>,
 ) -> Result<(), Hold> {
-    let remaining = match origin {
-        WorldOrigin::Background => {
-            if let Some(hold) = provider.and_then(|id| state.provider_holds.get(id)) {
-                return Err(hold.clone());
-            }
-            state
-                .background_remaining()
-                .min(state.world_share.remaining())
-        }
-        WorldOrigin::Chat => state.world_chat.remaining(),
-    };
-    // A World chunk spends its own remaining calls. The scheduled-run floor
-    // stays in `admit_run`; three calls with four left must start.
+    let remaining = world_remaining(state, origin, provider)?;
     if remaining < calls {
         return Err(state.allowance_hold());
     }
     Ok(())
+}
+
+/// The unreserved daily allowance available to a new World attempt.
+pub(crate) fn world_remaining(
+    state: &AllowanceState,
+    origin: WorldOrigin,
+    provider: Option<&str>,
+) -> Result<u32, Hold> {
+    match origin {
+        WorldOrigin::Background => {
+            if let Some(hold) = provider.and_then(|id| state.provider_holds.get(id)) {
+                return Err(hold.clone());
+            }
+            Ok(state
+                .background_remaining()
+                .min(state.world_share.remaining()))
+        }
+        WorldOrigin::Chat => Ok(state.world_chat.remaining()),
+    }
 }
 
 #[derive(Clone)]
@@ -295,7 +308,8 @@ impl Reserved {
         }
         let mut attempts = connection.prepare(
             "SELECT json_extract(payload_json, '$.origin'),
-                    coalesce(json_extract(payload_json, '$.extraction.maxLlmCalls'), 0)
+                    coalesce(json_extract(payload_json, '$.dailyLlmCalls'),
+                             json_extract(payload_json, '$.extraction.maxLlmCalls'), 0)
              FROM knowledge_graph_outbox WHERE status = 'running' AND json_valid(payload_json)",
         )?;
         for row in attempts.query_map([], |row| {
@@ -314,8 +328,8 @@ impl Reserved {
 }
 
 /// Take before the target write transaction and retain through its commit.
-/// The transaction supplies the target's own rows. Existing claims in other
-/// databases can only release their reservations during this sequence.
+/// The transaction supplies the target's own rows. Accounting transfers in
+/// other folders wait until both the running reservations and ledger are read.
 pub(crate) struct Admission<'a> {
     store: &'a SqliteStore,
     reserved: Reserved,
@@ -324,12 +338,12 @@ pub(crate) struct Admission<'a> {
 
 impl<'a> Admission<'a> {
     pub(crate) fn prepare(store: &'a SqliteStore, target: Option<&str>) -> StoreResult<Self> {
-        let claims = CLAIMS.lock().map_err(|_| StoreError::LockPoisoned)?;
+        let claims = lock_claims()?;
         // Create the shared ledger before opening a folder write transaction.
         store.initialize_model_usage()?;
         let mut reserved = Reserved::default();
         if target.is_none() || store.is_folder_catalog() {
-            store.for_each_readable_database(|id, connection| {
+            store.for_each_admitted_reader(|id, connection| {
                 if Some(id) != target {
                     reserved.add_rows(connection)?;
                 }
@@ -380,16 +394,9 @@ impl<'a> Admission<'a> {
             Some(connection) if !self.store.is_folder_catalog() => {
                 model_usage_in_range(connection, from, to)?
             }
-            Some(_) => {
-                // The catalog lives outside the Loupist folder. A read-only
-                // handle avoids acquiring the catalog mutex under a folder lock.
-                let path = self
-                    .store
-                    .database_path()
-                    .expect("folder catalog has a path");
-                let catalog = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
-                model_usage_in_range(&catalog, from, to)?
-            }
+            // Folder checkout precedes the catalog mutex, also used by both
+            // attached transactions. No independent handle can pin WAL here.
+            Some(_) => model_usage_in_range(&*self.store.lock()?, from, to)?,
             None => self.store.model_usage_in_range(from, to)?,
         };
         let learning_limit = match target {

@@ -12,8 +12,8 @@ use super::{StoreError, StoreResult};
 use crate::knowledge::{KnowledgeError, KnowledgeResult};
 use format::{GraphClaim, GraphNode};
 
+#[cfg(test)]
 mod delta;
-pub(crate) use delta::apply;
 #[cfg(test)]
 pub(crate) use delta::timed_apply;
 
@@ -310,7 +310,7 @@ mod format {
     }
 }
 
-fn canonical_string(value: &Value) -> String {
+pub(super) fn canonical_string(value: &Value) -> String {
     let mut out = String::new();
     write_canonical(value, &mut out);
     out

@@ -92,6 +92,7 @@ pub async fn loupist_select(
 
 fn select_loupist(state: &AppState, loupist_id: &str) -> Result<LoupistWorkspace, CommandError> {
     state.ensure_loupist_available(loupist_id)?;
+    let research_revision = state.created_handoffs.revision();
     if super::knowledge::follow_recommended_world_model(state, loupist_id).is_err() {
         eprintln!("Could not update the recommended World model for {loupist_id}");
     }
@@ -127,6 +128,7 @@ fn select_loupist(state: &AppState, loupist_id: &str) -> Result<LoupistWorkspace
     Ok(LoupistWorkspace {
         loupist: profile_summary(state, &profile)?,
         threads,
+        research_revision: Some(research_revision),
     })
 }
 
@@ -137,11 +139,11 @@ pub(crate) fn thread_dtos(
     loupist_id: &str,
     chats: &[crate::domain::ChatSession],
 ) -> Vec<ChatThreadDto> {
-    let mut running = if chats.is_empty() {
+    let mut handoffs = if chats.is_empty() {
         Default::default()
     } else {
-        crate::chat::handoff::running(state, loupist_id).unwrap_or_else(|error| {
-            eprintln!("Loupist could not read its running hand-offs ({error})");
+        crate::chat::handoff::session_states(state, loupist_id).unwrap_or_else(|error| {
+            eprintln!("Loupist could not read its research hand-offs ({error})");
             Default::default()
         })
     };
@@ -149,7 +151,10 @@ pub(crate) fn thread_dtos(
         .iter()
         .filter_map(|chat| match chat_dto_with_memory(state, chat) {
             Ok(mut thread) => {
-                thread.handoff_run = running.remove(&thread.id);
+                if let Some((status, run)) = handoffs.remove(&thread.id) {
+                    thread.research_handoff = Some(status);
+                    thread.handoff_run = run;
+                }
                 Some(thread)
             }
             Err(error) => {
@@ -270,17 +275,24 @@ fn create_bound_loupist(
         .directory_identity(&loupist_relative)?
         .ok_or_else(|| CommandError::internal("new Loupist runtime identity is missing"))?;
     profile.runtime_filesystem_identity = Some(loupist_identity.clone());
-    let registration = if imported.is_some() {
-        state.store.register_existing_folder(&profile)
-    } else {
-        state.store.create_loupist(&profile)
-    };
-    if let Err(error) = registration.map_err(|error| match error {
-        StoreError::Conflict(_) => {
-            CommandError::conflict("this folder is already registered to a Loupist")
-        }
-        other => map_store(other),
-    }) {
+    let registration = (|| {
+        let result = if imported.is_some() {
+            state.store.register_existing_folder(&profile)
+        } else {
+            let guard = crate::marketplace::connector_lifecycle_lock()?;
+            let bindings = crate::marketplace::new_loupist_bindings(state, &profile, &guard)?;
+            state
+                .store
+                .create_loupist_with_bindings(&profile, &bindings)
+        };
+        result.map_err(|error| match error {
+            StoreError::Conflict(_) => {
+                CommandError::conflict("this folder is already registered to a Loupist")
+            }
+            other => map_store(other),
+        })
+    })();
+    if let Err(error) = registration {
         return Err(cleanup_failed_loupist_creation(
             state,
             &loupist_relative,

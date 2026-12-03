@@ -19,6 +19,7 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use chrono::Utc;
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use super::bridge::{
@@ -37,6 +38,7 @@ use super::text::{
 use crate::knowledge::entity_codes::{self, Codes};
 use crate::knowledge::figure_check::{self, FigureVerdict, Passage};
 use crate::knowledge::identity;
+use crate::knowledge::lens::fold_lens_title;
 pub(crate) use crate::knowledge::model::Ending;
 use crate::knowledge::model::{
     decide_pair, ending_order, witness_order, Assertion, AssertionLink, AssertionSources,
@@ -45,6 +47,7 @@ use crate::knowledge::model::{
 use crate::knowledge::numbers::FigurePassage;
 use crate::knowledge::world_episodes::{EndBasis, ReferenceBasis};
 use crate::knowledge::world_figures::{self, MAX_FACTS_PER_CALL};
+use crate::knowledge::world_identity_log::{Mention, ResolutionOrigin};
 
 const ENTITY_TYPE_DESCRIPTION: &str = "A specific, identifiable entity that does not fit any of the other listed types. Must still be a concrete, meaningful thing — specific enough to be uniquely identifiable. GOOD: a named entity not covered by the other types. BAD: \"luck\", \"ideas\", \"tomorrow\", \"things\", \"them\", \"everybody\", \"a sense of wonder\", \"great times\". When in doubt, do not extract the entity.";
 const NODE_DEDUP_CANDIDATE_LIMIT: usize = 15;
@@ -86,7 +89,10 @@ impl Node {
     /// The identifying codes its name, attributes and spellings state: the
     /// names merged into a stored node count, so a merge veto sees every code
     /// the node already holds.
-    pub(crate) fn codes(&self) -> Codes {
+    pub(crate) fn codes(
+        &self,
+        identities: &crate::knowledge::world_entity_corrections::Separations,
+    ) -> Codes {
         let mut codes = Codes::of_node(
             &self.name,
             self.kind().unwrap_or("Entity"),
@@ -94,7 +100,15 @@ impl Node {
                 .iter()
                 .map(|(key, value)| (key.as_str(), value)),
         );
-        codes.add_spellings(self.spellings.iter().map(String::as_str));
+        let spellings = self.spellings.iter().map(String::as_str);
+        codes.add_spellings(
+            spellings
+                .clone()
+                .filter(|alias| !identities.user_only(&self.uuid, alias)),
+        );
+        codes.add_names(spellings.filter(|alias| {
+            identities.user_only(&self.uuid, alias) && !identities.ambiguous(alias)
+        }));
         codes
     }
 
@@ -190,6 +204,7 @@ pub(crate) struct PreviousEpisode {
 /// The World before this episode, as the derived index holds it.
 #[derive(Debug, Clone, Default)]
 pub(crate) struct Graph {
+    pub separations: crate::knowledge::world_entity_corrections::Separations,
     pub nodes: Vec<Node>,
     pub edges: Vec<Edge>,
     pub links: Vec<AssertionLink>,
@@ -198,7 +213,12 @@ pub(crate) struct Graph {
 /// BM25 over stored claim text (FTS5 in the derived index).
 pub(crate) trait ClaimText {
     /// Claim ids matching `query`, best first, among `allowed` when given.
-    fn bm25(&self, query: &str, allowed: Option<&HashSet<String>>, limit: usize) -> Vec<String>;
+    fn bm25(
+        &self,
+        query: &str,
+        allowed: Option<&HashSet<String>>,
+        limit: usize,
+    ) -> rusqlite::Result<Vec<String>>;
 }
 
 pub(crate) struct Input<'a> {
@@ -219,9 +239,29 @@ pub(crate) struct Output {
     pub nodes: Vec<Node>,
     pub edges: Vec<Edge>,
     pub links: Vec<AssertionLink>,
+    pub resolutions: Vec<Resolution>,
     pub resolution: ResolutionTally,
     pub dropped: DroppedRows,
     pub figures: FigureDrops,
+}
+
+#[derive(Debug, Clone)]
+pub(crate) struct Resolution {
+    pub origin: ResolutionOrigin,
+    pub mention: Mention,
+    pub survivor_uuid: String,
+    /// Resolved edge UUID and endpoint position in the projected claim.
+    pub claims: std::collections::BTreeSet<(String, usize)>,
+}
+
+impl From<&Node> for Mention {
+    fn from(node: &Node) -> Self {
+        Self {
+            name: node.name.clone(),
+            kind: node.kind().unwrap_or("Entity").to_owned(),
+            aliases: node.spellings.clone(),
+        }
+    }
 }
 
 /// Facts left out because a figure differs from the passage: how many, and
@@ -406,12 +446,77 @@ struct Run<'a, 'b> {
     /// Arena of every node object this episode touches.
     nodes: Vec<Node>,
     edges: Vec<Edge>,
+    identity: IdentityResolutions,
     response_models: HashMap<Vec<(String, Fields)>, Fields>,
     /// The stored nodes' codes and the stored nodes carrying each code value,
     /// computed when an extracted name first carries a code.
     graph_codes: Option<GraphCodes>,
     tally: ResolutionTally,
     dropped: DroppedRows,
+}
+
+#[derive(Default)]
+struct IdentityResolutions {
+    decisions: Vec<Resolution>,
+    pending_mentions: HashMap<usize, Vec<Mention>>,
+    same_chunk: HashMap<usize, Vec<usize>>,
+    resolver: HashMap<usize, usize>,
+    edge_routes: HashMap<usize, [Vec<usize>; 2]>,
+}
+
+impl IdentityResolutions {
+    fn resolve_mentions(&mut self, index: usize, extracted: &Node, winner: &Node) {
+        let mut known: HashSet<_> = std::iter::once(&winner.name)
+            .chain(&winner.spellings)
+            .map(|name| fold_lens_title(name))
+            .collect();
+        if known.insert(fold_lens_title(&extracted.name)) {
+            let decision = self.record(ResolutionOrigin::Resolver, extracted.into(), winner);
+            self.resolver.insert(index, decision);
+        }
+        for mention in self.pending_mentions.remove(&index).into_iter().flatten() {
+            if known.insert(fold_lens_title(&mention.name)) {
+                let decision = self.record(ResolutionOrigin::SameChunk, mention, winner);
+                self.same_chunk.entry(index).or_default().push(decision);
+            }
+        }
+    }
+
+    fn record(&mut self, origin: ResolutionOrigin, mention: Mention, winner: &Node) -> usize {
+        let index = self.decisions.len();
+        self.decisions.push(Resolution {
+            origin,
+            mention,
+            survivor_uuid: winner.uuid.clone(),
+            claims: Default::default(),
+        });
+        index
+    }
+
+    fn routes(&self, node: usize, spelling: &str, kept_name: &str) -> Vec<usize> {
+        let mut decisions: Vec<_> = self.resolver.get(&node).copied().into_iter().collect();
+        if let Some(group) = self.same_chunk.get(&node) {
+            let fold = fold_lens_title(spelling);
+            if fold != fold_lens_title(kept_name) {
+                decisions.extend(group.iter().copied().filter(|decision| {
+                    fold_lens_title(&self.decisions[*decision].mention.name) == fold
+                }));
+            }
+        }
+        decisions
+    }
+
+    fn attach_claim(&mut self, extracted: usize, resolved: &str) {
+        if let Some(routes) = self.edge_routes.remove(&extracted) {
+            for (endpoint, decisions) in routes.into_iter().enumerate() {
+                for decision in decisions {
+                    self.decisions[decision]
+                        .claims
+                        .insert((resolved.to_owned(), endpoint));
+                }
+            }
+        }
+    }
 }
 
 struct GraphCodes {
@@ -487,15 +592,39 @@ fn next_reply(replies: &mut impl Iterator<Item = StopResult<Value>>) -> StopResu
     replies.next().unwrap_or(Err(Stop::NotSent))
 }
 
-/// Graphiti 0.30.1 `add_episode` in four model waves. Calls in one wave take
-/// inputs no other call in it changes, so they go out together; the prompts,
-/// the number of calls and the call budget order are those of one call after
-/// another. Entity resolution and relation extraction share a wave as
-/// Graphiti's `semaphore_gather` does: relations name the entities as
-/// extracted. Relation resolution and attributes share one, since neither
-/// reads what the other writes.
-pub(crate) fn add_episode(input: Input<'_>, bridge: &mut Bridge<'_>) -> StopResult<Output> {
-    let mut run = Run {
+/// Validated stateless output. Pending spellings survive the phase boundary
+/// so that Reduce can attribute each identity decision to its actual claims.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub(in crate::knowledge) struct MappedEpisode {
+    nodes: Vec<MappedNode>,
+    edges: Vec<MappedEdge>,
+}
+
+impl MappedEpisode {
+    pub(in crate::knowledge) fn is_empty(&self) -> bool {
+        self.nodes.is_empty()
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+struct MappedNode {
+    name: String,
+    labels: Vec<String>,
+    mentions: Vec<Mention>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+struct MappedEdge {
+    source: String,
+    target: String,
+    relation: String,
+    fact: String,
+    valid_at: Option<String>,
+    invalid_at: Option<String>,
+}
+
+fn start_run<'a, 'b>(input: Input<'a>, bridge: &'a mut Bridge<'b>) -> Run<'a, 'b> {
+    Run {
         bridge,
         schema: input.schema,
         episode: input.episode,
@@ -506,31 +635,117 @@ pub(crate) fn add_episode(input: Input<'_>, bridge: &mut Bridge<'_>) -> StopResu
         source: input.source,
         nodes: Vec::new(),
         edges: Vec::new(),
+        identity: IdentityResolutions::default(),
         response_models: HashMap::new(),
         graph_codes: None,
         tally: ResolutionTally::default(),
         dropped: DroppedRows::default(),
-    };
-    let extracted = run.extract_nodes()?;
-    let resolution = if extracted.is_empty() {
-        None
-    } else {
-        let candidates = run.node_candidates(&extracted)?;
-        run.plan_resolution(&extracted, candidates)
-    };
-    let relations = run.plan_extract_edges(&extracted);
-    let mut calls = Vec::new();
-    if let Some(plan) = &resolution {
-        calls.push(plan.call.call());
     }
-    calls.push(relations.call());
-    let mut replies = run.bridge.llm_many(calls).into_iter();
-    let response = match &resolution {
-        Some(_) => Some(next_reply(&mut replies)?),
-        None => None,
+}
+
+pub(crate) struct MapInput<'a> {
+    pub episode: &'a Episode,
+    pub previous: &'a [PreviousEpisode],
+    pub schema: &'a Schema,
+    pub instructions: &'a str,
+}
+
+pub(crate) fn extract_map(
+    input: MapInput<'_>,
+    bridge: &mut Bridge<'_>,
+) -> StopResult<MappedEpisode> {
+    struct NoClaims;
+    impl ClaimText for NoClaims {
+        fn bm25(
+            &self,
+            _: &str,
+            _: Option<&HashSet<String>>,
+            _: usize,
+        ) -> rusqlite::Result<Vec<String>> {
+            Ok(Vec::new())
+        }
+    }
+    let mut run = start_run(
+        Input {
+            episode: input.episode.clone(),
+            previous: input.previous.to_vec(),
+            schema: input.schema,
+            instructions: input.instructions.to_string(),
+            graph: Graph::default(),
+            text: &NoClaims,
+            source: None,
+        },
+        bridge,
+    );
+    let extracted = run.extract_nodes()?;
+    let edges = if extracted.is_empty() {
+        Vec::new()
+    } else {
+        let plan = run.plan_extract_edges(&extracted);
+        parse_mapped_edges(run.bridge.llm(plan.call())?)?
     };
+    let nodes = extracted
+        .into_iter()
+        .map(|i| MappedNode {
+            name: run.nodes[i].name.clone(),
+            labels: run.nodes[i].labels.clone(),
+            mentions: run.identity.pending_mentions.remove(&i).unwrap_or_default(),
+        })
+        .collect();
+    Ok(MappedEpisode { nodes, edges })
+}
+
+pub(crate) fn add_episode(input: Input<'_>, bridge: &mut Bridge<'_>) -> StopResult<Output> {
+    let mapped = extract_map(
+        MapInput {
+            episode: &input.episode,
+            previous: &input.previous,
+            schema: input.schema,
+            instructions: &input.instructions,
+        },
+        bridge,
+    )?;
+    reduce_episode(input, &mapped, bridge)
+}
+
+pub(crate) fn reduce_episode(
+    input: Input<'_>,
+    mapped: &MappedEpisode,
+    bridge: &mut Bridge<'_>,
+) -> StopResult<Output> {
+    let mut run = start_run(input, bridge);
+    if mapped.is_empty() {
+        return Ok(Output {
+            links: run.graph.links,
+            ..Output::default()
+        });
+    }
+    let mut extracted = Vec::with_capacity(mapped.nodes.len());
+    for node in &mapped.nodes {
+        let index = run.push_node(Node {
+            uuid: new_uuid(),
+            name: node.name.clone(),
+            labels: node.labels.clone(),
+            summary: String::new(),
+            attributes: Vec::new(),
+            name_embedding: None,
+            spellings: Vec::new(),
+        });
+        if !node.mentions.is_empty() {
+            run.identity
+                .pending_mentions
+                .insert(index, node.mentions.clone());
+        }
+        extracted.push(index);
+    }
+    let candidates = run.node_candidates(&extracted)?;
+    let resolution = run.plan_resolution(&extracted, candidates);
+    let response = resolution
+        .as_ref()
+        .map(|plan| run.bridge.llm(plan.call.call()))
+        .transpose()?;
     let (resolved, uuid_map) = run.apply_resolution(&extracted, resolution, response)?;
-    let mut extracted_edges = run.apply_extract_edges(&extracted, next_reply(&mut replies)?)?;
+    let mut extracted_edges = run.apply_mapped_edges(&extracted, &mapped.edges)?;
     for index in &extracted_edges {
         let edge = &mut run.edges[*index];
         if let Some(mapped) = uuid_map.get(&edge.source) {
@@ -568,8 +783,7 @@ pub(crate) fn add_episode(input: Input<'_>, bridge: &mut Bridge<'_>) -> StopResu
         None => (Vec::new(), Vec::new(), Vec::new()),
     };
     run.apply_attributes(attributes, &mut replies)?;
-    run.summaries(&resolved, &new_edges)?;
-    run.structure_figures(&new_edges)?;
+    run.summarize_and_structure(&resolved, &new_edges)?;
     Ok(Output {
         nodes: resolved
             .iter()
@@ -581,10 +795,41 @@ pub(crate) fn add_episode(input: Input<'_>, bridge: &mut Bridge<'_>) -> StopResu
             .map(|index| run.edges[*index].clone())
             .collect(),
         links: run.graph.links,
+        resolutions: run.identity.decisions,
         resolution: run.tally,
         dropped: run.dropped,
         figures,
     })
+}
+
+fn parse_mapped_edges(response: Value) -> StopResult<Vec<MappedEdge>> {
+    let mut parsed = Vec::new();
+    for item in schema::objects(schema::field(&response, "edges")?)? {
+        let source = schema::lax_str(schema::field(item, "source_entity_name")?)?;
+        let target = schema::lax_str(schema::field(item, "target_entity_name")?)?;
+        let relation = schema::lax_str(schema::field(item, "relation_type")?)?;
+        let fact = schema::lax_str(schema::field(item, "fact")?)?;
+        let optional = |key: &str| -> Result<Option<String>, schema::Invalid> {
+            match item.get(key) {
+                None | Some(Value::Null) => Ok(None),
+                Some(value) => schema::lax_str(value).map(Some),
+            }
+        };
+        let valid_at = optional("valid_at")?;
+        let invalid_at = optional("invalid_at")?;
+        if let Some(indices) = item.get("episode_indices") {
+            schema::lax_int_list(indices)?;
+        }
+        parsed.push(MappedEdge {
+            source,
+            target,
+            relation,
+            fact,
+            valid_at,
+            invalid_at,
+        });
+    }
+    Ok(parsed)
 }
 
 fn previous_context(previous: &[PreviousEpisode]) -> Py {
@@ -806,7 +1051,10 @@ impl Run<'_, '_> {
         // by, are one entity unless their codes keep them apart; a code they
         // share joins them only as [`Codes::may_join_unasked`] says. One
         // grouping whatever the order.
-        let codes: Vec<Codes> = extracted.iter().map(Node::codes).collect();
+        let codes: Vec<Codes> = extracted
+            .iter()
+            .map(|node| node.codes(&self.graph.separations))
+            .collect();
         let groups = entity_codes::partition(
             extracted.len(),
             |left, right| {
@@ -814,7 +1062,15 @@ impl Run<'_, '_> {
                     || codes[left].joins(&codes[right]))
                     && codes[left].may_join_unasked(&codes[right])
             },
-            |left, right| codes[left].keeps_apart(&codes[right]),
+            |left, right| {
+                codes[left].keeps_apart(&codes[right])
+                    || self.graph.separations.ambiguous(&extracted[right].name)
+                    || self.graph.separations.veto(
+                        &extracted[left].name,
+                        &extracted[right].name,
+                        None,
+                    )
+            },
         );
         let mut slots: Vec<Option<Node>> = extracted.into_iter().map(Some).collect();
         let mut out = Vec::with_capacity(groups.len());
@@ -826,7 +1082,16 @@ impl Run<'_, '_> {
                     kept_rank(left.expect("unused")).cmp(&kept_rank(right.expect("unused")))
                 })
                 .expect("a non-empty group");
-            out.push(self.push_node(slots[kept].take().expect("kept once")));
+            let winner = self.push_node(slots[kept].take().expect("kept once"));
+            for other in group.into_iter().filter(|index| *index != kept) {
+                let mention = slots[other].take().expect("grouped once");
+                self.identity
+                    .pending_mentions
+                    .entry(winner)
+                    .or_default()
+                    .push((&mention).into());
+            }
+            out.push(winner);
         }
         Ok(out)
     }
@@ -839,7 +1104,11 @@ impl Run<'_, '_> {
             .iter()
             .map(|index| {
                 let node = &self.nodes[*index];
-                let codes: Vec<String> = node.codes().values().map(str::to_string).collect();
+                let codes: Vec<String> = node
+                    .codes(&self.graph.separations)
+                    .values()
+                    .map(str::to_string)
+                    .collect();
                 candidate_search_text(&node.name, &node.spellings, &codes)
             })
             .collect();
@@ -875,7 +1144,7 @@ impl Run<'_, '_> {
             .collect();
         for (position, index) in extracted.iter().enumerate() {
             let wanted: std::collections::BTreeSet<String> = self.nodes[*index]
-                .codes()
+                .codes(&self.graph.separations)
                 .values()
                 .map(str::to_string)
                 .collect();
@@ -886,7 +1155,11 @@ impl Run<'_, '_> {
                 if lists[position].iter().any(|node| node.uuid == stored.uuid) {
                     continue;
                 }
-                if stored.codes().values().any(|value| wanted.contains(value)) {
+                if stored
+                    .codes(&self.graph.separations)
+                    .values()
+                    .any(|value| wanted.contains(value))
+                {
                     lists[position].push(stored.clone());
                 }
             }
@@ -980,8 +1253,11 @@ impl Run<'_, '_> {
                                 ),
                             );
                         }
-                        let codes: Vec<String> =
-                            node.codes().values().map(str::to_string).collect();
+                        let codes: Vec<String> = node
+                            .codes(&self.graph.separations)
+                            .values()
+                            .map(str::to_string)
+                            .collect();
                         if !codes.is_empty() {
                             set(
                                 "codes",
@@ -1003,7 +1279,7 @@ impl Run<'_, '_> {
                 ),
                 schema: schema::node_resolutions(),
                 max_tokens: DEFAULT_MAX_TOKENS,
-                small: false,
+                small: true,
                 attribute_extraction: false,
             };
             Some(NodeResolution {
@@ -1064,17 +1340,16 @@ impl Run<'_, '_> {
         let mut out = Vec::with_capacity(extracted.len());
         for (position, index) in extracted.iter().enumerate() {
             let target = self.hold_codes(*index, chosen[position], &mut arena);
-            let winner = match target {
-                Some(candidate) => {
-                    self.promote(*index, candidate);
-                    let spelling = self.nodes[*index].name.clone();
-                    if spelling != self.nodes[candidate].name {
-                        self.nodes[candidate].spellings.push(spelling);
-                    }
-                    candidate
+            let winner = target.unwrap_or(*index);
+            self.identity
+                .resolve_mentions(*index, &self.nodes[*index], &self.nodes[winner]);
+            if let Some(candidate) = target {
+                self.promote(*index, candidate);
+                let spelling = self.nodes[*index].name.clone();
+                if spelling != self.nodes[candidate].name {
+                    self.nodes[candidate].spellings.push(spelling);
                 }
-                None => *index,
-            };
+            }
             uuid_map.insert(
                 self.nodes[*index].uuid.clone(),
                 self.nodes[winner].uuid.clone(),
@@ -1082,6 +1357,26 @@ impl Run<'_, '_> {
             out.push(winner);
         }
         Ok((out, uuid_map))
+    }
+
+    fn user_veto(&self, extracted: usize, candidate: &Node) -> bool {
+        let mut proposed = std::iter::once(self.nodes[extracted].name.as_str()).chain(
+            self.identity
+                .pending_mentions
+                .get(&extracted)
+                .into_iter()
+                .flatten()
+                .map(|m| m.name.as_str()),
+        );
+        proposed.any(|name| {
+            self.graph
+                .separations
+                .veto(name, &candidate.name, Some(&candidate.uuid))
+                || candidate
+                    .spellings
+                    .iter()
+                    .any(|alias| self.graph.separations.veto(name, alias, None))
+        })
     }
 
     /// The node an extracted name merges into once the codes are held over
@@ -1092,12 +1387,14 @@ impl Run<'_, '_> {
         chosen: Option<usize>,
         arena: &mut HashMap<String, usize>,
     ) -> Option<usize> {
-        let codes = self.nodes[extracted].codes();
+        let codes = self.nodes[extracted].codes(&self.graph.separations);
         let mut target = chosen;
         if let Some(candidate) = chosen {
             self.tally.proposed += 1;
-            let candidate_codes = self.nodes[candidate].codes();
-            if codes.keeps_apart(&candidate_codes) {
+            let candidate_codes = self.nodes[candidate].codes(&self.graph.separations);
+            if codes.keeps_apart(&candidate_codes)
+                || self.user_veto(extracted, &self.nodes[candidate])
+            {
                 self.tally.refused += 1;
                 target = None;
             }
@@ -1107,7 +1404,7 @@ impl Run<'_, '_> {
         }
         let kind = self.nodes[extracted].kind().unwrap_or("Entity").to_string();
         let preferred = target.map(|index| self.nodes[index].uuid.clone());
-        let Some(stored) = self.code_match(&codes, &kind, preferred.as_deref()) else {
+        let Some(stored) = self.code_match(extracted, &codes, &kind, preferred.as_deref()) else {
             return target;
         };
         let uuid = self.graph.nodes[stored].uuid.clone();
@@ -1122,6 +1419,9 @@ impl Run<'_, '_> {
                 index
             }
         };
+        if self.user_veto(extracted, &self.nodes[index]) {
+            return target;
+        }
         self.tally.by_code += 1;
         Some(index)
     }
@@ -1130,7 +1430,13 @@ impl Run<'_, '_> {
     /// that may be the same entity. When several stored nodes qualify and none
     /// of their codes differ from another's (duplicates publication merges),
     /// the `preferred` one or the first; when two of them differ, none.
-    fn code_match(&mut self, codes: &Codes, kind: &str, preferred: Option<&str>) -> Option<usize> {
+    fn code_match(
+        &mut self,
+        extracted: usize,
+        codes: &Codes,
+        kind: &str,
+        preferred: Option<&str>,
+    ) -> Option<usize> {
         if self.graph_codes.is_none() {
             let mut by_value: HashMap<String, Vec<usize>> = HashMap::new();
             let codes: Vec<Codes> = self
@@ -1139,7 +1445,7 @@ impl Run<'_, '_> {
                 .iter()
                 .enumerate()
                 .map(|(index, node)| {
-                    let codes = node.codes();
+                    let codes = node.codes(&self.graph.separations);
                     for value in codes.values() {
                         let holders = by_value.entry(value.to_string()).or_default();
                         if holders.last() != Some(&index) {
@@ -1158,6 +1464,7 @@ impl Run<'_, '_> {
                 let node = &self.graph.nodes[*index];
                 if !matches.contains(index)
                     && entity_codes::kinds_join(kind, node.kind().unwrap_or("Entity"))
+                    && !self.user_veto(extracted, node)
                     && codes.joins(&graph.codes[*index])
                 {
                     matches.push(*index);
@@ -1166,9 +1473,13 @@ impl Run<'_, '_> {
         }
         matches.sort_unstable();
         let apart = matches.iter().enumerate().any(|(position, left)| {
-            matches[position + 1..]
-                .iter()
-                .any(|right| graph.codes[*left].differs_from(&graph.codes[*right]))
+            matches[position + 1..].iter().any(|right| {
+                graph.codes[*left].differs_from(&graph.codes[*right])
+                    || self.graph.separations.pair(
+                        &self.graph.nodes[*left].uuid,
+                        &self.graph.nodes[*right].uuid,
+                    )
+            })
         });
         if apart {
             return None;
@@ -1302,42 +1613,45 @@ impl Run<'_, '_> {
         }
     }
 
+    #[cfg(test)]
     fn apply_extract_edges(
         &mut self,
         extracted: &[usize],
         response: Value,
     ) -> StopResult<Vec<usize>> {
-        // `{node.name: node}`: a later duplicate name wins.
-        let mut parsed = Vec::new();
-        for item in schema::objects(schema::field(&response, "edges")?)? {
-            let source = schema::lax_str(schema::field(item, "source_entity_name")?)?;
-            let target = schema::lax_str(schema::field(item, "target_entity_name")?)?;
-            let relation = schema::lax_str(schema::field(item, "relation_type")?)?;
-            let fact = schema::lax_str(schema::field(item, "fact")?)?;
-            let optional = |key: &str| -> Result<Option<String>, schema::Invalid> {
-                match item.get(key) {
-                    None | Some(Value::Null) => Ok(None),
-                    Some(value) => schema::lax_str(value).map(Some),
-                }
-            };
-            let valid_at = optional("valid_at")?;
-            let invalid_at = optional("invalid_at")?;
-            if let Some(indices) = item.get("episode_indices") {
-                schema::lax_int_list(indices)?;
-            }
-            parsed.push((source, target, relation, fact, valid_at, invalid_at));
-        }
+        self.apply_mapped_edges(extracted, &parse_mapped_edges(response)?)
+    }
+
+    fn apply_mapped_edges(
+        &mut self,
+        extracted: &[usize],
+        mapped: &[MappedEdge],
+    ) -> StopResult<Vec<usize>> {
         let mut out = Vec::new();
-        for (source, target, relation, fact, valid_at, invalid_at) in parsed {
-            let (Some(source), Some(target)) = (
-                entity_by_name(&self.nodes, extracted, &source),
-                entity_by_name(&self.nodes, extracted, &target),
+        for MappedEdge {
+            source,
+            target,
+            relation,
+            fact,
+            valid_at,
+            invalid_at,
+        } in mapped
+        {
+            let (Some(source_node), Some(target_node)) = (
+                entity_by_name(&self.nodes, extracted, source),
+                entity_by_name(&self.nodes, extracted, target),
             ) else {
                 continue;
             };
+            let routes = [
+                self.identity
+                    .routes(source_node, source, &self.nodes[source_node].name),
+                self.identity
+                    .routes(target_node, target, &self.nodes[target_node].name),
+            ];
             let (source, target) = (
-                self.nodes[source].uuid.clone(),
-                self.nodes[target].uuid.clone(),
+                self.nodes[source_node].uuid.clone(),
+                self.nodes[target_node].uuid.clone(),
             );
             // REPORTS is a value about one subject, so both roles are that
             // subject. Any other relation needs two entities.
@@ -1351,8 +1665,8 @@ impl Run<'_, '_> {
                 uuid: new_uuid(),
                 source,
                 target,
-                name: relation,
-                fact,
+                name: relation.clone(),
+                fact: fact.clone(),
                 episodes: vec![self.episode.key.clone()],
                 valid_at: parse_model_time(valid_at.as_deref()),
                 invalid_at: parse_model_time(invalid_at.as_deref()),
@@ -1364,7 +1678,11 @@ impl Run<'_, '_> {
                 figure: None,
             };
             self.set_initial_assertion(&mut edge);
-            out.push(self.push_edge(edge));
+            let index = self.push_edge(edge);
+            if routes.iter().any(|decisions| !decisions.is_empty()) {
+                self.identity.edge_routes.insert(index, routes);
+            }
+            out.push(index);
         }
         Ok(out)
     }
@@ -1378,11 +1696,14 @@ impl Run<'_, '_> {
         query: &str,
         vector: &[f32],
         allowed: Option<&HashSet<String>>,
-    ) -> Vec<usize> {
+    ) -> StopResult<Vec<usize>> {
         if allowed.is_some_and(HashSet::is_empty) {
-            return Vec::new();
+            return Ok(Vec::new());
         }
-        let bm25 = self.text.bm25(query, allowed, 2 * SEARCH_LIMIT);
+        let bm25 = self
+            .text
+            .bm25(query, allowed, 2 * SEARCH_LIMIT)
+            .map_err(|_| Stop::Rejected("claim text index is unavailable"))?;
         let cosine = ranked_by_similarity(
             vector,
             self.graph.edges.iter().filter_map(|edge| {
@@ -1403,21 +1724,36 @@ impl Run<'_, '_> {
                     .cloned()
             })
             .collect();
-        found.into_iter().map(|edge| self.push_edge(edge)).collect()
+        Ok(found.into_iter().map(|edge| self.push_edge(edge)).collect())
     }
 
     /// Same-endpoint and hybrid candidates for every extracted relation, and the
     /// model calls that decide the relations the candidates do not settle.
     /// None when no relation remains after exact duplicates are dropped.
     fn plan_edge_resolution(&mut self, extracted: &mut Vec<usize>) -> StopResult<Option<EdgePlan>> {
-        let mut seen = HashSet::new();
+        let mut seen = HashMap::new();
         extracted.retain(|index| {
             let edge = &self.edges[*index];
-            seen.insert((
+            let key = (
                 edge.source.clone(),
                 edge.target.clone(),
                 normalize_exact(&edge.fact),
-            ))
+            );
+            match seen.entry(key) {
+                std::collections::hash_map::Entry::Vacant(entry) => {
+                    entry.insert(*index);
+                    true
+                }
+                std::collections::hash_map::Entry::Occupied(entry) => {
+                    if let Some(routes) = self.identity.edge_routes.remove(index) {
+                        let kept = self.identity.edge_routes.entry(*entry.get()).or_default();
+                        for (kept, routes) in kept.iter_mut().zip(routes) {
+                            kept.extend(routes);
+                        }
+                    }
+                    false
+                }
+            }
         });
         if extracted.is_empty() {
             return Ok(None);
@@ -1449,13 +1785,17 @@ impl Run<'_, '_> {
                 .filter(|edge| edge.source == source && edge.target == target)
                 .map(|edge| edge.uuid.clone())
                 .collect();
-            related_lists.push(self.edge_search(&fact, &query_vectors[position], Some(&between)));
+            related_lists.push(self.edge_search(
+                &fact,
+                &query_vectors[position],
+                Some(&between),
+            )?);
         }
         let query_vectors = self.bridge.embed(&queries)?;
         let mut other_lists = Vec::new();
         for (position, index) in extracted.iter().enumerate() {
             let fact = self.edges[*index].fact.clone();
-            let found = self.edge_search(&fact, &query_vectors[position], None);
+            let found = self.edge_search(&fact, &query_vectors[position], None)?;
             let related: HashSet<&str> = related_lists[position]
                 .iter()
                 .map(|index: &usize| self.edges[*index].uuid.as_str())
@@ -1731,7 +2071,9 @@ impl Run<'_, '_> {
                 self.link_assertions(resolved, candidate, same_assertion);
             }
             resolved_edges.push(resolved);
-            if self.edges[resolved].uuid == self.edges[*index].uuid {
+            if resolved == *index {
+                self.identity
+                    .attach_claim(*index, &self.edges[resolved].uuid);
                 new_edges.push(resolved);
             }
         }
@@ -1906,6 +2248,10 @@ impl Run<'_, '_> {
                 PairSelection {
                     same_assertion: link.same_assertion,
                     reaffirmed_by: &link.reaffirmed_by,
+                    kept_current: super::super::model::kept_current(
+                        (&left.uuid, &left.assertions),
+                        (&right.uuid, &right.assertions),
+                    ),
                 },
             );
             effects.record(
@@ -1987,7 +2333,7 @@ impl Run<'_, '_> {
         let calls = plan.iter().map(|batch| batch.call.call()).collect();
         let mut replies = self.bridge.llm_many(calls).into_iter();
         self.apply_attributes(plan, &mut replies)?;
-        self.summaries(nodes, new_edges)
+        self.summarize_and_structure(nodes, new_edges)
     }
 
     /// One attribute call per batch of typed nodes. Every batch reads the
@@ -2038,48 +2384,66 @@ impl Run<'_, '_> {
         Ok(())
     }
 
-    /// Summaries for the resolved nodes, then their name embeddings.
-    /// The figure stage (design 9.8), last so it spends only what the other
-    /// stages left of the Source's allowance: one call each
-    /// [`MAX_FACTS_PER_CALL`] new facts that state a figure. A call past the
-    /// allowance is not sent, and a reply that does not read keeps its facts
-    /// unstructured; the host keeps a structure only as [`world_figures::keep`] says.
-    fn structure_figures(&mut self, new_edges: &[usize]) -> StopResult<()> {
-        let facts: Vec<usize> = new_edges
+    fn summarize_and_structure(&mut self, nodes: &[usize], new_edges: &[usize]) -> StopResult<()> {
+        let summaries = self.plan_summaries(nodes, new_edges);
+        let figures = self.plan_figures(new_edges);
+        // Preserve call budget order: required summaries get slots before figures.
+        let calls = summaries
+            .iter()
+            .chain(&figures)
+            .map(|(_, call)| call.call())
+            .collect();
+        let mut replies = self.bridge.llm_many(calls).into_iter();
+        self.apply_summaries(summaries, &mut replies)?;
+        self.apply_figures(figures, &mut replies)?;
+        self.embed_names(nodes)
+    }
+
+    /// One optional figure call per batch of new facts that state a figure.
+    fn plan_figures(&self, new_edges: &[usize]) -> Vec<(Vec<usize>, Planned)> {
+        let facts: Vec<_> = new_edges
             .iter()
             .copied()
             .filter(|index| world_figures::states_figure(&self.edges[*index].fact))
             .collect();
-        let batches: Vec<&[usize]> = facts.chunks(MAX_FACTS_PER_CALL).collect();
-        let schema_py = schema::figure_batch();
-        let calls = batches
-            .iter()
-            .map(|batch| LlmCall {
-                stage: "figures",
-                messages: prompts::structure_figures(
-                    &self.episode.content,
-                    &Py::List(
-                        batch
-                            .iter()
-                            .enumerate()
-                            .map(|(position, index)| {
-                                Py::dict([
-                                    ("index", Py::Int(position as i64)),
-                                    ("fact", Py::str(self.edges[*index].fact.as_str())),
-                                ])
-                            })
-                            .collect(),
-                    ),
-                ),
-                schema: Some(&schema_py),
-                max_tokens: DEFAULT_MAX_TOKENS,
-                small: false,
-                attribute_extraction: false,
+        facts
+            .chunks(MAX_FACTS_PER_CALL)
+            .map(|batch| {
+                let rows = Py::List(
+                    batch
+                        .iter()
+                        .enumerate()
+                        .map(|(position, index)| {
+                            Py::dict([
+                                ("index", Py::Int(position as i64)),
+                                ("fact", Py::str(self.edges[*index].fact.as_str())),
+                            ])
+                        })
+                        .collect(),
+                );
+                (
+                    batch.to_vec(),
+                    Planned {
+                        stage: "figures",
+                        messages: prompts::structure_figures(&self.episode.content, &rows),
+                        schema: schema::figure_batch(),
+                        max_tokens: DEFAULT_MAX_TOKENS,
+                        small: true,
+                        attribute_extraction: false,
+                    },
+                )
             })
-            .collect();
+            .collect()
+    }
+
+    fn apply_figures(
+        &mut self,
+        batches: Vec<(Vec<usize>, Planned)>,
+        replies: &mut impl Iterator<Item = StopResult<Value>>,
+    ) -> StopResult<()> {
         let mut unread = false;
-        for (batch, reply) in batches.iter().zip(self.bridge.llm_many(calls)) {
-            let reply = match reply {
+        for (batch, _) in batches {
+            let reply = match next_reply(replies) {
                 Ok(reply) => reply,
                 Err(Stop::BudgetExceeded(_) | Stop::Invalid(_) | Stop::ModelOutput(_)) => {
                     unread = true;
@@ -2097,7 +2461,11 @@ impl Run<'_, '_> {
         Ok(())
     }
 
-    fn summaries(&mut self, nodes: &[usize], new_edges: &[usize]) -> StopResult<()> {
+    fn plan_summaries(
+        &mut self,
+        nodes: &[usize],
+        new_edges: &[usize],
+    ) -> Vec<(Vec<usize>, Planned)> {
         let mut by_node: HashMap<String, Vec<usize>> = HashMap::new();
         for index in new_edges {
             let edge = &self.edges[*index];
@@ -2105,7 +2473,10 @@ impl Run<'_, '_> {
             by_node.entry(edge.target.clone()).or_default().push(*index);
         }
         let mut needing = Vec::new();
-        for index in nodes {
+        // Resolution can map distant spellings to the same arena node.
+        // Plan one update before taking snapshots of the batch inputs.
+        let mut seen = HashSet::new();
+        for index in nodes.iter().filter(|index| seen.insert(**index)) {
             let node_edges = by_node
                 .get(&self.nodes[*index].uuid)
                 .cloned()
@@ -2126,34 +2497,49 @@ impl Run<'_, '_> {
             }
             needing.push(*index);
         }
-        for flight in needing.chunks(MAX_SUMMARY_NODES) {
-            let entities = Py::List(
-                flight
-                    .iter()
-                    .map(|index| {
-                        let node = &self.nodes[*index];
-                        Py::dict([
-                            ("name", Py::str(node.name.as_str())),
-                            ("summary", Py::str(node.summary.as_str())),
-                            ("entity_types", labels_py(&node.labels)),
-                            ("attributes", Py::Dict(attributes_py(&node.attributes))),
-                        ])
-                    })
-                    .collect(),
-            );
-            let schema_py = schema::summarized_entities();
-            let response = self.bridge.llm(LlmCall {
-                stage: "summaries",
-                messages: prompts::summaries_batch(
-                    &previous_context(&self.previous),
-                    &self.episode.content,
-                    &entities,
-                ),
-                schema: Some(&schema_py),
-                max_tokens: DEFAULT_MAX_TOKENS,
-                small: true,
-                attribute_extraction: false,
-            })?;
+        needing
+            .chunks(MAX_SUMMARY_NODES)
+            .map(|flight| {
+                let entities = Py::List(
+                    flight
+                        .iter()
+                        .map(|index| {
+                            let node = &self.nodes[*index];
+                            Py::dict([
+                                ("name", Py::str(node.name.as_str())),
+                                ("summary", Py::str(node.summary.as_str())),
+                                ("entity_types", labels_py(&node.labels)),
+                                ("attributes", Py::Dict(attributes_py(&node.attributes))),
+                            ])
+                        })
+                        .collect(),
+                );
+                (
+                    flight.to_vec(),
+                    Planned {
+                        stage: "summaries",
+                        messages: prompts::summaries_batch(
+                            &previous_context(&self.previous),
+                            &self.episode.content,
+                            &entities,
+                        ),
+                        schema: schema::summarized_entities(),
+                        max_tokens: DEFAULT_MAX_TOKENS,
+                        small: true,
+                        attribute_extraction: false,
+                    },
+                )
+            })
+            .collect()
+    }
+
+    fn apply_summaries(
+        &mut self,
+        batches: Vec<(Vec<usize>, Planned)>,
+        replies: &mut impl Iterator<Item = StopResult<Value>>,
+    ) -> StopResult<()> {
+        for (flight, _) in batches {
+            let response = next_reply(replies)?;
             let mut summaries = Vec::new();
             for item in schema::objects(schema::field(&response, "summaries")?)? {
                 let name = schema::lax_str(schema::field(item, "name")?)?;
@@ -2163,13 +2549,17 @@ impl Run<'_, '_> {
             for (name, summary) in summaries {
                 let key = name.to_lowercase();
                 let truncated = truncate_at_sentence(&summary, MAX_SUMMARY_CHARS);
-                for index in flight {
+                for index in &flight {
                     if self.nodes[*index].name.to_lowercase() == key {
                         self.nodes[*index].summary = truncated.clone();
                     }
                 }
             }
         }
+        Ok(())
+    }
+
+    fn embed_names(&mut self, nodes: &[usize]) -> StopResult<()> {
         let named: Vec<usize> = nodes
             .iter()
             .copied()
@@ -2479,6 +2869,7 @@ impl<'a, 'b> Harness<'a, 'b> {
                 source: None,
                 nodes: Vec::new(),
                 edges: Vec::new(),
+                identity: IdentityResolutions::default(),
                 response_models: HashMap::new(),
                 graph_codes: None,
                 tally: ResolutionTally::default(),
@@ -2531,6 +2922,7 @@ impl<'a, 'b> Harness<'a, 'b> {
     ) -> Vec<Edge> {
         self.run
             .edge_search(query, vector, allowed)
+            .expect("fixture claim text available")
             .into_iter()
             .map(|index| self.run.edges[index].clone())
             .collect()
@@ -2566,7 +2958,165 @@ impl<'a, 'b> Harness<'a, 'b> {
         self.run.attributes_and_summaries(nodes, new_edges)
     }
 
+    pub(super) fn summarize_and_structure(
+        &mut self,
+        nodes: &[usize],
+        edges: &[usize],
+    ) -> StopResult<()> {
+        self.run.summarize_and_structure(nodes, edges)
+    }
+
     pub(super) fn structure_figures(&mut self, new_edges: &[usize]) -> StopResult<()> {
-        self.run.structure_figures(new_edges)
+        self.run.summarize_and_structure(&[], new_edges)
+    }
+}
+
+#[cfg(test)]
+mod identity_tests {
+    use super::*;
+    use crate::knowledge::graph_inference::{InferenceDisposition, InferenceReply};
+    use crate::knowledge::world_extract::bridge::BridgeConfig;
+    use crate::knowledge::world_extract::search::MemoryClaimText;
+    use serde_json::json;
+
+    #[test]
+    fn resolution_records_only_new_stored_spellings_and_tracks_same_chunk_claims() {
+        for (names, source, has_acme_alias, expected) in [
+            (vec!["Acme Corporation"], "Acme Corporation", false, vec![]),
+            (vec!["ACME GROUP"], "ACME GROUP", false, vec![]),
+            (
+                vec!["Acme Corporation", "Acme Corporation"],
+                "Acme Corporation",
+                false,
+                vec![],
+            ),
+            (
+                vec!["Acme Corporation", "ACME CORPORATION"],
+                "Acme Corporation",
+                false,
+                vec![],
+            ),
+            (vec!["Acme Corporation", "Acme"], "Acme", true, vec![]),
+            (
+                vec!["Acme Labs"],
+                "Acme Labs",
+                false,
+                vec![(ResolutionOrigin::Resolver, "Acme Labs")],
+            ),
+            (
+                vec!["Acme Corporation", "Acme"],
+                "Acme",
+                false,
+                vec![(ResolutionOrigin::SameChunk, "Acme")],
+            ),
+        ] {
+            let extracted: Vec<Value> = names
+                .into_iter()
+                .chain(["Engine"])
+                .map(|name| json!({"name": name, "entity_type_id": 0}))
+                .collect();
+            let mut infer = |request: Value| {
+                let body = if request["kind"] == "embedding" {
+                    let vectors = request["inputs"]
+                        .as_array()
+                        .unwrap()
+                        .iter()
+                        .map(|input| {
+                            let mut vector = vec![0.0; 128];
+                            vector[usize::from(input == "Engine")] = 1.0;
+                            vector
+                        })
+                        .collect::<Vec<_>>();
+                    json!({"status": "ok", "vectors": vectors})
+                } else {
+                    let reply = match request["stage"].as_str().unwrap() {
+                        "extract_nodes" => json!({"extracted_entities": extracted}),
+                        "dedupe_nodes" => json!({
+                            "entity_resolutions": [{"id": 0, "name": source, "duplicate_candidate_id": 0}]
+                        }),
+                        "extract_edges" => json!({
+                            "edges": [{
+                                "source_entity_name": source, "target_entity_name": "Engine",
+                                "relation_type": "OWNS", "fact": "Acme owns Engine."
+                            }]
+                        }),
+                        "resolve_edges" => json!({"duplicate_facts": [], "contradicted_facts": []}),
+                        stage => panic!("unexpected stage {stage}"),
+                    };
+                    json!({"status": "ok", "json_object": reply})
+                };
+                InferenceReply {
+                    disposition: InferenceDisposition::Completed,
+                    body,
+                }
+            };
+            let mut embed = vec![0.0; 128];
+            embed[0] = 1.0;
+            let mut spellings = vec!["Acme Group".into()];
+            if has_acme_alias {
+                spellings.push("Acme".into());
+            }
+            let graph = Graph {
+                nodes: vec![Node {
+                    uuid: "stored-acme".into(),
+                    name: "Acme Corporation".into(),
+                    labels: vec!["Entity".into()],
+                    summary: String::new(),
+                    attributes: Vec::new(),
+                    name_embedding: Some(embed),
+                    spellings,
+                }],
+                ..Graph::default()
+            };
+            let mut bridge = Bridge::new(
+                BridgeConfig {
+                    scope: json!({}),
+                    operation_id: "identity-test".into(),
+                    profile: "fixture".into(),
+                    fast_profile: String::new(),
+                    timeout_ms: 10_000,
+                    max_llm_calls: 16,
+                    max_embedding_calls: 16,
+                },
+                &mut infer,
+            );
+            let output = add_episode(
+                Input {
+                    episode: Episode {
+                        key: "identity-episode".into(),
+                        content: "Acme owns Engine.".into(),
+                        valid_at: now(),
+                        source: None,
+                    },
+                    previous: Vec::new(),
+                    schema: &Schema {
+                        entity_types: vec![],
+                        edge_types: vec![],
+                        edge_map: vec![],
+                    },
+                    instructions: String::new(),
+                    graph,
+                    text: &MemoryClaimText::new(std::iter::empty()).unwrap(),
+                    source: None,
+                },
+                &mut bridge,
+            )
+            .unwrap();
+            assert_eq!(output.edges.len(), 1, "{source}");
+            assert_eq!(output.edges[0].source, "stored-acme", "{source}");
+            assert_eq!(
+                output
+                    .resolutions
+                    .iter()
+                    .map(|row| (row.origin, row.mention.name.as_str()))
+                    .collect::<Vec<_>>(),
+                expected,
+                "{source}",
+            );
+            for row in output.resolutions {
+                assert_eq!(row.survivor_uuid, "stored-acme");
+                assert_eq!(row.claims, [(output.edges[0].uuid.clone(), 0)].into());
+            }
+        }
     }
 }

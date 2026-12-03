@@ -12,6 +12,27 @@ const terminal = { created_at: "2026-08-12T00:00:01.000Z",
   agent_harness: { schema: "loupist-harness/1", mode: "chat" as const, skill_ids: [], capability_ids: [], digest: "a".repeat(64) } };
 const assistantOf = (chat: { messages: Parameters<typeof fromLoupistUIMessage>[0][] }) => chat.messages.map(fromLoupistUIMessage).find((message) => message.role === "assistant");
 
+it("does not apply an idle hosted watch's pending stored thread after the view releases it", async () => {
+  const bridge = new MockLoupistBridge({ delay_ms: 0 });
+  const child = thread("released");
+  const workspace = await bridge.loupistSelect(child.loupist_id);
+  vi.spyOn(bridge, "chatWatch").mockResolvedValue(null);
+  let finish!: () => void;
+  const read = vi.spyOn(bridge, "loupistSelect").mockImplementationOnce(() => new Promise(resolve => {
+    finish = () => resolve({ ...workspace, threads: [{ ...child, title: "Stale refresh" }] });
+  }));
+  const onAttachedThread = vi.fn();
+  const registry = new ChatSessionRegistry(bridge, { ...handlers(), onAttachedThread });
+  registry.ensure(child);
+  const release = registry.watchHosted(child.loupist_id, child.id, vi.fn());
+  await vi.waitFor(() => expect(read).toHaveBeenCalledOnce());
+  release();
+  finish();
+  await vi.waitFor(() => expect(registry.isWatchingHosted(child.loupist_id, child.id)).toBe(false));
+  expect(onAttachedThread).not.toHaveBeenCalled();
+  registry.dispose();
+});
+
 it("preserves a completed retry when a background selection returns older messages, then accepts newer native state", () => {
   const registry = new ChatSessionRegistry(new MockLoupistBridge(), handlers());
   const stale: ChatThread = { ...thread("retried"), messages: [

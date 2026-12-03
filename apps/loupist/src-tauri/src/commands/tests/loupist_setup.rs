@@ -163,7 +163,33 @@ async fn invalid_arguments_and_saving_off_are_refused_by_field() {
 #[tokio::test]
 async fn setup_follows_and_unfollows_only_this_loupists_list() {
     use crate::commands::assets::wire::AssetReferenceOrigin::User;
-    use crate::commands::tool_executor::apply_setup_watchlist;
+    fn apply_setup_watchlist(
+        state: &AppState,
+        owner: &str,
+        staged: &crate::commands::tool_executor::StagedSetup,
+    ) -> Vec<crate::domain::SetupChange> {
+        let mut db = state.store.lock().unwrap();
+        let tx = db.transaction().unwrap();
+        let changes = staged
+            .unfollow
+            .iter()
+            .map(|a| (a, false))
+            .chain(staged.follow.iter().map(|a| (a, true)))
+            .filter_map(|(asset, follow)| {
+                crate::commands::tool_executor::commit_watch_item(
+                    &tx,
+                    "main",
+                    owner,
+                    asset,
+                    follow,
+                    now_ms(),
+                )
+                .unwrap()
+            })
+            .collect();
+        tx.commit().unwrap();
+        changes
+    }
     let temporary = tempfile::tempdir().unwrap();
     let a = executor(&temporary, Some(ChatSurface::Bot), false);
     let workspace = temporary.path().join("workspace-b");

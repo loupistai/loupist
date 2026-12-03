@@ -27,7 +27,7 @@ function RunningNews({ message, run }: { message: ChatMessage; run?: ChatRunStat
   const { customConnections } = useExtensionAvailability();
   const now = useNow(true);
   const lastActivityAt = useLastActivity(message);
-  const { footer } = deriveTurnStatus({ message, customConnections, now, lastActivityAt, stopping: Boolean(run?.stopping), retry: { attempt: 1, offered: false } });
+  const { footer } = deriveTurnStatus({ message, customConnections: customConnections || message.progress?.approvals?.some(row => row.state === "waiting"), now, lastActivityAt, stopping: Boolean(run?.stopping), retry: { attempt: 1, offered: false } });
   if (footer.kind !== "live") return null;
   const waiting = footer.line.kind === "waiting";
   return <span className="chat-status-pill-label" data-tone={waiting ? "you" : undefined} aria-hidden="true">
@@ -64,10 +64,16 @@ export function ChatStatusPill({ message, run }: Props) {
   const phase = replyPhaseOf(message);
   const live = phase !== null && (isRunningPhase(phase) || isSavingPhase(phase));
   // The latest reply was at work while this thread was open and has ended since: the control says how. Tracked by the
-  // change, not by id, because a reply takes the store's id when it ends.
+  // change, not by id, because a reply takes the store's id when it ends. Clear once the reader reaches the bottom
+  // or sends a new prompt so stale "Answer ready" news never persists.
   const [seen, setSeen] = useState({ live, ended: false });
-  if (seen.live !== live) setSeen({ live, ended: seen.live && !live });
-  const ended = seen.live !== live ? seen.live && !live : seen.ended;
+  const nextEnded = !message || !state?.away
+    ? false
+    : seen.live !== live
+      ? seen.live && !live
+      : seen.ended;
+  if (seen.live !== live || seen.ended !== nextEnded) setSeen({ live, ended: nextEnded });
+  const ended = nextEnded;
   if (!conversation || !state?.away) return null;
   const jump = t("chatStatusPill.jumpToLatest");
   const running = phase !== null && isRunningPhase(phase);

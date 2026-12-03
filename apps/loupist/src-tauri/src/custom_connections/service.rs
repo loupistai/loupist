@@ -308,25 +308,32 @@ pub fn views_for_state(
     Ok(service.list(loupist))
 }
 
-pub fn approval_pending_for_state(
+/// Sample the grants once for all retained message occurrences in an owner.
+pub(crate) fn reviewable_tools(
     state: &AppState,
-    loupist: &str,
-    id: &str,
-    tool_name: &str,
-) -> Result<bool, ConnectionError> {
+    owner: &str,
+) -> Result<BTreeMap<String, BTreeSet<String>>, ConnectionError> {
+    let mut pending = BTreeMap::new();
     if !crate::extension_availability::custom_connections() {
-        return Ok(false);
+        return Ok(pending);
     }
-    let root = state.artifacts.app_data_dir.join("custom-connections");
-    let service = Service {
-        stored: load_stored(&root)?,
-        root,
-        credential_environment: state.credential_environment.to_string(),
-        sessions: BTreeMap::new(),
-        partition: None,
-        maintenance: state.maintenance.clone(),
-    };
-    Ok(service.approval_pending(loupist, id, tool_name))
+    let stored = load_stored(&state.artifacts.app_data_dir.join("custom-connections"))?;
+    for (id, record) in stored.connections {
+        if record.pending || !record.enabled_loupists.contains(owner) {
+            continue;
+        }
+        let tools = record
+            .tools
+            .iter()
+            .filter(|tool| {
+                policy::eligibility(tool) == ToolEligibility::ReadOnly
+                    && stored.approvals.choice(owner, &id, tool).is_none()
+            })
+            .map(|tool| tool.name.clone())
+            .collect();
+        pending.insert(id, tools);
+    }
+    Ok(pending)
 }
 
 /// Every stored secret of every custom connection (headers, environment,
@@ -468,7 +475,9 @@ impl Service {
     }
 
     fn persist(&mut self) -> Result<(), ConnectionError> {
-        let result = self.persist_inner();
+        let result = self
+            .persist_inner()
+            .inspect(|_| crate::briefings::desktop::attention_changed());
         if result.is_err() {
             // A failed persistence operation cannot leave a widened in-memory grant.
             for connection in self.stored.connections.values_mut() {
@@ -1063,27 +1072,6 @@ impl Service {
             .collect()
     }
 
-    /// True while a refused tool still has no approval for this Loupist (or its connection
-    /// is pending); false once approved or when the tool or connection is gone.
-    pub fn approval_pending(&self, loupist: &str, id: &str, tool_name: &str) -> bool {
-        let Ok(record) = self.record(id) else {
-            return false;
-        };
-        if record.pending || !record.enabled_loupists.contains(loupist) {
-            return true;
-        }
-        record
-            .tools
-            .iter()
-            .find(|tool| tool.name == tool_name)
-            .is_some_and(|tool| {
-                !matches!(
-                    self.stored.approvals.choice(loupist, id, tool),
-                    Some(ApprovalChoice::Always | ApprovalChoice::AllowOnce)
-                )
-            })
-    }
-
     fn ensure_enabled(&self, loupist: &str, id: &str) -> Result<(), ConnectionError> {
         let record = self.record(id)?;
         if record.pending || !record.enabled_loupists.contains(loupist) {
@@ -1092,6 +1080,7 @@ impl Service {
         Ok(())
     }
 
+    #[cfg(test)]
     pub async fn approve(
         &mut self,
         loupist: &str,
@@ -1100,8 +1089,29 @@ impl Service {
         expected_hash: &str,
         choice: ApprovalChoice,
     ) -> Result<ConnectionView, ConnectionError> {
+        self.prepare_approval(loupist, id).await?;
+        self.commit_approval(loupist, id, name, expected_hash, choice)
+    }
+
+    pub(crate) async fn prepare_approval(
+        &mut self,
+        loupist: &str,
+        id: &str,
+    ) -> Result<(), ConnectionError> {
         self.ensure_enabled(loupist, id)?;
         self.open_session(id, false).await?;
+        Ok(())
+    }
+
+    pub(crate) fn commit_approval(
+        &mut self,
+        loupist: &str,
+        id: &str,
+        name: &str,
+        expected_hash: &str,
+        choice: ApprovalChoice,
+    ) -> Result<ConnectionView, ConnectionError> {
+        self.ensure_enabled(loupist, id)?;
         let tool = self
             .record(id)?
             .tools

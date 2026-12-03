@@ -8,7 +8,7 @@ const REVENUE: &str = "가람정밀의 2026년 3분기 매출액은 1,234억 원
 const PROFIT: &str = "가람정밀의 2026년 3분기 영업이익은 87억 원이다.";
 const CODE: &str = "가람정밀의 종목코드는 990431이다.";
 
-fn structure(index: usize, metric: &str, value: f64, scale: f64) -> Value {
+pub(super) fn structure(index: usize, metric: &str, value: f64, scale: f64) -> Value {
     json!({
         "index": index, "metric": metric, "period": "2026년 3분기", "period_kind": "quarter",
         "period_end": "2026-09-30", "basis": "actual", "scope": "consolidated",
@@ -68,7 +68,8 @@ fn malformed_stage(stage: &str) -> (Fixture, GraphJobView, GraphJobView, u32) {
         .unwrap();
     assert_eq!(follower.document.extraction.max_llm_calls, 0);
     let script = script(None);
-    let mut accounted = 0;
+    let accounted = Arc::new(std::sync::atomic::AtomicI32::new(0));
+    let counter = accounted.clone();
     let mut malformed_calls = 0;
     let finished = runtime()
         .block_on(world_extract::drive_job_with_account(
@@ -81,8 +82,11 @@ fn malformed_stage(stage: &str) -> (Fixture, GraphJobView, GraphJobView, u32) {
             &assets(),
             None,
             None,
-            |delta| accounted += delta,
-            |request| {
+            move |_, delta| {
+                counter.fetch_add(delta, std::sync::atomic::Ordering::Relaxed);
+                Ok(())
+            },
+            |request, _| {
                 std::future::ready(if request["response_schema"]["title"] == stage {
                     malformed_calls += 1;
                     InferenceReply {
@@ -95,6 +99,7 @@ fn malformed_stage(stage: &str) -> (Fixture, GraphJobView, GraphJobView, u32) {
             },
         ))
         .unwrap();
+    let accounted = accounted.load(std::sync::atomic::Ordering::Relaxed);
     assert_eq!(malformed_calls, 1);
     assert_eq!(accounted as usize, script.lock().unwrap().calls.len() + 1);
     let follower = fixture.store.graph_job(LOUPIST, &follower.job_id).unwrap();

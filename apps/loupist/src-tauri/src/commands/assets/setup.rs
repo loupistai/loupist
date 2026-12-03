@@ -337,6 +337,7 @@ where
         created_at_ms: at,
         updated_at_ms: at,
         bot_memory: Default::default(),
+        control_receipts: Default::default(),
     };
     let request = ChatSendRequest {
         deep_research: None,
@@ -705,6 +706,12 @@ mod tests {
                 tx,
                 loupist,
                 &saved_read::StagedPriceRead {
+                    exchange: None,
+                    ack_ref: None,
+                    expected: None,
+                    expected_follow: None,
+                    needs_follow: false,
+                    history_dataset: None,
                     asset_id: nvidia.asset_id.clone(),
                     read: serde_json::from_value(json!({
                         "state":"ready",

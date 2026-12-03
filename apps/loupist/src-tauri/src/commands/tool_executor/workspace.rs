@@ -178,6 +178,14 @@ impl AppToolExecutor {
             _ => Vec::new(),
         };
         if !paths.is_empty() {
+            if self.capture.native.roots().is_some_and(|roots| {
+                paths.iter().any(|path| {
+                    native_policy::classify(path, roots).class
+                        != native_policy::PathClass::BundledSkill
+                })
+            }) {
+                self.capture.turn_taint.mark_approval_tainted();
+            }
             let state = self.state.clone();
             let cancel = self.capture.search_cancel.clone();
             let untrusted = tokio::task::spawn_blocking(move || {

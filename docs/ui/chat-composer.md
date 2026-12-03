@@ -1,6 +1,6 @@
 # Chat composer
 
-The composer attaches context and does not send it. It is a 2-row card (16 px radius) as wide as the reading column: an optional top context strip (attachments, guidance, private status, as-of date and Skill modes, separated by a 1 px hairline when present), Row 1 holding the full-width auto-growing message textarea, and Row 2 holding the unified 32 px bottom toolbar in reading and tab order (+, the Deep research launcher or active split pill on Research sessions, the model and thinking-level control, and the Send/Stop tile). The message starts one line high (36 px) and grows with its text, line by line, up to 200 px or 30% of the window height, whichever is less; past that it scrolls and keeps the caret's line in view while the bottom toolbar stays anchored. An empty composer uses its one-line CSS height, including after the first message in a research session with a docked panel. `ChatComposer` measures height only while the textarea holds draft text: the WebKit of supported macOS releases has no `field-sizing: content`, so a CSS-only composer stayed one line high there (`assertComposerGrows` in `e2e/native-forms.mjs` measures it in the WebView). The placeholder addresses the Loupist by name ("Message Lumi", "루미에게 메시지"), and the one-line notice ("AI can be wrong. Not a licensed financial adviser.") sits under the card in 11 px. Text and object references appear at the textarea cursor; named inline reference removal controls and running shortcut help sit in Row 1 above the bottom toolbar so the toolbar stays anchored as help appears. Focus on the composer, including the automatic focus of a new chat, turns its 1px edge to the accent ink. It draws no 2px outline, which would frame the whole composer. Controls keep their own outline. Styles: `src/styles/composer.css` and `src/components/chat/deepResearch.css`. `/asof` is the [date control](../analysis/point-in-time.md#composer-date-control). Width and the browser: [Evidence](evidence-browser.md).
+The composer attaches context and does not send it. It is a 2-row card (16 px radius) as wide as the reading column: an optional top context strip (attachments, unsent instructions, private status, as-of date and Skill modes, separated by a 1 px hairline when present), Row 1 holding the full-width auto-growing message textarea, and Row 2 holding the unified 32 px bottom toolbar in reading and tab order (+, the Deep research launcher or active split pill on Research sessions, the model and thinking-level control, and the Send/Stop tile). The message starts one line high (36 px) and grows with its text, line by line, up to 200 px or 30% of the window height, whichever is less; past that it scrolls and keeps the caret's line in view while the bottom toolbar stays anchored. An empty composer uses its one-line CSS height, including after the first message in a research session with a docked panel. `ChatComposer` measures height only while the textarea holds draft text: the WebKit of supported macOS releases has no `field-sizing: content`, so a CSS-only composer stayed one line high there (`assertComposerGrows` in `e2e/native-forms.mjs` measures it in the WebView). The placeholder addresses the Loupist by name ("Message Lumi", "루미에게 메시지"), and the one-line notice ("AI can be wrong. Not a licensed financial adviser.") sits under the card in 11 px. Text and object references appear at the textarea cursor; named inline reference removal controls sit in Row 1 above the bottom toolbar so the toolbar stays anchored as help appears. Focus on the composer, including the automatic focus of a new chat, turns its 1px edge to the accent ink. It draws no 2px outline, which would frame the whole composer. Controls keep their own outline. Styles: `src/styles/composer.css` and `src/components/chat/deepResearch.css`. `/asof` is the [date control](../analysis/point-in-time.md#composer-date-control). Width and the browser: [Evidence](evidence-browser.md).
 The composer shell keeps the same bottom inset while the side panel docks or overlays
 the chat and while a reply settles. Draft text rewraps to the composer width.
 The Copy answer tooltip sits below its button and follows its position
@@ -47,25 +47,25 @@ boundaries, catching up within a 160 ms window. Reduced motion, corrections,
 and terminal replies display directly. A progress resync preserves the boundary
 between the live draft and text already in the answer. Copy uses the settled answer.
 
-While a reply runs, an empty composer shows only Stop. Typing makes Send next the filled
-primary control: Enter queues the message for after this reply, and Guide this response
-is the smaller control beside it (⌘Enter on a Mac, Ctrl+Enter on Windows). Shift+Enter
-starts a new line. Stop stays next to them. Files, an as-of date, pins, or selected work
-cannot guide the live reply; Send next queues that message with them. Guidance needs no
-model choice, since the running reply keeps its own; a session Bot handed off is guided the
-same way once it is open ([Bot](home-thread.md#home-thread)). Guidance that has
-not been accepted yet reads as waiting on the composer. Once Pi accepts it, that note
-switches to guiding and then clears, and a Guiding row stays in the timeline. A screen
-reader hears the waiting note, then the Guiding row once as the conversation log adds it;
-the accepted note and the composer's status region do not say it again. Rust stores
-accepted guidance as a user message marked `steer`; it stays a user turn for the model
-and reads as a "Guided: …" row between the question and its answer after the run; a
-stopped answer says what it kept. Queued messages sit in a compact list above the
+While a Research Session reply runs, Enter guides it and ⌘Enter or Ctrl+Enter
+queues the next turn. Shift+Enter starts a new line. The toolbar labels these
+actions **Guide now** and **Queue next**. Each action has one control, with keyboard shortcuts available in its accessible description. While the reply is starting, Guide now
+is disabled until the host supplies its run ID. Enter keeps the draft and the
+queue shortcut stays available. While a steer awaits delivery, Guide now stays
+visible and disabled, and a new draft can still queue for the next turn. The
+pending bubble occupies the answer boundary above the footer and keeps that slot
+on delivery. Files, references, an as-of date, pins, and selected work queue for the
+next turn. Guidance uses the running reply's model, including when Bot handed
+the session off. When delivery fails or remains unconfirmed, the composer restores
+the instruction to an empty draft or offers Restore and Dismiss above the
+editor while preserving newer text. If the host later confirms delivery, it
+clears that recovery notice and retracts an untouched restoration. The composer
+announces queued, delivered, and restored guidance once. Queued messages sit in a compact list above the
 composer: a count, one short row each, and Edit, reorder, Remove, and Send now in that
 row's menu. When Send now cannot go, the menu says why under it (the running reply, offline,
 or what to reconnect). A stopped or failed reply holds the queue with a line that says so ("Response
 stopped." / "Response failed."), adds "Queued messages were kept." only while a message
-is queued, and offers Send next now. If another task is saving to this Loupist’s Memory, the queue shows a waiting line. When the host’s activity list clears its last Memory writer for that Loupist, the oldest queued instruction retries automatically. Send next now still retries immediately. Removing or sending a row from its menu moves focus to the row in its
+is queued, and offers Send next now. A request refused because Memory changed before admission stays in this queue with one localized explanation. Sending it again uses the retained text and attachments. If another task is saving to this Loupist’s Memory, the queue shows a waiting line. When the host’s activity list clears its last Memory writer for that Loupist, the oldest queued instruction retries automatically. Send next now still retries immediately. Removing or sending a row from its menu moves focus to the row in its
 place, or to the message when none is left. The list can fold. It keeps queue order and the queued payload. Up to three
 next-step chips after the latest answer come from the conflicts and names it
 found and fill the composer without sending. A chip names only a company World
@@ -120,7 +120,10 @@ image's type from its bytes (PNG, JPEG, GIF, WebP), not from the clipboard's lab
 runs adds to the tray like any file; Send next queues it.
 The message's text selection paints its own glyphs in the text colour on the system selection colour,
 as every other field: the message's glyphs are transparent over the highlight layer, so a transparent
-selection over the pale accent once read as no selection at all.
+selection over the pale accent once read as no selection at all. Plain-text
+paste, including multiple lines, uses the textarea’s current selection and
+works while a reply streams. Chat prose, code, card text and table cells remain
+selectable for the system’s Copy command.
 
 The composer has `@` for existing context and `/` for commands and Skills.
 `@` searches files, knowledge, work and connections, including existing World
@@ -140,7 +143,9 @@ names as read-only text. Waiting requests are absent from the answer and the
 activity sheet. When custom connections are enabled in debug and a read-only
 tool needs approval during an interactive run, Rust records it on `ChatProgress.approvals` and waits up to five
 minutes; the card, under the step that waits (after the steps when the step is unknown; under the header while the steps are folded), offers Allow once, Always and Not now through
-`chat_approval_decide` (Rust checks the Loupist), Always reuses the stored per-tool
+`chat_approval_decide`. Each live approval also appears in **Needs you** with its
+connection, tool and target. Rust checks the owner, request and displayed revision.
+Always reuses the stored per-tool
 approval that Settings › Connections shows and revokes, and Not now records a
 `declined` refusal while the Loupist continues without the tool. The card says the
 custom connection receives the request and that the approved tool can only read
@@ -153,14 +158,16 @@ step explains itself in place ([Native tool permissions](../runtime/permissions.
 a new site after third-party text is refused the same way
 ([Trust](../runtime/untrusted-text.md)).
 
-An [`ask_user`](../agent/turn-tools.md#turn-tools) call waits on a question card the same
-way: Rust records it on `ChatProgress.questions` (at most four per reply), under the step
-that asked, and the card offers one outlined button per option (the recommended one with a primary edge, tagged
-Recommended, with its description under each label; it takes focus, so Enter chooses it, only when the card
-arrives after the reply stopped streaming and nothing editable has focus; while the reply streams, focus stays put), an "Or answer in your own words"
-field up to 500 characters and the waiting clock. Answers go through
-`chat_question_answer {loupist_id, request_id, choice | text}` (exactly one; Rust checks the
-Loupist, the option index and the length). The settled line reads "You answered: …" or,
+An [`ask_user`](../agent/turn-tools.md#turn-tools) call also waits on a question
+card. Rust records the card on `ChatProgress.questions` under the step that
+asked. The card offers one outlined button per option, a Recommended label
+where applicable, an "Or answer in your own words" field up to 500 characters
+and the waiting clock. New requests preserve keyboard focus. **Needs you**
+opens the same review if its chat card has yet to mount. A submitted answer
+disables controls for the same request on every surface until Rust commits
+the decision or returns an error. `chat_question_answer` accepts one choice or
+text answer and checks the owner, request, displayed revision, option index
+and text length. The settled line reads "You answered: …" or,
 when the wait ran out or the run stopped, "No answer · continued with <recommended
 option>". A waiting question counts in the activity sheet's "Waiting for you" row, which reads "Needs your
 answer" when only questions wait, and turns the footer to "Waiting for you"; one still waiting when the run ends is saved as expired.

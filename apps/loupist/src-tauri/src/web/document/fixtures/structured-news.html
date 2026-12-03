@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <title>Announcement index</title>
+  <script type="module" src="/assets/entry.js"></script>
+  <script type="application/ld+json">
+    {
+      "@context": "https://schema.org",
+      "@graph": [
+        {
+          "@type": "ItemList",
+          "itemListElement": [
+            {"@type": "ListItem", "name": "Issuer filing", "url": "filing"},
+            {"@type": "ListItem", "item": {
+              "@type": ["Thing", "NewsArticle"],
+              "headline": "Issuer reports full-year results",
+              "datePublished": "2026-03-12",
+              "url": "/news/results"
+            }}
+          ]
+        },
+        {
+          "@type": "BlogPosting",
+          "headline": "Community announcement",
+          "dateModified": "2026-03-13",
+          "mainEntityOfPage": {"@id": "/news/community"}
+        }
+      ]
+    }
+  </script>
+</head>
+<body><div id="announcements"></div></body>
+</html>

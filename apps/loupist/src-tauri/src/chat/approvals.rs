@@ -6,8 +6,6 @@
 //! through `chat_approval_decide`; "Always" is stored by the connection service
 //! per Loupist, connection and tool, like an approval given in Settings.
 
-use std::collections::HashMap;
-use std::sync::{Arc, Mutex, OnceLock};
 use std::{
     future::Future,
     pin::Pin,
@@ -132,17 +130,6 @@ pub fn target_summary(arguments: &Value) -> Option<String> {
     (!joined.is_empty()).then(|| crate::util::shorten(&joined, MAX_TARGET_CHARS))
 }
 
-struct Pending {
-    token: Arc<()>,
-    loupist_id: String,
-    sender: oneshot::Sender<ApprovalDecision>,
-}
-
-fn registry() -> &'static Mutex<HashMap<String, Pending>> {
-    static REGISTRY: OnceLock<Mutex<HashMap<String, Pending>>> = OnceLock::new();
-    REGISTRY.get_or_init(Default::default)
-}
-
 /// A parked response removes its own registry entry even when its future is cancelled.
 pub struct Response<T> {
     receiver: oneshot::Receiver<T>,
@@ -180,65 +167,35 @@ impl<T> Drop for Response<T> {
     }
 }
 
-/// Parks a call until the user decides, the wait expires or the caller cancels.
-pub fn register(request_id: &str, loupist_id: &str) -> Response<ApprovalDecision> {
-    let (sender, receiver) = oneshot::channel();
-    let token = Arc::new(());
-    registry()
-        .lock()
-        .unwrap_or_else(|error| error.into_inner())
-        .insert(
-            request_id.to_owned(),
-            Pending {
-                token: token.clone(),
-                loupist_id: loupist_id.to_owned(),
-                sender,
-            },
-        );
-    let request_id = request_id.to_owned();
-    Response::new(receiver, move || {
-        let mut entries = registry().lock().unwrap_or_else(|error| error.into_inner());
-        if entries
-            .get(&request_id)
-            .is_some_and(|entry| Arc::ptr_eq(&entry.token, &token))
-        {
-            entries.remove(&request_id);
-        }
-    })
-}
-
-pub fn forget(request_id: &str) {
-    registry()
-        .lock()
-        .unwrap_or_else(|error| error.into_inner())
-        .remove(request_id);
-}
+#[cfg(test)]
+pub(crate) use super::waiting::decide;
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum DecideError {
-    /// The request was decided, expired or never existed.
     NotWaiting,
 }
 
-/// Delivers the user's decision to the waiting call of this Loupist.
-pub fn decide(
-    loupist_id: &str,
+#[cfg(test)]
+pub(crate) fn register(
     request_id: &str,
-    decision: ApprovalDecision,
-) -> Result<(), DecideError> {
-    let mut pending = registry().lock().unwrap_or_else(|error| error.into_inner());
-    // Another Loupist's request id is not this caller's to answer.
-    if pending
-        .get(request_id)
-        .is_none_or(|entry| entry.loupist_id != loupist_id)
-    {
-        return Err(DecideError::NotWaiting);
-    }
-    let entry = pending.remove(request_id).expect("checked above");
-    entry
-        .sender
-        .send(decision)
-        .map_err(|_| DecideError::NotWaiting)
+    owner: &str,
+) -> Response<super::waiting::SubmittedApproval> {
+    super::waiting::approval(
+        super::waiting::Source {
+            owner: owner.into(),
+            ..Default::default()
+        },
+        ChatApproval {
+            request_id: request_id.into(),
+            item_id: None,
+            connection_id: "test".into(),
+            connection_name: "Test".into(),
+            tool_name: "read".into(),
+            target: None,
+            state: ApprovalState::Waiting,
+            requested_at_ms: crate::commands::now_ms(),
+        },
+    )
 }
 
 #[cfg(test)]
@@ -260,7 +217,9 @@ mod tests {
             Err(DecideError::NotWaiting)
         );
         decide("loupist-a", "req-1", ApprovalDecision::Once).unwrap();
-        assert_eq!(receiver.try_recv().unwrap(), ApprovalDecision::Once);
+        let submission = receiver.try_recv().unwrap();
+        assert_eq!(submission.decision, ApprovalDecision::Once);
+        submission.finish(true);
         assert_eq!(
             decide("loupist-a", "req-1", ApprovalDecision::Once),
             Err(DecideError::NotWaiting)
@@ -270,14 +229,20 @@ mod tests {
     #[test]
     fn cancelling_a_wait_removes_only_its_registration() {
         let waiting = register("approval-cancel", "loupist-a");
-        assert!(registry().lock().unwrap().contains_key("approval-cancel"));
+        assert!(super::super::waiting::records("loupist-a")
+            .iter()
+            .any(|r| r.card.id() == "approval-cancel" && r.settled_at.is_none()));
         drop(waiting);
-        assert!(!registry().lock().unwrap().contains_key("approval-cancel"));
+        assert!(!super::super::waiting::records("loupist-a")
+            .iter()
+            .any(|r| r.card.id() == "approval-cancel" && r.settled_at.is_none()));
         let old = register("approval-replaced", "loupist-a");
         let mut current = register("approval-replaced", "loupist-a");
         drop(old);
         decide("loupist-a", "approval-replaced", ApprovalDecision::Once).unwrap();
-        assert_eq!(current.try_recv().unwrap(), ApprovalDecision::Once);
+        let submission = current.try_recv().unwrap();
+        assert_eq!(submission.decision, ApprovalDecision::Once);
+        submission.finish(true);
     }
 
     #[test]

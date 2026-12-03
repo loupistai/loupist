@@ -44,7 +44,7 @@
       "bot": "Bot",
       "research": "Research",
       "handoff": "Research hand-offs",
-      "briefing": "Briefing",
+      "briefing": "Scheduled tasks",
       "scheduled": "Scheduled tasks",
       "learning": "Daily learning",
       "deep_research": "Deep research",
@@ -56,6 +56,11 @@
       "title": "Allowance",
       "background": "Background work",
       "sources": "Sources from Chat",
+      "editLimits": "Edit daily limits",
+      "limitHint": "Enter 0 to turn off automatic work for that allowance.",
+      "limitRefused": "Enter 0 to turn this allowance off, or at least {{minimum}} requests.",
+      "backgroundLimit": "Background work daily limit",
+      "sourcesLimit": "Sources from Chat daily limit",
       "off": "Off",
       "backgroundOk": "Background work: {{used}} of {{limit}} requests today.",
       "backgroundWarning": "Background work has used {{used}} of {{limit}} requests today.",
@@ -771,7 +776,7 @@
       "settings": "Settings",
       "send": "Send",
       "newLine": "New line",
-      "guide": "Queue while replying",
+      "guide": "Queue next while replying",
       "stop": "Stop response (composer focused)",
       "close": "Close panel or sheet",
       "focusComposer": "Focus composer (when nothing is focused)"
@@ -858,7 +863,6 @@
     "kind": {
       "crossedLine": "Line crossings",
       "filings": "Filings and results",
-      "briefing": "Briefing",
       "other": "Other scheduled work",
       "failures": "Failed runs"
     },
@@ -883,6 +887,86 @@
       "result": "{{loupist}}: {{task}}",
       "privateResult": "{{loupist}}: a result is ready",
       "digest": "{{total}} results in {{loupist}}"
+    }
+  },
+  "worldStorage": {
+    "title": "World storage",
+    "loadingHealth": "Loading storage status…",
+    "healthFailed": "Couldn’t read the storage status. Try checking again.",
+    "noWorld": "This Loupist hasn’t saved a World yet.",
+    "check": "Check now",
+    "copy": "Copy storage report",
+    "export": "Export World…",
+    "failedPublications_one": "{{number}} storage write failed",
+    "failedPublications_other": "{{number}} storage writes failed",
+    "failedChecks_one": "{{number}} storage check found a problem",
+    "failedChecks_other": "{{number}} storage checks found a problem",
+    "state": {
+      "checkedAt": "Checked {{date}}. The stored copies match.",
+      "matched": "The stored copies match.",
+      "unchecked": "The current version hasn’t been checked yet.",
+      "rebuilding": "Being rebuilt…",
+      "checking": "Checking World storage…",
+      "held": "Kept in the earlier format. {{reason}}"
+    },
+    "heldReason": {
+      "unreadable": "The saved version couldn’t be read.",
+      "evidence": "Earlier checks found a storage problem.",
+      "round_trip": "The stored copies didn’t match.",
+      "checkpoint": "An earlier version couldn’t be saved.",
+      "digest": "The storage integrity check didn’t pass.",
+      "soak": "More checks are needed.",
+      "unknown": "The storage check hasn’t passed yet."
+    },
+    "versions": "Earlier versions of World",
+    "loadingVersions": "Loading earlier versions…",
+    "versionsFailed": "Couldn’t load earlier versions.",
+    "noVersions": "There are no earlier versions yet.",
+    "retry": "Try again",
+    "checkpointCounts": "Relationships {{claims}} · Names {{nodes}}",
+    "reason": {
+      "first": "First saved version",
+      "periodic": "Automatically saved",
+      "before_restore": "Before the restore",
+      "after_reset": "After a memory reset",
+      "unknown": "Saved version"
+    },
+    "restored": "World restored.",
+    "requeue_one": "Read {{number}} Source again",
+    "requeue_other": "Read {{number}} Sources again",
+    "requeueing": "Queuing Sources…",
+    "feedback": {
+      "copied": "Storage report copied.",
+      "copyFailed": "Couldn’t copy the storage report. Try again.",
+      "exported": "World exported.",
+      "exportFailed": "Couldn’t export World. Try saving to another location.",
+      "requeued": "Sources queued: {{continued}}. Skipped: {{skipped}}.",
+      "requeuePaused": "Resume World processing before reading these Sources again.",
+      "requeueConflict": "World changed before the remaining Sources could be queued.",
+      "requeueFailed": "Couldn’t queue those Sources. Check World processing and try again."
+    },
+    "dialog": {
+      "title": "Restore this version of World?",
+      "description": "Restore the version saved {{date}}. The current version is saved so you can return to it.",
+      "previewing": "Checking what would change…",
+      "restoring": "Restoring World…",
+      "cancel": "Cancel",
+      "restore": "Restore World",
+      "counts": {
+        "claimsRemoved": "Relationships removed",
+        "claimsReturned": "Relationships restored",
+        "nodesRemoved": "Names removed",
+        "nodesReturned": "Names restored",
+        "sources": "Sources read since this version",
+        "lens": "Lens sections marked Contested"
+      },
+      "errors": {
+        "unavailable": "This version is no longer available. Close this preview to see the available versions.",
+        "busy": "World processing is still running. Pause it or wait for it to finish, then try again.",
+        "conflict": "World changed while you were reviewing this version. Close this preview and open it again.",
+        "previewFailed": "Couldn’t preview the changes. Close this dialog and try again.",
+        "restoreFailed": "Couldn’t restore this version. Try again."
+      }
     }
   }
 }

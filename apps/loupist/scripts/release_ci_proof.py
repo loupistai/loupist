@@ -11,7 +11,8 @@ import subprocess
 REPOSITORY = "loupistai/loupist"
 WORKFLOW = ".github/workflows/ci.yml"
 AGGREGATE = "Source and product contracts"
-CERTIFICATE = "Certify full release coverage v1"
+# v1 required all v2 checks plus Linux Rust. Both prove the macOS release.
+CERTIFICATES = {"Certify full release coverage v1", "Certify full release coverage v2"}
 REPO_API = f"/repos/{REPOSITORY}"
 
 
@@ -138,7 +139,7 @@ def full_coverage(run, sha):
         )
     ):
         raise EvidenceError("main CI aggregate job did not prove success")
-    markers = [step for step in steps if step["name"] == CERTIFICATE]
+    markers = [step for step in steps if step["name"] in CERTIFICATES]
     if len(markers) != 1 or (
         markers[0].get("status"),
         markers[0].get("conclusion"),

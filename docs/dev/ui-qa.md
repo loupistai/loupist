@@ -128,6 +128,10 @@ change is never shown by colour alone: `ChangePill` carries a direction glyph th
 a message bubble. A light card carries a hairline and `--gg-shadow-card`; a dark card only the hairline. The face
 tokens (`--gg-color-face`, `-face-ink`, `-face-detail`) are reserved for the Loupist's avatar.
 
+Use a row fill and title weight for selection, a neutral fill for quoted text,
+and a status label with semantic colour for notices. Reserve vertical lines for
+panel and column boundaries, resize handles, carets, charts and connectors.
+
 Shared market primitives live in `src/components/market/` with `src/styles/market.css`: `PriceText` (a price
 through `formatPrice` with tabular figures), `ChangePill`, `Sparkline` (a trend line sized by its attributes, with
 an accessible summary) and `AssetTile` (a monogram from the name in the interface language). They take plain props

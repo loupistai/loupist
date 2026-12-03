@@ -1,6 +1,5 @@
 import type { GrowthEvent, JournalRecord, KnowledgeMap, KnowledgeMapEdge, KnowledgeMapNode } from "../contracts/knowledge";
-import type { InboxItem } from "../contracts/scheduled";
-import { botNewsDue, daysUntil, firstSentence, morningMessage, sinceDayOptions, type MorningInputs } from "./morningMessage";
+import { botNewsDue, daysUntil, morningMessage, sinceDayOptions, type MorningInputs } from "./morningMessage";
 import { formatDate } from "../i18n/format";
 import { mockAssetId } from "../bridge/mock/assets";
 
@@ -23,22 +22,16 @@ const check = (journalId: string, byDate: string, extra: Partial<JournalRecord> 
   originChatId: null, createdAtMs: 0, updatedAtMs: 0, archived: false, inputs: { sources: [], worlds: [] } as unknown as JournalRecord["inputs"], inputDigest: "",
   ...extra,
 });
-const briefing = (extra: Partial<InboxItem> = {}): InboxItem => ({
-  runId: "run-1", taskId: "task", kind: "briefing", title: "Morning briefing", status: "succeeded", summary: "Margins fell. More follows.",
-  startedAtMs: NOW - HOUR, finishedAtMs: NOW - HOUR + 1000, readAtMs: null, threadId: null, messageId: null, skippedTools: [],
-  ...extra,
-} as InboxItem);
-
 const hanul = node("hanul", "Hanul Precision", { watched: true });
 const morrow = node("morrow", "Morrow Components");
 const margin = node("margin", "Operating margin", { entityKind: "Metric" });
 const base: MorningInputs = { language: "en", nowMs: NOW, lastSeenAtMs: LAST_SEEN, map: map([hanul, morrow, margin], [claim("c1", "morrow", "hanul"), claim("c2", "hanul", "margin")]) };
 
 describe("morning message", () => {
-  it("counts every line it shows: the briefing and each check; World's growth is not news in Bot", () => {
+  it("counts the Journal checks as Bot news", () => {
     const message = morningMessage({ ...base, bot: true, events: [event("entity_added", "hanul"), event("claim_added", "c1")],
-      briefing: briefing(), journal: [check("j1", "2026-11-04")] });
-    expect(message.count).toBe(1 + 1);
+      journal: [check("j1", "2026-11-04")] });
+    expect(message.count).toBe(1);
   });
 
   it("asks what changed only about a name the user follows, even when an older host still marks a name held", () => {
@@ -51,7 +44,7 @@ describe("morning message", () => {
   it("asks Bot nothing built from World", () => {
     const message = morningMessage({ ...base, bot: true, events: [event("entity_added", "hanul"), event("claim_added", "c1"), event("claim_disputed", "c2")],
       watchlist: [{ assetId: mockAssetId("Apple"), name: "Apple" }] }, "Tuesday");
-    expect(message.questions.map((question) => question.template)).toEqual(["briefing", "general", "markets"]);
+    expect(message.questions.map((question) => question.template)).toEqual(["assetUpdate", "general", "markets"]);
   });
 
   it("picks three questions in priority order without repeating a template or subject", () => {
@@ -77,7 +70,7 @@ describe("morning message", () => {
     const message = morningMessage({ ...base, lastSeenAtMs: undefined, events: [event("entity_added", "hanul")], focus: "Korean semiconductors",
       watchlist: [{ assetId: mockAssetId("005930"), name: "005930" }] });
     expect(message.questions).toEqual([
-      { template: "briefing", params: { symbol: "005930" }, reason: { key: "watching", params: {} } },
+      { template: "assetUpdate", params: { symbol: "005930" }, reason: { key: "watching", params: {} } },
       { template: "focus", params: { focus: "Korean semiconductors" } },
       { template: "learned", params: {} },
     ]);
@@ -86,17 +79,6 @@ describe("morning message", () => {
   it("leaves a focus written as a sentence out of the questions", () => {
     const message = morningMessage({ ...base, focus: "Find durable compounders with honest management." });
     expect(message.questions.map((question) => question.template)).toEqual(["learned", "general", "markets"]);
-  });
-
-  it("says nothing new when nothing changed and the briefing was already read", () => {
-    const message = morningMessage({ ...base, events: [], briefing: briefing({ finishedAtMs: LAST_SEEN - HOUR, readAtMs: LAST_SEEN }) });
-    expect(message).toMatchObject({ count: 0, briefing: undefined, checks: [] });
-  });
-
-  it("drops a date the briefing summary repeats at its start", () => {
-    expect(firstSentence("October 28: Hanul Precision reported higher costs. More follows.")).toBe("Hanul Precision reported higher costs.");
-    expect(firstSentence("10월 28일: 한울정밀의 비용이 늘었어요. 이어서")).toBe("한울정밀의 비용이 늘었어요.");
-    expect(firstSentence("Q3: revenue grew 11%.")).toBe("Q3: revenue grew 11%.");
   });
 
   it("quotes a check claim without its full stop", () => {
@@ -108,12 +90,6 @@ describe("morning message", () => {
   it("asks general questions so a new Loupist still offers three", () => {
     const message = morningMessage({ language: "en", nowMs: NOW, map: map([]) });
     expect(message.questions.map((question) => question.template)).toEqual(["general", "markets", "risks"]);
-  });
-
-  it("shows the latest succeeded briefing when it is new or unread", () => {
-    expect(morningMessage({ ...base, briefing: briefing() }).briefing?.runId).toBe("run-1");
-    expect(morningMessage({ ...base, briefing: briefing({ finishedAtMs: LAST_SEEN - HOUR, readAtMs: null }) }).briefing?.runId).toBe("run-1");
-    expect(morningMessage({ ...base, briefing: briefing({ status: "failed" }) }).briefing).toBeUndefined();
   });
 
   it("lists up to three pending checks, soonest first", () => {
@@ -133,11 +109,6 @@ describe("morning message helpers", () => {
     expect(daysUntil("not a date", NOW)).toBeNaN();
   });
 
-  it("keeps the first sentence of a run summary", () => {
-    expect(firstSentence("Margins fell. More follows.")).toBe("Margins fell.");
-    expect(firstSentence("이익률이 낮아졌어요. 다음 분기를 봐요.")).toBe("이익률이 낮아졌어요.");
-    expect(firstSentence("No full stop")).toBe("No full stop");
-  });
 });
 
 it("names a visit earlier today by its time, not today's weekday", () => {

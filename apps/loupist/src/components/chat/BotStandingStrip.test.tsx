@@ -17,6 +17,6 @@ it("uses host snapshots to distinguish an empty Bot, quiet checks, and a reporte
   rerender(<BotStandingStrip loupist={loupist} tasks={new Map([[quiet.id, quiet]])} />);
   expect(screen.getByRole("status")).toHaveTextContent("All quiet");
   rerender(<BotStandingStrip loupist={loupist} tasks={new Map([[quiet.id, quiet], [reported.id, reported]])} />);
-  expect(screen.getByRole("status")).toHaveTextContent("2 watches");
+  expect(screen.getByRole("status")).toHaveTextContent(/^2 scheduled tasks$/);
   expect(screen.getByRole("status")).not.toHaveTextContent("All quiet");
 });

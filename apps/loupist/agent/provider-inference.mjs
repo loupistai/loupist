@@ -17,7 +17,7 @@ const JSON_SCHEMA_APIS = new Set(["openai-responses", "openai-codex-responses"])
 const FAILURE_KINDS = new Set([
   "payload_invalid", "retry_refused", "dispatch_marker_failed", "identity_mismatch",
   "incomplete_response", "content_type", "output_size", "invalid_json", "schema_mismatch",
-  "cancelled", "provider_failure",
+  "cancelled", "timed_out", "provider_failure",
 ]);
 const object = (value) => value !== null && typeof value === "object" && !Array.isArray(value);
 const DIAGNOSTIC_STOP_REASONS = new Set(["stop", "length", "toolUse", "error", "aborted"]);
@@ -147,7 +147,8 @@ export async function runProviderInference(ctx, request, { signal, onDispatch = 
   const controls = runControlsFor(model);
   if (!getSupportedThinkingLevels(model).includes(request.thinkingLevel) || Object.keys(request.runOptions).length !== controls.length || controls.some((control) => !control.choices.some((choice) => choice.id === request.runOptions[control.id]))) return reply("not_sent", "The selected model controls are unavailable.");
   if (request.maxOutputTokens > model.maxTokens) return reply("not_sent", "The output budget exceeds the model limit.");
-  const cancellation = signal ? AbortSignal.any([signal, AbortSignal.timeout(request.timeoutMs)]) : AbortSignal.timeout(request.timeoutMs);
+  const deadline = AbortSignal.timeout(request.timeoutMs);
+  const cancellation = signal ? AbortSignal.any([signal, deadline]) : deadline;
   if (cancellation.aborted) return reply("not_sent", "The model inference was cancelled before dispatch.");
   let dispatched = false;
   let phase = "provider";
@@ -225,7 +226,8 @@ export async function runProviderInference(ctx, request, { signal, onDispatch = 
     // only host-owned copy; the provider's error text goes to Rust alone, which
     // classifies it (plan limit, reconnect…) and drops it. Uncertain calls are
     // never retried here. Usage the provider already reported stays on the reply.
-    const kind = failureKind ?? (cancellation.aborted ? "cancelled" : "provider_failure");
+    const timedOut = deadline.aborted && cancellation.reason === deadline.reason;
+    const kind = timedOut ? "timed_out" : failureKind ?? (cancellation.aborted ? "cancelled" : "provider_failure");
     diagnose(kind);
     const failed = failedReply(dispatched, kind, providerMessage);
     return providerError ? { ...failed, provider_error: providerError } : failed;

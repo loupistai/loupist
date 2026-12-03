@@ -1,9 +1,9 @@
+import { attentionTransport } from "../../test/attention";
 import { act, renderHook, screen, within } from "@testing-library/react";
 import { renderWithOpen } from "../../test/open";
 import userEvent from "@testing-library/user-event";
 import i18n from "../../i18n";
 import type { GrowthEvent, JournalRecord, KnowledgeMap } from "../../contracts/knowledge";
-import type { InboxItem } from "../../contracts/scheduled";
 import type { LoupistBridge } from "../../types";
 import { MorningMessage } from "./MorningMessage";
 import { mockAssetId } from "../../bridge/mock/assets";
@@ -22,16 +22,17 @@ const growth = (kind: GrowthEvent["kind"], subjectId: string): GrowthEvent => ({
   eventId: `${kind}-${subjectId}`, loupistId: "loupist", atMs: LAST_SEEN + HOUR, kind, recordId: "world-1", subjectId,
   originChatId: null, originMessageId: null, actor: "loupist", summary: "", beforeSummary: null, afterSummary: null,
 });
-const briefing = { runId: "run-1", taskId: "task", kind: "briefing", title: "Morning briefing", status: "succeeded",
-  summary: "Hanul Precision's qualification costs rose. The margin settled.", startedAtMs: NOW - HOUR, finishedAtMs: NOW - HOUR, readAtMs: null } as InboxItem;
 const journal = [{ journalId: "j1", judgment: "Inventory falls", archived: false,
   check: { claim: "Inventory days below 50", metric: "inventory days", direction: "below", threshold: 50, byDate: "2026-10-29" }, originChatId: null }] as JournalRecord[];
 
 function bridge(overrides: Partial<LoupistBridge> = {}) {
+  const host = attentionTransport([{ kind: "checkDue", loupistId: "loupist", scope: { loupist: "loupist" }, loupistName: "Desk",
+    recordId: "j1", title: "Inventory days below 50", dueDate: "2026-10-29", atMs: LAST_SEEN }]);
   return {
+    ...host.transport,
     knowledgeMap: vi.fn(async () => map),
     knowledgeGrowthEvents: vi.fn(async () => ({ events: [growth("entity_added", "hanul"), growth("entity_added", "morrow"), growth("claim_added", "c1")], nextCursor: null })),
-    inboxList: vi.fn(async () => ({ items: [briefing], nextCursor: null })),
+    inboxList: vi.fn(async () => ({ items: [], nextCursor: null })),
     journalList: vi.fn(async () => journal),
     assetsList: vi.fn(async () => [{ assetId: mockAssetId("NVIDIA"), name: "NVIDIA", reference: null, followedAtMs: 0, createdAtMs: 0 }]),
     ...overrides,
@@ -58,32 +59,41 @@ afterEach(async () => {
 });
 
 describe("Bot's news", () => {
-  it("tells only what the person follows, counts every line it shows, and opens each where it lives", async () => {
+  it("shows Journal checks and opens them without fetching scheduled results", async () => {
     const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
     const { source, open } = renderNews();
     const message = await screen.findByRole("article", { name: "Message from Quality Compounder" });
-    // The briefing and the overdue check; prices are on the tiles and asset pages, not here.
-    expect(within(message).getByText("2 things since Thursday.")).toBeVisible();
-    expect(within(message).getAllByRole("listitem").filter((item) => item.closest(".morning-card"))).toHaveLength(2);
+    expect(within(message).getByText("One thing since Thursday.")).toBeVisible();
+    expect(within(message).getAllByRole("listitem").filter((item) => item.closest(".morning-card"))).toHaveLength(1);
     // The Map shows its own growth: no counts, no names from it, no questions built from it.
+    expect(source.knowledgeMap).not.toHaveBeenCalled();
     expect(source.knowledgeGrowthEvents).not.toHaveBeenCalled();
+    expect(source.inboxList).not.toHaveBeenCalled();
     expect(message).not.toHaveTextContent(/in World|relationship|Morrow Components/);
     // A question about the overdue check says so, as the bullet above it does.
     expect(within(screen.getByRole("region", { name: "You could ask" })).getAllByRole("button").map((button) => button.textContent)).toEqual([
       "Is my check on inventory days still on track?overdue since Oct 29",
-      "Give me a quick briefing on NVIDIAyou follow it",
+      "What changed recently for NVIDIA?you follow it",
       "What should I know this week?",
     ]);
-    expect(within(message).getByText(/^Morning briefing \(Oct 31, .+\): Hanul Precision's qualification costs rose\.$/)).toBeVisible();
     expect(within(message).getByText("Overdue").parentElement).toHaveTextContent("Overdue since Oct 29: Inventory days below 50");
 
-    await user.click(within(message).getByRole("button", { name: "Open" }));
-    expect(open).toHaveBeenLastCalledWith({ kind: "briefing", runId: "run-1" });
     // Review says which check it opens: the line beside it describes it.
     const review = within(message).getByRole("button", { name: "Review this check" });
     expect(review).toHaveAccessibleDescription("Overdue since Oct 29: Inventory days below 50");
     await user.click(review);
     expect(open).toHaveBeenLastCalledWith({ kind: "memory", location: { loupistId: "loupist", surface: "note", objectId: "j1", selection: { kind: "journal", journalId: "j1" } }, title: "Inventory days below 50" });
+  });
+
+  it("removes Review from the visit summary on the exact Journal acknowledgment", async () => {
+    const row = { kind: "checkDue" as const, loupistId: "loupist", scope: { loupist: "loupist" }, loupistName: "Desk",
+      recordId: "j1", title: "Inventory days below 50", dueDate: "2026-10-29", atMs: LAST_SEEN };
+    const host = attentionTransport([row]);
+    renderNews(bridge(host.transport));
+    expect(await screen.findByRole("button", { name: "Review this check" })).toBeVisible();
+    act(() => host.publish({ items: [{ ...row, recordId: "another-note" }] }));
+    expect(screen.queryByRole("button", { name: "Review this check" })).toBeNull();
+    expect(screen.getByText("One thing since Thursday.")).toBeVisible();
   });
 
   it("never appears while the person is using the app", async () => {
@@ -102,25 +112,24 @@ describe("Bot's news", () => {
     // Four hours away is.
     seen(NOW - 4 * HOUR);
     renderNews();
-    expect(await screen.findByText("2 things since 5:00 AM.")).toBeVisible();
+    expect(await screen.findByText("One thing since 5:00 AM.")).toBeVisible();
   });
 
   it("appears on the first open of a new day after an hour away", async () => {
     vi.setSystemTime(new Date(2026, 9, 31, 0, 30).getTime());
     seen(new Date(2026, 9, 30, 23, 0).getTime());
-    renderNews(bridge({ journalList: vi.fn(async () => []) }));
+    renderNews();
     expect(await screen.findByText("One thing since Friday.")).toBeVisible();
   });
 
-  it("says nothing when nothing the person follows has news, and leaves out a section that fails", async () => {
-    const quiet = renderNews(bridge({ inboxList: vi.fn(async () => ({ items: [], nextCursor: null })), journalList: vi.fn(async () => []) }));
+  it("stays hidden when Journal has no due checks or cannot be loaded", async () => {
+    const quiet = renderNews(bridge({ journalList: vi.fn(async () => []) }));
     await act(async () => { vi.advanceTimersByTime(50); });
     expect(screen.queryByRole("article")).toBeNull();
     quiet.unmount();
     renderNews(bridge({ journalList: vi.fn(async () => { throw new Error("offline"); }) }));
-    const message = await screen.findByRole("article", { name: "Message from Quality Compounder" });
-    expect(within(message).getByText("One thing since Thursday.")).toBeVisible();
-    expect(within(message).queryByRole("button", { name: "Review this check" })).not.toBeInTheDocument();
+    await act(async () => { vi.advanceTimersByTime(50); });
+    expect(screen.queryByRole("article")).toBeNull();
   });
 
   describe("during a visit", () => {
@@ -149,19 +158,19 @@ describe("Bot's news", () => {
       seen(NOW - 5 * HOUR);
       openVisit(NOW);
       const { rerender, source } = renderNews();
-      expect(await screen.findByText("2 things since 4:00 AM.")).toBeVisible();
+      expect(await screen.findByText("One thing since 4:00 AM.")).toBeVisible();
       rerender(<MorningMessage bridge={source} loupistId="loupist" loupistName="Quality Compounder" onAsk={vi.fn()} />);
       expect(screen.getAllByRole("article")).toHaveLength(1);
       // Answering the news is a send: what is already on screen stays.
       act(() => markActive("loupist"));
-      expect(screen.getByText("2 things since 4:00 AM.")).toBeVisible();
+      expect(screen.getByText("One thing since 4:00 AM.")).toBeVisible();
     });
 
     it("says nothing when the news finishes loading after the person sent a message", async () => {
       openVisit(NOW);
       let release = () => {};
       const held = new Promise<void>((resolve) => { release = resolve; });
-      renderNews(bridge({ inboxList: vi.fn(async () => { await held; return { items: [briefing], nextCursor: null }; }) }));
+      renderNews(bridge({ journalList: vi.fn(async () => { await held; return journal; }) }));
       await act(async () => { vi.advanceTimersByTime(50); });
       expect(screen.queryByRole("article")).toBeNull();
       act(() => markActive("loupist"));
@@ -172,7 +181,7 @@ describe("Bot's news", () => {
 
   it("speaks Korean, and says one thing when one line is shown", async () => {
     await act(async () => { await i18n.changeLanguage("ko"); });
-    renderNews(bridge({ inboxList: vi.fn(async () => ({ items: [], nextCursor: null })) }));
+    renderNews();
     expect(await screen.findByText("목요일 이후 한 가지입니다.")).toBeVisible();
   });
 });

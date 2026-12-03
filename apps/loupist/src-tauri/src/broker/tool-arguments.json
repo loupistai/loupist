@@ -87,7 +87,8 @@
     "name": "world_search",
     "method": "world.search",
     "args": {
-      "query": "research"
+      "query": "research",
+      "cursor": "fixture-page-two"
     }
   },
   {
@@ -170,6 +171,11 @@
               "markdown": "research",
               "role": "fact",
               "asOf": "2026-04-01"
+            },
+            {
+              "op": "summary",
+              "text": "An updated summary",
+              "expected": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
             }
           ]
         }
@@ -197,7 +203,8 @@
     "name": "lens_search",
     "method": "lens.search",
     "args": {
-      "query": "research"
+      "query": "research",
+      "cursor": "fixture-page-two"
     }
   },
   {
@@ -564,6 +571,31 @@
     }
   },
   {
+    "name": "attention_list",
+    "method": "attention.list",
+    "args": {}
+  },
+  {
+    "name": "attention_resolve",
+    "method": "attention.resolve",
+    "args": {
+      "item_id": "task-1",
+      "kind": "trigger_update",
+      "expected_revision": 2,
+      "version": 3,
+      "sha256": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+    }
+  },
+  {
+    "name": "attention_dismiss",
+    "method": "attention.dismiss",
+    "args": {
+      "item_id": "task-1",
+      "kind": "trigger_update",
+      "expected_revision": 2
+    }
+  },
+  {
     "name": "schedule_list",
     "method": "schedule.list",
     "args": {}
@@ -662,23 +694,18 @@
     }
   },
   {
-    "name": "schedule_briefing",
-    "method": "schedule.briefing",
-    "args": {
-      "schedule": {
-        "kind": "once",
-        "at": "research"
-      },
-      "enabled": true
-    }
-  },
-  {
     "name": "schedule_update",
     "method": "schedule.update",
     "args": {
       "task_id": "task-1",
       "expected_revision": 1,
-      "title": "New title"
+      "title": "New title",
+      "subjects": [{ "world": "world-1" }, { "lens": "lens-1" }],
+      "depth": "light",
+      "scope": { "connections": "all_enabled", "web": false },
+      "keeps": { "sources": true, "lens": false, "asset_reads": false },
+      "report": "when_new",
+      "delivery": { "to": "bot" }
     }
   },
   {

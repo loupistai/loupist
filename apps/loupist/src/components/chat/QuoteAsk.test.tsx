@@ -11,11 +11,11 @@ function selectText(node: Node, start: number, end: number) {
   selection.addRange(range);
 }
 
-it("offers to ask about a phrase selected in an answer and hands over its message and text", async () => {
+it.each(["data-message-id", "data-answer-id"])("quotes a phrase by its canonical answer ID from %s", async (idAttribute) => {
   vi.useFakeTimers();
   const onQuote = vi.fn();
   render(<>
-    <article className="message assistant" data-message-id="answer-1"><div className="message-content"><p>Inventory is 54 days, so demand has not reached cash.</p></div></article>
+    <article className="message assistant" {...{ [idAttribute]: "answer-1" }}><div className="message-content"><p>Inventory is 54 days, so demand has not reached cash.</p></div></article>
     <article className="message user" data-message-id="question-1"><div className="message-content"><p>Why did the margin fall so much?</p></div></article>
     <QuoteAsk onQuote={onQuote} />
   </>);

@@ -11,5 +11,5 @@
     "keeps": { "sources": true, "lens": true, "asset_reads": true }
   },
   "report": "when_new",
-  "delivery": { "to": "briefing" }
+  "delivery": { "to": "bot" }
 }

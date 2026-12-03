@@ -14,8 +14,8 @@ use serde_json::{json, Value};
 pub use ladder::Verdict;
 
 use super::{
-    model::{mint_id, validate_loupist_id, ClaimStatus, WorldSnapshotBody},
-    JournalRecord, KnowledgeError, KnowledgeResult,
+    model::{mint_id, validate_loupist_id, ClaimStatus, GraphClaim, GraphNode},
+    world_store, JournalRecord, KnowledgeError, KnowledgeResult,
 };
 use crate::{
     commands::assets::wire::{AssetRow, ThinAssetPageView},
@@ -96,6 +96,10 @@ CREATE TABLE knowledge_asset_price_points (
     PRIMARY KEY (loupist_id, asset_id, fact_date)
 ) STRICT;
 "#;
+
+/// Knowledge 17 preserves the official close independently of other observations for a day.
+pub(crate) const CLOSE_DDL: &str =
+    "ALTER TABLE knowledge_asset_price_points ADD COLUMN close_value REAL;";
 
 /// Legacy ID for fixtures that predate the registry.
 #[cfg(test)]
@@ -539,8 +543,12 @@ fn effective_verdict(page: &PageRecord, reasons: &[JournalRecord]) -> Option<Ver
 }
 
 /// A requested change to the read, already checked against this turn's evidence.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct ThesisUpdate {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ack_ref: Option<String>,
+    #[serde(default)]
+    pub expected_revision: Option<i64>,
     pub asset_id: String,
     pub to: Option<Verdict>,
     pub reason: Option<String>,
@@ -549,7 +557,28 @@ pub struct ThesisUpdate {
     pub line: Option<(String, f64)>,
     pub evidence: Vec<AssetEvidence>,
     /// The latest evidence date; becomes the move's fact date.
+    #[serde(with = "fact_date_text")]
     pub fact_date: NaiveDate,
+}
+
+/// A thesis update's fact date as `YYYY-MM-DD`, for a stored pending save.
+mod fact_date_text {
+    use chrono::NaiveDate;
+    use serde::{Deserialize, Deserializer, Serializer};
+
+    pub(super) fn serialize<S: Serializer>(
+        date: &NaiveDate,
+        serializer: S,
+    ) -> Result<S::Ok, S::Error> {
+        serializer.serialize_str(&date.format("%Y-%m-%d").to_string())
+    }
+
+    pub(super) fn deserialize<'de, D: Deserializer<'de>>(
+        deserializer: D,
+    ) -> Result<NaiveDate, D::Error> {
+        let text = String::deserialize(deserializer)?;
+        NaiveDate::parse_from_str(&text, "%Y-%m-%d").map_err(serde::de::Error::custom)
+    }
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -1074,37 +1103,30 @@ pub struct MapCounts {
     pub customers: usize,
 }
 
-/// The World snapshot for this Loupist, if any.
+/// The current World nodes used to match an asset page, if any.
 pub(crate) fn world(
     tx: &Transaction<'_>,
     loupist_id: &str,
-) -> KnowledgeResult<Option<WorldSnapshotBody>> {
-    let json: Option<String> = tx
-        .query_row(
-            "SELECT snapshot.snapshot_json FROM knowledge_records record JOIN knowledge_record_heads head ON head.record_id=record.record_id JOIN knowledge_world_snapshots snapshot ON snapshot.revision_id=head.revision_id WHERE record.owner_loupist_id=?1 AND record.kind='world' LIMIT 1",
-            [loupist_id],
-            |row| row.get(0),
-        )
-        .optional()?;
-    json.map(|json| serde_json::from_str(&json).map_err(KnowledgeError::from))
+) -> KnowledgeResult<Option<Vec<GraphNode>>> {
+    super::lens::world_head(tx, loupist_id)?
+        .map(|(world, revision)| super::lens::world_nodes(tx, &world, &revision))
         .transpose()
 }
 
 pub(crate) fn match_entity(
-    body: &WorldSnapshotBody,
+    nodes: &[GraphNode],
     asset: &AssetRow,
     page: &PageRecord,
 ) -> Option<String> {
     if let Some(id) = page
         .entity_id
         .as_ref()
-        .filter(|id| body.nodes.iter().any(|node| &node.id == *id))
+        .filter(|id| nodes.iter().any(|node| &node.id == *id))
     {
         return Some(id.clone());
     }
     let item = MapContextItem::from(asset);
-    match super::identity::resolve_followed_excluding(&item, &body.nodes, &page.rejected_entity_ids)
-    {
+    match super::identity::resolve_followed_excluding(&item, nodes, &page.rejected_entity_ids) {
         super::IdentityMatch::Exact(id) => Some(id),
         _ => None,
     }
@@ -1114,10 +1136,10 @@ fn is_source_role(role: &str) -> bool {
     matches!(role, "source" | "subject")
 }
 
-fn map_counts(body: &WorldSnapshotBody, entity: &str) -> MapCounts {
+fn map_counts(claims: &[GraphClaim], entity: &str) -> MapCounts {
     let mut suppliers = BTreeSet::new();
     let mut customers = BTreeSet::new();
-    for claim in body.claims.iter().filter(|claim| {
+    for claim in claims.iter().filter(|claim| {
         claim.status != ClaimStatus::Withdrawn && claim.relation.eq_ignore_ascii_case("SUPPLIES")
     }) {
         let (Some(first), Some(second)) = (claim.endpoints.first(), claim.endpoints.get(1)) else {
@@ -1170,18 +1192,11 @@ pub(crate) fn since_read(
         return Ok(None);
     };
     let controls = super::memory_controls::load(tx, loupist_id)?;
-    let body = world(tx, loupist_id)?;
-    let claims: BTreeSet<&str> = body
-        .iter()
-        .flat_map(|body| &body.claims)
-        .filter(|claim| {
-            claim
-                .endpoints
-                .iter()
-                .any(|endpoint| endpoint.node_id == entity)
-        })
-        .map(|claim| claim.id.as_str())
-        .collect();
+    let nearby = super::lens::world_head(tx, loupist_id)?
+        .map(|(world, _)| world_store::claims_of_node(tx, &world, &entity))
+        .transpose()?
+        .unwrap_or_default();
+    let claims: BTreeSet<&str> = nearby.iter().map(|claim| claim.id.as_str()).collect();
     let mut anchors = tx.prepare(
         "SELECT a.record_id FROM knowledge_lens_anchors a
          JOIN knowledge_lens_metadata m ON m.record_id = a.record_id
@@ -1385,17 +1400,23 @@ fn page_view_at(
     let asset_id = asset.asset_id.as_str();
     let page = get_page(tx, loupist_id, asset_id)?.ok_or(KnowledgeError::NotFound)?;
     let (entity_id, map) = if as_of.is_none() {
-        let body = world(tx, loupist_id)?;
-        let entity_id = body
-            .as_ref()
-            .and_then(|body| match_entity(body, &asset, &page));
+        let head = super::lens::world_head(tx, loupist_id)?;
+        let entity_id = match &head {
+            Some((world, revision)) => {
+                let nodes = super::lens::world_nodes(tx, world, revision)?;
+                match_entity(&nodes, &asset, &page)
+            }
+            None => None,
+        };
         if record_match {
             set_entity(tx, loupist_id, asset_id, entity_id.as_deref())?;
         }
-        let map = body
-            .as_ref()
-            .zip(entity_id.as_deref())
-            .map(|(body, id)| map_counts(body, id));
+        let map = match (&head, entity_id.as_deref()) {
+            (Some((world, _)), Some(id)) => {
+                Some(map_counts(&world_store::claims_of_node(tx, world, id)?, id))
+            }
+            _ => None,
+        };
         (entity_id, map)
     } else {
         (None, None)

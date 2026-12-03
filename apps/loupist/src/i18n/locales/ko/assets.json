@@ -2,7 +2,6 @@
   "_status": "translated",
   "page": {
     "label": "{{name}} 자산 페이지",
-    "checkNow": "지금 확인",
     "checking": "{{name}} 확인 중…",
     "follow": "관심 자산에 추가",
     "watching": "관심 자산",
@@ -11,9 +10,9 @@
     "options": "이 항목 더 보기"
   },
   "thesis": {
-    "title": "내 투자 논리",
+    "title": "{{loupist}}의 판단 및 메모",
     "read": "{{loupist}}의 판단",
-    "hint": "지켜보는 이유와 생각을 바꿀 조건입니다."
+    "hint": "함께 추적하는 관찰 포인트와 판단을 바꿀 조건입니다."
   },
   "verdict": {
     "holding": "아직 유효",
@@ -28,14 +27,14 @@
     "chipLabelPlain": "{{verdict}}, 4단계 중 {{step}}단계"
   },
   "reasons": {
-    "title": "지켜보는 이유",
-    "add": "이유 추가",
-    "meta": "{{date}} 작성 · “{{chat}}”에서",
-    "written": "{{date}} 작성",
-    "label": "지켜보는 이유"
+    "title": "관찰 포인트",
+    "add": "포인트 추가",
+    "meta": "{{date}} 기록 · “{{chat}}”에서",
+    "written": "{{date}} 기록",
+    "label": "관찰 포인트"
   },
   "lines": {
-    "title": "생각을 바꿀 조건",
+    "title": "판단을 바꿀 조건",
     "add": "조건 추가",
     "notChecked": "아직 확인 전",
     "notCrossed": "넘지 않음 · 최근 {{value}} ({{date}})",
@@ -43,18 +42,12 @@
     "crossedReason": "정한 조건을 넘었습니다: {{claim}} ({{value}}, {{date}})",
     "empty": "아직 추가한 조건이 없습니다."
   },
-  "noThesis": {
-    "body": "{{name}}을(를) 왜 지켜보는지 아직 적지 않았습니다. 이유 몇 가지와 생각을 바꿀 조건 하나면 충분합니다.",
-    "inChat": "대화로 정리하기",
-    "prompt": "{{name}}을(를) 왜 지켜보는지, 무엇이 생각을 바꿀지 정리하도록 도와줘. {{market}}의 {{symbol}} 종목이야.",
-    "promptNoTicker": "{{name}}을(를) 왜 지켜보는지, 무엇이 생각을 바꿀지 정리하도록 도와줘."
-  },
   "row": {
     "move": "{{from}} → {{to}} · {{reason}}"
   },
   "history": {
-    "title": "투자 논리 기록",
-    "wrote": "투자 논리를 작성함"
+    "title": "판단 변경 기록",
+    "wrote": "첫 관찰 포인트 기록됨"
   },
   "error": {
     "archive": "이 기록을 보관하지 못했습니다. 다시 시도하십시오.",
@@ -66,7 +59,7 @@
     "follow": "{{name}}을(를) 관심 자산에 추가하지 못했습니다. 다시 시도하십시오.",
     "unlink": "이 페이지를 월드와 분리하지 못했습니다. 다시 시도하십시오."
   },
-  "offline": "오프라인 상태입니다. 저장된 가격을 표시하며, 지금 확인은 다시 온라인이 되면 사용할 수 있습니다.",
+  "offline": "오프라인 상태입니다. 저장된 가격을 표시합니다.",
   "offlineTooltip": "오프라인 상태",
   "assetPage": {
     "converted": {
@@ -85,11 +78,24 @@
       "send": "봇 입력창에 넣기",
       "note": "질문은 봇의 입력창에 들어갑니다. 직접 보내기 전에는 전송되지 않습니다.",
       "suggestions": "질문 예시",
-      "checkThesis": "내 투자 논리 점검",
-      "writeThesis": "투자 논리 정리",
+      "checkRead": "최근 판단 다시 점검",
+      "learnDrivers": "핵심 동인·리스크 학습",
+      "learnDriversPrompt": "{{subject}}의 핵심 사업 동인, 최근 실적·이슈, 주요 리스크를 조사해 정리하고 근거 자료를 월드에 저장해 줘.",
       "recent": "최근 변화 요약"
     },
+    "learning": {
+      "buildingTitle": "{{loupist}}이(가) 자료를 읽고 학습 중입니다",
+      "buildingBody": "월드가 저장된 자료를 정리하고 있습니다. {{name}} 관련 핵심 수치와 변화가 추출되면 여기에 표시됩니다.",
+      "openWorld": "월드 열기",
+      "emptyTitle": "아직 {{name}}에 대해 학습한 내용이 없습니다",
+      "emptyBody": "{{loupist}}에게 {{name}} 리서치나 정기 학습을 맡기면 핵심 수치, 실적 변화, 최신 이슈를 스스로 정리해 이 페이지에 채워 둡니다.",
+      "askResearch": "{{loupist}}에게 리서치 맡기기",
+      "researchPrompt": "{{subject}}에 대해 리서치해 줘. 핵심 재무 수치, 최근 실적·이슈를 정리하고 주요 출처를 월드에 연결해 줘.",
+      "startLearning": "정기 학습 시작"
+    },
     "chart": {
+      "connection": "가격 이력을 불러오려면 데이터 연결을 켜십시오.",
+      "retry": "가격 기록 다시 불러오기",
       "label": "가격 차트",
       "range": "기간",
       "rangeShort": {
@@ -111,7 +117,8 @@
       "keys": "화살표 키로 가격을 하나씩 읽습니다.",
       "failed": "가격 차트를 불러오지 못했습니다.",
       "loading": "가격 이력을 불러오는 중…",
-      "empty": "저장된 가격 이력이 없습니다. 지금 확인을 누르면 불러옵니다.",
+      "empty": "아직 저장된 가격 이력이 없습니다.",
+      "single": "지금까지 저장된 가격은 1개입니다. 가격 이력이 쌓이면 추이 차트가 표시됩니다.",
       "short": "지금까지 저장된 가격은 {{number}}개입니다.",
       "periodChange": "{{range}} 변동"
     },
@@ -131,6 +138,7 @@
     "ambiguous": "관심 자산 중 티커가 {{ticker}}인 자산이 둘 이상입니다. 관심 자산에서 원하는 자산을 여십시오."
   },
   "price": {
+    "changeUnavailable": "이전 종가 없음",
     "kind": {
       "open": "시가",
       "high": "고가",
@@ -145,7 +153,7 @@
     "currencyUnknown": "통화 알 수 없음",
     "currency": "통화",
     "currencyFromListing": "{{currency}}, {{exchange}} 상장 기준입니다. 가격 결과에는 통화가 없습니다.",
-    "none": "아직 가격이 없습니다. 지금 확인 또는 가격 찾기를 누르면 {{loupist}}이(가) 가격을 읽을 방법을 찾습니다. 방법을 찾지 못하면 봇에서 이유를 알려 드립니다.",
+    "none": "아직 가격이 없습니다. 가격 찾기를 누르면 {{loupist}}이(가) 가격을 읽을 방법을 찾습니다. 방법을 찾지 못하면 봇에서 이유를 알려 드립니다.",
     "failed": "지난번에 {{loupist}}이(가) 가격을 읽지 못했습니다.",
     "failedKept": "{{connection}}에서 최근 가격을 읽지 못했습니다. 마지막으로 읽은 가격입니다.",
     "needsConnection": "가격을 읽으려면 {{connection}}이(가) 필요하지만 이 Loupist에서 꺼져 있습니다.",

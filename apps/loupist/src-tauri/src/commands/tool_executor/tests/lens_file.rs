@@ -94,7 +94,8 @@ async fn commit_turn_in(
             &filings,
             &saved.retained,
         )
-        .unwrap(),
+        .unwrap()
+        .0,
     );
     tx.commit().unwrap();
     changes
@@ -1042,7 +1043,13 @@ async fn a_page_archived_or_removed_before_the_reply_commits_is_logged_refused_a
             .unwrap();
         executor.capture.commit_delivery(&delivery).await;
     }
-    let revise = |record_id: &str| json!({"page": {"recordId": record_id}, "ops": [{"op": "summary", "text": "Checked again.", "said": true}]});
+    let revise = |record_id: &str| {
+        let digest = knowledge(&state)
+            .read(|w| w.read_page("loupist-a", record_id))
+            .unwrap()
+            .revision_digest;
+        json!({"page": {"recordId": record_id}, "ops": [{"op": "summary", "text": "Checked again.", "said": true,"expected": digest}]})
+    };
     executor
         .stage_lens_file(
             &policy,
@@ -1203,17 +1210,18 @@ async fn a_create_landing_on_a_page_the_turn_did_not_read_only_adds_sections() {
     }
     assert!(capture.staged_filings.lock().await.is_empty());
     // After an exact read the same create revises the page.
-    executor
+    let read = executor
         .lens_read(&policy, json!({"recordId": idea}), "read")
         .await
         .unwrap();
     executor.capture.commit_delivery("read").await;
+    let delivered: Value = serde_json::from_str(read["text"].as_str().unwrap()).unwrap();
     executor
         .stage_lens_file(
             &policy,
             call(
                 json!({"page": {"create": {"kind": "idea", "title": "hanbit PRICING power"}},
-                "ops": [{"op": "summary", "text": "Refuted by the 2026 contract."}]}),
+                "ops": [{"op": "summary", "text": "Refuted by the 2026 contract.", "expected":delivered["revisionDigest"]}]}),
             ),
             "read-then-file",
         )
@@ -1449,7 +1457,7 @@ async fn retiring_or_resummarizing_a_method_needs_the_users_words() {
             "said",
         ),
         (
-            json!({"op": "summary", "text": "Applies to every payer."}),
+            json!({"op": "summary", "text": "Applies to every payer.", "expected":delivered["revisionDigest"]}),
             "said",
         ),
     ] {
@@ -1468,7 +1476,7 @@ async fn retiring_or_resummarizing_a_method_needs_the_users_words() {
     executor
         .stage_lens_file(
             &policy(true, true),
-            change(json!({"op": "summary", "text": "The user's narrower scope.", "said": true})),
+            change(json!({"op": "summary", "text": "The user's narrower scope.", "said": true, "expected":delivered["revisionDigest"]})),
             "asked",
         )
         .await
@@ -1768,4 +1776,116 @@ async fn an_unattended_run_leaves_a_section_the_user_edited_and_a_turn_may_repla
         )
         .await
         .expect("an interactive turn may replace the user's section");
+}
+
+#[tokio::test]
+async fn writes_revalidate_delivered_basis_for_summary_and_idea_status() {
+    use crate::knowledge::lens_page::{
+        Basis, IdeaStatus, LensOp, PageDelta, PageKind, PageTarget, SectionKey,
+    };
+    let temporary = tempfile::tempdir().unwrap();
+    let state = seeded_state(&temporary);
+    let store = knowledge(&state);
+    let origin = crate::knowledge::test_support::turn_origin("chat-a", "original");
+    let page = store
+        .transact(|write| {
+            write.file(
+                "loupist-a",
+                &origin,
+                vec![PageDelta {
+                    target: PageTarget::Create {
+                        kind: PageKind::Idea,
+                        title: "Capacity outlook".into(),
+                        anchors: vec![],
+                    },
+                    ops: vec![
+                        LensOp::Summary {
+                            text: "Initial outlook.".into(),
+                        },
+                        LensOp::Put {
+                            key: SectionKey::new("claim").unwrap(),
+                            heading: "Capacity".into(),
+                            markdown: "Check capacity.".into(),
+                            basis: Basis {
+                                refs: vec![BasisRef::UserSaid {
+                                    message_id: "user-1".into(),
+                                }],
+                                uncertainty: None,
+                            },
+                            expected: None,
+                        },
+                    ],
+                }],
+                100,
+            )
+        })
+        .unwrap()
+        .remove(0);
+    let capture = turn_capture();
+    let executor = executor_for(&state, capture.clone());
+    let policy = policy(true, true);
+    let read = executor
+        .lens_read(&policy, json!({"recordId":page.record_id}), "read")
+        .await
+        .unwrap();
+    capture.commit_delivery("read").await;
+    let delivered: Value = serde_json::from_str(read["text"].as_str().unwrap()).unwrap();
+    let request = |digest: Value| {
+        json!({"pages":[{"page":{"recordId":page.record_id},"ops":[
+        {"op":"summary","text":"Staged outlook.","expected":digest},
+        {"op":"idea_status","status":"supported","why":"Evidence arrived.","expected":digest}
+    ]}],"rationale":"Update the outlook."})
+    };
+    assert!(executor
+        .stage_lens_file(&policy, request(json!("f".repeat(64))), "wrong")
+        .await
+        .is_err());
+    executor
+        .stage_lens_file(
+            &policy,
+            request(delivered["revisionDigest"].clone()),
+            "write",
+        )
+        .await
+        .unwrap();
+    capture.commit_delivery("write").await;
+    store
+        .transact(|write| {
+            write.file(
+                "loupist-a",
+                &origin,
+                vec![PageDelta {
+                    target: PageTarget::Existing {
+                        record_id: page.record_id.clone(),
+                    },
+                    ops: vec![
+                        LensOp::Summary {
+                            text: "Competing outlook.".into(),
+                        },
+                        LensOp::IdeaStatus {
+                            status: IdeaStatus::Weakened,
+                            why: "Competing evidence.".into(),
+                        },
+                    ],
+                }],
+                200,
+            )
+        })
+        .unwrap();
+    let changes = commit_turn(&state, &capture, "stale").await;
+    assert_eq!(
+        changes[0]
+            .outcomes
+            .iter()
+            .map(|op| op.outcome.as_str())
+            .collect::<Vec<_>>(),
+        ["skipped_stale", "skipped_stale"]
+    );
+    let current = store
+        .read(|read| read.read_page("loupist-a", &page.record_id))
+        .unwrap();
+    assert_eq!(current.body.summary(), "Competing outlook.");
+    assert!(
+        matches!(current.body.to_body(),crate::knowledge::lens_page::LensBody::Idea(_,idea) if idea.status==IdeaStatus::Weakened)
+    );
 }

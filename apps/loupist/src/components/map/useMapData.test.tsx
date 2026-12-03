@@ -41,8 +41,8 @@ it("retries busy reads twice and asks the host again after a terminal failure", 
   await waitFor(() => expect(result.current.error).toBe(true));
   expect(query).toHaveBeenCalledTimes(3);
   query.mockImplementation(async request => ({ ...await read(request), revisionId: "latest" }));
-  act(() => result.current.retry());
-  await waitFor(() => expect(result.current.graph?.revisionId).toBe("latest"));
+  await act(() => result.current.retry());
+  expect(result.current.graph?.revisionId).toBe("latest");
   expect(result.current.error).toBe(false);
   expect(query).toHaveBeenLastCalledWith(expect.objectContaining({ centerClaimId: "claim-id" }));
 });

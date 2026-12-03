@@ -164,6 +164,8 @@ async fn forget_names_the_lens_principle_with_the_same_folded_text_and_deletes_n
         None,
         None,
         crate::knowledge::PrincipleInput {
+            kind: None,
+            title: None,
             statement: "  short   ANSWERS ".into(),
             why: None,
             example: None,

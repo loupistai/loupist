@@ -3,7 +3,8 @@
  * rules (`providers/catalog.rs`) the mock bridge applies to them.
  */
 import type * as Contract from "../../types";
-import { defaultRunOptions, defaultThinkingLevel } from "../../lib/modelSelection";
+import { defaultRunOptions, defaultThinkingLevel, visibleCatalogModels } from "../../lib/modelSelection";
+import chatDefaults from "../../../chat-model-defaults.json";
 
 /** Oct 31 2026, 09:00 UTC: a fixed "connected since" date keeps previews stable. */
 export const MOCK_CONNECTED_AT_MS = Date.UTC(2026, 9, 31, 9, 0);
@@ -232,6 +233,30 @@ export function listProviderModels(catalog: Contract.ModelCatalog, provider: str
   ];
 }
 
+function mockAutoModel(catalog: Contract.ModelCatalog) {
+  const eligible = visibleCatalogModels(catalog).filter(model =>
+    model.credential_source !== "missing" && model.thinking_levels.length > 0
+    && !/(?:^|[^a-z0-9])astra(?:$|[^a-z0-9])/i.test(`${model.model} ${model.name}`));
+  const accounts = [...catalog.providers, ...catalog.custom_providers]
+    .filter(account => account.credential_source !== "missing");
+  const reconnecting = new Set(accounts.filter(account => account.status?.state === "needs_reconnect").map(account => account.id));
+  accounts.sort((a, b) => Number(reconnecting.has(a.id)) - Number(reconnecting.has(b.id))
+    || (a.status?.connected_at_ms ?? Number.MAX_SAFE_INTEGER) - (b.status?.connected_at_ms ?? Number.MAX_SAFE_INTEGER));
+  // providers/auto.rs tries reviewed models, then research-capable models, for
+  // each account. Plain models are a last resort after trying every account.
+  for (const account of accounts) {
+    const models = eligible.filter(model => model.provider === account.id);
+    const policy = chatDefaults.providers.find(group => group.provider === account.id);
+    for (const entry of policy?.models ?? []) {
+      const reviewed = models.find(model => model.model === entry.id);
+      if (reviewed) return reviewed;
+    }
+    const research = models.find(model => model.reasoning && model.context_window >= 20_000);
+    if (research) return research;
+  }
+  return eligible.find(model => !reconnecting.has(model.provider)) ?? eligible[0];
+}
+
 /** The model a run is locked to, as `chat_send` resolves it; an empty profile uses the host default. */
 export function executionModelLock(
   catalog: Contract.ModelCatalog,
@@ -241,8 +266,7 @@ export function executionModelLock(
 ): Contract.ExecutionModelLock {
   // An empty profile uses the resolved Chat default and its default controls.
   if (!model_profile_id) {
-    const hidden = new Set(catalog.hidden_model_profile_ids);
-    const auto = catalog.models.find((item) => !hidden.has(item.id) && item.credential_source !== "missing");
+    const auto = mockAutoModel(catalog);
     if (!auto) throw new Error("Connect an AI account in Settings.");
     // Configured reasoning and run options apply when the picked model supports them.
     const thinking = auto.thinking_levels.includes(thinking_level) ? thinking_level : auto.thinking_levels.includes("medium") ? "medium" : auto.thinking_levels[0] ?? "off";
@@ -291,7 +315,7 @@ export function mockModelSelection(catalog: Contract.ModelCatalog, request?: Pic
     : !requested ? provider?.credential_source === "missing" ? "account_disconnected" as const : "catalog_unavailable" as const
     : hidden.includes(requested.id) ? "model_hidden" as const : requested.credential_source === "missing" ? "account_disconnected" as const : null;
   const explicit = requested && !storedUnavailable ? requested : undefined;
-  const model = explicit ?? catalog.models.find(model => !hidden.includes(model.id) && model.credential_source !== "missing");
+  const model = explicit ?? mockAutoModel(catalog);
   const connected = [...catalog.providers, ...catalog.custom_providers].some(option => option.credential_source !== "missing");
   if (!model) return { model: null, is_default: true, unavailable_reason: connected ? "no_eligible_model" : "no_connected_account", thinking_levels: [], thinking_level: null, run_options: {}, run_controls: [], stored_unavailable: null, stored_model: null };
   const controls = explicit || !id || id === "auto" ? request : undefined;

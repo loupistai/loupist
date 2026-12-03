@@ -77,7 +77,7 @@ const PI_PROJECT_SETTINGS_MAX_BYTES: u64 = 4 * 1024;
 /// Versioned identity of the app-owned Pi cache environment. Bump this when a
 /// change makes an existing derived Pi JSONL unsafe to resume (for example,
 /// its CWD, transport, or extension/session contract changes).
-pub(crate) const PI_SESSION_CACHE_POLICY_VERSION: &str = "scoped-settings-native-tools/v1";
+pub(crate) const PI_SESSION_CACHE_POLICY_VERSION: &str = "scoped-settings-native-tools/v2";
 
 #[derive(Debug, Error)]
 pub enum PiError {
@@ -1495,22 +1495,37 @@ impl PiProcess {
         host_context_file: Option<BootstrapFile>,
         broker_token: Option<BrokerTokenHandoff>,
     ) -> Result<Self, PiError> {
-        #[cfg(not(unix))]
-        let _ = lease_dir;
         let _verified_runtime = {
             let executable = executable.to_path_buf();
             let runtime_dir = runtime_dir.to_path_buf();
             verify_runtime_on_blocking_pool(move || verify_pi_runtime(&executable, &runtime_dir))
                 .await?
         };
-        let mut command = pi_command(
+        let command = pi_command(
             executable,
             arguments,
             working_dir,
             environment,
             broker_token.as_ref(),
         );
+        Self::spawn_rpc(
+            command,
+            executable,
+            lease_dir,
+            host_context_file,
+            broker_token,
+        )
+    }
 
+    fn spawn_rpc(
+        mut command: Command,
+        executable: &Path,
+        lease_dir: &Path,
+        host_context_file: Option<BootstrapFile>,
+        broker_token: Option<BrokerTokenHandoff>,
+    ) -> Result<Self, PiError> {
+        #[cfg(not(unix))]
+        let _ = (executable, lease_dir);
         #[cfg(unix)]
         let (mut child, owned) = OwnedProcessGroup::spawn(&mut command)?;
         #[cfg(not(unix))]
@@ -1579,8 +1594,28 @@ impl PiProcess {
         })
     }
 
+    #[cfg(all(test, unix))]
+    pub(crate) fn spawn_support_fixture(
+        config: PiSupportLaunchConfig,
+        script: &str,
+    ) -> Result<Self, PiError> {
+        let executable = Path::new("/bin/bash");
+        let command = pi_command(
+            executable,
+            vec!["-c".into(), script.into()],
+            &config.private_working_dir,
+            config.environment(),
+            None,
+        );
+        Self::spawn_rpc(command, executable, &config.lease_dir, None, None)
+    }
+
     pub fn subscribe(&self) -> broadcast::Receiver<PiEvent> {
         self.events.subscribe()
+    }
+
+    pub(crate) fn rpc_closed(&self) -> bool {
+        self.reader.is_finished()
     }
 
     pub fn try_exit_code(&mut self) -> Option<i32> {
@@ -1613,11 +1648,16 @@ impl PiProcess {
         self.send(prompt_request(message, images)?).await
     }
 
-    /// Queue an instruction for the active Pi turn. Unlike `prompt`, Pi accepts
-    /// this command while it is streaming and applies it at its next steering
-    /// boundary.
-    pub async fn steer(&self, message: &str) -> Result<u64, PiError> {
-        self.send(text_request("steer", message)?).await
+    /// Write an instruction for Pi's next steering boundary. Return the RPC
+    /// ID even if an I/O error leaves the write indeterminate, so a later
+    /// delivery can still be attributed to this input.
+    pub async fn steer(&self, message: &str) -> Option<u64> {
+        let request = text_request("steer", message).ok()?;
+        let id = self.next_id.fetch_add(1, Ordering::Relaxed);
+        match self.send_with_id(request, id).await {
+            Ok(()) | Err(PiError::Io(_) | PiError::WriteTimeout) => Some(id),
+            Err(_) => None,
+        }
     }
 
     pub async fn get_state(&self) -> Result<u64, PiError> {
@@ -1662,8 +1702,13 @@ impl PiProcess {
         write_rpc_bytes(&self.stdin, &encoded, RPC_WRITE_TIMEOUT).await
     }
 
-    async fn send(&self, mut request: Value) -> Result<u64, PiError> {
+    async fn send(&self, request: Value) -> Result<u64, PiError> {
         let id = self.next_id.fetch_add(1, Ordering::Relaxed);
+        self.send_with_id(request, id).await?;
+        Ok(id)
+    }
+
+    async fn send_with_id(&self, mut request: Value, id: u64) -> Result<(), PiError> {
         request
             .as_object_mut()
             .ok_or(PiError::InvalidLaunchValue)?
@@ -1673,8 +1718,7 @@ impl PiProcess {
             return Err(PiError::FrameTooLarge);
         }
         encoded.push(b'\n');
-        write_rpc_bytes(&self.stdin, &encoded, RPC_WRITE_TIMEOUT).await?;
-        Ok(id)
+        write_rpc_bytes(&self.stdin, &encoded, RPC_WRITE_TIMEOUT).await
     }
 
     async fn stop_owned_process(&mut self) -> Result<(), PiError> {
@@ -1741,9 +1785,9 @@ impl PiProcess {
         self.finish_shutdown().await
     }
 
-    /// Stops a process only after its session-level `agent_settled` boundary.
-    /// Sending a late abort here can append a second terminal mutation after
-    /// the host has read the cursor that it is about to seal in SQLite.
+    /// Stops a process without an abort. Chat callers use this after
+    /// `agent_settled` to avoid a second terminal mutation. Support commands
+    /// can use it directly because they start no agent turn.
     pub async fn shutdown_settled(self) -> Result<(), PiError> {
         self.finish_shutdown().await
     }

@@ -64,20 +64,19 @@ pub(in crate::commands) fn figures_at(
     node_id: &str,
     cutoff: Option<as_of::Cutoff>,
 ) -> crate::knowledge::KnowledgeResult<EntityFigures> {
-    let revision = write.get_revision(loupist_id, revision_id)?;
-    let mut body = serde_json::from_value(revision.payload)?;
+    let tx = write.transaction();
+    let (record, _) =
+        crate::knowledge::world_store::known::world_revision(tx, loupist_id, revision_id)?;
+    let pin =
+        crate::knowledge::world_store::WorldPin::revision(tx, loupist_id, &record, revision_id)?;
+    let mut body = pin.document(tx, loupist_id)?.0;
     if let Some(cutoff) = cutoff {
         as_of::project_snapshot(write, loupist_id, revision_id, cutoff, &mut body)?;
     }
     let spans = world_figures::cited_spans(&body, node_id);
     let mut sources = std::collections::BTreeMap::new();
     for chunk in spans.chunks(256) {
-        sources.extend(write.world_source_targets(
-            loupist_id,
-            &revision.record_id,
-            revision_id,
-            chunk,
-        )?);
+        sources.extend(write.world_source_targets(loupist_id, &record, revision_id, chunk)?);
     }
     Ok(world_figures::entity_figures(
         &body,
@@ -85,19 +84,4 @@ pub(in crate::commands) fn figures_at(
         &sources,
         cutoff.map(as_of::Cutoff::day),
     ))
-}
-
-/// `world_read` with `figures`: the figures of the World revision the read
-/// delivered.
-pub(in crate::commands) fn read_figures(
-    state: &AppState,
-    loupist_id: &str,
-    revision_id: &str,
-    node_id: &str,
-    cutoff: Option<as_of::Cutoff>,
-) -> Result<EntityFigures, CommandError> {
-    with_loupist_knowledge(state, loupist_id, |tx, blobs| {
-        let write = crate::knowledge::KnowledgeWrite::bind(tx, blobs);
-        figures_at(&write, loupist_id, revision_id, node_id, cutoff)
-    })
 }

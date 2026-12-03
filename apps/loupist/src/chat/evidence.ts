@@ -98,6 +98,10 @@ export const isUserProvided = (evidence: ChatEvidenceRef) => evidence.kind === "
 
 /** A URL fallback is a locator, not a document title. Keep its filename readable. */
 export function evidenceTitle(evidence: ChatEvidenceRef): string {
+  const host = evidence.url && parseCredentialFreeHttpUrl(evidence.url)?.hostname;
+  if (host === "unblock.federalregister.gov" || (["federalregister.gov", "www.federalregister.gov"].includes(host || "") && /^Federal Register :: Request Access$/iu.test(evidence.title.trim()))) {
+    return t("evidence.federalRegisterAccess");
+  }
   // A capture has no title of its own until it is saved; it is the text the user pasted.
   if (evidence.kind === "user_provided" && evidence.title === evidence.tool_name.replaceAll("_", " ")) return t("evidence.pastedText");
   const memoryTitles: Record<string, string> = { world_read: t("workspaceEvidence.kind.world"), world_search: t("evidence.worldSearch"), lens_read: t("workspaceEvidence.kind.lens"), lens_search: t("evidence.lensSearch") };

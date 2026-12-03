@@ -6,7 +6,7 @@ use serde_json::{json, Value};
 use std::os::unix::fs::OpenOptionsExt;
 use std::{
     collections::{BTreeMap, BTreeSet},
-    fs::OpenOptions,
+    fs::{File, OpenOptions},
     io::{Read, Write},
     path::{Path, PathBuf},
     sync::{Arc, Mutex, OnceLock},
@@ -16,17 +16,15 @@ use std::{
 use crate::{
     app::{AppArtifacts, AppState, CommandError},
     pi::provider_failure::ProviderFailure,
-    pi::support::{self as pi_support, SupportFailure},
-    pi::PiSupportLaunchConfig,
-    providers::catalog::{
-        provider_credential_from_environment, provider_credential_kind, provider_options,
-        ConfiguredModel,
-    },
-    providers::connection::create_search_support_files,
+    pi::{support::SupportFailure, PiProcess},
+    providers::catalog::{provider_credential_kind, provider_options, ConfiguredModel},
     providers::status::BackgroundHold,
     runs::maintenance::{ActivityLease, MaintenanceBlocker, MaintenanceCoordinator},
     store::SqliteStore,
 };
+
+mod pool;
+pub(crate) use pool::InferencePool;
 
 const PROTOCOL: &str = "loupist-provider/1";
 const MAX_REQUEST_BYTES: usize = 512 * 1024;
@@ -159,6 +157,7 @@ pub enum InferenceFailureKind {
     InvalidJson,
     SchemaMismatch,
     Cancelled,
+    TimedOut,
     ProviderFailure,
 }
 
@@ -187,6 +186,7 @@ impl InferenceFailureKind {
             Self::InvalidJson => "invalid_json",
             Self::SchemaMismatch => "schema_mismatch",
             Self::Cancelled => "cancelled",
+            Self::TimedOut => "timed_out",
             Self::ProviderFailure => "provider_failure",
         }
     }
@@ -308,7 +308,11 @@ impl ProviderInferenceService {
             label: "Background model inference".into(),
         })
     }
-    fn model(&self, provider: &str, model: &str) -> Result<ConfiguredModel, CommandError> {
+    pub(crate) fn model(
+        &self,
+        provider: &str,
+        model: &str,
+    ) -> Result<ConfiguredModel, CommandError> {
         self.store
             .get_model_catalog()
             .map_err(|_| CommandError::internal("Model catalog is unavailable"))?
@@ -470,23 +474,6 @@ impl ProviderInferenceService {
                 )
             }
         };
-        let Some(pi) = &self.artifacts.pi else {
-            return ProviderInferenceReply::not_sent("The model runtime is unavailable.");
-        };
-        let files = match create_search_support_files(&self.artifacts.app_data_dir) {
-            Ok(files) => files,
-            Err(_) => {
-                return ProviderInferenceReply::not_sent(
-                    "The isolated request could not be prepared.",
-                )
-            }
-        };
-        let Some(path) = &files.request else {
-            return ProviderInferenceReply::not_sent("The isolated request could not be prepared.");
-        };
-        if write_request(path, &request).is_err() {
-            return ProviderInferenceReply::not_sent("The isolated request could not be prepared.");
-        }
         let probe = match ProbePermit::begin(
             &self.store,
             &self.agent_data_dir,
@@ -502,34 +489,32 @@ impl ProviderInferenceService {
         };
         // Recheck under the gate. Only a dispatch (confirmed or uncertain)
         // consumes a due probe; local setup and spawn failures leave it due.
-        let launch = PiSupportLaunchConfig {
-            executable: pi.executable.clone(),
-            runtime_dir: pi.runtime_dir.clone(),
-            extension: pi.provider_extension.clone(),
-            agent_data_dir: self.agent_data_dir.clone(),
-            private_working_dir: files.directory.clone(),
-            lease_dir: self.artifacts.process_lease_dir.clone(),
-            result_file: files.result.clone(),
-            request_file: files.request.clone(),
-            provider_credential: provider_credential_from_environment(&request.provider),
-            mutation_api_key: None,
-        };
         // The bundled support command consumes this flag; it is never part of
         // the inference request, model context or provider payload.
         #[cfg(feature = "eval-harness")]
         let command = "/loupist-provider-inference eval-diagnostics";
         #[cfg(not(feature = "eval-harness"))]
         let command = "/loupist-provider-inference";
-        let outcome = pi_support::run(
-            launch,
-            command,
-            Duration::from_millis(request.timeout_ms.saturating_add(15_000)),
-            std::future::pending::<()>(),
-            |_| Ok::<_, ()>(()),
-            || pi_support::result_ready(&files.result, Some("inference")),
-            None,
-        )
-        .await;
+        let (outcome, reply_file) = match self
+            .artifacts
+            .inference_pool
+            .run(
+                &self.artifacts,
+                &self.agent_data_dir,
+                &request,
+                command,
+                Duration::from_millis(request.timeout_ms.saturating_add(15_000)),
+                PiProcess::spawn_support,
+            )
+            .await
+        {
+            Ok(reply) => reply,
+            Err(_) => {
+                return ProviderInferenceReply::not_sent(
+                    "The isolated request could not be prepared.",
+                )
+            }
+        };
         if let Some(probe) = &probe {
             probe.record_support_failure(
                 &self.store,
@@ -566,27 +551,33 @@ impl ProviderInferenceService {
                     "The model call was cancelled before dispatch.",
                 )
             }
+            Err(SupportFailure::Timeout) => {
+                let mut reply = ProviderInferenceReply::uncertain();
+                if matches!(&reply_file, Ok((reply, _, _)) if reply.body["status"] == "in_flight") {
+                    reply.failure_kind = Some(InferenceFailureKind::TimedOut);
+                }
+                return reply;
+            }
             Err(_) => return ProviderInferenceReply::uncertain(),
             Ok(()) if outcome.shutdown.is_err() => return ProviderInferenceReply::uncertain(),
             Ok(()) => {}
         }
-        let reply = read_reply(&files.result);
         #[cfg(feature = "eval-harness")]
         {
             self.record_diagnostic(
                 observation,
                 "reply_read",
-                json!(if reply.is_ok() {
+                json!(if reply_file.is_ok() {
                     "validated"
                 } else {
                     "invalid_or_unreadable"
                 }),
             );
-            if let Ok((_, Some(diagnostic), _)) = &reply {
+            if let Ok((_, Some(diagnostic), _)) = &reply_file {
                 self.record_diagnostic(observation, "helper", diagnostic.clone());
             }
         }
-        let (mut reply, provider_failure) = match reply {
+        let (mut reply, provider_failure) = match reply_file {
             Ok((reply, _, failure)) => (reply, failure),
             Err(()) => (ProviderInferenceReply::uncertain(), None),
         };
@@ -698,6 +689,7 @@ fn inference_diagnostic(diagnostic: &Value) -> Option<Value> {
                     | "invalid_json"
                     | "schema_mismatch"
                     | "cancelled"
+                    | "timed_out"
                     | "provider_failure"
             )
         })
@@ -773,18 +765,23 @@ fn write_request(path: &Path, request: &ProviderInferenceRequest) -> Result<(), 
     if bytes.len() > MAX_REQUEST_BYTES {
         return Err(());
     }
+    let mut file = open_private_file_for_write(path)?;
+    file.write_all(&bytes).map_err(|_| ())?;
+    file.sync_all().map_err(|_| ())
+}
+
+fn open_private_file_for_write(path: &Path) -> Result<File, ()> {
     crate::fs::artifact_trust::ensure_private_regular_file(path).map_err(|_| ())?;
     let mut options = OpenOptions::new();
     options.write(true);
     #[cfg(unix)]
-    options.custom_flags(libc::O_CLOEXEC | libc::O_NOFOLLOW);
-    let mut file = options.open(path).map_err(|_| ())?;
+    options.custom_flags(libc::O_CLOEXEC | libc::O_NOFOLLOW | libc::O_NONBLOCK);
+    let file = options.open(path).map_err(|_| ())?;
     if !file.metadata().map_err(|_| ())?.is_file() {
         return Err(());
     }
     file.set_len(0).map_err(|_| ())?;
-    file.write_all(&bytes).map_err(|_| ())?;
-    file.sync_all().map_err(|_| ())
+    Ok(file)
 }
 
 #[derive(Deserialize)]

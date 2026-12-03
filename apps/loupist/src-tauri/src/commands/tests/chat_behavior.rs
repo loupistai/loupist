@@ -354,119 +354,67 @@ async fn chat_immediate_abort_is_admitted_before_preflight_and_never_starts_pi()
 }
 
 #[tokio::test]
-async fn only_pi_accepted_steers_become_canonical_chat_history() {
-    use crate::{
-        chat::control::{chat_control_channel, ChatControlError},
-        commands::chat_runtime::settle_chat_control_response,
-        store::SqliteStore,
-    };
+async fn chat_steer_accepts_research_guidance_and_refuses_the_running_bot() {
+    use crate::chat::{control::chat_control_channel, home::home_thread_id};
+    use crate::commands::chat_runtime::{chat_steer, deliver_fixture_chat_control};
 
     let temporary = tempfile::tempdir().unwrap();
-    let store = SqliteStore::open_in_memory().unwrap();
+    let app = mock_app(AppState::for_test(temporary.path().join("app")));
+    let state = app.state::<AppState>();
     let profile = profile("loupist-steer", &temporary.path().join("workspace"), 1);
-    seed_profile(&store, &profile);
-    let chat = chat("chat-steer", &profile.id, 1);
-    store.create_chat(&chat).unwrap();
-
-    let (control, mut controls) = chat_control_channel();
-    let rejected = tokio::spawn(async move { control.submit("REJECTED-STEER".into()).await });
-    let request = controls.recv().await.unwrap();
-    settle_chat_control_response(&store, &profile.id, &chat.id, request, false).unwrap();
-    assert!(matches!(
-        rejected.await.unwrap(),
-        Err(ChatControlError::Rejected(_))
-    ));
-    assert!(store
-        .get_chat(&chat.id)
-        .unwrap()
-        .unwrap()
-        .messages
-        .is_empty());
-
-    let (control, mut controls) = chat_control_channel();
-    let accepted = tokio::spawn(async move { control.submit("ACCEPTED-STEER".into()).await });
-    let request = controls.recv().await.unwrap();
-    settle_chat_control_response(&store, &profile.id, &chat.id, request, true).unwrap();
-    let receipt = accepted.await.unwrap().unwrap();
-    let stored = store.get_chat(&chat.id).unwrap().unwrap();
-    assert_eq!(stored.messages.len(), 1);
-    assert_eq!(stored.messages[0].id, receipt.message_id);
-    assert_eq!(stored.messages[0].content, "ACCEPTED-STEER");
-    // A persisted steer is marked in the record, so the transcript shows it as
-    // a "Guided" row after the run; it stays a user turn for the model (B80).
-    assert_eq!(stored.messages[0].role, ChatRole::User);
-    assert!(stored.messages[0].steer);
-    let dto = crate::commands::types::chat_dto(&stored).unwrap();
-    assert_eq!(
-        serde_json::to_value(&dto.messages[0]).unwrap()["steer"],
-        serde_json::json!(true)
-    );
-    // Only a user message can be a steer.
-    let mut answer = stored.messages[0].clone();
-    answer.role = ChatRole::Assistant;
-    assert!(answer.validate().is_err());
-}
-
-#[tokio::test]
-async fn terminal_control_barrier_persists_out_of_order_acknowledgements_in_submission_order() {
-    use crate::{
-        chat::control::chat_control_channel,
-        commands::chat_runtime::settle_chat_controls_before_completion, pi::PiEvent,
-        store::SqliteStore,
-    };
-
-    let temporary = tempfile::tempdir().unwrap();
-    let store = SqliteStore::open_in_memory().unwrap();
-    let profile = profile("loupist-barrier", &temporary.path().join("workspace"), 1);
-    seed_profile(&store, &profile);
-    let chat = chat("chat-terminal-barrier", &profile.id, 1);
-    store.create_chat(&chat).unwrap();
-
-    let (control, mut controls) = chat_control_channel();
-    let first = tokio::spawn({
-        let control = control.clone();
-        async move { control.submit("FIRST-STEER".into()).await }
-    });
-    let first_request = controls.recv().await.unwrap();
-    let second = tokio::spawn(async move { control.submit("SECOND-STEER".into()).await });
-    let second_request = controls.recv().await.unwrap();
-    let mut pending = std::collections::HashMap::from([
-        (10_u64, (0_u64, first_request)),
-        (20_u64, (1_u64, second_request)),
-    ]);
-    let mut settled = std::collections::BTreeMap::new();
-    let mut next = 0_u64;
-    let (events, mut event_receiver) = tokio::sync::broadcast::channel(4);
-    for id in [20, 10] {
-        events
-            .send(PiEvent::Rpc {
-                payload: serde_json::json!({ "type": "response", "id": id, "success": true }),
-            })
+    seed_profile(&state.store, &profile);
+    let home = home_thread_id(&profile.id);
+    for thread_id in ["research-session", home.as_str()] {
+        let thread = chat(thread_id, &profile.id, 1);
+        state.store.create_chat(&thread).unwrap();
+        let (handle, mut controls) = chat_control_channel();
+        let run = state
+            .register_chat_run(
+                "active".into(),
+                profile.id.clone(),
+                thread.id.clone(),
+                handle,
+            )
             .unwrap();
+        let request = ChatControlRequestDto {
+            loupist_id: profile.id.clone(),
+            thread_id: thread.id.clone(),
+            client_id: "client-instruction".into(),
+            expected_run_id: "active".into(),
+            prompt: "Use last quarter".into(),
+        };
+        let command = chat_steer(request, app.state());
+        tokio::pin!(command);
+        let result = tokio::select! {
+            result = &mut command => result,
+            control = controls.recv() => {
+                assert_ne!(thread_id, home, "chat_steer forwarded guidance to the running Bot");
+                deliver_fixture_chat_control(&state.store, &profile.id, thread_id, control.unwrap()).unwrap();
+                command.await
+            }
+        };
+        let stored = state.store.get_chat(thread_id).unwrap().unwrap();
+        if thread_id == home {
+            let error = result.unwrap_err();
+            assert_eq!(error.code, "invalid_request");
+            let message = error.message.to_lowercase();
+            assert!(
+                ["send", "follow-up", "queue", "research session"]
+                    .iter()
+                    .any(|hint| message.contains(hint)),
+                "{message}"
+            );
+            assert_eq!(stored, thread);
+            assert!(controls.try_recv().is_none());
+            assert!(!*run.cancel.borrow());
+        } else {
+            let receipt = result.unwrap();
+            assert_eq!(stored.messages.len(), 1);
+            assert_eq!(stored.messages[0].id, receipt.message_id);
+            assert_eq!(stored.messages[0].content, "Use last quarter");
+            assert!(stored.messages[0].steer);
+        }
     }
-
-    settle_chat_controls_before_completion(
-        &mut event_receiver,
-        &mut pending,
-        &mut settled,
-        &mut next,
-        &store,
-        &profile.id,
-        &chat.id,
-    )
-    .await
-    .unwrap();
-
-    assert!(pending.is_empty() && settled.is_empty());
-    assert!(first.await.unwrap().is_ok());
-    assert!(second.await.unwrap().is_ok());
-    let stored = store.get_chat(&chat.id).unwrap().unwrap();
-    let contents = stored
-        .messages
-        .iter()
-        .map(|message| message.content.as_str())
-        .collect::<Vec<_>>();
-    assert_eq!(contents, ["FIRST-STEER", "SECOND-STEER"]);
 }
 
 #[test]
@@ -532,7 +480,7 @@ fn completed_chat_performance_survives_reload_and_matches_live_completion() {
                 Some(performance.clone()),
                 Vec::new(),
                 None,
-                None,
+                Vec::new(),
             )?);
             Ok(())
         })
@@ -555,6 +503,7 @@ fn completed_chat_performance_survives_reload_and_matches_live_completion() {
         &execution_model,
         &harness,
         performance.clone(),
+        &Default::default(),
     );
     let live_performance = events
         .lock()
@@ -715,7 +664,7 @@ pub(in crate::commands) fn install_chat_rpc_fixture(
 }
 
 #[cfg(all(target_os = "macos", target_arch = "aarch64", debug_assertions))]
-pub(super) async fn drain(state: &AppState) {
+pub(in crate::commands) async fn drain(state: &AppState) {
     tokio::time::timeout(std::time::Duration::from_secs(15), async {
         while state.run_coordinator.active_count() != 0 {
             tokio::time::sleep(std::time::Duration::from_millis(10)).await;
@@ -863,30 +812,8 @@ async fn exhausted_busy_retries_record_the_failed_reply_event_and_run() {
 }
 
 #[cfg(all(target_os = "macos", target_arch = "aarch64", debug_assertions))]
-#[tokio::test]
-async fn a_gone_model_is_retried_once_on_auto_within_the_same_turn() {
-    use crate::commands::chat_runtime::{send_chat, ChatEventSink};
+pub(super) fn install_model_gone_catalog(state: &AppState) {
     use crate::providers::catalog::ConfiguredModel;
-
-    let temporary = tempfile::tempdir().unwrap();
-    let workspace = temporary.path().join("workspace");
-    initialized_workspace(&workspace, "model-gone");
-    let mut state = AppState::for_test(temporary.path().join("app"));
-    install_chat_rpc_fixture(
-        &mut state,
-        temporary.path(),
-        include_str!("fixtures/model_gone_pi.py"),
-    );
-    fs::write(
-        state.artifacts.app_data_dir.join("config.toml"),
-        "[appearance]\nlanguage = 'ko'\ndisplay_currency = 'KRW'\n",
-    )
-    .unwrap();
-    fs::write(
-        temporary.path().join("retry-appearance.toml"),
-        "[appearance]\nlanguage = 'en'\ndisplay_currency = 'JPY'\n",
-    )
-    .unwrap();
     let auth = state.pi_agent_data_dir().unwrap().join("auth.json");
     crate::fs::artifact_trust::ensure_private_regular_file(&auth).unwrap();
     fs::write(
@@ -916,6 +843,33 @@ async fn a_gone_model_is_retried_once_on_auto_within_the_same_turn() {
             ],
         )
         .unwrap();
+}
+
+#[cfg(all(target_os = "macos", target_arch = "aarch64", debug_assertions))]
+#[tokio::test]
+async fn a_gone_model_is_retried_once_on_auto_within_the_same_turn() {
+    use crate::commands::chat_runtime::{send_chat, ChatEventSink};
+
+    let temporary = tempfile::tempdir().unwrap();
+    let workspace = temporary.path().join("workspace");
+    initialized_workspace(&workspace, "model-gone");
+    let mut state = AppState::for_test(temporary.path().join("app"));
+    install_chat_rpc_fixture(
+        &mut state,
+        temporary.path(),
+        include_str!("fixtures/model_gone_pi.py"),
+    );
+    fs::write(
+        state.artifacts.app_data_dir.join("config.toml"),
+        "[appearance]\nlanguage = 'ko'\ndisplay_currency = 'KRW'\n",
+    )
+    .unwrap();
+    fs::write(
+        temporary.path().join("retry-appearance.toml"),
+        "[appearance]\nlanguage = 'en'\ndisplay_currency = 'JPY'\n",
+    )
+    .unwrap();
+    install_model_gone_catalog(&state);
     let profile = profile("loupist-model-gone", &workspace, 1);
     seed_profile(state.store.as_ref(), &profile);
     let mut chat = chat("chat-model-gone", &profile.id, 1);

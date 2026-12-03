@@ -213,13 +213,14 @@ fn the_index_follows_the_sealed_world_and_rebuilds_for_a_new_model() {
     nodes.sort();
     assert_eq!(nodes, ["nod_b", "nod_c"]);
     let (claims, entities) =
-        index::hybrid_hits(&tx, "l", "w", "tankers Ulsan armor", &at(0.0), &vectors, 25);
+        index::hybrid_hits(&tx, "l", "w", "tankers Ulsan armor", &at(0.0), &vectors, 25).unwrap();
     assert_eq!(claims, ["clm_1"]);
     assert_eq!(entities, ["nod_b"]);
     // Another Loupist's rows never match.
     let foreign = index::load_vectors(&tx, "other", "w").unwrap();
     assert!(foreign.nodes.is_empty() && foreign.claims.is_empty());
-    let (claims, nodes) = index::hybrid_hits(&tx, "other", "w", "armor", &at(1.0), &foreign, 25);
+    let (claims, nodes) =
+        index::hybrid_hits(&tx, "other", "w", "armor", &at(1.0), &foreign, 25).unwrap();
     assert!(claims.is_empty() && nodes.is_empty());
     // A different model invalidates every stored vector.
     let texts = index::missing_texts(&tx, "l", "w", &second, "m2").unwrap();
@@ -264,4 +265,83 @@ fn discarded_world_text_cache_rebuilds_from_the_sealed_world() {
         )
         .unwrap();
     assert_eq!(indexed, "Acme");
+}
+
+#[test]
+fn rebuilding_a_missing_fts_component_rechecks_every_affected_world_stamp() {
+    let mut db = rusqlite::Connection::open_in_memory().unwrap();
+    let tx = db.transaction().unwrap();
+    let world = body(
+        &[("a", "Alpha", ""), ("b", "Beta", "")],
+        &[("c", "a", "b", "Alpha supplies Beta")],
+    );
+    let sync = |owner| {
+        let texts = index::missing_texts(&tx, owner, "w", &world, "m").unwrap();
+        index::sync(&tx, owner, "w", "r", &world, "m", &vectors_for(&texts)).unwrap();
+    };
+    sync("one");
+    sync("two");
+    tx.execute_batch("DROP TABLE world_index_claim_text")
+        .unwrap();
+    assert!(index::stamp(&tx, "one", "w").unwrap().is_none());
+    sync("one");
+    assert!(index::stamp(&tx, "two", "w").unwrap().is_none());
+    assert_eq!(
+        index::load_vectors(&tx, "two", "w").unwrap().claims.len(),
+        1
+    );
+    sync("two");
+    for owner in ["one", "two"] {
+        let hits:i64 = tx.query_row(
+            "SELECT count(*) FROM world_index_claim_text WHERE world_index_claim_text MATCH 'Beta' AND loupist_id=?1",
+            [owner], |r|r.get(0)).unwrap();
+        assert_eq!(hits, 1);
+    }
+}
+
+#[test]
+fn another_owners_documents_do_not_change_the_world_search_ranking() {
+    let mut db = rusqlite::Connection::open_in_memory().unwrap();
+    let tx = db.transaction().unwrap();
+    index::ensure(&tx).unwrap();
+    for (id, fact) in [("a", "amber"), ("b", "bronze"), ("c", "bronze")] {
+        tx.execute(
+            "INSERT INTO world_index_claim_text VALUES ('own','w',?1,'',?2)",
+            [id, fact],
+        )
+        .unwrap();
+        tx.execute(
+            "INSERT INTO world_index_node_text VALUES ('own','w',?1,'',?2,'')",
+            [id, fact],
+        )
+        .unwrap();
+    }
+    let hits = || {
+        index::hybrid_hits(
+            &tx,
+            "own",
+            "w",
+            "amber bronze",
+            &[],
+            &index::Vectors::default(),
+            10,
+        )
+        .unwrap()
+    };
+    let own = hits();
+    assert_eq!(own.0, ["a", "b", "c"]);
+    assert_eq!(own.0, own.1);
+    for id in ["d", "e", "f", "g", "h"] {
+        tx.execute(
+            "INSERT INTO world_index_claim_text VALUES ('other','x',?1,'','amber')",
+            [id],
+        )
+        .unwrap();
+        tx.execute(
+            "INSERT INTO world_index_node_text VALUES ('other','x',?1,'','amber','')",
+            [id],
+        )
+        .unwrap();
+    }
+    assert_eq!(own, hits());
 }

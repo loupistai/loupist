@@ -1,12 +1,14 @@
+import { PendingSaveContext } from "../../chat/pendingSaves";
 import { formatNumber } from "@/i18n/format";
 import i18n, { useTranslation } from "@/i18n";
 import { localizedValue } from "@/i18n/localized";
-import { useId, type ReactNode } from "react";
+import { useContext, useId, useSyncExternalStore, type ReactNode } from "react";
+import { SaveItemOutcomes } from "./SaveItemOutcomes";
 import { FigureWarnings } from "./FigureWarnings";
-import type { ChatMessage, MapKind, MemorySaveSkipReason, MemoryUpdateResult, SetupChange } from "../../types";
+import type { ChatMessage, ChatSaveRequest, MapKind, MemorySaveSkipReason, MemoryUpdateResult, SetupChange } from "../../types";
 import type { ChatReceiptData, SavedReceiptGroup, ThesisMove } from "../../chat/receipt";
 import { verdictLabel } from "../assets/assetText";
-import { CircleCheckIcon, TriangleAlertIcon } from "lucide-react";
+import { ChevronRightIcon, CircleCheckIcon, TriangleAlertIcon } from "lucide-react";
 import { useChatSurface } from "./turnMotion";
 
 const t = i18n.getFixedT(null, "chat");
@@ -57,6 +59,7 @@ type Props = {
   /** Opens the asset page at its thesis history. */
   onOpenThesis?: (move: ThesisMove) => void;
   message?: ChatMessage;
+  saveRequest?: ChatSaveRequest;
 };
 
 type Segment = { key: string; node: ReactNode };
@@ -71,18 +74,51 @@ const nextStep = {
   conflict: "memorySaving.next.conflict",
 } as const satisfies Partial<Record<MemorySaveSkipReason, string>>;
 
-export function MemorySaveWarning({ reason, items }: { reason?: MemorySaveSkipReason; items?: MemoryUpdateResult["discardedMemoryItems"] }) {
+const noChanges = () => () => {};
+function PendingSaveNotice({ request }: { request?: ChatSaveRequest }) {
+  const store = useContext(PendingSaveContext);
+  const read = () => request && store?.get(request.loupist_id, request.thread_id).get(request.message_id)?.action;
+  const status = useSyncExternalStore(store?.subscribe ?? noChanges, read, read);
+  const busy = status === "retry" || status === "discard";
+  const queued = status === "queued";
+  const run = store && request ? (action: "retry" | "discard") => { void store.act(request, action).catch(() => undefined); } : undefined;
+  return <div className="memory-save-notice" data-save-pending="">
+    <p role="status">{t(queued ? "memorySaving.pending.queued" : "memorySaving.pending.waiting")}</p>
+    {run ? <div className="memory-save-actions">
+      <button type="button" data-save-again="" disabled={busy || queued} onClick={() => void run("retry")}>{t("memorySaving.pending.saveAgain")}</button>
+      <button type="button" data-save-discard="" disabled={busy} onClick={() => void run("discard")}>{t("memorySaving.pending.discard")}</button>
+    </div> : null}
+    {status === "failed" ? <p role="alert">{t("memorySaving.pending.actionFailed")}</p> : null}
+  </div>;
+}
+
+type WarningProps = {
+  reason?: MemorySaveSkipReason;
+  items?: MemoryUpdateResult["discardedMemoryItems"];
+  message?: ChatMessage;
+  saveRequest?: ChatSaveRequest;
+  showOutcomes?: boolean;
+};
+
+export function MemorySaveWarning({ reason, items, message, saveRequest, showOutcomes = true }: WarningProps) {
   useTranslation("chat");
   const listLabelId = useId();
-  if (!reason && !items?.length) return null;
+  if (message?.pendingSave === "pending") return <PendingSaveNotice request={saveRequest} />;
+  const retired = message?.pendingSaveReason ?? (message?.pendingSave === "not_kept" ? "not_kept" : undefined);
+  if (message?.itemOutcomes?.length) return <>
+    {retired ? <p role="status" data-save-not-kept={retired}>{t(`memorySaving.pending.${retired}`)}</p> :
+      reason ? <p role="status">{t(`memorySaving.skipped.${reason}`)}</p> : null}
+    {showOutcomes ? <SaveItemOutcomes items={message.itemOutcomes} /> : null}
+  </>;
+  if (!reason && !items?.length && !retired) return null;
   // A save that kept the rest of its turn names why it left items out.
   const partly = reason ? undefined : items?.find(item => item.reason)?.reason;
-  const cause = reason ?? partly;
+  const cause = retired ? undefined : reason ?? partly;
   const next = cause && cause in nextStep ? nextStep[cause as keyof typeof nextStep] : null;
-  return <div className="memory-save-warning">
-    {reason ? <p>{t(`memorySaving.skipped.${reason}`)}</p> : partly ? <p>{t("memorySaving.partlySaved")}</p> : null}
+  return <div className="memory-save-warning" data-save-not-kept={retired}>
+    {retired ? <p role="status">{t(`memorySaving.pending.${retired}`)}</p> : reason ? <p>{t(`memorySaving.skipped.${reason}`)}</p> : partly ? <p>{t("memorySaving.partlySaved")}</p> : null}
     {items?.length ? <>
-      {reason ? <p>{t("memorySaving.claimNotKept")}</p> : partly ? <p>{t("memorySaving.claimPartlyNotKept")}</p> : null}
+      {reason && !retired ? <p>{t("memorySaving.claimNotKept")}</p> : partly ? <p>{t("memorySaving.claimPartlyNotKept")}</p> : null}
       <p id={listLabelId}>{t("memorySaving.notKept")}</p>
       <ul aria-labelledby={listLabelId}>{items.map((item, index) => <li key={`${item.kind}:${item.title}:${index}`}>
         {t(`memorySaving.discardedKind.${item.kind}`)} · {item.title}
@@ -106,17 +142,21 @@ export function AnswerTrace({ figures, sources, toCheck, onOpen, message }: { fi
   ].filter(Boolean);
   if (!parts.length && !toCheck) return null;
   return <div className="bot-trace" role="group" aria-label={t("bot.traceLabel")}>
-    {parts.length ? <button type="button" className="bot-trace-open" data-trace="sources" onClick={onOpen}>
-      <CircleCheckIcon aria-hidden="true" />{parts.join(" · ")}
+    {parts.length ? <button type="button" className="bot-trace-open" data-trace="sources" title={t("bot.openSourcesHint")} onClick={onOpen}>
+      <CircleCheckIcon aria-hidden="true" />
+      <span>{parts.join(" · ")}</span>
+      <ChevronRightIcon className="bot-trace-chevron" aria-hidden="true" />
     </button> : null}
     {toCheck ? <FigureWarnings message={message} label={t("bot.toCheck", { count: toCheck, formattedCount: formatNumber(toCheck) })}><button type="button" className="bot-trace-check" data-trace="check">
-      <TriangleAlertIcon aria-hidden="true" />{t("bot.toCheck", { count: toCheck, formattedCount: formatNumber(toCheck) })}
+      <TriangleAlertIcon aria-hidden="true" />
+      <span>{t("bot.toCheck", { count: toCheck, formattedCount: formatNumber(toCheck) })}</span>
+      <ChevronRightIcon className="bot-trace-chevron" aria-hidden="true" />
     </button></FigureWarnings> : null}
   </div>;
 }
 
 /** What this answer used and saved: one line of links in a fixed order. Bot shows it only with the pointer or focus on the answer. */
-export function ChatReceipt({ receipt: given, showNothingNew, listId, listExpanded, onShowOnMap, usedListId, usedScope = null, onToggleUsed, learnedListId, learnedExpanded, onToggleLearned, onSaved, onOpenThesis, message }: Props) {
+export function ChatReceipt({ receipt: given, showNothingNew, listId, listExpanded, onShowOnMap, usedListId, usedScope = null, onToggleUsed, learnedListId, learnedExpanded, onToggleLearned, onSaved, onOpenThesis, message, saveRequest }: Props) {
   useTranslation("chat");
   const bot = useChatSurface().kind === "bot";
   // Bot's trace line already counts figures to check; the receipt does not repeat it there.
@@ -200,13 +240,14 @@ export function ChatReceipt({ receipt: given, showNothingNew, listId, listExpand
       : <span className="chat-receipt-text chat-receipt-check"><TriangleAlertIcon aria-hidden="true" />{label}</span> });
   }
 
-  if (!segments.length && !discarded?.length) {
+  const hasMarker = Boolean(message?.pendingSave || message?.pendingSaveReason);
+  if (!segments.length && !discarded?.length && !hasMarker && !message?.itemOutcomes?.length) {
     if (!skipped && !showNothingNew) return null;
     if (!skipped) segments.push({ key: "nothing-new", node: <span className="chat-receipt-text">{t("chatReceipt.nothingNew")}</span> });
   }
   // Every item carries its leading separator; the line clips the one that starts each row.
-  return <nav className="chat-receipt" data-save-skipped={skipped || Boolean(discarded?.length) || undefined} aria-label={t("chatReceipt.label")}>
-    <MemorySaveWarning reason={skipped} items={discarded} />
+  return <nav className="chat-receipt" data-save-skipped={skipped || Boolean(discarded?.length) || hasMarker || Boolean(message?.itemOutcomes?.length) || undefined} aria-label={t("chatReceipt.label")}>
+    <MemorySaveWarning reason={skipped} items={discarded} message={message} saveRequest={saveRequest} />
     {segments.length ? <div className="chat-receipt-line">
       {segments.map((segment) => <span className="chat-receipt-item" data-receipt={segment.key} key={segment.key}>
         <span className="chat-receipt-separator" aria-hidden="true">·</span>

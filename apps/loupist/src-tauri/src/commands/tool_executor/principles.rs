@@ -1,7 +1,10 @@
 use super::*;
+use crate::knowledge::principles::PrincipleKind;
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 pub(in crate::commands) struct StagedPrinciple {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ack_ref: Option<String>,
     pub record_id: String,
     pub expected_revision_id: Option<String>,
     pub input: crate::knowledge::PrincipleInput,
@@ -25,9 +28,17 @@ impl AppToolExecutor {
             &self.capture.turn_taint,
         )?;
         #[derive(Deserialize)]
+        #[serde(rename_all = "snake_case")]
+        enum SaveKind {
+            Principle,
+            Preference,
+        }
+        #[derive(Deserialize)]
         #[serde(deny_unknown_fields)]
         struct Input {
             statement: String,
+            kind: Option<SaveKind>,
+            title: Option<String>,
             why: Option<String>,
             example: Option<String>,
             replaces_record_id: Option<String>,
@@ -35,9 +46,25 @@ impl AppToolExecutor {
         let request: Input =
             serde_json::from_value(params).map_err(|_| BrokerError::InvalidArguments {
                 field: "principle_save".into(),
-                expected: "statement, optional why, example, and replaces_record_id".into(),
+                expected: "statement, optional kind, title, why, example, and replaces_record_id"
+                    .into(),
             })?;
+        let kind = match request.kind {
+            Some(SaveKind::Principle) => Some(PrincipleKind::Principle),
+            Some(SaveKind::Preference) => {
+                return Err(BrokerError::InvalidArguments {
+                    field: "kind".into(),
+                    expected: "an investing principle".into(),
+                }
+                .with_next(
+                    "In Bot, keep this with bot_memory as a preference. In a research session, follow it for this session and tell the user they can save it in Bot.",
+                ));
+            }
+            None => None,
+        };
         let mut input = crate::knowledge::PrincipleInput {
+            kind,
+            title: request.title,
             statement: request.statement,
             why: request.why,
             example: request.example,
@@ -99,6 +126,7 @@ impl AppToolExecutor {
             (format!("rec_{}", uuid::Uuid::new_v4().simple()), None)
         };
         let staged = StagedPrinciple {
+            ack_ref: Some(delivery_id.to_owned()),
             record_id: record_id.clone(),
             expected_revision_id,
             input,

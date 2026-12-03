@@ -5,9 +5,10 @@ Each Loupist has one World. Rust extracts and reconciles in-process, then publis
 ## Worlds and graph processing
 
 Each Loupist has at most one World. Its current sealed snapshot contains nodes,
-claims, ordered endpoint roles and Source support/opposition/context. World content
-in World is read-only; questions or correction requests attach the relevant claim to
-Chat. A correction retains its exact Source basis.
+claims, ordered endpoint roles and Source support/opposition/context. Loupist learns
+these relationships as it reads Sources. The live Inspector can record a local
+correction while preserving the cited evidence. Tell Loupist opens an unsent Chat
+draft with the selected claim attached.
 
 Detail reads use the owned World record and do not invoke inference. Graph camera
 and selection state survive Source visits. Fit reframes the displayed graph.
@@ -278,9 +279,11 @@ owner, as it refuses `superseded_by_span`.
 After relation resolution, a chunk's new facts whose proposition states a figure (as
 the figure check's reader reads one) are described by one model call per 20 facts
 (`knowledge/world_figures.rs`, prompt `world_extract/prompts/structure_figures.*.txt`,
-reply schema `figure_batch` in `world_extract/schema.rs`). The stage runs last in the
-episode and counts in `max_llm_calls`: a call past the Source's allowance is not sent
-and its facts stay as they are. A malformed figure response keeps its call spent,
+reply schema `figure_batch` in `world_extract/schema.rs`). The stage shares the
+final wave with summaries, which take budget slots first. Each resolved entity
+appears in one summary batch, even when multiple extracted names resolve to it.
+A figure batch that
+runs out of allowance keeps its facts as they are. A malformed figure response keeps its call spent,
 publishes the facts without that batch of figures, and lets the next chunk proceed
 with the remaining allowance. A malformed response at a required stage fails the
 chunk and pauses its followers. Per fact the reply gives `metric` and `period` as
@@ -319,6 +322,45 @@ does not acquire the original passage’s labels. A cutoff or reset that removes
 also removes its structured figure. Dated focus and search operate on the names
 and relationships supported by that date.
 
+### Corrections
+
+Loupist learns relationships as it reads Sources. In the live inspector, **Mark as
+wrong** records a personal dispute. An Active claim becomes Disputed. Independent
+withdrawal takes precedence and the mark stays available to undo. **This did not
+end** applies to a witnessed reference ending and keeps that particular pair in
+conflict. A stated ending still applies. Undo removes both personal marks and
+restores the independent status and ending. A dated inspector shows the decisions
+in force on the selected day.
+
+Only the admitted host commands can make these decisions. The claim command
+checks that both sides of a kept pair fit within 16 qualifiers, including the
+witnesses that Undo would restore. Ordinary extraction and repair preserve the
+corrected claim, its partner and their evidence. A selective reset protects a
+claim whose status the user disputed, including its sole Source, even after Undo.
+Keep-current alone does not establish ownership.
+
+Entity corrections support personal aliases and separation of two names. In a
+user merge the selected node survives. The host checks issuer market and share
+class rules and moves the recorded endpoints. Split restores eligible endpoints
+to their original node and keeps the restored pair apart. Claims dropped during
+the merge stay dropped. A later claim that reuses a dropped ID keeps its endpoints.
+An undo record contains the absorbed node and the complete set of affected claim
+IDs. The host checks the limits of 500 IDs per record, 20 recent records and
+4,096 bytes per canonical property before changing the World. A merge whose new
+record cannot fit returns a refusal with both nodes and their references intact.
+Split also restores surviving subject and applied Lens anchors and explicit asset
+bindings witnessed on the absorbed node. Mention anchors continue to follow the
+current Lens text. A moved Lens anchor or rewritten World link publishes a Lens
+revision at the time of the correction or automatic repair. While the earlier
+revision is retained, an exact read shows its original anchors and body, and a
+cutoff before the merge selects that earlier revision.
+
+World, search, change-feed and Lens reads can carry `disputed_by: "user"` while
+an authenticated dispute stands. A claim retains its Source attribution. The
+host strips personal correction fields and undo data from shared packs. A
+user-selected full World JSON export contains the saved local snapshot.
+Importing that snapshot provides no personal correction authority.
+
 ### Queue and interruptions
 
 Schema and learning reviews share a single review slot. World job selection
@@ -328,15 +370,15 @@ row is stored. A ledger write that fails keeps the reservation. Startup counts
 a reservation left by a crash before releasing it, so a review cannot start
 once the background allowance is spent and a crash cannot free the call before
 it is counted.
-Each World job still owns its Loupist's World slot through publication.
+Recovery and sealed-snapshot reindexing run exclusively in the owning Loupist’s lane.
 Single and batch Source retry return the typed `world_worker_unavailable`
 code when the worker cannot run. Batch retry returns `allowance_changed` if
-the confirmed allowance differs from the current settings.
+the confirmed allowance differs from the current settings. Continuing a Source stopped at its request cap applies a fresh allowance at the configured per-Source limit. A queued Source held for plan limits or credit keeps its waiting status in the Library and is excluded from the active count.
 
 World jobs wait in each Loupist's folder database and survive restarts. The graph
-worker (`knowledge/graph_service.rs`) runs up to two jobs at once, never two for one
-Loupist, since each publishes on its own World head; their paid calls share four
-slots, so a provider sees at most four World calls at a time. Among jobs that can
+worker (`knowledge/graph_service.rs`) serves up to two Loupists at once. Each
+can run three extraction Maps and one ordered Reduce. A shared permit pool
+admits four paid calls across the lanes. Among jobs that can
 run, a Try again, Continue or Read now attempt goes first, then jobs whose Source
 was saved in a Chat turn or by the user (`origin` `chat`), then background work,
 oldest first inside each class. The Source save stores the origin admitted for
@@ -352,13 +394,21 @@ waits until something outside the loop changes (a save, a setting, a connection)
 The claim also runs at startup, when settings change, when a job or run finishes,
 and at local midnight.
 
-Within an episode, calls whose inputs do not depend on each other go out together:
-entity resolution with relation extraction (relations name the entities as
-extracted, as Graphiti's `semaphore_gather` runs them), then relation resolution with
-attributes. Prompts, the number of calls and the order the call budget is spent in
-are those of one call after another (`Bridge::llm_many`). The next episode's entity
-extraction does not start early: its instructions name the relations already on
-World, which the episode before it can change.
+A Map extracts entities and, when it finds any, their relations. The queue keeps
+the result against the admitted Source revision, chunk and predecessor text,
+generation, controls, schema and relation hints. A restart can reuse that Map.
+Changes that affect the actual extraction inputs require a new Map. Each Source
+span keeps its own allowance. Speculation borrows from that span while leaving
+the ordered head funds for resolution.
+
+Reduce resolves identities, relations, attributes, summaries and figures against
+the current World head. Every accepted chunk keeps its real revision, history
+sequence, growth events, identity decisions and passage receipts. A Reduce that
+used paid inference publishes its ready prefix before the next paid Reduce
+starts. Up to eight ready chunks can commit together when the successors have
+empty Maps. Each successor sees the preceding repaired body. The transaction
+syncs the derived index at the last publication. A failed successor can resume
+from the published prefix.
 
 Each request has a time limit, four minutes by default and at most five
 (`DEFAULT_TIMEOUT_MS`, `MAX_TIMEOUT_MS`); saved limits, including 60 seconds, are
@@ -369,7 +419,9 @@ keeps ownership while waiting. Entity and relation extraction share the provider
 8192-answer-token ceiling; thinking may use its separate bounded allowance.
 
 A newly queued Source span has one frozen model-call allowance across its episodes.
-Each model dispatch reserves a call durably, a refusal refunds it, and completed
+Each paid request journals its unique attempt and call identity before the
+shared usage ledger changes. Recovery settles a partially written transfer against
+the matching ledger receipt. A refusal refunds the request, and completed
 or uncertain calls stay spent across retries and restarts. The next episode gets
 its predecessor's unused calls once that predecessor has completed, been
 reconciled, or been cancelled. A retryable stop (`failed_extraction`,
@@ -444,7 +496,7 @@ settles expired leases that have no live host worker, using the same retry and
 quarantine rules, without restarting the app. Replacement attempts have a new
 identity: an old worker cannot record calls or publish after reclamation.
 
-- **The World settings changed under it**: the model, thinking level, run
+- **The World settings changed under it**: the main or fast model, thinking level, run
   options, request allowance or timeout saved since the attempt started differ
   from the ones it froze. The host refuses its next call (`current_inference`
   answers `settings_changed`), or the attempt ends while they differ, for instance
@@ -485,17 +537,29 @@ identity: an old worker cannot record calls or publish after reclamation.
   is made while the head is still that full.
 
 A queued Source span also waits on the local-day allowance (`scheduled_tasks::allowance`).
-The claim asks `admit_world_attempt` for the job's remaining `max_llm_calls` and does
-not change that count. That comparison is the job's own calls against what remains:
-the five-call floor that keeps a scheduled run from starting does not apply to World.
-Chat-origin work, including a user attempt, draws on the chat bucket. Background work draws on the background bucket and its World share, and stops
-for a provider's `plan_limit` or `out_of_credit` until the next local day. A chat-origin
-job does not. A user attempt is never refused. While the attempt runs, its `origin`
-is `chat` when it counts against the chat bucket, and each model call is written to
-the usage ledger before the outbox budget drops, so the allowance does not undercount
-calls that have already been sent. A job the allowance will not start stays `queued`.
-Nothing is stored to hold it and nothing has to resume it: the next claim sees the
-new day. The job view reports `hold.cause` (`allowance`, `plan_limit`, or
+An automatic episode can start with six daily calls left, or with fewer when
+that is all the Source has left. The running attempt reserves up to the smaller
+of the remaining daily and Source allowances. Each dispatch spends one call from
+both. When the daily reservation cannot finish a required stage, the episode
+publishes nothing and queues again with its remaining Source calls. The next
+automatic attempt requires a larger daily reservation so it can get past the
+stage that stopped it. Resume unpauses that queue. Read now or Try again can
+run the episode immediately with its remaining Source calls. A Source budget
+that cannot get a replay past the stopping point needs an explicit retry.
+Older daily stops that lack the failed reservation's size use the ordinary
+admission minimum when resumed. Try again can use their remaining Source calls
+immediately. Both actions also queue the unfunded followers parked by that stop.
+
+Chat-origin work, including a user attempt, draws on the chat bucket. Background
+work draws on the background bucket and its World share, and stops
+for the main or configured fast provider's `plan_limit` or `out_of_credit` until
+the next local day. Chat-origin jobs can start during these daily holds, and user
+attempts can also start when the daily request allowance is spent. While the
+attempt runs, its `origin` is `chat` when it counts against the chat bucket. Admission reads across folders
+under the same lock that transfers calls between reservations and the usage
+ledger. Each request uses the same provider and model for dispatch, usage and quota
+failure reporting, including calls routed to the fast model. A job the allowance
+will not start stays `queued`. The next claim reads the new day's allowance. The job view reports `hold.cause` (`allowance`, `plan_limit`, or
 `out_of_credit`) and `hold.provider` for the provider stops. The status stays
 `queued`. The Library row, the chat World status, and World settings read
 `hold.cause`: `allowance` says "Waiting for tomorrow's allowance." and offers
@@ -508,8 +572,8 @@ start it promotes that job in place and keeps the calls it has left. The
 admission lock is released when that write commits, before the hold is read
 back, so the command can return and wake World building. A hold lookup that
 fails after that save leaves the hold unset and still wakes the worker. Every successful
-single-Source retry does the same, including Try again on a stopped span,
-which still grants a fresh allowance.
+single-Source retry does the same. Try again grants a fresh Source allowance
+when the Source budget is exhausted.
 Try again accepts a stopped span in `paused_budget` (the allowance ran out, or the
 World is full), `failed_extraction`, or `failed_before_mutation`, and nothing else.
 A chunk retired after recovery stays as it ended; it settles the span after it, which
@@ -838,32 +902,127 @@ a rejection in the page's Loupist. Future matches exclude that node. If a
 linked node disappears, the matcher can choose from the remaining eligible
 nodes in the current World.
 
-### World table readers
+### World tables
 
-Knowledge schema 14 adds five tables for nodes, claims, claim endpoints,
-evidence spans and a head stamp. Each node and claim row keeps the canonical
-JSON for that object. Evidence rows index spans by Source and span ID. The
-claim JSON retains each binding's role, figure check and Unicode scalar range.
+Storage Phase 2 Release A upgrades Knowledge 14 to 15 and keeps the sealed
+snapshot and revision payload authoritative. The complete projection tracks the
+same head in SQLite. Knowledge 14 introduced rows for nodes, claims, claim
+endpoints and evidence, plus the head stamp. Release A adds claim assertions
+and four `knowledge_world_*` tables for the projection.
 
-World publications maintain these rows in the snapshot transaction. A build
-can advance its stamp only after all derived rows are ready. A safely recovered
-table write can leave the new head unstamped, so its readers use the snapshot or
-revision payload. Losing the transaction aborts publication before search
-indexing. The migration uses frozen readers for the Knowledge 13 JSON format,
-and only backfills heads whose snapshot and revision payload agree.
+| Table suffix | Stores |
+| --- | --- |
+| `annotations` | Canonical annotation JSON by topic ID |
+| `links` | Temporal assertion links in snapshot order, indexed by either claim |
+| `witnesses` | Spans cited by endings, assertions, links and annotations outside the claim evidence index |
+| `dependencies` | Revision digests by dependency record and role |
 
-Lens claim-state checks, the change feed and filing comparison, centre-node
-queries, the knowledge map and World search hydration can use these rows for
-an undated request. Authorization, current head and stamp are checked in the
-same read transaction. Centre-node queries use a covering endpoint index to
-find claim IDs. When a stamped head links only inline evidence, Source
-resolution reads those citation IDs from the authoritative revision, then
-checks the dependency closure and current Source catalogs. Other citations
-use the full revision and, when needed, the accepted reading facts.
-Historical revisions and dated readings use the snapshot, revision, episodes
-and reading facts as applicable.
-Connections takes its data from the publication body. Memory reset republishes
-through the same World write path and owner erase removes the derived rows.
+Nodes and claims keep their canonical object JSON, including evidence roles,
+figure checks and Unicode scalar ranges. Assembly reconstructs the relation
+vocabulary from claims. The stamp records the exact head revision, sequence,
+projection version, store and content digest. Publication advances the snapshot,
+projected rows and history together, stamping the head once all projected rows
+are ready. A recoverable mirror write failure can leave the new head unstamped
+and readable through the snapshot. Losing the outer transaction aborts
+publication before search indexing.
+
+During publication the store can recover the previous body from the committed
+revision if the snapshot is missing or divergent, then rebuild the projection.
+The upgrade from Knowledge 13 to 14 uses frozen readers for the Knowledge 13 JSON
+format and backfills only heads whose snapshot and revision payload agree.
+[Schema versions and upgrades](../runtime/storage-authority.md#schema-versions-and-upgrades)
+
+During publication the store can recover the previous body from the committed
+revision if the snapshot is missing or divergent, then rebuild the projection.
+
+#### World table readers
+
+`knowledge/world_store/` is the read facade for World storage. `load_body`
+loads the sealed head for a snapshot-backed World. Narrow readers for claims,
+nodes and cited spans use the complete projection when its stamp matches the
+current head, and otherwise read through the snapshot. A centre-node read finds
+claims through the endpoint index. Callers authorize the World and use the head
+and stamp within the same read transaction. Source resolution also checks the
+dependency closure, current Source catalogs and accepted reading facts as
+needed. The facade supplies World dependencies and the input to the shared
+cutoff projection. [Memory under a cutoff](memory.md#memory-under-a-cutoff)
+
+The `StoredRevision` loader returns only metadata for World revisions. Portable
+catalog reads verify the selected snapshot against its committed revision. Folder
+validation requires every retained snapshot to match the digest and exact payload
+bytes of a committed revision for its own World record. Both verify revision
+digests against the payload and dependencies. Structured search checks the derived
+document kind against the record catalog. Change feed Source metadata reads
+require a Source record.
+
+Dated World projections are held in a bounded in-process memo. Chat terminal
+paths, including admitted setup and launch failures, clear it. Memory reset,
+folder removal and reconnection, and a committed checkpoint restore also clear
+it. A WAL reader keeps the memo generation from checkout. If a reset, removal
+or restore commits while that reader holds an older snapshot, the reader can
+finish its query without adding the old result to the memo. Folder reads recheck
+the registered workspace binding and hold its lifecycle lock for the checkout.
+
+Full World reads use `Tier::All`. Extraction and due-ending scheduling request
+`Tier::Live`. Both scopes cover the same claims in Release A, which supports
+10,000 claims and 10,000 nodes per World. Connections takes its data from the
+publication body. [Release gate for table-backed Worlds](../runtime/storage-authority.md#world-storage-release-gate)
+
+### Retained World revisions and checkpoints
+
+`knowledge_world_revisions` records the revision ID, digests, time, origin and
+counts at each retained publication sequence. `knowledge_world_row_log` records
+before and after images of changed objects, with an absent image for a creation
+or removal. The full revision payload is stored for the current head. Claim
+lineage and the dated change feed still use the growth and episode records. [Growth event log](growth.md#growth-event-log)
+
+`knowledge_world_checkpoints` holds up to two full JSON snapshots per World in the
+folder database, with their dependency lists and revision metadata. The upgrade
+takes the first checkpoint from the existing head snapshot where one exists.
+Publication takes a periodic checkpoint when 200 publications or 30 days have
+elapsed since the newest one. Checkpoint pruning also removes revision and row
+log entries older than the oldest retained checkpoint.
+
+Memory reset and removal of a shared pack with World contributions republish
+through the same write path when undo history needs purging, even if the affected
+content has already left the head. The publication replaces the baseline with
+an `after_reset` checkpoint, removes older checkpoints and row-log images, and
+clears identity undo content. Owner erasure removes the World storage rows.
+
+### World restore and Source reread
+
+In **Loupist settings → Learning**, **Earlier versions of World** shows checkpoint
+dates, reasons and counts. The restore preview shows relationships and names
+that will be removed or returned, how many Sources World read since the
+checkpoint, and how many Lens sections will be marked Contested. Confirming
+requires the preview's head revision and refuses while a World job is running.
+
+A restore publishes a new head from the selected checkpoint. It keeps the target
+and saves the previous head as `before_restore` so it can be restored in turn.
+Normal World follow-ups contest affected Lens sections and refresh the derived
+index. History gets one `world_restored` event for the publication. The Sources
+in the result come from retained episodes between the checkpoint and the head
+it replaced. [World storage diagnostics](../dev/diagnostics.md#world-storage-diagnostics)
+
+**Read Sources again** is a separate action and shows the queued and skipped
+counts. Settings calls `knowledge_world_reread_sources`, which uses
+`reread_restored_sources` to admit eligible completed spans against the restored
+head under a confirmed allowance. It preserves the original jobs and receipts
+and admits each span once per restored revision. The ordinary
+`knowledge_graph_retry_sources` command still skips completed jobs.
+
+### Entity identity log
+
+`knowledge_world_identity_log` and `knowledge_world_identity_claims` record
+identity decisions with the publication that applies them. A `merged` decision
+keeps the absorbed node, the survivor's prior state, added spellings, moved
+endpoints and any claims dropped by the merge. A `resolved` decision records an
+extracted mention with a new spelling, the survivor it joined and the episode
+and claim endpoints it brought with it. This covers resolver matches and
+same-chunk deduplication that join a stored node under a new spelling. An exact
+match to an existing spelling is already represented by the episode. The
+identity log outlives ordinary checkpoint pruning. Splitting pipeline merges
+from this record belongs to Release B.
 
 ## Code
 

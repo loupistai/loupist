@@ -242,15 +242,25 @@ fn stored_nodes_keep_spellings_and_codes_in_the_candidate_text() {
         description: String::new(),
         kind: "Organization".into(),
         source_role: "source".into(),
-        properties: [("ticker".into(), json!("005930"))].into(),
+        properties: [
+            ("ticker".into(), json!("005930")),
+            ("userAliases".into(), json!(["NYSE:BRK.B"])),
+        ]
+        .into(),
     };
     let node = stored_node(&stored, &schema, None);
-    assert_eq!(node.spellings, ["삼성전자"]);
+    assert_eq!(node.spellings, ["삼성전자", "NYSE:BRK.B"]);
     assert!(node
         .attributes
         .iter()
         .any(|(key, value)| key == "ticker" && value == "005930"));
-    let codes: Vec<String> = node.codes().values().map(str::to_string).collect();
+    let identities = crate::knowledge::world_entity_corrections::Separations::from_nodes(&[stored]);
+    let codes: Vec<String> = node
+        .codes(&identities)
+        .values()
+        .map(str::to_string)
+        .collect();
+    assert!(codes.iter().all(|code| !code.contains("BRK")));
     let text = candidate_search_text(&node.name, &node.spellings, &codes);
     assert!(text.contains("Samsung Electronics"), "{text}");
     assert!(text.contains("삼성전자"), "{text}");

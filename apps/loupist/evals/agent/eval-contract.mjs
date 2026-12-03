@@ -85,7 +85,7 @@ export function scheduledFixture(scenario, session, turn) {
   } else if (Object.keys(fixture).length !== 1 || session.turns.length !== 1) {
     throw new Error('scheduled fixture requires one isolated turn');
   }
-  if (turn.briefing || turn.as_of !== undefined || turn.attachments?.length
+  if (turn.as_of !== undefined || turn.attachments?.length
     || scenario.sessions.length !== 1
     || session.id !== 'bot' || session.role !== 'probe' || session.memory !== 'remember'
     || !['en', 'ko'].includes(scenario.language)) {
@@ -93,7 +93,7 @@ export function scheduledFixture(scenario, session, turn) {
   }
   const populatedSeed = Object.values(scenario.seed ?? {}).some(value => Array.isArray(value) ? value.length > 0 : Boolean(value));
   if (turn.scheduled.kind === 'briefing' && ((scenario.connections?.length ?? 0) > 0
-    || Object.keys(scenario.workspace_files ?? {}).length || populatedSeed)) throw new Error('scheduled briefing requires an empty library and no connections');
+    || Object.keys(scenario.workspace_files ?? {}).length || populatedSeed)) throw new Error('legacy summary requires an empty library and no connections');
   if (turn.scheduled.kind === 'custom' && turn.user.trim() !== turn.user) {
     throw new Error('the saved custom request must have no surrounding whitespace');
   }
@@ -103,7 +103,7 @@ const SCENARIO_KEYS = ['id', 'title', 'split', 'tags', 'connections', 'sessions'
 const SEED_KEYS = ['instructions', 'lens', 'sources', 'principles', 'watchlist', 'journal', 'shared_packs', 'asset_links', 'lens_pages', 'programs', 'checks', 'learning_allowance', 'corrections'];
 const SOURCE_KEYS = ['id', 'title', 'text', 'origin', 'company', 'form', 'publication_time', 'language'];
 const SESSION_KEYS = ['id', 'role', 'memory', 'turns'];
-const TURN_KEYS = ['user', 'expect', 'scheduled', 'as_of', 'attachments', 'discriminator', 'briefing', 'replay_price', 'approvals', 'skills', 'deepResearch'];
+const TURN_KEYS = ['user', 'expect', 'scheduled', 'as_of', 'attachments', 'discriminator', 'replay_price', 'approvals', 'skills', 'deepResearch'];
 /** The limits the deep research chip offers, in minutes. */
 const DEEP_RESEARCH_MINUTES = [15, 30, 60];
 // A program and a check are seeded with the arguments of the tool that saves them.

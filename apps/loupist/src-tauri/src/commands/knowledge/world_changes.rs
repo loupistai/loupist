@@ -30,34 +30,34 @@ pub(in crate::commands) fn read_lineage(
     replay: Option<(&str, Cutoff)>,
 ) -> Result<Option<Value>, CommandError> {
     with_loupist_knowledge(state, loupist_id, |tx, blobs| {
-        if let Some((revision_id, cutoff)) = replay {
-            let write = KnowledgeWrite::bind(tx, blobs);
-            return super::as_of::lineage_as_of(
-                &write,
-                tx,
-                loupist_id,
-                revision_id,
-                claim_id,
-                cutoff,
-            );
-        }
-        if !crate::knowledge::memory_controls::load(tx, loupist_id)?
-            .removed
-            .is_empty()
-        {
-            if let Some(head) = world_changes::world_head_revision(tx, loupist_id)? {
-                return super::as_of::lineage_as_of(
-                    &KnowledgeWrite::bind(tx, blobs),
-                    tx,
-                    loupist_id,
-                    &head,
-                    claim_id,
-                    None,
-                );
-            }
-        }
-        world_changes::claim_lineage(tx, loupist_id, claim_id).map(Some)
+        lineage_in(
+            &KnowledgeWrite::bind(tx, blobs),
+            loupist_id,
+            claim_id,
+            replay,
+        )
     })
+}
+
+pub(in crate::commands) fn lineage_in(
+    write: &KnowledgeWrite<'_>,
+    loupist_id: &str,
+    claim_id: &str,
+    replay: Option<(&str, Cutoff)>,
+) -> KnowledgeResult<Option<Value>> {
+    let tx = write.transaction();
+    if let Some((revision_id, cutoff)) = replay {
+        return super::as_of::lineage_as_of(write, tx, loupist_id, revision_id, claim_id, cutoff);
+    }
+    if !crate::knowledge::memory_controls::load(tx, loupist_id)?
+        .removed
+        .is_empty()
+    {
+        if let Some(head) = world_changes::world_head_revision(tx, loupist_id)? {
+            return super::as_of::lineage_as_of(write, tx, loupist_id, &head, claim_id, None);
+        }
+    }
+    world_changes::claim_lineage(tx, loupist_id, claim_id).map(Some)
 }
 
 pub(in crate::commands) fn read_between(
@@ -75,14 +75,8 @@ pub(in crate::commands) fn read_between(
                 &body,
                 query.cutoff,
             )?;
-        let view = json!({
-            "recordId": record_id,
-            "revisionId": revision_id,
-            "revisionDigest": revision_digest,
-            "edges": claims.iter().map(edge).collect::<Vec<_>>(),
-        });
         Ok(ChangeRead {
-            view_json: serde_json::to_string(&view)?,
+            view_json: receipt_view(&record_id, &revision_id, &revision_digest, &claims)?,
             body,
             record_id,
             revision_id,
@@ -91,14 +85,13 @@ pub(in crate::commands) fn read_between(
     })
 }
 
-/// A followed asset in `about` scopes the feed by its page, which is made on
-/// first use: a followed asset may not have one yet. An id that is not a
-/// followed asset is refused as such.
-fn ensure_about_pages(
+/// Resolve the admitted follows without creating an asset page during a read.
+fn followed_asset_names(
     state: &AppState,
     loupist_id: &str,
     about: &[AboutRef],
-) -> Result<(), CommandError> {
+) -> Result<BTreeMap<String, String>, CommandError> {
+    let mut names = BTreeMap::new();
     for item in about {
         let AboutRef::Asset { id } = item else {
             continue;
@@ -116,16 +109,15 @@ fn ensure_about_pages(
                 format!("change_about_invalid: {id} is not an asset the user follows. Pass the id of a followed asset, as What the user follows lists it, or a World node id from world_search."),
             ));
         };
-        crate::commands::assets::with_assets(state, loupist_id, true, |tx| {
-            crate::knowledge::assets::ensure_asset_page(
-                tx,
-                loupist_id,
-                &asset,
-                crate::commands::now_ms(),
-            )
-        })?;
+        if asset.followed_at_ms.is_none() {
+            return Err(CommandError::new(
+                "invalid",
+                "change_about_invalid: the asset is no longer followed.",
+            ));
+        }
+        names.insert(id.clone(), asset.name);
     }
-    Ok(())
+    Ok(names)
 }
 
 pub(in crate::commands) fn read_changes(
@@ -133,77 +125,99 @@ pub(in crate::commands) fn read_changes(
     loupist_id: &str,
     query: FeedQuery,
 ) -> Result<ChangeRead, CommandError> {
-    ensure_about_pages(state, loupist_id, &query.about)?;
+    read_changes_scoped(state, loupist_id, query, None)
+}
+
+pub(in crate::commands) fn read_changes_scoped(
+    state: &AppState,
+    loupist_id: &str,
+    query: FeedQuery,
+    scope: Option<&world_changes::FeedScope>,
+) -> Result<ChangeRead, CommandError> {
+    let about = world_changes::about_for(&query).map_err(super::map_knowledge)?;
+    let assets = followed_asset_names(state, loupist_id, &about)?;
     with_loupist_knowledge(state, loupist_id, |tx, blobs| {
-        if query.cutoff.is_none() {
-            crate::knowledge::reconcile_due_endings(tx, loupist_id, crate::commands::now_ms())?;
-        }
-        // Under a cutoff each reading's changes are those of the World that
-        // read only what the cutoff knows (`as_of::episodes_as_of`).
-        let replayed = match (
-            query.cutoff,
-            world_changes::world_head_revision(tx, loupist_id)?,
-        ) {
-            (day, Some(revision_id))
-                if day.is_some()
-                    || !crate::knowledge::memory_controls::load(tx, loupist_id)?
-                        .removed
-                        .is_empty() =>
-            {
-                let write = KnowledgeWrite::bind(tx, blobs);
-                Some(
-                    super::as_of::episodes_as_of(
-                        &write,
-                        tx,
-                        loupist_id,
-                        &revision_id,
-                        day.map(Cutoff),
-                    )?
-                    .1,
-                )
-            }
-            _ => None,
-        };
-        let mut collected = world_changes::collect_with(tx, &query, replayed.as_ref())?;
-        if let Some(day) = query.cutoff {
-            let write = KnowledgeWrite::bind(tx, blobs);
-            project(&write, loupist_id, &mut collected, Cutoff(day))?;
-            let mut known = BTreeMap::new();
-            world_changes::keep_known_episodes(&mut collected, |record, revision, span| {
-                let key = (record.to_owned(), revision.to_owned(), span.to_owned());
-                if let Some(known) = known.get(&key) {
-                    return Ok(*known);
+        let page = world_changes::pinned_page(tx, &query, scope, || {
+            // Under a cutoff each reading's changes are those of the World that
+            // read only what the cutoff knows (`as_of::episodes_as_of`).
+            let replayed = match (
+                query.cutoff,
+                world_changes::world_head_revision(tx, loupist_id)?,
+            ) {
+                (day, Some(revision_id))
+                    if day.is_some()
+                        || !crate::knowledge::memory_controls::load(tx, loupist_id)?
+                            .removed
+                            .is_empty() =>
+                {
+                    let write = KnowledgeWrite::bind(tx, blobs);
+                    Some(
+                        super::as_of::episodes_as_of(
+                            &write,
+                            tx,
+                            loupist_id,
+                            &revision_id,
+                            day.map(Cutoff),
+                        )?
+                        .1,
+                    )
                 }
-                let shown = super::as_of::source_captures_known(
-                    &write,
-                    loupist_id,
-                    record,
-                    (!revision.is_empty()).then_some(revision),
-                    (!span.is_empty()).then_some(span),
-                    Cutoff(day),
-                )
-                .unwrap_or(false);
-                known.insert(key, shown);
-                Ok(shown)
-            })?;
-            world_changes::conceal_endings(&mut collected);
-        }
-        let mut page = world_changes::finish(collected);
-        world_changes::fill_source_titles(tx, &mut page.body)?;
-        let view = json!({
-            "recordId": page.record_id,
-            "revisionId": page.revision_id,
-            "revisionDigest": page.revision_digest,
-            "edges": page.claims.iter().map(edge).collect::<Vec<_>>(),
-        });
+                _ => None,
+            };
+            let mut collected =
+                world_changes::collect_with_assets(tx, &query, replayed.as_ref(), &assets)?;
+            if let Some(day) = query.cutoff {
+                let write = KnowledgeWrite::bind(tx, blobs);
+                project(&write, loupist_id, &mut collected, Cutoff(day))?;
+                let mut known = BTreeMap::new();
+                world_changes::keep_known_episodes(&mut collected, |record, revision, span| {
+                    let key = (record.to_owned(), revision.to_owned(), span.to_owned());
+                    if let Some(known) = known.get(&key) {
+                        return Ok(*known);
+                    }
+                    let shown = super::as_of::source_captures_known(
+                        &write,
+                        loupist_id,
+                        record,
+                        (!revision.is_empty()).then_some(revision),
+                        (!span.is_empty()).then_some(span),
+                        Cutoff(day),
+                    )
+                    .unwrap_or(false);
+                    known.insert(key, shown);
+                    Ok(shown)
+                })?;
+                world_changes::conceal_endings(&mut collected);
+            }
+            Ok(collected)
+        })?;
         Ok(ChangeRead {
-            view_json: serde_json::to_string(&view)?,
+            view_json: receipt_view(
+                &page.record_id,
+                &page.revision_id,
+                &page.revision_digest,
+                &page.claims,
+            )?,
             body: page.body,
             record_id: page.record_id,
             revision_id: page.revision_id,
             revision_digest: page.revision_digest,
         })
     })
+}
+
+fn receipt_view(
+    record: &str,
+    revision: &str,
+    digest: &str,
+    claims: &[GraphClaim],
+) -> KnowledgeResult<String> {
+    let mut view = json!({
+        "recordId": record, "revisionId": revision, "revisionDigest": digest,
+        "edges": claims.iter().map(edge).collect::<Vec<_>>(),
+    });
+    crate::knowledge::world_corrections::disputed_by_on_edges(&mut view);
+    Ok(serde_json::to_string(&view)?)
 }
 
 fn edge(claim: &GraphClaim) -> Value {
@@ -215,6 +229,13 @@ fn edge(claim: &GraphClaim) -> Value {
         "status": claim.status.as_str(),
         "claim": claim,
     });
+    let marks = crate::knowledge::world_corrections::ViewMarks::of(claim);
+    if let Some(mark) = marks.dispute {
+        row["userDispute"] = json!(mark);
+    }
+    if let Some(mark) = marks.keep_current {
+        row["userKeepCurrent"] = json!(mark);
+    }
     if ended {
         row["ended"] = json!(true);
         row["end"] = json!(end);

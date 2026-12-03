@@ -1301,7 +1301,7 @@ fn copy_world_delivery(
     if digest_bytes(view_json.as_bytes()) != view_digest {
         return Err(KnowledgeError::DigestMismatch);
     }
-    let view: WorldGraphView = from_json(&view_json)?;
+    let view = WorldGraphView::from_delivery(&view_json)?;
     Ok(JournalWorldInput {
         delivered_view_json: view_json,
         delivery_id: delivery_id.to_string(),
@@ -1309,7 +1309,7 @@ fn copy_world_delivery(
         revision_id: view.revision_id,
         revision_digest: view.revision_digest,
         view_digest,
-        nodes: view.nodes,
+        nodes: view.nodes.into_iter().map(|node| node.node).collect(),
         edges: view.edges,
     })
 }

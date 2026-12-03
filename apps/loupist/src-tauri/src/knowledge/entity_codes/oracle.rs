@@ -417,6 +417,13 @@ fn organization_type(schema: &ontology::Schema) -> i64 {
 }
 
 fn run_chunk(chunk: Chunk<'_>) -> Resolved {
+    run_chunk_with_separations(chunk, Default::default())
+}
+
+fn run_chunk_with_separations(
+    chunk: Chunk<'_>,
+    separations: crate::knowledge::world_entity_corrections::Separations,
+) -> Resolved {
     let case = case("resolve_nodes");
     let hints = ontology::Hints::from_value(&json!({}));
     let schema = merged_schema(&hints.extension);
@@ -459,6 +466,7 @@ fn run_chunk(chunk: Chunk<'_>) -> Resolved {
         previous,
         instructions,
         Graph {
+            separations,
             nodes: chunk.stored.to_vec(),
             edges: Vec::new(),
             links: Vec::new(),
@@ -697,6 +705,7 @@ fn oracle_repair_leaves_anchors_and_search_documents_live() {
                     "loupist-a",
                     &mut nodes,
                     &mut claims,
+                    2,
                 )?;
                 let live: BTreeSet<String> = nodes.iter().map(|node| node.id.clone()).collect();
                 let anchors: Vec<String> = write
@@ -716,7 +725,7 @@ fn oracle_repair_leaves_anchors_and_search_documents_live() {
                 )?;
                 let documents: Vec<(String, String)> = write
                     .tx
-                    .prepare("SELECT revision_id, body FROM knowledge_search_documents WHERE record_id = 'rec_page'")?
+                    .prepare("SELECT revision_id, body FROM knowledge_search_documents JOIN knowledge_record_heads USING(record_id, revision_id) WHERE record_id = 'rec_page'")?
                     .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?
                     .collect::<Result<_, _>>()?;
                 let link_ids = |text: &str| -> Vec<String> {
@@ -742,6 +751,9 @@ fn oracle_repair_leaves_anchors_and_search_documents_live() {
                         .filter(|id| !live.contains(id))
                         .map(|id| format!("page links gone node {id}")),
                 );
+                if documents.is_empty() {
+                    problems.push("no search document for the current page".to_owned());
+                }
                 for (revision, body) in &documents {
                     if *revision != head {
                         problems.push(format!("search document on {revision}, head {head}"));
@@ -1011,4 +1023,65 @@ fn a_tickerless_issuer_code_never_bridges_two_share_classes() {
         after_a != after_b || after_a != "nod_issuer",
         "both classes merged into the tickerless issuer node"
     );
+}
+
+#[test]
+fn user_actions_restore_only_the_surviving_original_endpoint_partition() {
+    for_seeds(
+        "owner merge/split, fresh and recycled claims, dated names and roles",
+        crate::knowledge::world_entity_corrections::tests::replay,
+    );
+}
+
+#[test]
+fn a_user_pair_survives_same_chunk_resolver_and_transitive_repair_until_cleared() {
+    use crate::knowledge::world_entity_corrections::{tests::authored_partition, Separations};
+    for_seeds("explicit separation across all three join paths", |seed| {
+        let (marked, cleared) = authored_partition(seed);
+        let mut rng = Rng::new(seed);
+        let mut names: Vec<_> = marked.iter().map(|n| n.name.clone()).collect();
+        rng.shuffle(&mut names);
+        let hints = ontology::Hints::from_value(&json!({}));
+        let schema = merged_schema(&hints.extension);
+        let mut stored: Vec<_> = marked
+            .iter()
+            .map(|n| crate::knowledge::world_extract::job::stored_node(n, &schema, None))
+            .collect();
+        rng.shuffle(&mut stored);
+        let pick = rng.below(stored.len()) as i64;
+        let run = |nodes: &[GraphNode]| {
+            run_chunk_with_separations(
+                Chunk {
+                    stored: &stored,
+                    names: &names,
+                    answer: &|_, _| pick,
+                },
+                Separations::from_nodes(nodes),
+            )
+        };
+        let separated = run(&marked);
+        if separated.winners.len() < 2 {
+            return Err(format!("merged the separated pair in one chunk: {names:?}"));
+        }
+        let winner = |spelling: &str| {
+            separated
+                .winners
+                .iter()
+                .find(|(name, _)| name == spelling)
+                .map(|(_, id)| id)
+        };
+        if winner("Northwind") == winner("Northwind Inc.") {
+            return Err("the resolver connected a separated pair through one candidate".into());
+        }
+        for (name, id) in &separated.winners {
+            if (name == "Northwind" && id == "south") || (name == "Northwind Inc." && id == "north")
+            {
+                return Err(format!("resolved {name} into separated {id}"));
+            }
+        }
+        if run(&cleared).winners.len() != 1 {
+            return Err(format!("the cleared pair still vetoes {names:?}"));
+        }
+        Ok(())
+    });
 }

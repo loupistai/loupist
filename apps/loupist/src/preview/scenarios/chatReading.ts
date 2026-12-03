@@ -29,6 +29,13 @@ async function finishedResearchFixture(bridge: PreviewBridge, contract = false) 
         "| Filing identifier | Check | Status |",
         "| --- | --- | --- |",
         "| `filing_revision_consolidated_domestic_operating_margin_comparison_quarterly_verified_source_2026q3` | Margin note | Retained |",
+        "| Income statement | Revenue | Includes the new production line for its first full quarter. |",
+        "| Segment note | Volume | Higher shipments offset the decline in average selling price. |",
+        "| Expense note | Qualification | The company expects these costs to continue through the next quarter. |",
+        "| Balance sheet | Inventory | Finished goods rose before the scheduled customer deliveries. |",
+        "| Cash flow statement | Collections | Payment terms explain the difference between earnings and operating cash flow. |",
+        "",
+        "The cash flow comparison uses the same reporting period.",
       ].join("\n");
       answer.deep = { limitMs: 30 * 60_000, outcome: "finished" };
       answer.artifact_refs = [{

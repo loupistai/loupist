@@ -9,6 +9,8 @@ use serde::Serialize;
 
 /// Payload: the menu item id (`new-chat`, `settings`, ...).
 pub(crate) const MENU_ACTION: &str = "menu-action";
+/// Payload: [`crate::commands::attention::AttentionSnapshot`].
+pub(crate) const ATTENTION_CHANGED: &str = "attention-changed";
 /// Payload: [`crate::briefings::desktop::InboxChanged`].
 pub(crate) const INBOX_CHANGED: &str = "inbox-changed";
 /// Payload: [`crate::briefings::desktop::InboxOpen`].
@@ -33,12 +35,17 @@ pub(crate) const PROVIDER_STATUS: &str = "provider-status";
 pub(crate) const MODEL_CATALOG_CHANGED: &str = "model-catalog-changed";
 /// Payload: [`ChatSaveChanged`].
 pub(crate) const CHAT_SAVE_CHANGED: &str = "chat-save-changed";
+/// Payload: [`crate::chat::bot_inbox::BotInboxChanged`].
+pub(crate) const BOT_INBOX_CHANGED: &str = "bot-inbox-changed";
 
 /// A reply's own Memory save moved on: a new wait, or its receipt once the
 /// save is applied or skipped. Its stream ended when the answer was stored.
 #[derive(Clone, Debug, Serialize)]
 #[cfg_attr(test, derive(ts_rs::TS), ts(rename = "ChatSaveChangedEvent"))]
 pub(crate) struct ChatSaveChanged {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional, type = "number"))]
+    pub generation: Option<u64>,
     pub loupist_id: String,
     pub thread_id: String,
     pub message_id: String,

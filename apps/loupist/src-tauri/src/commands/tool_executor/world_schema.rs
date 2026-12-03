@@ -5,8 +5,10 @@ use crate::knowledge::{
     ExtensionCategory, ExtensionField, ExtensionLabels, ExtensionRelation, ExtensionType,
 };
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 pub(in crate::commands) struct StagedVocabulary {
+    #[serde(default)]
+    pub ack_ref: Option<String>,
     pub types: Vec<ExtensionType>,
     pub relations: Vec<ExtensionRelation>,
     pub user_message_id: Option<String>,
@@ -56,6 +58,37 @@ struct Input {
     types: Vec<ToolType>,
     #[serde(default)]
     relations: Vec<ToolRelation>,
+}
+
+impl StagedVocabulary {
+    pub(in crate::commands) fn individual_kinds(
+        &self,
+    ) -> impl Iterator<Item = (String, Self)> + '_ {
+        self.types
+            .iter()
+            .map(|kind| {
+                (
+                    kind.labels.en.clone(),
+                    Self {
+                        types: vec![kind.clone()],
+                        relations: vec![],
+                        user_message_id: self.user_message_id.clone(),
+                        ack_ref: self.ack_ref.clone(),
+                    },
+                )
+            })
+            .chain(self.relations.iter().map(|kind| {
+                (
+                    kind.labels.en.clone(),
+                    Self {
+                        types: vec![],
+                        relations: vec![kind.clone()],
+                        user_message_id: self.user_message_id.clone(),
+                        ack_ref: self.ack_ref.clone(),
+                    },
+                )
+            }))
+    }
 }
 
 impl AppToolExecutor {
@@ -133,6 +166,7 @@ impl AppToolExecutor {
             .chain(relations.iter().map(|item| item.name.clone()))
             .collect();
         let record = StagedVocabulary {
+            ack_ref: Some(delivery_id.to_owned()),
             types,
             relations,
             user_message_id: self.capture.principle_user_message_id.clone(),
@@ -165,6 +199,31 @@ impl ToolLabels {
     }
 }
 
+pub(in crate::commands) fn commit_kind(
+    tx: &Transaction<'_>,
+    owner: &str,
+    chat: &str,
+    at_ms: i64,
+    record: &StagedVocabulary,
+) -> crate::knowledge::KnowledgeResult<()> {
+    let message = record.user_message_id.as_deref().unwrap_or_default();
+    let mut provenance = crate::knowledge::Provenance::new(
+        crate::knowledge::Producer::Chat,
+        json!({ "said": message }),
+    );
+    provenance.origin = (!message.is_empty()).then_some((chat, message));
+    crate::knowledge::add_kinds(
+        tx,
+        owner,
+        record.types.clone(),
+        record.relations.clone(),
+        provenance,
+        at_ms,
+    )
+    .map(|_| ())
+}
+
+#[cfg(test)]
 pub(crate) fn commit_turn(
     tx: &Transaction<'_>,
     loupist_id: &str,
@@ -174,20 +233,7 @@ pub(crate) fn commit_turn(
 ) -> Result<Vec<crate::domain::MapKind>, crate::knowledge::KnowledgeError> {
     let mut skipped = Vec::new();
     for record in staged {
-        let message = record.user_message_id.as_deref().unwrap_or_default();
-        let mut provenance = crate::knowledge::Provenance::new(
-            crate::knowledge::Producer::Chat,
-            json!({ "said": message }),
-        );
-        provenance.origin = (!message.is_empty()).then_some((chat_id, message));
-        match crate::knowledge::add_kinds(
-            tx,
-            loupist_id,
-            record.types.clone(),
-            record.relations.clone(),
-            provenance,
-            at_ms,
-        ) {
+        match commit_kind(tx, loupist_id, chat_id, at_ms, record) {
             Ok(_) => {}
             Err(
                 crate::knowledge::KnowledgeError::KindAlreadyKnown

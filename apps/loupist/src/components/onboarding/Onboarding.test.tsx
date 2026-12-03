@@ -75,7 +75,7 @@ it("moves focus to each new step's heading, forward and back", async () => {
 it("creates the default Bot and lets the user ask immediately", async () => {
   const bridge = await fresh();
   const create = vi.spyOn(bridge, "loupistCreate");
-  const schedule = vi.spyOn(bridge, "briefingSettingsSet");
+  const schedule = vi.spyOn(bridge, "scheduledTaskFromPreset");
   await createLoupist(await start(bridge));
   expect(await screen.findByRole("textbox", { name: "Message Loupist" })).toBeEnabled();
   expect(create).toHaveBeenCalledTimes(1);

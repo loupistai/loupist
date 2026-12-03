@@ -1,4 +1,4 @@
-import { fireEvent, render, waitFor } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { App } from "../../App";
 import { MockLoupistBridge } from "../../bridge/mockBridge";
 import { ensureHomeThread } from "../../bridge/mock/loupistChat";
@@ -6,7 +6,7 @@ import type { MockBridgeState } from "../../bridge/mock/state";
 import { workspaceOverlayMedia } from "../../components/workspace/useWorkspacePanelResize";
 import type { ChatMessage } from "../../types";
 
-it.each([false, true])("focuses a sidebar ask outside an inert workspace cover (overlay=%s)", async (overlay) => {
+it.each([false, true])("focuses the exact worklist ask outside a workspace cover (overlay=%s)", async (overlay) => {
   const original = window.matchMedia;
   Object.defineProperty(window, "matchMedia", {
     configurable: true,
@@ -35,17 +35,18 @@ it.each([false, true])("focuses a sidebar ask outside an inert workspace cover (
       { id: "u", role: "user", content: "Prepare the report", created_at: new Date().toISOString() },
       asked,
     );
-    bridge.attentionItems = [{ kind: "ask", recordId: "zz", loupistId, loupistName: "Quality Compounder", chatId: home.id, title, atMs: 100 }];
     render(<App bridge={bridge} />);
-    const row = await waitFor(() => {
-      const found = document.querySelector<HTMLButtonElement>('.needs-attention-row[data-kind="ask"]');
-      expect(found).toBeTruthy();
-      return found!;
-    });
     await waitFor(() => expect(document.querySelector('[data-ask="zz"] button')).toBeTruthy());
     fireEvent.click(document.querySelector('[data-workspace-split="side"]')!);
     await waitFor(() => expect(document.querySelector("#workspace-panel")).toBeTruthy());
     if (overlay) expect(document.querySelector<HTMLElement>(".app-stage-main")!.inert).toBe(true);
+    expect(document.querySelector(".bot-needs-you")).toBeNull();
+    fireEvent.click(document.querySelector("[data-attention-entry]")!);
+    const row = await waitFor(() => {
+      const button = document.querySelector<HTMLButtonElement>('.needs-attention-row[data-kind="ask"]');
+      expect(button).toBeTruthy();
+      return button!;
+    });
     fireEvent.click(row);
     await waitFor(() => expect(document.querySelector('[data-ask="zz"]')).toHaveAttribute("data-target-turn", "true"));
     expect(document.querySelector<HTMLElement>(".app-stage-main")!.inert).toBeFalsy();
@@ -53,4 +54,17 @@ it.each([false, true])("focuses a sidebar ask outside an inert workspace cover (
   } finally {
     Object.defineProperty(window, "matchMedia", { configurable: true, value: original });
   }
+});
+
+it("opens the same waiting identity from the keyboard palette without adding a list above the composer", async () => {
+  const bridge = new MockLoupistBridge({ delay_ms: 0 });
+  bridge.attentionItems = [{ kind: "checkDue", loupistId: "loupist-quality", loupistName: "Quality Compounder",
+    recordId: "check-palette", title: "Recheck cash flow", atMs: 1, dueDate: "2026-10-07" }];
+  render(<App bridge={bridge} />);
+  await screen.findByRole("button", { name: "Needs you · 1" });
+  fireEvent.keyDown(window, { key: "k", metaKey: true });
+  fireEvent.click(await screen.findByRole("option", { name: "Needs you · 1" }));
+  expect(await screen.findByRole("dialog", { name: "Needs you" })).toBeVisible();
+  expect(screen.getByRole("button", { name: /Recheck cash flow/ })).toBeVisible();
+  expect(document.querySelector(".chat-layout [data-attention-entry], .chat-layout .attention-worklist, .bot-needs-you")).toBeNull();
 });

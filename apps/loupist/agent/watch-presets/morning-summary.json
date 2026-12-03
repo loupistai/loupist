@@ -1,0 +1,9 @@
+{
+  "title": "Morning overnight summary",
+  "terms": "Summarize overnight changes for the assets the user follows",
+  "daily": true,
+  "hour": 8,
+  "minute": 0,
+  "report": "every_run",
+  "prompt": "For {assets}, summarize what changed {period}. Use the app's local date and time zone to interpret the period. Read dated sources for material price moves, filings, results, or company news. Give the date and a source link for each finding, and distinguish when an event happened from when the source was published. Say when there are no material changes or when data is unavailable. If the user follows nothing, say so without widening the scope. Answer in {language}."
+}

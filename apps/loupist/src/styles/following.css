@@ -8,7 +8,7 @@
 .following-ahead-row { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--gg-space-1) var(--gg-space-3); padding: var(--gg-space-2) 0; border-bottom: 1px solid var(--gg-color-border-subtle); }
 .following-ahead-kind { color: var(--gg-color-text-primary); font-size: var(--gg-text-body); }
 .following-ahead-asset { padding: 0; border: 0; background: none; color: var(--gg-color-text-primary); font: inherit; text-align: start; cursor: pointer; }
-.following-ahead-detail, .following-ahead-untied, .following-ahead-from { color: var(--gg-color-text-tertiary); font-size: var(--gg-text-meta); }
+.following-ahead-detail, .following-ahead-untied { color: var(--gg-color-text-tertiary); font-size: var(--gg-text-meta); }
 .following-ahead-empty { margin: 0; padding: var(--gg-space-5) var(--gg-space-3); color: var(--gg-color-text-secondary); font-size: var(--gg-text-body); line-height: var(--gg-leading-body); }
 .following-pause-daily { display: flex; align-items: flex-start; gap: var(--gg-space-2); }
 .following-search, .following-body {

@@ -22,7 +22,6 @@ fn fixture(temp: &tempfile::TempDir, surface: ChatSurface) -> (AppToolExecutor, 
     capture.bound_chat_id = Some(thread.into());
     capture.surface = Some(surface);
     capture.schedule_context = Some(ScheduleContext {
-        research_model: None,
         model_profile_id: "fixture".into(),
         thinking_level: "medium".into(),
         run_options: BTreeMap::new(),

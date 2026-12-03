@@ -42,10 +42,10 @@ export function useSourceRetry(retry: () => Promise<GraphJobView>, onRetried: (j
   return { pending, error, run };
 }
 
-export function SourceRetry({ retry, onRetried, readNow = false }: { retry: () => Promise<GraphJobView>; onRetried: (job: GraphJobView) => void; readNow?: boolean }) {
+export function SourceRetry({ retry, onRetried, readNow = false, renewAllowance = false }: { retry: () => Promise<GraphJobView>; onRetried: (job: GraphJobView) => void; readNow?: boolean; renewAllowance?: boolean }) {
   const { t } = useTranslation("knowledge");
   const { pending, error, run } = useSourceRetry(retry, onRetried);
-  const label = readNow ? "sourceWorkspace.readNow" : "sourceRetry.tryAgain";
+  const label = readNow ? "sourceWorkspace.readNow" : renewAllowance ? "sourceRetry.continueWithAllowance" : "sourceRetry.tryAgain";
   return <div className="source-retry">
     <Button type="button" variant="ghost" size="xs" disabled={pending} onClick={() => void run()}>{pending ? t("sourceRetry.tryingAgain") : t(label)}</Button>
     {error ? <p role="alert">{error}</p> : null}

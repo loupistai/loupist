@@ -2,6 +2,13 @@ use super::{KnowledgeError, KnowledgeResult, RecordKind};
 use rusqlite::{params, Transaction};
 use serde::{Deserialize, Serialize};
 
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[serde(rename_all = "snake_case")]
+pub enum PrincipleKind {
+    Principle,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[cfg_attr(test, derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
@@ -10,6 +17,12 @@ pub struct Principle {
     pub revision_id: String,
     pub loupist_id: String,
     pub statement: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
+    pub kind: Option<PrincipleKind>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
+    pub title: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     #[cfg_attr(test, ts(optional))]
     pub why: Option<String>,
@@ -32,11 +45,23 @@ pub struct Principle {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct PrincipleInput {
     pub statement: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub kind: Option<PrincipleKind>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
     pub why: Option<String>,
     pub example: Option<String>,
     pub origin: String,
     pub origin_chat_id: Option<String>,
     pub origin_message_id: Option<String>,
+}
+
+impl PrincipleInput {
+    pub(crate) fn display_title(&self) -> String {
+        self.title
+            .clone()
+            .unwrap_or_else(|| principle_title(&self.statement))
+    }
 }
 
 pub fn validate_principle(input: &mut PrincipleInput) -> KnowledgeResult<()> {
@@ -48,6 +73,14 @@ pub fn validate_principle(input: &mut PrincipleInput) -> KnowledgeResult<()> {
         return Err(KnowledgeError::Invalid(
             "statement must contain 1–280 characters",
         ));
+    }
+    if let Some(title) = &mut input.title {
+        *title = title.trim().to_owned();
+        if title.is_empty() || title.chars().count() > 80 || title.chars().any(char::is_control) {
+            return Err(KnowledgeError::Invalid(
+                "title must contain 1–80 characters on one line",
+            ));
+        }
     }
     for text in [&mut input.why, &mut input.example].into_iter().flatten() {
         *text = text.trim().to_owned();
@@ -122,6 +155,8 @@ pub fn principle_list(
             revision_id,
             loupist_id: loupist.into(),
             statement: input.statement,
+            kind: input.kind,
+            title: input.title,
             why: input.why,
             example: input.example,
             origin: input.origin,
@@ -173,10 +208,51 @@ pub fn principle_save(
 ) -> KnowledgeResult<Principle> {
     validate_principle(&mut input)?;
     super::model::validate_time(at_ms)?;
-    let title = principle_title(&input.statement);
     let creating = expected.is_none();
+    if let (Some(id), Some(digest)) = (id, expected) {
+        let current = principle_read(tx, loupist, id)?;
+        if current.archived || current.revision_id != digest {
+            return Err(KnowledgeError::RevisionConflict {
+                expected: Some(digest.into()),
+                actual: Some(current.revision_id),
+            });
+        }
+    }
     require_unique_statement(tx, loupist, &input.statement, id)?;
-    let record_id = if creating {
+    let before = if creating {
+        None
+    } else {
+        Some(principle_read(
+            tx,
+            loupist,
+            id.ok_or(KnowledgeError::NotFound)?,
+        )?)
+    };
+    if let Some(previous) = &before {
+        if expected != Some(previous.revision_id.as_str()) {
+            return Err(KnowledgeError::RevisionConflict {
+                expected: expected.map(str::to_owned),
+                actual: Some(previous.revision_id.clone()),
+            });
+        }
+        input.kind = input.kind.or(previous.kind);
+        input.title = input.title.or_else(|| previous.title.clone());
+        if previous.statement == input.statement
+            && previous.kind == input.kind
+            && previous.title == input.title
+            && previous.why == input.why
+            && previous.example == input.example
+            && previous.origin == input.origin
+            && previous.origin_chat_id == input.origin_chat_id
+            && previous.origin_message_id == input.origin_message_id
+        {
+            return Ok(previous.clone());
+        }
+    }
+    let title = input.display_title();
+    let record_id = if let Some(previous) = &before {
+        previous.record_id.clone()
+    } else {
         super::catalog::create_principle_record(
             tx,
             super::CreateRecord {
@@ -188,37 +264,12 @@ pub fn principle_save(
             id.map(str::to_owned),
         )?
         .record_id
-    } else {
-        let id = id.ok_or(KnowledgeError::NotFound)?;
-        principle_read(tx, loupist, id)?;
-        id.to_owned()
     };
-    let before = if creating {
-        None
-    } else {
-        Some(principle_read(tx, loupist, &record_id)?)
-    };
-    if let Some(previous) = &before {
-        if expected != Some(previous.revision_id.as_str()) {
-            return Err(KnowledgeError::RevisionConflict {
-                expected: expected.map(str::to_owned),
-                actual: Some(previous.revision_id.clone()),
-            });
-        }
-        if previous.statement == input.statement
-            && previous.why == input.why
-            && previous.example == input.example
-            && previous.origin == input.origin
-            && previous.origin_chat_id == input.origin_chat_id
-            && previous.origin_message_id == input.origin_message_id
-        {
-            return Ok(previous.clone());
-        }
-    }
     let record = super::authority::require_record(tx, loupist, &record_id)?;
     super::authority::require_edit(&record, loupist)?;
     for text in [
         Some(&input.statement),
+        input.title.as_ref(),
         input.why.as_ref(),
         input.example.as_ref(),
     ]
@@ -356,6 +407,8 @@ mod tests {
     use crate::knowledge::{GrowthEventsQuery, KnowledgeStore};
     fn input(statement: &str) -> PrincipleInput {
         PrincipleInput {
+            kind: None,
+            title: None,
             statement: statement.into(),
             why: None,
             example: None,
@@ -485,6 +538,8 @@ mod tests {
             revision_id: format!("rev-{id}"),
             loupist_id: "g".into(),
             statement: statement.into(),
+            kind: None,
+            title: None,
             why: None,
             example: None,
             origin: "settings".into(),
@@ -554,6 +609,68 @@ mod tests {
             .read(|w| principle_read(w.tx, "g", &p.record_id))
             .unwrap();
         assert_eq!(p, restored);
+    }
+
+    #[test]
+    fn principle_reads_frozen_v018_and_v0111_payload_without_inventing_a_name() {
+        // Both releases wrote these six keys using LensBody::to_payload.
+        let frozen = serde_json::json!({
+            "statement": "현금흐름을 먼저 확인한다.",
+            "why": null,
+            "example": null,
+            "origin": "chat",
+            "originChatId": "chat-a",
+            "originMessageId": "message-a",
+        });
+        let temp = tempfile::tempdir().unwrap();
+        let path = temp.path().join("memory.sqlite");
+        let store = KnowledgeStore::open(&path).unwrap();
+        let record_id = store
+            .transact(|w| {
+                let record = super::super::catalog::create_principle_record(
+                    w.tx,
+                    super::super::CreateRecord {
+                        loupist_id: "g".into(),
+                        kind: RecordKind::Lens,
+                        title: frozen["statement"].as_str().unwrap().into(),
+                        at_ms: 1,
+                    },
+                    None,
+                )?;
+                let record = super::super::authority::require_record(w.tx, "g", &record.record_id)?;
+                super::super::revision::publish_revision(
+                    w.tx,
+                    &record,
+                    "g",
+                    None,
+                    &frozen,
+                    &[],
+                    1,
+                )?;
+                Ok(record.record_id)
+            })
+            .unwrap();
+        drop(store);
+
+        let reopened = KnowledgeStore::open(path).unwrap();
+        reopened
+            .read(|w| {
+                let rule = principle_read(w.tx, "g", &record_id)?;
+                assert_eq!(rule.kind, None);
+                assert_eq!(rule.title, None);
+                assert_eq!(rule.statement, frozen["statement"].as_str().unwrap());
+                assert_eq!(rule.origin_chat_id.as_deref(), Some("chat-a"));
+                assert_eq!(rule.origin_message_id.as_deref(), Some("message-a"));
+                let page = w.read_page("g", &record_id)?;
+                assert_eq!(page.body.summary(), rule.statement);
+                let lens_body = super::super::lens_page::LensBody::from_payload(
+                    super::super::lens_page::LensKind::Principle,
+                    frozen.clone(),
+                )?;
+                assert_eq!(lens_body.to_payload()?, frozen);
+                Ok(())
+            })
+            .unwrap();
     }
 
     #[test]

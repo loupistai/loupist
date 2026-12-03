@@ -16,7 +16,7 @@ use crate::fs::artifact_trust::{
 // formats are refused with a typed state, and newer ones are left untouched.
 // The SQLite application id distinguishes Loupist files from unrelated
 // databases and discarded development formats.
-pub(crate) const STORE_SCHEMA_VERSION: i64 = 14;
+pub(crate) const STORE_SCHEMA_VERSION: i64 = 15;
 pub(crate) const STORE_APPLICATION_ID: i64 = 0x4755_5255; // "GURU": the id stored in every existing database, kept as is
 const SQLITE_BUSY_TIMEOUT: Duration = Duration::from_secs(5);
 
@@ -26,11 +26,31 @@ pub(super) fn sqlite_side_path(path: &Path, suffix: &str) -> PathBuf {
     PathBuf::from(value)
 }
 
-fn harden_sqlite_side_files(path: &Path) -> StoreResult<()> {
+pub(super) fn harden_sqlite_side_files(path: &Path) -> StoreResult<()> {
     for suffix in ["-wal", "-shm", "-journal"] {
         harden_private_regular_file_if_exists(&sqlite_side_path(path, suffix))?;
     }
     Ok(())
+}
+
+/// Once SQLite owns a WAL, opening and closing another descriptor for its
+/// shared-memory inode can release SQLite's POSIX locks for this process.
+pub(super) fn verify_sqlite_side_files(path: &Path) -> StoreResult<()> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        for suffix in ["-wal", "-shm", "-journal"] {
+            match std::fs::symlink_metadata(sqlite_side_path(path, suffix)) {
+                Ok(file) if file.is_file() && file.permissions().mode() & 0o777 == 0o600 => {}
+                Ok(_) => return Err(ArtifactTrustError::Untrusted.into()),
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+                Err(e) => return Err(ArtifactTrustError::from(e).into()),
+            }
+        }
+        Ok(())
+    }
+    #[cfg(not(unix))]
+    harden_sqlite_side_files(path)
 }
 
 impl SqliteStore {
@@ -41,6 +61,7 @@ impl SqliteStore {
     /// Opens a Loupist folder's database for use. A folder whose Memory schema
     /// is a pre-ladder format is refused before anything is written, so it is
     /// never half-upgraded or half-working.
+    #[cfg(test)]
     pub(super) fn open_folder(path: impl AsRef<Path>) -> StoreResult<Self> {
         Self::open_as(path.as_ref(), true)
     }
@@ -69,8 +90,22 @@ impl SqliteStore {
             OpenFlags::default() | OpenFlags::SQLITE_OPEN_NOFOLLOW,
         )?;
         let store = Self::from_connection(connection, Some(canonical_path.clone()), folder)?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let file =
+                std::fs::symlink_metadata(&canonical_path).map_err(ArtifactTrustError::from)?;
+            let mut moved = 0;
+            store
+                .lock()?
+                .file_control(Some("main"), rusqlite::FileControl::HasMoved(&mut moved))?;
+            if !file.is_file() || file.permissions().mode() & 0o777 != 0o600 || moved != 0 {
+                return Err(ArtifactTrustError::Untrusted.into());
+            }
+        }
+        #[cfg(not(unix))]
         ensure_private_regular_file(&canonical_path)?;
-        harden_sqlite_side_files(&canonical_path)?;
+        verify_sqlite_side_files(&canonical_path)?;
         Ok(store)
     }
 
@@ -121,6 +156,8 @@ impl SqliteStore {
                 "database application identity is unsupported".into(),
             ));
         }
+        #[cfg(test)]
+        connection.execute_batch("PRAGMA synchronous = OFF;")?;
         if version != 0 {
             if folder && upgrade::standing(&connection)? == upgrade::Standing::Earlier {
                 return Err(StoreError::EarlierVersion);
@@ -133,11 +170,14 @@ impl SqliteStore {
         let journal: String = connection.query_row("PRAGMA journal_mode", [], |row| row.get(0))?;
         let expected_journal = if folder { "delete" } else { "wal" };
         if database_path.is_some() && !journal.eq_ignore_ascii_case(expected_journal) {
-            connection.pragma_update(None, "journal_mode", expected_journal)?;
+            super::folder::set_journal(&connection, None, expected_journal)?;
         }
+        #[cfg(not(test))]
         if folder {
             connection.execute_batch("PRAGMA synchronous = FULL;")?;
         }
+        #[cfg(test)]
+        connection.execute_batch("PRAGMA synchronous = OFF;")?;
         if version == 0 {
             Self::initialize_schema(&connection)?;
         }
@@ -145,14 +185,33 @@ impl SqliteStore {
             // Each Loupist's follows live in the catalog alone.
             connection.execute_batch(super::user_context::FOLLOWS_DDL)?;
         }
+        let database_root = database_path
+            .as_deref()
+            .and_then(Path::parent)
+            .map(|p| crate::fs::loupist_root::BoundLoupistRoot::open_unbound(p.to_owned()))
+            .transpose()
+            .map_err(|e| StoreError::Invalid(e.to_string()))?;
+        let database_identity = database_path
+            .as_deref()
+            .map(super::folder::database_identity)
+            .transpose()?
+            .flatten();
         Ok(Self {
+            database_identity,
+            database_root,
             connection: Mutex::new(connection),
             database_path,
             folder_catalog: false,
-            folders: Mutex::new(std::collections::HashMap::new()),
+            catalog_cleanup: Default::default(),
+            world_settings: Default::default(),
+            folders: Default::default(),
+            pending_lifetimes: Default::default(),
+            bind_gates: Default::default(),
+            folder_shutdown: Default::default(),
             #[cfg(unix)]
             remount_attempts: Default::default(),
             lost_holds: Mutex::new(Vec::new()),
+            recovered_visit_owners: Default::default(),
         })
     }
 
@@ -223,6 +282,7 @@ impl SqliteStore {
                 ON chat_artifacts(chat_session_id, updated_at_ms DESC);
             "#,
         )?;
+        connection.execute_batch(super::pending_save::INDEX_DDL)?;
         connection.execute_batch(super::user_context::DDL)?;
         connection.execute_batch(&crate::knowledge::embedded_ddl())?;
         connection.execute_batch(

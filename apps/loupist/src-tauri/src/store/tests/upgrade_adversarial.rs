@@ -1,9 +1,11 @@
-//! N1R: the Knowledge 13 → 13 step on data nobody here has seen, and
-//! interrupted. Each test opens a profile the way a start does and checks that
+//! N1R: the Knowledge 13 → 14 step with damaged profiles and interrupted
+//! starts. Each test opens a profile the way a start does and checks that
 //! every World ends stamped at its head with rows equal to a rebuild, or
 //! unstamped with no row, and that nothing Knowledge 13 wrote changed.
 use super::*;
+use crate::knowledge::world_store::ddl;
 use crate::knowledge::world_tables::{oracle, stamp, TABLES};
+use crate::knowledge::KNOWLEDGE_SCHEMA_VERSION;
 use crate::store::upgrade::BASELINE_FIXTURE;
 use crate::store::STORE_SCHEMA_VERSION;
 use rusqlite::{types::Value, Connection};
@@ -11,6 +13,9 @@ use serde_json::json;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::time::Instant;
+
+mod knowledge_15;
+mod knowledge_16;
 
 fn versions(connection: &Connection) -> (i64, i64) {
     (
@@ -60,7 +65,17 @@ fn all_tables(connection: &Connection) -> Vec<String> {
 fn knowledge_thirteen_rows(connection: &Connection) -> BTreeMap<String, Vec<Vec<Value>>> {
     let tables: Vec<String> = all_tables(connection)
         .into_iter()
-        .filter(|table| !TABLES.contains(&table.as_str()) && table != "knowledge_schema")
+        .filter(|table| {
+            !TABLES.contains(&table.as_str())
+                && !ddl::TABLES.contains(&table.as_str())
+                && !matches!(
+                    table.as_str(),
+                    "knowledge_revision_intervals"
+                        | "knowledge_read_generations"
+                        | "knowledge_read_positions"
+                        | "knowledge_schema"
+                )
+        })
         .collect();
     let names: Vec<&str> = tables.iter().map(String::as_str).collect();
     rows_of(connection, &names)
@@ -163,6 +178,17 @@ fn insert_world(
     head: Option<(&str, &str)>,
     snapshot: Option<&str>,
 ) {
+    insert_world_with_dependencies(db, owner, world, head, snapshot, &[]);
+}
+
+fn insert_world_with_dependencies(
+    db: &Connection,
+    owner: &str,
+    world: &str,
+    head: Option<(&str, &str)>,
+    snapshot: Option<&str>,
+    dependencies: &[crate::knowledge::EvidenceRevision],
+) {
     db.execute(
         "INSERT INTO knowledge_records (record_id, kind, owner_loupist_id, title, created_at_ms) VALUES (?1, 'world', ?2, 'World', 26)",
         rusqlite::params![world, owner],
@@ -171,9 +197,22 @@ fn insert_world(
     let Some((head, payload)) = head else {
         return;
     };
+    // A readable historical World carries its format-1 canonical digest.
+    // The truncated-JSON fixture deliberately has no valid revision preimage.
+    let digest = match serde_json::from_str::<serde_json::Value>(payload) {
+        Ok(body) => {
+            let revision = json!({
+                "formatVersion": 1, "kind": "world", "payload": body, "dependencies": dependencies
+            });
+            let canonical =
+                crate::knowledge::canonicalize_json_text(&revision.to_string()).unwrap();
+            crate::util::sha256(canonical.as_bytes())
+        }
+        Err(_) => crate::util::sha256(payload.as_bytes()),
+    };
     db.execute(
-        "INSERT INTO knowledge_record_revisions (revision_id, record_id, revision_digest, payload_json, dependency_json, created_at_ms) VALUES (?1, ?2, 'digest', ?3, '[]', 26)",
-        rusqlite::params![head, world, payload],
+        "INSERT INTO knowledge_record_revisions (revision_id, record_id, revision_digest, payload_json, dependency_json, created_at_ms) VALUES (?1, ?2, ?3, ?4, ?5, 26)",
+        rusqlite::params![head, world, digest, payload, serde_json::to_string(dependencies).unwrap()],
     )
     .unwrap();
     db.execute(
@@ -183,8 +222,8 @@ fn insert_world(
     .unwrap();
     if let Some(snapshot) = snapshot {
         db.execute(
-            "INSERT INTO knowledge_world_snapshots (snapshot_id, record_id, revision_id, revision_digest, snapshot_json, created_at_ms) VALUES (?1, ?2, ?3, 'digest', ?4, 26)",
-            rusqlite::params![format!("snp-{world}"), world, head, snapshot],
+            "INSERT INTO knowledge_world_snapshots (snapshot_id, record_id, revision_id, revision_digest, snapshot_json, created_at_ms) VALUES (?1, ?2, ?3, ?4, ?5, 26)",
+            rusqlite::params![format!("snp-{world}"), world, head, digest, snapshot],
         )
         .unwrap();
     }
@@ -432,7 +471,10 @@ fn the_step_survives_bad_worlds_without_touching_good_ones_or_any_snapshot() {
     crate::store::upgrade::reset_knowledge_12_unreadable_for_test();
     drop(SqliteStore::open(&path).unwrap());
     let upgraded = Connection::open(&path).unwrap();
-    assert_eq!(versions(&upgraded), (STORE_SCHEMA_VERSION, 14));
+    assert_eq!(
+        versions(&upgraded),
+        (STORE_SCHEMA_VERSION, KNOWLEDGE_SCHEMA_VERSION)
+    );
     let unbuilt: Vec<&str> = unbuilt.iter().map(String::as_str).collect();
     assert_worlds(&upgraded, &unbuilt);
     assert_eq!(
@@ -619,7 +661,10 @@ fn an_upgrade_interrupted_before_fourteen_finishes_at_the_next_start_as_an_unint
 
     drop(SqliteStore::open(&path).unwrap());
     let db = Connection::open(&path).unwrap();
-    assert_eq!(versions(&db), (STORE_SCHEMA_VERSION, 14));
+    assert_eq!(
+        versions(&db),
+        (STORE_SCHEMA_VERSION, KNOWLEDGE_SCHEMA_VERSION)
+    );
     assert_worlds(&db, &[]);
     assert_eq!(world_rows_by_world(&db), world_rows_by_world(&clean_db));
     assert_eq!(
@@ -659,7 +704,7 @@ fn a_start_after_a_finished_upgrade_does_nothing() {
 
 /// Disk full while the third World of five is built. SQLite rolls back the
 /// whole transaction on SQLITE_FULL; the step must then fail whole, not go on
-/// in autocommit and write version 13 over a profile without the tables.
+/// in autocommit and advance the version over a profile without the tables.
 #[test]
 fn disk_full_inside_the_third_world_leaves_thirteen_or_a_complete_fourteen() {
     let root = tempfile::tempdir().unwrap();
@@ -714,13 +759,14 @@ fn disk_full_inside_the_third_world_leaves_thirteen_or_a_complete_fourteen() {
         "N1R: disk full in the step: outcome {outcome:?}, version {version}, tables {tables:?}"
     );
     assert!(
-        (version == 13 && tables.is_empty()) || (version == 14 && tables.len() == TABLES.len()),
+        (version == 13 && tables.is_empty())
+            || ([14, KNOWLEDGE_SCHEMA_VERSION].contains(&version) && tables.len() == TABLES.len()),
         "the step left Knowledge {version} with tables {tables:?}"
     );
-    // The next start, with room on the disk, ends at a complete 14.
+    // The next start, with room on the disk, completes the ladder.
     drop(SqliteStore::open(&path).unwrap());
     let db = Connection::open(&path).unwrap();
-    assert_eq!(versions(&db).1, 14);
+    assert_eq!(versions(&db).1, KNOWLEDGE_SCHEMA_VERSION);
     assert_eq!(world_tables_exist(&db).len(), TABLES.len());
     assert_worlds(&db, &[]);
     assert_eq!(
@@ -740,14 +786,18 @@ fn disk_full_inside_the_third_world_leaves_thirteen_or_a_complete_fourteen() {
 // --- Item 6: the refusal ---------------------------------------------------
 
 #[test]
-fn a_build_that_knows_thirteen_refuses_a_fourteen_profile_without_writing() {
+fn older_builds_refuse_a_newer_profile_without_writing() {
     let root = tempfile::tempdir().unwrap();
     let directory = app_data(&root, "app-data");
     let path = five_worlds_at_eleven(&directory);
     drop(SqliteStore::open(&path).unwrap());
     let bytes = std::fs::read(&path).unwrap();
     let backups_before = backups(&directory);
-    for (store, knowledge) in [(STORE_SCHEMA_VERSION, 13), (STORE_SCHEMA_VERSION - 1, 13)] {
+    for (store, knowledge) in [
+        (STORE_SCHEMA_VERSION, 14),
+        (STORE_SCHEMA_VERSION, 13),
+        (STORE_SCHEMA_VERSION - 1, 13),
+    ] {
         let mut db = Connection::open(&path).unwrap();
         assert!(
             matches!(
@@ -788,7 +838,10 @@ fn the_pre_upgrade_backup_survives_two_interrupted_starts() {
             .execute_batch("DROP TRIGGER n1r_interrupt")
             .unwrap();
         drop(SqliteStore::open(&path).unwrap());
-        assert_eq!(versions(&Connection::open(&path).unwrap()).1, 14);
+        assert_eq!(
+            versions(&Connection::open(&path).unwrap()).1,
+            KNOWLEDGE_SCHEMA_VERSION
+        );
         assert_eq!(backups(&directory).len(), 3);
 
         let restore = app_data(&root, "restore").join("loupist.sqlite3");

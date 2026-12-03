@@ -4,6 +4,8 @@
 export type CommandErrorCode =
   | "allowance_changed"
   | "world_worker_unavailable"
+  | "world_revision_expired"
+  | "memory_revision_expired"
   | "add_failed"
   | "app_instance_conflict"
   | "as_of_future"
@@ -25,10 +27,13 @@ export type CommandErrorCode =
   | "catalog_newer_version"
   | "catalog_upgrade_failed"
   | "chat_cancelled"
+  | "turn_preparation_conflict"
   | "client_id_required"
   | "config_apply_pending"
   | "configuration_unavailable"
   | "conflict"
+  | "identity_rule"
+  | "correction_not_offered"
   | "conflicting_dependency_revision"
   | "connection_unavailable"
   | "credential_format_rejected"
@@ -97,6 +102,7 @@ export type CommandErrorCode =
   | "nothing_to_share"
   | "offline"
   | "paste_invalid"
+  | "pending_save_reset"
   | "pi_unavailable"
   | "plan_models_unavailable"
   | "preset_slot"
@@ -139,4 +145,6 @@ export type CommandErrorCode =
   | "update_download_failed"
   | "update_install_failed"
   | "updater_unavailable"
-  | "world_busy";
+  | "world_busy"
+  | "world_restore_unavailable"
+  | "world_restore_busy";

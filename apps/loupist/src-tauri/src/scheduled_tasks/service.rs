@@ -195,17 +195,6 @@ pub(crate) fn update(
         .maintenance
         .admit_kind(MaintenanceActivityKind::ChatMutation)?;
     state.ensure_loupist_available(loupist_id)?;
-    match get(state, loupist_id, id)?.kind {
-        super::types::TaskKind::Briefing => {
-            return Err(CommandError::invalid(
-                "Use briefing settings to edit the host-authored briefing",
-            ))
-        }
-        // The store refuses a kind another version wrote.
-        super::types::TaskKind::Custom
-        | super::types::TaskKind::Learning
-        | super::types::TaskKind::Unknown(_) => {}
-    }
     validate_draft(state, &draft)?;
     state
         .store
@@ -328,6 +317,25 @@ pub(crate) fn discard(state: &AppState, loupist_id: &str, id: &str) -> Result<()
         })
 }
 
+pub(crate) fn discard_proposal_at_revision(
+    state: &AppState,
+    loupist_id: &str,
+    id: &str,
+    revision: u64,
+) -> Result<(), CommandError> {
+    let _activity = state
+        .maintenance
+        .admit_kind(MaintenanceActivityKind::ChatMutation)?;
+    ensure_visible(state, loupist_id)?;
+    state
+        .store
+        .scheduled_task_discard_at_revision(loupist_id, id, revision, now_ms())
+        .map_err(map_store)?;
+    state.scheduled.changed();
+    crate::briefings::desktop::changed(loupist_id);
+    Ok(())
+}
+
 /// The current state of one task, or `None` once it is gone.
 pub(crate) fn find(
     state: &AppState,
@@ -352,13 +360,6 @@ pub(crate) fn delete(
         .maintenance
         .admit_kind(MaintenanceActivityKind::ChatMutation)?;
     ensure_visible(state, loupist_id)?;
-    // Checked here so that the agent's `schedule_delete` meets the same rule
-    // as the app: only a custom task is deleted.
-    if get(state, loupist_id, id)?.kind == super::types::TaskKind::Briefing {
-        return Err(CommandError::invalid(
-            "Turn the briefing off instead of deleting it",
-        ));
-    }
     let sessions = state
         .store
         .scheduled_task_delete(loupist_id, id, revision)

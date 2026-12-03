@@ -77,9 +77,12 @@ async fn reopen_interrupted_reply(
         .lock()
         .await
         .push(StagedPrinciple {
+            ack_ref: None,
             record_id: format!("rec_{}", uuid::Uuid::new_v4().simple()),
             expected_revision_id: None,
             input: crate::knowledge::PrincipleInput {
+                kind: None,
+                title: None,
                 statement: "Compare both periods using the same units.".into(),
                 why: None,
                 example: None,

@@ -49,6 +49,27 @@ it("keeps profile, chat, learning and skills on one page with changes scoped to 
   expect(await screen.findByRole("region", { name: "World" })).toBeVisible();
 });
 
+it("refreshes World checkpoint history after resetting learned memory in Settings", async () => {
+  const user = userEvent.setup();
+  const bridge = await openApp();
+  const checkpoints = vi.spyOn(bridge, "knowledgeWorldCheckpoints");
+  await user.click(headerAction("Loupist settings"));
+  const page = within(await screen.findByRole("region", { name: "Loupist settings" }));
+  expect(checkpoints).not.toHaveBeenCalled();
+  await user.click(page.getByRole("button", { name: "Learning" }));
+  expect(await page.findByRole("button", { name: /first saved version/iu })).toBeVisible();
+  await user.click(page.getByText("Reset learned memory"));
+  await user.click(page.getByRole("button", { name: /reset what it learned/iu }));
+  const dialog = within(await screen.findByRole("dialog", { name: /reset what .* learned/iu }));
+  const input = dialog.getByRole("textbox", { name: "Type RESET to confirm" });
+  await waitFor(() => expect(input).toBeEnabled());
+  await user.type(input, "RESET");
+  await user.click(dialog.getByRole("button", { name: "Reset" }));
+  expect(await page.findByRole("button", { name: /after a memory reset/iu })).toBeVisible();
+  expect(page.queryByRole("button", { name: /first saved version/iu })).toBeNull();
+  expect(checkpoints.mock.calls).toEqual([[{ loupistId: "loupist-quality" }], [{ loupistId: "loupist-quality" }]]);
+});
+
 it("keeps a dirty profile on Back until the user confirms discarding it", async () => {
   const user = userEvent.setup();
   const bridge = await openApp();

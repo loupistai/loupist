@@ -64,7 +64,7 @@ describe("reconciled Stop", () => {
         const submission = useChatSubmission({
           bridge, chat: activeChat, loupist, threads: [threadA, threadB], activeThread, activeThreadId: activeThread.id,
           messages: run.messages, isRunning: run.isRunning, memorySaving: false, submit, steer: vi.fn(),
-          commitSteers: vi.fn(), retryLast: vi.fn(), replaceThread: vi.fn(), deepSkillEnabled: false,
+          retryLast: vi.fn(), replaceThread: vi.fn(), deepSkillEnabled: false,
           onOpenChat: vi.fn(), onCreateThread: vi.fn(), knowledgePins: [], modelCatalog: catalog,
           modelSelection, onModelUsed: vi.fn(), onStoreComposerModel, sessionDrafts: session,
         });

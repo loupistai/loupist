@@ -715,7 +715,8 @@ impl AppToolExecutor {
             } else {
                 python_run::RoundWriteback::Disabled
             };
-            let mut result = python_run::execute_round(
+            let capture = self.capture.clone();
+            let mut result = python_run::execute_turn_round(
                 roots,
                 &self.state.artifacts.python_cache_root,
                 code,
@@ -723,6 +724,7 @@ impl AppToolExecutor {
                 self.capture.search_cancel.clone(),
                 &run,
                 round_writeback,
+                Some(Box::new(move || capture.turn_taint.mark_approval_tainted())),
             )
             .await?;
             if result["untrusted_input"] == true {
@@ -1201,7 +1203,7 @@ impl AppToolExecutor {
             stored.read.quoted_currency.as_deref(),
             asset.reference.as_ref().map(|reference| &reference.fields),
         );
-        let latest = saved_read::point(&price).ok_or_else(no_data)?;
+        let latest = saved_read::point(&price, Some(market)).ok_or_else(no_data)?;
         if !dates[..2]
             .iter()
             .any(|date| date.to_string() == latest.date)
@@ -1212,7 +1214,14 @@ impl AppToolExecutor {
             // A quote-only provider cannot return yesterday's observation.
             // Keep today's in the existing asset cache for the next check.
             if with_assets(&self.state, &self.loupist_id, true, |tx| {
-                saved_read::settle(tx, &self.loupist_id, &id, &stored, Ok(price.clone()))
+                saved_read::settle(
+                    tx,
+                    &self.loupist_id,
+                    &id,
+                    &stored,
+                    Ok(price.clone()),
+                    Some(market),
+                )
             })
             .map_err(command_error)
             .map_err(error_response)?
@@ -1223,7 +1232,7 @@ impl AppToolExecutor {
         let mut points = if days == 0 {
             Vec::new()
         } else if recipe.fields.rows.is_some() {
-            saved_read::history(&payload, &recipe.fields).map_err(|_| no_data())?
+            saved_read::history(&payload, &recipe.fields, Some(market)).map_err(|_| no_data())?
         } else {
             saved_points
                 .into_iter()

@@ -1,7 +1,7 @@
 use super::*;
 use crate::{
     commands::assets::wire::{
-        AssetRow, CurrencySource, PriceReadState, SavedPriceRead, SavedReadCall,
+        AssetPricePoint, AssetRow, CurrencySource, PriceReadState, SavedPriceRead, SavedReadCall,
     },
     datasets::DatasetRef,
     domain::{MemoryUpdateChange, PRICE_READ_CHANGE_KIND},
@@ -44,6 +44,20 @@ fn identity(payload: &Value, fallback: Option<&str>) -> (String, Option<String>)
     .filter_map(|field| payload.pointer(field).and_then(Value::as_str))
     .find_map(evidence::safe_url);
     (provider, source)
+}
+
+fn history_from_current(
+    current: &SavedReadCall,
+    payload: &Value,
+    market: Option<&str>,
+) -> (Option<SavedReadCall>, Vec<AssetPricePoint>) {
+    let points = if current.fields.rows.is_some() {
+        saved_read::history(payload, &current.fields, market).unwrap_or_default()
+    } else {
+        Vec::new()
+    };
+    let history = (!points.is_empty() && current.rolling.is_some()).then(|| current.clone());
+    (history, points)
 }
 
 impl AppToolExecutor {
@@ -176,12 +190,31 @@ impl AppToolExecutor {
         }
         let input: SaveRequest =
             serde_json::from_value(params).map_err(|_| BrokerError::Malformed)?;
-        let asset = self
-            .state
-            .store
-            .asset_by_id(&self.loupist_id, &input.asset_id)
-            .map_err(store_error)?
-            .filter(|asset| asset.followed_at_ms.is_some());
+        let (asset, expected_follow) = {
+            let mut db = self.state.store.lock().map_err(store_error)?;
+            let tx = db.transaction().map_err(|e| store_error(e.into()))?;
+            let asset = crate::store::user_context::by_id(&tx, &self.loupist_id, &input.asset_id)
+                .map_err(store_error)?
+                .filter(|a| a.followed_at_ms.is_some());
+            let basis = crate::store::user_context::follow_basis(
+                &tx,
+                "main",
+                &self.loupist_id,
+                &input.asset_id,
+            )
+            .map_err(store_error)?;
+            (asset, basis)
+        };
+        let needs_follow = asset.is_none();
+        let expected = {
+            let mut db = self
+                .state
+                .store
+                .lock_loupist(&self.loupist_id)
+                .map_err(store_error)?;
+            let tx = db.transaction().map_err(|e| store_error(e.into()))?;
+            saved_read::basis(&tx, &self.loupist_id, &input.asset_id).map_err(knowledge_error)?
+        };
         let asset = match asset {
             Some(asset) => asset,
             None => self
@@ -219,8 +252,12 @@ impl AppToolExecutor {
             quoted_currency.as_deref(),
             asset.reference.as_ref().map(|reference| &reference.fields),
         );
-        let (history, points) = if let Some(input) = input.history {
-            let (mut history, payload, _, _, _) =
+        let market = asset
+            .reference
+            .as_ref()
+            .and_then(|r| r.fields.exchange.as_deref());
+        let (history, points, history_dataset) = if let Some(input) = input.history {
+            let (mut history, payload, _, _, history_dataset) =
                 self.cited_price_call(&input.citation_url).await?;
             history.fields = input.fields;
             saved_read::rolling_arguments(
@@ -230,12 +267,21 @@ impl AppToolExecutor {
             )
             .map_err(knowledge_error)?;
             history.rolling = Some(input.rolling);
-            let points = saved_read::history(&payload, &history.fields).map_err(knowledge_error)?;
-            (Some(history), points)
+            let points =
+                saved_read::history(&payload, &history.fields, market).map_err(knowledge_error)?;
+            (Some(history), points, Some(history_dataset))
         } else {
-            (None, Vec::new())
+            // These points share the retained revision already pinned by the current price.
+            let (history, points) = history_from_current(&current, &payload, market);
+            (history, points, None)
         };
         let saved = StagedPriceRead {
+            exchange: market.map(str::to_owned),
+            ack_ref: Some(delivery_id.to_owned()),
+            expected: Some(expected),
+            expected_follow: Some(expected_follow),
+            needs_follow,
+            history_dataset,
             asset_id: asset.asset_id.clone(),
             read: SavedPriceRead {
                 state: PriceReadState::Ready,
@@ -384,7 +430,304 @@ pub(in crate::commands) fn commit_price_reads<'a>(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::commands::assets::{wire::AssetReferenceOrigin, with_assets};
     use crate::finance_data::KRX_SOURCE_ID;
+
+    fn name_only_follow() -> (tempfile::TempDir, AppState, AssetRow, ToolPolicy) {
+        let root = tempfile::tempdir().unwrap();
+        let state = AppState::for_test(root.path().join("app"));
+        let loupist = "loupist-a";
+        crate::commands::tests::seed_profile(
+            &state.store,
+            &crate::commands::tests::profile(loupist, &root.path().join("workspace"), 1),
+        );
+        let chat = crate::chat::home::ensure_home_thread(&state, loupist).unwrap();
+        let asset = state
+            .store
+            .asset_follow_name(loupist, "Noeul Paper", None, AssetReferenceOrigin::User, 1)
+            .unwrap();
+        let policy = ToolPolicy {
+            loupist_id: loupist.into(),
+            session_id: chat.id,
+            use_memory: true,
+            propose_memory_updates: true,
+            memory_proposal_budget: 1,
+            as_of: None,
+            display_currency: None,
+        };
+        (root, state, asset, policy)
+    }
+
+    async fn retain_krx_prices(
+        executor: &AppToolExecutor,
+        delivery: &str,
+        request: &Value,
+        mut payload: Value,
+    ) -> (String, DatasetRef) {
+        let (dataset, _) = executor
+            .retain_dataset(delivery, &payload, json!({"request":request}))
+            .unwrap();
+        payload["dataset_ref"] = json!(dataset);
+        let reference = executor
+            .capture
+            .stage_run_result_with_delivery(
+                delivery,
+                run_result_producer(ToolMethod::KrxDailyQuote, request, &payload).unwrap(),
+                request,
+                payload,
+                Vec::new(),
+                None,
+            )
+            .await
+            .unwrap();
+        executor.capture.commit_delivery(delivery).await;
+        (evidence::citation_url(&reference), dataset)
+    }
+
+    #[test]
+    fn implicit_history_ignores_malformed_and_empty_rows_and_keeps_a_single_valid_point() {
+        let call = serde_json::from_value(json!({
+            "tool":"krx_daily_quote",
+            "arguments":{"symbol":"990184","start":"2026-03-02","end":"2026-03-03"},
+            "fields":{"rows":"/data/bars","value":"/close","date":"/date"},
+            "rolling":{"fromArg":"start","toArg":"end","days":1}
+        }))
+        .unwrap();
+        for payload in [
+            json!({"data":{"bars":[]}}),
+            json!({"data":{"bars":{"date":"2026-03-03","close":73400}}}),
+            json!({"data":{"bars":[{"date":"invalid","close":73400}]}}),
+            json!({"data":{"bars":[{"date":"2026-03-03","close":"NaN"}]}}),
+        ] {
+            assert_eq!(
+                history_from_current(&call, &payload, None),
+                (None, Vec::new())
+            );
+        }
+        let (history, points) = history_from_current(
+            &call,
+            &json!({"data":{"bars":[{"date":"2026-03-03","close":73400}]}}),
+            None,
+        );
+        assert_eq!(history.as_ref(), Some(&call));
+        assert_eq!(points.len(), 1);
+        assert_eq!(
+            (points[0].date.as_str(), points[0].value),
+            ("2026-03-03", 73400.0)
+        );
+    }
+
+    #[tokio::test]
+    async fn explicit_history_keeps_its_own_recipe_and_points() {
+        let (_root, state, asset, policy) = name_only_follow();
+        let loupist = &policy.loupist_id;
+        let executor =
+            AppToolExecutor::for_host(&state, loupist, [KRX_SOURCE_ID.to_owned()].into());
+        let current_request =
+            json!({"symbol":"990184","market":"kospi","start":"2026-03-02","end":"2026-03-03"});
+        let (current_url, current_dataset) = retain_krx_prices(
+            &executor,
+            "current",
+            &current_request,
+            json!({"data":{"bars":[
+                {"date":"2026-03-02","close":73100},
+                {"date":"2026-03-03","close":73400}
+            ]}}),
+        )
+        .await;
+        let history_request =
+            json!({"symbol":"990184","market":"kospi","start":"2026-02-25","end":"2026-03-03"});
+        let (history_url, history_dataset) = retain_krx_prices(
+            &executor,
+            "history",
+            &history_request,
+            json!({"data":{"bars":[
+                {"date":"2026-02-25","close":72100},
+                {"date":"2026-03-03","close":73300}
+            ]}}),
+        )
+        .await;
+        let fields = json!({"rows":"/data/bars","value":"/close","date":"/date","currency":null});
+        let rolling = json!({"fromArg":"start","toArg":"end","days":1});
+        let history_rolling = json!({"fromArg":"start","toArg":"end","days":6});
+        let result = executor
+            .execute(
+                &policy,
+                ToolMethod::PriceReadSave,
+                json!({
+                    "assetId":asset.asset_id,"citation_url":current_url,"fields":fields,"rolling":rolling,
+                    "history":{"citation_url":history_url,"fields":fields,"rolling":history_rolling}
+                }),
+            )
+            .await
+            .unwrap();
+        assert_eq!(result["savedRead"]["current"]["arguments"], current_request);
+        assert_eq!(result["savedRead"]["history"]["arguments"], history_request);
+        assert_eq!(result["savedRead"]["history"]["fields"], fields);
+        assert_eq!(result["savedRead"]["history"]["rolling"], history_rolling);
+
+        let reads = executor.capture.staged_price_reads.lock().await.clone();
+        let (_, read) = &reads[0];
+        assert_eq!(read.price.dataset, current_dataset);
+        assert_eq!(read.history_dataset, Some(history_dataset));
+        let chart = with_assets(&state, loupist, true, |tx| {
+            commit_price_reads(
+                tx,
+                loupist,
+                2,
+                reads.iter().map(|(asset, read)| (asset, read)),
+            )?;
+            saved_read::points(tx, loupist, &asset.asset_id)
+        })
+        .unwrap();
+        assert_eq!(
+            serde_json::to_value(chart).unwrap(),
+            json!([
+                {"date":"2026-02-25","value":72100.0,"close":72100.0},
+                {"date":"2026-03-03","value":73400.0,"close":73400.0}
+            ])
+        );
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_name_only_follow_saves_and_replays_current_rows_as_rolling_history() {
+        use crate::commands::assets::replay_current;
+
+        let (_root, state, asset, policy) = name_only_follow();
+        let loupist = &policy.loupist_id;
+        state
+            .store
+            .set_connector_credential_status(
+                KRX_SOURCE_ID,
+                &json!({"Known": {
+                    "status": crate::finance_credentials::CredentialStatus {
+                        stored: true,
+                        active: true,
+                        active_fields: ["api_key".into()].into(),
+                        verification: crate::finance_credentials::CredentialVerification::Verified,
+                        ..Default::default()
+                    },
+                    "active_revision": "fixture-readiness",
+                }})
+                .to_string(),
+            )
+            .unwrap();
+        state
+            .store
+            .save_loupist_capability(&crate::domain::LoupistCapabilityBinding {
+                loupist_id: loupist.to_owned(),
+                entry_id: KRX_SOURCE_ID.to_owned(),
+                enabled: true,
+                granted_permissions: vec!["execute".into()],
+                config: Default::default(),
+                updated_at_ms: crate::commands::now_ms(),
+            })
+            .unwrap();
+        let authority = crate::commands::capture_chat_connector_authority(&state, loupist).unwrap();
+        let executor = AppToolExecutor::for_host(
+            &state,
+            loupist,
+            authority.capability_ids.into_iter().collect(),
+        );
+        let today = Utc::now().date_naive();
+        let yesterday = today.pred_opt().unwrap();
+        let previous = yesterday.pred_opt().unwrap();
+        let request = json!({
+            "symbol":"990184","market":"kospi",
+            "start":previous.to_string(),"end":yesterday.to_string()
+        });
+        let (citation_url, current_dataset) = retain_krx_prices(
+            &executor,
+            "initial-history",
+            &request,
+            json!({"data":{"bars":[
+                {"date":format!("{yesterday}T15:30:00+09:00"),"close":73300},
+                {"date":yesterday.to_string(),"close":73200},
+                {"date":previous.to_string(),"close":73100}
+            ]}}),
+        )
+        .await;
+        let result = executor
+            .execute(
+                &policy,
+                ToolMethod::PriceReadSave,
+                json!({
+                    "assetId":asset.asset_id,"citation_url":citation_url,
+                    "fields":{"rows":"/data/bars","value":"/close","date":"/date"},
+                    "rolling":{"fromArg":"start","toArg":"end","days":1}
+                }),
+            )
+            .await
+            .unwrap();
+        assert_eq!(
+            result["savedRead"]["history"],
+            result["savedRead"]["current"]
+        );
+        let reads = executor.capture.staged_price_reads.lock().await.clone();
+        let (_, read) = &reads[0];
+        assert_eq!(read.price.dataset, current_dataset);
+        assert!(read.history_dataset.is_none());
+        with_assets(&state, loupist, true, |tx| {
+            commit_price_reads(
+                tx,
+                loupist,
+                2,
+                reads.iter().map(|(asset, read)| (asset, read)),
+            )
+        })
+        .unwrap();
+        let chart = || {
+            let points = with_assets(&state, loupist, false, |tx| {
+                saved_read::points(tx, loupist, &asset.asset_id)
+            })
+            .unwrap();
+            points
+                .into_iter()
+                .map(|p| json!({"date":p.date, "value":p.value}))
+                .collect::<Value>()
+        };
+        assert_eq!(
+            chart(),
+            json!([
+                {"date":previous.to_string(),"value":73100.0},
+                {"date":yesterday.to_string(),"value":73300.0}
+            ])
+        );
+
+        let replay_request = json!({
+            "symbol":"990184","market":"kospi",
+            "start":yesterday.to_string(),"end":today.to_string()
+        });
+        let key = executor.persistent_request_key(
+            &policy,
+            ToolMethod::KrxDailyQuote,
+            &replay_request,
+            None,
+        );
+        state
+            .store
+            .dataset_put(
+                loupist,
+                &key,
+                &json!({"source_id":KRX_SOURCE_ID,"data":{"bars":[
+                    {"date":yesterday.to_string(),"close":73400},
+                    {"date":today.to_string(),"close":73900}
+                ]}}),
+                json!({"request":replay_request,"fetched_at":Utc::now().to_rfc3339()}),
+            )
+            .unwrap();
+        replay_current(&state, loupist, &asset.asset_id, Some(30))
+            .await
+            .unwrap();
+        assert_eq!(
+            chart(),
+            json!([
+                {"date":previous.to_string(),"value":73100.0},
+                {"date":yesterday.to_string(),"value":73400.0},
+                {"date":today.to_string(),"value":73900.0}
+            ])
+        );
+    }
 
     #[tokio::test]
     async fn only_an_acknowledged_retained_provider_call_can_be_saved() {
@@ -620,9 +963,11 @@ mod tests {
                 (&nvidia, "USD", CurrencySource::Listing),
             ] {
                 let stored = saved_read::load(tx, loupist, &asset.asset_id)?.unwrap();
+                assert!(stored.read.history.is_none());
                 let price = stored.price.unwrap();
                 assert_eq!(price.currency.as_deref(), Some(currency));
                 assert_eq!(price.currency_source, source);
+                assert_eq!(saved_read::points(tx, loupist, &asset.asset_id)?.len(), 2);
             }
             Ok(())
         })

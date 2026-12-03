@@ -6,5 +6,12 @@
   "files": {
     "python-snapshot.wasm": "57b02e279b7b3bad244528de994dc0525a8e9cb21efd33a1354ccb81aa8dc33b",
     "python-stdlib.zip": "81cd609567236d0cdfa76474a89d463eda388bba3b4dba356ce4617e4cddd3f9"
+  },
+  "font": {
+    "source": "https://github.com/google/fonts/tree/3ab2d94b73baca0964033f6bcb0346fdba01a374/ofl/gothica1",
+    "files": {
+      "GothicA1-Regular.ttf": "211151bea98098c579610ab1114bb1bfe909057207db561f357b896d076c21ac",
+      "GothicA1-OFL.txt": "ed95c33f80ccca002e3a360b683c43368f9c5eb024e5b992abb51af3c10b59bc"
+    }
   }
 }

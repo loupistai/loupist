@@ -20,7 +20,7 @@ import { completedRun } from "../../test/streamFixtures";
 // with the reply's run stubbed at `useLoupistChat`'s boundary: what reaches `submit` is
 // what the transport sends (checked against the bridge below).
 const actions = vi.hoisted(() => ({
-  submit: vi.fn(), steer: vi.fn(), commitSteers: vi.fn(), abort: vi.fn(), retryLast: vi.fn(),
+  submit: vi.fn(), steer: vi.fn(), abort: vi.fn(), retryLast: vi.fn(),
   boundChat: null as { id?: string } | null,
 }));
 vi.mock("../../chat/useLoupistChat", () => ({
@@ -28,7 +28,7 @@ vi.mock("../../chat/useLoupistChat", () => ({
     messages: activeThread?.messages ?? [],
     messageKeys: activeThread?.messages.map((message) => message.id) ?? [],
     isRunning: activeThread?.messages.at(-1)?.status === "streaming", isStopping: false, announcement: "", error: null,
-    steer: actions.steer, commitSteers: actions.commitSteers, abort: actions.abort, retryLast: actions.retryLast,
+    steer: actions.steer, abort: actions.abort, retryLast: actions.retryLast,
     submit: (...args: unknown[]) => {
       actions.boundChat = chat ?? null;
       return actions.submit(...args);
@@ -533,23 +533,29 @@ describe("the composer", () => {
     expect(submitted(0)).toEqual({ text: "```\n$deep-research compare\n```", deepResearch: undefined });
     researchView.unmount();
 
-    // Idle Bot stays on Bot (no promotion to a new Research session).
+    // Idle Bot stays on Bot (durable botSubmit, no promotion to a new Research session).
     actions.submit.mockClear();
     const props = await viewProps([]);
+    const botSubmit = vi.spyOn(props.bridge, "botSubmit");
     const botThread: ChatThread = { ...props.threads[0]!, id: "home-loupist-quality", home: true, messages: [] };
     const onCreateThread = vi.fn();
     renderView({ ...props, threads: [botThread], activeThreadId: botThread.id, onCreateThread });
     await user().click(composer());
     await user().paste("\t$deep-research compare");
     await user().keyboard("{Enter}");
-    await waitFor(() => expect(actions.submit).toHaveBeenCalledOnce());
+    await waitFor(() => expect(botSubmit).toHaveBeenCalledOnce());
     expect(onCreateThread).not.toHaveBeenCalled();
-    expect(actions.submit.mock.calls[0]![0]).toBe("home-loupist-quality");
-    expect(submitted(0)).toEqual({ text: "```\n$deep-research compare\n```", deepResearch: undefined });
+    expect(actions.submit).not.toHaveBeenCalled();
+    expect(botSubmit.mock.calls[0]![0]).toMatchObject({
+      loupist_id: "loupist-quality",
+      draft: { prompt: "```\n$deep-research compare\n```" },
+    });
+    expect(botSubmit.mock.calls[0]![0].draft.deepResearch).toBeUndefined();
   });
 
   it("keeps leading U+FEFF and U+0085+indented examples ordinary on Bot without promoting", async () => {
     const props = await viewProps([]);
+    const botSubmit = vi.spyOn(props.bridge, "botSubmit");
     const botThread: ChatThread = { ...props.threads[0]!, id: "home-loupist-quality", home: true, messages: [] };
     const onCreateThread = vi.fn();
     renderView({ ...props, threads: [botThread], activeThreadId: botThread.id, onCreateThread });
@@ -557,22 +563,31 @@ describe("the composer", () => {
     await user().click(composer());
     await user().paste("\uFEFF$deep-research compare");
     await user().keyboard("{Enter}");
-    await waitFor(() => expect(actions.submit).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(botSubmit).toHaveBeenCalledTimes(1));
     expect(onCreateThread).not.toHaveBeenCalled();
-    expect(actions.submit.mock.calls[0]![0]).toBe("home-loupist-quality");
-    expect(submitted(0)).toEqual({ text: "\uFEFF$deep-research compare", deepResearch: undefined });
+    expect(actions.submit).not.toHaveBeenCalled();
+    expect(botSubmit.mock.calls[0]![0]).toMatchObject({
+      loupist_id: "loupist-quality",
+      draft: { prompt: "\uFEFF$deep-research compare" },
+    });
+    expect(botSubmit.mock.calls[0]![0].draft.deepResearch).toBeUndefined();
 
     await user().click(composer());
     await user().paste("\u0085\n    $deep-research compare");
     await user().keyboard("{Enter}");
-    await waitFor(() => expect(actions.submit).toHaveBeenCalledTimes(2));
+    await waitFor(() => expect(botSubmit).toHaveBeenCalledTimes(2));
     expect(onCreateThread).not.toHaveBeenCalled();
-    expect(actions.submit.mock.calls[1]![0]).toBe("home-loupist-quality");
-    expect(submitted(1)).toEqual({ text: "```\n$deep-research compare\n```", deepResearch: undefined });
+    expect(actions.submit).not.toHaveBeenCalled();
+    expect(botSubmit.mock.calls[1]![0]).toMatchObject({
+      loupist_id: "loupist-quality",
+      draft: { prompt: "```\n$deep-research compare\n```" },
+    });
+    expect(botSubmit.mock.calls[1]![0].draft.deepResearch).toBeUndefined();
   });
 
   it("keeps a curly-quoted source title example ordinary on Bot without promoting", async () => {
     const props = await viewProps([]);
+    const botSubmit = vi.spyOn(props.bridge, "botSubmit");
     const botThread: ChatThread = { ...props.threads[0]!, id: "home-loupist-quality", home: true, messages: [] };
     const pin = { kind: "source" as const, loupistId: "loupist-quality", recordId: "src-f", revisionId: "rev-1", objectId: "obj-f", label: 'Forecast 12"' };
     const initial = 'Please explain “Use ⟦Forecast 12"⟧ $deep-research example”';
@@ -602,13 +617,14 @@ describe("the composer", () => {
     render(<Harness />);
     await waitFor(() => expect(composer()).toHaveValue(initial));
     await user().click(screen.getByRole("button", { name: "Send" }));
-    await waitFor(() => expect(actions.submit).toHaveBeenCalledOnce());
+    await waitFor(() => expect(botSubmit).toHaveBeenCalledOnce());
     expect(onCreateThread).not.toHaveBeenCalled();
-    expect(actions.submit.mock.calls[0]![0]).toBe("home-loupist-quality");
-    expect(submitted(0)).toEqual({
-      text: 'Please explain “Use Forecast 12" $deep-research example”',
-      deepResearch: undefined,
+    expect(actions.submit).not.toHaveBeenCalled();
+    expect(botSubmit.mock.calls[0]![0]).toMatchObject({
+      loupist_id: "loupist-quality",
+      draft: { prompt: 'Please explain “Use Forecast 12" $deep-research example”' },
     });
+    expect(botSubmit.mock.calls[0]![0].draft.deepResearch).toBeUndefined();
   });
 
   it("promotes Bot when a source title with an unmatched double quote precedes a deliberate $deep-research mention", async () => {

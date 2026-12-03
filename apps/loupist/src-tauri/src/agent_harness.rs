@@ -1543,13 +1543,6 @@ pub(crate) const PREVIOUS_RUN_HINT: &str = "This task's last finished run, from 
 pub(crate) const FOLLOWED_HINT: &str = "These are the assets the user follows in this Loupist, each under the name the user gave it. Another Loupist has its own list. Following an asset is not owning it. Use them to make answers relevant. reference holds one listing's identifiers as the user or a lookup gave them; the app has not checked them. price_read is present only when the app has no working saved price read for the asset: none means none was ever saved, failed means the saved one stopped working.";
 
 /// This Loupist's followed list with its saved-read state.
-pub(crate) fn followed_context(
-    state: &crate::app::AppState,
-    loupist: &str,
-) -> Result<Value, crate::app::CommandError> {
-    followed_context_for(state, loupist, None)
-}
-
 pub(crate) fn followed_context_for(
     state: &crate::app::AppState,
     loupist: &str,
@@ -1727,6 +1720,7 @@ pub(crate) fn render_turn_context(envelope: &str) -> String {
 }
 
 pub(crate) const DEEP_RESEARCH_CONTINUE_BLOCK: &str = "deep_research_continue";
+pub(crate) const PENDING_ATTENTION_BLOCK: &str = "pending_attention";
 
 /// Hash of the turn envelope without live time. Warm sessions resend this
 /// digest instead of the full Memory body until compaction or a real change.
@@ -1770,6 +1764,7 @@ pub fn maybe_abbreviate_envelope(
             "interface",
             "previous_run",
             DEEP_RESEARCH_CONTINUE_BLOCK,
+            PENDING_ATTENTION_BLOCK,
             message_script::CURRENT_MESSAGE_SCRIPT,
         ] {
             if let Some(value) = parsed.get(key) {
@@ -1903,7 +1898,7 @@ mod tests {
             .store
             .create_loupist(&crate::test_fixtures::loupist_profile("l"))
             .unwrap();
-        let live = followed_context(&state, "l").unwrap();
+        let live = followed_context_for(&state, "l", None).unwrap();
         assert_eq!(live["hint"], "These are the assets the user follows in this Loupist, each under the name the user gave it. Another Loupist has its own list. Following an asset is not owning it. Use them to make answers relevant. reference holds one listing's identifiers as the user or a lookup gave them; the app has not checked them. price_read is present only when the app has no working saved price read for the asset: none means none was ever saved, failed means the saved one stopped working.");
     }
 
@@ -1925,7 +1920,7 @@ mod tests {
                 .unwrap();
         }
         let names = |loupist| {
-            followed_context(&state, loupist).unwrap()["assets"]
+            followed_context_for(&state, loupist, None).unwrap()["assets"]
                 .as_array()
                 .unwrap()
                 .iter()

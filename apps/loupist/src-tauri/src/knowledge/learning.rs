@@ -870,8 +870,10 @@ fn evidence(
            AND s.provider_identity NOT LIKE 'shared_pack:%'",
     )?;
     let mut head = tx.prepare(
-        "SELECT r.payload_json FROM knowledge_record_heads h
-         JOIN knowledge_record_revisions r ON r.revision_id=h.revision_id WHERE h.record_id=?1",
+        "SELECT r.payload_json FROM knowledge_records m
+         JOIN knowledge_record_heads h ON h.record_id=m.record_id
+         JOIN knowledge_record_revisions r ON r.record_id=h.record_id AND r.revision_id=h.revision_id
+         WHERE m.record_id=?1 AND m.kind='lens' AND m.owner_loupist_id=?2",
     )?;
     // A resolved anchor is its node alone: the name it was created under may
     // since belong to another node. A pending one is judged by the Sources the
@@ -934,7 +936,9 @@ fn evidence(
             continue;
         };
         if !bodies.contains_key(&page_id) {
-            let payload: Option<String> = head.query_row([&page_id], |r| r.get(0)).optional()?;
+            let payload: Option<String> = head
+                .query_row(params![page_id, loupist], |r| r.get(0))
+                .optional()?;
             let body = match (payload, LensKind::parse(&kind)) {
                 (Some(payload), Some(kind)) => Some(LensBody::from_payload(
                     kind,

@@ -8,6 +8,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::datasets::saved_rows::SavedRows;
 use crate::knowledge::{RepresentationRole, SourceClass};
+use crate::web::is_listing_projection;
 
 /// End-exclusive UTF-8 offsets into the original presentation text.
 #[derive(Debug, Serialize)]
@@ -104,10 +105,10 @@ pub(super) fn source_presentation(
     if web.content_class != "untrusted_web"
         || !web.untrusted_content
         || web.content_bytes != web.content.len()
-        || !matches!(
+        || !(matches!(
             web.extraction_method.as_str(),
             "direct_markdown" | "direct_text" | "readability" | "pdf" | "office" | "official_api"
-        )
+        ) || is_listing_projection(&web.extraction_method))
         || web
             .next_offset
             .is_some_and(|offset| web.content_offset.checked_add(web.content_bytes) != Some(offset))

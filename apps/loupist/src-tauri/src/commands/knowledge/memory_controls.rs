@@ -60,15 +60,33 @@ pub fn knowledge_memory_reset(
     if !request.confirm {
         return Err(CommandError::invalid("Reset needs confirmation"));
     }
-    let counts = with_loupist_knowledge(&state, &request.loupist_id, |tx, blobs| {
-        memory_reset::reset(
+    let (counts, retired) = with_loupist_knowledge(&state, &request.loupist_id, |tx, blobs| {
+        let before =
+            crate::store::pending_save::headers(tx, &request.loupist_id).unwrap_or_default();
+        let counts = memory_reset::reset(
             tx,
             blobs,
             &request.loupist_id,
             &request.expected,
             crate::commands::now_ms(),
-        )
+        )?;
+        Ok((counts, before))
     })?;
+    for ticket in retired {
+        crate::commands::chat_runtime::saves::publish_stored(
+            &state,
+            &request.loupist_id,
+            &ticket.thread_id,
+            &ticket.message_id,
+            None,
+        );
+    }
+    crate::store::pending_save::reconcile(
+        &state.store,
+        &request.loupist_id,
+        crate::commands::now_ms(),
+    )
+    .map_err(crate::commands::map_store)?;
     state.graph.wake();
     Ok(counts)
 }

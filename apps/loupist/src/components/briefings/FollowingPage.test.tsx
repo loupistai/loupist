@@ -65,7 +65,7 @@ it("shows the price with its currency, the change from the previous close, and a
     bridge.assets.installPrice(loupist.id, asset.assetId, { price: {
       value: 120, currency: "USD", currencySource: "result", date: "2026-11-24", kind: "close", provider: "yfinance",
       sourceUrl: null, dataset: { dataset_id: "quote", revision: 1, digest: "test" },
-    }, points: [{ value: 100, date: "2026-11-20" }, { value: 120, date: "2026-11-24" }] });
+    }, points: [{ value: 100, close: 100, date: "2026-11-20" }, { value: 120, date: "2026-11-24" }] });
     vi.spyOn(bridge, "scheduledTasksList").mockResolvedValue([{
       kind: "custom", id: "watch", loupist_id: loupist.id, revision: 1, title: "Watch", prompt: "", schedule: { kind: "daily", hour: 8, minute: 0, timezone: "UTC" },
       target: { kind: "new_chat" }, session_thread_id: null, model_profile_id: "", thinking_level: "", run_options: {}, use_memory: true, update_memory: false,
@@ -84,18 +84,30 @@ it("shows the price with its currency, the change from the previous close, and a
   expect(within(item).getByText("Watch")).toBeVisible();
 });
 
+it("shows Micron’s prior-session change when a same-day point matches its intraday quote", async () => {
+  await fixture((bridge, loupist) => {
+    const asset = bridge.assets.installAsset({ name: "Micron Technology", ticker: "MU", exchange: "NASDAQ" });
+    bridge.assets.installPrice(loupist.id, asset.assetId, { price: {
+      value: 719.51, currency: "USD", currencySource: "result", date: "2026-12-01T00:10:00Z", kind: "last",
+      provider: "test", sourceUrl: null, dataset: { dataset_id: "quote", revision: 1, digest: "test" },
+    }, points: [{ date: "2026-11-27", value: 699, close: 700 }, { date: "2026-11-30", value: 719.51 }] });
+  });
+  const change = await within(row("Micron Technology")).findByTitle("vs close on Nov 27");
+  expect(change).toHaveTextContent("Up 19.51 · 2.79%");
+});
+
 it("formats KRW and JPY price change deltas without unnecessary fractional digits", async () => {
   await fixture((bridge, loupist) => {
     const kr = bridge.assets.installAsset({ name: "Hanul Precision", ticker: "005930", exchange: "KS" });
     bridge.assets.installPrice(loupist.id, kr.assetId, { price: {
       value: 39920, currency: "KRW", currencySource: "result", date: "2026-11-24", kind: "close", provider: "krx",
       sourceUrl: null, dataset: { dataset_id: "quote-kr", revision: 1, digest: "test" },
-    }, points: [{ value: 38720, date: "2026-11-20" }, { value: 39920, date: "2026-11-24" }] });
+    }, points: [{ value: 38720, close: 38720, date: "2026-11-20" }, { value: 39920, date: "2026-11-24" }] });
     const jp = bridge.assets.installAsset({ name: "Nippon Robotics", ticker: "7203", exchange: "JT" });
     bridge.assets.installPrice(loupist.id, jp.assetId, { price: {
       value: 1500, currency: "JPY", currencySource: "result", date: "2026-11-24", kind: "close", provider: "tse",
       sourceUrl: null, dataset: { dataset_id: "quote-jp", revision: 1, digest: "test" },
-    }, points: [{ value: 1450, date: "2026-11-20" }, { value: 1500, date: "2026-11-24" }] });
+    }, points: [{ value: 1450, close: 1450, date: "2026-11-20" }, { value: 1500, date: "2026-11-24" }] });
   });
   expect(await within(row("Hanul Precision")).findByTitle("vs close on Nov 20")).toHaveTextContent("Up 1,200 · 3.10%");
   expect(await within(row("Nippon Robotics")).findByTitle("vs close on Nov 20")).toHaveTextContent("Up 50 · 3.45%");
@@ -117,7 +129,7 @@ it.each([true, false])("refreshes a row when background setup settles (price ava
     bridge.assets.installPrice(loupist.id, asset!.assetId, { price: {
       value: 120, currency: "USD", currencySource: "result", date: "2026-11-24", kind: "close", provider: "yfinance",
       sourceUrl: null, dataset: { dataset_id: "quote", revision: 1, digest: "test" },
-    }, points: [{ value: 100, date: "2026-11-20" }, { value: 120, date: "2026-11-24" }] });
+    }, points: [{ value: 100, close: 100, date: "2026-11-20" }, { value: 120, date: "2026-11-24" }] });
   }
   act(() => bridge.assets.finishSetup(loupist.id, asset!.assetId));
   if (hasPrice) {
@@ -252,6 +264,22 @@ it.each([NVIDIA, { name: "NVIDIA CORP" }])("opens the followed asset from the ex
   expect(openAsset).toHaveBeenCalledWith({ loupistId: loupist.id, assetId: existing!.assetId, name: asset.name });
   expect(followName).not.toHaveBeenCalled();
   expect(lookup).not.toHaveBeenCalled();
+});
+
+it.each(["삼전", "005930"])("reopens the same verified listing when its previous name or ticker is entered: %s", async query => {
+  Object.defineProperty(window.navigator, "onLine", { configurable: true, get: () => false });
+  const { bridge, loupist, openAsset, user } = await fixture(async (bridge, owner) => {
+    const listing = { ticker: "005930", exchange: "KP" };
+    await bridge.assetFollowName({ loupistId: owner.id, name: "삼전", reference: listing });
+    await bridge.assetFollowName({ loupistId: owner.id, name: "삼성전자", reference: { ...listing, figi: "BBG000FV67Q4" } });
+  });
+  const [existing] = await bridge.assetsList({ loupistId: loupist.id });
+  await user.type(field(), query);
+  const typed = options().at(-1)!;
+  expect(typed).toHaveAccessibleName("Open 삼성전자, already followed");
+  await user.click(typed);
+  expect(openAsset).toHaveBeenCalledWith({ loupistId: loupist.id, assetId: existing!.assetId, name: "삼성전자" });
+  expect(await bridge.assetsList({ loupistId: loupist.id })).toHaveLength(1);
 });
 
 it("shows Adding on the picked row, and on failure keeps the query and results with Retry", async () => {

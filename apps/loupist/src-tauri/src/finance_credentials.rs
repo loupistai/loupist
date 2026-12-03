@@ -756,12 +756,23 @@ fn remembered(environment_id: &str, entry_id: &str) -> Option<SessionAccess> {
 }
 
 fn remember(environment_id: &str, entry_id: &str, access: Option<SessionAccess>) {
+    let needs_permission = |value: Option<&SessionAccess>| {
+        matches!(
+            value,
+            Some(SessionAccess::PresentUnread | SessionAccess::PresentDenied)
+        )
+    };
     if let Ok(mut session) = session().lock() {
         let account = native_account(environment_id, entry_id);
+        let changed = needs_permission(session.get(&account)) != needs_permission(access.as_ref());
         match access {
             Some(access) => session.insert(account, access),
             None => session.remove(&account),
         };
+        drop(session);
+        if changed {
+            crate::briefings::desktop::attention_changed();
+        }
     }
 }
 
@@ -1332,13 +1343,17 @@ pub(crate) fn status_recovery(state: &AppState, entry_id: &str) -> Option<Status
     }
 }
 
+pub(crate) fn permission_status(
+    state: &AppState,
+    entry_id: &str,
+) -> Result<bool, FinanceCredentialError> {
+    Ok(matches!(
+        status_projection(state, entry_id)?,
+        Some(SessionAccess::PresentUnread | SessionAccess::PresentDenied)
+    ))
+}
 pub(crate) fn needs_permission(state: &AppState, entry_id: &str) -> bool {
-    matches!(
-        status_projection(state, entry_id),
-        Ok(Some(
-            SessionAccess::PresentUnread | SessionAccess::PresentDenied
-        ))
-    )
+    permission_status(state, entry_id).unwrap_or(false)
 }
 
 /// The caller has reserved this item on a background thread. The native read
@@ -1419,6 +1434,17 @@ pub(crate) fn operation_pending(
         NATIVE_SERVICE,
         native_account(&state.credential_environment, entry_id),
     )?)
+}
+
+pub(crate) fn mutation_pending(
+    state: &AppState,
+    entry_id: &str,
+) -> Result<bool, FinanceCredentialError> {
+    Ok(operation_pending(state, entry_id)?
+        && matches!(
+            persisted_access(state, entry_id)?,
+            Some(SessionAccess::Unconfirmed)
+        ))
 }
 
 pub(crate) fn reserve(

@@ -46,6 +46,16 @@ processing bounds. Its World model follows the connected accounts, trying its Ch
 default's provider first, until the user chooses one
 ([World building model](../knowledge/world-search.md#world-building-model)).
 
+Isolated inference reuses up to four Pi support workers for the app. Each
+worker uses a private working directory, a stripped launch environment and no
+workspace tools or Chat session. One request runs at a time in each worker.
+Rust clears its request and reply files before reuse. Credential changes and
+changes to Pi's `models.json` or `models-store.json` retire stale workers before
+reuse. Failed calls, 60 seconds idle, and app exit also retire workers. A call
+waiting to check out a worker has its own wait limit. The model execution
+deadline starts in Pi after checkout. An expired checkout sends no request
+and returns the reserved call to World.
+
 One `openai` slot holds either a ChatGPT sign-in (Pi's `openai-chatgpt` OAuth with
 its dynamic client; the installation ID stays in Pi's private settings) or an
 OpenAI API key, never both. Loupist passes `agentName: Loupist`. Pi puts it on the
@@ -204,8 +214,11 @@ earliest first and Needs reconnect last; notices are ignored, so Auto never move
 account because one hit its limit. Each provider in turn offers its first visible
 model from [`chat-model-defaults.json`](../../apps/loupist/chat-model-defaults.json)
 (bundled at build time) at its listed thinking level, otherwise its newest
-reasoning model with at least 20,000 tokens of context; failing all, any visible
-connected model. "Newest" is the catalog order: each provider's highest numeric
+reasoning model with at least 20,000 tokens of context. A qualifying model on a
+sign-in that needs reconnecting can therefore precede a healthy account's plain
+model. Once every account has been checked, Auto falls back to any visible,
+connected model, preferring accounts that do not need reconnecting. "Newest"
+is the catalog order: each provider's highest numeric
 version first, then, within one version, the higher family tier that file
 declares in `family_tiers` (3 for Opus, Pro, Sol or Astra, 1 for Haiku, Mini or Luna). A
 family matches a whole word of the model's name or ID, the highest declared tier

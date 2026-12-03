@@ -23,10 +23,10 @@ use std::collections::HashSet;
 
 use futures_util::FutureExt;
 
-use super::as_of_oracle::{seeds, Rng};
+use super::as_of_oracle::{seeds_with_default, Rng};
 use crate::runs::coordinator::{
-    with_saves_ignoring_readers, ChatToolAdmission, RunCoordinator, RunKind, RunRegistration,
-    RunSpec, RunTarget,
+    with_saves_ignoring_readers, ChatToolAdmission, RunCoordinator, RunKind, RunLease,
+    RunRegistration, RunSpec, RunTarget, SavingMessage,
 };
 
 const LOUPIST: &str = "loupist-oracle";
@@ -206,11 +206,12 @@ enum Step {
     Resume,
     End,
     Claim,
+    Retry,
     Queue,
     Save,
 }
 
-fn program(turn: &Turn) -> Vec<Step> {
+fn program(turn: &Turn, retry: bool) -> Vec<Step> {
     let mut steps = vec![Step::Register];
     steps.extend(turn.setup.iter().map(|key| Step::SetupRead(*key)));
     for call in &turn.calls {
@@ -221,7 +222,11 @@ fn program(turn: &Turn) -> Vec<Step> {
         }
         steps.push(Step::End);
     }
-    steps.extend([Step::Claim, Step::Queue, Step::Save]);
+    steps.push(Step::Claim);
+    if retry {
+        steps.push(Step::Retry);
+    }
+    steps.extend([Step::Queue, Step::Save]);
     steps
 }
 
@@ -248,6 +253,7 @@ enum Variant {
 
 struct Running {
     registration: Option<RunRegistration>,
+    retry: Option<RunLease>,
     admission: Option<ChatToolAdmission>,
     pc: usize,
     call: usize,
@@ -260,11 +266,16 @@ fn run_id(index: usize) -> String {
 
 async fn drive(turns: &[Turn], seed: u64, variant: Variant) -> Result<Actual, String> {
     let coordinator = RunCoordinator::default();
-    let programs = turns.iter().map(program).collect::<Vec<_>>();
+    let programs = turns
+        .iter()
+        .enumerate()
+        .map(|(index, turn)| program(turn, index == seed as usize % turns.len()))
+        .collect::<Vec<_>>();
     let mut running = turns
         .iter()
         .map(|_| Running {
             registration: None,
+            retry: None,
             admission: None,
             pc: 0,
             call: 0,
@@ -293,7 +304,11 @@ async fn drive(turns: &[Turn], seed: u64, variant: Variant) -> Result<Actual, St
         let mut progressed = false;
         for index in order {
             let step = programs[index][running[index].pc];
-            let id = run_id(index);
+            let id = if running[index].retry.is_some() {
+                format!("retry-{index}")
+            } else {
+                run_id(index)
+            };
             let done = match step {
                 Step::Register => match coordinator.register(
                     RunSpec {
@@ -353,10 +368,34 @@ async fn drive(turns: &[Turn], seed: u64, variant: Variant) -> Result<Actual, St
                 Step::Claim => coordinator
                     .claim_completion(&id, RunKind::Chat)
                     .map_err(|error| format!("{id} claim: {error:?}"))?,
+                Step::Retry => {
+                    // The answer was checkpointed; a restart releases the old
+                    // run. Replay retains the reads this turn actually saw.
+                    running[index].registration.take();
+                    let reply = SavingMessage {
+                        thread_id: format!("chat-{index}"),
+                        message_id: format!("reply-{index}"),
+                        reviewed: Vec::new(),
+                        leaving: Default::default(),
+                    };
+                    running[index].retry = coordinator
+                        .prepare_stored_save(
+                            LOUPIST,
+                            &format!("retry-{index}"),
+                            reply,
+                            true,
+                            || Ok(()),
+                        )
+                        .map_err(|error| format!("{id} retry: {error:?}"))?;
+                    running[index].retry.is_some()
+                }
                 Step::Queue => {
-                    coordinator
-                        .queue_chat_save(&id, None)
-                        .map_err(|error| format!("{id} queue: {error:?}"))?;
+                    if running[index].retry.is_some() {
+                        coordinator.queue_prepared_save(&id)
+                    } else {
+                        coordinator.queue_chat_save(&id, None)
+                    }
+                    .map_err(|error| format!("{id} queue: {error:?}"))?;
                     true
                 }
                 Step::Save => match coordinator.wait_for_chat_save(&id, |_| {}).now_or_never() {
@@ -374,6 +413,7 @@ async fn drive(turns: &[Turn], seed: u64, variant: Variant) -> Result<Actual, St
                             });
                         coordinator.finish_chat_save(&id);
                         running[index].registration = None;
+                        running[index].retry = None;
                         true
                     }
                     Some(Ok(Some(reason))) => return Err(format!("{id} save skipped: {reason:?}")),
@@ -487,7 +527,7 @@ fn run_seeds(variant: Variant) -> Outcome {
         failures: Vec::new(),
         mid_turn_commits: 0,
     };
-    for seed in seeds("save-order") {
+    for seed in seeds_with_default("save-order", 200) {
         match check(seed, variant) {
             Ok(mid_turn) => outcome.mid_turn_commits += usize::from(mid_turn),
             Err(message) => outcome.failures.push((seed, message)),

@@ -55,7 +55,13 @@ def pe_x86_64() -> bytes:
 def mpl_zip() -> bytes:
     buffer = io.BytesIO()
     with zipfile.ZipFile(buffer, "w") as archive:
-        archive.writestr("matplotlibrc", "backend: Agg\n")
+        archive.writestr(
+            "matplotlibrc",
+            "backend: Agg\n"
+            "#font.family:  sans-serif\n"
+            "#font.sans-serif: DejaVu Sans\n"
+            "#axes.unicode_minus: True\n",
+        )
     return buffer.getvalue()
 
 
@@ -86,6 +92,13 @@ class PythonRuntimeTests(unittest.TestCase):
         (self.worker / "Entitlements.plist").write_text(
             (stage.WORKER / "Entitlements.plist").read_text()
         )
+        (self.worker / "reportlab_mods.py").write_bytes(
+            (stage.WORKER / "reportlab_mods.py").read_bytes()
+        )
+        fonts = self.worker / "fonts"
+        fonts.mkdir()
+        for name in stage.FONT_ASSETS:
+            (fonts / name).write_text(f"test asset {name}")
         wasm = b"\0asmfake"
         stdlib = stdlib_zip()
         self.pin = {
@@ -96,6 +109,11 @@ class PythonRuntimeTests(unittest.TestCase):
             "files": {
                 "python-snapshot.wasm": sha256(wasm),
                 "python-stdlib.zip": sha256(stdlib),
+            },
+            "font": {
+                "files": {
+                    name: stage.digest(fonts / name) for name in stage.FONT_ASSETS
+                }
             },
         }
         self.archive = self.root / "python.tar.xz"
@@ -278,6 +296,29 @@ class PythonRuntimeTests(unittest.TestCase):
             patch.object(stage.platform, "machine", return_value="x86_64"),
         ):
             stage.verify(destination, "source-a")
+
+    def test_verify_rejects_changed_font_inputs_even_with_a_refreshed_manifest(self):
+        destination = self.stage_runtime("linux", "x86_64", elf_x86_64())
+        changed_files = {
+            **{
+                target: f"font asset checksum mismatch: {name}"
+                for name, target in stage.FONT_ASSETS.items()
+            },
+            stage.REPORTLAB_MODS: "ReportLab site configuration changed",
+            stage.MPL_RC: "Matplotlib defaults do not match",
+        }
+        marker = destination / MARKER
+        record = json.loads(marker.read_text())
+        for name, error in changed_files.items():
+            with self.subTest(name=name):
+                path = destination / name
+                original = path.read_bytes()
+                path.write_bytes(b"changed")
+                record["files"] = stage.manifest(destination)
+                marker.write_text(json.dumps(record))
+                with self.assertRaisesRegex(ValueError, error):
+                    stage.verify(destination)
+                path.write_bytes(original)
 
     def test_archive_checksum_mismatch_is_rejected(self):
         self.pin["archive_sha256"] = "0" * 64
