@@ -10,6 +10,20 @@ afterEach(() => { vi.useRealTimers(); localStorage.clear(); });
 const later = (minutes: number) => act(() => { vi.setSystemTime(Date.now() + minutes * MINUTE); });
 
 describe("Loupist visits", () => {
+  it("redraws a zero visit ID and preserves all 53 safe integer bits", () => {
+    const draw = vi.spyOn(crypto, "getRandomValues")
+      .mockImplementationOnce(buffer => { (buffer as BigUint64Array)[0] = 1n << 53n; return buffer; })
+      .mockImplementationOnce(buffer => { (buffer as BigUint64Array)[0] = (1n << 64n) - 1n; return buffer; });
+    try {
+      const view = renderHook(() => useLoupistVisit("desk", true));
+      expect(currentVisit("desk")?.id).toBe(Number.MAX_SAFE_INTEGER);
+      expect(draw).toHaveBeenCalledTimes(2);
+      view.unmount();
+    } finally {
+      draw.mockRestore();
+    }
+  });
+
   it("counts only visits of at least five minutes", () => {
     expect(recordVisit("loupist-a", START, START + 4 * MINUTE)).toBe(false);
     expect(lastSeenAt("loupist-a")).toBeUndefined();

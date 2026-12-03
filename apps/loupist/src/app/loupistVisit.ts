@@ -48,8 +48,12 @@ export type CurrentVisit = { id: number; openedAtMs: number; active: boolean };
 function openVisit(loupistId: string) {
   // SQL and IPC both carry a positive JS-safe integer. Separate windows can
   // open the same profile in the same millisecond.
-  const [high, low] = crypto.getRandomValues(new Uint32Array(2));
-  const id = ((high! & 0x1fffff) * 2 ** 32 + low!) || 1;
+  const word = new BigUint64Array(1);
+  let id: number;
+  do {
+    crypto.getRandomValues(word);
+    id = Number(word[0] & BigInt(Number.MAX_SAFE_INTEGER));
+  } while (id === 0);
   return { loupistId, id, openedAtMs: Date.now() };
 }
 
