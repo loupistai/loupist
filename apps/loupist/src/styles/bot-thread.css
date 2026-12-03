@@ -191,7 +191,7 @@
    when they hold visible content (relation chip, save warning, expanded drawer, or active save). A collapsed hover-only compact
    receipt stays inline on the footer row so it never reserves multi-line invisible vertical void between turns. */
 [data-surface="bot"] .bot-col .message-action-bar > :is(.reply-save-slot[data-held], .message-run-state, .message-model-note),
-[data-surface="bot"] .bot-col .message-action-bar > :is(.memory-row, .reply-save-slot > .memory-row):is([data-expanded="true"], [data-has-preview="true"], [data-has-visible-receipt="true"]) {
+[data-surface="bot"] .bot-col :is(.message-action-bar, .reply-save-slot) > .memory-row:is([data-expanded="true"], [data-has-preview="true"], [data-has-visible-receipt="true"]) {
   flex: 0 0 100%;
   max-width: 100%;
 }
