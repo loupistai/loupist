@@ -443,7 +443,7 @@ jobs:
   native-e2e:
     needs: changes
     if: needs.changes.outputs.native == 'true'
-    timeout-minutes: 60
+    timeout-minutes: 90
     name: Native macOS interaction
     runs-on: macos-15
     env:
@@ -480,13 +480,26 @@ jobs:
       - name: Stage verified unsigned macOS runtimes
         uses: ./.github/actions/stage-ci-runtimes
 
+      - name: Build native E2E host
+        working-directory: apps/loupist
+        timeout-minutes: 40
+        run: |
+          # Compile the same Tauri dev profile and URL without launching the app.
+          # Match run-app.sh's Cargo environment so CI cache settings do not trigger a rebuild.
+          /usr/bin/env -i PATH="$PATH" HOME="$HOME" TMPDIR="${TMPDIR:-/tmp}" LANG="${LANG:-C}" \
+            ${RUSTUP_HOME:+"RUSTUP_HOME=$RUSTUP_HOME"} \
+            ${CARGO_HOME:+"CARGO_HOME=$CARGO_HOME"} \
+            ${CARGO_TARGET_DIR:+"CARGO_TARGET_DIR=$CARGO_TARGET_DIR"} \
+            CARGO_TARGET_AARCH64_APPLE_DARWIN_RUNNER=/usr/bin/true \
+            node node_modules/@tauri-apps/cli/tauri.js dev --no-watch --no-dev-server-wait --features e2e \
+            --config src-tauri/tauri.e2e.conf.json \
+            --config "{\"build\":{\"beforeDevCommand\":\"\",\"devUrl\":\"http://127.0.0.1:$LOUPIST_E2E_DEV_PORT\"}}" \
+            -- --locked
+
       - name: Run native interaction regression suite
         working-directory: apps/loupist/e2e
         env:
           LOUPIST_E2E_REQUIRE_STAGED_RUNTIMES: "1"
-          # A fresh macOS runner must compile the Tauri test binary before its
-          # WebDriver endpoint can bind. Local runs retain the five-minute default.
-          LOUPIST_E2E_STARTUP_TIMEOUT_MS: "600000"
         run: |
           npm run test:native:full
           npm run test:persistence

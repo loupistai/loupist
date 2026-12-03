@@ -184,12 +184,13 @@ WebKitGTK interaction and persistence under Xvfb. Pass both flags to run both Li
 diagnostics. Developers can also run the [Linux suites locally](../apps/loupist/e2e/README.md#run-native-suites-on-linux)
 when investigating host-specific behavior.
 
-The macOS native job runs the full development-renderer suite and persistence
-suite, then requires `test:native:release`. This core smoke builds the renderer
-and runs it in WKWebView under the shipped content security policy. It reuses
-the staged runtimes and keeps the same renderer port across suites so Cargo
-can reuse the native binary. The added step has a 10-minute limit and uploads
-its own evidence.
+The macOS native job compiles the Tauri E2E host in a separate step with a
+40-minute limit and a Cargo runner that exits without launching the app. The
+full development-renderer and persistence suites reuse that build and keep
+their usual five-minute startup deadline. The same renderer port is used for
+the build and every suite. The final `test:native:release` smoke builds the
+renderer and runs it in WKWebView under the shipped content security policy.
+It has a 10-minute limit and uploads its own evidence.
 
 Unsigned macOS native/package jobs reuse an exact-source runtime cache through
 `.github/actions/stage-ci-runtimes`. The key covers staging scripts, runtime source
