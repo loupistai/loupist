@@ -79,6 +79,11 @@ session_file = pathlib.Path(argument("--session-dir")) / f"fixture_{session_id}.
 fixture_root = pathlib.Path(__file__).parent
 calls_file = fixture_root / "research-open-calls.jsonl"
 key_file = fixture_root / "request-key"
+native_stop_receipt = fixture_root / "native-stop-exercised"
+native_slow_handoff = (
+    fixture_root.name == "e2e-slow-handoff"
+    and argument("--model") == "loupist-e2e-link-research"
+)
 
 entries = []
 answer = "# HBM4 supply\n\n**HBM4** supply widens in [2027](https://example.com/hbm4).\n\nTwo more suppliers announced capacity."
@@ -93,12 +98,21 @@ next_step = None
 steering_queue = []
 step = 0
 awaiting_stop = False
+hold_native_handoff = False
 
 
 def receive_requests():
     for line in sys.stdin:
         requests.put(json.loads(line))
     requests.put(None)
+
+
+def deliver_steering():
+    if steering_queue:
+        emit({"type": "turn_start"})
+        for text in steering_queue:
+            user_message(text)
+        steering_queue.clear()
 
 
 def finish_answer(text=answer):
@@ -267,11 +281,7 @@ while True:
     try:
         request = requests.get(timeout=None if next_step is None else max(0, next_step - time.monotonic()))
     except queue.Empty:
-        if steering_queue:
-            emit({"type": "turn_start"})
-            for text in steering_queue:
-                user_message(text)
-            steering_queue.clear()
+        deliver_steering()
         if step == len(steps):
             next_step = None
             finish_answer()
@@ -282,7 +292,13 @@ while True:
             emit({"type": "tool_execution_end", "toolCallId": call_id, "toolName": tool,
                   "isError": False, "result": {"content": [{"type": "text", "text": "Fixture step complete"}]}})
             step += 1
-            next_step = time.monotonic() + (12 if step == len(steps) else 2)
+            if hold_native_handoff and step == len(steps):
+                # The native runner delivers guidance and stops the real session.
+                # Keep it active until Abort or until the owned launcher closes stdin.
+                next_step = None
+                awaiting_stop = True
+            else:
+                next_step = time.monotonic() + (12 if step == len(steps) else 2)
         continue
     if request is None:
         break
@@ -334,6 +350,7 @@ while True:
             release_learning_reply(surface, envelope)
             continue
         if surface != "bot" and (options.get("slow") or argument("--model") == "loupist-e2e-link-research"):
+            hold_native_handoff = native_slow_handoff and not native_stop_receipt.exists()
             step = 0
             next_step = time.monotonic() + 0.1
             continue
@@ -391,12 +408,17 @@ while True:
             awaiting_stop = True
             continue
         finish_answer()
-    elif command == "steer" and next_step is not None:
+    elif command == "steer" and (next_step is not None or (hold_native_handoff and awaiting_stop)):
         with calls_file.open("a") as output:
             output.write(json.dumps({"session_id": session_id, "steer": request["message"]}) + "\n")
         steering_queue.append(request["message"])
         respond(request, {"disposition": "queued"})
+        if hold_native_handoff:
+            deliver_steering()
     elif command == "abort":
+        if hold_native_handoff:
+            native_stop_receipt.touch()
+            hold_native_handoff = False
         next_step = None
         awaiting_stop = False
         respond(request, {})

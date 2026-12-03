@@ -378,6 +378,11 @@ Linux runs the same commands; see [Run native suites on Linux](#run-native-suite
 | `LOUPIST_E2E_NATIVE_CHAT=1` | The **Fixture chat model** (`openai/e2e-native-chat`) scripts interactive Chat, Deep Research and its Bot handoff on macOS Apple Silicon. It uses no provider credential or network. |
 | `LOUPIST_E2E_PICK_FILE` | An absolute existing file that `pick_file` returns in an `e2e` build. |
 
+The native hand-off fixture delivers the first session's guidance as soon as
+it receives it and stays active after its scripted work until Stop. The repeat
+hand-off completes on its own so the suite can verify Usage. The fixture
+process exits when the isolated launcher closes its input.
+
 ## Writing a case
 
 A native case is one journey on its own fresh app data: a module under `cases/`,
