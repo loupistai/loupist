@@ -474,7 +474,9 @@ raise SystemExit(7)
                     ),
                 ):
                     spawn.return_value.poll.return_value = None
-                    result = checks.execute(self.item(status, "pass"), self.root, 0.01, cancelled)
+                    result = checks.execute(
+                        self.item(status, "pass"), self.root, 0.01, cancelled
+                    )
                 self.assertEqual(result["status"], status)
                 self.assertEqual(result["command_status"], status)
                 self.assertIsNone(result["exit_code"])
