@@ -1,0 +1,81 @@
+name: Loupist signed macOS GUI canary
+
+on:
+  push:
+    branches: [codex/v0112-signed-qa]
+
+permissions:
+  contents: read
+  actions: read
+  attestations: read
+
+jobs:
+  signed-gui:
+    if: github.repository == 'loupistai/loupist'
+    runs-on: macos-15
+    timeout-minutes: 30
+    env:
+      CANDIDATE_SHA: 5b4b416b66edeba41182484a5ef67a06ef88186c
+      CANDIDATE_SET: c668b498a6789c895489115bb303a9e72d95d1205fe15fff77eb6268062cc464
+      RELEASE_RUN: "47296494831"
+      APPLE_TEAM: FX2J28HNK6
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          path: canary
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ env.CANDIDATE_SHA }}
+          persist-credentials: false
+          path: release-source
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
+        with:
+          python-version: "3.12"
+      - name: Download the sealed candidate asset set
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: loupist-assembled-release
+          run-id: ${{ env.RELEASE_RUN }}
+          github-token: ${{ github.token }}
+          path: ${{ runner.temp }}/sealed-candidate
+      - name: Verify provenance and the signed GUI boundary
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          test "$RUNNER_ENVIRONMENT:$RUNNER_OS:$RUNNER_ARCH" = github-hosted:macOS:ARM64
+          test "$(stat -f %u /dev/console)" = "$(id -u)"
+          test ! -e "$HOME/.loupist"
+          if pgrep -x loupist >/dev/null; then exit 1; fi
+          test "$(git -C release-source rev-parse HEAD)" = "$CANDIDATE_SHA"
+          assets="$RUNNER_TEMP/sealed-candidate"
+          test "$(shasum -a 256 "$assets/SHA256SUMS" | cut -d ' ' -f 1)" = "$CANDIDATE_SET"
+          gh attestation verify "$assets/SHA256SUMS" --repo "$GITHUB_REPOSITORY" \
+            --signer-workflow "$GITHUB_REPOSITORY/.github/workflows/release.yml" \
+            --source-ref refs/tags/v0.1.12 --source-digest "$CANDIDATE_SHA" --deny-self-hosted-runners
+          python3 release-source/apps/loupist/scripts/verify-release-assets.py \
+            --profile release-source/apps/loupist/release-profile.json --repository "$GITHUB_REPOSITORY" \
+            --version 0.1.12 --tag v0.1.12 --source-commit "$CANDIDATE_SHA" --assets "$assets"
+          qa_root="$(mktemp -d "$RUNNER_TEMP/loupist-signed-canary.XXXXXX")"
+          mkdir "$qa_root/mount"
+          attached=false
+          cleanup() {
+            if [[ "$attached" == true ]]; then hdiutil detach "$qa_root/mount"; fi
+          }
+          trap cleanup EXIT
+          dmg="$assets/Loupist-0.1.12-aarch64-apple-darwin.dmg"
+          xcrun stapler validate "$dmg"
+          hdiutil attach "$dmg" -readonly -nobrowse -mountpoint "$qa_root/mount"
+          attached=true
+          app="$qa_root/Loupist.app"
+          ditto "$qa_root/mount/Loupist.app" "$app"
+          hdiutil detach "$qa_root/mount"
+          attached=false
+          codesign --verify --deep --strict "$app"
+          codesign -dv --verbose=4 "$app" 2>&1 | grep -Fx "TeamIdentifier=$APPLE_TEAM"
+          xcrun stapler validate "$app"
+          test "$(/usr/libexec/PlistBuddy -c 'Print CFBundleShortVersionString' "$app/Contents/Info.plist")" = 0.1.12
+          xcrun swiftc canary/apps/loupist/e2e/signed-guest-canary.swift -o "$qa_root/probe"
+          env -u GH_TOKEN "$qa_root/probe" "$app"
