@@ -40,9 +40,9 @@ five-run medians, machine model and build commit. All-target Clippy checks the
 standalone benchmark. The all-target test build gives it an empty harness so
 the storage assertions run once in the desktop library. It reports the number of
 distinct row texts embedded in each fresh World index and times the one-time
-model load separately. The Knowledge 14 → 15 sample times the complete
-upgrade, including the first checkpoint and commit. The backup has a separate
-timing. Verification, round trip, and replay each have their own timing and
+model load separately. The upgrade sample starts with a Knowledge 14
+fixture and times the production ladder to the current schema, including the
+first checkpoint and durable commit. The backup has a separate timing. Verification, round trip, and replay each have their own timing and
 budget. The synthetic cutoff reads use two evidence bindings per claim, with
 enough sources and spans at the reference sizes to exercise multiple batches.
 Pass `--profile <folder copy>`

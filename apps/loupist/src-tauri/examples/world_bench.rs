@@ -375,8 +375,50 @@ mod benchmark {
         Ok((spans, dependencies))
     }
 
-    fn write_snapshot(db: &mut Connection, revision: &str, text: &str, deps: &str) -> Result<()> {
-        let digest = crate::util::sha256(text.as_bytes());
+    fn seed_historical_sources(
+        db: &mut Connection,
+        blobs: &BlobStore,
+        path: &Path,
+        count: usize,
+    ) -> Result<(Vec<String>, Vec<EvidenceRevision>)> {
+        // The current Source writer publishes revision membership. Stage its
+        // fixture rows separately and copy the tables that Knowledge 14 owned.
+        drop(SqliteStore::open(path)?);
+        let sources = seed_sources(&mut Connection::open(path)?, blobs, count)?;
+        db.execute(
+            "ATTACH DATABASE ?1 AS source_seed",
+            [path.to_str().ok_or("invalid Source fixture path")?],
+        )?;
+        let tx = db.transaction()?;
+        for table in [
+            "knowledge_blobs",
+            "knowledge_records",
+            "knowledge_record_revisions",
+            "knowledge_record_heads",
+            "knowledge_sources",
+            "knowledge_source_captures",
+            "knowledge_source_representations",
+            "knowledge_source_spans",
+            "knowledge_search_documents",
+            "knowledge_growth_events",
+        ] {
+            tx.execute(
+                &format!("INSERT INTO main.{table} SELECT * FROM source_seed.{table}"),
+                [],
+            )?;
+        }
+        tx.commit()?;
+        db.execute_batch("DETACH DATABASE source_seed")?;
+        Ok(sources)
+    }
+
+    fn write_snapshot(
+        db: &mut Connection,
+        revision: &str,
+        digest: &str,
+        text: &str,
+        deps: &str,
+    ) -> Result<()> {
         let tx = db.transaction()?;
         tx.execute(
             "INSERT INTO knowledge_record_revisions VALUES (?1,?2,?3,?4,?5,?6)",
@@ -543,19 +585,6 @@ mod benchmark {
         options.claims <= knowledge::MAX_WORLD_CLAIMS && options.nodes <= knowledge::MAX_WORLD_NODES
     }
 
-    fn prepare_knowledge_14(db: &mut Connection) -> Result<()> {
-        // Replace only the empty World projection with its frozen Knowledge 14
-        // shape. The other tables are unchanged by 14 → 15.
-        let tx = db.transaction()?;
-        for table in world_tables::ALL {
-            tx.execute(&format!("DROP TABLE {table}"), [])?;
-        }
-        tx.execute_batch(knowledge_13_to_14::DDL)?;
-        tx.execute("UPDATE knowledge_schema SET version=14 WHERE id=1", [])?;
-        tx.commit()?;
-        Ok(())
-    }
-
     fn table_bytes(db: &Connection, tables: &[&str]) -> rusqlite::Result<i64> {
         // Include table and index B-tree pages, excluding free and unrelated pages.
         db.query_row(
@@ -575,15 +604,21 @@ mod benchmark {
         let dir = tempfile::tempdir()?;
         let path = dir.path().join("loupist.sqlite3");
         let blobs = BlobStore::open(dir.path().join("knowledge-blobs"))?;
-        drop(SqliteStore::open(&path)?);
         let mut db = Connection::open(&path)?;
         db.execute_batch(
             "PRAGMA journal_mode=DELETE; PRAGMA synchronous=FULL; PRAGMA foreign_keys=ON;",
         )?;
-        prepare_knowledge_14(&mut db)?;
-        let (spans, deps) = seed_sources(&mut db, &blobs, source_count(options))?;
+        upgrade::prepare_knowledge_14_fixture(&mut db)?;
+        let (spans, deps) = seed_historical_sources(
+            &mut db,
+            &blobs,
+            &dir.path().join("source-seed.sqlite3"),
+            source_count(options),
+        )?;
         let body = make_body(options, &spans, &deps);
-        let deps_text = crate::canonical::canonical_string(&serde_json::to_value(&deps)?);
+        let mut revision_deps = deps.clone();
+        revision_deps.sort_unstable_by(|left, right| left.record_id.cmp(&right.record_id));
+        let deps_text = crate::canonical::canonical_string(&serde_json::to_value(&revision_deps)?);
         let (value, text) = measurements.time("serialize_document_ms", || -> Result<_> {
             let value = serde_json::to_value(&body)?;
             let text = crate::canonical::canonical_string(&value);
@@ -591,7 +626,12 @@ mod benchmark {
         })?;
         measurements.sample("document_bytes", text.len() as f64);
         measurements.time("write_document_twice_and_commit_ms", || {
-            write_snapshot(&mut db, REVISION, &text, &deps_text)
+            let digest = crate::canonical::revision_digest(
+                knowledge::RecordKind::World,
+                &value,
+                &revision_deps,
+            )?;
+            write_snapshot(&mut db, REVISION, &digest, &text, &deps_text)
         })?;
         let parsed = measurements.time("parse_document_ms", || {
             serde_json::from_str::<WorldSnapshotBody>(&text)
@@ -1265,7 +1305,7 @@ mod benchmark {
                 "budgets": budgets,
                 "profile": profile,
                 "notes": [
-                    "Snapshot store and the Knowledge 14 to 15 upgrade use DELETE journal with FULL sync. The upgrade includes the first checkpoint and durable commit. The profile-wide backup is timed separately.",
+                    "The snapshot store and upgrade from Knowledge 14 use DELETE journal with FULL sync. The historical knowledge_14_to_15_upgrade_ms field includes the first checkpoint and all upgrades through the current schema. The profile-wide backup is timed separately.",
                     "Row table bytes cover the complete derived projection. Release A table bytes also include the revision log, checkpoints and identity tables. Both include their indexes.",
                     "The separate verify, round trip and replay samples check the migrated snapshot head. Replay starts from the first checkpoint.",
                     "The synthetic 100,000-claim fixture is a size test with all claims in a snapshot. It does not model an archive tier.",

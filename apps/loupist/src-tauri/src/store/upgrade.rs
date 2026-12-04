@@ -110,6 +110,13 @@ impl Ladder {
     fn current(&self) -> i64 {
         self.baseline + self.steps.len() as i64
     }
+    fn through(self, version: i64) -> Self {
+        Self {
+            steps: &self.steps[..(version - self.baseline) as usize],
+            ..self
+        }
+    }
+
     fn standing(&self, found: i64) -> Standing {
         if found > self.current() {
             Standing::Newer
@@ -1638,9 +1645,16 @@ fn rename_created_table(sql: &str, from: &str, to: &str) -> Option<String> {
 }
 
 /// The frozen baseline schema (store 4, Knowledge 6) that ladder tests start from.
-#[cfg(test)]
 pub(crate) const BASELINE_FIXTURE: &str =
     include_str!("tests/fixtures/baseline-store4-knowledge6.sql");
+
+/// Gives the synthetic World benchmark a real Knowledge 14 database.
+#[allow(dead_code, reason = "used by the standalone World benchmark")]
+pub(crate) fn prepare_knowledge_14_fixture(connection: &mut Connection) -> StoreResult<()> {
+    connection.execute_batch(BASELINE_FIXTURE)?;
+    upgrade_with(connection, None, &[STORE, KNOWLEDGE.through(14)])?;
+    Ok(())
+}
 
 /// Builds historical fixture versions through their frozen steps, without a file backup.
 #[cfg(test)]
@@ -1664,15 +1678,14 @@ pub(crate) fn upgrade_as_build_for_test(
     store_version: i64,
     knowledge_version: i64,
 ) -> StoreResult<Option<PathBuf>> {
-    let store = Ladder {
-        steps: &STORE_STEPS[..(store_version - STORE_BASELINE_VERSION) as usize],
-        ..STORE
-    };
-    let knowledge = Ladder {
-        steps: &KNOWLEDGE_STEPS[..(knowledge_version - KNOWLEDGE_BASELINE_VERSION) as usize],
-        ..KNOWLEDGE
-    };
-    upgrade_with(connection, None, &[store, knowledge])
+    upgrade_with(
+        connection,
+        None,
+        &[
+            STORE.through(store_version),
+            KNOWLEDGE.through(knowledge_version),
+        ],
+    )
 }
 
 #[cfg(test)]
