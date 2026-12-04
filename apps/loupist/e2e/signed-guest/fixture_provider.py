@@ -12,15 +12,15 @@ MODEL = "signed-qa-fixture"
 FIRST_REQUEST = "SIGNED-QA-FIRST-REQUEST"
 FIRST_ANSWER = "SIGNED-QA-FIRST-ANSWER"
 READ_REQUEST = "SIGNED-QA-READ-REQUEST"
+DISCOVERY_REQUEST = "SIGNED-QA-DISCOVERY-REQUEST"
+DISCOVERY_RESULT = "Retained discovery result:"
 MARKER = re.compile(r"QA-SOURCE-[A-F0-9]{16}")
-READ_CODE = """
-from loupist import sources, call
+DISCOVERY_CODE = """
+import json
+from loupist import sources
 
 hits = sources("Signed QA Source")
-assert len(hits) == 1, hits
-hit = hits[0]
-read = call("world_read", scope="source", recordId=hit["recordId"], spanId=hit["objectId"])
-print(read["text"])
+print(json.dumps([{"recordId": hit.get("recordId"), "objectId": hit.get("objectId")} for hit in hits]))
 """.strip()
 
 
@@ -31,47 +31,64 @@ def content(message):
     return json.dumps(value)
 
 
-def response(messages, tools):
-    users = [content(message) for message in messages if message["role"] == "user"]
-    latest = next(
-        (
-            text
-            for text in reversed(users)
-            if READ_REQUEST in text or FIRST_REQUEST in text
-        ),
-        "",
-    )
-    if FIRST_REQUEST in latest:
-        return "first", {"content": FIRST_ANSWER}, "stop"
-    if READ_REQUEST not in latest:
-        return "other", {"content": "Synthetic acceptance fixture is ready."}, "stop"
-    if MARKER.search(latest):
+def response(messages, tools, locator):
+    targets = (FIRST_REQUEST, READ_REQUEST, DISCOVERY_REQUEST)
+    user_turns = [
+        (index, content(message))
+        for index, message in enumerate(messages)
+        if message["role"] == "user"
+    ]
+    matching = [
+        (index, text)
+        for index, text in user_turns
+        if any(key in text for key in targets)
+    ]
+    if not matching:
+        return (
+            "other",
+            {"content": "Synthetic acceptance fixture is ready."},
+            "stop",
+            None,
+        )
+    turn_index, prompt = matching[-1]
+    if FIRST_REQUEST in prompt:
+        return "first", {"content": FIRST_ANSWER}, "stop", None
+    if MARKER.search(prompt):
         return (
             "refused-echo",
             {"content": "The test marker must be absent from the Chat prompt."},
             "stop",
+            None,
         )
-    last_user = max(
-        i
-        for i, message in enumerate(messages)
-        if message["role"] == "user" and READ_REQUEST in content(message)
-    )
-    after = messages[last_user + 1 :]
+    discovery = DISCOVERY_REQUEST in prompt
+    call_id = "call_signed_discovery" if discovery else "call_signed_memory"
     tool_result = next(
         (
-            content(m)
-            for m in reversed(after)
-            if m["role"] == "tool" and m.get("tool_call_id") == "call_signed_memory"
+            content(message)
+            for message in reversed(messages[turn_index + 1 :])
+            if message["role"] == "tool" and message.get("tool_call_id") == call_id
         ),
         None,
     )
     if tool_result is not None:
+        if discovery:
+            matched = locator is not None and all(
+                value in tool_result for value in locator
+            )
+            decision = "matched" if matched else "unmatched"
+            return (
+                f"discovery-{decision}",
+                {"content": f"{DISCOVERY_RESULT} {decision}."},
+                "stop",
+                tool_result,
+            )
         marker = MARKER.search(tool_result)
         if marker:
             return (
                 "retained-read",
                 {"content": "Retained Source marker: " + marker.group(0)},
                 "stop",
+                None,
             )
         return (
             "read-missing",
@@ -79,33 +96,47 @@ def response(messages, tools):
                 "content": "The actual retained Source result did not contain the test marker."
             },
             "stop",
+            tool_result,
         )
-    if not any(tool.get("function", {}).get("name") == "run_python" for tool in tools):
-        return (
-            "tool-missing",
-            {"content": "The actual host did not expose the Memory bridge."},
-            "stop",
+    if locator is None or not any(
+        tool.get("function", {}).get("name") == "run_python" for tool in tools
+    ):
+        stage = "discovery-unmatched" if discovery else "tool-missing"
+        text = (
+            f"{DISCOVERY_RESULT} unmatched."
+            if discovery
+            else "The actual host did not expose the Memory bridge."
         )
+        return stage, {"content": text}, "stop", "Source identity or run_python missing"
+    record_id, span_id = locator
+    exact_read = (
+        "from loupist import call\n"
+        f"read = call('world_read', scope='source', recordId={record_id!r}, spanId={span_id!r})\n"
+        "print(read['text'])"
+    )
     return (
-        "tool-request",
+        "discovery-request" if discovery else "tool-request",
         {
             "tool_calls": [
                 {
                     "index": 0,
-                    "id": "call_signed_memory",
+                    "id": call_id,
                     "type": "function",
                     "function": {
                         "name": "run_python",
-                        "arguments": json.dumps({"code": READ_CODE}),
+                        "arguments": json.dumps(
+                            {"code": DISCOVERY_CODE if discovery else exact_read}
+                        ),
                     },
                 }
             ]
         },
         "tool_calls",
+        None,
     )
 
 
-def handler(evidence):
+def handler(evidence, source_locator=lambda: None):
     lock = Lock()
 
     class Handler(BaseHTTPRequestHandler):
@@ -143,11 +174,17 @@ def handler(evidence):
             if payload.get("model") != MODEL or payload.get("stream") is not True:
                 self.send_error(400)
                 return
-            stage, delta, finish = response(
-                payload.get("messages", []), payload.get("tools", [])
+            stage, delta, finish, detail = response(
+                payload.get("messages", []), payload.get("tools", []), source_locator()
             )
             with lock, evidence.open("a", encoding="utf-8") as log:
-                log.write(json.dumps({"stage": stage, "model": MODEL}) + "\n")
+                diagnostic = {"stage": stage, "model": MODEL}
+                if detail is not None:
+                    redacted = MARKER.sub("<synthetic marker>", detail)
+                    diagnostic["tool_result_excerpt"] = re.sub(
+                        r"/(?:private/)?(?:var|Users)/[^\s]+", "<guest path>", redacted
+                    )[:900]
+                log.write(json.dumps(diagnostic) + "\n")
             self.send_response(200)
             self.send_header("Content-Type", "text/event-stream")
             self.end_headers()

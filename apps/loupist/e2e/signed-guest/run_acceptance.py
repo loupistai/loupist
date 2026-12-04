@@ -9,12 +9,21 @@ import os
 from pathlib import Path
 import secrets
 import signal
+import sqlite3
 import subprocess
 import sys
 import time
 from threading import Thread
 
-from fixture_provider import FIRST_ANSWER, FIRST_REQUEST, MODEL, READ_REQUEST, handler
+from fixture_provider import (
+    DISCOVERY_REQUEST,
+    DISCOVERY_RESULT,
+    FIRST_ANSWER,
+    FIRST_REQUEST,
+    MODEL,
+    READ_REQUEST,
+    handler,
+)
 from signed_qa import (
     HERE,
     OLD_SOURCE,
@@ -40,8 +49,10 @@ def terminate_on_signal(_number, _frame):
 
 
 @contextmanager
-def fixture(evidence):
-    with ThreadingHTTPServer(("127.0.0.1", 0), handler(evidence)) as server:
+def fixture(evidence, source_locator):
+    with ThreadingHTTPServer(
+        ("127.0.0.1", 0), handler(evidence, source_locator)
+    ) as server:
         worker = Thread(target=server.serve_forever, daemon=True)
         worker.start()
         try:
@@ -63,6 +74,7 @@ class SignedRun:
         self.evidence.mkdir()
         self.driver = self.root / "signed-qa-ax"
         self.marker = "QA-SOURCE-" + secrets.token_hex(8).upper()
+        self.locator = None
         self.environment = {
             k: v for k, v in os.environ.items() if k not in ("GH_TOKEN", "GITHUB_TOKEN")
         }
@@ -200,6 +212,14 @@ class SignedRun:
         )
         self.press("Save source", role="AXButton")
         self.await_visible(TITLE)
+        self.record_source_save()
+        self.press("New research", role="AXButton")
+        self.await_visible("Message Loupist")
+        self.send(
+            DISCOVERY_REQUEST + f" Search Memory for the retained Source {TITLE}.",
+            DISCOVERY_RESULT,
+        )
+        self.observe("retained-source-discovery")
         self.press("New research", role="AXButton")
         self.await_visible("Message Loupist")
         self.send(
@@ -208,6 +228,36 @@ class SignedRun:
             self.marker,
         )
         self.observe("retained-memory-answer")
+
+    def record_source_save(self):
+        profile = (self.user_home / ".loupist" / "loupists").resolve(strict=True)
+        libraries = list(profile.glob("**/.loupist/loupist.sqlite3"))
+        ensure(
+            len(libraries) == 1 and libraries[0].resolve().is_relative_to(profile),
+            "No unique managed folder database for the saved Source.",
+        )
+        with sqlite3.connect(
+            libraries[0].resolve().as_uri() + "?mode=ro", uri=True, timeout=5
+        ) as db:
+            rows = db.execute(
+                "SELECT s.record_id,p.span_id,p.selected_digest FROM knowledge_sources s "
+                "JOIN knowledge_source_spans p ON p.record_id=s.record_id WHERE s.title=?",
+                (TITLE,),
+            ).fetchall()
+        ensure(
+            len(rows) == 1, "No unique persisted span for the UI-saved retained Source."
+        )
+        record_id, span_id, selected_digest = rows[0]
+        self.locator = (record_id, span_id)
+        self.local_receipt(
+            "source-save",
+            {
+                "title": TITLE,
+                "record_id": record_id,
+                "span_id": span_id,
+                "selected_digest": selected_digest,
+            },
+        )
 
     def state(self, filename):
         profile = self.user_home / ".loupist"
@@ -287,8 +337,9 @@ def main():
     runner = SignedRun(args)
     provider_log = runner.evidence / "synthetic-provider.jsonl"
     completed = False
+    discovery = False
     try:
-        with fixture(provider_log) as endpoint:
+        with fixture(provider_log, lambda: runner.locator) as endpoint:
             if args.mode == "clean":
                 runner.install(runner.assets, TAG, SOURCE)
             else:
@@ -320,9 +371,19 @@ def main():
             ensure(
                 all(
                     observed.count(stage) == 1
-                    for stage in ("first", "tool-request", "retained-read")
+                    for stage in (
+                        "first",
+                        "discovery-request",
+                        "tool-request",
+                        "retained-read",
+                    )
                 ),
                 "The model fixture did not observe one first turn and one successful native tool round.",
+            )
+            discovery = observed.count("discovery-matched") == 1
+            ensure(
+                discovery or observed.count("discovery-unmatched") == 1,
+                "No unique retained Source discovery result was observed.",
             )
             completed = True
     finally:
@@ -348,10 +409,15 @@ def main():
                 "provider": "loopback scripted OpenAI Chat Completions, no credentials or live model",
                 "completed_native_chat": True,
                 "exact_retained_read": True,
+                "source_discovery_matched": discovery,
                 "restart_verified": True,
                 "signed_dmg_migration": args.mode == "migration",
                 "native_predecessor_update": False,
             },
+        )
+        ensure(
+            discovery,
+            "Exact retained read and restart passed, but Source discovery did not return the saved span.",
         )
 
 
