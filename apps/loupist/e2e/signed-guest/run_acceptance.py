@@ -367,10 +367,15 @@ class SignedRun:
             "The canonical public update feed differs from the sealed candidate.",
         )
 
-        self.press("Settings", role="AXButton")
-        self.press("Updates")
-        self.press("Check for updates", role="AXButton")
-        self.await_visible(f"Loupist {TAG[1:]} is available", seconds=75)
+        offer = self.ax(
+            "visible", "AXStaticText", f"Loupist {TAG[1:]} available", check=False
+        )
+        ensure(offer.returncode in (0, 1), offer.stderr.strip())
+        if offer.returncode == 1:
+            self.press("Settings", role="AXButton")
+            self.press("Updates", role="AXButton", contains=True)
+            self.press("Check for updates", role="AXButton")
+            self.await_visible(f"Loupist {TAG[1:]} is available", seconds=75)
         self.observe("public-update-offer")
         self.press("Install and restart", role="AXButton")
         transition = f"{PREDECESSOR[1:]} → {TAG[1:]}"
