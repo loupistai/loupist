@@ -1314,13 +1314,9 @@ const MAX_UNLINKED_FIGURES: usize = 20;
 /// so the next reply can read the source again and cite it.
 pub(crate) fn attach_unlinked_figures(
     envelope: &str,
-    history: &[crate::domain::ChatMessage],
+    previous: Option<&crate::domain::ChatMessage>,
 ) -> String {
-    let Some(previous) = history
-        .iter()
-        .rev()
-        .find(|message| message.role == crate::domain::ChatRole::Assistant)
-    else {
+    let Some(previous) = previous else {
         return envelope.to_owned();
     };
     let figures: Vec<Value> = previous

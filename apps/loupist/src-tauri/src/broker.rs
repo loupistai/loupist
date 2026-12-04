@@ -46,8 +46,8 @@ const MAX_FRAME_BYTES: usize = 5 * 1024 * 1024;
 pub const MAX_MEMORY_PROPOSALS: u8 = 8;
 // A multi-company comparison can retain several primary sources per company.
 // Keep retention bounded without exhausting it after the first company.
-pub const MAX_CHAT_TURN_SOURCES: u8 = 16;
-pub const MAX_CHAT_TURN_FILINGS: u8 = 2;
+pub const MAX_CHAT_TURN_SOURCES: u8 = 64;
+pub const MAX_CHAT_TURN_FILINGS: u8 = 8;
 /// Setup cards a reply can show: one per connection the user asked about,
 /// with room for a wrong guess.
 pub const MAX_CHAT_TURN_CONNECTION_SETUPS: u8 = 3;

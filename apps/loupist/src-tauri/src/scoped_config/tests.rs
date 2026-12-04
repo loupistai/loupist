@@ -46,7 +46,7 @@ fn loupist_learning_settings_default_validate_and_stay_out_of_global() {
             snapshot.effective.learning_daily_requests,
             snapshot.effective.learning_program_cap
         ),
-        (132, 20)
+        (400, 40)
     );
     assert_eq!(
         learning_settings(project.path()).unwrap(),
@@ -130,8 +130,8 @@ fn loupist_learning_settings_default_validate_and_stay_out_of_global() {
             vec!["learning_program_cap".into()],
         ],
     );
-    assert_eq!(snapshot.effective.learning_daily_requests, 132);
-    assert_eq!(snapshot.effective.learning_program_cap, 20);
+    assert_eq!(snapshot.effective.learning_daily_requests, 400);
+    assert_eq!(snapshot.effective.learning_program_cap, 40);
     write(project.path(), "learning_daily_requests = 7\n");
     assert!(learning_settings(project.path()).is_err());
 }

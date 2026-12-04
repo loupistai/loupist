@@ -84,8 +84,8 @@ reply's transaction after the Sources, so a same-turn `saveRef` names the retain
 Source. The answer's `memory_update` reports each filed page once with its op
 outcomes, and `learned_digest` derives the hand-off and delivery cards' `learned`
 from the log.
-The receipt holds every change the turn's budgets admit: 16 Sources, a note's
-Journal pair or working note, 8 principles and 8 Lens pages. A build-time check
+The receipt holds every change the turn's budgets admit: 64 Sources, a note's
+Journal pair or working note, 8 principles and 32 Lens pages. A build-time check
 keeps that bound in step with the budgets, because a refused receipt rolls back
 the whole save. Each save step has 10 seconds to reach the store, counted on every
 lock wait before and during its writes; once all of a transaction's writes have

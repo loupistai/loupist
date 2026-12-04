@@ -1,4 +1,4 @@
-use super::{request_bounded, validate_url_shape, Method, Url};
+use super::{request_bounded, validate_url_shape, FetchAccess, Method, Url};
 use base64::{engine::general_purpose::STANDARD, Engine};
 use std::time::Duration;
 use tokio::sync::Semaphore;
@@ -27,7 +27,7 @@ pub async fn site_favicon(url: String) -> Option<String> {
             Duration::from_secs(5),
             MAX_BYTES,
             "image/x-icon, image/vnd.microsoft.icon, image/png, image/webp, image/jpeg, image/gif",
-            None,
+            FetchAccess::Standard(None),
         )
         .await
         .ok()?;

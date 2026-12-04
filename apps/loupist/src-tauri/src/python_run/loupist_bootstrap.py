@@ -42,7 +42,7 @@ def _lookup(call):
 
 def gather(calls):
     requests = [{"tool": tool, "arguments": arguments} for tool, arguments in calls]
-    if len(requests) > 32:
+    if len(requests) > _ledger.get("max_calls", 32):
         raise Refused("limit")
     missing = [request for request in requests if _key(request) not in _entries]
     if missing and not _ledger["final_round"]:

@@ -812,7 +812,8 @@ async fn a_grid_publish_is_a_read_and_revisions_replace_only_on_delivery() {
         .unwrap()
         .iter()
         .all(|view| view.artifact.id == id && view.revision.revision == 1));
-    for _ in 0..3 {
+    let limit = crate::chat::artifacts::MAX_CHAT_TURN_ARTIFACTS;
+    for _ in 1..limit {
         let mut create = params.clone();
         create["mode"] = json!("create");
         create.as_object_mut().unwrap().remove("artifact_id");
@@ -822,19 +823,19 @@ async fn a_grid_publish_is_a_read_and_revisions_replace_only_on_delivery() {
             .await
             .unwrap();
     }
-    let mut fifth = params.clone();
-    fifth["mode"] = json!("create");
-    fifth.as_object_mut().unwrap().remove("artifact_id");
-    fifth.as_object_mut().unwrap().remove("edit_token");
+    let mut overflow = params.clone();
+    overflow["mode"] = json!("create");
+    overflow.as_object_mut().unwrap().remove("artifact_id");
+    overflow.as_object_mut().unwrap().remove("edit_token");
     let error = executor
-        .execute(&policy(), ToolMethod::GridPublish, fifth)
+        .execute(&policy(), ToolMethod::GridPublish, overflow)
         .await
         .unwrap_err();
     // The broker's public error body must keep the transaction_limit contract.
-    assert_eq!(error.to_string(), "This turn has reached its limit of 4 documents, charts or tables, so this one was not published.");
+    assert_eq!(error.to_string(), format!("This turn has reached its limit of {limit} documents, charts or tables, so this one was not published."));
     assert!(
         matches!(error, BrokerError::WithNext { ref source, ref next }
-        if matches!(source.as_ref(), BrokerError::ArtifactLimit { limit: 4 })
+        if matches!(source.as_ref(), BrokerError::ArtifactLimit { limit: actual } if *actual == limit)
             && next.as_ref() == "Those already published can still be revised."),
         "{error}"
     );

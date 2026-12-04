@@ -831,7 +831,18 @@ mod format_tests {
             plan.handoffs
         );
         manifest["plan"].as_object_mut().unwrap().remove("handoff");
-        manifest["plan"]["handoffs"] = serde_json::json!(vec![handoff("child"); 5]);
+        let limit = crate::commands::tool_executor::MAX_RESEARCH_HANDOFFS_PER_REPLY;
+        let mut handoffs = (0..limit)
+            .map(|index| handoff(&format!("child-{index}")))
+            .collect::<Vec<_>>();
+        manifest["plan"]["handoffs"] = serde_json::json!(handoffs);
+        let decoded = decode(&manifest).unwrap();
+        assert_eq!(decoded.handoffs.len(), limit);
+        for (index, child) in decoded.handoffs.iter().enumerate() {
+            assert_eq!(child.request.request_key, format!("child-{index}"));
+        }
+        handoffs.push(handoff("overflow"));
+        manifest["plan"]["handoffs"] = serde_json::json!(handoffs);
         assert!(decode(&manifest).is_err());
     }
 

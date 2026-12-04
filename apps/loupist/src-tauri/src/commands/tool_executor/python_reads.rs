@@ -410,6 +410,7 @@ impl AppToolExecutor {
             inputs: Default::default(),
             entries,
             final_round: false,
+            max_calls: Some(ledger::MAX_CALLS),
             check_stale_days: Some(check.stale_after_days),
             bar_dates: crate::market_calendar::check_bar_dates(now, cutoff)
                 .into_iter()
@@ -651,6 +652,7 @@ impl AppToolExecutor {
             inputs,
             entries: Vec::new(),
             final_round: false,
+            max_calls: Some(ledger::MAX_CALLS),
             bar_dates: Default::default(),
             check_stale_days: None,
         };
@@ -1358,6 +1360,7 @@ mod tests {
                 },
             }],
             final_round: true,
+            max_calls: Some(ledger::MAX_CALLS),
             check_stale_days: Some(5),
             bar_dates: crate::market_calendar::check_bar_dates(now, None)
                 .into_iter()

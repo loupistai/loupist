@@ -21,8 +21,8 @@ it("saves the daily learning allowance and the program cap for this Loupist, say
   const user = userEvent.setup();
   render(<OpenProvider open={vi.fn(async () => undefined)}><LoupistLearningSettings bridge={bridge} loupistId="loupist-quality" onChanged={vi.fn()} /></OpenProvider>);
   const allowance = await screen.findByRole("spinbutton", { name: "Daily learning allowance" });
-  await waitFor(() => expect(allowance).toHaveValue(132));
-  expect(screen.getByRole("spinbutton", { name: "Active learning programs" })).toHaveValue(20);
+  await waitFor(() => expect(allowance).toHaveValue(400));
+  expect(screen.getByRole("spinbutton", { name: "Active learning programs" })).toHaveValue(40);
 
   await user.clear(allowance);
   await user.type(allowance, "5");

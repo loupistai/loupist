@@ -397,6 +397,11 @@ and at local midnight.
 A Map extracts entities and, when it finds any, their relations. The queue keeps
 the result against the admitted Source revision, chunk and predecessor text,
 generation, controls, schema and relation hints. A restart can reuse that Map.
+Speculative Map admission reads the World's episode keys once per write transaction
+and reuses the ancestry it has checked during that claim. Duplicate keys are
+checked newest first, with job ID breaking ties, against the original chain
+generation and exact Source record, revision and span. Each advance draws from
+the ordered head's remaining grant in the same transaction.
 Changes that affect the actual extraction inputs require a new Map. Each Source
 span keeps its own allowance. Speculation borrows from that span while leaving
 the ordered head funds for resolution.

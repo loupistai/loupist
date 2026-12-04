@@ -5,6 +5,11 @@ use super::controls::{ControlBinding, Input, PiControls};
 use super::launch::{CardUpdate, LaunchedChatTurn};
 use super::*;
 
+// Interactive and delegated work can outlast a scheduled request budget,
+// but repeated model calls must still terminate when every call looks healthy.
+const MAX_CHAT_MODEL_ROUNDS: u32 = 256;
+const MODEL_ROUND_LIMIT_REACHED: &str = "This reply reached its model round limit.";
+
 /// Stream → finalize: what the event loop observed about the reply.
 pub(super) struct StreamedChatTurn {
     pub content: String,
@@ -342,6 +347,16 @@ pub(super) async fn stream_chat_turn(turn: &mut LaunchedChatTurn) -> StreamedCha
                             budget.observe(token_usage.requests, now, calls);
                         }
                         if matches!(step, pi_dispatch::PiRpcStep::Break) {
+                            break;
+                        }
+                        if budget.as_ref().is_none_or(|budget| !budget.scheduled())
+                            && token_usage.requests >= MAX_CHAT_MODEL_ROUNDS
+                            && assistant_capture.finish_settled().is_err()
+                            && stop_drain.is_none()
+                            && !*cancel.borrow()
+                        {
+                            failure = Some(MODEL_ROUND_LIMIT_REACHED.into());
+                            let _ = pi.abort().await;
                             break;
                         }
                         if stop_drain.is_some() && !controls.has_user_input() {

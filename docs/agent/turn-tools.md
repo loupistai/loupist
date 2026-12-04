@@ -20,7 +20,7 @@ An artifact id already returned in this Chat, including by `chart_publish`, or
 supplied by the user, is enough for `artifact_read`. A delivered publish result is
 also a read: its edit token (chart or table) or revision (document) can be used to
 revise in this reply. Reads resolve delivered drafts before storage, and a revision
-replaces the draft without using another of the four artifact slots. Call `artifact_list` only to
+replaces the draft without using another of the 16 artifact slots. Call `artifact_list` only to
 discover an unknown target id.
 [Connections](../capabilities/connections.md) owns IDs and credential behavior.
 
@@ -29,7 +29,7 @@ question that needs depth or several steps to a separate Chat: `title`, `questio
 `brief`, `pins` of `{lens}` or `{world}` ids and a `requestKey`. A reply can stage
 multiple distinct requests in parallel or in sequence. Retrying the same key with
 the same arguments keeps one reservation. Reusing a key with different arguments
-fails with `research_request_conflict`. One Bot reply can reserve up to 4 distinct
+fails with `research_request_conflict`. One Bot reply can reserve up to 12 distinct
 requests. Another distinct request returns `research_handoff_limit`. A successful reply commits the acknowledged
 requests and opens their Chats in one transaction. After the commit the host runs
 each Chat once through ordinary Chat admission with the unattended allowlist and
@@ -74,8 +74,8 @@ and neither does a Source hit marked `mapPending`, whose World job has not settl
 A Source read returns retained attribution/coverage alongside its bytes. A World
 read can supply `sourceTargets` for the original spans.
 
-`lens_file` (Memory save in `memory-save`, on the unattended allowlist, at most two
-calls, 8 pages and 40 ops per reply) files what the turn established into Lens
+`lens_file` (Memory save in `memory-save`, on the unattended allowlist, up to eight
+calls, 32 pages and 160 ops per reply) files what the turn established into Lens
 pages: each entry of `pages` names a page read with `lens_read` this turn
 (`page.recordId`) or a create (`page.create` with `kind`, `title` and `about`), and
 its `ops` are `put`, `retire`, `summary` and `idea_status`
@@ -111,7 +111,7 @@ whitespace differing and returns the user's exact bytes as `content`, with
 by field (`text`, `url`, `publisher`). The run result has no origin, so the evidence
 carries no link. `source_save` with that `result_ref` stages a
 [user-provided Source](../knowledge/sources-notes.md#user-provided-sources); it counts
-toward the 16 Source saves per reply like any other.
+toward the 64 Source saves per reply like any other.
 
 [Asset pages](../knowledge/asset-pages.md#asset-pages) expose saved context in
 `asset_page_read`. The tool takes an `assetId` or a ticker or name and returns the

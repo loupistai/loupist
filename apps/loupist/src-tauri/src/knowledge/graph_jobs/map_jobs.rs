@@ -4,6 +4,7 @@
 use super::*;
 use crate::knowledge::world_extract::{self, hints::FollowedInstrument};
 use crate::scheduled_tasks::allowance::{self, Admission};
+use std::collections::{HashMap, HashSet};
 
 const MAX_MAPS: usize = 3;
 const MAP_CALLS: u32 = 2;
@@ -46,6 +47,111 @@ pub(in crate::knowledge) fn predecessor(
         }
     }
     Ok(None)
+}
+
+#[derive(Clone, Copy)]
+enum MapAncestry {
+    Blocked,
+    Unrelated,
+    Head,
+}
+
+/// A single claim only changes ancestor status from queued to running (both
+/// traversable) and debits the head. Episode keys and links stay fixed in this
+/// write transaction. Cache the links and ancestry, and reload the head's grant
+/// before each transfer.
+#[derive(Default)]
+struct ClaimAncestry {
+    episodes: Option<HashMap<Vec<u8>, Vec<i64>>>,
+    outcomes: HashMap<String, MapAncestry>,
+}
+
+impl ClaimAncestry {
+    fn previous(
+        &mut self,
+        tx: &Transaction<'_>,
+        job: &GraphJobView,
+    ) -> KnowledgeResult<Option<GraphJobView>> {
+        let Some(key) = &job.document.previous_episode_key else {
+            return Ok(None);
+        };
+        if self.episodes.is_none() {
+            // Use SQLite's key extraction, then decode only rows with a looked-up
+            // key, in the same order as predecessor(). A damaged matching row
+            // still raises the same decoding error, even if its binding differs.
+            let mut stmt = tx.prepare_cached(
+                "SELECT rowid, CAST(episode_key AS BLOB) FROM (
+                    SELECT rowid, job_id, created_at_ms, CASE WHEN json_valid(payload_json)
+                        THEN json_extract(payload_json,'$.episodeKey') END AS episode_key
+                    FROM knowledge_graph_outbox WHERE loupist_id=?1 AND world_record_id=?2
+                ) WHERE typeof(episode_key)='text'
+                ORDER BY created_at_ms DESC,job_id",
+            )?;
+            let mut rows = stmt.query(params![job.loupist_id, job.world_record_id])?;
+            let mut episodes = HashMap::<Vec<u8>, Vec<i64>>::new();
+            while let Some(row) = rows.next()? {
+                episodes.entry(row.get(1)?).or_default().push(row.get(0)?);
+            }
+            self.episodes = Some(episodes);
+        }
+        if let Some(ids) = self
+            .episodes
+            .as_ref()
+            .and_then(|episodes| episodes.get(key.as_bytes()))
+        {
+            let mut stmt = tx.prepare_cached(
+                "SELECT job_id, loupist_id, world_record_id, world_revision_id,
+                status, payload_json, payload_digest, created_at_ms FROM knowledge_graph_outbox
+                WHERE rowid=?1",
+            )?;
+            for id in ids {
+                let previous = stmt.query_row([id], row_to_job)?;
+                if same_chain(job, &previous) {
+                    return Ok(Some(previous));
+                }
+            }
+        }
+        Ok(None)
+    }
+
+    fn resolve(
+        &mut self,
+        tx: &Transaction<'_>,
+        head_id: &str,
+        job: &GraphJobView,
+    ) -> KnowledgeResult<MapAncestry> {
+        let Some(mut previous) = self.previous(tx, job)? else {
+            return Ok(if job.document.previous_episode_key.is_some() {
+                MapAncestry::Blocked
+            } else {
+                MapAncestry::Unrelated
+            });
+        };
+        let mut seen = HashSet::new();
+        let outcome = loop {
+            if let Some(&outcome) = self.outcomes.get(&previous.job_id) {
+                break outcome;
+            }
+            if !seen.insert(previous.job_id.clone())
+                || !matches!(
+                    previous.status.as_str(),
+                    JOB_RUNNING | JOB_COMPLETED | JOB_QUEUED | JOB_RECONCILED
+                )
+            {
+                break MapAncestry::Blocked;
+            }
+            if previous.job_id == head_id {
+                break MapAncestry::Head;
+            }
+            let Some(next) = self.previous(tx, &previous)? else {
+                break MapAncestry::Unrelated;
+            };
+            previous = next;
+        };
+        self.outcomes
+            .extend(seen.into_iter().map(|id| (id, outcome)));
+        Ok(outcome)
+    }
 }
 
 /// Pass 1 rebased queued tails without recording the original generation. On
@@ -233,35 +339,18 @@ fn claim_maps_in(
     });
     queued.sort_by_key(|j| (claim_class(&j.document), j.created_at_ms, j.job_id.clone()));
     let mut maps = Vec::new();
+    let mut ancestry = ClaimAncestry::default();
     for mut job in queued {
         if maps.len() >= max {
             break;
         }
-        let mut cursor = predecessor(tx, &job)?;
-        let mut donor = None;
-        let mut blocked = job.document.previous_episode_key.is_some() && cursor.is_none();
-        let mut seen = BTreeSet::new();
-        while let Some(previous) = cursor {
-            if !seen.insert(previous.job_id.clone())
-                || !matches!(
-                    previous.status.as_str(),
-                    JOB_RUNNING | JOB_COMPLETED | JOB_QUEUED | JOB_RECONCILED
-                )
-            {
-                blocked = true;
-                break;
-            }
-            if previous.job_id == head.job_id {
-                donor = Some(previous);
-                break;
-            }
-            cursor = predecessor(tx, &previous)?;
-        }
-        if blocked {
-            continue;
-        }
         let borrow = job.document.extraction.max_llm_calls == 0
             && job.document.map_funding != Some(MapFunding::Independent);
+        let donor = match ancestry.resolve(tx, &head.job_id, &job)? {
+            MapAncestry::Blocked => continue,
+            MapAncestry::Head if borrow => Some(load_job(tx, &head.job_id)?),
+            MapAncestry::Head | MapAncestry::Unrelated => None,
+        };
         let transfer = donor
             .as_ref()
             .filter(|_| borrow)

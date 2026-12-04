@@ -584,8 +584,9 @@ async fn a_late_dont_save_keeps_the_answer_without_a_lens_delivery_or_source() {
 /// A research reply may keep every Source its budget admits and file several
 /// Lens pages. The receipt listing them must not refuse the turn's whole save.
 #[tokio::test(start_paused = true)]
-async fn a_reply_keeping_sixteen_sources_and_three_lens_pages_saves_them_all() {
-    let notices = (1..=crate::broker::MAX_CHAT_TURN_SOURCES)
+async fn a_reply_at_the_source_limit_and_with_three_lens_pages_saves_them_all() {
+    let source_limit = crate::broker::MAX_CHAT_TURN_SOURCES as usize;
+    let notices = (1..=source_limit)
         .map(|index| format!("Notice {index}: the maker revised capacity line {index}."))
         .collect::<Vec<_>>();
     let fixture = PendingMemoryFixture::new(&format!(
@@ -631,7 +632,8 @@ async fn a_reply_keeping_sixteen_sources_and_three_lens_pages_saves_them_all() {
             .filter(|change| change.kind == kind)
             .count()
     };
-    assert_eq!(count("Source"), 16);
+    assert_eq!(count("Source"), source_limit);
+    assert_eq!(source_records(&fixture), source_limit as i64);
     assert_eq!(count("Lens"), 3);
 }
 

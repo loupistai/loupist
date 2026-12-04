@@ -805,7 +805,7 @@ impl ChatAdmission {
         Self::register(state, run_id, loupist_id, thread_id, false)
     }
 
-    pub(crate) fn new_scheduled(
+    pub(crate) fn new_background(
         state: &AppState,
         run_id: &str,
         loupist_id: &str,
@@ -819,7 +819,7 @@ impl ChatAdmission {
         run_id: &str,
         loupist_id: &str,
         thread_id: &str,
-        scheduled: bool,
+        background: bool,
     ) -> Result<Self, CommandError> {
         let run_id = validated_chat_run_id(run_id)?;
         require_text(loupist_id, "Loupist", 512)?;
@@ -830,7 +830,7 @@ impl ChatAdmission {
             loupist_id.to_owned(),
             thread_id.to_owned(),
             control,
-            scheduled,
+            background,
         )?;
         Ok(Self {
             memo_on_early_exit: ClearWorldMemoOnEarlyExit(true),

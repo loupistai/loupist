@@ -1123,28 +1123,50 @@ fn method_pages(prefix: &str, pages: usize, ops: usize) -> Value {
 
 #[tokio::test]
 async fn parallel_lens_file_calls_share_one_turn_budget() {
+    use crate::commands::tool_executor::lens_file::{MAX_TURN_OPS, MAX_TURN_PAGES};
+
     let temporary = tempfile::tempdir().unwrap();
     let state = seeded_state(&temporary);
     let policy = policy(true, true);
-    let capture = turn_capture();
-    let executor = executor_for(&state, capture.clone());
-    let first =
-        executor.execute_for_delivery(&policy, ToolMethod::LensFile, method_pages("a", 8, 5), "p1");
-    let second =
-        executor.execute_for_delivery(&policy, ToolMethod::LensFile, method_pages("b", 1, 1), "p2");
-    let (first, second) = tokio::join!(first, second);
-    let refused = match (first, second) {
-        (Ok(_), Err(refused)) | (Err(refused), Ok(_)) => refused,
-        (first, second) => panic!("exactly one call fits: {first:?} {second:?}"),
-    };
-    assert_eq!(field_of(refused), "pages");
-    // A call that was never delivered gives its share back.
-    capture.discard_delivery("p1").await;
-    capture.discard_delivery("p2").await;
-    executor
-        .execute_for_delivery(&policy, ToolMethod::LensFile, method_pages("c", 8, 5), "p3")
-        .await
-        .unwrap();
+    const OPS_PER_PAGE: usize = 8;
+    // Exhaust the page budget and the operation budget in separate turns.
+    for (pages, ops) in [
+        (MAX_TURN_PAGES, 1),
+        (MAX_TURN_OPS / OPS_PER_PAGE, OPS_PER_PAGE),
+    ] {
+        let capture = turn_capture();
+        let executor = executor_for(&state, capture.clone());
+        let first = executor.execute_for_delivery(
+            &policy,
+            ToolMethod::LensFile,
+            method_pages("a", pages, ops),
+            "p1",
+        );
+        let second = executor.execute_for_delivery(
+            &policy,
+            ToolMethod::LensFile,
+            method_pages("b", 1, ops),
+            "p2",
+        );
+        let (first, second) = tokio::join!(first, second);
+        let refused = match (first, second) {
+            (Ok(_), Err(refused)) | (Err(refused), Ok(_)) => refused,
+            (first, second) => panic!("exactly one call fits: {first:?} {second:?}"),
+        };
+        assert_eq!(field_of(refused), "pages");
+        // A call that was never delivered gives its share back.
+        capture.discard_delivery("p1").await;
+        capture.discard_delivery("p2").await;
+        executor
+            .execute_for_delivery(
+                &policy,
+                ToolMethod::LensFile,
+                method_pages("c", pages, ops),
+                "p3",
+            )
+            .await
+            .unwrap();
+    }
 }
 
 #[tokio::test]

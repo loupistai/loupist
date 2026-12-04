@@ -70,8 +70,10 @@ items, with its scope marked unavailable until a successful read.
 
 Brokered reads become usable evidence only after client acknowledgment. The
 turn-local `result_ref` records payload and provenance; it expires with the turn.
-The turn can retain up to 256 result references. Pending and acknowledged results
-share that count and a 32 MiB registry budget.
+The turn can retain up to 512 result references. Pending and acknowledged results
+share that count and a 32 MiB registry budget. A stored reply can carry 512 evidence
+references with up to 8 MiB of excerpts in total. Each excerpt can hold up to
+8 KiB and each derived reference can link to up to 256 upstream references.
 Persisted `ChatEvidenceRef` snapshots remain inspectable even when Memory is off
 or a reply fails. A read receipt proves delivery, not truth. Native file calls and
 `run_python` produce Chat activity. Python results can also be cited, and Python
@@ -394,6 +396,12 @@ renderer subscribes before its first query. **Save again** and **Discard** act
 on this reply alone. A reset retires its work even when the preview counts are
 zero. A stale retry returns `pending_save_reset`.
 
+Chat and delegated research allow up to 256 observed model rounds, including
+reported compaction requests. When work is still in progress at that ceiling,
+the host stops the worker and settles the interrupted reply. This bounds loops
+that keep returning successful tool results. Scheduled Chat uses its frozen
+request budget.
+
 ### Deep research time budget
 
 Selecting the bundled `deep-research` Skill makes a research session reply the user
@@ -440,8 +448,10 @@ answer's first line (`notify_deep_research` in `briefings/desktop.rs`).
 ### Research hand-offs
 
 A successful Bot reply commits all its acknowledged `research_open` requests in
-one transaction with the assistant message. Each Bot reply can open at most 4 distinct
-research sessions. A fifth request returns `research_handoff_limit`. Identical retries
+one transaction with the assistant message. Each Bot reply can open up to 12 distinct
+research sessions. Further distinct requests return `research_handoff_limit`. The
+opening turns share the background model pool with schedules. Only Bot can open
+these sessions, so one reply's batch cannot create descendants. Identical retries
 share their original reservation. The host stores each child’s hand-off ID,
 Chat ID and title in reservation order, independent of ACK order. Each delivery
 has its own ACK token, so discarding one retry cannot revoke another's ACK. The

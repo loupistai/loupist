@@ -92,7 +92,9 @@ fn attention_contract_handoff_query_accepts_both_wire_prefixes_and_preserves_own
 }
 
 #[test]
-fn different_schedules_share_four_worker_slots_without_overlapping_the_same_task() {
+fn different_schedules_share_background_slots_without_overlapping_the_same_task() {
+    use crate::runs::coordinator::MAX_BACKGROUND_MODEL_WORKERS;
+
     let directory = tempfile::tempdir().unwrap();
     let workspace = tempfile::tempdir().unwrap();
     let state = AppState::for_test(directory.path().join("app"));
@@ -100,7 +102,7 @@ fn different_schedules_share_four_worker_slots_without_overlapping_the_same_task
         state.store.as_ref(),
         &profile("loupist-a", workspace.path(), 1),
     );
-    let tasks = (0..5)
+    let tasks = (0..=MAX_BACKGROUND_MODEL_WORKERS)
         .map(|_| {
             let mut definition = draft(TaskStatus::Active);
             definition.target = TaskTarget::Dedicated;
@@ -114,37 +116,37 @@ fn different_schedules_share_four_worker_slots_without_overlapping_the_same_task
         state
             .store
             .scheduled_task_claim_with("loupist-a", &task.id, 2, true, |claim| {
-                state
-                    .run_coordinator
-                    .register(
-                        RunSpec {
-                            run_id: claim.run.run_id.clone(),
-                            loupist_id: "loupist-a".into(),
-                            kind: RunKind::Chat,
-                            target: RunTarget::ChatThread(claim.run.thread_id.clone().unwrap()),
-                        },
-                        || Ok(()),
-                    )
-                    .map_err(|_| crate::store::StoreError::Conflict("worker capacity"))
+                crate::commands::chat_runtime::ChatAdmission::new_background(
+                    &state,
+                    &claim.run.run_id,
+                    "loupist-a",
+                    claim.run.thread_id.as_deref().unwrap(),
+                )
+                .map_err(|_| crate::store::StoreError::Conflict("worker capacity"))
             })
     };
     let mut running = tasks
         .iter()
-        .take(4)
+        .take(MAX_BACKGROUND_MODEL_WORKERS)
         .map(|task| claim(task).unwrap().unwrap())
         .collect::<Vec<_>>();
-    assert_eq!(state.run_coordinator.active_count(), 4);
+    assert_eq!(
+        state.run_coordinator.active_count(),
+        MAX_BACKGROUND_MODEL_WORKERS
+    );
     assert!(claim(&tasks[0]).unwrap().is_none());
-    assert!(claim(&tasks[4]).is_err());
+    assert!(claim(&tasks[MAX_BACKGROUND_MODEL_WORKERS]).is_err());
     assert!(state
         .store
-        .scheduled_task_get("loupist-a", &tasks[4].id)
+        .scheduled_task_get("loupist-a", &tasks[MAX_BACKGROUND_MODEL_WORKERS].id)
         .unwrap()
         .unwrap()
         .session_thread_id
         .is_none());
     drop(running.pop());
-    assert!(claim(&tasks[4]).unwrap().is_some());
+    assert!(claim(&tasks[MAX_BACKGROUND_MODEL_WORKERS])
+        .unwrap()
+        .is_some());
 }
 
 #[tokio::test]
@@ -852,7 +854,8 @@ async fn run_now_confirmation_admits_a_held_learning_program_with_its_frozen_bud
     let mut used = crate::store::model_usage::fixture_row(super::super::now_ms());
     used.loupist_id = Some(owner.clone());
     used.data.surface = crate::runs::log::UsageSurface::Learning;
-    used.data.measures.requests = Some(132);
+    used.data.measures.requests =
+        Some(crate::scheduled_tasks::types::DEFAULT_LEARNING_DAILY_REQUESTS.into());
     state
         .store
         .put_model_usage("spent-learning-allowance", &used)

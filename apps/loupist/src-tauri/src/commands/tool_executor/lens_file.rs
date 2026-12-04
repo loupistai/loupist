@@ -20,9 +20,9 @@ use crate::{app::CommandErrorCode, broker::BrokerRefusalReason};
 pub(super) const USER_EDITED: &str = "user_edited: the user edited this Lens section themselves, so an unattended run leaves it as they wrote it, and nothing in this call was filed. File what you found under another section key or leave it in the run's result, and say that this section was kept as the user wrote it.";
 
 /// Pages one turn may file across its `lens_file` calls.
-const MAX_TURN_PAGES: usize = 8;
+pub(super) const MAX_TURN_PAGES: usize = 32;
 /// Ops one turn may file across its `lens_file` calls.
-const MAX_TURN_OPS: usize = 40;
+pub(super) const MAX_TURN_OPS: usize = 160;
 // The reply's receipt must hold every change the turn's budgets admit: its
 // Sources, a `note_save`'s Journal pair or working note, principles and pages.
 const _: () = assert!(

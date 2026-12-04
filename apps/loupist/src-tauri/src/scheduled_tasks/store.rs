@@ -131,7 +131,7 @@ impl LaunchAllowance<'_> {
                 !has_completed_learning_run(transaction, &task.id)?,
             )
         } else {
-            LearningBudget { soft: 32, hard: 42 }
+            LearningBudget { soft: 64, hard: 80 }
         };
         let wanted = levels.hard + crate::runs::budget::GRACE_ROUNDS;
         if self.confirmed {
@@ -3103,8 +3103,11 @@ fn require_watch_capacity(
             params![loupist_id, id],
             |row| row.get(0),
         )?;
-        if count >= 20 {
-            return Err(invalid("up to 20 watches can be active in this Loupist"));
+        const MAX_ACTIVE_WATCHES: i64 = 60;
+        if count >= MAX_ACTIVE_WATCHES {
+            return Err(invalid(&format!(
+                "up to {MAX_ACTIVE_WATCHES} watches can be active in this Loupist"
+            )));
         }
     }
     Ok(())

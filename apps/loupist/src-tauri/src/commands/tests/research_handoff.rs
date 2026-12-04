@@ -162,11 +162,12 @@ async fn acknowledged_keys(bot: &AppToolExecutor) -> Vec<String> {
 }
 
 #[tokio::test]
-async fn a_bot_reply_reserves_at_most_four_distinct_research_sessions() {
+async fn a_bot_reply_reserves_a_bounded_batch_of_distinct_research_sessions() {
     let temporary = tempfile::tempdir().unwrap();
     let bot = executor(&temporary, Some(ChatSurface::Bot));
     let mut args = arguments();
-    for index in 1..=4 {
+    let limit = crate::commands::tool_executor::MAX_RESEARCH_HANDOFFS_PER_REPLY;
+    for index in 1..=limit {
         args["requestKey"] = json!(format!("child-{index}"));
         args["question"] = json!(format!("Which suppliers serve market {index}?"));
         bot.execute(&policy(), ToolMethod::ResearchOpen, args.clone())
@@ -176,23 +177,28 @@ async fn a_bot_reply_reserves_at_most_four_distinct_research_sessions() {
     bot.execute(&policy(), ToolMethod::ResearchOpen, args.clone())
         .await
         .unwrap();
-    args["requestKey"] = json!("child-5");
-    args["question"] = json!("Which suppliers serve market 5?");
+    args["requestKey"] = json!(format!("child-{}", limit + 1));
+    args["question"] = json!("Which suppliers serve the overflow market?");
     let error = bot
         .execute(&policy(), ToolMethod::ResearchOpen, args)
         .await
         .unwrap_err();
     assert!(matches!(
         error,
-        crate::broker::BrokerError::ResearchHandoffLimit { limit: 4 }
+        crate::broker::BrokerError::ResearchHandoffLimit { limit: actual } if actual == limit
     ));
     let body = crate::broker::error_body(&error);
     assert_eq!(body["code"], "research_handoff_limit");
     assert_eq!(body["retryable"], false);
-    assert!(body["message"].as_str().unwrap().contains("at most 4"));
+    assert!(body["message"]
+        .as_str()
+        .unwrap()
+        .contains(&format!("at most {limit}")));
     assert_eq!(
         acknowledged_keys(&bot).await,
-        ["child-1", "child-2", "child-3", "child-4"]
+        (1..=limit)
+            .map(|index| format!("child-{index}"))
+            .collect::<Vec<_>>()
     );
 }
 
@@ -463,6 +469,32 @@ mod turns {
             .rev()
             .find_map(|(_, event)| event.message)
             .expect("the reply's save published its receipt")
+    }
+
+    #[tokio::test]
+    async fn repeated_healthy_tool_rounds_stop_and_release_the_bot() {
+        let fixture = fixture();
+        // The fake model keeps proposing the same successful calculation.
+        // It only ends independently at twice the host ceiling.
+        fixture.options(json!({"repeat_rounds": 512}));
+        fixture.bot_turn("bot-repeat").await;
+        let calls = fixture.calls();
+        assert_eq!(calls.len(), 1);
+        let rounds = calls[0]["rounds_before_abort"].as_u64().unwrap();
+        assert!(
+            (256..=257).contains(&rounds),
+            "fixture completed {rounds} rounds"
+        );
+        let home = ensure_home_thread(&fixture.state, &fixture.loupist_id).unwrap();
+        assert!(home.messages.iter().all(|message| !message
+            .content
+            .contains("Fixture exhausted its repeated rounds.")));
+        assert!(handoff::list(&fixture.state, &fixture.loupist_id)
+            .unwrap()
+            .is_empty());
+        fixture.options(json!({}));
+        fixture.bot_turn("bot-after-repeat").await;
+        assert_eq!(fixture.settled_handoffs().await.len(), 1);
     }
 
     #[tokio::test]

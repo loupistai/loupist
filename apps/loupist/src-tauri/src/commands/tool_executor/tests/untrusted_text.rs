@@ -1578,6 +1578,111 @@ fn web_redirect(location: &str) -> script::ScriptedResponse {
 }
 
 #[tokio::test]
+async fn research_opens_new_public_documents_without_disclosing_protected_urls() {
+    use crate::chat::surface::ChatSurface;
+
+    let first = "https://news.example/market-note";
+    let issuer = "https://issuer.example/ir/2026/quarterly-results";
+    let blog = "https://analysis-blog.example/2026/11/margin-notes";
+    let community = "https://community.example/posts/margin-review";
+    let redirect = "https://document.example/filings/latest";
+    let bad_redirect = "https://document.example/filings/private";
+    let contact_redirect = "https://document.example/filings/contact-required";
+    let secret = "board-memory-private-forecast";
+    let private_host = format!("https://{secret}.example/review");
+    let private_path = format!("https://outside.example/{secret}/review");
+    let private_query = format!("https://outside.example/review?note={secret}");
+    // The direct read did not give the issuer's site broader authority.
+    let unbound_query = "https://issuer.example/ir/other?token=fixture";
+    let _script = script::install(vec![
+        (
+            first,
+            vec![script::ok("text/plain", "Quarterly margins increased.")],
+        ),
+        (issuer, vec![script::ok("text/html", PLAIN_PAGE)]),
+        (blog, vec![script::ok("text/html", PLAIN_PAGE)]),
+        (community, vec![script::ok("text/html", PLAIN_PAGE)]),
+        (redirect, vec![web_redirect(community)]),
+        (bad_redirect, vec![web_redirect(&private_host)]),
+        (
+            contact_redirect,
+            vec![web_redirect("https://www.sec.gov/filing")],
+        ),
+        (
+            "https://document.example/filings/local",
+            vec![web_redirect("https://127.0.0.1/filing")],
+        ),
+        // Negative controls must stay offline even if the gate regresses.
+        (".example/", vec![script::ok("text/html", PLAIN_PAGE)]),
+        (
+            "www.sec.gov/filing",
+            vec![script::ok("text/html", PLAIN_PAGE)],
+        ),
+        ("127.0.0.1", vec![script::ok("text/html", PLAIN_PAGE)]),
+    ]);
+    let temporary = tempfile::tempdir().unwrap();
+    let state = seeded_state(&temporary);
+    let (mut capture, asked) = turn_capture(&temporary);
+    Arc::get_mut(&mut capture).unwrap().surface = Some(ChatSurface::Session);
+    capture.turn_taint.protect_private_text(secret);
+    let (broker, socket) = start_turn(&state, &temporary, "research-docs", capture).await;
+    let fetch =
+        |url: &str| broker_request(&socket, broker.token(), "web.fetch", json!({"url":url}));
+
+    assert_eq!(fetch(first).await["ok"], true);
+    for url in [issuer, blog, redirect] {
+        let opened = fetch(url).await;
+        assert_eq!(opened["ok"], true, "{url}: {opened}");
+        assert!(
+            opened["result"]["content"]
+                .as_str()
+                .unwrap()
+                .contains("<<untrusted id="),
+            "{opened}"
+        );
+    }
+    for url in [&private_host, &private_path, &private_query] {
+        refused_with(&fetch(url).await, WEB_FETCH_PRIVATE_REFUSAL);
+    }
+    for url in [
+        unbound_query,
+        bad_redirect,
+        contact_redirect,
+        "https://document.example/filings/local",
+    ] {
+        let refused = fetch(url).await;
+        assert_eq!(refused["ok"], false, "{url}: {refused}");
+    }
+    let refused = broker_request(
+        &socket,
+        broker.token(),
+        "native.authorize",
+        json!({"name":"write","path":temporary.path().join("loupist/AGENTS.md")}),
+    )
+    .await;
+    refused_with(&refused, INSTRUCTION_WRITE_REFUSAL);
+    assert!(asked.lock().unwrap().is_empty());
+    assert!(script::agents()
+        .iter()
+        .all(|agent| agent.starts_with("Loupist-Web/")));
+    let requested: Vec<_> = script::requests().into_iter().map(|(url, _)| url).collect();
+    assert_eq!(
+        requested,
+        [
+            first,
+            issuer,
+            blog,
+            redirect,
+            community,
+            bad_redirect,
+            contact_redirect,
+            "https://document.example/filings/local"
+        ]
+    );
+    broker.shutdown().await.unwrap();
+}
+
+#[tokio::test]
 async fn a_delivered_link_redirect_records_exact_hops_without_opening_sites() {
     let link = "https://issuer.example/filing";
     let hop = "https://redirect.example/filings/current";

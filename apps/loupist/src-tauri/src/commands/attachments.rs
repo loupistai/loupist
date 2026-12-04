@@ -630,12 +630,19 @@ pub(crate) fn bootstrap_pi_chat_session_from_sqlite(
             attachments_root,
             thread_id,
             history,
+            defer_bot_replies: false,
             current_image_bytes,
             current_image_count,
             historical_images,
         },
         &mut ColdChatMaterial::default(),
     )
+}
+
+pub(super) fn defer_bot_history_reply(message: &ChatMessage) -> bool {
+    message.has_untrusted_text()
+        && !message.has_trigger_card()
+        && super::chat_runtime::interrupted_reply_placeholder(message).is_none()
 }
 
 fn bootstrap_pi_chat_session(
@@ -648,6 +655,7 @@ fn bootstrap_pi_chat_session(
         attachments_root,
         thread_id,
         history,
+        defer_bot_replies,
         current_image_bytes,
         current_image_count,
         historical_images,
@@ -662,10 +670,23 @@ fn bootstrap_pi_chat_session(
             ChatRole::Assistant => "assistant",
             ChatRole::System | ChatRole::Tool => continue,
         };
-        let content = part
-            .text()
-            .map_or_else(|| transcript_content_for_model(message), Into::into);
-        let untrusted = message.has_untrusted_text()
+        let deferred = defer_bot_replies && defer_bot_history_reply(message);
+        let (content, attachments) = if deferred {
+            // This record keeps its history id. Reading the original through
+            // chat_history delivers the text and raises the turn's trust tier.
+            (
+                "Earlier Bot reply used external content. Use chat_history with this message_id if the current request needs that reply.".into(),
+                &[][..],
+            )
+        } else {
+            (
+                part.text()
+                    .map_or_else(|| transcript_content_for_model(message), Into::into),
+                message.attachments.as_slice(),
+            )
+        };
+        let untrusted = !deferred
+            && message.has_untrusted_text()
             && !content.is_empty()
             && super::chat_runtime::interrupted_reply_placeholder(message).is_none();
         let content = if untrusted && !message.has_trigger_card() {
@@ -679,8 +700,7 @@ fn bootstrap_pi_chat_session(
         } else {
             content
         };
-        let attachment_manifest = message
-            .attachments
+        let attachment_manifest = attachments
             .iter()
             .map(|attachment| {
                 let relative_path = format!("{thread_id}/{}/{}", message.id, attachment.id);
@@ -707,11 +727,13 @@ fn bootstrap_pi_chat_session(
             "content": content,
             "attachments": attachment_manifest,
         });
-        if let Some(note) = handoff_note_for_model(message) {
-            record["handoff_note"] = note;
-        }
-        if let Some(work) = assistant_work_note(message).filter(|_| !part.is_prefix()) {
-            record["work"] = work;
+        if !deferred {
+            if let Some(note) = handoff_note_for_model(message) {
+                record["handoff_note"] = note;
+            }
+            if let Some(work) = assistant_work_note(message).filter(|_| !part.is_prefix()) {
+                record["work"] = work;
+            }
         }
         let metadata = serde_json::to_string(&record)
             .map_err(|_| CommandError::internal("chat transcript metadata is not serializable"))?;
@@ -719,7 +741,7 @@ fn bootstrap_pi_chat_session(
             break;
         }
         metadata_bytes += metadata.len();
-        selected.push((part, record, metadata, untrusted));
+        selected.push((part, attachments, record, metadata, untrusted));
     }
     let total_messages = history
         .iter()
@@ -737,13 +759,13 @@ fn bootstrap_pi_chat_session(
     let mut historical_image_bytes = 0_usize;
     let historical_image_limit =
         MAX_COLD_HISTORICAL_IMAGES.min(MAX_CHAT_ATTACHMENTS.saturating_sub(current_image_count));
-    for (part, mut record, metadata, untrusted) in selected {
+    for (part, attachments, mut record, metadata, untrusted) in selected {
         let message = part.message;
         let images_before = historical_images.len();
         let image_bytes_before = historical_image_bytes;
         let text_restore_bytes_before = text_restore_bytes;
-        let mut attachment_manifest = Vec::with_capacity(message.attachments.len());
-        for attachment in &message.attachments {
+        let mut attachment_manifest = Vec::with_capacity(attachments.len());
+        for attachment in attachments {
             let relative_path = format!("{thread_id}/{}/{}", message.id, attachment.id);
             let is_text = attachment_is_textual(&attachment.media_type);
             let is_image = attachment.media_type.starts_with("image/");
@@ -923,6 +945,7 @@ pub(crate) struct ColdChatBootstrap<'a> {
     pub(crate) attachments_root: &'a Path,
     pub(crate) thread_id: &'a str,
     pub(crate) history: &'a [ChatMessage],
+    pub(crate) defer_bot_replies: bool,
     pub(crate) current_image_bytes: usize,
     pub(crate) current_image_count: usize,
     pub(crate) historical_images: &'a mut Vec<PiImageContent>,

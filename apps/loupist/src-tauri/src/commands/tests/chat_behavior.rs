@@ -1499,6 +1499,7 @@ fn cold_bootstrap_restores_history_saved_work_and_attachments() {
             TURN_ENVELOPE,
             false,
             Some(ColdChatBootstrap {
+                defer_bot_replies: false,
                 attachments_root: root,
                 thread_id: "chat-a",
                 history: &history,
@@ -1586,6 +1587,7 @@ fn native_chat_prompt_expands_current_skills_and_preserves_memory_authority() {
                 TURN_ENVELOPE,
                 false,
                 cold.then_some(ColdChatBootstrap {
+                    defer_bot_replies: false,
                     attachments_root: temporary.path(),
                     thread_id: "chat-native-prompt",
                     history: &history,

@@ -1638,6 +1638,7 @@ fn unhandled_python_unavailable_shows_only_user_frames() {
             response: Response::unavailable("no_data"),
         }],
         final_round: true,
+        max_calls: Some(super::ledger::MAX_CALLS),
         bar_dates: Default::default(),
         check_stale_days: None,
     };
@@ -1693,6 +1694,7 @@ fn python_ledger_batches_missing_calls_and_only_the_final_round_copies_back() {
         inputs: Default::default(),
         entries: Vec::new(),
         final_round: false,
+        max_calls: Some(super::ledger::MAX_CALLS),
         bar_dates: Default::default(),
         check_stale_days: None,
     };
@@ -1701,7 +1703,7 @@ import loupist, random
 with open('/workspace/outputs/test.txt', 'w') as f:
     f.write('round')
 try:
-    print(loupist.gather([('read_a', {'name': 'first'}), ('read_b', {})]))
+    print(loupist.gather([('read_a', {'number': i}) for i in range(64)] + [('read_b', {})]))
 except loupist.Refused as error:
     print(str(error))
 print(round(random.random(), 6))
@@ -1724,7 +1726,7 @@ print(round(random.random(), 6))
     };
     let first = run(&ledger, writeback());
     let missing: Vec<ReadCall> = serde_json::from_value(first["_python_pending"].clone()).unwrap();
-    assert_eq!(missing.len(), 2, "{first}");
+    assert_eq!(missing.len(), 65, "{first}");
     assert!(!workspace(&fixture).join("outputs/test.txt").exists());
     for call in missing {
         let response = if call.tool == "read_a" {
