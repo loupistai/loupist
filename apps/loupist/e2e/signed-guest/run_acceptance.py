@@ -32,6 +32,8 @@ from signed_qa import (
     TAG,
     clean_json,
     cmd,
+    desktop_identity,
+    digest,
     ensure,
     guest_root,
     launch,
@@ -39,9 +41,13 @@ from signed_qa import (
     pids,
     snapshot,
     verify_assets,
+    wait_active,
 )
 
 TITLE = "Signed QA Source"
+PUBLIC_FEED = (
+    "https://github.com/loupistai/loupist/releases/latest/download/latest.json"
+)
 
 
 def terminate_on_signal(_number, _frame):
@@ -330,7 +336,71 @@ class SignedRun:
         self.local_receipt("signed-dmg-migration", verified)
         self.launch()
         self.await_visible("New research")
-        after = self.state("after-dmg-migration")
+        return self.upgraded_state(before, "after-dmg-migration")
+
+    def update_from_public_feed(self, before):
+        verified = verify_assets(
+            self.source, self.assets, TAG, SOURCE, self.candidate_set, attest=True
+        )
+        verified["app"] = mounted(self.source, self.assets, self.root, TAG)
+        self.local_receipt("expected-public-candidate", verified)
+        public_feed = self.evidence / "public-latest.json"
+        cmd(
+            "/usr/bin/curl",
+            "--fail",
+            "--silent",
+            "--show-error",
+            "--location",
+            "--max-time",
+            "60",
+            "--proto",
+            "=https",
+            "--proto-redir",
+            "=https",
+            PUBLIC_FEED,
+            "-o",
+            public_feed,
+        )
+        feed_digest = digest(public_feed)
+        ensure(
+            feed_digest == digest(self.assets / "latest.json"),
+            "The canonical public update feed differs from the sealed candidate.",
+        )
+
+        self.press("Settings", role="AXButton")
+        self.press("Updates")
+        self.press("Check for updates", role="AXButton")
+        self.await_visible(f"Loupist {TAG[1:]} is available", seconds=75)
+        self.observe("public-update-offer")
+        self.press("Install and restart", role="AXButton")
+        transition = f"{PREDECESSOR[1:]} → {TAG[1:]}"
+        self.await_visible(transition, seconds=15)
+        self.observe("native-update-sheet")
+        old_pid = self.pid
+        self.ax("confirm-update", "*", transition)
+        self.local_receipt(
+            "public-update-confirmed",
+            {
+                "from": PREDECESSOR,
+                "to": TAG,
+                "feed": PUBLIC_FEED,
+                "feed_sha256": feed_digest,
+                "predecessor_pid": old_pid,
+            },
+        )
+        self.pid = wait_active(self.app, old_pid=old_pid, timeout=360)
+        app = desktop_identity(self.app, TAG[1:], verified["app"]["cdhash"])
+        ensure(
+            app == verified["app"],
+            "The restarted app differs from the public signed candidate.",
+        )
+        self.local_receipt("public-update-installed", {"pid": self.pid, "app": app})
+        self.await_visible("New research")
+        self.observe("after-native-update")
+        return self.upgraded_state(before, "after-native-update")
+
+    def upgraded_state(self, before, filename):
+        after = self.state(filename)
         self.preserve(before, after, {"catalog": [15, 17], "library": [15, 17]})
         for key in ("catalog", "library"):
             ensure(
@@ -342,7 +412,9 @@ class SignedRun:
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--mode", choices=("clean", "migration"), required=True)
+    parser.add_argument(
+        "--mode", choices=("clean", "migration", "public-update"), required=True
+    )
     parser.add_argument("--root", type=Path, required=True)
     parser.add_argument("--source", type=Path, required=True)
     parser.add_argument("--assets", type=Path, required=True)
@@ -374,6 +446,8 @@ def main():
             runner.preserve(before, before, {"catalog": expected, "library": expected})
             if args.mode == "migration":
                 before = runner.migrate_from_signed_dmg(before)
+            if args.mode == "public-update":
+                before = runner.update_from_public_feed(before)
             runner.quit()
             runner.launch()
             # Wait for the actual desktop renderer before checking persisted receipts.
@@ -428,7 +502,7 @@ def main():
                 "source_discovery_matched": discovery,
                 "restart_verified": True,
                 "signed_dmg_migration": args.mode == "migration",
-                "native_predecessor_update": False,
+                "native_predecessor_update": args.mode == "public-update",
             },
         )
         ensure(

@@ -1,0 +1,84 @@
+name: Loupist signed public-feed update
+
+on:
+  push:
+    branches: [codex/v0112-public-update-qa]
+    paths:
+      - '.github/workflows/signed-guest-public-update.yml'
+      - 'apps/loupist/e2e/signed-guest/**'
+
+permissions:
+  contents: read
+  attestations: read
+
+env:
+  CANDIDATE_SHA: 5b4b416b66edeba41182484a5ef67a06ef88186c
+  CANDIDATE_SET: c668b498a6789c895489115bb303a9e72d95d1205fe15fff77eb6268062cc464
+  RELEASE_ID: "468909162"
+  FEED_SHA: f6d2f27b516087513f4b7605a733dbebda74cb3a243b58f5c3777c6ea3283df5
+  FEED_URL: https://github.com/loupistai/loupist/releases/latest/download/latest.json
+  PYTHONDONTWRITEBYTECODE: "1"
+
+jobs:
+  pin-public-feed:
+    name: Verify v0.1.12 is public Latest
+    if: github.repository == 'loupistai/loupist'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Check the published release and canonical HTTPS feed
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh api "repos/$GITHUB_REPOSITORY/releases/latest" |
+            jq -e --argjson id "$RELEASE_ID" \
+              '.id == $id and .tag_name == "v0.1.12" and .draft == false and .published_at != null'
+          curl --fail --silent --show-error --location --max-time 60 \
+            --proto '=https' --proto-redir '=https' "$FEED_URL" -o "$RUNNER_TEMP/public-latest.json"
+          printf '%s  %s\n' "$FEED_SHA" "$RUNNER_TEMP/public-latest.json" | sha256sum --check
+
+  native-update:
+    name: Native public update v0.1.11 to v0.1.12
+    needs: pin-public-feed
+    runs-on: macos-15
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          path: driver
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ env.CANDIDATE_SHA }}
+          persist-credentials: false
+          path: release-source
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
+        with:
+          python-version: "3.12"
+      - name: Install the signed predecessor and use its normal updater
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          test "$RUNNER_ENVIRONMENT:$RUNNER_OS:$RUNNER_ARCH" = github-hosted:macOS:ARM64
+          test "$(stat -f %u /dev/console)" = "$(id -u)"
+          qa_root="$(mktemp -d "$RUNNER_TEMP/loupist-signed-qa-XXXXXX")"
+          echo "QA_ROOT=$qa_root" >> "$GITHUB_ENV"
+          gh release download v0.1.11 --repo "$GITHUB_REPOSITORY" --pattern '*' --dir "$qa_root/predecessor"
+          gh release download v0.1.12 --repo "$GITHUB_REPOSITORY" --pattern '*' --dir "$qa_root/candidate"
+          python3 driver/apps/loupist/e2e/signed-guest/run_acceptance.py \
+            --mode public-update --root "$qa_root" --source release-source \
+            --assets "$qa_root/candidate" --candidate-set "$CANDIDATE_SET" \
+            --predecessor-assets "$qa_root/predecessor"
+      - name: Retain native update and synthetic persistence receipts
+        if: always() && env.QA_ROOT != ''
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: signed-native-public-update
+          path: |
+            ${{ env.QA_ROOT }}/evidence/
+          if-no-files-found: ignore
+          retention-days: 30
