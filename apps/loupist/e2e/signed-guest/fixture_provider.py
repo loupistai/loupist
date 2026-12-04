@@ -31,6 +31,28 @@ def content(message):
     return json.dumps(value)
 
 
+def parse_json(value):
+    try:
+        return json.loads(value)
+    except json.JSONDecodeError:
+        return None
+
+
+def completed_tool_output(result, name):
+    body = parse_json(result)
+    if (
+        not isinstance(body, dict)
+        or body.get("status") != "completed"
+        or body.get("exit_code") != 0
+        or not any(
+            read.get("tool") == name and read.get("status") == "ok"
+            for read in body.get("reads", [])
+        )
+    ):
+        return None
+    return parse_json(body.get("stdout", ""))
+
+
 def response(messages, tools, locator):
     targets = (FIRST_REQUEST, READ_REQUEST, DISCOVERY_REQUEST)
     user_turns = [
@@ -72,24 +94,34 @@ def response(messages, tools, locator):
     )
     if tool_result is not None:
         if discovery:
-            matched = locator is not None and all(
-                value in tool_result for value in locator
+            hits = completed_tool_output(tool_result, "world_search")
+            matched = (
+                locator is not None
+                and isinstance(hits, list)
+                and any(hit.get("recordId") == locator[0] for hit in hits)
             )
             decision = "matched" if matched else "unmatched"
             return (
                 f"discovery-{decision}",
                 {"content": f"{DISCOVERY_RESULT} {decision}."},
                 "stop",
-                tool_result,
+                {"hits": hits} if matched else tool_result,
             )
-        marker = MARKER.search(tool_result)
-        if marker:
-            return (
-                "retained-read",
-                {"content": "Retained Source marker: " + marker.group(0)},
-                "stop",
-                None,
-            )
+        read = completed_tool_output(tool_result, "world_read")
+        if isinstance(read, dict) and locator is not None:
+            marker = MARKER.search(read.get("text", ""))
+            if (
+                marker
+                and read.get("status") == "delivered_for_this_turn"
+                and (read.get("recordId"), read.get("spanId")) == locator
+                and read.get("readRef")
+            ):
+                return (
+                    "retained-read",
+                    {"content": "Retained Source marker: " + marker.group(0)},
+                    "stop",
+                    {key: read[key] for key in ("recordId", "spanId", "readRef")},
+                )
         return (
             "read-missing",
             {
@@ -110,9 +142,11 @@ def response(messages, tools, locator):
         return stage, {"content": text}, "stop", "Source identity or run_python missing"
     record_id, span_id = locator
     exact_read = (
-        "from loupist import call\n"
+        "import json\nfrom loupist import call\n"
         f"read = call('world_read', scope='source', recordId={record_id!r}, spanId={span_id!r})\n"
-        "print(read['text'])"
+        "output = {key: read.get(key) for key in ('status', 'recordId', 'readRef', 'text')}\n"
+        "output['spanId'] = read.get('source', {}).get('spanId')\n"
+        "print(json.dumps(output))"
     )
     return (
         "discovery-request" if discovery else "tool-request",
@@ -179,7 +213,9 @@ def handler(evidence, source_locator=lambda: None):
             )
             with lock, evidence.open("a", encoding="utf-8") as log:
                 diagnostic = {"stage": stage, "model": MODEL}
-                if detail is not None:
+                if isinstance(detail, dict):
+                    diagnostic["tool_delivery"] = detail
+                elif detail is not None:
                     redacted = MARKER.sub("<synthetic marker>", detail)
                     diagnostic["tool_result_excerpt"] = re.sub(
                         r"/(?:private/)?(?:var|Users)/[^\s]+", "<guest path>", redacted

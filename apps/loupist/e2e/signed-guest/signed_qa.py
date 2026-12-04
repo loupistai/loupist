@@ -269,12 +269,45 @@ def launch(app):
     return wait_active(app)
 
 
-def database(path, root, workspace, markers):
+def exact_source_reads(chats, marker, locator):
+    evidence = []
+    for session_id, messages in chats.items():
+        for message in messages:
+            if marker not in message["content"] or message["observedExactCount"] < 1:
+                continue
+            for ref in message["memoryRefs"]:
+                if (
+                    ref["access"] == "exact_read"
+                    and ref["kind"] == "source"
+                    and (ref["recordId"], ref.get("spanId")) == locator
+                    and ref["readRef"]
+                    and ref.get("receiptId") == ref["readRef"]
+                ):
+                    evidence.append(
+                        {
+                            "sessionId": session_id,
+                            "messageId": message["id"],
+                            **{
+                                key: ref[key]
+                                for key in (
+                                    "recordId",
+                                    "spanId",
+                                    "readRef",
+                                    "receiptId",
+                                )
+                            },
+                        }
+                    )
+    return evidence
+
+
+def database(path, root, workspace, first_answer, marker, locator):
     path = path.resolve(strict=True)
     ensure(
         path.parent == root or path.is_relative_to(workspace),
         "Database is outside the validated disposable app/workspace roots.",
     )
+    markers = (first_answer, marker)
     uri = path.as_uri() + "?mode=ro"
     with sqlite3.connect(uri, uri=True, timeout=10) as db:
         ensure(
@@ -304,15 +337,6 @@ def database(path, root, workspace, markers):
         source_ids = sorted(
             key for key, title in sources.items() if title == "Signed QA Source"
         )
-        read_sessions = [
-            row[0]
-            for row in db.execute(
-                "SELECT DISTINCT r.chat_session_id FROM knowledge_read_receipts r "
-                "JOIN knowledge_sources s ON r.record_id=s.record_id "
-                "WHERE s.title=? AND r.purpose='chat_turn' ORDER BY r.chat_session_id",
-                ("Signed QA Source",),
-            )
-        ]
         return {
             "schema": [
                 db.execute("PRAGMA user_version").fetchone()[0],
@@ -338,7 +362,7 @@ def database(path, root, workspace, markers):
                 for marker in markers
             },
             "source_ids": source_ids,
-            "source_read_sessions": read_sessions,
+            "exact_source_reads": exact_source_reads(chats, marker, locator),
             "settings_digest": hashlib.sha256(
                 json.dumps(settings_rows, sort_keys=True).encode()
             ).hexdigest(),
@@ -349,7 +373,7 @@ def database(path, root, workspace, markers):
         }
 
 
-def snapshot(home, workspace, markers):
+def snapshot(home, workspace, first_answer, marker, locator):
     profile = home / ".loupist"
     ensure(
         profile.is_dir() and not profile.is_symlink(),
@@ -371,6 +395,10 @@ def snapshot(home, workspace, markers):
         "deep_research_minutes": preferences.get("chat", {}).get(
             "deep_research_minutes"
         ),
-        "catalog": database(catalogs[0], profile, workspace, markers),
-        "library": database(libraries[0], profile, workspace, markers),
+        "catalog": database(
+            catalogs[0], profile, workspace, first_answer, marker, locator
+        ),
+        "library": database(
+            libraries[0], profile, workspace, first_answer, marker, locator
+        ),
     }

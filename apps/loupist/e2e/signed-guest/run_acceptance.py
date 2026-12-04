@@ -262,7 +262,11 @@ class SignedRun:
     def state(self, filename):
         profile = self.user_home / ".loupist"
         state = snapshot(
-            self.user_home, profile / "loupists", [FIRST_ANSWER, self.marker]
+            self.user_home,
+            profile / "loupists",
+            FIRST_ANSWER,
+            self.marker,
+            self.locator,
         )
         self.local_receipt(filename, state)
         library = state["library"]
@@ -277,10 +281,22 @@ class SignedRun:
             "The marker was not saved in exactly one completed assistant answer.",
         )
         ensure(
-            len(library["source_ids"]) == 1
-            and second[0] in library["source_read_sessions"]
-            and first[0] != second[0],
-            "The answer did not use a real retained read in a separate Research session.",
+            library["source_ids"] == [self.locator[0]] and first[0] != second[0],
+            "The saved marker was not recovered in a separate Research session.",
+        )
+        reads = library["exact_source_reads"]
+        deliveries = [
+            row["tool_delivery"]
+            for line in (self.evidence / "synthetic-provider.jsonl")
+            .read_text()
+            .splitlines()
+            if (row := json.loads(line))["stage"] == "retained-read"
+        ]
+        ensure(
+            len(reads) == len(deliveries) == 1
+            and reads[0]["sessionId"] == second[0]
+            and all(reads[0][key] == value for key, value in deliveries[0].items()),
+            "The completed marker reply lacks the host reference for its exact Source read.",
         )
         return state
 
@@ -296,7 +312,7 @@ class SignedRun:
                 "profiles",
                 "source_ids",
                 "saved_chat",
-                "source_read_sessions",
+                "exact_source_reads",
             ):
                 ensure(
                     before[key][field] == after[key][field],
@@ -417,7 +433,7 @@ def main():
         )
         ensure(
             discovery,
-            "Exact retained read and restart passed, but Source discovery did not return the saved span.",
+            "Exact retained read and restart passed, but Source discovery missed the saved record.",
         )
 
 
