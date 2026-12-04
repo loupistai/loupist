@@ -3,6 +3,7 @@
 
 import argparse
 from contextlib import contextmanager
+from http.server import ThreadingHTTPServer
 import json
 import os
 from pathlib import Path
@@ -11,8 +12,9 @@ import signal
 import subprocess
 import sys
 import time
+from threading import Thread
 
-from fixture_provider import FIRST_ANSWER, FIRST_REQUEST, MODEL, READ_REQUEST
+from fixture_provider import FIRST_ANSWER, FIRST_REQUEST, MODEL, READ_REQUEST, handler
 from signed_qa import (
     HERE,
     OLD_SOURCE,
@@ -38,29 +40,15 @@ def terminate_on_signal(_number, _frame):
 
 
 @contextmanager
-def fixture(root, evidence):
-    connection = root / "fixture-url"
-    server = subprocess.Popen(
-        [
-            sys.executable,
-            str(HERE / "fixture_provider.py"),
-            "--connection-file",
-            str(connection),
-            "--evidence",
-            str(evidence),
-        ]
-    )
-    try:
-        for _ in range(40):
-            if connection.is_file() and connection.stat().st_size > 0:
-                yield connection.read_text().strip()
-                return
-            ensure(server.poll() is None, "Local model fixture exited during startup.")
-            time.sleep(0.1)
-        raise RuntimeError("Local model fixture did not start.")
-    finally:
-        server.terminate()
-        server.wait(timeout=5)
+def fixture(evidence):
+    with ThreadingHTTPServer(("127.0.0.1", 0), handler(evidence)) as server:
+        worker = Thread(target=server.serve_forever, daemon=True)
+        worker.start()
+        try:
+            yield f"http://127.0.0.1:{server.server_port}/v1"
+        finally:
+            server.shutdown()
+            worker.join(timeout=5)
 
 
 class SignedRun:
@@ -298,7 +286,7 @@ def main():
     provider_log = runner.evidence / "synthetic-provider.jsonl"
     completed = False
     try:
-        with fixture(runner.root, provider_log) as endpoint:
+        with fixture(provider_log) as endpoint:
             if args.mode == "clean":
                 runner.install(runner.assets, TAG, SOURCE)
             else:

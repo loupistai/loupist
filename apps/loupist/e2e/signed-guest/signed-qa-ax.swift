@@ -68,8 +68,10 @@ guard let qaRoot = ProcessInfo.processInfo.environment["LOUPIST_SIGNED_QA_ROOT"]
     fail("The guarded QA driver must supply its disposable run root.")
 }
 let runRoot = URL(fileURLWithPath: qaRoot).resolvingSymlinksInPath()
-guard runRoot.lastPathComponent.hasPrefix("loupist-signed-qa-"),
-      path == runRoot.appendingPathComponent("install/Loupist.app/Contents/MacOS/loupist").path else {
+let acceptedPaths = ["install", "candidate-install"].map {
+    runRoot.appendingPathComponent($0 + "/Loupist.app/Contents/MacOS/loupist").path
+}
+guard runRoot.lastPathComponent.hasPrefix("loupist-signed-qa-"), acceptedPaths.contains(path) else {
     fail("The driver refused a target outside its controlled test installation.")
 }
 
