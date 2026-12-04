@@ -306,7 +306,7 @@ fn learning_program_validation_round_trip_and_active_limit() {
         .unwrap()
         .program
         .is_none());
-    for i in 2..=20 {
+    for i in 2..=DEFAULT_LEARNING_PROGRAM_CAP {
         create(
             &format!("learning-{i}"),
             learning.clone(),
@@ -498,7 +498,7 @@ fn learning_admission_is_serial_and_enforces_each_loupists_daily_budget() {
     let mut used = crate::store::model_usage::fixture_row(now);
     used.loupist_id = Some(first.loupist_id.clone());
     used.data.surface = crate::runs::log::UsageSurface::Learning;
-    used.data.measures.requests = Some(121);
+    used.data.measures.requests = Some(u64::from(DEFAULT_LEARNING_DAILY_REQUESTS - 1));
     store
         .put_model_usage("spent-learning-allowance", &used)
         .unwrap();

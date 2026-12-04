@@ -1,7 +1,8 @@
 use super::*;
 
 #[tokio::test]
-async fn harness_contract_run_results_keep_256_evidence_refs() {
+async fn harness_contract_run_results_keep_evidence_refs_up_to_the_limit() {
+    let limit = crate::domain::MAX_CHAT_EVIDENCE_REFS;
     let capture = ToolCapture::default();
     let request = json!({});
     let payload = json!({"value": 1});
@@ -22,7 +23,7 @@ async fn harness_contract_run_results_keep_256_evidence_refs() {
     }
     assert_eq!(capture.evidence_refs.lock().await.len(), 70);
 
-    for _ in 70..256 {
+    for _ in 70..limit {
         stage("pending").await.unwrap();
     }
     let assert_full = || async {
@@ -39,7 +40,7 @@ async fn harness_contract_run_results_keep_256_evidence_refs() {
     let committed_bytes = capture.run_results.lock().await.bytes;
     assert_full().await;
     assert_eq!(capture.run_results.lock().await.bytes, committed_bytes);
-    assert_eq!(capture.evidence_refs.lock().await.len(), 256);
+    assert_eq!(capture.evidence_refs.lock().await.len(), limit);
 }
 
 #[tokio::test]

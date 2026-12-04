@@ -1637,7 +1637,17 @@ mod tests {
         assert!(turn_on_allowed(&load, &weekly(vec![1]), &check, now).is_ok());
         assert!(turn_on_allowed(&load, &weekly(vec![0]), &check, now).is_err());
         check.active_hours = Some(hours);
-        assert!(turn_on_allowed(&load, &interval, &check, now).is_err());
+        assert!(turn_on_allowed(&load, &interval, &check, now).is_ok());
+        let overlapping = LoupistTriggerLoad {
+            projected_daily_reads: projected_daily_reads(
+                &weekly(vec![1]),
+                None,
+                MAX_TRIGGER_READS_PER_DAY - 10,
+                now,
+            ),
+            ..load
+        };
+        assert!(turn_on_allowed(&overlapping, &interval, &check, now).is_err());
     }
 
     #[test]
