@@ -174,8 +174,18 @@ class SignedRun:
         self.await_visible(answer, seconds=120)
 
     def open_world(self):
-        self.press("World", role="AXButton")
-        self.await_visible("Add source")
+        # Queued work can replace the World sidebar button's accessible name.
+        labels = ("World", "Choose another AI model", "World · waiting for a model")
+        deadline = time.monotonic() + 25
+        while time.monotonic() < deadline:
+            for label in labels:
+                result = self.ax("press", "AXButton", label, check=False)
+                if result.returncode == 0:
+                    self.await_visible("Add source")
+                    return
+                ensure(result.returncode == 1, result.stderr.strip())
+            time.sleep(0.4)
+        raise RuntimeError("The signed GUI did not expose an enabled World sidebar button.")
 
     def prepare_world_queue(self):
         # A saved, disconnected World model lets the signed app enqueue its
