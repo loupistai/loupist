@@ -4,10 +4,12 @@
 import argparse
 from contextlib import closing, contextmanager
 from http.server import ThreadingHTTPServer
+import hashlib
 import json
 import os
 from pathlib import Path
 import secrets
+import shutil
 import signal
 import sqlite3
 import subprocess
@@ -32,6 +34,7 @@ from signed_qa import (
     TAG,
     clean_json,
     cmd,
+    digest,
     ensure,
     guest_root,
     launch,
@@ -61,6 +64,41 @@ def fixture(evidence, source_locator):
         finally:
             server.shutdown()
             worker.join(timeout=5)
+
+
+def closed_profile_tree(root):
+    ensure(root.is_dir() and root == root.resolve(strict=True), "Invalid guest profile root.")
+    files, directories = {}, {}
+    for item in (root, *root.rglob("*")):
+        relative = item.relative_to(root).as_posix()
+        ensure(not item.is_symlink(), f"Guest profile has a redirected path: {relative}")
+        info = item.stat()
+        if item.is_dir():
+            directories[relative] = (info.st_dev, info.st_ino, info.st_birthtime)
+        else:
+            ensure(item.is_file(), f"Guest profile has a non-file entry: {relative}")
+            files[relative] = digest(item)
+    return files, directories
+
+
+def restore_closed_profile(profile, saved, expected_files, expected_directories):
+    ensure(not pids(), "Guest profile must be closed before baseline restoration.")
+    current_files, current_directories = closed_profile_tree(profile)
+    ensure(
+        all(current_directories.get(name) == identity for name, identity in expected_directories.items()),
+        "A bound workspace directory changed identity during the predecessor trial.",
+    )
+    ensure(closed_profile_tree(saved)[0] == expected_files, "The closed copy changed.")
+    for name in current_files.keys() - expected_files.keys():
+        (profile / name).unlink()
+    for name in sorted(current_directories.keys() - expected_directories.keys(),
+                       key=lambda value: len(Path(value).parts), reverse=True):
+        (profile / name).rmdir()
+    shutil.copytree(saved, profile, dirs_exist_ok=True)
+    ensure(
+        closed_profile_tree(profile) == (expected_files, expected_directories),
+        "Baseline file bytes or bound workspace directory identities differ.",
+    )
 
 
 class SignedRun:
@@ -387,7 +425,7 @@ class SignedRun:
                     f"Restart changed {key} {field}.",
                 )
 
-    def migrate_from_signed_dmg(self, before):
+    def migrate_from_signed_dmg(self, before, receipt="signed-dmg-migration"):
         self.quit()
         self.app = self.root / "candidate-install/Loupist.app"
         self.executable = self.app / "Contents/MacOS/loupist"
@@ -395,7 +433,7 @@ class SignedRun:
             self.source, self.assets, TAG, SOURCE, self.candidate_set, attest=True
         )
         verified["app"] = mounted(self.source, self.assets, self.root, TAG, self.app)
-        self.local_receipt("signed-dmg-migration", verified)
+        self.local_receipt(receipt, verified)
         self.launch()
         self.await_reopened_research()
         self.open_world()
@@ -405,9 +443,73 @@ class SignedRun:
         return after
 
 
+    def compare_queued_world(self, before):
+        self.quit()
+        ensure(not pids(), "The predecessor still owns the guest profile.")
+        profile = self.user_home / ".loupist"
+        saved = self.root / "closed-predecessor-profile"
+        baseline_files, baseline_directories = closed_profile_tree(profile)
+        shutil.copytree(profile, saved)
+        copied_files, copied_directories = closed_profile_tree(saved)
+        ensure(
+            copied_files == baseline_files and copied_directories.keys() == baseline_directories.keys(),
+            "The closed fixture copy is incomplete.",
+        )
+        self.local_receipt("diagnostic-closed-baseline", {
+            "file_count": len(baseline_files),
+            "directory_count": len(baseline_directories),
+            "file_manifest_sha256": hashlib.sha256(
+                json.dumps(baseline_files, sort_keys=True).encode()
+            ).hexdigest(),
+            "workspace_binding_directory_ids_preserved": True,
+        })
+        versions = {"catalog": [15, 17], "library": [15, 17]}
+        predecessor = {"tag": PREDECESSOR, "ready": False}
+        try:
+            self.launch()
+            self.await_reopened_research()
+            self.open_world()
+            self.observe("diagnostic-predecessor-reopen")
+            self.preserve(before, self.state("diagnostic-predecessor-reopen"), versions)
+            predecessor["ready"] = True
+        except (RuntimeError, subprocess.CalledProcessError) as error:
+            predecessor["error"] = str(error)
+            if self.pid is not None:
+                self.observe("diagnostic-predecessor-stall")
+                cmd("/usr/bin/sample", self.pid, 2, 10, "-file",
+                    self.evidence / "diagnostic-predecessor-process-sample.txt",
+                    check=False, capture=True)
+        finally:
+            self.local_receipt("diagnostic-predecessor-verdict", predecessor)
+            self.quit()
+
+        restore_closed_profile(profile, saved, baseline_files, baseline_directories)
+        self.preserve(before, self.state("diagnostic-restored-baseline"), versions)
+        candidate = self.migrate_from_signed_dmg(before, receipt="diagnostic-candidate-install")
+        self.quit()
+        self.launch()
+        self.await_reopened_research()
+        self.open_world()
+        self.observe("diagnostic-candidate-after-restart")
+        after = self.state("diagnostic-candidate-after-restart")
+        self.preserve(candidate, after, versions)
+        self.preserve(before, after, versions)
+        self.local_receipt("diagnostic-verdict", {
+            "source_commit": SOURCE,
+            "candidate_set_sha256": self.candidate_set,
+            "predecessor_ready": predecessor["ready"],
+            "candidate_ready": True,
+            "candidate_restart_preserved_exact_chat_source_and_world_queue": True,
+            "verified_closed_baseline_restored": True,
+            "qualification_result": "diagnostic-only",
+        })
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--mode", choices=("clean", "migration"), required=True)
+    parser.add_argument(
+        "--mode", choices=("clean", "migration", "queued-world-diagnostic"), required=True
+    )
     parser.add_argument("--root", type=Path, required=True)
     parser.add_argument("--source", type=Path, required=True)
     parser.add_argument("--assets", type=Path, required=True)
@@ -434,11 +536,12 @@ def main():
                     OLD_SOURCE,
                 )
             migration = args.mode == "migration"
-            runner.seed_and_read(endpoint, queue_world=migration)
+            diagnostic = args.mode == "queued-world-diagnostic"
+            runner.seed_and_read(endpoint, queue_world=migration or diagnostic)
             before = runner.state("before-restart")
             expected = {"catalog": [15, 17], "library": [15, 17]}
             runner.preserve(before, before, expected)
-            if migration:
+            if migration or diagnostic:
                 jobs = before["library"]["world_source_jobs"]
                 ensure(
                     {job["source_title"] for job in jobs} == {TITLE, WORLD_FOLLOWUP_TITLE}
@@ -453,6 +556,11 @@ def main():
                     ),
                     "The signed predecessor did not create two Source episodes in one pending World.",
                 )
+                if diagnostic:
+                    observed = [json.loads(line)["stage"] for line in provider_log.read_text().splitlines()]
+                    ensure(observed.count("discovery-matched") == 1, "The seeded Source was not discovered.")
+                    runner.compare_queued_world(before)
+                    return
                 runner.quit()
                 runner.launch()
                 runner.await_reopened_research()
