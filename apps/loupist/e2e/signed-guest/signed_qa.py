@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+from contextlib import closing
 import ctypes
 import hashlib
 import json
@@ -309,7 +310,7 @@ def database(path, root, workspace, first_answer, marker, locator):
     )
     markers = (first_answer, marker)
     uri = path.as_uri() + "?mode=ro"
-    with sqlite3.connect(uri, uri=True, timeout=10) as db:
+    with closing(sqlite3.connect(uri, uri=True, timeout=10)) as db, db:
         ensure(
             db.execute("PRAGMA quick_check").fetchall() == [("ok",)],
             "SQLite quick check failed.",

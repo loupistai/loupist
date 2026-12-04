@@ -1,4 +1,4 @@
-name: Loupist signed queued World startup diagnostic
+name: Loupist signed native acceptance
 
 on:
   push:
@@ -20,7 +20,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        mode: [queued-world-diagnostic]
+        mode: [clean, migration]
     name: signed guest (${{ matrix.mode }})
     env:
       CANDIDATE_SHA: f88c0cfbe51cd5d879306462882ed7eb79d43277
@@ -60,7 +60,7 @@ jobs:
           echo "QA_ROOT=$qa_root" >> "$GITHUB_ENV"
           args=(--mode "$QA_MODE" --root "$qa_root" --source release-source
                 --assets "$RUNNER_TEMP/sealed-candidate" --candidate-set "$CANDIDATE_SET")
-          if [[ "$QA_MODE" != clean ]]; then
+          if [[ "$QA_MODE" == migration ]]; then
             test "$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq .tag_name)" = v0.1.12
             gh release download v0.1.12 --repo "$GITHUB_REPOSITORY" --pattern '*' --dir "$qa_root/predecessor"
             args+=(--predecessor-assets "$qa_root/predecessor")
