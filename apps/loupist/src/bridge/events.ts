@@ -4,6 +4,7 @@
  */
 export const BRIDGE_EVENTS = {
   menuAction: "menu-action",
+  attentionChanged: "attention-changed",
   inboxChanged: "inbox-changed",
   inboxOpen: "inbox-open",
   providerStatus: "provider-status",
@@ -14,6 +15,7 @@ export const BRIDGE_EVENTS = {
   legacyHoldingsChanged: "legacy-holdings-changed",
   assetsChanged: "assets-changed",
   fxChanged: "fx-changed",
+  botInboxChanged: "bot-inbox-changed",
   chatSaveChanged: "chat-save-changed",
 } as const;
 

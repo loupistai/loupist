@@ -194,7 +194,7 @@ impl SqliteStore {
         id: &str,
         revision_id: Option<u32>,
     ) -> StoreResult<Option<ChatArtifactSnapshot>> {
-        let mut connection = self.lock_record("chat_artifacts", id)?;
+        let mut connection = self.lock_record("chat_artifacts", id, false)?;
         let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
         retain_current(&transaction, id)?;
         let Some(current) = load_json_by_id::<ChatArtifact>(&transaction, "chat_artifacts", id)?
@@ -215,7 +215,7 @@ impl SqliteStore {
     }
 
     pub fn list_chat_artifact_versions(&self, id: &str) -> StoreResult<Vec<ChatArtifactVersion>> {
-        let mut connection = self.lock_record("chat_artifacts", id)?;
+        let mut connection = self.lock_record("chat_artifacts", id, false)?;
         let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
         retain_current(&transaction, id)?;
         let versions = {

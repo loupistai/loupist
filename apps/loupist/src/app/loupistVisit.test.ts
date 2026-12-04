@@ -10,6 +10,20 @@ afterEach(() => { vi.useRealTimers(); localStorage.clear(); });
 const later = (minutes: number) => act(() => { vi.setSystemTime(Date.now() + minutes * MINUTE); });
 
 describe("Loupist visits", () => {
+  it("redraws a zero visit ID and preserves all 53 safe integer bits", () => {
+    const draw = vi.spyOn(crypto, "getRandomValues")
+      .mockImplementationOnce(buffer => { (buffer as BigUint64Array)[0] = 1n << 53n; return buffer; })
+      .mockImplementationOnce(buffer => { (buffer as BigUint64Array)[0] = (1n << 64n) - 1n; return buffer; });
+    try {
+      const view = renderHook(() => useLoupistVisit("desk", true));
+      expect(currentVisit("desk")?.id).toBe(Number.MAX_SAFE_INTEGER);
+      expect(draw).toHaveBeenCalledTimes(2);
+      view.unmount();
+    } finally {
+      draw.mockRestore();
+    }
+  });
+
   it("counts only visits of at least five minutes", () => {
     expect(recordVisit("loupist-a", START, START + 4 * MINUTE)).toBe(false);
     expect(lastSeenAt("loupist-a")).toBeUndefined();
@@ -56,20 +70,20 @@ describe("Loupist visits", () => {
   it("keeps the visit in progress per Loupist, starting each one inactive", () => {
     const view = renderHook(({ loupistId }) => useLoupistVisit(loupistId, true), { initialProps: { loupistId: "loupist-a" } });
     const watched = renderHook(() => useCurrentVisit("loupist-a"));
-    expect(watched.result.current).toEqual({ openedAtMs: START, active: false });
+    expect(watched.result.current).toMatchObject({ openedAtMs: START, active: false });
     later(6);
     markActive("loupist-b");
     expect(currentVisit("loupist-b")).toBeUndefined();
     expect(watched.result.current?.active).toBe(false);
     act(() => markActive("loupist-a"));
-    expect(watched.result.current).toEqual({ openedAtMs: START, active: true });
+    expect(watched.result.current).toMatchObject({ openedAtMs: START, active: true });
     // Marking a visit active is not the end of a visit: the last counted visit stays as it was.
     expect(lastSeenAt("loupist-a")).toBeUndefined();
     // Another Loupist: the first visit ends and is counted, the new one starts inactive.
     view.rerender({ loupistId: "loupist-b" });
     expect(watched.result.current).toBeUndefined();
     expect(lastSeenAt("loupist-a")).toBe(START + 6 * MINUTE);
-    expect(currentVisit("loupist-b")).toEqual({ openedAtMs: START + 6 * MINUTE, active: false });
+    expect(currentVisit("loupist-b")).toMatchObject({ openedAtMs: START + 6 * MINUTE, active: false });
     view.unmount();
     expect(currentVisit("loupist-b")).toBeUndefined();
   });
@@ -81,8 +95,39 @@ describe("Loupist visits", () => {
     act(() => { window.dispatchEvent(new Event("blur")); });
     later(6);
     act(() => { window.dispatchEvent(new Event("focus")); });
-    expect(currentVisit("loupist-a")).toEqual({ openedAtMs: START + 12 * MINUTE, active: false });
+    expect(currentVisit("loupist-a")).toMatchObject({ openedAtMs: START + 12 * MINUTE, active: false });
     expect(lastSeenAt("loupist-a")).toBe(START + 6 * MINUTE);
     view.unmount();
   });
+});
+
+it("keeps simultaneous window visits distinct and closes only the originating visit", async () => {
+  const close = vi.fn(async () => {});
+  const bridge = { scheduledProposalVisitStart: vi.fn(async () => {}), scheduledProposalVisitEnd: close };
+  const north = renderHook(() => useLoupistVisit("desk", true, bridge));
+  const first = currentVisit("desk")!;
+  const south = renderHook(() => useLoupistVisit("desk", true, bridge));
+  const second = currentVisit("desk")!;
+  expect(first.openedAtMs).toBe(second.openedAtMs);
+  expect(first.id).not.toBe(second.id);
+  expect(close).not.toHaveBeenCalled();
+  await act(async () => { north.unmount(); });
+  expect(close).toHaveBeenCalledExactlyOnceWith({ loupist_id: "desk", visit: first.id });
+  expect(currentVisit("desk")?.id).toBe(second.id);
+  await act(async () => { south.unmount(); });
+  expect(close).toHaveBeenLastCalledWith({ loupist_id: "desk", visit: second.id });
+});
+
+it("closes a hidden page once and gives a restored window a fresh visit", async () => {
+  const close = vi.fn(async () => {});
+  const bridge = { scheduledProposalVisitStart: vi.fn(async () => {}), scheduledProposalVisitEnd: close };
+  const windowVisit = renderHook(() => useLoupistVisit("desk", true, bridge));
+  const first = currentVisit("desk")!.id;
+  await act(async () => { window.dispatchEvent(new Event("pagehide")); });
+  expect(close).toHaveBeenCalledExactlyOnceWith({ loupist_id: "desk", visit: first });
+  act(() => { window.dispatchEvent(new Event("pageshow")); });
+  const second = currentVisit("desk")!.id;
+  expect(second).not.toBe(first);
+  await act(async () => { windowVisit.unmount(); });
+  expect(close.mock.calls).toEqual([[{ loupist_id: "desk", visit: first }], [{ loupist_id: "desk", visit: second }]]);
 });

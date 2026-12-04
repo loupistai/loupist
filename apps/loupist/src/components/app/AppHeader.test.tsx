@@ -1,4 +1,5 @@
 import { act, fireEvent, render, screen } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import i18n from "@/i18n";
 import { AppHeader } from "./AppHeader";
 import { SidebarProvider } from "../ui/sidebar";
@@ -102,4 +103,45 @@ it("opens ⌘1–⌘5 destinations", () => {
   header({ onNavigate });
   fireEvent.keyDown(window, { key: "4", metaKey: true });
   expect(onNavigate).toHaveBeenCalledWith("lens");
+});
+
+it("places the workspace attention count in the header while the mobile navigation is offscreen", () => {
+  const original = window.innerWidth;
+  Object.defineProperty(window, "innerWidth", { configurable: true, value: 480 });
+  try {
+    const onOpenAttention = vi.fn();
+    header({ attentionCount: 12, onOpenAttention });
+    const entry = screen.getByRole("button", { name: "Needs you · 12" });
+    expect(entry).toHaveAttribute("data-compact", "true");
+    fireEvent.click(entry);
+    expect(onOpenAttention).toHaveBeenCalledOnce();
+  } finally {
+    Object.defineProperty(window, "innerWidth", { configurable: true, value: original });
+  }
+});
+
+it("gives top-right toolbar icons Radix hover tooltips without duplicate native title attributes in EN and KO (P2-8)", async () => {
+  const user = userEvent.setup();
+  const { container } = header({ materials: { open: false, onToggle: vi.fn() } });
+  expect(container.querySelector(".app-header-title")).toHaveTextContent("Bot");
+  const topBottom = screen.getByRole("button", { name: "Split top and bottom" });
+  const leftRight = screen.getByRole("button", { name: "Split left and right" });
+  const details = screen.getByRole("button", { name: "Chat details" });
+  expect(topBottom).not.toHaveAttribute("title");
+  expect(leftRight).not.toHaveAttribute("title");
+  expect(details).not.toHaveAttribute("title");
+
+  await user.hover(details);
+  expect(await screen.findByRole("tooltip")).toHaveTextContent("What this chat checked, learned and is using");
+  await user.unhover(details);
+
+  await act(async () => { await i18n.changeLanguage("ko"); });
+  expect(container.querySelector(".app-header-title")).toHaveTextContent("봇");
+  const koDetails = screen.getByRole("button", { name: "대화 세부 정보" });
+  expect(screen.getByRole("button", { name: "상하 분할" })).not.toHaveAttribute("title");
+  expect(screen.getByRole("button", { name: "좌우 분할" })).not.toHaveAttribute("title");
+  expect(koDetails).not.toHaveAttribute("title");
+
+  await user.hover(koDetails);
+  expect(await screen.findByRole("tooltip")).toHaveTextContent("이 대화에서 확인하고 배우고 사용 중인 것");
 });

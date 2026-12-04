@@ -60,7 +60,7 @@ const { displayed, childWithText, clickButton, waitForText } = createWebdriverHe
   interval: 150,
 });
 
-// 3 needs the onboarding Loupist and the chat-attached note. 6 needs the Loupist.
+// 3 needs the onboarding Loupist and the chat-attached note. 5 and 6 need the Loupist.
 const selectedJourneys = new Set(
   String(process.env.LOUPIST_E2E_JOURNEYS ?? "")
     .split(",")
@@ -76,7 +76,7 @@ function journeyEnabled(id) {
   // Python journeys stay off the default set. They need a staged Python runtime and a serialized GUI run.
   if (selectedJourneys.size === 0) return id !== "7" && !extraJourneys.includes(id) && !pythonJourneys.includes(id);
   if (selectedJourneys.has(id)) return true;
-  if (id === "1" && (selectedJourneys.has("3") || selectedJourneys.has("6") || extraJourneys.some(name => selectedJourneys.has(name)) || pythonJourneys.some((name) => selectedJourneys.has(name)))) return true;
+  if (id === "1" && (selectedJourneys.has("3") || selectedJourneys.has("5") || selectedJourneys.has("6") || extraJourneys.some(name => selectedJourneys.has(name)) || pythonJourneys.some((name) => selectedJourneys.has(name)))) return true;
   if (id === "2" && selectedJourneys.has("3")) return true;
   return false;
 }
@@ -487,16 +487,49 @@ try {
     await openDestination(browser, "chat");
     await clickControl(browser, "[data-testid=loupist-chat-row][data-home] [data-testid=loupist-chat-button]");
     await choosePreset();
-    await sendPrompt("Use research_open to open a separate chat titled Arithmetic handoff. Its task is to calculate 17 times 19 with calculate and report the result briefly, with no outside sources. Start it now and keep your Loupist acknowledgment short.");
-    // Bot posts the hand-off once its session ends.
-    const selector = '.thread-delivery[aria-label="Research: Arithmetic handoff"]';
-    await browser.waitUntil(async () => (await browser.$(selector)).isExisting(),
-      { timeout: 480_000, interval: 1000, timeoutMsg: "The research handoff did not settle" });
-    const row = await displayed(selector);
-    assert.equal(await row.getAttribute("data-status"), "done", await row.getText());
-    await (await row.$(".morning-link")).click();
-    await browser.waitUntil(async () => (await answerText()).includes("323"), { timeout: 30_000, timeoutMsg: "The completed handoff did not open its answer" });
-    report.journeys.researchHandoff = { done: true, opened: true, expectedResult: 323 };
+    const visit = Date.now();
+    const children = [
+      { title: `Arithmetic product ${visit}`, task: "calculate 17 times 19", answer: "323" },
+      { title: `Arithmetic sum ${visit}`, task: "calculate 421 plus 17", answer: "438" },
+    ];
+    const titles = children.map(child => child.title);
+    await sendPrompt(`Use research_open twice in this reply to open two independent sessions. ${children.map(child =>
+      `Title one session exactly "${child.title}" and have it ${child.task} with calculate.`).join(" ")} Each session should report its own answer briefly with no outside sources. Start both now.`);
+    const resultSelector = title => `.thread-delivery[aria-label="Research: ${title}"]`;
+    for (const { title } of children) {
+      const selector = resultSelector(title);
+      await browser.waitUntil(async () => (await browser.$(selector)).isExisting(),
+        { timeout: 480_000, interval: 1000, timeoutMsg: `Missing result for ${title}` });
+      const result = await displayed(selector);
+      assert.equal(await result.getAttribute("data-status"), "done", await result.getText());
+    }
+    const borders = await browser.execute(names => {
+      const links = names.map(name => document.querySelector(`.message-schedule-open strong[title="${name}"]`)?.closest("button"));
+      const reply = links[0]?.closest("article[data-bot-message]");
+      if (!reply || !links[1] || !reply.contains(links[1])) throw new Error("Expected both links in one Bot reply");
+      const posts = names.map(name => document.querySelector(`[aria-label="Research: ${name}"]`));
+      const cards = posts.map(post => post?.querySelector(".thread-handoff-card"));
+      return [...links, ...links.map(link => link?.closest(".message-schedules")), ...posts, ...cards].map(element => {
+        if (!element?.getClientRects().length) throw new Error("Missing rendered research link or result card");
+        const style = getComputedStyle(element);
+        return { left: [style.borderLeftWidth, style.borderLeftStyle, style.borderLeftColor],
+          right: [style.borderRightWidth, style.borderRightStyle, style.borderRightColor] };
+      });
+    }, titles);
+    for (const { left, right } of borders) assert.deepEqual(left, right, "Research card has a left accent bar");
+    for (const { title, answer } of children) {
+      await (await displayed(`.message-schedule-open strong[title="${title}"]`)).click();
+      await browser.waitUntil(async () => (await browser.$("#current-location").getProperty("textContent")) === title && (await answerText()).includes(answer),
+        { timeout: 30_000, timeoutMsg: `Sibling navigation did not open ${title}` });
+      await clickControl(browser, "[data-testid=loupist-chat-row][data-home] [data-testid=loupist-chat-button]");
+    }
+    const last = children[1];
+    await (await displayed(`${resultSelector(last.title)} .thread-handoff-open`)).click();
+    await browser.waitUntil(async () => (await browser.$("#current-location").getProperty("textContent")) === last.title && (await answerText()).includes(last.answer), { timeout: 30_000, timeoutMsg: "Result did not open its session" });
+    report.journeys.researchHandoff = {
+      done: true, opened: true, expectedResult: 323, siblings: titles,
+      expectedResults: children.map(child => Number(child.answer)), leftAccentBars: 0,
+    };
     await shot("research-handoff");
   });
 
@@ -666,88 +699,84 @@ try {
     }
   });
 
-  if (journeyEnabled("5")) await step("briefing", async () => {
-    await openDestination(browser, "chat");
-    await clickControl(browser, "[data-testid=loupist-chat-row][data-home] [data-testid=loupist-chat-button]");
-    await choosePreset();
-    await sendPrompt("Turn on the built-in Loupist briefing with schedule_briefing for weekdays at 08:00 Asia/Seoul. Use the existing Loupist Memory and followed assets; do not create a custom task.");
-    // Task actions live in the Loupist; Schedule is a reader for saved definitions
-    // and actual runs. Admission alone is not successful completion.
-    // Leave the Loupist as soon as the request is sent: a delivered result visible
-    // in its conversation correctly counts as read before Schedule opens.
-    await (await displayed('textarea[aria-label="Message Loupist"]')).setValue("Run the saved built-in Loupist briefing once now with schedule_run_now. Keep its weekday schedule active.");
-    await (await displayed('button[aria-label="Send"]')).click();
+  if (journeyEnabled("5")) await step("morning summary schedule", async () => {
+    await openDestination(browser, "following");
+    const asset = "NVIDIA";
+    const following = await displayed('[data-testid="following-page"]');
+    const search = await following.$('[role="combobox"]');
+    await search.setValue(asset);
+    const option = await displayed('[data-testid="following-page"] [role="option"][data-kind="typed"]:not([aria-disabled="true"])');
+    const alreadyFollowed = (await option.getAttribute("aria-label"))?.startsWith("Open ");
+    if (!alreadyFollowed) {
+      await option.click();
+      await browser.waitUntil(async () => (await search.getValue()) === "", {
+        timeout: 10_000, timeoutMsg: "Following did not save the morning summary's subject",
+      });
+    }
+
     await openDestination(browser, "schedule", 90_000);
-    await displayed("#main-panel-schedule");
-    const briefingTask = "#main-panel-schedule .schedule-tasks:not(.schedule-pinned) .schedule-task";
-    await (await displayed(`${briefingTask} .schedule-task-summary`)).click();
+    await (await displayed("[data-schedule-morning-starter]")).click();
+    const morningTask = '#main-panel-schedule [data-schedule-task][data-kind="custom"] button:has(strong[title="Morning overnight summary"])';
+    await (await displayed(morningTask)).click();
+    await (await displayed(".schedule-task-detail [data-schedule-run-now]")).click();
     // The run list re-renders as the run progresses; read it from the DOM, not a held element.
     const firstRun = () => browser.execute(() => {
       const item = document.querySelector("#main-panel-schedule .schedule-history .briefings-item");
       return item && item.getClientRects().length ? { text: item.textContent ?? "", unread: item.getAttribute("data-unread") } : null;
     });
-    try {
-      await browser.waitUntil(async () => {
-        const run = await firstRun();
-        return Boolean(run) && !/Preparing/i.test(run.text);
-      }, { timeout: 720_000, interval: 2_000 });
-    } catch (error) {
-      // Report the state at the deadline, and the Loupist's reply to the run request.
-      const schedule = await bodySnippet();
-      await openDestination(browser, "chat");
-      await clickControl(browser, "[data-testid=loupist-chat-row][data-home] [data-testid=loupist-chat-button]");
-      const rows = (await collectWorkProgress(browser, { latestOnly: true })).flatMap((section) => section.rows);
-      throw new Error(`Briefing did not finish: ${schedule}\nLatest Loupist reply: ${scrub(await answerText()).slice(0, 1_500)}\nIts activity: ${JSON.stringify(rows)}`, { cause: error });
-    }
-    assert.equal((await firstRun())?.unread, "true", "A finished briefing should arrive unread");
-    await shot("05-briefing-unread");
+    await browser.waitUntil(async () => {
+      const run = await firstRun();
+      return Boolean(run) && !/Running this research/i.test(run.text);
+    }, { timeout: 720_000, interval: 2_000, timeoutMsg: "The morning summary did not finish" });
+    assert.equal((await firstRun())?.unread, "true", "A finished morning summary should arrive unread");
+    await shot("05-morning-summary-unread");
     await (await displayed("#main-panel-schedule .schedule-history .briefings-item")).click();
-    const readerElement = await displayed(".briefings-reader");
+    const readerElement = await displayed(".briefings-reader[data-read]");
     const reader = scrub(await readerElement.getText());
-    assert.ok(reader.trim().length > 0, "Opening the briefing did not render a reader");
-    // A failed run also renders a reader; only a finished briefing passes.
+    assert.ok(reader.trim().length > 0, "Opening the morning summary did not render a reader");
     if (await (await readerElement.$(".briefings-failure")).isExisting()) {
       const details = await browser.execute(() => document.querySelector(".briefings-failure-details pre")?.textContent ?? "");
-      throw new Error(`The briefing did not finish: ${scrub(details).replace(/[\w.+-]+@[\w-]+\.[\w.]+/g, "[email]").slice(0, 1_500)}`);
+      throw new Error(`The morning summary did not finish: ${scrub(details).replace(/[\w.+-]+@[\w-]+\.[\w.]+/g, "[email]").slice(0, 1_500)}`);
     }
     const unfocused = process.env.LOUPIST_E2E_ALLOW_UNFOCUSED === "1";
+    const visible = await browser.execute(() => document.visibilityState === "visible");
     let read = false;
-    if (!unfocused) {
-      await browser.waitUntil(async () => (await firstRun())?.unread !== "true", {
+    if (!unfocused || visible) {
+      // History unmounts while the result is open. Require the reader's acknowledged state.
+      await browser.waitUntil(() => browser.execute(() => Boolean(
+        document.querySelector('.briefings-reader[data-read="true"]')?.getClientRects().length,
+      )), {
         timeout: 8_000,
-        timeoutMsg: "Opening the briefing did not mark it read",
+        timeoutMsg: "Opening the morning summary did not mark it read",
       });
       read = true;
-    } else {
-      await browser.pause(1_500);
-      read = (await firstRun())?.unread !== "true";
+      await shot("05-morning-summary-read");
     }
-    // The briefing's session is the run's record: Research sessions does not list it,
-    // Continue in Chat opens it with the request named as the briefing's, and the
-    // sidebar shows it as the current conversation only while it is open.
+    // Continue in Chat opens the saved run session, with the scheduled request folded separately.
     const sessionRows = () => browser.execute(() => [...document.querySelectorAll(".loupist-sessions [data-testid=loupist-chat-button]")]
       .map((row) => ({ id: row.getAttribute("data-thread-id"), current: row.getAttribute("aria-current") === "page" })));
     const before = await sessionRows();
     await (await displayed(".briefings-reader .briefings-continue")).click();
-    const turn = await displayed(".chat-scheduled-turn[data-task-kind=briefing]", 30_000);
-    assert.equal(await (await turn.$("details")).isExisting(), false, "The briefing's host request should not be shown");
-    assert.equal(await browser.execute(() => Boolean(document.querySelector(".message.user"))), false, "The briefing's request should not read as the user's message");
+    const turn = await displayed(".chat-scheduled-turn[data-task-kind=custom]", 30_000);
+    const request = await turn.$("details");
+    assert.equal(await request.isExisting(), true, "The scheduled request should be available in a disclosure");
+    assert.equal(await request.getAttribute("open"), null, "The scheduled request should start collapsed");
+    assert.equal(await browser.execute(() => Boolean(document.querySelector(".message.user"))), false, "The scheduled request should not read as the user's message");
     const open = (await sessionRows()).filter((row) => row.current);
-    assert.equal(open.length, 1, "The open briefing session should be listed as the current conversation");
-    assert.ok(!before.some((row) => row.id === open[0].id), "Research sessions listed the briefing's session before it was opened");
-    await shot("05-briefing-session");
+    assert.equal(open.length, 1, "The open run session should be listed as the current conversation");
+    assert.ok(!before.some((row) => row.id === open[0].id), "Research sessions listed the run's session before it was opened");
+    await shot("05-morning-summary-session");
     await clickControl(browser, "[data-testid=loupist-chat-row][data-home] [data-testid=loupist-chat-button]");
     await browser.waitUntil(async () => !(await sessionRows()).some((row) => row.id === open[0].id), {
-      timeout: 10_000, timeoutMsg: "The briefing's session stayed in Research sessions after leaving it",
+      timeout: 10_000, timeoutMsg: "The run's session stayed in Research sessions after leaving it",
     });
-    report.journeys.briefing = {
+    report.journeys.morningSummary = {
       opened: true,
       readerRendered: true,
       read,
-      readOnOpen: read ? "observed" : "deferred: requires an unlocked screen",
+      readOnOpen: read ? "observed" : "deferred: webview was hidden",
       session: "kept out of Research sessions; listed while open",
     };
-    await shot("05-briefing-read");
   });
 
   if (journeyEnabled("6")) await step("custom Microsoft Learn connection", async () => {

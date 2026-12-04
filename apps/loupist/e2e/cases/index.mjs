@@ -10,8 +10,9 @@ import { learningOff } from "./learning-off.mjs";
 import { lensSectionEdit } from "./lens-section-edit.mjs";
 import { metCheck } from "./met-check.mjs";
 import { programEdit } from "./program-edit.mjs";
+import { worldCorrections } from "./world-corrections.mjs";
 
 export const CASES = { "met-check": metCheck, "answer-print": answerPrint, "learning-off": learningOff,
   "facts-left-out": factsLeftOut, "program-edit": programEdit, "deep-research-defaults": deepResearchDefaults,
   "lens-section-edit": lensSectionEdit, "deep-research-continue": deepResearchContinue, "claim-feedback": claimFeedback,
-  "entity-figures": entityFigures, "composer-keyboard": composerKeyboard };
+  "entity-figures": entityFigures, "composer-keyboard": composerKeyboard, "world-corrections": worldCorrections };

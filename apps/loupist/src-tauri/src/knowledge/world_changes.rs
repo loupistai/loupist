@@ -10,6 +10,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
 use super::model::world_episodes::{self, EpisodeChanges, EpisodeEnd};
+use super::world_store::{self, RevisionRef, Tier};
 use super::{
     last_day, published_by, GraphClaim, GraphNode, KnowledgeError, KnowledgeResult, TimePoint,
 };
@@ -120,7 +121,7 @@ pub(crate) struct FeedQuery {
     pub cutoff: Option<NaiveDate>,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize)]
 struct SortKey {
     time: i64,
     tie: String,
@@ -130,16 +131,25 @@ struct SortKey {
     partner: String,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Serialize)]
+struct PagePosition {
+    key: SortKey,
+    /// A page can end between two Lens attachments at the same seal. Older
+    /// cursors consumed all visible rows sharing their last key.
+    equal_rows: Option<usize>,
+}
+
+#[derive(Clone, Debug, Serialize)]
 pub(crate) struct Ending {
     pub at: TimePoint,
     pub basis: String,
     pub by_claim_id: Option<String>,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Serialize)]
 pub(crate) struct Draft {
     key: SortKey,
+    historical_claim: Option<GraphClaim>,
     kind: ChangeKind,
     recorded_at_ms: Option<i64>,
     episode_id: Option<String>,
@@ -161,6 +171,12 @@ pub(crate) struct Draft {
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 struct Cursor {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    owner: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    cutoff: Option<NaiveDate>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    window: Option<String>,
     v: u8,
     axis: Axis,
     since_date: Option<String>,
@@ -177,17 +193,20 @@ struct Cursor {
     after_claim: Option<String>,
     #[serde(default)]
     after_with: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    after_equal_rows: Option<usize>,
     resume: bool,
     first_run: bool,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Serialize)]
 pub(crate) struct Collected {
     pub claims: BTreeMap<String, GraphClaim>,
     pub nodes: BTreeMap<String, GraphNode>,
     pub drafts: Vec<Draft>,
     pub before_invalid: BTreeMap<String, bool>,
     pub original_ids: BTreeSet<String>,
+    position: Option<PagePosition>,
     pending: u32,
     failed: u32,
     window_since: Value,
@@ -205,6 +224,7 @@ pub(crate) struct Collected {
     since_ms: Option<i64>,
     since_inclusive: bool,
     cutoff: Option<NaiveDate>,
+    source_titles: BTreeMap<String, String>,
     /// Source record and revision for each evidence span on a displayed claim.
     span_sources: BTreeMap<String, (String, String)>,
 }
@@ -274,6 +294,50 @@ pub(crate) fn world_head_revision(
     Ok(super::catalog::world_record(tx, loupist_id)?.and_then(|world| world.revision_id))
 }
 
+/// Metadata for an exact World head, after the caller checks ownership.
+pub(crate) fn head_revision(
+    tx: &rusqlite::Transaction<'_>,
+    record_id: &str,
+    revision_id: &str,
+) -> KnowledgeResult<RevisionRef> {
+    super::model::validate_knowledge_id(revision_id, "rev")?;
+    tx.query_row(
+        "SELECT r.revision_digest, r.created_at_ms FROM knowledge_record_revisions r
+         JOIN knowledge_record_heads h ON h.record_id = r.record_id AND h.revision_id = r.revision_id
+         WHERE r.record_id = ?1 AND r.revision_id = ?2",
+        rusqlite::params![record_id, revision_id],
+        |row| Ok(RevisionRef {
+            revision_id: revision_id.to_owned(),
+            revision_digest: row.get(0)?,
+            at_ms: row.get(1)?,
+        }),
+    ).optional()?.ok_or(KnowledgeError::NotFound)
+}
+
+/// Resolve an explicit read revision with the same visibility checks as the
+/// generic revision reader, before reporting a record mismatch to the caller.
+pub(crate) fn visible_head_revision(
+    tx: &Transaction<'_>,
+    loupist_id: &str,
+    record_id: &str,
+    revision_id: &str,
+    mismatch: KnowledgeError,
+) -> KnowledgeResult<RevisionRef> {
+    super::model::validate_knowledge_id(revision_id, "rev")?;
+    let record = super::authority::require_record(tx, loupist_id, record_id)?;
+    if record.kind != super::RecordKind::World {
+        return Err(mismatch);
+    }
+    if let Ok((selected, _)) = world_store::known::revision_ref(tx, revision_id) {
+        super::authority::require_record(tx, loupist_id, &selected)?;
+        if selected != record_id {
+            return Err(mismatch);
+        }
+    }
+    world_store::WorldPin::revision(tx, loupist_id, record_id, revision_id)?
+        .validate(tx, loupist_id)
+}
+
 /// An ending that took effect after the reading that established it: the feed
 /// shows it when its effective date arrives.
 #[derive(Clone, Debug)]
@@ -304,7 +368,7 @@ pub(crate) struct LensTransition {
     pub at_ms: i64,
     pub contested: bool,
     pub claim_ids: Vec<String>,
-    /// The filing's own supersede. The filing stores no dated event for it, so
+    /// The filing's own contest or supersede. A filing stores no dated event for it, so
     /// it sets the section's state but is not a change-feed row.
     pub filed: bool,
 }
@@ -344,10 +408,12 @@ impl LensReplay {
             .map(|transition| {
                 (
                     transition.at_ms,
-                    SectionState::Superseded {
-                        since_ms: transition.at_ms,
-                        claim_ids: transition.claim_ids.clone(),
-                    },
+                    apply_section_transition(
+                        SectionState::Current,
+                        transition.contested,
+                        transition.at_ms,
+                        transition.claim_ids.clone(),
+                    ),
                 )
             });
         let mut state = super::lens::state_from_events(
@@ -441,10 +507,27 @@ pub(crate) struct Replayed {
 
 /// [`collect`], with the readings and elapsed ends `replayed` gives under a
 /// cutoff in place of the stored episode changes and end events.
+#[cfg(test)]
 pub(crate) fn collect_with(
     tx: &Transaction<'_>,
     query: &FeedQuery,
     replayed: Option<&Replayed>,
+) -> KnowledgeResult<Collected> {
+    collect_with_assets(tx, query, replayed, &BTreeMap::new())
+}
+
+pub(crate) fn about_for(query: &FeedQuery) -> KnowledgeResult<Vec<AboutRef>> {
+    if !query.about.is_empty() {
+        return Ok(query.about.clone());
+    }
+    Ok(resolve_since(query)?.0.about)
+}
+
+pub(crate) fn collect_with_assets(
+    tx: &Transaction<'_>,
+    query: &FeedQuery,
+    replayed: Option<&Replayed>,
+    assets: &BTreeMap<String, String>,
 ) -> KnowledgeResult<Collected> {
     let episodes = replayed.map(|replayed| &replayed.episodes);
     if !(1..=MAX_LIMIT).contains(&query.limit) {
@@ -468,7 +551,7 @@ pub(crate) fn collect_with(
             return Err(invalid("since_after_cutoff"));
         }
     }
-    let head = load_head(tx, &query.loupist_id, query.cutoff.is_none())?;
+    let head = load_feed_head(tx, &query.loupist_id, query.cutoff)?;
     // A fresh read and a resume both close on the head as it is now. A page
     // cursor keeps the head it started with, so a publication between pages
     // waits for the resume cursor.
@@ -510,7 +593,7 @@ pub(crate) fn collect_with(
     } else {
         query.first_run
     };
-    let scope = scope_of(tx, &query.loupist_id, &about, head.as_ref())?;
+    let scope = scope_of(tx, &query.loupist_id, &about, head.as_ref(), assets)?;
     let mut drafts = Vec::new();
     if let Some(head) = &head {
         if wants(kinds.as_ref(), ChangeKind::Lens) || kinds.is_none() {
@@ -596,9 +679,6 @@ pub(crate) fn collect_with(
             episodes,
         )?;
     }
-    if let Some(after) = &position {
-        drafts.retain(|draft| draft.key > *after);
-    }
     drafts.sort_by(|left, right| left.key.cmp(&right.key));
     let mut claims = BTreeMap::new();
     let mut nodes = BTreeMap::new();
@@ -635,7 +715,10 @@ pub(crate) fn collect_with(
         query.cutoff,
     )?;
     let mut span_sources = BTreeMap::new();
-    for claim in claims.values() {
+    for claim in claims
+        .values()
+        .chain(drafts.iter().filter_map(|d| d.historical_claim.as_ref()))
+    {
         for evidence in &claim.evidence {
             if span_sources.contains_key(&evidence.span_id) {
                 continue;
@@ -663,6 +746,7 @@ pub(crate) fn collect_with(
         drafts,
         before_invalid,
         original_ids,
+        position,
         pending,
         failed,
         window_since,
@@ -689,6 +773,7 @@ pub(crate) fn collect_with(
         since_ms: resolved.since_ms,
         since_inclusive: resolved.since_inclusive,
         cutoff: query.cutoff,
+        source_titles: BTreeMap::new(),
         span_sources,
     })
 }
@@ -724,6 +809,9 @@ pub(crate) fn conceal_endings(collected: &mut Collected) {
         .filter(|id| !collected.claims.contains_key(*id))
         .collect();
     for draft in &mut collected.drafts {
+        if draft.hide {
+            continue;
+        }
         if draft.kind == ChangeKind::Conflict {
             let partner = draft.with_claim_id.as_deref().unwrap_or("");
             let related = collected.claims.get(&draft.claim_id).is_some_and(|claim| {
@@ -740,19 +828,29 @@ pub(crate) fn conceal_endings(collected: &mut Collected) {
         if draft.kind != ChangeKind::Ended {
             continue;
         }
+        let witness = draft
+            .ending
+            .as_ref()
+            .and_then(|ending| ending.by_claim_id.as_deref());
         let cleared = collected
             .before_invalid
             .get(&draft.claim_id)
             .copied()
             .unwrap_or(false)
-            && collected
-                .claims
-                .get(&draft.claim_id)
-                .is_some_and(|claim| claim.invalid_at.is_none());
-        let witness = draft
-            .ending
-            .as_ref()
-            .and_then(|ending| ending.by_claim_id.as_deref());
+            && collected.claims.get(&draft.claim_id).is_some_and(|claim| {
+                // A later user correction withdraws this pair's ending.
+                // Its original, witnessed occurrence still belongs in history.
+                let prior_to_keep =
+                    super::world_corrections::keep_current(claim).is_some_and(|mark| {
+                        witness == Some(mark.pair.as_str())
+                            && draft
+                                .ending
+                                .as_ref()
+                                .is_some_and(|end| end.basis == "reference")
+                            && draft.recorded_at_ms.is_some_and(|at| at <= mark.at_ms)
+                    });
+                claim.invalid_at.is_none() && !prior_to_keep
+            });
         draft.hide = cleared
             || dropped.contains(draft.claim_id.as_str())
             || witness.is_some_and(|id| dropped.contains(id));
@@ -776,28 +874,189 @@ fn recorded_after_ms(resolved: &Resolved) -> i64 {
         .unwrap_or(-1)
 }
 
+#[derive(Default)]
+pub(crate) struct FeedScope(std::sync::OnceLock<uuid::Uuid>);
+
+impl Drop for FeedScope {
+    fn drop(&mut self) {
+        if let Some(scope) = self.0.get() {
+            WINDOWS
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .retain(|w| w.scope != Some(*scope));
+        }
+    }
+}
+
+struct FeedWindow {
+    scope: Option<uuid::Uuid>,
+    token: String,
+    owner: String,
+    pin: super::call_read::CallReadPin,
+    collected: std::sync::Arc<Collected>,
+}
+
+static WINDOWS: std::sync::LazyLock<std::sync::Mutex<std::collections::VecDeque<FeedWindow>>> =
+    std::sync::LazyLock::new(Default::default);
+
+pub(super) fn revoke_windows(owner: &str, binding: &str) {
+    WINDOWS
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .retain(|w| w.owner != owner || w.pin.binding != binding);
+}
+
+/// Retain the projected result of the first transaction. Later episodes can
+/// share a timestamp with this window or change the text of an existing row.
+pub(crate) fn pinned_page(
+    tx: &Transaction<'_>,
+    query: &FeedQuery,
+    scope: Option<&FeedScope>,
+    collect: impl FnOnce() -> KnowledgeResult<Collected>,
+) -> KnowledgeResult<FeedPage> {
+    let scope = scope.map(|scope| *scope.0.get_or_init(uuid::Uuid::new_v4));
+    let resumed = match &query.since {
+        Since::Cursor(token) => {
+            let cursor = decode_cursor(token)?;
+            let legacy_resume = cursor.owner.is_none() && cursor.window.is_none() && cursor.resume;
+            if !legacy_resume && cursor.owner.as_deref() != Some(&query.loupist_id) {
+                return Err(invalid("change_cursor_invalid"));
+            }
+            if query.axis_explicit && cursor.axis != query.axis {
+                return Err(invalid("cursor_axis_mismatch"));
+            }
+            if cursor.resume {
+                // The time bound starts a fresh read, including on the next replay day.
+                None
+            } else {
+                if cursor.cutoff != query.cutoff {
+                    return Err(invalid("change_cursor_invalid"));
+                }
+                let (pin, collected) = WINDOWS
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .iter()
+                    .find(|window| {
+                        window.token == *token
+                            && window.owner == query.loupist_id
+                            && window.scope == scope
+                    })
+                    .map(|window| (window.pin.clone(), std::sync::Arc::clone(&window.collected)))
+                    .ok_or(world_store::EXPIRED)?;
+                pin.validate_materialized(tx, &query.loupist_id, query.cutoff)?;
+                if (!query.about.is_empty() && query.about != collected.about)
+                    || (query.kinds.is_some() && query.kinds != collected.kinds)
+                {
+                    return Err(invalid("change_cursor_invalid"));
+                }
+                Some((pin, collected, resolve_since(query)?.1))
+            }
+        }
+        _ => None,
+    };
+    let (pin, snapshot, position) = match resumed {
+        Some(parts) => parts,
+        None => {
+            let pin = super::call_read::CallReadPin::acquire(tx, &query.loupist_id, query.cutoff)?;
+            let mut collected = collect()?;
+            let source_ids: BTreeSet<_> = collected
+                .drafts
+                .iter()
+                .filter(|draft| !draft.hide && !draft.source_record_id.is_empty())
+                .map(|draft| &draft.source_record_id)
+                .collect();
+            let mut statement = tx.prepare_cached(
+                "SELECT record_id,title FROM knowledge_records WHERE kind='source' AND owner_loupist_id=?1
+                 AND record_id IN (SELECT value FROM json_each(?2))")?;
+            collected.source_titles = statement
+                .query_map(
+                    params![query.loupist_id, serde_json::to_string(&source_ids)?],
+                    |row| Ok((row.get(0)?, row.get(1)?)),
+                )?
+                .collect::<rusqlite::Result<_>>()?;
+            (pin, std::sync::Arc::new(collected), None)
+        }
+    };
+    let mut selected = (*snapshot).clone();
+    selected.position = position.or(selected.position);
+    let mut page = finish(selected);
+    let mut next = decode_cursor(page.body["next"].as_str().ok_or(world_store::EXPIRED)?)?;
+    next.owner = Some(query.loupist_id.clone());
+    next.cutoff = query.cutoff;
+    if !next.resume {
+        next.window = Some(uuid::Uuid::new_v4().simple().to_string());
+        let token = encode_cursor(&next);
+        let mut cache = WINDOWS
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        // A retained window is disposable. A missing or oversize continuation
+        // expires explicitly instead of opening a similar query at a new head.
+        if pin.live_binding()
+            && snapshot.drafts.len() <= 4096
+            && snapshot.nodes.len() <= 4096
+            && snapshot.claims.len() <= 4096
+            && super::call_read::fits_window(snapshot.as_ref())
+        {
+            if cache.len() >= 32 {
+                cache.pop_front();
+            }
+            cache.push_back(FeedWindow {
+                scope,
+                token: token.clone(),
+                owner: query.loupist_id.clone(),
+                pin,
+                collected: snapshot,
+            });
+        }
+        page.body["next"] = Value::String(token);
+    } else {
+        page.body["next"] = Value::String(encode_cursor(&next));
+    }
+    Ok(page)
+}
+
 pub(crate) fn finish(collected: Collected) -> FeedPage {
     let mut kept = Vec::new();
     for draft in collected.drafts {
         if draft.hide {
             continue;
         }
-        if draft.kind != ChangeKind::Lens && !collected.claims.contains_key(&draft.claim_id) {
+        if draft.kind != ChangeKind::Lens
+            && draft.historical_claim.is_none()
+            && !collected.claims.contains_key(&draft.claim_id)
+        {
             continue;
         }
         kept.push(draft);
     }
+    // Use the full projected window on every page. An elapsed ending and a
+    // newly reported ending can attach separate claims to one Lens section
+    // in the same seal, so the cursor can fall inside a group of equal keys.
+    let start = collected.position.as_ref().map_or(0, |position| {
+        let upper = kept.partition_point(|draft| draft.key <= position.key);
+        position.equal_rows.map_or(upper, |count| {
+            let lower = kept[..upper].partition_point(|draft| draft.key < position.key);
+            lower.saturating_add(count).min(upper)
+        })
+    });
+    let remaining = &kept[start..];
     let mut totals = serde_json::Map::new();
-    for draft in &kept {
+    for draft in remaining {
         let count = totals
             .entry(draft.kind.as_str().to_owned())
             .or_insert(json!(0));
         *count = json!(count.as_u64().unwrap_or(0) + 1);
     }
-    let capped = kept.len() > collected.limit as usize;
-    let page: Vec<Draft> = kept.into_iter().take(collected.limit as usize).collect();
+    let capped = remaining.len() > collected.limit as usize;
+    let page = &remaining[..remaining.len().min(collected.limit as usize)];
     let next = if let Some(last) = page.last().filter(|_| capped) {
+        let end = start + page.len();
+        let after_equal_rows = (kept[end].key == last.key)
+            .then(|| end - kept[..end].partition_point(|row| row.key < last.key));
         encode_cursor(&Cursor {
+            owner: None,
+            cutoff: None,
+            window: None,
             v: 1,
             axis: collected.axis,
             since_date: collected.since_date.clone(),
@@ -816,11 +1075,15 @@ pub(crate) fn finish(collected: Collected) -> FeedPage {
             after_kind: Some(last.key.kind),
             after_claim: Some(last.key.claim.clone()),
             after_with: Some(last.key.partner.clone()),
+            after_equal_rows,
             resume: false,
             first_run: collected.first_run,
         })
     } else {
         encode_cursor(&Cursor {
+            owner: None,
+            cutoff: None,
+            window: None,
             v: 1,
             axis: collected.axis,
             since_date: None,
@@ -846,6 +1109,7 @@ pub(crate) fn finish(collected: Collected) -> FeedPage {
             after_kind: None,
             after_claim: None,
             after_with: None,
+            after_equal_rows: None,
             resume: true,
             first_run: false,
         })
@@ -854,7 +1118,7 @@ pub(crate) fn finish(collected: Collected) -> FeedPage {
     let mut lens = Vec::new();
     let mut page_claims = Vec::new();
     let mut seen = BTreeSet::new();
-    for draft in &page {
+    for draft in page {
         if draft.kind == ChangeKind::Lens {
             lens.push(json!({
                 "recordId": draft.lens_record_id,
@@ -866,10 +1130,14 @@ pub(crate) fn finish(collected: Collected) -> FeedPage {
             }));
             continue;
         }
-        let Some(claim) = collected.claims.get(&draft.claim_id) else {
+        let Some(claim) = draft
+            .historical_claim
+            .as_ref()
+            .or_else(|| collected.claims.get(&draft.claim_id))
+        else {
             continue;
         };
-        if seen.insert(claim.id.clone()) {
+        if draft.historical_claim.is_none() && seen.insert(claim.id.clone()) {
             page_claims.push(claim.clone());
         }
         let endpoints: Vec<Value> = claim
@@ -895,7 +1163,7 @@ pub(crate) fn finish(collected: Collected) -> FeedPage {
             "invalidAt": claim.invalid_at,
             "status": claim.status.as_str(),
             "source": {
-                "title": "",
+                "title": collected.source_titles.get(&draft.source_record_id).map(String::as_str).unwrap_or(""),
                 "publicationTime": draft.publication,
                 "readArgs": {
                     "scope": "source",
@@ -906,6 +1174,9 @@ pub(crate) fn finish(collected: Collected) -> FeedPage {
             },
             "evidence": evidence_reads(&collected.span_sources, claim),
         });
+        if let Some(by) = super::world_corrections::disputed_by(claim) {
+            row["disputed_by"] = json!(by);
+        }
         if claim.evidence.len() > row["evidence"].as_array().map(Vec::len).unwrap_or(0) {
             row["evidenceUnresolved"] = json!(true);
         }
@@ -977,14 +1248,17 @@ struct Resolved {
     from_cursor: bool,
 }
 
-fn resolve_since(query: &FeedQuery) -> KnowledgeResult<(Resolved, Option<SortKey>)> {
+fn resolve_since(query: &FeedQuery) -> KnowledgeResult<(Resolved, Option<PagePosition>)> {
     match &query.since {
         Since::Cursor(token) => {
             let cursor = decode_cursor(token)?;
             if query.axis_explicit && query.axis != cursor.axis {
                 return Err(invalid("cursor_axis_mismatch"));
             }
-            if cursor.v != 1 || !(1..=MAX_LIMIT).contains(&cursor.limit) {
+            if cursor.v != 1
+                || !(1..=MAX_LIMIT).contains(&cursor.limit)
+                || cursor.after_equal_rows == Some(0)
+            {
                 return Err(invalid("change_cursor_invalid"));
             }
             let position = match (
@@ -994,12 +1268,15 @@ fn resolve_since(query: &FeedQuery) -> KnowledgeResult<(Resolved, Option<SortKey
                 cursor.after_kind,
                 cursor.after_claim,
             ) {
-                (false, Some(time), Some(tie), Some(kind), Some(claim)) => Some(SortKey {
-                    time,
-                    tie,
-                    kind,
-                    claim,
-                    partner: cursor.after_with.unwrap_or_default(),
+                (false, Some(time), Some(tie), Some(kind), Some(claim)) => Some(PagePosition {
+                    key: SortKey {
+                        time,
+                        tie,
+                        kind,
+                        claim,
+                        partner: cursor.after_with.unwrap_or_default(),
+                    },
+                    equal_rows: cursor.after_equal_rows,
                 }),
                 (true, None, None, None, None) => None,
                 (false, None, None, None, None) => None,
@@ -1080,65 +1357,92 @@ fn encode_cursor(cursor: &Cursor) -> String {
     format!("{CURSOR_PREFIX}{}", URL_SAFE_NO_PAD.encode(bytes))
 }
 
-fn load_head(
-    tx: &Transaction<'_>,
-    loupist_id: &str,
-    tables: bool,
-) -> KnowledgeResult<Option<Head>> {
+fn load_head(tx: &Transaction<'_>, loupist_id: &str) -> KnowledgeResult<Option<Head>> {
     let Some(world) = super::catalog::world_record(tx, loupist_id)? else {
         return Ok(None);
     };
     let Some(revision_id) = world.revision_id else {
         return Ok(None);
     };
-    if tables
+    let revision = head_revision(tx, &world.record_id, &revision_id)?;
+    Ok(Some(Head {
+        record_id: world.record_id,
+        revision_id,
+        revision_digest: revision.revision_digest,
+        created_at_ms: revision.at_ms,
+        claims: BTreeMap::new(),
+        nodes: BTreeMap::new(),
+    }))
+}
+
+// A feed window may touch any claim through episodes, Lens sections, scope
+// expansion and status changes. Load the full projection once for the window.
+fn load_feed_head(
+    tx: &Transaction<'_>,
+    loupist_id: &str,
+    cutoff: Option<NaiveDate>,
+) -> KnowledgeResult<Option<Head>> {
+    let Some(mut head) = load_head(tx, loupist_id)? else {
+        return Ok(None);
+    };
+    let (mut claims, mut nodes) = if cutoff.is_none()
         && super::world::reads::mirrors(
             tx,
             super::world::reads::Reader::ChangeFeed,
-            &world.record_id,
-            &revision_id,
-        )?
-    {
-        let (revision_digest, created_at_ms) = tx.query_row(
-            "SELECT revision_digest, created_at_ms FROM knowledge_record_revisions WHERE revision_id = ?1",
-            [&revision_id],
-            |row| Ok((row.get(0)?, row.get(1)?)),
-        )?;
-        let claims = super::world::reads::claims(tx, &world.record_id)?;
-        let nodes = super::world::reads::nodes(tx, &world.record_id)?;
-        return Ok(Some(Head {
-            record_id: world.record_id,
-            revision_id,
-            revision_digest,
-            created_at_ms,
-            claims: claims
-                .into_iter()
-                .map(|claim| (claim.id.clone(), claim))
-                .collect(),
-            nodes: nodes
-                .into_iter()
-                .map(|node| (node.id.clone(), node))
-                .collect(),
-        }));
+            &head.record_id,
+            &head.revision_id,
+        )? {
+        (
+            super::world::reads::claims(tx, &head.record_id)?,
+            super::world::reads::nodes(tx, &head.record_id)?,
+        )
+    } else {
+        let (_, mut body) = world_store::load_body(tx, &head.record_id, Tier::All)?;
+        if let Some(day) = cutoff {
+            super::world_entity_corrections::project(
+                tx,
+                loupist_id,
+                &head.record_id,
+                &head.revision_id,
+                crate::commands::knowledge::as_of::Cutoff(day),
+                &mut body,
+            )?;
+        }
+        (body.claims, body.nodes)
+    };
+    if cutoff.is_none() {
+        super::world_entity_corrections::authenticate(tx, loupist_id, &head.record_id, &mut nodes)?;
     }
-    let stored = super::revision::load_revision(tx, &revision_id)?;
-    let body: super::WorldSnapshotBody = super::canonical::from_json(&stored.payload_json)?;
-    Ok(Some(Head {
-        record_id: world.record_id,
-        revision_id: stored.revision_id,
-        revision_digest: stored.revision_digest,
-        created_at_ms: stored.created_at_ms,
-        claims: body
-            .claims
-            .into_iter()
-            .map(|claim| (claim.id.clone(), claim))
-            .collect(),
-        nodes: body
-            .nodes
-            .into_iter()
-            .map(|node| (node.id.clone(), node))
-            .collect(),
-    }))
+    super::world_corrections::authenticate(tx, loupist_id, &mut claims)?;
+    head.claims = claims
+        .into_iter()
+        .map(|claim| (claim.id.clone(), claim))
+        .collect();
+    head.nodes = nodes
+        .into_iter()
+        .map(|node| (node.id.clone(), node))
+        .collect();
+    Ok(Some(head))
+}
+
+fn head_claims<'a>(
+    tx: &Transaction<'_>,
+    reader: super::world::reads::Reader,
+    record_id: &str,
+    revision_id: &str,
+    ids: impl IntoIterator<Item = &'a str>,
+) -> KnowledgeResult<BTreeMap<String, GraphClaim>> {
+    if super::world::reads::mirrors(tx, reader, record_id, revision_id)? {
+        return world_store::claims(tx, record_id, ids);
+    }
+    let ids: BTreeSet<_> = ids.into_iter().collect();
+    let (_, body) = world_store::load_body(tx, record_id, Tier::All)?;
+    Ok(body
+        .claims
+        .into_iter()
+        .filter(|claim| ids.contains(claim.id.as_str()))
+        .map(|claim| (claim.id.clone(), claim))
+        .collect())
 }
 
 struct Scope {
@@ -1166,6 +1470,7 @@ fn scope_of(
     loupist_id: &str,
     about: &[AboutRef],
     head: Option<&Head>,
+    assets: &BTreeMap<String, String>,
 ) -> KnowledgeResult<Scope> {
     if about.is_empty() {
         return Ok(Scope {
@@ -1194,6 +1499,10 @@ fn scope_of(
                     return Err(invalid("change_about_invalid"));
                 }
                 let Some(page) = super::assets::get_page(tx, loupist_id, id)? else {
+                    if let Some(name) = assets.get(id) {
+                        names.push(fold(name));
+                        continue;
+                    }
                     return Err(KnowledgeError::NotFound);
                 };
                 names.push(fold(&page.name));
@@ -1262,7 +1571,12 @@ fn span_read(
     }
     let record: Option<String> = tx
         .query_row(
-            "SELECT record_id FROM knowledge_source_spans WHERE span_id = ?1",
+            &crate::knowledge::world_store::read_position::sql(
+                tx,
+                "SELECT s.record_id FROM knowledge_source_spans s
+             JOIN knowledge_records m ON m.record_id = s.record_id AND m.kind = 'source'
+             WHERE s.span_id = ?1",
+            ),
             [span_id],
             |row| row.get(0),
         )
@@ -1272,7 +1586,9 @@ fn span_read(
     };
     let revision: Option<String> = tx
         .query_row(
-            "SELECT revision_id FROM knowledge_record_heads WHERE record_id = ?1",
+            "SELECT h.revision_id FROM knowledge_record_heads h
+             JOIN knowledge_record_revisions r ON r.revision_id = h.revision_id AND r.record_id = h.record_id
+             WHERE h.record_id = ?1",
             [&record],
             |row| row.get(0),
         )
@@ -1284,13 +1600,7 @@ fn span_read(
     // span of the same record stays known. That later identity is not a label
     // for a claim the other side still shows.
     if let Some(cutoff) = cutoff {
-        let payload: Option<String> = tx
-            .query_row(
-                "SELECT payload_json FROM knowledge_record_revisions WHERE revision_id = ?1",
-                [&revision],
-                |row| row.get(0),
-            )
-            .optional()?;
+        let payload = source_revision_payload(tx, &revision)?;
         let known = payload
             .as_deref()
             .and_then(|payload| serde_json::from_str::<Value>(payload).ok())
@@ -1325,9 +1635,12 @@ fn source_for_span(
 ) -> KnowledgeResult<Option<String>> {
     Ok(tx
         .query_row(
-            "SELECT source_record_id FROM knowledge_world_episodes
+            &crate::knowledge::world_store::read_position::sql(
+                tx,
+                "SELECT source_record_id FROM knowledge_world_episodes
              WHERE loupist_id = ?1 AND span_id = ?2
              ORDER BY created_at_ms DESC LIMIT 1",
+            ),
             params![loupist_id, span_id],
             |row| row.get(0),
         )
@@ -1454,14 +1767,15 @@ fn episode_hits(
         }
         return Ok(hits);
     }
-    let mut statement = tx.prepare(
+    let mut statement = tx.prepare(&crate::knowledge::world_store::read_position::sql(
+        tx,
         "SELECT episode_id, source_record_id, source_revision_id, span_id, publication_json,
                 changes_json, backfilled, created_at_ms
          FROM knowledge_world_episodes
          WHERE loupist_id = ?1 AND world_record_id = ?2
            AND (backfilled = 1 OR created_at_ms <= ?3)
          ORDER BY episode_id",
-    )?;
+    ))?;
     let rows = statement.query_map(params![loupist_id, world_id, until_ms], |row| {
         Ok((
             row.get::<_, String>(0)?,
@@ -1542,6 +1856,7 @@ fn push_episode_drafts(
                 return;
             }
             drafts.push(Draft {
+                historical_claim: None,
                 key: SortKey {
                     time,
                     tie: hit.episode_id.clone(),
@@ -1621,14 +1936,16 @@ fn fill_withdrawn_endings(
         }
     }
     let removed = super::memory_controls::load(tx, loupist_id)?.removed;
-    let mut statement = tx.prepare(
-        "SELECT episode_id, created_at_ms, source_record_id, changes_json
-         FROM knowledge_world_episodes
-         WHERE loupist_id = ?1 AND world_record_id = ?2
+    let mut statement = tx.prepare(&crate::knowledge::world_store::read_position::sql(
+        tx,
+        "SELECT e.episode_id, e.created_at_ms, e.source_record_id, e.changes_json, r.seq, e.rowid
+         FROM knowledge_world_episodes e LEFT JOIN knowledge_world_revisions r
+           ON r.world_record_id=e.world_record_id AND r.revision_id=e.sealed_revision_id
+         WHERE e.loupist_id = ?1 AND e.world_record_id = ?2
            AND (episode_id IN (SELECT value FROM json_each(?4))
                 OR EXISTS (SELECT 1 FROM json_each(changes_json, '$.ended') AS ended
                            WHERE ended.value ->> 'claim' IN (SELECT value FROM json_each(?3))))",
-    )?;
+    ))?;
     let rows = statement.query_map(
         params![
             loupist_id,
@@ -1642,14 +1959,17 @@ fn fill_withdrawn_endings(
                 row.get::<_, i64>(1)?,
                 row.get::<_, String>(2)?,
                 row.get::<_, String>(3)?,
+                row.get::<_, Option<i64>>(4)?,
+                row.get::<_, i64>(5)?,
             ))
         },
     )?;
     let mut at = BTreeMap::new();
-    let mut endings: Vec<((i64, String), EpisodeEnd)> = Vec::new();
+    let mut endings = Vec::new();
     for row in rows {
-        let (episode_id, created_at_ms, source, changes) = row?;
-        at.insert(episode_id.clone(), created_at_ms);
+        let (episode_id, created_at_ms, source, changes, seq, position) = row?;
+        let order = (created_at_ms, seq, position);
+        at.insert(episode_id.clone(), order);
         if removed.contains(&source) {
             continue;
         }
@@ -1660,7 +1980,7 @@ fn fill_withdrawn_endings(
         };
         for end in changes.ended {
             if wanted.contains(&end.claim) {
-                endings.push(((created_at_ms, episode_id.clone()), end));
+                endings.push((order, end));
             }
         }
     }
@@ -1671,10 +1991,9 @@ fn fill_withdrawn_endings(
         let Some(episode_id) = &draft.episode_id else {
             continue;
         };
-        let Some(&reopened_at) = at.get(episode_id) else {
+        let Some(&reopening) = at.get(episode_id) else {
             continue;
         };
-        let reopening = (reopened_at, episode_id.clone());
         draft.ending = endings
             .iter()
             .filter(|(read, end)| end.claim == draft.claim_id && *read < reopening)
@@ -1733,6 +2052,7 @@ fn elapsed_drafts(
             }
         };
         drafts.push(Draft {
+            historical_claim: None,
             key: SortKey {
                 time,
                 tie: format!("elapsed:{}", item.episode.episode_id),
@@ -1769,12 +2089,13 @@ fn effective_end_drafts(
     resolved: &Resolved,
     until_ms: i64,
 ) -> KnowledgeResult<Vec<Draft>> {
-    let mut statement = tx.prepare(
+    let mut statement = tx.prepare(&crate::knowledge::world_store::read_position::sql(
+        tx,
         "SELECT event_id, at_ms, origin -> 'effectiveEnd', origin ->> 'spanId'
          FROM knowledge_growth_events
          WHERE loupist_id = ?1 AND record_id = ?2 AND kind = 'claim_ended'
            AND at_ms <= ?3 AND origin -> 'effectiveEnd' IS NOT NULL",
-    )?;
+    ))?;
     let rows = statement.query_map(params![query.loupist_id, head.record_id, until_ms], |row| {
         Ok((
             row.get::<_, String>(0)?,
@@ -1800,10 +2121,13 @@ fn effective_end_drafts(
         }
         let source = tx
             .query_row(
-                "SELECT episode_id, source_record_id, source_revision_id, publication_json
+                &crate::knowledge::world_store::read_position::sql(
+                    tx,
+                    "SELECT episode_id, source_record_id, source_revision_id, publication_json
              FROM knowledge_world_episodes
              WHERE loupist_id = ?1 AND world_record_id = ?2 AND span_id = ?3
-             ORDER BY created_at_ms DESC, episode_id DESC LIMIT 1",
+             ORDER BY created_at_ms DESC, rowid DESC LIMIT 1",
+                ),
                 params![query.loupist_id, head.record_id, span],
                 |row| {
                     Ok((
@@ -1837,6 +2161,7 @@ fn effective_end_drafts(
             }
         };
         drafts.push(Draft {
+            historical_claim: None,
             key: SortKey {
                 time,
                 tie: event_id,
@@ -1865,6 +2190,48 @@ fn effective_end_drafts(
     Ok(drafts)
 }
 
+/// A removal belongs to the row immediately before its publication. Check
+/// the owner's surviving Source spans before exposing text from either image.
+fn historical_transition_claim(
+    tx: &Transaction<'_>,
+    owner: &str,
+    world: &str,
+    claim: &str,
+    publication: Option<&str>,
+    cutoff: Option<NaiveDate>,
+) -> KnowledgeResult<Option<GraphClaim>> {
+    let Some(publication) = publication
+        .and_then(|p| serde_json::from_str::<super::growth::WorldGrowthPublication>(p).ok())
+    else {
+        return Ok(None);
+    };
+    let read = |before| {
+        world_store::claim_at_publication(tx, owner, world, claim, &publication.revision_id, before)
+    };
+    let mut image = match read(false)? {
+        Some(image) => image,
+        None => match read(true)? {
+            Some(image) => image,
+            None => return Ok(None),
+        },
+    };
+    let spans = image.evidence.iter().map(|e| e.span_id.clone()).collect();
+    let facts = world_store::known::load_span_facts(tx, owner, world, &spans)?;
+    image.evidence.retain(|e| {
+        facts
+            .get(&e.span_id)
+            .is_some_and(|f| f.known_by(cutoff.map(crate::commands::knowledge::as_of::Cutoff)))
+    });
+    let Some(first) = image.evidence.first() else {
+        return Ok(None);
+    };
+    image.attribution.clone_from(&first.attribution);
+    image
+        .qualifiers
+        .retain(|q| !super::is_user_correction_qualifier(&q.key));
+    Ok(Some(image))
+}
+
 #[allow(clippy::too_many_arguments)]
 fn status_drafts(
     tx: &Transaction<'_>,
@@ -1881,12 +2248,13 @@ fn status_drafts(
     if !wants(kinds, ChangeKind::Disputed) && !wants(kinds, ChangeKind::Withdrawn) {
         return Ok(Vec::new());
     }
-    let mut statement = tx.prepare(
-        "SELECT event_id, at_ms, kind, subject_id, publication_json FROM knowledge_growth_events
+    let mut statement = tx.prepare(&crate::knowledge::world_store::read_position::sql(
+        tx,
+        "SELECT event_id, at_ms, kind, subject_id, publication_json, rowid FROM knowledge_growth_events
          WHERE loupist_id = ?1 AND kind IN ('claim_disputed', 'claim_withdrawn')
            AND record_id = ?2
          ORDER BY at_ms, event_id",
-    )?;
+    ))?;
     let rows = statement.query_map(params![loupist_id, head.record_id], |row| {
         Ok((
             row.get::<_, String>(0)?,
@@ -1894,11 +2262,13 @@ fn status_drafts(
             row.get::<_, String>(2)?,
             row.get::<_, Option<String>>(3)?,
             row.get::<_, Option<String>>(4)?,
+            row.get::<_, i64>(5)?,
         ))
     })?;
     let mut drafts = Vec::new();
+    let mut lifetimes = BTreeMap::new();
     for row in rows {
-        let (event_id, at_ms, kind, subject, publication) = row?;
+        let (event_id, at_ms, kind, subject, publication, event_row) = row?;
         let Some(claim_id) = subject else {
             continue;
         };
@@ -1913,7 +2283,39 @@ fn status_drafts(
         if !wants(kinds, kind) {
             continue;
         }
-        let Some(claim) = head.claims.get(&claim_id) else {
+        let first = match lifetimes.entry(claim_id.clone()) {
+            std::collections::btree_map::Entry::Occupied(entry) => *entry.get(),
+            std::collections::btree_map::Entry::Vacant(entry) => *entry.insert(
+                super::world_corrections::lifetime_start(tx, loupist_id, &claim_id)?,
+            ),
+        };
+        // Growth can outlive both the row and its ID. Only attach a different
+        // lifetime's transition to the image from the publication that caused it.
+        let historical_claim = if event_row <= first || !head.claims.contains_key(&claim_id) {
+            let Some(mut image) = historical_transition_claim(
+                tx,
+                loupist_id,
+                &head.record_id,
+                &claim_id,
+                publication.as_deref(),
+                cutoff,
+            )?
+            else {
+                continue;
+            };
+            image.status = if kind == ChangeKind::Withdrawn {
+                super::ClaimStatus::Withdrawn
+            } else {
+                super::ClaimStatus::Disputed
+            };
+            Some(image)
+        } else {
+            None
+        };
+        let Some(claim) = historical_claim
+            .as_ref()
+            .or_else(|| head.claims.get(&claim_id))
+        else {
             continue;
         };
         if !scope.matches_claim(claim) {
@@ -1921,7 +2323,11 @@ fn status_drafts(
         }
         // The transition is dated by the witness that wrote it, or by the
         // event itself. The claim's own publication is when it was added.
-        let transition = event_transition(tx, loupist_id, publication.as_deref(), at_ms)?;
+        let Some(transition) =
+            event_transition(tx, loupist_id, publication.as_deref(), at_ms, cutoff)?
+        else {
+            continue;
+        };
         if axis == Axis::Published {
             if !published_in(resolved, Some(&transition), cutoff) {
                 continue;
@@ -1935,6 +2341,7 @@ fn status_drafts(
             publication_sort_ms(Some(&transition)).unwrap_or(at_ms)
         };
         drafts.push(Draft {
+            historical_claim,
             // Disputes and withdrawals of one reading come in claim and kind
             // order, not in the order of their random event ids; the event id
             // keeps two rows apart.
@@ -1982,84 +2389,121 @@ impl super::KnowledgeWrite<'_> {
         loupist_id: &str,
         world_record_id: &str,
     ) -> KnowledgeResult<BTreeMap<String, i64>> {
-        let mut statement = self.tx.prepare(
-            "SELECT span_id, MIN(created_at_ms) FROM knowledge_world_episodes
+        let mut statement = self
+            .tx
+            .prepare(&crate::knowledge::world_store::read_position::sql(
+                self.tx,
+                "SELECT span_id, MIN(created_at_ms) FROM knowledge_world_episodes
              WHERE loupist_id = ?1 AND world_record_id = ?2 AND backfilled = 0
              GROUP BY span_id",
-        )?;
+            ))?;
         let rows = statement.query_map(params![loupist_id, world_record_id], |row| {
             Ok((row.get::<_, String>(0)?, row.get::<_, i64>(1)?))
         })?;
         Ok(rows.collect::<Result<_, _>>()?)
     }
-
-    /// Status reached by replaying, in order, the dispute and withdrawal events
-    /// `known` admits (the cutoff's rule, from the event's publication and time).
-    /// `None` means no such event was recorded, so the stored status stands.
-    /// A later transition does not erase one the cutoff had already reached.
-    pub(crate) fn status_known_by(
-        &self,
-        loupist_id: &str,
-        claim_id: &str,
-        known: &mut dyn FnMut(Option<&str>, i64) -> bool,
-    ) -> KnowledgeResult<Option<super::ClaimStatus>> {
-        let mut statement = self.tx.prepare(
-            "SELECT at_ms, kind, publication_json FROM knowledge_growth_events
-             WHERE loupist_id = ?1 AND subject_id = ?2
-               AND kind IN ('claim_disputed', 'claim_withdrawn')
-             ORDER BY at_ms, event_id",
-        )?;
-        let rows = statement.query_map(params![loupist_id, claim_id], |row| {
-            Ok((
-                row.get::<_, i64>(0)?,
-                row.get::<_, String>(1)?,
-                row.get::<_, Option<String>>(2)?,
-            ))
-        })?;
-        let mut saw = false;
-        let mut status = super::ClaimStatus::Active;
-        for row in rows {
-            let (at_ms, kind, publication) = row?;
-            saw = true;
-            if known(publication.as_deref(), at_ms) {
-                status = if kind == "claim_disputed" {
-                    super::ClaimStatus::Disputed
-                } else {
-                    super::ClaimStatus::Withdrawn
-                };
-            }
-        }
-        Ok(saw.then_some(status))
-    }
 }
 
 /// When the status change was published: its witness Source, or the event day.
+/// Resolve the Source capture that witnessed this particular change. The
+/// current Source head may contain a second capture with a different date.
+pub(crate) fn transition_capture(
+    tx: &Transaction<'_>,
+    owner: &str,
+    publication: &Value,
+) -> KnowledgeResult<Option<world_store::known::SpanFacts>> {
+    let (Some(world_revision), Some(source), Some(revision)) = (
+        publication["revisionId"].as_str(),
+        publication
+            .pointer("/source/recordId")
+            .and_then(Value::as_str),
+        publication
+            .pointer("/source/revisionId")
+            .and_then(Value::as_str),
+    ) else {
+        return Ok(None);
+    };
+    if super::memory_controls::load(tx, owner)?
+        .removed
+        .contains(source)
+    {
+        return Ok(None);
+    }
+    let Some(world) = super::catalog::world_record(tx, owner)? else {
+        return Ok(None);
+    };
+    let exact =
+        super::world_episodes::transition_span(tx, owner, world_revision, source, revision)?;
+    let span = match exact {
+        Some(span) => Some(span),
+        None => {
+            // Pre-episode receipts have no span. The immutable capture
+            // catalog is sufficient when it contains just one capture.
+            // A multi-capture Source must prove a singleton in the specific
+            // revision referenced by this receipt.
+            tx.query_row(
+                "SELECT s.span_id FROM knowledge_source_spans s
+                 JOIN knowledge_records r ON r.record_id=s.record_id AND r.kind='source'
+                 JOIN knowledge_record_revisions v ON v.record_id=r.record_id
+                 WHERE r.owner_loupist_id=?1 AND r.record_id=?2 AND v.revision_id=?3
+                   AND (NOT EXISTS (SELECT 1 FROM knowledge_source_captures c
+                          WHERE c.record_id=s.record_id AND c.capture_id!=s.capture_id)
+                     OR CASE WHEN json_valid(v.payload_json) THEN
+                          json_array_length(v.payload_json,'$.source.captures')=1
+                          AND json_extract(v.payload_json,'$.source.captures[0].captureId')=s.capture_id
+                        ELSE 0 END)
+                 ORDER BY s.span_id LIMIT 1",
+                params![owner, source, revision], |r| r.get::<_,String>(0)
+            ).optional()?
+        }
+    };
+    let Some(span) = span else {
+        return Ok(None);
+    };
+    Ok(world_store::known::load_span_facts(
+        tx,
+        owner,
+        &world.record_id,
+        &BTreeSet::from([span.clone()]),
+    )?
+    .remove(&span)
+    .filter(|facts| facts.source_record == source))
+}
+
 fn event_transition(
     tx: &Transaction<'_>,
-    loupist_id: &str,
+    owner: &str,
     publication: Option<&str>,
     at_ms: i64,
-) -> KnowledgeResult<TimePoint> {
+    cutoff: Option<NaiveDate>,
+) -> KnowledgeResult<Option<TimePoint>> {
+    let mut recorded = at_ms;
     if let Some(raw) = publication {
-        if let Ok(value) = serde_json::from_str::<Value>(raw) {
-            if let Some(record) = value.pointer("/source/recordId").and_then(Value::as_str) {
-                if let Ok(meta) = source_meta(tx, loupist_id, record) {
-                    if let Some(day) = meta.published {
-                        return Ok(TimePoint {
-                            precision: super::TimePrecision::Date,
-                            value: Some(day.to_string()),
-                            approximate: false,
-                        });
-                    }
+        let publication: Value = serde_json::from_str(raw)?;
+        if publication.get("source").is_some_and(|s| !s.is_null()) {
+            let facts = transition_capture(tx, owner, &publication)?;
+            if let Some(day) = cutoff {
+                if !facts.as_ref().is_some_and(|f| {
+                    f.known_by(Some(crate::commands::knowledge::as_of::Cutoff(day)))
+                }) {
+                    return Ok(None);
+                }
+            }
+            if let Some(facts) = facts {
+                if let Some(published) = facts.publication.filter(|p| p.value.is_some()) {
+                    return Ok(Some(published));
+                }
+                if facts.authorship == super::Authorship::User {
+                    recorded = facts.received_at_ms;
                 }
             }
         }
     }
-    Ok(TimePoint {
+    Ok(Some(TimePoint {
         precision: super::TimePrecision::Date,
-        value: date_at_ms(at_ms).map(|day| day.to_string()),
+        value: date_at_ms(recorded).map(|day| day.to_string()),
         approximate: false,
-    })
+    }))
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -2099,6 +2543,7 @@ fn lens_drafts(
                     continue;
                 }
                 drafts.push(Draft {
+                    historical_claim: None,
                     key: SortKey {
                         time: transition.at_ms,
                         tie: transition.record_id.clone(),
@@ -2137,6 +2582,25 @@ fn lens_drafts(
                 });
             }
         }
+        // Keep/Clear can return a section to the same dated alert. Keep the
+        // first attachment in this request's interval, and retain later rows
+        // for any other claim newly attached to the same section and state.
+        drafts.sort_by_key(|draft| draft.key.time);
+        let mut attached = BTreeSet::new();
+        drafts.retain_mut(|draft| {
+            if draft.section_claims.is_empty() {
+                return true;
+            }
+            draft.section_claims.retain(|id| {
+                attached.insert((
+                    draft.key.tie.clone(),
+                    draft.key.claim.clone(),
+                    draft.key.partner.clone(),
+                    id.clone(),
+                ))
+            });
+            !draft.section_claims.is_empty()
+        });
         return Ok(drafts);
     }
     let entries = super::lens::index_entries(tx, loupist_id)?;
@@ -2149,7 +2613,7 @@ fn lens_drafts(
         let stored = super::revision::load_revision(tx, &page.revision_id)?;
         let body = super::lens_page::LensBody::from_payload(
             entry.kind,
-            super::canonical::from_json(&stored.payload_json)?,
+            super::canonical::from_json(stored.payload_json()?)?,
         )?;
         let Some(sections) = body.page().map(|page| page.sections.clone()) else {
             continue;
@@ -2182,6 +2646,7 @@ fn lens_drafts(
                 continue;
             }
             drafts.push(Draft {
+                historical_claim: None,
                 key: SortKey {
                     time: since_ms,
                     tie: entry.record_id.clone(),
@@ -2222,12 +2687,13 @@ fn lens_transitions(
     until_ms: i64,
     cutoff: Option<NaiveDate>,
 ) -> KnowledgeResult<Vec<Draft>> {
-    let mut statement = tx.prepare(
+    let mut statement = tx.prepare(&crate::knowledge::world_store::read_position::sql(
+        tx,
         "SELECT at_ms, kind, record_id, subject_id, after_summary, origin
          FROM knowledge_growth_events
          WHERE loupist_id = ?1 AND kind IN ('lens_superseded', 'lens_contested')
          ORDER BY at_ms, event_id",
-    )?;
+    ))?;
     let rows = statement.query_map(params![loupist_id], |row| {
         Ok((
             row.get::<_, i64>(0)?,
@@ -2293,6 +2759,7 @@ fn lens_transitions(
                 continue;
             }
             drafts.push(Draft {
+                historical_claim: None,
                 key: SortKey {
                     time: at_ms,
                     tie: record_id.clone(),
@@ -2385,7 +2852,8 @@ fn extraction_counts(
         if source.is_empty() {
             continue;
         }
-        let named = !scope.names.is_empty() && source_names_match(tx, &source, &scope.names)?;
+        let named =
+            !scope.names.is_empty() && source_names_match(tx, loupist_id, &source, &scope.names)?;
         if !(scope.whole || scope.sources.contains(&source) || named) {
             continue;
         }
@@ -2431,13 +2899,16 @@ fn extraction_counts(
 
 fn source_names_match(
     tx: &Transaction<'_>,
+    loupist_id: &str,
     record_id: &str,
     names: &[String],
 ) -> KnowledgeResult<bool> {
     let payload: Option<String> = tx
         .query_row(
-            "SELECT payload_json FROM knowledge_record_revisions WHERE record_id = ?1",
-            [record_id],
+            "SELECT r.payload_json FROM knowledge_record_revisions r
+             JOIN knowledge_records m ON m.record_id = r.record_id AND m.kind = 'source'
+             JOIN knowledge_record_heads h ON h.record_id=r.record_id AND h.revision_id=r.revision_id WHERE r.record_id = ?1 AND m.owner_loupist_id = ?2",
+            params![record_id, loupist_id],
             |row| row.get(0),
         )
         .optional()?;
@@ -2576,7 +3047,31 @@ pub(crate) fn between(
         .flat_map(|episode| episode.changes.ended.iter().map(|end| end.claim.clone()))
         .filter(|id| from_set.contains(id))
         .collect();
-    let head = load_head(tx, &query.loupist_id, query.cutoff.is_none())?;
+    let mut head = load_head(tx, &query.loupist_id)?;
+    if let Some(head) = &mut head {
+        let ids: BTreeSet<_> = to_set
+            .union(&from_set)
+            .map(String::as_str)
+            .chain(ended.iter().map(String::as_str))
+            .chain(to_eps.iter().flat_map(|episode| {
+                episode
+                    .changes
+                    .conflicts
+                    .iter()
+                    .map(|conflict| conflict.claim.as_str())
+            }))
+            .collect();
+        let scoped = head_claims(
+            tx,
+            super::world::reads::Reader::ChangeFeed,
+            &head.record_id,
+            &head.revision_id,
+            ids,
+        )?;
+        let mut claims: Vec<_> = scoped.into_values().collect();
+        super::world_corrections::authenticate(tx, &query.loupist_id, &mut claims)?;
+        head.claims = claims.into_iter().map(|c| (c.id.clone(), c)).collect();
+    }
     let projected = match (query.cutoff, head.as_ref()) {
         (Some(cutoff), Some(head)) if !head.revision_id.is_empty() => {
             Some(crate::commands::knowledge::as_of::world_claims_as_of(
@@ -2644,6 +3139,9 @@ pub(crate) fn between(
                     "invalidAt": invalid_at,
                     "evidence": evidence,
                 });
+                if let Some(by) = super::world_corrections::disputed_by(claim) {
+                    row["disputed_by"] = json!(by);
+                }
                 if unresolved {
                     row["evidenceUnresolved"] = json!(true);
                 }
@@ -2761,7 +3259,7 @@ pub(crate) fn comparison_delivery(
     cutoff: Option<NaiveDate>,
 ) -> KnowledgeResult<(String, String, String, Vec<GraphClaim>)> {
     let tx = write.tx;
-    let Some(head) = load_head(tx, loupist_id, cutoff.is_none())? else {
+    let Some(head) = load_head(tx, loupist_id)? else {
         return Ok((String::new(), String::new(), String::new(), Vec::new()));
     };
     let projected = match cutoff {
@@ -2790,16 +3288,23 @@ pub(crate) fn comparison_delivery(
             }
         }
     }
-    let claims = ids
-        .into_iter()
-        .filter_map(|id| {
-            if let Some(projected) = &projected {
-                projected.get(&id).cloned()
-            } else {
-                head.claims.get(&id).cloned()
-            }
-        })
+    let claims = if let Some(projected) = projected {
+        ids.iter()
+            .filter_map(|id| projected.get(id).cloned())
+            .collect()
+    } else {
+        let mut scoped: Vec<_> = head_claims(
+            tx,
+            super::world::reads::Reader::ChangeFeed,
+            &head.record_id,
+            &head.revision_id,
+            ids.iter().map(String::as_str),
+        )?
+        .into_values()
         .collect();
+        super::world_corrections::authenticate(tx, loupist_id, &mut scoped)?;
+        scoped
+    };
     Ok((
         head.record_id,
         head.revision_id,
@@ -2870,7 +3375,7 @@ fn source_meta(
         .ok_or(KnowledgeError::NotFound)?;
     let payload: String = tx.query_row(
         "SELECT v.payload_json FROM knowledge_record_heads h
-         JOIN knowledge_record_revisions v ON v.revision_id = h.revision_id
+         JOIN knowledge_record_revisions v ON v.revision_id = h.revision_id AND v.record_id = h.record_id
          WHERE h.record_id = ?1",
         [record_id],
         |row| row.get(0),
@@ -2880,7 +3385,7 @@ fn source_meta(
     let mut forms = BTreeSet::new();
     collect_declared(&value, &mut companies, &mut forms, 0);
     let mut bodies =
-        tx.prepare("SELECT body FROM knowledge_search_documents WHERE record_id = ?1")?;
+        tx.prepare("SELECT d.body FROM knowledge_search_documents d JOIN knowledge_record_heads h USING(record_id,revision_id) WHERE d.record_id=?1")?;
     let rows = bodies.query_map([record_id], |row| row.get::<_, String>(0))?;
     for row in rows {
         if let Ok(body) = serde_json::from_str::<Value>(&row?) {
@@ -3088,8 +3593,9 @@ fn asset_identity(
         Err(error) => return Err(error.into()),
     };
     if let Some(entity_id) = entity_id {
-        if let Some(head) = load_head(tx, loupist_id, false)? {
-            if let Some(node) = head.nodes.get(&entity_id) {
+        if let Some(head) = load_head(tx, loupist_id)? {
+            let nodes = world_store::nodes(tx, &head.record_id, [entity_id.as_str()])?;
+            if let Some(node) = nodes.get(&entity_id) {
                 push_name(&mut names, &node.name);
                 for alias in &node.aliases {
                     push_name(&mut names, alias);
@@ -3199,11 +3705,10 @@ pub(crate) fn claim_lineage(
     claim_id: &str,
 ) -> KnowledgeResult<Value> {
     let mut accepted = BTreeMap::new();
-    if let Some(head) = world_head_revision(tx, loupist_id)? {
-        let revision = super::revision::load_revision(tx, &head)?;
-        let body = super::canonical::from_json(&revision.payload_json)?;
+    if let Some(head) = load_head(tx, loupist_id)? {
+        let (_, body) = world_store::load_body(tx, &head.record_id, Tier::All)?;
         accepted =
-            world_episodes::claim_readings(tx, loupist_id, &revision.record_id, &body, claim_id)?;
+            world_episodes::claim_readings(tx, loupist_id, &head.record_id, &body, claim_id)?;
     }
     let episodes = world_episodes::for_claim_with_readings(tx, loupist_id, claim_id, &accepted)?;
     let mut created = None;
@@ -3373,6 +3878,21 @@ pub(crate) fn claim_lineage_replayed(
     }))
 }
 
+fn source_revision_payload(
+    tx: &Transaction<'_>,
+    revision_id: &str,
+) -> KnowledgeResult<Option<String>> {
+    Ok(tx
+        .query_row(
+            "SELECT r.payload_json FROM knowledge_record_revisions r
+             JOIN knowledge_records m ON m.record_id = r.record_id AND m.kind = 'source'
+             WHERE r.revision_id = ?1",
+            [revision_id],
+            |row| row.get(0),
+        )
+        .optional()?)
+}
+
 /// Publication stored on the Source revision for one span. A later correction
 /// of that capture replaces the date an episode row still carries.
 pub(crate) fn span_publication(
@@ -3383,14 +3903,7 @@ pub(crate) fn span_publication(
     if revision_id.is_empty() || span_id.is_empty() {
         return Ok(None);
     }
-    let payload: Option<String> = tx
-        .query_row(
-            "SELECT payload_json FROM knowledge_record_revisions WHERE revision_id = ?1",
-            [revision_id],
-            |row| row.get(0),
-        )
-        .optional()?;
-    let Some(payload) = payload else {
+    let Some(payload) = source_revision_payload(tx, revision_id)? else {
         return Ok(None);
     };
     let Ok(value) = serde_json::from_str::<Value>(&payload) else {
@@ -3477,41 +3990,56 @@ pub(crate) fn ended_fields(claim: &GraphClaim) -> (bool, Option<TimePoint>) {
 
 /// The claims among `object_ids` that the World revision `revision_id` holds,
 /// each with its ending mark when it has ended: what a World search hit is
-/// hydrated with. From the World tables when they mirror that revision at the
-/// head, else from its payload.
+/// hydrated with.
+pub(crate) fn pinned_hit_claims(
+    tx: &Transaction<'_>,
+    owner: &str,
+    pin: &world_store::WorldPin,
+    id: &str,
+    objects: &BTreeSet<&str>,
+) -> KnowledgeResult<BTreeMap<String, Option<Value>>> {
+    if pin.revision_id != id {
+        return Err(world_store::EXPIRED);
+    }
+    if super::revision::current_head(tx, &pin.world_record_id)?.as_deref() == Some(id) {
+        return hit_claims(tx, id, objects);
+    }
+    let mut claims = BTreeMap::new();
+    if objects.len() == 1 {
+        let id = objects.first().expect("one object");
+        if let Some(json) = pin.object_at(tx, owner, "claim", id)? {
+            let claim: GraphClaim = serde_json::from_str(&json)?;
+            claims.insert(claim.id.clone(), ended_mark(&claim));
+        }
+    } else {
+        for claim in pin.document(tx, owner)?.0.claims {
+            if objects.contains(claim.id.as_str()) {
+                claims.insert(claim.id.clone(), ended_mark(&claim));
+            }
+        }
+    }
+    Ok(claims)
+}
+
 pub(crate) fn hit_claims(
     tx: &Transaction<'_>,
     revision_id: &str,
     object_ids: &BTreeSet<&str>,
 ) -> KnowledgeResult<BTreeMap<String, Option<Value>>> {
     let record_id: String = tx.query_row(
-        "SELECT record_id FROM knowledge_record_revisions WHERE revision_id = ?1",
+        "SELECT record_id FROM knowledge_record_heads WHERE revision_id = ?1",
         [revision_id],
         |row| row.get(0),
     )?;
-    let claims = if super::world::reads::mirrors(
+    let claims = head_claims(
         tx,
         super::world::reads::Reader::SearchHits,
         &record_id,
         revision_id,
-    )? {
-        super::world::reads::claims_by_id(tx, &record_id, object_ids.iter().copied())?
-            .into_values()
-            .collect()
-    } else {
-        let payload: String = tx.query_row(
-            "SELECT payload_json FROM knowledge_record_revisions WHERE revision_id = ?1",
-            [revision_id],
-            |row| row.get(0),
-        )?;
-        let body: super::WorldSnapshotBody = serde_json::from_str(&payload)?;
-        body.claims
-            .into_iter()
-            .filter(|claim| object_ids.contains(claim.id.as_str()))
-            .collect::<Vec<_>>()
-    };
+        object_ids.iter().copied(),
+    )?;
     Ok(claims
-        .into_iter()
+        .into_values()
         .map(|claim| (claim.id.clone(), ended_mark(&claim)))
         .collect())
 }
@@ -3530,35 +4058,6 @@ pub(crate) fn ended_mark(claim: &GraphClaim) -> Option<Value> {
         return None;
     }
     Some(json!({"ended": true, "end": end}))
-}
-
-/// Titles are filled when the page is rendered so a removed Source stays blank.
-pub(crate) fn fill_source_titles(tx: &Transaction<'_>, body: &mut Value) -> KnowledgeResult<()> {
-    let Some(changes) = body.get_mut("changes").and_then(Value::as_array_mut) else {
-        return Ok(());
-    };
-    for change in changes {
-        let Some(record_id) = change
-            .pointer("/source/readArgs/recordId")
-            .and_then(Value::as_str)
-        else {
-            continue;
-        };
-        if record_id.is_empty() {
-            continue;
-        }
-        let title: Option<String> = tx
-            .query_row(
-                "SELECT title FROM knowledge_records WHERE record_id = ?1",
-                [record_id],
-                |row| row.get(0),
-            )
-            .optional()?;
-        if let Some(title) = title {
-            change["source"]["title"] = Value::String(title);
-        }
-    }
-    Ok(())
 }
 
 #[cfg(any(test, feature = "e2e"))]
@@ -3588,7 +4087,7 @@ impl super::KnowledgeWrite<'_> {
         let stored = super::revision::load_revision(self.tx, &revision_id)?;
         let mut body = super::lens_page::LensBody::from_payload(
             kind,
-            super::canonical::from_json(&stored.payload_json)?,
+            super::canonical::from_json(stored.payload_json()?)?,
         )?;
         let key = super::lens_page::SectionKey::new(section_key)?;
         let page = match &mut body {
@@ -3697,7 +4196,7 @@ impl super::KnowledgeWrite<'_> {
         let stored = super::revision::load_revision(self.tx, &revision_id)?;
         let mut body = super::lens_page::LensBody::from_payload(
             kind,
-            super::canonical::from_json(&stored.payload_json)?,
+            super::canonical::from_json(stored.payload_json()?)?,
         )?;
         let key = super::lens_page::SectionKey::new(section_key)?;
         let page = match &mut body {
@@ -3752,6 +4251,71 @@ mod tests {
             value: Some(value.into()),
             approximate: false,
         }
+    }
+
+    #[test]
+    fn persisted_world_ids_do_not_supply_source_metadata() {
+        let directory = tempfile::tempdir().unwrap();
+        let store = KnowledgeStore::open(directory.path().join("knowledge.sqlite")).unwrap();
+        store
+            .transact(|write| {
+                let record = write.create_record(CreateRecord {
+                    loupist_id: "owner".into(),
+                    kind: RecordKind::World,
+                    title: "World".into(),
+                    at_ms: 10,
+                })?;
+                let world = write.seal_world(SealWorld {
+                    loupist_id: "owner".into(),
+                    record_id: record.record_id,
+                    expected_revision_id: None,
+                    at_ms: 11,
+                    nodes: vec![],
+                    claims: vec![],
+                    annotations: vec![],
+                    dependencies: vec![],
+                })?;
+                write
+                    .tx
+                    .execute_batch("DROP TRIGGER knowledge_record_revisions_no_update")?;
+                let payload = json!({
+                    "ticker": "GHOST",
+                    "source": {"captures": [{
+                        "publicationTime": day("2026-01-01"),
+                        "representations": [{"spans": [{"spanId": "spoofed-span"}]}],
+                    }]},
+                });
+                write.tx.execute(
+                "UPDATE knowledge_record_revisions SET payload_json = ?1 WHERE revision_id = ?2",
+                params![payload.to_string(), world.revision_id],
+            )?;
+                write.tx.execute(
+                    "INSERT INTO knowledge_graph_outbox (
+                     job_id, loupist_id, world_record_id, world_revision_id, status,
+                     payload_json, payload_digest, created_at_ms
+                 ) VALUES ('job-world', 'owner', ?1, ?2, 'queued', ?3, 'digest', 12)",
+                    params![
+                        world.record_id,
+                        world.revision_id,
+                        json!({"sourceBinding": {"sourceRecordId": world.record_id}}).to_string()
+                    ],
+                )?;
+                let scope = Scope {
+                    whole: false,
+                    nodes: BTreeSet::new(),
+                    claims: BTreeSet::new(),
+                    lenses: BTreeSet::new(),
+                    sources: BTreeSet::new(),
+                    names: vec!["ghost".into()],
+                };
+                assert_eq!(
+                    extraction_counts(write.tx, "owner", &scope, Some(&world.record_id), None)?,
+                    (0, 0)
+                );
+                assert!(span_publication(write.tx, &world.revision_id, "spoofed-span")?.is_none());
+                Ok(())
+            })
+            .unwrap();
     }
 
     fn claim(id: &str, span: &str) -> GraphClaim {
@@ -3920,6 +4484,12 @@ mod tests {
 
     #[test]
     fn pages_keep_every_row_once_when_publications_arrive_between_them() {
+        for held in [false, true] {
+            assert_frozen_pages(held);
+        }
+    }
+
+    fn assert_frozen_pages(held: bool) {
         let dir = tempfile::tempdir().unwrap();
         let store = KnowledgeStore::open(dir.path().join("knowledge.sqlite")).unwrap();
         let retained = store
@@ -4003,6 +4573,47 @@ mod tests {
                 Ok((record.record_id, sealed.revision_id))
             })
             .unwrap();
+        if held {
+            store
+                .transact(|w| {
+                    w.tx.execute(
+                        "DELETE FROM knowledge_world_tables_state WHERE world_record_id=?1",
+                        [&world_id],
+                    )?;
+                    assert_eq!(world_store::WorldPin::head(w.tx, "owner")?.unwrap().seq, 0);
+                    Ok(())
+                })
+                .unwrap();
+        }
+        let publish = |write: &super::super::KnowledgeWrite<'_>, expected: &str, at_ms| {
+            let mut claims: Vec<_> = ["c1", "c2", "c3", "c4", "c5", "c-new"]
+                .into_iter()
+                .map(|id| claim(id, &span))
+                .collect();
+            claims[2].proposition = format!("replacement proposition at {at_ms}");
+            write.seal_world(SealWorld {
+                loupist_id: "owner".into(),
+                record_id: world_id.clone(),
+                expected_revision_id: Some(expected.into()),
+                at_ms,
+                nodes: vec![GraphNode {
+                    id: "node-a".into(),
+                    name: "Node A".into(),
+                    aliases: Vec::new(),
+                    description: String::new(),
+                    kind: "company".into(),
+                    source_role: "subject".into(),
+                    properties: BTreeMap::new(),
+                }],
+                claims,
+                annotations: Vec::new(),
+                dependencies: vec![EvidenceRevision {
+                    record_id: retained.record_id.clone(),
+                    revision_digest: retained.revision_digest.clone(),
+                    role: DependencyRole::WorldSource,
+                }],
+            })
+        };
         let mut request = query(
             Since::Millis {
                 ms: 0,
@@ -4011,19 +4622,23 @@ mod tests {
             Axis::Recorded,
             2,
         );
-        let first = store
-            .transact(|write| {
-                let collected = collect(write.tx, &request)?;
-                let mut body = finish(collected).body;
-                fill_source_titles(write.tx, &mut body)?;
-                Ok(body)
-            })
-            .unwrap();
+        let read = |query: &FeedQuery| {
+            store.read(|w| Ok(pinned_page(w.tx, query, None, || collect(w.tx, query))?.body))
+        };
+        let mut serial = request.clone();
+        serial.limit = MAX_LIMIT;
+        let expected = ids(&read(&serial).unwrap());
+        let (first, decisions) =
+            crate::knowledge::world::reads::test_switch::decisions(&world_id, || {
+                read(&request).unwrap()
+            });
+        assert!(decisions.contains(&(crate::knowledge::world::reads::Reader::ChangeFeed, !held)));
         assert_eq!(ids(&first), ["c1", "c2"]);
         assert_eq!(first["capped"], true);
         assert_eq!(first["changes"][0]["source"]["title"], "Filing");
-        store
+        let next_revision = store
             .transact(|write| {
+                let next = publish(write, &revision_id, 6_000)?;
                 write.insert_world_episode(&episode(
                     "c5",
                     &world_id,
@@ -4036,49 +4651,33 @@ mod tests {
                         ..EpisodeChanges::default()
                     },
                     "2024-06-01",
-                ))
+                ))?;
+                Ok(next.revision_id)
             })
             .unwrap();
         request.since = Since::Cursor(first["next"].as_str().unwrap().to_owned());
-        let second = store
-            .transact(|write| Ok(finish(collect(write.tx, &request)?).body))
-            .unwrap();
-        assert_eq!(ids(&second), ["c5", "c3"]);
-        request.since = Since::Cursor(second["next"].as_str().unwrap().to_owned());
-        let third = store
-            .transact(|write| Ok(finish(collect(write.tx, &request)?).body))
-            .unwrap();
-        assert_eq!(ids(&third), ["c4"]);
-        assert_eq!(third["capped"], false);
-        let seen = [ids(&first), ids(&second), ids(&third)].concat();
-        assert_eq!(seen, ["c1", "c2", "c5", "c3", "c4"]);
+        let second = read(&request).unwrap();
+        assert_eq!(ids(&second), ["c3", "c4"]);
+        assert_ne!(second["window"]["until"], next_revision);
+        assert_eq!(second["window"]["until"], revision_id);
+        assert!(!second["changes"]
+            .to_string()
+            .contains("replacement proposition"));
+        assert!(read(&serial).unwrap()["changes"]
+            .to_string()
+            .contains("replacement proposition"));
+        assert_eq!(second["capped"], false);
+        assert_eq!([ids(&first), ids(&second)].concat(), expected);
+        assert_eq!(ids(&read(&serial).unwrap()), ["c1", "c2", "c5", "c3", "c4"]);
+        let mut foreign = request.clone();
+        foreign.loupist_id = "foreign".into();
+        assert!(read(&foreign).is_err());
+        let mut dated = request.clone();
+        dated.cutoff = NaiveDate::from_ymd_opt(2024, 1, 1);
+        assert!(read(&dated).is_err());
         store
             .transact(|write| {
-                write.seal_world(SealWorld {
-                    loupist_id: "owner".into(),
-                    record_id: world_id.clone(),
-                    expected_revision_id: Some(revision_id),
-                    at_ms: 9_000,
-                    nodes: vec![GraphNode {
-                        id: "node-a".into(),
-                        name: "Node A".into(),
-                        aliases: Vec::new(),
-                        description: String::new(),
-                        kind: "company".into(),
-                        source_role: "subject".into(),
-                        properties: BTreeMap::new(),
-                    }],
-                    claims: ["c1", "c2", "c3", "c4", "c5", "c-new"]
-                        .into_iter()
-                        .map(|id| claim(id, &span))
-                        .collect(),
-                    annotations: Vec::new(),
-                    dependencies: vec![EvidenceRevision {
-                        record_id: retained.record_id.clone(),
-                        revision_digest: retained.revision_digest,
-                        role: DependencyRole::WorldSource,
-                    }],
-                })?;
+                publish(write, &next_revision, 9_000)?;
                 write.insert_world_episode(&episode(
                     "c-new",
                     &world_id,
@@ -4094,17 +4693,25 @@ mod tests {
                 ))
             })
             .unwrap();
-        request.since = Since::Cursor(third["next"].as_str().unwrap().to_owned());
-        let resumed = store
-            .transact(|write| Ok(finish(collect(write.tx, &request)?).body))
-            .unwrap();
+        request.since = Since::Cursor(second["next"].as_str().unwrap().to_owned());
+        let resumed = read(&request).unwrap();
         assert_eq!(ids(&resumed), ["c-new"]);
-        request.since = Since::Cursor(resumed["next"].as_str().unwrap().to_owned());
-        let again = store
-            .transact(|write| Ok(finish(collect(write.tx, &request)?).body))
+        let (replayed, _) = store
+            .read(|write| {
+                let pin =
+                    world_store::WorldPin::revision(write.tx, "owner", &world_id, &next_revision)?;
+                pin.document(write.tx, "owner")
+            })
             .unwrap();
+        let claim = replayed
+            .claims
+            .iter()
+            .find(|claim| claim.id == "c3")
+            .unwrap();
+        assert_eq!(claim.proposition, "replacement proposition at 6000");
+        request.since = Since::Cursor(resumed["next"].as_str().unwrap().to_owned());
+        let again = read(&request).unwrap();
         assert!(ids(&again).is_empty());
-        let _ = world_id;
     }
 
     #[test]
@@ -4484,7 +5091,9 @@ mod tests {
             let mut request = query(since, Axis::Published, 30);
             request.cutoff = Some(cutoff);
             store
-                .transact(|write| Ok(finish(collect(write.tx, &request)?).body))
+                .read(|write| {
+                    Ok(pinned_page(write.tx, &request, None, || collect(write.tx, &request))?.body)
+                })
                 .unwrap()
         };
         store
@@ -5172,6 +5781,7 @@ mod tests {
             asset_id: asset_id.into(),
             name: name.into(),
             reference: Some(AssetReference {
+                aliases: Vec::new(),
                 fields: AssetReferenceFields {
                     ticker: Some(ticker.into()),
                     ..Default::default()
@@ -6650,7 +7260,7 @@ mod tests {
         let body = store
             .transact(|write| {
                 let stored = super::super::revision::load_revision(write.tx, &mixed.revision_id)?;
-                let mut payload: Value = serde_json::from_str(&stored.payload_json)?;
+                let mut payload: Value = serde_json::from_str(stored.payload_json()?)?;
                 let mut later = payload["source"]["captures"][0].clone();
                 later["captureId"] = json!("cap_later_identity");
                 later["publicationTime"] =
@@ -7043,7 +7653,7 @@ mod tests {
         let body = store
             .transact(|write| {
                 let stored = super::super::revision::load_revision(write.tx, &mixed.revision_id)?;
-                let mut payload: Value = serde_json::from_str(&stored.payload_json)?;
+                let mut payload: Value = serde_json::from_str(stored.payload_json()?)?;
                 let mut later = payload["source"]["captures"][0].clone();
                 later["captureId"] = json!("cap_unresolved");
                 later["publicationTime"] =

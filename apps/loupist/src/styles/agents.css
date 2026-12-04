@@ -52,7 +52,7 @@
 .agent-capability strong { font-size: var(--gg-text-control); font-weight: var(--gg-weight-medium); overflow-wrap: anywhere; }
 .agent-capability label > span { color: var(--gg-color-text-secondary); font-size: var(--gg-text-meta); line-height: 1.65; overflow-wrap: anywhere; }
 .agent-capability small { font-size: var(--gg-text-caption); color: var(--gg-color-text-secondary); line-height: 1.5; }
-.agent-capability .agent-capability-error { color: var(--gg-color-text-primary); background: var(--gg-color-bg-hover); border-left: 2px solid var(--gg-color-negative); padding: var(--gg-space-2) 10px; margin-top: 5px; }
+.agent-capability .agent-capability-error { color: var(--gg-color-text-primary); background: var(--gg-color-negative-soft); border-radius: var(--gg-radius-sm); padding: var(--gg-space-2) 10px; margin-top: 5px; }
 .agent-capability-action { display: flex; align-items: center; gap: var(--gg-space-2); flex: 0 0 auto; }
 /* The switch's enlarged hit area would otherwise reach past the row and widen the page's scroll width. */
 .agent-capability-action [data-slot="switch"]::after { inset-inline-end: 0; }
@@ -95,7 +95,7 @@
 
 /* token-exception: breakpoint; vars unsupported in query conditions */
 /* token-exception: breakpoint; vars unsupported in query conditions */
-.loupist-reconnect-error { padding: var(--gg-space-4); border: 1px solid var(--gg-color-border-subtle); border-left: 2px solid var(--gg-color-negative); border-radius: var(--gg-radius-md); background: var(--gg-color-bg-hover); font-size: var(--gg-text-control); }
+.loupist-reconnect-error { padding: var(--gg-space-4); border: 1px solid var(--gg-color-border-subtle); border-radius: var(--gg-radius-md); background: var(--gg-color-negative-soft); font-size: var(--gg-text-control); }
 .loupist-reconnect-error p { margin: 7px 0 0; color: var(--gg-color-text-secondary); font-size: var(--gg-text-meta); line-height: 1.7; overflow-wrap: anywhere; }
 .loupist-reconnect-error details { margin-top: var(--gg-space-3); font-size: var(--gg-text-meta); }
 .loupist-reconnect-error summary { cursor: pointer; }

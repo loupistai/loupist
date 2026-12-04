@@ -168,7 +168,7 @@ impl AppToolExecutor {
 /// while a reply ran. A hand-off's opening request, a Map link and a
 /// scheduled task's prompt are composed by the host or an earlier reply, so
 /// they never count.
-fn typed_by_user(message: &ChatMessage) -> bool {
+pub(super) fn typed_by_user(message: &ChatMessage) -> bool {
     message.role == ChatRole::User
         && message.status == ChatMessageStatus::Complete
         && !message.host_composed

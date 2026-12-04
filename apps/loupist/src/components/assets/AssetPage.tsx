@@ -2,7 +2,7 @@ import { AssetBotCard } from "./AssetBotCard";
 import i18n, { useTranslation } from "@/i18n";
 import { formatDate, formatNumber, formatPrice, storedPriceWasRounded } from "@/i18n/format";
 import { Fragment, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type FormEvent } from "react";
-import { ArrowLeftIcon, ArrowUpIcon, NetworkIcon, PrinterIcon, RefreshCwIcon } from "lucide-react";
+import { ArrowLeftIcon, ArrowUpIcon, NetworkIcon } from "lucide-react";
 import type { ChatThread, LoupistBridge, LoupistSummary, ScheduledTaskListItem } from "../../types";
 import { assetTicker, type AssetEvidence, type AssetMapCounts, type AssetOpenRequest, type AssetPage as AssetPageData, type AssetPageTarget, type AssetPricePoint, type AssetStoredPrice } from "../../contracts/assets";
 import { AssetTile } from "../market/AssetTile";
@@ -28,9 +28,9 @@ import { useAssetNames } from "./assetName";
 import { listingExchange } from "./listingExchange";
 import "@/styles/asset-page.css";
 import { commandErrorCode } from "@/lib/errors";
-import { printReader } from "../print/printDocuments";
 import { priceChange, trackDailyFor } from "../briefings/assetListing";
 import { UnfollowDailyDialog } from "../briefings/FollowingPage";
+import type { WorldProcessing } from "../../knowledge/mapProcessing";
 
 const t = i18n.getFixedT(null, "assets");
 const HISTORY_ROWS = 10;
@@ -55,6 +55,8 @@ type Props = {
   onChanged?: () => void;
   /** The name the page shows, once it has read the asset, so the app header shows the same one. */
   onName?: (name: string) => void;
+  /** Current World background processing activity, used to show reading/learning progress. */
+  mapProcessing?: WorldProcessing["activity"];
 };
 
 /** "Map · 3 suppliers, 2 customers": a count of zero is left out, and with none the line just says Map. */
@@ -83,10 +85,11 @@ export function AssetPage(props: Props) {
 /**
  * One asset over the current tab: its name and reference fields, the one price the
  * host's saved read replays (value, currency, stated date, provider and source, or why
- * there is none), its chart, the user's thesis with its history, the ask box and the
- * Map line. No figure on the page is computed here; nothing reads a provider but the host.
+ * there is none), its chart, research & AI learning cards, populated read/watchpoints,
+ * the ask box, Bot tracking and the World line. No figure on the page is computed here;
+ * nothing reads a provider but the host.
  */
-function AssetPageContent({ bridge, loupist, target, threads, onBack, onAsk, onOpenChat, onOpenMap, onOpenLink, onOpenSource, onOpenConnections, onChanged, onName }: Props) {
+function AssetPageContent({ bridge, loupist, target, threads, onBack, onAsk, onOpenChat, onOpenMap, onOpenLink, onOpenSource, onOpenConnections, onChanged, onName, mapProcessing }: Props) {
   const { open: openBrowser, failedUrl } = useExternalLink(onOpenLink);
   useTranslation(["assets", "chat"]);
   const loupistId = loupist.id;
@@ -101,15 +104,15 @@ function AssetPageContent({ bridge, loupist, target, threads, onBack, onAsk, onO
   /** The page could not be opened: `unknown` and `ambiguous` are a saved link's ticker the host could not place. */
   const [failure, setFailure] = useState<"load" | "unknown" | "ambiguous" | null>(null);
   const [reload, setReload] = useState(0);
+  const [worldRefresh, setWorldRefresh] = useState(0);
+  const lastWorldActivity = useRef(mapProcessing?.kind);
   const [points, setPoints] = useState<AssetPricePoint[] | null>(null);
   const [priceSource, setPriceSource] = useState<AssetStoredPrice | null>(null);
   const [calculationSource, setCalculationSource] = useState<AssetEvidence | null>(null);
-  const [seriesFailed, setSeriesFailed] = useState(false);
+  const [seriesFailed, setSeriesFailed] = useState<"connection" | "failed" | null>(null);
   const [showChartWait, setShowChartWait] = useState(false);
-  const [printFailed, setPrintFailed] = useState(false);
-  const pageRef = useRef<HTMLElement>(null);
   const [seriesRetry, setSeriesRetry] = useState(0);
-  const historyRequest = useRef<{ loupistId: string; assetId: string; retry: number; online: boolean; pending: Promise<AssetPricePoint[]> } | null>(null);
+  const historyRequest = useRef<{ loupistId: string; assetId: string; retry: number; recipe: string; online: boolean; pending: Promise<AssetPricePoint[]> } | null>(null);
   const [chartRange, setChartRange] = useState<PriceRange | null>(null);
   const [checking, setChecking] = useState(false);
   const mounted = useRef(false);
@@ -119,11 +122,14 @@ function AssetPageContent({ bridge, loupist, target, threads, onBack, onAsk, onO
   const [actionError, setActionError] = useState<string | null>(null);
   const [announcement, setAnnouncement] = useState("");
   const [allHistory, setAllHistory] = useState(false);
+  const [figuresState, setFiguresState] = useState<"loading" | "empty" | "populated" | "error">("loading");
+  const [reportState, setReportState] = useState<"loading" | "empty" | "populated" | "error">("loading");
   const [question, setQuestion] = useState("");
   const askInputRef = useRef<HTMLInputElement>(null);
   const quoteRef = useRef<HTMLDivElement>(null);
   /** Check now ran from the price line: when the control used goes, focus stays in the line. */
   const focusInQuote = useRef(false);
+  const chartRegion = useRef<HTMLDivElement>(null);
   const titleId = useId();
   const historyRef = useRef<HTMLElement>(null);
   /** The asset the host confirmed for this target; rereads ask for it by id. */
@@ -179,6 +185,19 @@ function AssetPageContent({ bridge, loupist, target, threads, onBack, onAsk, onO
     else changedWhileOpening.current = true;
   }), [bridge]);
 
+  // This visit owns the transition. Reread by confirmed id without replaying its price.
+  const worldActivity = mapProcessing?.kind;
+  useLayoutEffect(() => {
+    const finished = lastWorldActivity.current === "building" && worldActivity === "idle";
+    lastWorldActivity.current = worldActivity;
+    if (!finished) return;
+    if (confirmed.current) setReload(value => value + 1);
+    else changedWhileOpening.current = true;
+    setFiguresState("loading");
+    setReportState("loading");
+    setWorldRefresh(value => value + 1);
+  }, [worldActivity]);
+
   // Scheduled task changes publish via inbox events; invalidate task availability immediately.
   useEffect(() => bridge.onInboxChanged?.(event => {
     if (event.loupistId !== loupistId) return;
@@ -206,43 +225,53 @@ function AssetPageContent({ bridge, loupist, target, threads, onBack, onAsk, onO
   const revision = page?.revision;
   const priceDate = page?.currentPrice?.date;
   const priceValue = page?.currentPrice?.value;
-  const historyRead = page?.savedRead?.history;
-  const separateHistory = Boolean(historyRead && JSON.stringify(historyRead) !== JSON.stringify(page?.savedRead?.current));
+  const recipe = page?.savedRead?.history ? JSON.stringify(page.savedRead.history) : undefined;
+  const separateHistory = Boolean(recipe && recipe !== JSON.stringify(page?.savedRead?.current));
+  const lookup = recipe ?? (page?.savedRead && page.currentPrice?.currency && page.asset.followedAtMs != null && page.asset.reference?.ticker ? "listing" : undefined);
   useEffect(() => {
     if (!assetId) return;
     let live = true;
     const previous = historyRequest.current;
     const request = { loupistId, assetId };
+    setSeriesFailed(null);
     setShowChartWait(false);
     const timer = window.setTimeout(() => { if (live) setShowChartWait(true); }, 300);
     const stopWait = () => window.clearTimeout(timer);
     const display = (next: AssetPricePoint[]) => {
       stopWait();
-      if (live) { setPoints(chartPoints(next)); setSeriesFailed(false); }
+      if (live) setPoints(chartPoints(next));
     };
     // A shared current/history recipe is refreshed by the page's current read.
     // A separate history refresh can finish later without holding back cached points.
     const cached = bridge.assetPriceSeries({ ...request, storedOnly: true });
     let refreshed = false;
+    let refreshFailed = false;
+    let storedPoints: AssetPricePoint[] | undefined;
     let refresh: Promise<AssetPricePoint[]> | undefined;
-    if (online && separateHistory) {
-      if (previous?.loupistId === loupistId && previous.assetId === assetId && previous.retry === seriesRetry && previous.online === online) {
+    if (online && lookup && (separateHistory || !recipe || seriesRetry > 0)) {
+      if (previous?.loupistId === loupistId && previous.assetId === assetId && previous.retry === seriesRetry && previous.recipe === lookup && previous.online === online) {
         refresh = previous.pending;
       } else {
         refresh = bridge.assetPriceSeries(request);
-        historyRequest.current = { ...request, retry: seriesRetry, online, pending: refresh };
+        historyRequest.current = { ...request, retry: seriesRetry, recipe: lookup, online, pending: refresh };
       }
     }
-    void cached.then(next => { if (!refreshed && (!refresh || next.length)) display(next); }, () => {
-      if (!refresh && live) { stopWait(); setPoints(null); setSeriesFailed(true); }
+    void cached.then(next => {
+      storedPoints = next;
+      if (!refreshed && (!refresh || refreshFailed || next.length >= 2)) display(next);
+    }, () => {
+      if (!refresh && live) { stopWait(); setPoints(null); setSeriesFailed("failed"); }
     });
     if (refresh) {
-      void refresh.then(next => { refreshed = true; display(next); }, () => {
-        void cached.then(display, () => { if (live) { stopWait(); setPoints(null); setSeriesFailed(true); } });
+      void refresh.then(next => { refreshed = true; display(next); }, cause => {
+        refreshFailed = true;
+        stopWait();
+        if (storedPoints) display(storedPoints);
+        if (live) setSeriesFailed(commandErrorCode(cause) === "connection_unavailable" ? "connection" : "failed");
       });
     }
     return () => { live = false; stopWait(); };
-  }, [bridge, loupistId, assetId, revision, priceDate, priceValue, seriesRetry, online, separateHistory]);
+  }, [bridge, loupistId, assetId, revision, priceDate, priceValue, seriesRetry, online, separateHistory, recipe, lookup]);
 
   useEffect(() => {
     if (target.section !== "history" || !page) return;
@@ -422,14 +451,12 @@ function AssetPageContent({ bridge, loupist, target, threads, onBack, onAsk, onO
 
   // A question names the listing it is about; an asset without a ticker is its name alone.
   const questionSubject = ticker ? `${name} (${exchange ? `${ticker}, ${exchange}` : ticker})` : name;
-  const thesisPrompt = ticker ? t("noThesis.prompt", { name, symbol: ticker, market: exchange ?? "" }) : t("noThesis.promptNoTicker", { name });
   const ask = (text: string) => onAsk(`${questionSubject} ${text}`.trimEnd() + (text ? "" : " "));
   const submitQuestion = (event: FormEvent) => { event.preventDefault(); ask(question.trim()); };
   const focusAsk = () => { askInputRef.current?.scrollIntoView?.({ block: "center" }); askInputRef.current?.focus(); };
 
   const { exchange: exchangeLabel, country } = listingExchange(page?.asset.reference, i18n.language);
   const meta = page ? [ticker ? <span key="ticker" className="gg-num">{ticker}</span> : null, exchangeLabel ? <span key="exchange">{exchangeLabel}</span> : null].filter(Boolean) : [];
-  const checkBlocked = !online ? t("offlineTooltip") : undefined;
   const header = <header className="asset-page-header">
     <Button type="button" variant="ghost" size="sm" className="asset-back" onClick={onBack}><ArrowLeftIcon aria-hidden="true" />{i18n.t("knowledge:memoryPage.back")}</Button>
     <div className="asset-hero">
@@ -454,22 +481,7 @@ function AssetPageContent({ bridge, loupist, target, threads, onBack, onAsk, onO
         </div> : null}
       </div>
       <div className="asset-page-actions">
-        {/* A disabled button takes no pointer: its wrapper carries the reason as a tooltip. */}
-        <span title={checkBlocked}>
-          {/* Busy keeps the button focusable (aria-disabled), so a keyboard user stays on it while it checks. */}
-          <Button type="button" variant="ghost" className="asset-check" aria-label={t("page.checkNow")} aria-description={checkBlocked} aria-busy={busy || undefined}
-            aria-disabled={busy || undefined} onClick={() => void checkNow()} disabled={!page || !!checkBlocked}>
-            {busy ? <Spinner /> : <RefreshCwIcon aria-hidden="true" />}<span className="asset-check-text">{t("page.checkNow")}</span>
-          </Button>
-        </span>
         <Button type="button" className="asset-ask" onClick={focusAsk} disabled={!page}>{t("assetPage.ask.button", { loupist: loupist.name })}</Button>
-        <Button type="button" variant="ghost" data-print="omit" data-asset-print disabled={!page} onClick={() => {
-          const printed = pageRef.current;
-          if (!printed) return;
-          setPrintFailed(false);
-          void printReader(printed, `${name} · ${formatDate(Date.now())}`).catch(() => setPrintFailed(true));
-        }}><PrinterIcon aria-hidden="true" />{i18n.t("briefings:print")}</Button>
-        {printFailed ? <span className="asset-print-error" role="alert" data-print="omit">{i18n.t("briefings:printFailed")}</span> : null}
       </div>
     </div>
   </header>;
@@ -499,6 +511,7 @@ function AssetPageContent({ bridge, loupist, target, threads, onBack, onAsk, onO
   const history = allHistory ? page.history : page.history.slice(0, HISTORY_ROWS);
   const firstReason = [...page.reasons].sort((a, b) => a.createdAtMs - b.createdAtMs)[0];
   const wroteRow = firstReason && (allHistory || page.history.length < HISTORY_ROWS);
+  const hasHistory = Boolean(history.length || wroteRow);
   const read = page.read;
   const latest = read ? readSentence(read).move : undefined;
   // One number per source, in reading order: the price, then the thesis and its history.
@@ -514,24 +527,24 @@ function AssetPageContent({ bridge, loupist, target, threads, onBack, onAsk, onO
   const connection = page.savedRead ? connectionLabel(page.savedRead.current.server ?? page.savedRead.current.tool) : "";
   const currency = price?.currency?.trim() || undefined;
   // Check now under its own name in the line: "Try again" after a failure, "Find a price" without one.
-  const retry = <Button type="button" variant="link" size="sm" disabled={!online} aria-disabled={busy || undefined} aria-busy={busy || undefined} onClick={() => void checkNow()}>{t(state === "failed" ? "error.retry" : "price.find")}</Button>;
+  const retry = <Button type="button" variant="link" size="sm" disabled={!online} aria-disabled={busy || undefined} aria-busy={busy || undefined} onClick={() => void checkNow()}>{t(state === "failed" || checkNote === "failed" ? "error.retry" : "price.find")}</Button>;
   const reconnect = <Button type="button" variant="link" size="sm" onClick={onOpenConnections}>{t("price.openConnections")}</Button>;
   // Why the shown price is not current, or why there is none: one line, with what to do about it.
   const priceNote = page.asset.followedAtMs === null && (!price || checkNote === "follow") ? <p className="asset-quote-note" tabIndex={-1} data-price-note="follow" role="status">{t("price.followRequired")}</p>
-    // While the Loupist looks, the line says so and offers nothing: Check now waits in the header.
+    // Setup already owns the active lookup.
     : page.priceSetupRunning ? <p className="asset-quote-note" tabIndex={-1} data-price-note="setup" role="status">{t("price.setupStarted", { loupist: loupist.name, name })}</p>
       : checking && !price ? <p className="asset-quote-note" tabIndex={-1} data-price-note="checking">{t("page.checking", { name })}</p>
       : checkNote === "noModel" ? <p className="asset-quote-note" tabIndex={-1} data-price-note="no-model" role="alert">{t("price.noModel", { loupist: loupist.name })}</p>
-        : checkNote === "failed" ? <p className="asset-quote-note" tabIndex={-1} data-price-note="check-failed" role="alert">{t("error.checkNow", { name })}</p>
+        : checkNote === "failed" ? <p className="asset-quote-note" tabIndex={-1} data-price-note="check-failed" role="alert">{t("error.checkNow", { name })} {retry}</p>
           : state === "needs_connection" ? <p className="asset-quote-note" tabIndex={-1} data-price-note="needs-connection">{t(price ? "price.needsConnectionKept" : "price.needsConnection", { connection })} {reconnect}</p>
             : state === "failed" ? <p className="asset-quote-note" tabIndex={-1} data-price-note="failed">{t(price ? "price.failedKept" : "price.failed", { connection, loupist: loupist.name })} {retry}</p>
               : !price ? <p className="asset-quote-note" tabIndex={-1} data-price-note="none">{t("price.none", { loupist: loupist.name })} {retry}</p> : null;
-  const quoteChange = price && points ? priceChange(price, points) : null;
+  const quoteChange = price && points ? priceChange(price, points, exchange) : null;
   const priceLine = <div ref={quoteRef} className="asset-quote" data-price-read={state} tabIndex={-1}>
     {price ? <>
       <PriceText value={price.value} currency={currency} digits="auto" size="figure" />
       {quoteChange ? <ChangePill percent={quoteChange.percent} change={quoteChange.delta} currency={currency} size="md"
-        title={i18n.t("briefings:following.changeVersus", { date: statedDate(quoteChange.date) })} /> : null}
+        title={i18n.t("briefings:following.changeVersus", { date: statedDate(quoteChange.date) })} /> : points ? <small className="asset-quote-meta">{t("price.changeUnavailable")}</small> : null}
       <small className="asset-quote-meta" data-price-date={price.date}>
         {/* Neither the result nor the listing states a currency: say so rather than leave a bare number. */}
         {currency ? null : <><span data-price-currency="unknown">{t("price.currencyUnknown")}</span>{" · "}</>}
@@ -555,16 +568,54 @@ function AssetPageContent({ bridge, loupist, target, threads, onBack, onAsk, onO
     && visibleChartPoints.length > 0
     && formatPrice(price.value, currency, { digits: "auto" }) === formatPrice(visibleChartPoints.at(-1)!.value, currency, { digits: "auto" }),
   );
+  const singlePoint = points && points.length === 1 ? points[0] : null;
+  const historyError = seriesFailed ? <div className="asset-page-error" role="alert"><p>{t(seriesFailed === "connection" ? "assetPage.chart.connection" : "assetPage.chart.failed")}</p>
+    {seriesFailed === "connection" ? reconnect : <Button type="button" variant="outline" size="sm" disabled={!online} onClick={() => { chartRegion.current?.focus(); setSeriesRetry(value => value + 1); }}>{t("assetPage.chart.retry")}</Button>}</div> : null;
   const chart = points && range && ranges.length
-    ? <div className="asset-card asset-chart-card"><PriceChart points={visibleChartPoints} currency={currency} range={range} ranges={ranges} onRange={setChartRange} name={name} hidePrice={hideChartPrice} /></div>
-    // A price exists but the chart could not be read: say so and offer a retry, never an empty frame.
-    : seriesFailed && price ? <div className="asset-page-error" role="alert"><p>{t("assetPage.chart.failed")}</p><Button type="button" variant="outline" size="sm" onClick={() => setSeriesRetry(value => value + 1)}>{t("error.retry")}</Button></div>
-      : ((busy && !price) || (historyPending && showChartWait)) ? <div className="asset-card asset-chart-skeleton" role="status"><p>{t("assetPage.chart.loading")}</p></div>
-      : points && points.length === 0 ? <p className="asset-chart-empty">{t("assetPage.chart.empty")}</p>
+    ? <div className="asset-card asset-chart-card"><PriceChart points={visibleChartPoints} currency={currency} range={range} ranges={ranges} onRange={setChartRange} name={name} hidePrice={hideChartPrice} />{historyError}</div>
+    : historyError ? historyError
+      : historyPending && (showChartWait || (busy && !price)) ? <div className="asset-card asset-chart-skeleton" role="status"><p>{t("assetPage.chart.loading")}</p></div>
+      : points && points.length < 2 ? <section className={`asset-card asset-chart-card ${singlePoint ? "asset-chart-placeholder" : "asset-chart-empty"}`} aria-label={t("assetPage.chart.label")} data-chart-state={singlePoint ? "single" : "empty"}>
+          <h2 className="asset-card-title">{t("assetPage.chart.label")}</h2>
+          <p className="asset-chart-placeholder-body">{t(singlePoint ? "assetPage.chart.single" : "assetPage.chart.empty")}</p>
+        </section>
       : null;
 
+  const hasWorldChanges = Boolean(page.entityId && (page.sinceRead?.changes.length || page.sinceRead?.lens.length));
+  const hasFigures = figuresState === "populated" || figuresState === "error";
+  const hasReportChanges = reportState === "populated" || reportState === "error";
+  const hasResearch = hasWorldChanges || hasFigures || hasReportChanges;
+  const researchSettled = figuresState !== "loading" && reportState !== "loading";
+  const worldBuilding = mapProcessing?.kind === "building" || (page.sinceRead?.pending ?? 0) > 0;
+  const showLearningStatus = worldBuilding && !hasResearch;
+  const showLearningEmpty = !worldBuilding && !hasResearch && researchSettled;
+  const showMainPlaceholder = !chart && !hasHistory && !page.entityId && !hasResearch && !researchSettled && !showLearningStatus;
+  const learningCard = showLearningStatus ? <section className="asset-card asset-learning-status" role="status" aria-labelledby={`${titleId}-learning`}>
+      <div className="asset-learning-head">
+        <Spinner />
+        <h2 id={`${titleId}-learning`} className="asset-card-title">{t("assetPage.learning.buildingTitle", { loupist: loupist.name })}</h2>
+      </div>
+      <p className="asset-learning-body">{t("assetPage.learning.buildingBody", { name })}</p>
+      <div className="asset-learning-actions">
+        <Button type="button" variant="ghost" size="sm" onClick={() => onOpenMap(page.entityId ?? undefined)}>{t("assetPage.learning.openWorld")}</Button>
+      </div>
+    </section>
+    : showLearningEmpty ? <section className="asset-card asset-learning-empty" aria-labelledby={`${titleId}-learning`}>
+      <h2 id={`${titleId}-learning`} className="asset-card-title">{t("assetPage.learning.emptyTitle", { name })}</h2>
+      <p className="asset-learning-body">{t("assetPage.learning.emptyBody", { loupist: loupist.name, name })}</p>
+      <div className="asset-learning-actions">
+        <Button type="button" size="sm" onClick={() => onAsk(t("assetPage.learning.researchPrompt", { subject: questionSubject }))}>
+          {t("assetPage.learning.askResearch", { loupist: loupist.name })}
+        </Button>
+        {page.asset.followedAtMs !== null ? <Button type="button" variant="outline" size="sm" onClick={() => onAsk(i18n.t("briefings:schedule.assetBot.starterLearnPrompt", { subject: questionSubject }))}>
+          {t("assetPage.learning.startLearning")}
+        </Button> : null}
+      </div>
+    </section>
+    : null;
+
   // The ask box: a question about this asset goes into Bot's message box; nothing is sent from here.
-  const suggestions = [t("assetPage.ask.recent"), page.reasons.length ? t("assetPage.ask.checkThesis") : undefined].filter((item): item is string => Boolean(item));
+  const suggestions = [t("assetPage.ask.recent"), page.read ? t("assetPage.ask.checkRead") : undefined].filter((item): item is string => Boolean(item));
   const askBox = <section className="asset-card asset-ask-box" aria-labelledby={`${titleId}-ask`}>
     <h2 id={`${titleId}-ask`} className="asset-card-title">{t("assetPage.ask.title", { loupist: loupist.name })}</h2>
     <form className="asset-ask-field" onSubmit={submitQuestion}>
@@ -574,7 +625,7 @@ function AssetPageContent({ bridge, loupist, target, threads, onBack, onAsk, onO
     </form>
     <ul className="asset-ask-chips" aria-label={t("assetPage.ask.suggestions")}>
       {suggestions.map(text => <li key={text}><button type="button" onClick={() => ask(text)}>{text}</button></li>)}
-      {!page.reasons.length ? <li><button type="button" onClick={() => onAsk(thesisPrompt)}>{t("assetPage.ask.writeThesis")}</button></li> : null}
+      {!page.read ? <li><button type="button" onClick={() => onAsk(t("assetPage.ask.learnDriversPrompt", { subject: questionSubject }))}>{t("assetPage.ask.learnDrivers")}</button></li> : null}
     </ul>
     <p className="asset-ask-note">{t("assetPage.ask.note")}</p>
   </section>;
@@ -590,7 +641,7 @@ function AssetPageContent({ bridge, loupist, target, threads, onBack, onAsk, onO
     </div>
   </section> : null;
 
-  return <section ref={pageRef} className="asset-page" aria-label={t("page.label", { name })}>
+  return <section className="asset-page" aria-label={t("page.label", { name })}>
     {header}
     <UnfollowDailyDialog name={name} open={confirmUnfollow !== null} onCancel={() => setConfirmUnfollow(null)} onConfirm={pause => {
       const snapshot = confirmUnfollow;
@@ -693,9 +744,11 @@ function AssetPageContent({ bridge, loupist, target, threads, onBack, onAsk, onO
     <p className="sr-only" aria-live="polite">{announcement}</p>
     <div className="asset-page-body">
       <div className="asset-page-main">
-        {chart}
-        {/* No moves and no thesis yet: nothing to show, so no section. */}
-        {history.length || wroteRow ? <section className="asset-card asset-history" ref={historyRef} aria-labelledby={`${titleId}-history`}>
+        <div ref={chartRegion} data-price-chart-region="" tabIndex={-1} role="group" aria-label={t("assetPage.chart.label")} hidden={!chart && !historyPending}>{chart}</div>
+        {learningCard}
+        {showMainPlaceholder ? <div className="asset-card asset-skeleton-card" aria-busy="true"><span /><span /><span /></div> : null}
+        {/* No moves and no watchpoints yet: nothing to show, so no section. */}
+        {hasHistory ? <section className="asset-card asset-history" ref={historyRef} aria-labelledby={`${titleId}-history`}>
           <h2 id={`${titleId}-history`} className="asset-card-title">{t("history.title")}</h2>
           <ol>
             {history.map(move => <li key={move.moveId}>
@@ -709,16 +762,15 @@ function AssetPageContent({ bridge, loupist, target, threads, onBack, onAsk, onO
           </ol>
           {page.history.length > HISTORY_ROWS && !allHistory ? <Button type="button" variant="ghost" size="sm" onClick={() => setAllHistory(true)}>{t("page.showAll")}</Button> : null}
         </section> : null}
-        <AssetFigures bridge={bridge} loupistId={loupistId} assetId={page.asset.assetId} entityId={page.entityId ?? undefined} onOpenSource={onOpenSource} onOpenMap={onOpenMap} />
+        <AssetFigures bridge={bridge} loupistId={loupistId} assetId={page.asset.assetId} entityId={page.entityId ?? undefined} onOpenSource={onOpenSource} onOpenMap={onOpenMap} onStateChange={setFiguresState} refreshKey={worldRefresh} />
+        <SinceThisRead bridge={bridge} loupistId={loupistId} page={page} name={name} onOpenSource={onOpenSource} refreshKey={worldRefresh} />
+        <ReportChanges bridge={bridge} loupistId={loupistId} assetId={page.asset.assetId} onOpenSource={onOpenSource} onStateChange={setReportState} refreshKey={worldRefresh} />
       </div>
 
       <aside className="asset-page-side">
         {askBox}
-        <AssetThesis bridge={bridge} loupistId={loupistId} loupistName={loupist.name} page={page} name={name} threads={threads} numbers={numbers}
-          onChanged={changed} onUndo={moveId => void undo(moveId)} onOpenEvidence={openEvidence} onOpenChat={onOpenChat}
-          onWorkItOut={() => onAsk(thesisPrompt)} />
-        <SinceThisRead bridge={bridge} loupistId={loupistId} page={page} name={name} onOpenSource={onOpenSource} />
-        <ReportChanges bridge={bridge} loupistId={loupistId} assetId={page.asset.assetId} onOpenSource={onOpenSource} />
+        <AssetThesis bridge={bridge} loupistId={loupistId} loupistName={loupist.name} page={page} threads={threads} numbers={numbers}
+          onChanged={changed} onUndo={moveId => void undo(moveId)} onOpenEvidence={openEvidence} onOpenChat={onOpenChat} />
         <AssetBotCard key={page.asset.assetId} bridge={bridge} loupistId={loupistId} assetId={page.asset.assetId} hasLines={page.lines.length > 0} name={name} followed={page.asset.followedAtMs !== null} />
         {mapRow}
       </aside>

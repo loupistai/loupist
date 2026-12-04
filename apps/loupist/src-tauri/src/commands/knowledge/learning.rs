@@ -39,6 +39,7 @@ pub(in crate::commands) fn persist_saved_turn(
     .map(|saved| saved.changes)
 }
 
+#[cfg(any(test, feature = "e2e"))]
 #[allow(clippy::too_many_arguments)]
 pub(in crate::commands) fn persist_saved_turn_sources(
     tx: &rusqlite::Transaction<'_>,
@@ -66,10 +67,34 @@ pub(in crate::commands) fn persist_saved_turn_sources(
     if !save_learning {
         return Ok(SavedTurn::default());
     }
+    let aliases = current_paste_saves(sources).map_err(map_knowledge)?;
+    let mut saved = persist_source_group(tx, blobs, loupist_id, turn_id, at_ms, &aliases)?;
+    saved.changes.extend(persist_research_group(
+        tx,
+        blobs,
+        loupist_id,
+        chat_id,
+        turn_id,
+        at_ms,
+        &aliases,
+        &saved.retained,
+        reads,
+        research,
+    )?);
+    Ok(saved)
+}
+
+pub(in crate::commands) fn persist_source_group(
+    tx: &rusqlite::Transaction<'_>,
+    blobs: &BlobStore,
+    loupist_id: &str,
+    turn_id: &str,
+    at_ms: i64,
+    sources: &[(&str, &StagedSource)],
+) -> Result<SavedTurn, CommandError> {
     let write = crate::knowledge::KnowledgeWrite::bind(tx, blobs);
-    let sources = current_paste_saves(sources).map_err(map_knowledge)?;
-    let retained =
-        retain_staged_sources(&write, loupist_id, turn_id, &sources).map_err(map_knowledge)?;
+    let retained = retain_staged_sources(&write, loupist_id, turn_id, sources, at_ms)
+        .map_err(map_knowledge)?;
     let settings = crate::knowledge::load_settings(tx, loupist_id).map_err(map_knowledge)?;
     for (_, saved) in &retained {
         write
@@ -107,6 +132,24 @@ pub(in crate::commands) fn persist_saved_turn_sources(
             }),
         });
     }
+    Ok(SavedTurn { changes, retained })
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(in crate::commands) fn persist_research_group(
+    tx: &rusqlite::Transaction<'_>,
+    blobs: &BlobStore,
+    loupist_id: &str,
+    chat_id: &str,
+    turn_id: &str,
+    at_ms: i64,
+    sources: &[(&str, &StagedSource)],
+    retained: &[(String, crate::knowledge::RetainedSource)],
+    reads: &[crate::commands::tool_executor::StagedKnowledgeRead],
+    research: Option<&crate::commands::tool_executor::StagedResearch>,
+) -> Result<Vec<MemoryUpdateChange>, CommandError> {
+    let write = crate::knowledge::KnowledgeWrite::bind(tx, blobs);
+    let mut changes = Vec::new();
     let mut staged_journal = research.and_then(|item| item.journal.as_ref());
     let mut thesis_pair = research.and_then(|item| item.thesis_pair.as_ref());
     if thesis_pair.is_some_and(|journal| {
@@ -118,7 +161,7 @@ pub(in crate::commands) fn persist_saved_turn_sources(
         std::mem::swap(&mut staged_journal, &mut thesis_pair);
     }
     if staged_journal.is_none() && research.is_none() {
-        return Ok(SavedTurn { changes, retained });
+        return Ok(changes);
     }
     let (
         conclusion,
@@ -293,7 +336,8 @@ pub(in crate::commands) fn persist_saved_turn_sources(
                 )
                 .map_err(map_knowledge)?
         } else {
-            return Err(CommandError::invalid(
+            return Err(CommandError::new(
+                "conflicting_dependency_revision",
                 "journal cited a source that was not delivered in this turn",
             ));
         };
@@ -391,7 +435,7 @@ pub(in crate::commands) fn persist_saved_turn_sources(
         });
     }
     let Some(research) = research else {
-        return Ok(SavedTurn { changes, retained });
+        return Ok(changes);
     };
     let earlier = match staged_journal {
         Some(staged) => staged
@@ -553,7 +597,7 @@ pub(in crate::commands) fn persist_saved_turn_sources(
             knowledge: None,
         });
     }
-    Ok(SavedTurn { changes, retained })
+    Ok(changes)
 }
 
 pub(in crate::commands) fn earlier_research<'a>(
@@ -616,14 +660,15 @@ pub(in crate::commands) fn current_paste_saves(
     let mut latest = std::collections::HashMap::new();
     let mut saves = Vec::with_capacity(sources.len());
     for staged in sources.iter().rev() {
-        let source =
-            if staged.provided.is_some() && Coverage::parse(&staged.coverage)?.retains_bytes() {
-                *latest
-                    .entry((&staged.coverage, &staged.bytes))
-                    .or_insert(staged)
-            } else {
-                staged
-            };
+        let source = if staged.provided.is_some()
+            && Coverage::parse(&staged.coverage).is_ok_and(|coverage| coverage.retains_bytes())
+        {
+            *latest
+                .entry((&staged.coverage, &staged.bytes))
+                .or_insert(staged)
+        } else {
+            staged
+        };
         saves.push((staged.request_ref.as_str(), source));
     }
     saves.reverse();
@@ -635,6 +680,7 @@ fn retain_staged_sources(
     loupist_id: &str,
     origin_message_id: &str,
     sources: &[(&str, &StagedSource)],
+    at_ms: i64,
 ) -> crate::knowledge::KnowledgeResult<Vec<(String, crate::knowledge::RetainedSource)>> {
     let mut retained = Vec::new();
     for &(save_ref, source) in sources {
@@ -674,7 +720,7 @@ fn retain_staged_sources(
                 parser_version: None,
                 parent_representation_id: None,
                 input_span_ids: Vec::new(),
-                bytes: source.bytes.clone(),
+                bytes: source.bytes.to_vec(),
                 selector: crate::knowledge::Selector::ByteRange {
                     start: 0,
                     end: source.bytes.len() as u64,
@@ -688,7 +734,7 @@ fn retain_staged_sources(
             crate::knowledge::RetainNewSource {
                 origin: source.custom_origin.clone(),
                 loupist_id: loupist_id.to_string(),
-                at_ms: crate::commands::now_ms(),
+                at_ms,
                 title: source.title.clone(),
                 source_class: source.source_class,
                 origin_locator: source.origin.clone(),
@@ -745,7 +791,7 @@ pub(in crate::commands) fn write_chat_learning_report(
     // Run-log entries the commit itself produced (an asset read it could not save).
     trace_notes: Vec<crate::domain::ChatToolTraceEntry>,
     quiet_request: Option<(&str, i64)>,
-    research_session_id: Option<String>,
+    research_sessions: Vec<crate::domain::ResearchSessionRef>,
 ) -> crate::store::StoreResult<crate::domain::ChatMessage> {
     let mut chat = provisional.clone();
     if let Some((run_id, previous)) = quiet_request {
@@ -823,7 +869,7 @@ pub(in crate::commands) fn write_chat_learning_report(
         activity.finished_at_ms = Some(crate::commands::now_ms().max(activity.started_at_ms));
     }
     message.performance = performance;
-    message.research_session_id = research_session_id;
+    message.research_sessions = research_sessions;
     let completed = message.clone();
     chat.validate()
         .map_err(|error| crate::store::StoreError::Invalid(error.to_string()))?;

@@ -273,8 +273,10 @@ export const panelScenarios: PreviewScenario[] = [
   }), setup: bridge => citedAnswerFixture(bridge, false, false) },
   ...["chat-mini-map", "chat-mini-map-empty"].map((id): PreviewScenario => ({
     ...base(id, "Learned: the names this chat left in World", () => select('.chat-mini-map [data-testid="map-empty"]') ?? (mapCanvas() ? select(".chat-mini-map .map-canvas") : null), async root => {
-      if (id === "chat-mini-map") await click('.chat-receipt [data-receipt="names"] button', root);
-      else {
+      if (id === "chat-mini-map") {
+        await click('.chat-receipt [data-receipt="memory-summary"] button', root);
+        await click('.chat-receipt [data-receipt="names"] button', root);
+      } else {
         await selectPanel("materials");
         await click("#workspace-tab-chat-map", root);
       }

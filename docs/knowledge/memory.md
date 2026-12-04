@@ -44,6 +44,25 @@ inside a page returns to that page. A paused banner appears when both learning
 switches are off, and Resume enables them again; a failed update stays visible as an error. Tone, instructions and learning
 preferences live on the [Loupist settings page](../ui/sidebar.md#sidebar).
 
+### World storage in Settings
+
+Under Loupist settings → Learning, World storage shows the selected Loupist’s latest
+storage check. Check now asks the host to check World storage. Copy storage report
+copies version numbers and storage evidence to the clipboard as JSON. The report
+contains only diagnostic metadata. Export World opens a Save dialog for the current World
+as a separate JSON file.
+
+Earlier versions of World lists up to two checkpoints with their time, reason, and
+relationship and name counts. The restore preview shows which counts will change,
+how many Sources were read since, and how many Lens sections will be marked
+Contested. The host checks the preview’s revision when you confirm and refuses a
+restore while a World job is running. After a restore, the list includes the version
+from just before it. Reading Sources again queues fresh reads of completed Source
+jobs from after the checkpoint, while the restored revision is still current. The
+action reports how many Sources the host queued or skipped.
+
+### Reset learned memory
+
 Loupist settings → Learning offers Reset what it learned inside a collapsed "Reset learned memory" disclosure alongside Learning controls. Rust previews counts for principles,
 pages, sections, names, relationships and Sources; the dialog requires RESET (초기화 in
 Korean) and sends those counts back with confirmation. One transaction removes only
@@ -76,10 +95,21 @@ workspace file changes. The switch also covers [Bot memory](../ui/home-thread.md
 is no read-only composer choice. Rust keeps the two flags separate for scoped
 defaults and scheduled runs.
 
+An interrupted reply can retain its admitted Memory work for a later attempt.
+Its pending file stays private to the save writer. Search, Lens reads and
+shared packs expose a Source only after its Memory transaction commits.
+
 Search discovers candidates. Exact acknowledged reads supply evidence for the
 turn; renderer inspection and search previews grant no citation authority. Local
-search scores a copied snapshot outside the folder lock, then rechecks ownership,
-current heads and archived state. Superseded candidates are omitted.
+search scores a copied snapshot outside the folder lock. A tool call pins
+the visible revisions, World publication and cutoff it queried. Passing
+`nextCursor` back as `cursor` continues that search across publications.
+A new search sees current Memory. A fresh Source read admits the current head.
+An admitted call can finish reading that revision after a newer capture arrives.
+If the retained view has expired, Rust returns a revision-expired error and the
+agent can start a new search.
+
+Knowledge 16 keeps the current Source and Lens head and a window of 200 owner publications. Publication order distinguishes edits that share a timestamp. An exact Lens read includes the selected revision’s sections, log and digest. A World read uses its sealed revision and sequence while its checkpoint and intervening history survive. A held World has an authenticated snapshot outside that sequence. A bounded, already filtered page from that snapshot can continue after a new seal while its owner, cutoff and permissions still match. Reading another object at the old revision requires its original snapshot or a complete retained checkpoint chain for that revision. Reset, forgetting a section and removing a pack revoke earlier read authority. A pending save carries the evidence that reached the turn and its original revision identifiers. Read transactions finish before ranking, provider calls and page delivery.
 
 Document vectors live in a disposable app-private cache scoped to Loupist/folder,
 model fingerprint and text digest. Missing vectors are computed in bounded batches;
@@ -107,8 +137,42 @@ counts.
 | [Bot memory](../ui/home-thread.md#bot-memory) (tool `bot_memory`) | As it stood then: changes whose reply passes the chat-history rule, with later entries counted as notes. Forgotten entries never return, and no review is offered |
 | Asset pages | Reasons and lines written by then, rows dated by then ([rules](asset-pages.md#asset-pages)) |
 
+A dated Lens read selects the newest retained publication by the cutoff. An explicit
+later revision or a gap left by retention returns `memory_revision_expired`.
+A folder upgraded from Knowledge 15 can replay its filing log from the imported
+head while that baseline survives. The dated World inspector shows membership
+and summary from the same page publication. It omits a page whose history has
+expired. A merge after the upgrade preserves an imported page at earlier cutoffs,
+whether the merge leaves the page intact or publishes new links or anchors. An
+older identity rewrite can leave a gap that the filing log cannot replay.
+Removing a Source on its own invalidates earlier read pins. It preserves unrelated
+Lens publications and replaces affected ones at their original dated positions with
+the surviving sections. Sections citing an erased span or a claim lost with its
+Source are removed, including from filing history and search. A section that
+cited a claim during a period when only erased Sources backed it is also removed.
+Independent support read after that filing can preserve the World claim and
+support a later filing. The old revision IDs no longer deliver their earlier text.
+A World identity correction or the first World publication that binds a pending
+subject name becomes visible at its publication time. Dated reads retain that
+edit time through subsequent automatic changes to section state.
+
 What each filter removes is counted for the answer's note
 ([counts](../analysis/point-in-time.md#point-in-time-answers)).
+
+The cutoff projection gets its input from `world_store::load_known_input`.
+In Release A, the loader reads the authoritative World snapshot and can use the
+complete projection's citation index when its stamp matches the head. Source
+span and capture metadata supply publication time, authorship and receipt time.
+The Rust projection applies the same visibility rules to World queries, search
+and replay. [Point-in-time loader](../analysis/point-in-time.md#world-cutoff-loader)
+
+The host discards cached World cutoff projections when a Chat turn settles,
+Memory is reset, or a Loupist is removed. A read already building a projection
+at that boundary cannot put its result back in the cache.
+
+Archiving or restoring a Lens page invalidates in-flight Memory reads. Its
+retained publications still support the World inspector for dates before the
+archive.
 
 ### Using and correcting Memory in a Chat
 

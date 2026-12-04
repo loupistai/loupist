@@ -93,6 +93,7 @@ fn decide(left: &Side, right: &Side, same: bool, reaffirmed: &[AssertionWitness]
         right.assertion(),
         PairSelection {
             same_assertion: same,
+            kept_current: [false; 2],
             reaffirmed_by: reaffirmed,
         },
     )

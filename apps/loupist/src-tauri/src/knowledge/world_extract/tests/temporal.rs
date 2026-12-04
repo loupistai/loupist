@@ -342,6 +342,7 @@ fn scripted_replay(
             indices.push(new);
         }
         graph = Graph {
+            separations: Default::default(),
             edges: indices
                 .into_iter()
                 .map(|index| harness.edge(index).clone())

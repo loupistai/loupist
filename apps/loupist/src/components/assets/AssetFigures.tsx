@@ -8,13 +8,15 @@ import { ClaimHistoryPanel } from "../map/MapClaimInspector";
  * entity, so a passage opens its Source, and a claim's history opens here,
  * under the table, rather than leaving the page.
  */
-export function AssetFigures({ bridge, loupistId, assetId, entityId, onOpenSource, onOpenMap }: {
+export function AssetFigures({ bridge, loupistId, assetId, entityId, onOpenSource, onOpenMap, onStateChange, refreshKey }: {
   bridge: LoupistBridge;
   loupistId: string;
   assetId: string;
   entityId?: string;
   onOpenSource: (recordId: string) => void;
   onOpenMap: (entityId?: string) => void;
+  onStateChange?: (state: "loading" | "empty" | "populated" | "error") => void;
+  refreshKey?: number;
 }) {
   const [historyOf, setHistoryOf] = useState<string>();
   const history = useRef<HTMLDivElement>(null);
@@ -28,7 +30,7 @@ export function AssetFigures({ bridge, loupistId, assetId, entityId, onOpenSourc
     if (location.surface === "source" && location.recordId) onOpenSource(location.recordId);
     else onOpenMap(entityId);
   };
-  return <FiguresSection className="asset-card" level={2} hideWhenEmpty bridge={bridge} loupistId={loupistId} subject={{ assetId }} onOpen={open} onOpenHistory={setHistoryOf}>
+  return <FiguresSection className="asset-card" level={2} hideWhenEmpty bridge={bridge} loupistId={loupistId} subject={{ assetId }} onOpen={open} onOpenHistory={setHistoryOf} onStateChange={onStateChange} refreshKey={refreshKey}>
     {historyOf ? <div ref={history}><ClaimHistoryPanel key={historyOf} bridge={bridge} location={{ loupistId, surface: "world" }} claimId={historyOf} onOpen={open} /></div> : null}
   </FiguresSection>;
 }

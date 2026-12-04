@@ -281,7 +281,7 @@ impl SectionRole {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct SectionFiling {
     pub role: Option<SectionRole>,
     pub as_of: Option<String>,
@@ -482,8 +482,8 @@ impl LensBody {
         }
     }
 
-    /// The stored payload. The kind lives in `knowledge_lens_metadata.kind`
-    /// and never repeats here.
+    /// The stored payload. The Lens kind comes from `knowledge_lens_metadata.kind`.
+    /// A principle can also record the classification supplied with its statement.
     pub fn to_payload(&self) -> KnowledgeResult<Value> {
         Ok(match self {
             Self::Principle(body) => serde_json::to_value(body)?,
@@ -1703,6 +1703,8 @@ mod tests {
         );
         assert_eq!(idea.idea().unwrap().status_at_ms, 10);
         let principle = LensBody::Principle(PrincipleInput {
+            kind: None,
+            title: None,
             statement: "Check cash".into(),
             why: None,
             example: None,

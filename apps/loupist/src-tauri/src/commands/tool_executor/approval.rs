@@ -7,21 +7,63 @@ use crate::chat::approvals::{self, ApprovalDecision, ApprovalState, ChatApproval
 
 /// How a card ended, as the caller must tell them apart: a decline pauses a
 /// kind for the reply, an unasked card refuses only this call.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(in crate::commands::tool_executor) enum AskOutcome {
-    Answered(ApprovalDecision),
-    /// The card was shown, and the wait ran out or the run stopped.
+    Answered(Box<ApprovalReview>),
     NoAnswer,
-    /// No card could be shown: an unattended run, a run without cards, or a
-    /// reply that already holds its limit of cards.
     Unasked,
 }
 
+/// Keep both the transcript and the command receipt attached to the broker's
+/// actual permission write, including early returns and cancelled futures.
+pub(in crate::commands::tool_executor) struct ApprovalReview {
+    submitted: Option<crate::chat::waiting::SubmittedApproval>,
+    card: ChatApproval,
+    call_id: Option<String>,
+    sink: ApprovalSink,
+}
+
+impl ApprovalReview {
+    pub fn decision(&self) -> ApprovalDecision {
+        self.submitted.as_ref().expect("answered review").decision
+    }
+
+    pub fn commit<T, E>(
+        mut self,
+        cancelled: E,
+        action: impl FnOnce() -> Result<T, E>,
+    ) -> Result<T, E> {
+        let mut submitted = self.submitted.take().expect("answered review");
+        let result = submitted.apply(cancelled, action);
+        self.card.state = submitted.state(result.is_ok());
+        result
+    }
+}
+
+impl Drop for ApprovalReview {
+    fn drop(&mut self) {
+        if self.card.state == ApprovalState::Waiting {
+            self.card.state = ApprovalState::Expired;
+        }
+        (self.sink)(self.call_id.take(), self.card.clone());
+    }
+}
+
 impl AppToolExecutor {
+    pub(super) fn waiting_source(&self) -> crate::chat::waiting::Source {
+        crate::chat::waiting::Source {
+            epoch: Some(self.state.instance_id.clone()),
+            owner: self.loupist_id.clone(),
+            chat: self.capture.bound_chat_id.clone(),
+            run: self.capture.chat_run_id.clone(),
+            message: self.capture.source_message_id.clone(),
+            opening_task: self.capture.opening_task_id.clone(),
+        }
+    }
+
     /// Shows `approval` as a waiting card at the calling step and waits for the
     /// user, the wait limit or the run stopping; the card then shows the
     /// outcome.
-    pub(super) async fn ask_user(&self, mut approval: ChatApproval) -> AskOutcome {
+    pub(super) async fn ask_user(&self, approval: ChatApproval) -> AskOutcome {
         if self.capture.unattended_run_id.is_some() {
             return AskOutcome::Unasked;
         }
@@ -39,29 +81,23 @@ impl AppToolExecutor {
             return AskOutcome::Unasked;
         }
         let call_id = current_tool_call_id();
-        let request_id = approval.request_id.clone();
-        let receiver = approvals::register(&request_id, &self.loupist_id);
+        let receiver = crate::chat::waiting::approval(self.waiting_source(), approval.clone());
         let admission = park_tool_for_user();
         sink(call_id.clone(), approval.clone());
-        let decision = tokio::select! {
+        let mut review = ApprovalReview {
+            card: approval,
+            submitted: None,
+            call_id,
+            sink: sink.clone(),
+        };
+        review.submitted = tokio::select! {
             decision = receiver => decision.ok(),
             _ = tokio::time::sleep(approvals::APPROVAL_WAIT) => None,
             _ = self.capture.search_cancel.cancelled() => None,
         };
-        approvals::forget(&request_id);
-        approval.state = match decision {
-            Some(ApprovalDecision::Once) => ApprovalState::AllowedOnce,
-            Some(ApprovalDecision::Always) => ApprovalState::AlwaysAllowed,
-            Some(ApprovalDecision::Deny) => ApprovalState::Declined,
-            None => ApprovalState::Expired,
-        };
-        sink(call_id, approval);
-        if resume_tool_after_user(admission).await.is_err() {
+        if resume_tool_after_user(admission).await.is_err() || review.submitted.is_none() {
             return AskOutcome::NoAnswer;
         }
-        match decision {
-            Some(decision) => AskOutcome::Answered(decision),
-            None => AskOutcome::NoAnswer,
-        }
+        AskOutcome::Answered(Box::new(review))
     }
 }

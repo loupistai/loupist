@@ -171,7 +171,7 @@ fn a_subject_edit_replaces_the_fact_changes_arguments() {
                 edition: None,
                 replaces: None,
                 program: None,
-                learning_handoff_id: None,
+                handoff: None,
             },
             at("2026-11-25T00:00:00Z"),
         )
@@ -344,6 +344,9 @@ fn learning_program_validation_round_trip_and_active_limit() {
         LearningBudget { soft: 21, hard: 28 }
     );
 
+    store
+        .scheduled_task_create_kind(owner, "briefing-a", draft(), TaskKind::Briefing, 1)
+        .unwrap();
     let now = crate::commands::now_ms();
     let allowance = super::store::LaunchAllowance {
         admission: super::allowance::Admission::prepare(&store, Some(owner)).unwrap(),
@@ -364,6 +367,23 @@ fn learning_program_validation_round_trip_and_active_limit() {
         .unwrap()
         .unwrap()
         .unwrap();
+    assert_eq!(
+        store
+            .scheduled_run_delivery(owner, &claim.run.run_id)
+            .unwrap()
+            .unwrap()
+            .to,
+        DeliveryTarget::Bot
+    );
+    assert_eq!(
+        store
+            .scheduled_task_get(owner, &valid.id)
+            .unwrap()
+            .unwrap()
+            .delivery()
+            .to,
+        DeliveryTarget::Briefing
+    );
     let mut usage = crate::store::model_usage::fixture_row(now);
     usage.loupist_id = Some(owner.into());
     usage.task_id = Some(saved.id.clone());
@@ -1857,12 +1877,13 @@ fn retried_schedule_create_is_idempotent_and_distinct_keys_allow_multiple_tasks(
 }
 
 #[test]
-fn briefing_kind_is_unique_and_preserves_dedicated_chat_and_memory() {
+fn legacy_briefing_rows_preserve_kind_edition_session_and_history() {
     let store = fixture();
     let mut definition = draft();
     definition.title = "Briefings".into();
     definition.target = TaskTarget::Dedicated;
     definition.update_memory = true;
+    definition.prompt = "This is a scheduled briefing. Read the JSON below.".into();
     let task = store
         .scheduled_task_create_kind(
             "loupist-a",
@@ -1891,6 +1912,23 @@ fn briefing_kind_is_unique_and_preserves_dedicated_chat_and_memory() {
         )
         .unwrap();
     assert_eq!(other.kind, TaskKind::Briefing);
+    let evening = store
+        .scheduled_task_create_definition(
+            "loupist-a",
+            "briefing-evening-a",
+            task.draft(),
+            TaskKind::Briefing,
+            TaskDefinition {
+                edition: Some(BriefingEdition::Evening),
+                ..Default::default()
+            },
+            100,
+        )
+        .unwrap();
+    let read = |id| store.scheduled_task_get("loupist-a", id).unwrap().unwrap();
+    assert_eq!(read(&task.id).edition, None);
+    assert_eq!(read(&task.id).edition(), BriefingEdition::Morning);
+    assert_eq!(read(&evening.id).edition, Some(BriefingEdition::Evening));
     let first = store
         .scheduled_task_claim_with("loupist-a", &task.id, 200, true, |_| Ok(()))
         .unwrap()
@@ -1911,6 +1949,43 @@ fn briefing_kind_is_unique_and_preserves_dedicated_chat_and_memory() {
             300,
         )
         .unwrap();
+    let stored_context = serde_json::json!({
+        "symbols": ["AAPL"],
+        "principlesChecked": 1,
+        "newFacts": 2,
+        "disputedEntityIds": ["disputed-fact"],
+        "changed": { "names": 1, "relations": 0, "conflicts": 1, "rows": [] },
+        "ahead": [{ "journalId": "check", "title": "Review earnings", "byDate": null }]
+    });
+    {
+        let connection = store.lock_loupist("loupist-a").unwrap();
+        connection
+            .execute(
+                "UPDATE scheduled_task_runs
+             SET data_json=json_set(data_json,'$.briefing_context',json(?2)),
+                 task_snapshot_json=json_set(task_snapshot_json,'$.delivery.to','briefing')
+             WHERE run_id=?1",
+                rusqlite::params![first.run.run_id, stored_context.to_string()],
+            )
+            .unwrap();
+    }
+    let history = store.scheduled_task_runs("loupist-a", &task.id).unwrap();
+    assert_eq!(history[0].kind, TaskKind::Briefing);
+    let context = history[0].briefing_context.as_ref().unwrap();
+    assert_eq!(context.symbols, ["AAPL"]);
+    assert_eq!(context.edition, BriefingEdition::Morning);
+    assert_eq!(context.disputed_entity_ids, ["disputed-fact"]);
+    assert_eq!(store.inbox_unread_count("loupist-a").unwrap(), 0);
+    assert!(store
+        .scheduled_task_set_delivery(
+            "loupist-a",
+            &task.id,
+            read(&task.id).revision,
+            Some(DeliveryTarget::Briefing),
+            None,
+            325,
+        )
+        .is_err());
     let second = store
         .scheduled_task_claim_with("loupist-a", &task.id, 400, true, |_| Ok(()))
         .unwrap()
@@ -1918,6 +1993,11 @@ fn briefing_kind_is_unique_and_preserves_dedicated_chat_and_memory() {
         .0;
     assert_eq!(first.run.thread_id, second.run.thread_id);
     assert_eq!(second.run.kind, TaskKind::Briefing);
+    assert_eq!(second.run.briefing_context, None);
+    assert_eq!(read(&task.id).prompt, task.prompt);
+    assert!(store
+        .scheduled_run_allows_quiet("loupist-a", &second.run.run_id)
+        .unwrap());
 }
 
 #[test]
@@ -3023,6 +3103,7 @@ fn a_declined_proposal_can_be_restored_during_its_visit_and_is_deleted_after_it(
         .scheduled_proposal_set_declined(loupist, &restored.id, 200, false)
         .unwrap();
     assert_eq!(store.scheduled_proposal_visit_end(loupist, 199).unwrap(), 0);
+    assert_eq!(store.scheduled_proposal_visit_end(loupist, 201).unwrap(), 0);
     assert!(store
         .scheduled_task_get(loupist, &discarded.id)
         .unwrap()

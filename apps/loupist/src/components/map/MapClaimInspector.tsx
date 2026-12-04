@@ -9,6 +9,7 @@ import { historyEpisode } from "./claimHistory";
 import type { ClaimHistory } from "../../contracts/knowledge";
 import { dateValue } from "../../knowledge/presentation";
 import { formatNumber } from "../../i18n/format";
+import { ClaimCorrections } from "./ClaimCorrections";
 import { Button } from "../ui/button";
 import { useInspectorScroll, useMapDetail, WorldAsOfContext } from "./useMapData";
 /** A selected claim and its exact retained evidence in the current World. */
@@ -21,14 +22,15 @@ export function MapClaimInspector({ bridge, location, claimId, onClose, onOpen, 
   const { t } = useTranslation("knowledge");
   const { graph, error, retry } = useMapDetail(bridge, location, claimId, "claim", onRevisionChange);
   const scroll = useInspectorScroll(claimId, !!graph);
-  const claim = graph?.edges.find((e) => e.claim.id === claimId || e.id === claimId)?.claim;
+  const edge = graph?.edges.find((e) => e.claim.id === claimId || e.id === claimId);
+  const claim = edge?.claim;
   const heading = useRef<HTMLHeadingElement>(null);
   useEffect(() => { heading.current?.focus({ preventScroll: true }); }, [claimId]);
   return <aside className="map-inspector" {...scroll} aria-labelledby="map-claim-title"><Button className="map-inspector-close" variant="ghost" size="icon-sm" aria-label={t("map.close")} onClick={onClose}><XIcon /></Button>
     <h2 id="map-claim-title" ref={heading} tabIndex={-1}>{claim?.proposition ?? t("map.keyFacts")}</h2>
     {!graph && !error ? <p role="status">{t("map.loadingFacts")}</p> : null}
     {error ? <p role="alert">{t("map.detailError")}<Button onClick={retry}>{t("map.retry")}</Button></p> : null}
-    {claim ? <><ClaimFacts claim={claim} /><ClaimHistoryPanel bridge={bridge} location={location} claimId={claim.id} onOpen={onOpen} />{claim.evidence.length ? <ul className="map-facts">{claim.evidence.map((e, index) => {
+    {edge && claim ? <><ClaimFacts claim={claim} /><ClaimCorrections key={claim.id} bridge={bridge} loupistId={location.loupistId} edge={edge} onCorrected={retry} /><ClaimHistoryPanel bridge={bridge} location={location} claimId={claim.id} onOpen={onOpen} />{claim.evidence.length ? <ul className="map-facts">{claim.evidence.map((e, index) => {
       const target = e.spanId ? graph?.sourceTargets?.[e.spanId] : undefined;
       return <li key={`${e.spanId}:${index}`}><p>{e.attribution}</p>
         {e.figureCheck === "not_found" ? <p className="map-figure-check" data-figure-check="not_found">{t("map.figureNotFound")}</p> : null}

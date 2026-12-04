@@ -670,6 +670,8 @@ fn input_is_bounded_newest_first_and_principles_are_complete() {
                     None,
                     None,
                     PrincipleInput {
+                        kind: None,
+                        title: None,
                         statement: format!("Check cash conversion {i}"),
                         why: None,
                         example: None,
@@ -1067,6 +1069,8 @@ fn unchanged_method_defers_without_revision_or_growth_and_principle_races_defer(
                 None,
                 None,
                 PrincipleInput {
+                    kind: None,
+                    title: None,
                     statement: "Always identify the reporting currency.".into(),
                     why: None,
                     example: None,
@@ -1328,6 +1332,8 @@ fn one_company_or_method_pages_are_not_independent_cases() {
 
 fn principle(statement: String) -> PrincipleInput {
     PrincipleInput {
+        kind: None,
+        title: None,
         statement,
         why: None,
         example: None,
@@ -3934,7 +3940,7 @@ fn learning_waits_for_a_second_case() {
 fn startup_recovers_a_mixed_knowledge_11_outbox_with_pending_subjects() {
     let (dir, store) = setup();
     let span = source(&store, "Quarterly filing");
-    let other = source(&store, "Peer filing");
+    let other = long_source(&store, "Peer filing", 2);
     assert!(turn(
         &store,
         "chat-2",
@@ -3956,9 +3962,18 @@ fn startup_recovers_a_mixed_knowledge_11_outbox_with_pending_subjects() {
     .is_none());
     assert_eq!(pending_subjects(&store), 1);
     let job = world_job(&store, &span, AT + 2);
-    let other_job = world_job(&store, &other, AT + 2);
+    let predecessor = world_job(&store, &other, AT + 2);
+    let follower = store
+        .graph_jobs(LOUPIST)
+        .unwrap()
+        .into_iter()
+        .find(|job| {
+            job.document.previous_episode_key.as_ref() == Some(&predecessor.document.episode_key)
+        })
+        .unwrap();
+    world_publishes(&store, &other, &manufacturers_and(&[]), &[], AT + 2);
     let running = store
-        .graph_mark_running(&config(), &other_job.job_id, AT + 3)
+        .graph_mark_running(&config(), &follower.job_id, AT + 3)
         .unwrap();
     assert_eq!(running.status, "running");
     store
@@ -3978,16 +3993,10 @@ fn startup_recovers_a_mixed_knowledge_11_outbox_with_pending_subjects() {
             "UPDATE knowledge_graph_outbox SET status = 'failed_before_mutation' WHERE job_id = ?1",
             [&job.job_id],
         )?;
-            // Selecting a recovered follower scans completed predecessors too.
-            w.tx.execute(
-                "UPDATE knowledge_graph_outbox SET payload_json =
-             json_set(payload_json, '$.previousEpisodeKey', 'previous') WHERE job_id = ?1",
-                [&running.job_id],
-            )?;
             for (id, status, kind, seal) in [
-                ("valid", "completed", "source_span", 1),
                 ("recovery", "completed", "world_recovery", 2),
                 ("malformed", "completed", "", 0),
+                ("malformed-running", "running", "", 0),
                 ("duplicate-a", "completed", "source_span", 3),
                 ("duplicate-b", "completed", "source_span", 3),
                 ("interrupted", "reconciled_without_retry", "source_span", 4),
@@ -4040,7 +4049,7 @@ fn startup_recovers_a_mixed_knowledge_11_outbox_with_pending_subjects() {
                 [],
                 |r| r.get(0),
             )?;
-            assert_eq!(recovered, "valid");
+            assert_eq!(recovered, predecessor.job_id);
             let runnable = super::super::graph_jobs::queued_runnable(w.tx)?;
             assert!(runnable
                 .iter()
@@ -4048,6 +4057,10 @@ fn startup_recovers_a_mixed_knowledge_11_outbox_with_pending_subjects() {
             Ok(())
         })
         .unwrap();
+    assert!(store
+        .transact(|w| super::super::graph_jobs::reload_world(w.tx, w.blobs, LOUPIST, AT + 4))
+        .unwrap()
+        .is_some());
 }
 
 #[test]

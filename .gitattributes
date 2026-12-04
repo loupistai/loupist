@@ -6,3 +6,4 @@
 *.toml text eol=lf
 *.sh text eol=lf
 *.ps1 text eol=crlf
+/apps/loupist/python-worker/fonts/GothicA1-OFL.txt -text whitespace=-blank-at-eol

@@ -11,7 +11,7 @@ import type { LoupistBridge } from "../../types";
 import { assetTicker } from "../../contracts/assets";
 import type { KnowledgeMapNode } from "../../contracts/knowledge";
 
-const KOREAN_MARKETS = new Set(["KRX", "KOSPI", "KOSDAQ", "KONEX", "KS", "KQ"]);
+const KOREAN_MARKETS = new Set(["KRX", "KOSPI", "KOSDAQ", "KONEX", "KS", "KQ", "KR", "KP", "KSC", "KOE", "XKRX"]);
 const HANGUL = /[ᄀ-ᇿ㄰-㆏가-힣]/u;
 export const isKoreanListed = (market?: string | null) => !!market && KOREAN_MARKETS.has(market.trim().toUpperCase());
 
@@ -32,21 +32,20 @@ const same = (a?: string | null, b?: string | null) => !!a && !!b && a.trim().to
 export function localAssetName(asset: AssetNameInput, data: AssetNameData, language: string) {
   const korean = language.toLowerCase().startsWith("ko");
   const tickerOnly = !asset.name.trim() || same(asset.name, asset.symbol);
-  if (tickerOnly && asset.entityId) {
-    const node = (data.nodes ?? []).find(item => item.id === asset.entityId && item.kind === "entity" && !item.archived);
-    if (node?.label.trim()) return (korean && isKoreanListed(asset.market) ? node.localNames?.find(name => HANGUL.test(name)) : undefined) ?? node.label;
-  }
-  if (!korean || HANGUL.test(asset.name)) return asset.name;
-  // A name alone (a run's summary line) finds its page by that name.
+  if (!tickerOnly && !korean) return asset.name;
   const page = (data.pages ?? []).find(item => (asset.assetId && item.assetId === asset.assetId)
     || (!asset.assetId && same(item.symbol, asset.symbol) && (!asset.market || same(item.market, asset.market)))
     || (!asset.assetId && !asset.symbol && same(item.name, asset.name)));
-  if (!isKoreanListed(asset.market ?? page?.market)) return asset.name;
-  const entities = (data.nodes ?? []).filter(node => node.kind === "entity" && !node.archived);
   const entityId = asset.entityId ?? page?.entityId;
-  const node = (entityId ? entities.find(item => item.id === entityId) : undefined)
-    ?? entities.find(item => same(item.label, asset.name) || (item.localNames ?? []).some(name => same(name, asset.name)) || same(item.label, asset.symbol));
-  return node?.localNames?.find(name => HANGUL.test(name)) ?? asset.name;
+  const entities = (data.nodes ?? []).filter(node => node.kind === "entity" && !node.archived);
+  const linked = entityId && entities.find(item => item.id === entityId);
+  const matches = entities.filter(item => same(item.label, asset.name) || item.localNames?.some(name => same(name, asset.name)));
+  const node = linked || (matches.length === 1 ? matches[0] : undefined);
+  if (!node?.label.trim()) return asset.name;
+  if (korean && isKoreanListed(asset.market ?? page?.market)) {
+    return (HANGUL.test(node.label) ? node.label : node.localNames?.find(name => HANGUL.test(name))) ?? asset.name;
+  }
+  return tickerOnly || (HANGUL.test(asset.name) && Boolean(asset.symbol ?? page?.symbol) && matches.includes(node)) ? node.label : asset.name;
 }
 
 /** One read of the Map and the asset pages per Loupist, shared by the surfaces on screen. */

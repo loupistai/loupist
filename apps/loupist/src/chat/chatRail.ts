@@ -1,7 +1,6 @@
 import type { WorldReadinessStatus } from "../knowledge/worldReadiness";
 import { knowledgePinKey } from "../knowledge/location";
-import type { ChatEvidenceRef, ChatMessage, ChatToolRefusal, KnowledgePin, NumberCheck } from "../types";
-import type { ChatApproval, ChatQuestion } from "../contracts/chat";
+import type { ChatEvidenceRef, ChatMessage, KnowledgePin, NumberCheck } from "../types";
 import type { GrowthEvent, KnowledgeMap } from "../contracts/knowledge";
 import { addedMapItems } from "./chatMapData";
 import { entityLabel } from "../knowledge/mapItems";
@@ -55,26 +54,19 @@ export type RailData = {
   learned: RailLearned | null;
   learningPending: boolean;
   learningWaiting?: WorldReadinessStatus | "unknown";
-  /** Connections the latest answer could not use without the user's OK. */
-  needs: ChatToolRefusal[];
-  /** Approval cards still waiting in the latest answer. */
-  waiting: ChatApproval[];
-  /** Question cards still waiting in the latest answer. */
-  questions: ChatQuestion[];
-  hasCards: boolean;
+
 };
 
 const fileName = (path: string) => path.split(/[\\/]/u).filter(Boolean).at(-1) ?? path;
 
 /**
  * What the activity sheet shows about the whole chat: files and images, what the
- * Loupist is using, what it learned here, and what waits for the user, all from
+ * Loupist is using, and what it learned here, all from
  * data the chat already holds. Nothing here reads or writes beyond the chat's messages,
  * its growth events and the composer's pins.
  */
-export function railData({ messages, customConnections = false, pins = [], map, events = [], learningPending = false, learningWaiting, chatId, language, workspacePath }: {
+export function railData({ messages, pins = [], map, events = [], learningPending = false, learningWaiting, chatId, language, workspacePath }: {
   messages: readonly ChatMessage[];
-  customConnections?: boolean;
   pins?: readonly KnowledgePin[];
   map?: KnowledgeMap | null;
   events?: readonly GrowthEvent[];
@@ -144,11 +136,7 @@ export function railData({ messages, customConnections = false, pins = [], map, 
     }
   }
 
-  const latest = [...messages].reverse().find((message) => message.role === "assistant");
-  const needs = (latest?.tool_refusals ?? []).filter((refusal) => customConnections && refusal.reason === "needs_approval");
-  const waiting = (latest?.progress?.approvals ?? []).filter((approval) => customConnections && approval.state === "waiting");
-  const questions = (latest?.progress?.questions ?? []).filter((question) => question.state === "waiting");
-  return { files, using, learned, learningPending, learningWaiting, needs, waiting, questions, hasCards: files.length > 0 || using.length > 0 || learned !== null || learningPending || !!learningWaiting || needs.length > 0 || waiting.length > 0 || questions.length > 0 };
+  return { files, using, learned, learningPending, learningWaiting };
 }
 
 export type ActivityTurn = {

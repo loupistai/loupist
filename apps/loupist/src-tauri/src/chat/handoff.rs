@@ -1,4 +1,11 @@
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::{
+    collections::{BTreeMap, HashMap, HashSet, VecDeque},
+    sync::{
+        atomic::{AtomicU64, Ordering},
+        Arc, Mutex,
+    },
+    time::Duration,
+};
 
 use rusqlite::{params, Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
@@ -6,17 +13,18 @@ use serde_json::Value;
 use uuid::Uuid;
 
 use crate::{
-    app::{AppState, CommandError},
+    app::{AppState, CommandError, CommandErrorCode},
     commands::{
         chat_runtime::{send_chat, ChatAdmission, ChatEventSink},
-        map_internal, map_store, new_id, now_ms,
-        types::{chat_dto, ChatSendRequest, ChatStreamEvent, HandoffRunDto},
+        map_internal, map_sqlite, map_store, new_id, now_ms,
+        types::{chat_dto, ChatSendRequest, ChatStreamEvent, HandoffRunDto, ResearchHandoffState},
     },
     custom_connections::taint::{CustomOrigin, TurnTaint},
     domain::{
         ChatMessage, ChatMessageStatus, ChatRole, ChatSession, HandoffAction, HandoffNote,
         HomeHandoff, MemoryPolicy,
     },
+    runs::coordinator::RunCoordinator,
     store::{StoreError, StoreResult},
 };
 
@@ -192,7 +200,7 @@ pub(crate) struct HandoffRun {
     pub update_memory: bool,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub(crate) struct StagedHandoff {
     pub request: HandoffRequest,
     pub run: HandoffRun,
@@ -376,6 +384,8 @@ pub(crate) struct Handoff {
     link_options: Option<StoredAuthority<LinkOptions>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub stop_reason: Option<HandoffStopReason>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    composer_seed: Option<String>,
     pub run: HandoffRun,
     pub status: HandoffStatus,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -412,7 +422,7 @@ fn invalid(message: &str) -> StoreError {
 
 fn load_all(connection: &Connection, loupist_id: &str) -> StoreResult<Vec<Handoff>> {
     let mut statement = connection.prepare(
-        "SELECT data_json FROM chat_handoffs WHERE loupist_id=?1 ORDER BY created_at_ms ASC, id ASC",
+        "SELECT data_json FROM chat_handoffs WHERE loupist_id=?1 ORDER BY created_at_ms ASC, rowid ASC",
     )?;
     let rows = statement.query_map([loupist_id], |row| row.get::<_, String>(0))?;
     let mut handoffs = Vec::new();
@@ -768,7 +778,11 @@ fn commit(
     now: i64,
 ) -> StoreResult<(Handoff, bool)> {
     let storage_key = match &origin {
-        HandoffOrigin::UserMessage { message_id, .. } => format!("bot-turn:{message_id}"),
+        HandoffOrigin::UserMessage { message_id, .. } => {
+            // The normalized request key cannot contain a colon, so the last
+            // separator unambiguously divides these two identities.
+            format!("bot-v2:{message_id}:{}", staged.request.request_key)
+        }
         HandoffOrigin::CardAction { .. } => staged.request.request_key.clone(),
     };
     let origin = StoredAuthority::Valid(origin);
@@ -788,11 +802,16 @@ fn commit(
     let untrusted = trust.untrusted();
     let trust = StoredAuthority::Valid(trust);
     let mut existing = by_request_key(transaction, loupist_id, &storage_key)?;
-    if existing.is_none() && link_options.is_none() {
-        // A receipt from before turn-scoped keys still dedupes the same turn.
-        let old_key = format!("bot:{}", staged.request.request_key);
-        existing = by_request_key(transaction, loupist_id, &old_key)?
-            .filter(|row| row.origin.as_ref() == Some(&origin));
+    if existing.is_none() {
+        if let Some(HandoffOrigin::UserMessage { message_id, .. }) = origin.valid() {
+            existing = by_request_key(transaction, loupist_id, &format!("bot-turn:{message_id}"))?
+                .filter(|row| row.request_key == staged.request.request_key);
+            if existing.is_none() {
+                let old_key = format!("bot:{}", staged.request.request_key);
+                existing = by_request_key(transaction, loupist_id, &old_key)?
+                    .filter(|row| row.origin.as_ref() == Some(&origin));
+            }
+        }
     }
     if let Some(row) = existing {
         let same_note = row
@@ -844,6 +863,7 @@ fn commit(
         created_at_ms: now,
         updated_at_ms: now,
         bot_memory: Default::default(),
+        control_receipts: Default::default(),
     };
     chat.validate()
         .map_err(|error| invalid(&error.to_string()))?;
@@ -868,6 +888,7 @@ fn commit(
         pins: StoredAuthority::Valid(staged.request.pins.clone()),
         link_options: link_options.map(StoredAuthority::Valid),
         stop_reason: None,
+        composer_seed: None,
         run,
         status: HandoffStatus::Created,
         memory_save_skip: None,
@@ -893,6 +914,17 @@ fn commit(
         ],
     )?;
     Ok((handoff, true))
+}
+
+#[cfg(test)]
+pub(crate) fn staged_fixture(key: &str) -> StagedHandoff {
+    StagedHandoff {
+        request: HandoffRequest::parse(&serde_json::json!({"title":"Fixture research","question":"Check the original request.","requestKey":key})).unwrap(),
+        run: HandoffRun {
+            model_profile_id: "fixture".into(), thinking_level: "medium".into(),
+            run_options: BTreeMap::new(), use_memory: false, update_memory: false,
+        },
+    }
 }
 
 #[cfg(test)]
@@ -1016,6 +1048,7 @@ fn stop_created(
 
 enum LaunchClaim {
     Skipped,
+    Queued,
     Stopped,
     Started {
         admission: Box<ChatAdmission>,
@@ -1032,12 +1065,21 @@ fn claim(
     let mut connection = state.store.lock_loupist(loupist_id).map_err(map_store)?;
     let transaction = connection
         .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
-        .map_err(map_internal)?;
+        .map_err(map_sqlite)?;
     let Some(mut row) = load(&transaction, loupist_id, id).map_err(map_store)? else {
         return Ok(LaunchClaim::Skipped);
     };
     if row.status != HandoffStatus::Created {
         return Ok(LaunchClaim::Skipped);
+    }
+    if stored_chat(&transaction, loupist_id, &row.chat_id)
+        .map_err(map_store)?
+        .is_none()
+    {
+        stop_created(&transaction, &mut row, HandoffStopReason::InvalidAuthority)
+            .map_err(map_store)?;
+        transaction.commit().map_err(map_sqlite)?;
+        return Ok(LaunchClaim::Stopped);
     }
     let VerifiedHandoff {
         origin,
@@ -1048,7 +1090,7 @@ fn claim(
         Ok(authority) => authority,
         Err(reason) => {
             stop_created(&transaction, &mut row, reason).map_err(map_store)?;
-            transaction.commit().map_err(map_internal)?;
+            transaction.commit().map_err(map_sqlite)?;
             return Ok(LaunchClaim::Stopped);
         }
     };
@@ -1075,10 +1117,16 @@ fn claim(
     let Some(prompt) = prompt else {
         stop_created(&transaction, &mut row, HandoffStopReason::OriginUnavailable)
             .map_err(map_store)?;
-        transaction.commit().map_err(map_internal)?;
+        transaction.commit().map_err(map_sqlite)?;
         return Ok(LaunchClaim::Stopped);
     };
-    let mut admission = ChatAdmission::new(state, run_id, loupist_id, &row.chat_id)?;
+    let mut admission = match ChatAdmission::new(state, run_id, loupist_id, &row.chat_id) {
+        Ok(admission) => admission,
+        Err(error) if RunCoordinator::chat_admission_waits(&error) => {
+            return Ok(LaunchClaim::Queued);
+        }
+        Err(error) => return Err(error),
+    };
     admission.handoff = Some(HandoffAdmission {
         id: row.id.clone(),
         trust: trust.clone(),
@@ -1091,11 +1139,24 @@ fn claim(
     row.run_owner = Some(state.instance_id.to_string());
     row.started_at_ms = Some(now_ms());
     save(&transaction, &row).map_err(map_store)?;
-    transaction.commit().map_err(map_internal)?;
+    transaction.commit().map_err(map_sqlite)?;
     Ok(LaunchClaim::Started {
         admission: Box::new(admission),
         prompt,
     })
+}
+
+pub(crate) fn opening_is_queued(
+    state: &AppState,
+    loupist_id: &str,
+    chat_id: &str,
+) -> Result<bool, CommandError> {
+    let connection = state.store.lock_loupist(loupist_id).map_err(map_store)?;
+    connection.query_row(
+        "SELECT EXISTS(SELECT 1 FROM chat_handoffs WHERE loupist_id=?1 AND chat_id=?2 AND status='created')",
+        params![loupist_id, chat_id],
+        |row| row.get(0),
+    ).map_err(map_sqlite)
 }
 
 #[cfg(test)]
@@ -1125,6 +1186,7 @@ pub(crate) fn finish_done_fixture(
         Outcome::Done(message_id, None),
         now_ms(),
     )
+    .map(|_| ())
 }
 
 fn bounded_error(value: &str) -> String {
@@ -1137,21 +1199,21 @@ fn finish(
     id: &str,
     outcome: Outcome,
     now: i64,
-) -> Result<(), CommandError> {
+) -> Result<bool, CommandError> {
     let mut connection = state.store.lock_loupist(loupist_id).map_err(map_store)?;
     let transaction = connection
         .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
         .map_err(map_internal)?;
     let Some(mut handoff) = load(&transaction, loupist_id, id).map_err(map_store)? else {
-        return Ok(());
+        return Ok(false);
     };
     if handoff.status != HandoffStatus::Running {
-        return Ok(());
+        return Ok(false);
     }
     record(&mut handoff, outcome, now);
     save(&transaction, &handoff).map_err(map_store)?;
     transaction.commit().map_err(map_internal)?;
-    Ok(())
+    Ok(true)
 }
 
 fn record(handoff: &mut Handoff, outcome: Outcome, now: i64) {
@@ -1180,10 +1242,9 @@ fn record(handoff: &mut Handoff, outcome: Outcome, now: i64) {
     handoff.finished_at_ms = Some(now);
 }
 
-/// Settles a Running row whose run this app no longer holds: the app quit while
-/// it ran, or its run ended without reporting. Recover the opening turn's
-/// outcome. A row a sink settled meanwhile keeps its outcome.
-fn settle_unheld(
+/// Recover the opening turn's outcome when the run has ended or its lease was
+/// lost. A concurrent terminal writer keeps its already committed outcome.
+fn settle_from_opening_reply(
     state: &AppState,
     loupist_id: &str,
     id: &str,
@@ -1192,7 +1253,7 @@ fn settle_unheld(
     let mut connection = state.store.lock_loupist(loupist_id).map_err(map_store)?;
     let transaction = connection
         .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
-        .map_err(map_internal)?;
+        .map_err(map_sqlite)?;
     let Some(mut handoff) = load(&transaction, loupist_id, id).map_err(map_store)? else {
         return Ok(());
     };
@@ -1225,7 +1286,7 @@ fn settle_unheld(
     };
     record(&mut handoff, outcome, now);
     save(&transaction, &handoff).map_err(map_store)?;
-    transaction.commit().map_err(map_internal)?;
+    transaction.commit().map_err(map_sqlite)?;
     Ok(())
 }
 
@@ -1255,41 +1316,177 @@ enum Outcome {
     Stopped(Option<HandoffStopReason>),
 }
 
-fn send_created(state: &AppState, loupist_id: &str) {
+/// One queued position per owner, serviced by a single app-wide dispatcher.
+#[derive(Clone, Default)]
+pub(crate) struct CreatedDispatcher {
+    pending: Arc<Mutex<PendingOwners>>,
+    wake: Arc<tokio::sync::Notify>,
+    revision: Arc<AtomicU64>,
+}
+
+impl CreatedDispatcher {
+    pub(crate) fn revision(&self) -> u64 {
+        self.revision.load(Ordering::Acquire)
+    }
+}
+
+pub(crate) fn changed(state: &AppState, loupist_id: &str) {
+    state
+        .created_handoffs
+        .revision
+        .fetch_add(1, Ordering::AcqRel);
+    crate::briefings::desktop::changed(loupist_id);
+}
+
+#[derive(Default)]
+struct PendingOwners {
+    owners: VecDeque<String>,
+    active: bool,
+}
+
+pub(crate) fn send_created(state: &AppState, loupist_id: &str) {
+    let dispatcher = &state.created_handoffs;
+    let mut pending = dispatcher
+        .pending
+        .lock()
+        .unwrap_or_else(|err| err.into_inner());
+    if !pending.owners.iter().any(|owner| owner == loupist_id) {
+        pending.owners.push_back(loupist_id.to_owned());
+    }
+    if pending.active {
+        dispatcher.wake.notify_one();
+    } else {
+        pending.active = true;
+        let state = state.clone();
+        tauri::async_runtime::spawn(async move { drain_created(&state).await });
+    }
+}
+
+pub(crate) fn resume_created_on_startup(state: &AppState) {
     let state = state.clone();
-    let loupist_id = loupist_id.to_owned();
-    tauri::async_runtime::spawn(async move {
-        match launch_created(&state, &loupist_id).await {
-            Ok(0) => {}
-            Ok(_) => {
-                let _ = super::home::deliver_finished_runs(&state, &loupist_id);
+    tauri::async_runtime::spawn_blocking(move || match state.store.list_loupists() {
+        Ok(profiles) => {
+            for profile in profiles {
+                if state.ensure_loupist_available(&profile.id).is_ok() {
+                    send_created(&state, &profile.id);
+                }
             }
-            Err(error) => eprintln!("Research hand-off could not start ({error})"),
         }
+        Err(error) => eprintln!("Could not resume research sessions on startup ({error})"),
     });
 }
 
-async fn launch_created(state: &AppState, loupist_id: &str) -> Result<usize, CommandError> {
-    let mut launched = 0;
+enum Dispatch {
+    Empty,
+    Queued,
+    Progress,
+}
+
+async fn drain_created(state: &AppState) {
+    let dispatcher = &state.created_handoffs;
+    let mut releases = state.run_coordinator.subscribe_admission_releases();
+    let mut owners = VecDeque::new();
+    while !state.run_coordinator.is_shutting_down() {
+        releases.borrow_and_update();
+        {
+            let mut pending = dispatcher
+                .pending
+                .lock()
+                .unwrap_or_else(|err| err.into_inner());
+            for owner in pending.owners.drain(..) {
+                if !owners.contains(&owner) {
+                    owners.push_back(owner);
+                }
+            }
+            if owners.is_empty() {
+                pending.active = false;
+                return;
+            }
+        }
+
+        let mut progressed = VecDeque::new();
+        let mut maintenance = false;
+        let mut storage_busy = false;
+        for _ in 0..owners.len() {
+            let owner = owners
+                .pop_front()
+                .expect("one entry per owner in this pass");
+            let result = crate::app::off_main_thread(state, {
+                let owner = owner.clone();
+                move |state| dispatch_owner(state, &owner)
+            })
+            .await;
+            match result {
+                Ok(Dispatch::Progress) => progressed.push_back(owner),
+                Ok(Dispatch::Queued) => owners.push_back(owner),
+                Ok(Dispatch::Empty) => {}
+                Err(error) if error.code == CommandErrorCode::MaintenanceActive => {
+                    maintenance = true;
+                    owners.push_back(owner);
+                }
+                Err(error) if error.code == CommandErrorCode::StoreBusy => {
+                    storage_busy = true;
+                    owners.push_back(owner);
+                }
+                Err(error) => {
+                    eprintln!("Research sessions for {owner} could not be read ({error})")
+                }
+            }
+        }
+
+        // Owners still waiting go first on the next pass. In particular, the
+        // owner that used the last model slot goes behind the others.
+        if !progressed.is_empty() {
+            owners.append(&mut progressed);
+            continue;
+        }
+        if !owners.is_empty() {
+            tokio::select! {
+                _ = dispatcher.wake.notified() => {}
+                _ = releases.changed() => {}
+                _ = state.maintenance.wait_until_available(), if maintenance => {}
+                _ = tokio::time::sleep(Duration::from_millis(250)), if storage_busy => {}
+            }
+        }
+    }
+    let mut pending = dispatcher
+        .pending
+        .lock()
+        .unwrap_or_else(|err| err.into_inner());
+    pending.active = false;
+}
+
+fn dispatch_owner(state: &AppState, loupist_id: &str) -> Result<Dispatch, CommandError> {
+    state.ensure_loupist_available(loupist_id)?;
+    let mut waiting = false;
     for handoff in list(state, loupist_id)? {
         if handoff.status != HandoffStatus::Created {
             continue;
         }
-        match launch(state, &handoff).await {
-            Ok(true) => launched += 1,
-            Ok(false) => {}
-            Err(error) => eprintln!("Research hand-off {} waits ({error})", handoff.id),
+        match launch(state, &handoff)? {
+            Dispatch::Progress => return Ok(Dispatch::Progress),
+            Dispatch::Queued => waiting = true,
+            Dispatch::Empty => {}
         }
     }
-    Ok(launched)
+    Ok(if waiting {
+        Dispatch::Queued
+    } else {
+        Dispatch::Empty
+    })
 }
 
-async fn launch(state: &AppState, handoff: &Handoff) -> Result<bool, CommandError> {
+fn launch(state: &AppState, handoff: &Handoff) -> Result<Dispatch, CommandError> {
     // Short: the run id names the broker's Unix socket, which allows 103 bytes.
     let run_id = format!("handoff-{}", &Uuid::new_v4().simple().to_string()[..8]);
     let (admission, prompt) = match claim(state, &handoff.loupist_id, &handoff.id, &run_id)? {
-        LaunchClaim::Skipped => return Ok(false),
-        LaunchClaim::Stopped => return Ok(true),
+        LaunchClaim::Skipped => return Ok(Dispatch::Empty),
+        LaunchClaim::Queued => return Ok(Dispatch::Queued),
+        LaunchClaim::Stopped => {
+            changed(state, &handoff.loupist_id);
+            let _ = super::home::deliver_finished_runs(state, &handoff.loupist_id);
+            return Ok(Dispatch::Progress);
+        }
         LaunchClaim::Started { admission, prompt } => (admission, prompt),
     };
     // The sink holds the lease, which marks the run as this app's until the sink
@@ -1301,17 +1498,22 @@ async fn launch(state: &AppState, handoff: &Handoff) -> Result<bool, CommandErro
     let cancel = admission.cancellation();
     let live = lease.chat.clone();
     let baseline = live.clone();
+    let lease = Arc::new(Mutex::new(Some(lease)));
     let running = HandoffRunDto {
         handoff_id: handoff.id.clone(),
         run_id: run_id.clone(),
         connection_id: handoff.link_connection_id().map(str::to_owned),
     };
+    let status = ResearchHandoffState {
+        status: HandoffStatus::Running,
+        ..handoff_state(handoff)
+    };
     let sink = {
         let state = state.clone();
         let loupist_id = handoff.loupist_id.clone();
         let id = handoff.id.clone();
+        let lease = lease.clone();
         ChatEventSink::new(move |event| {
-            let _lease = &lease;
             let outcome = match &event {
                 ChatStreamEvent::Completed {
                     message_id,
@@ -1333,19 +1535,12 @@ async fn launch(state: &AppState, handoff: &Handoff) -> Result<bool, CommandErro
                 }
                 _ => None,
             };
-            let terminal = outcome.is_some();
             if let Some(outcome) = outcome {
-                if let Err(error) = crate::store::bounded_chat_save(|| {
-                    finish(&state, &loupist_id, &id, outcome, now_ms())
-                }) {
-                    eprintln!("Research hand-off outcome could not be recorded ({error})");
-                }
-            }
-            live.publish(event);
-            if terminal {
-                let _ = crate::store::bounded_chat_save(|| {
-                    super::home::deliver_finished_runs(&state, &loupist_id)
+                finish_live(&state, &loupist_id, &id, &lease, outcome, |chat| {
+                    chat.publish(event)
                 });
+            } else {
+                live.publish(event);
             }
             Ok(())
         })
@@ -1354,6 +1549,7 @@ async fn launch(state: &AppState, handoff: &Handoff) -> Result<bool, CommandErro
             move |chat| {
                 if let Ok(mut thread) = chat_dto(chat) {
                     thread.handoff_run = Some(running.clone());
+                    thread.research_handoff = Some(status.clone());
                     baseline.set_baseline(thread);
                 }
                 // Bot posts nothing while the session works: this refresh brings
@@ -1379,21 +1575,57 @@ async fn launch(state: &AppState, handoff: &Handoff) -> Result<bool, CommandErro
         pins: Vec::new(),
         selected_artifact: None,
     };
-    if let Err(error) = send_chat(request, sink.clone(), state, Some(*admission)).await {
-        let outcome = if *cancel.borrow() {
-            Outcome::Stopped(
-                state
-                    .run_coordinator
-                    .is_shutting_down()
-                    .then_some(HandoffStopReason::Interrupted),
-            )
-        } else {
-            Outcome::Failed(Some(error.message))
-        };
-        finish(state, &handoff.loupist_id, &handoff.id, outcome, now_ms())?;
-        let _ = super::home::deliver_finished_runs(state, &handoff.loupist_id);
+    changed(state, &handoff.loupist_id);
+    let state = state.clone();
+    let loupist_id = handoff.loupist_id.clone();
+    let id = handoff.id.clone();
+    tauri::async_runtime::spawn(async move {
+        if let Err(error) = send_chat(request, sink.clone(), &state, Some(*admission)).await {
+            let outcome = if *cancel.borrow() {
+                Outcome::Stopped(
+                    state
+                        .run_coordinator
+                        .is_shutting_down()
+                        .then_some(HandoffStopReason::Interrupted),
+                )
+            } else {
+                Outcome::Failed(Some(error.message))
+            };
+            finish_live(&state, &loupist_id, &id, &lease, outcome, |_| {});
+        }
+    });
+    Ok(Dispatch::Progress)
+}
+
+fn finish_live(
+    state: &AppState,
+    loupist_id: &str,
+    id: &str,
+    lease: &Mutex<Option<super::live::LiveLease>>,
+    outcome: Outcome,
+    publish: impl FnOnce(&super::live::LiveChat),
+) {
+    let Some(lease) = lease.lock().unwrap_or_else(|err| err.into_inner()).take() else {
+        return;
+    };
+    let outcome =
+        crate::store::bounded_chat_save(|| finish(state, loupist_id, id, outcome, now_ms()));
+    if matches!(outcome, Ok(true)) {
+        publish(&lease.chat);
     }
-    Ok(true)
+    // On failure the uncommitted stream closes with a reset. A failed start can
+    // still have a registration, but this sink has received its terminal outcome.
+    drop(lease);
+    crate::store::bounded_chat_save(|| {
+        if let Err(error) = outcome {
+            eprintln!("Research hand-off outcome could not be recorded ({error})");
+            if let Err(error) = settle_from_opening_reply(state, loupist_id, id, now_ms()) {
+                eprintln!("Research hand-off recovery is pending ({error})");
+            }
+        }
+        let _ = super::home::deliver_finished_runs(state, loupist_id);
+    });
+    changed(state, loupist_id);
 }
 
 /// Chat runs the coordinator holds now.
@@ -1419,24 +1651,46 @@ fn held(state: &AppState, row: &Handoff, registered: &HashSet<String>) -> bool {
     })
 }
 
-/// The hand-off each research session is running now, by session.
-pub(crate) fn running(
+fn handoff_state(row: &Handoff) -> ResearchHandoffState {
+    ResearchHandoffState {
+        handoff_id: row.id.clone(),
+        status: row.status,
+        connection_id: row.link_connection_id().map(str::to_owned),
+        created_at_ms: row.created_at_ms,
+    }
+}
+
+pub(crate) fn session_states(
     state: &AppState,
     loupist_id: &str,
-) -> Result<HashMap<String, HandoffRunDto>, CommandError> {
+) -> Result<HashMap<String, (ResearchHandoffState, Option<HandoffRunDto>)>, CommandError> {
     let rows = list(state, loupist_id)?;
     let registered = registered_runs(state)?;
     Ok(rows
         .into_iter()
-        .filter(|row| row.status == HandoffStatus::Running && held(state, row, &registered))
-        .filter_map(|row| {
-            let run = HandoffRunDto {
-                handoff_id: row.id.clone(),
-                run_id: row.run_id.clone()?,
-                connection_id: row.link_connection_id().map(str::to_owned),
-            };
-            Some((row.chat_id, run))
+        .map(|row| {
+            let run = row.run_id.as_ref().and_then(|run_id| {
+                (row.status == HandoffStatus::Running && held(state, &row, &registered)).then(
+                    || HandoffRunDto {
+                        handoff_id: row.id.clone(),
+                        run_id: run_id.clone(),
+                        connection_id: row.link_connection_id().map(str::to_owned),
+                    },
+                )
+            });
+            (row.chat_id.clone(), (handoff_state(&row), run))
         })
+        .collect())
+}
+
+#[cfg(test)]
+pub(crate) fn running(
+    state: &AppState,
+    loupist_id: &str,
+) -> Result<HashMap<String, HandoffRunDto>, CommandError> {
+    Ok(session_states(state, loupist_id)?
+        .into_iter()
+        .filter_map(|(chat_id, (_, run))| run.map(|run| (chat_id, run)))
         .collect())
 }
 
@@ -1468,7 +1722,7 @@ fn delivery_rows(
             let mut connection = state.store.lock_loupist(loupist_id).map_err(map_store)?;
             let transaction = connection
                 .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
-                .map_err(map_internal)?;
+                .map_err(map_sqlite)?;
             let Some(mut current) =
                 load(&transaction, loupist_id, &handoff.id).map_err(map_store)?
             else {
@@ -1485,14 +1739,14 @@ fn delivery_rows(
                     }
                 }
             }
-            transaction.commit().map_err(map_internal)?;
+            transaction.commit().map_err(map_sqlite)?;
             // The live-run snapshot predates this second load.
             handoff = current;
         } else if handoff.status == HandoffStatus::Running {
             if held(state, &handoff, registered) {
                 continue;
             }
-            settle_unheld(state, loupist_id, &handoff.id, now_ms())?;
+            settle_from_opening_reply(state, loupist_id, &handoff.id, now_ms())?;
             // A sink may have recorded the outcome since the initial list:
             // deliver what is stored, not our snapshot.
             let connection = state.store.lock_loupist(loupist_id).map_err(map_store)?;
@@ -1817,6 +2071,46 @@ mod tests {
     }
 
     #[test]
+    fn failed_terminal_write_releases_the_lease_and_recovers_before_refresh() {
+        let id = "live-write-failure";
+        let (_root, state) = state_with_loupist(id);
+        let row = commit_standalone(&state, id, &staged_fixture("failed-write")).unwrap();
+        let (admission, _) = claim_fixture(&state, &row, "failed-write");
+        let lease = Mutex::new(Some(state.live_handoffs.start(
+            id,
+            &row.chat_id,
+            "failed-write",
+        )));
+        append_session(&state, &row, vec![]);
+        state
+            .store
+            .lock_loupist(id)
+            .unwrap()
+            .execute_batch(
+                "CREATE TRIGGER refuse_completion BEFORE UPDATE ON chat_handoffs
+             WHEN NEW.status='done' BEGIN SELECT RAISE(ABORT, 'terminal write failed'); END;",
+            )
+            .unwrap();
+        finish_live(
+            &state,
+            id,
+            &row.id,
+            &lease,
+            Outcome::Done(Some("unsaved".into()), None),
+            |_| panic!("published an uncommitted completion"),
+        );
+        assert!(!state.live_handoffs.holds(id, &row.chat_id, "failed-write"));
+        assert_eq!(list(&state, id).unwrap()[0].status, HandoffStatus::Failed);
+        let cards = bot_cards(&state, id);
+        assert_eq!(cards.len(), 1);
+        assert_eq!(
+            cards[0].handoff.as_ref().unwrap().status,
+            HandoffStatus::Failed
+        );
+        drop(admission);
+    }
+
+    #[test]
     fn delivery_after_a_lost_terminal_event_while_the_app_is_open() {
         let id = "live-handoff";
         let (_root, state) = state_with_loupist(id);
@@ -2056,16 +2350,6 @@ mod tests {
         }
     }
 
-    fn staged_fixture(key: &str) -> StagedHandoff {
-        StagedHandoff {
-            request: HandoffRequest::parse(&json!({"title":"Fixture research","question":"Check the original request.","requestKey":key})).unwrap(),
-            run: HandoffRun {
-                model_profile_id: "fixture".into(), thinking_level: "medium".into(),
-                run_options: BTreeMap::new(), use_memory: false, update_memory: false,
-            },
-        }
-    }
-
     #[test]
     fn a_retried_bot_receipt_cannot_link_to_another_loupists_session() {
         let id = "loupist-bot-link";
@@ -2123,6 +2407,74 @@ mod tests {
         transaction.commit().unwrap();
         assert_ne!(second.chat_id, first.chat_id);
         assert_eq!(second.status, HandoffStatus::Created);
+    }
+
+    #[test]
+    fn legacy_bot_keys_replay_with_their_original_authority_and_allow_siblings() {
+        use crate::test_fixtures::chat_message;
+
+        for legacy in ["bot-turn:fixture-original", "bot:original"] {
+            let id = "loupist-legacy";
+            let (_root, state) = state_with_loupist(id);
+            let staged = staged_fixture("original");
+            let first = commit_standalone(&state, id, &staged).unwrap();
+            let home = super::super::home::ensure_home_thread(&state, id).unwrap();
+            let mut legacy_reply = serde_json::to_value(chat_message(
+                "legacy-reply",
+                ChatRole::Assistant,
+                "I opened research.",
+            ))
+            .unwrap();
+            legacy_reply["researchSessionId"] = json!(first.chat_id);
+            let mut previous = home.clone();
+            previous
+                .messages
+                .push(serde_json::from_value(legacy_reply).unwrap());
+            state.store.replace_chat(&home, &previous).unwrap();
+            let mut connection = state.store.lock_loupist(id).unwrap();
+            let transaction = connection.transaction().unwrap();
+            transaction
+                .execute(
+                    "UPDATE chat_handoffs SET request_key=?1 WHERE id=?2",
+                    params![legacy, first.id],
+                )
+                .unwrap();
+            let commit = |staged: &StagedHandoff, source| {
+                commit_bot(
+                    &transaction,
+                    id,
+                    staged,
+                    (&home.id, source),
+                    &TurnTaint::default(),
+                    42,
+                )
+            };
+            assert_eq!(
+                commit(&staged, "fixture-original").unwrap(),
+                (first.clone(), false)
+            );
+            let mut conflict = staged.clone();
+            conflict.request.title = "Changed title".into();
+            assert!(matches!(
+                commit(&conflict, "fixture-original"),
+                Err(StoreError::Conflict(_))
+            ));
+            let (sibling, created) =
+                commit(&staged_fixture("sibling"), "fixture-original").unwrap();
+            assert!(created);
+            assert_ne!(sibling.chat_id, first.chat_id);
+            assert!(commit(&staged, "another-source").unwrap().1);
+            transaction.commit().unwrap();
+            drop(connection);
+            let home = state.store.get_chat(&home.id).unwrap().unwrap();
+            let dto = chat_dto(&home).unwrap();
+            let reply = dto.messages.last().unwrap();
+            assert_eq!(
+                reply.research_session_id.as_deref(),
+                Some(first.chat_id.as_str())
+            );
+            assert!(reply.research_sessions.is_empty());
+        }
     }
 
     #[test]

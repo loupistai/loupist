@@ -89,6 +89,7 @@ fn ensure_home_thread_with_fallback(
         created_at_ms: timestamp,
         updated_at_ms: timestamp,
         bot_memory: Default::default(),
+        control_receipts: Default::default(),
     };
     match state.store.create_chat(&chat) {
         Ok(()) => Ok(chat),
@@ -199,6 +200,7 @@ pub(crate) fn delivery_message(state: &AppState, run: &Run) -> Result<ChatMessag
         failure_kind: None,
         host_composed: true,
         steer: false,
+        steering: None,
         retry_after_seconds: None,
         replaced_model: None,
         delivery: Some(HomeDelivery {
@@ -231,6 +233,7 @@ pub(crate) fn delivery_message(state: &AppState, run: &Run) -> Result<ChatMessag
         vocabulary: None,
         handoff: None,
         research_session_id: None,
+        research_sessions: Vec::new(),
         handoff_note: None,
         handoff_action: None,
         scheduled: None,
@@ -359,6 +362,7 @@ pub(crate) fn alert_message(
         replaced_model: None,
         host_composed: true,
         steer: false,
+        steering: None,
         retry_after_seconds: None,
         delivery: None,
         as_of: None,
@@ -383,6 +387,7 @@ pub(crate) fn alert_message(
         vocabulary: None,
         handoff: None,
         research_session_id: None,
+        research_sessions: Vec::new(),
         handoff_note: None,
         handoff_action: None,
         scheduled: None,
@@ -431,6 +436,7 @@ pub(crate) fn host_message(
         replaced_model: None,
         host_composed: true,
         steer: false,
+        steering: None,
         retry_after_seconds: None,
         delivery: None,
         as_of: None,
@@ -441,6 +447,7 @@ pub(crate) fn host_message(
         vocabulary: None,
         handoff: None,
         research_session_id: None,
+        research_sessions: Vec::new(),
         handoff_note: None,
         handoff_action: None,
         scheduled: None,
@@ -601,7 +608,7 @@ pub(crate) fn queue_price_setup_reply(
             update_memory: false,
         }),
     )?;
-    deliver_to_home(state, loupist_id, home)?;
+    deliver_to_home(state, loupist_id, home, false)?;
     Ok(())
 }
 
@@ -629,13 +636,23 @@ pub(crate) fn deliver_finished_runs(
     loupist_id: &str,
 ) -> Result<usize, CommandError> {
     let home = ensure_home_thread(state, loupist_id)?;
-    deliver_to_home(state, loupist_id, home)
+    deliver_to_home(state, loupist_id, home, false)
+}
+
+/// The caller owns the Home target through its Chat admission lease.
+pub(super) fn deliver_before_bot_claim(
+    state: &AppState,
+    owner: &str,
+) -> Result<usize, CommandError> {
+    let home = ensure_home_thread(state, owner)?;
+    deliver_to_home(state, owner, home, true)
 }
 
 fn deliver_to_home(
     state: &AppState,
     loupist_id: &str,
     home: ChatSession,
+    owns_home_target: bool,
 ) -> Result<usize, CommandError> {
     let delivered_in = |chat: &ChatSession| -> HashSet<String> {
         all_messages(chat)
@@ -715,147 +732,157 @@ fn deliver_to_home(
     {
         return Ok(0);
     }
-    let Ok(_mutation) = state.register_run(
-        new_id("thread-delivery"),
-        loupist_id.to_owned(),
-        RunKind::ChatMutation,
-        RunTarget::ChatThread(home.id.clone()),
-    ) else {
-        return Ok(0);
+    let _mutation = if owns_home_target {
+        None
+    } else {
+        let Ok(lease) = state.register_run(
+            new_id("thread-delivery"),
+            loupist_id.to_owned(),
+            RunKind::ChatMutation,
+            RunTarget::ChatThread(home.id.clone()),
+        ) else {
+            return Ok(0);
+        };
+        Some(lease)
     };
-    let expected = state
-        .store
-        .get_chat(&home.id)
-        .map_err(map_store)?
-        .ok_or_else(|| CommandError::not_found("home Thread"))?;
-    let delivered = delivered_in(&expected);
-    let mut pending = runs
-        .iter()
-        .filter(|run| deliverable(run, &expected, &delivered))
-        .collect::<Vec<_>>();
-    pending.sort_by_key(|run| (run.finished_at_ms, run.run_id.clone()));
-    let mut posted = Vec::new();
-    for q in &questions {
-        if !all_messages(&expected).any(|m| m.id == q.receipt.task_id) {
-            let mut m = host_message(
-                "bot-question",
-                q.learning_question.as_ref().map_or_else(
-                    || format!("{}\n\n{}", q.prompt, q.receipt.question),
-                    |question| question.request.clone(),
+    crate::commands::chat_runtime::saves::retry_chat_cas(|| {
+        let expected = state
+            .store
+            .get_chat(&home.id)
+            .map_err(map_store)?
+            .ok_or_else(|| CommandError::not_found("home Thread"))?;
+        let delivered = delivered_in(&expected);
+        let mut pending = runs
+            .iter()
+            .filter(|run| deliverable(run, &expected, &delivered))
+            .collect::<Vec<_>>();
+        pending.sort_by_key(|run| (run.finished_at_ms, run.run_id.clone()));
+        let mut posted = Vec::new();
+        for q in &questions {
+            if !all_messages(&expected).any(|m| m.id == q.receipt.task_id) {
+                let mut m = host_message(
+                    "bot-question",
+                    q.learning_question.as_ref().map_or_else(
+                        || format!("{}\n\n{}", q.prompt, q.receipt.question),
+                        |question| question.request.clone(),
+                    ),
+                    q.created_at_ms,
+                )?;
+                m.id = q.receipt.task_id.clone();
+                m.learning_question.clone_from(&q.learning_question);
+                posted.push(m);
+            }
+        }
+        for task in &handoffs {
+            if all_messages(&expected).any(|message| message.id == task.id) {
+                continue;
+            }
+            let mut message = host_message("bot-handoff", task.title.clone(), task.created_at_ms)?;
+            message.id = task.id.clone();
+            message.schedule_receipts.push(
+                crate::scheduled_tasks::types::ScheduleReceipt::from_task(
+                    task,
+                    crate::scheduled_tasks::types::ScheduleAction::Created,
                 ),
-                q.created_at_ms,
-            )?;
-            m.id = q.receipt.task_id.clone();
-            m.learning_question.clone_from(&q.learning_question);
-            posted.push(m);
-        }
-    }
-    for task in &handoffs {
-        if all_messages(&expected).any(|message| message.id == task.id) {
-            continue;
-        }
-        let mut message = host_message("bot-handoff", task.title.clone(), task.created_at_ms)?;
-        message.id = task.id.clone();
-        message
-            .schedule_receipts
-            .push(crate::scheduled_tasks::types::ScheduleReceipt::from_task(
-                task,
-                crate::scheduled_tasks::types::ScheduleAction::Created,
-            ));
-        posted.push(message);
-    }
-    let mut chat = expected.clone();
-    let mut changed = 0;
-    for run in &pending {
-        let mut message = delivery_message(state, run)?;
-        let prior = run.failure_streak.as_ref().and_then(|streak| {
-            chat.messages.iter().position(|message| {
-                message
-                    .delivery
-                    .as_ref()
-                    .and_then(|post| post.failure_streak.as_ref())
-                    .is_some_and(|existing| existing.id == streak.id)
-            })
-        });
-        if let Some(index) = prior {
-            message.id.clone_from(&chat.messages[index].id);
-            message.created_at_ms = chat.messages[index].created_at_ms;
-            chat.messages[index] = message;
-            changed += 1;
-        } else {
+            );
             posted.push(message);
         }
-    }
-    let price_setup_replies = pending_price_setup_replies(state, loupist_id).map_err(map_store)?;
-    for (_, content, at) in &price_setup_replies {
-        let mut message = host_message("price-setup-reply", content.clone(), *at)?;
-        message.host_composed = false;
-        posted.push(message);
-    }
-    let research = super::handoff::for_delivery(state, loupist_id)?;
-    for (handoff, index) in research_changes(&expected, &research) {
-        let message =
-            super::handoff::message(state, &handoff, index.map(|i| &expected.messages[i]))?;
-        match index {
-            Some(index) => {
+        let mut chat = expected.clone();
+        let mut changed = 0;
+        for run in &pending {
+            let mut message = delivery_message(state, run)?;
+            let prior = run.failure_streak.as_ref().and_then(|streak| {
+                chat.messages.iter().position(|message| {
+                    message
+                        .delivery
+                        .as_ref()
+                        .and_then(|post| post.failure_streak.as_ref())
+                        .is_some_and(|existing| existing.id == streak.id)
+                })
+            });
+            if let Some(index) = prior {
+                message.id.clone_from(&chat.messages[index].id);
+                message.created_at_ms = chat.messages[index].created_at_ms;
                 chat.messages[index] = message;
                 changed += 1;
+            } else {
+                posted.push(message);
             }
-            None => posted.push(message),
         }
-    }
-    let alerts = pending_alerts(state, loupist_id, &expected)?;
-    for alert in &alerts {
-        posted.push(alert_message(alert)?);
-    }
-    for change in pending_vocabulary(state, loupist_id, &expected)? {
-        posted.push(vocabulary_message(&change)?);
-    }
-    let links = pending_links(state, loupist_id)?;
-    let link_ids: Vec<String> = links
-        .iter()
-        .map(|link| link.connection_id.clone())
-        .collect();
-    for link in &links {
-        posted.push(link_message(link, now_ms())?);
-    }
-    if posted.is_empty() && changed == 0 {
-        return Ok(0);
-    }
-    posted.sort_by_key(|message| message.created_at_ms);
-    let count = posted.len() + changed;
-    chat.messages.extend(posted);
-    // The Pi transcript no longer matches; the next turn starts cold and can
-    // read these messages through Chat history.
-    chat.pi_session_cache = None;
-    chat.updated_at_ms = now_ms().max(expected.updated_at_ms.saturating_add(1));
-    let at = now_ms();
-    state
-        .store
-        .replace_chat_with(&expected, &chat, |tx| {
-            for (run_id, _, _) in &price_setup_replies {
-                tx.execute(
-                    "DELETE FROM bot_price_setup_replies WHERE loupist_id=?1 AND run_id=?2",
-                    params![loupist_id, run_id],
-                )?;
+        let price_setup_replies =
+            pending_price_setup_replies(state, loupist_id).map_err(map_store)?;
+        for (_, content, at) in &price_setup_replies {
+            let mut message = host_message("price-setup-reply", content.clone(), *at)?;
+            message.host_composed = false;
+            posted.push(message);
+        }
+        let research = super::handoff::for_delivery(state, loupist_id)?;
+        for (handoff, index) in research_changes(&expected, &research) {
+            let message =
+                super::handoff::message(state, &handoff, index.map(|i| &expected.messages[i]))?;
+            match index {
+                Some(index) => {
+                    chat.messages[index] = message;
+                    changed += 1;
+                }
+                None => posted.push(message),
             }
-            if !link_ids.is_empty() {
-                crate::knowledge::connections_mark_shown(tx, loupist_id, &link_ids, at)
-                    .map_err(|error| crate::store::StoreError::Invalid(error.to_string()))?;
-            }
-            Ok(())
-        })
-        .map_err(map_store)?;
-    for alert in &alerts {
-        crate::briefings::desktop::queue_crossing(
-            state,
-            loupist_id,
-            &alert.name,
-            &alert.line.claim,
-        );
-    }
-    crate::briefings::desktop::changed(loupist_id);
-    Ok(count)
+        }
+        let alerts = pending_alerts(state, loupist_id, &expected)?;
+        for alert in &alerts {
+            posted.push(alert_message(alert)?);
+        }
+        for change in pending_vocabulary(state, loupist_id, &expected)? {
+            posted.push(vocabulary_message(&change)?);
+        }
+        let links = pending_links(state, loupist_id)?;
+        let link_ids: Vec<String> = links
+            .iter()
+            .map(|link| link.connection_id.clone())
+            .collect();
+        for link in &links {
+            posted.push(link_message(link, now_ms())?);
+        }
+        if posted.is_empty() && changed == 0 {
+            return Ok(0);
+        }
+        posted.sort_by_key(|message| message.created_at_ms);
+        let count = posted.len() + changed;
+        chat.messages.extend(posted);
+        // The Pi transcript no longer matches; the next turn starts cold and can
+        // read these messages through Chat history.
+        chat.pi_session_cache = None;
+        chat.updated_at_ms = now_ms().max(expected.updated_at_ms.saturating_add(1));
+        let at = now_ms();
+        #[cfg(test)]
+        bot_inbox_delivery_tests::before_chat_write();
+        state
+            .store
+            .replace_chat_with(&expected, &chat, |tx| {
+                for (run_id, _, _) in &price_setup_replies {
+                    tx.execute(
+                        "DELETE FROM bot_price_setup_replies WHERE loupist_id=?1 AND run_id=?2",
+                        params![loupist_id, run_id],
+                    )?;
+                }
+                if !link_ids.is_empty() {
+                    crate::knowledge::connections_mark_shown(tx, loupist_id, &link_ids, at)
+                        .map_err(|error| crate::store::StoreError::Invalid(error.to_string()))?;
+                }
+                Ok(())
+            })
+            .map_err(map_store)?;
+        for alert in &alerts {
+            crate::briefings::desktop::queue_crossing(
+                state,
+                loupist_id,
+                &alert.name,
+                &alert.line.claim,
+            );
+        }
+        crate::briefings::desktop::changed(loupist_id);
+        Ok(count)
+    })
 }
 
 fn trigger_card_id(task_id: &str, scheduled_for_ms: i64) -> String {
@@ -1047,6 +1074,84 @@ pub(crate) fn finish_trigger_card_in(
         save_home_in(connection, home, now)?;
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod bot_inbox_delivery_tests {
+    use super::*;
+    use crate::{
+        commands::chat_runtime::ChatAdmission,
+        test_fixtures::{chat_message, create_folder_loupist},
+    };
+    use std::cell::Cell;
+
+    thread_local! {
+        static BEFORE_CHAT_WRITE: Cell<Option<Box<dyn FnOnce()>>> = const { Cell::new(None) };
+    }
+
+    pub(super) fn before_chat_write() {
+        if let Some(write) = BEFORE_CHAT_WRITE.take() {
+            write();
+        }
+    }
+
+    #[test]
+    fn bot_inbox_delivery_retries_the_cas_after_a_released_save_updates_the_chat() {
+        let root = tempfile::tempdir().unwrap();
+        let state = AppState::for_folder_test(root.path().join("app"));
+        let owner = "delivery-race";
+        create_folder_loupist(&state.store, owner, &root.path().join("workspace"));
+        let home = ensure_home_thread(&state, owner).unwrap();
+        let mut checkpoint = home.clone();
+        checkpoint.messages.push(chat_message(
+            "prior-user",
+            ChatRole::User,
+            "Check the report",
+        ));
+        checkpoint.messages.push(chat_message(
+            "prior-answer",
+            ChatRole::Assistant,
+            "Margins rose",
+        ));
+        state.store.replace_chat(&home, &checkpoint).unwrap();
+
+        let _admission = ChatAdmission::new(&state, "next-turn", owner, &home.id).unwrap();
+        queue_price_setup_reply(&state, owner, "pending-delivery", "Price setup finished").unwrap();
+        let store = state.store.clone();
+        BEFORE_CHAT_WRITE.set(Some(Box::new(move || {
+            // A released save can persist its receipt while the new turn owns Home.
+            std::thread::spawn(move || {
+                let mut settled = checkpoint.clone();
+                settled.updated_at_ms += 1;
+                settled.messages[1].memory_update = Some(crate::domain::MemoryUpdateResult {
+                    status: crate::domain::MemoryUpdateStatus::NoChange,
+                    skip_reason: Some(crate::domain::MemorySaveSkipReason::Deadline),
+                    commit_id: None,
+                    changes: Vec::new(),
+                    skipped_kinds: Vec::new(),
+                    setup: Vec::new(),
+                    discarded_memory_items: None,
+                });
+                store.replace_chat(&checkpoint, &settled).unwrap();
+            })
+            .join()
+            .unwrap();
+        })));
+
+        assert_eq!(deliver_before_bot_claim(&state, owner).unwrap(), 1);
+        assert_eq!(deliver_before_bot_claim(&state, owner).unwrap(), 0);
+        let stored = state.store.get_chat(&home.id).unwrap().unwrap();
+        assert_eq!(stored.messages.len(), 3);
+        assert_eq!(
+            stored.messages[1]
+                .memory_update
+                .as_ref()
+                .unwrap()
+                .skip_reason,
+            Some(crate::domain::MemorySaveSkipReason::Deadline)
+        );
+        assert_eq!(stored.messages[2].content, "Price setup finished");
+    }
 }
 
 #[cfg(test)]

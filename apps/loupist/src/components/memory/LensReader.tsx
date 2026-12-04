@@ -112,7 +112,10 @@ export function LensReader({ item, takeFocus, bridge, loupistId, usage, threads,
     {back}
     <p className="memory-reader-kind"><span>{kindName(item.kind)}</span><span>{dateLine(item)}</span><StateChips states={itemStates(item, used, facts)} />{used?.usedCount ? <span>{lastConsulted(used)}</span> : null}</p>
     {editing ? <PrincipleForm bridge={bridge} loupistId={loupistId} principle={principle} onCancel={() => setEditing(false)} onSaved={() => { setEditing(false); onChanged(); }} />
-      : <h2 ref={heading} tabIndex={-1} dir="auto" className="memory-reader-statement">{principle.statement}</h2>}
+      : <>
+        <h2 ref={heading} tabIndex={-1} dir="auto" className="memory-reader-statement">{item.title}</h2>
+        {item.title !== principle.statement ? <p className="memory-reader-rule" dir="auto">{principle.statement}</p> : null}
+      </>}
     <SharedOrigin bridge={bridge} loupistId={loupistId} subjectId={item.id} onAbout={onAboutShared} />
     {!editing && principle.why ? <section className="memory-reader-section"><h3>{t("memoryPage.reader.why")}</h3><p dir="auto">{principle.why}</p></section> : null}
     {!editing && principle.example ? <section className="memory-reader-section"><h3>{t("memoryPage.reader.example")}</h3><p dir="auto">{principle.example}</p></section> : null}

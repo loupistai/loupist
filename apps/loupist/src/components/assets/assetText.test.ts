@@ -5,10 +5,10 @@ import { localAssetName } from "./assetName";
 
 afterEach(async () => { await i18n.changeLanguage("en"); });
 
-it("words a thesis move, a crossed line mid-sentence", async () => {
+it("words a thesis move and a crossed condition mid-sentence", async () => {
   const line = { journalId: "j", claim: "One customer above 25% of revenue", metric: "Largest customer", direction: "above" as const, threshold: 25, unit: "%", observed: 27.4, crossed: true, setAtMs: 0 };
   expect(moveSentence({ from: "weakening", to: "broken", reason: "Crossed your line", line, factDate: "2026-10-30" }))
-    .toBe("Weakening → Broken · crossed your line: One customer above 25% of revenue (27.4%, Oct 30)");
+    .toBe("Weakening → Broken · crossed condition: One customer above 25% of revenue (27.4%, Oct 30)");
   expect(moveSentence({ from: "holding", to: "weakening", reason: "The 10-Q shows a lower margin.", factDate: "2026-10-30" }))
     .toBe("Holding up → Weakening · the 10-Q shows a lower margin.");
 });

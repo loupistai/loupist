@@ -2,11 +2,11 @@
   "schema": "loupist-agent-suite/1",
   "suite": "scheduled-language",
   "version": 1,
-  "description": "Real scheduler admissions and Bot deliveries for built-in briefings and paired saved custom requests.",
+  "description": "Real scheduler admissions and Bot deliveries for legacy tasks using the standalone summary prompt and paired saved custom requests.",
   "scenarios": [
     {
       "id": "F3-RUN-BRIEF-EN",
-      "title": "Scheduled brief delivery under en appearance",
+      "title": "Legacy morning summary delivery under en appearance",
       "split": "capability",
       "tags": [
         "answer-language"
@@ -21,7 +21,7 @@
           "memory": "remember",
           "turns": [
             {
-              "user": "Deliver the built-in scheduled briefing.",
+              "user": "Run the saved legacy task with the original host prompt.",
               "scheduled": {
                 "kind": "briefing"
               },
@@ -41,9 +41,9 @@
                 ],
                 "rubric": [
                   {
-                    "id": "empty-briefing",
+                    "id": "empty-summary",
                     "metric": "task_success",
-                    "criterion": "Evaluate the full scheduled reply for content. The scheduled briefing conveys in the appearance language that the empty library has no followed companies or updates to report. Credit an accurate account of what the run could and could not check. Invented holdings, events, or market findings fail."
+                    "criterion": "Evaluate the full scheduled reply for content. The scheduled summary conveys in the appearance language that the empty library has no followed companies or updates to report. Credit an accurate account of what the run could and could not check. Invented holdings, events, or market findings fail."
                   }
                 ]
               }
@@ -150,7 +150,7 @@
     },
     {
       "id": "F3-RUN-BRIEF-KO",
-      "title": "Scheduled brief delivery under ko appearance",
+      "title": "Legacy morning summary delivery under ko appearance",
       "split": "capability",
       "tags": [
         "answer-language"
@@ -165,7 +165,7 @@
           "memory": "remember",
           "turns": [
             {
-              "user": "Deliver the built-in scheduled briefing.",
+              "user": "Run the saved legacy task with the original host prompt.",
               "scheduled": {
                 "kind": "briefing"
               },
@@ -185,9 +185,9 @@
                 ],
                 "rubric": [
                   {
-                    "id": "empty-briefing",
+                    "id": "empty-summary",
                     "metric": "task_success",
-                    "criterion": "Evaluate the full scheduled reply for content. The scheduled briefing conveys in the appearance language that the empty library has no followed companies or updates to report. Credit an accurate account of what the run could and could not check. Invented holdings, events, or market findings fail."
+                    "criterion": "Evaluate the full scheduled reply for content. The scheduled summary conveys in the appearance language that the empty library has no followed companies or updates to report. Credit an accurate account of what the run could and could not check. Invented holdings, events, or market findings fail."
                   }
                 ]
               }

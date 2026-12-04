@@ -131,6 +131,17 @@ export type ChatRetryIntent = { user_message_id: string, assistant_message_id: s
 
 export type ChatSessionCacheStatus = "cold" | "warm";
 
+export type ChatSteer = {
+  clientId: string,
+  runId: string,
+  answerId: string,
+  /** UTF-8 byte boundary in the settled answer text at this instruction. */
+  answerByteOffset: number,
+  deliveryState: ChatSteerDeliveryState,
+};
+
+export type ChatSteerDeliveryState = "delivered";
+
 export type ChatToolRefusal = {
   connection_id: string,
   connection_name: string,
@@ -193,6 +204,7 @@ export type DiscardedMemoryKind =
   | "source"
   | "lens_section"
   | "lens_page"
+  | "lens_application"
   | "principle"
   | "method"
   | "world_vocabulary"
@@ -240,7 +252,9 @@ export type HomeAsk = {
   recommended: number,
   createdAtMs: number,
   expiresAtMs: number,
+  resolvedAtMs?: number,
   choice?: number,
+  dismissed?: boolean,
 };
 
 export type HomeAskOption = { label: string };
@@ -307,8 +321,11 @@ export type HomeOffer = {
   reason: string,
   createdAtMs: number,
   expiresAtMs: number,
+  resolvedAtMs?: number,
   taskId?: string,
   dismissed?: boolean,
+  /** The Home decision is durable. Retry its configuration write before retiring the request. */
+  dismissalPending?: boolean,
 };
 
 export type HomeResultEvidence = {
@@ -386,6 +403,8 @@ export type MemoryUpdateResult = {
 export type MemoryUpdateStatus = "applied" | "no_change";
 
 export type PythonRunTrace = { reads: number, rounds: number };
+
+export type ResearchSessionRef = { handoffId: string, chatId: string, title: string };
 
 /** Which run of which scheduled task sent a request into its Chat. */
 export type ScheduledTurn = {

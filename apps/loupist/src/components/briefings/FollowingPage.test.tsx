@@ -1,7 +1,8 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import i18n from "@/i18n";
-import { MockLoupistBridge } from "../../bridge/mockBridge";
+import type { MockLoupistBridge } from "../../bridge/mockBridge";
+import { createOwnedMockChatBridge } from "../../test/mockChatFixture";
 import type { LoupistSummary, ScheduledTaskListItem } from "../../types";
 import { AssetPageOpenerProvider, type OpenAssetPage } from "../assets/assetOpener";
 import { App } from "../../App";
@@ -10,7 +11,7 @@ import { FollowingPage, type FollowingPageProps } from "./FollowingPage";
 type Setup = (bridge: MockLoupistBridge, loupist: LoupistSummary) => Promise<unknown> | void;
 
 async function fixture(setup?: Setup, props: Partial<FollowingPageProps> = {}) {
-  const bridge = new MockLoupistBridge({ delay_ms: 0 });
+  const bridge = createOwnedMockChatBridge();
   const [loupist] = await bridge.loupistList() as LoupistSummary[];
   await setup?.(bridge, loupist!);
   const lookup = vi.spyOn(bridge, "assetLookup");
@@ -65,7 +66,7 @@ it("shows the price with its currency, the change from the previous close, and a
     bridge.assets.installPrice(loupist.id, asset.assetId, { price: {
       value: 120, currency: "USD", currencySource: "result", date: "2026-11-24", kind: "close", provider: "yfinance",
       sourceUrl: null, dataset: { dataset_id: "quote", revision: 1, digest: "test" },
-    }, points: [{ value: 100, date: "2026-11-20" }, { value: 120, date: "2026-11-24" }] });
+    }, points: [{ value: 100, close: 100, date: "2026-11-20" }, { value: 120, date: "2026-11-24" }] });
     vi.spyOn(bridge, "scheduledTasksList").mockResolvedValue([{
       kind: "custom", id: "watch", loupist_id: loupist.id, revision: 1, title: "Watch", prompt: "", schedule: { kind: "daily", hour: 8, minute: 0, timezone: "UTC" },
       target: { kind: "new_chat" }, session_thread_id: null, model_profile_id: "", thinking_level: "", run_options: {}, use_memory: true, update_memory: false,
@@ -84,18 +85,30 @@ it("shows the price with its currency, the change from the previous close, and a
   expect(within(item).getByText("Watch")).toBeVisible();
 });
 
+it("shows Micron’s prior-session change when a same-day point matches its intraday quote", async () => {
+  await fixture((bridge, loupist) => {
+    const asset = bridge.assets.installAsset({ name: "Micron Technology", ticker: "MU", exchange: "NASDAQ" });
+    bridge.assets.installPrice(loupist.id, asset.assetId, { price: {
+      value: 719.51, currency: "USD", currencySource: "result", date: "2026-12-01T00:10:00Z", kind: "last",
+      provider: "test", sourceUrl: null, dataset: { dataset_id: "quote", revision: 1, digest: "test" },
+    }, points: [{ date: "2026-11-27", value: 699, close: 700 }, { date: "2026-11-30", value: 719.51 }] });
+  });
+  const change = await within(row("Micron Technology")).findByTitle("vs close on Nov 27");
+  expect(change).toHaveTextContent("Up 19.51 · 2.79%");
+});
+
 it("formats KRW and JPY price change deltas without unnecessary fractional digits", async () => {
   await fixture((bridge, loupist) => {
     const kr = bridge.assets.installAsset({ name: "Hanul Precision", ticker: "005930", exchange: "KS" });
     bridge.assets.installPrice(loupist.id, kr.assetId, { price: {
       value: 39920, currency: "KRW", currencySource: "result", date: "2026-11-24", kind: "close", provider: "krx",
       sourceUrl: null, dataset: { dataset_id: "quote-kr", revision: 1, digest: "test" },
-    }, points: [{ value: 38720, date: "2026-11-20" }, { value: 39920, date: "2026-11-24" }] });
+    }, points: [{ value: 38720, close: 38720, date: "2026-11-20" }, { value: 39920, date: "2026-11-24" }] });
     const jp = bridge.assets.installAsset({ name: "Nippon Robotics", ticker: "7203", exchange: "JT" });
     bridge.assets.installPrice(loupist.id, jp.assetId, { price: {
       value: 1500, currency: "JPY", currencySource: "result", date: "2026-11-24", kind: "close", provider: "tse",
       sourceUrl: null, dataset: { dataset_id: "quote-jp", revision: 1, digest: "test" },
-    }, points: [{ value: 1450, date: "2026-11-20" }, { value: 1500, date: "2026-11-24" }] });
+    }, points: [{ value: 1450, close: 1450, date: "2026-11-20" }, { value: 1500, date: "2026-11-24" }] });
   });
   expect(await within(row("Hanul Precision")).findByTitle("vs close on Nov 20")).toHaveTextContent("Up 1,200 · 3.10%");
   expect(await within(row("Nippon Robotics")).findByTitle("vs close on Nov 20")).toHaveTextContent("Up 50 · 3.45%");
@@ -117,7 +130,7 @@ it.each([true, false])("refreshes a row when background setup settles (price ava
     bridge.assets.installPrice(loupist.id, asset!.assetId, { price: {
       value: 120, currency: "USD", currencySource: "result", date: "2026-11-24", kind: "close", provider: "yfinance",
       sourceUrl: null, dataset: { dataset_id: "quote", revision: 1, digest: "test" },
-    }, points: [{ value: 100, date: "2026-11-20" }, { value: 120, date: "2026-11-24" }] });
+    }, points: [{ value: 100, close: 100, date: "2026-11-20" }, { value: 120, date: "2026-11-24" }] });
   }
   act(() => bridge.assets.finishSetup(loupist.id, asset!.assetId));
   if (hasPrice) {
@@ -252,6 +265,22 @@ it.each([NVIDIA, { name: "NVIDIA CORP" }])("opens the followed asset from the ex
   expect(openAsset).toHaveBeenCalledWith({ loupistId: loupist.id, assetId: existing!.assetId, name: asset.name });
   expect(followName).not.toHaveBeenCalled();
   expect(lookup).not.toHaveBeenCalled();
+});
+
+it.each(["삼전", "005930"])("reopens the same verified listing when its previous name or ticker is entered: %s", async query => {
+  Object.defineProperty(window.navigator, "onLine", { configurable: true, get: () => false });
+  const { bridge, loupist, openAsset, user } = await fixture(async (bridge, owner) => {
+    const listing = { ticker: "005930", exchange: "KP" };
+    await bridge.assetFollowName({ loupistId: owner.id, name: "삼전", reference: listing });
+    await bridge.assetFollowName({ loupistId: owner.id, name: "삼성전자", reference: { ...listing, figi: "BBG000FV67Q4" } });
+  });
+  const [existing] = await bridge.assetsList({ loupistId: loupist.id });
+  await user.type(field(), query);
+  const typed = options().at(-1)!;
+  expect(typed).toHaveAccessibleName("Open 삼성전자, already followed");
+  await user.click(typed);
+  expect(openAsset).toHaveBeenCalledWith({ loupistId: loupist.id, assetId: existing!.assetId, name: "삼성전자" });
+  expect(await bridge.assetsList({ loupistId: loupist.id })).toHaveLength(1);
 });
 
 it("shows Adding on the picked row, and on failure keeps the query and results with Retry", async () => {
@@ -640,7 +669,7 @@ it("reads the list again when the host says assets changed", async () => {
 
 describe("in the app", () => {
   it("opens from Bot's Add assets to follow card with the field focused, and Ask Bot drafts into the composer", async () => {
-    const bridge = new MockLoupistBridge({ delay_ms: 0 });
+    const bridge = createOwnedMockChatBridge();
     const user = userEvent.setup();
     render(<App bridge={bridge} />);
     const card = await waitFor(() => {
@@ -658,7 +687,7 @@ describe("in the app", () => {
   });
 
   it("restores focus to the invoking Following row when returning via Asset Back (including unavailable assets) (Finding 9)", async () => {
-    const bridge = new MockLoupistBridge({ delay_ms: 0 });
+    const bridge = createOwnedMockChatBridge();
     const asset = bridge.assets.installAsset(NVIDIA);
     const user = userEvent.setup();
     render(<App bridge={bridge} />);
@@ -691,31 +720,35 @@ describe("in the app", () => {
   });
 
   it("does not show the collapsed header running dot when an asset layer covers a running Chat (Line-32 note)", async () => {
-    const bridge = new MockLoupistBridge({ delay_ms: 0 });
+    const bridge = createOwnedMockChatBridge();
+    const [owner] = await bridge.loupistList();
     const releaseStream = bridge.pauseChatStreams();
     const asset = bridge.assets.installAsset(NVIDIA);
     const user = userEvent.setup();
-    try {
-      render(<App bridge={bridge} />);
-      const composer = await screen.findByRole("textbox", { name: "Message Loupist" });
-      // Collapse the sidebar so the header displays the collapsed-mode running status dot.
-      fireEvent.keyDown(window, { key: "b", metaKey: true });
-      await user.type(composer, "Check margins{Enter}");
-      const banner = screen.getByRole("banner");
-      await waitFor(() => expect(banner.querySelector(".app-header-status-dot")).toHaveAttribute("data-state", "active"));
+    render(<App bridge={bridge} />);
+    const composer = await screen.findByRole("textbox", { name: "Message Loupist" });
+    // Collapse the sidebar so the header displays the collapsed-mode running status dot.
+    fireEvent.keyDown(window, { key: "b", metaKey: true });
+    await user.type(composer, "Check margins{Enter}");
+    const banner = screen.getByRole("banner");
+    await waitFor(() => expect(banner.querySelector(".app-header-status-dot")).toHaveAttribute("data-state", "active"));
 
-      // Open the Asset page over Chat via CommandPalette while Chat is still running.
-      fireEvent.keyDown(window, { key: "k", metaKey: true });
-      const search = await screen.findByRole("combobox", { name: "Search" });
-      await user.type(search, "NVIDIA");
-      await user.click(await screen.findByRole("option", { name: /NVIDIA CORP/u }));
-      await screen.findByRole("heading", { level: 1, name: "NVIDIA CORP" });
+    // Open the Asset page over Chat via CommandPalette while Chat is still running.
+    fireEvent.keyDown(window, { key: "k", metaKey: true });
+    const search = await screen.findByRole("combobox", { name: "Search" });
+    await user.type(search, "NVIDIA");
+    await user.click(await screen.findByRole("option", { name: /NVIDIA CORP/u }));
+    await screen.findByRole("heading", { level: 1, name: "NVIDIA CORP" });
 
-      // Asset layer covers Chat: collapsed dot must NOT appear beside the asset title.
-      await waitFor(() => expect(banner.querySelector(".app-header-status-dot")).toBeNull());
-      expect(asset.assetId).toBeTruthy();
-    } finally {
-      releaseStream();
-    }
+    // Asset layer covers Chat: collapsed dot must NOT appear beside the asset title.
+    await waitFor(() => expect(banner.querySelector(".app-header-status-dot")).toBeNull());
+    expect(asset.assetId).toBeTruthy();
+
+    releaseStream();
+    // The Bot keeps running behind the asset. Let it finish before jsdom is torn down.
+    await waitFor(async () => {
+      const items = await bridge.botInboxSnapshot({ loupist_id: owner!.id });
+      expect(items[0]?.state).toBe("completed");
+    });
   });
 });

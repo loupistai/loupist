@@ -25,7 +25,7 @@ export type BriefingChanged = {
   names: number,
   relations: number,
   conflicts: number,
-  /** Newest first, at most `MAX_CHANGE_ROWS`. */
+  /** The changes recorded for this historical run, newest first. */
   rows: Array<BriefingChange>,
 };
 

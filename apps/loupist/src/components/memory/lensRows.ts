@@ -81,7 +81,10 @@ export function rowLine(text: string, width = ROW_LINE_WIDTH): string {
 
 /** The row's line of what the item holds; undefined while a page without a summary is still being read. */
 export function holdsLine(item: LensItem, facts: PageFacts | undefined): string | undefined {
-  if (item.principle) return item.principle.why ? rowLine(item.principle.why) : undefined;
+  if (item.principle) {
+    const text = item.title !== item.principle.statement ? item.principle.statement : item.principle.why;
+    return text ? rowLine(text) : undefined;
+  }
   if (item.summary.trim()) return rowLine(item.summary);
   if (!facts) return undefined;
   const labels = sectionLabels(facts);
@@ -150,8 +153,8 @@ export function conversationLinks(usage: MemoryUsage | undefined, threads: reado
 /** The item as Markdown, for "Copy as Markdown". */
 export function itemMarkdown(item: LensItem, page: PageView | undefined): string {
   if (item.principle) {
-    const { statement, why, example } = item.principle;
-    return [statement, why && `## ${t("memoryPage.reader.why")}\n\n${why}`, example && `## ${t("memoryPage.reader.example")}\n\n${example}`].filter(Boolean).join("\n\n");
+    const { title, statement, why, example } = item.principle;
+    return [title && title !== statement && `# ${title}`, statement, why && `## ${t("memoryPage.reader.why")}\n\n${why}`, example && `## ${t("memoryPage.reader.example")}\n\n${example}`].filter(Boolean).join("\n\n");
   }
   if (!page || page.body.kind === "principle") return `# ${item.title}${item.summary ? `\n\n${item.summary}` : ""}`;
   return [`# ${page.title}`, page.body.summary, ...page.body.sections.map(section => {

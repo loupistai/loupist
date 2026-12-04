@@ -26,6 +26,7 @@ import { SavedPrinciple } from "./SavedPrinciple";
 import { useLearnedDigest } from "../../chat/useLearnedDigest";
 import { LearnedCard } from "./LearnedCard";
 import { WorldProcessingStatus } from "./WorldProcessingStatus";
+import { useChatSurface } from "./turnMotion";
 import { focusForKeyboard } from "../../lib/inputModality";
 import "./memoryRow.css";
 
@@ -39,6 +40,8 @@ type Props = {
   active?: boolean;
   /** Compact editorial footer disclosure: keeps warnings visible at rest and folds detail behind a summary trigger. */
   compact?: boolean;
+  /** Keep the newly added World relation pill visible above the compact receipt trigger (used in Bot). */
+  showRelationPreview?: boolean;
   loupistId: string;
   chatId?: string;
   message: ChatMessage;
@@ -50,6 +53,7 @@ export function MessageMemoryRow({
   bridge,
   active = true,
   compact = false,
+  showRelationPreview = false,
   loupistId,
   chatId,
   message,
@@ -57,11 +61,17 @@ export function MessageMemoryRow({
   onWorldChanged,
 }: Props) {
   useTranslation("chat");
+  const bot = useChatSurface().kind === "bot";
   const go = useGo();
   const chatMap = useChatMap();
   const summaryTriggerRef = useRef<HTMLButtonElement>(null);
   const drawerId = useId();
-  const [drawerOpen, setDrawerOpen] = useState(false);
+  const update = message.memory_update;
+  const skipped = Boolean(update?.skipReason || message.pendingSave || message.pendingSaveReason);
+  const changes = update?.status === "applied" && !skipped ? update.changes : [];
+  const savedDetailIds = changes.filter(change => change.kind === "principle" || change.kind === "Journal")
+    .map(change => change.recordId).join("\n");
+  const [drawerOpen, setDrawerOpen] = useState(Boolean(savedDetailIds));
   const additions = chatMap?.map && chatMap.loupistId === loupistId && chatMap.chatId === chatId
     ? addedMapItems(chatMap.map, chatMap.events.filter(event => event.originChatId === chatId && event.originMessageId === message.id)) : undefined;
   const nodeById = (id: string) => chatMap?.map?.nodes.find(node => node.id === id);
@@ -75,19 +85,18 @@ export function MessageMemoryRow({
     relation: edge.relation ? relationName(edge.relation, i18n.getFixedT(null, "knowledge")) : "→",
     target: entityLabel(target, i18n.language),
   }) : null;
-  const update = message.memory_update;
-  const skipped = Boolean(update?.skipReason);
-  const changes = update?.status === "applied" && !skipped ? update.changes : [];
+  const saveRequest = chatId ? { loupist_id: loupistId, thread_id: chatId, message_id: message.id } : undefined;
   const [pendingId, setPendingId] = useState<string | null>(null);
   const [dismissed, setDismissed] = useState<ReadonlySet<string>>(() => new Set());
   const [dismissError, setDismissError] = useState<{ recordId: string; message: string } | null>(null);
-  const [openPanel, setOpenPanel] = useState<OpenPanel>(() =>
-    changes.some(change => change.kind === "principle" || change.kind === "Journal") ? "saved" : null,
-  );
+  const [openPanel, setOpenPanel] = useState<OpenPanel>(savedDetailIds ? "saved" : null);
   const learnedId = useId();
-  const principleIds = changes.filter(change => change.kind === "principle").map(change => change.recordId).join("\n");
-  // eslint-disable-next-line react-hooks/exhaustive-deps -- expands once when principles arrive; later changes must not reopen a row the user closed.
-  useEffect(() => { if (principleIds || changes.some(change => change.kind === "Journal")) setOpenPanel("saved"); }, [principleIds]);
+  useEffect(() => {
+    if (savedDetailIds) {
+      setOpenPanel("saved");
+      setDrawerOpen(true);
+    }
+  }, [savedDetailIds]);
   const chipsId = useId();
   const usedId = useId();
   const learnedExpanded = openPanel === "learned";
@@ -139,6 +148,14 @@ export function MessageMemoryRow({
     finally { setPendingId(null); }
   };
 
+  const relationPreview = !skipped && go && edge && source && target && relation ? <button type="button" className="answer-map-preview" aria-label={relation} title={relation} onClick={() => go({ kind: "page", location: {
+    loupistId, surface: "world", selection: { kind: "claim", id: claimIdForEdge(edge) },
+  } })}>
+    {/* The Map's own glyph: the pill opens this relation there. */}
+    <NetworkIcon aria-hidden="true" />
+    <span>{entityLabel(source, i18n.language)}</span><small>{edge.relation ? relationName(edge.relation, i18n.getFixedT(null, "knowledge")) : "→"}</small><span>{entityLabel(target, i18n.language)}</span>
+  </button> : null;
+
   if (compact) {
     const discarded = update?.discardedMemoryItems;
     const learnedCount = (receipt.learned?.sections ?? 0)
@@ -146,9 +163,12 @@ export function MessageMemoryRow({
       + receipt.setup.length;
     const worldCount = receipt.names + receipt.relationships;
     const usedCount = receipt.usedPages.length;
-    const hasExpandableDetail = learnedCount > 0 || worldCount > 0 || usedCount > 0 || Boolean(edge && source && target && relation);
+    const outcomes = message.itemOutcomes ?? [];
+    const unsaved = outcomes.filter(item => ["dependent", "refused", "moved"].includes(item.outcome)).length;
+    const mixed = unsaved > 0;
+    const hasExpandableDetail = outcomes.length > 0 || learnedCount > 0 || worldCount > 0 || usedCount > 0 || Boolean(edge && source && target && relation);
     const hasVisibleMove = receipt.thesisMoves.length > 0;
-    const summaryLabel = learnedCount > 0 && worldCount > 0
+    const summaryLabel = mixed ? t("memorySaving.unsavedCount", { count: unsaved }) : learnedCount > 0 && worldCount > 0
       ? t("chatReceipt.summaryLearnedWorld", { learned: formatNumber(learnedCount), world: formatNumber(worldCount) })
       : learnedCount > 0
         ? t("chatReceipt.summaryLearned", { count: learnedCount, formattedCount: formatNumber(learnedCount) })
@@ -156,16 +176,35 @@ export function MessageMemoryRow({
           ? t("chatReceipt.summaryWorld", { count: worldCount, formattedCount: formatNumber(worldCount) })
           : usedCount > 0
             ? t("chatReceipt.summaryUsed", { count: usedCount, formattedCount: formatNumber(usedCount) })
-            : null;
-    const numbersLabel = receipt.numbersToCheck
+            : outcomes.length ? t("memorySaving.outcomes.label") : null;
+    const numbersLabel = !bot && receipt.numbersToCheck
       ? t("chatReceipt.numbersToCheck", { count: receipt.numbersToCheck, formattedCount: formatNumber(receipt.numbersToCheck) })
       : null;
+    const shownRelationPreview = showRelationPreview ? relationPreview : null;
+    const hasVisibleReceipt = Boolean(
+      skipped
+      || discarded?.length
+      || mixed
+      || declined
+      || hasVisibleMove
+      || receipt.unsavedTheses.length
+      || receipt.skippedKinds.length
+      || numbersLabel,
+    );
 
     if (!drawerOpen) {
       return (
-        <div className="memory-row memory-row-compact" data-testid="memory-row" data-expanded="false" data-print="omit">
-          <nav className="chat-receipt" data-save-skipped={skipped || Boolean(discarded?.length) || undefined} aria-label={t("chatReceipt.label")}>
-            <MemorySaveWarning reason={update?.skipReason} items={discarded} />
+        <div
+          className="memory-row memory-row-compact"
+          data-testid="memory-row"
+          data-expanded="false"
+          data-has-preview={shownRelationPreview ? "true" : undefined}
+          data-has-visible-receipt={hasVisibleReceipt ? "true" : undefined}
+          data-print="omit"
+        >
+          {shownRelationPreview}
+          <nav className="chat-receipt" data-save-skipped={skipped || Boolean(discarded?.length || mixed) || undefined} aria-label={t("chatReceipt.label")}>
+            <MemorySaveWarning showOutcomes={false} reason={update?.skipReason} items={discarded} message={message} saveRequest={saveRequest} />
             <div className="chat-receipt-line">
               {hasExpandableDetail && summaryLabel ? (
                 <span className="chat-receipt-item" data-receipt="memory-summary">
@@ -183,7 +222,7 @@ export function MessageMemoryRow({
                     <ChevronRightIcon aria-hidden="true" />
                   </button>
                 </span>
-              ) : !hasVisibleMove && !skipped && savesMemory(message, saveOff) ? (
+              ) : !hasVisibleMove && !skipped && !message.itemOutcomes?.length && savesMemory(message, saveOff) ? (
                 <span className="chat-receipt-item" data-receipt="nothing-new">
                   <span className="chat-receipt-separator" aria-hidden="true">·</span>
                   <span className="chat-receipt-text">{t("chatReceipt.nothingNew")}</span>
@@ -271,13 +310,7 @@ export function MessageMemoryRow({
           </button>
         </div>
       ) : null}
-      {!skipped && go && edge && source && target && relation ? <button type="button" className="answer-map-preview" aria-label={relation} title={relation} onClick={() => go({ kind: "page", location: {
-        loupistId, surface: "world", selection: { kind: "claim", id: claimIdForEdge(edge) },
-      } })}>
-        {/* The Map's own glyph: the pill opens this relation there. */}
-        <NetworkIcon aria-hidden="true" />
-        <span>{entityLabel(source, i18n.language)}</span><small>{edge.relation ? relationName(edge.relation, i18n.getFixedT(null, "knowledge")) : "→"}</small><span>{entityLabel(target, i18n.language)}</span>
-      </button> : null}
+      {relationPreview}
       <ChatReceipt
         receipt={receipt}
         showNothingNew={savesMemory(message, saveOff)}
@@ -297,6 +330,7 @@ export function MessageMemoryRow({
           if (target) go({ kind: "asset", target });
         } : undefined}
         message={message}
+        saveRequest={saveRequest}
       />
       {learnedExpanded && digest ? <LearnedCard id={learnedId} bridge={bridge} loupistId={loupistId} digest={digest}
         onChanged={onWorldChanged} onFocusFallback={compact ? restoreSummaryFocus : undefined} /> : null}
@@ -305,7 +339,7 @@ export function MessageMemoryRow({
       {expanded ? <ul className="memory-update-changes" id={chipsId} aria-label={t("messageMemoryRow.savedInThisAnswer")}>
         {changes.filter((change) => change.kind !== "Lens").map((change) => {
           if (change.kind === "principle") return <li className="memory-update-change memory-principle" key={change.recordId} data-memory-change="create:principle">
-            <SavedPrinciple showLabel={false} statement={change.statement} undone={dismissed.has(change.recordId)} pending={pendingId !== null} onUndo={!dismissed.has(change.recordId) && bridge ? () => void undoPrinciple(change.recordId) : undefined} onView={go ? () => viewPrinciple(change.recordId) : undefined} />
+            <SavedPrinciple showLabel={false} title={change.title} statement={change.statement} undone={dismissed.has(change.recordId)} pending={pendingId !== null} onUndo={!dismissed.has(change.recordId) && bridge ? () => void undoPrinciple(change.recordId) : undefined} onView={go ? () => viewPrinciple(change.recordId) : undefined} />
             {dismissError?.recordId === change.recordId ? <span role="alert">{dismissError.message}</span> : null}
           </li>;
           if (change.kind === "Journal") return <li className="memory-update-change memory-journal" key={change.recordId} data-memory-change={`${change.operation}:journal`}><span>{t("journal.saved", { judgment: change.title })}</span>{go ? <button type="button" onClick={() => openSaved(change)}>{t("journal.view")}</button> : null}</li>;

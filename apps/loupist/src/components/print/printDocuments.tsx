@@ -80,8 +80,9 @@ export type PrintedSource = { title: string; url?: string };
  * charts as rendered, with its Sources as a numbered list of URLs in the order
  * the answer numbers them, then the AI notice.
  */
-export function printAnswer(source: HTMLElement, sources: readonly PrintedSource[], title: string) {
+export function printAnswer(source: HTMLElement, sources: readonly PrintedSource[], title: string, prefixes: readonly HTMLElement[] = []) {
   const copy = printableCopy(source);
+  copy.prepend(...prefixes.flatMap((prefix) => Array.from(printableCopy(prefix).childNodes)));
   // The on-screen Sources fold names sites; paper lists each full URL instead.
   copy.querySelectorAll(".message-sources").forEach((node) => node.remove());
   if (sources.length) {

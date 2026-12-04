@@ -27,6 +27,7 @@ use crate::knowledge::canonical::{canonical_string, from_json, revision_digest};
 use crate::knowledge::error::KnowledgeResult;
 use crate::knowledge::lens::fold_lens_title;
 use crate::knowledge::model::{mint_id, EvidenceRevision, GraphClaim, GraphNode, RecordKind};
+use crate::knowledge::world_identity_log::{ClaimMove, Merge};
 
 const ALIAS_CAP: usize = 16;
 const PROPERTY_CAP: usize = 32;
@@ -41,8 +42,19 @@ pub(crate) struct Repaired {
     pub claims_dropped: usize,
 }
 
-fn codes(node: &GraphNode) -> Codes {
-    codes_with_spellings(node, &node.aliases, None)
+pub(crate) struct Joins {
+    /// Final survivors for reference retargeting.
+    pub nodes: BTreeMap<String, String>,
+    /// Individual decisions in application order.
+    pub merges: Vec<Merge>,
+}
+
+pub(in crate::knowledge) fn codes(node: &GraphNode) -> Codes {
+    let mut codes = codes_with_spellings(node, &node.aliases, None);
+    codes.add_names(crate::knowledge::world_entity_corrections::user_aliases(
+        node,
+    ));
+    codes
 }
 
 /// `skip` is an alias under test: it must not count as agreement with itself.
@@ -74,14 +86,71 @@ fn clip(text: &str, limit: usize) -> String {
 /// Repairs `nodes` and `claims` before they are sealed, and points Lens
 /// anchors, asset pages, connections, journal entities and `world:` links
 /// that named a merged node at the node it joined.
+#[cfg(test)]
 pub(crate) fn repair_world(
     tx: &Transaction<'_>,
     loupist_id: &str,
     nodes: &mut Vec<GraphNode>,
     claims: &mut Vec<GraphClaim>,
-) -> KnowledgeResult<BTreeMap<String, String>> {
-    let (_, merged) = repair(nodes, claims, &mut || first_seen(tx, loupist_id))?;
-    for (merged, survivor) in &merged {
+    at_ms: i64,
+) -> KnowledgeResult<Joins> {
+    let (_, joined) = repair_with_merges(nodes, claims, Vec::new(), &mut || {
+        first_seen(tx, loupist_id)
+    })?;
+    retarget_world(tx, loupist_id, &joined.nodes, at_ms)?;
+    Ok(joined)
+}
+
+pub(crate) fn repair_world_protected(
+    tx: &Transaction<'_>,
+    loupist_id: &str,
+    previous: &crate::knowledge::WorldSnapshotBody,
+    nodes: &mut Vec<GraphNode>,
+    claims: &mut Vec<GraphClaim>,
+    temporal: Option<&mut crate::knowledge::WorldTemporal>,
+    at_ms: i64,
+) -> KnowledgeResult<Joins> {
+    let world = crate::knowledge::catalog::world_record(tx, loupist_id)?
+        .ok_or(crate::knowledge::KnowledgeError::NotFound)?;
+    crate::knowledge::world_entity_corrections::prepare_seal(
+        tx,
+        loupist_id,
+        &world.record_id,
+        Some(previous),
+        nodes,
+        false,
+    )?;
+    let protected = crate::knowledge::world_corrections::protect_processing_claims(
+        previous, nodes, claims, temporal,
+    )?;
+    let (_, joined) =
+        repair_with_merges(nodes, claims, protected, &mut || first_seen(tx, loupist_id))?;
+    retarget_world(tx, loupist_id, &joined.nodes, at_ms)?;
+    Ok(joined)
+}
+
+pub(in crate::knowledge) fn retarget_world(
+    tx: &Transaction<'_>,
+    loupist_id: &str,
+    joined: &BTreeMap<String, String>,
+    at_ms: i64,
+) -> KnowledgeResult<()> {
+    if joined.is_empty() {
+        return Ok(());
+    }
+    // Freeze each old Lens revision with its original anchors before moving
+    // current-page references to the surviving nodes in this transaction.
+    let mut statement = tx.prepare_cached(
+        "SELECT DISTINCT record_id FROM knowledge_lens_anchors
+         WHERE loupist_id=?1 AND node_id IN (SELECT key FROM json_each(?2))",
+    )?;
+    let anchored = statement
+        .query_map(params![loupist_id, serde_json::to_string(joined)?], |row| {
+            row.get(0)
+        })?
+        .collect::<rusqlite::Result<BTreeSet<String>>>()?;
+    publish_lens_retargets(tx, loupist_id, joined, &anchored, at_ms)?;
+    for (merged, survivor) in joined {
         tx.execute(
             "UPDATE OR IGNORE knowledge_lens_anchors SET node_id = ?3
              WHERE loupist_id = ?1 AND node_id = ?2",
@@ -98,24 +167,8 @@ pub(crate) fn repair_world(
             params![loupist_id, merged, survivor],
         )?;
     }
-    retarget_references(tx, loupist_id, &merged)?;
-    Ok(merged)
-}
-
-/// Connections, journal entity ids and Lens `world:` links name the survivor.
-/// Growth events and the op log stay as written.
-fn retarget_references(
-    tx: &Transaction<'_>,
-    loupist_id: &str,
-    merged: &BTreeMap<String, String>,
-) -> KnowledgeResult<()> {
-    if merged.is_empty() {
-        return Ok(());
-    }
-    retarget_connections(tx, loupist_id, merged)?;
-    retarget_journal_entities(tx, loupist_id, merged)?;
-    retarget_world_links(tx, loupist_id, merged)?;
-    Ok(())
+    retarget_connections(tx, loupist_id, joined)?;
+    retarget_journal_entities(tx, loupist_id, joined)
 }
 
 fn map_id<'a>(id: &'a str, merged: &'a BTreeMap<String, String>) -> &'a str {
@@ -277,59 +330,58 @@ fn retarget_journal_entities(
     Ok(())
 }
 
-fn retarget_world_links(
+pub(in crate::knowledge) fn publish_lens_retargets(
     tx: &Transaction<'_>,
     loupist_id: &str,
     merged: &BTreeMap<String, String>,
+    anchor_pages: &BTreeSet<String>,
+    at_ms: i64,
 ) -> KnowledgeResult<()> {
     let mut statement = tx.prepare(
-        "SELECT r.revision_id, r.record_id, m.title, r.payload_json, r.dependency_json, r.created_at_ms
+        "SELECT r.revision_id, r.record_id, m.title, r.payload_json, r.dependency_json
          FROM knowledge_record_revisions r
+         JOIN knowledge_record_heads h USING(record_id,revision_id)
          JOIN knowledge_records m ON m.record_id = r.record_id
-         WHERE m.owner_loupist_id = ?1 AND m.kind = 'lens'",
+         WHERE m.owner_loupist_id = ?1 AND m.kind = 'lens'
+           AND (?2 OR r.record_id IN (SELECT value FROM json_each(?3)))",
     )?;
     let rows = statement
-        .query_map([loupist_id], |row| {
-            Ok((
-                row.get::<_, String>(0)?,
-                row.get::<_, String>(1)?,
-                row.get::<_, String>(2)?,
-                row.get::<_, String>(3)?,
-                row.get::<_, String>(4)?,
-                row.get::<_, i64>(5)?,
-            ))
-        })?
+        .query_map(
+            params![
+                loupist_id,
+                !merged.is_empty(),
+                serde_json::to_string(anchor_pages)?
+            ],
+            |row| {
+                Ok((
+                    row.get::<_, String>(0)?,
+                    row.get::<_, String>(1)?,
+                    row.get::<_, String>(2)?,
+                    row.get::<_, String>(3)?,
+                    row.get::<_, String>(4)?,
+                ))
+            },
+        )?
         .collect::<Result<Vec<_>, _>>()?;
     drop(statement);
-    for (revision_id, record_id, title, payload_json, dependency_json, created_at_ms) in rows {
-        let Ok(mut payload) = serde_json::from_str::<Value>(&payload_json) else {
-            continue;
+    for (revision_id, record_id, title, payload_json, dependency_json) in rows {
+        let mut payload = match serde_json::from_str::<Value>(&payload_json) {
+            Ok(payload) => payload,
+            Err(error) if anchor_pages.contains(&record_id) => return Err(error.into()),
+            Err(_) => continue,
         };
-        if !retarget_json(&mut payload, merged) {
+        if !retarget_json(&mut payload, merged) && !anchor_pages.contains(&record_id) {
             continue;
         }
         let dependencies: Vec<EvidenceRevision> = from_json(&dependency_json)?;
         let digest = revision_digest(RecordKind::Lens, &payload, &dependencies)?;
         let payload_json = canonical_string(&payload);
         let next_id = mint_id("rev");
-        // Revisions are immutable. The erasure flag is what lets publication
-        // replace a head, and the new row carries the moved `world:` link.
-        // Search documents go with the deleted revision, then the page is
-        // indexed again the way Lens publication indexes a new head.
-        tx.execute("UPDATE knowledge_erasure SET armed = 1 WHERE id = 1", [])?;
+        super::super::lens::retain_page(tx, loupist_id, &record_id, &revision_id)?;
         tx.execute(
-            "DELETE FROM knowledge_record_heads WHERE record_id = ?1",
+            "DELETE FROM knowledge_record_heads WHERE record_id=?1",
             [&record_id],
         )?;
-        tx.execute(
-            "DELETE FROM knowledge_search_documents WHERE record_id = ?1",
-            [&record_id],
-        )?;
-        tx.execute(
-            "DELETE FROM knowledge_record_revisions WHERE revision_id = ?1",
-            [&revision_id],
-        )?;
-        tx.execute("UPDATE knowledge_erasure SET armed = 0 WHERE id = 1", [])?;
         tx.execute(
             "INSERT INTO knowledge_record_revisions (
                 revision_id, record_id, revision_digest, payload_json, dependency_json, created_at_ms
@@ -340,13 +392,19 @@ fn retarget_world_links(
                 digest,
                 payload_json,
                 dependency_json,
-                created_at_ms
+                at_ms
             ],
         )?;
         tx.execute(
             "INSERT INTO knowledge_record_heads (record_id, revision_id) VALUES (?1, ?2)",
             params![record_id, next_id],
         )?;
+        super::super::lens::stamp_dated_update(tx, &record_id, &next_id, at_ms)?;
+        tx.execute(
+            "UPDATE knowledge_lens_metadata SET updated_at_ms=?3 WHERE loupist_id=?1 AND record_id=?2",
+            params![loupist_id, record_id, at_ms],
+        )?;
+        super::super::revision::prune_retained(tx, loupist_id, false)?;
         crate::knowledge::search_index::index_payload(
             tx,
             None,
@@ -374,17 +432,36 @@ fn first_seen(tx: &Transaction<'_>, loupist_id: &str) -> KnowledgeResult<HashMap
 /// The repair itself. `first_seen` is read once, when two nodes share a
 /// code: the node World saw first survives, so its history leads. Returns
 /// each merged node's id with the id of the node it joined.
-pub(crate) fn repair(
+fn repair_with_merges(
     nodes: &mut Vec<GraphNode>,
     claims: &mut Vec<GraphClaim>,
+    mut protected: Vec<BTreeSet<String>>,
     first_seen: &mut dyn FnMut() -> KnowledgeResult<HashMap<String, i64>>,
-) -> KnowledgeResult<(Repaired, BTreeMap<String, String>)> {
+) -> KnowledgeResult<(Repaired, Joins)> {
     let mut repaired = Repaired::default();
-    let mut joined: BTreeMap<String, String> = BTreeMap::new();
+    let mut steps = BTreeMap::new();
+    let mut merges: Vec<Merge> = Vec::new();
     let mut seen: Option<HashMap<String, i64>> = None;
+    let mut by_node: BTreeMap<String, Vec<usize>> = BTreeMap::new();
+    for (index, endpoints) in protected.iter().enumerate() {
+        for id in endpoints {
+            by_node.entry(id.clone()).or_default().push(index);
+        }
+    }
     loop {
         repaired.aliases_dropped += drop_differing_aliases(nodes);
-        let all: Vec<Codes> = nodes.iter().map(codes).collect();
+        let identities = crate::knowledge::world_entity_corrections::Separations::from_nodes(nodes);
+        let all: Vec<Codes> = nodes
+            .iter()
+            .map(|node| {
+                let mut codes = codes_with_spellings(node, &node.aliases, None);
+                codes.add_names(
+                    crate::knowledge::world_entity_corrections::user_aliases(node)
+                        .filter(|name| !identities.ambiguous(name)),
+                );
+                codes
+            })
+            .collect();
         let peered = peered(nodes, &all);
         if peered.is_empty() {
             break;
@@ -402,6 +479,10 @@ pub(crate) fn repair(
             |left, right| {
                 let (left, right) = (peered[left], peered[right]);
                 !kinds_join(&nodes[left].kind, &nodes[right].kind)
+                    || crate::knowledge::world_entity_corrections::apart(
+                        &nodes[left],
+                        &nodes[right],
+                    )
                     || all[left].differs_from(&all[right])
                     || all[left].keeps_apart(&all[right])
             },
@@ -411,6 +492,9 @@ pub(crate) fn repair(
             let mut group: Vec<usize> = group.into_iter().map(|item| peered[item]).collect();
             group.sort_by_key(|index| {
                 (
+                    !crate::knowledge::world_entity_corrections::owns_spelling_or_separation(
+                        &nodes[*index],
+                    ),
                     seen.get(&nodes[*index].id).copied().unwrap_or(i64::MAX),
                     nodes[*index].id.clone(),
                 )
@@ -422,9 +506,35 @@ pub(crate) fn repair(
         for group in groups.iter().filter(|group| group.len() > 1) {
             let survivor = group[0];
             for other in &group[1..] {
+                let kept_id = &nodes[survivor].id;
+                let other_id = &nodes[*other].id;
+                // An automatic join must preserve the user's spellings and separations.
+                if crate::knowledge::world_entity_corrections::owns_spelling_or_separation(
+                    &nodes[*other],
+                ) || by_node.get(other_id).is_some_and(|affected| {
+                    affected
+                        .iter()
+                        .any(|i| protected[*i].len() == 2 && protected[*i].contains(kept_id))
+                }) {
+                    continue;
+                }
+                for i in by_node.remove(other_id).unwrap_or_default() {
+                    protected[i].remove(other_id);
+                    if protected[i].insert(kept_id.clone()) {
+                        by_node.entry(kept_id.clone()).or_default().push(i);
+                    }
+                }
                 let absorbed = nodes[*other].clone();
-                absorb(&mut nodes[survivor], absorbed);
-                joined.insert(nodes[*other].id.clone(), nodes[survivor].id.clone());
+                let survivor_before = nodes[survivor].clone();
+                let added_aliases = absorb(&mut nodes[survivor], &absorbed);
+                steps.insert(absorbed.id.clone(), merges.len());
+                merges.push(Merge {
+                    absorbed,
+                    survivor_before,
+                    added_aliases,
+                    endpoints: BTreeSet::new(),
+                    dropped: BTreeMap::new(),
+                });
                 removed.insert(*other);
                 repaired.nodes_merged += 1;
             }
@@ -440,37 +550,143 @@ pub(crate) fn repair(
         });
     }
     // A node merged in an earlier round may have joined one merged later.
-    let survivor = |id: &str| {
-        let mut id = id;
-        while let Some(next) = joined.get(id) {
-            id = next;
-        }
-        id.to_string()
+    let mut joined = BTreeMap::new();
+    for merge in merges.iter().rev() {
+        let survivor = &merge.survivor_before.id;
+        let final_survivor = joined.get(survivor).unwrap_or(survivor).clone();
+        joined.insert(merge.absorbed.id.clone(), final_survivor);
+    }
+    move_endpoints(claims, &joined, &steps, &mut merges, &mut repaired);
+    Ok((
+        repaired,
+        Joins {
+            nodes: joined,
+            merges,
+        },
+    ))
+}
+
+/// Applies one explicit join through the same endpoint and collapse path as automatic repair.
+pub(in crate::knowledge) fn merge_pair(
+    survivor: &mut GraphNode,
+    absorbed: GraphNode,
+    claims: &mut Vec<GraphClaim>,
+) -> Merge {
+    let joined = BTreeMap::from([(absorbed.id.clone(), survivor.id.clone())]);
+    let steps = BTreeMap::from([(absorbed.id.clone(), 0)]);
+    let survivor_before = survivor.clone();
+    let added_aliases = absorb(survivor, &absorbed);
+    let mut merge = Merge {
+        absorbed,
+        survivor_before,
+        added_aliases,
+        endpoints: BTreeSet::new(),
+        dropped: BTreeMap::new(),
     };
-    let joined: BTreeMap<String, String> =
-        joined.keys().map(|id| (id.clone(), survivor(id))).collect();
+    move_endpoints(
+        claims,
+        &joined,
+        &steps,
+        std::slice::from_mut(&mut merge),
+        &mut Repaired::default(),
+    );
+    merge
+}
+
+fn move_endpoints(
+    claims: &mut Vec<GraphClaim>,
+    joined: &BTreeMap<String, String>,
+    steps: &BTreeMap<String, usize>,
+    merges: &mut [Merge],
+    repaired: &mut Repaired,
+) {
     claims.retain_mut(|claim| {
-        let mut moved = false;
-        for endpoint in &mut claim.endpoints {
-            if let Some(survivor) = joined.get(&endpoint.node_id) {
-                endpoint.node_id = survivor.clone();
-                moved = true;
+        let mut movements = Vec::new();
+        for (position, endpoint) in claim.endpoints.iter().enumerate() {
+            let mut at = steps.get(&endpoint.node_id).copied();
+            while let Some(step) = at {
+                movements.push((step, position));
+                at = steps.get(&merges[step].survivor_before.id).copied();
             }
         }
-        if !moved {
+        if movements.is_empty() {
             return true;
         }
-        let mut ends = HashSet::new();
-        claim
+        let mut final_nodes = claim
             .endpoints
-            .retain(|endpoint| ends.insert((endpoint.node_id.clone(), endpoint.role.clone())));
-        if claim.relation != "REPORTS" && !claim.connects_names() {
+            .iter()
+            .map(|end| joined.get(&end.node_id).unwrap_or(&end.node_id));
+        let first = final_nodes.next().expect("at least one endpoint moved");
+        if claim.relation != "REPORTS" && final_nodes.all(|node| node == first) {
+            record_dropped_claim(claim, &mut movements, merges);
             repaired.claims_dropped += 1;
             return false;
         }
+        for (step, position) in movements {
+            record_endpoint(&mut merges[step], claim, position);
+        }
+        retarget_claim(claim, |id| {
+            joined.get(id).cloned().unwrap_or_else(|| id.to_owned())
+        });
         true
     });
-    Ok((repaired, joined))
+}
+
+fn record_endpoint(merge: &mut Merge, claim: &GraphClaim, position: usize) {
+    merge.endpoints.insert(ClaimMove {
+        claim_id: claim.id.clone(),
+        role: claim.endpoints[position].role.clone(),
+    });
+}
+
+fn record_dropped_claim(
+    claim: &GraphClaim,
+    movements: &mut [(usize, usize)],
+    merges: &mut [Merge],
+) {
+    movements.sort_unstable();
+    let mut before = claim.clone();
+    for batch in movements.chunk_by(|left, right| left.0 == right.0) {
+        let merge = &mut merges[batch[0].0];
+        for &(_, position) in batch {
+            record_endpoint(merge, claim, position);
+        }
+        let absorbed = &merge.absorbed.id;
+        let survivor = &merge.survivor_before.id;
+        if before
+            .endpoints
+            .iter()
+            .all(|end| &end.node_id == absorbed || &end.node_id == survivor)
+        {
+            // Keep the claim before the decision that first made it self-referential.
+            retarget_claim(&mut before, str::to_owned);
+            merge.dropped.insert(claim.id.clone(), before);
+            return;
+        }
+        for &(_, position) in batch {
+            before.endpoints[position].node_id.clone_from(survivor);
+        }
+    }
+    unreachable!("the final endpoints of a dropped claim are one node");
+}
+
+fn retarget_claim(claim: &mut GraphClaim, mut node: impl FnMut(&str) -> String) {
+    let mut ends = HashSet::new();
+    claim.endpoints.retain_mut(|endpoint| {
+        endpoint.node_id = node(&endpoint.node_id);
+        ends.insert((endpoint.node_id.clone(), endpoint.role.clone()))
+    });
+}
+
+// The existing behavior fixtures only need counts and final survivors.
+#[cfg(test)]
+pub(crate) fn repair(
+    nodes: &mut Vec<GraphNode>,
+    claims: &mut Vec<GraphClaim>,
+    first_seen: &mut dyn FnMut() -> KnowledgeResult<HashMap<String, i64>>,
+) -> KnowledgeResult<(Repaired, BTreeMap<String, String>)> {
+    let (counts, joined) = repair_with_merges(nodes, claims, Vec::new(), first_seen)?;
+    Ok((counts, joined.nodes))
 }
 
 /// Drops each alias the host refuses beside its node's own name and codes.
@@ -526,8 +742,9 @@ fn peered(nodes: &[GraphNode], all: &[Codes]) -> BTreeSet<usize> {
 /// `survivor` takes `other`'s name and aliases as aliases (those the host does
 /// not refuse beside it, within the cap), the properties it lacks, the summary
 /// text it lacks and a kind when it had none.
-fn absorb(survivor: &mut GraphNode, other: GraphNode) {
+pub(in crate::knowledge) fn absorb(survivor: &mut GraphNode, other: &GraphNode) -> Vec<String> {
     let own = codes(survivor);
+    let mut added_aliases = Vec::new();
     let mut folds: HashSet<String> = std::iter::once(&survivor.name)
         .chain(&survivor.aliases)
         .map(|text| fold_lens_title(text))
@@ -541,12 +758,16 @@ fn absorb(survivor: &mut GraphNode, other: GraphNode) {
         }
         if folds.insert(fold_lens_title(spelling)) {
             survivor.aliases.push(spelling.clone());
+            added_aliases.push(spelling.clone());
         }
     }
     survivor.aliases.sort();
-    for (key, value) in other.properties {
-        if !survivor.properties.contains_key(&key) && survivor.properties.len() < PROPERTY_CAP {
-            survivor.properties.insert(key, value);
+    for (key, value) in &other.properties {
+        if !crate::knowledge::world_entity_corrections::is_reserved(key)
+            && !survivor.properties.contains_key(key)
+            && survivor.properties.len() < PROPERTY_CAP
+        {
+            survivor.properties.insert(key.clone(), value.clone());
         }
     }
     let addition = other.description.trim();
@@ -559,7 +780,125 @@ fn absorb(survivor: &mut GraphNode, other: GraphNode) {
         survivor.description = clip(&joined, DESCRIPTION_BYTES);
     }
     if survivor.kind == "Entity" && other.kind != "Entity" {
-        survivor.kind = other.kind;
+        survivor.kind.clone_from(&other.kind);
+    }
+    added_aliases.sort();
+    added_aliases
+}
+
+#[cfg(test)]
+#[test]
+fn repair_records_two_and_three_node_merges() {
+    use crate::knowledge::model::{ClaimEndpoint, ClaimStatus};
+
+    for count in [2, 3] {
+        let mut nodes: Vec<_> = [
+            "Subaru 7270.T",
+            "Subaru Corp 7270.T",
+            "Subaru Corporation 7270.T",
+        ]
+        .into_iter()
+        .take(count)
+        .enumerate()
+        .map(|(index, name)| GraphNode {
+            id: format!("node-{index}"),
+            name: name.into(),
+            aliases: vec![format!("Alias {index}")],
+            description: String::new(),
+            kind: "Organization".into(),
+            source_role: "source".into(),
+            properties: BTreeMap::new(),
+        })
+        .collect();
+        let original = nodes.clone();
+        let reporting = GraphClaim {
+            id: "reports".into(),
+            proposition: "Subaru issued a report.".into(),
+            attribution: "fixture".into(),
+            relation: "REPORTS".into(),
+            endpoints: vec![
+                ClaimEndpoint {
+                    node_id: nodes[1].id.clone(),
+                    role: "source".into(),
+                },
+                ClaimEndpoint {
+                    node_id: nodes[1].id.clone(),
+                    role: "target".into(),
+                },
+            ],
+            qualifiers: Vec::new(),
+            evidence: Vec::new(),
+            status: ClaimStatus::Active,
+            recorded_at_ms: None,
+            publication_time: None,
+            effective_time: None,
+            valid_at: None,
+            invalid_at: None,
+            expired_at: None,
+        };
+        let mut relationship = GraphClaim {
+            id: "relationship".into(),
+            relation: "COMPETES_WITH".into(),
+            ..reporting.clone()
+        };
+        relationship.endpoints[1]
+            .node_id
+            .clone_from(&nodes[count - 2].id);
+        relationship.endpoints[0]
+            .node_id
+            .clone_from(&nodes[count - 1].id);
+        let mut claims = vec![reporting, relationship.clone()];
+        let (stats, joined) = repair_with_merges(&mut nodes, &mut claims, Vec::new(), &mut || {
+            Ok(HashMap::new())
+        })
+        .unwrap();
+        assert_eq!(stats.nodes_merged, count - 1);
+        assert_eq!(stats.claims_dropped, 1);
+        assert_eq!(joined.merges.len(), count - 1);
+        let mut survivor = original[0].clone();
+        for (index, merge) in joined.merges.iter().enumerate() {
+            assert_eq!(merge.absorbed, original[index + 1]);
+            assert_eq!(merge.survivor_before, survivor);
+            assert_eq!(
+                merge.added_aliases,
+                [
+                    merge.absorbed.aliases[0].clone(),
+                    merge.absorbed.name.clone()
+                ]
+            );
+            survivor.aliases.extend(merge.added_aliases.iter().cloned());
+            survivor.aliases.sort();
+        }
+        let moves = |claim_id: &str, role: &str| ClaimMove {
+            claim_id: claim_id.into(),
+            role: role.into(),
+        };
+        assert!(joined.merges[0]
+            .endpoints
+            .contains(&moves("reports", "source")));
+        assert!(joined.merges[0]
+            .endpoints
+            .contains(&moves("reports", "target")));
+        assert!(joined.merges[count - 2]
+            .endpoints
+            .contains(&moves("relationship", "source")));
+        if count == 3 {
+            assert!(joined.merges[0]
+                .endpoints
+                .contains(&moves("relationship", "target")));
+            assert!(joined.merges[0].dropped.is_empty());
+        }
+        relationship.endpoints[1].node_id.clone_from(&survivor.id);
+        assert_eq!(
+            joined.merges[count - 2].dropped["relationship"],
+            relationship
+        );
+        assert_eq!(nodes, [survivor]);
+        assert_eq!(claims.len(), 1);
+        assert!(claims[0]
+            .endpoints
+            .iter()
+            .all(|end| end.node_id == nodes[0].id));
     }
 }
 

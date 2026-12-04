@@ -39,7 +39,7 @@ fn staged(bytes: &str) -> StagedSource {
         source_class: SourceClass::ToolResult,
         authorship: Authorship::Tool,
         title: bytes.into(),
-        bytes: bytes.as_bytes().to_vec(),
+        bytes: bytes.as_bytes().into(),
         media_type: "text/plain".into(),
         origin: "https://example.test/note".into(),
         coverage: "included_full".into(),
@@ -108,6 +108,9 @@ fn research(
         assumptions: String::new(),
         evaluation: String::new(),
         journal: Some(StagedResearchJournal {
+            ack_ref: None,
+            expected_follow: None,
+            needs_follow: false,
             thesis: None,
             at_ms: 1,
             check: Some(crate::knowledge::journal::fixture_prediction()),
@@ -478,11 +481,12 @@ fn renderer_world_detail_across_a_publication() {
         .next_cursor
         .is_some());
 
-    let pinned_error = with_loupist_knowledge(&state, loupist, |tx, blobs| {
+    let historical = with_loupist_knowledge(&state, loupist, |tx, blobs| {
         world_view_with_sources(&KnowledgeWrite::bind(tx, blobs), detail)
     })
-    .unwrap_err();
-    assert_eq!(pinned_error.code.as_str(), "not_found");
+    .unwrap();
+    assert_eq!(historical.view.revision_id, before.view.revision_id);
+    assert_eq!(historical.view.edges, before.view.edges);
     assert_eq!(after.view.edges.len(), 2);
     assert!(after
         .view
@@ -538,6 +542,9 @@ fn a_followed_asset_reason_commits_without_a_memory_read() {
     let reason = StagedResearch {
         thesis_pair: None,
         journal: Some(StagedResearchJournal {
+            ack_ref: None,
+            expected_follow: None,
+            needs_follow: false,
             thesis: Some((
                 crate::knowledge::assets::JournalThesis {
                     asset_id,

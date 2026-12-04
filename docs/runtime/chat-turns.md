@@ -23,6 +23,8 @@ fixed authority. Cache reuse requires matching transcript, runtime, configuratio
 resource and connector seals; changed valid seals rebuild from SQLite. The runtime
 seal includes the turn's as-of date, so changing the date starts a cold session.
 Confirmed Pi shutdown is required before cache reuse or cleanup.
+A turn with approval taint leaves no reusable cursor. The next turn rebuilds
+from bounded SQLite history and applies its trust checks to restored material.
 Pi's boot and its first pipelined controls may take 60 seconds, because a loaded
 Mac boots Pi slowly; a later control on a running Pi has 10 seconds. Stop or a Pi
 exit ends either wait at once (`pi/execution.rs`).
@@ -57,6 +59,14 @@ all use the stored status. An independent Bot post can arrive after the stop and
 the stopped turn still offers **Try again**. A scheduled request runs again
 through its task's **Run now**. A completed answer waiting for Memory keeps its
 answer and interrupted-save receipt.
+
+The host registers each interactive approval and question with its Loupist,
+thread, turn, message, request ID and expiry. The chat stream places the card
+in the transcript. Its controls, turn Activity and the global **Needs you**
+worklist read the same host snapshot. A decision names the displayed host epoch
+and revision. A stale decision refreshes the review. Each new host process has
+its own epoch. A temporarily unreadable Loupist keeps its last known durable
+items, with its scope marked unavailable until a successful read.
 
 Brokered reads become usable evidence only after client acknowledgment. The
 turn-local `result_ref` records payload and provenance; it expires with the turn.
@@ -183,7 +193,7 @@ and its outputs. An interactive reply's save then waits on its own, and the repl
 shows its wait and **Skip saving** itself
 ([saves that wait on their own](#saves-that-wait-on-their-own)). The wait
 also ends at ten minutes. If the app exits before saving, the stored answer
-and artifacts carry the interrupted-save receipt. Scheduled results and
+and artifacts remain available. Eligible Memory work resumes from its durable ticket. Scheduled results and
 research hand-offs still deliver the completed answer with its skip reason.
 Qualified quiet checks stay quiet and keep their reason in run history.
 If writing the answer itself fails, the live view keeps the generated text
@@ -255,19 +265,45 @@ raw credential-bearing payloads. A failed commit keeps a content-free
 [phase and reason category](../dev/diagnostics.md#diagnostics) in the local run log
 and eval trace; the host never copies the raw storage error into that category.
 
+In a Research Session, `chat_steer` requires the run ID observed by the renderer
+and a client-generated instruction ID. A stale run conflicts before it can
+receive guidance. Before sending a Pi steering RPC, Rust reserves the client ID
+in the Chat store. An identical retry joins the pending receipt or reads the
+stored outcome, including after restart. The renderer keeps the same ID when
+delivery is unconfirmed and uses a fresh ID on resubmission after a definitive
+host rejection. Reusing the ID for a different run or text conflicts. Bot's home
+thread returns `invalid_request` and directs the
+caller to send a follow-up.
+
+Pi 1.5.2 reports the RPC disposition `queued` or `handled`. Rust records a
+delivered instruction when Pi consumes it as a user message at a model turn
+boundary, including when that event precedes the RPC response. Internal budget
+notes share the Pi queue and stay out of Chat history. Stop closes admission
+for new instructions while retries of an in-flight instruction can still
+receive proof of delivery during the drain. At settlement, Rust rejects
+instructions that Pi has yet to consume.
+
 A reply's answer is the text of the assistant messages that end the model's run:
 it stopped and called no tool (`commands/chat_runtime/answer.rs`). Text in a
 message that calls a tool is working text, whatever stop reason the provider
 reported. Pi runs those calls anyway, and an OpenAI-compatible `finish_reason:
 "stop"` beside tool calls reaches the host as `stop` (`pi/response.rs`). That text
 stays a progress note. It never reaches `content`, a settled `delta`, the
-checkpoint, the export or Copy. A steer after a finished answer runs the model
-again. The new answer is appended after a blank line, because the first one was
-already shown as the settled answer. The stream cannot tell answer text written
-before a tool call from working text, so that text stays a note and is never dropped.
+checkpoint, the export or Copy. A steer that Pi consumes after a settled answer
+opens a new answer segment. The `instruction` stream event and stored steer
+identify the reply and the UTF-8 byte boundary before the instruction. The saved
+thread's optional `timeline` orders user messages and answer ranges, and cold
+context and `chat_history` follow that order, including for a stopped reply
+that retains settled text. Crash recovery shows the stopped placeholder whole
+after the delivered instructions. When citation repair moves a boundary, Rust
+stores the new offset on the instruction and its durable receipt. Events with
+repaired `final_text` also carry the changed offsets in `steering_offsets`,
+keyed by instruction message ID. The full answer text stays on its original ID
+for the Memory receipt, Copy and export. Legacy steers retain their saved
+history order.
 
-Pi's `agent_settled` remains the completion barrier; a visible final text chunk
-alone cannot commit Chat or Memory, bypass Stop, or discard acknowledged steering.
+Pi's `agent_settled` remains the completion barrier. The host closes steering
+admission there and can commit the answer with no further steer RPC responses.
 When a provider disconnect, timeout or output limit interrupts an answer, the
 failed reply keeps the streamed, admitted text on reopen. Text from tool rounds
 and earlier retry attempts stays in progress. The failure receipt reports the
@@ -310,15 +346,21 @@ Pending saves are listed by message: `chat_saves` returns each one's run, thread
 message, wait and save activity, and `chat-save-changed` reports a new wait or, once
 the save is applied, skipped or bounded, the stored reply with its receipt
 (`commands/chat_runtime/saves.rs`). The renderer reads the list after subscribing, so
-the wait shows on the reply after a reload. Each reply keeps "Saving to Memory ·
+the wait shows on the reply after a reload. The receipt updates the reply while
+retaining its delivered instructions and their corrected offsets in the live view.
+Each reply keeps "Saving to Memory ·
 waiting for …" and its own **Skip saving** (Stop of that run) until its receipt
 arrives. The line names the session it waits for; one whose first reply still runs
 has no title yet and is named from its request, as a stopped reply titles it
 (`waitedOnChatTitle` in `src/app/chatTitle.ts`, `src/lib/requestTitle.ts`). The session
 list holds a request from the moment it is submitted (`ChatSessionRegistry`), not only
 once its answer ends, so a session started in this window is named the same way. The wait
-stays in memory: writing it to the row would race the next turn. A crash leaves the
-checkpoint's activity and interrupted-save receipt.
+stays in memory: writing it to the row would race the next turn. At relaunch the host reconciles checkpointed tickets before scheduling eligible work.
+
+When a Home offer or ask changes, its committed message is published to the same
+`chat-save-changed` channel before the current reply ends. The event names the
+earlier message and carries its stored card state. The answer checkpoint reads
+the latest Chat row before adding its own reply.
 
 Every write of a pending save is scoped to its message ID and retries a lost Chat
 compare-and-swap after reading the row again. Steering, terminal replies and the
@@ -338,22 +380,19 @@ and that save's review batch, since the user asked for them to go. Entries the s
 or rewrites are not shown until it applies. A skipped save leaves those entries and its
 batch as they were, and the remembered request is queued in transcript order.
 
-History rewrites wait for a pending save rather than skipping it, because an edit
-does not discard what the reply saved. A save counts as pending until its receipt is on
-its reply, including a skip, deadline or failure receipt. The host refuses, with the refusal a running
-reply gives, an edit fork or version switch that would set the reply aside,
-deleting its conversation, and a write to its stored feedback through the legacy
-wire command. Rename, setting Memory aside and
-Try again on a later failed or stopped reply proceed. A saving reply is complete, so
-Try again never regenerates it. The renderer keeps those controls disabled until the
-receipt arrives. **Skip saving** resolves the save at once with the existing
-reason; once the save is already writing, Skip is refused quietly and the receipt
-follows. Quit cancels unfinished turns. A finished reply's pending save can claim
-the writer in FIFO order after its Memory blockers clear, up to the polite quit
-deadline. Saves still waiting at the deadline settle as interrupted. A kill leaves
-each stored answer with its interrupted-save receipt, and reopening stops only a
-newer unfinished turn. Each pending save holds its activity lease, so the update
-gate still waits for it.
+A history edit or version switch must keep the pending reply and its original
+user turn in the active lineage. An active writer holds back deletion. Deleting
+a dormant Chat retires its tickets with its history. A later turn and a rename
+can proceed while the save waits. A replay gets its own run ID and enters the
+same Memory writer queue. It releases the writer before cleanup, notifications
+and retry delays. A broker call waiting for an exclusive writer has its own
+30-second deadline.
+
+The host projects `pendingSave` and the ticket generation on the stored message.
+List results and events identify the Loupist, Chat, reply and attempt. The
+renderer subscribes before its first query. **Save again** and **Discard** act
+on this reply alone. A reset retires its work even when the preview counts are
+zero. A stale retry returns `pending_save_reset`.
 
 ### Deep research time budget
 
@@ -400,43 +439,67 @@ answer's first line (`notify_deep_research` in `briefings/desktop.rs`).
 
 ### Research hand-offs
 
-A successful Bot reply can commit one acknowledged `research_open` request.
-Its assistant message carries the new research session’s ID from the same
-transaction, and the reply's receipt brings it to the renderer: on its stream when the
-save finishes there, otherwise with `chat-save-changed`.
+A successful Bot reply commits all its acknowledged `research_open` requests in
+one transaction with the assistant message. Each Bot reply can open at most 4 distinct
+research sessions. A fifth request returns `research_handoff_limit`. Identical retries
+share their original reservation. The host stores each child’s hand-off ID,
+Chat ID and title in reservation order, independent of ACK order. Each delivery
+has its own ACK token, so discarding one retry cannot revoke another's ACK. The
+renderer receives the references in the completed stream or the released save's
+`chat-save-changed` event. It reads a legacy scalar child ID as one reference.
+When the Memory writer is busy, the pending save keeps the acknowledged requests
+in reservation order together with their composer selection. Replay checks the
+original folder binding before creating children. Older tickets with one hand-off
+replay it as the only child.
 The child model receives the user's original message in Bot. Rust resolves it
 by Loupist, thread and message ID, including retained Chat versions. Bot's title,
 question and optional brief arrive separately in the hand-off note. The transcript
 projects the brief, or the question when the brief is absent, as a Bot-authored
 opening. This projection also applies to sessions saved by 0.1.2. An identical
-retry of that source turn returns the same receipt. A later Bot turn can reuse the model's
-`requestKey` and start its own hand-off.
+retry of that source turn and normalized `requestKey` returns the same child.
+Reusing its key with different arguments conflicts. A later Bot turn can reuse the
+same key. Legacy hand-off rows can be replayed with their original source and key,
+and can coexist with newer siblings.
 
 A retained **Look into it** action supplies its scoped connection and the
 user's current composer choices, including Auto. Rust records the opened
 status with the target. While the request is queued or running, identical
 retries return the same receipt and different settings conflict. After it
 finishes, fails or stops, the next click starts a fresh session and keeps the
-earlier one in history. **Try again** on a stopped link session uses the same
+earlier one in history. The link tracks the new hand-off ID even when its start and
+the previous result share a timestamp. **Try again** on a stopped link session uses the same
 scoped action and opens its new session. An unavailable link leaves storage unchanged.
 
-After either hand-off creates a session, the host copies a matching explicit
-Bot composer selection into the app profile for the session's follow-up turns.
-A session opened from Default follows Settings. The opening turn and session
-are already saved before the profile-local preference is written.
+Both hand-off paths keep a matching explicit Bot composer selection in the app
+profile. Each new child references that selection in the transaction that creates
+the sessions, so the entire reply retains its choices across a restart. A session
+opened from Default follows Settings. If a directly retried or edited Bot turn
+switches to Auto after a model removal, each child opens on the model and controls
+Auto resolved for that turn. Its composer follows Settings for later turns.
+The host-started opening turn uses its admitted model. If the provider has
+removed that model, the turn fails with
+`model_gone` and the Bot receives the failure.
 
-Bot posts nothing while the run works. While this app holds the run, the session's
+Created children wait for an ordinary Chat admission. The host resumes them at
+startup and when model capacity or Memory writer exclusion releases. It gives each
+waiting Loupist a turn before admitting another child for the same Loupist.
+Bot posts the outcome when the run ends. While this app holds the run, the session's
 thread carries `handoff_run`, and showing the session attaches to the same Chat
-stream used for an ordinary turn: the host sends the opening transcript, replays
-current progress, then follows new events. Each viewer can detach without
+stream used for an ordinary turn. The host sends the opening transcript, replays
+answer deltas and delivered instructions in order along with current progress,
+then follows new events. Each viewer can detach without
 cancelling; a lagging viewer gets a reset signal and can reload the snapshot.
+If the run has already ended, the viewer refreshes through the revisioned workspace
+reader and applies the result only while it still owns that Chat.
 Guidance (`chat_steer`) steers the existing run, as it does a reply the user
 started, and Stop in the session cancels it. When the run ends, Bot gets one post
 with the outcome ([Bot](../ui/home-thread.md#home-thread)).
 
 This app holds a Running hand-off while its Chat run is registered or its live
 lease is alive. The registration keeps the same thread through the wait to save,
-and the terminal sink owns the live lease through delivery. A pass that finds
+and the terminal sink holds the live lease until the outcome write finishes. If
+that write fails, viewers receive a stream reset and the host releases the lease
+and recovers from the opening reply before notifying the renderer. A pass that finds
 a Running row with neither settles it in one transaction using the opening
 reply's recorded status. A retained answer carries its Memory skip reason.
 A run that loses its outcome in the same app instance is reported as failed.

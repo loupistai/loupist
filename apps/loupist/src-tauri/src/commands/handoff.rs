@@ -115,9 +115,14 @@ pub(super) fn start_link(
             "the selected Chat settings are unavailable",
         ));
     }
-    let selection = options.model_profile_id.as_deref().and_then(|model| {
-        composer_model::for_bot_request(state, &loupist_id, model, &execution.model_lock())
-    });
+    let selection = options
+        .model_profile_id
+        .as_deref()
+        .map(|model| {
+            composer_model::for_bot_request(state, &loupist_id, model, &execution.model_lock())
+        })
+        .transpose()?
+        .flatten();
     let run = HandoffRun {
         model_profile_id: execution.model.id,
         thinking_level: execution.thinking_level,
@@ -150,10 +155,21 @@ pub(super) fn start_link(
         .map_err(map_store)?;
         (handoff, true)
     };
+    if let Some(selection) = selection.filter(|_| created) {
+        composer_model::inherit(
+            state,
+            &transaction,
+            &loupist_id,
+            std::slice::from_ref(&handoff.chat_id),
+            &selection,
+            None,
+        )
+        .map_err(map_store)?;
+    }
     transaction.commit().map_err(map_internal)?;
     drop(connection);
-    if let Some(selection) = selection.filter(|_| created) {
-        composer_model::inherit(state, &loupist_id, &handoff.chat_id, &selection);
+    if created {
+        handoff::changed(state, &loupist_id);
     }
     Ok(receipt(handoff))
 }

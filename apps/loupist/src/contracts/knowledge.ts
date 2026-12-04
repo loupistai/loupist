@@ -128,7 +128,11 @@ export type WorldGraphQuery = {
   byteLimit: number;
 };
 
-export type GraphNode = {
+export type ClaimCorrectRequest = Wire.ClaimCorrectRequest;
+export type EntityCorrectRequest = Wire.EntityCorrectRequest;
+
+type NodeCorrections = Pick<Wire.WorldQueryDto["nodes"][number], "userAliases" | "userMerges" | "keepApart">;
+export type GraphNode = NodeCorrections & {
   id: string;
   name: string;
   aliases: string[];
@@ -160,7 +164,7 @@ export type WorldChangesView = Wire.WorldChangesView;
 export type ClaimHistoryRequest = Wire.ClaimHistoryRequest;
 export type ClaimHistory = Wire.ClaimHistory;
 
-export type GraphEdge = {
+export type GraphEdge = Pick<Wire.GraphEdge, "userDispute" | "userKeepCurrent"> & {
   id: string;
   relation: string;
   endpoints: ClaimEndpoint[];
@@ -559,6 +563,7 @@ export type KnowledgeLocation = {
 /** Committed Memory changes; ordered by (atMs, eventId), oldest first. */
 export type GrowthEventKind =
   | "entity_added" | "claim_added" | "claim_disputed" | "claim_withdrawn"
+  | "claim_corrected" | "entity_corrected"
   /** A World publication ended a claim, made it current again, or found Sources disagreeing. */
   | "claim_ended" | "claim_reopened" | "claim_conflict"
   /** A World publication superseded a Lens section that cites an ended claim. */
@@ -568,7 +573,8 @@ export type GrowthEventKind =
   | "lens_contested"
   | "source_retained" | "schema_extended" | "schema_reduced" | "growth_truncated"
   /** An asset page's read moved: summary is the asset's name, before/after the steps. */
-  | "thesis_moved";
+  | "thesis_moved"
+  | "world_restored" | "world_storage_converted";
 
 export type WorldGrowthSource = Wire.WorldGrowthSource;
 
@@ -584,7 +590,9 @@ export type GrowthEvent = {
   originChatId: string | null;
   originMessageId: string | null;
   actor: "user" | "loupist" | "import" | "processing";
-  origin?: PrincipleOrigin | { kind: "learning_review"; reviewId: string } | { kind: "memory_reset"; counts: MemoryResetCounts } | { labels: SchemaLabels };
+  origin?: PrincipleOrigin | { kind: "claim_correction"; action: ClaimCorrectRequest["action"]; pair?: string }
+    | { kind: "entity_correction"; action: EntityCorrectRequest["action"]; otherNodeId: string | null }
+    | { kind: "learning_review"; reviewId: string } | { kind: "memory_reset"; counts: MemoryResetCounts } | { labels: SchemaLabels };
   summary: string;
   beforeSummary: string | null;
   afterSummary: string | null;
@@ -662,12 +670,7 @@ export type KnowledgeMap = {
 };
 
 export type PrincipleOrigin = "settings" | "feedback" | "chat" | "shared";
-export type Principle = {
-  recordId: string; revisionId: string; loupistId: string;
-  statement: string; why?: string; example?: string;
-  origin: PrincipleOrigin; originChatId?: string; originMessageId?: string;
-  createdAtMs: number; updatedAtMs: number; archived: boolean;
-};
+export type Principle = Omit<Wire.Principle, "origin"> & { origin: PrincipleOrigin };
 export type PrincipleListRequest = { loupistId: string; includeArchived?: boolean };
 export type PrincipleCreateRequest = { loupistId: string; statement: string; why?: string; example?: string;
   origin: "settings" | "feedback"; originChatId?: string; originMessageId?: string };
@@ -711,3 +714,14 @@ export type FigureCell = Wire.FigureCell;
 /** One row per (metric folded for case and spacing, unit kind, currency, scope, basis). */
 export type FigureRow = Wire.FigureRow;
 export type EntityFigures = Wire.EntityFigures;
+
+export type WorldEvidence = Wire.WorldEvidence;
+export type WorldStorageHealth = Wire.WorldStorageHealth;
+export type WorldStorageHealthRequest = Wire.WorldStorageHealthRequest;
+
+export type WorldCheckpoint = Wire.WorldCheckpoint;
+export type WorldCheckpointCounts = Wire.WorldCheckpointCounts;
+export type WorldCheckpoints = Wire.WorldCheckpoints;
+export type WorldRestoreRequest = Wire.WorldRestoreRequest;
+export type WorldRestorePreview = Wire.WorldRestorePreview;
+export type WorldRereadSourcesRequest = Wire.WorldRereadSourcesRequest;

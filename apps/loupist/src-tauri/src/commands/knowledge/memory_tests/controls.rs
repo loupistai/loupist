@@ -15,6 +15,8 @@ fn paused_principles_and_methods_leave_context_search_and_exact_reads_until_resu
             None,
             None,
             crate::knowledge::PrincipleInput {
+                kind: None,
+                title: None,
                 statement: format!("Check durable cash flow {}", "in every quarter ".repeat(8)),
                 why: None,
                 example: None,
@@ -126,6 +128,8 @@ fn context_only_delivery_is_recorded_and_does_not_count() {
             None,
             None,
             crate::knowledge::PrincipleInput {
+                kind: None,
+                title: None,
                 statement: "Check operating cash flow".into(),
                 why: None,
                 example: None,

@@ -263,6 +263,8 @@ try {
           } else {
             const screenshot = await page("Page.captureScreenshot", { format: "png", captureBeyondViewport: false });
             await writeFile(join(out, file), Buffer.from(screenshot.data, "base64"));
+            // The shell probe focuses navigation controls, which closes a focused composer popover.
+            if (chatLayout) checkChatCell(cell, await evaluate(`(${measureChatLayout.toString()})()`), width, height);
             if (media !== "print") {
               cell.shell = await evaluate(`(${measureShellLayout.toString()})()`);
               assertShellLayout(cell.shell, { label: file });
@@ -271,7 +273,6 @@ try {
               cell.maps = await evaluate(`(${measureMapOverlays.toString()})()`);
               assertMapOverlays(cell.maps, { label: file });
             }
-            if (chatLayout) checkChatCell(cell, await evaluate(`(${measureChatLayout.toString()})()`), width, height);
           }
           if (underReleasePolicy) {
             cell.policyViolations = await evaluate(`(() => { try { return JSON.parse(sessionStorage.getItem("loupist.cspViolations") || "[]"); } catch { return []; } })()`);

@@ -3,6 +3,9 @@ import type {
   ChatArtifact,
   ChartDataset,
   ChatArtifactRevision,
+  ChatControlReceipt,
+  ChatStreamEvent,
+  StreamObserver,
   ChatThread,
   LoupistSummary,
   RunActivity,
@@ -19,7 +22,9 @@ export type MockBridgeState = {
   memoryUsage?: Record<string, import("../../contracts/knowledge").MemoryUsage[]>;
   /** Learning review history by Loupist (unbounded; `finishedAtMs` models completion time distinct from admission `createdAtMs`). */
   learningReviews?: Record<string, Array<import("../../contracts/knowledge").LearningReview & { finishedAtMs?: number }>>;
-  chat_runs: Map<string, AbortController>;
+  chat_runs: Map<string, { controller: AbortController; answer_id: string; observer: StreamObserver<ChatStreamEvent> }>;
+  chat_streams: Set<Promise<void>>;
+  chat_control_receipts: WeakMap<ChatThread, Map<string, ChatControlReceipt>>;
   artifacts: Record<
     string,
     Array<{ artifact: ChatArtifact; content: ChatArtifactRevision; dataset?: ChartDataset; history?: Array<import("../../contracts/chat").ChatArtifactView & { restored_from_revision_id?: number }> }>
@@ -46,6 +51,8 @@ export const createMockBridgeState = (delay_ms: number): MockBridgeState => ({
   loupists: clone(MOCK_LOUPISTS),
   threads: clone(MOCK_THREADS),
   chat_runs: new Map(),
+  chat_streams: new Set(),
+  chat_control_receipts: new WeakMap(),
   artifacts: {},
   run_activities: new Map(),
   knowledgeStores: {},

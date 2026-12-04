@@ -25,6 +25,66 @@ const draftSkill = async (user: ReturnType<typeof userEvent.setup>, loupistId: s
   await waitFor(() => expect(composerValue()).toContain(name));
 };
 
+it("edits and resets global daily limits in Usage", async () => {
+  const user = userEvent.setup();
+  const bridge = new MockLoupistBridge({ delay_ms: 0 });
+  await openApp(bridge);
+  await user.click(await mainTab(/Settings/));
+  await user.click(await screen.findByRole("button", { name: "Usage" }));
+  const allowance = within(await screen.findByRole("region", { name: "Allowance" }));
+  await user.click(allowance.getByText("Edit daily limits"));
+  const background = await allowance.findByRole("spinbutton", { name: "Background work daily limit" });
+  const sources = allowance.getByRole("spinbutton", { name: "Sources from Chat daily limit" });
+  expect(background).toHaveValue(2_000);
+  expect(sources).toHaveValue(2_000);
+
+  await user.clear(background);
+  await user.type(background, "5000");
+  await user.click(allowance.getByRole("button", { name: "Save Background work daily limit" }));
+  expect(await allowance.findByText("World uses 2 of 2,500 of the background allowance.")).toBeVisible();
+
+  await user.clear(sources);
+  await user.type(sources, "0");
+  await user.click(allowance.getByRole("button", { name: "Save Sources from Chat daily limit" }));
+  expect(await allowance.findByText("Off")).toBeVisible();
+
+  await user.click(allowance.getByRole("button", { name: "Reset Sources from Chat daily limit" }));
+  expect(await allowance.findByText("Sources from Chat: 0 of 2,000 requests today.")).toBeVisible();
+  expect(sources).toHaveValue(2_000);
+});
+
+it("isolates Usage allowance refusals from Appearance settings errors and vice versa", async () => {
+  const user = userEvent.setup();
+  const bridge = new MockLoupistBridge({ delay_ms: 0 });
+  await openApp(bridge);
+  await user.click(await mainTab(/Settings/));
+  await user.click(await screen.findByRole("button", { name: "Usage" }));
+  const allowance = within(await screen.findByRole("region", { name: "Allowance" }));
+  await user.click(allowance.getByText("Edit daily limits"));
+  const background = await allowance.findByRole("spinbutton", { name: "Background work daily limit" });
+
+  await user.clear(background);
+  await user.type(background, "10");
+  await user.click(allowance.getByRole("button", { name: "Save Background work daily limit" }));
+  expect(await allowance.findByRole("alert")).toHaveTextContent("Enter 0 to turn this allowance off, or at least 32 requests.");
+
+  // Switching to Appearance must not show the Usage refusal.
+  await user.click(screen.getByRole("button", { name: "Appearance" }));
+  expect(await screen.findByRole("button", { name: "Dark" })).toBeVisible();
+  expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+
+  // Conversely, an Appearance save failure must not leak into Usage.
+  vi.spyOn(bridge, "configUpdate").mockRejectedValueOnce(new Error("Could not write appearance config."));
+  await user.click(screen.getByRole("button", { name: "Dark" }));
+  expect(await screen.findByRole("alert")).toHaveTextContent("Could not write appearance config.");
+
+  await user.click(screen.getByRole("button", { name: "Usage" }));
+  const usageAllowance = within(await screen.findByRole("region", { name: "Allowance" }));
+  await user.click(usageAllowance.getByText("Edit daily limits"));
+  await usageAllowance.findByRole("spinbutton", { name: "Background work daily limit" });
+  expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+});
+
 it("refreshes the Chat Skill picker after global configuration changes on window activation", async () => {
   const user = userEvent.setup();
   const bridge = new MockLoupistBridge({ delay_ms: 0 });
@@ -154,9 +214,12 @@ describe.each(["Bot", "research"])("model-only Chat preferences in %s", (surface
     const models = connected.flatMap((provider) => planModels[provider].map((model) => ({
       ...initial.models[0]!, id: `${provider}/${model}`, provider, model, name: model, credential_source: signedIn(provider) ? "saved" as const : "missing" as const,
     })));
-    const providers = initial.providers.map((provider) => connected.some((id) => id === provider.id) && signedIn(provider.id)
-      ? { ...provider, credential_source: "saved" as const, status: mockProviderStatus("plan") }
-      : { ...provider, credential_source: "missing" as const, status: mockProviderStatus("none") });
+    const providers = initial.providers.map(provider => {
+      const connectionOrder = connected.findIndex(id => id === provider.id);
+      return connectionOrder >= 0 && signedIn(provider.id)
+        ? { ...provider, credential_source: "saved" as const, status: mockProviderStatus("plan", { connected_at_ms: connectionOrder + 1 }) }
+        : { ...provider, credential_source: "missing" as const, status: mockProviderStatus("none") };
+    });
     const catalog = { ...initial, models, providers, hidden_model_profile_ids: hidden };
     vi.spyOn(bridge, "modelCatalogGet").mockResolvedValue({ ...catalog, default_selection: mockModelSelection(catalog) });
     const read = bridge.configRead.bind(bridge);

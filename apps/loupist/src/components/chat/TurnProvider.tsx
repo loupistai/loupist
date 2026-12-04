@@ -10,6 +10,22 @@ import { actionLabel } from "../../chat/runStatus";
 
 export type RevealedResult = { id: string; request: number; comparison?: NumberCheck };
 
+type TurnReveal = RevealedResult & { messageId: string };
+const TurnRevealContext = createContext<{
+  revealed: TurnReveal | null;
+  reveal: (messageId: string, id: string, comparison?: NumberCheck) => void;
+} | null>(null);
+
+/** Split cards share the same work ledger while keeping their own answer blocks. */
+export function TurnRevealProvider({ children }: { children: ReactNode }) {
+  const [revealed, setRevealed] = useState<TurnReveal | null>(null);
+  const reveal = useCallback((messageId: string, id: string, comparison?: NumberCheck) => {
+    setRevealed((previous) => ({ messageId, id, request: (previous?.request ?? 0) + 1, comparison }));
+  }, []);
+  const value = useMemo(() => ({ revealed, reveal }), [revealed, reveal]);
+  return <TurnRevealContext.Provider value={value}>{children}</TurnRevealContext.Provider>;
+}
+
 type Turn = {
   evidenceRefs: ChatEvidenceRef[];
   memoryRefs?: MemoryRef[];
@@ -36,9 +52,14 @@ function stepFor(message: ChatMessage, evidence: ChatEvidenceRef, cell: Evidence
  * steps are known: Memory opens in the Evidence reader, execution output reveals its step in
  * the thread, a quote basket opens its popover, and everything else goes up with its step.
  */
-export function TurnProvider({ message, loupistId, inlineSteps = true, children }: { message: ChatMessage; loupistId: string; inlineSteps?: boolean; children: ReactNode }) {
+export function TurnProvider({ message, loupistId, inlineSteps = true, split = false, children }: { message: ChatMessage; loupistId: string; inlineSteps?: boolean; split?: boolean; children: ReactNode }) {
   const conversation = useConversationScroll();
-  const [revealedResult, setRevealedResult] = useState<RevealedResult | null>(null);
+  const [localReveal, setLocalReveal] = useState<RevealedResult | null>(null);
+  const shared = useContext(TurnRevealContext);
+  const shareReveal = split ? shared?.reveal : undefined;
+  const revealedResult = shareReveal
+    ? shared?.revealed?.messageId === message.id ? shared.revealed : null
+    : localReveal;
   const [quote, setQuote] = useState<{ evidence: ChatEvidenceRef; anchor: HTMLElement; pointer?: string } | null>(null);
   // Read through a ref so the opener stays stable while the answer streams.
   const latest = useRef(message);
@@ -65,7 +86,8 @@ export function TurnProvider({ message, loupistId, inlineSteps = true, children 
         if (inlineSteps) {
           return () => {
             conversation?.holdScrollPosition();
-            setRevealedResult((previous) => ({ id: to.evidence.id, request: (previous?.request ?? 0) + 1, comparison }));
+            if (shareReveal) shareReveal(current.id, to.evidence.id, comparison);
+            else setLocalReveal((previous) => ({ id: to.evidence.id, request: (previous?.request ?? 0) + 1, comparison }));
           };
         }
         // Outside a chat turn (e.g. a Markdown document in the Work panel), there is no inline step ledger; open the Evidence reader instead.
@@ -84,7 +106,7 @@ export function TurnProvider({ message, loupistId, inlineSteps = true, children 
         return { ...to, step: comparison ? { ...step, label: step?.label ?? "", comparison } : to.step ?? step };
       }
     }
-  }, [conversation, inlineSteps, loupistId]));
+  }, [conversation, inlineSteps, loupistId, shareReveal]));
 
   const turn = useMemo<Turn>(() => ({
     evidenceRefs: message.evidence_refs ?? EMPTY,

@@ -114,7 +114,8 @@ amounts, is staged and listed in the result's `number_checks`
 
 A section citing an ended claim is Superseded until its basis cites the
 ending claim, the ending passage or evidence published on or after the end.
-Contested takes precedence. World publications preserve the section text and
+Contested takes precedence; a claim the user disputed contests the sections citing it
+([Corrections](worlds.md#corrections)). World publications preserve the section text and
 record a `lens_superseded` growth event for each affected page. A scheduled ending
 is reconciled once it takes effect, even if the World head stays the same. The
 resulting Lens revision and growth event are recorded together. Superseded
@@ -394,19 +395,46 @@ that Loupist's World is visible, World entities it applies to glow for four
 seconds, suppressed under reduced motion. An
 unacknowledged learned publication stays marked New for seven days.
 
+### Principles and standing preferences
+
+An investing principle changes how the Loupist weighs evidence or reaches a
+conclusion, such as checking a profit against operating cash flow. A standing
+preference describes how the Loupist works for the user, such as which source
+it tries first, how it formats answers, or what it skips.
+
+Lens shows **Standing preferences** separately from **Your principles**. The
+standing preferences are entries of kind `preference` in this Loupist's
+[Bot memory](../ui/home-thread.md#bot-memory). Lens reads, edits, and forgets
+them with the existing Bot memory commands. They also apply in research
+sessions and scheduled runs, including briefings. Bot can keep a new standing
+preference through `bot_memory`.
+
+`principle_save` requires a statement. It accepts an optional `kind` and an
+optional title of at most 80 characters. An explicit `kind: "preference"`
+directs the agent to Bot memory. An explicit `kind: "principle"` can be
+saved with or without a title. The host does not classify the statement from
+its wording.
+
 ### User principles
 
 User principles are Lens records of kind `principle` with a statement, optional
 why and example, and user origin (`settings`, `feedback` or `chat`), or `shared` for one
-accepted from a [shared Loupist](sharing.md#sharing). Lens shows the statement, its origin, how many answers read it and which chats those answers came from. Asking your Loupist in Bot for a change uses the admitted Memory tools. A principle linked from a World entity opens in Lens. An origin Chat
+accepted from a [shared Loupist](sharing.md#sharing). Lens shows the saved title
+when present, the statement, its origin, and which chats read it. Asking your
+Loupist in Bot for a change uses the admitted Memory tools. A principle linked
+from a World entity opens in Lens. An origin Chat
 link opens that conversation without changing its draft. Reply in Chat to give a
-correction and ask your Loupist to save it as a principle. The Memory row offers
-Undo, which archives, and View, which selects the principle in Lens. Older principles
-with a feedback origin stay active and keep their link to the original Chat. The
-host still accepts verified feedback origins through the existing wire contract.
-Active statements are unique after
-normalization. Listing titles are limited to 80 characters; delivery receipts keep
-the full statement.
+correction and ask your Loupist to save it as a principle. The Memory row shows
+the saved title and full statement, with Undo to archive and View to open Lens.
+Editing the statement, why or example in Lens keeps the original attribution,
+including the Chat and message IDs. The host still accepts verified feedback
+origins through the existing wire contract.
+
+The principle payload records an explicit title or kind only when supplied.
+Existing unnamed records read and open with their full statement. The Lens
+metadata uses the saved title when present and otherwise derives a listing
+title of at most 80 characters from the statement. Active statements are
+unique after normalization, independent of the title.
 
 Memory-enabled turns receive active, unpaused principles in their own block,
 newest first, at most 30 rules and 6,000 characters including the overflow notice.

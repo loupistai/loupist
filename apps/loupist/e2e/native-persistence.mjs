@@ -85,7 +85,7 @@ const INSTRUCTIONS = "Cite the saved persistence source before answering.";
 const RETRIES = { global: 5, appDefault: 3 };
 const FIXTURE_SUPPLY = "Fixture supply";
 const ENDED_SUPPLY = "Lamppost Test Works supplied the harbor.";
-const SUPPLY_REASON = "The supply agreement matters to Lamppost's production.";
+const SUPPLY_WATCHPOINT = "The supply agreement matters to Lamppost's production.";
 const NOT_REPEATED = "Lamppost Test Works supplies Sealed Hub.";
 const REPORTS = ["Lamppost Test Works Q2 fixture report", "Lamppost Test Works Q3 fixture report"];
 const LEARNING = {
@@ -239,6 +239,95 @@ async function verifyChats() {
     && (await browser.$$("#main-panel-chat [data-message-id]")).length === 0, {
     timeout: 10_000, timeoutMsg: "The empty saved Chat did not open",
   });
+}
+
+const saveChat = "Pending save chat";
+const saveRow = (id) => `#main-panel-chat [data-message-id="${id}"]`;
+const retryRow = saveRow("assistant-pending-save");
+const discardRow = saveRow("assistant-discard-save");
+
+async function verifyMemorySaveReceipts(owner, mode, record) {
+  await openMainTab(browser, "chat");
+  await openChat(saveChat);
+  const stored = async () => (await readThreads(browser, owner)).find(thread => thread.title === saveChat).messages;
+  const messages = await stored();
+  const replies = messages.filter(message => message.role === "assistant");
+  if (mode === "seed") record.saveAnswers = Object.fromEntries(replies.map(message => [message.id, message.content]));
+  for (const [id, content] of Object.entries(record.saveAnswers)) {
+    assert.equal(replies.find(message => message.id === id)?.content, content, `Original answer changed: ${id}`);
+    await displayed(`${saveRow(id)} .message-content`);
+  }
+
+  const reset = saveRow("assistant-reset-save");
+  await waitForText(await displayed(`${reset} [data-save-not-kept="reset"]`), "Memory was reset after this answer.");
+  await waitForRenderedButton(browser, saveRow("assistant-partial-save"), "Saved 1 new principle");
+  const refused = await displayed(`${saveRow("assistant-partial-save")} [data-item-outcome="refused"]`);
+  await waitForText(refused, "Not kept · Save declined");
+  const partialReceipt = replies.find(message => message.id === "assistant-partial-save").memory_update;
+  assert.equal(partialReceipt.status, "applied");
+  assert.ok(partialReceipt.changes.length > 0);
+  assert.ok(partialReceipt.discardedMemoryItems?.length, "Partial receipt lost its refused item");
+  for (const item of partialReceipt.discardedMemoryItems) await waitForText(refused, item.title);
+  const legacy = await displayed(`${saveRow("assistant-legacy-save")} .chat-receipt`);
+  await waitForText(legacy, "another conversation was still running after 10 minutes");
+  const historical = Object.fromEntries(["assistant-reset-save", "assistant-partial-save", "assistant-legacy-save"].map(id => {
+    const reply = replies.find(message => message.id === id);
+    return [id, { memoryUpdate: reply.memory_update, reason: reply.pendingSaveReason ?? null }];
+  }));
+  if (mode === "seed") record.priorSaveReceipts = historical;
+  else assert.deepEqual(historical, record.priorSaveReceipts, "Reset, partial or older receipt changed across launches");
+  assert.equal(replies.find(message => message.id === "assistant-legacy-save").itemOutcomes, undefined);
+  for (const id of ["assistant-partial-save", "assistant-legacy-save", "assistant-reset-save"]) {
+    assert.equal(await (await browser.$(`${saveRow(id)} [data-save-again], ${saveRow(id)} [data-save-discard]`)).isExisting(), false);
+  }
+
+  if (mode !== "settled") {
+    for (const row of [retryRow, discardRow]) {
+      const pending = await displayed(`${row} [data-save-pending]`);
+      await waitForText(pending, "Answer saved. Memory save pending.");
+      await waitForRenderedButton(browser, row, "Save again");
+      await waitForRenderedButton(browser, row, "Discard");
+    }
+    if (mode === "seed") return;
+    // Discard the successor before waking the head of this Chat's queue.
+    await clickControl(browser, `${discardRow} [data-save-discard]`);
+    await displayed(`${discardRow} [data-save-not-kept="discarded"]`);
+    await clickControl(browser, `${retryRow} [data-save-again]`);
+  }
+  await browser.waitUntil(async () =>
+    !(await (await browser.$(`${retryRow} [data-save-pending]`)).isExisting()) &&
+    await (await browser.$(`${retryRow} [data-learned="true"]`)).isDisplayed().catch(() => false), {
+    timeout: 30_000, timeoutMsg: "Retry did not replace the pending notice with a saved receipt",
+  });
+  await waitForText(await displayed(`${discardRow} [data-save-not-kept="discarded"]`), "Answer kept. Memory save discarded.");
+  const settledMessages = await stored();
+  const final = settledMessages.find(message => message.id === "assistant-pending-save");
+  const dropped = settledMessages.find(message => message.id === "assistant-discard-save");
+  assert.equal(dropped.pendingSaveReason, "discarded");
+  assert.equal(final.memory_update.status, "applied");
+  assert.ok(final.memory_update.commitId && final.memory_update.changes.length);
+  assert.equal(final.pendingSave, undefined);
+  assert.ok(final.itemOutcomes?.some(item => item.outcome === "applied"), "Retry lost the applied item outcome");
+  const disclosure = `${retryRow} .memory-summary-trigger[aria-expanded="false"]`;
+  if (await browser.$(disclosure).isExisting()) await clickControl(browser, disclosure);
+  const items = await browser.$$(`${retryRow} [data-item-outcome]`);
+  assert.equal(items.length, final.itemOutcomes.length);
+  for (const [index, item] of final.itemOutcomes.entries()) {
+    assert.equal(await items[index].getAttribute("data-item-outcome"), item.outcome);
+    await waitForText(items[index], item.title);
+  }
+  const saved = { applied: final.memory_update, discarded: dropped.memory_update ?? null, itemOutcomes: final.itemOutcomes };
+  if (mode === "restart") {
+    record.settledSaveReceipts = saved;
+    await writeFile(recordPath, `${JSON.stringify(record, null, 2)}\n`);
+  } else {
+    assert.deepEqual(saved, record.settledSaveReceipts, "The canonical receipts changed across launches");
+  }
+  for (const id of ["assistant-pending-save", "assistant-discard-save"]) {
+    const row = saveRow(id);
+    await waitForText(await displayed(`${row} .message-content`), record.saveAnswers[id]);
+    assert.equal(await (await browser.$(`${row} [data-save-again], ${row} [data-save-discard]`)).isExisting(), false);
+  }
 }
 
 async function verifyOfflineRetryExchange() {
@@ -542,13 +631,40 @@ async function verifyEndedSupply() {
   await waitForText(await displayed("#map-claim-title"), "The supply agreement ended.");
 }
 
+/** verifyEndedSupply leaves the independent, active ending claim selected. */
+async function persistedDispute(loupistId, saved) {
+  const claimId = "fixture-supply-ending";
+  const inspector = 'aside[aria-labelledby="map-claim-title"]';
+  if (!saved) await (await displayed(`${inspector} [data-claim-correction="dispute"]`)).click();
+  await waitForText(await displayed(`${inspector} [data-claim-mark="dispute"]`), "You marked this as wrong");
+  await displayed(`${inspector} [data-claim-correction="clear"]`);
+  const { worlds: [world] } = await host("knowledge_catalog", { loupistId });
+  const graph = await host("knowledge_world_query", { loupistId, recordId: world.recordId, revisionId: world.revisionId, centerClaimId: claimId });
+  const edge = graph.edges.find(edge => edge.claim.id === claimId);
+  assert.equal(edge.claim.status, "disputed");
+  assert.deepEqual(edge.userDispute, { atMs: edge.userDispute?.atMs });
+  assert.ok(Number.isSafeInteger(edge.userDispute.atMs));
+  assert.equal(Object.hasOwn(edge.claim, "userDispute"), false);
+  const { events } = await host("knowledge_growth_events", { loupistId, sinceMs: edge.userDispute.atMs - 1, limit: 5000 });
+  const marks = events.filter(event => event.subjectId === claimId && event.kind === "claim_corrected");
+  assert.equal(marks.length, 1);
+  const [mark] = marks;
+  assert.equal(mark.actor, "user");
+  assert.equal(mark.atMs, edge.userDispute.atMs);
+  assert.deepEqual(mark.origin, { kind: "claim_correction", action: "dispute" });
+  assert.ok(mark.publication?.revisionId);
+  const observed = { atMs: mark.atMs, eventId: mark.eventId, revisionId: mark.publication.revisionId };
+  if (saved) assert.deepEqual(observed, saved);
+  return observed;
+}
+
 /** Following: one search field over the selected Loupist's own followed list. */
 const FOLLOWING = "[data-testid=following-page]";
 // Followed by the name as typed: no listing search, so the suite sends nothing over the network.
 const ALREADY_FOLLOWED = "Lamppost Test Works";
 const TYPED = [
   { name: "Persistence Quarry Works" },
-  { name: "Persistence Harbor Fund — Class B", reason: "Distributions covered every capital call so far." },
+  { name: "Persistence Harbor Fund — Class B", watchpoint: "Distributions covered every capital call so far." },
 ];
 const NAME_ONLY = "Name only";
 const NO_PRICE = '[data-price-note="none"]';
@@ -587,16 +703,22 @@ async function chooseFollowingView(label) {
   if ((await option.getAttribute("aria-checked")) !== "true") await option.click();
 }
 
-async function verifySinceRead({ seed }) {
+// Seed a watchpoint already recorded by the Loupist so the populated read can be exercised.
+async function seedWatchpoint(loupistId, assetId, judgment) {
+  const entry = await host("journal_create", { loupistId, judgment, thesis: { assetId, role: "reason" } });
+  assert.ok(entry.journalId, "The seeded watchpoint has no Journal id");
+}
+
+async function verifySinceRead({ addWatchpoint = false } = {}) {
   const page = await openFixtureAsset();
-  if (seed) {
-    await clickButton("Add a reason", page);
-    const reason = await displayed('form[aria-label="Add a reason"]');
-    await (await reason.$("textarea")).setValue(SUPPLY_REASON);
-    await clickButton("Save entry", reason);
-    await waitGone(reason, "The reason form did not close after saving");
+  if (addWatchpoint) {
+    await clickButton("Add watchpoint", page);
+    const form = await displayed('form[aria-label="Add watchpoint"]');
+    await (await form.$("textarea")).setValue(SUPPLY_WATCHPOINT);
+    await clickButton("Save entry", form);
+    await waitGone(form, "The watchpoint form did not close after saving");
   }
-  await waitForText(page, SUPPLY_REASON);
+  await waitForText(page, SUPPLY_WATCHPOINT);
   const feed = await displayed('section[aria-label="Since this read"]');
   await waitForText(feed, ENDED_SUPPLY);
   await waitForText(feed, "Ended");
@@ -945,9 +1067,9 @@ async function verifyAhead(loupistId) {
 
 /**
  * Opens a fixture asset from its exact-name option, follows two new names as typed,
- * stops following the first, and adds a reason to the second's page.
+ * stops following the first, and drafts research about the second in Bot.
  */
-async function followTypedAssets() {
+async function followTypedAssets(loupistId) {
   await selectLoupist(FOLDER_LOUPIST);
   await followedNames();
   await setField(`${FOLLOWING} [role="combobox"]`, ALREADY_FOLLOWED.toLowerCase());
@@ -989,21 +1111,23 @@ async function followTypedAssets() {
   await (await displayed(`${typedRow(assetId)} .following-open`)).click();
   const page = await displayed(typedPage);
   await displayed(`${typedPage} ${NO_PRICE}`);
-  await clickButton("Add a reason", page);
-  const reasonForm = await displayed(`${typedPage} form[aria-label="Add a reason"]`);
-  await (await reasonForm.$("textarea")).setValue(TYPED[1].reason);
-  await clickButton("Save entry", reasonForm);
-  await waitGone(reasonForm, "The reason form did not close after saving");
-  await waitForText(page, TYPED[1].reason);
-  await leaveAssetPage(page);
+  await clickButton("Learn key drivers & risks", page);
+  await waitGone(page, "The asset page did not close after drafting research");
+  const composer = await displayed("#main-panel-chat textarea[data-chat-composer]");
+  const draft = `Research ${TYPED[1].name}: summarize the key business drivers`;
+  await browser.waitUntil(async () => (await composer.getValue()).includes(draft), {
+    timeout: 5_000, timeoutMsg: "Bot's composer did not contain the asset research draft",
+  });
+
+  await seedWatchpoint(loupistId, assetId, TYPED[1].watchpoint);
   assert.equal((await followedNames()).filter(name => name === ALREADY_FOLLOWED).length, 1, "Opening a followed asset by name added a second follow");
   return assetId;
 }
 
 /**
  * After a restart Following lists the typed asset by name alone, the unfollowed one stays gone, and the
- * page keeps the reason and its no-price line. Follows are per Loupist, so the other Loupist follows
- * neither. A copied folder keeps the reason (the page's Journal entry) while the follow stays with the
+ * page keeps the watchpoint and its no-price line. Follows are per Loupist, so the other Loupist follows
+ * neither. A copied folder keeps the watchpoint (the page's Journal entry) while the follow stays with the
  * original app's record of this Loupist.
  */
 async function verifyTypedAsset(assetId, { copied }) {
@@ -1017,7 +1141,7 @@ async function verifyTypedAsset(assetId, { copied }) {
   assert.ok(!names.includes(TYPED[0].name), "An asset that was unfollowed came back");
   assert.equal(names.includes(TYPED[1].name), !copied, copied ? "A follow came with the copied folder" : "The asset followed as typed was not listed after restart");
   if (copied) {
-    await waitForText(await openLibrary("Journal"), TYPED[1].reason);
+    await waitForText(await openLibrary("Journal"), TYPED[1].watchpoint);
     await closeLibrary();
     return;
   }
@@ -1025,7 +1149,7 @@ async function verifyTypedAsset(assetId, { copied }) {
   await waitForText(row, NAME_ONLY);
   await (await row.$(".following-open")).click();
   const page = await displayed(typedPage);
-  await waitForText(page, TYPED[1].reason);
+  await waitForText(page, TYPED[1].watchpoint);
   await displayed(`${typedPage} ${NO_PRICE}`);
   await leaveAssetPage(page);
 }
@@ -1312,6 +1436,7 @@ async function seed() {
     assert.deepEqual(loupists.map((loupist) => loupist.name), [FOLDER_LOUPIST]);
     record.folderLoupistId = loupists[0].id;
   });
+  await step("an interrupted reply keeps its answer and offers save actions", () => verifyMemorySaveReceipts(record.folderLoupistId, "seed", record));
   await step("create a Loupist from New Loupist", async () => {
     await createLoupist();
     record.newLoupistId = (await sidebarLoupists()).find((loupist) => loupist.name === NEW_LOUPIST)?.id;
@@ -1334,8 +1459,8 @@ async function seed() {
     record.sourceId = await addSource();
   });
   await step("Library previews a structured Source as a single summary", verifyTablePreview);
-  await step("follow two names as typed in Following, stop following one and save a reason on the other's page", async () => {
-    record.typedAssetId = await followTypedAssets();
+  await step("follow two names as typed, stop following one and draft research on the other", async () => {
+    record.typedAssetId = await followTypedAssets(record.folderLoupistId);
   });
   await step("save a Journal entry in the Library", async () => {
     record.journalId = await addJournalEntry();
@@ -1349,7 +1474,16 @@ async function seed() {
   });
   await step("replay the saved World, pause, scrub, change speed and exit", replayMap);
   await step("Lens shows the Superseded section and World shows the ended claim and episodes", verifyEndedSupply);
-  await step("a reason reveals Since this read with the ended supply agreement", () => verifySinceRead({ seed: true }));
+  await step("mark the ending claim as wrong in its World inspector", async () => {
+    record.dispute = await persistedDispute(record.folderLoupistId);
+  });
+  await step("add a supply watchpoint to an existing read and see the ended agreement", async () => {
+    const assets = await host("assets_list", { loupistId: record.folderLoupistId });
+    const asset = assets.find(({ name }) => name === ALREADY_FOLLOWED);
+    assert.ok(asset, "The fixture asset was not followed");
+    await seedWatchpoint(record.folderLoupistId, asset.assetId, "Track Lamppost's recurring supply agreements.");
+    await verifySinceRead({ addWatchpoint: true });
+  });
   if (scriptedLearning) await step("Bot proposes a program, Schedule runs it, and Undo removes its Lens section", async () => {
     record.learning = await learnAndUndo(record.folderLoupistId);
   });
@@ -1400,6 +1534,8 @@ async function verify(record, { copied }) {
     await selectLoupist(FOLDER_LOUPIST);
     await verifyChats();
   });
+  await step(copied ? "the copied closed folder keeps the settled Memory receipts" : "retry and discard settle the stored replies after relaunch",
+    () => verifyMemorySaveReceipts(record.folderLoupistId, copied ? "settled" : "restart", record));
   await step("the stopped exchange survives the offline retry and app relaunch", verifyOfflineRetryExchange);
   // The launch stops nothing again and starts nothing in its place.
   await step("the stopped hand-off, the hand-off sessions' first messages and the link's session after the launch", () => verifyHandoffs(record));
@@ -1409,12 +1545,16 @@ async function verify(record, { copied }) {
   await step("the Library keeps the Source", () => verifySource(record.sourceId));
   await step("Lens keeps the learned method", verifyLearnedMethod);
   await step("the Superseded section, ended claim and episodes survive the launch", verifyEndedSupply);
+  await step("the claim keeps the same user mark and correction event after launch", async () => {
+    assert.ok(record.dispute);
+    await persistedDispute(record.folderLoupistId, record.dispute);
+  });
   if (!copied) {
-    await step("the asset keeps its reason and Since this read feed", () => verifySinceRead({ seed: false }));
+    await step("the asset keeps its watchpoint and Since this read feed", verifySinceRead);
     await step("the restarted app keeps the Track daily program and exhausted allowance", () => verifyDailyProgram(record.folderLoupistId, record.daily));
     if (record.learning) await step("the learning program, its run and its Undo survive restart", () => verifyLearningAfterRestart(record.folderLoupistId, record.learning));
   }
-  await step(copied ? "the copied folder keeps the typed asset's reason; its follow stays with the original app" : "the typed asset is listed by name in its own Loupist only and its page keeps the reason",
+  await step(copied ? "the copied folder keeps the typed asset's watchpoint while its follow stays with the original app" : "the typed asset is listed by name in its own Loupist only and its page keeps the watchpoint",
     () => verifyTypedAsset(record.typedAssetId, { copied }));
   await step("the Library keeps the Journal entry", () => verifyJournal(record.journalId));
   await step("Loupist instructions", verifyInstructions);

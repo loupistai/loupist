@@ -58,7 +58,7 @@ const AWAY_PX = 12;
 const BOTTOM_TOLERANCE_PX = 2;
 /** Ignore differences below a CSS pixel, including WebKit's scroll rounding. */
 const differs = (a: number, b: number) => Math.abs(a - b) >= 1;
-/** A scroll event this soon after reader input is the reader's. */
+/** A scroll event this soon after reader input may belong to the gesture. */
 const INPUT_WINDOW_MS = 300;
 
 const reducedMotion = prefersReducedMotion;
@@ -120,6 +120,54 @@ const laidOut = (element: HTMLElement) => element.clientHeight > 0;
 const markScrolled = (element: HTMLElement) => element.toggleAttribute("data-scrolled", element.scrollTop > 0);
 
 const latestTurn = (element: HTMLElement) => element.querySelector<HTMLElement>("[data-turn][data-turn-latest]");
+
+/** Remove inline reserve height from earlier turns (and all turns in Bot) so finished turns never leave phantom gaps. */
+const clearStaleReserves = (element: HTMLElement, clearAll: boolean) => {
+  for (const turn of element.querySelectorAll<HTMLElement>("[data-turn]")) {
+    if (clearAll || !turn.hasAttribute("data-turn-latest")) {
+      if (turn.style.minHeight) turn.style.removeProperty("min-height");
+      if (turn.style.getPropertyValue("--turn-lead")) turn.style.removeProperty("--turn-lead");
+    }
+  }
+};
+
+/**
+ * Real trailing content bottom relative to viewport bottom, independent of artificial
+ * bottom turn reserve (`data-turn-reserve`). Includes host deliveries/alerts rendered
+ * after an answer footer inside a turn AND grouped away deliveries / morning sections
+ * rendered after the last turn.
+ */
+function contentEndBelowFold(element: HTMLElement): number {
+  const view = element.getBoundingClientRect();
+  // Without artificial turn reserve padding, scroll geometry directly reflects all trailing content.
+  if (!element.querySelector("[data-turn-reserve]")) {
+    return element.scrollHeight - element.clientHeight - element.scrollTop;
+  }
+  const contentRoot = element.querySelector<HTMLElement>(".conversation-content") ?? element;
+  let maxBottom = -Infinity;
+  let sawLaidOutChild = false;
+  const measureRect = (node: HTMLElement) => {
+    const rect = node.getBoundingClientRect();
+    if (rect.height > 0 || rect.bottom > 0) {
+      sawLaidOutChild = true;
+      if (rect.bottom > maxBottom) maxBottom = rect.bottom;
+    }
+  };
+  for (const child of Array.from(contentRoot.children)) {
+    if (!(child instanceof HTMLElement)) continue;
+    if (child.classList.contains("thread-selection-end")) continue;
+    if (child.matches("[data-turn]")) {
+      // Measure each rendered message/card inside the turn so `data-turn-reserve` min-height never inflates the bottom.
+      for (const inner of Array.from(child.children)) {
+        if (inner instanceof HTMLElement) measureRect(inner);
+      }
+    } else {
+      measureRect(child);
+    }
+  }
+  if (sawLaidOutChild && Number.isFinite(maxBottom)) return maxBottom - view.bottom;
+  return element.scrollHeight - element.clientHeight - element.scrollTop;
+}
 
 /**
  * A block's box in the viewport from layout offsets, not its painted rectangle:
@@ -215,44 +263,6 @@ export const Conversation = ({
     anchors.current = keepsPlace(rule.state) ? readingAnchors(element) : [];
     markScrolled(element);
   }, [rule]);
-
-  /**
-   * Real trailing content bottom relative to viewport bottom, independent of artificial
-   * bottom turn reserve (`data-turn-reserve`). Includes host deliveries/alerts rendered
-   * after an answer footer inside a turn AND grouped away deliveries / morning sections
-   * rendered after the last turn.
-   */
-  const contentEndBelowFold = (element: HTMLElement): number => {
-    const view = element.getBoundingClientRect();
-    // Without artificial turn reserve padding, scroll geometry directly reflects all trailing content.
-    if (!element.querySelector('[data-turn-reserve="true"]')) {
-      return element.scrollHeight - element.clientHeight - element.scrollTop;
-    }
-    const contentRoot = element.querySelector<HTMLElement>(".conversation-content") ?? element;
-    let maxBottom = -Infinity;
-    let sawLaidOutChild = false;
-    const measureRect = (node: HTMLElement) => {
-      const rect = node.getBoundingClientRect();
-      if (rect.height > 0 || rect.bottom > 0) {
-        sawLaidOutChild = true;
-        if (rect.bottom > maxBottom) maxBottom = rect.bottom;
-      }
-    };
-    for (const child of Array.from(contentRoot.children)) {
-      if (!(child instanceof HTMLElement)) continue;
-      if (child.classList.contains("thread-selection-end")) continue;
-      if (child.matches("[data-turn]")) {
-        // Measure each rendered message/card inside the turn so `data-turn-reserve` min-height never inflates the bottom.
-        for (const inner of Array.from(child.children)) {
-          if (inner instanceof HTMLElement) measureRect(inner);
-        }
-      } else {
-        measureRect(child);
-      }
-    }
-    if (sawLaidOutChild && Number.isFinite(maxBottom)) return maxBottom - view.bottom;
-    return element.scrollHeight - element.clientHeight - element.scrollTop;
-  };
 
   // Read status in a separate frame from the placement that may write layout.
   const measure = useCallback(() => {
@@ -356,10 +366,16 @@ export const Conversation = ({
     const element = scrollRef.current;
     if (!element || !followsEnd(rule.state) || !laidOut(element)) return;
     const remaining = element.scrollHeight - element.clientHeight - element.scrollTop;
-    if (remaining < 1) return;
+    if (remaining < 1) {
+      measure();
+      return;
+    }
     // WKWebView can drop steps below a whole pixel. If it clamps even this step, wait for a layout change.
     const step = reducedMotion() ? remaining : Math.max(1, remaining * FOLLOW_SHARE);
-    if (!writeScroll(element, Math.ceil(element.scrollTop + step))) return;
+    if (!writeScroll(element, Math.ceil(element.scrollTop + step))) {
+      measure();
+      return;
+    }
     rememberPosition(element);
     measure();
     follow.current = requestAnimationFrame(followFrame);
@@ -391,6 +407,7 @@ export const Conversation = ({
       if (viewport.current) unseen.current = true;
       return false;
     }
+    clearStaleReserves(element, followBottomOnSend);
     const returned = unseen.current;
     const { before, view, anchor, box, delta, resized, changed } = readLayoutChange(element);
     if (!returned && !changed) return false;
@@ -424,7 +441,7 @@ export const Conversation = ({
     viewport.current = readViewport(element);
     if (followsEnd(rule.state) && element.scrollHeight - element.clientHeight - element.scrollTop > BOTTOM_TOLERANCE_PX) queueFollow();
     return true;
-  }, [anchorQuestion, glideTo, queueFollow, readLayoutChange, rememberPosition, reserve, rule, stopGlide, toBottom, writeScroll]);
+  }, [anchorQuestion, followBottomOnSend, glideTo, queueFollow, readLayoutChange, rememberPosition, reserve, rule, stopGlide, toBottom, writeScroll]);
 
   /** The rule began to follow the end: start moving toward it. */
   const startFollowing = useCallback(() => {
@@ -508,18 +525,16 @@ export const Conversation = ({
   // eslint-disable-next-line react-hooks/exhaustive-deps -- only the first layout of this thread opens it.
   }, [autoScroll]);
 
-  // Send: capture pre-append bottom intent before layout shifts. In Bot when sending from the
-  // bottom (pinned, following, or within tolerance of the previous content end), keep the new
-  // message and inline working line in view without flashing Jump to latest. In Research sessions
-  // (or when scrolled up in Bot), preserve question-to-top anchoring.
+  // Send: in conversational Bot (`followBottomOnSend`), always scroll to the bottom and follow
+  // the newly sent message and incoming reply. In Research sessions, preserve question-to-top
+  // anchored reading.
   useLayoutEffect(() => {
     const element = scrollRef.current;
     if (!element || lastResetKey.current === scrollResetKey) return;
     lastResetKey.current = scrollResetKey;
     if (!autoScroll) return;
-    const before = viewport.current;
-    const prevAtBottom = before !== null && before.extent - before.height - lastTop.current <= BOTTOM_TOLERANCE_PX;
-    const bottomOrigin = followBottomOnSend && (rule.state === "pinned" || rule.state === "following" || prevAtBottom);
+    clearStaleReserves(element, followBottomOnSend);
+    const bottomOrigin = followBottomOnSend;
     // Disarm any stale away flag immediately on send before layout settles.
     if (stateRef.current.away || stateRef.current.moreBelow) {
       stateRef.current = { away: false, moreBelow: false };
@@ -594,19 +609,53 @@ export const Conversation = ({
     const element = event.currentTarget;
     const accepted = ownScroll.current;
     ownScroll.current = undefined;
-    const reflow = autoScroll && (unseen.current || !laidOut(element) || readLayoutChange(element).changed);
-    if (reflow) queueLayout();
+    const hiddenOrReturning = unseen.current || !laidOut(element);
+    const layout = autoScroll && !hiddenOrReturning ? readLayoutChange(element) : null;
+    const reflow = autoScroll && (hiddenOrReturning || Boolean(layout?.changed));
     // Consume our write once, even if a later scroll superseded it before delivery.
-    if (reflow || accepted !== undefined && !differs(element.scrollTop, accepted)) {
+    if (accepted !== undefined && !differs(element.scrollTop, accepted)) {
+      if (reflow) queueLayout();
+      measure();
+      onScroll?.(event);
+      return;
+    }
+    if (hiddenOrReturning) {
+      if (autoScroll) queueLayout();
+      measure();
       onScroll?.(event);
       return;
     }
     // A scrollbar drag can report movement without a DOM pointer event.
     const moved = differs(element.scrollTop, lastTop.current);
     const movedUp = moved && element.scrollTop < lastTop.current;
-    const reader = performance.now() - lastInput.current < INPUT_WINDOW_MS
+    const recentInput = performance.now() - lastInput.current < INPUT_WINDOW_MS;
+    const hasReserve = Boolean(element.querySelector("[data-turn-reserve]"));
+    const bottom = Math.max(0, element.scrollHeight - element.clientHeight);
+    const atBottom = bottom - element.scrollTop <= BOTTOM_TOLERANCE_PX
+      || (hasReserve && contentEndBelowFold(element) <= BOTTOM_TOLERANCE_PX);
+    if (reflow) {
+      // Browser reflows/clamps can drop scrollTop or match CSS scroll-anchoring's exact delta without
+      // user input; a real manual scroll (explicit input or downward/to-bottom movement beyond anchor
+      // delta) must win before saved anchors are restored so resize never jumps back.
+      const scrollStep = element.scrollTop - lastTop.current;
+      const browserClamped = movedUp && lastTop.current > bottom && !differs(element.scrollTop, bottom);
+      const browserAnchored = !recentInput && !atBottom && layout !== null
+        && layout.delta > 0 && Math.abs(scrollStep - layout.delta) <= BOTTOM_TOLERANCE_PX;
+      const manualDuringReflow = !browserClamped && (recentInput
+        || (moved && !movedUp && !browserAnchored && glide.current === undefined && follow.current === undefined));
+      if (!manualDuringReflow) {
+        queueLayout();
+        measure();
+        onScroll?.(event);
+        return;
+      }
+      if (layout) {
+        if (!layout.before || differs(layout.view.height, layout.before.height)) writeViewport(element, layout.view.height);
+        viewport.current = layout.view;
+      }
+    }
+    const reader = recentInput
       || moved && glide.current === undefined && follow.current === undefined;
-    const atBottom = element.scrollHeight - element.clientHeight - element.scrollTop <= BOTTOM_TOLERANCE_PX;
     if (reader) {
       // Up by any amount releases; the very end resumes; leaving the end of a pinned thread unpins it.
       const followed = followsEnd(rule.state);

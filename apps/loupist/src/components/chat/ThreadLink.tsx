@@ -1,8 +1,8 @@
 import i18n, { useTranslation } from "@/i18n";
 import { ChevronRightIcon } from "lucide-react";
-import { useGo } from "../navigation/Open";
+import { useGo, useOpenProps } from "../navigation/Open";
 import { useEffect, useRef, useState } from "react";
-import type { ChatMessage, ChatThread, HomeHandoff, LoupistBridge, ResearchHandoffChoices } from "../../types";
+import type { ChatMessage, HomeHandoff, LoupistBridge, ResearchHandoffChoices } from "../../types";
 import { commandErrorCode } from "../../lib/errors";
 import { relationName } from "../map/relations";
 import { BotPostBody } from "./BotPost";
@@ -15,7 +15,7 @@ const t = i18n.getFixedT(null, "chat");
 
 type Outcome = "dismissed" | "gone";
 
-export function ThreadLink({ message, bridge, loupistId, loupistName, composerChoices, research }: {
+export function ThreadLink({ message, bridge, loupistId, loupistName, composerChoices, research, onResearchStarted }: {
   message: ChatMessage;
   bridge?: LoupistBridge;
   loupistId: string;
@@ -23,13 +23,14 @@ export function ThreadLink({ message, bridge, loupistId, loupistName, composerCh
   /** The Bot composer's model, level, run options and Memory choices at the moment of the click. */
   composerChoices?: () => ResearchHandoffChoices;
   research?: HomeHandoff;
+  onResearchStarted?: (chatId: string) => Promise<boolean>;
 }) {
   useTranslation("chat");
   const go = useGo();
   const { t: tk } = useTranslation("knowledge");
   const link = message.link!;
   const [outcome, setOutcome] = useState<Outcome | null>(null);
-  const [start, setStart] = useState<{ id: string; previousId?: string } | null>(null);
+  const [start, setStart] = useState<{ id: string; previousId?: string; refreshFailed?: boolean } | null>(null);
   const [error, setError] = useState<LinkError | null>(null);
   const [busy, setBusy] = useState(false);
   // Clicks land before React redraws the disabled buttons: one request at a time.
@@ -37,12 +38,14 @@ export function ThreadLink({ message, bridge, loupistId, loupistName, composerCh
   const statusRef = useRef<HTMLParagraphElement>(null);
   // The buttons that held focus go away with the outcome: focus moves to what happened.
   useEffect(() => { if (outcome || start) statusRef.current?.focus({ preventScroll: true }); }, [outcome, start]);
-  // A receipt confirms the start before Bot's delivery arrives. The persisted
-  // delivery supplies the current state once this request appears in the thread.
-  const awaitingDelivery = start && research?.handoffId === start.previousId && research?.handoffId !== start.id;
-  const status = awaitingDelivery ? "running" : research?.status;
-  const notice = outcome ?? (status === "running" || status === "created" ? "opened" : status);
+  // A command receipt can arrive before the workspace reflects the new child.
+  // Its own lifecycle in the workspace supersedes this pending state.
+  const awaitingStatus = start && (!research || (research.handoffId !== start.id && research.handoffId === start.previousId));
+  const statusUnknown = awaitingStatus && start.refreshFailed;
+  const status = awaitingStatus ? (statusUnknown ? undefined : "running") : research?.status;
+  const notice = outcome ?? (statusUnknown ? "statusUnavailable" : status === "running" ? "opened" : status === "created" ? "queued" : status);
   const canAct = !outcome && status !== "running" && status !== "created";
+  useEffect(() => { if (start && !awaitingStatus) setStart(null); }, [start, awaitingStatus]);
   const at = Date.parse(message.created_at);
   const through = link.path.slice(0, -1).map((hop) => hop.name).join(", ");
   const names = { seed: link.seedName, far: link.farName, through };
@@ -67,6 +70,11 @@ export function ThreadLink({ message, bridge, loupistId, loupistName, composerCh
   const lookInto = () => act(async () => {
     const receipt = await bridge!.researchHandoffStart({ loupistId, connectionId: link.connectionId, ...composerChoices?.() });
     setStart({ id: receipt.handoffId, previousId: research?.handoffId });
+    try {
+      if (await onResearchStarted?.(receipt.chatId) === false) setStart(null);
+    } catch {
+      setStart(current => current?.id === receipt.handoffId ? { ...current, refreshFailed: true } : current);
+    }
   }, "startError");
   const notUseful = () => act(async () => {
     await bridge!.knowledgeConnectionDismiss({ loupistId, connectionId: link.connectionId });
@@ -93,18 +101,28 @@ export function ThreadLink({ message, bridge, loupistId, loupistName, composerCh
   </article>;
 }
 
-/** The Bot reply opens its research session both while the host runs it and after it finishes. */
-export function ResearchSessionLink({ session }: { session: ChatThread }) {
+export type ResearchSessionLinkProps = {
+  chatId: string;
+  title?: string;
+  status?: HomeHandoff["status"];
+};
+
+/** A committed child can be opened before its workspace summary arrives. */
+export function ResearchSessionLink({ chatId, title, status }: ResearchSessionLinkProps) {
   const { t } = useTranslation("chat");
-  const go = useGo();
-  if (!go) return null;
-  return <div className="message-schedules">
-    <button type="button" className="message-schedule-open" onClick={() => go({ kind: "chat", threadId: session.id })}>
+  const open = useOpenProps({ kind: "chat", threadId: chatId });
+  const name = title ?? t("link.researchSession");
+  const caption = status === "running" ? t("link.opened") : status === "created" ? t("link.queued")
+    : status === "done" ? t("thread.handoffDoneBadge") : status === "failed" ? t("thread.handoffFailed")
+    : status === "stopped" ? t("thread.handoffStopped") : undefined;
+  return <div className="message-schedules" data-status={status}>
+    <button type="button" className="message-schedule-open" disabled={!open.available} {...open.props}>
       <span className="message-schedule-summary">
-        <span className="message-schedule-heading"><strong title={session.title}>{session.title}</strong></span>
-        {session.handoff_run?.run_id && <span className="message-schedule-cadence">{t("link.opened")}</span>}
+        <span className="message-schedule-heading"><strong title={name}>{name}</strong></span>
+        {caption && <span className="message-schedule-cadence">{caption}</span>}
       </span>
       <ChevronRightIcon aria-hidden="true" />
     </button>
+    {open.failed && <p className="inline-error" role="alert">{t("link.sessionUnavailable")}</p>}
   </div>;
 }

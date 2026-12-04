@@ -64,6 +64,7 @@ export function CitationChip({ evidence, label, title, source, to, children }: {
   const [byKeyboard, setByKeyboard] = useState(false);
   // Opened by a long press: it stays open until dismissed, like a clicked popover.
   const [pinned, setPinned] = useState(false);
+  const anchor = useRef<HTMLButtonElement>(null);
   const timer = useRef<number | null>(null);
   const holdTimer = useRef<number | null>(null);
   // The press that opened the card ends in a click, which must not also open Evidence.
@@ -97,9 +98,10 @@ export function CitationChip({ evidence, label, title, source, to, children }: {
 
   if (!link.available) return <UnavailableCitation>{children}</UnavailableCitation>;
 
+  const transcript = anchor.current?.closest(".message-scroll");
   return <Popover.Root open={open} onOpenChange={(next) => { if (next) setOpen(true); else close(); }}>
     <Popover.Anchor asChild>
-      <button type="button" className="loupist-citation" data-evidence-id={evidence.id} aria-label={label} aria-current={current ? "true" : undefined} aria-describedby={open ? cardId : undefined}
+      <button ref={anchor} type="button" className="loupist-citation" data-evidence-id={evidence.id} aria-label={label} aria-current={current ? "true" : undefined} aria-describedby={open ? cardId : undefined}
         aria-expanded={pinned ? true : undefined} aria-controls={pinned ? cardId : undefined}
         onPointerEnter={() => { if (narrowWindow()) return; setByKeyboard(false); schedule(true, OPEN_DELAY_MS); }}
         onPointerLeave={() => { cancelHold(); if (!pinned) schedule(false, CLOSE_DELAY_MS); }}
@@ -142,7 +144,8 @@ export function CitationChip({ evidence, label, title, source, to, children }: {
       <Popover.Content id={cardId} role={byKeyboard || pinned ? "dialog" : "tooltip"} aria-label={byKeyboard || pinned ? title : undefined} className="citation-preview"
         data-pinned={pinned || undefined} side="top" align="start" sideOffset={6}
         // The app header and the chat sub-header sit above the thread; flip below the chip rather than cover them.
-        collisionPadding={{ top: 112, right: 8, bottom: 8, left: 8 }} onOpenAutoFocus={(event) => event.preventDefault()} onCloseAutoFocus={(event) => event.preventDefault()}
+        collisionBoundary={transcript}
+        collisionPadding={{ top: transcript ? 8 : 112, right: 8, bottom: 8, left: 8 }} onOpenAutoFocus={(event) => event.preventDefault()} onCloseAutoFocus={(event) => event.preventDefault()}
         onPointerEnter={() => { if (!pinned) schedule(true, 0); }} onPointerLeave={() => { if (!pinned) schedule(false, CLOSE_DELAY_MS); }}>
         <strong>{title}</strong>
         {meta ? <small className="source-site">{meta}</small> : null}

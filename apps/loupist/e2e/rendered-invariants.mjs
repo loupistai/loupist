@@ -121,6 +121,14 @@ export function inspectRendered(request) {
       if (request.label && !label?.includes(request.includes)) fail("Missing title in accessible label", label);
       return { content, label };
     }
+    case "user-select": {
+      if (!root.closest("[data-testid=app-shell]")) fail("Selection target is outside the styled app shell", tag(root));
+      const { userSelect, webkitUserSelect } = getComputedStyle(root);
+      if (userSelect !== request.expected || webkitUserSelect !== request.expected) {
+        fail("Unexpected text selection style", { userSelect, webkitUserSelect });
+      }
+      return { userSelect, webkitUserSelect };
+    }
     default:
       fail("Unknown rendered probe", request.kind);
   }

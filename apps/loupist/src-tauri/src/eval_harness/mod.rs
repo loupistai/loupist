@@ -281,8 +281,6 @@ struct Turn {
     /// Host point-in-time cutoff (YYYY-MM-DD) for this turn's tool reads.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub as_of: Option<String>,
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub briefing: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub replay_price: Option<String>,
     /// Save and admit one due occurrence through the production scheduler.
@@ -490,27 +488,11 @@ fn new_chat(state: &AppState, loupist_id: &str, title: &str) -> Result<ChatSessi
         created_at_ms: now,
         updated_at_ms: now,
         bot_memory: Default::default(),
+        control_receipts: Default::default(),
     };
     state.store.create_chat(&chat)?;
     Ok(chat)
 }
-/// The turn's message: a host-built procedure or briefing first, then the user text.
-fn turn_prompt(state: &AppState, chat: &ChatSession, turn: &Turn) -> Result<String> {
-    let mut parts = Vec::new();
-    if turn.briefing {
-        let (prompt, _) = crate::briefings::build_prompt(
-            state,
-            &chat.loupist_id,
-            chrono::Utc::now().timestamp_millis(),
-            crate::scheduled_tasks::types::BriefingEdition::Morning,
-        )
-        .map_err(|error| error.message)?;
-        parts.push(prompt);
-    }
-    parts.push(turn.user.clone());
-    Ok(composer::message(&turn.skills, &parts.join("\n\n")))
-}
-
 #[cfg(test)]
 fn seed(state: &AppState, loupist_id: &str, seed: &Seed) -> Result<seeds::Retained> {
     seed_at(state, loupist_id, seed, &BTreeMap::new())
@@ -608,6 +590,8 @@ fn seed_at(
                 None,
                 None,
                 crate::knowledge::principles::PrincipleInput {
+                    kind: None,
+                    title: None,
                     statement: statement.clone(),
                     why: None,
                     example: None,
@@ -857,8 +841,9 @@ fn settle_waiting_cards(
     event: &crate::commands::ChatStreamEvent,
     approvals: Approvals,
 ) {
-    use crate::chat::approvals::{decide, ApprovalDecision, ApprovalState};
+    use crate::chat::approvals::{ApprovalDecision, ApprovalState};
     use crate::chat::questions::{self, QuestionAnswer, QuestionState};
+    use crate::chat::waiting;
     use crate::commands::ChatStreamEvent;
     let (cards, questions) = match event {
         ChatStreamEvent::Progress { progress, .. } => {
@@ -875,7 +860,7 @@ fn settle_waiting_cards(
     };
     for approval in cards.into_iter().flatten() {
         if approval.state == ApprovalState::Waiting {
-            let _ = decide(loupist_id, &approval.request_id, decision);
+            drop(waiting::submit(loupist_id, &approval.request_id, decision));
         }
     }
     for question in questions.into_iter().flatten() {
@@ -1020,7 +1005,7 @@ async fn run_turn_until(
     let mut request = composer::request(
         json!({
             "run_id": run_id, "loupist_id": chat.loupist_id, "thread_id": chat.id,
-            "prompt": turn_prompt(state, chat, turn)?,
+            "prompt": composer::message(&turn.skills, &turn.user),
             "use_memory": policy.use_memory, "update_memory": policy.update_memory,
             "as_of": turn.as_of, "model_profile_id": model, "thinking_level": thinking,
             "run_options": run_options, "mentioned_connection_ids": [], "attachments": [], "pins": [],
@@ -1067,7 +1052,7 @@ async fn run_turn_until(
     // A task this turn saved is dated at the turn's clock.
     for task in state.store.scheduled_tasks_list(&chat.loupist_id)? {
         if task.created_at_ms >= turn_started_ms {
-            scheduled::date_at_clock(state, task)?;
+            scheduled::date_at_clock(state, &task)?;
         }
     }
     let (confirmed, refused) = match (approvals, message) {

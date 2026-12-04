@@ -6,5 +6,7 @@ import type { ApprovalDecision } from "../chat/approvals";
 export type ApprovalDecideRequest = {
   loupist_id: string,
   request_id: string,
+  snapshot_epoch?: string,
+  snapshot_revision?: number,
   decision: ApprovalDecision,
 };

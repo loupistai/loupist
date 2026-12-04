@@ -24,14 +24,17 @@ replaces the draft without using another of the four artifact slots. Call `artif
 discover an unknown target id.
 [Connections](../capabilities/connections.md) owns IDs and credential behavior.
 
-`research_open` (always permitted, no component, Bot only, one per reply) hands a
+`research_open` (always permitted, no component, Bot only) hands a
 question that needs depth or several steps to a separate Chat: `title`, `question`,
-`brief`, `pins` of `{lens}` or `{world}` ids and a `requestKey`. It stages; the reply's
-commit inserts one `chat_handoffs` row and the separate Chat in the same transaction, a
-repeated key creates nothing, and a reply that does not finish hands nothing off. After
-the commit the host runs that Chat once through ordinary Chat admission with the
-unattended allowlist, the Bot turn's model and Memory flags, and the Loupist's
-Chat default thinking level (not the Bot's effort). Bot posts a `handoff` card when that Chat's run ends, and nothing while it works ([Bot](../ui/home-thread.md#home-thread)). A separate Chat or an
+`brief`, `pins` of `{lens}` or `{world}` ids and a `requestKey`. A reply can stage
+multiple distinct requests in parallel or in sequence. Retrying the same key with
+the same arguments keeps one reservation. Reusing a key with different arguments
+fails with `research_request_conflict`. One Bot reply can reserve up to 4 distinct
+requests. Another distinct request returns `research_handoff_limit`. A successful reply commits the acknowledged
+requests and opens their Chats in one transaction. After the commit the host runs
+each Chat once through ordinary Chat admission with the unattended allowlist and
+the Bot turn's actual model, thinking level, run options and Memory flags. Bot posts
+a `handoff` card when each Chat's run ends ([Bot](../ui/home-thread.md#home-thread)). A separate Chat or an
 unattended run does not list the tool and the broker refuses it by surface.
 
 Bot can use `chat_history` with the `card_id` from a visible hand-off history
@@ -47,20 +50,14 @@ card ID and `offset=next_offset` (UTF-8 bytes).
 Missing, hidden, unfinished, failed and out-of-scope cards all return the same
 unavailable error.
 
-The general `schedules` tools are independent of Memory. `bot_offer` and `ask_later` are unattended-allowed and create no task by themselves. `schedule_briefing`
-reads and saves Memory settings, and requires Memory access and Save learning; a Private chat or either missing grant
-refuses them before any read or write, even though their catalog permission is
-`always`. Generic `schedule_set_status` and `schedule_run_now` also require both
-grants when their saved target is a Briefing task, before any status mutation or
-run admission; custom tasks remain independent of Memory. Generic update and
-delete already refuse host-authored Briefing tasks. Other schedule tools keep
-their existing permission classes. Their run
-receipts expose control metadata (IDs, status, times and a fixed failure notice);
-briefing context and answer summaries stay in the run's Chat, because they can
-contain Memory and third-party text. Read current IDs/revisions
-before editing and keep a stable creation key within the turn. List receipts
-include task `kind` (`briefing`, `custom`); use `schedule_briefing`
-to change one host briefing edition (`morning` or `evening`). A request for existing work updates that task
+The general `schedules` tools work with Memory off. Use `schedule_create`
+with a self-contained prompt and `report: every_run` for a recurring summary.
+`bot_offer` and `ask_later` are available to unattended runs and create no task
+by themselves. Learning proposals and activation still require Memory access
+and Save learning. Run receipts expose IDs, status, times and a fixed failure
+notice. Read the full result in its run session. Use `schedule_list` to read
+current IDs and revisions, including legacy briefing rows, and keep the same
+creation key on retry. A request for existing work updates that task
 or leaves it unchanged. A new custom task created in Bot with a live title (NFKC, case-folded,
 whitespace collapsed) is refused, while same-key retries and distinct titles
 at the same time remain valid. Agent modes are
@@ -260,14 +257,16 @@ settle a real fork without ending the reply. It takes `question` (1-300 characte
 160`}`) and `recommended?` (an index into `options`); Rust refuses by field
 (`options[1].label`, `recommended`). The card always adds a free-text answer of up to
 500 characters. The call waits for the answer, five minutes (`APPROVAL_WAIT`) or the run
-stopping. The result is `{answered: true, choice: "<label>"}` or
+stopping. Each call has its own request ID. The user can answer its original
+options or enter text from the chat card or the global **Needs you** worklist,
+including while the chat message is still arriving. The result is `{answered: true, choice: "<label>"}` or
 `{answered: true, text}`; with no answer it is `{answered: false, assumed: "<recommended
 label>" | null, next}`, not an error, and `next` tells the model to continue with the
 research or presentation default and say which one it used. The `assumed` label
 is only the recommendation. Before publishing the card, Rust raises a reply-local
 pending-question counter; while any question is waiting, and after any question
 ends unanswered, it refuses schedule deletion, stopping, editing and pausing;
-briefing disables; Lens section retirement; unfollowing an asset or
+Lens section retirement; unfollowing an asset or
 replacing the research focus; and Bot memory update, resolve and forget. The
 returned `next` and tool description name this same list. Ordinary reads,
 research, calculations, other saves and work products (artifact revision,

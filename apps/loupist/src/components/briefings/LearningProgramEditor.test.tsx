@@ -180,6 +180,17 @@ it("adds and removes subjects, followed assets by their names", async () => {
   expect(calls.learningProgramUpdate).toHaveBeenCalledWith(expect.objectContaining({ patch: { subjects: [{ asset: "ast-harborline" }, { asset: "ast-nordlys" }] } }));
 });
 
+it("removes the exact intended subject even when earlier subjects share the same display label (P1-3)", async () => {
+  const { calls, user } = setup(program({
+    subjects: [{ lens: "lens-1" }, { lens: "lens-2" }, { name: "HBM4" }],
+  }));
+  await user.click(screen.getByRole("button", { name: "Remove HBM4" }));
+  await user.click(save());
+  expect(calls.learningProgramUpdate).toHaveBeenCalledWith(expect.objectContaining({
+    patch: { subjects: [{ lens: "lens-1" }, { lens: "lens-2" }] },
+  }));
+});
+
 it("reads in Korean with the same fields", async () => {
   await i18n.changeLanguage("ko");
   try {

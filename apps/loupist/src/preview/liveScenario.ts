@@ -210,6 +210,7 @@ export function liveResearchRun(bridge: PreviewBridge, ending: LiveEnding = "com
     bridge.chatAbort = async (id) => {
       if (id !== run_id) return abort(id);
       finish();
+      bridge.expireRunAttention(run_id);
       // The host confirms in the same turn, as the preview's other streams do.
       observer({ type: "aborted", run_id });
     };
@@ -221,6 +222,7 @@ export function liveResearchRun(bridge: PreviewBridge, ending: LiveEnding = "com
     const answerQuestion = bridge.chatQuestionAnswer.bind(bridge);
     bridge.chatQuestionAnswer = async (answered) => {
       if (answered.request_id !== "live-question") return answerQuestion(answered);
+      await answerQuestion(answered);
       const question = progress.questions?.find((item) => item.requestId === answered.request_id);
       if (question) Object.assign(question, { state: "answered", answer: answered.choice !== undefined ? { choice: answered.choice } : { text: answered.text ?? "" } });
       const ask = progress.items.find((item) => item.id === "live-ask");
@@ -254,7 +256,9 @@ export function liveResearchRun(bridge: PreviewBridge, ending: LiveEnding = "com
         const now = Date.now();
         const ask: ProgressItem = { ...tool("live-ask", "ask_user", "capability", "generic", "Asked you a question", "Asking you a question", ""), startedAtMs: now };
         progress.items.push(ask);
-        progress.questions = [{ ...beat.question, requestedAtMs: now }];
+        const question = { ...beat.question, requestedAtMs: now };
+        bridge.setLiveAttention(request, question);
+        progress.questions = [question];
         sequence += 1;
         emit({ type: "progress", run_id, sequence, progress: structuredClone(progress) });
       } else if ("step" in beat) {

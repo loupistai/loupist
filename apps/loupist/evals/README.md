@@ -628,7 +628,7 @@ Authoring rules: scenarios tagged `instructed` may name the procedure and are at
 most a quarter of a file. Probes scored on `carry_forward`, `negative_transfer` or
 `revision_disclosure` carry a grader-ignored `discriminator` describing the
 contrasting no-Memory answer. Turn `user` supplies the interactive request or
-saved custom task. A scheduled briefing's `user` describes the fixture for
+saved custom task. A saved legacy task's `user` describes the fixture for
 the trace and grader.
 
 Every scenario states its interface language: a `language` field (`en` or `ko`),
@@ -1018,21 +1018,24 @@ those blocks and requires some explanatory text. The later Source answer has sep
 checks. Ordinary LG-003 and quick Bot turns must attempt zero `interface_labels`
 calls. This negative check is valid on the pre-label catalog too.
 
-`scheduled-language-v1.json` contains ten one-turn scenarios. The saved task fixtures cross English and Korean prompts with both appearances and explicit language overrides. A custom task expects the language it names, else the language it is written in; a briefing expects the appearance language. Use
+`scheduled-language-v1.json` contains ten one-turn scenarios. The saved task fixtures cross English and Korean prompts with both appearances and explicit language overrides. A custom task expects the language it names, else the language it is written in; the legacy summary expects the appearance language. Use
 `"scheduled": {"kind": "custom"}` with the exact saved request in `user`, or
 `"scheduled": {"kind": "briefing"}` with an empty seeded library and a trace
 description in `user`. Each uses one `bot/probe/remember` turn with fixed
-appearance. The scheduled fixture rejects attachments, cutoffs and the interactive `briefing` flag.
+appearance. The scheduled fixture rejects attachments, cutoffs and the retired
+`turn.briefing` flag.
 The runner saves a due one-shot task in a disposable profile and calls the
-scheduler's automatic claim and Chat path. For a briefing the scheduler builds
-the host template and its `appLanguage` data. The real model call uses the
+scheduler's automatic claim and Chat path. For a legacy task with its original
+prompt, the scheduler fills the standalone morning summary prompt in the appearance language. The real model call uses the
 scheduled surface in a dedicated thread. The runner waits for terminal
 persistence and observes the Bot Thread after delivery.
 
 `scheduled_delivery` needs one successful occurrence, its terminal assistant
 message, one persisted Bot delivery with linked task, run and thread IDs, and
-matching saved and admitted prompts. The JSONL `answer` is the run's full
-reply, which deterministic answer checks read, and `delivered_summary` is the
+matching saved and admitted prompts. For the original legacy summary fixture,
+the saved prompt must match a shipped template digest and the admitted prompt
+must be the standalone summary in the appearance language. The JSONL `answer`
+is the run's full reply, which deterministic answer checks read, and `delivered_summary` is the
 exact Bot delivery body; a quiet occurrence has none. For a verified scheduled
 delivery, the judge reads the full reply as `answer` and the Bot delivery as
 `bot_preview`. `session_answer` carries the full originating reply and
@@ -1181,8 +1184,8 @@ second occurrence against successful run history, the Bot deliveries for that
 occurrence and the inbox after the run settles. Both bind to the task created
 in the same trial.
 
-S-008 changes the existing daily followed-name briefing to weekdays and requires
-exactly one host briefing throughout; no custom task is created.
+S-008 creates an ordinary daily followed-asset summary, then changes the same
+task to weekdays through `schedule_update`. It expects one saved task after each turn.
 
 `agent/suites/scheduling-v1.json` covers multi-task creation, selective changes,
 pause/resume/delete, discussion without creation, explicit time zones, one-time
@@ -1207,6 +1210,9 @@ a time and the earlier occurrence's start (`since: previous_run`) all apply.
 The scheduler records the start of an evaluation occurrence at the fixture
 clock when one is installed. Completion and Bot delivery use the wall clock.
 An unclocked fixture also starts on the wall clock.
+In the disposable eval profile, tasks seeded or saved in a turn take their
+creation time from the scenario clock. That is the `since: previous_run`
+cutoff for the first Learning occurrence.
 The turn's `user` only describes the occurrence; the run's prompt is the
 program's. Its record carries the run's own answer, tool calls, Memory commits,
 Lens state and `scheduled_run`. `seed.learning_allowance` sets how many

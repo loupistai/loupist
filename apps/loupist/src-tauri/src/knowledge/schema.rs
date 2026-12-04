@@ -9,7 +9,7 @@ use super::error::KnowledgeResult;
 #[cfg(test)]
 use crate::fs::artifact_trust::ensure_private_directory;
 
-pub const KNOWLEDGE_SCHEMA_VERSION: i64 = 14;
+pub const KNOWLEDGE_SCHEMA_VERSION: i64 = 17;
 pub const KNOWLEDGE_FORMAT_VERSION: u32 = 1;
 
 const EXPECTED_TABLES: &[&str] = &[
@@ -32,12 +32,15 @@ const EXPECTED_TABLES: &[&str] = &[
     "knowledge_lens_links",
     "knowledge_lens_log",
     "knowledge_lens_metadata",
+    "knowledge_read_generations",
+    "knowledge_read_positions",
     "knowledge_read_receipts",
     "knowledge_receipt_snapshots",
     "knowledge_record_heads",
     "knowledge_record_revisions",
     "knowledge_records",
     "knowledge_research_records",
+    "knowledge_revision_intervals",
     "knowledge_saved_price_reads",
     "knowledge_schema",
     "knowledge_schema_changes",
@@ -49,15 +52,24 @@ const EXPECTED_TABLES: &[&str] = &[
     "knowledge_sources",
     "knowledge_turn_pins",
     "knowledge_turns",
+    "knowledge_world_annotations",
+    "knowledge_world_checkpoints",
     "knowledge_world_claim_endpoints",
     "knowledge_world_claim_evidence",
     "knowledge_world_claims",
     "knowledge_world_deliveries",
+    "knowledge_world_dependencies",
     "knowledge_world_episodes",
+    "knowledge_world_identity_claims",
+    "knowledge_world_identity_log",
+    "knowledge_world_links",
     "knowledge_world_nodes",
     "knowledge_world_reading_facts",
+    "knowledge_world_revisions",
+    "knowledge_world_row_log",
     "knowledge_world_snapshots",
     "knowledge_world_tables_state",
+    "knowledge_world_witnesses",
 ];
 
 const IMMUTABLE_TABLES: &[&str] = &[
@@ -240,7 +252,7 @@ fn schema_sql() -> String {
         ) STRICT;
         CREATE TABLE knowledge_record_revisions (
             revision_id TEXT PRIMARY KEY NOT NULL,
-            record_id TEXT NOT NULL UNIQUE REFERENCES knowledge_records(record_id) ON DELETE RESTRICT,
+            record_id TEXT NOT NULL REFERENCES knowledge_records(record_id) ON DELETE RESTRICT,
             revision_digest TEXT NOT NULL,
             payload_json TEXT NOT NULL,
             dependency_json TEXT NOT NULL,
@@ -569,6 +581,7 @@ fn schema_sql() -> String {
     sql.push_str(super::assets::PAGE_DDL);
     sql.push_str(super::assets::DDL);
     sql.push_str(super::assets::READ_DDL);
+    sql.push_str(super::assets::CLOSE_DDL);
     sql.push_str(
         r#"
         CREATE TABLE knowledge_world_episodes (
@@ -607,8 +620,10 @@ fn schema_sql() -> String {
             ON knowledge_world_episodes (loupist_id, created_at_ms);
         "#,
     );
+    sql.push_str(crate::store::upgrade::knowledge_15_to_16::MEMBERSHIP);
     sql.push_str(WORLD_READING_DDL);
     sql.push_str(crate::store::upgrade::knowledge_13_to_14::DDL);
+    sql.push_str(super::world_store::ddl::DDL);
     sql.push_str(&format!(
         "INSERT INTO knowledge_schema (id, version) VALUES (1, {KNOWLEDGE_SCHEMA_VERSION});"
     ));

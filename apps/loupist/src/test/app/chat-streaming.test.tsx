@@ -294,11 +294,12 @@ describe("Loupist · Chat streaming and concurrency", () => {
     });
     await openApp(bridge);
     await send(user, "Race the native terminal boundary");
-    await screen.findByText("Provisional response that must be replaced.");
+    const provisional = "Provisional response that must be replaced.";
+    await waitFor(() => expect(document.querySelector(".message.assistant.streaming .message-content")).toHaveTextContent(provisional));
     await user.click(screen.getByRole("button", { name: "Stop response" }));
     await waitFor(() => expect(chatAbort).toHaveBeenCalledTimes(1));
     expect(await screen.findByText(content)).toBeVisible();
-    expect(screen.queryByText("Provisional response that must be replaced.")).not.toBeInTheDocument();
+    expect(screen.getByRole("log", { name: "Conversation" })).not.toHaveTextContent(provisional);
   });
 
   it("keeps a background artifact out of another Loupist's workspace", async () => {

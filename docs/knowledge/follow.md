@@ -21,12 +21,14 @@ reads it.
 Typing in Following filters the local list. A submitted lookup sends its
 query to OpenFIGI under the Asset lookup connection. Picking a candidate
 follows the listing with its reference fields. The host reuses a matching
-FIGI first, then adds the reference to a same-name asset that has none, or
-creates an asset. Following by name alone reuses an exact name match
+FIGI first. A matching ticker and venue can upgrade an earlier reference without a
+FIGI. The selected candidate supplies the catalog name, preserving the asset ID and
+follow time. Two different FIGIs keep separate listings. A same-name asset without
+a reference can gain one. An unmatched listing creates an asset. Following by name alone reuses an exact name match
 regardless of its reference, or creates a name-only asset. Exact name
 matching trims whitespace and ignores case. When several assets share a
 name, a name-only follow prefers one this Loupist already follows, then the
-lowest ID. The agent follows by name through `loupist_setup`. An asset can
+lowest ID. Through `loupist_setup`, a FIGI from a delivered lookup supplies its registered name and fields. An unresolved name stays as entered. An asset can
 stay followed without a matching listing or saved price.
 
 Unfollowing removes this Loupist's follow and leaves the ID, name and its
@@ -41,14 +43,10 @@ Source synthesis runs when the Loupist opens and after a short burst of
 follows. Unfollowing leaves earlier Sources. Re-following an asset that
 appears in an earlier Source adds no duplicate Source.
 
-Following's Ahead view (`FollowingAhead`) lists, for the next 60 days and overdue
-first, each active results follow-up's run and each open dated Journal check, then
-the newest briefing's Looking ahead rows, each marked "From the briefing of {date}". A
-check both list once; an undated check from the briefing goes under No date; a check
-resolved, archived or deleted since the briefing stays out. Without a briefing the
-view is as before. A follow-up that stores its results' day (`event`) also shows
-"Results {date}" on that day, or "Results expected around {date}" when the day is only
-estimated, beside its run row.
+Following's Ahead view (`FollowingAhead`) lists each active results follow-up’s run
+and each open dated Journal check within 60 days, with overdue checks first. A
+follow-up that stores its results day (`event`) also shows "Results {date}" on
+that day, or "Results expected around {date}" for an estimate.
 
 ## Following search
 
@@ -61,6 +59,11 @@ visible Stop following (`asset_unfollow` by `assetId` at once, no confirmation; 
 the row with a retry). The name opens the asset page by `assetId`. Rows sort by name. The row shows the latest stored price when available. The list reads
 these prices together from `watchlist_quotes` and uses the asset page’s price formatter. The field takes focus only when nothing is followed or when Bot's "Add assets to
 follow" opened the page.
+
+When a verified listing replaces an earlier display name, the reference retains that
+name as a local search alias. Following again by an exact retained alias or ticker
+reuses a unique listing, preserving its ID and follow time. A shared alias or ticker
+across multiple followed listings leaves the listing choice to the user.
 
 Typing replaces the list with options and sends nothing: followed matches (a case-insensitive
 substring of name or ticker) show at once, then "Search listings for '{text}'" and, last,

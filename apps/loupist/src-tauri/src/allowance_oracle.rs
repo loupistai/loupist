@@ -37,21 +37,18 @@ use super::*;
 use crate::domain::ChatFailureKind;
 use crate::knowledge::graph_inference::{InferenceDisposition, InferenceReply};
 use crate::knowledge::{Authorship, RetainNewSource};
-use crate::runs::log::UsageSurface;
+use crate::runs::log::{RunLog, UsageSurface};
 use crate::scheduled_tasks::allowance::{
     admit_run, admit_world_attempt, local_date_in_zone, Admission, AllowanceState, HoldReason,
     Limits, WorldOrigin,
 };
-use crate::store::model_usage::{fixture_row, ModelUsageFailure, ModelUsageKind, ModelUsageStatus};
+use crate::store::model_usage::fixture_row;
 
 const LOUPIST: &str = "loupist-oracle";
 const PROVIDER: &str = "openai";
 
 fn seed_count() -> u64 {
-    std::env::var("LOUPIST_ORACLE_SEEDS")
-        .ok()
-        .and_then(|value| value.parse().ok())
-        .unwrap_or(200)
+    crate::commands::knowledge::as_of_oracle::oracle_seed_count(32)
 }
 
 /// splitmix64: small, seeded and in-tree.
@@ -254,6 +251,7 @@ struct RefJob {
     origin: JobOrigin,
     user: bool,
     remaining: u32,
+    daily_calls_left: Option<u32>,
     state: JobState,
     created: usize,
 }
@@ -336,14 +334,14 @@ impl Reference {
             .jobs
             .iter()
             .filter(|job| job.state == JobState::Running && job.class() == Class::BackgroundWorld)
-            .map(|job| u64::from(job.remaining))
+            .map(|job| u64::from(job.daily_calls_left.unwrap_or(job.remaining)))
             .sum::<u64>()
             + self.reviews.len() as u64;
         let chat_reserved: u64 = self
             .jobs
             .iter()
             .filter(|job| job.state == JobState::Running && job.class() == Class::ChatWorld)
-            .map(|job| u64::from(job.remaining))
+            .map(|job| u64::from(job.daily_calls_left.unwrap_or(job.remaining)))
             .sum();
         let (background, world_chat) = self.limits;
         let rest = |limit: u32, used: u64, reserved: u64| {
@@ -387,7 +385,7 @@ impl Reference {
                 left.world
             }
         };
-        (remaining < job.remaining).then_some(HoldReason::Allowance)
+        (remaining < job.remaining.min(6)).then_some(HoldReason::Allowance)
     }
 
     fn next_claim(&self, now: i64) -> Option<String> {
@@ -544,30 +542,6 @@ impl Sim {
         }
     }
 
-    fn usage_row(
-        &self,
-        kind: ModelUsageKind,
-        surface: UsageSurface,
-        origin: Option<WorldOrigin>,
-        run_id: &str,
-        requests: u64,
-        failure: Option<Failure>,
-    ) -> crate::store::model_usage::ModelUsageRow {
-        let mut row = fixture_row(self.now);
-        row.loupist_id = Some(LOUPIST.into());
-        row.data.kind = kind;
-        row.data.surface = surface;
-        row.data.world_origin = origin;
-        row.data.provider = PROVIDER.into();
-        row.data.model = "model".into();
-        row.data.run_id = run_id.into();
-        row.data.status = ModelUsageStatus::Ok;
-        row.data.measures.requests = Some(requests);
-        row.data.failure_kind =
-            failure.map(|failure| ModelUsageFailure::Chat(chat_failure(failure)));
-        row
-    }
-
     fn job(&self, id: &str) -> GraphJobView {
         self.store.graph_job(LOUPIST, id).unwrap()
     }
@@ -710,6 +684,7 @@ impl Sim {
             origin: expected,
             user: false,
             remaining: job.document.extraction.max_llm_calls,
+            daily_calls_left: None,
             state: JobState::Queued,
             created,
         });
@@ -874,7 +849,7 @@ impl Sim {
                 let mut ready = Vec::new();
                 for job in queued_runnable(write.tx)? {
                     let calls = dispatch_calls(write.tx, &job)?;
-                    if !allowance_refuses(&state, &job, calls, Some(PROVIDER)) {
+                    if world_attempt_hold(&state, &job, calls, &self.settings).is_none() {
                         ready.push(job);
                     }
                 }
@@ -905,24 +880,26 @@ impl Sim {
         let GraphJobClaim::Acquired(job) = claimed else {
             return Err(format!("claim: {id} was picked but not acquired"));
         };
-        let started = self.now;
-        let origin = super::allowance_origin(&job.document);
+        let mut log = RunLog::new("world", LOUPIST, &id, self.now);
+        log.world_origin = Some(super::allowance_origin(&job.document));
         self.attempts.insert(
             id.clone(),
             std::sync::Arc::new(crate::knowledge::graph_service::WorldAccount::new(
                 self.store.connection.clone(),
-                format!("world:{id}:{started}"),
-                LOUPIST.into(),
-                started,
-                origin,
-                PROVIDER.into(),
-                "model".into(),
-                String::new(),
+                log,
             )),
         );
         self.streak = note_claim_streak(self.streak, &job.document);
         let reference = &mut self.reference;
         let index = reference.jobs.iter().position(|job| job.id == id).unwrap();
+        let left = reference.left(&crate::local_time::date_at_ms, now);
+        let episode = &mut reference.jobs[index];
+        episode.daily_calls_left = (!episode.user).then(|| {
+            episode.remaining.min(match episode.class() {
+                Class::ChatWorld => left.chat,
+                _ => left.world,
+            })
+        });
         reference.jobs[index].state = JobState::Running;
         reference.streak = if reference.jobs[index].claim_rank() == 2 {
             0
@@ -932,55 +909,51 @@ impl Sim {
         Ok(())
     }
 
-    /// One paid World call, as `drive_job_with_account` makes it: the
-    /// worker's account counts it, the outbox reserves it, and the worker's
-    /// inference sends it only when the account admits it; a call not sent is
-    /// refunded on both.
+    /// One paid World call transfers a reservation to the ledger before
+    /// dispatch. A ledger write failure returns the reservation.
     fn world_call(&mut self) -> Result<(), String> {
         let Some(index) = self.running_job() else {
             return Ok(());
         };
-        if self.reference.jobs[index].remaining == 0 {
+        if self.reference.jobs[index].remaining == 0
+            || self.reference.jobs[index].daily_calls_left == Some(0)
+        {
             return Ok(());
         }
         let id = self.reference.jobs[index].id.clone();
         let class = self.reference.jobs[index].class();
         let account = self.attempts.get(&id).cloned().unwrap();
-        let armed = self.arm_ledger();
-        let counted = account.account(1, self.now).is_ok();
-        self.disarm_ledger(armed);
+        let model = (PROVIDER.to_string(), "model".to_string());
         let attempt = self.job(&id).document.attempt_id.unwrap();
-        let reserved = self
-            .store
-            .transact(|write| reserve_model_call(write.tx, &id, &attempt))
-            .is_ok();
-        let dispatched = reserved && account.admit_call();
-        if reserved && !dispatched {
-            self.store
-                .transact(|write| refund_model_call(write.tx, &id, &attempt))
-                .unwrap();
-        }
-        if !dispatched {
-            let _ = account.account(-1, self.now);
-        }
+        let armed = self.arm_ledger();
+        let call = crate::knowledge::world_extract::ModelCharge::new(&attempt, model, self.now);
+        let dispatched = account_model_call(&self.store, &id, &attempt, &call.id, || {
+            account.account(&call, 1)
+        })
+        .unwrap();
+        self.disarm_ledger(armed);
         if dispatched {
             self.reference.jobs[index].remaining -= 1;
+            if let Some(left) = &mut self.reference.jobs[index].daily_calls_left {
+                *left -= 1;
+            }
             self.reference.spent.push(Spent {
                 at_ms: self.now,
                 class,
                 requests: 1,
             });
-            if !counted {
-                return Err(
-                    "a World call was dispatched although its ledger row was not stored".into(),
-                );
-            }
+            account.observe(
+                &call,
+                &InferenceReply {
+                    disposition: InferenceDisposition::Completed,
+                    body: serde_json::json!({}),
+                },
+            );
         }
         Ok(())
     }
 
-    /// The attempt ends: the job's status, then the worker's final usage row
-    /// (`RunLog::record`) under the attempt's ledger id.
+    /// The attempt ends: the job's status, then its final per-model usage.
     fn end_world(&mut self, failure: Option<Failure>) {
         let Some(index) = self.running_job() else {
             return;
@@ -1009,25 +982,29 @@ impl Sim {
             })
             .unwrap();
         let account = self.attempts.remove(&id).unwrap();
-        // The worker's final row carries what `final_requests` leaves it.
-        let (row_id, sent) = (
-            account.id.clone(),
-            account.final_requests(account.requests(), self.now),
-        );
-        let row = self.usage_row(
-            ModelUsageKind::World,
-            UsageSurface::World,
-            Some(if class == Class::ChatWorld {
-                WorldOrigin::Chat
-            } else {
-                WorldOrigin::Background
-            }),
-            &row_id,
-            sent,
-            failure,
-        );
+        let mut log = RunLog::new("world", LOUPIST, &id, self.now);
+        log.world_origin = Some(if class == Class::ChatWorld {
+            WorldOrigin::Chat
+        } else {
+            WorldOrigin::Background
+        });
+        if let Some(failure @ (Failure::PlanLimit | Failure::OutOfCredit)) = failure {
+            let model = (PROVIDER.to_string(), "model".to_string());
+            let call =
+                crate::knowledge::world_extract::ModelCharge::new("refusal", model, self.now);
+            account.observe(
+                &call,
+                &InferenceReply {
+                    disposition: InferenceDisposition::NotSent,
+                    body: serde_json::json!({"account_hold": match failure {
+                        Failure::PlanLimit => "plan_limit",
+                        _ => "out_of_credit",
+                    }}),
+                },
+            );
+        }
         let armed = self.arm_ledger();
-        let recorded = self.store.connection.put_model_usage(&row_id, &row).is_ok();
+        let recorded = account.record(&mut log);
         self.disarm_ledger(armed);
         let job = &mut self.reference.jobs[index];
         job.state = match next {
@@ -1603,32 +1580,26 @@ fn a_world_attempt_across_midnight_charges_each_call_to_its_own_day() {
             .timestamp_millis();
         let minute = 60_000;
         let mut sim = Sim::open(8, (40, 32), midnight - 10 * minute);
+        let mut log = RunLog::new("world", LOUPIST, "midnight", sim.now);
+        log.world_origin = Some(WorldOrigin::Background);
         let account = crate::knowledge::graph_service::WorldAccount::new(
             sim.store.connection.clone(),
-            "world:midnight:1".into(),
-            LOUPIST.into(),
-            sim.now,
-            WorldOrigin::Background,
-            PROVIDER.into(),
-            "model".into(),
-            String::new(),
+            log.clone(),
         );
-        account.account(1, midnight - 5 * minute).unwrap();
-        account.account(1, midnight + 5 * minute).unwrap();
-        sim.now = midnight + 6 * minute;
-        let sent = account.final_requests(2, sim.now);
-        let row = sim.usage_row(
-            ModelUsageKind::World,
-            UsageSurface::World,
-            Some(WorldOrigin::Background),
-            &account.id,
-            sent,
-            None,
-        );
-        sim.store
-            .connection
-            .put_model_usage(&account.id, &row)
-            .unwrap();
+        let model = (PROVIDER.to_string(), "model".to_string());
+        for at in [midnight - 5 * minute, midnight + 5 * minute] {
+            let call =
+                crate::knowledge::world_extract::ModelCharge::new("midnight", model.clone(), at);
+            account.account(&call, 1).unwrap();
+            account.observe(
+                &call,
+                &InferenceReply {
+                    disposition: InferenceDisposition::Completed,
+                    body: serde_json::json!({}),
+                },
+            );
+        }
+        assert!(account.record(&mut log));
         let day = |at: i64| local_date_in_zone(at, tz);
         for (at, label) in [
             (midnight - minute, "before"),

@@ -44,7 +44,6 @@ impl AppToolExecutor {
             | ToolMethod::ScheduleCreate
             | ToolMethod::TriggerSave
             | ToolMethod::ScheduleHandoff
-            | ToolMethod::ScheduleBriefing
             | ToolMethod::ScheduleUpdate
             | ToolMethod::ScheduleSetStatus
             | ToolMethod::ScheduleDelete

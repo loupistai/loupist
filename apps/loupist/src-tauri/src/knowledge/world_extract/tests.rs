@@ -363,6 +363,38 @@ fn golden_extract_nodes() {
 }
 
 #[test]
+fn an_episode_without_entities_sends_no_relationship_call() {
+    let fixture = case("extract_nodes");
+    let (episode, previous) = episode(&fixture);
+    let (schema, instructions) = schema_and_instructions(&fixture);
+    let mut calls = Vec::new();
+    let mut infer = |request: Value| {
+        assert_eq!(request["small"], false);
+        calls.push(request["stage"].as_str().unwrap().to_owned());
+        InferenceReply {
+            disposition: InferenceDisposition::Completed,
+            body: json!({"json_object": {"extracted_entities": []}}),
+        }
+    };
+    let mut bridge = Bridge::new(config(&fixture), &mut infer);
+    let result = pipeline::add_episode(
+        pipeline::Input {
+            episode,
+            previous,
+            schema: &schema,
+            instructions,
+            graph: Graph::default(),
+            text: &empty_text(),
+            source: None,
+        },
+        &mut bridge,
+    )
+    .unwrap();
+    assert!(result.nodes.is_empty() && result.edges.is_empty());
+    assert_eq!(calls, ["extract_nodes"]);
+}
+
+#[test]
 fn peer_table_replays_four_selected_names_without_admitting_the_other_rows() {
     let mut fixture = case("extract_nodes");
     let prose = "Aurora Motors opened a factory. Boreal Motors is cutting exports. Cedar Motors renewed its loan.";
@@ -673,7 +705,16 @@ fn golden_attributes_and_summaries() {
     drop(harness);
     drop(bridge);
     assert_calls(&case, &host);
-    assert_eq!(Value::Array(actual), case["result"]["nodes"]);
+    let mut expected = case["result"]["nodes"].clone();
+    // Both entries resolve to the same node. Its facts are appended once.
+    for node in expected.as_array_mut().unwrap() {
+        if node["uuid"] == "nod_org" {
+            node["summary"] = json!(
+                "Hanbit Battery supplies Northgate Motors.\nKim Seo-yeon leads Hanbit Battery."
+            );
+        }
+    }
+    assert_eq!(Value::Array(actual), expected);
     assert_eq!(json!(host.embedded), case["embedding_inputs"]);
 }
 

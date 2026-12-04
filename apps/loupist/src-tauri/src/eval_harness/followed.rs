@@ -71,20 +71,21 @@ fn landed(state: &AppState, loupist: &str) -> Result<Value> {
         })?
         .events;
     let context = state.store.map_context(loupist)?;
-    let snapshot: Option<String> = {
+    let body: Option<WorldSnapshotBody> = {
+        use crate::knowledge::world_store::{load_body, Tier};
+
         let connection = state.store.lock_loupist(loupist)?;
         let mut statement = connection.prepare(
-            "SELECT snapshot.snapshot_json FROM knowledge_records record
+            "SELECT record.record_id FROM knowledge_records record
              JOIN knowledge_record_heads head ON head.record_id = record.record_id
-             JOIN knowledge_world_snapshots snapshot ON snapshot.revision_id = head.revision_id
              WHERE record.owner_loupist_id = ?1 AND record.kind = 'world' LIMIT 1",
         )?;
-        let mut rows = statement.query_map([loupist], |row| row.get(0))?;
-        rows.next().transpose()?
+        let mut rows = statement.query_map([loupist], |row| row.get::<_, String>(0))?;
+        rows.next()
+            .transpose()?
+            .map(|world| load_body(&connection, &world, Tier::All).map(|(_, body)| body))
+            .transpose()?
     };
-    let body: Option<WorldSnapshotBody> = snapshot
-        .map(|json| serde_json::from_str(&json))
-        .transpose()?;
     let world = body
         .as_ref()
         .map(|body| body.nodes.clone())

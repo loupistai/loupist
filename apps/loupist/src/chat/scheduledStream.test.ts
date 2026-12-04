@@ -57,8 +57,8 @@ it.each(["submitted", "streaming"] as const)("retries admission and stops the ex
   let observer!: StreamObserver<ChatStreamEvent>;
   const watch = vi.spyOn(bridge, "scheduledTaskWatch").mockResolvedValueOnce(null).mockImplementation(async (_request, next) => {
     observer = next;
-    next({ type: "started", run_id: "chat-scheduled-one" });
-    if (status === "streaming") next({ type: "delta", run_id: "chat-scheduled-one", text: "Reviewing sources" });
+    // The watch may return before the first replay event reaches the renderer.
+    if (status === "streaming") next({ type: "started", run_id: "chat-scheduled-one" });
     return { run: scheduledRunFixture(), thread: baseline() };
   });
   const registry = new ChatSessionRegistry(bridge, handlers());
@@ -67,7 +67,6 @@ it.each(["submitted", "streaming"] as const)("retries admission and stops the ex
   await Promise.resolve();
   registry.resumeScheduled(scheduledRunFixture());
   const chat = registry.get("loupist-quality", "scheduled-chat")!;
-  // The SDK remains submitted until content arrives; both phases are active.
   await waitFor(() => expect(watch).toHaveBeenCalledTimes(2));
   await waitFor(() => expect(chat.status).toBe(status));
   expect(registry.isActive("loupist-quality", "scheduled-chat")).toBe(true);

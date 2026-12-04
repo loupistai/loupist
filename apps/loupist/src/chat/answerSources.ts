@@ -51,7 +51,7 @@ export function answerSourceOrigin({ evidence, saved }: AnswerSource) {
 /** The answer footer and Activity open the same saved revision and passage. */
 export function answerSourceRow(source: AnswerSource, loupistId: string) {
   const { evidence, saved } = source;
-  const title = saved?.title ?? evidenceTitle(evidence);
+  const title = evidenceTitle(saved ? { ...evidence, title: saved.title } : evidence);
   const to: ChatDestination = saved
     ? { kind: "memory", title, location: knowledgeLocationFromReference(loupistId, saved.reference) }
     : { kind: "evidence", evidence };

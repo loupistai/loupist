@@ -190,6 +190,32 @@ describe("Native browser lifecycle", () => {
     }
   });
 
+  it("keeps an open article visible under chat link hover until the preview actually crosses the article", async () => {
+    const bridge = new MockLoupistBridge({ delay_ms: 0 });
+    const open = vi.spyOn(bridge, "browserTabOpen").mockResolvedValue(native);
+    const bounds = vi.spyOn(bridge, "browserTabSetBounds").mockResolvedValue(undefined);
+    const { result } = setup(bridge);
+    const viewport = document.createElement("div");
+    viewport.getBoundingClientRect = () => new DOMRect(600, 50, 300, 500);
+    result.current.browser.viewportRef.current = viewport;
+    await waitFor(() => expect(bounds).toHaveBeenLastCalledWith(expect.objectContaining({ visible: true })));
+    const preview = document.createElement("div");
+    preview.className = "citation-preview";
+    let x = 100;
+    preview.getBoundingClientRect = () => new DOMRect(x, 100, 120, 40);
+    document.body.append(preview);
+    try {
+      await act(async () => { await new Promise(requestAnimationFrame); });
+      expect(bounds.mock.calls.every(([request]) => request.visible)).toBe(true);
+      x = 550;
+      preview.style.left = "550px";
+      await waitFor(() => expect(bounds).toHaveBeenLastCalledWith(expect.objectContaining({ visible: false })));
+      preview.remove();
+      await waitFor(() => expect(bounds).toHaveBeenLastCalledWith(expect.objectContaining({ visible: true })));
+      expect(open).toHaveBeenCalledOnce();
+    } finally { preview.remove(); }
+  });
+
   it.each([
     ["raw citation popover", () => {
       const node = document.createElement("div");

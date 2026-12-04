@@ -1,6 +1,9 @@
 import { useEffect, useState } from "react";
 import { useTranslation } from "@/i18n";
 import type { LoupistBridge, ScheduledTaskListItem } from "../../types";
+import { taskAttentionFor } from "../briefings/taskAttention";
+import { attentionKey, isAttentionUnavailable, submitAttention, useAttentionState } from "../../app/useAttention";
+import type { AttentionGuard } from "../../contracts/attention";
 import { useOnline } from "../../app/useOnline";
 import { useBotScheduleTasks } from "../chat/BotScheduleTasks";
 import { useUsageSummary } from "../settings/UsageSettings";
@@ -53,7 +56,8 @@ export function AssetBotCard({ bridge, loupistId, assetId, hasLines, name, follo
   const { t } = useTranslation("briefings");
   const go = useGo();
   const online = useOnline();
-  const { tasks, refresh } = useBotScheduleTasks(bridge, loupistId, assetId);
+  const attention = useAttentionState(bridge);
+  const { tasks, refresh, unavailable } = useBotScheduleTasks(bridge, loupistId);
   const learningRunning = useUsageSummary(bridge, 1, true)?.allowance.learningRunning === true;
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState(false);
@@ -112,35 +116,28 @@ export function AssetBotCard({ bridge, loupistId, assetId, hasLines, name, follo
     if (!followed) {
       return go ? <Button type="button" variant="ghost" size="sm" onClick={() => void go({ kind: "schedule", taskId: task.id })}>{t("schedule.open")}</Button> : null;
     }
+    const item = taskAttentionFor(attention.items, task);
+    const blocked = busy !== null || unavailable
+      || Boolean(item && (isAttentionUnavailable(attention.snapshot, item) || attention.submitting.has(attentionKey(item))));
+    const request = { loupist_id: loupistId, task_id: task.id, expected_revision: task.revision };
     if (task.awaiting_confirmation) {
+      if (item?.kind !== "proposal") return null;
       const pin = task.trigger && !task.replaces ? canApproveTrigger(task.trigger) : null;
-      const nonTriggerConfirmable = (!task.trigger || Boolean(task.replaces))
-        && (task.schedule.kind !== "once" || task.schedule.at_ms > Date.now());
-      if (nonTriggerConfirmable) {
-        return <Button type="button" size="sm" disabled={busy !== null} onClick={() => runMutation(task.id, () => bridge.scheduledTaskConfirm({
-          loupist_id: loupistId, task_id: task.id, expected_revision: task.revision,
-        }))}>{t("schedule.turnOn")}</Button>;
+      if (!task.trigger || task.replaces || pin) {
+        return <Button type="button" size="sm" disabled={blocked} onClick={() => runMutation(task.id, () => submitAttention(bridge, item, guard =>
+          pin ? bridge.scheduledTriggerApprove({ ...request, version: pin.version, sha256: pin.sha256, ...guard })
+            : bridge.scheduledTaskConfirm({ ...request, ...guard })))}>{t("schedule.turnOn")}</Button>;
       }
-      if (task.trigger && !task.replaces && pin) {
-        return <Button type="button" size="sm" disabled={busy !== null} onClick={() => runMutation(task.id, () => bridge.scheduledTriggerApprove({
-          loupist_id: loupistId, task_id: task.id, expected_revision: task.revision,
-          version: pin.version, sha256: pin.sha256,
-        }))}>{t("schedule.turnOn")}</Button>;
-      }
-      return go ? <Button type="button" variant="outline" size="sm" disabled={busy !== null} onClick={() => void go({ kind: "schedule", taskId: task.id })}>{t("schedule.review")}</Button> : null;
+      return go ? <Button type="button" variant="outline" size="sm" disabled={blocked} onClick={() => void go({ kind: "schedule", taskId: task.id })}>{t("schedule.review")}</Button> : null;
     }
     if (!singleSubject) {
-      return go ? <Button type="button" variant="ghost" size="sm" disabled={busy !== null} onClick={() => void go({ kind: "schedule", taskId: task.id })}>{t("schedule.open")}</Button> : null;
+      return go ? <Button type="button" variant="ghost" size="sm" disabled={blocked} onClick={() => void go({ kind: "schedule", taskId: task.id })}>{t("schedule.open")}</Button> : null;
     }
-    if (task.status === "active") {
-      return <Button type="button" variant="ghost" size="sm" disabled={busy !== null} onClick={() => runMutation(task.id, () => bridge.scheduledTaskSetStatus({
-        loupist_id: loupistId, task_id: task.id, expected_revision: task.revision, status: "paused",
-      }))}>{t("schedule.pause")}</Button>;
-    }
-    if (task.status === "paused") {
-      return <Button type="button" variant="outline" size="sm" disabled={busy !== null} onClick={() => runMutation(task.id, () => bridge.scheduledTaskSetStatus({
-        loupist_id: loupistId, task_id: task.id, expected_revision: task.revision, status: "active",
-      }))}>{t("schedule.resume")}</Button>;
+    if (task.status === "active" || task.status === "paused") {
+      const pause = task.status === "active";
+      const write = (guard?: AttentionGuard) => bridge.scheduledTaskSetStatus({ ...request, status: pause ? "paused" : "active", ...guard });
+      return <Button type="button" variant={pause ? "ghost" : "outline"} size="sm" disabled={blocked}
+        onClick={() => runMutation(task.id, () => item ? submitAttention(bridge, item, write) : write())}>{t(pause ? "schedule.pause" : "schedule.resume")}</Button>;
     }
     return null;
   };
@@ -148,14 +145,15 @@ export function AssetBotCard({ bridge, loupistId, assetId, hasLines, name, follo
   const renderTaskList = (list: ScheduledTaskListItem[]) => (
     <ul className="asset-bot-list">
       {list.map(task => {
-        const rowStatus = task.awaiting_confirmation ? "awaiting" : task.status;
+        const waiting = taskAttentionFor(attention.items, task)?.kind === "proposal";
+        const rowStatus = waiting ? "awaiting" : task.status;
         const singleSubject = isSingleSubject(task);
-        const title = scheduledTaskTitle(task.kind, task.title, task.edition);
+        const title = scheduledTaskTitle(task.kind, task.title, task.edition, task.preset);
         const outcome = taskRowOutcome(task, learningRunning);
         const summary = <>
           <span className="asset-bot-heading">
             <strong title={title}>{title}</strong>
-            {task.awaiting_confirmation
+            {waiting
               ? <span className="asset-bot-awaiting">{t(task.replaces ? "schedule.status.updateAwaiting" : "schedule.status.awaiting")}</span>
               : task.trigger?.state === "failing"
                 ? <span className="asset-bot-tag" data-tone="negative">{t("schedule.check.stoppedShort")}</span>

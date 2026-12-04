@@ -18,7 +18,7 @@ export function writtenEarlier(bridge: PreviewBridge, days: number) {
 
 /**
  * The empty Chat's morning message. "morning": two days since the last visit with new names,
- * relationships, an unread briefing and two Journal checks; "first-day": a new Loupist's seed anchors;
+ * relationships and two Journal checks; "first-day": a new Loupist's seed anchors;
  * "nothing-changed": a visit yesterday and nothing since.
  */
 export async function prepareMorningFixture(bridge: PreviewBridge, state: "morning" | "first-day" | "nothing-changed") {
@@ -49,12 +49,6 @@ export async function prepareMorningFixture(bridge: PreviewBridge, state: "morni
   bridge.knowledgeGrowthEvents = async request => ({ events: events.filter(item => request.sinceMs == null || item.atMs >= request.sinceMs).sort((a, b) => a.atMs - b.atMs), nextCursor: null });
   bridge.assets.installAsset({ assetId: mockAssetId("Hanul Precision"), name: ko ? "한울정밀" : "Hanul Precision", ticker: "HNP", exchange: "KS", createdAtMs: FIXTURE_TIME - 30 * 86_400_000 });
   if (state !== "morning") {
-    // A briefing already read before the last visit is not news.
-    const inbox = bridge.inboxList.bind(bridge);
-    bridge.inboxList = async request => {
-      const page = await inbox(request);
-      return { ...page, items: state === "first-day" ? [] : page.items.filter(item => item.runId === "preview-briefing-3") };
-    };
     bridge.journalList = async () => [];
   } else {
     const checks: [string, string, string][] = ko

@@ -3,7 +3,7 @@ mod errors;
 mod openbb;
 mod point_in_time;
 
-use errors::{
+use self::errors::{
     is_argument_failure, is_sec_contact_required, map_mcp_error, mcp_call_error_with_inventory,
     rejected_mcp_result, stopped_mcp_response,
 };

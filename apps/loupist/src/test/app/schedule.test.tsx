@@ -14,11 +14,11 @@ const context = {
 
 async function fixture(run: Partial<ScheduledRun> = {}) {
   const bridge = new MockLoupistBridge({ delay_ms: 0 });
-  const settings = await bridge.briefingSettingsSet({ loupistId: "loupist-quality", enabled: true });
-  const briefingRun = scheduledRunFixture({ kind: "briefing", task_id: settings.task!.id, task_title: "Briefings", run_id: "briefing-run", status: "succeeded", summary: "Revenue grew while margins narrowed.", thread_id: null, started_at_ms: Date.now(), finished_at_ms: Date.now(), briefing_context: context, ...run });
+  const briefing = await bridge.installLegacyBriefing("loupist-quality");
+  const briefingRun = scheduledRunFixture({ kind: "briefing", task_id: briefing.id, task_title: "Briefings", run_id: "briefing-run", status: "succeeded", summary: "Revenue grew while margins narrowed.", thread_id: null, started_at_ms: Date.now(), finished_at_ms: Date.now(), briefing_context: context, ...run });
   vi.spyOn(bridge, "scheduledTaskRuns").mockResolvedValue([briefingRun]);
   vi.spyOn(bridge, "inboxMarkRead").mockResolvedValue();
-  return { bridge, settings, run: briefingRun, user: userEvent.setup() };
+  return { bridge, run: briefingRun, user: userEvent.setup() };
 }
 
 async function scheduledWork() {
@@ -48,30 +48,16 @@ async function openScheduleFromResearch(bridge: MockLoupistBridge, user: ReturnT
   await user.click(await mainTab(/Schedule/));
 }
 
-it("offers a built-in briefing, a filings watch and a custom task in the empty Schedule", async () => {
+it("offers the morning starter and the autonomous learning example in an empty Schedule", async () => {
   const bridge = new MockLoupistBridge({ delay_ms: 0 });
-  const enable = vi.spyOn(bridge, "briefingSettingsSet");
   const user = userEvent.setup();
-  const send = vi.spyOn(bridge, "chatSend");
   await openScheduleFromResearch(bridge, user);
   const heading = await screen.findByRole("heading", { name: "Nothing is scheduled yet" });
   const choices = within(heading.parentElement!);
-  const cards = choices.getAllByRole("heading", { level: 3 });
-  expect(cards.map(node => node.textContent)).toEqual(["Morning briefing", "Evening briefing", "Watch for filings and results", "Your own task"]);
-  const actionInCard = (heading: string, name: string) => within(choices.getByRole("heading", { name: heading, level: 3 }).parentElement!).getByRole("button", { name });
-  const turnOn = actionInCard("Morning briefing", "Turn on");
-  const turnOnEvening = actionInCard("Evening briefing", "Turn on");
-  const turnOnWatch = actionInCard("Watch for filings and results", "Turn on");
-  const askBot = actionInCard("Your own task", "Ask Bot");
-  for (const action of [turnOn, turnOnEvening, turnOnWatch, askBot]) expect(action).toBeEnabled();
-  expect(choices.queryByText(/may incur AI charges/)).toBeNull();
-  await user.click(turnOn);
-  expect(send).not.toHaveBeenCalled();
-  expect(enable).toHaveBeenCalledExactlyOnceWith({ loupistId: "loupist-quality", enabled: true });
-  const row = await taskRow(/^Briefing/);
-  expect(within(row).getByText("Built in")).toBeVisible();
-  await user.click(within(row).getByRole("button"));
-  expect(within(await screen.findByRole("article", { name: "Briefing" })).getByText("Built in")).toBeVisible();
+  expect(choices.getAllByRole("heading", { level: 3 }).map(node => node.textContent)).toEqual(["Morning overnight summary", "Ask Bot to schedule or learn"]);
+  expect(choices.getByRole("button", { name: "Add daily schedule" })).toBeEnabled();
+  expect(choices.getByRole("button", { name: "Ask Bot" })).toBeEnabled();
+  expect(choices.queryByRole("button", { name: /Turn on/i })).toBeNull();
 });
 
 it("opens Bot from an empty Schedule with the custom example focused and unsent", async () => {
@@ -81,7 +67,7 @@ it("opens Bot from an empty Schedule with the custom example focused and unsent"
   await openScheduleFromResearch(bridge, user);
   await user.click(await screen.findByRole("button", { name: "Ask Bot" }));
   const composer = await screen.findByRole("textbox", { name: "Message Loupist" });
-  expect(composer).toHaveValue("Every Monday at 8, summarize semiconductor news.");
+  expect(composer).toHaveValue("Keep learning about semiconductor supply chains every weekday morning.");
   expect(composer).toHaveFocus();
   expect(screen.getByRole("button", { name: "Bot" })).toHaveAttribute("aria-current", "page");
   expect(send).not.toHaveBeenCalled();
@@ -198,9 +184,9 @@ it("opens World with its conflicting evidence filter from the reader link", asyn
   const edge = map.edges.find(edge => edge.kind === "claim")!;
   edge.status = "disputed";
   const ids = [edge.source, edge.target];
-  const settings = await bridge.briefingSettingsSet({ loupistId: "loupist-quality", enabled: true });
+  const briefing = await bridge.installLegacyBriefing("loupist-quality");
   vi.spyOn(bridge, "knowledgeMap").mockResolvedValue(map);
-  vi.spyOn(bridge, "scheduledTaskRuns").mockResolvedValue([scheduledRunFixture({ kind: "briefing", task_id: settings.task!.id, status: "succeeded", thread_id: null, briefing_context: { ...context, disputedEntityIds: ids, changed: { ...context.changed, conflicts: 1 } } })]);
+  vi.spyOn(bridge, "scheduledTaskRuns").mockResolvedValue([scheduledRunFixture({ kind: "briefing", task_id: briefing.id, status: "succeeded", thread_id: null, briefing_context: { ...context, disputedEntityIds: ids, changed: { ...context.changed, conflicts: 1 } } })]);
   vi.spyOn(bridge, "inboxMarkRead").mockResolvedValue();
   const user = userEvent.setup();
   await openApp(bridge); await openFirstRun(user);
@@ -211,13 +197,42 @@ it("opens World with its conflicting evidence filter from the reader link", asyn
 
 it("shows a task on an account at its plan limit or needing reconnect as waiting, not failed", async () => {
   const { bridge, user } = await fixture();
-  bridge.setProviderStatus("openai", { notice: { kind: "plan_limit", at_ms: Date.now() } });
+  const provider = (await bridge.modelCatalogGet()).default_selection!.model!.provider;
+  bridge.setProviderStatus(provider, { notice: { kind: "plan_limit", at_ms: Date.now() } });
   await openApp(bridge);
   await user.click(await mainTab(/Schedule/));
   const briefing = await taskRow(/^Briefing/);
-  expect(briefing).toHaveTextContent("Waiting: AI plan limit reached");
-  act(() => bridge.setProviderStatus("openai", { notice: null, state: "needs_reconnect" }));
+  await waitFor(() => expect(briefing).toHaveTextContent("Waiting: AI plan limit reached"));
+  act(() => bridge.setProviderStatus(provider, { notice: null, state: "needs_reconnect" }));
   await waitFor(() => expect(briefing).toHaveTextContent("Waiting: sign-in needs reconnect"));
+});
+
+it("switches the model and waiting status in an open Schedule when a sign-in needs reconnect", async () => {
+  const { bridge, user } = await fixture();
+  const catalog = await bridge.providerConfigure({ provider: "anthropic", api_key: "fixture" });
+  const primary = catalog.models.find(model => model.provider === "openai")!;
+  const fallback = catalog.models.find(model => model.provider === "anthropic")!;
+  bridge.setProviderStatus(primary.provider, { connected_at_ms: 1 });
+  bridge.setProviderStatus(fallback.provider, { connected_at_ms: 2 });
+  await openApp(bridge);
+  await user.click(await mainTab(/Schedule/));
+  await user.click(within(await taskRow(/^Briefing/)).getByRole("button"));
+  const detail = within(await screen.findByRole("article", { name: /^Briefing/ }));
+  const autoModel = () => detail.getByText(/^Model: Auto \(/);
+  await waitFor(() => expect(autoModel()).toHaveTextContent(`Model: Auto (${primary.name})`));
+
+  act(() => bridge.setProviderStatus(primary.provider, { notice: { kind: "plan_limit", at_ms: 3 } }));
+  expect(await detail.findByText("Waiting: AI plan limit reached")).toBeVisible();
+  expect(autoModel()).toHaveTextContent(`Model: Auto (${primary.name})`);
+
+  act(() => bridge.setProviderStatus(primary.provider, { state: "needs_reconnect", notice: null }));
+  await waitFor(() => expect(autoModel()).toHaveTextContent(`Model: Auto (${fallback.name})`));
+  expect(detail.getByText("Active")).toBeVisible();
+  expect(detail.queryByText(/Waiting:/)).toBeNull();
+
+  act(() => bridge.setProviderStatus(primary.provider, { state: "connected" }));
+  await waitFor(() => expect(autoModel()).toHaveTextContent(`Model: Auto (${primary.name})`));
+  expect(detail.getByText("Active")).toBeVisible();
 });
 
 it("offers Show in World from a conflict card in the briefing reader", async () => {

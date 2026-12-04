@@ -100,6 +100,7 @@ struct Cursor {
 /// Growth event kinds and actors. Rust owns these lists (Knowledge schema 7
 /// dropped the SQL whitelists), so a new kind needs no schema step.
 const GROWTH_KINDS: &[&str] = &[
+    "entity_corrected",
     "entity_added",
     "claim_added",
     "claim_disputed",
@@ -124,6 +125,9 @@ const GROWTH_KINDS: &[&str] = &[
     "schema_reduced",
     "thesis_moved",
     "growth_truncated",
+    "claim_corrected",
+    "world_restored",
+    "world_storage_converted",
 ];
 const GROWTH_ACTORS: &[&str] = &["user", "loupist", "import", "processing"];
 
@@ -219,7 +223,7 @@ impl GrowthEvent {
         if !GROWTH_ACTORS.contains(&self.actor.as_str()) {
             return Err(KnowledgeError::Invalid("growth event actor is unknown"));
         }
-        tx.execute(
+        let inserted = tx.execute(
             "INSERT INTO knowledge_growth_events (event_id, loupist_id, at_ms, kind, record_id, subject_id,
              origin_chat_id, origin_message_id, actor, summary, before_summary, after_summary, origin, rationale, publication_json)
              VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15)",
@@ -227,6 +231,11 @@ impl GrowthEvent {
                 self.origin_chat_id, self.origin_message_id, self.actor, self.summary, self.before_summary, self.after_summary, self.origin.as_ref().map(serde_json::Value::to_string), self.rationale,
                 self.publication.as_ref().map(serde_json::to_string).transpose()?],
         )?;
+        if matches!(self.kind.as_str(), "claim_corrected" | "entity_corrected") && inserted != 1 {
+            return Err(KnowledgeError::Invalid(
+                "World correction event was not recorded",
+            ));
+        }
         Ok(())
     }
 }
@@ -236,7 +245,16 @@ pub(super) fn world_diff(
     context: &GrowthEvent,
     previous: Option<&WorldSnapshotBody>,
     next: &WorldSnapshotBody,
+    source_disputes: &BTreeSet<String>,
 ) -> KnowledgeResult<super::world_episodes::EpisodeChanges> {
+    if context
+        .origin
+        .as_ref()
+        .and_then(|origin| origin["kind"].as_str())
+        == Some("world_restore")
+    {
+        return Ok(super::world_episodes::EpisodeChanges::default());
+    }
     use super::model::{TimePoint, CONFLICTS_WITH_CLAIM, END_BASIS, SUPERSEDED_BY_CLAIM};
     use super::world_episodes::{EndBasis, EpisodeChanges, EpisodeConflict, EpisodeEnd};
     let at = TimePoint::from_unix_ms(context.at_ms);
@@ -253,6 +271,7 @@ pub(super) fn world_diff(
         .collect();
     let next_claims: BTreeSet<_> = next.claims.iter().map(|claim| claim.id.as_str()).collect();
     let mut changes = Vec::new();
+    let mut disputed_imports = BTreeSet::new();
     for node in &next.nodes {
         match prior_nodes.get(node.id.as_str()) {
             None => {
@@ -275,11 +294,13 @@ pub(super) fn world_diff(
                 episode.created.push(claim.id.clone());
                 Some("claim_added")
             }
-            Some(old) if old.status != claim.status => match claim.status {
-                ClaimStatus::Disputed => Some("claim_disputed"),
-                ClaimStatus::Withdrawn => Some("claim_withdrawn"),
-                ClaimStatus::Active => None,
-            },
+            Some(old) if old.status != claim.status || source_disputes.contains(&claim.id) => {
+                match claim.status {
+                    ClaimStatus::Disputed => Some("claim_disputed"),
+                    ClaimStatus::Withdrawn => Some("claim_withdrawn"),
+                    ClaimStatus::Active => None,
+                }
+            }
             _ => None,
         };
         let subject = if claim.connects_names() {
@@ -289,6 +310,16 @@ pub(super) fn world_diff(
         };
         if let Some(kind) = kind {
             changes.push((kind, claim.id.as_str(), claim.proposition.clone(), subject));
+        }
+        if previous.is_none() && context.actor == "import" && claim.status == ClaimStatus::Disputed
+        {
+            disputed_imports.insert(claim.id.as_str());
+            changes.push((
+                "claim_disputed",
+                claim.id.as_str(),
+                claim.proposition.clone(),
+                subject,
+            ));
         }
         if let Some(old) = previous {
             if claim
@@ -366,7 +397,46 @@ pub(super) fn world_diff(
         }
     }
     changes.sort_unstable();
-    for (kind, id, summary, fact_subject_id) in changes.iter().take(2000) {
+    const CHANGE_LIMIT: usize = 2000;
+    if changes.len() > CHANGE_LIMIT
+        && (!source_disputes.is_empty() || changes.iter().any(|change| change.0 == "claim_added"))
+    {
+        // A reinstated ID must have its own birth ahead of any older user
+        // mark or withdrawal. Keep the ordinary sorted order within each
+        // group and the same number of individual events.
+        let mut prior = tx.prepare(
+            "SELECT DISTINCT subject_id FROM knowledge_growth_events
+             WHERE loupist_id=?1 AND record_id=?2 AND subject_id IS NOT NULL AND
+               (kind='claim_withdrawn' OR
+                (kind='claim_corrected' AND actor='user' AND json_valid(origin)
+                 AND json_extract(origin, '$.kind')='claim_correction'
+                 AND json_extract(origin, '$.action') IN ('dispute','keep_current','clear')))
+             UNION
+             SELECT json_extract(origin, '$.pair') FROM knowledge_growth_events
+             WHERE loupist_id=?1 AND record_id=?2 AND kind='claim_corrected' AND actor='user'
+               AND json_valid(origin) AND json_extract(origin,'$.kind')='claim_correction'
+               AND json_extract(origin,'$.action')='keep_current' AND json_type(origin,'$.pair')='text'",
+        )?;
+        let protected: BTreeSet<String> = prior
+            .query_map(params![context.loupist_id, context.record_id], |row| {
+                row.get(0)
+            })?
+            .collect::<Result<_, _>>()?;
+        let required = |kind: &str, id: &str| {
+            (kind == "claim_added" && protected.contains(id))
+                || (matches!(kind, "claim_added" | "claim_disputed")
+                    && disputed_imports.contains(id))
+                || (kind == "claim_disputed" && source_disputes.contains(id))
+        };
+        changes.sort_by_key(|change| !required(change.0, change.1));
+        if changes
+            .get(CHANGE_LIMIT)
+            .is_some_and(|change| required(change.0, change.1))
+        {
+            return Err(KnowledgeError::Invalid("world snapshot is too large"));
+        }
+    }
+    for (kind, id, summary, fact_subject_id) in changes.iter().take(CHANGE_LIMIT) {
         let mut event = context.clone();
         event.event_id = mint_id("gev");
         event.kind = (*kind).into();
@@ -377,19 +447,19 @@ pub(super) fn world_diff(
         }
         event.insert(tx)?;
     }
-    if changes.len() > 2000 {
+    if changes.len() > CHANGE_LIMIT {
         // Count omitted changes by kind so the UI never treats an aggregate as a claim.
         let mut event = context.clone();
         event.event_id = mint_id("gev");
         event.kind = "growth_truncated".into();
         event.subject_id = None;
         let mut counts = BTreeMap::<&str, usize>::new();
-        for (kind, _, _, _) in changes.iter().skip(2000) {
+        for (kind, _, _, _) in changes.iter().skip(CHANGE_LIMIT) {
             *counts.entry(kind).or_default() += 1;
         }
         event.summary = format!(
             "+{} more changes in this update ({})",
-            changes.len() - 2000,
+            changes.len() - CHANGE_LIMIT,
             counts
                 .iter()
                 .map(|(kind, count)| format!("{kind}: {count}"))
@@ -519,6 +589,21 @@ pub(super) fn query(
     events.truncate(limit as usize);
     let followed = super::followed::followed_record_ids(tx, &request.loupist_id)?;
     for event in &mut events {
+        if let Some(origin) = event
+            .origin
+            .as_mut()
+            .and_then(serde_json::Value::as_object_mut)
+        {
+            // Only the local historical fold consumes correction witnesses.
+            match event.kind.as_str() {
+                "entity_corrected" => origin
+                    .retain(|key, _| matches!(key.as_str(), "kind" | "action" | "otherNodeId")),
+                "claim_corrected" => {
+                    origin.retain(|key, _| matches!(key.as_str(), "kind" | "action" | "pair"))
+                }
+                _ => {}
+            }
+        }
         if event.kind == "source_retained"
             && event
                 .record_id
@@ -545,4 +630,44 @@ pub(super) fn query(
         events,
         next_cursor,
     })
+}
+
+#[cfg(test)]
+#[test]
+fn world_storage_growth_kinds_do_not_count_as_claim_changes() {
+    let store = crate::store::SqliteStore::open_in_memory().unwrap();
+    let mut connection = store.lock().unwrap();
+    let tx = connection.transaction().unwrap();
+    tx.execute(
+        "INSERT INTO knowledge_asset_pages
+         (loupist_id, asset_id, display_name, entity_id, created_at_ms, revision)
+         VALUES ('owner', 'asset', 'Asset', 'entity', 1, 1)",
+        [],
+    )
+    .unwrap();
+    tx.execute(
+        "INSERT INTO knowledge_asset_moves
+         (move_id, loupist_id, asset_id, to_verdict, fact_date, reason, evidence_json, actor, at_ms)
+         VALUES ('move', 'owner', 'asset', 'unsupported', '2026-03-01', '', '[]', 'user', 4)",
+        [],
+    )
+    .unwrap();
+    for kind in ["claim_added", "world_restored", "world_storage_converted"] {
+        let mut event = GrowthEvent::new("owner", "world", 5, kind, "user", "change");
+        event.publication = Some(WorldGrowthPublication {
+            revision_id: "rev".into(),
+            source: None,
+            fact_subject_id: Some("entity".into()),
+        });
+        event.insert(&tx).unwrap();
+    }
+    let change_feed = super::assets::since_read(&tx, "owner", "asset")
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        change_feed.counts,
+        BTreeMap::from([("claim_added".into(), 1)])
+    );
+    assert_eq!(change_feed.rows.len(), 1);
+    assert_eq!(change_feed.rows[0].kind, "claim_added");
 }

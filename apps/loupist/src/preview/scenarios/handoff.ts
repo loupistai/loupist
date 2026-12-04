@@ -7,19 +7,20 @@
  * these draw stored rows.
  */
 import { commandError } from "../../bridge/mock/commandError";
-import type { ChatMessage, HomeHandoff } from "../../contracts/chat";
+import type { ChatMessage, ChatThread, HomeHandoff } from "../../contracts/chat";
 import { FIXTURE_TIME, prepareFixture, PreviewBridge, previewKo } from "../fixtures";
 import { asSession, base, centerOn, click, select, until, type PreviewScenario } from "./kit";
 
 const at = (minutesAgo: number) => new Date(FIXTURE_TIME - minutesAgo * 60_000).toISOString();
 
 /** Shows these messages in the fixture's first thread (Bot, until `asSession` makes it a session). */
-async function withMessages(bridge: PreviewBridge, messages: () => ChatMessage[]) {
+async function withMessages(bridge: PreviewBridge, messages: () => ChatMessage[], homeId?: string) {
   await prepareFixture(bridge, "answer");
   const original = bridge.loupistSelect.bind(bridge);
   bridge.loupistSelect = async (loupistId) => {
     const workspace = await original(loupistId);
     workspace.threads[0]!.messages = messages();
+    if (homeId) workspace.threads[0]!.id = homeId;
     return workspace;
   };
 }
@@ -136,6 +137,26 @@ const session = (kind: "note" | "link" | "legacy"): PreviewScenario["setup"] => 
 };
 
 export const handoffScenarios: PreviewScenario[] = [
+  { ...base("bot-attention-handoff", "A forwarded question settles in Bot when dismissed from Needs you",
+    () => select('[data-attention-entry]:has(.attention-count)'),
+    async () => {
+      await until(() => select('[data-message-id="bot-handoff-preview"]'), "The forwarded question did not load");
+      await until(() => select('[data-attention-entry]:has(.attention-count)'), "The attention entry did not load");
+    }),
+  setup: async bridge => {
+    const owner = "loupist-quality";
+    const id = "bot-handoff-preview";
+    const title = previewKo() ? "한울정밀 재고를 지켜보세요." : "Track Hanul Precision inventory.";
+    const question = previewKo() ? "어느 요일에 확인할까요?" : "Which day should I check?";
+    await withMessages(bridge, () => [{
+      id, role: "assistant", status: "complete", created_at: at(1), host_composed: true, content: `${title}\n\n${question}`,
+    }], `home-${owner}`);
+    bridge.attentionItems = [{
+      kind: "handoffQuestion", loupistId: owner, loupistName: "Quality Compounder", chatId: `home-${owner}`,
+      recordId: id, messageId: id, title: question, atMs: FIXTURE_TIME,
+    }];
+    bridge.setHandoffResolution(owner, { handoff_id: id, post_id: id, outcome: "pending" });
+  } },
   { ...base("bot-link", "Bot: a retained link with Show in World, Look into it and Not useful", () => select(".thread-link .bot-quiet-action:nth-of-type(2)"), showLink),
     setup: (bridge) => withMessages(bridge, () => [linkPost()]) },
   { ...base("bot-link-busy", "Bot: Look into it while the host starts the session; both actions wait", () => select('.thread-link .bot-quiet-action[aria-busy="true"]'), lookInto),
@@ -159,8 +180,28 @@ export const handoffScenarios: PreviewScenario[] = [
     await showLink();
   }), setup: async (bridge) => {
     await withMessages(bridge, () => [linkPost()]);
-    let started = 0;
-    bridge.researchHandoffStart = async () => { started += 1; if (started > 1) throw new Error("A second session started."); return { chatId: "chat-preview", handoffId: "handoff-preview" }; };
+    const selectWorkspace = bridge.loupistSelect.bind(bridge);
+    let child: (ChatThread & { home: false }) | undefined;
+    bridge.loupistSelect = async (loupistId) => {
+      const workspace = await selectWorkspace(loupistId);
+      if (child?.loupist_id === loupistId) workspace.threads.push(structuredClone(child));
+      return workspace;
+    };
+    bridge.researchHandoffStart = async ({ loupistId, connectionId, useMemory, updateMemory }) => {
+      if (child) throw new Error("A second session started.");
+      const chatId = "chat-preview";
+      const handoffId = "handoff-preview";
+      const opening = sessionFirst("link")[0]!;
+      const created = at(0);
+      // The receipt is backed by a running child on the next workspace read.
+      child = {
+        id: chatId, loupist_id: loupistId, home: false, title: opening.handoff_note!.title, updated_at: created,
+        use_memory: useMemory ?? true, update_memory: updateMemory ?? true,
+        messages: [{ ...opening, created_at: created }],
+        research_handoff: { handoffId, connectionId, status: "running", createdAtMs: FIXTURE_TIME },
+      };
+      return { chatId, handoffId };
+    };
   } },
   { ...base("bot-handoff-cards", "Bot: what a session posts when it ends: finished, failed and a pre-update hand-off the host stopped, each with Open", () => select('.thread-delivery [data-stop-reason="before_update"]'), () => showCards()),
     setup: (bridge) => withMessages(bridge, handoffCards) },

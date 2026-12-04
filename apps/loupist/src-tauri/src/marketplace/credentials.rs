@@ -411,6 +411,7 @@ pub async fn marketplace_credential_save(
 ) -> Result<Vec<MarketplaceCredentialStatusDto>, CommandError> {
     off_main_thread(&state, move |state| {
         save_credential_for_state(request, state)
+            .inspect(|_| crate::briefings::desktop::attention_changed())
     })
     .await
 }
@@ -424,6 +425,7 @@ pub async fn marketplace_credential_unlock(
 ) -> Result<Vec<MarketplaceCredentialStatusDto>, CommandError> {
     off_main_thread(&state, move |state| {
         unlock_credential_for_state(request, state, presence_only.unwrap_or(false))
+            .inspect(|_| crate::briefings::desktop::attention_changed())
     })
     .await
 }
@@ -959,6 +961,7 @@ pub async fn marketplace_credential_delete(
     let entry_id = request.entry_id.clone();
     let result = off_main_thread(&state, move |state| {
         delete_credential_for_state(request, state)
+            .inspect(|_| crate::briefings::desktop::attention_changed())
     })
     .await;
     if entry_id == crate::finance_data::KIS_SOURCE_ID {

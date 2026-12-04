@@ -8,6 +8,8 @@ import type { PageSummary } from "../../contracts/lens";
 import type { LoupistBridge } from "../../types";
 import { LearnRequestProvider } from "../briefings/LearnRequest";
 import { MapInspector } from "./MapInspector";
+import { MapClaimInspector } from "./MapClaimInspector";
+import { MockLoupistBridge } from "../../bridge/mockBridge";
 import { WorldAsOfContext } from "./useMapData";
 
 const loupistId = "loupist-quality";
@@ -94,4 +96,32 @@ it("reads again when the date changes", async () => {
   await screen.findByText("Nothing was published about Sahel Agro Holdings Ltd by December 31, 2025.");
   expect(screen.queryByRole("region", { name: "Notes" })).toBeNull();
   expect(screen.queryByRole("region", { name: "Your thesis" })).toBeNull();
+});
+
+it("re-reads claim marks on the selected edge when the World day changes", async () => {
+  const bridge = new MockLoupistBridge({ delay_ms: 0 });
+  const query = vi.spyOn(bridge, "knowledgeWorldQuery");
+  const clock = vi.spyOn(Date, "now");
+  const id = "claim-http-tcp";
+  const correction = { loupistId, claimId: id };
+  const read = (date?: string) => <WorldAsOfContext.Provider value={date}>
+    <MapClaimInspector bridge={bridge} location={{ loupistId, surface: "world", recordId: "world-protocols", revisionId: "rev-owned-1" }}
+      claimId={id} onAsk={vi.fn()} onClose={vi.fn()} onOpen={vi.fn()} />
+  </WorldAsOfContext.Provider>;
+  try {
+    clock.mockReturnValue(new Date(2026, 3, 4, 12).getTime());
+    await bridge.knowledgeWorldClaimCorrect({ ...correction, action: "dispute" });
+    clock.mockReturnValue(new Date(2026, 3, 6, 12).getTime());
+    await bridge.knowledgeWorldClaimCorrect({ ...correction, action: "clear" });
+    const panel = render(read("2026-04-04"));
+    expect(await screen.findByText(/You marked this as wrong on/)).toBeVisible();
+    expect(screen.queryByRole("button", { name: "Undo" })).toBeNull();
+    panel.rerender(read("2026-04-03"));
+    await screen.findByRole("heading", { name: "HTTP depends on TCP for ordered delivery." });
+    expect(query).toHaveBeenLastCalledWith(expect.objectContaining({ asOf: "2026-04-03", centerClaimId: id }));
+    expect(screen.queryByText(/You marked this as wrong/)).toBeNull();
+    expect(screen.queryByRole("button", { name: "Mark as wrong" })).toBeNull();
+    panel.rerender(read());
+    expect(await screen.findByRole("button", { name: "Mark as wrong" })).toBeVisible();
+  } finally { clock.mockRestore(); }
 });

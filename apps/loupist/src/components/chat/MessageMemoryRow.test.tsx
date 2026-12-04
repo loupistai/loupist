@@ -7,6 +7,7 @@ import { MessageMemoryRow } from "./MessageMemoryRow";
 import { renderWithOpen } from "../../test/open";
 import { libraryState } from "../map/libraryState";
 import { FixMemoryProvider } from "../memory/fixMemory";
+import { PendingSaveContext, PendingSaves } from "../../chat/pendingSaves";
 import { ChatSetAsideProvider, type ChatSetAside } from "../../chat/chatSetAside";
 import type { GrowthEvent, KnowledgeMap } from "../../contracts/knowledge";
 import type { MemorySaveSkipReason } from "../../types";
@@ -21,7 +22,7 @@ const skipReasons: Array<[MemorySaveSkipReason, string, string, (readonly [strin
   ["deadline", "Not saved to Memory: another conversation was still running after 10 minutes.", "메모리에 저장하지 않음: 10분이 지나도 다른 대화가 끝나지 않았습니다."],
   ["interrupted", "Saving to Memory was interrupted when Loupist closed. The answer was kept.", "Loupist가 종료되면서 메모리 저장이 중단됐습니다. 답변은 보관했습니다.", askToSaveAgain],
   ["failed", "Saving to Memory failed. The answer was kept.", "메모리 저장에 실패했습니다. 답변은 보관했습니다.", askToSaveAgain],
-  ["policy_changed", "Not saved to Memory: Memory was reset while this answer was being written.", "메모리에 저장하지 않음: 답변을 작성하는 동안 메모리가 초기화되었습니다."],
+  ["policy_changed", "Answer kept. Saving permissions changed before Loupist could save to Memory.", "답변은 보관했습니다. 저장 권한이 바뀌어 메모리에 저장하지 못했습니다."],
   ["invalid", "Not saved to Memory: Loupist refused something this answer tried to keep, so nothing from it was saved.", "메모리에 저장하지 않음: 이 답변이 보관하려던 항목을 Loupist가 거부하여 아무것도 저장되지 않았습니다.",
     ["Ask again in this conversation to read and keep them again. If it fails again, keep fewer items in one answer.", "이 대화에서 다시 요청하면 자료를 다시 읽고 보관합니다. 다시 실패하면 한 답변에서 보관할 항목을 줄이십시오."]],
   ["store_busy", "Not saved to Memory: Loupist was busy saving other work and could not finish this save in time.", "메모리에 저장하지 않음: 다른 저장 작업으로 Loupist가 바빠 제시간에 저장을 마치지 못했습니다.", askAgain],
@@ -69,6 +70,18 @@ it.each(skipReasons.flatMap(([reason, en, ko, next]) => [false, true].map(staged
     unmount();
     await i18n.changeLanguage("en");
   }
+});
+
+it("shows one summary until individual save outcomes are requested", async () => {
+  const message: ChatMessage = { id: "answer", role: "assistant", content: "Answer.", created_at: "",
+    itemOutcomes: (["applied", "refused"] as const).map((outcome, ordinal) => ({
+      itemRef: String(ordinal), ordinal, title: "Quarterly filing", kind: "source", outcome,
+    })) };
+  renderWithOpen(<MessageMemoryRow compact loupistId="loupist-a" message={message} />);
+  const row = screen.getByTestId("memory-row");
+  expect(within(row).queryByText("Quarterly filing", { exact: false })).toBeNull();
+  await userEvent.setup().click(within(row).getByRole("button", { name: "1 item not saved" }));
+  expect(screen.getByTestId("memory-row").querySelectorAll("[data-item-outcome]")).toHaveLength(2);
 });
 
 describe("the relation this answer added", () => {
@@ -135,16 +148,17 @@ it("marks a saved Source the user pasted as user-provided in the receipt", async
   expect(within(items[0]).getByTestId("memory-change-provided")).toHaveTextContent("User-provided");
   expect(within(items[1]).queryByTestId("memory-change-provided")).toBeNull();
 });
-it("shows the principle statement and supports View and Undo", async () => {
+it.each([true, false])("shows the principle statement and supports View and Undo (named: %s)", async (named) => {
   const bridge = new MockLoupistBridge({ delay_ms: 0 });
   const loupistId = (await bridge.loupistList())[0].id;
   const principle = await bridge.principleCreate({ loupistId, statement: "Check the reporting period before comparing figures.", origin: "settings" });
-  const message: ChatMessage = { id: "answer", role: "assistant", content: "Saved.", status: "complete", created_at: new Date().toISOString(), memory_update: { status: "applied", commitId: "commit", changes: [{ kind: "principle", statement: principle.statement, title: "Short title", recordId: principle.recordId, operation: "create", lesson: "", basis: "", futureUse: "", knowledge: { kind: "lens", recordId: principle.recordId, revisionId: principle.revisionId, objectId: principle.recordId } }] } };
+  const message: ChatMessage = { id: "answer", role: "assistant", content: "Saved.", status: "complete", created_at: new Date().toISOString(), memory_update: { status: "applied", commitId: "commit", changes: [{ kind: "principle", statement: principle.statement, title: named ? "Reporting periods" : principle.statement, recordId: principle.recordId, operation: "create", lesson: principle.statement, basis: "", futureUse: "", knowledge: { kind: "lens", recordId: principle.recordId, revisionId: principle.revisionId, objectId: principle.recordId } }] } };
   const archive = vi.spyOn(bridge, "principleArchive");
   const { open } = renderWithOpen(<MessageMemoryRow bridge={bridge} loupistId={loupistId} chatId="chat" message={message} />);
   expect(screen.queryByText("Saved to your principles")).toBeNull();
   expect(screen.getByRole("button", { name: "Saved 1 new principle" })).toBeVisible();
   expect(screen.getByText(principle.statement)).toBeVisible();
+  if (named) expect(screen.getByText("Reporting periods")).toBeVisible();
   const user = userEvent.setup();
   await user.click(screen.getByRole("button", { name: "View" }));
   expect(open).toHaveBeenCalledWith({ kind: "page", location: { loupistId, surface: "lens", recordId: principle.recordId } });
@@ -156,11 +170,15 @@ it("shows the principle statement and supports View and Undo", async () => {
   expect(archive).toHaveBeenLastCalledWith({ loupistId, recordId: principle.recordId, archived: true });
 });
 
-it("opens a saved journal entry on the Journal tab", async () => {
+it("opens the compact drawer when a pending save delivers a Journal entry and links to the Journal tab", async () => {
   const bridge = new MockLoupistBridge({ delay_ms: 0 });
   const loupistId = (await bridge.loupistList())[0].id;
   const message: ChatMessage = { id: "answer", role: "assistant", content: "Saved.", status: "complete", created_at: new Date().toISOString(), memory_update: { status: "applied", commitId: "commit", changes: [{ kind: "Journal", title: "Hold the quality call", recordId: "journal-1", operation: "create", lesson: "", basis: "", futureUse: "", knowledge: { kind: "journal", recordId: "journal-1", revisionId: "rev", objectId: "journal-1" } }] } };
-  const { open } = renderWithOpen(<MessageMemoryRow bridge={bridge} loupistId={loupistId} chatId="chat" message={message} />);
+  const row = (reply: ChatMessage) => <MessageMemoryRow compact bridge={bridge} loupistId={loupistId} chatId="chat" message={reply} />;
+  const { open, rerender } = renderWithOpen(row({ ...message, memory_update: undefined, pendingSave: "pending" }));
+  expect(screen.getByRole("status")).toHaveTextContent("Answer saved. Memory save pending.");
+  rerender(row(message));
+  expect(screen.getByRole("button", { name: "View" })).toBeVisible();
   await userEvent.click(screen.getByRole("button", { name: "Saved 1 journal entry" }));
   expect(libraryState(bridge, loupistId)).toMatchObject({ open: true, tab: "journal" });
   expect(open).toHaveBeenCalledWith({ kind: "memory", location: expect.objectContaining({ loupistId, surface: "note" }), title: "Hold the quality call" });
@@ -259,4 +277,77 @@ it("shows a partly kept save as kept, and names what it left out, why and what t
     unmount();
     await i18n.changeLanguage("en");
   }
+});
+
+it.each([false, true])("keeps pending controls on their reply and announces retry failures (compact %s)", async (compact) => {
+  const bridge = new MockLoupistBridge({ delay_ms: 0 });
+  const saves = new PendingSaves(bridge, vi.fn());
+  const stop = saves.listen();
+  let reject!: (reason: Error) => void;
+  const discard = vi.spyOn(bridge, "chatSaveDiscard").mockImplementation(() => new Promise((_resolve, fail) => { reject = fail; }));
+  const pending: ChatMessage = { id: "a", role: "assistant", content: "The saved answer.", created_at: "", pendingSave: "pending", saveGeneration: 1 };
+  const row = (id: string) => <MessageMemoryRow compact={compact} loupistId="loupist-quality" chatId="one" message={{ ...pending, id }} />;
+  const { container } = render(<PendingSaveContext.Provider value={saves}>{row("a")}{row("b")}</PendingSaveContext.Provider>);
+  try {
+    const [first, second] = [...container.querySelectorAll<HTMLElement>("[data-save-pending]")].map(element => within(element));
+    expect(first.getByRole("status")).toHaveTextContent("Answer saved. Memory save pending.");
+    await act(async () => { await i18n.changeLanguage("ko"); });
+    expect(first.getByRole("status")).toHaveTextContent("답변은 저장했습니다. 메모리 저장을 기다리고 있습니다.");
+    const button = first.getByRole("button", { name: "저장 취소" });
+    await userEvent.setup().dblClick(button);
+    expect(discard).toHaveBeenCalledExactlyOnceWith({ loupist_id: "loupist-quality", thread_id: "one", message_id: "a" });
+    expect(first.getByRole("button", { name: "다시 저장" })).toBeDisabled();
+    expect(second.getByRole("button", { name: "다시 저장" })).toBeEnabled();
+    await act(async () => reject(new Error("busy")));
+    expect(await first.findByRole("alert")).toBeVisible();
+    expect(button).toBeEnabled();
+  } finally {
+    stop();
+    await act(async () => { await i18n.changeLanguage("en"); });
+  }
+});
+
+it.each([
+  ["reset", "Memory was reset after this answer."],
+  ["expired", "The pending Memory save expired."],
+  ["unavailable", "The data for this Memory save is unavailable."],
+  ["discarded", "Answer kept. Memory save discarded."],
+] as const)("shows the terminal %s cause with no actions", (pendingSaveReason, text) => {
+  const message: ChatMessage = { id: "a", role: "assistant", content: "Answer.", created_at: "",
+    pendingSave: pendingSaveReason === "discarded" ? undefined : "not_kept", pendingSaveReason, saveGeneration: 2 };
+  render(<MessageMemoryRow compact loupistId="owner" chatId="thread" message={message} />);
+  expect(screen.getByRole("status")).toHaveTextContent(text);
+  expect(screen.queryByRole("button")).toBeNull();
+});
+
+it("folds many followed assets into one compact summary trigger in Bot mode without reserving multi-line height", async () => {
+  const setupChanges = ["ANT", "MSFT", "GOOGL", "NVDA", "AMD", "AVGO", "TSM", "005930", "ASML"].map((symbol) => ({
+    change: "followed" as const,
+    symbol,
+    name: symbol,
+  }));
+  const message: ChatMessage = {
+    id: "bot-follow-many",
+    role: "assistant",
+    content: "Added 9 stocks to Following.",
+    status: "complete",
+    created_at: new Date().toISOString(),
+    memory_update: {
+      status: "applied",
+      commitId: "bot-follow-many",
+      changes: [],
+      setup: setupChanges,
+    },
+  };
+  renderWithOpen(<MessageMemoryRow loupistId="loupist-a" message={message} compact showRelationPreview />);
+  const row = screen.getByTestId("memory-row");
+  expect(row).toHaveAttribute("data-expanded", "false");
+  expect(row).not.toHaveAttribute("data-has-preview");
+  expect(row).not.toHaveAttribute("data-has-visible-receipt");
+  // Single compact trigger instead of 9 individual receipt rows.
+  const trigger = within(row).getByRole("button", { name: "Memory · 9 learned" });
+  expect(trigger).toBeVisible();
+  await userEvent.setup().click(trigger);
+  expect(screen.getByTestId("memory-row")).toHaveAttribute("data-expanded", "true");
+  expect(screen.getByText("Following ANT")).toBeVisible();
 });

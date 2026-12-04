@@ -172,6 +172,33 @@ fn source_presentation_projects_only_consistent_web_payloads() {
     assert!(view.extraction_truncated);
 }
 
+#[test]
+fn source_presentation_renders_saved_listings_and_feeds_as_markdown_content() {
+    for method in ["html_listing", "json_ld_listing", "rss", "atom"] {
+        let mut payload = web_payload();
+        let listing = "- 2025-04-30 — [Annual results](<https://example.com/results>)";
+        payload["content"] = json!(listing);
+        payload["content_bytes"] = json!(listing.len());
+        payload["extraction_method"] = json!(method);
+        payload["content_offset"] = json!(100);
+        payload["next_offset"] = json!(100 + listing.len());
+        payload["extraction_truncated"] = json!(true);
+        let view = source_presentation(
+            SourceClass::ToolResult,
+            RepresentationRole::Excerpt,
+            "application/json",
+            &payload.to_string(),
+        )
+        .unwrap_or_else(|| panic!("missing presentation for {method}"));
+        assert_eq!(view.text, listing);
+        assert_eq!(view.extraction_method, method);
+        assert_eq!(view.source_pointer, "/content");
+        assert_eq!(view.content_offset, 100);
+        assert_eq!(view.next_offset, Some(100 + listing.len()));
+        assert!(view.extraction_truncated);
+    }
+}
+
 fn read_cited_filing(
     content: &str,
     anchor: Option<&str>,

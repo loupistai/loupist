@@ -25,21 +25,37 @@ pub(in crate::commands) fn node_known(
         .any(|node| node.id == node_id))
 }
 
-/// [`node_known`] in its own transaction.
-pub(in crate::commands) fn node_known_by(
-    state: &AppState,
-    loupist_id: &str,
-    node_id: &str,
+/// Explicit asset bindings follow the same dated partition as the World inspector.
+/// Older profiles with no entity corrections use the existing asset matcher.
+pub(in crate::commands) fn asset_identity(
+    write: &KnowledgeWrite<'_>,
+    owner: &str,
+    node: &str,
     cutoff: as_of::Cutoff,
-) -> Result<bool, CommandError> {
-    with_loupist_knowledge(state, loupist_id, |tx, blobs| {
-        node_known(
-            &KnowledgeWrite::bind(tx, blobs),
-            loupist_id,
-            node_id,
-            cutoff,
-        )
-    })
+) -> crate::knowledge::KnowledgeResult<
+    Option<(
+        Vec<crate::knowledge::GraphNode>,
+        crate::knowledge::world_entity_corrections::DatedReferences,
+    )>,
+> {
+    use crate::knowledge::{
+        world_changes, world_entity_corrections::DatedReferences, world_store::known,
+        KnowledgeError,
+    };
+    let tx = write.transaction();
+    let head = world_changes::world_head_revision(tx, owner)?.ok_or(KnowledgeError::NotFound)?;
+    let (record, _) = known::world_revision(tx, owner, &head)?;
+    let visible = as_of::world_as_of(write, owner, &head, cutoff)?.body.nodes;
+    if !visible.iter().any(|n| n.id == node) {
+        return Err(KnowledgeError::NotFound);
+    }
+    if !known::has_entity_actions(tx, owner, &record)? {
+        return Ok(None);
+    }
+    Ok(Some((
+        visible,
+        DatedReferences::load(tx, owner, cutoff.end_ms())?,
+    )))
 }
 
 /// `knowledge_lens_pages_for_node`: the Lens pages about a World name, today or

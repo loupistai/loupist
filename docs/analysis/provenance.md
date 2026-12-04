@@ -92,6 +92,9 @@ saveable only when that publication is within the cutoff; undated, modified-only
 and later pages fail with `as_of_later` and grant no evidence or save authority.
 Web fetches retain a valid publisher-declared HTML publication date when the
 search result has none; modified dates and retrieval time are not substitutes.
+Recognized indexes, feeds and JavaScript shells are undated for this check.
+This applies when Readability preserves an index's links and when the search hit
+has a date of its own.
 
 `krx_daily_quote` reads the KOSPI and KOSDAQ daily files. `market` is `auto`
 (KOSPI, then KOSDAQ; the default), `kospi` or `kosdaq`. A call takes one `date` or

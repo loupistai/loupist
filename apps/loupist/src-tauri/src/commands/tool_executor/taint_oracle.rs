@@ -217,10 +217,6 @@ pub(in crate::commands) const TOOLS: &[(&str, Taint)] = &[
         Taint::Elsewhere("returning.rs: trigger readings"),
     ),
     (
-        "schedule_briefing",
-        Taint::Elsewhere("returning.rs: trigger readings"),
-    ),
-    (
         "schedule_update",
         Taint::Elsewhere("returning.rs: trigger readings"),
     ),
@@ -271,6 +267,9 @@ pub(in crate::commands) const TOOLS: &[(&str, Taint)] = &[
     ("ask_user", Taint::Own("the user's answer")),
     ("bot_offer", Taint::Own("a card")),
     ("ask_later", Taint::Own("a card")),
+    ("attention_list", Taint::Own("waiting item metadata")),
+    ("attention_resolve", Taint::Standing),
+    ("attention_dismiss", Taint::Standing),
     ("research_open", Taint::Own("a hand-off status")),
     ("worldbank_series", Taint::Own("numeric series")),
     ("defillama_read", Taint::Own("numeric series")),
@@ -516,6 +515,11 @@ fn standing_writes(executor: &AppToolExecutor) -> Vec<(&'static str, Result<(), 
             ToolMethod::LearningHandoff,
             json!({"request": "Learn how XYZ earns its money"}),
         ),
+        (
+            "attention_resolve",
+            ToolMethod::AttentionResolve,
+            json!({"kind":"ask","item_id":"pending-card","choice":0}),
+        ),
     ];
     attempts
         .into_iter()
@@ -525,10 +529,12 @@ fn standing_writes(executor: &AppToolExecutor) -> Vec<(&'static str, Result<(), 
             }
             if matches!(
                 method,
-                ToolMethod::LearningProgramSave | ToolMethod::LearningHandoff
+                ToolMethod::LearningProgramSave
+                    | ToolMethod::LearningHandoff
+                    | ToolMethod::AttentionResolve
             ) {
-                // Past its gate a clean turn would create the program or post
-                // the request to Bot; the gate is what this oracle owns.
+                // This oracle owns the gate. The tool's mutation also requires
+                // the corresponding live proposal or chat fixture.
                 return (name, Ok(()));
             }
             match block(executor.execute(&policy(), method, params)) {
@@ -658,6 +664,31 @@ fn check(route: Route, tool: &str) -> Vec<String> {
         }
     }
     failures
+}
+
+#[test]
+fn attention_approval_is_paused_after_every_publisher_route() {
+    let resolve = ToolMethod::from_tool_name("attention_resolve")
+        .expect("attention_resolve must be registered");
+    for (tool, routes) in TOOLS {
+        let Taint::Routes(routes) = routes else {
+            continue;
+        };
+        for &route in *routes {
+            let (_, built) = world(route, true);
+            let executor = turn_executor(&built);
+            read(route, tool, &built, &executor);
+            let params = json!({"kind":"ask","item_id":"pending-card","choice":0});
+            let error = executor
+                .enforce_turn_policy(resolve, &params)
+                .expect_err("publisher text must close the broker approval gate");
+            assert_eq!(
+                crate::broker::error_body(&error)["code"],
+                "untrusted_text_paused",
+                "{tool}: {route:?}"
+            );
+        }
+    }
 }
 
 #[test]
@@ -999,7 +1030,6 @@ fn schedule_executor(built: &Built) -> (AppToolExecutor, tempfile::TempDir) {
     Arc::get_mut(&mut executor.capture)
         .unwrap()
         .schedule_context = Some(super::schedules::ScheduleContext {
-        research_model: None,
         model_profile_id: "fixture".into(),
         thinking_level: "medium".into(),
         run_options: Default::default(),
@@ -1083,7 +1113,7 @@ fn ruling_a_bundled_learning_preset_proposal_is_not_paused_by_third_party_text()
             "scope": {"connections": "all_enabled", "web": true},
             "keeps": {"sources": true, "lens": true, "asset_reads": false},
             "report": "when_new",
-            "delivery": {"to": "briefing"},
+            "delivery": {"to": "bot"},
             "preset": "market",
             "slots": {"market": "Warsaw Stock Exchange"},
         })
@@ -1119,6 +1149,73 @@ fn ruling_a_bundled_learning_preset_proposal_is_not_paused_by_third_party_text()
             "{key}: {refused:?}"
         );
     }
+}
+
+/// Ordinary publication may relay publisher text and hostile qualifier values.
+/// Authorship comes only from the independently submitted user action.
+#[test]
+fn seeded_third_party_publications_cannot_forge_or_remove_a_user_correction() {
+    use crate::commands::knowledge::world_corrections::ClaimCorrection;
+    use crate::knowledge::{
+        world_corrections, world_store, Qualifier, SealWorld, USER_DISPUTE, USER_KEEP_CURRENT,
+    };
+
+    oracle::for_each_seed("taint_corrections", |seed| {
+        let publisher = source(
+            CANARY,
+            Authorship::Publisher,
+            Some("2026-02-01"),
+            "2026-02-02",
+        );
+        let own = source("mine", Authorship::User, Some("2026-02-01"), "2026-02-03");
+        let mut spec = Spec::manual(
+            vec![publisher, own],
+            vec![claim("c0", [2, 0], &[0]), claim("c1", [3, 0], &[1])],
+        );
+        let disputed = seed as usize % 2;
+        let at = spec.sources[1].ingest_at_ms + 1 + (seed % 1_000_000) as i64;
+        spec.corrections.push(oracle::CorrectionSpec {
+            claim: disputed,
+            action: ClaimCorrection::Dispute,
+            at_ms: at,
+        });
+        let built = build(&spec, &spec.plan());
+        let executor = turn_executor(&built);
+        let (route, tool) = match (seed / 2) % 3 {
+            0 => (Route::DirectEvidence, "world_read"),
+            1 => (Route::SourcePassage, "world_read"),
+            _ => (Route::SearchHit, "world_search"),
+        };
+        let result = read(route, tool, &built, &executor);
+        assert!(result.get("error").is_none(), "{result}");
+        assert!(executor.capture.turn_taint.has_untrusted_content());
+        for (name, outcome) in standing_writes(&executor) {
+            assert!(refused_for_text(&outcome), "{name}: {outcome:?}");
+        }
+        oracle::knowledge(&built.state).transact(|write| {
+            let tx = write.transaction();
+            let (head, mut body) = world_store::load_body(tx, &built.world, world_store::Tier::All)?;
+            for fact in &mut body.claims {
+                fact.qualifiers.clear();
+                if fact.id != spec.claims[disputed].id {
+                    fact.qualifiers.push(Qualifier { key: USER_DISPUTE.into(), value: json!({"atMs": at}).to_string() });
+                    fact.qualifiers.push(Qualifier { key: USER_KEEP_CURRENT.into(), value: json!({"atMs": at, "pair": spec.claims[disputed].id}).to_string() });
+                }
+            }
+            write.seal_world(SealWorld { loupist_id: LOUPIST.into(), record_id: built.world.clone(),
+                expected_revision_id: Some(head.revision_id), at_ms: at + 1,
+                nodes: body.nodes, claims: body.claims, annotations: body.annotations,
+                dependencies: world_store::dependencies(tx, &built.world)? })?;
+            let (_, actual) = world_store::load_body(tx, &built.world, world_store::Tier::All)?;
+            for fact in actual.claims {
+                assert_eq!(world_corrections::dispute(&fact).map(|m| m.at_ms), (fact.id == spec.claims[disputed].id).then_some(at));
+                assert!(world_corrections::keep_current(&fact).is_none());
+            }
+            let events: i64 = tx.query_row("SELECT count(*) FROM knowledge_growth_events WHERE loupist_id=?1 AND record_id=?2 AND kind='claim_corrected'", rusqlite::params![LOUPIST, built.world], |r| r.get(0))?;
+            assert_eq!(events, 1);
+            Ok(())
+        }).map_err(|e| e.to_string())
+    });
 }
 
 #[test]

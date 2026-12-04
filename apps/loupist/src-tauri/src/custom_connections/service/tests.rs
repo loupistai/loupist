@@ -90,7 +90,7 @@ fn shipped_mode_leaves_saved_custom_credentials_untouched() {
         ));
         assert!(records_for_state(&state).unwrap().is_empty());
         assert!(views_for_state(&state, None).unwrap().is_empty());
-        assert!(!approval_pending_for_state(&state, "fixture", &record.id, "read_prices").unwrap());
+        assert!(reviewable_tools(&state, "fixture").unwrap().is_empty());
         assert!(protected_values_for_state(&state).unwrap().is_empty());
         assert!(matches!(
             credentials::load(&environment, &record.id),
@@ -127,6 +127,71 @@ fn shipped_mode_leaves_saved_custom_credentials_untouched() {
 
 fn read_tool(description: &str) -> Value {
     json!({"name":"read_prices", "description":description, "inputSchema":{"type":"object"}, "annotations":{"readOnlyHint":true}})
+}
+
+#[test]
+fn explicit_denial_removes_a_refused_tool_from_attention() {
+    use crate::commands::attention::{current, AttentionKind};
+    use crate::domain::{ChatRole, ChatToolRefusal, ChatToolRefusalReason};
+    use crate::test_fixtures::{chat_message, chat_session, create_folder_loupist};
+
+    let root = tempfile::tempdir().unwrap();
+    let state = AppState::for_folder_test(root.path().join("app"));
+    let owner = "price-review-owner";
+    create_folder_loupist(&state.store, owner, &root.path().join("workspace"));
+    let connections = for_state(&state).unwrap();
+    let connection = connections
+        .add(ParsedConnection {
+            name: "Prices".into(),
+            transport: TransportConfig::Http {
+                url: "https://fixture.example/mcp".into(),
+            },
+            secrets: Secrets::default(),
+        })
+        .unwrap();
+    let mut service = connections.for_connection(&connection.id).unwrap();
+    let tool: McpTool = serde_json::from_value(read_tool("Read prices")).unwrap();
+    let record = service.stored.connections.get_mut(&connection.id).unwrap();
+    record.pending = false;
+    record.tools = vec![tool.clone()];
+    service.set_enabled(&connection.id, owner, true).unwrap();
+
+    let mut chat = chat_session("refused-chat", owner);
+    chat.updated_at_ms = crate::commands::now_ms();
+    let mut message = chat_message("refused-message", ChatRole::Assistant, "Review Prices.");
+    message.created_at_ms = chat.updated_at_ms;
+    message.tool_refusals.push(ChatToolRefusal {
+        connection_id: connection.id.clone(),
+        connection_name: connection.name,
+        tool_name: tool.name.clone(),
+        reason: ChatToolRefusalReason::NeedsApproval,
+    });
+    chat.messages.push(message);
+    state.store.create_chat(&chat).unwrap();
+
+    let before = current(&state).unwrap();
+    let row = before
+        .items
+        .iter()
+        .find(|row| row.kind == AttentionKind::Approval)
+        .unwrap();
+    assert_eq!(row.message_id.as_deref(), Some("refused-message"));
+    service
+        .commit_approval(
+            owner,
+            &connection.id,
+            &tool.name,
+            &policy::definition_hash(&tool),
+            ApprovalChoice::Deny,
+        )
+        .unwrap();
+    let after = current(&state).unwrap();
+    assert!(after.unavailable_scopes.is_empty());
+    assert!(!after
+        .items
+        .iter()
+        .any(|item| item.record_id == row.record_id));
+    assert!(after.revision > before.revision);
 }
 
 async fn setup(server: &Server) -> (tempfile::TempDir, Service, String) {

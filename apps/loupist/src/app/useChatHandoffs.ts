@@ -32,20 +32,12 @@ export type PendingChatTarget = {
   threadId: string;
   messageId?: string;
   selector?: string;
+  questionDraft?: { id: string; text: string };
   focusInteractive?: boolean;
   epoch: number;
 };
 
 type SurfaceDispatch = (action: { type: "closeAssetPage" } | { type: "closeLayers" }) => void;
-
-const WAITING_CHAT_CARD = ".question-card[data-request-id], .approval-card[data-request-id]";
-
-/** The newest card still waiting, or the newest settings refusal when nothing is waiting. */
-function elementForChatTarget(root: ParentNode, selector: string): HTMLElement | null {
-  const matches = [...root.querySelectorAll<HTMLElement>(selector)];
-  const waiting = matches.filter((element) => element.matches(WAITING_CHAT_CARD));
-  return (waiting.length ? waiting : matches).at(-1) ?? null;
-}
 
 /** Writes a seeded draft under its new thread before navigation, including when the reader has already left. */
 async function persistCreatedDraft(bridge: LoupistBridge, loupistId: string, threadId: string, draft: ChatDraft) {
@@ -194,8 +186,17 @@ export function useChatHandoffs({
       : target.messageId
         ? root.querySelector<HTMLElement>(`[data-message-id="${CSS.escape(target.messageId)}"]`)
         : target.selector
-          ? elementForChatTarget(root, target.selector)
+          ? root.querySelector<HTMLElement>(target.selector)
           : null;
+    if (!element && target.questionDraft && activeDraft && root) {
+      // Busy Bot may still be delivering this post. Quote its exact question into the owner's existing draft.
+      const chip = quoteChip(target.questionDraft.id, target.questionDraft.text);
+      activeDraft.chips = [...(activeDraft.chips ?? []).filter(other => other.key !== chip.key), chip];
+      pendingChatMessage.current = null;
+      drafts.refresh();
+      focusComposerAtEnd(root.querySelector<HTMLTextAreaElement>("textarea[data-chat-composer]"));
+      return;
+    }
     if (!element) return;
     const scroller = element.closest<HTMLElement>('[data-slot="conversation-scroll"]');
     scroller?.dispatchEvent(new CustomEvent("loupist:hold-scroll"));
@@ -212,10 +213,13 @@ export function useChatHandoffs({
     }, 2400);
     targetTurnTimer.current = { element, timer };
     if (target.focusInteractive) {
-      element.querySelector<HTMLButtonElement>("button:not(:disabled)")?.focus({ preventScroll: true });
+      const control = element.querySelector<HTMLElement>("button:not(:disabled), textarea:not(:disabled)");
+      if (control) control.focus({ preventScroll: true });
+      else if (target.questionDraft) focusComposerAtEnd(root?.querySelector<HTMLTextAreaElement>("textarea[data-chat-composer]") ?? null);
+      else element.focus({ preventScroll: true });
     }
     pendingChatMessage.current = null;
-  }, [tab, effectiveChatKey, selectedLoupistId, effectiveThreadId, threads, handoffTick, navigationEpoch]);
+  }, [tab, effectiveChatKey, selectedLoupistId, effectiveThreadId, threads, handoffTick, navigationEpoch, activeDraft, drafts]);
   const quoteReaderSelection = useCallback(async (sourceId: string, text: string, retained?: KnowledgeSourceSelectionRequest) => {
     if (!activeDraft) return;
     const epoch = navigationEpoch.current;
@@ -238,7 +242,7 @@ export function useChatHandoffs({
     });
   }, [activeDraft, drafts, bridge, selectedLoupistId, effectiveChatKey, closeWorkspace, navigationEpoch, requestComposerFocus]);
   const [botReceipt, setBotReceipt] = useState<{ loupistId: string; postId: string; epoch: number } | null>(null);
-  const openBotPost = useCallback((postId: string) => {
+  const openBotPost = useCallback((postId: string, questionDraft?: PendingChatTarget["questionDraft"]) => {
     if (!selectedLoupist) return;
     const loupistId = selectedLoupist.id;
     const homeId = `home-${loupistId}`;
@@ -251,10 +255,14 @@ export function useChatHandoffs({
       setTab("chat");
       // Record the post target with the epoch resulting from our own `setTab("chat")` navigation
       // so the guard does not immediately self-invalidate, while later user navigation cancels it.
-      setBotReceipt({ loupistId, postId, epoch: navigationEpoch.current });
+      if (questionDraft) {
+        rememberChatMessage({ loupistId, threadId: homeId, messageId: postId, questionDraft, focusInteractive: true, epoch: navigationEpoch.current });
+      } else {
+        setBotReceipt({ loupistId, postId, epoch: navigationEpoch.current });
+      }
       void refreshThreads(loupistId).catch(() => {});
     });
-  }, [selectedLoupist, guardProfileLeave, dispatchSurface, setMemoryPage, setNoteReaderOpen, closeWorkspace, navigationEpoch, setActiveThreadForLoupist, refreshThreads, setTab]);
+  }, [selectedLoupist, guardProfileLeave, dispatchSurface, setMemoryPage, setNoteReaderOpen, closeWorkspace, navigationEpoch, setActiveThreadForLoupist, refreshThreads, setTab, rememberChatMessage]);
   const openScheduledTask = useCallback((taskId: string, handoffReceipt = false) => {
     if (!selectedLoupist) return;
     const homeId = `home-${selectedLoupist.id}`;
@@ -376,11 +384,11 @@ export function useChatHandoffs({
     }
     askInChat(text, `home-${selectedLoupistId}`);
   }, [selectedLoupistId, tab, threads, effectiveThreadId, askInChat]);
-  const [botRequest, setBotRequest] = useState<{ id: number; loupistId: string; threadId: string; text: string } | null>(null);
+  const [botRequest, setBotRequest] = useState<{ id: number; clientUuid: string; loupistId: string; threadId: string; text: string } | null>(null);
   const askBot = useCallback((text: string) => {
     if (!selectedLoupistId) return;
     const threadId = `home-${selectedLoupistId}`;
-    setBotRequest({ id: Date.now(), loupistId: selectedLoupistId, threadId, text });
+    setBotRequest({ id: Date.now(), clientUuid: crypto.randomUUID(), loupistId: selectedLoupistId, threadId, text });
     setMemoryPage(null);
     dispatchSurface({ type: "closeAssetPage" });
     setNoteReaderOpen(false);

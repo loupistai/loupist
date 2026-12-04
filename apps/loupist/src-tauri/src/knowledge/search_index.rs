@@ -16,6 +16,7 @@ use super::model::{
     PublishedRepresentation, PublishedSpan, RecordKind, Selector, SourceRecordPayload,
     WorldSnapshotBody,
 };
+use super::world_store::{self, Tier};
 
 const INDEXED_TEXT_CHARS: usize = 64 * 1024;
 pub const SEARCH_LIMIT: usize = 20;
@@ -48,6 +49,7 @@ pub struct SearchOptions {
     pub periods: Vec<String>,
     pub source_types: Vec<String>,
     pub include_metadata: bool,
+    pub as_of: Option<chrono::NaiveDate>,
     /// The loaded bundled embedding model; no network or provider calls are
     /// made. Without it, search ranks by words and Map names alone.
     pub semantic_model: Option<super::LocalModel>,
@@ -56,13 +58,18 @@ pub struct SearchOptions {
 /// Owned authorized inputs, with no SQLite transaction or folder lock.
 pub struct PreparedSearch {
     candidates: Vec<Candidate>,
-    payloads: BTreeMap<String, String>,
+    payloads: BTreeMap<String, SearchPayload>,
     groups: Vec<Group>,
     /// Each Map entity's spellings, for a query that names one of them.
     entities: Arc<Vec<Vec<String>>>,
     query: String,
     limit: usize,
     options: SearchOptions,
+}
+
+enum SearchPayload {
+    Record(String),
+    World(Box<WorldSnapshotBody>),
 }
 
 struct Candidate {
@@ -79,6 +86,7 @@ pub struct RankedSearch {
 impl RankedSearch {
     /// The host supplies freshly authorized visible revisions after scoring.
     /// Cache contents never decide which records are visible.
+    #[cfg(test)]
     pub fn retain_current(&mut self, revisions: &BTreeSet<String>) {
         self.documents
             .retain(|document| revisions.contains(&document.revision_id));
@@ -123,7 +131,18 @@ pub(super) fn index_payload(
             search_text
          ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
     )?;
-    for draft in documents(blobs, kind, title, payload)? {
+    let drafts = if kind == RecordKind::World {
+        let (head, body) = world_store::load_body(tx, record_id, Tier::All)?;
+        if head.revision_id != revision_id {
+            return Err(KnowledgeError::NotFound);
+        }
+        let mut drafts = vec![metadata(kind, title, title)];
+        world_documents(title, &body, &mut drafts);
+        drafts
+    } else {
+        documents(blobs, kind, title, payload)?
+    };
+    for draft in drafts {
         // Rust owns these lists (Knowledge schema 7 dropped the SQL whitelists).
         if !matches!(draft.kind, "source" | "lens" | "world")
             || !matches!(
@@ -153,6 +172,7 @@ pub(super) fn index_payload(
     Ok(())
 }
 
+#[cfg(test)]
 pub(super) fn prepare_visible(
     tx: &Transaction<'_>,
     loupist_id: &str,
@@ -161,6 +181,20 @@ pub(super) fn prepare_visible(
     limit: usize,
     options: &SearchOptions,
 ) -> KnowledgeResult<PreparedSearch> {
+    let pin = super::call_read::CallReadPin::acquire(tx, loupist_id, None)?;
+    prepare_at(tx, loupist_id, scope, needle, limit, options, &pin)
+}
+
+pub(super) fn prepare_at(
+    tx: &Transaction<'_>,
+    loupist_id: &str,
+    scope: &str,
+    needle: &str,
+    limit: usize,
+    options: &SearchOptions,
+    pin: &super::call_read::CallReadPin,
+) -> KnowledgeResult<PreparedSearch> {
+    pin.validate(tx, loupist_id, pin.cutoff)?;
     if needle.chars().count() > 400 {
         return Err(KnowledgeError::Invalid("knowledge query is too long"));
     }
@@ -195,8 +229,21 @@ pub(super) fn prepare_visible(
     }
     // The Map's names, parsed once per World revision. A World that cannot be
     // read only costs cross-language matches.
-    let entities = if groups.is_empty() {
+    let entities = if groups.is_empty() || pin.world.is_none() {
         Arc::default()
+    } else if let Some(world) = pin.world.as_ref().filter(|world| {
+        world.revision_id
+            != super::revision::current_head(tx, &world.world_record_id)
+                .ok()
+                .flatten()
+                .unwrap_or_default()
+    }) {
+        super::identity::with_world_identity(
+            loupist_id,
+            &world.revision_id,
+            || Ok(world.document(tx, loupist_id)?.0.nodes),
+            |index| index.names(),
+        )?
     } else {
         super::lens::world_identity(tx, loupist_id, |world| world.names())
             .ok()
@@ -206,28 +253,30 @@ pub(super) fn prepare_visible(
 
     // Loupist ownership and current revisions are applied before either lexical
     // scoring or embedding. A semantic cache can never widen authority.
-    let structured = !options.companies.is_empty()
-        || !options.periods.is_empty()
-        || !options.source_types.is_empty();
-    // A World payload contains every claim. Joining that payload into every
-    // sorted claim row can spill gigabytes to SQLite's temporary storage.
-    // Keep the sort narrow and decode each current revision once, on demand.
-    let mut payloads = BTreeMap::new();
+    // Keep the sort narrow and load each revision's filter inputs once.
+    // Joining the entire World into every claim row can spill gigabytes.
     let mut statement = tx.prepare(
-        "SELECT d.kind, d.record_id, d.revision_id, d.span_id, d.object_id, d.coverage, d.title, d.body, d.aliases
+        "SELECT m.kind, d.record_id, d.revision_id, d.span_id, d.object_id, d.coverage, d.title, d.body, d.aliases
          FROM knowledge_search_documents d
-         JOIN knowledge_records m ON m.record_id = d.record_id AND m.owner_loupist_id = ?1
+         JOIN knowledge_records m ON m.record_id = d.record_id AND m.kind = d.kind AND m.owner_loupist_id = ?1
          JOIN knowledge_record_heads h ON h.record_id = d.record_id
-         JOIN knowledge_record_revisions r ON r.revision_id = d.revision_id
-         WHERE d.revision_id = h.revision_id
-           AND (?2 = 'all' OR d.kind = ?2)
+         JOIN knowledge_record_revisions r ON r.revision_id = d.revision_id AND r.record_id = m.record_id
+         LEFT JOIN knowledge_revision_intervals i ON i.record_id=d.record_id AND i.revision_id=d.revision_id
+         WHERE ((m.kind='world' AND d.revision_id=?4) OR
+                (i.first_generation<=?3 AND (i.end_generation IS NULL OR i.end_generation>?3)))
+           AND (?2 = 'all' OR m.kind = ?2)
            AND NOT EXISTS (
              SELECT 1 FROM knowledge_lens_metadata meta
              WHERE meta.record_id = d.record_id AND meta.archived_at_ms IS NOT NULL
            )
          ORDER BY d.record_id, d.kind, d.span_id, d.object_id",
     )?;
-    let mut rows = statement.query(params![loupist_id, scope])?;
+    let mut rows = statement.query(params![
+        loupist_id,
+        scope,
+        pin.generation,
+        pin.world.as_ref().map(|w| &w.revision_id)
+    ])?;
     let mut candidates = Vec::new();
     while let Some(row) = rows.next()? {
         let record_id: String = row.get(1)?;
@@ -242,14 +291,6 @@ pub(super) fn prepare_visible(
         let body: String = row.get(7)?;
         let aliases: String = row.get(8)?;
         let revision_id: String = row.get(2)?;
-        if structured && !payloads.contains_key(&revision_id) {
-            let payload: String = tx.query_row(
-                "SELECT payload_json FROM knowledge_record_revisions WHERE revision_id = ?1",
-                [&revision_id],
-                |row| row.get(0),
-            )?;
-            payloads.insert(revision_id.clone(), payload);
-        }
         candidates.push(Candidate {
             aliases,
             document: SearchDocument {
@@ -268,6 +309,52 @@ pub(super) fn prepare_visible(
             },
         });
     }
+    // World search documents are head-only. Rebuild a selected historical
+    // World's bounded index inputs from its retained projection.
+    if matches!(scope, "all" | "world") {
+        if let Some(world) = &pin.world {
+            if (options.record_ids.is_empty()
+                || options.record_ids.contains(&world.world_record_id))
+                && super::revision::current_head(tx, &world.world_record_id)?.as_deref()
+                    != Some(&world.revision_id)
+            {
+                let (body, _) = world.document(tx, loupist_id)?;
+                let record =
+                    super::authority::require_record(tx, loupist_id, &world.world_record_id)?;
+                let mut drafts = vec![metadata(RecordKind::World, &record.title, &record.title)];
+                world_documents(&record.title, &body, &mut drafts);
+                for d in drafts
+                    .into_iter()
+                    .filter(|d| options.include_metadata || d.coverage != "metadata_only")
+                {
+                    candidates.push(Candidate {
+                        aliases: d.aliases,
+                        document: SearchDocument {
+                            kind: "world".into(),
+                            record_id: world.world_record_id.clone(),
+                            revision_id: world.revision_id.clone(),
+                            span_id: d.span_id,
+                            object_id: d.object_id,
+                            coverage: d.coverage.into(),
+                            title: d.title,
+                            snippet: d.body,
+                            score: 0,
+                            matched_terms: Vec::new(),
+                            retrieval: "lexical".into(),
+                        },
+                    });
+                }
+            }
+        }
+    }
+    let structured = !options.companies.is_empty()
+        || !options.periods.is_empty()
+        || !options.source_types.is_empty();
+    let payloads = if structured {
+        load_structured_payloads(tx, loupist_id, &candidates)?
+    } else {
+        BTreeMap::new()
+    };
     Ok(PreparedSearch {
         candidates,
         payloads,
@@ -277,6 +364,41 @@ pub(super) fn prepare_visible(
         limit,
         options: options.clone(),
     })
+}
+
+fn load_structured_payloads(
+    tx: &Transaction<'_>,
+    owner: &str,
+    candidates: &[Candidate],
+) -> KnowledgeResult<BTreeMap<String, SearchPayload>> {
+    let mut payloads = BTreeMap::new();
+    for candidate in candidates {
+        let SearchDocument {
+            kind,
+            record_id,
+            revision_id,
+            ..
+        } = &candidate.document;
+        if payloads.contains_key(revision_id) {
+            continue;
+        }
+        let payload = if kind == "world" {
+            let body = world_store::WorldPin::revision(tx, owner, record_id, revision_id)?
+                .document(tx, owner)?
+                .0;
+            SearchPayload::World(Box::new(body))
+        } else {
+            SearchPayload::Record(tx.query_row(
+                "SELECT r.payload_json FROM knowledge_record_revisions r
+                 JOIN knowledge_records m ON m.record_id = r.record_id AND m.kind <> 'world'
+                 WHERE r.revision_id = ?1 AND r.record_id = ?2",
+                params![revision_id, record_id],
+                |row| row.get(0),
+            )?)
+        };
+        payloads.insert(revision_id.clone(), payload);
+    }
+    Ok(payloads)
 }
 
 pub(super) fn visible_revisions(
@@ -294,6 +416,56 @@ pub(super) fn visible_revisions(
 }
 
 impl PreparedSearch {
+    pub(crate) fn exclude(&mut self, records: &BTreeSet<String>) {
+        self.candidates
+            .retain(|c| !records.contains(&c.document.record_id));
+    }
+
+    /// Use the same documents and ranking inputs as a search performed against
+    /// the projected World. This runs before scoring or limiting the results.
+    pub(super) fn project_world(
+        &mut self,
+        world: &super::OwnedRecord,
+        scope: &str,
+        body: WorldSnapshotBody,
+    ) {
+        self.entities = super::identity::WorldIdentity::new(&body.nodes).names();
+        if !matches!(scope, "all" | "world")
+            || (!self.options.record_ids.is_empty()
+                && !self.options.record_ids.contains(&world.record_id))
+        {
+            return;
+        }
+        let Some(revision) = &world.revision_id else {
+            return;
+        };
+        self.candidates
+            .retain(|c| c.document.record_id != world.record_id || c.document.object_id.is_empty());
+        let mut drafts = Vec::new();
+        world_documents(&world.title, &body, &mut drafts);
+        for draft in drafts {
+            self.candidates.push(Candidate {
+                aliases: draft.aliases,
+                document: SearchDocument {
+                    kind: draft.kind.into(),
+                    record_id: world.record_id.clone(),
+                    revision_id: revision.clone(),
+                    span_id: draft.span_id,
+                    object_id: draft.object_id,
+                    coverage: draft.coverage.into(),
+                    title: draft.title,
+                    snippet: draft.body,
+                    score: 0,
+                    matched_terms: Vec::new(),
+                    retrieval: "lexical".into(),
+                },
+            });
+        }
+        if let Some(payload) = self.payloads.get_mut(revision) {
+            *payload = SearchPayload::World(Box::new(body));
+        }
+    }
+
     /// Tokenization, model loading, filtering, scoring and excerpts run without
     /// holding a canonical connection. An unavailable cache only costs computation.
     pub fn rank(self, cache_path: Option<&std::path::Path>) -> RankedSearch {
@@ -315,7 +487,13 @@ impl PreparedSearch {
         }
         let payloads: BTreeMap<_, serde_json::Value> = payloads
             .into_iter()
-            .map(|(revision, text)| (revision, serde_json::from_str(&text).unwrap_or_default()))
+            .map(|(revision, payload)| {
+                let value = match payload {
+                    SearchPayload::Record(text) => serde_json::from_str(&text),
+                    SearchPayload::World(body) => serde_json::to_value(body),
+                };
+                (revision, value.unwrap_or_default())
+            })
             .collect();
         let candidates: Vec<Candidate> = candidates
             .into_iter()
@@ -1237,10 +1415,7 @@ fn documents(
             };
             drafts.push(text_document(kind, title, "", "", &body, ""));
         }
-        RecordKind::World => {
-            let body = WorldSnapshotBody::deserialize(payload)?;
-            world_documents(title, &body, &mut drafts);
-        }
+        RecordKind::World => return Err(KnowledgeError::Invalid("World indexing requires a body")),
     }
     Ok(drafts)
 }
@@ -1254,9 +1429,14 @@ fn source_documents(
     let source = &payload.source;
     for capture in &source.captures {
         for representation in &capture.representations {
+            let prepared = blobs.and_then(|b| b.prepared_search_text(&representation.digest)).filter(|_| {
+                is_text_media(&representation.media_type) && representation.spans.iter().all(|span|
+                    span.selected_digest == representation.digest && matches!(span.selector, Selector::ByteRange {start:0,end} if end==representation.byte_length))
+            });
             let bytes = match blobs {
                 Some(blobs)
-                    if is_text_media(&representation.media_type)
+                    if prepared.is_none()
+                        && is_text_media(&representation.media_type)
                         && !representation.spans.is_empty() =>
                 {
                     Some(blobs.read(&representation.digest)?)
@@ -1268,7 +1448,10 @@ fn source_documents(
                     "{module_title}\n{}\n{}\n{}",
                     source.title, representation.document_id, span.context_note
                 );
-                let text = span_text(bytes.as_deref(), representation, span)?;
+                let text = match prepared {
+                    Some(body) => body.map(|(text, _)| text.to_owned()),
+                    None => span_text(bytes.as_deref(), representation, span)?,
+                };
                 if let Some(text) = text {
                     let full = matches!(
                         &span.selector,
@@ -1277,7 +1460,7 @@ fn source_documents(
                     );
                     let mut coverage = if full { "included_full" } else { "snippet" };
                     let body = bounded(&text);
-                    if body.len() < text.len() {
+                    if body.len() < prepared.flatten().map_or(text.len(), |(_, len)| len) {
                         coverage = "snippet";
                     }
                     drafts.push(Draft {
@@ -1320,8 +1503,7 @@ fn world_documents(title: &str, body: &WorldSnapshotBody, drafts: &mut Vec<Draft
         let mut aliases = Vec::new();
         for endpoint in &claim.endpoints {
             if let Some(node) = nodes.get(endpoint.node_id.as_str()) {
-                aliases.push(node.name.clone());
-                aliases.extend(node.aliases.iter().cloned());
+                aliases.extend(super::identity::spellings(node).map(str::to_owned));
             }
         }
         drafts.push(Draft {
@@ -1402,7 +1584,7 @@ fn text_document(
     }
 }
 
-fn bounded(value: &str) -> String {
+pub(super) fn bounded(value: &str) -> String {
     value.chars().take(INDEXED_TEXT_CHARS).collect()
 }
 
@@ -1425,8 +1607,8 @@ mod tests {
 
     use crate::knowledge::{
         test_support, Authorship, Coverage, CreateRecord, GraphClaim, GraphNode, KnowledgeStore,
-        RecordKind, RepresentationRole, RetainMaterial, RetainNewSource, SealWorld, Selector,
-        SourceClass,
+        KnowledgeWrite, RecordKind, RepresentationRole, RetainMaterial, RetainNewSource, SealWorld,
+        Selector, SourceClass,
     };
     use std::collections::BTreeMap;
 
@@ -1867,6 +2049,102 @@ mod tests {
             }
         )
         .is_empty());
+    }
+
+    fn mislabeled_world_candidate(write: &KnowledgeWrite<'_>) -> KnowledgeResult<Candidate> {
+        let record = write.create_record(CreateRecord {
+            loupist_id: "loupist-a".into(),
+            kind: RecordKind::World,
+            title: "World".into(),
+            at_ms: 10,
+        })?;
+        let world = write.seal_world(SealWorld {
+            loupist_id: "loupist-a".into(),
+            record_id: record.record_id,
+            expected_revision_id: None,
+            at_ms: 11,
+            nodes: vec![],
+            claims: vec![],
+            annotations: vec![],
+            dependencies: vec![],
+        })?;
+        let mut prepared = prepare_visible(
+            write.tx,
+            "loupist-a",
+            "world",
+            "*",
+            10,
+            &SearchOptions {
+                include_metadata: true,
+                ..SearchOptions::default()
+            },
+        )?;
+        assert_eq!(prepared.candidates.len(), 1);
+        let mut candidate = prepared.candidates.pop().unwrap();
+        assert_eq!(candidate.document.revision_id, world.revision_id);
+
+        write
+            .tx
+            .execute_batch("DROP TRIGGER knowledge_record_revisions_no_update")?;
+        write.tx.execute(
+            "UPDATE knowledge_record_revisions SET payload_json = '{\"ticker\":\"GHOST\"}' WHERE revision_id = ?1",
+            [&world.revision_id],
+        )?;
+        candidate.document.kind = write.tx.query_row(
+            "UPDATE knowledge_search_documents SET kind = 'source'
+             WHERE revision_id = ?1 AND coverage = 'metadata_only'
+             RETURNING kind",
+            [&world.revision_id],
+            |row| row.get(0),
+        )?;
+        Ok(candidate)
+    }
+
+    #[test]
+    fn structured_search_discards_a_world_row_mislabeled_as_a_source() {
+        let directory = tempfile::tempdir().unwrap();
+        let store = KnowledgeStore::open(directory.path().join("knowledge.sqlite")).unwrap();
+        store
+            .transact(|write| {
+                mislabeled_world_candidate(write)?;
+                for scope in ["source", "all"] {
+                    let prepared = prepare_visible(
+                        write.tx,
+                        "loupist-a",
+                        scope,
+                        "*",
+                        10,
+                        &SearchOptions {
+                            companies: vec!["GHOST".into()],
+                            include_metadata: true,
+                            ..SearchOptions::default()
+                        },
+                    )?;
+                    assert!(prepared.payloads.is_empty());
+                    assert!(prepared.rank(None).documents.is_empty());
+                }
+                Ok(())
+            })
+            .unwrap();
+    }
+
+    #[test]
+    fn structured_payload_lookup_rejects_a_world_candidate_mislabeled_as_a_source() {
+        let directory = tempfile::tempdir().unwrap();
+        let store = KnowledgeStore::open(directory.path().join("knowledge.sqlite")).unwrap();
+        store
+            .transact(|write| {
+                // Feed the mislabeled candidate directly to the payload loop so the
+                // visible-record query cannot discard it before the payload predicate runs.
+                let candidate = mislabeled_world_candidate(write)?;
+                assert_eq!(candidate.document.kind, "source");
+                assert!(matches!(
+                    load_structured_payloads(write.tx, "loupist-a", &[candidate]),
+                    Err(KnowledgeError::Sqlite(rusqlite::Error::QueryReturnedNoRows))
+                ));
+                Ok(())
+            })
+            .unwrap();
     }
 
     #[test]

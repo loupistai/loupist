@@ -2,14 +2,14 @@ import type { Bucket, Hold } from "../../contracts/generated";
 import type { OpenRouterQuota } from "../../contracts/generated/providers/openrouter_quota";
 import { backgroundLine, creditLine, holdLine, sourcesLine } from "./allowanceCopy";
 
-const bucket = (state: Bucket["state"], used = 320, limit = 400): Bucket => ({ limit, used, reserved: 0, state });
+const bucket = (state: Bucket["state"], used = 1_600, limit = 2_000): Bucket => ({ limit, used, reserved: 0, state });
 
 it("uses the scheduler sentences for off, the 80% warning and the allowance hold", () => {
   expect(backgroundLine(bucket("off", 0, 0))).toBe("Off");
-  expect(backgroundLine(bucket("ok", 2, 400))).toBe("Background work: 2 of 400 requests today.");
-  expect(backgroundLine(bucket("warning", 320, 400))).toBe("Background work has used 320 of 400 requests today.");
-  expect(backgroundLine(bucket("reached", 400, 400))).toBe("Waiting for tomorrow's allowance.");
-  expect(sourcesLine(bucket("warning", 240, 300))).toBe("Sources from Chat have used 240 of 300 requests today.");
+  expect(backgroundLine(bucket("ok", 2, 2_000))).toBe("Background work: 2 of 2,000 requests today.");
+  expect(backgroundLine(bucket("warning", 1_600, 2_000))).toBe("Background work has used 1,600 of 2,000 requests today.");
+  expect(backgroundLine(bucket("reached", 2_000, 2_000))).toBe("Waiting for tomorrow's allowance.");
+  expect(sourcesLine(bucket("warning", 1_600, 2_000))).toBe("Sources from Chat have used 1,600 of 2,000 requests today.");
   expect(sourcesLine(bucket("off", 0, 0))).toBe("Off");
 });
 

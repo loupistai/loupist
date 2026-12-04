@@ -1,6 +1,9 @@
+import { attentionKey, isAttentionUnavailable, submitAttention, useAttentionState } from "../../../app/useAttention";
+import type { AttentionGuard } from "../../../contracts/attention";
+import type { LoupistBridge } from "../../../types";
 import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "../../../i18n";
-import type { CustomConnection, CustomConnectionsBridge, CustomToolCard } from "../../../contracts/customConnections";
+import type { CustomConnection, CustomToolCard } from "../../../contracts/customConnections";
 import { Button } from "../../ui/button";
 import { SegmentedControl, SegmentedControlItem } from "../../ui/segmented-control";
 import { humanizeToolName } from "./toolTitle";
@@ -36,21 +39,36 @@ function Tool({ tool, busy, onChoice }: { tool: CustomToolCard; busy: boolean; o
   </li>;
 }
 
-export function ToolReview({ bridge, connection, loupistId, onChanged, busy = false, onError, hint = true }: {
-  bridge: CustomConnectionsBridge; connection: CustomConnection; loupistId: string; onChanged: (record: CustomConnection) => void; busy?: boolean; onError: () => void;
+export function ToolReview({ bridge, connection, loupistId, onChanged, busy = false, onError, hint = true, sourceKey }: {
+  sourceKey?: string;
+  bridge: LoupistBridge; connection: CustomConnection; loupistId: string; onChanged: (record: CustomConnection) => void; busy?: boolean; onError: () => void;
   /** False when the caller says "Choose for each tool" beside its own Done button. */
   hint?: boolean;
 }) {
   const [saving, setSaving] = useState(false);
   const { t } = useTranslation("settings");
+  const attention = useAttentionState(bridge);
+  function pending(tool: CustomToolCard) {
+    const matching = attention.items.filter(item => item.kind === "approval" && item.loupistId === loupistId
+      && item.connectionId === connection.id && item.toolName === tool.name);
+    return matching.find(item => attentionKey(item) === sourceKey) ?? matching[0];
+  }
   async function choose(tool: CustomToolCard, choice: "always" | "deny") {
     setSaving(true);
-    try { onChanged(await bridge.customToolApprove({ loupist_id: loupistId, connection_id: connection.id, tool_name: tool.name, definition_hash: tool.definition_hash, choice })); }
+    const record = pending(tool);
+    const write = (guard?: AttentionGuard) => bridge.customToolApprove({
+      loupist_id: loupistId, connection_id: connection.id, tool_name: tool.name, definition_hash: tool.definition_hash, choice, ...guard,
+    });
+    try { onChanged(await (record ? submitAttention(bridge, record, write) : write())); }
     catch { onError(); }
     finally { setSaving(false); }
   }
   return <>
-    <ul className="custom-tools" aria-label={t("custom.tools")}>{connection.tools.map(tool => <Tool key={`${connection.id}:${loupistId}:${tool.name}:${tool.definition_hash}`} tool={tool} busy={busy || saving || !loupistId} onChoice={choice => void choose(tool, choice)} />)}</ul>
+    <ul className="custom-tools" aria-label={t("custom.tools")}>{connection.tools.map(tool => {
+      const item = pending(tool);
+      const blocked = saving || busy || !loupistId || Boolean(attention.error || item && (isAttentionUnavailable(attention.snapshot, item) || attention.submitting.has(attentionKey(item))));
+      return <Tool key={`${connection.id}:${loupistId}:${tool.name}:${tool.definition_hash}`} tool={tool} busy={blocked} onChoice={choice => void choose(tool, choice)} />;
+    })}</ul>
     {hint && !reviewComplete(connection) ? <ReviewHint /> : null}
   </>;
 }

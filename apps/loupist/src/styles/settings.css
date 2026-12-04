@@ -95,6 +95,22 @@
 .agent-config-number input { min-width: 0; }
 .agent-config-group { padding: var(--gg-space-4) 0; }
 .agent-config-group + .agent-config-group { border-top: 1px solid var(--gg-color-border-subtle); }
+.world-storage { display: grid; gap: var(--gg-space-3); padding-block: var(--gg-space-4); border-top: 1px solid var(--gg-color-border-subtle); }
+.world-storage h2, .world-storage h3 { margin: 0; font-size: var(--gg-text-reading); font-weight: var(--gg-weight-semibold); }
+.world-storage p, .world-storage ul { margin: 0; padding: 0; }
+.world-storage ul { list-style: none; }
+.world-storage-detail { color: var(--gg-color-text-secondary); font-size: var(--gg-text-control); }
+.world-storage-detail[role="alert"] { color: var(--gg-color-negative); }
+.world-storage-feedback:empty { position: absolute; }
+.world-storage-actions { display: flex; flex-wrap: wrap; align-items: center; gap: var(--gg-space-2); }
+.world-storage-versions { display: grid; gap: var(--gg-space-2); }
+.world-storage-versions li { border-top: 1px solid var(--gg-color-border-subtle); }
+.world-storage-checkpoint[data-slot="button"] { width: 100%; height: auto; flex-wrap: wrap; justify-content: flex-start; column-gap: var(--gg-space-3); padding-block: var(--gg-space-2); white-space: normal; text-align: start; }
+.world-storage-checkpoint span { color: var(--gg-color-text-secondary); font-weight: var(--gg-weight-regular); }
+.world-storage [aria-disabled="true"], .world-restore-dialog [aria-disabled="true"] { opacity: .5; cursor: default; }
+.world-restore-counts { margin: 0; }
+.world-restore-counts > div { display: flex; justify-content: space-between; gap: var(--gg-space-3); padding-block: var(--gg-space-1); border-bottom: 1px solid var(--gg-color-border-subtle); }
+.world-restore-counts dd { margin: 0; font-variant-numeric: tabular-nums; }
 .agent-config-file { display: grid; gap: var(--gg-space-4); }
 .agent-config-file code { overflow-wrap: anywhere; font-size: var(--gg-text-meta); color: var(--gg-color-text-secondary); }
 .agent-config-file > div { display: flex; gap: var(--gg-space-2); flex-wrap: wrap; }

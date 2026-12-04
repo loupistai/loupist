@@ -6,7 +6,7 @@ use std::cell::RefCell;
 use serde_json::{json, Value};
 
 use crate::knowledge::graph_inference::{InferenceDisposition, InferenceReply};
-use crate::knowledge::world_extract::bridge::{Bridge, BridgeConfig, Stop};
+use crate::knowledge::world_extract::bridge::{Answered, Bridge, BridgeConfig, Stop};
 use crate::knowledge::world_extract::ontology::merged_schema;
 use crate::knowledge::world_extract::pipeline::{Edge, Episode, Graph, Harness, Node};
 use crate::knowledge::world_extract::search::MemoryClaimText;
@@ -111,8 +111,8 @@ fn run(facts: &[String], allowance: u32, reply: impl Fn(&Value) -> InferenceRepl
     let mut infer = |request: Value| {
         assert_eq!(request["response_schema"]["title"], "FigureBatch");
         assert_eq!(request["stage"], "figures");
-        // The figure stage uses the extraction profile, not the fast one.
-        assert_eq!(request["model_profile"], "p");
+        assert_eq!(request["model_profile"], "fast");
+        assert_eq!(request["small"], true);
         let user = request["messages"][1]["content"]
             .as_str()
             .unwrap()
@@ -157,6 +157,101 @@ fn run(facts: &[String], allowance: u32, reply: impl Fn(&Value) -> InferenceRepl
         calls: calls.into_inner(),
         result,
     }
+}
+
+#[test]
+fn canonical_summary_batches_and_figures_share_one_dispatch() {
+    let mut waves = Vec::new();
+    let mut canonical_requests = 0;
+    let mut infer = |requests: Vec<Value>| {
+        waves.push(
+            requests
+                .iter()
+                .map(|request| request["stage"].as_str().unwrap_or("embed").to_owned())
+                .collect::<Vec<_>>(),
+        );
+        requests.into_iter().map(|request| {
+            let reply = match request["stage"].as_str() {
+                Some("summaries") => {
+                    assert_eq!(request["small"], true);
+                    let text = request["messages"][1]["content"].as_str().unwrap();
+                    if text.contains(r#""name": "Kestrel Shipping""#) {
+                        canonical_requests += 1;
+                        let summary = if canonical_requests == 1 {
+                            "Freight revenue rose."
+                        } else {
+                            "An update prepared from stale input."
+                        };
+                        completed(json!({"summaries": [{"name": "Kestrel Shipping", "summary": summary}]}))
+                    } else {
+                        completed(json!({"summaries": []}))
+                    }
+                }
+                Some("dedupe_nodes") => completed(json!({"entity_resolutions": [
+                    {"id": 0, "name": "Kestrel", "duplicate_candidate_id": 0},
+                    {"id": 1, "name": "Kestrel Shipping ASA", "duplicate_candidate_id": 0},
+                ]})),
+                Some("figures") => completed(structures(&request, 1e6)),
+                _ => InferenceReply {
+                    disposition: InferenceDisposition::Completed,
+                    body: json!({"vectors": vec![vec![1.0]; request["inputs"].as_array().unwrap().len()]}),
+                },
+            };
+            Answered { reply, elapsed: std::time::Duration::ZERO }
+        }).collect()
+    };
+    let mut bridge = Bridge::concurrent(config(8), &mut infer);
+    let schema = merged_schema(&Default::default());
+    let text = MemoryClaimText::new(std::iter::empty()).unwrap();
+    let episode = Episode {
+        key: "ep".into(),
+        content: CONTENT.into(),
+        valid_at: text::from_isoformat("2026-11-01T00:00:00+00:00").unwrap(),
+        source: None,
+    };
+    let mut harness = Harness::new(
+        &mut bridge,
+        &schema,
+        episode,
+        Vec::new(),
+        String::new(),
+        Graph::default(),
+        &text,
+    );
+    let mut first = node();
+    first.summary = "Prior fact. ".repeat(220);
+    let mut alias = node();
+    alias.uuid = "alias-1".into();
+    alias.name = "Kestrel".into();
+    let mut nodes = vec![harness.add_node(alias)];
+    let mut candidates = vec![vec![first.clone()]];
+    for index in 1..31 {
+        let mut extra = node();
+        extra.uuid = format!("node-{index}");
+        extra.name = format!("Entity {index}");
+        nodes.push(harness.add_node(extra));
+        candidates.push(Vec::new());
+    }
+    let mut alias = node();
+    alias.uuid = "alias-2".into();
+    alias.name = "Kestrel Shipping ASA".into();
+    nodes.push(harness.add_node(alias));
+    candidates.push(vec![first]);
+    let (nodes, _) = harness.resolve_with_candidates(&nodes, candidates).unwrap();
+    assert_eq!(nodes[0], nodes[31]);
+    let fact = harness.add_edge(edge(1, revenue(12)));
+    harness.summarize_and_structure(&nodes, &[fact]).unwrap();
+    assert_eq!(harness.node(nodes[0]).summary, "Freight revenue rose.");
+    assert!(harness.edge(fact).figure.is_some());
+    assert_eq!(canonical_requests, 1);
+    assert_eq!(
+        waves,
+        [
+            vec!["dedupe_nodes"],
+            vec!["summaries", "summaries", "figures"],
+            vec!["embed"]
+        ]
+    );
 }
 
 #[test]

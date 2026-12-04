@@ -43,6 +43,10 @@ pub(crate) struct RunNowRequest {
 #[cfg_attr(test, derive(ts_rs::TS))]
 #[serde(deny_unknown_fields)]
 pub(crate) struct StatusRequest {
+    #[cfg_attr(test, ts(optional))]
+    snapshot_epoch: Option<String>,
+    #[cfg_attr(test, ts(optional))]
+    snapshot_revision: Option<u64>,
     loupist_id: String,
     task_id: String,
     expected_revision: u64,
@@ -53,6 +57,12 @@ pub(crate) struct StatusRequest {
 #[cfg_attr(test, derive(ts_rs::TS))]
 #[serde(deny_unknown_fields)]
 pub(crate) struct RevisionRequest {
+    #[serde(rename = "snapshot_epoch")]
+    #[cfg_attr(test, ts(optional))]
+    pub snapshot_epoch: Option<String>,
+    #[serde(rename = "snapshot_revision")]
+    #[cfg_attr(test, ts(optional))]
+    pub snapshot_revision: Option<u64>,
     loupist_id: String,
     task_id: String,
     expected_revision: u64,
@@ -660,11 +670,19 @@ pub(crate) fn scheduled_task_confirm(
     request: RevisionRequest,
     state: State<'_, AppState>,
 ) -> Result<Task, CommandError> {
-    service::confirm(
+    super::attention::guarded(
         &state,
         &request.loupist_id,
-        &request.task_id,
-        request.expected_revision,
+        request.snapshot_epoch.as_deref(),
+        request.snapshot_revision,
+        || {
+            service::confirm(
+                &state,
+                &request.loupist_id,
+                &request.task_id,
+                request.expected_revision,
+            )
+        },
     )
 }
 
@@ -684,6 +702,10 @@ pub(crate) struct ProposalDeclineRequest {
     loupist_id: String,
     task_id: String,
     visit: i64,
+    #[cfg_attr(test, ts(optional))]
+    snapshot_epoch: Option<String>,
+    #[cfg_attr(test, ts(optional))]
+    snapshot_revision: Option<u64>,
     declined: bool,
 }
 
@@ -696,7 +718,8 @@ pub(crate) struct ProposalVisitRequest {
 }
 
 #[tauri::command(async, rename_all = "snake_case")]
-pub(crate) fn scheduled_proposal_set_declined(
+pub(crate) fn scheduled_proposal_set_declined<R: tauri::Runtime>(
+    window: tauri::Window<R>,
     request: ProposalDeclineRequest,
     state: State<'_, AppState>,
 ) -> Result<(), CommandError> {
@@ -704,83 +727,53 @@ pub(crate) fn scheduled_proposal_set_declined(
         .maintenance
         .admit_kind(crate::runs::maintenance::MaintenanceActivityKind::ChatMutation)?;
     service::ensure_visible(&state, &request.loupist_id)?;
-    state
-        .store
-        .scheduled_proposal_set_declined(
-            &request.loupist_id,
-            &request.task_id,
-            request.visit,
-            request.declined,
-        )
-        .map_err(map_store)?;
+    super::attention::guarded(
+        &state,
+        &request.loupist_id,
+        request.snapshot_epoch.as_deref(),
+        request.snapshot_revision,
+        || {
+            super::attention::visits(&state).require(
+                window.label(),
+                &request.loupist_id,
+                request.visit,
+            )?;
+            state
+                .store
+                .scheduled_proposal_set_declined(
+                    &request.loupist_id,
+                    &request.task_id,
+                    request.visit,
+                    request.declined,
+                )
+                .map_err(map_store)
+        },
+    )?;
     crate::briefings::desktop::changed(&request.loupist_id);
     Ok(())
 }
 
-#[tauri::command(async, rename_all = "snake_case")]
-pub(crate) fn scheduled_proposal_visit_end(
+#[tauri::command(rename_all = "snake_case")]
+pub(crate) fn scheduled_proposal_visit_start<R: tauri::Runtime>(
+    window: tauri::Window<R>,
     request: ProposalVisitRequest,
     state: State<'_, AppState>,
 ) -> Result<(), CommandError> {
-    let _activity = state
-        .maintenance
-        .admit_kind(crate::runs::maintenance::MaintenanceActivityKind::ChatMutation)?;
-    service::ensure_visible(&state, &request.loupist_id)?;
-    let removed = state
-        .store
-        .scheduled_proposal_visit_end(&request.loupist_id, request.visit)
-        .map_err(map_store)?;
-    if removed > 0 {
-        crate::briefings::desktop::changed(&request.loupist_id);
-    }
-    Ok(())
+    // Only a small in-memory reservation. Native dispatch orders registration
+    // before any subsequent page reset; writes validate owner access separately.
+    super::attention::visits(&state).start(window.label(), &request.loupist_id, request.visit)
 }
 
-#[derive(Clone, Debug, Deserialize)]
-#[cfg_attr(test, derive(ts_rs::TS))]
-#[serde(deny_unknown_fields)]
-pub struct HandoffResolutionsRequest {
-    pub loupist_id: String,
-    pub handoff_ids: Vec<String>,
-}
-
-/// Current states for visible handoff receipts, including a live research reply.
 #[tauri::command(async, rename_all = "snake_case")]
-pub(crate) fn scheduled_handoff_resolutions(
-    request: HandoffResolutionsRequest,
+pub(crate) fn scheduled_proposal_visit_end<R: tauri::Runtime>(
+    window: tauri::Window<R>,
+    request: ProposalVisitRequest,
     state: State<'_, AppState>,
-) -> Result<Vec<crate::scheduled_tasks::types::HandoffResolution>, CommandError> {
-    service::ensure_visible(&state, &request.loupist_id)?;
-    if request.handoff_ids.len() > 100
-        || request.handoff_ids.iter().any(|id| {
-            !crate::scheduled_tasks::questions::is_learning(id)
-                || id.len() > 64
-                || crate::scheduled_tasks::types::identifier(id).is_err()
-        })
-    {
-        return Err(CommandError::invalid(
-            "Invalid learning handoff identifiers",
-        ));
-    }
-    {
-        crate::scheduled_tasks::types::identifier(&request.loupist_id).map_err(map_store)?;
-        let connection = state
-            .store
-            .lock_loupist(&request.loupist_id)
-            .map_err(map_store)?;
-        crate::scheduled_tasks::store::require_loupist(&connection, &request.loupist_id)
-            .map_err(map_store)?;
-    }
-    let ids = request
-        .handoff_ids
-        .iter()
-        .map(String::as_str)
-        .collect::<Vec<_>>();
-    Ok(
-        crate::scheduled_tasks::questions::resolutions(&state, &request.loupist_id, &ids)?
-            .into_values()
-            .collect(),
-    )
+) -> Result<(), CommandError> {
+    super::attention::with_decision(&state, || {
+        super::attention::visits(&state).end(window.label(), &request.loupist_id, request.visit)?;
+        super::attention::flush_closed(&state, &request.loupist_id)
+    })
 }
 
 /// Every scheduled task of the Loupist with its latest run, for the Schedule tab.
@@ -801,26 +794,42 @@ pub(crate) fn scheduled_task_set_status(
     if request.status == TaskStatus::Completed {
         return Err(CommandError::invalid("only a run can complete a task"));
     }
-    service::set_status(
+    super::attention::guarded(
         &state,
         &request.loupist_id,
-        &request.task_id,
-        request.expected_revision,
-        request.status,
+        request.snapshot_epoch.as_deref(),
+        request.snapshot_revision,
+        || {
+            service::set_status(
+                &state,
+                &request.loupist_id,
+                &request.task_id,
+                request.expected_revision,
+                request.status,
+            )
+        },
     )
 }
 
-/// Deletes a custom task. The briefing is turned off from its own settings.
+/// Deletes a scheduled task.
 #[tauri::command(async, rename_all = "snake_case")]
 pub(crate) fn scheduled_task_delete(
     request: RevisionRequest,
     state: State<'_, AppState>,
 ) -> Result<(), CommandError> {
-    service::delete(
+    super::attention::guarded(
         &state,
         &request.loupist_id,
-        &request.task_id,
-        request.expected_revision,
+        request.snapshot_epoch.as_deref(),
+        request.snapshot_revision,
+        || {
+            service::delete(
+                &state,
+                &request.loupist_id,
+                &request.task_id,
+                request.expected_revision,
+            )
+        },
     )
 }
 
@@ -846,6 +855,12 @@ pub(crate) struct TriggerGetRequest {
 #[cfg_attr(test, derive(ts_rs::TS))]
 #[serde(deny_unknown_fields)]
 pub(crate) struct TriggerReviewRequest {
+    #[serde(rename = "snapshot_epoch")]
+    #[cfg_attr(test, ts(optional))]
+    pub snapshot_epoch: Option<String>,
+    #[serde(rename = "snapshot_revision")]
+    #[cfg_attr(test, ts(optional))]
+    pub snapshot_revision: Option<u64>,
     pub loupist_id: String,
     pub task_id: String,
     pub expected_revision: u64,
@@ -857,6 +872,12 @@ pub(crate) struct TriggerReviewRequest {
 #[cfg_attr(test, derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub(crate) struct TriggerRevertRequest {
+    #[serde(rename = "snapshot_epoch")]
+    #[cfg_attr(test, ts(optional))]
+    pub snapshot_epoch: Option<String>,
+    #[serde(rename = "snapshot_revision")]
+    #[cfg_attr(test, ts(optional))]
+    pub snapshot_revision: Option<u64>,
     pub loupist_id: String,
     pub task_id: String,
     pub to_version: u32,
@@ -927,13 +948,21 @@ pub(crate) fn scheduled_trigger_approve(
     request: TriggerReviewRequest,
     state: State<'_, AppState>,
 ) -> Result<Task, CommandError> {
-    crate::commands::triggers::approve(
+    super::attention::guarded(
         &state,
         &request.loupist_id,
-        &request.task_id,
-        request.expected_revision,
-        request.version,
-        &request.sha256,
+        request.snapshot_epoch.as_deref(),
+        request.snapshot_revision,
+        || {
+            crate::commands::triggers::approve(
+                &state,
+                &request.loupist_id,
+                &request.task_id,
+                request.expected_revision,
+                request.version,
+                &request.sha256,
+            )
+        },
     )
 }
 
@@ -942,11 +971,19 @@ pub(crate) fn scheduled_trigger_revert(
     request: TriggerRevertRequest,
     state: State<'_, AppState>,
 ) -> Result<Task, CommandError> {
-    crate::commands::triggers::revert(
+    super::attention::guarded(
         &state,
         &request.loupist_id,
-        &request.task_id,
-        request.to_version,
+        request.snapshot_epoch.as_deref(),
+        request.snapshot_revision,
+        || {
+            crate::commands::triggers::revert(
+                &state,
+                &request.loupist_id,
+                &request.task_id,
+                request.to_version,
+            )
+        },
     )
 }
 
@@ -955,6 +992,13 @@ pub(crate) async fn scheduled_trigger_test(
     request: TriggerReviewRequest,
     state: State<'_, AppState>,
 ) -> Result<crate::scheduled_tasks::types::TriggerEvaluation, CommandError> {
+    super::attention::guarded(
+        &state,
+        &request.loupist_id,
+        request.snapshot_epoch.as_deref(),
+        request.snapshot_revision,
+        || Ok(()),
+    )?;
     crate::commands::triggers::test_now(
         &state,
         &request.loupist_id,

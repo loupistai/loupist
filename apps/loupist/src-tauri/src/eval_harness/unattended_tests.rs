@@ -3,6 +3,20 @@ use super::*;
 const SCHEDULED: &str = include_str!("../../../evals/agent/suites/scheduled-language-v1.json");
 
 #[test]
+fn suite_loader_rejects_the_retired_briefing_turn_flag() {
+    let mut raw: Value = serde_json::from_str(SCHEDULED).unwrap();
+    raw["scenarios"][0]["sessions"][0]["turns"][0]["briefing"] = json!(true);
+    for optional_keys in [json!([]), json!(["turn.briefing"])] {
+        raw["optional_keys"] = optional_keys;
+        let error = contract::load(&serde_json::to_vec(&raw).unwrap())
+            .err()
+            .expect("the suite loader accepted the retired flag")
+            .to_string();
+        assert!(error.contains("retired flag turn.briefing"), "{error}");
+    }
+}
+
+#[test]
 fn scheduled_fixture_rejects_conflicting_flags_and_identity() {
     let raw: Value = serde_json::from_str(SCHEDULED).unwrap();
     let scenario = &raw["scenarios"][0];
@@ -13,7 +27,6 @@ fn scheduled_fixture_rejects_conflicting_flags_and_identity() {
     };
     assert!(validate(scenario.clone()).is_ok());
     for flags in [
-        json!({"briefing":true}),
         json!({"as_of":"2026-11-18"}),
         json!({"attachments":[{"filename":"sample.txt","media_type":"text/plain","text":"Text"}]}),
         json!({"scheduled":null}),
@@ -74,8 +87,7 @@ mod runtime {
         let full = format!("{first}\n\nFixture detail stays in the scheduled session.");
         let mut script = json!({"prompt":turn.user,"answer":full,"stall":stall});
         if brief {
-            script["prompt"] = json!(crate::briefings::PROMPT);
-            script["briefing_language"] = json!(language);
+            script["summary_language"] = json!(language);
         }
         fs::write(
             root.path().join("scheduled-script.json"),

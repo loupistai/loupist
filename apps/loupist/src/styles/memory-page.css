@@ -104,6 +104,8 @@
 .memory-group-label { display: flex; align-items: baseline; gap: var(--gg-space-2); margin: 0; font-size: var(--gg-text-body); font-weight: var(--gg-weight-semibold); }
 .memory-group-count { color: var(--gg-color-text-tertiary); font-weight: var(--gg-weight-regular); font-variant-numeric: tabular-nums; }
 .lens-group-explain { margin: 0 0 var(--gg-space-1); line-height: var(--gg-leading-meta); color: var(--gg-color-text-secondary); font-size: var(--gg-text-meta); }
+.lens-standing-preferences .standing-list { gap: var(--gg-space-3); margin-top: var(--gg-space-3); }
+.lens-standing-preferences .standing-sheet-status { margin-top: var(--gg-space-2); }
 .memory-page-group > .memory-empty { margin: var(--gg-space-1) 0 0; padding: var(--gg-space-2) var(--gg-space-4); border: 1px dashed var(--gg-color-border-subtle); border-radius: var(--gg-radius-sm); font-size: var(--gg-text-meta); }
 .lens-group-more { margin-left: var(--gg-space-2); }
 /* A row is a title, one line of what it holds, and its states and date. `align-items: stretch` keeps
@@ -124,6 +126,7 @@
 /* The reader: one line of kind, date and states, then the content. */
 .memory-reader-kind { display: flex; flex-wrap: wrap; align-items: center; gap: var(--gg-space-1) var(--gg-space-3); margin: 0 0 var(--gg-space-3); color: var(--gg-color-text-secondary); font-size: var(--gg-text-meta); }
 .memory-reader-statement { margin: 0 0 var(--gg-space-4); font-size: var(--gg-text-title); line-height: var(--gg-leading-title); font-weight: var(--gg-weight-semibold); overflow-wrap: anywhere; outline: none; }
+.memory-reader-rule { margin: 0 0 var(--gg-space-4); font-size: var(--gg-text-body); white-space: pre-wrap; overflow-wrap: anywhere; }
 .memory-reader-kind > span + span::before { content: "·"; margin-right: var(--gg-space-3); }
 .lens-reader-status { margin: var(--gg-space-4) 0 0; color: var(--gg-color-text-secondary); font-size: var(--gg-text-meta); }
 .lens-action-hint { max-width: 280px; }

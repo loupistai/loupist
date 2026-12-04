@@ -64,11 +64,12 @@ fn drive_checked(
                 async move {
                     let checked = crate::knowledge::graph_service::current_inference(
                         &host,
-                        LOUPIST,
+                        (LOUPIST, 0),
                         &frozen,
                         None,
                         &assets(),
                         &request,
+                        None,
                     )
                     .await;
                     if refused_for_settings(&checked) || request["kind"] == "embedding" {
@@ -161,6 +162,87 @@ fn a_settings_change_mid_attempt_runs_the_chunk_again_on_the_new_settings() {
         finished.document.extraction.max_llm_calls,
         allowance - calls
     );
+}
+
+#[test]
+fn changing_the_fast_model_refuses_and_refunds_a_small_call_on_the_old_route() {
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    use crate::knowledge::graph_service::{current_inference, WorldAccount};
+    use crate::runs::log::RunLog;
+
+    let mut fixture = Fixture::new();
+    fixture.settings.fast_model = Some("anthropic/old-fast".into());
+    let host = fixture.store.connection.clone();
+    let frozen = fixture.settings.clone();
+    let mut next = frozen.clone();
+    next.fast_model = Some("openai/new-fast".into());
+    save(&host, &frozen);
+    let job = fixture.queue("Supply note", SUPPLY);
+    let allowance = job.document.extraction.max_llm_calls;
+    let script = Arc::new(Mutex::new(Script::default()));
+    episode(&script);
+    let at = crate::commands::now_ms();
+    let account = WorldAccount::new(host.clone(), RunLog::new("world", LOUPIST, &job.job_id, at));
+    let refused_old_route = AtomicBool::new(false);
+    let stopped = runtime()
+        .block_on(world_extract::drive_job_with_account(
+            &fixture.store,
+            &mut fixture.settings,
+            &job.job_id,
+            "fixture",
+            at,
+            &[],
+            &assets(),
+            None,
+            None,
+            move |charge, delta| account.account(charge, delta),
+            |request, charge| {
+                let (host, frozen, next) = (&host, &frozen, &next);
+                let (script, refused_old_route) = (&script, &refused_old_route);
+                async move {
+                    let small = request["small"] == true;
+                    if small {
+                        assert_eq!(request["model_profile"], "anthropic/old-fast");
+                        assert_eq!(charge.as_ref().unwrap().model.0, "anthropic");
+                        save(host, next);
+                    }
+                    let checked = current_inference(
+                        host,
+                        (LOUPIST, 0),
+                        frozen,
+                        None,
+                        &assets(),
+                        &request,
+                        charge.as_ref().map(|charge| &charge.model),
+                    )
+                    .await;
+                    if small {
+                        assert!(refused_for_settings(&checked));
+                        refused_old_route.store(true, Ordering::Relaxed);
+                    }
+                    if refused_for_settings(&checked) || request["kind"] == "embedding" {
+                        checked
+                    } else {
+                        script.lock().unwrap().answer(&request)
+                    }
+                }
+            },
+        ))
+        .unwrap();
+    assert_interrupted(&stopped, &fixture);
+    assert!(refused_old_route.load(Ordering::Relaxed));
+    assert_eq!(stopped.document.extraction.max_llm_calls, allowance - 2);
+    let rows = host.model_usage_in_range(at, at + 60_000).unwrap();
+    let requests = |provider: &str| {
+        rows.iter()
+            .filter(|row| row.data.provider == provider)
+            .map(|row| row.data.measures.requests.unwrap_or_default())
+            .sum::<u64>()
+    };
+    assert_eq!(requests("fixture"), 2);
+    assert_eq!(requests("anthropic"), 0);
+    assert_eq!(requests("openai"), 0);
 }
 
 #[test]
@@ -295,4 +377,78 @@ fn an_account_disconnect_that_moves_recommended_mid_job_reruns_on_the_new_model(
         "fixture/fixture-other"
     );
     assert_eq!(finished.document.extraction.thinking_level, "low");
+}
+
+#[test]
+fn cached_controls_wait_for_commit_or_rollback_and_isolate_owners() {
+    use std::{sync::mpsc, time::Duration};
+    let host = crate::store::SqliteStore::open_in_memory().unwrap();
+    let initial = GraphProcessingSettings {
+        helper_provider: Some("fixture".into()),
+        helper_model: Some("old".into()),
+        ..Default::default()
+    };
+    let changed = GraphProcessingSettings {
+        helper_model: Some("new".into()),
+        ..initial.clone()
+    };
+    save(&host, &initial);
+    assert_eq!(
+        host.inference_settings(LOUPIST).unwrap().helper_model,
+        initial.helper_model
+    );
+    assert_ne!(
+        host.inference_settings("loupist-b").unwrap().helper_model,
+        initial.helper_model
+    );
+    for commit in [false, true] {
+        std::thread::scope(|scope| {
+            let mut guard = host.lock().unwrap();
+            let tx = guard.transaction().unwrap();
+            graph_jobs::store_settings(&tx, LOUPIST, &changed).unwrap();
+            let (sender, result) = mpsc::channel();
+            let host = &host;
+            scope.spawn(move || {
+                sender
+                    .send(host.inference_settings(LOUPIST).unwrap().helper_model)
+                    .unwrap();
+            });
+            assert!(matches!(
+                result.recv_timeout(Duration::from_millis(20)),
+                Err(mpsc::RecvTimeoutError::Timeout)
+            ));
+            if commit {
+                tx.commit().unwrap()
+            } else {
+                tx.rollback().unwrap()
+            }
+            drop(guard);
+            let expected = if commit { &changed } else { &initial };
+            assert_eq!(
+                result.recv_timeout(Duration::from_secs(5)).unwrap(),
+                expected.helper_model
+            );
+        });
+    }
+    let mut db = host.lock().unwrap();
+    let tx = db.transaction().unwrap();
+    let mut extension = initial.extension.clone();
+    extension.version = 1;
+    extension.updated_at_ms = AT;
+    tx.execute(
+        "INSERT INTO knowledge_schema_changes(change_id,loupist_id,before_json,after_json,producer,evidence_json,created_at_ms)
+         VALUES ('change',?1,?2,?3,'chat','{}',?4)",
+        rusqlite::params![LOUPIST, serde_json::to_string(&initial.extension).unwrap(),
+            serde_json::to_string(&extension).unwrap(), AT],
+    ).unwrap();
+    tx.commit().unwrap();
+    drop(db);
+    assert_eq!(
+        host.inference_settings(LOUPIST).unwrap().extension,
+        extension
+    );
+    assert_ne!(
+        host.inference_settings("loupist-b").unwrap().extension,
+        extension
+    );
 }

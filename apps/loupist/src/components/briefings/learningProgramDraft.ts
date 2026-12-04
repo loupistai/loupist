@@ -14,7 +14,7 @@ export type ProgramDraft = {
   web: boolean;
   keeps: LearningKeeps;
   report: ReportPolicy;
-  delivery: DeliveryTarget;
+  delivery: Exclude<DeliveryTarget, "briefing">;
 };
 
 /** Why a field is not ready: what the editor checks itself, or `refused` when the host named the field. */
@@ -35,7 +35,7 @@ export function programDraft(task: ScheduledTask): ProgramDraft {
     web: program.scope.web,
     keeps: { ...program.keeps },
     report: task.report ?? "when_new",
-    delivery: task.delivery?.to ?? "bot",
+    delivery: task.delivery?.to === "none" ? "none" : "bot",
   };
 }
 

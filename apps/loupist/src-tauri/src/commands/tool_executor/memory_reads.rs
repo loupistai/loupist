@@ -4,7 +4,107 @@
 use super::arguments::{bounded_text, optional_bounded_text, optional_unique_strings};
 use super::*;
 
+use crate::commands::knowledge::SearchAdmission;
+use crate::knowledge::call_read::SearchPage;
+
 impl AppToolExecutor {
+    fn discovery_filter(policy: &ToolPolicy, tool: &str, params: &Value) -> String {
+        let mut filters = params.clone();
+        if let Some(obj) = filters.as_object_mut() {
+            obj.remove("offset");
+            obj.remove("cursor");
+        }
+        crate::util::sha256(
+            json!([
+                policy.loupist_id,
+                policy.session_id,
+                policy.as_of,
+                tool,
+                filters
+            ])
+            .to_string()
+            .as_bytes(),
+        )
+    }
+
+    fn search_continuation(
+        &self,
+        policy: &ToolPolicy,
+        filter: &str,
+        params: &Value,
+    ) -> Result<Option<Value>, BrokerError> {
+        let offset = search_offset(params.get("offset"))?;
+        let cursor = optional_bounded_text(params.get("cursor"), 1, 128)?;
+        if cursor.is_none() && offset == 0 {
+            return Ok(None);
+        }
+        let (offset, page) = self
+            .capture
+            .discovery_windows
+            .resume(
+                filter,
+                params.get("offset").map(|_| offset),
+                cursor.as_deref(),
+            )
+            .map_err(|_| BrokerError::Execution("memory_revision_expired".into()))?;
+        self.discovery_result(policy, filter, offset, page)
+            .map(Some)
+    }
+
+    fn discovery_result(
+        &self,
+        policy: &ToolPolicy,
+        filter: &str,
+        offset: usize,
+        page: SearchPage,
+    ) -> Result<Value, BrokerError> {
+        let mut result = discovery_page(page.hits.clone(), offset, page.capped)?;
+        if let Some(warnings) = &page.warnings {
+            result["warnings"] = json!(warnings);
+            result["partial"] = json!(!warnings.is_empty());
+        }
+        // Revalidate the stored view. remember() also checks the live binding
+        // under its registry lock if a reset overlaps the WAL read.
+        crate::commands::knowledge::read_loupist_knowledge(
+            &self.state,
+            &policy.loupist_id,
+            |tx, _| {
+                page.pin.validate_materialized(
+                    tx,
+                    &policy.loupist_id,
+                    crate::commands::knowledge::as_of::Cutoff::parse(policy.as_of.as_deref())
+                        .map(|d| d.0),
+                )?;
+                if let Some(next) = result["nextOffset"].as_u64() {
+                    result["nextCursor"] =
+                        json!(self
+                            .capture
+                            .discovery_windows
+                            .remember(filter, next as usize, page));
+                }
+                Ok(())
+            },
+        )
+        .map_err(command_error)?;
+        Ok(result)
+    }
+
+    fn call_pin(
+        &self,
+        policy: &ToolPolicy,
+        query: &str,
+        scope: &str,
+    ) -> Result<SearchAdmission, BrokerError> {
+        crate::commands::knowledge::search_admission(
+            &self.state,
+            &policy.loupist_id,
+            crate::commands::knowledge::as_of::Cutoff::parse(policy.as_of.as_deref()).map(|d| d.0),
+            query,
+            scope,
+        )
+        .map_err(command_error)
+    }
+
     pub(super) fn lens_search(
         &self,
         policy: &ToolPolicy,
@@ -13,18 +113,38 @@ impl AppToolExecutor {
         if !policy.use_memory {
             return Err(BrokerError::MemoryDisabled);
         }
-        let object = exact_object(&params, &["query"], &["offset"])?;
+        let object = exact_object(&params, &["query"], &["offset", "cursor"])?;
         let query = bounded_text(object.get("query"), 1, 200)?;
-        let offset = search_offset(object.get("offset"))?;
-        let mut hits = crate::commands::knowledge::host_search(
+        let filter = Self::discovery_filter(policy, "lens", &params);
+        if let Some(page) = self.search_continuation(policy, &filter, &params)? {
+            return Ok(page);
+        }
+        let pin = self.call_pin(policy, &query, "lens")?;
+        let mut hits = crate::commands::knowledge::host_search_at(
             &self.state,
             &policy.loupist_id,
             &query,
             "lens",
+            &crate::knowledge::SearchOptions {
+                include_metadata: true,
+                semantic_model: self.state.graph.semantic_model(),
+                ..Default::default()
+            },
+            &pin,
         )
         .map_err(command_error)?;
         self.as_of_hits(policy, &mut hits)?;
-        discovery_page(hits, offset, false)
+        self.discovery_result(
+            policy,
+            &filter,
+            0,
+            SearchPage {
+                pin: pin.pin,
+                hits,
+                capped: false,
+                warnings: None,
+            },
+        )
     }
 
     pub(super) async fn lens_read(
@@ -46,22 +166,29 @@ impl AppToolExecutor {
             .as_str()
             .ok_or(BrokerError::Malformed)?
             .to_owned();
-        let delivered_revision = delivered["revisionId"]
+        delivered["lens_url"] = json!(format!("lens:{record_id}"));
+        // The cited claims the user disputed, as World stood at the read's date.
+        let mut cited = std::collections::BTreeSet::new();
+        if let Some(text) = delivered["text"]
             .as_str()
-            .ok_or(BrokerError::Malformed)?
-            .to_string();
-        crate::commands::knowledge::lens_read(
+            .and_then(|text| serde_json::from_str::<Value>(text).ok())
+        {
+            crate::commands::knowledge::world_corrections::cited_claims(&text, &mut cited);
+        }
+        let disputed = crate::commands::knowledge::world_corrections::user_disputed(
             &self.state,
-            crate::commands::knowledge::KnowledgeLensReadRequest {
-                loupist_id: policy.loupist_id.clone(),
-                record_id: record_id.clone(),
-                // Under a cutoff the delivered revision is the page as it stood
-                // then, not necessarily its head.
-                revision_id: policy.as_of.is_none().then_some(delivered_revision),
-            },
+            &policy.loupist_id,
+            &cited,
+            crate::commands::knowledge::as_of::Cutoff::parse(policy.as_of.as_deref()),
         )
         .map_err(command_error)?;
-        delivered["lens_url"] = json!(format!("lens:{record_id}"));
+        if !disputed.is_empty() {
+            delivered["disputed_by"] = disputed
+                .into_iter()
+                .map(|id| (id, json!("user")))
+                .collect::<serde_json::Map<_, _>>()
+                .into();
+        }
         Ok(delivered)
     }
 
@@ -139,10 +266,14 @@ impl AppToolExecutor {
                 "periods",
                 "source_types",
                 "offset",
+                "cursor",
             ],
         )?;
         let query = bounded_text(object.get("query"), 1, 200)?;
-        let offset = search_offset(object.get("offset"))?;
+        let search_filter = Self::discovery_filter(policy, "world", &params);
+        if let Some(page) = self.search_continuation(policy, &search_filter, &params)? {
+            return Ok(page);
+        }
         let scope = object.get("scope").and_then(Value::as_str).unwrap_or("all");
         if !matches!(scope, "all" | "world" | "source") {
             return Err(BrokerError::Malformed);
@@ -171,14 +302,17 @@ impl AppToolExecutor {
             filter("periods")?,
             filter("source_types")?,
         );
+        let pin = self.call_pin(policy, &query, if scope == "world" { "all" } else { scope })?;
         let lookup = self.state.graph.semantic_lookup();
         let model_loading = lookup.loading;
+        let cutoff = crate::commands::knowledge::as_of::Cutoff::parse(policy.as_of.as_deref());
         let options = crate::knowledge::SearchOptions {
             record_ids,
             companies,
             periods,
             source_types,
             include_metadata: true,
+            as_of: cutoff.map(|cutoff| cutoff.0),
             semantic_model: lookup.model,
         };
         let state = self.state.clone();
@@ -187,7 +321,6 @@ impl AppToolExecutor {
         // World adds graph retrieval to the default local search.
         let local_scope = if scope == "world" { "all" } else { scope }.to_owned();
         let owned_options = options.clone();
-        let cutoff = crate::commands::knowledge::as_of::Cutoff::parse(policy.as_of.as_deref());
         // Source hits name their origin and sourceClass. SYSTEM.md's Memory
         // paragraph has a Source hit opened before the web, and a data
         // connection serving the official record read over a copy saved from
@@ -195,13 +328,15 @@ impl AppToolExecutor {
         // again from the web; excerpts from a third-party site answered in
         // place of the connected OpenDART).
         // Local embeddings and SQL are synchronous; keep them off the async broker.
+        let local_pin = pin.clone();
         let (mut hits, capped) = tokio::task::spawn_blocking(move || {
-            let mut hits = crate::commands::knowledge::host_search_with_options(
+            let mut hits = crate::commands::knowledge::host_search_at(
                 &state,
                 &loupist_id,
                 &owned_query,
                 &local_scope,
                 &owned_options,
+                &local_pin,
             )?;
             let capped = hits
                 .as_array()
@@ -242,6 +377,7 @@ impl AppToolExecutor {
                 &query,
                 hits,
                 &options.record_ids,
+                &pin,
             )
             .await;
             if let Some(rows) = hits.as_array_mut() {
@@ -259,15 +395,24 @@ impl AppToolExecutor {
             retrieval_warnings.push(MODEL_LOADING);
         }
         self.as_of_hits(policy, &mut hits)?;
+        self.disputed_hits(policy, &mut hits)?;
         for hit in hits.as_array_mut().into_iter().flatten() {
             if let Some(view) = hit.get_mut("view") {
                 figure_on_edges(view);
+                crate::knowledge::world_corrections::disputed_by_on_edges(view);
             }
         }
-        let mut page = discovery_page(hits, offset, capped)?;
-        page["partial"] = json!(!retrieval_warnings.is_empty());
-        page["warnings"] = json!(retrieval_warnings);
-        Ok(page)
+        self.discovery_result(
+            policy,
+            &search_filter,
+            0,
+            SearchPage {
+                pin: pin.pin,
+                hits,
+                capped,
+                warnings: Some(retrieval_warnings),
+            },
+        )
     }
 
     pub(super) async fn world_read_journal(
@@ -316,7 +461,7 @@ impl AppToolExecutor {
             kind: "journal".into(),
             title,
             excerpt: text.chars().take(180).collect(),
-            as_of: None,
+            as_of: policy.as_of.clone(),
             section: None,
             access: crate::domain::MemoryAccess::ExactRead,
             full_record_digest: (coverage == "included_full").then(|| digest.clone()),
@@ -421,7 +566,7 @@ impl AppToolExecutor {
                 .ok_or(BrokerError::Malformed)?,
             Some(_) => return Err(BrokerError::Malformed),
         };
-        let read = crate::commands::knowledge::read_changes(
+        let read = crate::commands::knowledge::read_changes_scoped(
             &self.state,
             &policy.loupist_id,
             crate::knowledge::world_changes::FeedQuery {
@@ -436,6 +581,7 @@ impl AppToolExecutor {
                 cutoff: crate::commands::knowledge::as_of::Cutoff::parse(policy.as_of.as_deref())
                     .map(|cutoff| cutoff.0),
             },
+            Some(&self.capture.feed_scope),
         )
         .map_err(change_feed_error)?;
         let read_ref = format!("rdg_{}", uuid::Uuid::new_v4().simple());
@@ -469,7 +615,7 @@ impl AppToolExecutor {
                     kind: "world".into(),
                     title: "World changes".into(),
                     excerpt: String::new(),
-                    as_of: None,
+                    as_of: policy.as_of.clone(),
                     section: None,
                     access: crate::domain::MemoryAccess::ExactRead,
                     full_record_digest: None,
@@ -540,7 +686,7 @@ impl AppToolExecutor {
                     kind: "world".into(),
                     title: "World changes".into(),
                     excerpt: String::new(),
-                    as_of: None,
+                    as_of: policy.as_of.clone(),
                     section: None,
                     access: crate::domain::MemoryAccess::ExactRead,
                     full_record_digest: None,
@@ -613,7 +759,7 @@ impl AppToolExecutor {
                 ))
             }
         };
-        let request = crate::commands::knowledge::HostReadRequest {
+        let mut request = crate::commands::knowledge::HostReadRequest {
             as_of: match (turn_as_of, tool_as_of) {
                 (Some(turn), Some(tool)) => Some(turn.min(tool)),
                 (turn, tool) => turn.or(tool),
@@ -642,15 +788,92 @@ impl AppToolExecutor {
                 .transpose()?
                 .unwrap_or_else(|| "considered".to_string()),
         };
-        if let Some(cutoff) = request.as_of.map(crate::commands::knowledge::as_of::Cutoff) {
-            self.as_of_read(policy, &request, cutoff)?;
-        }
-        let (mut text, mut staged) = crate::commands::knowledge::host_prepare_read(
+        let read = crate::commands::knowledge::with_loupist_knowledge(
             &self.state,
             &policy.loupist_id,
-            &request,
+            |tx, blobs| {
+                use crate::commands::knowledge::{self, as_of};
+                let owner = &policy.loupist_id;
+                let pin =
+                    crate::knowledge::call_read::CallReadPin::acquire(tx, owner, request.as_of)?;
+                let head = pin.record(tx, owner, &record_id)?;
+                let write = crate::knowledge::KnowledgeWrite::bind(tx, blobs);
+                let cutoff = request.as_of.map(as_of::Cutoff);
+                let explicit_revision = request.revision_id.is_some();
+                if !explicit_revision && scope == "lens" {
+                    if let Some(day) = cutoff {
+                        request.revision_id =
+                            write.lens_revision_at(owner, &record_id, day.end_ms())?;
+                    }
+                }
+                let selected = request.revision_at(Some(&head))?.to_owned();
+                request.revision_id = Some(selected.clone());
+                if let Some(day) = cutoff {
+                    let mut left = as_of::LeftOut::default();
+                    let refused = match scope.as_str() {
+                        "source"
+                            if !as_of::source_captures_known(
+                                &write,
+                                owner,
+                                &record_id,
+                                Some(&selected),
+                                request.span_id.as_deref(),
+                                day,
+                            )? =>
+                        {
+                            left.sources.insert(record_id.clone());
+                            Some("saved Source")
+                        }
+                        "lens" if !as_of::lens_created_by(&write, owner, &record_id, day)? => {
+                            left.methods.insert(record_id.clone());
+                            Some("method")
+                        }
+                        "world" => {
+                            left.facts.extend(as_of::world_later_claims(
+                                &write,
+                                owner,
+                                &record_id,
+                                Some(&selected),
+                                day,
+                            )?);
+                            None
+                        }
+                        _ => None,
+                    };
+                    self.capture.note_left_out(left);
+                    if let Some(what) = refused {
+                        return Ok(Err((day, what)));
+                    }
+                }
+                let (text, staged) = knowledge::prepare_read_in(&write, owner, &request, &pin)?;
+                let mut lineage = None;
+                if history && scope == "world" {
+                    if let Some(id) = request.center_claim_id.as_deref() {
+                        lineage = if head != selected {
+                            as_of::lineage_as_of(&write, tx, owner, &selected, id, cutoff)?
+                        } else {
+                            knowledge::world_changes::lineage_in(
+                                &write,
+                                owner,
+                                id,
+                                cutoff.map(|day| (selected.as_str(), day)),
+                            )?
+                        };
+                    }
+                }
+                let figures = match (figures, request.center_node_id.as_deref()) {
+                    (true, Some(node)) => Some(knowledge::entity_figures::figures_at(
+                        &write, owner, &selected, node, cutoff,
+                    )?),
+                    _ => None,
+                };
+                let stale_since = (explicit_revision && head != selected).then_some(head);
+                Ok(Ok((text, staged, lineage, figures, stale_since)))
+            },
         )
         .map_err(command_error)?;
+        let (mut text, mut staged, lineage, figures, stale_since) =
+            read.map_err(|(day, what)| super::as_of_turn::later_than(day, what))?;
         if let super::AckedPayload::World {
             view_json,
             view_digest,
@@ -660,48 +883,15 @@ impl AppToolExecutor {
             // The delivered text and the staged view stay one string, so a
             // citation of this read verifies against what the model saw.
             if let Ok(mut view) = serde_json::from_str::<Value>(view_json) {
-                if figure_on_edges(&mut view) {
+                if figure_on_edges(&mut view)
+                    | crate::knowledge::world_corrections::disputed_by_on_edges(&mut view)
+                {
                     *view_json = view.to_string();
                     *view_digest = crate::util::sha256(view_json.as_bytes());
                     text = view_json.clone();
                 }
             }
         }
-        let lineage = if history && scope == "world" {
-            request.center_claim_id.as_deref().and_then(|claim_id| {
-                let replay = request.as_of.map(|day| {
-                    (
-                        staged.revision_id.as_str(),
-                        crate::commands::knowledge::as_of::Cutoff(day),
-                    )
-                });
-                crate::commands::knowledge::read_lineage(
-                    &self.state,
-                    &policy.loupist_id,
-                    claim_id,
-                    replay,
-                )
-                .ok()
-                .flatten()
-            })
-        } else {
-            None
-        };
-        // The entity's structured figures in the revision this read delivered,
-        // through the same cutoff.
-        let figures = match (figures, request.center_node_id.as_deref()) {
-            (true, Some(node_id)) => Some(
-                crate::commands::knowledge::entity_figures::read_figures(
-                    &self.state,
-                    &policy.loupist_id,
-                    &staged.revision_id,
-                    node_id,
-                    request.as_of.map(crate::commands::knowledge::as_of::Cutoff),
-                )
-                .map_err(command_error)?,
-            ),
-            _ => None,
-        };
         let read_ref = staged.read_ref.clone();
         let revision_id = staged.revision_id.clone();
         let span_id = staged.span_id.clone();
@@ -755,7 +945,7 @@ impl AppToolExecutor {
             kind: scope.clone(),
             title,
             excerpt: text.chars().take(180).collect(),
-            as_of: None,
+            as_of: request.as_of.map(|day| day.to_string()),
             section: None,
             access: crate::domain::MemoryAccess::ExactRead,
             full_record_digest: None,
@@ -774,6 +964,9 @@ impl AppToolExecutor {
             "readRef": read_ref,
             "text": text
         });
+        if let Some(head) = stale_since {
+            delivered["stale_since"] = json!(head);
+        }
         if let Some(kind) = lens_kind {
             delivered["lensKind"] = json!(kind);
         }
@@ -790,69 +983,6 @@ impl AppToolExecutor {
             delivered["figures"] = json!(figures);
         }
         Ok(delivered)
-    }
-
-    /// Under a cutoff, a later Source or a page made later is left out and a
-    /// World read counts the relationships published later. A Lens page that
-    /// existed then reads as it stood then.
-    fn as_of_read(
-        &self,
-        policy: &ToolPolicy,
-        request: &crate::commands::knowledge::HostReadRequest,
-        cutoff: crate::commands::knowledge::as_of::Cutoff,
-    ) -> Result<(), BrokerError> {
-        use crate::commands::knowledge::as_of;
-        let execution = command_error;
-        let mut left = as_of::LeftOut::default();
-        let refused = match request.scope.as_str() {
-            "source" => {
-                let known = as_of::source_known(
-                    &self.state,
-                    &policy.loupist_id,
-                    &request.record_id,
-                    request.revision_id.as_deref(),
-                    request.span_id.as_deref(),
-                    cutoff,
-                )
-                .map_err(execution)?;
-                (!known).then(|| {
-                    left.sources.insert(request.record_id.clone());
-                    "saved Source"
-                })
-            }
-            "lens" => {
-                let known = as_of::lens_created_by(
-                    &self.state,
-                    &policy.loupist_id,
-                    &request.record_id,
-                    cutoff,
-                )
-                .map_err(execution)?;
-                (!known).then(|| {
-                    left.methods.insert(request.record_id.clone());
-                    "method"
-                })
-            }
-            "world" => {
-                left.facts.extend(
-                    as_of::world_later_claims(
-                        &self.state,
-                        &policy.loupist_id,
-                        &request.record_id,
-                        request.revision_id.as_deref(),
-                        cutoff,
-                    )
-                    .map_err(execution)?,
-                );
-                None
-            }
-            _ => None,
-        };
-        self.capture.note_left_out(left);
-        match refused {
-            Some(what) => Err(super::as_of_turn::later_than(cutoff, what)),
-            None => Ok(()),
-        }
     }
 
     pub(super) async fn stage_memory(
@@ -988,10 +1118,18 @@ async fn merge_graph_retrieval(
     query: &str,
     mut hits: Value,
     record_ids: &[String],
+    pin: &SearchAdmission,
 ) -> (Value, Vec<&'static str>) {
     const UNAVAILABLE: &str = "World graph retrieval is unavailable. These results contain saved local matches only; an empty result does not establish that the information is absent. Read the relevant Sources or research further.";
     let mut warnings = Vec::new();
-    let worlds = match crate::commands::knowledge::host_search(state, loupist_id, "*", "world") {
+    let worlds = match crate::commands::knowledge::host_search_at(
+        state,
+        loupist_id,
+        "*",
+        "world",
+        &Default::default(),
+        pin,
+    ) {
         Ok(value) => value,
         Err(_) => return (hits, vec![UNAVAILABLE]),
     };
@@ -1019,6 +1157,37 @@ async fn merge_graph_retrieval(
             .unwrap_or("");
         if record_id.is_empty() || revision_id.is_empty() {
             continue;
+        }
+        if let Some(day) = pin
+            .pin
+            .cutoff
+            .map(crate::commands::knowledge::as_of::Cutoff)
+        {
+            match crate::commands::knowledge::dated_entity_graph_search(
+                state,
+                loupist_id,
+                record_id,
+                revision_id,
+                query,
+                day,
+            ) {
+                Ok(Some(view)) => {
+                    fuse_ranked_world_hits(
+                        items,
+                        record_id,
+                        revision_id,
+                        world["title"].clone(),
+                        "lexical",
+                        view,
+                    );
+                    continue;
+                }
+                Err(_) => {
+                    warnings.push(UNAVAILABLE);
+                    continue;
+                }
+                Ok(None) => {}
+            }
         }
         let Ok(result) = state
             .graph
@@ -1049,6 +1218,38 @@ async fn merge_graph_retrieval(
     }
     warnings.dedup();
     (hits, warnings)
+}
+
+impl AppToolExecutor {
+    /// A World hit for a claim the user disputed, as World stood at the turn's
+    /// date, carries `disputed_by: "user"` (master plan 9.5).
+    fn disputed_hits(&self, policy: &ToolPolicy, hits: &mut Value) -> Result<(), BrokerError> {
+        let claim = |hit: &Value| {
+            (hit["scope"] == "world")
+                .then(|| hit["readArgs"]["centerClaimId"].as_str())
+                .flatten()
+                .map(str::to_owned)
+        };
+        let claims = hits
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(claim)
+            .collect();
+        let disputed = crate::commands::knowledge::world_corrections::user_disputed(
+            &self.state,
+            &policy.loupist_id,
+            &claims,
+            crate::commands::knowledge::as_of::Cutoff::parse(policy.as_of.as_deref()),
+        )
+        .map_err(command_error)?;
+        for hit in hits.as_array_mut().into_iter().flatten() {
+            if claim(hit).is_some_and(|id| disputed.contains(&id)) {
+                hit["disputed_by"] = json!("user");
+            }
+        }
+        Ok(())
+    }
 }
 
 /// A relationship whose stored support did not find its figure in the cited

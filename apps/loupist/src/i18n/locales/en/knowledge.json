@@ -69,6 +69,7 @@
     "limitations": "Limitations"
   },
   "sourceRetry": {
+    "continueWithAllowance": "Continue with another request allowance",
     "tryAgain": "Re-read source",
     "tryingAgain": "Trying again…",
     "couldNotTryAgain": "Could not try this source again.",
@@ -907,6 +908,11 @@
       "add": "+ Add principle",
       "save": "Add principle"
     },
+    "standing": {
+      "title": "Standing preferences",
+      "explain": "How {{name}} works for you, including which source it tries first, how it writes answers, and what it skips. They apply in Bot, research sessions, and scheduled runs.",
+      "empty": "No standing preferences yet. Tell Bot how you'd like it to work."
+    },
     "reader": {
       "readIn": "Read in",
       "usedIn": "Used in",
@@ -1220,6 +1226,35 @@
     "undo": "Undo",
     "retry": "Try again",
     "failed": "Your correction was not saved.",
+    "notOffered": "This correction is no longer offered here.",
+    "claim": {
+      "dispute": "Mark as wrong",
+      "keepCurrent": "This did not end",
+      "disputed": "You marked this as wrong on {{date}}.",
+      "keptCurrent": "On {{date}}, you marked this as still current."
+    },
+    "entity": {
+      "title": "Entity corrections",
+      "names": "Names you added",
+      "addName": "Add a name",
+      "namePlaceholder": "Another name for this",
+      "add": "Add",
+      "removeName": "Remove {{name}}",
+      "sameAs": "Same as…",
+      "keepApartFrom": "Keep apart from…",
+      "pickerLabel": "Find a name in World",
+      "pickerEmpty": "No other name matches.",
+      "cancel": "Cancel",
+      "merged": "You joined {{name}} into this on {{date}}.",
+      "splitAgain": "Split again",
+      "keptApart": "You kept this apart from {{name}}.",
+      "refused": {
+        "market_split": "These listings have different codes in the same market.",
+        "share_class": "These listings represent different share classes.",
+        "other": "World keeps these apart under its identity rule."
+      }
+    },
+    "stale": "World changed. Review the updated details.",
     "section": {
       "edit": "Edit",
       "editSection": "Edit {{heading}}",

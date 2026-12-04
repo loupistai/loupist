@@ -125,8 +125,8 @@ export function ComposerAddMenu({
 
 /**
  * Steer and Queue, offered beside the tile only while a reply runs and the
- * composer has text. When the draft can steer, Steer is the primary action
- * (Enter) and Queue is secondary (⌘Enter / Ctrl+Enter); otherwise Queue is
+ * composer has text. When the draft can steer, Guide now is the primary action
+ * (Enter) and Queue next is secondary (⌘Enter / Ctrl+Enter); otherwise Queue next is
  * primary (Enter) and Stop steps back to an outline beside them.
  */
 export function ComposerRunExtras({
@@ -134,6 +134,7 @@ export function ComposerRunExtras({
   showGuide,
   canSteer,
   guidePending,
+  guideWaiting,
   onQueue,
   onSteer,
   onPreserveFocus,
@@ -142,6 +143,7 @@ export function ComposerRunExtras({
   showGuide: boolean;
   canSteer: boolean;
   guidePending: boolean;
+  guideWaiting: boolean;
   onQueue: () => void;
   onSteer: () => void;
   onPreserveFocus: (event: { preventDefault: () => void }) => void;
@@ -152,15 +154,16 @@ export function ComposerRunExtras({
       {showGuide ? (
         <PromptInputButton
           aria-label={t("chatComposer.guideThisResponse")}
-          aria-busy={guidePending || undefined}
+          aria-busy={guidePending || guideWaiting || undefined}
+          data-composer-steer=""
           className="composer-steer-action"
           data-primary={canSteer ? "true" : undefined}
-          disabled={!canSteer}
+          disabled={!canSteer || guidePending || guideWaiting}
           tooltip={{
-            content: canSteer
+            content: guideWaiting ? t("chatComposer.waitingForReplyToStart") : canSteer
               ? t("chatComposer.guideThisResponseDetail")
               : t("chatComposer.useSendNextToIncludeAttachedFilesOrReferences"),
-            shortcut: canSteer ? shortcutFor("send") : undefined,
+            shortcut: canSteer && !guideWaiting ? shortcutFor("send") : undefined,
           }}
           variant={canSteer ? "default" : "ghost"}
           onMouseDown={onPreserveFocus}
@@ -188,6 +191,51 @@ export function ComposerRunExtras({
         </PromptInputButton>
       ) : null}
     </>
+  );
+}
+
+/**
+ * Compact outline Stop button placed to the left of Send while Bot is running with a draft.
+ */
+export function ComposerBotStop({
+  saving,
+  stopping,
+  onAbort,
+  onPreserveFocus,
+}: {
+  saving: boolean;
+  stopping: boolean;
+  onAbort: () => void;
+  onPreserveFocus: (event: { preventDefault: () => void }) => void;
+}) {
+  useTranslation("chat");
+  const [tooltip, setTooltip] = useState(false);
+  const label = saving ? t("memorySaving.skip") : t("chatComposer.stopResponse");
+  return (
+    <Tooltip open={tooltip} onOpenChange={setTooltip}>
+      <TooltipTrigger asChild>
+        <InputGroupButton
+          className="composer-bot-stop composer-stop-action"
+          aria-label={label}
+          size="icon-sm"
+          variant="ghost"
+          type="button"
+          aria-disabled={stopping ? true : undefined}
+          onMouseDown={onPreserveFocus}
+          onClick={(event) => {
+            if (stopping) return;
+            event.currentTarget.closest("form")?.querySelector("textarea")?.focus();
+            onAbort();
+          }}
+        >
+          <SquareIcon aria-hidden="true" />
+        </InputGroupButton>
+      </TooltipTrigger>
+      <TooltipContent side="top">
+        {saving ? t("memorySaving.skipDetail") : label}
+        <span className="ml-2 text-muted-foreground">{shortcutFor("stop")}</span>
+      </TooltipContent>
+    </Tooltip>
   );
 }
 

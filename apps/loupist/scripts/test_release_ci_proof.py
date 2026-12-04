@@ -17,7 +17,12 @@ RUN = {
     "head_repository": {"full_name": proof.REPOSITORY},
     "repository": {"full_name": proof.REPOSITORY},
 }
-MARKER = {"name": proof.CERTIFICATE, "status": "completed", "conclusion": "success"}
+MARKER = {
+    "name": "Certify full release coverage v2",
+    "status": "completed",
+    "conclusion": "success",
+}
+LEGACY_MARKER = {**MARKER, "name": "Certify full release coverage v1"}
 JOB = {
     "id": 99,
     "run_id": 12,
@@ -64,6 +69,10 @@ class ReleaseCIProofTests(unittest.TestCase):
         )
         api.assert_any_call("/actions/runs/12")
 
+    def test_legacy_full_coverage_included_every_current_release_check(self):
+        jobs = pages("jobs", {**JOB, "steps": [LEGACY_MARKER]})
+        self.assertEqual(self.decide(jobs=jobs)[0][:2], (False, True))
+
     def test_force_keeps_full_repeat_and_dry_modes_do_not_read_main(self):
         self.assertEqual(self.decide(force=True)[0][:2], (True, True))
         for force in (False, True):
@@ -95,6 +104,8 @@ class ReleaseCIProofTests(unittest.TestCase):
             pages("jobs", JOB, {**JOB, "id": 100}),
             pages("jobs", {**JOB, "steps": []}),
             pages("jobs", {**JOB, "steps": [MARKER, MARKER]}),
+            pages("jobs", {**JOB, "steps": [LEGACY_MARKER, MARKER]}),
+            pages("jobs", {**JOB, "steps": [{**MARKER, "name": "Unknown version"}]}),
             pages("jobs", {**JOB, "steps": [{**MARKER, "conclusion": "skipped"}]}),
             pages("jobs", {**JOB, "steps": [{**MARKER, "conclusion": "failure"}]}),
             pages("jobs", {**JOB, "conclusion": "cancelled"}),

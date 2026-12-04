@@ -7,6 +7,25 @@ import { useScheduledRuns } from "./useScheduledRuns";
 
 afterEach(() => vi.useRealTimers());
 
+it("keeps a newer research revision when an earlier workspace request returns last", async () => {
+  const bridge = new MockLoupistBridge({ delay_ms: 0 });
+  const owner = "loupist-quality";
+  const initial = await bridge.loupistSelect(owner);
+  const old = { ...initial, research_revision: 1 };
+  const fresh = { ...initial, research_revision: 2, threads: [...initial.threads, {
+    ...initial.threads[0], id: "research-child", home: false, messages: [],
+    research_handoff: { handoffId: "research-handoff", status: "created" as const, createdAtMs: 1 },
+  }] };
+  let resolveStale!: (snapshot: typeof old) => void;
+  const stale = new Promise<typeof old>(resolve => { resolveStale = resolve; });
+  vi.spyOn(bridge, "loupistSelect").mockReturnValueOnce(stale).mockResolvedValue(fresh);
+  const { result } = renderHook(() => useChatSessions(bridge));
+  const pending = result.current.readWorkspace(owner);
+  expect(await result.current.readWorkspace(owner)).toEqual(fresh);
+  resolveStale(old);
+  expect(await pending).toEqual(fresh);
+});
+
 it("polls slowly while hidden and reads immediately on return and window focus", async () => {
   vi.useFakeTimers();
   const bridge = new MockLoupistBridge({ delay_ms: 0 });

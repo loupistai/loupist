@@ -146,6 +146,7 @@ fn codes_overrule_a_reply_that_resolves_every_row_one_row_late() {
         previous,
         instructions,
         Graph {
+            separations: Default::default(),
             nodes: stored(),
             edges: Vec::new(),
             links: Vec::new(),
@@ -228,6 +229,7 @@ fn a_name_without_a_code_is_still_the_models_decision() {
         previous,
         instructions,
         Graph {
+            separations: Default::default(),
             nodes: stored(),
             edges: Vec::new(),
             links: Vec::new(),
@@ -298,6 +300,7 @@ fn codes_that_only_look_alike_leave_the_decision_to_the_model() {
         previous,
         instructions,
         Graph {
+            separations: Default::default(),
             nodes: stored.clone(),
             edges: Vec::new(),
             links: Vec::new(),
@@ -366,6 +369,7 @@ fn a_model_merge_across_a_market_split_is_refused() {
         previous,
         instructions,
         Graph {
+            separations: Default::default(),
             nodes: vec![stored.clone()],
             edges: Vec::new(),
             links: Vec::new(),

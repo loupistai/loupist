@@ -87,6 +87,8 @@ impl KnowledgeError {
             Self::ItemTooLarge => "item_too_large",
             Self::NotFound => "not_found",
             Self::AllowanceChanged => "allowance_changed",
+            Self::Invalid("world_revision_expired") => "world_revision_expired",
+            Self::Invalid("memory_revision_expired") => "memory_revision_expired",
             Self::Invalid(_) => "invalid",
             Self::KindAlreadyKnown => "kind_already_known",
             Self::JournalField { code, .. } | Self::AssetField { code, .. } => code,

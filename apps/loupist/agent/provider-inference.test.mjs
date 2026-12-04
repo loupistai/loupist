@@ -275,3 +275,21 @@ test("separate Pi runtimes share one locked OAuth refresh and preserve other cre
     assert.equal(JSON.parse(readFileSync(path, "utf8")).unrelated.key, "other-fixture");
   } finally { rmSync(directory, { recursive: true, force: true }); }
 });
+
+test("a dispatched call reaching its deadline returns a typed timeout", async () => {
+  const f = fixture();
+  const keepAlive = setInterval(() => {}, 1000);
+  try {
+    const result = await runProviderInference(f.ctx, request(), {
+      ...f.options,
+      fetch: async (_url, { signal }) => new Promise((resolve, reject) => {
+        signal.addEventListener("abort", () => reject(signal.reason), { once: true });
+      }),
+    });
+    assert.equal(f.captured.dispatches, 1);
+    assert.equal(result.disposition, "uncertain");
+    assert.equal(result.failure_kind, "timed_out");
+  } finally {
+    clearInterval(keepAlive);
+  }
+});

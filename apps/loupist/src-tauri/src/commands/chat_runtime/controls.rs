@@ -1,234 +1,413 @@
-//! Live steering for an active Chat: queued instructions are persisted in the
-//! order Pi accepted them, and rejected once the response has ended.
+//! Pi 1.5.2 acknowledges queueing separately from consuming user input.
 use super::*;
-use crate::store::SqliteStore;
+use crate::{
+    chat::control::{ChatControlOutcome, ChatControlRecord, ControlResult, STEERING_ENDED},
+    domain::{ChatSteer, ChatSteerDeliveryState},
+    store::SqliteStore,
+};
+use std::collections::VecDeque;
 
-const CHAT_CONTROL_SETTLE_TIMEOUT: Duration = Duration::from_secs(3);
-
-pub(in crate::commands) fn persist_chat_control_message(
-    store: &SqliteStore,
-    loupist_id: &str,
-    thread_id: &str,
-    prompt: &str,
-) -> Result<AcceptedChatControl, CommandError> {
-    // An earlier reply of this conversation may write its save receipt meanwhile.
-    super::saves::retry_chat_cas(|| append_control_message(store, loupist_id, thread_id, prompt))
+fn rejected(reason: &str) -> ChatControlError {
+    ChatControlError::Rejected(reason.into())
 }
 
-fn append_control_message(
-    store: &SqliteStore,
-    loupist_id: &str,
-    thread_id: &str,
+fn check_record(
+    record: &ChatControlRecord,
+    run_id: &str,
     prompt: &str,
-) -> Result<AcceptedChatControl, CommandError> {
-    let expected = store
-        .get_chat(thread_id)
-        .map_err(map_store)?
-        .ok_or_else(|| CommandError::not_found("chat thread"))?;
-    if expected.loupist_id != loupist_id {
+) -> Result<(), CommandError> {
+    if record.run_id != run_id || record.prompt_sha256 != crate::util::sha256(prompt.as_bytes()) {
         return Err(CommandError::conflict(
-            "chat thread does not belong to the selected Loupist",
+            "This client ID belongs to a different instruction",
         ));
     }
-    let created_at_ms = now_ms().max(expected.updated_at_ms + 1);
-    let message_id = new_id("message");
-    let mut chat = expected.clone();
-    chat.messages.push(ChatMessage {
-        deep: None,
-        tool_refusals: Vec::new(),
-        performance: None,
-        feedback: None,
-        tool_trace: None,
-        retry_context: None,
-        historical_selections: Vec::new(),
-        continued_from: None,
-        learning_question: None,
-        schedule_receipts: Vec::new(),
-        failure_kind: None,
-        host_composed: false,
-        steer: true,
-        retry_after_seconds: None,
-        delivery: None,
-        replaced_model: None,
-        as_of: None,
-        number_checks: Vec::new(),
-        as_of_report: None,
-        alert: None,
-
-        vocabulary: None,
-        handoff: None,
-        research_session_id: None,
-        handoff_note: None,
-        handoff_action: None,
-        scheduled: None,
-        link: None,
-        offers: Vec::new(),
-        ask: None,
-        id: message_id.clone(),
-        role: ChatRole::User,
-        status: ChatMessageStatus::Complete,
-        content: prompt.to_owned(),
-        created_at_ms,
-        lens_receipts: Vec::new(),
-        memory_refs: Vec::new(),
-        observed_exact_count: 0,
-        refs_truncated: false,
-        refs_digest: memory_refs_digest(&[]).map_err(map_internal)?,
-        memory_update: None,
-        memory_revision: None,
-        execution_model: None,
-        agent_harness: None,
-        attachments: Vec::new(),
-        artifact_refs: Vec::new(),
-        evidence_refs: Vec::new(),
-        progress: None,
-    });
-    // Additional user context is now canonical, so any prior cursor can no
-    // longer describe the Chat transcript that the active Pi process receives.
-    chat.updated_at_ms = created_at_ms;
-    store.replace_chat(&expected, &chat).map_err(map_store)?;
-    Ok(AcceptedChatControl {
-        message_id,
-        created_at_ms,
-    })
+    Ok(())
 }
 
-pub(in crate::commands) fn settle_chat_control_response(
+pub(crate) fn replay_chat_control(
+    store: &SqliteStore,
+    loupist_id: &str,
+    thread_id: &str,
+    run_id: &str,
+    client_id: &str,
+    prompt: &str,
+) -> Result<Option<AcceptedChatControl>, CommandError> {
+    let Some(chat) = store
+        .get_chat_in_loupist(loupist_id, thread_id)
+        .map_err(map_store)?
+    else {
+        return Ok(None);
+    };
+    let Some(record) = chat.control_receipts.get(client_id) else {
+        return Ok(None);
+    };
+    check_record(record, run_id, prompt)?;
+    match &record.outcome {
+        ChatControlOutcome::Delivered(receipt) => Ok(Some(receipt.clone())),
+        ChatControlOutcome::Rejected(reason) => {
+            Err(CommandError::conflict(rejected(reason).to_string()))
+        }
+        ChatControlOutcome::Pending => Ok(None),
+    }
+}
+
+/// Store the identity before writing the RPC. A crash can leave Pending;
+/// such an instruction is never sent again under the same identity.
+pub(super) struct ControlBinding<'a> {
+    pub store: &'a SqliteStore,
+    pub loupist_id: &'a str,
+    pub thread_id: &'a str,
+    pub run_id: &'a str,
+    pub answer_id: &'a str,
+    pub on_event: &'a ChatEventSink,
+}
+
+impl ControlBinding<'_> {
+    fn update<T>(
+        &self,
+        apply: impl Fn(&mut crate::domain::ChatSession) -> Result<T, CommandError>,
+    ) -> Result<T, CommandError> {
+        crate::store::bounded_chat_save(|| {
+            super::saves::retry_chat_cas(|| {
+                let expected = self
+                    .store
+                    .get_chat_in_loupist(self.loupist_id, self.thread_id)
+                    .map_err(map_store)?
+                    .ok_or_else(|| CommandError::not_found("chat thread"))?;
+                let mut chat = expected.clone();
+                let output = apply(&mut chat)?;
+                self.store
+                    .replace_chat(&expected, &chat)
+                    .map_err(map_store)?;
+                Ok(output)
+            })
+        })
+    }
+
+    pub(super) fn reserve(&self, control: &ChatControlRequest) -> Result<(), CommandError> {
+        self.update(|chat| {
+            if let Some(record) = chat.control_receipts.get(&control.client_id) {
+                check_record(record, self.run_id, &control.prompt)?;
+                return Err(CommandError::conflict(STEERING_ENDED));
+            }
+            chat.control_receipts.insert(
+                control.client_id.clone(),
+                ChatControlRecord {
+                    run_id: self.run_id.into(),
+                    prompt_sha256: crate::util::sha256(control.prompt.as_bytes()),
+                    outcome: ChatControlOutcome::Pending,
+                },
+            );
+            Ok(())
+        })
+    }
+
+    pub(super) fn reject(&self, control: ChatControlRequest, reason: &str) {
+        self.reject_all(vec![control], reason);
+    }
+
+    fn reject_all(&self, controls: Vec<ChatControlRequest>, reason: &str) {
+        if controls.is_empty() {
+            return;
+        }
+        // Pending also fences a retry if storage is unavailable at rejection.
+        let _ = self.update(|chat| {
+            for control in &controls {
+                let record = chat
+                    .control_receipts
+                    .get_mut(&control.client_id)
+                    .ok_or_else(|| CommandError::internal("Chat instruction has no reservation"))?;
+                if matches!(record.outcome, ChatControlOutcome::Pending) {
+                    record.outcome = ChatControlOutcome::Rejected(reason.into());
+                }
+            }
+            Ok(())
+        });
+        for control in controls {
+            control.complete(Err(rejected(reason)));
+        }
+    }
+
+    pub(super) fn deliver(
+        &self,
+        control: ChatControlRequest,
+        answer_byte_offset: u32,
+    ) -> Result<AcceptedChatControl, CommandError> {
+        let message_id = new_id("message");
+        let saved = self.update(|chat| {
+            let created_at_ms = now_ms().max(chat.updated_at_ms + 1);
+            let accepted = AcceptedChatControl {
+                message_id: message_id.clone(),
+                created_at_ms,
+                steering: ChatSteer {
+                    client_id: control.client_id.clone(),
+                    run_id: self.run_id.into(),
+                    answer_id: self.answer_id.into(),
+                    answer_byte_offset,
+                    delivery_state: ChatSteerDeliveryState::Delivered,
+                },
+            };
+            chat.control_receipts
+                .get_mut(&control.client_id)
+                .ok_or_else(|| CommandError::internal("Chat instruction has no reservation"))?
+                .outcome = ChatControlOutcome::Delivered(accepted.clone());
+            chat.messages.push(
+                ChatMessage::delivered_steer(
+                    message_id.clone(),
+                    control.prompt.clone(),
+                    created_at_ms,
+                    accepted.steering.clone(),
+                )
+                .map_err(map_internal)?,
+            );
+            chat.updated_at_ms = created_at_ms;
+            Ok(accepted)
+        });
+        let result: ControlResult = match &saved {
+            Ok(receipt) => {
+                self.on_event
+                    .send(ChatStreamEvent::Instruction {
+                        run_id: self.run_id.into(),
+                        receipt: chat_control_receipt(receipt.clone(), control.prompt.clone())?,
+                    })
+                    .ok();
+                Ok(receipt.clone())
+            }
+            Err(_) => Err(rejected("Could not save the delivered instruction")),
+        };
+        control.complete(result);
+        saved
+    }
+}
+
+#[cfg(test)]
+pub(in crate::commands) fn deliver_fixture_chat_control(
     store: &SqliteStore,
     loupist_id: &str,
     thread_id: &str,
     control: ChatControlRequest,
-    accepted_by_pi: bool,
-) -> Result<(), CommandError> {
-    if !accepted_by_pi {
-        control.complete(Err(ChatControlError::Rejected(
-            "Pi rejected the queued instruction".into(),
-        )));
-        return Ok(());
-    }
-
-    let accepted = match persist_chat_control_message(store, loupist_id, thread_id, &control.prompt)
-    {
-        Ok(accepted) => accepted,
-        Err(error) => {
-            // Pi accepted the steer, but continuing would produce a response
-            // that cannot be replayed from the canonical transcript.
-            control.complete(Err(ChatControlError::Rejected(
-                "Could not save the queued instruction".into(),
-            )));
-            return Err(error);
-        }
+) -> Result<AcceptedChatControl, CommandError> {
+    let sink = ChatEventSink::new(|_| Ok(()));
+    let binding = ControlBinding {
+        store,
+        loupist_id,
+        thread_id,
+        run_id: "active",
+        answer_id: "answer",
+        on_event: &sink,
     };
-    control.complete(Ok(accepted));
-    Ok(())
+    binding.reserve(&control)?;
+    binding.deliver(control, 0)
 }
 
-pub(super) fn reject_pending_chat_controls(
-    pending_controls: HashMap<u64, (u64, ChatControlRequest)>,
-    settled_controls: BTreeMap<u64, (ChatControlRequest, bool)>,
-) {
-    for (_, (_, control)) in pending_controls {
-        control.complete(Err(ChatControlError::Rejected(
-            "The active response ended before the queued instruction was accepted".into(),
-        )));
+pub(super) enum Input {
+    User(ChatControlRequest),
+    BudgetNote,
+}
+
+#[derive(Default)]
+pub(super) struct PiControls {
+    sent: VecDeque<(u64, Input)>,
+    awaiting_ack: Option<u64>,
+    seen_initial_prompt: bool,
+    at_input_boundary: bool,
+}
+
+impl PiControls {
+    // Pi runs RPC handlers concurrently. Allow only one unknown disposition
+    // so a handled RPC cannot leapfrog an identical delivered instruction.
+    pub(super) fn can_send(&self) -> bool {
+        self.seen_initial_prompt && self.awaiting_ack.is_none()
     }
-    for (_, (control, _)) in settled_controls {
-        control.complete(Err(ChatControlError::Rejected(
-            "The active response ended before the queued instruction was accepted".into(),
-        )));
+
+    pub(super) fn sent(&mut self, id: u64, input: Input) {
+        self.awaiting_ack = Some(id);
+        self.sent.push_back((id, input));
+    }
+
+    pub(super) fn has_user_input(&self) -> bool {
+        self.sent
+            .iter()
+            .any(|(_, input)| matches!(input, Input::User(_)))
+    }
+
+    pub(super) fn response(&mut self, payload: &Value) -> Option<ChatControlRequest> {
+        let id = payload.get("id").and_then(Value::as_u64)?;
+        if self.awaiting_ack != Some(id) || payload["command"] != "steer" {
+            return None;
+        }
+        let handled = match (
+            payload["success"].as_bool(),
+            payload["data"]["disposition"].as_str(),
+        ) {
+            (Some(true), Some("queued")) => false,
+            (Some(true), Some("handled")) | (Some(false), _) => true,
+            // A delivery can still prove consumption if the disposition is absent.
+            _ => return None,
+        };
+        self.awaiting_ack = None;
+        if handled {
+            let (rejected_id, input) = self.sent.pop_back().expect("RPC has a tracked input");
+            debug_assert_eq!(rejected_id, id);
+            if let Input::User(control) = input {
+                return Some(control);
+            }
+        }
+        None
+    }
+
+    pub(super) fn observe_boundary(&mut self, payload: &Value) -> Option<ChatControlRequest> {
+        match payload["type"].as_str() {
+            Some("turn_start") => self.at_input_boundary = true,
+            Some("turn_end") => self.at_input_boundary = false,
+            Some("message_start") => match payload["message"]["role"].as_str() {
+                Some("assistant") => {
+                    self.seen_initial_prompt = true;
+                    self.at_input_boundary = false;
+                }
+                Some("user") if !self.seen_initial_prompt => self.seen_initial_prompt = true,
+                Some("user") if self.at_input_boundary => {
+                    // In Loupist's RPC session the initial prompt and the
+                    // ordered host steering queue are the sources of user
+                    // messages. Pi can expand Skills, so text is not an ID.
+                    let (id, input) = self.sent.pop_front()?;
+                    if self.awaiting_ack == Some(id) {
+                        self.awaiting_ack = None;
+                    }
+                    if let Input::User(control) = input {
+                        return Some(control);
+                    }
+                }
+                _ => {}
+            },
+            _ => {}
+        }
+        None
+    }
+
+    pub(super) fn reject_remaining(self, binding: &ControlBinding<'_>) {
+        let users = self
+            .sent
+            .into_iter()
+            .filter_map(|(_, input)| match input {
+                Input::User(control) => Some(control),
+                Input::BudgetNote => None,
+            })
+            .collect();
+        binding.reject_all(users, STEERING_ENDED);
     }
 }
 
 pub(super) fn reject_queued_chat_controls(chat_controls: &mut ChatControlReceiver) {
+    chat_controls.close();
     while let Some(control) = chat_controls.try_recv() {
-        control.complete(Err(ChatControlError::Rejected(
-            "The active response ended before the queued instruction was accepted".into(),
-        )));
+        control.complete(Err(rejected(STEERING_ENDED)));
     }
 }
 
-pub(super) fn record_chat_control_response(
-    pending_controls: &mut HashMap<u64, (u64, ChatControlRequest)>,
-    settled_controls: &mut BTreeMap<u64, (ChatControlRequest, bool)>,
-    request_id: u64,
-    accepted_by_pi: bool,
-) -> bool {
-    let Some((sequence, control)) = pending_controls.remove(&request_id) else {
-        return false;
-    };
-    settled_controls.insert(sequence, (control, accepted_by_pi));
-    true
-}
-
-pub(super) fn persist_contiguous_chat_controls(
-    store: &SqliteStore,
-    loupist_id: &str,
-    thread_id: &str,
-    settled_controls: &mut BTreeMap<u64, (ChatControlRequest, bool)>,
-    next_control_to_persist: &mut u64,
-) -> Result<(), CommandError> {
-    while let Some((control, accepted_by_pi)) = settled_controls.remove(next_control_to_persist) {
-        settle_chat_control_response(store, loupist_id, thread_id, control, accepted_by_pi)?;
-        *next_control_to_persist += 1;
+/// Citation repairs can change the text before a delivery boundary. The
+/// stored timeline and the reply must use the same version of the answer.
+pub(super) fn remap_steering_offsets(
+    chat: &mut crate::domain::ChatSession,
+    offsets: &BTreeMap<String, u32>,
+) {
+    if offsets.is_empty() {
+        return;
     }
-    Ok(())
+    for message in &mut chat.messages {
+        if let (Some(steering), Some(offset)) = (&mut message.steering, offsets.get(&message.id)) {
+            steering.answer_byte_offset = *offset;
+        }
+    }
+    for record in chat.control_receipts.values_mut() {
+        if let ChatControlOutcome::Delivered(receipt) = &mut record.outcome {
+            if let Some(offset) = offsets.get(&receipt.message_id) {
+                receipt.steering.answer_byte_offset = *offset;
+            }
+        }
+    }
 }
 
-pub(in crate::commands) async fn settle_chat_controls_before_completion(
-    pi_events: &mut tokio::sync::broadcast::Receiver<PiEvent>,
-    pending_controls: &mut HashMap<u64, (u64, ChatControlRequest)>,
-    settled_controls: &mut BTreeMap<u64, (ChatControlRequest, bool)>,
-    next_control_to_persist: &mut u64,
-    store: &SqliteStore,
-    loupist_id: &str,
-    thread_id: &str,
-) -> Result<(), CommandError> {
-    let deadline = Instant::now() + CHAT_CONTROL_SETTLE_TIMEOUT;
-    loop {
-        crate::store::bounded_chat_save(|| {
-            persist_contiguous_chat_controls(
-                store,
-                loupist_id,
-                thread_id,
-                settled_controls,
-                next_control_to_persist,
-            )
-        })?;
-        if pending_controls.is_empty() && settled_controls.is_empty() {
-            return Ok(());
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    fn ack(id: u64, disposition: &str) -> Value {
+        json!({"type":"response","id":id,"command":"steer","success":true,
+               "data":{"disposition":disposition}})
+    }
+
+    #[tokio::test]
+    async fn identical_inputs_are_consumed_once_in_queue_order_and_budget_notes_are_private() {
+        let store = SqliteStore::open_in_memory().unwrap();
+        let profile = crate::test_fixtures::loupist_profile("steering");
+        store.create_loupist(&profile).unwrap();
+        let chat = crate::test_fixtures::chat_session("thread", &profile.id);
+        store.create_chat(&chat).unwrap();
+        let sink = ChatEventSink::new(|_| Ok(()));
+        let binding = ControlBinding {
+            store: &store,
+            loupist_id: &profile.id,
+            thread_id: &chat.id,
+            run_id: "run",
+            answer_id: "answer",
+            on_event: &sink,
+        };
+        let note = crate::runs::budget::time_limit_note();
+        let event = json!({"type":"message_start","message":{"role":"user","content":note}});
+        let mut pi = PiControls::default();
+        assert!(
+            !pi.can_send(),
+            "the initial user message still belongs to the prompt"
+        );
+        pi.observe_boundary(&json!({"type":"turn_start"}));
+        assert!(pi.observe_boundary(&event).is_none());
+        pi.observe_boundary(&json!({"type":"message_start","message":{"role":"assistant"}}));
+        pi.sent(1, Input::BudgetNote);
+        assert!(pi.response(&ack(1, "queued")).is_none());
+        let (handle, mut receiver) = chat_control_channel();
+        let mut replies = Vec::new();
+        for (id, client_id) in [(2, "first"), (3, "second")] {
+            replies.push(
+                handle
+                    .enqueue(client_id.into(), note.clone(), true)
+                    .unwrap(),
+            );
+            let control = receiver.recv().await.unwrap();
+            binding.reserve(&control).unwrap();
+            assert!(pi.can_send());
+            pi.sent(id, Input::User(control));
+            assert!(!pi.can_send());
+            assert!(pi.response(&ack(id, "queued")).is_none());
         }
-        let remaining = deadline.saturating_duration_since(Instant::now());
-        if remaining.is_zero() {
-            return Err(CommandError::internal(
-                "Pi did not confirm queued instructions before the response ended",
-            ));
+        assert!(
+            pi.observe_boundary(&event).is_none(),
+            "delivery requires a turn boundary"
+        );
+        pi.observe_boundary(&json!({"type":"turn_start"}));
+        assert!(
+            pi.observe_boundary(&event).is_none(),
+            "the budget note is not user guidance"
+        );
+        for (client_id, mut reply) in ["first", "second"].into_iter().zip(replies) {
+            let consumed = pi.observe_boundary(&event).unwrap();
+            assert_eq!(consumed.client_id, client_id);
+            binding.deliver(consumed, 0).unwrap();
+            assert!(reply
+                .wait_for(Option::is_some)
+                .await
+                .unwrap()
+                .as_ref()
+                .unwrap()
+                .is_ok());
         }
-        match timeout(remaining, pi_events.recv()).await {
-            Ok(Ok(PiEvent::Rpc { payload })) => {
-                if payload.get("type").and_then(Value::as_str) != Some("response") {
-                    continue;
-                }
-                let Some(request_id) = payload.get("id").and_then(Value::as_u64) else {
-                    continue;
-                };
-                if record_chat_control_response(
-                    pending_controls,
-                    settled_controls,
-                    request_id,
-                    payload.get("success").and_then(Value::as_bool) == Some(true),
-                ) {
-                    continue;
-                }
-            }
-            Ok(Ok(PiEvent::ProtocolError { .. }))
-            | Ok(Ok(PiEvent::Exited))
-            | Ok(Err(tokio::sync::broadcast::error::RecvError::Closed))
-            | Ok(Err(tokio::sync::broadcast::error::RecvError::Lagged(_)))
-            | Err(_) => {
-                return Err(CommandError::internal(
-                    "Pi did not confirm queued instructions before the response ended",
-                ));
-            }
-        }
+        assert!(pi.observe_boundary(&event).is_none());
+        pi.reject_remaining(&binding);
+        let saved = store.get_chat(&chat.id).unwrap().unwrap();
+        assert_eq!(saved.messages.len(), 2);
+        assert_ne!(saved.messages[0].id, saved.messages[1].id);
+        assert_eq!(saved.messages[0].content, saved.messages[1].content);
+        assert_eq!(saved.control_receipts.len(), 2);
     }
 }

@@ -142,8 +142,8 @@ fn global_daily_allowances_use_defaults_and_validate_updates() {
     let scope = ConfigScope::Global;
     write(global.path(), "[chat]\nuse_memory = true\n");
     let snapshot = read_scope(global.path(), None, scope.clone()).unwrap();
-    assert_eq!(snapshot.effective.background_daily_requests, 400);
-    assert_eq!(snapshot.effective.world_chat_daily_requests, 300);
+    assert_eq!(snapshot.effective.background_daily_requests, 2_000);
+    assert_eq!(snapshot.effective.world_chat_daily_requests, 2_000);
     let floor = crate::knowledge::GraphProcessingSettings::default().max_llm_calls;
     for (background, world_chat) in [(floor - 1, floor), (floor, 1)] {
         let error = update_scope(
@@ -163,6 +163,14 @@ fn global_daily_allowances_use_defaults_and_validate_updates() {
         .unwrap_err();
         assert_eq!(error.code, "invalid_configuration");
     }
+    write(
+        global.path(),
+        "background_daily_requests = 400\nworld_chat_daily_requests = 300\n",
+    );
+    let snapshot = read_scope(global.path(), None, scope.clone()).unwrap();
+    assert_eq!(snapshot.effective.background_daily_requests, 400);
+    assert_eq!(snapshot.effective.world_chat_daily_requests, 300);
+
     let snapshot = update(
         global.path(),
         None,

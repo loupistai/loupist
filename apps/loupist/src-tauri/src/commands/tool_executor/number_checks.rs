@@ -33,6 +33,13 @@ pub(in crate::commands) struct EvidenceLink {
 /// Restore the citation target when the model copied its result-field name.
 /// Use Markdown offsets so labels, titles, code spans and fences stay verbatim.
 pub(in crate::commands) fn normalize_evidence_link_aliases(content: &str) -> String {
+    normalize_evidence_link_aliases_at_boundaries(content, &mut [])
+}
+
+pub(in crate::commands) fn normalize_evidence_link_aliases_at_boundaries(
+    content: &str,
+    boundaries: &mut [u32],
+) -> String {
     use pulldown_cmark::{Event, LinkType, Parser, Tag, TagEnd};
     let parser = Parser::new(content);
     let alias = |target: &str| {
@@ -83,9 +90,22 @@ pub(in crate::commands) fn normalize_evidence_link_aliases(content: &str) -> Str
     removals.dedup();
     let mut normalized = content.to_owned();
     for range in removals.into_iter().rev() {
+        adjust_boundaries(boundaries, &range, 0);
         normalized.replace_range(range, "");
     }
     normalized
+}
+
+fn adjust_boundaries(boundaries: &mut [u32], replaced: &std::ops::Range<usize>, new_len: usize) {
+    for boundary in boundaries {
+        let old = *boundary as usize;
+        let new = if old >= replaced.end {
+            old - replaced.len() + new_len
+        } else {
+            old.min(replaced.start)
+        };
+        *boundary = u32::try_from(new).expect("Chat answer boundary fits");
+    }
 }
 
 fn evidence_id(target: &str) -> Option<&str> {
@@ -1110,10 +1130,21 @@ impl ToolCapture {
     /// exactly one retained id is within two characters of it and the number
     /// holds in that result; otherwise it is stored as `unlinked`, never left
     /// to read like a working citation.
+    #[cfg(test)]
     pub(in crate::commands) async fn number_checks(
         &self,
         content: &str,
         evidence: &[ChatEvidenceRef],
+    ) -> CheckedAnswer {
+        self.number_checks_at_boundaries(content, evidence, &mut [])
+            .await
+    }
+
+    pub(in crate::commands) async fn number_checks_at_boundaries(
+        &self,
+        content: &str,
+        evidence: &[ChatEvidenceRef],
+        boundaries: &mut [u32],
     ) -> CheckedAnswer {
         let links = located_links(content);
         if links.is_empty() {
@@ -1187,6 +1218,7 @@ impl ToolCapture {
         }
         let mut content = content.to_owned();
         for (target, replacement) in repairs.into_iter().rev() {
+            adjust_boundaries(boundaries, &target, replacement.len());
             content.replace_range(target, &replacement);
         }
         CheckedAnswer { content, checks }

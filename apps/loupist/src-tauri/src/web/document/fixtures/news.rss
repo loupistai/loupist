@@ -1,0 +1,17 @@
+<?xml version="1.0"?>
+<rss version="2.0">
+  <channel>
+    <title>Publisher updates</title>
+    <link>https://publisher.example/</link>
+    <description>Latest announcements</description>
+    <item>
+      <title><![CDATA[Capital return [update]]]></title>
+      <link>/news/capital-return?type=release&amp;lang=en</link>
+      <pubDate>Wed, 11 Mar 2026 16:30:00 GMT</pubDate>
+    </item>
+    <item>
+      <title>Duplicate release</title>
+      <link>/news/capital-return?type=release&amp;lang=en#body</link>
+    </item>
+  </channel>
+</rss>

@@ -1,5 +1,4 @@
 import type { AttentionItem } from "../contracts/attention";
-import { BotNeedsYou } from "./chat/BotNeedsYou";
 import i18n, { useTranslation } from "@/i18n";
 import { useCallback, useEffect, useMemo, useRef, useState, type Dispatch, type SetStateAction } from "react";
 import type { Chat } from "@ai-sdk/react";
@@ -8,7 +7,6 @@ import { Button } from "./ui/button";
 import { errorMessage } from "../lib/errors";
 import type { WatchHostedRun } from "../chat/useHostedRun";
 import { useChatMap } from "./workspace/ChatMapContext";
-import { withVisibleSteers } from "../chat/visibleSteers";
 import type { LoupistUIMessage } from "../chat/ai-sdk";
 import { OFFLINE_WAIT } from "../chat/draftSession";
 import type {
@@ -28,7 +26,9 @@ import { quoteChip, type ComposerChip } from "../chat/composerChips";
 import { retainedEvidenceFor } from "../chat/links";
 import { OpenProvider, useOpenLayer, type OpenLayer } from "./navigation/Open";
 import type { RecoveredChatRun } from "../chat/loupistRunRegistry";
-import type { PendingSaves } from "../chat/pendingSaves";
+import { PendingSaveContext, type PendingSaves } from "../chat/pendingSaves";
+import { BotInboxStore, useBotInboxItems, useBotInboxMutating, useBotInboxRetired } from "../chat/botInboxStore";
+import type { BotQueuedItem } from "./chat/BotQueuedTurn";
 import { focusComposerAtEnd } from "./chat/focusComposer";
 import { ChatComposer } from "./chat/ChatComposer";
 import { DeepResearchHeader } from "./chat/DeepResearchControls";
@@ -40,7 +40,6 @@ import { WorkspaceFileProvider } from "./workspace/WorkspaceFileContext";
 import { ArtifactReadLinksProvider } from "./chat/ArtifactReadLinks";
 import { ChatWorkingContext } from "./chat/ChatWorkingContext";
 import { ActivitySheet, useActivitySheet } from "./chat/ActivitySheet";
-import { useExtensionAvailability } from "../app/extensionAvailability";
 import { railData, type RailUsing } from "../chat/chatRail";
 import { knowledgeLocationFromReference } from "../knowledge/location";
 import type { IncomingFiles } from "./chat/ChatComposer";
@@ -62,7 +61,6 @@ const t = i18n.getFixedT(null, "chat");
 const NO_CHIPS: ComposerChip[] = [];
 
 type Props = {
-  attentionItems?: readonly AttentionItem[];
   onOpenAttention?: (item: AttentionItem) => void;
   active?: boolean;
   theme?: "light" | "dark";
@@ -71,6 +69,8 @@ type Props = {
   recoveredRun?: RecoveredChatRun;
   /** Replies whose saves wait on their own; each shows its wait and Skip saving on itself. */
   pendingSaves?: PendingSaves;
+  /** Durable Home Bot inbox store owned by the app shell. */
+  botInbox?: BotInboxStore;
   onWaitForMemory?: (loupistId: string, threadId: string, resume: () => boolean) => void;
   loupist: LoupistSummary;
   threads: ChatThread[];
@@ -78,6 +78,7 @@ type Props = {
   activeThreadId: string | null;
   setActiveThreadId: (id: string) => void;
   onCreateThread: () => Promise<ChatThread | null>;
+  onResearchStarted?: (chatId: string) => Promise<boolean>;
   knowledgePins: KnowledgePin[];
   selectedArtifact?: ChatArtifactRef;
   onClearSelectedArtifact?: () => void;
@@ -106,7 +107,7 @@ type Props = {
   onOpenFollowing?: () => void;
   initialPrompt?: string;
   /** A request to send in `threadId` once that thread is open and idle (the Learn entry points); never the composer's text. */
-  pendingSend?: { id: number; threadId: string; text: string };
+  pendingSend?: { id: number; clientUuid?: string; threadId: string; text: string };
   onPendingSendDone?: (id: number) => void;
   draft?: ChatDraft;
   draftSaveError?: { kind: "too_large" | "save_failed"; message: string } | null;
@@ -135,7 +136,6 @@ type Props = {
 };
 
 export function ChatView({
-  attentionItems,
   onOpenAttention,
   active = true,
   theme = "dark",
@@ -143,6 +143,7 @@ export function ChatView({
   chat,
   recoveredRun,
   pendingSaves,
+  botInbox,
   onWaitForMemory,
   loupist,
   threads,
@@ -150,6 +151,7 @@ export function ChatView({
   activeThreadId,
   setActiveThreadId,
   onCreateThread,
+  onResearchStarted,
   knowledgePins,
   selectedArtifact,
   onClearSelectedArtifact,
@@ -203,12 +205,44 @@ export function ChatView({
     if (!activeThreadId) return threads[0];
     return threads.find((thread) => thread.id === activeThreadId);
   }, [activeThreadId, loupist.id, threads]);
+  const homeThreadId = `home-${loupist.id}`;
+  const supportsDurableBotInbox = Boolean(
+    activeThread?.home
+    && activeThread.id === homeThreadId
+    && typeof bridge.botSubmit === "function"
+    && typeof bridge.botInboxSnapshot === "function"
+    && typeof bridge.onBotInboxChanged === "function",
+  );
+  const localBotInboxRef = useRef<{ bridge: LoupistBridge; store: BotInboxStore } | null>(null);
+  if (!botInbox && supportsDurableBotInbox && localBotInboxRef.current?.bridge !== bridge) {
+    localBotInboxRef.current?.store.dispose();
+    localBotInboxRef.current = { bridge, store: new BotInboxStore(bridge) };
+  }
+  const effectiveBotInbox = botInbox ?? (supportsDurableBotInbox ? localBotInboxRef.current?.store : undefined);
+  useEffect(() => {
+    if (botInbox || !supportsDurableBotInbox || !localBotInboxRef.current) return;
+    const store = localBotInboxRef.current.store;
+    const stop = store.listen();
+    void store.hydrate(loupist.id);
+    return stop;
+  }, [botInbox, loupist.id, supportsDurableBotInbox]);
+  useEffect(() => () => {
+    localBotInboxRef.current?.store.dispose();
+    localBotInboxRef.current = null;
+  }, []);
+  const durableBotInbox = Boolean(effectiveBotInbox && supportsDurableBotInbox);
+  const botInboxItems = useBotInboxItems(durableBotInbox ? effectiveBotInbox : undefined, loupist.id);
+  const botInboxMutating = useBotInboxMutating(durableBotInbox ? effectiveBotInbox : undefined, loupist.id);
+  const botInboxRetired = useBotInboxRetired(durableBotInbox ? effectiveBotInbox : undefined, loupist.id);
+  const admittedBotRunId = durableBotInbox
+    ? (botInboxItems.find((item) => item.state === "admitted" && Boolean(item.run_id))?.run_id ?? undefined)
+    : undefined;
   const run = useChatRunState({
     bridge, chat, loupistId: loupist.id, activeThread, threads, setThreads, recoveredRun, pendingSaves,
+    botInboxRunId: admittedBotRunId,
     onWatchHostedRun, onAbortRecoveredRun, onTurnComplete,
   });
   const catalog = useComposerCatalog({ bridge, loupist, activeThread, messages: run.messages, skillPreferences });
-  const { customConnections } = useExtensionAvailability();
   const linkMessages = useRef(activeThread?.messages ?? []);
   linkMessages.current = activeThread?.messages ?? [];
   const open = useOpenLayer(useCallback<OpenLayer>((to) => {
@@ -217,15 +251,18 @@ export function ChatView({
   }, []));
   const submission = useChatSubmission({
     bridge, chat, loupist, threads, activeThread, activeThreadId, messages: run.messages, isRunning: run.isRunning, stopping: run.localIsStopping,
-    memorySaving: Boolean(run.saving), submit: run.submit, steer: run.steer, commitSteers: run.commitSteers,
+    memorySaving: Boolean(run.saving), submit: run.submit, steer: run.steer,
     retryLast: run.retryLast, replaceThread: run.replaceThread, deepSkillEnabled: catalog.deepSkillEnabled,
     onOpenChat: (threadId) => { void open({ kind: "chat", threadId }); },
     onCreateThread, onWaitForMemory, knowledgePins, selectedArtifact, onConsumeSelectedArtifact, onConsumeKnowledgePins,
     modelCatalog, modelSelection, memoryDefaults, configurationReady, modelNotice, onAcknowledgeModelNotice, hostAuto,
     initialPrompt, pendingSend, onPendingSendDone, draft, sessionDrafts, onDraftChange, onChipsChange, onAsOfChange,
     onModelUsed, onResolveModelSelection, onStoreComposerModel,
+    botInbox: durableBotInbox ? effectiveBotInbox : undefined,
+    botInboxItems: durableBotInbox ? botInboxItems : undefined,
   });
-  const busy = run.isRunning || submission.isCreatingThread || Boolean(submission.pendingSubmission);
+  const hasLiveBotInbox = durableBotInbox && botInboxItems.some((item) => item.state === "claiming" || item.state === "admitted");
+  const busy = run.isRunning || hasLiveBotInbox || submission.isCreatingThread || Boolean(submission.pendingSubmission);
   useReportChatRunning(busy, onRunningChange);
   const { setConfigurationReadError, setPrompt } = submission;
   const readAttachment = useCallback(async (messageId: string, attachmentId: string) => {
@@ -255,10 +292,10 @@ export function ChatView({
   const railChatId = activeThread?.id ?? "";
   const railMap = chatMap?.loupistId === loupist.id && chatMap.chatId === railChatId ? chatMap : undefined;
   const rail = useMemo(() => railData({
-    messages: run.messages, customConnections, pins: draft?.pins ?? [], chatId: railChatId, language: i18n.language, workspacePath: loupist.workspace_path,
+    messages: run.messages, pins: draft?.pins ?? [], chatId: railChatId, language: i18n.language, workspacePath: loupist.workspace_path,
     map: railMap?.map, events: railMap?.events, learningPending: railMap?.learningPending, learningWaiting: railMap?.learningWaiting,
   // eslint-disable-next-line react-hooks/exhaustive-deps -- the interface language is the recompute trigger; `i18n` itself is not reactive.
-  }), [run.messages, customConnections, draft?.pins, railChatId, loupist.workspace_path, railMap?.map, railMap?.events, railMap?.learningPending, railMap?.learningWaiting, i18n.language]);
+  }), [run.messages, draft?.pins, railChatId, loupist.workspace_path, railMap?.map, railMap?.events, railMap?.learningPending, railMap?.learningWaiting, i18n.language]);
   const openRailUsing = useCallback((item: RailUsing) => {
     if (item.recordId) { void open({ kind: "memory", location: { loupistId: loupist.id, surface: "lens", recordId: item.recordId }, title: item.label }).catch(() => undefined); return; }
     const pin = item.pin;
@@ -302,15 +339,6 @@ export function ChatView({
   }, [viewKey]);
   const takeIncomingFiles = useCallback(() => setIncomingFiles(null), []);
   const deepAvailability = deepResearchAvailability({ accountConnected: !noAccount });
-  const activeSteers = activeThread ? submission.steersByThread[activeThread.id] : undefined;
-  const visibleConversation = useMemo(() => {
-    const steers = activeSteers ?? [];
-    if (!run.isRunning || !steers.length) return withVisibleSteers(run.savingMessages, run.messageKeys, steers);
-    const guided = new Set(steers.map((item) => item.id));
-    const keep = run.savingMessages.map((message) => !guided.has(message.id));
-    return { messages: run.savingMessages.filter((_, index) => keep[index]), messageKeys: run.messageKeys.filter((_, index) => keep[index]) };
-  }, [activeSteers, run.isRunning, run.messageKeys, run.savingMessages]);
-  const guidingTexts = useMemo(() => (run.isRunning ? (activeSteers ?? []).map((item) => item.text) : []), [activeSteers, run.isRunning]);
   const executionScope = useMemo(() => activeThread ? ({
     bridge, loupistId: loupist.id, threadId: activeThread.id, surface: activeThread.home ? "bot" as const : "session" as const, theme, active,
   // eslint-disable-next-line react-hooks/exhaustive-deps -- the scope reads only the thread's id and kind; a refreshed thread object must not reset execution.
@@ -347,11 +375,69 @@ export function ChatView({
   const workspaceAvailable = loupist.availability.status === "available";
   const storedHold = activeThread ? submission.queueHoldByThread[activeThread.id] : undefined;
   const holdReason = storedHold === OFFLINE_WAIT ? t("chatError.waitingOffline") : storedHold;
+  const queuedErrorVisible = Boolean(run.error && activeThread && submission.queuedByThread[activeThread.id]?.length
+    && storedHold === t("chatView.retainedRequestError", { error: run.error }));
+  const renderedHomeMessageIdsKey = useMemo(
+    () => (durableBotInbox ? run.savingMessages.map((message) => message.id).join("\0") : ""),
+    [durableBotInbox, run.savingMessages],
+  );
+  useEffect(() => {
+    if (!durableBotInbox || !effectiveBotInbox || !renderedHomeMessageIdsKey) return;
+    effectiveBotInbox.acknowledgeTranscriptMessages(loupist.id, renderedHomeMessageIdsKey.split("\0"));
+  }, [durableBotInbox, effectiveBotInbox, loupist.id, renderedHomeMessageIdsKey]);
+  const durableBotQueue = useMemo(() => {
+    if (!durableBotInbox || !effectiveBotInbox) return undefined;
+    const userMessageToClientUuid = new Map<string, string>();
+    const displayItems: BotQueuedItem[] = [];
+    for (const item of botInboxItems) {
+      if (item.user_message_id) {
+        userMessageToClientUuid.set(item.user_message_id, item.client_uuid);
+      }
+      const retired = botInboxRetired.has(item.client_uuid);
+      const preview = item.preview ?? effectiveBotInbox.getPreview(loupist.id, item.client_uuid);
+      const localFiles = effectiveBotInbox.getLocalFiles(loupist.id, item.client_uuid);
+      const hasCachedContent = Boolean(preview?.prompt || preview?.attachments.length || localFiles.length);
+      const keepUntilInTranscript =
+        !retired
+        && (item.state === "completed" || item.state === "stopped" || item.state === "failed")
+        && Boolean(item.user_message_id)
+        && hasCachedContent;
+      if (
+        item.state === "queued"
+        || item.state === "claiming"
+        || item.state === "held"
+        || (item.state === "admitted" && !retired)
+        || item.state === "interrupted"
+        || keepUntilInTranscript
+      ) {
+        displayItems.push({
+          id: item.client_uuid,
+          text: preview?.prompt ?? "",
+          createdAt: new Date(item.created_at_ms).toISOString(),
+          privateChat: preview ? !(preview.use_memory && preview.update_memory) : false,
+          modelProfileId: preview?.model_profile_id ?? "",
+          thinkingLevel: "",
+          runOptions: {},
+          files: [...localFiles],
+          attachmentCount: preview?.attachments.length ?? 0,
+          pins: preview?.pins ?? [],
+          selectedArtifact: preview?.selected_artifact ?? undefined,
+          asOf: preview?.as_of ?? undefined,
+          inboxState: item.state,
+          holdReason: item.hold_reason,
+          userMessageId: item.user_message_id,
+          mutating: botInboxMutating.has(item.client_uuid),
+        });
+      }
+    }
+    const claimingId = botInboxItems.find((item) => item.state === "claiming" || item.state === "admitted")?.client_uuid ?? null;
+    return { displayItems, userMessageToClientUuid, claimingId };
+  }, [botInboxItems, botInboxMutating, botInboxRetired, durableBotInbox, effectiveBotInbox, loupist.id]);
 
-  const conversation = <ChatExecutionProvider key={`${loupist.id}:${viewKey}`} value={executionScope}><WorkspaceFileProvider value={executionScope}><ArtifactReadLinksProvider messages={visibleConversation.messages}><ChatSetAsideProvider value={setAside}><ChatConversation
+  const conversation = <ChatExecutionProvider key={`${loupist.id}:${viewKey}`} value={executionScope}><WorkspaceFileProvider value={executionScope}><ArtifactReadLinksProvider messages={run.savingMessages}><ChatSetAsideProvider value={setAside}><PendingSaveContext.Provider value={pendingSaves}><ChatConversation
     active={active}
-    messages={visibleConversation.messages}
-    messageKeys={visibleConversation.messageKeys}
+    messages={run.savingMessages}
+    messageKeys={run.messageKeys}
     loupistName={loupist.name}
     loupistAvatar={loupist.avatar}
     workspacePath={loupist.workspace_path}
@@ -369,7 +455,8 @@ export function ChatView({
     accountConnected={accountConnected}
     onConnectAccount={onOpenModelSettings ? openModelSettings : undefined}
     onOpenFollowing={onOpenFollowing}
-    guiding={guidingTexts}
+    timeline={activeThread?.timeline}
+    pendingSteers={submission.pendingSteers}
     home={activeThread?.home}
     offerQuestions={!(draft?.asOf && knowledgePins.some((pin) => pin.kind === "journal"))}
     run={{ running: run.isRunning, stopping: run.localIsStopping }}
@@ -387,16 +474,36 @@ export function ChatView({
     onProviderAction={providerAction}
     onRetry={submission.retryFailed}
     composerChoices={submission.composerChoices}
-    researchSessions={activeThread?.home ? threads : undefined}
-    runningLinks={activeThread?.home ? run.runningLinks : undefined}
+    onResearchStarted={onResearchStarted}
     onDeepContinue={activeThread?.home ? undefined : submission.continueDeepResearch}
     deepContinueBlocked={deepAvailability.available ? undefined : deepAvailability.reason}
-  /></ChatSetAsideProvider></ArtifactReadLinksProvider></WorkspaceFileProvider></ChatExecutionProvider>;
+    sendScrollToken={activeThread?.home ? submission.localSendToken : undefined}
+    botQueue={activeThread?.home && !isEmptyChatThreadId(activeThread.id) ? {
+      items: durableBotQueue ? durableBotQueue.displayItems : (submission.queuedByThread[activeThread.id] ?? []),
+      models: modelCatalog?.models ?? [],
+      holdReason: durableBotQueue ? null : holdReason,
+      offline: !online,
+      canSendNow: !run.isRunning && !hasLiveBotInbox && workspaceAvailable && selectedModelAvailable,
+      claimingId: durableBotQueue ? durableBotQueue.claimingId : (submission.claimingByThread[activeThread.id] ?? null),
+      userMessageToClientUuid: durableBotQueue?.userMessageToClientUuid,
+      editingDrafts: submission.editingQueuedByThread[activeThread.id],
+      onBeginEdit: (id) => submission.beginEditQueued(activeThread.id, id),
+      onEditDraftChange: (id, nextDraft) => submission.setEditQueuedDraft(activeThread.id, id, nextDraft),
+      onCancelEdit: (id) => submission.endEditQueued(activeThread.id, id),
+      onRemove: (id) => {
+        if (submission.removeQueuedItem(activeThread.id, id)) focusComposerOnceGone();
+      },
+      onEdit: (id, text) => {
+        submission.editQueuedItem(activeThread.id, id, text);
+      },
+      onSendNow: submission.sendQueuedNow,
+    } : undefined}
+  /></PendingSaveContext.Provider></ChatSetAsideProvider></ArtifactReadLinksProvider></WorkspaceFileProvider></ChatExecutionProvider>;
 
   return (
     <OpenProvider open={open}>
     <section className="chat-layout" ref={activitySheet.layoutRef} data-activity={activitySheet.open ? activitySheet.placement : undefined} aria-label={t("chatView.chatWithLoupist")}>
-      <ChatLightboxProvider key={viewKey} messages={visibleConversation.messages} onRead={readAttachment} onAddToQuestion={addToQuestion}>
+      <ChatLightboxProvider key={viewKey} messages={run.savingMessages} onRead={readAttachment} onAddToQuestion={addToQuestion}>
       <div className="chat-workspace" data-surface={activeThread?.home ? "bot" : "session"}>
         {run.activeRecoveredRun ? <header className="workspace-heading is-status">
           <div className="workspace-chat-title">
@@ -432,21 +539,13 @@ export function ChatView({
         {conversation}
         </ChatWorkingContext>
 
-        {activeThread && !isEmptyChatThreadId(activeThread.id) && (
+        {activeThread && !activeThread.home && !isEmptyChatThreadId(activeThread.id) && (
           <ChatPendingQueue
             models={modelCatalog?.models ?? []}
             queued={submission.queuedByThread[activeThread.id] ?? []}
             holdReason={holdReason}
-            onRemove={(id) => submission.updateQueued(activeThread.id, (items) => items.filter((item) => item.id !== id))}
-            onEdit={(id, text) => {
-              if (submission.steeringQueuedId === id) return;
-              submission.updateQueued(activeThread.id, (items) => items.map((item) => {
-                if (item.id !== id || item.text === text) return item;
-                const edited = { ...item, text };
-                delete edited.replaceLastExchange;
-                return edited;
-              }));
-            }}
+            onRemove={(id) => { submission.removeQueuedItem(activeThread.id, id); }}
+            onEdit={(id, text) => { submission.editQueuedItem(activeThread.id, id, text); }}
             onMove={(id, offset) => submission.updateQueued(activeThread.id, (items) => {
               const index = items.findIndex((item) => item.id === id);
               const nextIndex = index + offset;
@@ -459,9 +558,9 @@ export function ChatView({
             onSendNow={submission.sendQueuedNow}
             onSteer={submission.steerQueued}
             canSendNow={!run.isRunning && workspaceAvailable && selectedModelAvailable}
-            canSteerNow={run.isRunning && !run.saving && online && workspaceAvailable && selectedModelAvailable}
+            canSteerNow={run.isRunning && !submission.waitingForSteerRun && !submission.pendingSteering && !run.localIsStopping && !run.saving && online && workspaceAvailable && selectedModelAvailable}
             activePrivateChat={!(activeThread.use_memory && activeThread.update_memory)}
-            steeringId={submission.steeringQueuedId}
+            steeringId={submission.steeringQueuedId ?? null}
             blockedReason={run.isRunning ? undefined : !workspaceAvailable ? t("chatView.reconnectTheWorkspaceFolderToSendMessages") : !selectedModelAvailable ? t("chatComposer.connectAModelProvider") : undefined}
             offline={!online}
           />
@@ -489,9 +588,9 @@ export function ChatView({
           <button type="button" onClick={submission.cancelEditing}>{t("chatBranch.cancel")}</button>
         </p> : null}
         {draftSaveError && !submission.isEditingHere ? <p className="chat-draft-error" role="alert">{draftSaveError.message}</p> : null}
-        {active && activeThread?.home && attentionItems && onOpenAttention && <BotNeedsYou loupistId={loupist.id} items={attentionItems.filter((item) => item.loupistId === loupist.id || item.kind === "savedKeyPermission")} bridge={bridge} onOpen={onOpenAttention} onAsk={askFromMorningMessage} />}
         <ChatComposer
           key={submission.isEditingHere && submission.editing ? `${viewKey}:edit:${submission.editing.editToken}` : viewKey}
+          surface={activeThread?.home ? "bot" : "session"}
           attachmentDraft={submission.isEditingHere && submission.editing ? submission.editing.draft : draft}
           placeholder={[...loupist.name].length > 24 ? t("chatComposer.askYourLoupist") : t("chatComposer.askLoupistToAddContextForCommands", { loupistName: loupist.name })}
           prompt={submission.isEditingHere && submission.editing ? submission.editing.prompt : submission.prompt}
@@ -499,9 +598,15 @@ export function ChatView({
           isRunning={run.isRunning}
           isSaving={Boolean(run.saving)}
           isStopping={run.localIsStopping || Boolean(run.activeRecoveredRun?.abort_requested)}
-          error={run.error}
-          sendDisabledReason={!workspaceAvailable ? t("chatView.reconnectTheWorkspaceFolderToSendMessages") : submission.isEditingHere && submission.editing?.loadingAttachments ? t("workspaceFiles.opening") : submission.isEditingHere && run.isRunning ? t("chatMessageCard.afterCurrentReply") : undefined}
+          error={queuedErrorVisible ? null : run.error}
+          sendDisabledReason={activeThread?.research_handoff?.status === "created" ? t("link.queued") : !workspaceAvailable ? t("chatView.reconnectTheWorkspaceFolderToSendMessages") : submission.isEditingHere && submission.editing?.loadingAttachments ? t("workspaceFiles.opening") : submission.isEditingHere && run.isRunning ? t("chatMessageCard.afterCurrentReply") : undefined}
           streamAnnouncement={run.streamAnnouncement}
+          pendingSteering={submission.pendingSteering}
+          waitingForSteerRun={submission.waitingForSteerRun}
+          steerAnnouncement={submission.steerAnnouncement}
+          unsentSteer={submission.unsentSteer}
+          onRestoreSteer={submission.restoreSteer}
+          onDismissSteer={submission.dismissSteer}
           models={composerModels}
           providers={composerProviders}
           modelSelection={composerSelection}
@@ -545,7 +650,7 @@ export function ChatView({
         </div>
       </div>
       <ActivitySheet sheet={activitySheet} loupist={loupist} messages={run.savingMessages} threads={threads} running={run.isRunning} rail={rail} bridge={bridge} execution={executionScope}
-        onOpenUsing={openRailUsing} onOpenFile={openRailFile} onShowOnMap={showOnMap} onWorldChanged={onWorldChanged} />
+        onOpenAttention={onOpenAttention} onOpenUsing={openRailUsing} onOpenFile={openRailFile} onShowOnMap={showOnMap} onWorldChanged={onWorldChanged} />
       </ChatLightboxProvider>
     </section>
     </OpenProvider>

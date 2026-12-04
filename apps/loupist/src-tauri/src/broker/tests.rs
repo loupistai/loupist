@@ -151,7 +151,6 @@ fn every_transaction_budget_names_its_tool_and_actual_limit() {
         (ToolMethod::ConnectionSetup, MAX_CHAT_TURN_CONNECTION_SETUPS),
         (ToolMethod::AskUser, MAX_CHAT_TURN_QUESTIONS),
         (ToolMethod::LensFile, MAX_CHAT_TURN_FILINGS),
-        (ToolMethod::ResearchOpen, 1),
     ] {
         let mut cardinality = TransactionCardinality::default();
         for _ in 0..limit {
@@ -795,13 +794,14 @@ fn turn_budgets_bound_saves_and_publications_but_rollbacks_are_free() {
         Err(BrokerError::BudgetExceeded { .. })
     ));
 
-    // The executor owns the distinct artifact budget; repeated calls may revise
-    // the same draft, so the broker cannot count publication calls.
+    // The executor reserves artifacts and research by identity. Calls may
+    // revise a draft, retry a request, or open a different research session.
     for _ in 0..8 {
         for method in [
             ToolMethod::ChartPublish,
             ToolMethod::ArtifactPublish,
             ToolMethod::GridPublish,
+            ToolMethod::ResearchOpen,
         ] {
             cardinality.consume(method, &policy).unwrap();
             cardinality.rollback(method);
@@ -812,18 +812,6 @@ fn turn_budgets_bound_saves_and_publications_but_rollbacks_are_free() {
     let body = error_body(&BrokerError::ArtifactLimit { limit: 4 });
     assert_eq!(body["code"], "transaction_limit");
     assert_eq!(body["retryable"], false);
-
-    cardinality
-        .consume(ToolMethod::ResearchOpen, &policy)
-        .unwrap();
-    assert!(matches!(
-        cardinality.consume(ToolMethod::ResearchOpen, &policy),
-        Err(BrokerError::BudgetExceeded { .. })
-    ));
-    cardinality.rollback(ToolMethod::ResearchOpen);
-    cardinality
-        .consume(ToolMethod::ResearchOpen, &policy)
-        .unwrap();
 
     for _ in 0..MAX_CHAT_TURN_FILINGS {
         cardinality.consume(ToolMethod::LensFile, &policy).unwrap();

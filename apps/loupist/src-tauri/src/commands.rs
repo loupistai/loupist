@@ -4,6 +4,7 @@ mod artifact_context;
 pub(crate) mod assets;
 pub(crate) mod attachments;
 pub(crate) mod attention;
+pub(crate) mod bot_inbox;
 pub(crate) mod bot_memory;
 pub(crate) mod cards;
 #[cfg(all(
@@ -236,6 +237,10 @@ pub(crate) const LOUPIST_NEWER_VERSION: &str = "loupist_newer_version";
 
 pub(crate) const INVALID_STORE_REQUEST: &str = "Check the request fields and try again.";
 
+pub(crate) fn map_sqlite(error: rusqlite::Error) -> CommandError {
+    map_store(error.into())
+}
+
 pub(crate) fn map_store(error: crate::store::StoreError) -> CommandError {
     use crate::store::StoreError;
     match error {
@@ -270,6 +275,7 @@ pub(crate) fn map_store(error: crate::store::StoreError) -> CommandError {
         | StoreError::PrivateStorage(_)
         | StoreError::Upgrade(_)
         | StoreError::CorruptSchedule(_) => CommandError::internal("Could not access saved data."),
+        StoreError::SaveTransactionFailed => CommandError::internal("Could not commit the Memory save."),
         StoreError::ChatSaveDeadline => CommandError::new(
             crate::app::CommandErrorCode::StoreBusy,
             "Loupist was busy saving other work and could not reach its data in time.",

@@ -45,7 +45,7 @@ describe("as-of answers", () => {
     // The chip stays for the next message, and a queued message keeps its own date.
     expect(screen.getByRole("button", { name: /Change the as-of date/ })).toBeVisible();
     await type(user, "And the margin?");
-    await user.click(screen.getByRole("button", { name: "Queue" }));
+    await user.click(screen.getByRole("button", { name: "Queue next" }));
     const queue = screen.getByLabelText("Pending chat instructions");
     expect(within(queue).getAllByLabelText("As of March 3, 2026")[0]).toBeVisible();
     // Removing the chip changes only the next message.

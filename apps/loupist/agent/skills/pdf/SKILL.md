@@ -25,5 +25,8 @@ link: name the file and page, sheet or slide beside each. A UTF-8 text or CSV fi
 to 256 KiB can be cited with `workspace_capture`; for a PDF or Office original, ask the
 user to add it with Add source, then read the saved Source.
 
-Bundled PDF/chart fonts do not cover Korean, Japanese or Chinese; use Latin labels
-or offer Word or Markdown for such content. No renderer checks font fallback.
+ReportLab canvases, default Platypus paragraph styles (except `Code`), and
+unstyled tables default to the bundled `GothicA1` font (aliases: `GothicA1-Bold`,
+`GothicA1-Italic`) for Korean (Hangul) and Latin text. Bundled PDF/chart fonts
+do not cover Chinese, Japanese Kanji, or Hanja; use Latin labels or offer Word
+or Markdown for those scripts. No renderer checks font fallback.

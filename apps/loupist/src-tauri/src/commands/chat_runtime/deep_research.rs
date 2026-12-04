@@ -319,6 +319,7 @@ mod tests {
                 crate::agent_harness::snapshot("chat", &[], &[]).unwrap(),
                 None,
                 status,
+                &BTreeMap::new(),
             )
             .unwrap();
             let stored = store.get_chat(id).unwrap().unwrap();

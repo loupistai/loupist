@@ -1,4 +1,6 @@
 use super::loupist::*;
+mod frozen_pending;
+mod pending_candidate;
 use super::types::LoupistReconnectRequest;
 use crate::{
     app::AppState,
@@ -8,6 +10,7 @@ use crate::{
     },
     runs::coordinator::{RunKind, RunTarget},
     scheduled_tasks::types::{Schedule, TaskDraft, TaskStatus, TaskTarget},
+    test_fixtures::copy_folder,
 };
 use std::{collections::BTreeMap, fs, path::Path};
 
@@ -70,19 +73,6 @@ fn draft() -> TaskDraft {
         status: TaskStatus::Active,
     }
 }
-fn copy_folder(source: &Path, destination: &Path) {
-    fs::create_dir(destination).unwrap();
-    for entry in fs::read_dir(source).unwrap() {
-        let entry = entry.unwrap();
-        let to = destination.join(entry.file_name());
-        if entry.file_type().unwrap().is_dir() {
-            copy_folder(&entry.path(), &to);
-        } else {
-            fs::copy(entry.path(), to).unwrap();
-        }
-    }
-}
-
 #[cfg(unix)]
 async fn remounted_root_fixture() -> (
     tempfile::TempDir,
@@ -1504,7 +1494,7 @@ async fn another_app_cannot_import_a_live_loupist_or_change_its_journal_mode() {
         .unwrap()
         .query_row("PRAGMA journal_mode", [], |row| row.get(0))
         .unwrap();
-    assert_eq!(mode, "delete");
+    assert_eq!(mode, "wal");
     first
         .store
         .create_chat(&super::tests::chat("chat-still-writable", &loupist.id, 10))

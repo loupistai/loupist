@@ -45,12 +45,17 @@ export async function prepareCustomConnectionFixture(bridge: PreviewBridge, scen
     const record = records.find(item => item.id === request.connection_id)!;
     record.tools = record.tools.map(tool => tool.name === request.tool_name ? { ...tool, approval: request.choice, definition_changed: false } : tool);
     record.needs_review = record.tools.some(tool => tool.eligibility === "read_only" && !tool.approval);
+    bridge.attentionItems = bridge.attentionItems.filter(item => item.kind !== "approval" || item.loupistId !== request.loupist_id || item.connectionId !== record.id || item.toolName !== request.tool_name);
     return copy(record);
   };
   bridge.customConnectionSetEnabled = async request => { const record = records.find(item => item.id === request.connection_id)!; record.enabled = request.enabled; return copy(record); };
   bridge.customConnectionSetMemory = async request => { const record = records.find(item => item.id === request.connection_id)!; record.dont_save_to_memory = request.dont_save_to_memory; return copy(record); };
   bridge.customConnectionRemove = async request => { const index = records.findIndex(item => item.id === request.connection_id); if (index >= 0) records.splice(index, 1); };
   if (scenario === "chat-needs-approval") {
+    const tool = changed.tools[0].name;
+    bridge.attentionItems = [{ kind: "approval", recordId: JSON.stringify(["preview-chat", "preview-answer", changed.id, tool]),
+      loupistId: "loupist-quality", loupistName: "Quality Compounder", title: changed.name + " · " + tool, atMs: FIXTURE_TIME,
+      chatId: "preview-chat", messageId: "preview-answer", connectionId: changed.id, toolName: tool }];
     const select = bridge.loupistSelect.bind(bridge);
     bridge.loupistSelect = async loupistId => { const workspace = await select(loupistId); const answer = workspace.threads[0].messages.find(item => item.id === "preview-answer"); if (answer) Object.assign(answer, { tool_refusals: [{ connection_id: changed.id, connection_name: changed.name, tool_name: changed.tools[0].name, reason: "needs_approval" }] }); return workspace; };
   }

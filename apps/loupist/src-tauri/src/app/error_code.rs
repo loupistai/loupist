@@ -39,6 +39,8 @@ macro_rules! command_error_codes {
 command_error_codes! {
     AllowanceChanged => "allowance_changed",
     WorldWorkerUnavailable => "world_worker_unavailable",
+    WorldRevisionExpired => "world_revision_expired",
+    MemoryRevisionExpired => "memory_revision_expired",
     AddFailed => "add_failed",
     AppInstanceConflict => "app_instance_conflict",
     AsOfFuture => "as_of_future",
@@ -60,10 +62,13 @@ command_error_codes! {
     CatalogNewerVersion => "catalog_newer_version",
     CatalogUpgradeFailed => "catalog_upgrade_failed",
     ChatCancelled => "chat_cancelled",
+    TurnPreparationConflict => "turn_preparation_conflict",
     ClientIdRequired => "client_id_required",
     ConfigApplyPending => "config_apply_pending",
     ConfigurationUnavailable => "configuration_unavailable",
     Conflict => "conflict",
+    IdentityRule => "identity_rule",
+    CorrectionNotOffered => "correction_not_offered",
     ConflictingDependencyRevision => "conflicting_dependency_revision",
     ConnectionUnavailable => "connection_unavailable",
     CredentialFormatRejected => "credential_format_rejected",
@@ -132,6 +137,7 @@ command_error_codes! {
     NothingToShare => "nothing_to_share",
     Offline => "offline",
     PasteInvalid => "paste_invalid",
+    PendingSaveReset => "pending_save_reset",
     PiUnavailable => "pi_unavailable",
     PlanModelsUnavailable => "plan_models_unavailable",
     PresetSlot => "preset_slot",
@@ -175,6 +181,8 @@ command_error_codes! {
     UpdateInstallFailed => "update_install_failed",
     UpdaterUnavailable => "updater_unavailable",
     WorldBusy => "world_busy",
+    WorldRestoreUnavailable => "world_restore_unavailable",
+    WorldRestoreBusy => "world_restore_busy",
 }
 
 impl From<&str> for CommandErrorCode {

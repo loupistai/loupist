@@ -1522,6 +1522,7 @@ mod tests {
         check.pending = Some(super::super::types::TriggerPending {
             version: 4,
             sha256: "cd".repeat(32),
+            proposed_in_message_id: None,
             test: None,
             configuration: None,
         });

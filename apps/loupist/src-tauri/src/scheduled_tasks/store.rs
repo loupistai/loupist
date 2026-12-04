@@ -57,7 +57,7 @@ const TASK_COLUMNS: &str =
     "id,loupist_id,revision,status,next_run_at_ms,target_thread_id,updated_at_ms,data_json";
 const RUN_COLUMNS: &str = "id,task_id,loupist_id,task_revision,thread_id,run_id,status,scheduled_for_ms,started_at_ms,finished_at_ms,data_json,task_snapshot_json";
 const QUIET_POLICY: &str =
-    "status='running' AND json_extract(data_json,'$.kind') IN ('custom','learning')
+    "status='running' AND json_extract(data_json,'$.kind') IN ('custom','briefing','learning')
     AND coalesce(json_extract(data_json,'$.first_run'),0)=0
     AND coalesce(json_extract(task_snapshot_json,'$.report'),'')<>'every_run'";
 const INBOX_VISIBLE: &str =
@@ -281,23 +281,6 @@ impl SqliteStore {
         Ok(())
     }
 
-    pub(crate) fn scheduled_run_briefing_context(
-        &self,
-        loupist_id: &str,
-        id: &str,
-        context: crate::briefings::BriefingContext,
-    ) -> StoreResult<()> {
-        let connection = self.lock_loupist(loupist_id)?;
-        let mut run = load_run(&connection, loupist_id, id)?
-            .ok_or_else(|| invalid("scheduled run not found"))?;
-        run.briefing_context = Some(context);
-        connection.execute(
-            "UPDATE scheduled_task_runs SET data_json=?2 WHERE run_id=?1",
-            params![id, serde_json::to_string(&run)?],
-        )?;
-        Ok(())
-    }
-
     #[cfg(test)]
     pub(crate) fn scheduled_run_result(
         &self,
@@ -459,11 +442,13 @@ impl SqliteStore {
                     decode_task_with_references(ReadReferences::Batched(&references), task)
                 else {
                     return TaskListItem {
+                        unreadable_latest_run: false,
                         task: unreadable_task(id, owner, revision, updated),
                         latest_run: None,
                     };
                 };
                 // An unreadable latest run leaves its task listed without one.
+                let has_run = latest_run.is_some();
                 let latest_run = latest_run
                     .and_then(|row| {
                         readable(decode_run_with_references(
@@ -481,7 +466,11 @@ impl SqliteStore {
                         }
                         own
                     });
-                TaskListItem { task, latest_run }
+                TaskListItem {
+                    unreadable_latest_run: has_run && latest_run.is_none(),
+                    task,
+                    latest_run,
+                }
             })
             .collect())
     }
@@ -536,7 +525,7 @@ impl SqliteStore {
         let checking = serde_json::to_string(checking)?;
         // A kind another version wrote is never due here, so it cannot take a slot.
         let runnable = serde_json::to_string(&TaskKind::KNOWN)?;
-        let pages = self.for_each_readable_database(|_, connection| {
+        let pages = self.for_each_available_writer(|_, connection| {
             if let Some(day) = crate::local_time::date_at_ms(now) {
                 connection.execute(
                     "UPDATE scheduled_tasks SET data_json=json_remove(data_json, '$.hold')
@@ -583,22 +572,22 @@ impl SqliteStore {
             .collect())
     }
 
-    /// Unread finished runs for a Loupist: count, whether any briefing found conflicting
-    /// evidence, and the newest finish time.
-    pub fn unread_runs_summary(&self, loupist_id: &str) -> StoreResult<(u64, bool, i64)> {
-        let connection = self.lock_loupist(loupist_id)?;
-        let (count, disputed, latest): (i64, i64, i64) = connection.query_row(
-            &format!("SELECT count(*),
-                    coalesce(max(coalesce(json_array_length(json_extract(data_json, '$.briefing_context.disputedEntityIds')), 0)), 0),
-                    coalesce(max(finished_at_ms), 0)
-             FROM scheduled_task_runs
-             WHERE loupist_id = ?1 AND status <> 'running' AND {INBOX_VISIBLE} AND json_extract(data_json, '$.read_at_ms') IS NULL"),
-            [loupist_id],
-            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
-        )?;
-        Ok((count.max(0) as u64, disputed > 0, latest))
+    /// Count all unread occurrences and route to the newest one deterministically.
+    pub fn unread_runs_summary(&self, owner: &str) -> StoreResult<Option<(u64, i64, String)>> {
+        let db = self.lock_loupist(owner)?;
+        let query = format!(
+            "SELECT count(*) OVER (), finished_at_ms, run_id
+             FROM scheduled_task_runs WHERE loupist_id=?1 AND status<>'running' AND {INBOX_VISIBLE}
+               AND json_extract(data_json,'$.read_at_ms') IS NULL
+             ORDER BY finished_at_ms DESC, rowid DESC LIMIT 1"
+        );
+        Ok(db
+            .query_row(&query, [owner], |row| {
+                let count: i64 = row.get(0)?;
+                Ok((count as u64, row.get(1)?, row.get(2)?))
+            })
+            .optional()?)
     }
-
     #[cfg(test)]
     pub fn scheduled_task_create(
         &self,
@@ -644,7 +633,7 @@ impl SqliteStore {
     ) -> StoreResult<Task> {
         let mut connection = self.lock_loupist(loupist_id)?;
         let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
-        let handoff = definition.learning_handoff_id.clone();
+        let handoff = definition.handoff.clone();
         let task =
             Self::create_task_in(&transaction, loupist_id, id, draft, kind, definition, now)?;
         if let Some(handoff) = handoff {
@@ -667,7 +656,7 @@ impl SqliteStore {
         identifier(id)?;
         draft.validate()?;
         let TaskDefinition {
-            learning_handoff_id: _,
+            handoff: _,
             program,
             watch,
             proposed_in_message_id,
@@ -758,11 +747,13 @@ impl SqliteStore {
             awaiting_confirmation: proposed_in_message_id.is_some(),
             run_approved: proposed_in_message_id.is_none(),
             declined_in_visit: None,
+            declined_at_ms: None,
             proposed_in_message_id,
             trigger,
             edition,
             replaces,
             confirmed_proposal_id: None,
+            confirmed_proposal_revision: None,
         };
         task.validate()?;
         require_learning_capacity(transaction, &task)?;
@@ -803,8 +794,11 @@ impl SqliteStore {
         let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let current = require_task(&transaction, &task.loupist_id, &task.id)?;
         require_revision(&current, expected_revision)?;
-        if task.revision != expected_revision {
+        if task.revision != expected_revision || task.created_at_ms != current.created_at_ms {
             return Err(StoreError::Conflict("scheduled task compare-and-swap"));
+        }
+        if task.declined_in_visit != current.declined_in_visit {
+            return Err(StoreError::Conflict("the proposal's visit state changed"));
         }
         if promoting {
             if current.declined_in_visit.is_some() {
@@ -854,11 +848,16 @@ impl SqliteStore {
             require_proposal_draft(&draft, now)?;
         }
         let (watch, hours) = edit.map_or((None, None), |(watch, hours)| (Some(watch), hours));
+        let review_changed = watch.as_ref().is_some_and(|watch| {
+            watch.subjects != task.watch.subjects || watch.terms != task.watch.terms
+        });
         apply_draft(&transaction, &mut task, draft, watch, now)?;
         if let (Some(trigger), Some(hours)) = (&mut task.trigger, hours) {
             trigger.set_active_hours(Some(hours));
         }
-        invalidate_proposal_review(&mut task);
+        if review_changed {
+            invalidate_proposal_review(&mut task);
+        }
         touch(&mut task, now)?;
         update_task(&transaction, &mut task, expected_revision)?;
         reset_failure_streak(&transaction, &task, now)?;
@@ -959,18 +958,6 @@ impl SqliteStore {
             require_known_kind(&original)?;
             let mut draft = task.draft();
             draft.status = TaskStatus::Active;
-            if original.kind == TaskKind::Briefing {
-                let expected = TaskDraft {
-                    status: TaskStatus::Active,
-                    schedule: draft.schedule.clone(),
-                    ..original.draft()
-                };
-                if draft != expected || task.watch != original.watch {
-                    return Err(StoreError::Conflict(
-                        "briefing proposal changed its host definition",
-                    ));
-                }
-            }
             if original.kind == TaskKind::Learning {
                 original.program = task.program.clone();
             }
@@ -987,6 +974,7 @@ impl SqliteStore {
             }
             require_trigger_capacity(&transaction, &original, now)?;
             original.confirmed_proposal_id = Some(task.id);
+            original.confirmed_proposal_revision = Some(expected_revision);
             original.run_approved = true;
             touch(&mut original, now)?;
             update_task(&transaction, &mut original, target.revision)?;
@@ -1012,6 +1000,9 @@ impl SqliteStore {
         task.status = status;
         task.last_error = pause_reason.map(str::to_owned);
         require_trigger_capacity(&transaction, &task, now)?;
+        if task.awaiting_confirmation {
+            task.confirmed_proposal_revision = Some(expected_revision);
+        }
         task.awaiting_confirmation = false;
         task.run_approved = true;
         task.proposed_in_message_id = None;
@@ -1033,6 +1024,9 @@ impl SqliteStore {
         notify: Option<NotifyPolicy>,
         now: i64,
     ) -> StoreResult<Task> {
+        if to == Some(DeliveryTarget::Briefing) {
+            return Err(StoreError::Invalid("Choose Bot or no delivery".into()));
+        }
         validate_now(now)?;
         let mut connection = self.lock_loupist(loupist_id)?;
         let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
@@ -1052,7 +1046,6 @@ impl SqliteStore {
             delivery.notify = Some(notify);
         }
         task.watch.delivery = Some(delivery);
-        invalidate_proposal_review(&mut task);
         touch(&mut task, now)?;
         update_task(&transaction, &mut task, revision)?;
         transaction.commit()?;
@@ -1066,10 +1059,31 @@ impl SqliteStore {
         visit: i64,
         declined: bool,
     ) -> StoreResult<()> {
+        self.scheduled_proposal_set_declined_at_revision(loupist_id, id, visit, declined, None)
+    }
+
+    pub(crate) fn scheduled_proposal_set_declined_at_revision(
+        &self,
+        loupist_id: &str,
+        id: &str,
+        visit: i64,
+        declined: bool,
+        expected_revision: Option<u64>,
+    ) -> StoreResult<()> {
         validate_now(visit)?;
+        self.recover_proposal_visits(loupist_id)?;
         let mut connection = self.lock_loupist(loupist_id)?;
         let tx = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let mut task = require_task(&tx, loupist_id, id)?;
+        if let Some(revision) = expected_revision {
+            require_revision(&task, revision)?;
+            if declined
+                && task.declined_in_visit.is_none()
+                && matches!(task.schedule, Schedule::Once { at_ms } if at_ms <= crate::commands::now_ms())
+            {
+                return Err(StoreError::Conflict("the proposal expired"));
+            }
+        }
         if !task.awaiting_confirmation
             || task.status != TaskStatus::Paused
             || task.declined_in_visit.is_some_and(|saved| saved != visit)
@@ -1079,25 +1093,49 @@ impl SqliteStore {
                 "this proposal cannot be changed in this visit",
             ));
         }
-        task.declined_in_visit = declined.then_some(visit);
+        if task.declined_in_visit != declined.then_some(visit) {
+            task.declined_at_ms = declined.then(crate::commands::now_ms);
+            task.declined_in_visit = declined.then_some(visit);
+        }
         let revision = task.revision;
         update_task(&tx, &mut task, revision)?;
         tx.commit()?;
         Ok(())
     }
 
+    /// Close only this window's visit. Another open window may be holding Undo.
     pub(crate) fn scheduled_proposal_visit_end(
         &self,
-        loupist_id: &str,
+        owner: &str,
         visit: i64,
     ) -> StoreResult<usize> {
         validate_now(visit)?;
-        let connection = self.lock_loupist(loupist_id)?;
+        self.recover_proposal_visits(owner)?;
+        self.close_proposal_visits(owner, Some(visit))
+    }
+
+    /// Every visit from a previous host ended when its windows closed. Unavailable
+    /// owner stores retry when next admitted, before their first new decline.
+    pub(crate) fn recover_proposal_visits(&self, owner: &str) -> StoreResult<()> {
+        let mut recovered = self
+            .recovered_visit_owners
+            .lock()
+            .map_err(|_| StoreError::LockPoisoned)?;
+        if !recovered.contains(owner) {
+            self.close_proposal_visits(owner, None)?;
+            recovered.insert(owner.into());
+        }
+        Ok(())
+    }
+
+    fn close_proposal_visits(&self, owner: &str, visit: Option<i64>) -> StoreResult<usize> {
+        let connection = self.lock_loupist(owner)?;
         Ok(connection.execute(
             "DELETE FROM scheduled_tasks WHERE loupist_id=?1 AND status='paused'
              AND json_extract(data_json,'$.awaiting_confirmation')=1
-             AND json_extract(data_json,'$.declined_in_visit')<=?2",
-            params![loupist_id, visit],
+             AND json_extract(data_json,'$.declined_in_visit') IS NOT NULL
+             AND (?2 IS NULL OR json_extract(data_json,'$.declined_in_visit')=?2)",
+            params![owner, visit],
         )?)
     }
 
@@ -1132,6 +1170,17 @@ impl SqliteStore {
             .map(|_| ())
     }
 
+    pub(crate) fn scheduled_task_discard_at_revision(
+        &self,
+        loupist_id: &str,
+        id: &str,
+        expected_revision: u64,
+        now: i64,
+    ) -> StoreResult<()> {
+        self.delete_scheduled_task(loupist_id, id, expected_revision, Some(now))
+            .map(|_| ())
+    }
+
     /// Deletes the task and its run history. Returns the sessions its runs
     /// wrote in, for [`Self::scheduled_released_sessions`] to settle.
     pub fn scheduled_task_delete(
@@ -1140,10 +1189,27 @@ impl SqliteStore {
         id: &str,
         expected_revision: u64,
     ) -> StoreResult<Vec<String>> {
+        self.delete_scheduled_task(loupist_id, id, expected_revision, None)
+    }
+
+    fn delete_scheduled_task(
+        &self,
+        loupist_id: &str,
+        id: &str,
+        expected_revision: u64,
+        open_proposal_at: Option<i64>,
+    ) -> StoreResult<Vec<String>> {
         let mut connection = self.lock_loupist(loupist_id)?;
         let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let task = require_task(&transaction, loupist_id, id)?;
         require_revision(&task, expected_revision)?;
+        if open_proposal_at.is_some_and(|now| {
+            !task.awaiting_confirmation
+                || task.declined_in_visit.is_some()
+                || matches!(task.schedule, Schedule::Once { at_ms } if at_ms <= now)
+        }) {
+            return Err(StoreError::Conflict("the proposal is no longer open"));
+        }
         if has_running(&transaction, id)? {
             return Err(StoreError::Conflict(
                 "stop the running scheduled task before deleting it",
@@ -1201,6 +1267,20 @@ impl SqliteStore {
     }
 
     pub fn scheduled_task_runs(&self, loupist_id: &str, id: &str) -> StoreResult<Vec<Run>> {
+        Ok(self
+            .scheduled_task_history(loupist_id, id)?
+            .into_iter()
+            .filter_map(readable)
+            .collect())
+    }
+
+    /// The UI can omit a corrupt history row; attention must retain its last
+    /// committed scope instead of allowing a missing occurrence to settle a watch.
+    pub(crate) fn scheduled_task_history(
+        &self,
+        loupist_id: &str,
+        id: &str,
+    ) -> StoreResult<Vec<StoreResult<Run>>> {
         let connection = self.lock_loupist(loupist_id)?;
         require_task(&connection, loupist_id, id)?;
         let mut statement = connection.prepare(&format!("SELECT {RUN_COLUMNS} FROM scheduled_task_runs WHERE task_id=?1 AND loupist_id=?2 ORDER BY started_at_ms DESC,rowid DESC LIMIT ?3"))?;
@@ -1209,7 +1289,7 @@ impl SqliteStore {
             .collect::<Result<Vec<_>, _>>()?;
         Ok(rows
             .into_iter()
-            .filter_map(|row| readable(decode_run(&connection, row)))
+            .map(|row| decode_run(&connection, row))
             .collect())
     }
 
@@ -1656,6 +1736,28 @@ impl SqliteStore {
         Ok(run)
     }
 
+    /// Set the simulated creation time in a disposable evaluation profile.
+    #[cfg(feature = "eval-harness")]
+    pub(crate) fn scheduled_task_date_for_eval(
+        &self,
+        loupist_id: &str,
+        id: &str,
+        expected_revision: u64,
+        created_at_ms: i64,
+        now: i64,
+    ) -> StoreResult<()> {
+        validate_now(now)?;
+        let mut connection = self.lock_loupist(loupist_id)?;
+        let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let mut task = require_task(&transaction, loupist_id, id)?;
+        require_revision(&task, expected_revision)?;
+        task.created_at_ms = created_at_ms;
+        touch(&mut task, now)?;
+        update_task(&transaction, &mut task, expected_revision)?;
+        transaction.commit()?;
+        Ok(())
+    }
+
     /// An evaluation fixture's completed earlier occurrence of a task: claimed
     /// and finished as succeeded at the fixture's times, with no Chat turn.
     #[cfg(feature = "eval-harness")]
@@ -1710,7 +1812,7 @@ impl SqliteStore {
         validate_now(now)?;
         // A broken receipt in one folder must not stop the other Loupists.
         // The store keeps each connection locked throughout this pass.
-        let recovered = self.for_each_readable_database(|_, connection| {
+        let recovered = self.for_each_available_writer(|_, connection| {
             let runs = load_running(connection)?
                 .into_iter()
                 .filter(|run| !live_run_ids.contains(&run.run_id))
@@ -1819,20 +1921,8 @@ fn claim_in<T>(
 ) -> StoreResult<Option<(Claim, T)>> {
     let RunAdmission { budget, provider } = admitted;
     let mut effective = snapshot.clone();
-    if snapshot.kind == TaskKind::Learning && snapshot.delivery().to == DeliveryTarget::Briefing {
-        let briefing_on: bool = connection.query_row(
-            "SELECT EXISTS(SELECT 1 FROM scheduled_tasks WHERE loupist_id=?1 AND status='active'
-              AND json_extract(data_json,'$.kind')='briefing')",
-            [&snapshot.loupist_id],
-            |row| row.get(0),
-        )?;
-        if !briefing_on {
-            effective
-                .watch
-                .delivery
-                .get_or_insert_with(Default::default)
-                .to = DeliveryTarget::Bot;
-        }
+    if let Some(delivery) = effective.watch.delivery.as_mut() {
+        delivery.to = delivery.to.effective();
     }
     let snapshot_json = bounded_task_json(&mut effective)?;
     let loupist_id = snapshot.loupist_id.as_str();
@@ -1864,6 +1954,7 @@ fn claim_in<T>(
                 created_at_ms: now,
                 updated_at_ms: now,
                 bot_memory: Default::default(),
+                control_receipts: Default::default(),
             };
             chat.validate()
                 .map_err(|error| invalid(&error.to_string()))?;
@@ -2439,11 +2530,13 @@ fn unreadable_task(id: String, loupist_id: String, revision: i64, updated_at_ms:
         awaiting_confirmation: false,
         run_approved: false,
         declined_in_visit: None,
+        declined_at_ms: None,
         proposed_in_message_id: None,
         trigger: None,
         edition: None,
         replaces: None,
         confirmed_proposal_id: None,
+        confirmed_proposal_revision: None,
     }
 }
 

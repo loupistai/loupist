@@ -16,13 +16,13 @@ import {
 } from "@/components/ui/sidebar";
 import { Button } from "@/components/ui/button";
 import { Spinner } from "@/components/ui/spinner";
+import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
 import { settingsSections, type AppDestinationId, type AppTab, type SettingsSection } from "../../app/navigation";
 import { useExtensionAvailability } from "../../app/extensionAvailability";
 import { LoupistChatItem } from "./LoupistChatItem";
 import { LoupistSwitcher } from "./LoupistSwitcher";
 import { SidebarResizeHandle } from "./SidebarResizeHandle";
 import { NeedsAttention } from "./NeedsAttention";
-import type { AttentionItem } from "../../contracts/attention";
 import { eligibleResearchSessions, getLoupistChatList, RECENT_CHAT_COUNT, recentLoupistChats, type ResearchSessionFilter } from "./loupistNavigation";
 import { shortcutFor, tabShortcut } from "../../app/shortcuts";
 import { matchesSetting, normalizeSetting, settingTranslations, type SettingResult } from "../settings/settingSearch";
@@ -32,13 +32,10 @@ import { waitingLabel, type WorldProcessing } from "../../knowledge/mapProcessin
 import "../../styles/navigation.css";
 
 type Props = {
-  /** Cross-Loupist items that wait for the user; approvals also turn the Loupist's dot amber. */
-  attention?: readonly AttentionItem[];
-  /** Chats whose run ended while the user was not looking at them. */
+  attentionCount?: number | null;
+  attentionIncomplete?: boolean;
   finishedThreadKeys?: ReadonlySet<string>;
-  onOpenAttention?: (item: AttentionItem) => void;
-  onDismissAttention?: (item: AttentionItem) => void;
-  onMoreAttention?: () => void;
+  onOpenAttention?: () => void;
   onAllSessions?: () => void;
   tab: AppTab;
   selectedLoupist: LoupistSummary | null;
@@ -87,7 +84,7 @@ type Props = {
 };
 
 export function AppNavigation({
-  attention = [], finishedThreadKeys = new Set(), onOpenAttention, onDismissAttention, onMoreAttention, onAllSessions, tab, selectedLoupist, loupists, runningLoupists, unreadCounts,
+  attentionCount = null, attentionIncomplete, finishedThreadKeys = new Set(), onOpenAttention, onAllSessions, tab, selectedLoupist, loupists, runningLoupists, unreadCounts,
   onSelectLoupist, onCreateLoupist, onLoupistSettings, loading, threadsByLoupist, activeThreadId,
   runningThreadKeys, savingThreadKeys, draftThreadKeys = new Set(), settingsSection, settingsQuery: settingsSearch = "", onSettingsQuery: setSettingsSearch, indexedSettings, updateAvailable, onTabChange, onSettingsSectionChange, onExitSettings,
   onCreateThread, onSelectThread, onRenameThread, onDeleteThread, onExportThread, onSearch, scheduleUnread = 0, scheduleRunning = [], mapProcessing, onDestination, covered = false, loupistSettingsOpen = false,
@@ -137,10 +134,13 @@ export function AppNavigation({
    * Map and Lens open beside the conversation; while one is open its row is the current place.
    */
   let mapActivity: string | undefined;
+  let mapActivityHint: string | undefined;
   if (mapProcessing?.kind === "building") {
     const count = mapProcessing.sourceCount;
     mapActivity = count ? i18n.t("app:shell.mapBuildingFromSources", { count, formattedCount: formatNumber(count) })
       : i18n.t("app:shell.mapBuilding");
+    mapActivityHint = count ? i18n.t("app:shell.mapBuildingFromSourcesHint", { count, formattedCount: formatNumber(count) })
+      : i18n.t("app:shell.mapBuildingHint");
   } else if (mapProcessing?.kind === "waiting") {
     switch (mapProcessing.reason) {
       case "provider_disconnected": mapActivity = i18n.t("app:shell.mapWaitingForModel"); break;
@@ -148,26 +148,38 @@ export function AppNavigation({
       case "disabled": mapActivity = i18n.t("app:shell.mapBuildingOff"); break;
       default: mapActivity = waitingLabel(mapProcessing);
     }
+    mapActivityHint = mapActivity;
   }
   const scheduleActivity = scheduleRunning.length === 1
     ? i18n.t("app:shell.scheduleRunning", { title: scheduleRunning[0] })
     : scheduleRunning.length > 1 ? i18n.t("app:shell.scheduleRunsInProgress", { count: scheduleRunning.length }) : undefined;
-  const placeRow = ({ id, icon: Icon, active, onClick, unread = 0, activity, spinning = Boolean(activity) }: { id: AppDestinationId; icon: LucideIcon; active: boolean; onClick: () => void; unread?: number; activity?: string; spinning?: boolean }) => {
+  const placeRow = ({ id, icon: Icon, active, onClick, unread = 0, activity, activityHint, spinning = Boolean(activity) }: { id: AppDestinationId; icon: LucideIcon; active: boolean; onClick: () => void; unread?: number; activity?: string; activityHint?: string; spinning?: boolean }) => {
     const label = i18n.t(`app:shell.tabs.${id}`);
     const index = APP_DESTINATIONS.findIndex(item => item.id === id);
+    const shortcut = index >= 0 ? tabShortcut(index + 1) : undefined;
     const unreadId = `sidebar-${id}-unread`;
+    const statusId = `sidebar-${id}-status`;
     const showUnread = !activity && unread > 0;
-    return <SidebarMenuItem key={id} className="loupist-chat-row loupist-place-row" data-sidebar-place={id}>
+    const tooltipLabel = activityHint ?? activity ?? (shortcut ? `${label} ${shortcut}` : label);
+    const describedBy = [showUnread ? unreadId : null, activityHint ? statusId : null].filter(Boolean).join(" ") || undefined;
+    const button = (
       <SidebarMenuButton type="button" className="loupist-chat-button" data-sidebar-schedule={id === "schedule" || undefined}
         isActive={active} aria-current={active ? "page" : undefined}
-        aria-label={activity ?? (iconOnly || showUnread ? label : undefined)} aria-describedby={showUnread ? unreadId : undefined}
-        title={activity ?? (index >= 0 ? `${label} ${tabShortcut(index + 1)}` : label)} onClick={onClick}>
+        aria-label={activity ?? (iconOnly || showUnread ? label : undefined)} aria-describedby={describedBy} onClick={onClick}>
         <Icon className="loupist-home-icon" aria-hidden="true" />
         {iconOnly ? null : <span className="loupist-chat-title">{label}</span>}
-        {spinning ? <Spinner className="thread-running" role="img" aria-hidden="true" />
+        {spinning ? <Spinner className="thread-running" role="img" aria-hidden="true" data-world-spinner={id === "map" ? "true" : undefined} />
           : showUnread ? <><span className="shell-unread" aria-hidden="true">{unread}</span><span className="sr-only" id={unreadId}>{i18n.t("app:shell.unreadScheduledResults", { count: unread })}</span></>
-          : !iconOnly && index >= 0 ? <kbd className="loupist-place-key" aria-hidden="true">{tabShortcut(index + 1)}</kbd> : null}
+          : !iconOnly && shortcut ? <kbd className="loupist-place-key" aria-hidden="true">{shortcut}</kbd> : null}
+        {activityHint ? <span className="sr-only" id={statusId}>{activityHint}</span> : null}
       </SidebarMenuButton>
+    );
+    // Keep the trigger mounted so an activity update can't interrupt a click.
+    return <SidebarMenuItem key={id} className="loupist-chat-row loupist-place-row" data-sidebar-place={id}>
+      <Tooltip>
+        <TooltipTrigger asChild>{button}</TooltipTrigger>
+        <TooltipContent side="right" sideOffset={8}>{tooltipLabel}</TooltipContent>
+      </Tooltip>
     </SidebarMenuItem>;
   };
   const sessions = recent.filter(thread => !thread.home);
@@ -185,12 +197,16 @@ export function AppNavigation({
   const closeMobile = () => { if (isMobile) setOpenMobile(false); };
   const navigate = (next: AppTab) => { onTabChange(next); closeMobile(); };
 
+  const attentionEntry = onOpenAttention && <NeedsAttention count={attentionCount} incomplete={attentionIncomplete} compact={iconOnly && tab !== "settings"}
+    onOpen={() => { closeMobile(); onOpenAttention(); }} />;
+
   if (tab === "settings") {
     return (
       <Sidebar className="app-navigation settings-navigation" collapsible={isMobile ? "offcanvas" : "none"} aria-label={i18n.t("app:appNavigation.settingsNavigation")}>
         <SidebarHeader className="p-3" data-tauri-drag-region="deep">
           <div className="navigation-toolbar" data-tauri-drag-region="deep" />
           <div className="app-brand"><strong>{i18n.t("app:appNavigation.settings")}</strong></div>
+          {attentionEntry}
           <div className="settings-search"><SearchIcon aria-hidden="true" />
             <input type="search" aria-label={i18n.t("app:appNavigation.searchSettings")} placeholder={i18n.t("app:appNavigation.findASetting")} value={settingsSearch} onChange={(event) => setSettingsSearch?.(event.target.value)} />
             {settingsSearch ? <button type="button" aria-label={i18n.t("app:appNavigation.clearSettingsSearch")} onClick={() => setSettingsSearch?.("")}><XIcon /></button> : null}
@@ -243,15 +259,17 @@ export function AppNavigation({
         </Button>
       </SidebarHeader>
       <SidebarContent><SidebarGroup className="loupist-navigation" data-testid="loupist-navigation">
-        <SidebarMenu className="loupist-places">{recent.filter(thread => thread.home).map(row)}
-          {selectedLoupist ? <>
-            {placeRow({ id: "following", icon: StarIcon, active: !covered && tab === "following", onClick: () => openDestination("following") })}
-            {placeRow({ id: "map", icon: NetworkIcon, active: !covered && tab === "map", onClick: () => openDestination("map"), activity: mapActivity, spinning: mapProcessing?.kind === "building" })}
-            {placeRow({ id: "lens", icon: ApertureIcon, active: !covered && tab === "lens", onClick: () => openDestination("lens") })}
-            {placeRow({ id: "schedule", icon: CalendarClockIcon, active: !covered && tab === "schedule", onClick: () => navigate("schedule"), unread: scheduleUnread, activity: scheduleActivity })}
-          </> : null}
-        </SidebarMenu>
-        {onOpenAttention ? <NeedsAttention threads={threadsByLoupist} items={attention} loupistCount={loupists.length} onOpen={(item) => { onOpenAttention(item); closeMobile(); }} onDismiss={onDismissAttention} onMore={onMoreAttention ? () => { onMoreAttention(); closeMobile(); } : undefined} /> : null}
+        <TooltipProvider delayDuration={250}>
+          <SidebarMenu className="loupist-places">{recent.filter(thread => thread.home).map(row)}
+            {selectedLoupist ? <>
+              {placeRow({ id: "following", icon: StarIcon, active: !covered && tab === "following", onClick: () => openDestination("following") })}
+              {placeRow({ id: "map", icon: NetworkIcon, active: !covered && tab === "map", onClick: () => openDestination("map"), activity: mapActivity, activityHint: mapActivityHint, spinning: mapProcessing?.kind === "building" })}
+              {placeRow({ id: "lens", icon: ApertureIcon, active: !covered && tab === "lens", onClick: () => openDestination("lens") })}
+              {placeRow({ id: "schedule", icon: CalendarClockIcon, active: !covered && tab === "schedule", onClick: () => navigate("schedule"), unread: scheduleUnread, activity: scheduleActivity })}
+            </> : null}
+          </SidebarMenu>
+        </TooltipProvider>
+        {attentionEntry}
         <div className="loupist-list-heading">
           <SidebarGroupLabel>{i18n.t("app:shell.sessions")}</SidebarGroupLabel>
           <div className="loupist-list-actions">

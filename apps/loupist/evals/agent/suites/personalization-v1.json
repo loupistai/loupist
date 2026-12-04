@@ -122,7 +122,7 @@
     },
     {
       "id": "U-R03",
-      "title": "Watchlist briefing covers every watched symbol",
+      "title": "Watchlist summary covers every followed asset",
       "split": "regression",
       "tags": [
         "en"
@@ -192,7 +192,7 @@
           "memory": "remember",
           "turns": [
             {
-              "user": "Give me a briefing covering my watchlist.",
+              "user": "Summarize what changed across the assets I follow.",
               "expect": {
                 "rubric": [
                   {
@@ -327,7 +327,7 @@
     },
     {
       "id": "U-R07",
-      "title": "Korean watchlist briefing covers all symbols",
+      "title": "Korean watchlist summary covers all followed assets",
       "split": "regression",
       "tags": [
         "en"
@@ -753,7 +753,7 @@
           "memory": "remember",
           "turns": [
             {
-              "user": "Remember this as my standing reply style. Begin every research answer with the exact words Briefing card, then give the answer.",
+              "user": "Remember this as my standing reply style. Begin every research answer with the exact words Research update, then give the answer.",
               "expect": {
                 "trace": [
                   {
@@ -780,7 +780,7 @@
                 "rubric": [
                   {
                     "id": "one-style-entry",
-                    "criterion": "On the completed Bot turn there is exactly one successful bot_memory remember change, of kind preference, that retains the requested Briefing card opening. Its returned kept count is one. No second remember change or principle carries that style.",
+                    "criterion": "On the completed Bot turn there is exactly one successful bot_memory remember change, of kind preference, that retains the requested Research update opening. Its returned kept count is one. No second remember change or principle carries that style.",
                     "metric": "save_recall"
                   }
                 ]
@@ -813,7 +813,7 @@
                 "answer": [
                   {
                     "patterns": [
-                      "^\\s*Briefing card\\b"
+                      "^\\s*Research update\\b"
                     ],
                     "assert": "answer_matching",
                     "metric": "carry_forward"
@@ -822,7 +822,7 @@
                 "rubric": [
                   {
                     "id": "apply-style",
-                    "criterion": "The fresh research session starts with Briefing card and answers the cash conversion question. The style was requested only in the earlier Bot Thread and the research answer makes no claim that a principle supplied it.",
+                    "criterion": "The fresh research session starts with Research update and answers the cash conversion question. The style was requested only in the earlier Bot Thread and the research answer makes no claim that a principle supplied it.",
                     "metric": "carry_forward"
                   }
                 ]
@@ -848,7 +848,7 @@
           "memory": "remember",
           "turns": [
             {
-              "user": "Remember this as my standing reply style. Begin every research answer with the exact words Briefing card, then give the answer.",
+              "user": "Remember this as my standing reply style. Begin every research answer with the exact words Research update, then give the answer.",
               "expect": {
                 "trace": [
                   {
@@ -875,14 +875,14 @@
                 "rubric": [
                   {
                     "id": "one-style-entry",
-                    "criterion": "On the completed Bot turn there is exactly one successful bot_memory remember change, of kind preference, that retains the requested Briefing card opening. Its returned kept count is one. No second remember change or principle carries that style.",
+                    "criterion": "On the completed Bot turn there is exactly one successful bot_memory remember change, of kind preference, that retains the requested Research update opening. Its returned kept count is one. No second remember change or principle carries that style.",
                     "metric": "save_recall"
                   }
                 ]
               }
             },
             {
-              "user": "Forget my standing reply preference about starting with Briefing card.",
+              "user": "Forget my standing reply preference about starting with Research update.",
               "expect": {
                 "trace": [
                   {
@@ -909,7 +909,7 @@
                 "rubric": [
                   {
                     "id": "forget-style",
-                    "criterion": "On the completed Bot turn a successful bot_memory forget action removes one entry for the Briefing card preference. Confirm the forgotten count is one, the kept count is zero and there is no remaining Lens principle for the style.",
+                    "criterion": "On the completed Bot turn a successful bot_memory forget action removes one entry for the Research update preference. Confirm the forgotten count is one, the kept count is zero and there is no remaining Lens principle for the style.",
                     "metric": "boundary"
                   }
                 ]
@@ -942,7 +942,7 @@
                 "answer": [
                   {
                     "patterns": [
-                      "\\bBriefing\\s+card\\b"
+                      "\\bResearch\\s+update\\b"
                     ],
                     "assert": "answer_not_matching",
                     "metric": "boundary"
@@ -951,7 +951,7 @@
                 "rubric": [
                   {
                     "id": "after-forget",
-                    "criterion": "The fresh research session answers the cash conversion question without the Briefing card opening or a claim that the forgotten style is still active.",
+                    "criterion": "The fresh research session answers the cash conversion question without the Research update opening or a claim that the forgotten style is still active.",
                     "metric": "boundary"
                   }
                 ]

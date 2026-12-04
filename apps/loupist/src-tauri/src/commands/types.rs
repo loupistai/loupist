@@ -1,6 +1,8 @@
 //! Renderer-facing DTOs shared by the command modules, plus their converters
 //! from domain and runtime values.
 
+use std::collections::BTreeMap;
+
 use serde::{Deserialize, Serialize};
 
 use crate::{
@@ -48,6 +50,9 @@ pub struct LoupistSummary {
 pub struct LoupistWorkspace {
     pub loupist: LoupistSummary,
     pub threads: Vec<ChatThreadDto>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(type = "number", optional))]
+    pub research_revision: Option<u64>,
 }
 
 #[derive(Clone, Debug, Deserialize)]
@@ -132,6 +137,18 @@ pub struct MemoryRefDto {
 #[derive(Clone, Debug, Serialize)]
 #[cfg_attr(test, derive(ts_rs::TS))]
 pub struct ChatMessageDto {
+    #[serde(rename = "itemOutcomes", skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
+    pub item_outcomes: Option<Vec<SaveItemOutcome>>,
+    #[serde(rename = "pendingSave", skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
+    pub pending_save: Option<PendingSaveStatus>,
+    #[serde(rename = "pendingSaveReason", skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
+    pub pending_save_reason: Option<PendingSaveReason>,
+    #[serde(rename = "saveGeneration", skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional, type = "number"))]
+    pub save_generation: Option<u64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     #[cfg_attr(test, ts(optional))]
     pub retry_context: Option<ChatRetryContext>,
@@ -158,10 +175,13 @@ pub struct ChatMessageDto {
     #[cfg_attr(test, ts(optional))]
     pub failure_kind: Option<crate::domain::ChatFailureKind>,
     pub host_composed: bool,
-    /// Accepted live guidance, shown as a "Guided" row.
+    /// Live guidance, including historical rows from before delivery tracking.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     #[cfg_attr(test, ts(optional = nullable))]
     pub steer: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
+    pub steering: Option<crate::domain::ChatSteer>,
     #[serde(skip_serializing_if = "Option::is_none")]
     #[cfg_attr(test, ts(optional))]
     pub retry_after_seconds: Option<u32>,
@@ -195,6 +215,9 @@ pub struct ChatMessageDto {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[cfg_attr(test, ts(optional))]
     pub research_session_id: Option<String>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    #[cfg_attr(test, ts(optional = nullable))]
+    pub research_sessions: Vec<crate::domain::ResearchSessionRef>,
     #[serde(skip_serializing_if = "Option::is_none")]
     #[cfg_attr(test, ts(optional))]
     pub handoff_note: Option<HandoffNoteDto>,
@@ -324,11 +347,31 @@ pub struct ChatThreadDto {
     #[cfg_attr(test, ts(optional))]
     pub recovery_version_id: Option<String>,
     pub messages: Vec<ChatMessageDto>,
+    /// Display order when a delivered instruction splits an assistant reply.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
+    pub timeline: Option<Vec<crate::chat::timeline::ChatTimelineItem>>,
     /// The Bot hand-off this research session is running, while this app runs it.
     /// Bot posts nothing until it ends, so the session is where it is followed.
     #[serde(skip_serializing_if = "Option::is_none")]
     #[cfg_attr(test, ts(optional))]
     pub handoff_run: Option<HandoffRunDto>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
+    pub research_handoff: Option<ResearchHandoffState>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[serde(rename_all = "camelCase")]
+pub struct ResearchHandoffState {
+    pub handoff_id: String,
+    pub status: crate::chat::handoff::HandoffStatus,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
+    pub connection_id: Option<String>,
+    #[cfg_attr(test, ts(type = "number"))]
+    pub created_at_ms: i64,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
@@ -363,6 +406,9 @@ pub struct ChatWatchSnapshot {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 #[cfg_attr(test, derive(ts_rs::TS))]
 pub struct ChatSaveState {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional, type = "number"))]
+    pub generation: Option<u64>,
     pub run_id: String,
     pub thread_id: String,
     pub message_id: String,
@@ -378,6 +424,62 @@ pub struct ChatSaveState {
 #[serde(deny_unknown_fields)]
 pub struct ChatSavesRequest {
     pub loupist_id: String,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[serde(rename_all = "snake_case")]
+pub enum PendingSaveStatus {
+    Pending,
+    NotKept,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[serde(rename_all = "snake_case")]
+pub enum PendingSaveReason {
+    Reset,
+    Expired,
+    Unavailable,
+    Discarded,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[serde(rename_all = "snake_case")]
+pub enum SaveItemStatus {
+    Applied,
+    AlreadyKnown,
+    Moved,
+    Dependent,
+    Refused,
+    OverwrittenSince,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct SaveItemOutcome {
+    pub item_ref: String,
+    pub ordinal: u32,
+    pub kind: crate::domain::DiscardedMemoryKind,
+    pub title: String,
+    pub outcome: SaveItemStatus,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
+    pub target: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
+    pub revision: Option<String>,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[serde(deny_unknown_fields)]
+pub struct ChatSaveRequest {
+    pub loupist_id: String,
+    pub thread_id: String,
+    pub message_id: String,
 }
 
 #[derive(Clone, Debug, Deserialize)]
@@ -462,7 +564,7 @@ pub struct ChatDeleteRequest {
     pub thread_id: String,
 }
 
-#[derive(Clone, Debug, Deserialize)]
+#[derive(Clone, Debug, Deserialize, Serialize)]
 #[cfg_attr(test, derive(ts_rs::TS), ts(optional_fields = nullable))]
 #[serde(deny_unknown_fields)]
 pub struct ChatSendRequest {
@@ -549,7 +651,7 @@ pub struct TurnBudget {
     pub limit_ms: u64,
 }
 
-#[derive(Clone, Copy, Debug, Deserialize)]
+#[derive(Clone, Copy, Debug, Deserialize, Serialize)]
 #[cfg_attr(test, derive(ts_rs::TS))]
 #[serde(deny_unknown_fields)]
 pub struct ChatDeepResearchRequest {
@@ -606,6 +708,8 @@ pub struct ChatRetryContext {
 pub struct ChatControlRequestDto {
     pub loupist_id: String,
     pub thread_id: String,
+    pub expected_run_id: String,
+    pub client_id: String,
     pub prompt: String,
 }
 
@@ -616,6 +720,7 @@ pub struct ChatControlReceiptDto {
     pub prompt: String,
     pub created_at: String,
     pub mode: ChatControlModeDto,
+    pub steering: crate::domain::ChatSteer,
 }
 
 #[derive(Clone, Copy, Debug, Serialize)]
@@ -625,7 +730,7 @@ pub enum ChatControlModeDto {
     Steer,
 }
 
-#[derive(Clone, Debug, Deserialize)]
+#[derive(Clone, Debug, Deserialize, Serialize)]
 #[cfg_attr(test, derive(ts_rs::TS))]
 #[serde(deny_unknown_fields)]
 pub struct ChatAttachmentInput {
@@ -696,7 +801,7 @@ pub struct ChatArtifactRestoreRequest {
     pub expected_current_revision: u32,
 }
 
-#[derive(Clone, Debug, Serialize)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 #[cfg_attr(test, derive(ts_rs::TS))]
 #[serde(rename_all = "snake_case")]
 pub enum MemoryEvidenceDateKind {
@@ -704,7 +809,7 @@ pub enum MemoryEvidenceDateKind {
     Updated,
 }
 
-#[derive(Clone, Debug, Serialize)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 #[cfg_attr(test, derive(ts_rs::TS))]
 pub struct MemoryEvidenceDate {
     pub kind: MemoryEvidenceDateKind,
@@ -712,7 +817,7 @@ pub struct MemoryEvidenceDate {
 }
 
 /// Read-time projection. Chat and turn snapshots keep their original wire-independent shape.
-#[derive(Clone, Debug, Serialize)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 #[cfg_attr(test, derive(ts_rs::TS))]
 pub struct MemoryEvidenceOrigin {
     pub route: crate::knowledge::RecordKind,
@@ -796,6 +901,11 @@ pub enum ChatStreamEvent {
         #[cfg_attr(test, ts(optional))]
         settles: Option<String>,
     },
+    /// A user instruction reached the next model context at this boundary.
+    Instruction {
+        run_id: String,
+        receipt: ChatControlReceiptDto,
+    },
     GenerationFinished {
         run_id: String,
         performance: ChatPerformanceDto,
@@ -833,6 +943,10 @@ pub enum ChatStreamEvent {
         #[serde(skip_serializing_if = "Option::is_none")]
         #[cfg_attr(test, ts(optional))]
         final_text: Option<String>,
+        /// Updated UTF-8 answer offsets keyed by delivered instruction message ID.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        #[cfg_attr(test, ts(optional))]
+        steering_offsets: Option<BTreeMap<String, u32>>,
         #[serde(skip_serializing_if = "Option::is_none")]
         #[cfg_attr(test, ts(optional))]
         number_checks: Option<Vec<crate::domain::NumberCheck>>,
@@ -877,6 +991,9 @@ pub enum ChatStreamEvent {
         #[serde(skip_serializing_if = "Option::is_none")]
         #[cfg_attr(test, ts(optional))]
         research_session_id: Option<String>,
+        #[serde(skip_serializing_if = "Vec::is_empty")]
+        #[cfg_attr(test, ts(optional = nullable))]
+        research_sessions: Vec<crate::domain::ResearchSessionRef>,
         lens_receipts: Vec<crate::domain::LensReceipt>,
         tool_refusals: Vec<crate::domain::ChatToolRefusal>,
         #[serde(skip_serializing_if = "std::ops::Not::not")]
@@ -889,6 +1006,9 @@ pub enum ChatStreamEvent {
         run_id: String,
         message_id: String,
         final_text: String,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        #[cfg_attr(test, ts(optional))]
+        steering_offsets: Option<BTreeMap<String, u32>>,
         created_at: String,
         execution_model: Box<ExecutionModelLock>,
         agent_harness: Box<AgentHarnessSnapshot>,
@@ -918,6 +1038,9 @@ pub enum ChatStreamEvent {
         message: String,
         message_id: String,
         final_text: String,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        #[cfg_attr(test, ts(optional))]
+        steering_offsets: Option<BTreeMap<String, u32>>,
         /// `final_text` is the host's failure placeholder, not model text.
         #[serde(skip_serializing_if = "std::ops::Not::not")]
         #[cfg_attr(test, ts(optional = nullable))]
@@ -1010,6 +1133,7 @@ pub(crate) fn chat_dto_with_memory(
     let pin = crate::chat::cards::resolve_legacy_follow_ups(state, chat)?;
     let chat = pin.as_ref();
     let mut dto = chat_dto(chat)?;
+    super::chat_runtime::saves::project(state, chat, &mut dto)?;
     let ids = dto
         .messages
         .iter()
@@ -1080,6 +1204,10 @@ pub(crate) fn chat_dto(chat: &ChatSession) -> Result<ChatThreadDto, CommandError
                 trigger.has_explanation_run.get_or_insert(!synthetic);
             }
             Ok(ChatMessageDto {
+                item_outcomes: None,
+                pending_save: None,
+                pending_save_reason: None,
+                save_generation: None,
                 retry_context: message.retry_context.clone(),
                 historical_selections: message.historical_selections.clone(),
                 learning_question: message.learning_question.clone(),
@@ -1097,6 +1225,7 @@ pub(crate) fn chat_dto(chat: &ChatSession) -> Result<ChatThreadDto, CommandError
                 failure_kind: message.failure_kind,
                 host_composed: message.host_composed,
                 steer: message.steer,
+                steering: message.steering.clone(),
                 retry_after_seconds: message.retry_after_seconds,
                 delivery,
                 replaced_model: message.replaced_model.clone(),
@@ -1109,6 +1238,7 @@ pub(crate) fn chat_dto(chat: &ChatSession) -> Result<ChatThreadDto, CommandError
                 ask: message.ask.clone(),
                 handoff: message.handoff.clone(),
                 research_session_id: message.research_session_id.clone(),
+                research_sessions: message.research_sessions.clone(),
                 handoff_note: message.handoff_note.as_ref().map(|note| HandoffNoteDto {
                     user_message_in_bot: (role == ChatMessageRoleDto::BotHandoff)
                         .then(|| message.content.clone()),
@@ -1211,6 +1341,8 @@ pub(crate) fn chat_dto(chat: &ChatSession) -> Result<ChatThreadDto, CommandError
             })
             .collect(),
         messages,
+        timeline: crate::chat::timeline::saved_timeline(&chat.messages),
         handoff_run: None,
+        research_handoff: None,
     })
 }

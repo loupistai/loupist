@@ -60,7 +60,7 @@ fn card_capture() -> (ToolCapture, ApprovalCards) {
 }
 
 #[tokio::test]
-async fn an_interactive_call_waits_for_the_users_approval_card() {
+async fn attention_separates_an_interactive_call_from_a_retained_refusal() {
     use crate::chat::approvals::{self, ApprovalDecision, ApprovalState};
     let calls = Arc::new(AtomicUsize::new(0));
     let counted = calls.clone();
@@ -91,7 +91,24 @@ async fn an_interactive_call_waits_for_the_users_approval_card() {
         service.confirm(&pending.id).await.unwrap();
         service.set_enabled(&pending.id, "loupist-a", true).unwrap()
     };
-    let (capture, mut cards) = card_capture();
+    let (mut capture, mut cards) = card_capture();
+    let mut chat = crate::commands::tests::chat("attention-reused-label", "loupist-a", now_ms());
+    let mut reply = chat_message(
+        "prior-refusal",
+        crate::domain::ChatRole::Assistant,
+        "Review permission.",
+    );
+    reply.created_at_ms = chat.created_at_ms;
+    reply.tool_refusals.push(crate::domain::ChatToolRefusal {
+        reason: crate::domain::ChatToolRefusalReason::NeedsApproval,
+        tool_name: "read_company".into(),
+        connection_name: "Company research".into(),
+        connection_id: connection.id.clone(),
+    });
+    chat.messages.push(reply);
+    state.store.create_chat(&chat).unwrap();
+    capture.bound_chat_id = Some("chat-a".into());
+    capture.source_message_id = Some("new-request".into());
     let capture = Arc::new(capture);
     let executor = executor_for(&state, capture.clone());
     let socket = tool_broker_endpoint(temporary.path().join("approval.sock"));
@@ -110,6 +127,25 @@ async fn an_interactive_call_waits_for_the_users_approval_card() {
     let pending = call(arguments.clone());
     let (_, waiting) = cards.recv().await.unwrap();
     assert_eq!(waiting.state, ApprovalState::Waiting);
+    let listed = crate::commands::attention::collect(&state).await.unwrap();
+    let prior = listed
+        .iter()
+        .find(|i| i.message_id.as_deref() == Some("prior-refusal"))
+        .unwrap();
+    let live = listed
+        .iter()
+        .find(|i| i.record_id == waiting.request_id)
+        .unwrap();
+    assert_eq!(prior.title, live.title);
+    assert_eq!(
+        prior.kind,
+        crate::commands::attention::AttentionKind::Approval
+    );
+    assert_eq!(
+        live.kind,
+        crate::commands::attention::AttentionKind::InteractiveApproval
+    );
+    assert_ne!(prior.record_id, live.record_id);
     assert_eq!(waiting.connection_name, "Company research");
     assert_eq!(waiting.target.as_deref(), Some("Hanul Precision"));
     assert_eq!(
@@ -185,6 +221,62 @@ async fn an_interactive_call_waits_for_the_users_approval_card() {
         crate::domain::ChatToolRefusalReason::NeedsApproval
     );
     assert_eq!(calls.load(Ordering::SeqCst), 1);
+    broker.shutdown().await.unwrap();
+
+    // The definition can become unavailable after the card appeared. The command,
+    // transcript and stored grant must all reflect the failed permission write.
+    let (mut against_disabled, mut cards) = card_capture();
+    against_disabled.bound_chat_id = Some("chat-a".into());
+    let socket = tool_broker_endpoint(temporary.path().join("approval-disabled.sock"));
+    let broker = start_tool_broker(
+        socket.clone(),
+        policy(true, true),
+        Arc::new(executor_for(&state, Arc::new(against_disabled))),
+    )
+    .await
+    .unwrap();
+    let asked = {
+        let socket = socket.clone();
+        let token = broker.token().to_owned();
+        let arguments = arguments.clone();
+        tokio::spawn(async move { broker_request(&socket, &token, "mcp.call", arguments).await })
+    };
+    let (_, waiting) = cards.recv().await.unwrap();
+    manager
+        .for_connection(&connection.id)
+        .unwrap()
+        .set_enabled(&connection.id, "loupist-a", false)
+        .unwrap();
+    let committed =
+        crate::chat::waiting::submit("loupist-a", &waiting.request_id, ApprovalDecision::Always)
+            .unwrap();
+    assert!(!committed.await.unwrap());
+    assert!(asked.await.unwrap()["error"].is_object());
+    assert_eq!(cards.recv().await.unwrap().1.state, ApprovalState::Expired);
+    let snapshot = crate::commands::attention::current(&state).unwrap();
+    assert!(snapshot
+        .resolved
+        .iter()
+        .any(|r| r.item.record_id == waiting.request_id
+            && r.item
+                .approval
+                .as_ref()
+                .is_some_and(|c| c.state == ApprovalState::Expired)));
+    assert!(!snapshot
+        .items
+        .iter()
+        .any(|i| i.message_id.as_deref() == Some("prior-refusal")));
+    let mut disabled = manager.for_connection(&connection.id).unwrap();
+    assert!(disabled
+        .get(&connection.id, Some("loupist-a"))
+        .unwrap()
+        .tools[0]
+        .approval
+        .is_none());
+    disabled
+        .set_enabled(&connection.id, "loupist-a", true)
+        .unwrap();
+    drop(disabled);
     broker.shutdown().await.unwrap();
 
     // Always is stored for this Loupist and tool: the next turn runs without a card.

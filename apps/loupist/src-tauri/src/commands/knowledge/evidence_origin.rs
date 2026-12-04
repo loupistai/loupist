@@ -130,7 +130,7 @@ fn world_origin(
     revision: &RecordRevision,
     text: &str,
 ) -> Option<MemoryEvidenceOrigin> {
-    let view: WorldGraphView = serde_json::from_str(text).ok()?;
+    let view = WorldGraphView::from_delivery(text).ok()?;
     if view.record_id != revision.record_id
         || view.revision_id != revision.revision_id
         || view.revision_digest != revision.revision_digest
@@ -303,8 +303,10 @@ pub(in crate::commands) fn retained_web_payload(
         let Some((record_id, span_id)) = span else {
             return Ok(None);
         };
-        let (bytes, _) = KnowledgeWrite::bind(tx, blobs)
-            .read_revision_span_bytes(&record_id, &span_id, &evidence.content_sha256)?;
+        let write = KnowledgeWrite::bind(tx, blobs);
+        write.owned_record(loupist_id, &record_id)?;
+        let (bytes, _) =
+            write.read_revision_span_bytes(&record_id, &span_id, &evidence.content_sha256)?;
         let Ok(payload) = serde_json::from_slice::<Value>(&bytes) else {
             return Ok(None);
         };

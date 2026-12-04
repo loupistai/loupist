@@ -32,6 +32,9 @@ pub(super) fn parse_research_journal(
     )?;
     let thesis = parse_thesis_target(object.get("thesis"))?;
     let journal = StagedResearchJournal {
+        ack_ref: None,
+        expected_follow: None,
+        needs_follow: false,
         thesis: None,
         at_ms,
         judgment: bounded_text(object.get("judgment"), 1, 1000)?,

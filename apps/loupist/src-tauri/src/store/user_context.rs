@@ -26,6 +26,18 @@ CREATE TABLE IF NOT EXISTS asset_follows (
     followed_at_ms INTEGER NOT NULL,
     PRIMARY KEY (loupist_id, asset_id)
 ) STRICT;
+CREATE TRIGGER IF NOT EXISTS asset_follow_added AFTER INSERT ON asset_follows BEGIN
+    INSERT INTO app_settings(id,data_json) VALUES('follow-generation/v1/' || hex(NEW.loupist_id) || '/' || hex(NEW.asset_id), json_quote(lower(hex(randomblob(16)))))
+    ON CONFLICT(id) DO UPDATE SET data_json=excluded.data_json;
+END;
+CREATE TRIGGER IF NOT EXISTS asset_follow_removed AFTER DELETE ON asset_follows
+WHEN EXISTS(SELECT 1 FROM loupist_profiles WHERE id=OLD.loupist_id) BEGIN
+    INSERT INTO app_settings(id,data_json) VALUES('follow-generation/v1/' || hex(OLD.loupist_id) || '/' || hex(OLD.asset_id), json_quote(lower(hex(randomblob(16)))))
+    ON CONFLICT(id) DO UPDATE SET data_json=excluded.data_json;
+END;
+CREATE TRIGGER IF NOT EXISTS asset_follow_owner_removed AFTER DELETE ON loupist_profiles BEGIN
+    DELETE FROM app_settings WHERE id GLOB 'follow-generation/v1/' || hex(OLD.id) || '/*';
+END;
 "#;
 
 fn invalid(message: &str) -> StoreError {
@@ -104,17 +116,32 @@ fn read_asset(row: &rusqlite::Row<'_>) -> rusqlite::Result<AssetRow> {
 }
 
 /// Catalog columns with the follow time of the Loupist bound to `?1`.
-const ASSET_COLUMNS: &str =
-    "SELECT a.asset_id,a.name,a.reference_json,f.followed_at_ms,a.created_at_ms FROM assets a
-     LEFT JOIN asset_follows f ON f.asset_id=a.asset_id AND f.loupist_id=?1";
+fn asset_columns(schema: &str) -> String {
+    debug_assert!(matches!(schema, "main" | "save_catalog"));
+    format!("SELECT a.asset_id,a.name,a.reference_json,f.followed_at_ms,a.created_at_ms FROM {schema}.assets a
+        LEFT JOIN {schema}.asset_follows f ON f.asset_id=a.asset_id AND f.loupist_id=?1")
+}
 
-/// The whole catalog; `followed_at_ms` is when this Loupist followed each asset.
 pub(crate) fn rows(db: &rusqlite::Connection, loupist_id: &str) -> StoreResult<Vec<AssetRow>> {
+    let mut stmt = db.prepare(&format!(
+        "{} ORDER BY a.name COLLATE NOCASE,a.asset_id",
+        asset_columns("main")
+    ))?;
+    let mapped = stmt.query_map([loupist_id], read_asset)?;
+    Ok(super::collect_readable_rows(mapped, "assets")?)
+}
+
+fn catalog_rows(
+    db: &rusqlite::Connection,
+    schema: &str,
+    loupist_id: &str,
+) -> StoreResult<Vec<AssetRow>> {
     let mut statement = db.prepare(&format!(
-        "{ASSET_COLUMNS} ORDER BY a.name COLLATE NOCASE,a.asset_id"
+        "{} ORDER BY a.name COLLATE NOCASE,a.asset_id",
+        asset_columns(schema)
     ))?;
     let rows = statement.query_map([loupist_id], read_asset)?;
-    Ok(super::collect_readable_rows(rows, "assets")?)
+    Ok(rows.collect::<rusqlite::Result<_>>()?)
 }
 
 pub(crate) fn by_id(
@@ -122,9 +149,18 @@ pub(crate) fn by_id(
     loupist_id: &str,
     asset_id: &str,
 ) -> StoreResult<Option<AssetRow>> {
+    catalog_asset(db, "main", loupist_id, asset_id)
+}
+
+pub(crate) fn catalog_asset(
+    db: &rusqlite::Connection,
+    schema: &str,
+    loupist_id: &str,
+    asset_id: &str,
+) -> StoreResult<Option<AssetRow>> {
     Ok(db
         .query_row(
-            &format!("{ASSET_COLUMNS} WHERE a.asset_id=?2"),
+            &format!("{} WHERE a.asset_id=?2", asset_columns(schema)),
             [loupist_id, asset_id],
             read_asset,
         )
@@ -144,6 +180,13 @@ pub(crate) fn matching<'a>(rows: &'a [AssetRow], query: &str) -> Vec<&'a AssetRo
         by_ticker(rows, query),
         rows.iter()
             .filter(|row| row.name.to_lowercase() == lower)
+            .collect(),
+        rows.iter()
+            .filter(|row| {
+                row.reference
+                    .as_ref()
+                    .is_some_and(|r| r.aliases.iter().any(|name| name.to_lowercase() == lower))
+            })
             .collect(),
         rows.iter()
             .filter(|row| row.name.to_lowercase().contains(&lower))
@@ -167,14 +210,52 @@ pub(crate) fn by_ticker<'a>(rows: &'a [AssetRow], ticker: &str) -> Vec<&'a Asset
         .collect()
 }
 
+impl AssetRow {
+    pub(crate) fn remember_name(&mut self, alias: &str) -> bool {
+        let Ok(alias) = text(alias, 256) else {
+            return false;
+        };
+        let Some(reference) = self.reference.as_mut() else {
+            return false;
+        };
+        let lower = alias.to_lowercase();
+        if lower == self.name.trim().to_lowercase()
+            || reference
+                .fields
+                .ticker
+                .as_deref()
+                .is_some_and(|ticker| ticker.eq_ignore_ascii_case(&alias))
+            || reference
+                .aliases
+                .iter()
+                .any(|name| name.to_lowercase() == lower)
+        {
+            return false;
+        }
+        reference.aliases.push(alias);
+        true
+    }
+}
+
 fn same_reference(stored: &AssetReferenceFields, requested: &AssetReferenceFields) -> bool {
-    if let Some(figi) = &requested.figi {
-        return stored.figi.as_ref() == Some(figi);
+    if let (Some(stored_id), Some(requested_id)) = (&stored.figi, &requested.figi) {
+        return stored_id == requested_id;
+    }
+    if (stored.figi.is_some() || requested.figi.is_some()) && requested.exchange.is_none() {
+        return false;
     }
     // Agent and legacy references can identify a listing by ticker and exchange.
     requested.ticker.is_some()
-        && stored.ticker == requested.ticker
-        && stored.exchange == requested.exchange
+        && stored
+            .ticker
+            .as_deref()
+            .zip(requested.ticker.as_deref())
+            .is_some_and(|(a, b)| a.eq_ignore_ascii_case(b))
+        && match (&stored.exchange, &requested.exchange) {
+            (Some(a), Some(b)) => a.eq_ignore_ascii_case(b),
+            (None, None) => true,
+            _ => false,
+        }
 }
 
 fn follow_match<'a>(
@@ -183,13 +264,15 @@ fn follow_match<'a>(
     fields: Option<&AssetReferenceFields>,
 ) -> Option<&'a AssetRow> {
     let name = name.trim().to_lowercase();
-    assets
+    let exact = assets
         .iter()
         .filter_map(|asset| {
             let stored = asset.reference.as_ref().map(|reference| &reference.fields);
             let priority = match (fields, stored) {
-                (Some(requested), Some(stored)) if same_reference(stored, requested) => 0,
-                (None, _) | (_, None) if asset.name.trim().to_lowercase() == name => 1,
+                (Some(requested), Some(stored)) if same_reference(stored, requested) => {
+                    u8::from(requested.figi.is_none() || stored.figi.is_none())
+                }
+                (None, _) | (_, None) if asset.name.trim().to_lowercase() == name => 2,
                 _ => return None,
             };
             Some((priority, asset))
@@ -198,7 +281,23 @@ fn follow_match<'a>(
         .min_by_key(|(priority, asset)| {
             (*priority, asset.followed_at_ms.is_none(), &asset.asset_id)
         })
-        .map(|(_, asset)| asset)
+        .map(|(_, asset)| asset);
+    if exact.is_some() || fields.is_some() {
+        return exact;
+    }
+    let mut matches = assets.iter().filter(|asset| {
+        asset.reference.as_ref().is_some_and(|r| {
+            r.fields
+                .ticker
+                .as_deref()
+                .is_some_and(|ticker| ticker.eq_ignore_ascii_case(&name))
+                || r.aliases.iter().any(|alias| alias.to_lowercase() == name)
+        })
+    });
+    match (matches.next(), matches.next()) {
+        (Some(row), None) => Some(row),
+        _ => None,
+    }
 }
 
 /// The catalog asset a follow by `name` (and a reference) lands on, or a new
@@ -217,15 +316,30 @@ pub(crate) fn plan_follow(
     let existing = follow_match(assets, &name, fields.as_ref());
     let mut row = existing.cloned().unwrap_or_else(|| AssetRow {
         asset_id: format!("ast_{}", &uuid::Uuid::new_v4().simple().to_string()[..16]),
-        name,
+        name: name.clone(),
         reference: None,
         followed_at_ms: None,
         created_at_ms: at_ms,
     });
+    if origin == AssetReferenceOrigin::Openfigi
+        && fields.as_ref().is_some_and(|fields| fields.figi.is_some())
+    {
+        row.name.clone_from(&name);
+    }
     add_reference(
         &mut row.reference,
-        fields.map(|fields| with_exchange_name(AssetReference { fields, origin })),
+        fields.map(|fields| {
+            with_exchange_name(AssetReference {
+                fields,
+                origin,
+                aliases: Vec::new(),
+            })
+        }),
     );
+    if let Some(previous) = existing {
+        row.remember_name(&previous.name);
+        row.remember_name(&name);
+    }
     Ok(row)
 }
 
@@ -235,6 +349,16 @@ fn add_reference(stored: &mut Option<AssetReference>, requested: Option<AssetRef
     };
     match stored {
         None => *stored = Some(requested),
+        Some(reference)
+            if reference.fields.figi.is_none()
+                && requested.origin == AssetReferenceOrigin::Openfigi
+                && requested.fields.figi.is_some()
+                && same_reference(&reference.fields, &requested.fields) =>
+        {
+            let mut requested = requested;
+            requested.aliases.clone_from(&reference.aliases);
+            *reference = requested
+        }
         Some(reference)
             if (reference.fields.exchange_name.is_none()
                 || (reference.origin == AssetReferenceOrigin::Openfigi
@@ -259,6 +383,7 @@ fn add_reference(stored: &mut Option<AssetReference>, requested: Option<AssetRef
 /// Saves the asset in the catalog (its reference, when it gained one) and this
 /// Loupist's follow of it, keeping an earlier follow time.
 fn write_follow(
+    schema: &str,
     tx: &rusqlite::Transaction<'_>,
     loupist_id: &str,
     row: &mut AssetRow,
@@ -266,9 +391,11 @@ fn write_follow(
 ) -> StoreResult<()> {
     let at = *row.followed_at_ms.get_or_insert(at_ms);
     tx.execute(
-        "INSERT INTO assets(asset_id,name,reference_json,created_at_ms)
+        &format!(
+            "INSERT INTO {schema}.assets(asset_id,name,reference_json,created_at_ms)
          VALUES(?1,?2,?3,?4) ON CONFLICT(asset_id) DO UPDATE SET
-           reference_json=excluded.reference_json",
+           name=excluded.name, reference_json=excluded.reference_json"
+        ),
         params![
             row.asset_id,
             row.name,
@@ -280,11 +407,92 @@ fn write_follow(
         ],
     )?;
     tx.execute(
-        "INSERT INTO asset_follows(loupist_id,asset_id,followed_at_ms) VALUES(?1,?2,?3)
-         ON CONFLICT(loupist_id,asset_id) DO NOTHING",
+        &format!("INSERT INTO {schema}.asset_follows(loupist_id,asset_id,followed_at_ms) VALUES(?1,?2,?3)
+         ON CONFLICT(loupist_id,asset_id) DO NOTHING"),
         params![loupist_id, row.asset_id, at],
     )?;
     Ok(())
+}
+
+/// Includes the current identity and an incarnation that changes across unfollow/refollow.
+pub(crate) fn follow_basis(
+    db: &rusqlite::Connection,
+    schema: &str,
+    owner: &str,
+    asset: &str,
+) -> StoreResult<String> {
+    debug_assert!(matches!(schema, "main" | "save_catalog"));
+    let row = catalog_asset(db, schema, owner, asset)?;
+    let key = format!(
+        "follow-generation/v1/{}/{}",
+        hex::encode_upper(owner),
+        hex::encode_upper(asset)
+    );
+    let generation: Option<String> = db
+        .query_row(
+            &format!("SELECT data_json FROM {schema}.app_settings WHERE id=?1"),
+            [&key],
+            |r| r.get(0),
+        )
+        .optional()?;
+    Ok(crate::util::sha256(&serde_json::to_vec(&(
+        row, generation,
+    ))?))
+}
+
+pub(crate) fn apply_follow_in(
+    tx: &rusqlite::Transaction<'_>,
+    schema: &str,
+    loupist_id: &str,
+    row: &AssetRow,
+    at_ms: i64,
+) -> StoreResult<Option<AssetRow>> {
+    let assets = catalog_rows(tx, schema, loupist_id)?;
+    let existing = follow_match(
+        &assets,
+        &row.name,
+        row.reference.as_ref().map(|reference| &reference.fields),
+    );
+    let mut row = match existing {
+        Some(asset) if asset.asset_id == row.asset_id => {
+            let mut asset = asset.clone();
+            let renamed = row.reference.as_ref().is_some_and(|r| {
+                r.origin == AssetReferenceOrigin::Openfigi && r.fields.figi.is_some()
+            }) && asset.name != row.name;
+            if renamed {
+                let previous = std::mem::replace(&mut asset.name, row.name.clone());
+                asset.remember_name(&previous);
+            }
+            let mut added = add_reference(&mut asset.reference, row.reference.clone());
+            for alias in row.reference.iter().flat_map(|r| &r.aliases) {
+                added |= asset.remember_name(alias);
+            }
+            if asset.followed_at_ms.is_some() && !added && !renamed {
+                return Ok(None);
+            }
+            asset
+        }
+        None if !assets.iter().any(|asset| asset.asset_id == row.asset_id) => row.clone(),
+        _ => {
+            return Err(StoreError::Conflict(
+                "This asset was followed during the reply",
+            ))
+        }
+    };
+    write_follow(schema, tx, loupist_id, &mut row, at_ms)?;
+    Ok(Some(row))
+}
+
+pub(crate) fn unfollow_in(
+    tx: &rusqlite::Transaction<'_>,
+    schema: &str,
+    owner: &str,
+    row: &AssetRow,
+) -> StoreResult<bool> {
+    debug_assert!(matches!(schema, "main" | "save_catalog"));
+    let deleted = tx.execute(&format!("DELETE FROM {schema}.asset_follows WHERE loupist_id=?1 AND asset_id=?2 AND followed_at_ms=?3"),
+        params![owner,row.asset_id,row.followed_at_ms])? == 1;
+    Ok(deleted)
 }
 
 impl SqliteStore {
@@ -304,6 +512,39 @@ impl SqliteStore {
         by_id(&db, loupist_id, asset_id)
     }
 
+    /// A delayed provider result cannot rename an unfollowed asset or replace a newly selected listing.
+    pub(crate) fn resolve_asset_name(
+        &self,
+        owner: &str,
+        expected: &AssetRow,
+        name: &str,
+    ) -> StoreResult<bool> {
+        let name = text(name, 256)?;
+        let mut db = self.lock()?;
+        let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        let current = by_id(&tx, owner, &expected.asset_id)?;
+        if current.as_ref() != Some(expected)
+            || expected.followed_at_ms.is_none()
+            || expected.reference.is_none()
+            || expected.name == name
+        {
+            return Ok(false);
+        }
+        let mut renamed = expected.clone();
+        renamed.name = name;
+        renamed.remember_name(&expected.name);
+        tx.execute(
+            "UPDATE assets SET name=?1, reference_json=?2 WHERE asset_id=?3",
+            params![
+                renamed.name,
+                serde_json::to_string(&renamed.reference)?,
+                expected.asset_id
+            ],
+        )?;
+        tx.commit()?;
+        Ok(true)
+    }
+
     pub fn asset_follow_name(
         &self,
         loupist_id: &str,
@@ -315,13 +556,14 @@ impl SqliteStore {
         let mut db = self.lock()?;
         let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let mut row = plan_follow(&rows(&tx, loupist_id)?, name, fields, origin, at_ms)?;
-        write_follow(&tx, loupist_id, &mut row, at_ms)?;
+        write_follow("main", &tx, loupist_id, &mut row, at_ms)?;
         tx.commit()?;
         Ok(row)
     }
 
     /// Applies a follow `plan_follow` made earlier in the turn, unless the
     /// catalog changed under it.
+    #[cfg(test)]
     pub(crate) fn apply_asset_follow(
         &self,
         loupist_id: &str,
@@ -330,31 +572,9 @@ impl SqliteStore {
     ) -> StoreResult<Option<AssetRow>> {
         let mut db = self.lock()?;
         let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
-        let assets = rows(&tx, loupist_id)?;
-        let existing = follow_match(
-            &assets,
-            &row.name,
-            row.reference.as_ref().map(|reference| &reference.fields),
-        );
-        let mut row = match existing {
-            Some(asset) if asset.asset_id == row.asset_id => {
-                let mut asset = asset.clone();
-                let added = add_reference(&mut asset.reference, row.reference.clone());
-                if asset.followed_at_ms.is_some() && !added {
-                    return Ok(None);
-                }
-                asset
-            }
-            None if !assets.iter().any(|asset| asset.asset_id == row.asset_id) => row.clone(),
-            _ => {
-                return Err(StoreError::Conflict(
-                    "This asset was followed during the reply",
-                ))
-            }
-        };
-        write_follow(&tx, loupist_id, &mut row, at_ms)?;
+        let result = apply_follow_in(&tx, "main", loupist_id, row, at_ms)?;
         tx.commit()?;
-        Ok(Some(row))
+        Ok(result)
     }
 
     /// Follows (`Some`, keeping an earlier follow time) or unfollows (`None`) a

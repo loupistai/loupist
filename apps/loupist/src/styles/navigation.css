@@ -95,37 +95,27 @@ html[data-desktop-platform="macos"] .settings-navigation .navigation-toolbar { d
 .settings-search input { min-width: 0; width: 100%; background: transparent; color: var(--gg-color-text-primary); font-size: var(--gg-text-control); }
 .settings-search-empty { padding: var(--gg-space-3); font-size: var(--gg-text-meta); }
 
-/* Needs attention (E1): rows with a status dot; hidden when empty. */
-.needs-attention ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 2px; }
-.needs-attention-item { position: relative; display: flex; align-items: flex-start; min-width: 0; border-radius: var(--gg-radius-sm); }
-.needs-attention-item:hover { background: var(--gg-color-bg-hover); }
-.needs-attention-row { display: flex; flex: 1 1 auto; align-items: flex-start; gap: var(--gg-space-2); min-width: 0; max-width: 100%; overflow: hidden; min-height: 36px; padding: var(--gg-space-2); border: 0; border-radius: var(--gg-radius-sm); background: transparent; color: var(--gg-color-text-primary); font: inherit; font-size: var(--gg-text-control); text-align: left; cursor: pointer; }
-.needs-attention-row:hover { background: transparent; }
-/* Two lines, then an ellipsis; words wrap whole rather than being cut at the row's edge. */
-.needs-attention-text { flex: 1 1 auto; min-width: 0; overflow: hidden; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; white-space: normal; overflow-wrap: break-word; line-height: var(--gg-leading-control); color: var(--gg-color-text-secondary); }
-.needs-attention-text strong { color: var(--gg-color-text-primary); font-weight: var(--gg-weight-medium); }
-.needs-attention-body { display: flex; flex: 1 1 auto; flex-direction: column; gap: 2px; min-width: 0; }
-.needs-attention-primary { overflow: hidden; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; white-space: normal; overflow-wrap: break-word; color: var(--gg-color-text-primary); font-weight: var(--gg-weight-medium); line-height: var(--gg-leading-control); }
-.needs-attention-meta { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--gg-color-text-tertiary); font-size: var(--gg-text-caption); line-height: var(--gg-leading-caption); }
-.needs-attention-dismiss { display: inline-flex; flex: none; align-items: center; justify-content: center; width: 24px; height: 24px; margin: 6px var(--gg-space-1) 0 0; padding: 0; border: 0; border-radius: var(--gg-radius-xs); background: transparent; color: var(--gg-color-text-tertiary); cursor: pointer; opacity: 0; transition: opacity var(--gg-motion-fast) var(--gg-ease-out), color var(--gg-motion-fast) var(--gg-ease-out); }
-.needs-attention-dismiss svg { width: 14px; height: 14px; }
-.needs-attention-dismiss:hover, .needs-attention-dismiss:focus-visible { background: var(--gg-color-bg-selected); color: var(--gg-color-text-primary); }
-.needs-attention-item:hover .needs-attention-dismiss, .needs-attention-item:focus-within .needs-attention-dismiss { opacity: 1; }
-@media (hover: none) { .needs-attention-dismiss { opacity: 1; } }
-.needs-attention-dot { flex: none; width: 8px; height: 8px; margin-top: 5px; border-radius: var(--gg-radius-full); background: var(--gg-color-text-tertiary); }
-.needs-attention-row:is([data-kind="approval"], [data-kind="question"], [data-kind="lineCrossed"], [data-kind="ask"], [data-kind="offer"]) .needs-attention-dot { background: var(--gg-color-accent); }
-/* Unread results take the info color so they never read as the "waiting on you" dot. */
-.needs-attention-row:is([data-kind="briefingConflict"], [data-kind="unreadResults"]) .needs-attention-dot { background: var(--gg-color-info); }
-.needs-attention-more { display: block; margin: var(--gg-space-1) 0 0; padding: 0 var(--gg-space-2); border: 0; background: transparent; color: var(--gg-color-text-tertiary); font: inherit; font-size: var(--gg-text-meta); text-align: left; }
-button.needs-attention-more { cursor: pointer; }
-button.needs-attention-more:hover { color: var(--gg-color-text-primary); }
-.needs-attention [data-slot="sidebar-group-label"] { height: auto; padding: var(--gg-space-3) 10px var(--gg-space-1); color: var(--gg-color-text-tertiary); font-size: var(--gg-text-caption); font-weight: var(--gg-weight-semibold); letter-spacing: 0; text-transform: none; }
-/* On a short window "Needs attention" gives up height first and scrolls inside its group, so the
-   places stay in view above the Settings footer. The group keeps its label and a row. */
-[data-slot="sidebar-content"] > .needs-attention { flex: 0 1 auto; min-height: calc(var(--gg-space-9) * 2); overflow: hidden; padding-inline: 10px; }
-.loupist-navigation > .needs-attention { flex: 0 1 auto; padding: var(--gg-space-2) 0 0; }
-.loupist-navigation > .needs-attention [data-slot="sidebar-group-label"] { padding: var(--gg-space-2) 10px var(--gg-space-1); }
-.needs-attention > [data-slot="sidebar-group-content"] { flex: 1 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
+/* The workspace entry keeps its count on the icon rail and in the mobile header. */
+.needs-attention {
+  display: inline-flex; align-items: center; justify-content: flex-start; gap: 10px;
+  min-height: 34px; padding: 5px 10px; border: 0; border-radius: var(--gg-radius-sm);
+  background: transparent; color: var(--gg-color-text-secondary); font: inherit; font-size: var(--gg-text-control); cursor: pointer;
+}
+.needs-attention:hover, .needs-attention-row:hover { background: var(--gg-color-bg-hover); }
+.needs-attention svg { flex: none; width: 16px; height: 16px; }
+.attention-count { min-width: 1.4em; padding: 0 4px; border-radius: var(--gg-radius-sm); background: var(--gg-color-bg-sunken); color: var(--gg-color-text-primary); font-size: var(--gg-text-caption); font-variant-numeric: tabular-nums; text-align: center; }
+.needs-attention[data-compact] { justify-content: center; gap: 3px; min-width: 44px; padding: 4px; }
+.needs-attention[data-compact] .attention-count { margin: 0; }
+.attention-worklist-rows { display: grid; gap: var(--gg-space-1); list-style: none; padding: 0; margin: 0; }
+.needs-attention-item { display: flex; align-items: center; gap: var(--gg-space-2); }
+.needs-attention-row {
+  display: grid; flex: 1; min-width: 0; gap: 2px; min-height: 44px; padding: var(--gg-space-2);
+  border: 0; border-radius: var(--gg-radius-sm); color: var(--gg-color-text-primary); background: transparent;
+  text-align: start; overflow-wrap: anywhere; font: inherit; cursor: pointer;
+}
+.needs-attention-row small { color: var(--gg-color-text-secondary); font-size: var(--gg-text-caption); }
+.needs-attention-row:disabled { cursor: default; opacity: .65; }
+.needs-attention:focus-visible, .attention-worklist button:focus-visible { outline: 2px solid var(--gg-color-focus); outline-offset: -2px; }
 /* Loupist and chat status dots: amber waits for you, grey finished while you were away. */
 .loupist-status-dot { flex: none; width: 8px; height: 8px; margin-right: var(--gg-space-3); border-radius: var(--gg-radius-full); background: var(--gg-color-text-tertiary); }
 .loupist-status-dot[data-state="waiting"] { background: var(--gg-color-accent); }
@@ -156,7 +146,7 @@ button.needs-attention-more:hover { color: var(--gg-color-text-primary); }
 /* The rail keeps the unread count as a dot inside the button's rounded corner, so the icon stays centred and whole. */
 [data-collapsible="icon"] .loupist-chat-button .shell-unread { position: absolute; top: 4px; right: 4px; width: 6px; min-width: 6px; height: 6px; padding: 0; margin: 0; overflow: hidden; color: transparent; }
 [data-collapsible="icon"] #main-tab-settings > .shell-update-dot { display: block; position: absolute; top: var(--gg-space-1); right: var(--gg-space-1); width: 6px; height: 6px; margin: 0; }
-[data-collapsible="icon"] .needs-attention { display: none; }
+
 
 /*
  * The resize handle on the sidebar's right edge: 8 px to aim at, a 2 px accent line on hover,

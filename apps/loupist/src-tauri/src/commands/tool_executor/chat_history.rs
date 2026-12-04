@@ -1,6 +1,7 @@
 use super::*;
 use crate::{
     chat::handoff::{Handoff, HandoffStatus},
+    chat::timeline::{transcript, TimelineEntry},
     commands::knowledge::as_of::{message_known, Cutoff, LeftOut},
     domain::{ChatMessage, ChatMessageStatus, ChatRole, ChatSession},
 };
@@ -110,16 +111,16 @@ impl AppToolExecutor {
             });
             self.capture.note_left_out(left);
         }
+        let timeline: Vec<_> = transcript(&chat.messages, false)
+            .into_iter()
+            .filter(|entry| matches!(entry.message.role, ChatRole::User | ChatRole::Assistant))
+            .collect();
         let request = match request {
             HistoryRequest::Page(request) => request,
             HistoryRequest::Message(request) => {
-                let message = chat
-                    .messages
+                let message = timeline
                     .iter()
-                    .find(|message| {
-                        message.id == request.message_id
-                            && matches!(message.role, ChatRole::User | ChatRole::Assistant)
-                    })
+                    .find(|message| message.id() == request.message_id)
                     .ok_or_else(|| {
                         BrokerError::Execution("History message is not in this Chat".into())
                     })?;
@@ -128,31 +129,23 @@ impl AppToolExecutor {
             HistoryRequest::Handoff(_) => unreachable!(),
         };
         let end = match request.before_message_id.as_deref() {
-            Some(id) => chat
-                .messages
+            Some(id) => timeline
                 .iter()
-                .position(|message| message.id == id)
+                .position(|message| message.id() == id)
                 .ok_or_else(|| {
                     BrokerError::Execution("History cursor is not in this Chat".into())
                 })?,
-            None => chat.messages.len(),
+            None => timeline.len(),
         };
-        let messages = &chat.messages[..end];
+        let messages = &timeline[..end];
         let mut selected = Vec::new();
         let mut oldest_index = end;
-        for (index, message) in messages
-            .iter()
-            .enumerate()
-            .rev()
-            .filter(|(_, message)| matches!(message.role, ChatRole::User | ChatRole::Assistant))
-            .take(request.limit)
-        {
-            let mut entry = history_entry(message, MAX_MESSAGE_TEXT_BYTES);
+        for (index, message) in messages.iter().enumerate().rev().take(request.limit) {
+            let mut entry = history_slice(message, 0, MAX_MESSAGE_TEXT_BYTES);
             selected.push(entry.clone());
-            let has_more = messages[..index]
-                .iter()
-                .any(|message| matches!(message.role, ChatRole::User | ChatRole::Assistant));
-            if history_page(&selected, has_more, &message.id)
+            let has_more = index > 0;
+            let message_id = message.id();
+            if history_page(&selected, has_more, &message_id)
                 .to_string()
                 .len()
                 > MAX_HISTORY_BYTES
@@ -165,13 +158,13 @@ impl AppToolExecutor {
                 // the first entry until the complete encoded response fits.
                 let mut text_bytes = MAX_MESSAGE_TEXT_BYTES;
                 let budget = history_entry_budget(&entry);
-                while history_page(&[entry.clone()], has_more, &message.id)
+                while history_page(&[entry.clone()], has_more, &message_id)
                     .to_string()
                     .len()
                     > budget
                 {
                     text_bytes /= 2;
-                    entry = history_entry(message, text_bytes);
+                    entry = history_slice(message, 0, text_bytes);
                     if text_bytes == 0 {
                         return Err(BrokerError::FrameTooLarge);
                     }
@@ -180,9 +173,7 @@ impl AppToolExecutor {
             }
             oldest_index = index;
         }
-        let has_more = messages[..oldest_index]
-            .iter()
-            .any(|message| matches!(message.role, ChatRole::User | ChatRole::Assistant));
+        let has_more = oldest_index > 0;
         let oldest_id = selected
             .last()
             .and_then(|entry| entry["message_id"].as_str())
@@ -325,13 +316,14 @@ fn handoff_user_guidance(before_answer: &[ChatMessage], cutoff: Option<Cutoff>) 
     entries
 }
 
-fn history_entry(message: &ChatMessage, maximum: usize) -> Value {
-    history_slice(message, 0, maximum)
-}
-
-fn history_slice(message: &ChatMessage, offset: usize, maximum: usize) -> Value {
-    let mut entry = text_slice(history_content(message), offset, maximum);
-    entry["message_id"] = json!(message.id);
+fn history_slice(part: &TimelineEntry<'_>, offset: usize, maximum: usize) -> Value {
+    let message = part.message;
+    let mut entry = text_slice(
+        part.text().unwrap_or_else(|| history_content(message)),
+        offset,
+        maximum,
+    );
+    entry["message_id"] = json!(part.id());
     entry["role"] = json!(message.role);
     entry["status"] = json!(message.status);
     entry["created_at_ms"] = json!(message.created_at_ms);
@@ -378,9 +370,11 @@ fn history_entry_budget(entry: &Value) -> usize {
     }
 }
 
-fn history_message_page(message: &ChatMessage, offset: usize) -> Result<Value, BrokerError> {
+fn history_message_page(message: &TimelineEntry<'_>, offset: usize) -> Result<Value, BrokerError> {
     history_text_page(
-        history_content(message),
+        message
+            .text()
+            .unwrap_or_else(|| history_content(message.message)),
         offset,
         HISTORY_NOTICE,
         |maximum| history_slice(message, offset, maximum),
@@ -885,6 +879,76 @@ mod tests {
     }
 
     #[test]
+    fn chat_history_and_cold_bootstrap_interleave_delivered_guidance() {
+        assert_interleaved_history(ChatMessageStatus::Complete);
+    }
+
+    #[test]
+    fn chat_history_and_cold_bootstrap_interleave_guidance_in_stopped_answers() {
+        assert_interleaved_history(ChatMessageStatus::Aborted);
+    }
+
+    fn assert_interleaved_history(status: ChatMessageStatus) {
+        let temporary = tempfile::tempdir().unwrap();
+        let first = "첫 답변";
+        let second = "\n\nUpdated conclusion.";
+        let steer = ChatMessage::delivered_steer(
+            "steer".into(),
+            "Include exports.".into(),
+            2,
+            crate::domain::ChatSteer {
+                client_id: "client".into(),
+                run_id: "run".into(),
+                answer_id: "answer".into(),
+                answer_byte_offset: u32::try_from(first.len()).unwrap(),
+                delivery_state: crate::domain::ChatSteerDeliveryState::Delivered,
+            },
+        )
+        .unwrap();
+        let mut saved = chat_message("answer", ChatRole::Assistant, &format!("{first}{second}"));
+        saved.created_at_ms = 3;
+        saved.status = status;
+        let messages = vec![
+            chat_message("request", ChatRole::User, "Compare revenue."),
+            steer,
+            saved,
+        ];
+        let (executor, policy) = setup(&temporary, messages.clone());
+        let recent = executor.chat_history(&policy, json!({"limit":2})).unwrap();
+        assert_eq!(recent["messages"][0]["content"], "Include exports.");
+        assert_eq!(recent["messages"][1]["content"], second);
+        let before = executor
+            .chat_history(
+                &policy,
+                json!({
+                    "before_message_id": recent["next_before_message_id"], "limit": 1
+                }),
+            )
+            .unwrap();
+        let part = &before["messages"][0];
+        assert_eq!(part["content"], first);
+        let recovered = executor
+            .chat_history(&policy, json!({"message_id": part["message_id"]}))
+            .unwrap();
+        assert_eq!(recovered["content"], first);
+        let prompt = crate::commands::attachments::bootstrap_pi_chat_session_from_sqlite(
+            temporary.path(),
+            "chat-a",
+            &messages,
+            "Continue",
+            "",
+            0,
+            0,
+            &mut Vec::new(),
+        )
+        .unwrap();
+        let before = prompt.find(first).unwrap();
+        let steer = prompt.find("Include exports.").unwrap();
+        let after = prompt.find("Updated conclusion.").unwrap();
+        assert!(before < steer && steer < after);
+    }
+
+    #[test]
     fn interrupted_reply_text_is_hidden_from_chat_history_and_cold_bootstrap() {
         let temporary = tempfile::tempdir().unwrap();
         let completed = chat_message("answer", ChatRole::Assistant, "Completed comparison.");
@@ -942,13 +1006,13 @@ mod tests {
             brief: Some("Include an estimate.".into()),
             untrusted_id: Some("0123456789ab".into()),
         });
-        let first = history_message_page(&message, 0).unwrap();
+        let first = history_message_page(&TimelineEntry::whole(&message), 0).unwrap();
         assert_eq!(first["content"], message.content);
         let note = first["handoff_note"]["bot_note"].as_str().unwrap();
         assert!(crate::custom_connections::taint::delimited_body(note)
             .unwrap()
             .contains("Include an estimate."));
-        assert!(history_message_page(&message, 4)
+        assert!(history_message_page(&TimelineEntry::whole(&message), 4)
             .unwrap()
             .get("handoff_note")
             .is_none());

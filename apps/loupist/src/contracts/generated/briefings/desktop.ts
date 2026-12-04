@@ -12,6 +12,7 @@ export type InboxOpen = { loupistId: string, runId: string | null };
 export type NotificationDefaults = {
   crossedLine: NotifyPolicy,
   filings: NotifyPolicy,
+  /** Retained for settings saved by earlier versions. */
   briefing: NotifyPolicy,
   other: NotifyPolicy,
   failures: NotifyPolicy,

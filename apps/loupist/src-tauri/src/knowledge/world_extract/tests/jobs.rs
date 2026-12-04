@@ -18,7 +18,10 @@ use crate::knowledge::{
     RetainMaterial, RetainSource, SealWorld, Selector, SourceClass, WorldSnapshotBody,
 };
 
+mod coalesced;
+mod derived;
 mod figures;
+mod map_reduce;
 mod settings_changes;
 mod structured_figures;
 mod timeouts;
@@ -49,6 +52,10 @@ impl Fixture {
     fn new() -> Self {
         let directory = tempfile::tempdir().unwrap();
         let store = KnowledgeStore::open(directory.path().join("knowledge.sqlite")).unwrap();
+        Self::with_store(directory, store)
+    }
+
+    fn with_store(directory: tempfile::TempDir, store: KnowledgeStore) -> Self {
         let world = store
             .create_record(CreateRecord {
                 loupist_id: LOUPIST.into(),
@@ -698,6 +705,73 @@ fn subject_measurement_claim_survives_publication_reingestion_and_reopen() {
     assert_eq!(stored.claims.len(), 1);
 }
 
+#[test]
+fn real_extraction_supports_the_same_disputed_claim_and_clear_keeps_both_witnesses() {
+    use crate::commands::knowledge::world_corrections::{
+        correct_claim, ClaimCorrectRequest, ClaimCorrection,
+    };
+    let directory = tempfile::tempdir().unwrap();
+    let state = crate::app::AppState::for_test(directory.path().join("app"));
+    crate::test_fixtures::create_folder_loupist(
+        &state.store,
+        LOUPIST,
+        &directory.path().join("workspace"),
+    );
+    let store = KnowledgeStore::attach(
+        state.store.clone(),
+        crate::commands::knowledge::knowledge_blobs(&state).unwrap(),
+    );
+    let mut fixture = Fixture::with_store(directory, store);
+    let script = Arc::new(Mutex::new(Script::default()));
+    let submit = |id: &str, action, at| {
+        correct_claim(
+            &state,
+            ClaimCorrectRequest {
+                loupist_id: LOUPIST.into(),
+                claim_id: id.into(),
+                action,
+            },
+            at,
+        )
+        .unwrap()
+    };
+    let mut id = None;
+    for index in 0..2 {
+        {
+            let mut model = script.lock().unwrap();
+            model.reply("ExtractedEntities", entities(&["Acme Corp", "Beta Motors"]));
+            model.reply(
+                "ExtractedEdges",
+                json!({"edges": [relation("Acme Corp", "Beta Motors", "SUPPLIES", SUPPLY)]}),
+            );
+            model.reply("CoreAttributeBatch", json!({"entities": []}));
+        }
+        let job = fixture.queue(&format!("Independent supply note {index}"), SUPPLY);
+        assert_eq!(
+            drive(&mut fixture, &job, &script, "fixture").status,
+            graph_jobs::JOB_COMPLETED
+        );
+        let body = fixture.body();
+        assert_eq!(body.claims.len(), 1);
+        let claim = &body.claims[0];
+        assert_eq!(claim.proposition, SUPPLY);
+        if let Some(first) = &id {
+            assert_eq!(&claim.id, first);
+            assert!(claim.qualifier(crate::knowledge::USER_DISPUTE).is_some());
+            assert_eq!(claim.evidence.len(), 2);
+            submit(&claim.id, ClaimCorrection::Clear, AT + 3_000);
+        } else {
+            id = Some(claim.id.clone());
+            assert_eq!(claim.evidence.len(), 1);
+            submit(&claim.id, ClaimCorrection::Dispute, AT + 2_000);
+        }
+    }
+    let cleared = &fixture.body().claims[0];
+    assert_eq!(cleared.status, crate::knowledge::ClaimStatus::Active);
+    assert_eq!(cleared.evidence.len(), 2);
+    assert!(cleared.qualifier(crate::knowledge::USER_DISPUTE).is_none());
+}
+
 /// The first two Sources: a new World, then a repeated fact and a new partner.
 fn two_sources(fixture: &mut Fixture) -> (GraphJobView, GraphJobView, Arc<Mutex<Script>>) {
     let script = Arc::new(Mutex::new(Script::default()));
@@ -1309,11 +1383,10 @@ fn an_index_from_an_earlier_model_is_rebuilt_at_the_current_width() {
     assert_eq!(fixture.index_rows(), (3, 2, 2));
 }
 
-/// Calls whose inputs do not depend on each other are in flight together:
-/// entity resolution with relation extraction, relation resolution with
-/// attributes. The World is the one one call after another produces.
+/// Map finishes relations before Reduce resolves identities. Reduce overlaps
+/// relation resolution with attributes and publishes both claims.
 #[test]
-fn independent_calls_of_one_episode_are_in_flight_together() {
+fn an_episode_finishes_map_before_the_independent_reduce_calls_overlap() {
     let mut fixture = Fixture::new();
     let script = Arc::new(Mutex::new(Script::default()));
     {
@@ -1402,7 +1475,7 @@ fn independent_calls_of_one_episode_are_in_flight_together() {
             .any(|seen| seen.iter().any(|t| t == a) && seen.iter().any(|t| t == b))
     };
     assert!(
-        together("NodeResolutions", "ExtractedEdges"),
+        !together("NodeResolutions", "ExtractedEdges"),
         "{snapshots:?}"
     );
     assert!(
@@ -1421,8 +1494,8 @@ fn independent_calls_of_one_episode_are_in_flight_together() {
         &calls[calls.len() - 5..],
         [
             "ExtractedEntities",
-            "NodeResolutions",
             "ExtractedEdges",
+            "NodeResolutions",
             "EdgeDuplicate",
             "CoreAttributeBatch"
         ]
@@ -1808,4 +1881,136 @@ fn a_full_world_pauses_before_any_inference_call() {
             .status,
         graph_jobs::JOB_PAUSED
     );
+}
+
+fn daily_budget_recovery(read_now: bool) {
+    use crate::knowledge::graph_service::WorldAccount;
+    use crate::runs::log::{RunLog, UsageSurface};
+    use crate::scheduled_tasks::allowance::{Limits, WorldOrigin};
+    use crate::store::model_usage::fixture_row;
+
+    let mut fixture = Fixture::new();
+    let job = fixture.queue("Named entities", "This report lists the companies covered.");
+    let now = crate::local_time::now().timestamp_millis();
+    let tomorrow = crate::knowledge::graph_service::next_local_midnight_ms(now).unwrap() + 60_000;
+    let mut prior = fixture_row(now);
+    prior.data.surface = UsageSurface::World;
+    prior.data.world_origin = Some(WorldOrigin::Background);
+    prior.data.measures.requests = Some(u64::from(Limits::default().background / 2 - 6));
+    fixture
+        .store
+        .connection
+        .put_model_usage("earlier", &prior)
+        .unwrap();
+    graph_jobs::store_settings(
+        &fixture.store.connection.lock_loupist(LOUPIST).unwrap(),
+        LOUPIST,
+        &fixture.settings,
+    )
+    .unwrap();
+
+    let script = || {
+        let mut script = Script::default();
+        let names: Vec<_> = (0..121)
+            .map(|index| {
+                json!({
+                    "name": format!("Research Company {index}"),
+                    "entity_type_id": 0,
+                })
+            })
+            .collect();
+        script.reply("ExtractedEntities", json!({"extracted_entities": names}));
+        script.reply("ExtractedEdges", json!({"edges": []}));
+        for _ in 0..5 {
+            script.reply("SummarizedEntities", json!({"summaries": []}));
+        }
+        script
+    };
+    let run = |fixture: &mut Fixture, at_ms: i64| {
+        let mut script = script();
+        let mut log = RunLog::new("world", LOUPIST, &job.job_id, at_ms);
+        log.world_origin = Some(if read_now && at_ms != now {
+            WorldOrigin::Chat
+        } else {
+            WorldOrigin::Background
+        });
+        let account = WorldAccount::new(fixture.store.connection.clone(), log);
+        let view = runtime()
+            .block_on(world_extract::drive_job_with_account(
+                &fixture.store,
+                &mut fixture.settings,
+                &job.job_id,
+                "fixture",
+                at_ms,
+                &[],
+                &assets(),
+                None,
+                None,
+                move |charge, delta| account.account(charge, delta),
+                |request, _| std::future::ready(script.answer(&request)),
+            ))
+            .unwrap();
+        (view, script.calls.len())
+    };
+    let (deferred, calls) = run(&mut fixture, now);
+    assert_eq!(calls, 6);
+    assert_eq!(deferred.status, graph_jobs::JOB_QUEUED);
+    assert_eq!(deferred.document.extraction.max_llm_calls, 26);
+    assert!(!deferred.document.inference_attempted);
+    assert!(
+        graph_jobs::queued_holds(&fixture.store.connection, LOUPIST, now)
+            .unwrap()
+            .contains_key(&job.job_id)
+    );
+
+    let available_at = if read_now {
+        let source = &deferred
+            .document
+            .source_binding
+            .as_ref()
+            .unwrap()
+            .source_record_id;
+        let promoted =
+            graph_jobs::retry_admitted_source(&fixture.store.connection, LOUPIST, source, now)
+                .unwrap();
+        assert_eq!(promoted.job_id, job.job_id);
+        assert!(promoted.document.user_attempt);
+        assert_eq!(promoted.document.extraction.max_llm_calls, 26);
+        now + 1_000
+    } else {
+        fixture
+            .store
+            .transact(|write| {
+                assert_eq!(
+                    graph_jobs::pause_processing(write.tx, &mut fixture.settings, LOUPIST)?,
+                    1
+                );
+                assert_eq!(
+                    graph_jobs::resume_processing(write.tx, &mut fixture.settings, LOUPIST)?,
+                    1
+                );
+                Ok(())
+            })
+            .unwrap();
+        assert!(
+            graph_jobs::queued_holds(&fixture.store.connection, LOUPIST, now)
+                .unwrap()
+                .contains_key(&job.job_id)
+        );
+        tomorrow
+    };
+    let (completed, calls) = run(&mut fixture, available_at);
+    assert_eq!(completed.status, graph_jobs::JOB_COMPLETED);
+    assert_eq!(calls, 7);
+    assert_eq!(completed.document.extraction.max_llm_calls, 19);
+}
+
+#[test]
+fn resume_requeues_a_daily_limited_source_with_its_unspent_calls() {
+    daily_budget_recovery(false);
+}
+
+#[test]
+fn try_again_promotes_a_daily_limited_source_without_refilling_it() {
+    daily_budget_recovery(true);
 }

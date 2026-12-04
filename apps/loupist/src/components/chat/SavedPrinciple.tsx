@@ -1,7 +1,7 @@
 import { useTranslation } from "@/i18n";
 
-/** Bordered principle quote in the Memory row. */
-export function SavedPrinciple({ statement, undone = false, pending = false, showLabel = true, onUndo, onView, className }: {
+export function SavedPrinciple({ title, statement, undone = false, pending = false, showLabel = true, onUndo, onView, className }: {
+  title?: string;
   statement: string;
   undone?: boolean;
   pending?: boolean;
@@ -15,7 +15,8 @@ export function SavedPrinciple({ statement, undone = false, pending = false, sho
   return (
     <div className={["saved-principle", className].filter(Boolean).join(" ")} role="status">
       {showLabel ? <p className="saved-principle-label">{t("principles.saved")}</p> : null}
-      <blockquote className="saved-principle-quote">
+      {!undone && title && title !== statement ? <p className="saved-principle-title" dir="auto">{title}</p> : null}
+      <blockquote className="saved-principle-quote" dir="auto">
         <p>{undone ? t("principles.undone") : statement}</p>
       </blockquote>
       <div className="message-actions">

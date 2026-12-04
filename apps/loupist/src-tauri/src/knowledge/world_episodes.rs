@@ -163,11 +163,7 @@ pub(crate) struct AcceptedReading {
 /// or ordered endpoint under a reused claim id.
 pub(crate) fn fact_key(claim: &super::GraphClaim) -> KnowledgeResult<[u8; 32]> {
     use sha2::{Digest, Sha256};
-    let qualifiers: Vec<_> = claim
-        .qualifiers
-        .iter()
-        .filter(|q| !super::is_temporal_qualifier(&q.key))
-        .collect();
+    let qualifiers: Vec<_> = fact_qualifiers(claim).collect();
     Ok(Sha256::digest(serde_json::to_vec(&(
         &claim.id,
         &claim.proposition,
@@ -227,13 +223,13 @@ fn repeats_figure_origin(
     };
     let range = origin.passage;
     Ok(tx.query_row(
-        "SELECT EXISTS(SELECT 1 FROM knowledge_world_episodes e
+        &crate::knowledge::world_store::read_position::sql(tx,"SELECT EXISTS(SELECT 1 FROM knowledge_world_episodes e
          JOIN knowledge_world_reading_facts f USING(episode_id)
          JOIN knowledge_graph_outbox old ON old.job_id=e.job_id
          JOIN knowledge_graph_outbox incoming ON incoming.job_id=?1
          WHERE e.loupist_id=?2 AND e.world_record_id=?3 AND e.span_id=?4 AND f.fact=?5
            AND ((?6 IS NULL AND e.chunk_count=1) OR (e.chunk_index=?6 AND e.char_start=?7 AND e.char_end=?8))
-           AND old.payload_json ->> '$.body' = incoming.payload_json ->> '$.body')",
+           AND old.payload_json ->> '$.body' = incoming.payload_json ->> '$.body')"),
         params![episode.job_id, episode.loupist_id, episode.world_record_id, origin.span_id, exact,
             range.map(|r|r.chunk_index), range.map(|r|r.char_start), range.map(|r|r.char_end)],
         |row|row.get(0),
@@ -273,13 +269,25 @@ pub(crate) fn remap_readings(
             }
         }
         if same_fact(&renamed, claim) {
-            if let Some(s) = temporal.assertions.get_mut(&claim.id) {
-                s.reading_identity = Some(super::ReadingIdentity {
-                    original: reading_key(old, previous.temporal.assertions.get(&claim.id))?,
-                    current: fact_key(claim)?,
-                });
-            }
+            remember_endpoint_move(previous, old, claim, temporal)?;
         }
+    }
+    Ok(())
+}
+
+/// Called after the host changed the identified roles in its admitted merge or
+/// split. Neither command takes claim content from its caller.
+pub(crate) fn remember_endpoint_move(
+    previous: &super::WorldSnapshotBody,
+    old: &super::GraphClaim,
+    claim: &super::GraphClaim,
+    temporal: &mut super::WorldTemporal,
+) -> KnowledgeResult<()> {
+    if let Some(assertion) = temporal.assertions.get_mut(&claim.id) {
+        assertion.reading_identity = Some(super::ReadingIdentity {
+            original: reading_key(old, previous.temporal.assertions.get(&claim.id))?,
+            current: fact_key(claim)?,
+        });
     }
     Ok(())
 }
@@ -387,12 +395,18 @@ fn read(
     params: impl Params,
 ) -> KnowledgeResult<Vec<WorldEpisode>> {
     let controls = memory_controls::load(tx, loupist_id)?;
-    let mut query = tx.prepare(&format!(
-        "SELECT episode_id, loupist_id, world_record_id, job_id, sealed_revision_id,
+    let mut query = tx.prepare(&crate::knowledge::world_store::read_position::sql(
+        tx,
+        &format!(
+            "SELECT episode_id, loupist_id, world_record_id, job_id, sealed_revision_id,
                 previous_revision_id, source_record_id, source_revision_id, span_id,
                 chunk_index, chunk_count, char_start, char_end, reference_time, reference_basis,
-                publication_json, model_json, changes_json, backfilled, created_at_ms
+                publication_json, model_json, changes_json, backfilled, created_at_ms,
+                (SELECT seq FROM knowledge_world_revisions AS r
+                 WHERE r.world_record_id = knowledge_world_episodes.world_record_id
+                   AND r.revision_id = knowledge_world_episodes.sealed_revision_id) AS publication_seq
          FROM knowledge_world_episodes WHERE loupist_id = ?1 {suffix}"
+        ),
     ))?;
     let mut rows = query.query(params)?;
     let mut episodes = Vec::new();
@@ -405,6 +419,22 @@ fn read(
     Ok(episodes)
 }
 
+pub(crate) fn transition_span(
+    tx: &Transaction<'_>,
+    owner: &str,
+    world_revision: &str,
+    source: &str,
+    source_revision: &str,
+) -> KnowledgeResult<Option<String>> {
+    let episodes = read(
+        tx,
+        owner,
+        "AND sealed_revision_id = ?2 AND source_record_id = ?3 AND source_revision_id = ?4",
+        params![owner, world_revision, source, source_revision],
+    )?;
+    Ok(episodes.into_iter().next().map(|episode| episode.span_id))
+}
+
 pub fn by_source(
     tx: &Transaction<'_>,
     loupist_id: &str,
@@ -413,24 +443,25 @@ pub fn by_source(
     read(
         tx,
         loupist_id,
-        "AND source_record_id = ?2 ORDER BY chunk_index, created_at_ms, episode_id",
+        "AND source_record_id = ?2 ORDER BY chunk_index, created_at_ms, publication_seq, rowid",
         params![loupist_id, source_record_id],
     )
 }
 
-/// Cutoff and Reset can reproject temporal qualifiers. All other qualifiers
-/// describe the fact, including the complete structured figure and original relation.
+/// A Source attests the fact and its original figure. A user action or a
+/// projected ending can change independently of the accepted reading.
+fn fact_qualifiers(claim: &super::GraphClaim) -> impl Iterator<Item = &super::Qualifier> {
+    claim.qualifiers.iter().filter(|q| {
+        !super::is_temporal_qualifier(&q.key) && !super::is_user_correction_qualifier(&q.key)
+    })
+}
+
 fn same_fact(left: &super::GraphClaim, right: &super::GraphClaim) -> bool {
-    let factual = |q: &&super::Qualifier| !super::is_temporal_qualifier(&q.key);
     left.id == right.id
         && left.proposition == right.proposition
         && left.endpoints == right.endpoints
         && left.relation == right.relation
-        && left
-            .qualifiers
-            .iter()
-            .filter(factual)
-            .eq(right.qualifiers.iter().filter(factual))
+        && fact_qualifiers(left).eq(fact_qualifiers(right))
 }
 
 /// A new binding can rotate an older one out of a full claim. If the older
@@ -496,9 +527,9 @@ pub(in crate::knowledge) fn keep_unreceipted_support(
     // A chunk-qualified binding needs a receipt for that exact range.
     // Older, range-less bindings attest only to the span.
     let mut query = tx.prepare(
-        "SELECT span_id, changes_json, chunk_index, char_start, char_end FROM knowledge_world_episodes
+        &crate::knowledge::world_store::read_position::sql(tx,"SELECT span_id, changes_json, chunk_index, char_start, char_end FROM knowledge_world_episodes
          WHERE loupist_id=?1 AND world_record_id=?2 AND backfilled=0
-           AND span_id IN (SELECT value FROM json_each(?3))",
+           AND span_id IN (SELECT value FROM json_each(?3))"),
     )?;
     let mut rows = query.query(params![
         owner,
@@ -566,7 +597,7 @@ pub(crate) fn delivered_support(
     // A competing publication of this passage could have supplied a carried
     // binding, unless its own chain of live seals places it after the delivery.
     let mut query = tx.prepare(
-        "SELECT d.view_json,d.view_digest,d.revision_digest,e.episode_id,e.sealed_revision_id,
+        &crate::knowledge::world_store::read_position::sql(tx,"SELECT d.view_json,d.view_digest,d.revision_digest,e.episode_id,e.sealed_revision_id,
                 e.source_record_id,e.span_id,e.chunk_index,e.chunk_count,e.char_start,e.char_end
          FROM knowledge_world_deliveries d JOIN knowledge_world_episodes e
            ON e.loupist_id=d.loupist_id AND e.world_record_id=d.record_id AND e.sealed_revision_id=d.revision_id
@@ -587,13 +618,13 @@ pub(crate) fn delivered_support(
                        )
                        SELECT 1 FROM ancestors WHERE seal=e.sealed_revision_id)))
            AND (COALESCE(json_extract(e.changes_json,'$.truncated.created'),0)>0 OR
-                COALESCE(json_extract(e.changes_json,'$.truncated.supported'),0)>0)")?;
+                COALESCE(json_extract(e.changes_json,'$.truncated.supported'),0)>0)"))?;
     // A missing episode (including one skipped by an old migration) can hide
     // an earlier acceptance. Follow live seals to the claim's creation receipt.
     // A reseal without an episode breaks that proof. Neither rowid nor timestamps
     // order the revisions. UNION also terminates on a malformed cycle.
     let mut created = tx.prepare(
-        "WITH RECURSIVE lineage(seal, previous) AS (
+        &crate::knowledge::world_store::read_position::sql(tx,"WITH RECURSIVE lineage(seal, previous) AS (
             SELECT sealed_revision_id,previous_revision_id FROM knowledge_world_episodes
             WHERE loupist_id=?1 AND world_record_id=?2 AND sealed_revision_id=?3 AND backfilled=0
             UNION
@@ -605,7 +636,7 @@ pub(crate) fn delivered_support(
          WHERE loupist_id=?1 AND record_id=?2 AND kind='claim_added'
            AND subject_id IN (SELECT value FROM json_each(?4))
            AND CASE WHEN json_valid(publication_json) THEN json_extract(publication_json,'$.revisionId') END
-               IN (SELECT seal FROM lineage)",
+               IN (SELECT seal FROM lineage)"),
     )?;
     let mut rows = query.query(params![owner, world])?;
     while let Some(row) = rows.next()? {
@@ -617,7 +648,7 @@ pub(crate) fn delivered_support(
         if crate::util::sha256(bytes.as_bytes()) != row.get::<_, String>(1)? {
             continue;
         }
-        let Ok(view) = serde_json::from_str::<super::WorldGraphView>(&bytes) else {
+        let Ok(view) = super::WorldGraphView::from_delivery(&bytes) else {
             continue;
         };
         if view.record_id != world
@@ -713,9 +744,9 @@ impl ProjectionReadings {
             .map(|c| (c.id.as_str(), c.recorded_at_ms))
             .collect();
         let mut statement = tx.prepare(
-            "SELECT source_record_id,span_id,changes_json,sealed_revision_id,projection_at_ms,episode_id,previous_revision_id
+            &crate::knowledge::world_store::read_position::sql(tx,"SELECT source_record_id,span_id,changes_json,sealed_revision_id,projection_at_ms,episode_id,previous_revision_id
              FROM knowledge_world_episodes WHERE loupist_id=?1 AND world_record_id=?2
-             AND backfilled=0 ORDER BY rowid",
+             AND backfilled=0 ORDER BY rowid"),
         )?;
         let mut rows = statement.query(params![owner, world])?;
         let mut history = Self::default();
@@ -724,9 +755,9 @@ impl ProjectionReadings {
         while let Some(row) = rows.next()? {
             let mut changes: EpisodeChanges = serde_json::from_str(&row.get::<_, String>(2)?)?;
             if changes.truncated.contains_key("created") {
-                let mut added=tx.prepare("SELECT subject_id FROM knowledge_growth_events
+                let mut added=tx.prepare(&crate::knowledge::world_store::read_position::sql(tx,"SELECT subject_id FROM knowledge_growth_events
                     WHERE loupist_id=?1 AND record_id=?2 AND kind='claim_added'
-                    AND json_extract(publication_json,'$.revisionId')=?3 AND subject_id IS NOT NULL")?;
+                    AND json_extract(publication_json,'$.revisionId')=?3 AND subject_id IS NOT NULL"))?;
                 let ids = added
                     .query_map(params![owner, world, row.get::<_, String>(3)?], |r| {
                         r.get::<_, String>(0)
@@ -892,7 +923,7 @@ pub(crate) fn assertion_passages(
     origin_visible: bool,
 ) -> KnowledgeResult<Vec<SupportingPassage>> {
     let mut query = tx.prepare(
-        "WITH eligible AS (
+        &crate::knowledge::world_store::read_position::sql(tx,"WITH eligible AS (
              SELECT source_record_id, span_id, created_at_ms, reference_basis, publication_json, projection_at_ms,
                     CASE WHEN projection_at_ms IS NOT NULL THEN EXISTS
                         (SELECT 1 FROM knowledge_world_reading_facts f
@@ -943,7 +974,7 @@ pub(crate) fn assertion_passages(
          JOIN knowledge_record_revisions v ON v.revision_id=h.revision_id
          JOIN json_each(v.payload_json,'$.source.captures') capture
            ON capture.value ->> 'captureId'=s.capture_id
-         GROUP BY p.record_id,p.span_id ORDER BY MIN(p.recorded),p.span_id")?;
+         GROUP BY p.record_id,p.span_id ORDER BY MIN(p.recorded),p.span_id"))?;
     let (key, plain) = matching_keys(claim, Some(assertion), origin_visible)?;
     let mut rows = query.query(params![
         loupist_id,
@@ -1006,10 +1037,10 @@ pub(crate) fn single_omissions(
     body: &super::WorldSnapshotBody,
 ) -> KnowledgeResult<std::collections::BTreeSet<String>> {
     use std::collections::BTreeSet;
-    let mut stmt = tx.prepare_cached("SELECT s.span_id,e.changes_json,e.backfilled,e.projection_at_ms
+    let mut stmt = tx.prepare_cached(&crate::knowledge::world_store::read_position::sql(tx,"SELECT s.span_id,e.changes_json,e.backfilled,e.projection_at_ms
         FROM knowledge_source_spans s LEFT JOIN knowledge_world_episodes e
         ON e.source_record_id=s.record_id AND e.span_id=s.span_id AND e.loupist_id=?1 AND e.world_record_id=?2
-        WHERE s.record_id=?3")?;
+        WHERE s.record_id=?3"))?;
     let mut rows = stmt.query(params![owner, world, source])?;
     let mut seen = BTreeSet::new();
     let mut named = BTreeSet::new();
@@ -1061,7 +1092,7 @@ pub(crate) fn surviving_days(
 ) -> KnowledgeResult<Vec<(TimePoint, Option<i64>)>> {
     use super::day_key;
     let mut query = tx.prepare(
-        "SELECT s.record_id, e.reference_basis, e.publication_json,
+        &crate::knowledge::world_store::read_position::sql(tx,"SELECT s.record_id, e.reference_basis, e.publication_json,
             c.value -> 'publicationTime', e.created_at_ms
         FROM knowledge_source_spans s JOIN knowledge_records r ON r.record_id=s.record_id
         LEFT JOIN knowledge_record_heads h ON h.record_id=s.record_id
@@ -1070,7 +1101,7 @@ pub(crate) fn surviving_days(
         LEFT JOIN json_each(v.payload_json,'$.source.captures') c ON c.value ->> 'captureId'=s.capture_id
         LEFT JOIN knowledge_world_episodes e ON e.loupist_id=?1 AND e.world_record_id=?2
             AND e.span_id=s.span_id AND e.backfilled=0
-        WHERE r.owner_loupist_id=?1 AND s.record_id IN (SELECT value FROM json_each(?3))",
+        WHERE r.owner_loupist_id=?1 AND s.record_id IN (SELECT value FROM json_each(?3))"),
     )?;
     let mut rows = query.query(params![
         owner,
@@ -1142,13 +1173,13 @@ pub(crate) fn claim_readings(
     };
     let (key, plain) = matching_keys(&body.claims[index], Some(assertion), true)?;
     let mut q=tx.prepare(
-        "SELECT e.episode_id,EXISTS(SELECT 1 FROM knowledge_growth_events g
+        &crate::knowledge::world_store::read_position::sql(tx,"SELECT e.episode_id,EXISTS(SELECT 1 FROM knowledge_growth_events g
            WHERE g.loupist_id=?1 AND g.record_id=?2 AND g.kind='claim_added' AND g.subject_id=?3
              AND g.publication_json ->> 'revisionId'=e.sealed_revision_id)
          FROM knowledge_world_reading_facts f JOIN knowledge_world_episodes e USING(episode_id)
          WHERE f.fact IN (?4,?7) AND e.loupist_id=?1 AND e.world_record_id=?2 AND e.projection_at_ms IS NOT NULL
            AND e.source_record_id IN (SELECT value FROM json_each(?5))
-           AND e.source_record_id NOT IN (SELECT value FROM json_each(?6))")?;
+           AND e.source_record_id NOT IN (SELECT value FROM json_each(?6))"))?;
     let removed = memory_controls::load(tx, owner)?.removed;
     let records = q.query_map(
         params![
@@ -1202,7 +1233,7 @@ pub(crate) fn for_claim_with_readings(
                  AND ended.value ->> 'by' = ?2
              )
            )
-         ) ORDER BY created_at_ms, episode_id",
+         ) ORDER BY created_at_ms, publication_seq, rowid",
         params![loupist_id, claim_id, serde_json::to_string(accepted)?],
     )
 }
@@ -1216,7 +1247,7 @@ pub fn since(
     read(
         tx,
         loupist_id,
-        "AND backfilled = 0 AND created_at_ms > ?2 ORDER BY created_at_ms, episode_id",
+        "AND backfilled = 0 AND created_at_ms > ?2 ORDER BY created_at_ms, publication_seq, rowid",
         params![loupist_id, after_ms],
     )
 }
@@ -1234,7 +1265,7 @@ pub fn recorded_window(
         tx,
         loupist_id,
         "AND world_record_id = ?2 AND backfilled = 0 AND created_at_ms > ?3 AND created_at_ms <= ?4
-         ORDER BY created_at_ms, episode_id",
+         ORDER BY created_at_ms, publication_seq, rowid",
         params![loupist_id, world_id, after_ms, until_ms],
     )
 }

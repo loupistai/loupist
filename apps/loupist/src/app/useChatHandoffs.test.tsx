@@ -8,6 +8,8 @@ import { MockLoupistBridge } from "../bridge/mockBridge";
 import { chatSessionKey } from "../chat/sessionRegistry";
 import { lookBackDraft } from "../components/knowledge/lookBack";
 import type { ChatQuestion } from "../contracts/chat";
+import { attentionKey, type AttentionItem } from "../contracts/attention";
+import { attentionTransport, requestRow } from "../test/attention";
 import { mainTab, openApp } from "../test/renderApp";
 import { ExtensionAvailabilityProvider } from "./extensionAvailability";
 import type { LoupistBridge } from "../types";
@@ -94,6 +96,24 @@ describe("useChatHandoffs", () => {
     act(() => { result.current.handoff.rememberChatMessage({ loupistId: "lou", threadId: "thread-1", messageId: "message-1", epoch: epoch.current }); });
     expect(scroll).toHaveBeenCalledOnce();
     scroll.mockRestore();
+  });
+
+  it("attaches the exact forwarded question to the existing Bot draft before its post arrives", () => {
+    const panel = document.createElement("div");
+    panel.id = "main-panel-chat";
+    const composer = document.createElement("textarea");
+    composer.dataset.chatComposer = "";
+    panel.append(composer);
+    document.body.append(panel);
+    const activeDraft = { prompt: "Keep this draft", files: [], pins: [], chips: [] };
+    const { result, epoch } = renderHandoff({ activeDraft, effectiveThreadId: "home-lou", effectiveChatKey: chatSessionKey("lou", "home-lou") });
+    act(() => result.current.handoff.rememberChatMessage({
+      loupistId: "lou", threadId: "home-lou", messageId: "post-2", questionDraft: { id: "forward-2", text: "Which quarter?" },
+      epoch: epoch.current, focusInteractive: true,
+    }));
+    expect(activeDraft.prompt).toBe("Keep this draft");
+    expect(activeDraft.chips).toEqual([expect.objectContaining({ id: "forward-2", text: "Which quarter?" })]);
+    expect(composer).toHaveFocus();
   });
 
   it("seeds a look-back draft and never sends it", async () => {
@@ -348,47 +368,54 @@ describe("useChatHandoffs", () => {
     expect(result.current.drafts.get(chatSessionKey("lou", "new")).pins).toHaveLength(1);
   });
 
-  it("lands on the newest waiting question and ignores a settled question in an earlier turn", () => {
-    const bridge = new MockLoupistBridge({ delay_ms: 0 });
+  it("lands on the selected question when a later request has identical wording", async () => {
     const question = (requestId: string, state: "waiting" | "answered"): ChatQuestion => ({
-      requestId, question: state === "waiting" ? `Open ${requestId}` : "Settled period?", state, recommended: 0,
+      requestId, question: state === "waiting" ? "Which period?" : "Settled period?", state, recommended: 0,
       options: [{ label: "Last 4 quarters" }, { label: "Last 3 years" }],
       ...(state === "answered" ? { answer: { choice: 1 } } : {}),
       requestedAtMs: Date.now() - 5_000,
     });
+    const first = question("q-1", "waiting");
+    const second = question("q-2", "waiting");
+    const rows = [first, second].map(q => requestRow("lou", "thread-1", q.requestId + "-message", q));
+    const bridge = attentionTransport(rows).transport as LoupistBridge;
     const { result, epoch } = renderHandoff();
     render(<div id="main-panel-chat">
       <div data-turn-item="ask"><QuestionCards questions={[question("old", "answered")]} bridge={bridge} loupistId="lou" /></div>
       <div data-turn-item="prose">Later prose</div>
-      <div data-turn-item="ask"><QuestionCards questions={[question("q-1", "waiting")]} bridge={bridge} loupistId="lou" /></div>
-      <div data-turn-item="ask"><QuestionCards questions={[question("q-2", "waiting")]} bridge={bridge} loupistId="lou" /></div>
+      <div data-turn-item="ask"><QuestionCards questions={[first]} bridge={bridge} loupistId="lou" /></div>
+      <div data-turn-item="ask"><QuestionCards questions={[second]} bridge={bridge} loupistId="lou" /></div>
     </div>);
-    const waiting = screen.getByRole("region", { name: "Question: Open q-2" });
+    const [waiting, other] = await screen.findAllByRole("region", { name: "Question: Which period?" });
     act(() => {
       result.current.handoff.rememberChatMessage({
-        loupistId: "lou", threadId: "thread-1", selector: ".question-card[data-request-id]", focusInteractive: true, epoch: epoch.current,
+        loupistId: "lou", threadId: "thread-1", selector: `[data-attention-key="${CSS.escape(attentionKey(rows[0]!))}"]`, focusInteractive: true, epoch: epoch.current,
       });
     });
     expect(waiting).toHaveAttribute("data-target-turn", "true");
     expect(document.querySelector('[data-request-id="old"]')).not.toHaveAttribute("data-target-turn");
-    expect(document.querySelector('[data-request-id="q-1"]')).not.toHaveAttribute("data-target-turn");
-    expect(document.activeElement).toBe(waiting.querySelector("button"));
+    expect(other).not.toHaveAttribute("data-target-turn");
+    expect(document.activeElement).toBe(waiting!.querySelector("button"));
   });
 
-  it("lands on a settings-only approval refusal when no approval is still waiting", () => {
-    const bridge = new MockLoupistBridge({ delay_ms: 0 });
+  it("lands on the permission review linked to the original refused tool and message", async () => {
+    const row: AttentionItem = { kind: "approval", scope: { loupist: "lou" }, loupistId: "lou", loupistName: "Lou",
+      chatId: "thread-1", recordId: "refusal-1", messageId: "origin", title: "Read filings", atMs: 2,
+      connectionId: "c1", toolName: "read_filings" };
+    const bridge = attentionTransport([row]).transport as LoupistBridge;
     const { result, epoch } = renderHandoff();
     render(<ExtensionAvailabilityProvider value={{ userSkills: false, customConnections: true }}>
       <div id="main-panel-chat">
         <div data-turn-item="ask"><p className="approval-line" data-state="declined">Skipped earlier</p></div>
-        <ApprovalCards approvals={[]} refusals={[{ connection_id: "c1", connection_name: "Company research", tool_name: "read_filings", reason: "needs_approval" }]} bridge={bridge} loupistId="lou" />
+        <ApprovalCards approvals={[]} refusals={[{ connection_id: "c1", connection_name: "Company research", tool_name: "read_filings", reason: "needs_approval" }]} bridge={bridge} loupistId="lou" messageId="origin" />
       </div>
     </ExtensionAvailabilityProvider>);
-    const refusal = document.querySelector<HTMLElement>('.approval-line[data-state="settings"]')!;
+    const control = await screen.findByRole("button", { name: /review/i });
+    const refusal = control.closest<HTMLElement>(".approval-line")!;
     act(() => {
       result.current.handoff.rememberChatMessage({
         loupistId: "lou", threadId: "thread-1",
-        selector: '.approval-card[data-request-id], .approval-line[data-state="settings"]',
+        selector: `[data-attention-key="${CSS.escape(attentionKey(row))}"]`,
         focusInteractive: true, epoch: epoch.current,
       });
     });

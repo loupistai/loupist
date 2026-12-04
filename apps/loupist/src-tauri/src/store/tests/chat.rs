@@ -292,7 +292,7 @@ fn dropping_pi_caches_on_reconnect_or_import_keeps_every_chat_writable() {
 }
 
 /// Chat reads in `store.rs` address the stored JSON by serde name
-/// (`chats_ending_in_refusals`, the artifact
+/// (`recent_tool_refusals`, the artifact
 /// listing's title) and reconnection clears `$.piSessionCache` in place. A
 /// serde rename must fail here rather than silently empty those queries.
 #[test]
@@ -867,33 +867,11 @@ fn review_storage_unavailable_bound_folder_does_not_break_other_records() {
     let dataset = commit.datasets[0].clone();
     publish(&store, &mut chat, "answer-1", vec![commit]);
 
-    // A second SQLite handle holds an exclusive lock on the unrelated folder.
-    // A zero busy timeout makes its bound handle fail deterministically, with
-    // no process, sleep or timing-dependent failure injection.
-    store
-        .lock_loupist(unavailable_id)
-        .unwrap()
-        .busy_timeout(std::time::Duration::ZERO)
-        .unwrap();
-    let unavailable = rusqlite::Connection::open(
-        store
-            .loupist_data_dir(unavailable_id)
-            .unwrap()
-            .join("loupist.sqlite3"),
-    )
-    .unwrap();
-    unavailable.execute_batch("BEGIN EXCLUSIVE").unwrap();
-    let error = store
-        .lock_loupist(unavailable_id)
-        .unwrap()
-        .query_row("SELECT count(*) FROM chat_sessions", [], |row| {
-            row.get::<_, i64>(0)
-        })
-        .unwrap_err();
-    assert_eq!(
-        error.sqlite_error_code(),
-        Some(rusqlite::ErrorCode::DatabaseBusy)
-    );
+    // WAL readers can read through an exclusive SQLite writer. Move the
+    // workspace aside to exercise a genuinely unavailable folder.
+    let missing = root.path().join("displaced");
+    std::fs::rename(root.path().join(unavailable_id), &missing).unwrap();
+    assert!(store.lock_loupist_read(unavailable_id).is_err());
     assert_eq!(
         store.folders.lock().unwrap().keys().next(),
         Some(unavailable_id)
@@ -935,7 +913,7 @@ fn review_storage_unavailable_bound_folder_does_not_break_other_records() {
             .len(),
         1
     );
-    unavailable.execute_batch("ROLLBACK").unwrap();
+    std::fs::rename(&missing, root.path().join(unavailable_id)).unwrap();
 }
 
 #[test]

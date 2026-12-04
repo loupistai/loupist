@@ -57,7 +57,9 @@ async fn source_save_stages_exact_acknowledged_bytes_that_notes_can_cite() {
     let status = executor.world_job(&policy, lookup).await.unwrap();
     assert_eq!(status["status"], "waiting_for_turn_commit");
     assert_eq!(
-        executor.capture.staged_sources.lock().await[0].bytes,
+        executor.capture.staged_sources.lock().await[0]
+            .bytes
+            .as_ref(),
         b"Exact delivered report"
     );
     assert!(
@@ -152,7 +154,10 @@ async fn source_save_refuses_derived_output_saved_context_and_unseen_pages() {
         .await
         .unwrap()
         .payload;
-    assert_eq!(retained, serde_json::to_vec(&delivered).unwrap());
+    assert_eq!(
+        retained.as_ref(),
+        serde_json::to_vec(&delivered).unwrap().as_slice()
+    );
 }
 
 #[tokio::test]
@@ -655,8 +660,7 @@ async fn principle_save_publishes_only_after_acknowledgment_and_turn_commit() {
     let temporary = tempfile::tempdir().unwrap();
     let state = seeded_state(&temporary);
     let executor = executor_for(&state, bound_capture(Some("user-rule"), "chat-a"));
-    let request =
-        json!({"statement":"Check cash flow before profit","why":"Cash tests conversion"});
+    let request = json!({"statement":"Check cash flow before profit"});
     assert!(executor
         .stage_principle_save(&policy(false, true), request.clone(), "memory-off")
         .await
@@ -684,6 +688,8 @@ async fn principle_save_publishes_only_after_acknowledgment_and_turn_commit() {
     let principle = &context.principles[0];
     assert_eq!(principle.record_id, accepted["recordId"].as_str().unwrap());
     assert_eq!(principle.origin_message_id.as_deref(), Some("user-rule"));
+    assert_eq!(principle.title, None);
+    assert_eq!(principle.kind, None);
 
     // Replacing a principle requires that this turn was given its current revision.
     let replace = json!({"statement":"Check operating cash flow before profit",
@@ -702,6 +708,80 @@ async fn principle_save_publishes_only_after_acknowledgment_and_turn_commit() {
         .stage_principle_save(&policy(true, true), replace, "admitted")
         .await
         .unwrap();
+}
+
+#[tokio::test]
+async fn principle_save_accepts_either_optional_field_and_keeps_preferences_in_bot() {
+    let temporary = tempfile::tempdir().unwrap();
+    let state = seeded_state(&temporary);
+    let executor = executor_for(&state, bound_capture(Some("user-rule"), "chat-a"));
+    let policy = policy(true, true);
+    let refused = executor
+        .stage_principle_save(
+            &policy,
+            json!({"kind": "preference", "statement": "Answer in two lines"}),
+            "preference",
+        )
+        .await
+        .unwrap_err();
+    assert!(crate::broker::error_body(&refused)
+        .to_string()
+        .contains("bot_memory"));
+    executor.capture.commit_delivery("preference").await;
+    assert!(executor.capture.staged_principles.lock().await.is_empty());
+
+    for (delivery, args) in [
+        (
+            "kind-only",
+            json!({"kind": "principle", "statement": "Check cash flow"}),
+        ),
+        (
+            "title-only",
+            json!({"title": "Reporting periods", "statement": "Match periods before comparing figures"}),
+        ),
+        (
+            "both",
+            json!({"kind": "principle", "title": "Net debt", "statement": "Subtract available cash before comparing leverage"}),
+        ),
+    ] {
+        executor
+            .stage_principle_save(&policy, args, delivery)
+            .await
+            .unwrap();
+        executor.capture.commit_delivery(delivery).await;
+    }
+    let staged = executor.capture.staged_principles.lock().await.clone();
+    let mut connection = state.store.lock_loupist("loupist-a").unwrap();
+    let tx = connection.transaction().unwrap();
+    let changes =
+        crate::commands::knowledge::principles::persist_principles(&tx, "loupist-a", &staged, 6)
+            .unwrap();
+    assert_eq!(changes[0].title, "Check cash flow");
+    assert_eq!(changes[1].title, "Reporting periods");
+    let row = serde_json::to_value(&changes[2]).unwrap();
+    assert_eq!(row["title"], "Net debt");
+    assert_eq!(
+        row["statement"],
+        "Subtract available cash before comparing leverage"
+    );
+    let saved =
+        crate::knowledge::principles::principle_read(&tx, "loupist-a", &changes[2].record_id)
+            .unwrap();
+    assert_eq!(saved.title.as_deref(), Some("Net debt"));
+    assert_eq!(
+        saved.kind,
+        Some(crate::knowledge::principles::PrincipleKind::Principle)
+    );
+    tx.commit().unwrap();
+    drop(connection);
+    let page =
+        crate::commands::knowledge::with_loupist_knowledge(&state, "loupist-a", |tx, blobs| {
+            crate::knowledge::KnowledgeWrite::bind(tx, blobs)
+                .read_page("loupist-a", &saved.record_id)
+        })
+        .unwrap();
+    assert_eq!(page.title, "Net debt");
+    assert_eq!(page.body.summary(), saved.statement);
 }
 
 #[tokio::test]

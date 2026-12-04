@@ -319,6 +319,15 @@ describe("segments, in the order they happened", () => {
     expect(ledger(answered)?.ledger.text).toBe("2 steps · 1s");
   });
 
+  it("places both request kinds when their registries reuse the same request ID", () => {
+    const request = { requestId: "same", itemId: "read", state: "waiting" as const, requestedAtMs: now };
+    const turn = message({ phase: "tool", progress: { startedAtMs: start, items: [reading], finishedAtMs: null,
+      questions: [{ ...request, question: "Which period?", options: [{ label: "Annual" }] }],
+      approvals: [{ ...request, connectionId: "web", connectionName: "Web", toolName: "web_fetch" }],
+    } });
+    expect(keys(view(turn, { customConnections: true }))).toEqual(["ledger:activity", "question:question:same", "approval:approval:same"]);
+  });
+
   it("places an approval after the step that waits for it", () => {
     const approval = { requestId: "ok", itemId: "read", connectionId: "web", connectionName: "Web", toolName: "web_fetch", state: "waiting" as const, requestedAtMs: now };
     const turn = message({ phase: "tool", progress: { startedAtMs: start, items: [search, reading], approvals: [approval], finishedAtMs: null } });

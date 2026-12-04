@@ -35,6 +35,7 @@
 //! Knowledge 7→8 binds existing prices to each page's legacy listing.
 //! Knowledge 9→10 adds where a user-provided Source capture came from.
 //! Knowledge 11→12 adds immutable World episodes.
+//! Knowledge 14→15 adds World history and copies the head snapshots into first checkpoints.
 #[cfg(test)]
 use std::cell::Cell;
 use std::collections::{BTreeMap, BTreeSet};
@@ -53,6 +54,8 @@ mod backup_cohort;
 #[cfg(test)]
 pub(super) use backup_cohort::record_completed_for_test;
 pub(crate) mod knowledge_13_to_14;
+mod knowledge_14_to_15;
+pub(crate) mod knowledge_15_to_16;
 
 /// The oldest store schema the ladder upgrades (the format 0.0.1 installs use).
 pub(crate) const STORE_BASELINE_VERSION: i64 = 4;
@@ -73,6 +76,7 @@ const STORE_STEPS: &[Step] = &[
     store_11_to_12,
     store_12_to_13,
     store_13_to_14,
+    store_14_to_15,
 ];
 /// Knowledge steps; index 0 upgrades `KNOWLEDGE_BASELINE_VERSION` by one.
 const KNOWLEDGE_STEPS: &[Step] = &[
@@ -84,6 +88,9 @@ const KNOWLEDGE_STEPS: &[Step] = &[
     knowledge_11_to_12,
     knowledge_12_to_13,
     knowledge_13_to_14::upgrade,
+    knowledge_14_to_15::upgrade,
+    knowledge_15_to_16::upgrade,
+    knowledge_16_to_17,
 ];
 
 const _: () = assert!(STORE_BASELINE_VERSION + STORE_STEPS.len() as i64 == STORE_SCHEMA_VERSION);
@@ -103,6 +110,13 @@ impl Ladder {
     fn current(&self) -> i64 {
         self.baseline + self.steps.len() as i64
     }
+    fn through(self, version: i64) -> Self {
+        Self {
+            steps: &self.steps[..(version - self.baseline) as usize],
+            ..self
+        }
+    }
+
     fn standing(&self, found: i64) -> Standing {
         if found > self.current() {
             Standing::Newer
@@ -158,7 +172,7 @@ pub(crate) fn standing(connection: &Connection) -> StoreResult<Standing> {
 
 /// Brings a database opened by `SqliteStore` to the current versions. A file
 /// gets a private backup next to it before the first step.
-pub(super) fn upgrade(
+pub(crate) fn upgrade(
     connection: &mut Connection,
     database_path: Option<&Path>,
 ) -> StoreResult<Option<PathBuf>> {
@@ -808,6 +822,12 @@ const KNOWLEDGE_7_ENUMERATIONS: &[(&str, &[&str])] = &[
     ("knowledge_watch_routes", &["route", "status"]),
     ("knowledge_watch_events", &["kind", "delivered_in"]),
 ];
+
+fn knowledge_16_to_17(tx: &Transaction<'_>) -> StoreResult<()> {
+    // Existing date/value rows did not record whether a quote was a close.
+    tx.execute_batch(crate::knowledge::assets::CLOSE_DDL)?;
+    Ok(())
+}
 
 fn knowledge_6_to_7(transaction: &Transaction<'_>) -> StoreResult<()> {
     for (table, columns) in KNOWLEDGE_7_ENUMERATIONS {
@@ -1625,9 +1645,16 @@ fn rename_created_table(sql: &str, from: &str, to: &str) -> Option<String> {
 }
 
 /// The frozen baseline schema (store 4, Knowledge 6) that ladder tests start from.
-#[cfg(test)]
 pub(crate) const BASELINE_FIXTURE: &str =
     include_str!("tests/fixtures/baseline-store4-knowledge6.sql");
+
+/// Gives the synthetic World benchmark a real Knowledge 14 database.
+#[allow(dead_code, reason = "used by the standalone World benchmark")]
+pub(crate) fn prepare_knowledge_14_fixture(connection: &mut Connection) -> StoreResult<()> {
+    connection.execute_batch(BASELINE_FIXTURE)?;
+    upgrade_with(connection, None, &[STORE, KNOWLEDGE.through(14)])?;
+    Ok(())
+}
 
 /// Builds historical fixture versions through their frozen steps, without a file backup.
 #[cfg(test)]
@@ -1651,20 +1678,43 @@ pub(crate) fn upgrade_as_build_for_test(
     store_version: i64,
     knowledge_version: i64,
 ) -> StoreResult<Option<PathBuf>> {
-    let store = Ladder {
-        steps: &STORE_STEPS[..(store_version - STORE_BASELINE_VERSION) as usize],
-        ..STORE
-    };
-    let knowledge = Ladder {
-        steps: &KNOWLEDGE_STEPS[..(knowledge_version - KNOWLEDGE_BASELINE_VERSION) as usize],
-        ..KNOWLEDGE
-    };
-    upgrade_with(connection, None, &[store, knowledge])
+    upgrade_with(
+        connection,
+        None,
+        &[
+            STORE.through(store_version),
+            KNOWLEDGE.through(knowledge_version),
+        ],
+    )
+}
+
+#[cfg(test)]
+pub(crate) fn drop_read_membership_for_test(connection: &Connection) {
+    if connection.query_row("SELECT EXISTS(SELECT 1 FROM pragma_table_info('knowledge_asset_price_points') WHERE name='close_value')", [], |r| r.get::<_, bool>(0)).unwrap() {
+        connection.execute_batch("ALTER TABLE knowledge_asset_price_points DROP COLUMN close_value;").unwrap();
+    }
+    connection
+        .execute_batch("UPDATE knowledge_schema SET version=16 WHERE id=1 AND version=17;")
+        .unwrap();
+    connection
+        .execute_batch(
+            "DROP TRIGGER knowledge_world_read_position;
+        DROP TRIGGER knowledge_head_publish; DROP TABLE knowledge_read_positions;
+        DROP TABLE knowledge_revision_intervals; DROP TABLE knowledge_read_generations;
+        DROP INDEX knowledge_revision_by_record;
+        UPDATE knowledge_schema SET version=15 WHERE id=1 AND version=16;",
+        )
+        .unwrap();
 }
 
 #[cfg(test)]
 pub(crate) fn drop_world_tables_for_test(connection: &Connection) {
-    for table in crate::knowledge::world_tables::TABLES.into_iter().rev() {
+    drop_read_membership_for_test(connection);
+    for table in crate::knowledge::world_store::ddl::TABLES
+        .iter()
+        .copied()
+        .chain(crate::knowledge::world_tables::TABLES)
+    {
         connection
             .execute_batch(&format!("DROP TABLE {table}"))
             .unwrap();
@@ -1679,6 +1729,16 @@ pub(crate) fn restore_baseline_for_test(connection: &mut Connection) {
         .execute_batch("PRAGMA foreign_keys = OFF")
         .unwrap();
     let transaction = connection.transaction().unwrap();
+    // A baseline image predates both the reader fence and the private
+    // lifecycle settings attached to current folder registrations.
+    transaction
+        .execute_batch(
+            "DROP INDEX IF EXISTS pending_save_by_chat;
+         DROP TRIGGER IF EXISTS asset_follow_owner_removed;
+         DELETE FROM app_settings WHERE id GLOB 'pending-*/v1/*'
+                                    OR id GLOB 'follow-generation/v1/*';",
+        )
+        .unwrap();
     for table in [
         "user_watchlist",
         "user_wallet_addresses",
@@ -1782,7 +1842,12 @@ pub(crate) fn restore_baseline_for_test(connection: &mut Connection) {
              ALTER TABLE knowledge_growth_events DROP COLUMN publication_json;",
         )
         .unwrap();
-    for (table, _) in STORE_5_ENUMERATIONS.iter().chain(KNOWLEDGE_7_ENUMERATIONS) {
+    for table in STORE_5_ENUMERATIONS
+        .iter()
+        .chain(KNOWLEDGE_7_ENUMERATIONS)
+        .map(|(table, _)| *table)
+        .chain(["knowledge_record_revisions"])
+    {
         let start = BASELINE_FIXTURE
             .find(&format!("CREATE TABLE {table} ("))
             .unwrap();
@@ -1806,6 +1871,12 @@ pub(crate) fn restore_baseline_for_test(connection: &mut Connection) {
     connection
         .execute_batch("PRAGMA foreign_keys = ON")
         .unwrap();
+}
+
+/// Fence the first reader that can open a folder containing recoverable save bytes.
+fn store_14_to_15(tx: &Transaction<'_>) -> StoreResult<()> {
+    tx.execute_batch(super::pending_save::INDEX_DDL)?;
+    Ok(())
 }
 
 /// One briefing task per edition. Morning rows written before editions stay morning.

@@ -110,8 +110,45 @@ pub(crate) async fn run<E>(
             }
         }
     };
-    let shutdown = process.shutdown(Duration::from_secs(1)).await;
+    let shutdown = if result.is_ok() {
+        // A completed support command starts no agent turn. Its prompt does
+        // not have an agent_settled event to wait for.
+        process.shutdown_settled().await
+    } else {
+        process.shutdown(Duration::from_secs(1)).await
+    };
     SupportOutcome { result, shutdown }
+}
+
+pub(crate) async fn run_inference(
+    process: &PiProcess,
+    command: &str,
+    result_file: &Path,
+    budget: Duration,
+    cancel: impl Future<Output = ()>,
+) -> Result<(), SupportFailure<()>> {
+    tokio::pin!(cancel);
+    if cancel.as_mut().now_or_never().is_some() {
+        return Err(SupportFailure::CancelledBeforeDispatch);
+    }
+    let mut receiver = process.subscribe();
+    let id = process
+        .prompt(command)
+        .await
+        .map_err(SupportFailure::Dispatch)?;
+    timeout(
+        budget,
+        wait_for_result(
+            &mut receiver,
+            id,
+            cancel,
+            &mut |_| Ok(()),
+            &mut || result_ready(result_file, Some("inference")),
+            true,
+        ),
+    )
+    .await
+    .unwrap_or(Err(SupportFailure::Timeout))
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -153,7 +190,7 @@ async fn wait_with_answers<E, F: Future<Output = Result<(), PiError>>>(
     // also drops the unused key and any answers on timeout or cancellation.
     tokio::select! {
         biased;
-        result = wait_for_result(receiver, request_id, cancel, &mut event, &mut ready) => result,
+        result = wait_for_result(receiver, request_id, cancel, &mut event, &mut ready, false) => result,
         result = forward => result,
     }
 }
@@ -164,11 +201,12 @@ async fn wait_for_result<E>(
     cancel: impl Future<Output = ()>,
     on_event: &mut impl FnMut(&Value) -> Result<(), E>,
     ready: &mut impl FnMut() -> Result<bool, E>,
+    require_handled: bool,
 ) -> Result<(), SupportFailure<E>> {
     tokio::pin!(cancel);
     let mut acknowledged = false;
     let mut exited = false;
-    let mut poll = interval(Duration::from_millis(100));
+    let mut poll = interval(Duration::from_millis(15));
     poll.set_missed_tick_behavior(MissedTickBehavior::Skip);
     loop {
         tokio::select! {
@@ -184,6 +222,11 @@ async fn wait_for_result<E>(
                     if payload.get("type").and_then(Value::as_str) == Some("response")
                         && payload.get("id").and_then(Value::as_u64) == Some(request_id) {
                         if payload.get("success").and_then(Value::as_bool) != Some(true) {
+                            return Err(SupportFailure::Rejected);
+                        }
+                        // Pinned Pi acknowledges a handled slash command after
+                        // its handler returns. Reuse requires that boundary.
+                        if require_handled && payload.pointer("/data/disposition").and_then(Value::as_str) != Some("handled") {
                             return Err(SupportFailure::Rejected);
                         }
                         // Slash-command acknowledgement can precede the async
@@ -362,7 +405,7 @@ mod tests {
     }
 
     #[tokio::test(start_paused = true)]
-    async fn pending_support_results_are_polled_at_most_every_hundred_milliseconds() {
+    async fn pending_support_results_are_polled_at_most_every_fifteen_milliseconds() {
         let (tx, mut rx) = broadcast::channel(4);
         tx.send(ack(7, true)).unwrap();
         let checks = AtomicUsize::new(0);
@@ -378,6 +421,7 @@ mod tests {
             std::future::pending(),
             &mut on_event,
             &mut check,
+            false,
         );
         tokio::pin!(result);
         assert!(futures_util::poll!(&mut result).is_pending());
@@ -395,14 +439,14 @@ mod tests {
             assert!(futures_util::poll!(&mut result).is_pending());
         }
         assert_eq!(checks.load(Ordering::SeqCst), initial);
-        tokio::time::advance(Duration::from_millis(90)).await;
+        tokio::time::advance(Duration::from_millis(14)).await;
         assert!(futures_util::poll!(&mut result).is_pending());
         assert_eq!(checks.load(Ordering::SeqCst), initial);
         ready.store(true, Ordering::SeqCst);
         tx.send(PiEvent::Exited).unwrap();
         assert!(futures_util::poll!(&mut result).is_pending());
         assert_eq!(checks.load(Ordering::SeqCst), initial);
-        tokio::time::advance(Duration::from_millis(10)).await;
+        tokio::time::advance(Duration::from_millis(1)).await;
         result.await.unwrap();
         assert_eq!(checks.load(Ordering::SeqCst), initial + 1);
     }
@@ -435,6 +479,7 @@ mod tests {
                     Ok::<_, ()>(())
                 },
                 &mut || Ok(ready.load(Ordering::SeqCst)),
+                false,
             ),
         )
         .await
@@ -466,6 +511,7 @@ mod tests {
                 std::future::pending(),
                 &mut |_| Ok::<_, ()>(()),
                 &mut || Ok(false),
+                false,
             )
             .await
             .unwrap_err();
@@ -478,9 +524,14 @@ mod tests {
         }
         let (_tx, mut rx) = broadcast::channel(4);
         assert!(matches!(
-            wait_for_result(&mut rx, 7, async {}, &mut |_| Ok::<_, ()>(()), &mut || Ok(
+            wait_for_result(
+                &mut rx,
+                7,
+                async {},
+                &mut |_| Ok::<_, ()>(()),
+                &mut || Ok(false),
                 false
-            ))
+            )
             .await,
             Err(SupportFailure::Cancelled)
         ));
@@ -491,7 +542,8 @@ mod tests {
                 7,
                 std::future::pending(),
                 &mut |_| Ok::<_, ()>(()),
-                &mut || Ok(false)
+                &mut || Ok(false),
+                false
             )
         )
         .await

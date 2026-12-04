@@ -88,7 +88,7 @@ const browserBounds = (element: HTMLElement | null): BrowserBounds => {
   };
 };
 
-// Native child webviews paint above DOM layers, so any open modal, sheet, menu or popover hides them until it closes.
+// Native child webviews paint above the DOM. Test each floating layer against the article viewport.
 const FLOATING_OVERLAY_SELECTOR = [
   '[data-slot="dialog-content"]',
   '[data-slot="alert-dialog-content"]',
@@ -110,11 +110,15 @@ const FLOATING_OVERLAY_SELECTOR = [
   ".briefings-toast",
 ].join(", ");
 
-function hasFloatingOverlay() {
+function hasFloatingOverlay(viewport: HTMLElement | null) {
   if (typeof document === "undefined") return false;
+  const bounds = viewport?.getBoundingClientRect();
   for (const node of document.querySelectorAll<HTMLElement>(FLOATING_OVERLAY_SELECTOR)) {
     if (node.dataset.state === "closed" || node.hidden || node.hasAttribute("hidden")) continue;
-    return true;
+    // Modal backdrops cover the child even when the dialog itself is elsewhere.
+    if (!bounds || node.matches('[aria-modal="true"], [data-slot="dialog-content"], [data-slot="sheet-content"], [data-slot="alert-dialog-content"], [data-mobile="true"]')) return true;
+    const rect = node.getBoundingClientRect();
+    if (rect.left < bounds.right && rect.right > bounds.left && rect.top < bounds.bottom && rect.bottom > bounds.top) return true;
   }
   return false;
 }
@@ -287,7 +291,7 @@ export function useNativeBrowserTabs({
         managedBrowserIdsRef.current = currentIds;
 
         const surface = surfaceRef.current;
-        const occluded = surface.menuOpen || hasFloatingOverlay();
+        const occluded = surface.menuOpen || hasFloatingOverlay(viewportRef.current);
         const requests = [
           ...currentTabs.map((tab) => ({
             tab_id: tab.native_id!,
@@ -360,23 +364,17 @@ export function useNativeBrowserTabs({
   ]);
 
   const hasBrowserTabs = session.tabs.some((tab) => tab.kind === "browser");
-  const floatingOverlayRef = useRef(hasFloatingOverlay());
 
   useEffect(() => {
     if (!open || !hasBrowserTabs || typeof document === "undefined" || !document.body) return;
-    const syncOverlay = () => {
-      const next = hasFloatingOverlay();
-      if (next === floatingOverlayRef.current) return;
-      floatingOverlayRef.current = next;
-      scheduleBounds();
-    };
+    const syncOverlay = scheduleBounds;
     syncOverlay();
     const observer = new MutationObserver(syncOverlay);
     observer.observe(document.body, {
       childList: true,
       subtree: true,
       attributes: true,
-      attributeFilter: ["data-state", "data-placement", "hidden"],
+      attributeFilter: ["data-state", "data-placement", "hidden", "style"],
     });
     return () => observer.disconnect();
   }, [hasBrowserTabs, open, scheduleBounds]);

@@ -374,32 +374,79 @@ fn a_tickerless_cik_does_not_bridge_share_classes() {
 
 #[test]
 fn repair_moves_connections_journal_entities_and_world_links() {
+    use crate::knowledge::lens_page::{LensOp, PageDelta, PageKind, PageTarget};
+    use crate::knowledge::{CreateRecord, RecordKind, SealWorld};
+
     let old = DONGFENG_AGAIN;
     let survivor = DONGFENG;
     let other = SUBARU;
     let directory = tempfile::tempdir().unwrap();
     let store =
         crate::knowledge::KnowledgeStore::open(directory.path().join("knowledge.sqlite")).unwrap();
+    let owner = "loupist-a";
+    let world = store
+        .create_record(CreateRecord {
+            loupist_id: owner.into(),
+            kind: RecordKind::World,
+            title: "World".into(),
+            at_ms: 1,
+        })
+        .unwrap();
+    let nodes = [
+        (old, "Earlier name"),
+        (survivor, "Current name"),
+        (other, "Peer"),
+    ]
+    .into_iter()
+    .map(|(id, name)| GraphNode {
+        id: id.into(),
+        name: name.into(),
+        aliases: vec![],
+        description: String::new(),
+        kind: "Organization".into(),
+        source_role: "subject".into(),
+        properties: BTreeMap::new(),
+    })
+    .collect();
+    store
+        .seal_world(SealWorld {
+            loupist_id: owner.into(),
+            record_id: world.record_id,
+            expected_revision_id: None,
+            at_ms: 2,
+            nodes,
+            claims: vec![],
+            annotations: vec![],
+            dependencies: vec![],
+        })
+        .unwrap();
+    let original = store
+        .transact(|write| {
+            let filed = write.file(
+                owner,
+                &crate::knowledge::test_support::user_origin(),
+                vec![PageDelta {
+                    target: PageTarget::Create {
+                        kind: PageKind::Idea,
+                        title: "Page".into(),
+                        anchors: vec![],
+                    },
+                    ops: vec![LensOp::Summary {
+                        text: format!("See [it](world:{old})"),
+                    }],
+                }],
+                3,
+            )?;
+            write.read_page(owner, &filed[0].record_id)
+        })
+        .unwrap();
+    assert!(original
+        .anchors
+        .iter()
+        .any(|anchor| anchor.node_id.as_deref() == Some(old)));
     let merged = BTreeMap::from([(old.to_string(), survivor.to_string())]);
     store
         .transact(|write| {
-            write.tx.execute(
-                "INSERT INTO knowledge_records (record_id, kind, owner_loupist_id, title, created_at_ms)
-                 VALUES ('rec_page', 'lens', 'loupist-a', 'Page', 1)",
-                [],
-            )?;
-            write.tx.execute(
-                "INSERT INTO knowledge_record_revisions
-                    (revision_id, record_id, revision_digest, payload_json, dependency_json, created_at_ms)
-                 VALUES ('rev_page', 'rec_page', 'stale', ?1, '[]', 1)",
-                [format!(r#"{{"summary":"See [it](world:{old})"}}"#)],
-            )?;
-            write.tx.execute(
-                "INSERT INTO knowledge_search_documents
-                    (record_id, revision_id, kind, span_id, object_id, coverage, title, body, aliases, search_text)
-                 VALUES ('rec_page', 'rev_page', 'lens', '', '', 'complete', 'Page', ?1, '', ?1)",
-                [format!("See world:{old}")],
-            )?;
             for (id, seed, far, path) in [
                 (
                     "con_a",
@@ -433,32 +480,38 @@ fn repair_moves_connections_journal_entities_and_world_links() {
                  VALUES ('jnl_1', 'rsh_1', 'loupist-a', ?1, 'digest', 1)",
                 [format!(r#"{{"entities":["{old}","{survivor}"]}}"#)],
             )?;
-            retarget_references(write.tx, "loupist-a", &merged)?;
+            retarget_world(write.tx, owner, &merged, 4)?;
+            let retained = write.read_page_revision(owner, &original.record_id, &original.revision_id)?;
+            assert_eq!(retained.body, original.body);
+            assert_eq!(retained.anchors, original.anchors);
+            let current = write.read_page(owner, &original.record_id)?;
+            assert!(current.anchors.iter().any(|anchor| anchor.node_id.as_deref() == Some(survivor)));
+            assert!(!current.anchors.iter().any(|anchor| anchor.node_id.as_deref() == Some(old)));
             let payload: String = write.tx.query_row(
-                "SELECT payload_json FROM knowledge_record_revisions WHERE record_id = 'rec_page'",
-                [],
+                "SELECT payload_json FROM knowledge_record_revisions JOIN knowledge_record_heads USING(record_id,revision_id) WHERE record_id = ?1",
+                [&original.record_id],
                 |row| row.get(0),
             )?;
             assert!(payload.contains(&format!("world:{survivor}")));
             assert!(!payload.contains(&format!("world:{old}")));
             let digest: String = write.tx.query_row(
-                "SELECT revision_digest FROM knowledge_record_revisions WHERE record_id = 'rec_page'",
-                [],
+                "SELECT revision_digest FROM knowledge_record_revisions JOIN knowledge_record_heads USING(record_id,revision_id) WHERE record_id = ?1",
+                [&original.record_id],
                 |row| row.get(0),
             )?;
-            assert_ne!(digest, "stale");
+            assert_ne!(digest, original.revision_digest);
             let head: String = write.tx.query_row(
-                "SELECT revision_id FROM knowledge_record_heads WHERE record_id = 'rec_page'",
-                [],
+                "SELECT revision_id FROM knowledge_record_heads WHERE record_id = ?1",
+                [&original.record_id],
                 |row| row.get(0),
             )?;
-            assert_ne!(head, "rev_page");
+            assert_ne!(head, original.revision_id);
             let search: Vec<(String, String)> = {
                 let mut statement = write.tx.prepare(
-                    "SELECT revision_id, body FROM knowledge_search_documents WHERE record_id = 'rec_page'",
+                    "SELECT revision_id, body FROM knowledge_search_documents JOIN knowledge_record_heads USING(record_id,revision_id) WHERE record_id = ?1",
                 )?;
                 let rows = statement
-                    .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?
+                    .query_map([&original.record_id], |row| Ok((row.get(0)?, row.get(1)?)))?
                     .collect::<Result<Vec<_>, _>>()?;
                 rows
             };

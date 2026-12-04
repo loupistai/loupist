@@ -3,19 +3,30 @@
 use rusqlite::{params, Connection, TransactionBehavior};
 
 use crate::{
+    chat::{
+        bot_inbox,
+        control::{ChatControlOutcome, STEERING_ENDED},
+    },
     commands::{new_id, now_ms},
     domain::{ChatMessage, ChatMessageStatus, ChatRole, ChatSession, STOPPED_REPLY_CONTENT},
 };
 
 use super::{from_json, to_json, StoreError, StoreResult};
 
+/// The app catalog retains queued inputs even when their folders are offline.
+pub(super) fn recover_bot_inbox(connection: &mut Connection) -> StoreResult<()> {
+    crate::chat::bot_inbox::recover(connection)
+}
+
 /// Called under the folder's instance lock, before the connection is published.
 /// A request and any accepted steers are durable before the reply. An answer
 /// awaiting Memory is already a Complete message with its interrupted receipt.
 pub(super) fn stop_interrupted_turns(
     connection: &mut Connection,
+    catalog: &mut Connection,
     loupist_id: &str,
 ) -> StoreResult<()> {
+    let bound = bot_inbox::interrupted_ids(catalog, loupist_id)?;
     let interrupted = {
         let mut statement = connection.prepare(
             "SELECT id, data_json FROM chat_sessions WHERE loupist_id = ?1
@@ -47,7 +58,17 @@ pub(super) fn stop_interrupted_turns(
             };
             let finished_at_ms = now_ms().max(chat.updated_at_ms.saturating_add(1));
             let reply = ChatMessage::terminal_reply(
-                new_id("message"),
+                bound
+                    .get(&request.id)
+                    .cloned()
+                    .or_else(|| {
+                        chat.messages
+                            .last()?
+                            .steering
+                            .as_ref()
+                            .map(|steer| steer.answer_id.clone())
+                    })
+                    .unwrap_or_else(|| new_id("message")),
                 ChatMessageStatus::Aborted,
                 STOPPED_REPLY_CONTENT.into(),
                 finished_at_ms,
@@ -55,6 +76,11 @@ pub(super) fn stop_interrupted_turns(
             )
             .map_err(|error| StoreError::Invalid(error.to_string()))?;
             chat.messages.push(reply);
+            for record in chat.control_receipts.values_mut() {
+                if matches!(record.outcome, ChatControlOutcome::Pending) {
+                    record.outcome = ChatControlOutcome::Rejected(STEERING_ENDED.into());
+                }
+            }
             // An untitled session takes the title its reply would have given it.
             chat.title_unfinished_reply();
             chat.updated_at_ms = finished_at_ms;
@@ -66,7 +92,7 @@ pub(super) fn stop_interrupted_turns(
         interrupted
     };
     if interrupted.is_empty() {
-        return Ok(());
+        return bot_inbox::reconcile_interrupted(catalog, connection, loupist_id, &bound);
     }
     let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
     for (chat, expected) in interrupted {
@@ -88,7 +114,7 @@ pub(super) fn stop_interrupted_turns(
         }
     }
     transaction.commit()?;
-    Ok(())
+    bot_inbox::reconcile_interrupted(catalog, connection, loupist_id, &bound)
 }
 
 #[cfg(test)]
@@ -183,6 +209,35 @@ mod crash_recovery_tests {
     }
 
     #[test]
+    fn crash_recovery_never_splits_the_stopped_placeholder_at_a_delivered_steer() {
+        let fixture = Fixture::new();
+        let mut chat = interrupted_request("steered");
+        let steer = ChatMessage::delivered_steer(
+            "steer".into(),
+            "Focus on cash flow.".into(),
+            2,
+            crate::domain::ChatSteer {
+                client_id: "client".into(),
+                run_id: "run".into(),
+                answer_id: "answer".into(),
+                answer_byte_offset: 4,
+                delivery_state: crate::domain::ChatSteerDeliveryState::Delivered,
+            },
+        )
+        .unwrap();
+        chat.messages.push(steer);
+        fixture.state.store.create_chat(&chat).unwrap();
+
+        let recovered = fixture.restart().read(&chat.id);
+        assert_stopped(&chat, &recovered);
+        assert_eq!(recovered.messages.last().unwrap().id, "answer");
+        let dto = crate::commands::types::chat_dto(&recovered).unwrap();
+        assert!(dto.timeline.is_none());
+        assert_eq!(dto.messages[1].id, "steer");
+        assert_eq!(dto.messages[2].content, STOPPED_REPLY_CONTENT);
+    }
+
+    #[test]
     fn an_untitled_session_is_titled_from_its_interrupted_request() {
         let fixture = Fixture::new();
         let mut untitled = interrupted_request("untitled");
@@ -258,13 +313,17 @@ mod crash_recovery_tests {
         let chat = interrupted_request("question");
         fixture.state.store.create_chat(&chat).unwrap();
         let question = questions::register("recovery-question", LOUPIST, Some(&chat.id), None, 2);
-        assert!(questions::waiting_chats(LOUPIST).contains_key(&chat.id));
+        assert!(crate::chat::waiting::records(LOUPIST)
+            .iter()
+            .any(|r| r.source.chat.as_ref() == Some(&chat.id) && r.settled_at.is_none()));
         // A process exit loses the in-memory response channel; only the
         // admitted transcript is present when the new host opens the folder.
         drop(question);
         let fixture = fixture.restart();
         assert_stopped(&chat, &fixture.read(&chat.id));
-        assert!(questions::waiting_chats(LOUPIST).is_empty());
+        assert!(crate::chat::waiting::records(LOUPIST)
+            .iter()
+            .all(|r| r.source.chat.as_ref() != Some(&chat.id) || r.settled_at.is_some()));
     }
 
     #[test]

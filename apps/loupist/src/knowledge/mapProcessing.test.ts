@@ -119,3 +119,13 @@ it("names a Source waiting on an allowance or a plan limit", () => {
   expect(sourceHoldLine("plan_limit")).toBe("Your AI plan's limit was reached. Reading resumes tomorrow.");
   expect(sourceHoldLine("out_of_credit")).toBe("This account is out of credit.");
 });
+
+it("keeps polling a held queue without counting it as active World building", () => {
+  const held = catalog(["queued"]);
+  const job = held.sources[0]!.objects[0]!.processing!;
+  Object.assign(job, { hold: { cause: "plan_limit", provider: "test" } });
+  expect(sourceDisplayStatus(job.status, ready, job)).toBe("plan_limit");
+  expect(worldProcessing(held, ready)).toMatchObject({ activity: { kind: "waiting", reason: "plan_limit" }, pending: true });
+  held.sources.push(...catalog(["running"]).sources);
+  expect(worldProcessing(held, ready).activity).toEqual({ kind: "building", sourceCount: 1 });
+});

@@ -129,6 +129,13 @@ pub(crate) enum Relation {
     Unknown,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum IdentityRule {
+    ShareClass,
+    MarketSplit,
+}
+
 /// The codes one World name carries, from its spelling and, for a stored
 /// node, its properties.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -498,10 +505,24 @@ impl Codes {
         self.stated.sort();
     }
 
+    /// A user-provided spelling contributes a name match without changing the entity’s independently known exchange codes.
+    pub(crate) fn add_names<'a>(&mut self, names: impl IntoIterator<Item = &'a str>) {
+        for name in names {
+            let key = name_key(name);
+            if !key.is_empty() && !self.spellings.contains(&key) {
+                self.spellings.push(key);
+            }
+        }
+    }
+
     /// Tickers that differ inside one market: both unstated, or the same
     /// family. Share classes and two listings on one exchange. A bare code
     /// beside its suffixed form, and listings on two markets, do not.
     pub(crate) fn market_split(&self, other: &Codes) -> bool {
+        self.identity_rule(other).is_some()
+    }
+
+    pub(crate) fn identity_rule(&self, other: &Codes) -> Option<IdentityRule> {
         let left: Vec<&Code> = self
             .beside(other)
             .into_iter()
@@ -513,24 +534,40 @@ impl Codes {
             .filter(|code| code.scheme == Scheme::Ticker)
             .collect();
         if left.is_empty() || right.is_empty() {
-            return false;
+            return None;
         }
         if left
             .iter()
             .any(|left| right.iter().any(|right| left.agrees(right)))
         {
-            return false;
+            return None;
         }
         let same_venue = |left: &Code, right: &Code| match (&left.market, &right.market) {
             (Some(left), Some(right)) => left == right,
             (None, None) => true,
             _ => false,
         };
-        left.iter().any(|left| {
-            right
-                .iter()
-                .any(|right| !left.pairs_with(right) && same_venue(left, right))
-        })
+        let class = |ticker: &str| {
+            ticker
+                .rsplit_once(['.', '-'])
+                .filter(|(_, suffix)| {
+                    suffix.len() == 1 && suffix.bytes().all(|b| b.is_ascii_alphabetic())
+                })
+                .map(|(issuer, _)| issuer.to_owned())
+        };
+        let mut reason = None;
+        for left in &left {
+            for right in &right {
+                if left.pairs_with(right) || !same_venue(left, right) {
+                    continue;
+                }
+                if class(&left.value).is_some_and(|issuer| Some(issuer) == class(&right.value)) {
+                    return Some(IdentityRule::ShareClass);
+                }
+                reason = Some(IdentityRule::MarketSplit);
+            }
+        }
+        reason
     }
 
     /// The codes of a stored node: its name's, and those its properties state

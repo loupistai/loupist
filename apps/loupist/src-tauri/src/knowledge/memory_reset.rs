@@ -1,5 +1,9 @@
 //! Reset only provenance owned by this Loupist. Unknown authorship is preserved.
-use super::{memory_controls, shared_pack, BlobStore, KnowledgeError, KnowledgeResult};
+use super::{
+    catalog, memory_controls, shared_pack,
+    world_store::{self, Tier},
+    BlobStore, KnowledgeError, KnowledgeResult,
+};
 use rusqlite::{params, OptionalExtension, Transaction};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
@@ -17,6 +21,77 @@ pub struct ResetCounts {
     pub names: usize,
     pub relationships: usize,
     pub sources: usize,
+}
+
+/// Frozen reset events survive clock rollback. Erasing an owner removes its
+/// incarnation even when its World and its reset history were both empty.
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub(crate) struct ResetWitness {
+    pub(crate) incarnation: String,
+    world: Option<String>,
+    resets: i64,
+    started_at_ms: i64,
+}
+
+impl ResetWitness {
+    pub(crate) fn capture(
+        tx: &Transaction<'_>,
+        owner: &str,
+        started_at_ms: i64,
+    ) -> rusqlite::Result<Self> {
+        let key = crate::store::pending_save::incarnation_key(owner);
+        tx.execute(
+            "INSERT OR IGNORE INTO main.app_settings(id,data_json) VALUES (?1,json_quote(?2))",
+            params![key, uuid::Uuid::new_v4().simple().to_string()],
+        )?;
+        Self::load(tx, owner, started_at_ms)
+    }
+
+    fn load(tx: &rusqlite::Connection, owner: &str, started_at_ms: i64) -> rusqlite::Result<Self> {
+        let incarnation = tx.query_row(
+            "SELECT json_extract(data_json,'$') FROM main.app_settings WHERE id=?1",
+            [crate::store::pending_save::incarnation_key(owner)],
+            |r| r.get(0),
+        )?;
+        let world = tx.query_row("SELECT record_id FROM main.knowledge_records WHERE kind='world' AND owner_loupist_id=?1",
+            [owner], |r| r.get(0)).optional()?;
+        let resets = tx.query_row("SELECT count(*) FROM main.knowledge_growth_events WHERE loupist_id=?1
+            AND actor='user' AND kind='lens_archived' AND record_id IS NULL AND json_extract(origin,'$.kind')='memory_reset'",
+            [owner], |r| r.get(0))?;
+        Ok(Self {
+            incarnation,
+            world,
+            resets,
+            started_at_ms,
+        })
+    }
+
+    pub(crate) fn invalid_reason(
+        &self,
+        tx: &rusqlite::Connection,
+        owner: &str,
+    ) -> rusqlite::Result<Option<&'static str>> {
+        let Some(current) = Self::load(tx, owner, self.started_at_ms).optional()? else {
+            return Ok(Some("revoked"));
+        };
+        if current.incarnation != self.incarnation {
+            return Ok(Some("revoked"));
+        }
+        if current.resets != self.resets || reset_since(tx, owner, self.started_at_ms)? {
+            return Ok(Some("reset"));
+        }
+        // A World record is immutable until guarded owner erasure, which also
+        // revokes the incarnation. An absent original World can therefore
+        // gain its first identity during this same incarnation.
+        if self.world.is_some() && self.world != current.world {
+            return Ok(Some("revoked"));
+        }
+        Ok(None)
+    }
+    pub(crate) fn current(&self, tx: &rusqlite::Connection, owner: &str) -> rusqlite::Result<bool> {
+        Ok(self.invalid_reason(tx, owner)?.is_none())
+    }
 }
 
 struct ResetPlan {
@@ -142,9 +217,10 @@ fn plan(tx: &Transaction<'_>, loupist: &str) -> KnowledgeResult<ResetPlan> {
             span_sources.insert(span, record);
         }
     }
-    let world: Option<String> = tx.query_row("SELECT v.payload_json FROM knowledge_records r JOIN knowledge_record_heads h ON h.record_id=r.record_id JOIN knowledge_record_revisions v ON v.revision_id=h.revision_id WHERE r.owner_loupist_id=?1 AND r.kind='world'", [loupist], |r| r.get(0)).optional()?;
-    if let Some(world) = world {
-        let body: super::WorldSnapshotBody = serde_json::from_str(&world)?;
+    if let Some(world) =
+        catalog::world_record(tx, loupist)?.filter(|world| world.revision_id.is_some())
+    {
+        let (_, body) = world_store::load_body(tx, &world.record_id, Tier::All)?;
         // Independent user/shared support preserves the relationship. A known
         // owned relationship without evidence is still a Loupist addition.
         let backed_by_survivor = |claim: &super::GraphClaim, sources: &BTreeSet<String>| {
@@ -223,6 +299,7 @@ pub fn reset(
             "Memory changed; review the reset counts again",
         ));
     }
+    let previous = catalog::world_record(tx, loupist)?.and_then(|world| world.revision_id);
     shared_pack::remove_world_additions(
         tx,
         blobs,
@@ -232,6 +309,31 @@ pub fn reset(
         "user",
         Some(serde_json::json!({"kind":"memory_reset"})),
     )?;
+    // A Source may exist only in a checkpoint after a restore. Even when no
+    // live content needed removing, publish a reset to drop its history.
+    if let Some(world) = catalog::world_record(tx, loupist)?
+        .filter(|world| previous.is_some() && world.revision_id == previous)
+    {
+        let (_, body) = world_store::load_body(tx, &world.record_id, Tier::All)?;
+        let dependencies = world_store::dependencies(tx, &world.record_id)?;
+        super::world::seal_world_with_provenance(
+            tx,
+            super::SealWorld {
+                loupist_id: loupist.into(),
+                record_id: world.record_id,
+                expected_revision_id: previous,
+                at_ms,
+                nodes: body.nodes,
+                claims: body.claims,
+                annotations: body.annotations,
+                dependencies,
+            },
+            "user",
+            Some(serde_json::json!({"kind":"memory_reset"})),
+            Some(body.temporal),
+        )?;
+        super::graph_jobs::reload_world(tx, blobs, loupist, at_ms)?;
+    }
     let mut controls = memory_controls::load(tx, loupist)?;
     let mut by_page: BTreeMap<String, Vec<super::lens_page::LensOp>> = BTreeMap::new();
     for (record_id, key, digest) in plan.sections {
@@ -294,6 +396,10 @@ pub fn reset(
     event.record_id = None;
     event.origin = Some(serde_json::json!({"kind":"memory_reset", "counts":plan.counts}));
     event.insert(tx)?;
+    crate::store::pending_save::retire_owner(tx, loupist, "reset")
+        .map_err(|_| KnowledgeError::Invalid("could not retire pending Memory saves"))?;
+    super::revision::revoke_reads(tx, loupist)?;
+    world_store::known::clear_for_mutation(tx);
     Ok(plan.counts)
 }
 

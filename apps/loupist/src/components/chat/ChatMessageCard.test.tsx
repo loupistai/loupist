@@ -6,9 +6,13 @@ import i18n from "@/i18n";
 import type { ChatArtifactView, ChatMessage, ChatPerformance, KnowledgeReference, MemoryRef } from "../../types";
 import { evidenceFixture } from "../../test/evidenceFixtures";
 import { TooltipProvider } from "../ui/tooltip";
+import { attentionTransport, requestRow } from "../../test/attention";
 import { MockLoupistBridge } from "../../bridge/mockBridge";
 import { ChatMessageCard } from "./ChatMessageCard";
 import { ChatSurfaceProvider } from "./turnMotion";
+import { ChatExecutionProvider } from "./ChatExecutionContext";
+import { BotScheduleTasks, useBotScheduleTasks } from "./BotScheduleTasks";
+import { MOCK_LOUPISTS } from "../../bridge/mock/fixtures";
 import { ExtensionAvailabilityProvider } from "../../app/extensionAvailability";
 import { renderWithOpen, destinations } from "../../test/open";
 import type { ChatDestination, Open } from "../../chat/navigation";
@@ -30,6 +34,27 @@ function renderAnswer(message: ChatMessage, extra: Partial<ComponentProps<typeof
 /** What the answer handed up to the app, of one kind. */
 const opened = <K extends ChatDestination["kind"]>(open: Mock<Open>, kind: K) =>
   open.mock.calls.map(([to]) => to).filter((to): to is Extract<ChatDestination, { kind: K }> => to.kind === kind);
+
+it("leaves Cmd+C and the copy event alone for selected answer text", async () => {
+  const reader = user();
+  const text = "매출은 전년 동기 대비 증가했습니다.";
+  renderAnswer(answer({ content: text }));
+  const paragraph = await screen.findByText(text);
+  const selection = window.getSelection()!;
+  const range = document.createRange();
+  range.selectNodeContents(paragraph);
+  selection.addRange(range);
+  try {
+    expect(selection.toString()).toBe(text);
+    expect(fireEvent.keyDown(paragraph, { key: "c", code: "KeyC", metaKey: true })).toBe(true);
+    expect(fireEvent.keyDown(paragraph, { key: "ㅊ", code: "KeyC", metaKey: true, isComposing: true, keyCode: 229 })).toBe(true);
+    expect(fireEvent.copy(paragraph)).toBe(true);
+    expect(selection.toString()).toBe(text);
+    expect((await reader.copy())?.getData("text/plain")).toBe(text);
+  } finally {
+    selection.removeAllRanges();
+  }
+});
 
 it("clears successful copy feedback after two seconds", async () => {
   renderAnswer(answer());
@@ -56,6 +81,23 @@ it("copies the answer as written, keeping the indentation that makes its first b
   const write = vi.spyOn(navigator.clipboard, "writeText").mockResolvedValue(undefined);
   await reader.click(await screen.findByRole("button", { name: "Copy answer" }));
   expect(write).toHaveBeenCalledWith(content);
+});
+
+it.each(["bot", "session"] as const)("renders all rows of a saved %s answer before its following paragraph", async kind => {
+  const companies = ["AMD", "엔비디아", "삼성전자", "브로드컴", "앤트로픽"];
+  const content = [
+    "| 회사 | 확인한 내용 |", "| --- | --- |",
+    ...companies.map(company => `| ${company} | ${company}의 발표를 확인했습니다. |`),
+    "", "위 내용은 최근 발표를 기준으로 정리했습니다.",
+  ].join("\n");
+  renderWithOpen(<TooltipProvider><ChatSurfaceProvider value={{ kind, loupist: { id: "loupist-a", name: "Lumi" } }}>
+    <ChatMessageCard message={answer({ content })} loupistId="loupist-a" chatId="chat-a" loupistName="Lumi" onReadAttachment={vi.fn()} />
+  </ChatSurfaceProvider></TooltipProvider>);
+  const table = await screen.findByRole("table");
+  expect(within(table).getAllByRole("cell").map(cell => cell.textContent))
+    .toEqual(companies.flatMap(company => [company, `${company}의 발표를 확인했습니다.`]));
+  expect(table).toAppearBefore(screen.getByText("위 내용은 최근 발표를 기준으로 정리했습니다."));
+  expect(["", "none"]).toContain(getComputedStyle(table.parentElement!).maxHeight);
 });
 
 it("keeps a pending copy across message snapshots with the same id", async () => {
@@ -567,23 +609,13 @@ it.each([false, true])("shows a save failure without promising retention (placeh
   }
 });
 
-it("shows steering a finished reply accepted as a Steered card, not a question bubble", async () => {
+it("uses the regular user bubble for a legacy instruction and omits editing", () => {
   const steer: ChatMessage = { id: "steer", role: "user", status: "complete", content: "Focus on margins", created_at: "2026-10-10T00:00:00Z", steer: true };
-  const { view } = renderAnswer(steer);
-  const card = view.container.querySelector(".chat-steer-card.chat-guided");
-  expect(card).toBeInTheDocument();
-  expect(card).toHaveTextContent("Steered");
-  expect(card).toHaveTextContent("Focus on margins");
-  expect(card?.textContent).not.toContain("“Focus on margins”");
-  expect(view.container.querySelector("article.message.user")).toBeNull();
-  await i18n.changeLanguage("ko");
-  view.rerender(<TooltipProvider><ChatMessageCard message={steer} loupistId="loupist-a" chatId="chat-a" loupistName="Loupist" onReadAttachment={vi.fn()} /></TooltipProvider>);
-  expect(view.container.querySelector(".chat-steer-card.chat-guided")).toHaveTextContent("스티어링됨");
-  expect(view.container.querySelector(".chat-steer-card.chat-guided")).toHaveTextContent("Focus on margins");
-  await i18n.changeLanguage("en");
-  // The same words as a plain question still read as a bubble.
-  view.rerender(<TooltipProvider><ChatMessageCard message={{ ...steer, steer: undefined }} loupistId="loupist-a" chatId="chat-a" loupistName="Loupist" onReadAttachment={vi.fn()} /></TooltipProvider>);
-  expect(view.container.querySelector("article.message.user")).not.toBeNull();
+  const { view } = renderAnswer(steer, { onEditUser: vi.fn() });
+  const bubble = view.container.querySelector("article.message.user");
+  expect(bubble).toHaveAttribute("data-steer-state", "delivered");
+  expect(bubble).toHaveTextContent(steer.content);
+  expect(bubble?.querySelector(".steer-meta, .message-actions")).toBeNull();
 });
 
 it("keeps saved schedule cards current, even after a stopped reply, and opens the exact task", async () => {
@@ -619,6 +651,8 @@ it("places a waiting approval in the turn after the step that asked, and keeps i
     requestId: "req-1", itemId: "step-filings", connectionId: "custom-morrow", connectionName: "Morrow research tools",
     toolName: "read_company_filings", target: "Hanul Precision · 2026 Q3", state, requestedAtMs: Date.now() - 12_000,
   });
+  const host = attentionTransport([requestRow("loupist-a", "chat-a", "answer", approval("waiting"))]);
+  Object.assign(bridge, host.transport);
   const items = (status: "running" | "succeeded") => [
     { id: "step-notes", kind: "tool" as const, toolName: "world_read", category: "memory" as const, operation: "read" as const, action: "Read saved notes", status: "succeeded" as const, startedAtMs: 1, finishedAtMs: 2, target: null, href: null },
     { id: "step-filings", kind: "tool" as const, toolName: "mcp__custom-morrow__read_company_filings", category: "finance" as const, operation: "read" as const, action: "Read Read company filings", running: "Reading company filings", status, startedAtMs: 3, finishedAtMs: status === "succeeded" ? 4 : null, target: null, href: null },
@@ -628,7 +662,7 @@ it("places a waiting approval in the turn after the step that asked, and keeps i
     <TooltipProvider><ChatMessageCard message={message} loupistId="loupist-a" chatId="chat-a" loupistName="Loupist" bridge={bridge} onReadAttachment={vi.fn()} /></TooltipProvider>
   </ExtensionAvailabilityProvider>;
   const view = renderWithOpen(turn(running));
-  const card = screen.getByRole("region", { name: "Approval for Read company filings" });
+  const card = await screen.findByRole("region", { name: "Approval for Read company filings" });
   // The card is a block of the turn, not inside the folded ledger; amber waits in the live line.
   expect(card.closest(".chat-progress")).toBeNull();
   const ledger = screen.getByLabelText("Work progress");
@@ -638,6 +672,7 @@ it("places a waiting approval in the turn after the step that asked, and keeps i
 
   // A decision settles into one line at the same place.
   const done = answer({ progress: { startedAtMs: 0, finishedAtMs: 5_000, items: items("succeeded"), approvals: [approval("allowed_once")] } });
+  act(() => host.publish({ items: [] }));
   view.rerender(turn(done));
   const line = screen.getByText("Allowed once · Read company filings");
   expect(screen.getAllByText("Allowed once · Read company filings")).toHaveLength(1);
@@ -652,19 +687,22 @@ it("places a waiting question where it was asked and settles it into one line at
     options: [{ label: "Last 4 quarters" }, { label: "Last 3 years" }],
     ...(state === "answered" ? { answer: { choice: 1 } } : {}), requestedAtMs: Date.now() - 5_000,
   });
+  const host = attentionTransport([requestRow("loupist-a", "chat-a", "answer", question("waiting"))]);
+  Object.assign(bridge, host.transport);
   const items = (status: "running" | "succeeded") => [
     { id: "step-ask", kind: "tool" as const, toolName: "ask_user", category: "capability" as const, operation: "generic" as const, action: "Asked you a question", running: "Asking you a question", status, startedAtMs: 1, finishedAtMs: status === "succeeded" ? 4 : null, target: null, href: null },
   ];
   const running = answer({ status: "streaming", content: "", progress: { startedAtMs: 0, items: items("running"), questions: [question("waiting")], finishedAtMs: null } });
   const { view } = renderAnswer(running, { bridge });
-  const card = screen.getByRole("region", { name: "Question: Compare on which period?" });
+  const card = await screen.findByRole("region", { name: "Question: Compare on which period?" });
   expect(card.closest(".chat-progress")).toBeNull();
   // The question tool is not a step: no ledger for a turn that only asked.
   expect(screen.queryByLabelText("Work progress")).toBeNull();
   await user().click(within(card).getByRole("button", { name: /^Last 3 years/ }));
-  expect(answerQuestion).toHaveBeenCalledWith({ loupist_id: "loupist-a", request_id: "q-1", choice: 1 });
+  expect(answerQuestion).toHaveBeenCalledWith(expect.objectContaining({ loupist_id: "loupist-a", request_id: "q-1", choice: 1 }));
 
   const done = answer({ progress: { startedAtMs: 0, finishedAtMs: 5_000, items: items("succeeded"), questions: [question("answered")] } });
+  act(() => host.publish({ items: [] }));
   view.rerender(<TooltipProvider><ChatMessageCard message={done} loupistId="loupist-a" chatId="chat-a" loupistName="Loupist" bridge={bridge} onReadAttachment={vi.fn()} /></TooltipProvider>);
   const lines = view.container.querySelectorAll<HTMLElement>('.question-line[data-request-id="q-1"]');
   expect(lines).toHaveLength(1);
@@ -1034,4 +1072,82 @@ describe("answer export (plan 4.7)", () => {
     expect(paper.querySelector(".message-actions, .message-sources, button")).toBeNull();
     expect(document.title.startsWith("Why did revenue rise? · ")).toBe(true);
   });
+});
+
+it("renders a forwarded question receipt while Bot's footer is live", () => {
+  const pending = answer({ status: "streaming", schedule_receipts: [{ task_id: "bot-handoff-future", title: "Choose a day",
+    question: "Which day?" }] });
+  renderWithOpen(<ChatSurfaceProvider value={{ kind: "bot", loupist: { id: "desk", name: "Desk" } }}>
+    <TooltipProvider><ChatMessageCard message={pending} loupistId="desk" chatId="home" loupistName="Desk" onReadAttachment={vi.fn()} /></TooltipProvider>
+  </ChatSurfaceProvider>);
+  expect(screen.getByText("Choose a day")).toBeVisible();
+});
+
+
+it("mounts a committed Bot proposal immediately when the receipt arrives during streaming", async () => {
+  const bridge = new MockLoupistBridge({ delay_ms: 0 });
+  const owner = MOCK_LOUPISTS[0]!;
+  const task = await bridge.proposeScheduledTask({
+    loupist_id: owner.id, title: "Check inventory", prompt: "Review inventory.", schedule: { kind: "weekly", days: [1], hour: 8, minute: 0, timezone: "UTC" },
+    target: { kind: "new_chat" }, model_profile_id: "model", thinking_level: "medium", run_options: {}, use_memory: true, update_memory: false, status: "active",
+  });
+  const pending = answer({ status: "streaming", schedule_receipts: [{
+    task_id: task.id, title: task.title, action: "created", revision: task.revision, schedule: task.schedule, target: task.target, next_run_at_ms: null,
+    awaiting_confirmation: true, status: "paused", use_memory: true, update_memory: false,
+  }] });
+  function BotTurn() {
+    const tasks = useBotScheduleTasks(bridge, owner.id);
+    return <ChatExecutionProvider value={{ bridge, loupistId: owner.id, threadId: "home", surface: "bot", theme: "light", active: true }}>
+      <ChatSurfaceProvider value={{ kind: "bot", loupist: { id: owner.id, name: owner.name } }}>
+        <BotScheduleTasks.Provider value={tasks}>
+          <TooltipProvider><ChatMessageCard message={pending} loupistId={owner.id} chatId="home" loupistName={owner.name} bridge={bridge} onReadAttachment={vi.fn()} /></TooltipProvider>
+        </BotScheduleTasks.Provider>
+      </ChatSurfaceProvider>
+    </ChatExecutionProvider>;
+  }
+  renderWithOpen(<BotTurn />);
+  expect(await screen.findByRole("button", { name: "Turn on" })).toBeEnabled();
+});
+
+it("marks Bot turns with attached offer or ask cards as data-has-card for borderless prose while leaving plain Bot turns bubbled (P2-7)", () => {
+  const plain = answer({ id: "bot-plain", content: "Just prose." });
+  const withOffer = answer({
+    id: "bot-offer",
+    content: "Should I track filings?",
+    offers: [{
+      id: "offer-1",
+      preset: "filings-and-results",
+      assetId: "ast-1",
+      assetName: "SK hynix",
+      reason: "Upcoming earnings",
+      createdAtMs: Date.now() - 1000,
+      expiresAtMs: Date.now() + 60_000,
+    }],
+  });
+  const withAsk = answer({
+    id: "bot-ask",
+    content: "Choose a cadence.",
+    ask: {
+      id: "ask-1",
+      question: "How often?",
+      options: [{ label: "Weekly" }],
+      recommended: 0,
+      createdAtMs: Date.now() - 1000,
+      expiresAtMs: Date.now() + 60_000,
+    },
+  });
+  const wrap = (message: ChatMessage) => (
+    <TooltipProvider>
+      <ChatSurfaceProvider value={{ kind: "bot", loupist: { id: "loupist-a", name: "Lumi" } }}>
+        <ChatMessageCard message={message} loupistId="loupist-a" chatId="home-loupist-a" loupistName="Lumi" onReadAttachment={vi.fn()} />
+      </ChatSurfaceProvider>
+    </TooltipProvider>
+  );
+
+  const view = renderWithOpen(wrap(plain));
+  expect(document.querySelector('article[data-message-id="bot-plain"]')).not.toHaveAttribute("data-has-card");
+  view.rerender(wrap(withOffer));
+  expect(document.querySelector('article[data-message-id="bot-offer"]')).toHaveAttribute("data-has-card", "true");
+  view.rerender(wrap(withAsk));
+  expect(document.querySelector('article[data-message-id="bot-ask"]')).toHaveAttribute("data-has-card", "true");
 });

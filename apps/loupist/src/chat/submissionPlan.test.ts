@@ -31,6 +31,7 @@ describe("submission plan", () => {
     expect(classifySendAction({ ...ready, workspaceAvailable: false })).toBe("noop");
     expect(classifySendAction({ ...ready, running: true, bare: true })).toBe("noop");
     expect(classifySendAction({ ...ready, running: true })).toBe("steer");
+    expect(classifySendAction({ ...ready, running: true, home: true })).toBe("enqueue");
     expect(classifySendAction({ ...ready, running: true, hasPins: true })).toBe("enqueue");
     expect(classifySendAction({ ...ready, running: true, hasFiles: true })).toBe("enqueue");
     expect(classifySendAction({ ...ready, home: true, deepSkillEnabled: true, selectsDeep: true })).toBe("promote_bot_deep");

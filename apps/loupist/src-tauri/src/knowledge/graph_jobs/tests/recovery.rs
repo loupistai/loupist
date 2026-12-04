@@ -568,7 +568,7 @@ fn an_expired_lease_recovers_without_restart_and_fences_the_old_attempt() {
     let expiry = running.document.lease_expires_at_ms.unwrap();
     let recover = |at, live: &std::collections::HashSet<String>| {
         store
-            .transact(|write| recover_expired(write.tx, at, live))
+            .transact(|write| recover_expired(None, write.tx, at, live))
             .unwrap()
             .len()
     };
@@ -576,7 +576,7 @@ fn an_expired_lease_recovers_without_restart_and_fences_the_old_attempt() {
     assert_eq!(
         recover(
             expiry,
-            &std::collections::HashSet::from(["loupist-a".to_owned()])
+            &std::collections::HashSet::from([old_attempt.to_owned()])
         ),
         0
     );
@@ -616,7 +616,7 @@ fn expired_paid_attempts_use_the_existing_retry_then_persist_quarantine() {
         at = running.document.lease_expires_at_ms.unwrap();
         assert_eq!(
             store
-                .transact(|write| recover_expired(write.tx, at, &Default::default()))
+                .transact(|write| recover_expired(None, write.tx, at, &Default::default()))
                 .unwrap()
                 .len(),
             1
@@ -643,7 +643,7 @@ fn an_old_running_document_without_lease_identity_can_be_reclaimed() {
     }).unwrap();
     assert_eq!(
         store
-            .transact(|write| recover_expired(write.tx, AT, &Default::default()))
+            .transact(|write| recover_expired(None, write.tx, AT, &Default::default()))
             .unwrap(),
         std::slice::from_ref(&job.job_id)
     );

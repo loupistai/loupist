@@ -26,8 +26,7 @@ impl EmbeddingCache {
         crate::fs::artifact_trust::ensure_private_regular_file(path)?;
         let connection = Connection::open(path)?;
         connection.busy_timeout(std::time::Duration::from_millis(100))?;
-        // Only this rebuildable cache uses WAL/NORMAL. Canonical Loupist databases
-        // retain their full-synchronous rollback-journal durability contract.
+        // Only disposable embeddings use NORMAL durability.
         connection.execute_batch(
             "PRAGMA auto_vacuum = INCREMENTAL;
              PRAGMA journal_mode = WAL;

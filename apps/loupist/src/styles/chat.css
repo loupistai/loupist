@@ -81,6 +81,33 @@
 .message.user { width: fit-content; max-width: min(82%, 660px); margin-left: auto; padding: 0; }
 .message.user .message-meta { display: none; }
 .message.user .message-content { border: 1px solid var(--gg-color-border-subtle); border-radius: var(--gg-radius-md); background: var(--gg-color-bg-hover); }
+.message.user[data-steer-state] .message-content {
+  opacity: 1;
+  transition: opacity var(--gg-motion-fast), border-color var(--gg-motion-fast);
+}
+.message.user[data-steer-state="queued"] .message-content {
+  opacity: 0.78;
+  border: 1px dashed var(--gg-color-border-default);
+}
+.steer-meta {
+  margin: var(--gg-space-1) 0 0;
+  padding-inline: var(--gg-space-1);
+  color: var(--gg-color-text-tertiary);
+  font-size: var(--gg-text-caption);
+  line-height: var(--gg-leading-meta);
+  text-align: right;
+  overflow-wrap: anywhere;
+}
+/* token-exception: breakpoint; vars unsupported in query conditions */
+@container chat-reading (max-width: 480px) {
+  .message.user[data-steer-state] { max-width: 90%; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .message.user[data-steer-state] .message-content { transition: none; }
+}
+@media (forced-colors: active) {
+  .message.user[data-steer-state] .message-content { opacity: 1; border-color: CanvasText; }
+}
 /* The row is as tall as its details trigger from the start, so a finished answer adds nothing above its text. */
 .message-meta { display: flex; align-items: center; gap: var(--gg-space-2); min-height: var(--gg-size-control-xs); margin-bottom: 10px; color: var(--gg-color-text-secondary); font-size: var(--gg-text-caption); }
 .message-meta > span:first-child { color: var(--gg-color-text-secondary); font-weight: var(--gg-weight-semibold); }
@@ -93,7 +120,7 @@
 .message.assistant .message-content > * { translate: 0; }
 /* Checked numbers, citations and links are buttons, which the shell keeps out of selections (shell.css). Their labels
    are the answer's own words: a selection paints them, and its text, the quote and the copy keep them. */
-.app-shell :is(.message-content, .artifact-markdown) :is(.number-chip, .loupist-citation, [data-streamdown="link"]) { -webkit-user-select: text; user-select: text; }
+.app-shell :is(.message-content, .artifact-markdown, .grid-card) :is(.number-chip, .loupist-citation, [data-streamdown="link"]) { -webkit-user-select: text; user-select: text; }
 /* Where a drag that leaves the last message ends: the first selectable point after the thread, so a selection
    never runs on into the composer or a panel after it. */
 .thread-selection-end { position: absolute; bottom: 0; left: 0; width: 1px; height: 1px; pointer-events: none; -webkit-user-select: text; user-select: text; }
@@ -159,13 +186,13 @@ svg foreignObject .katex:has(> math) {
 /* A hand-off's note sits under the request it came with, quieter than the bubble and never one itself. */
 .message.user .message-handoff-note { margin-top: var(--gg-space-1); border-top: 0; }
 .message-handoff-note > summary { justify-content: flex-end; padding-block: var(--gg-space-1); font-size: var(--gg-text-caption); }
-.message-handoff-note > .ui-disclosure-body { gap: var(--gg-space-2); padding: var(--gg-space-2) var(--gg-space-3); border-left: 2px solid var(--gg-color-border-subtle); color: var(--gg-color-text-secondary); font-size: var(--gg-text-caption); }
+.message-handoff-note > .ui-disclosure-body { gap: var(--gg-space-2); padding: var(--gg-space-2) var(--gg-space-3); color: var(--gg-color-text-secondary); font-size: var(--gg-text-caption); }
 .message-handoff-note > .ui-disclosure-body > p { margin: 0; overflow-wrap: anywhere; white-space: pre-wrap; }
 .message-handoff-note > .ui-disclosure-body > ol { margin: 0; padding-inline-start: 1.5em; overflow-wrap: anywhere; }
 .handoff-opening .message-meta { justify-content: flex-start; }
 .handoff-opening .message-handoff-note > summary { justify-content: flex-start; }
 .handoff-quote { margin: 0; }
-.handoff-quote blockquote { margin: var(--gg-space-1) 0 0; padding-inline-start: var(--gg-space-3); border-inline-start: 2px solid var(--gg-color-border-subtle); white-space: pre-wrap; overflow-wrap: anywhere; }
+.handoff-quote blockquote { margin: var(--gg-space-1) 0 0; white-space: pre-wrap; overflow-wrap: anywhere; }
 .message-handoff-note-title { color: var(--gg-color-text-primary); font-weight: var(--gg-weight-medium); }
 
 .message-user-context { display: flex; flex-wrap: wrap; align-items: center; gap: var(--gg-space-2); color: var(--gg-color-text-secondary); font-size: var(--gg-text-caption); }
@@ -411,11 +438,17 @@ svg foreignObject .katex:has(> math) {
   font-weight: var(--gg-weight-semibold);
 }
 
-.message.assistant .message-content [data-streamdown="blockquote"] {
+/* Streamdown's default blockquote adds a left border utility in every Markdown reader. */
+[data-streamdown="blockquote"] {
   margin: 0.9em 0;
-  padding: 0.1em 0 0.1em 1em;
-  border-left: 3px solid color-mix(in srgb, var(--gg-color-text-primary) 38%, var(--gg-color-border-subtle));
+  border: 0;
   color: var(--gg-color-text-secondary);
+}
+
+[data-streamdown="blockquote"], .handoff-quote blockquote, .saved-principle-quote, .used-memory-item blockquote {
+  padding: var(--gg-space-2) var(--gg-space-3);
+  border-radius: var(--gg-radius-sm);
+  background: var(--gg-color-bg-sunken);
 }
 
 [data-streamdown="inline-code"] {
@@ -587,7 +620,6 @@ svg foreignObject .katex:has(> math) {
   gap: 2px;
   margin: 6px 0 2px var(--gg-space-2);
   padding: 2px var(--gg-space-1) 2px var(--gg-space-4);
-  border-left: 1px solid var(--gg-color-border-subtle);
 }
 
 .chat-progress-entry {
@@ -904,18 +936,15 @@ button.chat-progress-names:hover { text-decoration: underline; }
   gap: var(--gg-space-3);
   margin: 7px 0 0;
   padding: var(--gg-space-2) 0 var(--gg-space-2) 14px;
-  border-left: 1px solid var(--gg-color-border-subtle);
   list-style: none;
 }
 
 .memory-update-changes:has(.saved-principle) {
-  border-left: 0;
   padding-left: 0;
 }
 
 .memory-update-changes:has(.saved-principle) > .memory-update-change:not(:has(.saved-principle)) {
   padding-left: 14px;
-  border-left: 1px solid var(--gg-color-border-subtle);
 }
 
 .memory-update-change {
@@ -1343,7 +1372,6 @@ div.message-action-bar > .message-actions { margin-top: 0; }
 /* The slot where a turn completes keeps one control's height from the first frame: the live line, then the action row in the same place. */
 .turn-footer { display: grid; align-items: center; min-height: var(--gg-size-control-sm); margin-top: var(--gg-space-3); }
 .turn-footer > :is(.turn-live, div.message-action-bar) { grid-area: 1 / 1; min-width: 0; }
-.turn-footer > .chat-guiding { grid-area: 2 / 1; }
 .turn-footer > div.message-action-bar { margin-top: 0; }
 .turn-live[data-kind="saving"] a { text-decoration: underline; }
 .turn-live-skip { flex: none; min-height: var(--gg-size-control-sm); padding: 0 10px; border: 1px solid var(--gg-color-border-default); border-radius: var(--gg-radius-xs); background: transparent; color: var(--gg-color-text-primary); font: inherit; cursor: pointer; }
@@ -1406,7 +1434,7 @@ div.message-action-bar > .message-actions { margin-top: 0; }
 .trail-fold-now::before { content: "· "; color: var(--gg-color-text-tertiary); }
 .trail-group[data-running] > .trail-fold .trail-fold-label { color: var(--gg-color-text-primary); }
 .trail-run > .trail-fold .trail-fold-label { color: var(--gg-color-text-primary); }
-.trail-group-items, .trail-run-items { min-width: 0; display: grid; gap: 2px; margin: 2px 0 var(--gg-space-1) 7px; padding-left: var(--gg-space-4); border-left: 1px solid var(--gg-color-border-subtle); }
+.trail-group-items, .trail-run-items { min-width: 0; display: grid; gap: 2px; margin: 2px 0 var(--gg-space-1) 7px; padding-left: var(--gg-space-4); }
 .trail-group-items[hidden], .trail-run-items[hidden], .trail-row[hidden] { display: none; }
 .trail-group[data-single] { padding-left: calc(var(--gg-space-3) + var(--gg-space-2)); }
 .trail-group[data-single] > .trail-row { min-height: var(--gg-size-control-sm); padding: 3px 0; }
@@ -1471,12 +1499,13 @@ div.message-footer-bar { min-height: var(--gg-size-control-md); height: auto; fl
 .message-action-bar > .memory-row[data-expanded="true"] { flex-basis: 100%; }
 .message-action-bar > .message-sources { border: 0; background: transparent; border-radius: 0; overflow: visible; margin-top: 0; flex: 0 1 auto; }
 .message-action-bar > details.message-sources[open] { flex-basis: 100%; }
-.message-sources-trigger { display: inline-flex; align-items: center; gap: var(--gg-space-1); min-height: var(--gg-size-control-sm); padding: 0 var(--gg-space-1); border: 0; border-radius: var(--gg-radius-xs); background: transparent; color: var(--gg-color-text-primary); font: inherit; font-size: var(--gg-text-meta); font-weight: var(--gg-weight-medium); cursor: pointer; }
-.message-sources-trigger:hover { background: var(--gg-color-bg-hover); }
+.message-sources-trigger { display: inline-flex; align-items: center; gap: var(--gg-space-1); min-height: var(--gg-size-control-sm); padding: 0 10px; border: 1px solid var(--gg-color-border-subtle); border-radius: var(--gg-radius-full); background: var(--gg-color-bg-raised); color: var(--gg-color-text-secondary); font: inherit; font-size: var(--gg-text-meta); font-weight: var(--gg-weight-medium); cursor: pointer; transition: background var(--gg-motion-fast) var(--gg-ease-out), border-color var(--gg-motion-fast) var(--gg-ease-out), color var(--gg-motion-fast) var(--gg-ease-out); }
+.message-sources-trigger:is(:hover, :focus-visible) { border-color: var(--gg-color-border-default); background: var(--gg-color-bg-hover); color: var(--gg-color-text-primary); }
+.message-sources-trigger:focus-visible { outline: 2px solid var(--gg-color-focus); outline-offset: 2px; }
 .memory-summary-trigger { display: inline-flex; align-items: center; gap: var(--gg-space-1); }
 .memory-summary-trigger > svg { width: 12px; height: 12px; flex: none; color: var(--gg-color-text-tertiary); }
 .memory-drawer-header { display: flex; align-items: center; margin-bottom: var(--gg-space-1); }
-article[data-turn-message] > .turn-footer .message-action-bar > .message-actions { margin-inline-start: auto; }
+article[data-turn-message] > .turn-footer .message-action-bar > .message-actions { margin-inline-start: auto; align-self: flex-start; }
 .message-action-bar > details > summary { width: auto; padding: 0 2px; }
 .chat-draft-error, .chat-fork-recovery { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--gg-space-2); margin: var(--gg-space-2) 0; padding: var(--gg-space-2) var(--gg-space-3); border: 1px solid var(--gg-color-border-default); border-radius: var(--gg-radius-sm); background: var(--gg-color-bg-raised); font-size: var(--gg-text-meta); color: var(--gg-color-text-secondary); }
 .chat-draft-error { border-color: color-mix(in srgb, var(--gg-color-warning) 45%, var(--gg-color-border-subtle)); color: var(--gg-color-text-primary); }
@@ -1597,7 +1626,7 @@ article[data-turn-message] > .turn-footer .message-action-bar > .message-actions
 .message-run-state button[data-primary] { border-color: var(--gg-color-action); background: var(--gg-color-action); color: var(--gg-color-action-ink); }
 .message-run-state button[data-primary]:hover { background: var(--gg-color-action); opacity: .9; }
 /* Citation card (X2): title, domain and date, then the retained passage. */
-.citation-preview { z-index: var(--gg-z-dialog); display: grid; gap: var(--gg-space-1); width: min(320px, calc(100vw - var(--gg-space-6))); padding: var(--gg-space-3); border: 1px solid var(--gg-color-border-subtle); border-radius: var(--gg-radius-md); background: var(--gg-color-bg-raised); color: var(--gg-color-text-primary); box-shadow: var(--gg-shadow-md); }
+.citation-preview { z-index: var(--gg-z-dialog); display: grid; gap: var(--gg-space-1); width: min(320px, var(--radix-popover-content-available-width, calc(100vw - var(--gg-space-6)))); padding: var(--gg-space-3); border: 1px solid var(--gg-color-border-subtle); border-radius: var(--gg-radius-md); background: var(--gg-color-bg-raised); color: var(--gg-color-text-primary); box-shadow: var(--gg-shadow-md); }
 .citation-preview strong { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; font-size: var(--gg-text-subtitle); font-weight: var(--gg-weight-medium); }
 .citation-preview small { color: var(--gg-color-text-tertiary); font-size: var(--gg-text-meta); }
 .citation-preview mark { padding: 0 1px; border-radius: 2px; background: var(--gg-color-accent-soft); color: var(--gg-color-text-primary); }
@@ -1759,7 +1788,8 @@ button.message-schedule-open:not(:disabled):hover { background: var(--gg-color-b
 
 .saved-principle { display: grid; gap: var(--gg-space-2); min-width: 0; max-width: 100%; }
 .saved-principle-label { margin: 0; color: var(--gg-color-text-secondary); font-size: var(--gg-text-meta); line-height: var(--gg-leading-meta); }
-.saved-principle-quote { margin: 0; padding: var(--gg-space-2) 0 var(--gg-space-2) 14px; border-left: 1px solid var(--gg-color-border-subtle); color: var(--gg-color-text-primary); }
+.saved-principle-title { margin: 0; font-weight: var(--gg-weight-semibold); overflow-wrap: anywhere; }
+.saved-principle-quote { margin: 0; color: var(--gg-color-text-primary); }
 .saved-principle-quote p { margin: 0; overflow-wrap: anywhere; }
 .saved-principle .message-actions { margin-top: 0; }
 .saved-principle .message-actions button { width: auto; height: auto; min-height: var(--gg-size-control-sm); padding: 0; border: 0; background: transparent; color: var(--gg-color-text-secondary); font: inherit; text-align: start; text-decoration: underline; text-decoration-color: color-mix(in srgb, currentColor 40%, transparent); text-underline-offset: 3px; white-space: nowrap; }
@@ -1770,62 +1800,14 @@ button.message-schedule-open:not(:disabled):hover { background: var(--gg-color-b
 .quote-ask { position: fixed; z-index: var(--gg-z-popover); height: var(--gg-size-control-sm); padding: 0 var(--gg-space-3); border: 1px solid var(--gg-color-border-default); border-radius: var(--gg-radius-sm); background: var(--gg-color-bg-raised); box-shadow: var(--gg-shadow-sm); color: var(--gg-color-text-primary); font: inherit; font-size: var(--gg-text-control); cursor: pointer; }
 .quote-ask:hover { background: var(--gg-color-bg-hover); }
 
-/* Guidance waiting to apply inside the running reply (S4). */
-.chat-guiding { display: grid; gap: var(--gg-space-1); margin: var(--gg-space-2) 0 0; }
-.chat-guiding-row { display: flex; align-items: center; gap: var(--gg-space-2); margin: 0; padding: var(--gg-space-2) var(--gg-space-3); border-radius: var(--gg-radius-sm); background: var(--gg-color-bg-hover); color: var(--gg-color-text-secondary); font-size: var(--gg-text-meta); overflow-wrap: anywhere; }
-.chat-guiding-row svg { flex: none; width: 14px; height: 14px; }
-/* Steered messages in the timeline: clean editorial pill/card with a subtle badge and unquoted text. */
-.chat-steer-card {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: baseline;
-  gap: var(--gg-space-1) var(--gg-space-2);
-  padding: var(--gg-space-2) var(--gg-space-3);
-  border: 1px solid var(--gg-color-border-subtle);
-  border-left: 2.5px solid var(--gg-color-accent-ink);
-  border-radius: var(--gg-radius-md);
-  background: var(--gg-color-bg-raised);
-  color: var(--gg-color-text-primary);
-  font-size: var(--gg-text-control);
-  line-height: var(--gg-leading-control);
-}
-.chat-steer-badge {
-  display: inline-flex;
-  flex: none;
-  align-items: center;
-  gap: 4px;
-  padding: 1px 8px 1px 6px;
-  border-radius: var(--gg-radius-full);
-  background: color-mix(in srgb, var(--gg-color-accent) 12%, transparent);
-  color: var(--gg-color-accent-ink);
-  font-size: var(--gg-text-caption);
-  font-weight: var(--gg-weight-semibold);
-  line-height: 1.5;
-  white-space: nowrap;
-}
-.chat-steer-badge svg { width: 12px; height: 12px; }
-.chat-steer-text {
-  flex: 1 1 auto;
-  min-width: 0;
-  color: var(--gg-color-text-primary);
-  overflow-wrap: anywhere;
-}
-.chat-steer-hint {
-  flex: none;
-  margin-left: auto;
-  color: var(--gg-color-text-tertiary);
-  font-size: var(--gg-text-caption);
-  white-space: nowrap;
-}
-/* Guidance a finished reply accepted: the same card, between the question and its answer. */
-.chat-guided { width: fit-content; max-width: 100%; margin: 0 0 var(--gg-space-3); }
-/* A scheduled run's request names its task in the same row; a custom task's saved prompt is behind Request. */
+/* A scheduled turn identifies its task before the request. */
 .chat-scheduled-turn { display: grid; justify-items: start; gap: var(--gg-space-1); margin: 0 0 var(--gg-space-3); }
-.chat-scheduled-turn > .chat-guiding-row { max-width: 100%; }
+.chat-scheduled-turn > .chat-guiding-row { display: flex; align-items: center; gap: var(--gg-space-2); max-width: 100%; margin: 0; padding: var(--gg-space-2) var(--gg-space-3); border-radius: var(--gg-radius-sm); background: var(--gg-color-bg-hover); color: var(--gg-color-text-secondary); font-size: var(--gg-text-meta); overflow-wrap: anywhere; }
+.chat-scheduled-turn > .chat-guiding-row svg { flex: none; width: 14px; height: 14px; }
 .chat-scheduled-turn time { color: var(--gg-color-text-tertiary); }
 .chat-scheduled-request { width: 100%; border-top: 0; }
 .chat-scheduled-request > summary { padding-block: var(--gg-space-1); font-size: var(--gg-text-caption); }
-.chat-scheduled-request > .ui-disclosure-body { padding: var(--gg-space-2) var(--gg-space-3); border-left: 2px solid var(--gg-color-border-subtle); color: var(--gg-color-text-secondary); font-size: var(--gg-text-caption); }
+.chat-scheduled-request > .ui-disclosure-body { padding: var(--gg-space-2) var(--gg-space-3); color: var(--gg-color-text-secondary); font-size: var(--gg-text-caption); }
 .chat-scheduled-request > .ui-disclosure-body > p { margin: 0; overflow-wrap: anywhere; white-space: pre-wrap; }
 
 /* Next steps (S7): up to three follow-up questions after the latest answer; they fill the composer. */
@@ -1837,7 +1819,7 @@ button.message-schedule-open:not(:disabled):hover { background: var(--gg-color-b
 .used-memory { display: grid; gap: var(--gg-space-3); margin: var(--gg-space-2) 0 0; padding: 0; list-style: none; }
 .used-memory-item { display: grid; gap: var(--gg-space-2); min-width: 0; }
 .used-memory-label { color: var(--gg-color-text-secondary); font-size: var(--gg-text-meta); line-height: var(--gg-leading-meta); }
-.used-memory-item blockquote { margin: 0; padding: var(--gg-space-2) 0 var(--gg-space-2) 14px; border-left: 1px solid var(--gg-color-border-subtle); color: var(--gg-color-text-primary); overflow-wrap: anywhere; }
+.used-memory-item blockquote { margin: 0; color: var(--gg-color-text-primary); overflow-wrap: anywhere; }
 .used-memory-actions, .used-memory-aside { display: flex; flex-wrap: wrap; align-items: center; gap: var(--gg-space-3); margin: 0; font-size: var(--gg-text-meta); color: var(--gg-color-text-secondary); }
 .used-memory-actions button, .used-memory-aside button { min-height: var(--gg-size-control-sm); padding: 0; border: 0; background: transparent; color: var(--gg-color-text-secondary); font: inherit; text-decoration: underline; text-decoration-color: color-mix(in srgb, currentColor 40%, transparent); text-underline-offset: 3px; cursor: pointer; }
 .used-memory-actions button:hover, .used-memory-aside button:hover { color: var(--gg-color-text-primary); text-decoration-color: currentColor; }
@@ -1939,7 +1921,7 @@ button.sent-image { cursor: zoom-in; }
 
 /* Approval card (D3): one read-only tool waits for the user's OK; it settles into one line. */
 .approval-cards { display: grid; gap: var(--gg-space-2); margin: var(--gg-space-2) 0 var(--gg-space-3); }
-.approval-card { display: grid; gap: var(--gg-space-2); max-width: none; padding: var(--gg-space-4); border: 1px solid var(--gg-color-accent); border-radius: var(--gg-radius-md); background: var(--gg-color-bg-raised); }
+.approval-card { display: grid; gap: var(--gg-space-2); max-width: none; padding: var(--gg-space-4); border: 1px solid var(--gg-color-border-default); border-radius: var(--gg-radius-md); background: var(--gg-color-bg-raised); }
 .approval-card header { display: flex; align-items: baseline; justify-content: space-between; gap: var(--gg-space-3); }
 .approval-card header strong { font-size: var(--gg-text-subtitle); font-weight: var(--gg-weight-medium); }
 .approval-card-clock { color: var(--gg-color-text-tertiary); font-size: var(--gg-text-meta); font-variant-numeric: tabular-nums; white-space: nowrap; }
@@ -1965,7 +1947,7 @@ button.sent-image { cursor: zoom-in; }
 /* Question card (ask_user): the agent asks one thing mid-reply; options, the recommended one marked, and free text. It settles into a compact confirmation row. */
 .question-cards { display: grid; gap: var(--gg-space-2); margin: var(--gg-space-2) 0 var(--gg-space-3); }
 .question-cards:not(:has(.question-card)) { gap: var(--gg-space-1); margin: var(--gg-space-1) 0; }
-.question-card { display: grid; gap: var(--gg-space-3); max-width: none; padding: var(--gg-space-4); border: 1px solid var(--gg-color-accent); border-radius: var(--gg-radius-md); background: var(--gg-color-bg-raised); }
+.question-card { display: grid; gap: var(--gg-space-3); max-width: none; padding: var(--gg-space-4); border: 1px solid var(--gg-color-border-default); border-radius: var(--gg-radius-md); background: var(--gg-color-bg-raised); }
 .question-card header { display: flex; align-items: baseline; justify-content: space-between; gap: var(--gg-space-3); }
 .question-card header strong { font-size: var(--gg-text-subtitle); font-weight: var(--gg-weight-medium); }
 .question-card-clock { color: var(--gg-color-text-tertiary); font-size: var(--gg-text-meta); font-variant-numeric: tabular-nums; white-space: nowrap; }

@@ -15,6 +15,12 @@ methods and the standing perspective. The agent briefly explains a conflict.
 Profile instructions apply with Memory on or off, including Briefings. An empty
 current instructions block supersedes older copies in the conversation.
 
+With Memory on, setup checks the folder and catalog while it assembles the turn.
+If a commit overlaps those reads, the host can rebuild them twice under the
+original binding and permissions. An invalidated binding or permission, or a
+conflict that persists across all three reads, returns `turn_preparation_conflict`
+and leaves the input available for retry. The host admits the message and starts the provider once the reads agree.
+
 The system prefix precedes conversation messages. Rust seals the resources below;
 Pi renders them in this order. Installed Skill bodies load only when selected/read.
 

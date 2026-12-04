@@ -49,10 +49,9 @@ for line in sys.stdin:
         respond(request, {"disposition": "handled"})
     elif command == "prompt":
         appearance = root / "retry-appearance.toml"
-        if appearance.exists():
-            (root / f"{model}-prompt.txt").write_text(request["message"])
-            if model == "gone-model":
-                (root / "app" / "config.toml").write_text(appearance.read_text())
+        (root / f"{model}-prompt.txt").write_text(request["message"])
+        if appearance.exists() and model == "gone-model":
+            (root / "app" / "config.toml").write_text(appearance.read_text())
         respond(request, {})
         scripted = root / "prompt-events.json"
         if scripted.exists():
@@ -78,6 +77,13 @@ for line in sys.stdin:
             emit({"type": "message_update", "assistantMessageEvent": {"type": "text_delta", "delta": answer}})
             emit({"type": "message_end", "message": message})
         emit({"type": "agent_settled"})
+    elif command == "steer" and (root / "steer-events.json").exists():
+        for event in json.loads((root / "steer-events.json").read_text()):
+            if event["type"] == "response":
+                emit({**event, "id": request["id"], "command": "steer"})
+            else:
+                emit(event)
+        (root / "steer-observed").write_text("observed")
     elif command == "abort":
         respond(request, {})
         emit({"type": "agent_settled"})

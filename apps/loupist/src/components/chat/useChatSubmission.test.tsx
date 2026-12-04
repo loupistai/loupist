@@ -1,15 +1,19 @@
 import { useState } from "react";
 import { flushSync } from "react-dom";
-import type { Chat } from "@ai-sdk/react";
-import { act, render, screen, waitFor } from "@testing-library/react";
+import { Chat } from "@ai-sdk/react";
+import { act, render, renderHook, screen, waitFor } from "@testing-library/react";
 import i18n, { useTranslation } from "@/i18n";
 import { emptyChatThread } from "../../app/emptyChat";
 import { MOCK_LOUPISTS } from "../../bridge/mock/fixtures";
+import { MockLoupistBridge } from "../../bridge/mockBridge";
 import { MEMORY_BUSY, OFFLINE_WAIT, REPLY_FAILED, REPLY_STOPPED } from "../../chat/draftSession";
 import { createChatDraftSession } from "../../chat/draftSession";
+import { BotInboxStore } from "../../chat/botInboxStore";
 import { LoupistRunRegistry } from "../../chat/loupistRunRegistry";
-import type { LoupistUIMessage } from "../../chat/ai-sdk";
-import type { ChatThread, LoupistBridge, ModelCatalog } from "../../types";
+import { toLoupistUIMessage, type LoupistUIMessage } from "../../chat/ai-sdk";
+import { useLoupistChat } from "../../chat/useLoupistChat";
+import { deliveredSteerMessage } from "../../chat/visibleSteers";
+import type { ChatControlReceipt, ChatMessage, ChatThread, LoupistBridge, ModelCatalog } from "../../types";
 import { useChatSubmission } from "./useChatSubmission";
 
 const catalog = {
@@ -22,8 +26,31 @@ const catalog = {
 
 const modelSelection = { model_profile_id: "model-test", thinking_level: "low", run_options: {} };
 const loupist = MOCK_LOUPISTS[0]!;
-const chat = { status: "ready" } as Chat<LoupistUIMessage>;
+const chat = { status: "ready", messages: [], lastMessage: { metadata: { status: "streaming" }, parts: [{ type: "data-run", data: { run_id: "run" } }] } } as unknown as Chat<LoupistUIMessage>;
+const steerReceipt = (message_id: string, prompt: string, clientId: string): ChatControlReceipt => ({
+  message_id, prompt, created_at: "2026-11-01T00:00:05.000Z", mode: "steer",
+  steering: { clientId, runId: "run", answerId: "asst", answerByteOffset: 0, deliveryState: "delivered" },
+});
 const bridge = {} as LoupistBridge;
+
+function renderSteeringSubmission(answer: ChatMessage) {
+  const bridge = new MockLoupistBridge({ delay_ms: 0 });
+  const chat = new Chat<LoupistUIMessage>({ messages: [toLoupistUIMessage(answer)] });
+  const thread = { ...emptyChatThread(loupist.id), id: "steering-session", title: "Margins" };
+  const sessionDrafts = createChatDraftSession();
+  const render = renderHook(() => {
+    const run = useLoupistChat({ bridge, chat, loupistId: loupist.id, activeThread: thread, setThreads: vi.fn() });
+    return useChatSubmission({
+      bridge, chat, loupist, threads: [thread], activeThread: thread, activeThreadId: thread.id,
+      messages: run.messages, isRunning: true, memorySaving: false, submit: vi.fn(), steer: run.steer,
+      retryLast: vi.fn(), replaceThread: vi.fn(), deepSkillEnabled: false, onOpenChat: vi.fn(),
+      onCreateThread: vi.fn(), knowledgePins: [], modelCatalog: catalog, modelSelection, onModelUsed: vi.fn(), sessionDrafts,
+    });
+  });
+  return { ...render, request: vi.spyOn(bridge, "chatSteer"), chat, sessionDrafts, threadId: thread.id };
+}
+
+const streamingAnswer: ChatMessage = { id: "asst", role: "assistant", content: "Writing", created_at: "2026-11-01T00:00:00Z", status: "streaming", run_id: "run" };
 
 const setOnline = (online: boolean) => {
   Object.defineProperty(window.navigator, "onLine", { configurable: true, get: () => online });
@@ -45,7 +72,7 @@ async function expectOfflineTerminal(terminal: "aborted" | "error", hold: typeof
     const submission = useChatSubmission({
       bridge, chat, loupist, threads: [thread], activeThread: thread, activeThreadId: thread.id,
       messages: running ? [streaming] : settled ? [{ ...streaming, status: terminal }] : [],
-      isRunning: running, memorySaving: false, submit, steer: vi.fn(), commitSteers: vi.fn(),
+      isRunning: running, memorySaving: false, submit, steer: vi.fn(),
       retryLast: vi.fn(), replaceThread: vi.fn(), deepSkillEnabled: false, onOpenChat: vi.fn(),
       onCreateThread: vi.fn(), knowledgePins: [], modelCatalog: catalog, modelSelection, onModelUsed: vi.fn(),
       sessionDrafts: session,
@@ -69,6 +96,102 @@ async function expectOfflineTerminal(terminal: "aborted" | "error", hold: typeof
 }
 
 describe("useChatSubmission", () => {
+  it.each(["retry", "edit"] as const)("sends a direct Bot %s with Auto when model resolution drops its composer pick", async (action) => {
+    const user: ChatMessage = { id: "question", role: "user", content: "Check capacity", status: "complete", created_at: "2026-11-01T00:00:00Z" };
+    const reply: ChatMessage = { ...user, id: "reply", role: "assistant", content: "Stopped", status: "aborted" };
+    const thread = { ...emptyChatThread(loupist.id), id: `home-${loupist.id}`, home: true, messages: [user, reply] };
+    const retry = { user_message_id: user.id, assistant_message_id: reply.id };
+    const pinned = { model_profile_id: "retired-model", thinking_level: "high", run_options: { performance: "fast" } };
+    const beforeRefresh = { ...catalog, models: [...catalog.models, { ...catalog.models[0]!, id: pinned.model_profile_id }] };
+    const auto = { model_profile_id: "", thinking_level: "", run_options: {}, auto: true,
+      composerModel: { selection: null, lastSent: modelSelection } };
+    const storeModel = vi.fn().mockResolvedValue(undefined);
+    const submit = vi.fn<Parameters<typeof useChatSubmission>[0]["submit"]>().mockResolvedValue({ accepted: true, runId: "direct" });
+    const botInbox = new BotInboxStore(bridge);
+    const enqueue = vi.spyOn(botInbox, "submit");
+    const { result } = renderHook(() => useChatSubmission({
+      bridge: { ...bridge, loupistSelect: async () => ({ loupist, threads: [thread] }) },
+      chat, loupist, threads: [thread], activeThread: thread, activeThreadId: thread.id, messages: thread.messages,
+      isRunning: false, memorySaving: false, submit, steer: vi.fn(),
+      retryLast: async () => ({ prompt: user.content, files: [], replaceLastExchange: retry }), replaceThread: vi.fn(),
+      deepSkillEnabled: false, onOpenChat: vi.fn(), onCreateThread: vi.fn(), knowledgePins: [],
+      modelCatalog: beforeRefresh, modelSelection: pinned, onModelUsed: vi.fn(), onResolveModelSelection: async () => auto,
+      onStoreComposerModel: storeModel, botInbox,
+    }));
+    if (action === "retry") {
+      act(() => result.current.retryFailed());
+    } else {
+      act(() => result.current.editUser(user, 0));
+      await act(async () => { expect(await result.current.send("Check next year's capacity")).toBe(true); });
+    }
+    await waitFor(() => expect(submit).toHaveBeenCalledOnce());
+    expect(storeModel).toHaveBeenCalledExactlyOnceWith(thread.id, auto.composerModel);
+    expect(enqueue).not.toHaveBeenCalled();
+    const call = submit.mock.calls[0]!;
+    expect(call.slice(3, 6)).toEqual(["", "", {}]);
+    expect(call.slice(11, 13)).toEqual(action === "retry" ? [retry, undefined] : [undefined, user.id]);
+  });
+
+  it("advances Bot's send scroll token exactly once when an edit is accepted", async () => {
+    const message: ChatMessage = {
+      id: "user-original", role: "user", content: "Original message",
+      status: "complete", created_at: "2026-11-01T00:00:00Z",
+    };
+    const thread = { ...emptyChatThread(loupist.id), id: `home-${loupist.id}`, home: true, messages: [message] };
+    const submit = vi.fn<Parameters<typeof useChatSubmission>[0]["submit"]>()
+      .mockResolvedValueOnce({ accepted: false, error: "Rejected edit" })
+      .mockResolvedValueOnce({ accepted: true, runId: "edited-run" });
+    const { result } = renderHook(() => useChatSubmission({
+      bridge: { ...bridge, loupistSelect: async () => ({ loupist, threads: [thread] }) },
+      chat, loupist, threads: [thread], activeThread: thread, activeThreadId: thread.id,
+      messages: thread.messages, isRunning: false, memorySaving: false, submit,
+      steer: vi.fn(), retryLast: vi.fn(), replaceThread: vi.fn(),
+      deepSkillEnabled: false, onOpenChat: vi.fn(), onCreateThread: vi.fn(), knowledgePins: [],
+      modelCatalog: catalog, modelSelection, onModelUsed: vi.fn(),
+    }));
+
+    const initialToken = result.current.localSendToken;
+    act(() => result.current.editUser(message, 0));
+    await act(async () => { expect(await result.current.send("Edited message")).toBe(false); });
+    expect(result.current.localSendToken).toBe(initialToken);
+    expect(result.current.isEditingHere).toBe(true);
+
+    await act(async () => { expect(await result.current.send("Edited message")).toBe(true); });
+    expect(submit.mock.calls[1]?.[12]).toBe(message.id);
+    expect(result.current.localSendToken).toBe(initialToken + 1);
+    expect(result.current.isEditingHere).toBe(false);
+  });
+
+  it.each([
+    ["aborted", REPLY_STOPPED],
+    ["error", REPLY_FAILED],
+  ] as const)("holds Bot messages in FIFO order after %s, including a later Send", async (terminal, hold) => {
+    const thread = { ...emptyChatThread(loupist.id), id: `home-${loupist.id}`, home: true };
+    const session = createChatDraftSession();
+    const submit = vi.fn(async (_threadId: string, text: string) => ({ accepted: true as const, runId: text }));
+    const { result, rerender } = renderHook(({ running }) => useChatSubmission({
+      bridge, chat, loupist, threads: [thread], activeThread: thread, activeThreadId: thread.id,
+      messages: [{ id: "reply", role: "assistant", content: "", created_at: thread.updated_at, status: running ? "streaming" : terminal }],
+      isRunning: running, memorySaving: false, submit, steer: vi.fn(),
+      retryLast: vi.fn(), replaceThread: vi.fn(), deepSkillEnabled: false, onOpenChat: vi.fn(),
+      onCreateThread: vi.fn(), knowledgePins: [], modelCatalog: catalog, modelSelection, onModelUsed: vi.fn(),
+      sessionDrafts: session,
+    }), { initialProps: { running: true } });
+    const pending = () => session.getSnapshot().queued[thread.id]?.map((item) => item.text) ?? [];
+    await act(async () => {
+      await result.current.enqueueFollowUp("U2");
+      await result.current.enqueueFollowUp("U3");
+    });
+    rerender({ running: false });
+    expect(session.getSnapshot().holds[thread.id]).toBe(hold);
+    expect(pending()).toEqual(["U2", "U3"]);
+    expect(submit).not.toHaveBeenCalled();
+
+    // A fresh Send on the now-idle Bot must never jump ahead of either held message.
+    await act(async () => { expect(await result.current.send("U4")).toBe(true); });
+    expect([...submit.mock.calls.map(([, text]) => text), ...pending()]).toEqual(["U2", "U3", "U4"]);
+  });
+
   it("submits a draft on the Chat that committed while the session was being created", async () => {
     setOnline(true);
     const accepted = async (threadId: string, text: string) => ({ accepted: true as const, runId: "run", threadId, text });
@@ -91,7 +214,7 @@ describe("useChatSubmission", () => {
         memorySaving: false,
         submit: phase === "draft" ? submitDraft : submitLive,
         steer: vi.fn(),
-        commitSteers: vi.fn(),
+
         retryLast: vi.fn(),
         replaceThread: vi.fn(),
         deepSkillEnabled: false,
@@ -128,7 +251,7 @@ describe("useChatSubmission", () => {
       const { t } = useTranslation("chat");
       const submission = useChatSubmission({
         bridge, chat, loupist, threads: [thread], activeThread: thread, activeThreadId: thread.id,
-        messages: [], isRunning: false, memorySaving: false, submit, steer: vi.fn(), commitSteers: vi.fn(),
+        messages: [], isRunning: false, memorySaving: false, submit, steer: vi.fn(),
         retryLast: vi.fn(), replaceThread: vi.fn(), deepSkillEnabled: false, onOpenChat: vi.fn(),
         onCreateThread: vi.fn(), knowledgePins: [], modelCatalog: catalog, modelSelection, onModelUsed: vi.fn(),
         sessionDrafts: session,
@@ -171,7 +294,7 @@ describe("useChatSubmission", () => {
     function Bound({ active, submit, current }: { active: ChatThread; submit: typeof submitA; current: Chat<LoupistUIMessage> }) {
       const submission = useChatSubmission({
         bridge, chat: current, loupist, threads: [threadA, threadB], activeThread: active, activeThreadId: active.id,
-        messages: [], isRunning: false, memorySaving: false, submit, steer: vi.fn(), commitSteers: vi.fn(),
+        messages: [], isRunning: false, memorySaving: false, submit, steer: vi.fn(),
         retryLast: vi.fn(), replaceThread: vi.fn(), deepSkillEnabled: false, onOpenChat: vi.fn(),
         onCreateThread: vi.fn(), knowledgePins: [], modelCatalog: catalog, modelSelection, onModelUsed: vi.fn(),
         sessionDrafts: session,
@@ -214,7 +337,7 @@ describe("useChatSubmission", () => {
       const submission = useChatSubmission({
         bridge, chat: current, loupist, threads: [thread], activeThread: thread, activeThreadId: thread.id,
         messages: phase === "idle" ? [] : [phase === "running" ? streaming : aborted],
-        isRunning: phase === "running", memorySaving: false, submit, steer: vi.fn(), commitSteers: vi.fn(),
+        isRunning: phase === "running", memorySaving: false, submit, steer: vi.fn(),
         retryLast: vi.fn(), replaceThread: vi.fn(), deepSkillEnabled: false, onOpenChat: vi.fn(),
         onCreateThread: vi.fn(), knowledgePins: [], modelCatalog: catalog, modelSelection, onModelUsed: vi.fn(),
         sessionDrafts: session, onWaitForMemory: registry.waitForMemory,
@@ -263,7 +386,7 @@ describe("useChatSubmission", () => {
       const submission = useChatSubmission({
         bridge, chat: current, loupist, threads: [thread], activeThread: thread, activeThreadId: thread.id,
         messages: phase === "idle" ? [] : [phase === "running" ? streaming : aborted],
-        isRunning: phase === "running", memorySaving: false, submit, steer: vi.fn(), commitSteers: vi.fn(),
+        isRunning: phase === "running", memorySaving: false, submit, steer: vi.fn(),
         retryLast: vi.fn(), replaceThread: vi.fn(), deepSkillEnabled: false, onOpenChat: vi.fn(),
         onCreateThread: vi.fn(), knowledgePins: [], modelCatalog: catalog, modelSelection, onModelUsed: vi.fn(),
         sessionDrafts: session, onWaitForMemory: registry.waitForMemory,
@@ -295,7 +418,7 @@ describe("useChatSubmission", () => {
   });
 
   it("steers a plain-text send while a reply is running", async () => {
-    const steer = vi.fn(async (text: string) => ({ id: "steer-1", text, createdAt: "2026-11-01T00:00:00.000Z" }));
+    const steer = vi.fn(async (text: string, clientId: string) => steerReceipt("steer-1", text, clientId));
     const submit = vi.fn();
     const thread: ChatThread = { ...emptyChatThread(loupist.id), id: "chat-1", title: "Margins" };
     const api: { send?: (text: string) => Promise<boolean> } = {};
@@ -303,7 +426,7 @@ describe("useChatSubmission", () => {
       const submission = useChatSubmission({
         bridge, chat, loupist, threads: [thread], activeThread: thread, activeThreadId: thread.id,
         messages: [{ id: "asst", role: "assistant", content: "", created_at: "2026-11-01T00:00:00.000Z", status: "streaming" }],
-        isRunning: true, memorySaving: false, submit, steer, commitSteers: vi.fn(),
+        isRunning: true, memorySaving: false, submit, steer,
         retryLast: vi.fn(), replaceThread: vi.fn(), deepSkillEnabled: false, onOpenChat: vi.fn(),
         onCreateThread: vi.fn(), knowledgePins: [], modelCatalog: catalog, modelSelection, onModelUsed: vi.fn(),
       });
@@ -312,8 +435,104 @@ describe("useChatSubmission", () => {
     }
     render(<Running />);
     await act(async () => { expect(await api.send!("look at cash")).toBe(true); });
-    expect(steer).toHaveBeenCalledWith("look at cash");
+    expect(steer).toHaveBeenCalledWith("look at cash", expect.any(String), "run");
     expect(submit).not.toHaveBeenCalled();
+  });
+
+  it("restores a lost-receipt draft on return to the thread and retries with its original client ID", async () => {
+    const sessionDrafts = createChatDraftSession();
+    const thread: ChatThread = { ...emptyChatThread(loupist.id), id: "chat-steer-retry", title: "Margins" };
+    let loseReceipt!: (value: null) => void;
+    const steer = vi.fn((_text: string, _clientId: string, _runId: string): Promise<ChatControlReceipt | null> =>
+      new Promise((resolve) => { loseReceipt = resolve; }));
+    const show = () => renderHook(() => useChatSubmission({
+      bridge, chat, loupist, threads: [thread], activeThread: thread, activeThreadId: thread.id,
+      messages: [{ id: "asst", role: "assistant", content: "Writing", created_at: "2026-11-01T00:00:00Z", status: "streaming" }],
+      isRunning: true, memorySaving: false, submit: vi.fn(), steer, retryLast: vi.fn(),
+      replaceThread: vi.fn(), deepSkillEnabled: false, onOpenChat: vi.fn(), onCreateThread: vi.fn(),
+      knowledgePins: [], modelCatalog: catalog, modelSelection, onModelUsed: vi.fn(), sessionDrafts,
+    }));
+    const first = show();
+    const text = "Check the December filing";
+    act(() => first.result.current.setPrompt(text));
+    let pending!: Promise<boolean>;
+    act(() => { pending = first.result.current.send(text); });
+    expect(first.result.current.prompt).toBe("");
+    expect(first.result.current.pendingSteering).toBe(true);
+    const request = steer.mock.calls[0]!;
+    first.unmount();
+    await act(async () => { loseReceipt(null); expect(await pending).toBe(false); });
+
+    const reopened = show();
+    await waitFor(() => expect(reopened.result.current.prompt).toBe(text));
+    expect(reopened.result.current.unsentSteer).toMatchObject({ text, restored: { prompt: text } });
+    steer.mockResolvedValueOnce(steerReceipt("delivered", text, request[1]));
+    await act(async () => { expect(await reopened.result.current.send(text)).toBe(true); });
+    expect(steer.mock.calls).toEqual([request, request]);
+    expect(reopened.result.current.pendingSteering).toBe(false);
+  });
+
+  it.each(["stream", "replay"] as const)("reconciles a late %s delivery after both IPC receipts were lost", async (source) => {
+    const { result, request, chat, sessionDrafts, threadId } = renderSteeringSubmission(streamingAnswer);
+    request.mockRejectedValue(new Error("Lost IPC receipt"));
+    const text = "Check the December filing";
+    act(() => result.current.setPrompt(text));
+    await act(async () => { expect(await result.current.send(text)).toBe(false); });
+    const sent = request.mock.calls[0]![0];
+    expect(request.mock.calls).toEqual([[sent], [sent]]);
+    expect(result.current.prompt).toBe(text);
+    expect(result.current.unsentSteer).toMatchObject({ clientId: sent.client_id, restored: { prompt: text } });
+
+    const newerDraft = "I also want the filed statements";
+    if (source === "replay") act(() => result.current.setPrompt(newerDraft));
+    const receipt = steerReceipt("late-guide", text, sent.client_id);
+    act(() => {
+      const delivered = source === "stream" ? [{ ...streamingAnswer, delivered_instructions: [receipt] }]
+        : [deliveredSteerMessage(receipt), streamingAnswer];
+      chat.messages = delivered.map(toLoupistUIMessage);
+    });
+    await waitFor(() => expect(result.current.unsentSteer).toBeUndefined());
+    expect(result.current.prompt).toBe(source === "stream" ? "" : newerDraft);
+    expect(result.current.steerAnnouncement).toBe("delivered");
+    expect(sessionDrafts.getSnapshot().steerRetries[threadId]).toEqual([]);
+  });
+
+  it.each([false, true])("allocates a fresh client ID after definitive rejection (lost first IPC receipt: %s)", async (lostFirstReceipt) => {
+    const { result, request } = renderSteeringSubmission(streamingAnswer);
+    if (lostFirstReceipt) request.mockRejectedValueOnce(new Error("Lost IPC receipt"));
+    request.mockRejectedValueOnce({ code: "conflict", message: "Instruction was rejected" });
+    const text = "Check the December filing";
+    act(() => result.current.setPrompt(text));
+    await act(async () => { expect(await result.current.send(text)).toBe(false); });
+    expect(request).toHaveBeenCalledTimes(lostFirstReceipt ? 2 : 1);
+    const rejected = request.mock.calls[0]![0];
+    expect(request.mock.calls.every(([sent]) => sent.client_id === rejected.client_id)).toBe(true);
+    expect(result.current.prompt).toBe(text);
+
+    request.mockImplementation(async (sent) => {
+      if (sent.client_id === rejected.client_id) throw { code: "conflict", message: "This ID was rejected" };
+      return steerReceipt("new-guide", sent.prompt, sent.client_id);
+    });
+    await act(async () => { expect(await result.current.send(text)).toBe(true); });
+    expect(request.mock.lastCall?.[0]).toEqual({ ...rejected, client_id: expect.any(String) });
+    expect(request.mock.lastCall?.[0].client_id).not.toBe(rejected.client_id);
+  });
+
+  it("keeps the draft and waits for a streaming run ID before offering steering", async () => {
+    const { result, request, chat } = renderSteeringSubmission({ ...streamingAnswer, status: "complete", run_id: "previous-run" });
+    const text = "Guide the new reply";
+    act(() => result.current.setPrompt(text));
+    expect(result.current.waitingForSteerRun).toBe(true);
+    await act(async () => { expect(await result.current.send(text)).toBe(false); });
+    expect(result.current.prompt).toBe(text);
+    expect(request).not.toHaveBeenCalled();
+
+    act(() => { chat.messages = [toLoupistUIMessage(streamingAnswer)]; });
+    await waitFor(() => expect(result.current.waitingForSteerRun).toBe(false));
+    request.mockImplementation(async (sent) => steerReceipt("new-guide", sent.prompt, sent.client_id));
+    await act(async () => { expect(await result.current.send(text)).toBe(true); });
+    expect(request).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ expected_run_id: "run", prompt: text }));
+    expect(result.current.prompt).toBe("");
   });
 
   it("dispatches a follow-up whose model write finishes after the reply settles", async () => {
@@ -324,13 +543,12 @@ describe("useChatSubmission", () => {
     const streaming = { id: "asst", role: "assistant" as const, content: "", created_at: "2026-11-01T00:00:00.000Z", status: "streaming" as const };
     const done = { ...streaming, status: "complete" as const, content: "Done" };
     const file = { type: "file" as const, mediaType: "text/plain", url: "data:text/plain,hi", filename: "a.txt" };
-    const commitSteers = vi.fn();
     const api: { send?: (text: string, files?: typeof file[]) => Promise<boolean> } = {};
     function FollowUp({ running }: { running: boolean }) {
       const submission = useChatSubmission({
         bridge, chat, loupist, threads: [thread], activeThread: thread, activeThreadId: thread.id,
         messages: running ? [streaming] : [done], isRunning: running, memorySaving: false, submit,
-        steer: vi.fn(), commitSteers, retryLast: vi.fn(), replaceThread: vi.fn(),
+        steer: vi.fn(), retryLast: vi.fn(), replaceThread: vi.fn(),
         deepSkillEnabled: false, onOpenChat: vi.fn(), onCreateThread: vi.fn(), knowledgePins: [],
         modelCatalog: catalog, modelSelection, onModelUsed: vi.fn(), onStoreComposerModel,
       });
@@ -359,7 +577,7 @@ describe("useChatSubmission", () => {
     function Draft() {
       const submission = useChatSubmission({
         bridge, chat, loupist, threads: [empty], activeThread: empty, activeThreadId: empty.id,
-        messages: [], isRunning: false, memorySaving: false, submit: vi.fn(), steer: vi.fn(), commitSteers: vi.fn(),
+        messages: [], isRunning: false, memorySaving: false, submit: vi.fn(), steer: vi.fn(),
         retryLast: vi.fn(), replaceThread: vi.fn(), deepSkillEnabled: false, onOpenChat: vi.fn(),
         onCreateThread, knowledgePins: [], modelCatalog: catalog, modelSelection, onModelUsed: vi.fn(),
         onResolveModelSelection,
@@ -391,7 +609,7 @@ describe("useChatSubmission", () => {
       const [active, setActive] = useState(threadA);
       const submission = useChatSubmission({
         bridge, chat, loupist, threads: [threadA, threadB, threadC], activeThread: active, activeThreadId: active.id,
-        messages: [], isRunning: false, memorySaving: false, submit, steer: vi.fn(), commitSteers: vi.fn(),
+        messages: [], isRunning: false, memorySaving: false, submit, steer: vi.fn(),
         retryLast: vi.fn(), replaceThread: vi.fn(), deepSkillEnabled: false, onOpenChat: vi.fn(),
         onCreateThread: vi.fn(), knowledgePins: [], modelCatalog: catalog, modelSelection, onModelUsed: vi.fn(),
         onStoreComposerModel,
@@ -432,7 +650,7 @@ describe("useChatSubmission", () => {
       const [active, setActive] = useState(threadA);
       const submission = useChatSubmission({
         bridge, chat, loupist, threads: [threadA, threadB], activeThread: active, activeThreadId: active.id,
-        messages: [], isRunning: false, memorySaving: false, submit, steer: vi.fn(), commitSteers: vi.fn(),
+        messages: [], isRunning: false, memorySaving: false, submit, steer: vi.fn(),
         retryLast: vi.fn(), replaceThread: vi.fn(), deepSkillEnabled: false, onOpenChat: vi.fn(),
         onCreateThread: vi.fn(), knowledgePins: [], modelCatalog: catalog, modelSelection, onModelUsed: vi.fn(),
         onStoreComposerModel,
@@ -469,7 +687,7 @@ describe("useChatSubmission", () => {
       const submission = useChatSubmission({
         bridge, chat, loupist, threads: [threadA, threadB], activeThread: active, activeThreadId: active.id,
         messages: active.id === threadA.id ? [running ? streaming : aborted] : [],
-        isRunning: running, memorySaving: false, submit, steer: vi.fn(), commitSteers: vi.fn(),
+        isRunning: running, memorySaving: false, submit, steer: vi.fn(),
         retryLast: vi.fn(), replaceThread: vi.fn(), deepSkillEnabled: false, onOpenChat: vi.fn(),
         onCreateThread: vi.fn(), knowledgePins: [], modelCatalog: catalog, modelSelection, onModelUsed: vi.fn(),
         onStoreComposerModel,
@@ -504,7 +722,7 @@ describe("useChatSubmission", () => {
       const submission = useChatSubmission({
         bridge, chat, loupist, threads: [threadA, threadB], activeThread: active, activeThreadId: active.id,
         messages: active.id === threadA.id && phase !== "idle" ? [phase === "running" ? streaming : aborted] : [],
-        isRunning: phase === "running", memorySaving: false, submit, steer: vi.fn(), commitSteers: vi.fn(),
+        isRunning: phase === "running", memorySaving: false, submit, steer: vi.fn(),
         retryLast: vi.fn(), replaceThread: vi.fn(), deepSkillEnabled: false, onOpenChat: vi.fn(),
         onCreateThread: vi.fn(), knowledgePins: [], modelCatalog: catalog, modelSelection, onModelUsed: vi.fn(),
         onStoreComposerModel, sessionDrafts: session,
@@ -548,7 +766,7 @@ describe("useChatSubmission", () => {
       const submission = useChatSubmission({
         bridge, chat, loupist, threads: [thread], activeThread: thread, activeThreadId: thread.id,
         messages: phase === "idle" ? [] : [phase === "running" ? streaming : aborted],
-        isRunning: phase === "running", memorySaving: false, submit, steer: vi.fn(), commitSteers: vi.fn(),
+        isRunning: phase === "running", memorySaving: false, submit, steer: vi.fn(),
         retryLast: vi.fn(), replaceThread: vi.fn(), deepSkillEnabled: false, onOpenChat: vi.fn(),
         onCreateThread: vi.fn(), knowledgePins: [], modelCatalog: catalog, modelSelection, onModelUsed: vi.fn(),
         onResolveModelSelection, onStoreComposerModel, sessionDrafts: session,
@@ -593,7 +811,7 @@ describe("useChatSubmission", () => {
         bridge, chat, loupist, threads: [thread], activeThread: thread, activeThreadId: thread.id,
         messages: phase ? [message(phase.id, phase.status)] : [],
         isRunning: phase?.status === "streaming", memorySaving: false, submit, steer: vi.fn(),
-        commitSteers: vi.fn(), retryLast: vi.fn(), replaceThread: vi.fn(), deepSkillEnabled: false,
+        retryLast: vi.fn(), replaceThread: vi.fn(), deepSkillEnabled: false,
         onOpenChat: vi.fn(), onCreateThread: vi.fn(), knowledgePins: [], modelCatalog: catalog, modelSelection,
         onModelUsed: vi.fn(), onStoreComposerModel, sessionDrafts: session,
       });
@@ -645,7 +863,7 @@ describe("useChatSubmission", () => {
       const submission = useChatSubmission({
         bridge, chat, loupist, threads: [threadA, threadB], activeThread: active, activeThreadId: active.id,
         messages: active.id === threadA.id && phase !== "other" ? [phase === "streaming" ? message : aborted] : [],
-        isRunning: phase === "streaming", memorySaving: false, submit, steer: vi.fn(), commitSteers: vi.fn(),
+        isRunning: phase === "streaming", memorySaving: false, submit, steer: vi.fn(),
         retryLast: vi.fn(), replaceThread: vi.fn(), deepSkillEnabled: false, onOpenChat: vi.fn(),
         onCreateThread: vi.fn(), knowledgePins: [], modelCatalog: catalog, modelSelection, onModelUsed: vi.fn(),
         onStoreComposerModel, sessionDrafts: session,
@@ -686,7 +904,7 @@ describe("useChatSubmission", () => {
       useChatSubmission({
         bridge, chat, loupist, threads: [thread], activeThread: thread, activeThreadId: thread.id,
         messages: [{ ...message, status }],
-        isRunning: running, stopping, memorySaving: false, submit, steer: vi.fn(), commitSteers: vi.fn(),
+        isRunning: running, stopping, memorySaving: false, submit, steer: vi.fn(),
         retryLast: vi.fn(), replaceThread: vi.fn(), deepSkillEnabled: false, onOpenChat: vi.fn(),
         onCreateThread: vi.fn(), knowledgePins: [], modelCatalog: catalog, modelSelection, onModelUsed: vi.fn(),
         sessionDrafts: session,
@@ -730,7 +948,7 @@ describe("useChatSubmission", () => {
         bridge, chat, loupist, threads: [threadA, threadB], activeThread: active, activeThreadId: active.id,
         messages: active.id === threadA.id && phase !== "away" ? messages : [],
         isRunning: active.id === threadA.id && (phase === "first-streaming" || phase === "local"),
-        memorySaving: false, submit, steer: vi.fn(), commitSteers: vi.fn(), retryLast: vi.fn(),
+        memorySaving: false, submit, steer: vi.fn(), retryLast: vi.fn(),
         replaceThread: vi.fn(), deepSkillEnabled: false, onOpenChat: vi.fn(), onCreateThread: vi.fn(),
         knowledgePins: [], modelCatalog: catalog, modelSelection, onModelUsed: vi.fn(),
         onStoreComposerModel, sessionDrafts: session,
@@ -779,7 +997,7 @@ describe("useChatSubmission", () => {
       const submission = useChatSubmission({
         bridge, chat, loupist, threads: [threadA, threadB], activeThread: active, activeThreadId: active.id,
         messages: running ? [streaming] : [], isRunning: running, memorySaving: false, submit, steer: vi.fn(),
-        commitSteers: vi.fn(), retryLast: vi.fn(), replaceThread: vi.fn(), deepSkillEnabled: false,
+        retryLast: vi.fn(), replaceThread: vi.fn(), deepSkillEnabled: false,
         onOpenChat: vi.fn(), onCreateThread: vi.fn(), knowledgePins: [], modelCatalog: catalog, modelSelection,
         onModelUsed: vi.fn(), onStoreComposerModel, sessionDrafts: session,
       });
@@ -808,8 +1026,8 @@ describe("useChatSubmission", () => {
     const valuation = { key: "skill:valuation", kind: "skill" as const, id: "valuation", label: "Valuation" };
     const draftA = { prompt: "Focus on cash", pins: [], files: [], chips: [world] };
     const draftB = { prompt: "", pins: [], files: [], chips: [] as typeof draftA.chips };
-    let resolveSteer: (receipt: { id: string; text: string; createdAt: string } | null) => void = () => {};
-    const steer = vi.fn(() => new Promise<{ id: string; text: string; createdAt: string } | null>((resolve) => { resolveSteer = resolve; }));
+    let resolveSteer: (receipt: ChatControlReceipt | null) => void = () => {};
+    const steer = vi.fn((_text: string, _clientId: string) => new Promise<ChatControlReceipt | null>((resolve) => { resolveSteer = resolve; }));
     const onChipsChange = vi.fn();
     const thread: ChatThread = { ...emptyChatThread(loupist.id), id: "thread-a", title: "A" };
     const streaming = { id: "asst", role: "assistant" as const, content: "", created_at: "2026-11-01T00:00:00.000Z", status: "streaming" as const };
@@ -817,7 +1035,7 @@ describe("useChatSubmission", () => {
     function Steering({ current }: { current: typeof draftA }) {
       const submission = useChatSubmission({
         bridge, chat, loupist, threads: [thread], activeThread: thread, activeThreadId: thread.id,
-        messages: [streaming], isRunning: true, memorySaving: false, submit: vi.fn(), steer, commitSteers: vi.fn(),
+        messages: [streaming], isRunning: true, memorySaving: false, submit: vi.fn(), steer,
         retryLast: vi.fn(), replaceThread: vi.fn(), deepSkillEnabled: false, onOpenChat: vi.fn(),
         onCreateThread: vi.fn(), knowledgePins: [], modelCatalog: catalog, modelSelection, onModelUsed: vi.fn(),
         draft: current, onChipsChange,
@@ -831,15 +1049,16 @@ describe("useChatSubmission", () => {
       steered = api.send!("Focus on cash", [], { draftText: "Focus on cash", submittedChips: [world] });
       await Promise.resolve();
     });
-    draftA.chips = [world, valuation];
+    expect(draftA.chips).toEqual([]);
+    draftA.chips = [valuation];
     view.rerender(<Steering current={draftB} />);
     await act(async () => {
-      resolveSteer({ id: "steer-1", text: "Focus on cash", createdAt: "2026-11-01T00:00:00.000Z" });
+      resolveSteer(steerReceipt("steer-1", "Focus on cash", steer.mock.calls.at(-1)![1]));
       await steered;
     });
     expect(draftA.chips).toEqual([valuation]);
     expect(draftB.chips).toEqual([]);
-    expect(onChipsChange).not.toHaveBeenCalled();
+    expect(onChipsChange).toHaveBeenCalledExactlyOnceWith([]);
   });
 
   it.each([true, false])("keeps an unsent draft when a Bot request arrives while streaming (model available=%s)", async (available) => {
@@ -852,7 +1071,7 @@ describe("useChatSubmission", () => {
       const submission = useChatSubmission({
         bridge, chat, loupist, activeThreadId: thread.id, activeThread: thread, threads: [thread],
         messages: [{ id: "a", role: "assistant", content: "answer", created_at: "2026-11-01", status: running ? "streaming" : "complete" }],
-        isRunning: running, memorySaving: false, submit, steer: vi.fn(), commitSteers: vi.fn(), retryLast: vi.fn(),
+        isRunning: running, memorySaving: false, submit, steer: vi.fn(), retryLast: vi.fn(),
         replaceThread: vi.fn(), deepSkillEnabled: false, onOpenChat: vi.fn(), onCreateThread: vi.fn(), knowledgePins: [],
         modelCatalog: available ? catalog : null, modelSelection, onModelUsed: vi.fn(),
         initialPrompt: "My unsent analysis", pendingSend: request, onPendingSendDone: done, sessionDrafts: session,
@@ -898,15 +1117,14 @@ describe("useChatSubmission", () => {
       queued: { ...current.queued, [thread.id]: [queuedPlain, queuedWithFile] },
     }));
 
-    let resolveSteer!: (value: { id: string; text: string; createdAt: string } | null) => void;
-    const steer = vi.fn(() => new Promise<{ id: string; text: string; createdAt: string } | null>((resolve) => { resolveSteer = resolve; }));
-    const commitSteers = vi.fn();
+    let resolveSteer!: (value: ChatControlReceipt | null) => void;
+    const steer = vi.fn((_text: string, _clientId: string) => new Promise<ChatControlReceipt | null>((resolve) => { resolveSteer = resolve; }));
     const api: { steerQueued?: (id: string) => Promise<boolean>; steeringQueuedId?: string | null } = {};
     function Harness() {
       const submission = useChatSubmission({
         bridge, chat, loupist, threads: [thread], activeThread: thread, activeThreadId: thread.id,
         messages: [{ id: "asst-1", role: "assistant", content: "", created_at: "2026-11-01T00:00:00.000Z", status: "streaming" }],
-        isRunning: true, memorySaving: false, submit: vi.fn(), steer, commitSteers, retryLast: vi.fn(),
+        isRunning: true, memorySaving: false, submit: vi.fn(), steer, retryLast: vi.fn(),
         replaceThread: vi.fn(), deepSkillEnabled: true, onOpenChat: vi.fn(), onCreateThread: vi.fn(),
         knowledgePins: [], modelCatalog: catalog, modelSelection, onModelUsed: vi.fn(), sessionDrafts: session,
       });
@@ -928,21 +1146,21 @@ describe("useChatSubmission", () => {
       secondCall = api.steerQueued!("q-plain");
       await Promise.resolve();
     });
-    expect(steer).toHaveBeenCalledExactlyOnceWith("Check Q4 gross margin guidance");
+    expect(steer).toHaveBeenCalledExactlyOnceWith("Check Q4 gross margin guidance", expect.any(String), "run");
     expect(api.steeringQueuedId).toBe("q-plain");
     expect(await secondCall).toBe(false);
 
     // Zero-loss rule: rejected/failed steer keeps the queued item intact.
     await act(async () => { resolveSteer(null); expect(await firstCall).toBe(false); });
     expect(session.getSnapshot().queued[thread.id]?.map((item) => item.id)).toEqual(["q-plain", "q-file"]);
-    expect(commitSteers).not.toHaveBeenCalled();
-    expect(api.steeringQueuedId).toBeNull();
+    expect(api.steeringQueuedId).toBeUndefined();
 
     // Succeeding steer commits and removes only the steered item from the queue.
-    const receipt = { id: "steer-1", text: "Check Q4 gross margin guidance", createdAt: "2026-11-01T00:00:05.000Z" };
+    const receipt = steerReceipt("steer-1", "Check Q4 gross margin guidance", steer.mock.calls.at(-1)![1]);
     steer.mockResolvedValueOnce(receipt);
     await act(async () => { expect(await api.steerQueued!("q-plain")).toBe(true); });
-    expect(commitSteers).toHaveBeenCalledWith([receipt]);
+    expect(steer.mock.calls[1]![1]).toBe(steer.mock.calls[0]![1]);
+    expect(session.getSnapshot().pendingSteers[thread.id]).toEqual([expect.objectContaining({ receipt })]);
     expect(session.getSnapshot().queued[thread.id]?.map((item) => item.id)).toEqual(["q-file"]);
   });
 
@@ -970,7 +1188,7 @@ describe("useChatSubmission", () => {
       const submission = useChatSubmission({
         bridge, chat, loupist, threads: [thread], activeThread: thread, activeThreadId: thread.id,
         messages: [{ id: "asst-1", role: "assistant", content: "", created_at: "2026-11-01T00:00:00.000Z", status: "streaming" }],
-        isRunning: true, memorySaving: false, submit: vi.fn(), steer, commitSteers: vi.fn(), retryLast: vi.fn(),
+        isRunning: true, memorySaving: false, submit: vi.fn(), steer, retryLast: vi.fn(),
         replaceThread: vi.fn(), deepSkillEnabled: true, onOpenChat: vi.fn(), onCreateThread: vi.fn(),
         knowledgePins: [], modelCatalog: catalog, modelSelection, onModelUsed: vi.fn(), sessionDrafts: session,
       });
@@ -999,15 +1217,14 @@ describe("useChatSubmission", () => {
     };
     session.update((current) => ({ ...current, queued: { ...current.queued, [thread.id]: [item] } }));
 
-    let resolveSteer!: (value: { id: string; text: string; createdAt: string } | null) => void;
-    const steer = vi.fn(() => new Promise<{ id: string; text: string; createdAt: string } | null>((resolve) => { resolveSteer = resolve; }));
-    const commitSteers = vi.fn();
+    let resolveSteer!: (value: ChatControlReceipt | null) => void;
+    const steer = vi.fn((_text: string, _clientId: string) => new Promise<ChatControlReceipt | null>((resolve) => { resolveSteer = resolve; }));
     const api: { steerQueued?: (id: string) => Promise<boolean> } = {};
     function Harness() {
       const submission = useChatSubmission({
         bridge, chat, loupist, threads: [thread], activeThread: thread, activeThreadId: thread.id,
         messages: [{ id: "asst-1", role: "assistant", content: "", created_at: "2026-11-01T00:00:00.000Z", status: "streaming" }],
-        isRunning: true, memorySaving: false, submit: vi.fn(), steer, commitSteers, retryLast: vi.fn(),
+        isRunning: true, memorySaving: false, submit: vi.fn(), steer, retryLast: vi.fn(),
         replaceThread: vi.fn(), deepSkillEnabled: true, onOpenChat: vi.fn(), onCreateThread: vi.fn(),
         knowledgePins: [], modelCatalog: catalog, modelSelection, onModelUsed: vi.fn(), sessionDrafts: session,
       });
@@ -1023,15 +1240,14 @@ describe("useChatSubmission", () => {
     // Unmount (same effect as switching away / closing panel) before steer resolves.
     view.unmount();
 
-    const receipt = { id: "steer-unmounted", text: "Check HBM4 pricing", createdAt: "2026-11-01T00:00:05.000Z" };
+    const receipt = steerReceipt("steer-unmounted", "Check HBM4 pricing", steer.mock.calls.at(-1)![1]);
     await act(async () => {
       resolveSteer(receipt);
       expect(await pending).toBe(true);
     });
     // Captured draftSession is reconciled so returning to this thread cannot resend q-switch.
     expect(session.getSnapshot().queued[thread.id]).toEqual([]);
-    expect(session.getSnapshot().steers[thread.id]).toEqual([receipt]);
-    expect(commitSteers).not.toHaveBeenCalled();
+    expect(session.getSnapshot().pendingSteers[thread.id]).toEqual([expect.objectContaining({ receipt })]);
   });
 
   it("holds settlement auto-dispatch while a queued steer is in flight and resumes cleanly after acceptance or rejection", async () => {
@@ -1051,15 +1267,15 @@ describe("useChatSubmission", () => {
     const q2 = { ...q1, id: "q-next", text: "Check cash flow" };
     session.update((current) => ({ ...current, queued: { ...current.queued, [thread.id]: [q1, q2] } }));
 
-    let resolveSteer!: (value: { id: string; text: string; createdAt: string } | null) => void;
-    const steer = vi.fn(() => new Promise<{ id: string; text: string; createdAt: string } | null>((resolve) => { resolveSteer = resolve; }));
+    let resolveSteer!: (value: ChatControlReceipt | null) => void;
+    const steer = vi.fn((_text: string, _clientId: string) => new Promise<ChatControlReceipt | null>((resolve) => { resolveSteer = resolve; }));
     const submit = vi.fn(async (_threadId: string, _text: string) => ({ accepted: true as const, runId: "run-next" }));
     const api: { steerQueued?: (id: string) => Promise<boolean> } = {};
     function Harness({ running }: { running: boolean }) {
       const submission = useChatSubmission({
         bridge, chat, loupist, threads: [thread], activeThread: thread, activeThreadId: thread.id,
         messages: [{ id: "asst-1", role: "assistant", content: "Done.", created_at: "2026-11-01T00:00:00.000Z", status: running ? "streaming" : "complete" }],
-        isRunning: running, memorySaving: false, submit, steer, commitSteers: vi.fn(), retryLast: vi.fn(),
+        isRunning: running, memorySaving: false, submit, steer, retryLast: vi.fn(),
         replaceThread: vi.fn(), deepSkillEnabled: true, onOpenChat: vi.fn(), onCreateThread: vi.fn(),
         knowledgePins: [], modelCatalog: catalog, modelSelection, onModelUsed: vi.fn(), sessionDrafts: session,
       });
@@ -1079,7 +1295,7 @@ describe("useChatSubmission", () => {
     expect(submit).not.toHaveBeenCalled();
 
     // Once steer accepts, q-head is dropped and settlement advances cleanly to q-next only.
-    const receipt = { id: "steer-race", text: "Check capex split", createdAt: "2026-11-01T00:00:05.000Z" };
+    const receipt = steerReceipt("steer-race", "Check capex split", steer.mock.calls.at(-1)![1]);
     await act(async () => {
       resolveSteer(receipt);
       expect(await pending).toBe(true);
@@ -1104,14 +1320,14 @@ describe("useChatSubmission", () => {
     };
     session.update((current) => ({ ...current, queued: { ...current.queued, [thread.id]: [item] } }));
 
-    let resolveSteer!: (value: { id: string; text: string; createdAt: string } | null) => void;
-    const steer = vi.fn(() => new Promise<{ id: string; text: string; createdAt: string } | null>((resolve) => { resolveSteer = resolve; }));
+    let resolveSteer!: (value: ChatControlReceipt | null) => void;
+    const steer = vi.fn((_text: string, _clientId: string) => new Promise<ChatControlReceipt | null>((resolve) => { resolveSteer = resolve; }));
     const api: { steerQueued?: (id: string) => Promise<boolean> } = {};
     function Harness() {
       const submission = useChatSubmission({
         bridge, chat, loupist, threads: [thread], activeThread: thread, activeThreadId: thread.id,
         messages: [{ id: "asst-1", role: "assistant", content: "", created_at: "2026-11-01T00:00:00.000Z", status: "streaming" }],
-        isRunning: true, memorySaving: false, submit: vi.fn(), steer, commitSteers: vi.fn(), retryLast: vi.fn(),
+        isRunning: true, memorySaving: false, submit: vi.fn(), steer, retryLast: vi.fn(),
         replaceThread: vi.fn(), deepSkillEnabled: true, onOpenChat: vi.fn(), onCreateThread: vi.fn(),
         knowledgePins: [], modelCatalog: catalog, modelSelection, onModelUsed: vi.fn(), sessionDrafts: session,
       });
@@ -1135,7 +1351,7 @@ describe("useChatSubmission", () => {
       },
     }));
 
-    const receipt = { id: "steer-old", text: "Original steer text", createdAt: "2026-11-01T00:00:05.000Z" };
+    const receipt = steerReceipt("steer-old", "Original steer text", steer.mock.calls.at(-1)![1]);
     await act(async () => {
       resolveSteer(receipt);
       expect(await pending).toBe(true);

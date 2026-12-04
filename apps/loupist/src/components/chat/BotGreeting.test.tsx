@@ -23,6 +23,17 @@ function setup() {
 
 afterEach(() => localStorage.clear());
 
+it("offers overnight changes as a quick ask", async () => {
+  const bridge = setup();
+  const onAsk = vi.fn();
+  const preset = vi.spyOn(bridge, "scheduledTaskFromPreset");
+  renderWithOpen(<BotGreeting bridge={bridge} loupistId={loupist.id} loupist={loupist} onAsk={onAsk} />);
+  await userEvent.click(await screen.findByRole("button", { name: "Overnight changes for what I follow" }));
+  expect(onAsk).toHaveBeenCalledExactlyOnceWith("Summarize what changed overnight for the assets I follow, with dated sources.");
+  expect(preset).not.toHaveBeenCalled();
+  expect(screen.queryByRole("button", { name: /briefing/i })).toBeNull();
+});
+
 it("names a tile by where it goes and reads its price and stated date after the name", async () => {
   renderWithOpen(<BotGreeting bridge={setup()} loupistId={loupist.id} loupist={loupist} onAsk={vi.fn()} />);
   const tile = await screen.findByRole("button", { name: "Open NVIDIA" });

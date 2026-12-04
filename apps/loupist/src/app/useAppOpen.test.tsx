@@ -15,7 +15,6 @@ const shell = (): AppOpenShell => ({
   openKnowledgePage: vi.fn(),
   openAssetPage: vi.fn(),
   openScheduledTask: vi.fn(),
-  showBriefing: vi.fn(),
   openSettings: vi.fn(),
   openFollowing: vi.fn(),
   askBotDraft: vi.fn(),

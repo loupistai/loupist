@@ -1,5 +1,5 @@
 import { Chat } from "@ai-sdk/react";
-import { act, render, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import i18n from "@/i18n";
 import { formatDateTime } from "@/i18n/format";
@@ -8,12 +8,57 @@ import { mockAssetId } from "../../bridge/mock/assets";
 import { TauriChatTransport, toLoupistUIMessage, type LoupistUIMessage } from "../../chat/ai-sdk";
 import { useLoupistChat } from "../../chat/useLoupistChat";
 import type { ChatMessage, ChatThread, ScheduledTaskListItem } from "../../types";
-import { renderWithOpen } from "../../test/open";
+import { recordVisit } from "../../app/loupistVisit";
+import { requestRow } from "../../test/attention";
+import { destinations, renderWithOpen } from "../../test/open";
 import { scheduledRunFixture } from "../../test/scheduledFixtures";
 import { ChatConversation } from "./ChatConversation";
 import { ChatExecutionProvider } from "./ChatExecutionContext";
 import { SafeMessageResponse } from "./SafeMessageResponse";
 import * as composerMentions from "../../chat/composerMentions";
+import { REPLY_STOPPED } from "../../chat/draftSession";
+import { botQueuedTurnKey, type ChatSubmission } from "../../chat/submission";
+import type { BotQueuedItem } from "./BotQueuedTurn";
+
+it("keeps the pending reply article mounted when its first host event arrives", () => {
+  const prompt: ChatMessage = { id: "question", role: "user", content: "What changed?", created_at: "2026-12-02T08:00:00Z" };
+  const reply: ChatMessage = { id: "answer", role: "assistant", content: "", status: "streaming", created_at: prompt.created_at };
+  const props = { loupistId: "desk", loupistName: "Desk", chatId: "research", run: { running: true },
+    onSuggestion: vi.fn(), onReadAttachment: vi.fn() };
+  const view = render(<ChatConversation {...props} messages={[prompt]} messageKeys={[prompt.id]} />);
+  const shell = view.container.querySelector("article.message.assistant");
+  expect(shell).not.toBeNull();
+  view.rerender(<ChatConversation {...props} messages={[prompt, reply]} messageKeys={[prompt.id, reply.id]} />);
+  expect(view.container.querySelector("article.message.assistant")).toBe(shell);
+  view.rerender(<ChatConversation {...props} run={{ running: false }}
+    messages={[prompt, { ...reply, id: "saved-answer", status: "complete", content: "The filing changed." }]} messageKeys={[prompt.id, reply.id]} />);
+  expect(view.container.querySelector("article.message.assistant")).toBe(shell);
+});
+
+it.each([4, 5])("keeps the latest Home result at second 4 until a distinct occurrence starts at second %i", (start) => {
+  const owner = "loupist-quality";
+  const second = (n: number) => new Date(n * 1000).toISOString();
+  const connectionId = "link-ab";
+  const post: ChatMessage = { id: "link", role: "assistant", status: "complete", content: "", created_at: second(1),
+    link: { connectionId, seedName: "A", farName: "B", nodeIds: ["a", "b"], path: [{ name: "B", relation: "USES" }] } };
+  const done: ChatMessage = { id: "result", role: "assistant", status: "complete", content: "Latest result", created_at: second(4),
+    handoff: { connectionId, handoffId: "new", chatId: "child-new", title: "New research", status: "done" } };
+  const child = (id: string, start: number): ChatThread => ({ id: "child-" + id, loupist_id: owner, title: id,
+    updated_at: second(8), use_memory: false, update_memory: false, messages: [],
+    research_handoff: { connectionId, handoffId: id, status: "running", createdAtMs: start * 1000 } });
+  const bridge = new MockLoupistBridge({ delay_ms: 0 });
+  const conversation = (threads: ChatThread[]) => <ChatExecutionProvider
+    value={{ bridge, loupistId: owner, threadId: "bot", surface: "bot", theme: "light", active: true }}>
+    <ChatConversation loupistId={owner} loupistName="Research" home bridge={bridge} threads={threads} messages={[post, done]}
+      messageKeys={[post.id, done.id]} onSuggestion={vi.fn()} onReadAttachment={vi.fn()} />
+  </ChatExecutionProvider>;
+  const stale = [child("old", 2), child("new", 4)];
+  const view = renderWithOpen(conversation(stale));
+  const link = within(document.querySelector(".thread-link")! as HTMLElement);
+  expect(link.getByRole("status")).toHaveTextContent("Research complete.");
+  view.rerender(conversation([child("again", start), ...stale]));
+  expect(link.getByRole("status")).toHaveTextContent("Researching it.");
+});
 
 /** A followed asset known by its name alone, as `assets_list` returns it. */
 const followedRow = (assetId: string, name: string) => ({ assetId, name, reference: null, followedAtMs: 0, createdAtMs: 0 });
@@ -21,6 +66,30 @@ const followedRow = (assetId: string, name: string) => ({ assetId, name, referen
 vi.mock("./SafeMessageResponse", () => ({
   SafeMessageResponse: vi.fn(({ text }: { text: string }) => <p>{text}</p>),
 }));
+
+it("keeps the original proposal card and the later Bot reply's research link when that reply rereads the proposal", () => {
+  const createdAt = "2026-11-13T00:00:00Z";
+  const receipt = {
+    task_id: "inventory-check", title: "Weekly inventory check", revision: 1, action: "created", status: "paused",
+    awaiting_confirmation: true, schedule: { kind: "once", at_ms: Date.parse(createdAt) + 86_400_000 },
+    target: { kind: "new_chat" }, next_run_at_ms: null, use_memory: true, update_memory: false,
+  } as const;
+  const child: ChatThread = { id: "inventory-research", title: "Inventory trends", loupist_id: "desk",
+    updated_at: createdAt, use_memory: true, update_memory: false, messages: [] };
+  const original: ChatMessage = { id: "proposal", role: "assistant", status: "complete", content: "Proposed a check.",
+    created_at: createdAt, schedule_receipts: [receipt] };
+  const handoff: ChatMessage = { ...original, id: "research-link", content: "Opened the research.",
+    research_session_id: child.id, schedule_receipts: [{ ...receipt, action: "viewed" }] };
+
+  const { open } = renderWithOpen(<ChatConversation home loupistId="desk" loupistName="Desk" chatId="home"
+    messages={[original, handoff]} messageKeys={[original.id, handoff.id]} threads={[child]}
+    onSuggestion={vi.fn()} onReadAttachment={vi.fn()} />);
+  expect(screen.getByText(receipt.title).closest("[data-message-id]")).toHaveAttribute("data-message-id", original.id);
+  const link = screen.getByRole("button", { name: child.title });
+  expect(link.closest("[data-message-id]")).toHaveAttribute("data-message-id", handoff.id);
+  fireEvent.click(link);
+  expect(destinations(open)).toEqual([{ kind: "chat", threadId: child.id }]);
+});
 
 it.each([
   ["en", "The AI service couldn't complete this run.", "The AI service received too many requests.", "This run couldn't finish.", "Next run", "Run now"],
@@ -45,7 +114,7 @@ it.each([
       model_profile_id: "", thinking_level: "", run_options: {}, use_memory: true, update_memory: false,
       latest_run: scheduledRunFixture({ task_id: taskId, run_id: "newer", status: "failed", error: rawError }),
     };
-    const list = vi.spyOn(bridge, "scheduledTasksList").mockResolvedValue([task]);
+    bridge.installScheduledTask(task, [task.latest_run!]);
     const retry = vi.spyOn(bridge, "scheduledTaskRunNow").mockResolvedValue(task.latest_run!);
     const select = vi.spyOn(bridge, "loupistSelect");
     const history = vi.spyOn(bridge, "scheduledTaskRuns");
@@ -97,7 +166,7 @@ it.each([
     expect(post("newer").getByText(`${nextLabel} ${formatDateTime(nextAt)}`)).toBeVisible();
     expect(post("deleted-task").queryByText(new RegExp(nextLabel))).toBeNull();
     expect(screen.queryByText(rawError)).toBeNull();
-    expect(list).toHaveBeenCalledWith({ loupist_id: loupistId });
+
     expect(history).not.toHaveBeenCalled();
     expect(select).not.toHaveBeenCalled();
     expect(retry).not.toHaveBeenCalled();
@@ -243,7 +312,6 @@ describe("Bot greeting", () => {
     let followed: Awaited<ReturnType<MockLoupistBridge["assetsList"]>> = [];
     vi.spyOn(bridge, "assetsList").mockImplementation(async () => followed);
     vi.spyOn(bridge, "principleList").mockResolvedValue([]);
-    vi.spyOn(bridge, "briefingSettingsGet").mockResolvedValue({ enabled: false, schedule: null, task: null } as unknown as Awaited<ReturnType<MockLoupistBridge["briefingSettingsGet"]>>);
     return { bridge, follow: (next: typeof followed) => { followed = next; } };
   };
 
@@ -424,4 +492,397 @@ it("ends the thread with a selectable point, so a drag below the last message st
   expect(answer.compareDocumentPosition(end) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   expect(end.compareDocumentPosition(screen.getByRole("textbox", { name: "Message" })) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   expect(end.nextElementSibling).toBeNull();
+});
+
+describe("Bot queued trailing bubbles", () => {
+  afterEach(async () => { await i18n.changeLanguage("en"); });
+
+  const queuedItem = (id: string, text: string): ChatSubmission => ({
+    id,
+    text,
+    createdAt: "2026-11-13T00:01:00Z",
+    privateChat: false,
+    modelProfileId: "model-1",
+    thinkingLevel: "medium",
+    runOptions: {},
+    files: [],
+    pins: [],
+  });
+
+  it("supports inline edit (Esc cancels without propagating), remove, and resume when held", async () => {
+    const user = userEvent.setup();
+    const onEdit = vi.fn();
+    const onRemove = vi.fn();
+    const onSendNow = vi.fn();
+    const parentEsc = vi.fn();
+    const messages: ChatMessage[] = [
+      { id: "u-1", role: "user", content: "First ask", status: "complete", created_at: "2026-11-13T00:00:00Z" },
+      { id: "a-1", role: "assistant", content: "", status: "aborted", created_at: "2026-11-13T00:00:05Z" },
+    ];
+    render(
+      <div onKeyDown={(event) => { if (event.key === "Escape") parentEsc(); }}>
+        <ChatConversation
+          home
+          loupistId="loupist-a"
+          loupistName="Loupist"
+          onSuggestion={vi.fn()}
+          onReadAttachment={vi.fn()}
+          messages={messages}
+          messageKeys={messages.map((item) => item.id)}
+          botQueue={{
+            items: [queuedItem("q-1", "Second ask"), queuedItem("q-2", "Third ask")],
+            models: [{ id: "model-1", provider: "test", model: "model", name: "Model", input: ["text"], reasoning: true, context_window: 10000, max_tokens: 1000, thinking_levels: ["medium"], thinking_level_map: {}, run_controls: [], credential_source: "saved" }],
+            holdReason: REPLY_STOPPED,
+            offline: false,
+            canSendNow: true,
+            onEdit,
+            onRemove,
+            onSendNow,
+          }}
+        />
+      </div>,
+    );
+
+    const queuedSections = [...document.querySelectorAll<HTMLElement>("section.turn[data-bot-queued]")];
+    expect(queuedSections).toHaveLength(2);
+    // Resume appears only on the first held bubble.
+    const first = within(queuedSections[0]!);
+    const second = within(queuedSections[1]!);
+    expect(first.getByText("Paused · reply stopped")).toBeVisible();
+    expect(first.getByRole("button", { name: "Send now" })).toBeEnabled();
+    expect(second.queryByRole("button", { name: "Send now" })).toBeNull();
+
+    await user.click(first.getByRole("button", { name: "Send now" }));
+    expect(onSendNow).toHaveBeenCalledExactlyOnceWith("q-1");
+
+    // Inline edit: Escape cancels without bubbling to parent.
+    await user.click(first.getByRole("button", { name: "Edit queued message" }));
+    const editor = first.getByRole("textbox", { name: "Queued message text" });
+    await user.type(editor, " draft{Escape}");
+    expect(parentEsc).not.toHaveBeenCalled();
+    expect(onEdit).not.toHaveBeenCalled();
+
+    // Inline edit: Enter commits updated text.
+    await user.click(first.getByRole("button", { name: "Edit queued message" }));
+    const editor2 = first.getByRole("textbox", { name: "Queued message text" });
+    await user.clear(editor2);
+    await user.type(editor2, "Updated second ask{Enter}");
+    expect(onEdit).toHaveBeenCalledExactlyOnceWith("q-1", "Updated second ask");
+
+    await user.click(second.getByRole("button", { name: "Remove queued message" }));
+    expect(onRemove).toHaveBeenCalledExactlyOnceWith("q-2");
+  });
+
+  it("renders Korean localized status and actions for queued Bot bubbles", async () => {
+    await i18n.changeLanguage("ko");
+    const messages: ChatMessage[] = [
+      { id: "u-1", role: "user", content: "첫 질문", status: "complete", created_at: "2026-11-13T00:00:00Z" },
+      {
+        id: "a-1", role: "assistant", content: "", status: "streaming", created_at: "2026-11-13T00:00:05Z",
+        progress: {
+          startedAtMs: 1, finishedAtMs: null, items: [],
+          questions: [{ requestId: "q1", question: "어느 분기인가요?", options: [{ label: "1분기" }], requestedAtMs: 1, state: "waiting" }],
+        },
+      },
+    ];
+    const bridge = new MockLoupistBridge({delay_ms: 0});
+    bridge.attentionItems = [requestRow("loupist-a", "home", "a-1", messages[1]!.progress!.questions![0]!)];
+    render(
+      <ChatConversation
+        home bridge={bridge} chatId="home"
+        run={{ running: true, stopping: false }}
+        loupistId="loupist-a"
+        loupistName="Loupist"
+        onSuggestion={vi.fn()}
+        onReadAttachment={vi.fn()}
+        messages={messages}
+        messageKeys={messages.map((item) => item.id)}
+        botQueue={{
+          items: [queuedItem("q-ko", "다음 질문")],
+          models: [],
+          offline: false,
+          canSendNow: false,
+          onEdit: vi.fn(),
+          onRemove: vi.fn(),
+          onSendNow: vi.fn(),
+        }}
+      />,
+    );
+    const queued = document.querySelector<HTMLElement>("section.turn[data-bot-queued]")!;
+    expect(await within(queued).findByText("위 질문의 답변을 기다리는 중")).toBeVisible();
+    expect(within(queued).getByRole("button", { name: "대기 중인 메시지 편집" })).toBeVisible();
+    expect(within(queued).getByRole("button", { name: "대기 중인 메시지 제거" })).toBeVisible();
+  });
+
+  it("suppresses data-entering when a queued Bot bubble settles into its admitted user turn", () => {
+    const initialMessages: ChatMessage[] = [
+      { id: "u-1", role: "user", content: "First ask", status: "complete", created_at: "2026-11-13T00:00:00Z" },
+      { id: "a-1", role: "assistant", content: "Working", status: "streaming", created_at: "2026-11-13T00:00:01Z" },
+    ];
+    const q2 = queuedItem("q-settle", "Queued follow-up");
+    const q2Key = botQueuedTurnKey(q2.id);
+
+    const view = render(
+      <ChatConversation
+        home
+        run={{ running: true, stopping: false }}
+        loupistId="loupist-a"
+        loupistName="Loupist"
+        onSuggestion={vi.fn()}
+        onReadAttachment={vi.fn()}
+        messages={initialMessages}
+        messageKeys={initialMessages.map((item) => item.id)}
+        botQueue={{
+          items: [q2],
+          models: [],
+          offline: false,
+          canSendNow: false,
+          onEdit: vi.fn(),
+          onRemove: vi.fn(),
+          onSendNow: vi.fn(),
+        }}
+      />,
+    );
+
+    const queuedSection = document.querySelector<HTMLElement>("section.turn[data-bot-queued]")!;
+    expect(queuedSection).toBeTruthy();
+
+    // Admit q2 under the same client key alongside a brand-new unqueued user message q3.
+    const settledMessages: ChatMessage[] = [
+      initialMessages[0]!,
+      { ...initialMessages[1]!, status: "complete", content: "Done." },
+      { id: "u-2", role: "user", content: q2.text, status: "complete", created_at: "2026-11-13T00:01:00Z" },
+      { id: "a-2", role: "assistant", content: "Follow-up answer.", status: "complete", created_at: "2026-11-13T00:01:02Z" },
+      { id: "u-3", role: "user", content: "Fresh unqueued ask", status: "complete", created_at: "2026-11-13T00:02:00Z" },
+    ];
+    view.rerender(
+      <ChatConversation
+        home
+        run={{ running: false, stopping: false }}
+        loupistId="loupist-a"
+        loupistName="Loupist"
+        onSuggestion={vi.fn()}
+        onReadAttachment={vi.fn()}
+        messages={settledMessages}
+        messageKeys={["u-1", "a-1", q2Key, "a-2", "user-fresh-3"]}
+        botQueue={{
+          items: [],
+          models: [],
+          offline: false,
+          canSendNow: true,
+          onEdit: vi.fn(),
+          onRemove: vi.fn(),
+          onSendNow: vi.fn(),
+        }}
+      />,
+    );
+
+    expect(document.querySelector("section.turn[data-bot-queued]")).toBeNull();
+    const settledTurns = [...document.querySelectorAll<HTMLElement>("section.turn")];
+    expect(settledTurns[1]).toBe(queuedSection);
+    // Settled queued bubble must NOT replay data-entering; fresh unqueued user bubble still gets data-entering.
+    const admittedQueuedArticle = settledTurns[1]!.querySelector<HTMLElement>(".message.user")!;
+    expect(admittedQueuedArticle).not.toHaveAttribute("data-entering");
+    const freshUserArticle = settledTurns[2]!.querySelector<HTMLElement>(".message.user")!;
+    expect(freshUserArticle).toHaveAttribute("data-entering", "true");
+  });
+
+  it("does not treat queued-item hydration or removal as a send scroll, and scrolls on explicit sendScrollToken (P2-3)", () => {
+    const messages: ChatMessage[] = [
+      { id: "u-1", role: "user", content: "First question", status: "complete", created_at: "2026-11-13T00:00:00Z" },
+      { id: "a-1", role: "assistant", content: "First answer.", status: "complete", created_at: "2026-11-13T00:00:02Z" },
+    ];
+    const q1: BotQueuedItem = {
+      id: "hydrated-uuid-1",
+      text: "Hydrated queued question",
+      createdAt: "2026-11-13T00:00:05Z",
+      privateChat: false,
+      modelProfileId: "",
+      thinkingLevel: "",
+      runOptions: {},
+      files: [],
+      pins: [],
+      inboxState: "queued",
+    };
+    const renderBot = (queued: BotQueuedItem[], sendScrollToken: number) => (
+      <ChatConversation
+        home
+        chatId="home-loupist-a"
+        run={{ running: false, stopping: false }}
+        loupistId="loupist-a"
+        loupistName="Loupist"
+        onSuggestion={vi.fn()}
+        onReadAttachment={vi.fn()}
+        messages={messages}
+        messageKeys={["u-1", "a-1"]}
+        sendScrollToken={sendScrollToken}
+        botQueue={{
+          items: queued,
+          models: [],
+          offline: false,
+          canSendNow: true,
+          onEdit: vi.fn(),
+          onRemove: vi.fn(),
+          onSendNow: vi.fn(),
+        }}
+      />
+    );
+    const view = render(renderBot([], 0));
+    const log = screen.getByRole("log");
+    let scrollTop = 1600;
+    Object.defineProperties(log, {
+      scrollHeight: { configurable: true, get: () => 2000 },
+      clientHeight: { configurable: true, get: () => 400 },
+      scrollTop: { configurable: true, get: () => scrollTop, set: (v: number) => { scrollTop = Math.max(0, Math.min(1600, v)); } },
+    });
+    // Simulate a reader who scrolled up to read older messages (releasing pinned-to-end).
+    fireEvent.wheel(log, { deltaY: -800 });
+    scrollTop = 200;
+    fireEvent.scroll(log);
+
+    // Hydrating a queued item must NOT yank scrollTop to the bottom.
+    view.rerender(renderBot([q1], 0));
+    expect(scrollTop).toBe(200);
+
+    // Removing that queued item must NOT yank scrollTop to the bottom.
+    view.rerender(renderBot([], 0));
+    expect(scrollTop).toBe(200);
+
+    // Explicit local send token increment scrolls to bottom.
+    view.rerender(renderBot([q1], 1));
+    expect(scrollTop).toBe(1600);
+  });
+});
+
+function recentDeliveries(now: number): ChatMessage[] {
+  return [1, 2, 3].map(number => ({
+    id: `delivery-${number}`, role: "assistant", status: "complete", host_composed: true, content: "No material changes.",
+    created_at: new Date(now - number * 60_000).toISOString(),
+    delivery: { run_id: `run-${number}`, task_id: `task-${number}`, task_title: "Review", task_kind: "custom", run_thread_id: null,
+      status: "succeeded", schedule: { kind: "once", at_ms: now - number * 60_000 }, finished_at_ms: now - number * 60_000 },
+  }));
+}
+
+it("keeps the exact ask attached to a scheduled delivery outside the collapsed away results", async () => {
+  const bridge = new MockLoupistBridge({ delay_ms: 0 });
+  const owner = "loupist-quality";
+  const now = Date.now();
+  recordVisit(owner, now - 10 * 3_600_000, now - 9 * 3_600_000);
+  const messages = recentDeliveries(now);
+  const ask = { id: "choose-benchmark", question: "Which benchmark?", options: [{ label: "Large caps" }, { label: "Small caps" }],
+    recommended: 0, createdAtMs: now - 60_000, expiresAtMs: now + 60_000 };
+  messages[0]!.ask = ask;
+  bridge.attentionItems = [{ kind: "ask", loupistId: owner, loupistName: "Desk", recordId: ask.id, ask, title: ask.question,
+    chatId: "bot", messageId: messages[0]!.id, atMs: ask.createdAtMs }];
+  const { container } = renderWithOpen(<ChatConversation loupistId={owner} loupistName="Desk" chatId="bot" home bridge={bridge}
+    messages={messages} messageKeys={messages.map(message => message.id)} onSuggestion={vi.fn()} onReadAttachment={vi.fn()} />);
+  expect(container.querySelector(".bot-away-block")).not.toHaveAttribute("open");
+  expect(container.querySelectorAll(".bot-away-block [data-delivery-run]")).toHaveLength(2);
+  const button = await screen.findByRole("button", { name: "Small caps" });
+  expect(button.closest("[data-ask]")).toHaveAttribute("data-ask", ask.id);
+  expect(button.closest("[data-ask]")).toHaveAttribute("data-attention-key");
+  expect(button.closest("details")).toBeNull();
+});
+
+describe("Bot delivery read acknowledgments", () => {
+  afterEach(() => { vi.unstubAllGlobals(); vi.useRealTimers(); });
+  function openDeliveries() {
+    const bridge = new MockLoupistBridge({ delay_ms: 0 });
+    const mark = vi.spyOn(bridge, "inboxMarkRead").mockResolvedValue();
+    const messages = recentDeliveries(Date.now());
+    const view = renderWithOpen(<ChatConversation loupistId="reading" loupistName="Desk" chatId="bot" home bridge={bridge}
+      messages={messages} messageKeys={messages.map(m => m.id)} onSuggestion={vi.fn()} onReadAttachment={vi.fn()} />);
+    return { mark, view };
+  }
+
+  it("leaves unobserved runs unread when viewport intersection is unavailable", async () => {
+    vi.useFakeTimers();
+    vi.stubGlobal("IntersectionObserver", undefined);
+    const { mark, view } = openDeliveries();
+    await act(() => vi.advanceTimersByTimeAsync(5000));
+    expect(mark).not.toHaveBeenCalled();
+    view.unmount();
+  });
+
+  it("retries a failed visible run, cancels retries when it leaves, and stops observing only after commit", async () => {
+    vi.useFakeTimers();
+    const observed = new Map<Element, (visible: boolean) => void>();
+    vi.stubGlobal("IntersectionObserver", class {
+      constructor(private readonly callback: (entries: Partial<IntersectionObserverEntry>[]) => void) {}
+      observe(target: Element) { observed.set(target, visible => this.callback([{ target, isIntersecting: visible, intersectionRatio: visible ? 1 : 0 }])); }
+      unobserve(target: Element) { observed.delete(target); }
+      disconnect() {}
+    });
+    const { mark, view } = openDeliveries();
+    mark.mockRejectedValueOnce(new Error("profile offline")).mockRejectedValueOnce(new Error("retry"));
+    const card = view.container.querySelector('[data-delivery-run="run-2"]')!;
+    const setVisible = observed.get(card)!;
+    setVisible(true);
+    await act(() => vi.advanceTimersByTimeAsync(1000));
+    expect(mark).toHaveBeenCalledTimes(1);
+    expect(observed.has(card)).toBe(true);
+    setVisible(false);
+    await act(() => vi.advanceTimersByTimeAsync(5000));
+    expect(mark).toHaveBeenCalledTimes(1);
+    setVisible(true);
+    await act(() => vi.advanceTimersByTimeAsync(3000));
+    expect(mark.mock.calls.map(([request]) => request)).toEqual(Array(3).fill({ loupistId: "reading", runIds: ["run-2"] }));
+    expect(observed.has(card)).toBe(false);
+    view.unmount();
+  });
+});
+
+it("keeps the queued steer node through delivery and renders the same Korean split after reopen", async () => {
+  const first = "한울정밀 영업이익률 📈";
+  const last = "재고일수 비교 🧮";
+  const text = first + last;
+  const bytes = (value: string) => new TextEncoder().encode(value).length;
+  const at = "2026-12-02T00:00:00Z";
+  const pending = { clientId: "client", runId: "run", text: "새 라인을 비교해 줘.", createdAt: at };
+  const steering = { clientId: pending.clientId, runId: pending.runId, answerId: "answer", answerByteOffset: bytes(first), deliveryState: "delivered" as const };
+  const receipt = { message_id: "steer", prompt: pending.text, mode: "steer" as const, created_at: at, steering };
+  const question: ChatMessage = { id: "question", role: "user", content: "Compare margins", created_at: at };
+  const live: ChatMessage = { id: "stream", role: "assistant", content: first, created_at: at, run_id: pending.runId, status: "streaming" };
+  const saved: ChatMessage = { ...live, id: steering.answerId, run_id: undefined, content: text, status: "complete" };
+  const savedSteer: ChatMessage = { id: receipt.message_id, role: "user", content: receipt.prompt, created_at: at, steer: true, steering };
+  const timeline: ChatThread["timeline"] = [
+    { kind: "message", message_id: question.id },
+    { kind: "answer", message_id: saved.id, start_byte: 0, end_byte: bytes(first) },
+    { kind: "message", message_id: savedSteer.id },
+    { kind: "answer", message_id: saved.id, start_byte: bytes(first), end_byte: bytes(text) },
+  ];
+  const show = (messages: ChatMessage[], messageKeys: string[], options: Partial<React.ComponentProps<typeof ChatConversation>> = {}) =>
+    <ChatConversation messages={messages} messageKeys={messageKeys} loupistId="loupist" loupistName="Lumi"
+      onSuggestion={vi.fn()} onEditUser={vi.fn()} onReadAttachment={vi.fn()} {...options} />;
+  const view = render(show([question, live], ["question", "live"], { pendingSteers: [pending], run: { running: true, stopping: false } }));
+  const bubble = screen.getByText(pending.text).closest("article")!;
+  expect(bubble).toHaveAttribute("data-steer-state", "queued");
+  expect(within(bubble).getByText("Queued · applies next step")).toBeVisible();
+
+  const assertOrder = () => {
+    const pre = view.container.querySelector('[data-answer-segment="prefix"]')!;
+    const post = view.container.querySelector('[data-answer-segment="final"]')!;
+    expect(pre).toHaveTextContent(first);
+    expect(pre).not.toHaveTextContent(last);
+    expect(post).toHaveTextContent(last);
+    expect(post).not.toHaveTextContent(first);
+    expect(pre.nextElementSibling).toBe(bubble);
+    expect(bubble.nextElementSibling).toBe(post);
+    expect(bubble).toHaveAttribute("data-steer-state", "delivered");
+    expect(bubble).not.toHaveAttribute("data-entering");
+    expect(within(bubble).queryByRole("button", { name: "Edit message" })).toBeNull();
+    expect(view.container.querySelectorAll(".turn-footer")).toHaveLength(1);
+    expect(pre.querySelector(".turn-footer, .message-meta")).toBeNull();
+    expect(post.querySelector(".turn-footer")).toBeTruthy();
+    expect(view.container).not.toHaveTextContent("\uFFFD");
+  };
+  view.rerender(show([question, { ...live, content: text, delivered_instructions: [receipt] }], ["question", "live"], { run: { running: true, stopping: false } }));
+  await waitFor(assertOrder);
+  view.rerender(show([question, savedSteer, saved], ["question", "native-steer", "live"], { timeline }));
+  await waitFor(assertOrder);
+
+  const user = userEvent.setup();
+  const copy = vi.spyOn(navigator.clipboard, "writeText").mockResolvedValue(undefined);
+  await user.click(await screen.findByRole("button", { name: "Copy answer" }));
+  expect(copy).toHaveBeenCalledExactlyOnceWith(text);
 });

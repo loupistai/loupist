@@ -7,7 +7,6 @@ use super::model::{
     mint_id, validate_token, ClaimStatus, TimePoint, WorldSnapshotBody, END_BASIS,
     SUPERSEDED_BY_CLAIM, SUPERSEDED_BY_SPAN,
 };
-use super::revision::StoredRevision;
 use super::world_episodes::{EndBasis, EpisodeEnd};
 use crate::store::user_context::MapContextItem;
 use rusqlite::{params, Connection, OptionalExtension, Transaction};
@@ -171,16 +170,18 @@ pub(super) fn last_effective_end(
 
 /// Reconcile dates crossed on the still-published World head. The recorded
 /// transitions are also the watermark for the next evaluation of this head.
-pub(super) fn reconcile_effective_ends(
+pub(super) fn reconcile_effective_ends_at(
     tx: &Transaction<'_>,
     loupist_id: &str,
-    revision: &StoredRevision,
+    record_id: &str,
+    revision_id: &str,
+    created_at_ms: i64,
     world: &WorldSnapshotBody,
     at_ms: i64,
 ) -> KnowledgeResult<()> {
-    let from_ms = last_effective_end(tx, loupist_id, &revision.record_id)?
+    let from_ms = last_effective_end(tx, loupist_id, record_id)?
         .unwrap_or(0)
-        .max(revision.created_at_ms);
+        .max(created_at_ms);
     if at_ms <= from_ms {
         return Ok(());
     }
@@ -196,7 +197,7 @@ pub(super) fn reconcile_effective_ends(
         ending_ids.insert(claim.id.clone());
         let mut event = super::growth::GrowthEvent::new(
             loupist_id,
-            &revision.record_id,
+            record_id,
             at_ms,
             "claim_ended",
             "processing",
@@ -204,7 +205,7 @@ pub(super) fn reconcile_effective_ends(
         );
         event.subject_id = Some(claim.id.clone());
         event.publication = Some(super::growth::WorldGrowthPublication {
-            revision_id: revision.revision_id.clone(),
+            revision_id: revision_id.to_owned(),
             source: None,
             fact_subject_id: if claim.connects_names() {
                 None
@@ -233,48 +234,57 @@ pub(super) fn reconcile_effective_ends(
     Ok(())
 }
 
+#[cfg(test)]
 pub(crate) fn reconcile_due_endings(
     tx: &Transaction<'_>,
     loupist_id: &str,
     at_ms: i64,
 ) -> KnowledgeResult<Option<i64>> {
+    Ok(reconcile_head(tx, loupist_id, at_ms)?.and_then(|(_, _, deadline)| deadline))
+}
+
+pub(super) fn reconcile_head(
+    tx: &Transaction<'_>,
+    loupist_id: &str,
+    at_ms: i64,
+) -> KnowledgeResult<Option<(String, String, Option<i64>)>> {
     let Some(world) = super::catalog::world_record(tx, loupist_id)? else {
         return Ok(None);
     };
-    let Some(revision_id) = world.revision_id else {
+    if world.revision_id.is_none() {
         return Ok(None);
-    };
-    let revision = super::revision::load_revision(tx, &revision_id)?;
-    let body: WorldSnapshotBody = super::canonical::from_json(&revision.payload_json)?;
-    reconcile_effective_ends(tx, loupist_id, &revision, &body, at_ms)?;
-    // Calendar bounds are checked by the existing local-midnight wake.
+    }
+    let (revision, body) =
+        super::world_store::load_body(tx, &world.record_id, super::world_store::Tier::Live)?;
+    reconcile_effective_ends_at(
+        tx,
+        loupist_id,
+        &world.record_id,
+        &revision.revision_id,
+        revision.at_ms,
+        &body,
+        at_ms,
+    )?;
+    let now = TimePoint::from_unix_ms(at_ms);
     let next = body
         .claims
         .iter()
         .filter(|claim| claim.status == ClaimStatus::Active)
         .filter_map(|claim| claim.invalid_at.as_ref())
-        .filter(|end| end.precision == super::TimePrecision::Instant)
-        .filter_map(|end| chrono::DateTime::parse_from_rfc3339(end.value.as_deref()?).ok())
-        .map(|instant| instant.timestamp_millis())
-        .filter(|time| *time > at_ms)
+        .filter(|end| !end.at_or_before(&now))
+        .filter_map(|end| match end.precision {
+            super::TimePrecision::Instant => {
+                chrono::DateTime::parse_from_rfc3339(end.value.as_deref()?)
+                    .ok()
+                    .map(|instant| instant.timestamp_millis())
+            }
+            super::TimePrecision::Date
+            | super::TimePrecision::Month
+            | super::TimePrecision::Year => super::graph_service::next_local_midnight_ms(at_ms),
+            super::TimePrecision::Unknown => None,
+        })
         .min();
-    Ok(next)
-}
-
-pub(super) fn reconcile_worlds(tx: &Transaction<'_>, at_ms: i64) -> KnowledgeResult<Option<i64>> {
-    let mut statement =
-        tx.prepare("SELECT owner_loupist_id FROM knowledge_records WHERE kind = 'world'")?;
-    let ids = statement
-        .query_map([], |row| row.get::<_, String>(0))?
-        .collect::<Result<Vec<_>, _>>()?;
-    let mut next = None;
-    for id in ids {
-        next = next
-            .into_iter()
-            .chain(reconcile_due_endings(tx, &id, at_ms)?)
-            .min();
-    }
-    Ok(next)
+    Ok(Some((world.record_id, revision.revision_id, next)))
 }
 
 fn recorded_pairs(
@@ -338,7 +348,7 @@ pub(super) fn after_seal(
     // a node, a confirmed node's name or aliases changed (learning keys its
     // cases by the World's current spellings), or a page still pending may
     // now be confirmed for learning by the Sources it cites.
-    let resolved_anchors = super::lens::resolve_anchors(tx, loupist_id, &next.nodes)?;
+    let resolved_anchors = super::lens::resolve_anchors(tx, loupist_id, &next.nodes, at_ms)?;
     if resolved_anchors > 0
         || super::lens::subject_spellings_changed(tx, loupist_id, previous, next)?
         || super::lens::pending_subjects_exist(tx, loupist_id)?
@@ -630,6 +640,265 @@ mod tests {
             node("a", "Alpha", "Organization", Some(("A", "KRX"))),
             node("b", "Beta", "Organization", None),
         ]
+    }
+
+    #[test]
+    fn world_store_reconcile_deadline_hits_and_failed_commits() {
+        let (_directory, store) = open_store();
+        let _memo = crate::knowledge::world_store::known::test_memo();
+        let world = world(&store);
+        let mut relation = claim("supply", "a", "b");
+        relation.invalid_at = Some(TimePoint::from_unix_ms(5_000));
+        seal(
+            &store,
+            &world,
+            base_nodes(),
+            vec![relation.clone()],
+            &[],
+            1_000,
+        );
+        let cache = crate::knowledge::graph_service::deadlines::EndingCache::default();
+        let next = |at| cache.next(&store.connection, at);
+        assert_eq!(next(2_000).unwrap(), Some(5_000));
+        {
+            let external = Connection::open(_directory.path().join("knowledge.sqlite")).unwrap();
+            external.execute_batch("BEGIN IMMEDIATE").unwrap();
+            // Repeated quiet supervisor wakes keep the deadline while an
+            // independent SQLite writer precludes a reconciliation transaction.
+            for at in 3_000..3_100 {
+                assert_eq!(next(at).unwrap(), Some(5_000));
+            }
+        }
+        // A rollback after the insertion must leave this same head due.
+        store
+            .connection
+            .lock()
+            .unwrap()
+            .execute_batch(
+                "CREATE TEMP TRIGGER fail_ending AFTER INSERT ON knowledge_growth_events
+             WHEN NEW.kind = 'claim_ended' BEGIN SELECT RAISE(ROLLBACK,'ending refused'); END;",
+            )
+            .unwrap();
+        assert!(next(5_000).is_err());
+        store
+            .connection
+            .lock()
+            .unwrap()
+            .execute_batch("DROP TRIGGER fail_ending")
+            .unwrap();
+        assert_eq!(next(5_001).unwrap(), None);
+        assert_eq!(
+            store
+                .read(|w| last_effective_end(w.tx, LOUPIST, &world))
+                .unwrap(),
+            Some(5_001)
+        );
+        // Moving the clock back makes the same head eligible for a fresh scan.
+        assert_eq!(next(4_000).unwrap(), Some(5_000));
+        relation.invalid_at = Some(TimePoint::from_unix_ms(9_000));
+        seal(&store, &world, base_nodes(), vec![relation], &[], 5_500);
+        assert_eq!(next(6_000).unwrap(), Some(9_000));
+        let day = crate::local_time::date_at_ms(6_000)
+            .unwrap()
+            .succ_opt()
+            .unwrap();
+        let mut calendar = claim("later", "a", "b");
+        calendar.invalid_at = Some(TimePoint {
+            precision: crate::knowledge::TimePrecision::Date,
+            value: Some(day.to_string()),
+            approximate: false,
+        });
+        seal(&store, &world, base_nodes(), vec![calendar], &[], 6_500);
+        let midnight = crate::local_time::start_of_local_day_ms(day);
+        assert_eq!(next(7_000).unwrap(), Some(midnight));
+        assert_eq!(next(midnight).unwrap(), None);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn folder_reconnect_reconciles_a_copy_with_the_same_head_and_earlier_watermark() {
+        use crate::{fs::loupist_root::BoundLoupistRoot, store::SqliteStore};
+        use std::sync::Arc;
+
+        let directory = tempfile::tempdir().unwrap();
+        let host =
+            Arc::new(SqliteStore::open_catalog(directory.path().join("catalog.sqlite")).unwrap());
+        let mut profile = crate::test_fixtures::loupist_profile(LOUPIST);
+        let root = |name| {
+            let path = directory.path().join(name);
+            std::fs::create_dir(&path).unwrap();
+            BoundLoupistRoot::open_unbound(path.canonicalize().unwrap()).unwrap()
+        };
+        let original = root("original");
+        profile.workspace_root = original.path().to_str().unwrap().into();
+        profile.root_filesystem_identity = original.identity();
+        host.create_loupist(&profile).unwrap();
+        let store = KnowledgeStore::for_loupist(host.clone(), LOUPIST).unwrap();
+        let world = world(&store);
+        let mut relation = claim("supply", "a", "b");
+        relation.invalid_at = Some(TimePoint::from_unix_ms(5_000));
+        seal(&store, &world, base_nodes(), vec![relation], &[], 1_000);
+        let copy = root("copy");
+        let data = copy.path().join(".loupist");
+        crate::fs::artifact_trust::create_private_directory(&data).unwrap();
+        let db = data.join("loupist.sqlite3");
+        // Copy exactly the pre-deadline state to a portable rollback-mode file.
+        host.lock_loupist(LOUPIST)
+            .unwrap()
+            .execute("VACUUM INTO ?1", [db.to_str().unwrap()])
+            .unwrap();
+        let cache = crate::knowledge::graph_service::deadlines::EndingCache::default();
+        assert_eq!(cache.next(&host, 5_001).unwrap(), None);
+        let mut updated = profile.clone();
+        updated.updated_at_ms += 1;
+        updated.workspace_root = copy.path().to_str().unwrap().into();
+        updated.root_filesystem_identity = copy.identity();
+        host.reconnect_loupist_workspace(&profile, &updated)
+            .unwrap();
+        let rebound = KnowledgeStore::for_loupist(host.clone(), LOUPIST).unwrap();
+        assert_eq!(
+            rebound
+                .read(|w| last_effective_end(w.tx, LOUPIST, &world))
+                .unwrap(),
+            None
+        );
+        assert_eq!(cache.next(&host, 5_002).unwrap(), None);
+        assert_eq!(
+            rebound
+                .read(|w| last_effective_end(w.tx, LOUPIST, &world))
+                .unwrap(),
+            Some(5_002)
+        );
+        assert!(store
+            .read(|w| last_effective_end(w.tx, LOUPIST, &world))
+            .is_err());
+    }
+
+    #[test]
+    fn benchmark_idle_world_reconciliation_against_fresh_scans() {
+        use crate::knowledge::graph_service::deadlines::EndingCache;
+        use std::time::Instant;
+
+        let (_directory, store) = open_store();
+        let _memo = crate::knowledge::world_store::known::test_memo();
+        let world = world(&store);
+        let claims = (0..128)
+            .map(|index| {
+                let mut edge = claim(&format!("supply-{index}"), "a", "b");
+                edge.proposition = format!("Alpha supplied batch {index} to Beta.");
+                edge.invalid_at = Some(TimePoint::from_unix_ms(5_000));
+                edge
+            })
+            .collect();
+        seal(&store, &world, base_nodes(), claims, &[], 1_000);
+        let cache = EndingCache::default();
+        let due = cache.next(&store.connection, 2_000).unwrap();
+        assert_eq!(due, Some(5_000));
+        let start = Instant::now();
+        for at in 2_000..2_100 {
+            assert_eq!(cache.next(&store.connection, at).unwrap(), due);
+        }
+        let cached = start.elapsed();
+        let start = Instant::now();
+        for at in 2_000..2_100 {
+            assert_eq!(
+                EndingCache::default().next(&store.connection, at).unwrap(),
+                due
+            );
+        }
+        eprintln!(
+            "128 claims, 100 quiet wakes: cached {cached:?}, fresh scans {:?}",
+            start.elapsed()
+        );
+    }
+
+    #[test]
+    fn extraction_assets_journal_pack_and_endings_read_the_table_backed_world() {
+        use crate::commands::assets::wire::AssetRow;
+        use crate::knowledge::{assets, journal, shared_pack, world_extract};
+
+        let (_directory, store) = open_store();
+        let record = world(&store);
+        let mut relationship = claim("supply", "a", "b");
+        relationship.invalid_at = Some(TimePoint::from_unix_ms(5_000));
+        seal(
+            &store,
+            &record,
+            base_nodes(),
+            vec![relationship],
+            &[],
+            1_000,
+        );
+        let asset = AssetRow {
+            asset_id: assets::asset_id("A", "KRX"),
+            name: "Alpha".into(),
+            reference: None,
+            created_at_ms: 1_000,
+            followed_at_ms: Some(1_000),
+        };
+        let read = |tx: &Transaction<'_>| {
+            let head = crate::knowledge::world_changes::world_head_revision(tx, LOUPIST)?
+                .expect("sealed World");
+            let body =
+                world_extract::load_body(tx, &head, crate::knowledge::world_store::Tier::All)?;
+            let page = assets::stored_page_view(tx, LOUPIST, asset.clone())?;
+            assert_eq!(page.entity_id.as_deref(), Some("a"));
+            assert_eq!(
+                page.map,
+                Some(assets::MapCounts {
+                    suppliers: 0,
+                    customers: 1
+                })
+            );
+            journal::validate_entities(tx, LOUPIST, &["a".into(), "b".into()])?;
+            assert!(journal::validate_entities(tx, LOUPIST, &["missing".into()]).is_err());
+            let exported = shared_pack::export_snapshot(tx, LOUPIST)?;
+            let removable = shared_pack::removable_world(
+                tx,
+                LOUPIST,
+                &shared_pack::ImportRefs {
+                    claims: BTreeSet::from(["supply".into()]),
+                    ..Default::default()
+                },
+            )?;
+            let next = reconcile_due_endings(tx, LOUPIST, 2_000)?;
+            Ok::<_, crate::knowledge::KnowledgeError>((
+                body,
+                exported.nodes,
+                exported.claims,
+                removable,
+                next,
+            ))
+        };
+        store.transact(|write| {
+            assets::ensure_asset_page(write.tx, LOUPIST, &asset, 1_000)?;
+            let expected = read(write.tx)?;
+            assert_eq!(expected.3, (0, 1));
+            assert_eq!(expected.4, Some(5_000));
+            // World revision metadata still exists, but its JSON cannot supply a body.
+            write.tx.execute_batch(
+                "UPDATE knowledge_erasure SET armed = 1 WHERE id = 1;
+                 DROP TRIGGER knowledge_record_revisions_no_update;",
+            )?;
+            assert_eq!(write.tx.execute(
+                "DELETE FROM knowledge_world_snapshots WHERE record_id = ?1", [&record],
+            )?, 1);
+            write.tx.execute(
+                "UPDATE knowledge_record_revisions SET payload_json = '{}' WHERE record_id = ?1",
+                [&record],
+            )?;
+            write.tx.execute_batch(
+                "UPDATE knowledge_erasure SET armed = 0 WHERE id = 1;
+                 CREATE TRIGGER knowledge_record_revisions_no_update BEFORE UPDATE ON knowledge_record_revisions
+                 BEGIN SELECT RAISE(ABORT, 'immutable'); END;",
+            )?;
+            assert_eq!(write.tx.execute(
+                "UPDATE knowledge_world_tables_state SET store = 'tables' WHERE world_record_id = ?1",
+                [&record],
+            )?, 1);
+            assert_eq!(read(write.tx)?, expected);
+            Ok(())
+        }).unwrap();
     }
 
     #[test]

@@ -1,3 +1,4 @@
+import { attentionTransport } from "../../test/attention";
 import { act, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { ScheduleTaskControls } from "./ScheduleTaskControls";
@@ -17,15 +18,19 @@ function setup(current: ScheduledTask, bridge: Partial<LoupistBridge> = {}) {
     scheduledTaskSetStatus: vi.fn(async () => current), scheduledTaskRunNow: vi.fn(async () => ({})), scheduledTaskDelete: vi.fn(async () => undefined),
   };
   const onChanged = vi.fn(), onDeleted = vi.fn(), onAskHome = vi.fn();
-  render(<ScheduleTaskControls bridge={{ ...calls, ...bridge } as unknown as LoupistBridge} task={current} title="Chip news" running={false} onChanged={onChanged} onDeleted={onDeleted} onAskHome={onAskHome} />);
+  const host = attentionTransport(current.awaiting_confirmation ? [{
+    kind: "proposal", loupistId: current.loupist_id, scope: { loupist: current.loupist_id }, loupistName: "Desk", title: current.title,
+    recordId: current.id, expectedRevision: current.revision, atMs: current.updated_at_ms,
+  }] : []);
+  render(<ScheduleTaskControls bridge={{ ...host.transport, ...calls, ...bridge } as unknown as LoupistBridge} task={current} title="Chip news" running={false} onChanged={onChanged} onDeleted={onDeleted} onAskHome={onAskHome} />);
   return { calls, onChanged, onDeleted, onAskHome, user: userEvent.setup() };
 }
 
 it("confirms the displayed proposal revision from the task detail", async () => {
   const { calls, user } = setup(task({ status: "paused", awaiting_confirmation: true }));
-  await user.click(screen.getByRole("button", { name: "Turn on" }));
+  await user.click(await screen.findByRole("button", { name: "Turn on" }));
   expect(calls.scheduledTaskConfirm).toHaveBeenCalledExactlyOnceWith({
-    loupist_id: "loupist", task_id: "task-1", expected_revision: 3,
+    loupist_id: "loupist", task_id: "task-1", expected_revision: 3, snapshot_epoch: "test-host", snapshot_revision: 1,
   });
   expect(calls.scheduledTaskSetStatus).not.toHaveBeenCalled();
 });
@@ -60,9 +65,9 @@ it("explains what happens to run history and Bot summaries in Korean", async () 
   }
 });
 
-it("resumes a paused task, keeps the briefing undeletable, and shows a failure with retry", async () => {
+it("offers regular controls on a paused legacy task and shows a resume failure", async () => {
   const { calls, user } = setup(task({ kind: "briefing", status: "paused" }), { scheduledTaskSetStatus: vi.fn().mockRejectedValueOnce(new Error("")) as never });
-  expect(screen.queryByRole("button", { name: /More actions/ })).toBeNull();
+  expect(screen.getByRole("button", { name: /More actions/ })).toBeVisible();
   expect(screen.getByRole("button", { name: "Change in Bot" })).toBeVisible();
   // Paused: Resume is the one filled button.
   expect(screen.getByRole("button", { name: "Resume" })).toHaveAttribute("data-variant", "default");

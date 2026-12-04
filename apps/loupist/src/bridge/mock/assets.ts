@@ -237,19 +237,30 @@ export class MockAssets implements AssetBridge {
       Number(a.followedAtMs === null) - Number(b.followedAtMs === null) || a.assetId.localeCompare(b.assetId));
     const listing = reference && rows.find(({ reference: stored }) => {
       if (!stored) return false;
-      if (reference.figi != null) return stored.figi === reference.figi;
-      return reference.ticker != null && stored.ticker === reference.ticker
-        && (stored.exchange ?? null) === (reference.exchange ?? null);
+      if (reference.figi && stored.figi) return stored.figi === reference.figi;
+      if ((reference.figi || stored.figi) && !reference.exchange) return false;
+      return reference.ticker != null && same(stored.ticker, reference.ticker)
+        && (stored.exchange ?? "").toUpperCase() === (reference.exchange ?? "").toUpperCase();
     });
     const lower = name.toLowerCase();
-    const existing = listing ?? rows.find(row => (!reference || !row.reference) && trimmed(row.name).toLowerCase() === lower);
-    const savedReference: AssetRow["reference"] = existing?.reference
+    const aliases = reference ? [] : rows.filter(row => row.reference
+      && [row.reference.ticker ?? "", ...(row.reference.aliases ?? [])].some(alias => trimmed(alias).toLowerCase() === lower));
+    const existing = listing ?? rows.find(row => (!reference || !row.reference) && trimmed(row.name).toLowerCase() === lower)
+      ?? (aliases.length === 1 ? aliases[0] : undefined);
+    const savedReference: AssetRow["reference"] = (reference?.figi && !existing?.reference?.figi ? { ...reference, origin: "openfigi" as const } : existing?.reference)
       ?? (reference && { ...reference, origin: reference.figi != null ? "openfigi" : "user" });
     const tickerKey = reference?.ticker ? `listing:${reference.ticker}:${reference.exchange ?? ""}` : null;
     const now = Date.now();
     const row: AssetRow = existing
-      ? { ...existing, reference: savedReference, followedAtMs: null }
+      ? { ...existing, name: reference?.figi ? name : existing.name, reference: savedReference, followedAtMs: null }
       : { assetId: mockAssetId(reference?.figi ?? tickerKey ?? `name:${name}`), name, reference: savedReference, followedAtMs: null, createdAtMs: now };
+    if (existing && row.reference) {
+      const names = [...(existing.reference?.aliases ?? [])];
+      for (const alias of [existing.name, name]) {
+        if (!same(alias, row.name) && !same(alias, row.reference.ticker ?? "") && !names.some(saved => same(saved, alias))) names.push(alias);
+      }
+      if (names.length) row.reference = { ...row.reference, aliases: names };
+    }
     this.rows.set(row.assetId, row);
     this.follow(loupistId, row.assetId, now);
     this.startSetup(loupistId, row.assetId, "follow");

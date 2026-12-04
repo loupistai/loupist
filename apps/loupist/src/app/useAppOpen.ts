@@ -30,12 +30,12 @@ export type AppOpenShell = {
   };
   /** Shows another chat of the selected Loupist, on the Chat tab. */
   showThread: (loupistId: string, threadId: string) => void;
+  openChat?: (loupistId: string, threadId: string) => Promise<void>;
   openScheduledRun: (loupistId: string, taskId: string, runId: string) => Promise<boolean>;
   openKnowledgePage: (location: KnowledgeLocation) => void;
   openAssetPage: (target: AssetPageTarget) => void;
   openScheduledTask: (taskId: string, handoffReceipt?: boolean) => void;
-  openBotPost?: (postId: string) => void;
-  showBriefing: (loupistId: string, runId: string) => void;
+  openBotPost?: (postId: string, questionDraft?: { id: string; text: string }) => void;
   openSettings: (section: SettingsSection) => void;
   openFollowing: () => void;
   askBotDraft?: (text: string) => void;
@@ -162,19 +162,17 @@ async function route(shell: AppOpenShell, host: PanelHost, to: ChatDestination, 
       shell.openScheduledTask(to.taskId, to.handoffReceipt);
       return;
     case "bot-post":
-      if (shell.openBotPost) shell.openBotPost(to.postId);
+      if (shell.openBotPost) shell.openBotPost(to.postId, to.questionDraft);
       else shell.openScheduledTask(to.postId, true);
       return;
     case "chat":
-      if (loupistId) shell.showThread(loupistId, to.threadId);
+      if (loupistId && shell.openChat) await shell.openChat(loupistId, to.threadId);
+      else if (loupistId) shell.showThread(loupistId, to.threadId);
       return;
     case "run":
       if (!loupistId) return;
       if (await shell.openScheduledRun(loupistId, to.taskId, to.runId)) return;
       throw new RunRecordRemoved();
-    case "briefing":
-      if (loupistId) shell.showBriefing(loupistId, to.runId);
-      return;
     case "settings":
       shell.openSettings(to.section);
       return;

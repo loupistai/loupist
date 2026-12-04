@@ -202,6 +202,9 @@ pub(crate) struct RunLog {
     /// Requests the host refused are not counted.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub inference_calls: BTreeMap<String, u64>,
+    /// World jobs: calls and quota failures by the actual provider/model.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub world_models: BTreeMap<String, WorldModelUsage>,
     /// World jobs: milliseconds paid model calls took, summed per extraction
     /// stage. Calls sent together overlap, so the sum can exceed the duration.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
@@ -225,6 +228,14 @@ pub(crate) struct RunLog {
     #[serde(skip)]
     observed_calls: BTreeSet<String>,
 }
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct WorldModelUsage {
+    pub requests: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub account_hold: Option<String>,
+}
+
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct Usage {
@@ -397,6 +408,7 @@ impl RunLog {
             memory_changes: BTreeMap::new(),
             notes: vec![],
             inference_calls: BTreeMap::new(),
+            world_models: BTreeMap::new(),
             stage_ms: BTreeMap::new(),
             queue_wait_ms: None,
             entity_resolution: BTreeMap::new(),
@@ -561,6 +573,15 @@ impl RunLog {
         }
     }
     pub fn record(&self, store: &SqliteStore) {
+        self.record_diagnostics(store);
+        if self.record_usage(store).is_err() {
+            // The allowance counts an ended background run whose row is
+            // missing at its frozen budget, so this loss never frees requests.
+            eprintln!("Model usage could not be recorded");
+        }
+    }
+
+    pub(crate) fn record_diagnostics(&self, store: &SqliteStore) {
         let result = store
             .get_loupist(self.loupist_id.as_deref().unwrap_or(""))
             .ok()
@@ -577,11 +598,6 @@ impl RunLog {
         if result.is_err() {
             eprintln!("Run diagnostics could not be written");
         }
-        if self.record_usage(store).is_err() {
-            // The allowance counts an ended background run whose row is
-            // missing at its frozen budget, so this loss never frees requests.
-            eprintln!("Model usage could not be recorded");
-        }
     }
 
     /// Persist this run's model-usage row. `Ok(false)` means there is nothing
@@ -595,7 +611,7 @@ impl RunLog {
         Ok(true)
     }
 
-    fn model_usage_row(&self) -> Option<ModelUsageRow> {
+    pub(crate) fn model_usage_row(&self) -> Option<ModelUsageRow> {
         let (kind, surface) = match self.kind.as_str() {
             "chat" => (
                 ModelUsageKind::Chat,
@@ -855,17 +871,8 @@ fn append(root: &Path, record: &RunLog, now: i64, cap: usize) -> Result<(), Comm
 }
 
 pub(crate) fn record_scheduled(store: &SqliteStore, run: &crate::scheduled_tasks::types::Run) {
-    use crate::scheduled_tasks::types::{RunStatus, TaskKind};
-    let mut record = RunLog::new(
-        if run.kind == TaskKind::Briefing {
-            "briefing"
-        } else {
-            "scheduled"
-        },
-        &run.loupist_id,
-        &run.run_id,
-        run.started_at_ms,
-    );
+    use crate::scheduled_tasks::types::RunStatus;
+    let mut record = RunLog::new("scheduled", &run.loupist_id, &run.run_id, run.started_at_ms);
     record.chat_id = run.thread_id.clone();
     record.memory_save_skip = run.memory_save_skip;
     if let Some(chat) = run

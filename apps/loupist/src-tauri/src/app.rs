@@ -174,6 +174,7 @@ pub struct AppArtifacts {
     pub process_lease_dir: PathBuf,
     pub deletion_root: Arc<SecureDeletionRoot>,
     pub pi: Option<PiArtifacts>,
+    pub(crate) inference_pool: Arc<crate::providers::inference::InferencePool>,
     pub mcp_runtimes: BTreeMap<String, crate::mcp::BundledMcpRuntime>,
 }
 
@@ -281,9 +282,13 @@ pub struct AppState {
     pub finance_data: Arc<FinanceDataService>,
     pub(crate) fx_reference: Arc<crate::finance_data::fx::FxService>,
     pub run_coordinator: RunCoordinator,
+    pub(crate) pending_saves: crate::commands::chat_runtime::saves::Scheduler,
     exit_shutdown: Arc<tokio::sync::OnceCell<Result<(), CommandError>>>,
     pub(crate) instance_id: Arc<str>,
+    pub(crate) attention: Arc<crate::commands::attention::AttentionRuntime>,
+    pub(crate) bot_inbox: crate::chat::bot_inbox::Runtime,
     pub(crate) live_handoffs: crate::chat::live::LiveChats,
+    pub(crate) created_handoffs: crate::chat::handoff::CreatedDispatcher,
     pub provider_support: ProviderSupportCoordinator,
     pub(crate) provider_model_cache: ProviderModelDiscoveryCache,
     pub maintenance: MaintenanceCoordinator,
@@ -381,6 +386,7 @@ impl AppState {
             .map_err(crate::commands::map_store)?;
         let fresh_install = fresh_catalog;
         let deletion_recovery = deletion::recover(&store, &deletion_root)?;
+        crate::store::pending_save::startup(&store).map_err(crate::commands::map_store)?;
         let model_catalog = store
             .get_model_catalog()
             .map_err(|error| CommandError::internal(error.to_string()))?
@@ -462,6 +468,7 @@ impl AppState {
             app_data_dir: app_data_dir.clone(),
             python_cache_root: app_data_dir.clone(),
             pi,
+            inference_pool: Default::default(),
             mcp_runtimes,
         });
         let provider_support = ProviderSupportCoordinator::new(maintenance.clone());
@@ -475,6 +482,7 @@ impl AppState {
             #[cfg(feature = "eval-harness")]
             eval_pi_agent_dir: None,
             scheduled: crate::scheduled_tasks::ScheduledSupervisor::default(),
+            pending_saves: Default::default(),
             store: store.clone(),
             credential_environment: credential_environment.into(),
             credential_presence: Default::default(),
@@ -488,8 +496,11 @@ impl AppState {
             finance_data,
             run_coordinator: RunCoordinator::new(maintenance.clone()),
             exit_shutdown: Default::default(),
+            attention: Default::default(),
             instance_id: uuid::Uuid::new_v4().to_string().into(),
+            bot_inbox: Default::default(),
             live_handoffs: Default::default(),
+            created_handoffs: Default::default(),
             provider_support,
             provider_model_cache: ProviderModelDiscoveryCache::default(),
             maintenance: maintenance.clone(),
@@ -765,12 +776,24 @@ impl AppState {
         )
     }
 
+    #[cfg(test)]
     pub fn register_chat_run(
         &self,
         run_id: String,
         loupist_id: String,
         thread_id: String,
         control: ChatControlHandle,
+    ) -> Result<RunRegistration, CommandError> {
+        self.register_chat_workload(run_id, loupist_id, thread_id, control, false)
+    }
+
+    pub(crate) fn register_chat_workload(
+        &self,
+        run_id: String,
+        loupist_id: String,
+        thread_id: String,
+        control: ChatControlHandle,
+        scheduled: bool,
     ) -> Result<RunRegistration, CommandError> {
         self.ensure_loupist_available(&loupist_id)?;
         self.run_coordinator.register_chat(
@@ -781,6 +804,7 @@ impl AppState {
                 target: RunTarget::ChatThread(thread_id),
             },
             control,
+            scheduled,
             || self.ensure_loupist_available(&loupist_id),
         )
     }
@@ -807,7 +831,12 @@ impl AppState {
                 .await
             })
             .await
-            .clone()
+            .clone()?;
+        // Drained workers stay stopped. A subsequent shutdown call can retry
+        // a failed checkpoint or mode switch after an external reader closes.
+        self.store.close_folders().map_err(|error| {
+            CommandError::internal(format!("Could not close Loupist folders: {error}"))
+        })
     }
 
     async fn shutdown_with_budget(
@@ -827,15 +856,18 @@ impl AppState {
         let cancellation = self.run_coordinator.request_shutdown(polite_deadline);
         self.provider_support.cancel_oauth();
         self.mcp_pool.close_admission();
+        self.artifacts.inference_pool.close();
         let drain = async {
-            let ((), runs, graph) = tokio::join!(
+            let ((), runs, graph, inference) = tokio::join!(
                 self.scheduled.drain(),
                 self.run_coordinator.drain(),
                 self.graph.shutdown(),
+                self.artifacts.inference_pool.drain(),
             );
             self.mcp_pool.shutdown().await;
             cancellation?;
             runs?;
+            inference.map_err(|error| CommandError::internal(error.to_string()))?;
             graph.map_err(|error| CommandError::internal(error.to_string()))
         };
         tokio::pin!(drain);
@@ -865,12 +897,40 @@ impl AppState {
         &self,
         loupist_id: &str,
         thread_id: &str,
+        run_id: &str,
+        client_id: String,
         prompt: String,
     ) -> Result<AcceptedChatControl, CommandError> {
         self.ensure_loupist_available(loupist_id)?;
-        self.run_coordinator
-            .submit_chat_control(loupist_id, thread_id, prompt)
-            .await
+        let replay = || {
+            crate::commands::chat_runtime::replay_chat_control(
+                self.store.as_ref(),
+                loupist_id,
+                thread_id,
+                run_id,
+                &client_id,
+                &prompt,
+            )
+        };
+        if let Some(delivered) = replay()? {
+            return Ok(delivered);
+        }
+        let result = self
+            .run_coordinator
+            .submit_chat_control(
+                loupist_id,
+                thread_id,
+                run_id,
+                client_id.clone(),
+                prompt.clone(),
+            )
+            .await;
+        match result {
+            Ok(delivered) => Ok(delivered),
+            // The first call may have persisted delivery and closed admission
+            // between our lookup and the coordinator check.
+            Err(error) => replay()?.ok_or(error),
+        }
     }
 
     pub fn claim_run_completion(
@@ -931,6 +991,9 @@ impl AppState {
         // process. Transfer the final lock reference out of AppState, prove no
         // hidden state clone can still own it, then establish an explicit
         // unlock boundary before constructing the replacement instance.
+        self.store
+            .close_folders()
+            .expect("restart requires portable folders");
         let instance_lock = Arc::clone(&self._instance_lock);
         drop(self);
         assert_eq!(
@@ -973,6 +1036,7 @@ impl AppState {
             SqliteStore::open(app_data_dir.join("loupist.sqlite3")).unwrap()
         };
         let deletion_recovery = deletion::recover(&store, &deletion_root).unwrap();
+        crate::store::pending_save::startup(&store).unwrap();
         let model_catalog = store.get_model_catalog().unwrap().unwrap_or(ModelCatalog {
             models: vec![ConfiguredModel {
                 id: "fixture".into(),
@@ -1002,13 +1066,18 @@ impl AppState {
                 )
             })
             .collect::<HashMap<_, _>>();
+        #[cfg(test)]
+        let python_cache_root = crate::python_run::test_shared_cache_root().to_path_buf();
+        #[cfg(not(test))]
+        let python_cache_root = app_data_dir.clone();
         let artifacts = Arc::new(AppArtifacts {
             broker_dir: app_data_dir.join("brokers"),
             process_lease_dir,
             deletion_root,
             app_data_dir: app_data_dir.clone(),
-            python_cache_root: app_data_dir.clone(),
+            python_cache_root,
             pi: None,
+            inference_pool: Default::default(),
             mcp_runtimes: BTreeMap::new(),
         });
         let provider_support = ProviderSupportCoordinator::new(maintenance.clone());
@@ -1022,6 +1091,7 @@ impl AppState {
             #[cfg(feature = "eval-harness")]
             eval_pi_agent_dir: None,
             scheduled: crate::scheduled_tasks::ScheduledSupervisor::default(),
+            pending_saves: Default::default(),
             store: store.clone(),
             credential_environment: credential_environment.into(),
             credential_presence: Default::default(),
@@ -1035,8 +1105,11 @@ impl AppState {
             finance_data,
             run_coordinator: RunCoordinator::new(maintenance.clone()),
             exit_shutdown: Default::default(),
+            attention: Default::default(),
             instance_id: uuid::Uuid::new_v4().to_string().into(),
+            bot_inbox: Default::default(),
             live_handoffs: Default::default(),
+            created_handoffs: Default::default(),
             provider_support,
             provider_model_cache: ProviderModelDiscoveryCache::default(),
             maintenance: maintenance.clone(),

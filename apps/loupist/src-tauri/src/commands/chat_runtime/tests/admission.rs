@@ -104,6 +104,208 @@ fn retry_started_acknowledges_the_atomic_replacement_in_sqlite() {
     assert!(started.load(std::sync::atomic::Ordering::SeqCst));
 }
 
+#[tokio::test]
+async fn cutoff_memo_is_evicted_when_admitted_chat_setup_or_launch_ends_early() {
+    use crate::commands::knowledge::as_of::{world_claims_as_of, Cutoff};
+    use crate::knowledge::{
+        world_store::known::{memo_entry_count, test_memo},
+        CreateRecord, KnowledgeStore, RecordKind, SealWorld,
+    };
+
+    let fixture = AdmissionFixture::new();
+    fixture.connect(&[("openai-codex", Some("fixture"))]);
+    let owner = &fixture.profile.id;
+    let memory = KnowledgeStore::for_loupist(fixture.state.store.clone(), owner).unwrap();
+    let record = memory
+        .create_record(CreateRecord {
+            loupist_id: owner.clone(),
+            kind: RecordKind::World,
+            title: "World".into(),
+            at_ms: 1,
+        })
+        .unwrap();
+    let world = memory
+        .seal_world(SealWorld {
+            loupist_id: owner.clone(),
+            record_id: record.record_id,
+            expected_revision_id: None,
+            at_ms: 2,
+            nodes: vec![],
+            claims: vec![],
+            annotations: vec![],
+            dependencies: vec![],
+        })
+        .unwrap();
+    let _memo = test_memo();
+    let warm = || {
+        let cutoff = Cutoff(chrono::NaiveDate::from_ymd_opt(2026, 1, 1).unwrap());
+        memory
+            .read(|write| world_claims_as_of(write, owner, &world.revision_id, cutoff))
+            .unwrap();
+        assert_eq!(memo_entry_count(), 1);
+    };
+
+    let mut invalid = fixture.request(
+        "invalid-after-admission",
+        "setup-chat",
+        "openai-codex/fixture",
+    );
+    invalid.prompt.clear();
+    warm();
+    let setup = setup::admit_chat_turn(
+        invalid,
+        ChatEventSink::new(|_| Ok(())),
+        &fixture.state,
+        None,
+    );
+    assert!(matches!(
+        setup,
+        Err(ChatStartError {
+            phase: ChatStartPhase::Request,
+            ..
+        })
+    ));
+    assert_eq!(memo_entry_count(), 0);
+
+    // The fixture supplies a model but leaves the Pi executable missing.
+    let request = fixture.request(
+        "missing-pi-at-launch",
+        "launch-chat",
+        "openai-codex/fixture",
+    );
+    warm();
+    let admitted = fixture.admit(request);
+    assert_eq!(memo_entry_count(), 1);
+    assert!(matches!(
+        launch::launch_chat_turn(admitted, &fixture.state)
+            .await
+            .unwrap(),
+        ControlFlow::Break(_)
+    ));
+    assert_eq!(memo_entry_count(), 0);
+    let saved = fixture
+        .state
+        .store
+        .get_chat("launch-chat")
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        saved.messages.last().unwrap().status,
+        ChatMessageStatus::Error
+    );
+}
+
+#[test]
+fn memory_admission_distinguishes_rollback_world_diagnostics_and_other_connections() {
+    use crate::knowledge::{CreateRecord, KnowledgeStore, RecordKind};
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    let fixture = AdmissionFixture::new();
+    fixture.connect(&[("openai-codex", Some("fixture"))]);
+    let owner = &fixture.profile.id;
+    let world = KnowledgeStore::for_loupist(fixture.state.store.clone(), owner)
+        .unwrap()
+        .create_record(CreateRecord {
+            loupist_id: owner.clone(),
+            kind: RecordKind::World,
+            title: "World".into(),
+            at_ms: 1,
+        })
+        .unwrap()
+        .record_id;
+    for (case, expected_reads) in [("rollback", 1), ("empty", 1), ("world", 2), ("catalog", 2)] {
+        let reads = Arc::new(AtomicUsize::new(0));
+        let seen = reads.clone();
+        let world = world.clone();
+        let _probe = setup::context_probe::install(&fixture.state, move |state, owner, _| {
+            let n = seen.fetch_add(1, Ordering::SeqCst);
+            match case {
+                "rollback" => {
+                    let db = state.store.lock_loupist(owner).unwrap();
+                    db.execute_batch("CREATE TEMP TABLE IF NOT EXISTS setup_scratch(value); INSERT INTO temp.setup_scratch VALUES(1);
+                        BEGIN; INSERT INTO main.app_settings VALUES ('rolled-back-turn-test','1'); ROLLBACK").unwrap();
+                }
+                "empty" => {
+                    let db = state.store.lock_loupist(owner).unwrap();
+                    db.execute_batch("BEGIN IMMEDIATE; DELETE FROM main.app_settings WHERE id='absent-test-key'; COMMIT").unwrap();
+                }
+                "world" if n == 0 => {
+                    let db = state.store.lock_loupist(owner).unwrap();
+                    crate::knowledge::world_evidence::check_start(&db, &world, owner).unwrap();
+                }
+                "catalog" if n == 0 => {
+                    let catalog = state.store.database_path().unwrap().to_owned();
+                    std::thread::spawn(move || {
+                        let db = rusqlite::Connection::open(catalog).unwrap();
+                        db.execute(
+                            "INSERT INTO app_settings VALUES ('unrelated-catalog-test','1')",
+                            [],
+                        )
+                        .unwrap();
+                    })
+                    .join()
+                    .unwrap();
+                }
+                _ => {}
+            }
+        });
+        let thread = format!("admission-overlap-{case}");
+        let mut request =
+            fixture.request(&format!("overlap-{case}"), &thread, "openai-codex/fixture");
+        request.use_memory = true;
+        let admitted = fixture.admit(request);
+        assert!(admitted.envelope.host_memory.is_some());
+        assert_eq!(reads.load(Ordering::SeqCst), expected_reads, "case {case}");
+        assert_eq!(admitted.chat.messages.len(), 1);
+    }
+}
+
+#[test]
+fn memory_admission_does_not_recover_across_a_revoked_connector_grant() {
+    let fixture = AdmissionFixture::new();
+    fixture.connect(&[("openai-codex", Some("fixture"))]);
+    let mut grant = crate::domain::LoupistCapabilityBinding {
+        loupist_id: fixture.profile.id.clone(),
+        entry_id: "community.web-research".into(),
+        enabled: true,
+        granted_permissions: vec!["execute".into()],
+        config: Default::default(),
+        updated_at_ms: 1,
+    };
+    fixture.state.store.save_loupist_capability(&grant).unwrap();
+    grant.enabled = false;
+    grant.updated_at_ms += 1;
+    let reads = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let seen = reads.clone();
+    let _probe = setup::context_probe::install(&fixture.state, move |state, _, _| {
+        if seen.fetch_add(1, std::sync::atomic::Ordering::SeqCst) == 0 {
+            state.store.save_loupist_capability(&grant).unwrap();
+        }
+    });
+    let mut request = fixture.request("revoked", "revoked-chat", "openai-codex/fixture");
+    request.use_memory = true;
+    let error = setup::admit_chat_turn(
+        request,
+        ChatEventSink::new(|_| panic!("revoked turn emitted an event")),
+        &fixture.state,
+        None,
+    )
+    .err()
+    .unwrap();
+    assert_eq!(reads.load(std::sync::atomic::Ordering::SeqCst), 1);
+    assert_eq!(
+        serde_json::to_value(error.user_error()).unwrap()["code"],
+        "turn_preparation_conflict"
+    );
+    assert!(fixture
+        .state
+        .store
+        .get_chat("revoked-chat")
+        .unwrap()
+        .unwrap()
+        .messages
+        .is_empty());
+}
+
 #[test]
 fn interactive_send_keeps_the_flat_strict_wire_with_an_optional_retry() {
     use crate::commands::types::InteractiveChatSendRequest;

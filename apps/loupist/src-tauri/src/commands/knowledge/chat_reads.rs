@@ -1,3 +1,4 @@
+use crate::knowledge::{KnowledgeResult, KnowledgeWrite};
 use serde_json::Value;
 
 use super::*;
@@ -44,6 +45,9 @@ pub(in crate::commands) const LENS_INDEX_LINES: usize = 60;
 const LENS_POINTERS: usize = 4;
 
 pub(in crate::commands) struct HostMemoryContext {
+    pub pin: crate::knowledge::call_read::CallReadPin,
+    pub world_kinds: serde_json::Value,
+    pub journal_context: serde_json::Value,
     pub revision: String,
     pub principles: Vec<crate::knowledge::Principle>,
     pub principle_receipts: Vec<crate::domain::LensReceipt>,
@@ -94,10 +98,18 @@ pub(in crate::commands) fn host_memory_context_for_turn(
     if !use_memory {
         return Ok(None);
     }
-    let mut context = host_memory_context_excluding(state, loupist_id, message, set_aside)?;
+    let mut context = host_memory_context_excluding(state, loupist_id, message, set_aside, cutoff)?;
     if let Some(cutoff) = cutoff {
         as_of_context(state, loupist_id, &mut context, cutoff)?;
     }
+    let extension = with_loupist_knowledge(state, loupist_id, |tx, _| {
+        crate::knowledge::visible_extension(tx, loupist_id, cutoff.map(|c| c.end_ms()))
+    })?;
+    context.world_kinds = crate::knowledge::world_kinds_block(&extension);
+    let (journal, left) =
+        super::working_notes::journal_context_for_turn(state, loupist_id, cutoff)?;
+    context.journal_context = journal;
+    context.left_out.merge(left);
     Ok(Some(context))
 }
 
@@ -181,7 +193,7 @@ pub(in crate::commands) fn host_memory_context(
     loupist_id: &str,
     message: &str,
 ) -> Result<HostMemoryContext, CommandError> {
-    host_memory_context_excluding(state, loupist_id, message, &[])
+    host_memory_context_excluding(state, loupist_id, message, &[], None)
 }
 
 fn host_memory_context_excluding(
@@ -189,10 +201,14 @@ fn host_memory_context_excluding(
     loupist_id: &str,
     message: &str,
     set_aside: &[String],
+    cutoff: Option<super::as_of::Cutoff>,
 ) -> Result<HostMemoryContext, CommandError> {
     admit(state, loupist_id)?;
-    let controls = with_loupist_knowledge(state, loupist_id, |tx, _| {
-        crate::knowledge::memory_controls::load(tx, loupist_id)
+    let (pin, controls) = with_loupist_knowledge(state, loupist_id, |tx, _| {
+        Ok((
+            crate::knowledge::call_read::CallReadPin::acquire(tx, loupist_id, cutoff.map(|d| d.0))?,
+            crate::knowledge::memory_controls::load(tx, loupist_id)?,
+        ))
     })?;
     let mut excluded = set_aside.to_vec();
     excluded.extend(controls.paused.iter().cloned());
@@ -213,7 +229,9 @@ fn host_memory_context_excluding(
                 let revision = module
                     .revision_id
                     .as_deref()
-                    .map(|id| write.get_revision(loupist_id, id))
+                    .map(|id| {
+                        crate::knowledge::world_changes::head_revision(tx, &module.record_id, id)
+                    })
                     .transpose()?;
                 entries.push(HostMemoryEntry {
                     id: module.record_id.clone(),
@@ -221,7 +239,7 @@ fn host_memory_context_excluding(
                     kind: module.kind.as_str().to_string(),
                     summary: module.title.clone(),
                     as_of: revision
-                        .map(|revision| recorded_at_rfc3339(revision.created_at_ms))
+                        .map(|revision| recorded_at_rfc3339(revision.at_ms))
                         .unwrap_or_default(),
                     lens_kind: None,
                     sections: 0,
@@ -433,13 +451,16 @@ fn host_memory_context_excluding(
                         .get_revision(loupist_id, &p.revision_id)?
                         .revision_digest,
                     kind: "principle".into(),
-                    title: p.statement.clone(),
+                    title: p.title.clone().unwrap_or_else(|| p.statement.clone()),
                     delivery: "context".into(),
                 })
             })
             .collect::<Result<Vec<_>, KnowledgeError>>()
     })?;
     Ok(HostMemoryContext {
+        pin,
+        world_kinds: serde_json::Value::Null,
+        journal_context: serde_json::Value::Null,
         principle_receipts,
         principles,
         principles_block,
@@ -468,20 +489,8 @@ fn followed_node_ids(
     if items.is_empty() {
         return Ok(Default::default());
     }
-    let Some(world) = write
-        .list_records(loupist_id)?
-        .into_iter()
-        .find(|module| module.kind == RecordKind::World)
-    else {
-        return Ok(Default::default());
-    };
-    let Some(revision_id) = world.revision_id else {
-        return Ok(Default::default());
-    };
-    let body: crate::knowledge::WorldSnapshotBody =
-        serde_json::from_value(write.get_revision(loupist_id, &revision_id)?.payload)
-            .map_err(|_| KnowledgeError::Invalid("world payload is invalid"))?;
-    Ok(crate::knowledge::match_items(items, &body.nodes).0)
+    let nodes = write.owned_world_nodes(loupist_id)?;
+    Ok(crate::knowledge::match_items(items, &nodes).0)
 }
 
 /// Pages anchored to World nodes whose name or alias the request names.
@@ -502,22 +511,23 @@ fn anchored_pages(
     else {
         return Ok(Vec::new());
     };
-    let Some(revision_id) = world.revision_id else {
+    if world.revision_id.is_none() {
         return Ok(Vec::new());
-    };
-    let body: crate::knowledge::WorldSnapshotBody =
-        serde_json::from_value(write.get_revision(loupist_id, &revision_id)?.payload)
-            .map_err(|_| KnowledgeError::Invalid("world payload is invalid"))?;
-    let named: std::collections::BTreeSet<&str> = body
-        .nodes
-        .iter()
+    }
+    let nodes = crate::knowledge::world_store::nodes(
+        write.transaction(),
+        &world.record_id,
+        pages
+            .iter()
+            .flat_map(|page| page.node_ids.iter().map(String::as_str)),
+    )?;
+    let named: std::collections::BTreeSet<&str> = nodes
+        .values()
         .filter(|node| {
-            std::iter::once(&node.name)
-                .chain(&node.aliases)
-                .any(|name| {
-                    let name = crate::knowledge::fold_lens_title(name);
-                    name.chars().count() >= 2 && folded.contains(&format!(" {name} "))
-                })
+            crate::knowledge::identity::spellings(node).any(|name| {
+                let name = crate::knowledge::fold_lens_title(name);
+                name.chars().count() >= 2 && folded.contains(&format!(" {name} "))
+            })
         })
         .map(|node| node.id.as_str())
         .collect();
@@ -904,6 +914,68 @@ pub(in crate::commands) fn host_search(
     )
 }
 
+#[derive(Clone)]
+pub(in crate::commands) struct SearchAdmission {
+    pub pin: crate::knowledge::call_read::CallReadPin,
+    pending: std::sync::Arc<std::collections::BTreeSet<String>>,
+    research: std::sync::Arc<Vec<Value>>,
+}
+
+pub(in crate::commands) fn search_admission(
+    state: &AppState,
+    owner: &str,
+    cutoff: Option<chrono::NaiveDate>,
+    query: &str,
+    scope: &str,
+) -> Result<SearchAdmission, CommandError> {
+    read_loupist_knowledge(state, owner, |tx, blobs| {
+        let pin = crate::knowledge::call_read::CallReadPin::acquire(tx, owner, cutoff)?;
+        let write = KnowledgeWrite::bind(tx, blobs);
+        let pending = if scope == "source" || scope == "all" {
+            write.sources_awaiting_world(owner)?
+        } else {
+            Default::default()
+        };
+        let mut research = Vec::new();
+        if scope == "all" || scope == "research" {
+            let page = write.research_history(
+                owner,
+                if query == "*" { "" } else { query },
+                None,
+                Some(20),
+            )?;
+            for hit in page.hits {
+                research.push(serde_json::json!({
+                "scope": "research",
+                "journalId": hit.journal_id,
+                "researchId": hit.research_id,
+                "recordedAtMs": hit.recorded_at_ms,
+                "laterNotes": hit.later_notes,
+                "title": crate::util::shorten(hit.conclusion.lines().next().unwrap_or("Saved work"), 160),
+                "snippet": crate::util::shorten(&hit.conclusion, 500),
+                "coverage": "snippet",
+            }));
+            }
+        }
+        Ok(SearchAdmission {
+            pin,
+            pending: pending.into(),
+            research: research.into(),
+        })
+    })
+}
+
+pub(in crate::commands) fn host_search_at(
+    state: &AppState,
+    owner: &str,
+    query: &str,
+    scope: &str,
+    options: &crate::knowledge::SearchOptions,
+    pin: &SearchAdmission,
+) -> Result<Value, CommandError> {
+    search_with_options(state, owner, query, scope, options, false, Some(pin))
+}
+
 pub(in crate::commands) fn host_search_with_options(
     state: &AppState,
     loupist_id: &str,
@@ -911,7 +983,44 @@ pub(in crate::commands) fn host_search_with_options(
     scope: &str,
     options: &crate::knowledge::SearchOptions,
 ) -> Result<serde_json::Value, CommandError> {
-    search_with_options(state, loupist_id, query, scope, options, false)
+    search_with_options(state, loupist_id, query, scope, options, false, None)
+}
+
+/// The live graph index represents today's partition. Rank a World with
+/// entity corrections against its dated partition before selecting results.
+pub(in crate::commands) fn dated_entity_graph_search(
+    state: &AppState,
+    owner: &str,
+    world: &str,
+    revision: &str,
+    search: &str,
+    cutoff: super::as_of::Cutoff,
+) -> Result<Option<Value>, CommandError> {
+    super::read_loupist_knowledge(state, owner, |tx, blobs| {
+        if !crate::knowledge::world_store::known::has_entity_actions(tx, owner, world)? {
+            return Ok(None);
+        }
+        let write = crate::knowledge::KnowledgeWrite::bind(tx, blobs);
+        let query = WorldGraphQuery {
+            loupist_id: owner.into(),
+            record_id: world.into(),
+            revision_id: revision.into(),
+            search: search.trim_matches('*').into(),
+            center_node_id: None,
+            center_claim_id: None,
+            kinds: vec![],
+            relations: vec![],
+            binding_roles: vec![],
+            statuses: vec![],
+            publication_times: vec![],
+            as_of: Some(cutoff.0.to_string()),
+            cursor: None,
+            node_limit: None,
+            edge_limit: None,
+            byte_limit: None,
+        };
+        Ok(Some(serde_json::to_value(write.query_world(query)?)?))
+    })
 }
 
 pub(super) fn renderer_lens_search(
@@ -930,6 +1039,7 @@ pub(super) fn renderer_lens_search(
             ..crate::knowledge::SearchOptions::default()
         },
         true,
+        None,
     )
 }
 
@@ -940,6 +1050,7 @@ fn search_with_options(
     scope: &str,
     options: &crate::knowledge::SearchOptions,
     include_paused: bool,
+    selected: Option<&SearchAdmission>,
 ) -> Result<serde_json::Value, CommandError> {
     admit(state, loupist_id)?;
     let query = query.trim();
@@ -949,13 +1060,42 @@ fn search_with_options(
     if !matches!(scope, "all" | "source" | "lens" | "world" | "research") {
         return Err(CommandError::invalid("unknown search scope"));
     }
+    // Ranking runs outside the database transaction. A reconnected copy may
+    // reuse all the old record and revision ids while carrying different text.
+    let binding = if state.store.is_folder_catalog() {
+        let _lease = state
+            .store
+            .lock_loupist_read(loupist_id)
+            .map_err(map_knowledge_store)?;
+        Some(state.store.folder_generation(loupist_id))
+    } else {
+        None
+    };
     let structured_filters = !options.companies.is_empty()
         || !options.periods.is_empty()
         || !options.source_types.is_empty();
     let browse =
         (query.is_empty() || query == "*") && !structured_filters && options.record_ids.is_empty();
+    let acquired;
+    let admission = if let Some(pin) = selected {
+        pin
+    } else {
+        acquired = search_admission(state, loupist_id, None, query, scope)?;
+        &acquired
+    };
+    let pin = &admission.pin;
+    let excluded = read_loupist_knowledge(state, loupist_id, |tx, _| {
+        pin.validate(tx, loupist_id, pin.cutoff)?;
+        let mut ids = super::removed_pack_sources(tx, loupist_id)?;
+        let controls = crate::knowledge::memory_controls::load(tx, loupist_id)?;
+        ids.extend(controls.removed);
+        if !include_paused {
+            ids.extend(controls.paused);
+        }
+        Ok(ids)
+    })?;
     let mut hits = if browse {
-        browse_owned_records(state, loupist_id, scope)?
+        browse_at(state, loupist_id, scope, pin, &excluded)?
             .as_array()
             .cloned()
             .unwrap_or_default()
@@ -963,21 +1103,29 @@ fn search_with_options(
         Vec::new()
     };
     if scope != "research" && !browse {
-        let (prepared, cache_key) = with_loupist_knowledge(state, loupist_id, |tx, blobs| {
-            let write = crate::knowledge::KnowledgeWrite::bind(tx, blobs);
-            let prepared = write.prepare_search(
-                loupist_id,
-                scope,
-                if query.is_empty() { "*" } else { query },
-                crate::knowledge::SEARCH_WINDOW_LIMIT,
-                options,
-            )?;
-            // The private cache is scoped to both this Loupist and its actual folder.
-            // Registering a copied folder cannot alias another library's entries.
-            let cache_key =
-                crate::util::sha256(format!("{}\n{loupist_id}", blobs.root().display()).as_bytes());
-            Ok((prepared, cache_key))
-        })?;
+        let (prepared, cache_key, current) =
+            read_loupist_knowledge(state, loupist_id, |tx, blobs| {
+                let write = crate::knowledge::KnowledgeWrite::bind(tx, blobs);
+                let mut prepared = write.prepare_search_at(
+                    loupist_id,
+                    scope,
+                    if query.is_empty() { "*" } else { query },
+                    crate::knowledge::SEARCH_WINDOW_LIMIT,
+                    options,
+                    pin,
+                )?;
+                prepared.exclude(&excluded);
+                // The private cache is scoped to both this Loupist and its actual folder.
+                // Registering a copied folder cannot alias another library's entries.
+                let cache_key = crate::util::sha256(
+                    format!("{}\n{loupist_id}", blobs.root().display()).as_bytes(),
+                );
+                Ok((
+                    prepared,
+                    cache_key,
+                    write.visible_search_revisions(loupist_id)?,
+                ))
+            })?;
         let cache_path = state
             .artifacts
             .app_data_dir
@@ -985,34 +1133,38 @@ fn search_with_options(
             .join(format!("{cache_key}.sqlite3"));
         let mut ranked = prepared.rank(Some(&cache_path));
         admit(state, loupist_id)?;
-        let (current, world_hits, awaiting_world) =
-            with_loupist_knowledge(state, loupist_id, |tx, blobs| {
-                let write = crate::knowledge::KnowledgeWrite::bind(tx, blobs);
-                let current = write.visible_search_revisions(loupist_id)?;
-                let awaiting_world = write.sources_awaiting_world(loupist_id)?;
-                ranked.retain_current(&current);
-                let mut objects =
-                    std::collections::BTreeMap::<&str, std::collections::BTreeSet<&str>>::new();
-                for document in ranked
-                    .documents
-                    .iter()
-                    .filter(|document| document.kind == "world")
-                {
-                    objects
-                        .entry(document.revision_id.as_str())
-                        .or_default()
-                        .insert(document.object_id.as_str());
-                }
-                // Each hit's claim of its World revision, and its ending.
-                let mut world_hits = std::collections::BTreeMap::new();
-                for (revision_id, object_ids) in objects {
-                    world_hits.insert(
-                        revision_id.to_owned(),
-                        crate::knowledge::world_changes::hit_claims(tx, revision_id, &object_ids)?,
-                    );
-                }
-                Ok((current, world_hits, awaiting_world))
-            })?;
+        let world_hits = read_loupist_knowledge(state, loupist_id, |tx, _| {
+            pin.validate(tx, loupist_id, pin.cutoff)?;
+            let mut objects =
+                std::collections::BTreeMap::<&str, std::collections::BTreeSet<&str>>::new();
+            for document in ranked
+                .documents
+                .iter()
+                .filter(|document| document.kind == "world")
+            {
+                objects
+                    .entry(document.revision_id.as_str())
+                    .or_default()
+                    .insert(document.object_id.as_str());
+            }
+            // Each hit's claim of its World revision, and its ending.
+            let mut world_hits = std::collections::BTreeMap::new();
+            for (revision_id, object_ids) in objects {
+                world_hits.insert(
+                    revision_id.to_owned(),
+                    crate::knowledge::world_changes::pinned_hit_claims(
+                        tx,
+                        loupist_id,
+                        pin.world
+                            .as_ref()
+                            .ok_or(crate::knowledge::world_store::EXPIRED)?,
+                        revision_id,
+                        &object_ids,
+                    )?,
+                );
+            }
+            Ok(world_hits)
+        })?;
         ranked.prune_cache(&current);
         for document in ranked.documents {
             let mut hit = serde_json::json!({
@@ -1037,7 +1189,7 @@ fn search_with_options(
             }
             // A Source still in the World queue: its relationships are not on
             // the Map yet, so an empty World result says nothing about them.
-            if document.kind == "source" && awaiting_world.contains(&document.record_id) {
+            if document.kind == "source" && admission.pending.contains(&document.record_id) {
                 hit["mapPending"] = serde_json::json!(true);
             }
             // Claim identifiers are open tokens, not a reliable type prefix.
@@ -1058,26 +1210,7 @@ fn search_with_options(
         && !structured_filters
         && options.record_ids.is_empty()
     {
-        let page = with_loupist_knowledge(state, loupist_id, |tx, blobs| {
-            crate::knowledge::KnowledgeWrite::bind(tx, blobs).research_history(
-                loupist_id,
-                if browse { "" } else { query },
-                None,
-                Some(20),
-            )
-        })?;
-        for hit in page.hits {
-            hits.push(serde_json::json!({
-                "scope": "research",
-                "journalId": hit.journal_id,
-                "researchId": hit.research_id,
-                "recordedAtMs": hit.recorded_at_ms,
-                "laterNotes": hit.later_notes,
-                "title": crate::util::shorten(hit.conclusion.lines().next().unwrap_or("Saved work"), 160),
-                "snippet": crate::util::shorten(&hit.conclusion, 500),
-                "coverage": "snippet",
-            }));
-        }
+        hits.extend(admission.research.iter().cloned());
     }
     if !options.record_ids.is_empty() {
         hits.retain(|hit| {
@@ -1086,39 +1219,46 @@ fn search_with_options(
                 .is_some_and(|id| options.record_ids.iter().any(|module| module == id))
         });
     }
-    // Reference Sources of a removed shared pack stay hidden.
-    let removed = with_loupist_knowledge(state, loupist_id, |tx, _| {
-        let mut excluded = super::removed_pack_sources(tx, loupist_id)?;
-        let controls = crate::knowledge::memory_controls::load(tx, loupist_id)?;
-        excluded.extend(controls.removed);
-        if !include_paused {
-            excluded.extend(controls.paused);
-        }
-        Ok(excluded)
+    read_loupist_knowledge(state, loupist_id, |tx, _| {
+        pin.validate_materialized(tx, loupist_id, pin.cutoff)
     })?;
-    if !removed.is_empty() {
-        hits.retain(|hit| {
-            hit.get("recordId")
-                .and_then(serde_json::Value::as_str)
-                .is_none_or(|id| !removed.contains(id))
-        });
+    if binding.is_some_and(|generation| !state.store.is_current_folder(loupist_id, generation)) {
+        return Err(CommandError::conflict(
+            "Loupist folder changed during search",
+        ));
     }
     Ok(serde_json::Value::Array(hits))
 }
 
-pub(in crate::commands) fn browse_owned_records(
+fn browse_at(
     state: &AppState,
     loupist_id: &str,
     scope: &str,
-) -> Result<serde_json::Value, CommandError> {
-    with_loupist_knowledge(state, loupist_id, |tx, blobs| {
+    pin: &crate::knowledge::call_read::CallReadPin,
+    excluded: &std::collections::BTreeSet<String>,
+) -> Result<Value, CommandError> {
+    read_loupist_knowledge(state, loupist_id, |tx, blobs| {
         let write = crate::knowledge::KnowledgeWrite::bind(tx, blobs);
         let mut hits = Vec::new();
-        for record in write
+        for mut record in write
             .list_records(loupist_id)?
             .into_iter()
             .filter(|record| scope == "all" || record.kind.as_str() == scope)
         {
+            if excluded.contains(&record.record_id) {
+                continue;
+            }
+            let revision = match pin.record(tx, loupist_id, &record.record_id) {
+                Ok(revision) => revision,
+                Err(KnowledgeError::NotFound) => continue,
+                Err(err) => return Err(err),
+            };
+            if record.kind == RecordKind::Lens && record.revision_id.as_ref() != Some(&revision) {
+                record.title = write
+                    .read_page_revision(loupist_id, &record.record_id, &revision)?
+                    .title;
+            }
+            record.revision_id = Some(revision);
             if record.kind == RecordKind::Source {
                 if let Some(revision_id) = &record.revision_id {
                     let revision = write.get_revision(loupist_id, revision_id)?;
@@ -1243,84 +1383,142 @@ pub(in crate::commands) fn host_prepare_read(
     request: &HostReadRequest,
 ) -> Result<(String, crate::commands::tool_executor::StagedKnowledgeRead), CommandError> {
     admit(state, loupist_id)?;
+    with_loupist_knowledge(state, loupist_id, |tx, blobs| {
+        let pin = crate::knowledge::call_read::CallReadPin::acquire(tx, loupist_id, request.as_of)?;
+        prepare_read_in(&KnowledgeWrite::bind(tx, blobs), loupist_id, request, &pin)
+    })
+}
+
+impl HostReadRequest {
+    /// A fresh Source call has authority for exactly its admitted head. World
+    /// and Lens apply their own historical revision checks when reading.
+    pub(in crate::commands) fn revision_at<'a>(
+        &'a self,
+        head: Option<&'a str>,
+    ) -> KnowledgeResult<&'a str> {
+        let selected = self
+            .revision_id
+            .as_deref()
+            .filter(|id| !id.is_empty())
+            .or(head)
+            .ok_or(KnowledgeError::NotFound)?;
+        if self.scope == "source" && Some(selected) != head {
+            return Err(KnowledgeError::NotFound);
+        }
+        Ok(selected)
+    }
+}
+
+pub(in crate::commands) fn prepare_read_in(
+    write: &KnowledgeWrite<'_>,
+    loupist_id: &str,
+    request: &HostReadRequest,
+    pin: &crate::knowledge::call_read::CallReadPin,
+) -> KnowledgeResult<(String, crate::commands::tool_executor::StagedKnowledgeRead)> {
     let read_ref = format!("rdg_{}", uuid::Uuid::new_v4().simple());
-    let ((text, revision_id, span_id, object_id, title, payload), evidence_origin) =
-        with_loupist_knowledge(state, loupist_id, |tx, blobs| {
-            let write = crate::knowledge::KnowledgeWrite::bind(tx, blobs);
-            let module = write.owned_record(loupist_id, &request.record_id)?;
-            let revision_id = match request
-                .revision_id
-                .as_deref()
-                .filter(|revision_id| !revision_id.is_empty())
-            {
-                Some(revision_id) => revision_id.to_string(),
-                None => module
-                    .revision_id
-                    .clone()
-                    .ok_or(crate::knowledge::KnowledgeError::NotFound)?,
-            };
-            let revision = write.get_revision(loupist_id, &revision_id)?;
-            if revision.record_id != request.record_id {
-                return Err(crate::knowledge::KnowledgeError::Invalid(
-                    "revision belongs to another record",
-                ));
+    let ((text, revision_id, span_id, object_id, title, payload), evidence_origin) = {
+        let tx = write.transaction();
+        let module = write.owned_record(loupist_id, &request.record_id)?;
+        let head = if request.scope == "source" {
+            if request.as_of != pin.cutoff {
+                return Err(crate::knowledge::call_read::EXPIRED);
             }
-            let delivery = match request.scope.as_str() {
-                "source"
-                    if super::removed_pack_sources(tx, loupist_id)?
-                        .contains(&request.record_id) =>
-                {
-                    Err(crate::knowledge::KnowledgeError::NotFound)
-                }
-                "source" => capture_source_read(&write, request, &revision),
-                "world" => {
-                    let (text, revision_id, span_id, payload) =
-                        capture_world_read(&write, loupist_id, request, &revision)?;
-                    Ok((
-                        text,
-                        revision_id,
-                        span_id,
-                        module.record_id,
-                        module.title,
-                        payload,
-                    ))
-                }
-                "lens" => {
-                    crate::knowledge::memory_controls::require_delivery(
-                        tx,
-                        loupist_id,
-                        &request.record_id,
-                    )?;
-                    let (text, revision_id, span_id, payload) =
-                        capture_lens_read(&write, loupist_id, request, &revision)?;
-                    Ok((
-                        text,
-                        revision_id,
-                        span_id,
-                        module.record_id,
-                        module.title,
-                        payload,
-                    ))
-                }
-                _ => Err(crate::knowledge::KnowledgeError::Invalid(
-                    "knowledge scope is invalid",
-                )),
-            }?;
-            let world_text = match &delivery.5 {
-                crate::commands::tool_executor::AckedPayload::World { view_json, .. } => {
-                    Some(view_json.as_str())
-                }
-                _ => None,
-            };
-            let origin = super::evidence_origin::exact_read(
-                &write,
+            Some(pin.record(tx, loupist_id, &request.record_id)?)
+        } else {
+            module.revision_id
+        };
+        let revision_id = request.revision_at(head.as_deref())?;
+        let revision = if module.kind == RecordKind::World {
+            let head = crate::knowledge::world_changes::visible_head_revision(
+                tx,
                 loupist_id,
-                &revision,
-                delivery.2.as_deref(),
-                world_text,
-            );
-            Ok((delivery, origin))
-        })?;
+                &request.record_id,
+                revision_id,
+                KnowledgeError::Invalid("revision belongs to another record"),
+            )?;
+            // The evidence origin adapter uses revision metadata for World.
+            crate::knowledge::RecordRevision {
+                record_id: module.record_id.clone(),
+                kind: module.kind,
+                revision_id: head.revision_id,
+                revision_digest: head.revision_digest,
+                created_at_ms: head.at_ms,
+                dependencies: Vec::new(),
+                payload: Value::Null,
+            }
+        } else {
+            match write.get_revision(loupist_id, revision_id) {
+                Err(KnowledgeError::NotFound)
+                    if request.scope == "lens" && request.as_of.is_some() =>
+                {
+                    return Err(crate::knowledge::call_read::EXPIRED)
+                }
+                result => result?,
+            }
+        };
+        if revision.record_id != request.record_id {
+            return Err(KnowledgeError::Invalid(
+                "revision belongs to another record",
+            ));
+        }
+        let delivery = match request.scope.as_str() {
+            "source"
+                if super::removed_pack_sources(tx, loupist_id)?.contains(&request.record_id) =>
+            {
+                Err(crate::knowledge::KnowledgeError::NotFound)
+            }
+            "source" => capture_source_read(write, request, &revision),
+            "world" => {
+                if module.kind != RecordKind::World {
+                    return Err(KnowledgeError::Invalid("record is not World"));
+                }
+                let (text, revision_id, span_id, payload) =
+                    capture_world_read(write, loupist_id, request, &revision)?;
+                Ok((
+                    text,
+                    revision_id,
+                    span_id,
+                    module.record_id,
+                    module.title,
+                    payload,
+                ))
+            }
+            "lens" => {
+                crate::knowledge::memory_controls::require_delivery(
+                    tx,
+                    loupist_id,
+                    &request.record_id,
+                )?;
+                let (text, revision_id, span_id, payload) =
+                    capture_lens_read(write, loupist_id, request, &revision)?;
+                Ok((
+                    text,
+                    revision_id,
+                    span_id,
+                    module.record_id,
+                    module.title,
+                    payload,
+                ))
+            }
+            _ => Err(crate::knowledge::KnowledgeError::Invalid(
+                "knowledge scope is invalid",
+            )),
+        }?;
+        let world_text = match &delivery.5 {
+            crate::commands::tool_executor::AckedPayload::World { view_json, .. } => {
+                Some(view_json.as_str())
+            }
+            _ => None,
+        };
+        let origin = super::evidence_origin::exact_read(
+            write,
+            loupist_id,
+            &revision,
+            delivery.2.as_deref(),
+            world_text,
+        );
+        (delivery, origin)
+    };
     Ok((
         text,
         crate::commands::tool_executor::StagedKnowledgeRead {
@@ -1371,7 +1569,7 @@ pub(in crate::commands) fn capture_source_read(
             revision_digest: revision.revision_digest.clone(),
             capture_id: overlay.capture_id,
             representation_id: overlay.representation_id,
-            bytes,
+            bytes: bytes.into(),
             media_type,
             selected_digest: overlay.selected_digest,
             coverage: overlay.coverage,
@@ -1484,57 +1682,37 @@ pub(in crate::commands) fn returning_world_sources(
         let revision_id = result["revisionId"]
             .as_str()
             .ok_or(KnowledgeError::Invalid("World revision missing"))?;
-        let revision = write.get_revision(loupist_id, revision_id)?;
-        if revision.record_id != record_id {
-            return Err(KnowledgeError::Unauthorized("World revision mismatch"));
-        }
-        let mut body: crate::knowledge::WorldSnapshotBody =
-            serde_json::from_value(revision.payload)?;
+        crate::knowledge::world_changes::visible_head_revision(
+            tx,
+            loupist_id,
+            record_id,
+            revision_id,
+            KnowledgeError::Unauthorized("World revision mismatch"),
+        )?;
         let figure_cutoff =
             as_of::Cutoff::parse(result.pointer("/figures/asOf").and_then(Value::as_str));
-        if let Some(cutoff) = figure_cutoff.or(cutoff) {
-            let projected = as_of::world_claims_as_of(&write, loupist_id, revision_id, cutoff)?;
-            body.claims = projected.into_values().collect();
-        }
         let view = view.map(|value| value.get("view").unwrap_or(value));
         let edges = view
             .and_then(|value| value.get("edges"))
             .and_then(serde_json::Value::as_array);
         let object_id = result.get("objectId").and_then(serde_json::Value::as_str);
-        let edge_claim = |edge: &serde_json::Value| {
-            edge.pointer("/claim/id")
-                // Indexed graph retrieval uses the canonical claim id
-                // as adapter_id rather than the native view's claim.id.
-                .or_else(|| edge.get("adapter_id"))
-                .and_then(serde_json::Value::as_str)
-                .map(str::to_owned)
-        };
         let mut spans = std::collections::BTreeSet::new();
-        match edges {
-            Some(edges) => {
-                for edge in edges {
-                    match delivered_edge_spans(edge) {
-                        Some(shown) => spans.extend(shown),
-                        None => {
-                            let id = edge_claim(edge);
-                            spans.extend(
-                                body.claims
-                                    .iter()
-                                    .filter(|claim| id.as_deref() == Some(claim.id.as_str()))
-                                    .flat_map(|claim| claim.evidence.iter())
-                                    .map(|evidence| evidence.span_id.clone()),
-                            );
-                        }
-                    }
+        let mut wanted = std::collections::BTreeSet::new();
+        if let Some(edges) = edges {
+            for edge in edges {
+                if let Some(shown) = delivered_edge_spans(edge) {
+                    spans.extend(shown);
+                } else if let Some(id) = edge
+                    .pointer("/claim/id")
+                    // Indexed hits carry the canonical claim id as adapter_id.
+                    .or_else(|| edge.get("adapter_id"))
+                    .and_then(Value::as_str)
+                {
+                    wanted.insert(id);
                 }
             }
-            None => spans.extend(
-                body.claims
-                    .iter()
-                    .filter(|claim| object_id.is_none_or(|id| id == claim.id))
-                    .flat_map(|claim| claim.evidence.iter())
-                    .map(|evidence| evidence.span_id.clone()),
-            ),
+        } else {
+            wanted.extend(object_id);
         }
         let cells = result
             .pointer("/figures/rows")
@@ -1559,15 +1737,28 @@ pub(in crate::commands) fn returning_world_sources(
                 figure_claims.insert(id);
             }
         }
-        for claim in &body.claims {
-            if figure_claims.remove(claim.id.as_str()) {
+        use crate::knowledge::world_store::{self, Tier};
+        let whole = edges.is_none() && object_id.is_none();
+        let claims = if let Some(cutoff) = figure_cutoff.or(cutoff) {
+            as_of::world_claims_as_of(&write, loupist_id, revision_id, cutoff)?
+                .into_values()
+                .collect()
+        } else if whole {
+            world_store::load_body(tx, record_id, Tier::All)?.1.claims
+        } else if wanted.is_empty() && figure_claims.is_empty() {
+            Vec::new()
+        } else {
+            world_store::claims(tx, record_id, wanted.union(&figure_claims).copied())?
+                .into_values()
+                .collect()
+        };
+        for claim in claims {
+            let figure = figure_claims.remove(claim.id.as_str());
+            if figure {
                 unresolved |= claim.evidence.is_empty();
-                spans.extend(
-                    claim
-                        .evidence
-                        .iter()
-                        .map(|evidence| evidence.span_id.clone()),
-                );
+            }
+            if figure || whole || wanted.contains(claim.id.as_str()) {
+                spans.extend(claim.evidence.into_iter().map(|evidence| evidence.span_id));
             }
         }
         unresolved |= !figure_claims.is_empty();
@@ -1715,7 +1906,7 @@ pub(in crate::commands) fn describe_source_hits(
     if revisions.is_empty() {
         return Ok(());
     }
-    let described = with_loupist_knowledge(state, loupist_id, |tx, blobs| {
+    let described = read_loupist_knowledge(state, loupist_id, |tx, blobs| {
         let write = crate::knowledge::KnowledgeWrite::bind(tx, blobs);
         let mut described = std::collections::BTreeMap::new();
         for revision_id in revisions {
@@ -1908,6 +2099,7 @@ pub(in crate::commands) fn capture_lens_read(
         ));
     }
     let mut page = if let Some(cutoff) = request.as_of.map(super::as_of::Cutoff) {
+        write.require_active_lens(loupist_id, &request.record_id)?;
         // After a reading the cutoff does not know, section states come from
         // the replay, as the feed's Lens rows do.
         let tx = write.transaction();
@@ -1919,17 +2111,17 @@ pub(in crate::commands) fn capture_lens_read(
             }
             None => None,
         };
-        write.read_lens_page_as_of(
+        write.read_dated_lens_revision(
             loupist_id,
             &request.record_id,
+            &revision.revision_id,
             cutoff.end_ms(),
             replayed.as_ref(),
         )?
     } else {
-        write.read_page(loupist_id, &request.record_id)?
+        write.read_page_revision(loupist_id, &request.record_id, &revision.revision_id)?
     };
     if page.revision_id != revision.revision_id {
-        // Only the head is readable: history lives in the log, not in revisions.
         return Err(crate::knowledge::KnowledgeError::NotFound);
     }
     if let Some(cutoff) = request.as_of.map(super::as_of::Cutoff) {

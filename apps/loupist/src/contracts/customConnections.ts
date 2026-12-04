@@ -1,3 +1,5 @@
+import type { AttentionGuard } from "./attention";
+
 export type CustomToolApproval = "allow_once" | "always" | "deny";
 export type CustomToolEligibility = "read_only" | "not_read_only" | "financial_action";
 export type CustomConnectionTransport =
@@ -47,7 +49,7 @@ export interface CustomConnectionAddCommand {
 }
 export interface CustomConnectionIdentity { connection_id: string }
 export interface CustomToolIdentity extends CustomConnectionIdentity { loupist_id: string; tool_name: string }
-export interface CustomToolApprove extends CustomToolIdentity { definition_hash: string; choice: CustomToolApproval }
+export interface CustomToolApprove extends CustomToolIdentity, Partial<AttentionGuard> { definition_hash: string; choice: CustomToolApproval }
 export interface CustomConnectionAuthorize extends CustomConnectionIdentity {
   issuer: string;
   client_id: string;

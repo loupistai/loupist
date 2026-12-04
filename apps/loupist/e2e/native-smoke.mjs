@@ -7,6 +7,7 @@ import { createPolicyWatch, createWebdriverHelpers } from "./webdriver-helpers.m
 import { describeViolations } from "./release-renderer.mjs";
 import { minimumWindowSize, setWindowSize, withWindowSize } from "./window-geometry.mjs";
 import { focusNativeWindow } from "./native-window-focus.mjs";
+import { assertFieldClipboard, assertGridClipboard, createNativeClipboard } from "./native-clipboard.mjs";
 import { assertComposerGrows, assertComposerSelectAll, assertFormLegendsFit, assertNewLoupistPreviewShows, ComposerPreviewUnresponsive, composerMessageLayout, openComposerPreview } from "./native-forms.mjs";
 import { verifyNativeBrowserNavigation } from "./native-browser.mjs";
 import { nativeProbe, verifyNativeComposerDock } from "./native-rendered-contracts.mjs";
@@ -143,6 +144,9 @@ const BOT_ROW = "[data-testid=loupist-chat-row][data-home] [data-testid=loupist-
 /** Bot's post for the hand-off titled `title`; the fixture also holds an older stopped hand-off. */
 const handoffPost = (title) => `#main-panel-chat article[aria-label=${JSON.stringify(`Research: ${title}`)}]`;
 const GUIDE = "Put the delivery dates first.";
+const composerField = "textarea[data-chat-composer]";
+const stopResponse = '#main-panel-chat button[aria-label="Stop response"]';
+let clipboard;
 
 const visibleText = (selector) => browser.execute((sel) => {
   const element = [...document.querySelectorAll(sel)].find((node) => node instanceof HTMLElement && node.offsetParent !== null);
@@ -176,7 +180,7 @@ async function openRunningSession(row) {
   await clickControl(browser, row);
   await displayed(`${row}[aria-current="page"]`, 10_000);
   await displayed('#main-panel-chat [data-turn-latest] [data-testid="turn-live"]', 15_000);
-  await displayed('#main-panel-chat button[aria-label="Stop response"]');
+  await displayed(stopResponse);
 }
 
 async function runSlowHandoffJourney() {
@@ -205,6 +209,10 @@ async function runSlowHandoffJourney() {
   // The row joins the run: the work so far, then each step as it arrives.
   await openRunningSession(row);
   await waitForChange('#main-panel-chat [data-turn-latest] [data-testid="turn-live"]', "The session's live step", 10_000);
+  if (clipboard) {
+    await assertFieldClipboard(browser, clipboard, composerField, "Running composer");
+    await displayed(stopResponse);
+  }
   // Leaving does not stop it; coming back joins it again.
   await openBot();
   assert.equal(await (await displayed("[data-chat-composer]")).getValue(), draft, "Opening the session changed Bot's draft");
@@ -216,7 +224,7 @@ async function runSlowHandoffJourney() {
   const composer = await displayed("[data-chat-composer]");
   await browser.execute((element) => element.scrollIntoView({ block: "nearest" }), composer);
   await composer.setValue(GUIDE);
-  const guide = '#main-panel-chat button[aria-label="Steer"]';
+  const guide = '#main-panel-chat [data-composer-steer]';
   await browser.waitUntil(() => browser.execute((selector) => {
     const button = document.querySelector(selector);
     if (!(button instanceof HTMLButtonElement) || button.disabled) return false;
@@ -224,14 +232,14 @@ async function runSlowHandoffJourney() {
     return true;
   }, guide), { timeout: 15_000, timeoutMsg: "The running reply never offered guidance for the draft" });
   await clickControl(browser, guide);
-  await browser.waitUntil(async () => (await composer.getValue()) === "", { timeout: 10_000, timeoutMsg: "The guidance was not accepted" });
-  await waitForText(await displayed("#main-panel-chat [data-turn-latest]"), GUIDE, 10_000);
+  await browser.waitUntil(async () => (await composer.getValue()) === "", { timeout: 10_000, timeoutMsg: "The composer did not clear the submitted guidance" });
+  await waitForText(await displayed('#main-panel-chat [data-turn-latest] [data-steer-state="delivered"]'), GUIDE, 10_000);
   await capture("handoff-running-session");
 
   // Stop ends the run in its session; Bot then posts it once, Stopped with Open, and the link
   // offers to look again.
-  await (await displayed('#main-panel-chat button[aria-label="Stop response"]')).click();
-  await browser.waitUntil(async () => !(await browser.$('#main-panel-chat button[aria-label="Stop response"]').isDisplayed().catch(() => false)), {
+  await (await displayed(stopResponse)).click();
+  await browser.waitUntil(async () => !(await browser.$(stopResponse).isDisplayed().catch(() => false)), {
     timeout: 20_000, timeoutMsg: "Stop did not end the hand-off's run",
   });
   await openBot();
@@ -326,8 +334,18 @@ try {
     });
   });
 
+  if (process.platform === "darwin" && process.env.LOUPIST_E2E_ALLOW_UNFOCUSED !== "1") {
+    clipboard = await createNativeClipboard(session);
+  } else if (process.platform === "darwin") {
+    console.log("Clipboard shortcut and drag checks require a focused macOS window.");
+  }
+
   // The knowledge fixture's Loupist holds the Map link; the next step removes it.
-  if (slowHandoff) await step("a Bot hand-off runs on its own with nothing in Bot, streams into its session, takes guidance, stops and is posted once", runSlowHandoffJourney);
+  if (slowHandoff) await step(
+    clipboard ? "a Bot hand-off streams into its session, supports clipboard shortcuts while running, takes guidance, stops and is posted once"
+      : "a Bot hand-off runs on its own with nothing in Bot, streams into its session, takes guidance, stops and is posted once",
+    runSlowHandoffJourney,
+  );
   if (slowHandoff) await step("Usage counts the completed scripted hand-off", verifyScriptedUsage);
   // The fixture model takes images; under --release-renderer this runs with the shipped policy enforced.
   if (slowHandoff) await step("an image and a file from the + menu's file input are previewed, sent and shown on the sent message", async () => {
@@ -401,6 +419,26 @@ try {
     assert.ok(titles.includes("Watchlist Loupist"), `Sidebar loupists: ${titles.join(", ")}`);
     await capture("shell");
     performanceReport.shellObservedMs = (await pageTiming(browser)).observedMs;
+  });
+
+  if (clipboard) await step("Cmd+C and Cmd+V work in the idle composer and New Loupist dialog", async () => {
+    assert.equal(await browser.$(stopResponse).isDisplayed(), false, "The composer must be idle");
+    await assertFieldClipboard(browser, clipboard, composerField, "Idle composer");
+    const waitForMenuState = enabled => browser.waitUntil(() => browser.execute(async expected => {
+      const groups = await window.__TAURI_INTERNALS__.invoke("e2e_native_menu_snapshot");
+      return groups.find(group => group.title === "File")?.items
+        .find(item => item.title === "New research")?.enabled === expected;
+    }, enabled), { timeout: 5_000, timeoutMsg: "The native menu did not reflect the dialog state" });
+    await waitForMenuState(true);
+    await loupistSwitcherAction(browser, "new");
+    const dialog = await dialogByTitle(browser, "New Loupist");
+    try {
+      await waitForMenuState(false);
+      await assertFieldClipboard(browser, clipboard, '[role="dialog"] #new-loupist-name', "New Loupist name");
+    } finally {
+      await clickButton("Cancel", dialog);
+      await dialog.waitForDisplayed({ reverse: true, timeout: 5_000 });
+    }
   });
 
   await step("composer popovers receive coordinate clicks over the conversation dock", async () => {
@@ -509,6 +547,25 @@ try {
       await check("종류별 기본값");
     } finally {
       await preferEnglish(browser);
+    }
+  });
+
+  await step("Usage edits daily allowances and restores the defaults", async () => {
+    await openSettings("usage");
+    await (await displayed("section:has([data-allowance='sources']) summary")).click();
+    for (const { field, row, label, value, text } of [
+      { field: "background_daily_requests", row: "background", label: "Background work daily limit", value: "5000", text: "of 5,000 requests today." },
+      { field: "world_chat_daily_requests", row: "sources", label: "Sources from Chat daily limit", value: "0", text: "Off" },
+    ]) {
+      const input = await displayed(`#config-${field}`);
+      const allowance = await displayed(`[data-allowance="${row}"]`);
+      assert.equal(await input.getValue(), "2000");
+      await input.setValue(value);
+      await (await displayed(`button[aria-label="Save ${label}"]`)).click();
+      await waitForText(allowance, text);
+      await (await displayed(`button[aria-label="Reset ${label}"]`)).click();
+      await waitForText(allowance, "of 2,000 requests today.");
+      assert.equal(await input.getValue(), "2000");
     }
   });
 
@@ -848,6 +905,13 @@ try {
     }
   });
 
+  if (clipboard) await step("a pointer drag selects the card and table headings for Cmd+C and Cmd+V", async () => {
+    await setWindowSize(browser);
+    const gridPreview = `${String(session.devUrl).replace(/\/$/, "")}/preview.html?scenario=chat-grid-card`;
+    await openComposerPreview(browser, gridPreview);
+    await assertGridClipboard(browser, clipboard);
+  });
+
   await step("the first research reply leaves a one-line composer beside a docked panel", async () => {
     await setWindowSize(browser, { width: 1280, height: 820 });
     await openComposerPreview(browser, composerPreview);
@@ -912,7 +976,11 @@ try {
   await browser.saveScreenshot(resolve(artifactRoot, "native-release-smoke-failure.png")).catch(() => {});
   throw error;
 } finally {
-  await browser.deleteSession().catch((error) => {
-    if (!previewUnresponsive) throw error;
-  });
+  try {
+    await clipboard?.dispose();
+  } finally {
+    await browser.deleteSession().catch((error) => {
+      if (!previewUnresponsive) throw error;
+    });
+  }
 }

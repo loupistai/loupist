@@ -276,7 +276,9 @@ fn note_and_journal_preserve_distinct_evidence_at_their_combined_limit() {
             source_class: crate::knowledge::SourceClass::ToolResult,
             authorship: crate::knowledge::Authorship::Tool,
             title: format!("Filing {index}"),
-            bytes: format!("Original filing evidence {index}").into_bytes(),
+            bytes: format!("Original filing evidence {index}")
+                .into_bytes()
+                .into(),
             media_type: "text/plain".into(),
             origin: format!("https://example.test/filing/{index}"),
             coverage: "included_full".into(),
@@ -305,6 +307,9 @@ fn note_and_journal_preserve_distinct_evidence_at_their_combined_limit() {
     let mut prediction = crate::knowledge::journal::fixture_prediction();
     prediction.by_date = Some("2034-02-28".into());
     research.journal = Some(StagedResearchJournal {
+        ack_ref: None,
+        expected_follow: None,
+        needs_follow: false,
         thesis: None,
         at_ms: journal_at_ms,
         check: Some(prediction),

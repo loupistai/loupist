@@ -25,10 +25,17 @@ export const runningHandoffChats = (threads: readonly ChatThread[]): ReadonlySet
  * `pending` covers the subscribe, so a message typed meanwhile guides the run instead of
  * starting another reply.
  */
-export function useHostedRun(watch: WatchHostedRun | undefined, threadId: string | undefined, runId: string | undefined) {
+export function useHostedRun(
+  watch: WatchHostedRun | undefined,
+  threadId: string | undefined,
+  runId: string | undefined,
+  localActive = false,
+) {
   const joined = useRef<{ threadId?: string; runId?: string }>({});
   if (joined.current.threadId !== threadId) joined.current = { threadId };
-  if (runId) joined.current.runId = runId;
+  // Never switch away from a live stream while its terminal chunk is still draining;
+  // advance to the next host run as soon as the local Chat settles to idle.
+  if (runId && (!localActive || !joined.current.runId)) joined.current.runId = runId;
   const target = watch && threadId ? joined.current.runId : undefined;
   const key = target ? `${threadId}\n${target}` : "";
   const [reported, setReported] = useState<{ key: string; phase: HostedWatchPhase } | null>(null);

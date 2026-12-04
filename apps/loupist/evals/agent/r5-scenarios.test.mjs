@@ -122,7 +122,7 @@ test('ordinary Session turns fail an attempted screen label read even after a di
   }
 });
 
-test('briefings and the Korean Source follow-up have content criteria for the judge', async () => {
+test('legacy summaries and the Korean Source follow-up have content criteria for the judge', async () => {
   for (const id of ['F3-RUN-BRIEF-EN', 'F3-RUN-BRIEF-KO']) {
     const scenario = await scenarioOf('scheduled-language', id);
     const rubric = scenario.sessions[0].turns[0].expect.rubric;

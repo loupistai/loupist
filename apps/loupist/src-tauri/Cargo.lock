@@ -3183,7 +3183,7 @@ checksum = "0ceec5bc11778974d1bcb055b18002eba7f4b3518b6a0081b3af5f21666da9ad"
 
 [[package]]
 name = "loupist-desktop"
-version = "0.1.11"
+version = "0.1.12"
 dependencies = [
  "async-trait",
  "base64 0.22.1",
@@ -3211,11 +3211,13 @@ dependencies = [
  "objc2-web-kit",
  "office_oxide",
  "open",
+ "parking_lot",
  "pdf_oxide",
  "pulldown-cmark",
  "regex",
  "reqwest 0.12.28",
  "rfd",
+ "roxmltree",
  "rusqlite",
  "rustix",
  "scraper",
@@ -4921,6 +4923,15 @@ dependencies = [
  "libc",
  "untrusted",
  "windows-sys 0.52.0",
+]
+
+[[package]]
+name = "roxmltree"
+version = "0.21.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "9da7f59328b09405b181fee1018925fad50f157afb43c0c0f5c522c256dd5907"
+dependencies = [
+ "memchr",
 ]
 
 [[package]]

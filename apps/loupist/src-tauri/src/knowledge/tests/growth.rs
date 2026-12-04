@@ -2,6 +2,8 @@ use std::collections::BTreeSet;
 
 use super::*;
 
+mod corrections;
+
 fn query(loupist_id: &str) -> GrowthEventsQuery {
     GrowthEventsQuery {
         loupist_id: loupist_id.into(),
@@ -273,6 +275,61 @@ fn knowledge_growth_pagination_is_deterministic_and_scoped() {
         .unwrap()
         .events
         .is_empty());
+}
+
+#[test]
+fn imported_disputed_births_keep_both_events_within_the_publication_cap() {
+    let (_directory, store) = open_store();
+    let mut request = world_request(&store);
+    let rows = |prefix: &str, n: usize| {
+        (0..n)
+            .map(|i| {
+                let mut c = claim(&format!("{prefix}{i:04}"), "Imported report", "a", "b");
+                c.status = ClaimStatus::Disputed;
+                c
+            })
+            .collect::<Vec<_>>()
+    };
+    request.claims = rows("first", 1000);
+    let import = |request| {
+        store.transact(|write| {
+            crate::knowledge::world::seal_world_with_provenance(
+                write.tx,
+                request,
+                "import",
+                Some(serde_json::json!({"kind": "shared_pack"})),
+                None,
+            )
+        })
+    };
+    let first = import(request.clone()).unwrap();
+    let before = events_since(&store, None);
+    assert_eq!(before.len(), 2001);
+    for kind in ["claim_added", "claim_disputed"] {
+        assert_eq!(
+            before
+                .iter()
+                .filter(|event| event.kind == kind && event.actor == "import")
+                .count(),
+            1000
+        );
+    }
+    request.expected_revision_id = Some(first.revision_id.clone());
+    request.at_ms += 1;
+    request.claims.extend(rows("second", 1001));
+    assert!(matches!(
+        import(request.clone()),
+        Err(KnowledgeError::Invalid("world snapshot is too large"))
+    ));
+    assert_eq!(events_since(&store, None), before);
+    assert_eq!(
+        store
+            .read(|write| write.owned_record("loupist-a", &request.record_id))
+            .unwrap()
+            .revision_id
+            .as_deref(),
+        Some(first.revision_id.as_str())
+    );
 }
 
 #[test]

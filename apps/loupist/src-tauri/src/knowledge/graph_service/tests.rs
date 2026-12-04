@@ -112,7 +112,15 @@ async fn loupist_settings_pause_and_frozen_model_controls_are_checked_on_every_c
     };
     let request = serde_json::json!({"kind":"embedding", "inputs":["Ada described the engine"], "timeout_ms":1000});
     let dispatch = |loupist: &'static str| {
-        current_inference(&store, loupist, &original, None, &assets, &request)
+        current_inference(
+            &store,
+            (loupist, 0),
+            &original,
+            None,
+            &assets,
+            &request,
+            None,
+        )
     };
     save("loupist-a", &original);
     save(
@@ -539,6 +547,33 @@ fn the_worker_wakes_at_the_next_local_midnight() {
         chrono::NaiveTime::from_hms_opt(0, 0, 0).unwrap()
     );
     assert_eq!(midnight.date_naive(), now.date_naive().succ_opt().unwrap());
+}
+
+#[test]
+fn world_deadline_uses_tomorrows_offset_across_both_clock_changes() {
+    const CHILD: &str = "LOUPIST_TEST_WORLD_DST";
+    if std::env::var_os(CHILD).is_none() {
+        let test = std::thread::current();
+        assert!(std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", test.name().unwrap()])
+            .env(CHILD, "1")
+            .env("TZ", "America/New_York")
+            .status()
+            .unwrap()
+            .success());
+        return;
+    }
+    let ms = |iso| {
+        chrono::DateTime::parse_from_rfc3339(iso)
+            .unwrap()
+            .timestamp_millis()
+    };
+    for (now, due) in [
+        ("2026-03-08T00:30:00-05:00", "2026-03-09T00:00:00-04:00"),
+        ("2026-11-01T00:30:00-04:00", "2026-11-02T00:00:00-05:00"),
+    ] {
+        assert_eq!(super::next_local_midnight_ms(ms(now)), Some(ms(due)));
+    }
 }
 
 /// Queue `count` Source jobs for `loupist` in a fresh World, `at_ms` apart.
@@ -992,4 +1027,202 @@ async fn a_queue_pass_takes_price_tables_out_before_selecting_without_a_model_ca
         select(&supervisor),
         Some((loupist.into(), notes[0].clone()))
     );
+}
+
+#[test]
+fn a_small_call_records_usage_and_quota_failure_for_its_actual_provider() {
+    use crate::knowledge::graph_inference::{dispatch_provider, provider_reply};
+    use crate::providers::inference::{
+        AccountHold, ProviderInferenceDisposition, ProviderInferenceReply,
+    };
+    use crate::runs::log::RunLog;
+    use crate::scheduled_tasks::allowance::{Admission, HoldReason, Limits, WorldOrigin};
+    use crate::store::model_usage::ModelUsageFailure;
+    use serde_json::json;
+
+    let store = Arc::new(SqliteStore::open_in_memory().unwrap());
+    let at = now_ms();
+    let settings = GraphProcessingSettings {
+        helper_provider: Some("openai".into()),
+        helper_model: Some("main".into()),
+        fast_model: Some("anthropic/fast".into()),
+        ..Default::default()
+    };
+    let main = json!({"kind": "llm", "small": false, "model_profile": "openai/main"});
+    let fast = json!({"kind": "llm", "small": true, "model_profile": "anthropic/fast"});
+    let mut log = RunLog::new("world", "loupist-models", "job", at);
+    log.model = Some("openai/main".into());
+    log.world_origin = Some(WorldOrigin::Background);
+    let account = WorldAccount::new(store.clone(), log.clone());
+    for (request, disposition, hold, input) in [
+        (main, ProviderInferenceDisposition::Completed, None, 40),
+        (
+            fast,
+            ProviderInferenceDisposition::Uncertain,
+            Some(AccountHold::PlanLimit),
+            5,
+        ),
+    ] {
+        let routed = dispatch_provider(&settings, &request);
+        let call = ModelCharge::new("fixture", routed, at);
+        account.account(&call, 1).unwrap();
+        account.observe(
+            &call,
+            &provider_reply(ProviderInferenceReply {
+                disposition,
+                body: json!({}),
+                usage: Some(json!({
+                    "input": input,
+                    "output": 2,
+                    "cost": {"total": f64::from(input) / 1_000.0, "totalFromProvider": true},
+                })),
+                failure_kind: None,
+                account_hold: hold,
+            }),
+        );
+    }
+    let rows = || store.model_usage_in_range(at - 1, at + 1).unwrap();
+    let provisional = rows();
+    assert_eq!(provisional.len(), 2);
+    assert!(provisional
+        .iter()
+        .any(|row| row.data.provider == "anthropic"
+            && row.data.model == "fast"
+            && row.data.measures.requests == Some(1)));
+
+    log.finish("failed", Some("plan_limit"));
+    assert!(account.record(&mut log));
+    let final_rows = rows();
+    assert_eq!(final_rows.len(), 2);
+    for row in final_rows {
+        let fast = row.data.provider == "anthropic";
+        assert_eq!(row.data.provider, if fast { "anthropic" } else { "openai" });
+        assert_eq!(row.data.model, if fast { "fast" } else { "main" });
+        assert_eq!(row.data.measures.requests, Some(1));
+        assert_eq!(row.data.measures.input, Some(if fast { 5 } else { 40 }));
+        assert_eq!(
+            row.data.measures.cost_microusd,
+            Some(if fast { 5_000 } else { 40_000 })
+        );
+        if fast {
+            assert!(matches!(
+                row.data.failure_kind,
+                Some(ModelUsageFailure::Chat(
+                    crate::domain::ChatFailureKind::PlanLimit
+                ))
+            ));
+        } else {
+            assert!(row.data.failure_kind.is_none());
+        }
+    }
+    let diagnostics = serde_json::to_value(&log).unwrap();
+    assert!(diagnostics["model"].is_null());
+    assert_eq!(
+        diagnostics["worldModels"]["openai/main"],
+        json!({"requests": 1})
+    );
+    assert_eq!(
+        diagnostics["worldModels"]["anthropic/fast"],
+        json!({"requests": 1, "accountHold": "plan_limit"})
+    );
+    let admission = Admission::prepare(&store, None).unwrap();
+    let state = admission.state(None, Limits::default(), at).unwrap();
+    assert_eq!(state.provider_holds.len(), 1);
+    assert_eq!(
+        state.provider_holds["anthropic"].reason,
+        HoldReason::PlanLimit
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn world_extract_two_lanes_share_four_paid_permits_across_six_maps() {
+    use crate::knowledge::{graph_jobs, world_extract};
+    use std::sync::atomic::AtomicUsize;
+    use std::time::Duration;
+    let dir = tempfile::tempdir().unwrap();
+    let (supervisor, knowledge) = supervised(dir.path(), None);
+    let settings = fixture_settings();
+    let at = 1_760_000_000_000;
+    let mut jobs = Vec::new();
+    for owner in ["loupist-lane-a", "loupist-lane-b"] {
+        let ids = queued_jobs(&knowledge, owner, 4, at);
+        let graph_jobs::GraphJobClaim::Acquired(head) =
+            graph_jobs::claim_lane_head(&knowledge, &settings, &ids[0], at + 4, &[]).unwrap()
+        else {
+            panic!("head not claimed")
+        };
+        let maps =
+            graph_jobs::claim_speculative_maps(&knowledge, &settings, &head, at + 4).unwrap();
+        assert_eq!(maps.len(), 2);
+        assert!(maps.iter().all(|j| j.loupist_id == owner));
+        jobs.push(head);
+        jobs.extend(maps);
+    }
+    let entered = AtomicUsize::new(0);
+    let release = tokio::sync::Semaphore::new(0);
+    let four = Notify::new();
+    let mut tasks = FuturesUnordered::new();
+    for job in jobs {
+        let (knowledge, four, entered, release) = (&knowledge, &four, &entered, &release);
+        let slots = supervisor.inner.call_slots.clone();
+        let mut settings = settings.clone();
+        tasks.push(async move {
+            let id = job.job_id.clone();
+            let outcome = world_extract::drive_preclaimed(
+                knowledge, &mut settings, &id, "fixture", at + 5, &[],
+                &crate::knowledge::staged_embed_assets(), Some(job), Some(slots),
+                None, |_, _| Ok(()), |request, _| async move {
+                    assert_eq!(request["stage"], "extract_nodes");
+                    if entered.fetch_add(1, Ordering::SeqCst) + 1 == MAX_WORLD_CALLS {
+                        four.notify_one();
+                    }
+                    release.acquire().await.expect("release provider").forget();
+                    crate::knowledge::graph_inference::InferenceReply {
+                        disposition: crate::knowledge::graph_inference::InferenceDisposition::Completed,
+                        body: serde_json::json!({"status":"ok", "json_object":{"extracted_entities":[]}}),
+                    }
+                },
+            ).await.unwrap();
+            assert!(outcome.document.map_cache.is_some());
+        });
+    }
+    let collect = async { while tasks.next().await.is_some() {} };
+    let observe = async {
+        four.notified().await;
+        tokio::time::sleep(Duration::from_millis(30)).await;
+        assert_eq!(entered.load(Ordering::SeqCst), MAX_WORLD_CALLS);
+        release.add_permits(6);
+    };
+    tokio::time::timeout(Duration::from_secs(25), async {
+        tokio::join!(collect, observe);
+    })
+    .await
+    .unwrap();
+    assert_eq!(entered.load(Ordering::SeqCst), 6);
+}
+
+#[tokio::test]
+async fn world_extract_panicking_map_releases_only_its_own_live_lease() {
+    let live = Mutex::new(HashSet::new());
+    let release = Notify::new();
+    let sibling = run_live_attempt(&live, "survivor".into(), async {
+        release.notified().await;
+        Ok(())
+    });
+    let orphan = async {
+        let failed: KnowledgeResult<()> = run_live_attempt(&live, "orphan".into(), async {
+            assert_eq!(live.lock().unwrap().len(), 2);
+            panic!("injected provider panic")
+        })
+        .await;
+        assert!(failed.is_err());
+        assert_eq!(
+            *live.lock().unwrap(),
+            HashSet::from(["survivor".to_owned()])
+        );
+        release.notify_one();
+    };
+    let (result, ()) = tokio::join!(biased; sibling, orphan);
+    result.unwrap();
+    assert!(live.lock().unwrap().is_empty());
 }

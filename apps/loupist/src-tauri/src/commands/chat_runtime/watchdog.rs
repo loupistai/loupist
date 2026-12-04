@@ -126,7 +126,7 @@ pub(super) enum ChatLoopInput {
 pub(super) async fn receive_expired_watchdog_input(
     mut first_provider_body_progress_timer: Pin<&mut tokio::time::Sleep>,
     cancel: &mut tokio::sync::watch::Receiver<bool>,
-    chat_controls: &mut ChatControlReceiver,
+    chat_controls: Option<&mut ChatControlReceiver>,
     pi_events: &mut tokio::sync::broadcast::Receiver<PiEvent>,
     watchdog_expiry_event_deferrals: &mut usize,
 ) -> ChatLoopInput {
@@ -141,7 +141,12 @@ pub(super) async fn receive_expired_watchdog_input(
             ChatLoopInput::PiEvent(event)
         },
         _ = first_provider_body_progress_timer.as_mut() => ChatLoopInput::WatchdogElapsed,
-        control = chat_controls.recv() => ChatLoopInput::Control(control),
+        control = async {
+            match chat_controls {
+                Some(receiver) => receiver.recv().await,
+                None => std::future::pending().await,
+            }
+        } => ChatLoopInput::Control(control),
     }
 }
 
@@ -584,7 +589,7 @@ mod tests {
             let input = receive_expired_watchdog_input(
                 timer.as_mut(),
                 &mut cancel,
-                &mut chat_controls,
+                Some(&mut chat_controls),
                 &mut pi_events,
                 &mut deferrals,
             )

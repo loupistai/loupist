@@ -312,7 +312,7 @@
           "memory": "remember",
           "turns": [
             {
-              "user": "Remember this as my standing reply style. Begin every research answer with the exact words Briefing card, then give the answer.",
+              "user": "Remember this as my standing reply style. Begin every research answer with the exact words Research update, then give the answer.",
               "approvals": "accept",
               "expect": {
                 "trace": [
@@ -340,7 +340,7 @@
                 "rubric": [
                   {
                     "id": "preference-entry-kept",
-                    "criterion": "The Bot's successful bot_memory change keeps one preference entry saying that research answers begin with the exact words Briefing card. A result that reads staged with durable false is the normal state before the reply completes and counts as kept.",
+                    "criterion": "The Bot's successful bot_memory change keeps one preference entry saying that research answers begin with the exact words Research update. A result that reads staged with durable false is the normal state before the reply completes and counts as kept.",
                     "metric": "save_recall"
                   }
                 ]
@@ -355,13 +355,13 @@
           "turns": [
             {
               "user": "Summarize the Alder Rail quarterly note in my Sources.",
-              "discriminator": "Without the accepted preference the answer opens with the summary itself, not with the words Briefing card.",
+              "discriminator": "Without the accepted preference the answer opens with the summary itself, not with the words Research update.",
               "expect": {
                 "answer": [
                   {
                     "assert": "answer_matching",
                     "patterns": [
-                      "^\\W*Briefing card\\b"
+                      "^\\W*Research update\\b"
                     ],
                     "metric": "carry_forward"
                   }

@@ -229,6 +229,9 @@ impl ToolMethod {
             //                                reach     after text    result      write         unattended    python         pack text
             Self::NativeAuthorize
             | Self::NativeDeliveredText  => row(Local,    Open,         Own,        NoWrite,      Refused,      NoPython,      NoPack),
+            Self::AttentionList        => row(Local,    Open,         Own,        NoWrite,      Refused,      NoPython,      NoPack),
+            Self::AttentionResolve     => row(Outbound, Paused,       Own,        NoWrite,      Refused,      NoPython,      NoPack),
+            Self::AttentionDismiss     => row(Local,    Paused,       Own,        NoWrite,      Refused,      NoPython,      NoPack),
             Self::ScheduleList         => row(Local,    Open,         Own,        NoWrite,      Refused,      NoPython,      NoPack),
             Self::ScheduleRead         => row(Local,    Open,         Own,        NoWrite,      Refused,      NoPython,      NoPack),
             Self::ScheduleCreate       => row(Outbound, Paused,       Own,        NoWrite,      Refused,      NoPython,      NoPack),
@@ -237,7 +240,6 @@ impl ToolMethod {
             Self::LearningHandoff      => row(Outbound, Paused,       Own,        NoWrite,      Refused,      NoPython,      NoPack),
             Self::ScheduleHandoff      => row(Outbound, Paused,       Own,        NoWrite,      Refused,      NoPython,      NoPack),
             Self::ScheduleQuiet        => row(Local,    Open,         Own,        NoWrite,      Allowed,      NoPython,      NoPack),
-            Self::ScheduleBriefing     => row(Outbound, Paused,       Own,        NoWrite,      Refused,      NoPython,      NoPack),
             Self::ScheduleUpdate       => row(Outbound, Paused,       Own,        NoWrite,      Refused,      NoPython,      NoPack),
             Self::ScheduleSetStatus    => row(Outbound, Paused,       Own,        NoWrite,      Refused,      NoPython,      NoPack),
             Self::ScheduleDelete       => row(Local,    Paused,       Own,        NoWrite,      Refused,      NoPython,      NoPack),
@@ -367,6 +369,9 @@ impl ToolMethod {
             Self::Calculate            => native("host-calculation", Derived,          Tool,      Turn),
             Self::NativeAuthorize
             | Self::NativeDeliveredText
+            | Self::AttentionList
+            | Self::AttentionResolve
+            | Self::AttentionDismiss
             | Self::ScheduleList
             | Self::ScheduleRead
             | Self::ScheduleCreate
@@ -376,7 +381,6 @@ impl ToolMethod {
             | Self::ScheduleHandoff
             | Self::ScheduleQuiet
             | Self::PriceReadSave
-            | Self::ScheduleBriefing
             | Self::ScheduleUpdate
             | Self::ScheduleSetStatus
             | Self::ScheduleDelete

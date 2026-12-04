@@ -339,6 +339,8 @@ mod tests {
         let task = crate::commands::cards::accept(
             &executor.state,
             &crate::commands::cards::OfferRequest {
+                snapshot_epoch: None,
+                snapshot_revision: None,
                 loupist_id: "loupist-a".into(),
                 offer_id: offered["id"].as_str().unwrap().into(),
             },
@@ -361,6 +363,8 @@ mod tests {
         let again = crate::commands::cards::accept(
             &executor.state,
             &crate::commands::cards::OfferRequest {
+                snapshot_epoch: None,
+                snapshot_revision: None,
                 loupist_id: "loupist-a".into(),
                 offer_id: offered["id"].as_str().unwrap().into(),
             },
@@ -527,6 +531,8 @@ mod tests {
         let error = crate::commands::cards::accept(
             &executor.state,
             &crate::commands::cards::OfferRequest {
+                snapshot_epoch: None,
+                snapshot_revision: None,
                 loupist_id: "loupist-a".into(),
                 offer_id: offered["id"].as_str().unwrap().into(),
             },
@@ -618,14 +624,24 @@ mod tests {
         std::fs::create_dir_all(&directory).unwrap();
         let config = directory.join("config.toml");
         std::fs::write(&config, "[").unwrap();
-        assert!(cards::dismiss(state, loupist, &offer.id).is_err());
+        assert!(cards::dismiss_offer(state, loupist, &offer.id).is_err());
+        let retry = crate::commands::attention::collect(state).await.unwrap();
+        assert!(retry
+            .iter()
+            .any(|i| i.record_id == offer.id
+                && i.offer.as_ref().is_some_and(|o| o.dismissal_pending)));
         std::fs::write(&config, "").unwrap();
         assert!(cards::accept(state, loupist, &offer.id)
             .unwrap_err()
             .message
             .contains("declined"));
         assert!(service::list(state, loupist).unwrap().is_empty());
-        cards::dismiss(state, loupist, &offer.id).unwrap();
+        cards::dismiss_offer(state, loupist, &offer.id).unwrap();
+        assert!(!crate::commands::attention::collect(state)
+            .await
+            .unwrap()
+            .iter()
+            .any(|i| i.record_id == offer.id));
         assert_eq!(
             crate::scoped_config::declined_offer_keys(
                 &state.artifacts.app_data_dir,
@@ -659,7 +675,7 @@ mod tests {
             )
             .await
             .unwrap();
-        crate::chat::cards::dismiss(
+        crate::chat::cards::dismiss_offer(
             &executor.state,
             "loupist-a",
             offered["id"].as_str().unwrap(),

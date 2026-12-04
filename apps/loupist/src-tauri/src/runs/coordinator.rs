@@ -9,12 +9,15 @@ use tokio::{sync::watch, time::Instant};
 
 use crate::{
     app::CommandError,
-    chat::control::{AcceptedChatControl, ChatControlHandle},
+    chat::control::{AcceptedChatControl, ChatControlError, ChatControlHandle},
     domain::MemorySaveSkipReason,
     runs::maintenance::{ActivityLease, MaintenanceBlocker, MaintenanceCoordinator},
 };
 
 pub const MAX_MODEL_WORKERS: usize = 4;
+const MODEL_POOL_FULL: &str = "the four-worker model execution pool is full";
+const TARGET_BUSY: &str = "this Loupist target already has an active run";
+const CLOSING: &str = "Loupist is closing";
 const CHAT_SAVE_WAIT: Duration = Duration::from_secs(10 * 60);
 const CHAT_READER_RESUME_WAIT: Duration = Duration::from_secs(30);
 /// Activity kind of a released save waiting its turn. It is not a Chat run:
@@ -85,6 +88,7 @@ pub struct RunSpec {
 #[derive(Debug)]
 struct ActiveRun {
     spec: RunSpec,
+    scheduled: bool,
     started_at_ms: i64,
     cancel: watch::Sender<bool>,
     chat_control: Option<ChatControlHandle>,
@@ -108,6 +112,7 @@ struct ActiveRun {
 /// What a released save last reported while it waits.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub(crate) struct SaveWait {
+    pub generation: Option<u64>,
     pub waiting_for_other_chat: bool,
     pub activity: Option<crate::chat::progress::ChatSaveActivity>,
 }
@@ -135,12 +140,37 @@ pub(crate) struct PendingSave {
 enum ChatAccess {
     #[default]
     Reading,
+    PreparingSave,
     PendingSave,
     Saving,
     Settled,
 }
 
 impl ActiveRun {
+    fn new(
+        spec: RunSpec,
+        cancel: watch::Sender<bool>,
+        chat_control: Option<ChatControlHandle>,
+        scheduled: bool,
+    ) -> Self {
+        Self {
+            spec,
+            cancel,
+            chat_control,
+            scheduled,
+            started_at_ms: chrono::Utc::now().timestamp_millis(),
+            terminal: TerminalState::Running,
+            chat_access: ChatAccess::Reading,
+            tools_running: 0,
+            tools_parked: 0,
+            called: false,
+            skip_save: false,
+            released: None,
+            save_wait: SaveWait::default(),
+            receipt_written: false,
+        }
+    }
+
     /// Whether a `MemoryWrite` (a reconnect) is refused: a Chat turn counts
     /// for its whole run, except at a parked call or a pending cancel.
     fn reads_memory(&self) -> bool {
@@ -205,6 +235,8 @@ pub struct RunCoordinator {
     inner: Arc<Mutex<RunTable>>,
     maintenance: MaintenanceCoordinator,
     changes: watch::Sender<u64>,
+    idle: watch::Sender<u64>,
+    admission_releases: watch::Sender<()>,
 }
 
 #[derive(Debug)]
@@ -219,6 +251,8 @@ pub struct RunLease {
     run_id: String,
     coordinator: Weak<Mutex<RunTable>>,
     changes: watch::Sender<u64>,
+    idle: watch::Sender<u64>,
+    admission_releases: watch::Sender<()>,
     _activity: ActivityLease,
 }
 
@@ -227,13 +261,22 @@ impl Drop for RunLease {
         let Some(coordinator) = self.coordinator.upgrade() else {
             return;
         };
+        let mut became_idle = false;
         if let Ok(mut table) = coordinator.lock() {
             if let Some(run) = table.runs.remove(&self.run_id) {
                 table.remove_writer(&run.spec.loupist_id, &self.run_id);
+                became_idle = !table
+                    .runs
+                    .values()
+                    .any(|other| other.spec.loupist_id == run.spec.loupist_id);
             }
         };
+        if became_idle {
+            self.idle.send_modify(|next| *next = next.wrapping_add(1));
+        }
         self.changes
             .send_modify(|next| *next = next.wrapping_add(1));
+        self.admission_releases.send_replace(());
     }
 }
 
@@ -326,6 +369,8 @@ impl RunCoordinator {
             inner: Arc::new(Mutex::new(RunTable::default())),
             maintenance,
             changes,
+            idle: watch::channel(0).0,
+            admission_releases: watch::channel(()).0,
         }
     }
 
@@ -405,9 +450,9 @@ impl RunCoordinator {
         }
     }
 
-    /// Queues the save in FIFO order. With `release`, the same step frees the
-    /// conversation for a new turn: the save then belongs to its message.
-    pub(crate) fn queue_chat_save(
+    /// Frees a settled Chat for its next turn while its reply prepares Memory.
+    /// Only prepared work takes a position in the owner’s writer queue.
+    pub(crate) fn prepare_chat_save(
         &self,
         run_id: &str,
         release: Option<SavingMessage>,
@@ -430,16 +475,113 @@ impl RunCoordinator {
         }) {
             return Err(CommandError::internal("released save names another thread"));
         }
-        run.chat_access = ChatAccess::PendingSave;
+        run.chat_access = ChatAccess::PreparingSave;
         run.released = release;
-        let loupist_id = run.spec.loupist_id.clone();
-        table
-            .writer_queues
-            .entry(loupist_id)
-            .or_default()
-            .push_back(run_id.to_owned());
         drop(table);
         self.notify_change();
+        Ok(())
+    }
+
+    #[cfg(test)]
+    pub(crate) fn queue_chat_save(
+        &self,
+        run_id: &str,
+        release: Option<SavingMessage>,
+    ) -> Result<(), CommandError> {
+        self.prepare_chat_save(run_id, release)?;
+        self.queue_prepared_save(run_id)
+    }
+
+    /// Claims a durable reply without taking a model slot, the Chat thread
+    /// or a Memory writer. Hashing and preparing its bytes can take time.
+    pub(crate) fn prepare_stored_save(
+        &self,
+        owner: &str,
+        attempt: &str,
+        message: SavingMessage,
+        manual: bool,
+        available: impl FnOnce() -> Result<(), CommandError>,
+    ) -> Result<Option<RunLease>, CommandError> {
+        let activity = self.maintenance.admit_activity(MaintenanceBlocker {
+            id: attempt.to_owned(),
+            kind: CHAT_SAVE_ACTIVITY.into(),
+            label: "Memory save".into(),
+        })?;
+        let mut table = self.table()?;
+        Self::admit_during_shutdown(&table)?;
+        if table.runs.values().any(|run| {
+            run.spec.loupist_id == owner
+                && (!manual
+                    || run.spec.kind == RunKind::MemoryWrite
+                    || run.released.as_ref().is_some_and(|other| {
+                        other.thread_id == message.thread_id
+                            && other.message_id == message.message_id
+                    }))
+        }) {
+            return Ok(None);
+        }
+        let (cancel, _) = watch::channel(false);
+        let mut run = ActiveRun::new(
+            RunSpec {
+                run_id: attempt.to_owned(),
+                loupist_id: owner.to_owned(),
+                kind: RunKind::Chat,
+                target: RunTarget::ChatThread(message.thread_id.clone()),
+            },
+            cancel,
+            None,
+            false,
+        );
+        run.released = Some(message);
+        run.terminal = TerminalState::CompletionClaimed;
+        run.chat_access = ChatAccess::PreparingSave;
+        table.runs.insert(attempt.to_owned(), run);
+        drop(table);
+        self.notify_change();
+        let lease = RunLease {
+            budget: None,
+            run_id: attempt.to_owned(),
+            coordinator: Arc::downgrade(&self.inner),
+            changes: self.changes.clone(),
+            idle: self.idle.clone(),
+            admission_releases: self.admission_releases.clone(),
+            _activity: activity,
+        };
+        // Registration excludes rebind before the availability check touches the store.
+        available()?;
+        Ok(Some(lease))
+    }
+
+    pub(crate) fn queue_prepared_save(&self, attempt: &str) -> Result<(), CommandError> {
+        let mut table = self.table()?;
+        let run = table
+            .runs
+            .get_mut(attempt)
+            .filter(|run| run.chat_access == ChatAccess::PreparingSave)
+            .ok_or_else(|| CommandError::conflict("Memory save is no longer preparing"))?;
+        run.chat_access = ChatAccess::PendingSave;
+        let owner = run.spec.loupist_id.clone();
+        table
+            .writer_queues
+            .entry(owner)
+            .or_default()
+            .push_back(attempt.to_owned());
+        drop(table);
+        self.notify_change();
+        Ok(())
+    }
+
+    pub(crate) fn release_save_writer(&self, attempt: &str) -> Result<(), CommandError> {
+        let mut table = self.table()?;
+        let run = table
+            .runs
+            .get_mut(attempt)
+            .filter(|run| run.chat_access == ChatAccess::Saving)
+            .ok_or_else(|| CommandError::conflict("Memory writer grant changed"))?;
+        run.chat_access = ChatAccess::PreparingSave;
+        drop(table);
+        self.notify_change();
+        self.admission_releases.send_replace(());
         Ok(())
     }
 
@@ -567,7 +709,10 @@ impl RunCoordinator {
                     && !run.receipt_written
                     && matches!(
                         run.chat_access,
-                        ChatAccess::PendingSave | ChatAccess::Saving | ChatAccess::Settled
+                        ChatAccess::PreparingSave
+                            | ChatAccess::PendingSave
+                            | ChatAccess::Saving
+                            | ChatAccess::Settled
                     )
             })
             .filter_map(|run| {
@@ -616,6 +761,7 @@ impl RunCoordinator {
         self.change_tool_state(run_id, |run| {
             run.chat_access = ChatAccess::Settled;
         });
+        self.admission_releases.send_replace(());
     }
 
     pub fn register(
@@ -623,13 +769,14 @@ impl RunCoordinator {
         spec: RunSpec,
         availability_check: impl FnOnce() -> Result<(), CommandError>,
     ) -> Result<RunRegistration, CommandError> {
-        self.register_with_controls(spec, None, availability_check)
+        self.register_with_controls(spec, None, false, availability_check)
     }
 
     pub fn register_chat(
         &self,
         spec: RunSpec,
         chat_control: ChatControlHandle,
+        scheduled: bool,
         availability_check: impl FnOnce() -> Result<(), CommandError>,
     ) -> Result<RunRegistration, CommandError> {
         if spec.kind != RunKind::Chat {
@@ -637,13 +784,14 @@ impl RunCoordinator {
                 "Chat controls may only be attached to Chat runs",
             ));
         }
-        self.register_with_controls(spec, Some(chat_control), availability_check)
+        self.register_with_controls(spec, Some(chat_control), scheduled, availability_check)
     }
 
     fn register_with_controls(
         &self,
         spec: RunSpec,
         chat_control: Option<ChatControlHandle>,
+        scheduled: bool,
         availability_check: impl FnOnce() -> Result<(), CommandError>,
     ) -> Result<RunRegistration, CommandError> {
         let activity = self.maintenance.admit_activity(MaintenanceBlocker {
@@ -659,27 +807,13 @@ impl RunCoordinator {
         // admission. Loupist deletion quarantines under this lock too, closing the
         // check/register race without holding a lock across async work.
         availability_check()?;
-        Self::admit(&table, &spec)?;
+        Self::admit(&table, &spec, scheduled)?;
 
         let (cancel, receiver) = watch::channel(false);
         let run_id = spec.run_id.clone();
         table.runs.insert(
             run_id.clone(),
-            ActiveRun {
-                spec,
-                started_at_ms: chrono::Utc::now().timestamp_millis(),
-                cancel,
-                chat_control,
-                terminal: TerminalState::Running,
-                chat_access: ChatAccess::Reading,
-                tools_running: 0,
-                tools_parked: 0,
-                called: false,
-                skip_save: false,
-                released: None,
-                save_wait: SaveWait::default(),
-                receipt_written: false,
-            },
+            ActiveRun::new(spec, cancel, chat_control, scheduled),
         );
         drop(table);
         self.notify_change();
@@ -690,6 +824,8 @@ impl RunCoordinator {
                 run_id,
                 coordinator: Arc::downgrade(&self.inner),
                 changes: self.changes.clone(),
+                idle: self.idle.clone(),
+                admission_releases: self.admission_releases.clone(),
                 _activity: activity,
             },
         })
@@ -699,45 +835,66 @@ impl RunCoordinator {
         &self,
         loupist_id: &str,
         thread_id: &str,
+        expected_run_id: &str,
+        client_id: String,
         prompt: String,
     ) -> Result<AcceptedChatControl, CommandError> {
-        let control = {
+        let map_control = |error: ChatControlError| CommandError::conflict(error.to_string());
+        let mut observed = {
             let table = self
                 .inner
                 .lock()
                 .map_err(|_| CommandError::internal("run coordinator lock was poisoned"))?;
             let run = table
                 .runs
-                .values()
-                .find(|run| {
+                .get(expected_run_id)
+                .filter(|run| {
                     run.spec.kind == RunKind::Chat
-                        && run.holds_target()
                         && run.spec.loupist_id == loupist_id
                         && matches!(
                             &run.spec.target,
                             RunTarget::ChatThread(value) if value == thread_id
                         )
                 })
-                .ok_or_else(|| CommandError::not_found("active Chat run"))?;
-            if run.terminal != TerminalState::Running {
-                return Err(CommandError::conflict(
-                    "the Chat run is already stopping or completing",
-                ));
-            }
+                .ok_or_else(|| {
+                    CommandError::conflict("The expected Chat run is no longer active")
+                })?;
             run.chat_control
-                .clone()
+                .as_ref()
                 .ok_or_else(|| CommandError::internal("Chat control is missing"))?
+                .enqueue(
+                    client_id,
+                    prompt,
+                    run.holds_target() && run.terminal == TerminalState::Running,
+                )
+                .map_err(map_control)?
         };
-        control
-            .submit(prompt)
+        let result = observed
+            .wait_for(Option::is_some)
             .await
-            .map_err(|error| CommandError::conflict(error.to_string()))
+            .map_err(|_| map_control(ChatControlError::Closed))?;
+        result
+            .clone()
+            .expect("waited for a result")
+            .map_err(map_control)
     }
 
-    fn admit(table: &RunTable, incoming: &RunSpec) -> Result<(), CommandError> {
+    fn admit(table: &RunTable, incoming: &RunSpec, scheduled: bool) -> Result<(), CommandError> {
         Self::admit_during_shutdown(table)?;
         if table.runs.contains_key(&incoming.run_id) {
             return Err(CommandError::conflict("run id is already active"));
+        }
+        if scheduled
+            && table
+                .runs
+                .values()
+                .filter(|run| run.scheduled && run.chat_access == ChatAccess::Reading)
+                .count()
+                >= MAX_MODEL_WORKERS - 1
+        {
+            return Err(CommandError::conflict(
+                "the scheduled model execution pool is full",
+            ));
         }
         if incoming.kind.consumes_model_slot()
             && table
@@ -749,9 +906,7 @@ impl RunCoordinator {
                 .count()
                 >= MAX_MODEL_WORKERS
         {
-            return Err(CommandError::conflict(
-                "the four-worker model execution pool is full",
-            ));
+            return Err(CommandError::conflict(MODEL_POOL_FULL));
         }
         let mut local = table
             .runs
@@ -761,13 +916,16 @@ impl RunCoordinator {
             .clone()
             .any(|active| active.holds_target() && active.spec.target == incoming.target)
         {
-            return Err(CommandError::conflict(
-                "this Loupist target already has an active run",
-            ));
+            return Err(CommandError::conflict(TARGET_BUSY));
         }
         if local.any(|active| {
             active.writes_memory()
-                || (incoming.kind == RunKind::MemoryWrite && active.reads_memory())
+                || (incoming.kind == RunKind::MemoryWrite
+                    && (active.reads_memory()
+                        || matches!(
+                            active.chat_access,
+                            ChatAccess::PreparingSave | ChatAccess::PendingSave
+                        )))
         }) {
             if incoming.kind == RunKind::Chat {
                 return Err(CommandError::new(
@@ -780,6 +938,46 @@ impl RunCoordinator {
             ));
         }
         Ok(())
+    }
+
+    pub(crate) fn subscribe(&self) -> watch::Receiver<u64> {
+        self.changes.subscribe()
+    }
+
+    pub(crate) fn idle_changes(&self) -> watch::Receiver<u64> {
+        self.idle.subscribe()
+    }
+
+    /// Wake work waiting for an ordinary Chat admission when a model slot,
+    /// Memory writer or target is released.
+    pub(crate) fn subscribe_admission_releases(&self) -> watch::Receiver<()> {
+        self.admission_releases.subscribe()
+    }
+
+    pub(crate) fn chat_admission_waits(error: &CommandError) -> bool {
+        use crate::app::CommandErrorCode::{Conflict, MemoryBusy};
+        error.code == MemoryBusy
+            || (error.code == Conflict
+                && matches!(
+                    error.message.as_str(),
+                    MODEL_POOL_FULL | TARGET_BUSY | CLOSING
+                ))
+    }
+
+    pub(crate) fn active_home_owner(&self, run_id: &str) -> Result<Option<String>, CommandError> {
+        let table = self.table()?;
+        Ok(table
+            .runs
+            .get(run_id)
+            .filter(|run| {
+                run.spec.kind == RunKind::Chat
+                    && run.holds_target()
+                    && run.spec.target
+                        == RunTarget::ChatThread(crate::chat::home::home_thread_id(
+                            &run.spec.loupist_id,
+                        ))
+            })
+            .map(|run| run.spec.loupist_id.clone()))
     }
 
     pub async fn cancel(&self, run_id: &str, expected_kind: RunKind) -> Result<(), CommandError> {
@@ -800,7 +998,12 @@ impl RunCoordinator {
             match run.terminal {
                 TerminalState::Running => run.terminal = TerminalState::CancelRequested,
                 TerminalState::CancelRequested => {}
-                TerminalState::CompletionClaimed if run.chat_access == ChatAccess::PendingSave => {
+                TerminalState::CompletionClaimed
+                    if matches!(
+                        run.chat_access,
+                        ChatAccess::PreparingSave | ChatAccess::PendingSave
+                    ) =>
+                {
                     run.skip_save = true;
                     self.notify_change();
                     return Ok(());
@@ -819,7 +1022,7 @@ impl RunCoordinator {
 
     fn admit_during_shutdown(table: &RunTable) -> Result<(), CommandError> {
         if table.shutdown_deadline.is_some() {
-            return Err(CommandError::conflict("Loupist is closing"));
+            return Err(CommandError::conflict(CLOSING));
         }
         Ok(())
     }
@@ -835,6 +1038,8 @@ impl RunCoordinator {
         }
         drop(table);
         self.notify_change();
+        self.idle.send_modify(|next| *next = next.wrapping_add(1));
+        self.admission_releases.send_replace(());
         Ok(())
     }
 
@@ -964,6 +1169,29 @@ impl RunCoordinator {
 mod tests {
     use super::*;
 
+    #[test]
+    fn bot_inbox_scheduled_work_leaves_an_interactive_model_worker() {
+        let coordinator = RunCoordinator::new(MaintenanceCoordinator::default());
+        let scheduled = |id: &str| {
+            let (control, _) = crate::chat::control::chat_control_channel();
+            coordinator.register_chat(spec(id, RunKind::Chat, id), control, true, || Ok(()))
+        };
+        let _scheduled = (0..MAX_MODEL_WORKERS - 1)
+            .map(|index| scheduled(&format!("scheduled-{index}")).unwrap())
+            .collect::<Vec<_>>();
+        assert!(scheduled("background-overflow").is_err());
+        let bot = coordinator
+            .register(spec("interactive-bot", RunKind::Chat, "home"), || Ok(()))
+            .unwrap();
+        assert!(coordinator
+            .register(spec("research", RunKind::Chat, "research"), || Ok(()))
+            .is_err());
+        drop(bot);
+        assert!(coordinator
+            .register(spec("research", RunKind::Chat, "research"), || Ok(()))
+            .is_ok());
+    }
+
     fn spec(run_id: &str, kind: RunKind, target: &str) -> RunSpec {
         RunSpec {
             run_id: run_id.into(),
@@ -974,6 +1202,119 @@ mod tests {
                 RunKind::MemoryWrite => RunTarget::MemoryWriteSession(target.into()),
             },
         }
+    }
+
+    fn saved_message(thread: &str, id: &str) -> SavingMessage {
+        SavingMessage {
+            thread_id: thread.into(),
+            message_id: id.into(),
+            reviewed: Vec::new(),
+            leaving: Default::default(),
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn pending_save_retry_respects_calls_and_the_thirty_second_reader_deadline() {
+        for expire in [false, true] {
+            let coordinator = RunCoordinator::default();
+            let reader = coordinator
+                .register(spec("deep", RunKind::Chat, "a"), || Ok(()))
+                .unwrap();
+            let peer = coordinator
+                .register(spec("peer", RunKind::Chat, "b"), || Ok(()))
+                .unwrap();
+            let mut parked = coordinator.begin_chat_tool("deep").await.unwrap();
+            parked.park();
+            assert!(coordinator
+                .prepare_stored_save(
+                    "loupist-a",
+                    "auto",
+                    saved_message("a", "reply"),
+                    false,
+                    || Ok(())
+                )
+                .unwrap()
+                .is_none());
+            let _retry = coordinator
+                .prepare_stored_save(
+                    "loupist-a",
+                    "again",
+                    saved_message("a", "reply"),
+                    true,
+                    || Ok(()),
+                )
+                .unwrap()
+                .unwrap();
+            assert!(coordinator
+                .prepare_stored_save(
+                    "loupist-a",
+                    "duplicate",
+                    saved_message("a", "reply"),
+                    true,
+                    || Ok(())
+                )
+                .unwrap()
+                .is_none());
+            // An arbitrarily slow preparation does not prevent a broker call.
+            tokio::time::advance(Duration::from_secs(31)).await;
+            let parallel = coordinator.begin_chat_tool("peer").await.unwrap();
+            coordinator.queue_prepared_save("again").unwrap();
+            assert!(tokio::time::timeout(
+                Duration::from_millis(1),
+                coordinator.wait_for_chat_save("again", |_| {})
+            )
+            .await
+            .is_err());
+            drop(parallel);
+            assert_eq!(
+                coordinator
+                    .wait_for_chat_save("again", |_| {})
+                    .await
+                    .unwrap(),
+                None
+            );
+            let resume = tokio::spawn(async move { parked.resume().await });
+            tokio::task::yield_now().await;
+            if expire {
+                tokio::time::advance(Duration::from_secs(30)).await;
+                assert_eq!(resume.await.unwrap().unwrap_err().code, "conflict");
+                assert!(*reader.cancel.borrow());
+                assert!(!*peer.cancel.borrow());
+            } else {
+                tokio::time::advance(Duration::from_millis(29_999)).await;
+                coordinator.finish_chat_save("again");
+                resume.await.unwrap().unwrap();
+                assert!(!*reader.cancel.borrow());
+            }
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn pending_save_retry_wait_uses_the_ten_minute_save_deadline() {
+        let coordinator = RunCoordinator::default();
+        let _reader = coordinator
+            .register(spec("deep", RunKind::Chat, "a"), || Ok(()))
+            .unwrap();
+        let _retry = coordinator
+            .prepare_stored_save(
+                "loupist-a",
+                "again",
+                saved_message("a", "reply"),
+                true,
+                || Ok(()),
+            )
+            .unwrap()
+            .unwrap();
+        coordinator.queue_prepared_save("again").unwrap();
+        let start = Instant::now();
+        assert_eq!(
+            coordinator
+                .wait_for_chat_save("again", |_| {})
+                .await
+                .unwrap(),
+            Some(MemorySaveSkipReason::Deadline)
+        );
+        assert_eq!(start.elapsed(), CHAT_SAVE_WAIT);
     }
 
     #[tokio::test]
@@ -1092,8 +1433,14 @@ mod tests {
     #[tokio::test(start_paused = true)]
     async fn a_human_wait_parks_only_after_parallel_calls_drain_and_rejoins_after_save() {
         let coordinator = RunCoordinator::default();
+        let (controls, mut instructions) = crate::chat::control::chat_control_channel();
         let _reader = coordinator
-            .register(spec("reader", RunKind::Chat, "question"), || Ok(()))
+            .register_chat(
+                spec("reader", RunKind::Chat, "question"),
+                controls,
+                false,
+                || Ok(()),
+            )
             .unwrap();
         let _saver = coordinator
             .register(spec("saver", RunKind::Chat, "answer"), || Ok(()))
@@ -1124,8 +1471,61 @@ mod tests {
                 .await
                 .is_err()
         );
+        let stale = coordinator
+            .submit_chat_control(
+                "loupist-a",
+                "question",
+                "saver",
+                "client".into(),
+                "Use the updated figure".into(),
+            )
+            .await
+            .unwrap_err();
+        assert_eq!(stale.code, "conflict");
+        assert!(instructions.try_recv().is_none());
+        let submit = || {
+            coordinator.submit_chat_control(
+                "loupist-a",
+                "question",
+                "reader",
+                "client".into(),
+                "Use the updated figure".into(),
+            )
+        };
+        let first = submit();
+        let retry = submit();
+        tokio::pin!(first, retry);
+        let request = tokio::select! {
+            biased;
+            _ = &mut first => panic!("original instruction settled while parked"),
+            _ = &mut retry => panic!("retry settled while parked"),
+            instruction = instructions.recv() => instruction.unwrap(),
+        };
+        assert!(
+            instructions.try_recv().is_none(),
+            "retry enqueued another instruction"
+        );
+        assert_eq!(request.client_id, "client");
+        let mismatch = coordinator
+            .submit_chat_control(
+                "loupist-a",
+                "question",
+                "reader",
+                "client".into(),
+                "Different guidance".into(),
+            )
+            .await
+            .unwrap_err();
+        assert_eq!(mismatch.code, "conflict");
         coordinator.finish_chat_save("saver");
         question.resume().await.unwrap();
+        request.complete(Err(ChatControlError::Rejected(
+            "test terminal result".into(),
+        )));
+        assert_eq!(
+            first.await.unwrap_err().message,
+            retry.await.unwrap_err().message
+        );
         question.park();
         coordinator.cancel("reader", RunKind::Chat).await.unwrap();
         assert!(question.resume().await.is_err());
@@ -1134,6 +1534,61 @@ mod tests {
             .register(spec("writer", RunKind::MemoryWrite, "memory"), || Ok(()))
             .unwrap();
         drop(writer);
+    }
+
+    #[tokio::test]
+    async fn a_retry_after_stop_waits_for_an_instruction_already_sent() {
+        let coordinator = RunCoordinator::default();
+        let (controls, mut instructions) = crate::chat::control::chat_control_channel();
+        let _run = coordinator
+            .register_chat(
+                spec("run", RunKind::Chat, "thread"),
+                controls,
+                false,
+                || Ok(()),
+            )
+            .unwrap();
+        let submit = |client: &str| {
+            coordinator.submit_chat_control(
+                "loupist-a",
+                "thread",
+                "run",
+                client.into(),
+                "Use the new figure.".into(),
+            )
+        };
+        let original = submit("client");
+        tokio::pin!(original);
+        let sent = tokio::select! {
+            _ = &mut original => panic!("instruction settled before delivery"),
+            request = instructions.recv() => request.unwrap(),
+        };
+        coordinator.cancel("run", RunKind::Chat).await.unwrap();
+        instructions.close();
+        assert_eq!(submit("new").await.unwrap_err().code, "conflict");
+
+        let retry = submit("client");
+        tokio::pin!(retry);
+        tokio::select! {
+            biased;
+            result = &mut retry => panic!("retry settled before the Stop drain: {result:?}"),
+            () = std::future::ready(()) => {}
+        }
+        assert!(instructions.try_recv().is_none());
+        let receipt = AcceptedChatControl {
+            message_id: "instruction".into(),
+            created_at_ms: 2,
+            steering: crate::domain::ChatSteer {
+                client_id: "client".into(),
+                run_id: "run".into(),
+                answer_id: "answer".into(),
+                answer_byte_offset: 4,
+                delivery_state: crate::domain::ChatSteerDeliveryState::Delivered,
+            },
+        };
+        sent.complete(Ok(receipt.clone()));
+        assert_eq!(original.await.unwrap(), receipt);
+        assert_eq!(retry.await.unwrap(), receipt);
     }
 
     #[tokio::test(start_paused = true)]
@@ -1150,7 +1605,9 @@ mod tests {
             .unwrap();
         let (control, _receiver) = crate::chat::control::chat_control_channel();
         let first = coordinator
-            .register_chat(spec("first", RunKind::Chat, "bot"), control, || Ok(()))
+            .register_chat(spec("first", RunKind::Chat, "bot"), control, false, || {
+                Ok(())
+            })
             .unwrap();
         assert!(coordinator
             .claim_completion("first", RunKind::Chat)
@@ -1170,7 +1627,9 @@ mod tests {
         // The conversation takes its next turn; steering reaches only that turn.
         let (control, _receiver) = crate::chat::control::chat_control_channel();
         let second = coordinator
-            .register_chat(spec("second", RunKind::Chat, "bot"), control, || Ok(()))
+            .register_chat(spec("second", RunKind::Chat, "bot"), control, false, || {
+                Ok(())
+            })
             .unwrap();
         assert!(coordinator
             .register(spec("third", RunKind::Chat, "bot"), || Ok(()))

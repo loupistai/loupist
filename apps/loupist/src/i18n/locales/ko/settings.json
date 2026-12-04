@@ -38,7 +38,7 @@
       "bot": "봇",
       "research": "리서치",
       "handoff": "리서치 인계",
-      "briefing": "브리핑",
+      "briefing": "예약 작업",
       "scheduled": "예약 작업",
       "learning": "일일 학습",
       "deep_research": "심층 리서치",
@@ -50,6 +50,11 @@
       "title": "허용량",
       "background": "백그라운드 작업",
       "sources": "대화에서 저장한 자료",
+      "editLimits": "일일 한도 편집",
+      "limitHint": "0을 입력하면 해당 자동 작업이 꺼집니다.",
+      "limitRefused": "이 허용량을 끄려면 0을, 아니면 {{minimum}} 이상을 입력하십시오.",
+      "backgroundLimit": "백그라운드 작업 일일 한도",
+      "sourcesLimit": "대화에서 저장한 자료의 일일 한도",
       "off": "꺼짐",
       "backgroundOk": "백그라운드 작업: 오늘 요청 {{limit}}회 중 {{used}}회.",
       "backgroundWarning": "백그라운드 작업이 오늘 요청 {{limit}}회 중 {{used}}회를 사용했습니다.",
@@ -766,7 +771,7 @@
       "settings": "설정",
       "send": "보내기",
       "newLine": "줄 바꿈",
-      "guide": "답변 중 다음에 전송",
+      "guide": "답변 중 다음 턴 대기",
       "stop": "답변 멈추기(입력창에 포커스)",
       "close": "패널이나 시트 닫기",
       "focusComposer": "입력창으로 이동(포커스가 없을 때)"
@@ -852,7 +857,6 @@
     "kind": {
       "crossedLine": "기준을 넘었을 때",
       "filings": "공시와 실적",
-      "briefing": "브리핑",
       "other": "기타 예약 작업",
       "failures": "실행 실패"
     },
@@ -877,6 +881,86 @@
       "result": "{{loupist}} · {{task}}",
       "privateResult": "{{loupist}}: 결과가 도착했습니다",
       "digest": "{{loupist}}에 결과 {{total}}개"
+    }
+  },
+  "worldStorage": {
+    "title": "월드 저장소",
+    "loadingHealth": "저장소 상태를 불러오는 중…",
+    "healthFailed": "저장소 상태를 불러오지 못했습니다. 다시 확인하십시오.",
+    "noWorld": "이 Loupist에 아직 저장된 월드가 없습니다.",
+    "check": "지금 확인",
+    "copy": "저장소 보고서 복사",
+    "export": "월드 내보내기…",
+    "failedPublications_one": "저장 실패 {{number}}건",
+    "failedPublications_other": "저장 실패 {{number}}건",
+    "failedChecks_one": "점검 중 발견된 문제 {{number}}건",
+    "failedChecks_other": "점검 중 발견된 문제 {{number}}건",
+    "state": {
+      "checkedAt": "{{date}} 확인. 두 저장본이 일치합니다.",
+      "matched": "두 저장본이 일치합니다.",
+      "unchecked": "현재 버전은 아직 점검하지 않았습니다.",
+      "rebuilding": "저장소를 다시 만드는 중…",
+      "checking": "월드 저장소를 확인하는 중…",
+      "held": "이전 저장 형식을 유지합니다. {{reason}}"
+    },
+    "heldReason": {
+      "unreadable": "저장된 버전을 읽지 못했습니다.",
+      "evidence": "이전 점검에서 저장 문제가 발견됐습니다.",
+      "round_trip": "두 저장본이 일치하지 않았습니다.",
+      "checkpoint": "이전 버전을 보관하지 못했습니다.",
+      "digest": "저장 데이터 무결성 점검을 통과하지 못했습니다.",
+      "soak": "추가 점검이 필요합니다.",
+      "unknown": "저장소 점검을 아직 통과하지 못했습니다."
+    },
+    "versions": "월드의 이전 버전",
+    "loadingVersions": "이전 버전을 불러오는 중…",
+    "versionsFailed": "이전 버전을 불러오지 못했습니다.",
+    "noVersions": "보관된 이전 버전이 아직 없습니다.",
+    "retry": "다시 시도",
+    "checkpointCounts": "관계 {{claims}}개 · 이름 {{nodes}}개",
+    "reason": {
+      "first": "처음 저장한 버전",
+      "periodic": "자동으로 저장한 버전",
+      "before_restore": "복원 직전 버전",
+      "after_reset": "메모리 초기화 직후 버전",
+      "unknown": "저장된 버전"
+    },
+    "restored": "월드를 복원했습니다.",
+    "requeue_one": "자료 {{number}}건 다시 읽기",
+    "requeue_other": "자료 {{number}}건 다시 읽기",
+    "requeueing": "자료를 대기열에 추가하는 중…",
+    "feedback": {
+      "copied": "저장소 보고서를 복사했습니다.",
+      "copyFailed": "저장소 보고서를 복사하지 못했습니다. 다시 시도하십시오.",
+      "exported": "월드를 파일로 저장했습니다.",
+      "exportFailed": "월드를 내보내지 못했습니다. 다른 위치에 저장해 보십시오.",
+      "requeued": "대기열에 추가 {{continued}}건 · 건너뜀 {{skipped}}건",
+      "requeuePaused": "월드 처리를 다시 시작한 뒤 자료를 다시 읽으십시오.",
+      "requeueConflict": "월드가 변경되어 남은 자료를 대기열에 추가하지 못했습니다.",
+      "requeueFailed": "자료를 대기열에 추가하지 못했습니다. 월드 처리 설정을 확인한 뒤 다시 시도하십시오."
+    },
+    "dialog": {
+      "title": "이 버전으로 월드를 복원하시겠습니까?",
+      "description": "{{date}}에 저장한 버전으로 복원합니다. 지금 버전도 보관하므로 다시 돌아올 수 있습니다.",
+      "previewing": "바뀌는 내용을 확인하는 중…",
+      "restoring": "월드를 복원하는 중…",
+      "cancel": "취소",
+      "restore": "월드 복원",
+      "counts": {
+        "claimsRemoved": "사라지는 관계",
+        "claimsReturned": "되돌아오는 관계",
+        "nodesRemoved": "사라지는 이름",
+        "nodesReturned": "되돌아오는 이름",
+        "sources": "이 버전 이후에 읽은 자료",
+        "lens": "재검토가 필요한 렌즈 섹션"
+      },
+      "errors": {
+        "unavailable": "이 버전은 더 이상 사용할 수 없습니다. 미리보기를 닫고 복원할 수 있는 버전을 확인하십시오.",
+        "busy": "월드 처리 작업이 진행 중입니다. 일시 정지하거나 작업이 끝난 뒤 다시 시도하십시오.",
+        "conflict": "미리보기 중에 월드가 바뀌었습니다. 이 창을 닫고 버전을 다시 선택하십시오.",
+        "previewFailed": "바뀌는 내용을 확인하지 못했습니다. 이 창을 닫고 다시 시도하십시오.",
+        "restoreFailed": "이 버전으로 복원하지 못했습니다. 다시 시도하십시오."
+      }
     }
   }
 }

@@ -329,33 +329,6 @@ pub(crate) fn list(tx: &Transaction<'_>, loupist_id: &str) -> KnowledgeResult<Ve
         .map(|b| Ok(serde_json::from_str(&b)?))
         .collect()
 }
-pub(crate) fn due(
-    tx: &Transaction<'_>,
-    loupist_id: &str,
-    today: &str,
-) -> KnowledgeResult<Vec<JournalRecord>> {
-    date(today)?;
-    let mut rows: Vec<_> = list(tx, loupist_id)?
-        .into_iter()
-        .filter(|j| {
-            !j.archived
-                && j.outcome.is_none()
-                && j.check
-                    .as_ref()
-                    .and_then(|c| c.by_date.as_deref())
-                    .is_some_and(|by_date| by_date <= today)
-        })
-        .collect();
-    rows.sort_by(|a, b| {
-        a.check
-            .as_ref()
-            .and_then(|c| c.by_date.as_deref())
-            .cmp(&b.check.as_ref().and_then(|c| c.by_date.as_deref()))
-            .then(a.created_at_ms.cmp(&b.created_at_ms))
-            .then(a.journal_id.cmp(&b.journal_id))
-    });
-    Ok(rows)
-}
 pub(super) fn context(
     tx: &Transaction<'_>,
     loupist_id: &str,
@@ -456,11 +429,15 @@ pub(crate) fn validate_entities(
     if entities.is_empty() {
         return Ok(());
     }
-    let world = super::lens::world_body(tx, loupist_id)?;
+    let nodes = super::lens::world_head(tx, loupist_id)?
+        .map(|(world, _)| {
+            super::world_store::nodes(tx, &world, entities.iter().map(String::as_str))
+        })
+        .transpose()?;
     for entity in entities {
-        if !world
+        if !nodes
             .as_ref()
-            .is_some_and(|world| world.nodes.iter().any(|node| &node.id == entity))
+            .is_some_and(|nodes| nodes.contains_key(entity))
         {
             return Err(field(
                 "journal_entity",
@@ -748,10 +725,10 @@ mod tests {
                 .unwrap()
                 .archived
         );
-        assert!(store
-            .read(|w| due(w.tx, "loupist-a", "2026-02-01"))
-            .unwrap()
-            .is_empty());
+        let ctx = store
+            .read(|w| w.journal_context("loupist-a", "2026-02-01", &mut Some))
+            .unwrap();
+        assert_eq!(ctx["dueJournals"], json!([]));
         store
             .transact(|w| archive(w.tx, "loupist-a", &entry.journal_id, false, 4))
             .unwrap();
@@ -919,18 +896,14 @@ mod tests {
         store
             .transact(|w| create(w.tx, "loupist-b", input(), 1))
             .unwrap();
-        let due_entries = store
-            .read(|w| due(w.tx, "loupist-a", "2026-02-02"))
+        let early = store
+            .read(|w| w.journal_context("loupist-a", "2026-01-30", &mut Some))
             .unwrap();
-        assert_eq!(due_entries.len(), 1);
-        assert_eq!(due_entries[0].journal_id, pending.journal_id);
-        assert!(store
-            .read(|w| due(w.tx, "loupist-a", "2026-01-30"))
-            .unwrap()
-            .is_empty());
+        assert_eq!(early["dueJournals"], json!([]));
         let ctx = store
-            .read(|w| context(w.tx, "loupist-a", "2026-02-02", &mut Some))
+            .read(|w| w.journal_context("loupist-a", "2026-02-02", &mut Some))
             .unwrap();
+        assert_eq!(ctx["dueJournals"].as_array().unwrap().len(), 1);
         assert_eq!(
             ctx["record"],
             json!({"cameTrue":2,"didNot":2,"unclear":1,"pending":2})

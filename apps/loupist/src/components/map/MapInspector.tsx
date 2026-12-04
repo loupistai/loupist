@@ -21,6 +21,7 @@ import { formatAsOf } from "../../chat/asOf";
 import { InspectorThesis } from "../assets/InspectorThesis";
 import { MapEntityHistory } from "./MapEntityHistory";
 import { MapRelationships } from "./MapRelationships";
+import { EntityCorrections } from "./EntityCorrections";
 import { FiguresSection } from "./FiguresSection";
 import { hasRelationshipsView } from "./relationships";
 import { isBasePerspective, isLensNode, isStandingPlaceholder, lensDisplayTitle } from "./lensReading";
@@ -28,13 +29,13 @@ import { sharingReleaseVisible } from "../../sharing/releaseVisibility";
 import { SharedOrigin } from "../sharing/SharedOrigin";
 import { SHARED_SECTION_ITEM } from "../sharing/SharedPacks";
 import { LearnRequest } from "../briefings/LearnRequest";
-export function MapInspector({ onShowConnections, node, map, bridge, location, onClose, onSelect, onOpen, onAsk, providedGraph, catalog, onChanged, onOpenChat, onExplainDisagreement, onPointRelationship, onRevisionChange }: {
+export function MapInspector({ onShowConnections, node, map, bridge, location, onClose, onSelect, onOpen, onAsk, providedGraph, refreshProvidedGraph, catalog, onChanged, onOpenChat, onExplainDisagreement, onPointRelationship, onRevisionChange }: {
   catalog?: KnowledgeCatalog; onChanged?: () => void; onOpenChat?: (chatId: string, messageId?: string) => void;
   /** A relationship chip the user points at; the canvas widens that line. */
   onPointRelationship?: (edgeId?: string) => void;
   /** Opens a new topic Chat with the entity and relation chips and the question filled; never sends. */
   onExplainDisagreement?: (pins: KnowledgePin[]) => void;
-  providedGraph?: WorldGraphView;
+  providedGraph?: WorldGraphView; refreshProvidedGraph?: () => Promise<void>;
   node: KnowledgeMapNode; map: KnowledgeMap; bridge: LoupistBridge; location: KnowledgeLocation;
   onShowConnections?: () => void;
   onRevisionChange?: () => void;
@@ -127,6 +128,10 @@ export function MapInspector({ onShowConnections, node, map, bridge, location, o
     <SharedOrigin bridge={bridge} loupistId={location.loupistId} subjectId={node.recordId ?? node.id} onAbout={sharingReleaseVisible() ? () => onOpen({ loupistId: location.loupistId, surface: "lens", recordId: SHARED_SECTION_ITEM }) : undefined} />
     {node.kind !== "entity" && node.recordId && !asOf ? <LensLearningPanel key={`${location.loupistId}:${node.recordId}:${lens?.revisionId ?? ""}`} bridge={bridge} loupistId={location.loupistId} node={node} onArchived={() => { onChanged?.(); onClose(); }} /> : null}
     {node.kind !== "entity" && lens?.summary && !isStandingPlaceholder(lens.summary) ? <p className="map-lens-applicability">{lens.summary}</p> : null}
+    <EntityCorrections key={node.id} bridge={bridge} loupistId={location.loupistId} node={node} entity={entity} map={map} onCorrected={async () => {
+      await (providedGraph ? refreshProvidedGraph?.() : retry());
+      onChanged?.();
+    }} />
     {entity?.aliases.length ? <p className="map-aliases" title={entity.aliases.join(", ")}>{entity.aliases.join(", ")}</p> : null}
     {entity?.description ? <><p className={more ? "" : "map-summary"}>{entity.description}</p><Button variant="link" onClick={() => setMore(!more)}>{t(more ? "map.less" : "map.more")}</Button></> : null}
     {error ? <p role="alert">{t("map.detailError")} <Button variant="link" onClick={retry}>{t("map.retry")}</Button></p> : null}

@@ -99,6 +99,8 @@ pub(crate) struct NotificationSettings {
 pub(crate) struct NotificationDefaults {
     pub crossed_line: NotifyPolicy,
     pub filings: NotifyPolicy,
+    /// Retained for settings saved by earlier versions.
+    #[serde(default)]
     pub briefing: NotifyPolicy,
     pub other: NotifyPolicy,
     pub failures: NotifyPolicy,
@@ -123,13 +125,13 @@ impl NotificationDefaults {
         preset: Option<WatchPreset>,
         explicit: Option<NotifyPolicy>,
     ) -> NotifyPolicy {
-        explicit.unwrap_or(if *kind == TaskKind::Briefing {
-            self.briefing
-        } else if preset == Some(WatchPreset::FilingsAndResults) {
-            self.filings
-        } else {
-            self.other
-        })
+        explicit.unwrap_or(
+            if *kind != TaskKind::Briefing && preset == Some(WatchPreset::FilingsAndResults) {
+                self.filings
+            } else {
+                self.other
+            },
+        )
     }
 }
 
@@ -340,15 +342,26 @@ impl NativeEffects {
     }
 }
 
-pub(crate) fn notify_for(
-    state: &crate::app::AppState,
+pub(crate) fn attention_notify_policy(
+    state: &AppState,
     task: &crate::scheduled_tasks::types::Task,
-) -> NotifyPolicy {
-    read_settings(&state.artifacts.app_data_dir)
-        .unwrap_or_default()
-        .notifications
-        .defaults
-        .for_task(&task.kind, task.watch.preset, task.delivery().notify)
+) -> Result<NotifyPolicy, CommandError> {
+    let settings = read_settings(&state.artifacts.app_data_dir)?;
+    Ok(settings.notifications.defaults.for_task(
+        &task.kind,
+        task.watch.preset,
+        task.delivery().notify,
+    ))
+}
+
+fn notify_for(state: &AppState, task: &crate::scheduled_tasks::types::Task) -> NotifyPolicy {
+    attention_notify_policy(state, task).unwrap_or_else(|_| {
+        ResidentSettings::default().notifications.defaults.for_task(
+            &task.kind,
+            task.watch.preset,
+            task.delivery().notify,
+        )
+    })
 }
 
 pub(super) fn read_settings(root: &Path) -> Result<ResidentSettings, CommandError> {
@@ -569,7 +582,7 @@ fn queue_result(state: &AppState, run: &Run) {
         .ok()
         .flatten()
         .unwrap_or_else(|| task.delivery());
-    if matches!(delivery.to, DeliveryTarget::None | DeliveryTarget::Briefing) {
+    if delivery.to.effective() == DeliveryTarget::None {
         return;
     }
     let defaults = read_settings(&state.artifacts.app_data_dir)
@@ -623,33 +636,15 @@ fn queue_notification(
     let ready_at = if deep_research {
         now
     } else if digest {
-        let next_briefing = state
-            .store
-            .scheduled_tasks_list(&target.loupist_id)
+        let schedule = crate::scheduled_tasks::types::Schedule::Daily {
+            hour: 18,
+            minute: 0,
+            timezone: crate::scheduled_tasks::presets::local_timezone().to_string(),
+        };
+        crate::scheduled_tasks::schedule::next_run_after(&schedule, now)
             .ok()
-            .and_then(|tasks| {
-                tasks
-                    .into_iter()
-                    .filter(|task| {
-                        task.kind == TaskKind::Briefing
-                            && task.status == crate::scheduled_tasks::types::TaskStatus::Active
-                    })
-                    .filter_map(|task| task.next_run_at_ms)
-                    .min()
-            });
-        next_briefing.unwrap_or_else(|| {
-            let local = chrono::Local::now();
-            let zone = crate::scheduled_tasks::presets::local_timezone().to_string();
-            let schedule = crate::scheduled_tasks::types::Schedule::Daily {
-                hour: 18,
-                minute: 0,
-                timezone: zone,
-            };
-            crate::scheduled_tasks::schedule::next_run_after(&schedule, local.timestamp_millis())
-                .ok()
-                .flatten()
-                .unwrap_or(now + COALESCE_MS)
-        })
+            .flatten()
+            .unwrap_or(now + COALESCE_MS)
     } else {
         now + COALESCE_MS
     };
@@ -705,13 +700,13 @@ pub(crate) fn resolve_trigger_delivery(
     state: &AppState,
     task: &crate::scheduled_tasks::types::Task,
 ) -> (DeliveryTarget, NotifyPolicy) {
-    let delivery = task.delivery();
-    let policy = if delivery.to == DeliveryTarget::Bot {
+    let destination = task.delivery().to.effective();
+    let policy = if destination == DeliveryTarget::Bot {
         notify_for(state, task)
     } else {
         NotifyPolicy::Off
     };
-    (delivery.to, policy)
+    (destination, policy)
 }
 
 /// A met check uses the same queue as a finished run, with its reading as the body.
@@ -974,6 +969,13 @@ pub(crate) fn changed_count(loupist_id: &str) -> usize {
         .count()
 }
 
+/// Refresh only the shared projection for sources outside the scheduled inbox.
+pub(crate) fn attention_changed() {
+    if let Some(app) = APP.get() {
+        crate::commands::attention::refresh_indicator(app);
+    }
+}
+
 pub(crate) fn changed(loupist_id: &str) {
     #[cfg(test)]
     CHANGED
@@ -981,8 +983,8 @@ pub(crate) fn changed(loupist_id: &str) {
         .unwrap_or_else(|poisoned| poisoned.into_inner())
         .push(loupist_id.to_owned());
     if let Some(app) = APP.get() {
-        NativeEffects(app.clone()).changed(loupist_id);
         crate::commands::attention::refresh_indicator(app);
+        NativeEffects(app.clone()).changed(loupist_id);
     }
 }
 
@@ -1047,6 +1049,8 @@ fn tray_menu(
 }
 pub(crate) fn install(app: &tauri::AppHandle) -> tauri::Result<()> {
     let _ = APP.set(app.clone());
+    crate::commands::attention::refresh_indicator(app);
+    crate::commands::attention::start_clock(app);
     let mut tray = tauri::tray::TrayIconBuilder::with_id(TRAY_ID)
         .menu(&tray_menu(app, tray_entries(app))?)
         .tooltip("Loupist")
@@ -1430,14 +1434,19 @@ mod notification_tests {
 
     #[test]
     fn legacy_settings_inherit_quiet_defaults_and_task_overrides_win() {
-        let settings: NotificationSettings =
-            serde_json::from_str(r#"{"quietHours":null,"dailyCap":6,"showDetails":true}"#).unwrap();
+        let settings: NotificationSettings = serde_json::from_str(
+            r#"{"quietHours":null,"dailyCap":6,"showDetails":true,"defaults":{"briefing":"off","other":"digest"}}"#,
+        )
+        .unwrap();
+        assert_eq!(settings.daily_cap, 6);
+        assert!(settings.show_details);
         let policy = settings.defaults;
+        assert_eq!(policy.briefing, NotifyPolicy::Off);
         assert_eq!(policy.crossed_line, NotifyPolicy::Now);
         assert_eq!(policy.failures, NotifyPolicy::Digest);
         assert_eq!(
             policy.for_task(&TaskKind::Briefing, None, None),
-            NotifyPolicy::Now
+            NotifyPolicy::Digest
         );
         assert_eq!(
             policy.for_task(
@@ -1457,16 +1466,8 @@ mod notification_tests {
                 NotifyPolicy::Digest
             );
         }
-        let changed = NotificationDefaults {
-            briefing: NotifyPolicy::Off,
-            ..policy
-        };
         assert_eq!(
-            changed.for_task(&TaskKind::Briefing, None, None),
-            NotifyPolicy::Off
-        );
-        assert_eq!(
-            changed.for_task(&TaskKind::Briefing, None, Some(NotifyPolicy::Now)),
+            policy.for_task(&TaskKind::Briefing, None, Some(NotifyPolicy::Now)),
             NotifyPolicy::Now
         );
     }

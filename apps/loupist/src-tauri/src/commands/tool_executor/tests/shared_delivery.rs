@@ -13,7 +13,7 @@ fn pack_folder() -> std::path::PathBuf {
 }
 
 /// A one-method pack with nothing the scan flags.
-fn clean_pack(root: &Path) -> std::path::PathBuf {
+pub(super) fn clean_pack(root: &Path) -> std::path::PathBuf {
     use crate::sharing::pack;
     let method = pack::MethodDoc {
         key: "m-4444444444444444".into(),

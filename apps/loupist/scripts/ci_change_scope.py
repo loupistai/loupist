@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
-"""Select CI jobs by affected surface; unknown paths and failed diffs run all jobs.
+"""Select CI jobs by affected surface; unknown paths and failed diffs select all release scopes.
 
 PRs compare against their merge base. Main pushes compare directly against the
 last green main push, including every commit since. Manual and release checks force
-every scope.
+every release scope. Linux product diagnostics are selected separately by dispatch.
 Repository guidance and security invariants run even when every scope is false.
 """
 
@@ -82,11 +82,30 @@ def path_scopes(path: str) -> set[str]:
             return {"web", "rust", "native", "packaging"}
         if relative.startswith("evals/"):
             return {"web", "rust"}
-        if relative.startswith("src/contracts/"):
+        # Rust embeds this menu and its translations (and the agent UI strings).
+        if relative == "src/app/nativeMenu.json" or (
+            relative.startswith("src/i18n/locales/")
+            and name in {"agent.json", "app.json", "connections.json", "knowledge.json"}
+        ):
+            return {"web", "rust", "native", "packaging"}
+        if relative.startswith("src/contracts/") or relative in {
+            "src/bridge/tauriBridge.ts",
+            "src/bridge/events.ts",
+            # The Rust setup test compares preset defaults with the English dialog.
+            "src/i18n/locales/en/onboarding.json",
+        }:
             return {"web", "rust", "native"}
         if relative.startswith("src-tauri/"):
             scopes = {"rust", "native", "packaging"}
+            # Web bridge tests read production Rust emitters and command registration.
+            # The renderer build and release-policy checks consume these Tauri configs.
+            if relative.startswith("src-tauri/src/") or relative in {
+                "src-tauri/tauri.conf.json",
+                "src-tauri/tauri.e2e.conf.json",
+            }:
+                scopes.add("web")
             if relative in {
+                "src-tauri/Cargo.lock",
                 "src-tauri/Cargo.toml",
                 "src-tauri/Info.plist",
             } or name.startswith("tauri."):
@@ -133,6 +152,23 @@ def path_scopes(path: str) -> set[str]:
         if relative.startswith("e2e/"):
             return {"web", "python", "native"}
         if relative.startswith("scripts/"):
+            if name == "ci_runtime_cache.py":
+                return {"python", "native", "packaging"}
+            if name in {
+                "check_agent_resources.py",
+                "package-macos-release.py",
+                "create-release-config.py",
+                "macos_release_signing.py",
+            }:
+                return {"python", "packaging"}
+            if name == "python-worker-crate-licenses.json":
+                return {"python", "rust", "native", "packaging"}
+            if name in {
+                "verify-pi-security.mjs",
+                "pi-security-probe.mjs",
+                "pi-security-extension.mjs",
+            }:
+                return {"web", "native", "packaging"}
             if name.startswith(
                 ("stage-", "stage_", "check-macos-", "check-windows-", "check-package-")
             ) or name in {"check-sidecars.py", "check_embed_assets.py"}:

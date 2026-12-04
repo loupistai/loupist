@@ -71,7 +71,7 @@ export function ThreadDelivery({ message, failureKind, loupistName }: {
       ? t(`thread.failure.${failureKind}`, { defaultValue: t("thread.couldNotFinish") })
       : t("thread.couldNotFinish");
   const skipped = skippedToolNames(occurrence?.skipped_tools ?? []).ordinary;
-  const title = scheduledTaskTitle(delivery.task_kind, delivery.task_title);
+  const title = scheduledTaskTitle(delivery.task_kind, delivery.task_title, task?.edition, task?.preset);
   const origin = t("thread.scheduleOrigin", { title: titlePlaceholder, time: formatDateTime(delivery.finished_at_ms) });
   // A met check's explanation keeps the answer's citations, which open as they do in the answer.
   const bodyContent = message.content.trim();
@@ -79,7 +79,7 @@ export function ThreadDelivery({ message, failureKind, loupistName }: {
   const hasBody = Boolean(bodyContent) && !duplicatesReading;
   const cited = finished && hasBody && !!message.evidence_refs?.length;
   const explanation = hasBody ? <div className="thread-delivery-text" data-delivery-explanation="">
-    <SafeMessageResponse text={cited ? message.content : withoutCitationLinks(message.content)} isAnimating={false} />
+    <SafeMessageResponse text={cited ? message.content : withoutCitationLinks(message.content)} isAnimating={false} expandTables />
   </div> : null;
   return <article className="message assistant thread-delivery" data-bot-post="" data-delivery-run={delivery.run_id} data-status={triggerRunning ? "running" : delivery.status} aria-label={t("thread.deliveryLabel", { title })}>
     <BotPostBody loupistName={loupistName} at={delivery.finished_at_ms}>

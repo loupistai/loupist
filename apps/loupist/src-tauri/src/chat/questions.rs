@@ -7,13 +7,9 @@
 //! the run stopped) is not an error: the call returns with the recommended option
 //! as its assumption and the reply goes on.
 
-use std::collections::HashMap;
-use std::sync::{Arc, Mutex, OnceLock};
-
 use serde::{Deserialize, Serialize};
-use tokio::sync::oneshot;
 
-use super::approvals::{valid_request_id, Response};
+use super::approvals::valid_request_id;
 use crate::domain::DomainError;
 
 pub const MAX_QUESTION_CHARS: usize = 300;
@@ -54,7 +50,7 @@ impl QuestionAnswer {
         }
     }
 
-    fn validate(&self, option_count: usize) -> Result<(), &'static str> {
+    pub(super) fn validate(&self, option_count: usize) -> Result<(), &'static str> {
         match self {
             Self::Choice(index) if usize::from(*index) < option_count => Ok(()),
             Self::Choice(_) => Err("choice is not one of the options"),
@@ -167,127 +163,54 @@ impl ChatQuestion {
     }
 }
 
-struct Pending {
-    token: Arc<()>,
-    loupist_id: String,
-    chat_id: Option<String>,
-    opening_task_id: Option<String>,
-    requested_at_ms: i64,
-    option_count: usize,
-    sender: oneshot::Sender<QuestionAnswer>,
-}
-
-fn registry() -> &'static Mutex<HashMap<String, Pending>> {
-    static REGISTRY: OnceLock<Mutex<HashMap<String, Pending>>> = OnceLock::new();
-    REGISTRY.get_or_init(Default::default)
-}
-
-/// Parks a call until the user answers, the wait expires or the caller cancels.
-pub fn register(
-    request_id: &str,
-    loupist_id: &str,
-    chat_id: Option<&str>,
-    opening_task_id: Option<&str>,
-    option_count: usize,
-) -> Response<QuestionAnswer> {
-    let (sender, receiver) = oneshot::channel();
-    let token = Arc::new(());
-    registry()
-        .lock()
-        .unwrap_or_else(|error| error.into_inner())
-        .insert(
-            request_id.to_owned(),
-            Pending {
-                token: token.clone(),
-                loupist_id: loupist_id.to_owned(),
-                chat_id: chat_id.map(str::to_owned),
-                opening_task_id: opening_task_id.map(str::to_owned),
-                requested_at_ms: chrono::Utc::now().timestamp_millis(),
-                option_count,
-                sender,
-            },
-        );
-    let owner = loupist_id.to_owned();
-    crate::briefings::desktop::changed(&owner);
-    let request_id = request_id.to_owned();
-    Response::new(receiver, move || {
-        let mut entries = registry().lock().unwrap_or_else(|error| error.into_inner());
-        if entries
-            .get(&request_id)
-            .is_some_and(|entry| Arc::ptr_eq(&entry.token, &token))
-        {
-            entries.remove(&request_id);
-        }
-        drop(entries);
-        crate::briefings::desktop::changed(&owner);
-    })
-}
-
-pub(crate) fn waiting_chats(owner: &str) -> HashMap<String, i64> {
-    let entries = registry().lock().unwrap_or_else(|error| error.into_inner());
-    let mut chats = HashMap::new();
-    for entry in entries.values().filter(|entry| entry.loupist_id == owner) {
-        if let Some(id) = &entry.chat_id {
-            let at = chats.entry(id.clone()).or_insert(entry.requested_at_ms);
-            *at = (*at).max(entry.requested_at_ms);
-        }
-    }
-    chats
-}
-
-pub(crate) fn forget_task(owner: &str, task_id: &str) {
-    registry()
-        .lock()
-        .unwrap_or_else(|error| error.into_inner())
-        .retain(|_, entry| {
-            entry.loupist_id != owner || entry.opening_task_id.as_deref() != Some(task_id)
-        });
-}
-
-pub(crate) fn forget_chat(owner: &str, chat_id: &str) {
-    registry()
-        .lock()
-        .unwrap_or_else(|error| error.into_inner())
-        .retain(|_, entry| entry.loupist_id != owner || entry.chat_id.as_deref() != Some(chat_id));
-}
-
+pub(crate) use super::waiting::answer;
 #[cfg(any(test, feature = "eval-harness"))]
-pub fn forget(request_id: &str) {
-    registry()
-        .lock()
-        .unwrap_or_else(|error| error.into_inner())
-        .remove(request_id);
+pub(crate) use super::waiting::forget;
+
+pub(crate) fn forget_task(owner: &str, id: &str) {
+    super::waiting::forget_where(owner, |source| source.opening_task.as_deref() == Some(id));
+}
+pub(crate) fn forget_chat(owner: &str, id: &str) {
+    super::waiting::forget_where(owner, |source| source.chat.as_deref() == Some(id));
 }
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum AnswerError {
-    /// The question was answered, expired or never existed, or belongs to another Loupist.
     NotWaiting,
-    /// The answer breaks a bound; the question keeps waiting.
     Invalid(&'static str),
 }
 
-/// Delivers the user's answer to the waiting call of this Loupist.
-pub fn answer(
-    loupist_id: &str,
+#[cfg(test)]
+pub(crate) fn register(
     request_id: &str,
-    answer: QuestionAnswer,
-) -> Result<(), AnswerError> {
-    let mut pending = registry().lock().unwrap_or_else(|error| error.into_inner());
-    let Some(entry) = pending
-        .get(request_id)
-        .filter(|entry| entry.loupist_id == loupist_id)
-    else {
-        return Err(AnswerError::NotWaiting);
-    };
-    answer
-        .validate(entry.option_count)
-        .map_err(AnswerError::Invalid)?;
-    let entry = pending.remove(request_id).expect("checked above");
-    entry
-        .sender
-        .send(answer)
-        .map_err(|_| AnswerError::NotWaiting)
+    owner: &str,
+    chat_id: Option<&str>,
+    opening_task_id: Option<&str>,
+    count: usize,
+) -> super::approvals::Response<QuestionAnswer> {
+    super::waiting::question(
+        super::waiting::Source {
+            owner: owner.into(),
+            chat: chat_id.map(Into::into),
+            opening_task: opening_task_id.map(Into::into),
+            ..Default::default()
+        },
+        ChatQuestion {
+            request_id: request_id.into(),
+            item_id: None,
+            question: "Which option?".into(),
+            options: (0..count)
+                .map(|i| ChatQuestionOption {
+                    label: i.to_string(),
+                    description: None,
+                })
+                .collect(),
+            recommended: None,
+            state: QuestionState::Waiting,
+            answer: None,
+            requested_at_ms: crate::commands::now_ms(),
+        },
+    )
 }
 
 #[cfg(test)]
@@ -298,9 +221,13 @@ mod tests {
     #[test]
     fn cancelling_a_wait_removes_only_its_registration() {
         let waiting = register("question-cancel", "loupist-a", None, None, 2);
-        assert!(registry().lock().unwrap().contains_key("question-cancel"));
+        assert!(super::super::waiting::records("loupist-a")
+            .iter()
+            .any(|r| r.card.id() == "question-cancel" && r.settled_at.is_none()));
         drop(waiting);
-        assert!(!registry().lock().unwrap().contains_key("question-cancel"));
+        assert!(!super::super::waiting::records("loupist-a")
+            .iter()
+            .any(|r| r.card.id() == "question-cancel" && r.settled_at.is_none()));
         let old = register("question-replaced", "loupist-a", None, None, 2);
         let mut current = register("question-replaced", "loupist-a", None, None, 2);
         drop(old);

@@ -124,14 +124,30 @@ impl MaintenanceCoordinator {
         blocker: MaintenanceBlocker,
     ) -> Result<ActivityLease, CommandError> {
         loop {
+            match self.admit_activity(blocker.clone()) {
+                Ok(activity) => return Ok(activity),
+                Err(error) if error.code == "maintenance_active" => {
+                    self.wait_until_available().await?
+                }
+                Err(error) => return Err(error),
+            }
+        }
+    }
+
+    pub(crate) async fn wait_until_available(&self) -> Result<(), CommandError> {
+        loop {
             let available = self.available.notified();
             tokio::pin!(available);
             available.as_mut().enable();
-            match self.admit_activity(blocker.clone()) {
-                Ok(activity) => return Ok(activity),
-                Err(error) if error.code == "maintenance_active" => available.await,
-                Err(error) => return Err(error),
+            if !self
+                .inner
+                .lock()
+                .map_err(|_| CommandError::internal("maintenance coordinator lock was poisoned"))?
+                .installing_update
+            {
+                return Ok(());
             }
+            available.await;
         }
     }
 

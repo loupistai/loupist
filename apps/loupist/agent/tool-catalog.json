@@ -235,7 +235,7 @@
       "permission": "always",
       "component": null,
       "label": "Run Python",
-      "description": "Run Python for analysis, charts and file work. Pass the program as code (at most 64 KiB of UTF-8). timeout_seconds is optional, defaults to 60 and cannot exceed 120. The working directory is /workspace, a private copy of this Loupist folder made for the call: dot folders are left out, and so is any file over 8 MiB. Files at its top level are read-only. /attachments is this Chat's attachments, read-only. /scratch is writable and discarded when the call ends. These three paths exist only inside the call: ls, read, find and grep refuse them, and take a path in the Loupist folder or the path an attachment's entry gives. Create or change files under /workspace/outputs/ or inside an existing top-level folder; those changes are copied back to the Loupist folder, including ones made before a timeout. There is no network, no shell, no other program and no package install. Data comes through the loupist module, which reads what you may read in this reply and nothing else. loupist.call(tool, **arguments) runs a data or Memory read by the name and arguments you would use yourself and returns its whole result as Python data; loupist.dataset, loupist.followed, loupist.price, loupist.sources, loupist.source and loupist.changes (world_changes, following next for up to pages pages) cover the common reads, and loupist.gather takes several calls at once. A dataset's pointer is a JSON pointer into it, and one that matches nothing comes back as no_data: read the dataset whole when you have not seen its shape. Use it whenever the work is over many rows or several reads that feed each other: fetch and compute in the code and print only what you will say, because rows you pull into the conversation cost the user tokens and invite copying errors. A single figure you will quote is still a direct call, and text you have to judge (a filing, a transcript, a news report) is still yours to read. inputs names reads or datasets to fetch before the code starts, which saves a pass: the code runs again from the top each time it asks for a read it does not have yet, so ask for reads early and together. A read that is refused or fails raises loupist.Refused or loupist.Unavailable with a code (rate_limited carries retry_after); catch it when the rest of the work can go on, and say what was not read. Code and inputs reach data connections, datasets and Memory reads and nothing else: a web page, a capture, a write or a question to the user is refused as not_exposed, also when this reply already read that page or file. Put what you took from such text into the code as values; retained text comes from a saved Source, with loupist.source(recordId). script runs a saved script by name (name or name@version) with args in place of code. The result lists the reads the code made, each with its citation link: a figure you take from this result cites this step, and the user can open the code and its reads and run it again on the same data. Installed: numpy, pandas, scipy, statsmodels, scikit-learn, matplotlib, seaborn, sympy, networkx, xarray, openpyxl, XlsxWriter, xlrd, python-docx, python-pptx, pypdf, pdfplumber, reportlab, Pillow, lxml, BeautifulSoup, PyYAML, tabulate and Jinja2. Fonts cover Latin text only, so Korean, Japanese or Chinese labels in a figure or PDF show as empty boxes. Save a chart as a PNG under outputs/ and the app shows it. The result has status (completed, failed, timed_out or cancelled), exit_code, stdout and stderr (64 KiB each; printing more ends the run), changed_files, and conflicts listing writes that were not copied back. Large folders use a partial snapshot: outputs first, then recent files; the result reports the omitted count and a few omitted paths, and snapshot_scan_truncated means that count is a lower bound. Output is a calculation, not a Source. Available after web pages and in unattended runs.",
+      "description": "Run Python for analysis, charts and file work. Pass the program as code (at most 64 KiB of UTF-8). timeout_seconds is optional, defaults to 60 and cannot exceed 120. The working directory is /workspace, a private copy of this Loupist folder made for the call: dot folders are left out, and so is any file over 8 MiB. Files at its top level are read-only. /attachments is this Chat's attachments, read-only. /scratch is writable and discarded when the call ends. These three paths exist only inside the call: ls, read, find and grep refuse them, and take a path in the Loupist folder or the path an attachment's entry gives. Create or change files under /workspace/outputs/ or inside an existing top-level folder; those changes are copied back to the Loupist folder, including ones made before a timeout. There is no network, no shell, no other program and no package install. Data comes through the loupist module, which reads what you may read in this reply and nothing else. loupist.call(tool, **arguments) runs a data or Memory read by the name and arguments you would use yourself and returns its whole result as Python data; loupist.dataset, loupist.followed, loupist.price, loupist.sources, loupist.source and loupist.changes (world_changes, following next for up to pages pages) cover the common reads, and loupist.gather takes several calls at once. A dataset's pointer is a JSON pointer into it, and one that matches nothing comes back as no_data: read the dataset whole when you have not seen its shape. Use it whenever the work is over many rows or several reads that feed each other: fetch and compute in the code and print only what you will say, because rows you pull into the conversation cost the user tokens and invite copying errors. A single figure you will quote is still a direct call, and text you have to judge (a filing, a transcript, a news report) is still yours to read. inputs names reads or datasets to fetch before the code starts, which saves a pass: the code runs again from the top each time it asks for a read it does not have yet, so ask for reads early and together. A read that is refused or fails raises loupist.Refused or loupist.Unavailable with a code (rate_limited carries retry_after); catch it when the rest of the work can go on, and say what was not read. Code and inputs reach data connections, datasets and Memory reads and nothing else: a web page, a capture, a write or a question to the user is refused as not_exposed, also when this reply already read that page or file. Put what you took from such text into the code as values; retained text comes from a saved Source, with loupist.source(recordId). script runs a saved script by name (name or name@version) with args in place of code. The result lists the reads the code made, each with its citation link: a figure you take from this result cites this step, and the user can open the code and its reads and run it again on the same data. Installed: numpy, pandas, scipy, statsmodels, scikit-learn, matplotlib, seaborn, sympy, networkx, xarray, openpyxl, XlsxWriter, xlrd, python-docx, python-pptx, pypdf, pdfplumber, reportlab, Pillow, lxml, BeautifulSoup, PyYAML, tabulate and Jinja2. Matplotlib and ReportLab default to the bundled Gothic A1 font (GothicA1 in ReportLab, including GothicA1-Bold and GothicA1-Italic aliases) for Korean (Hangul) and Latin text; pass font=\"Gothic A1\" to seaborn.set_theme() or rc={\"font.sans-serif\": [\"Gothic A1\"]} to seaborn.set_style() and avoid italic Korean text in Matplotlib. Bundled fonts do not cover Chinese, Japanese Kanji, or Hanja. Save a chart as a PNG under outputs/ and the app shows it. The result has status (completed, failed, timed_out or cancelled), exit_code, stdout and stderr (64 KiB each; printing more ends the run), changed_files, and conflicts listing writes that were not copied back. Large folders use a partial snapshot: outputs first, then recent files; the result reports the omitted count and a few omitted paths, and snapshot_scan_truncated means that count is a lower bound. Output is a calculation, not a Source. Available after web pages and in unattended runs.",
       "parameters": {
         "type": "object",
         "additionalProperties": false,
@@ -551,7 +551,7 @@
       "permission": "memory_read",
       "component": null,
       "label": "Search World",
-      "description": "Discover this Loupist's source-grounded knowledge and source records. Use scope world to add graph retrieval, for how names relate and for the facts recorded about one name; the default all scope and company/period/source-type filters search saved local records. Results are a bounded discovery page: follow nextOffset with the same query and filters; when capped is true, narrow the query. Follow readArgs to exact-read the matched claim or source before relying on it. A World claim whose ends are all the same name (usually relation REPORTS) is a fact reported about that name, not a relationship. A World hit with ended true is a claim that has ended: history, not the current state. partial true and warnings mean graph retrieval was unavailable; empty local matches do not establish that information is absent. Use lens_search for methods and conversation_memory for prior chats and notes. Company, period, and source-type filters match exact declared metadata, not guessed categories. Omit filters unless the stored values are known; use the query text for descriptive terms. World names and facts are stored in English, with original-language names kept as aliases. Sources retain their own wording, so include the user's spelling when searching for a named Source.",
+      "description": "Discover this Loupist's source-grounded knowledge and source records. Use scope world to add graph retrieval, for how names relate and for the facts recorded about one name; the default all scope and company/period/source-type filters search saved local records. Results are a bounded discovery page: pass nextCursor as cursor with the same query and filters; when capped is true, narrow the query. Follow readArgs to exact-read the matched claim or source before relying on it. A World claim whose ends are all the same name (usually relation REPORTS) is a fact reported about that name, not a relationship. A World hit with ended true is a claim that has ended: history, not the current state. partial true and warnings mean graph retrieval was unavailable; empty local matches do not establish that information is absent. Use lens_search for methods and conversation_memory for prior chats and notes. Company, period, and source-type filters match exact declared metadata, not guessed categories. Omit filters unless the stored values are known; use the query text for descriptive terms. World names and facts are stored in English, with original-language names kept as aliases. Sources retain their own wording, so include the user's spelling when searching for a named Source.",
       "parameters": {
         "type": "object",
         "additionalProperties": false,
@@ -571,6 +571,11 @@
               "source",
               "world"
             ]
+          },
+          "cursor": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128
           },
           "offset": {
             "type": "integer",
@@ -1208,6 +1213,17 @@
             "minLength": 1,
             "maxLength": 280
           },
+          "kind": {
+            "type": "string",
+            "enum": ["principle", "preference"],
+            "description": "Optional classification. An investing principle changes how evidence is weighed or a conclusion is reached. Use bot_memory in Bot for a standing preference about tools, sources or replies."
+          },
+          "title": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 80,
+            "description": "Optional short name for the principle in the user's language."
+          },
           "why": {
             "type": "string",
             "maxLength": 500
@@ -1551,6 +1567,12 @@
                               "summary"
                             ]
                           },
+                          "expected": {
+                            "type": "string",
+                            "minLength": 64,
+                            "maxLength": 64,
+                            "description": "For an existing page, copy revisionDigest from this turn's exact lens_read. Omit on create."
+                          },
                           "text": {
                             "type": "string",
                             "minLength": 1,
@@ -1580,6 +1602,12 @@
                             "enum": [
                               "idea_status"
                             ]
+                          },
+                          "expected": {
+                            "type": "string",
+                            "minLength": 64,
+                            "maxLength": 64,
+                            "description": "For an existing page, copy revisionDigest from this turn's exact lens_read. Omit on create."
                           },
                           "status": {
                             "type": "string",
@@ -1800,7 +1828,7 @@
       "permission": "memory_write",
       "component": "memory-save",
       "label": "Set up this Loupist",
-      "description": "Set up this Loupist from what the user says: when they say what they research, which assets to follow or stop following, or pick a starting point, call it in that reply instead of pointing them to settings. follow adds assets to this Loupist's own followed list, each under the name the user gave: the name is enough, and the app looks nothing up and checks nothing. reference optionally records one listing's identifiers as the user or an asset_lookup candidate gave them; pass the exchange with the ticker when a candidate or the user gives it, because a price that states no currency takes it from the listing's exchange. A newly followed asset has no price on screen until a price read is saved for it. The result returns each followed asset's assetId, so that can happen in this reply. unfollow takes an asset off the list and keeps its page and what was researched about it. focus replaces this Loupist's research focus, in the user's words and language; pass it whenever their research changes. preset applies a starting point: World starts tracking that preset's kinds it lacks, and the preset's default focus fills only an empty focus. One call per reply, in the Bot or a research session only; it applies when the reply finishes. Say what changed in plain words; never say ontology or schema. Saving must be enabled.",
+      "description": "Set up this Loupist from what the user says: when they say what they research, which assets to follow or stop following, or pick a starting point, call it in that reply instead of pointing them to settings. follow adds assets to this Loupist's own followed list, under the selected listing’s registered name. For a resolved alias use the canonical name and listing reference from the lookup, preserving the Korean registered name for a Korean listing when available. For an unresolved name or a private asset use the user’s wording and omit unknown identifiers. reference optionally records one listing's identifiers as the user or an asset_lookup candidate gave them; pass the exchange with the ticker when a candidate or the user gives it, because a price that states no currency takes it from the listing's exchange. A newly followed asset has no price on screen until a price read is saved for it. The result returns each followed asset's assetId, so that can happen in this reply. unfollow takes an asset off the list and keeps its page and what was researched about it. focus replaces this Loupist's research focus, in the user's words and language; pass it whenever their research changes. preset applies a starting point: World starts tracking that preset's kinds it lacks, and the preset's default focus fills only an empty focus. One call per reply, in the Bot or a research session only; it applies when the reply finishes. Say what changed in plain words; never say ontology or schema. Saving must be enabled.",
       "parameters": {
         "type": "object",
         "additionalProperties": false,
@@ -1818,7 +1846,7 @@
                   "type": "string",
                   "minLength": 1,
                   "maxLength": 256,
-                  "description": "The asset as the user named it, in their words."
+                  "description": "The resolved listing name when known, otherwise the name the user supplied."
                 },
                 "reference": {
                   "type": "object",
@@ -1917,7 +1945,7 @@
       "permission": "memory_read",
       "component": null,
       "label": "Search Lens",
-      "description": "Find this Loupist's Lens pages: methods (when and how to check something), subject pages (what is known about a company, sector or theme), ideas, the standing perspective and the user's principles. Hits are discovery: read a page with lens_read before applying or revising it. Follow nextOffset for later pages and narrow the query when capped.",
+      "description": "Find this Loupist's Lens pages: methods (when and how to check something), subject pages (what is known about a company, sector or theme), ideas, the standing perspective and the user's principles. Hits are discovery: read a page with lens_read before applying or revising it. Pass nextCursor as cursor for later pages and narrow the query when capped.",
       "parameters": {
         "type": "object",
         "additionalProperties": false,
@@ -1929,6 +1957,11 @@
             "type": "string",
             "minLength": 1,
             "maxLength": 200
+          },
+          "cursor": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128
           },
           "offset": {
             "type": "integer",
@@ -2556,7 +2589,7 @@
       "permission": "always",
       "component": null,
       "label": "Ask the user",
-      "description": "Ask the user one question in a card and wait for the answer, without ending the reply. Ask only when the answer changes the work materially and no sensible default exists; otherwise assume, proceed and say what you assumed. Give 2 to 4 concrete options, mark the one you would pick with recommended (an index into options), and keep the question short. The card also lets the user type their own answer. Never ask for passwords, API keys or account numbers, and never ask permission to run tools: the host asks when it needs to. At most 2 questions per reply. While a question is waiting or after it goes unanswered, do not delete, stop, edit or pause a schedule; disable the briefing; retire a Lens section; unfollow an asset or replace the research focus; or update, resolve or forget Bot memory. Finish the reply and say what you need answered before making any of those changes. With no answer, assumed is only the recommended label: use it for a research or presentation choice and say which one you used. Other research, saves and work products may continue. Interactive chats only; unavailable in scheduled runs.",
+      "description": "Ask the user one question in a card and wait for the answer, without ending the reply. Ask only when the answer changes the work materially and no sensible default exists; otherwise assume, proceed and say what you assumed. Give 2 to 4 concrete options, mark the one you would pick with recommended (an index into options), and keep the question short. The card also lets the user type their own answer. Never ask for passwords, API keys or account numbers, and never ask permission to run tools: the host asks when it needs to. At most 2 questions per reply. While a question is waiting or after it goes unanswered, do not delete, stop, edit or pause a schedule; retire a Lens section; unfollow an asset or replace the research focus; or update, resolve or forget Bot memory. Finish the reply and say what you need answered before making any of those changes. With no answer, assumed is only the recommended label: use it for a research or presentation choice and say which one you used. Other research, saves and work products may continue. Interactive chats only; unavailable in scheduled runs.",
       "parameters": {
         "type": "object",
         "additionalProperties": false,
@@ -2698,7 +2731,7 @@
       "permission": "always",
       "component": null,
       "label": "Open a research session",
-      "description": "Bot only. Hand a question that needs depth or several steps to a research session that runs on its own and reports back here. The session sees nothing of this conversation, and the user reads the question as the session's opening, so the question and the brief carry the whole request by themselves. Write the question as what the conversation arrived at, naming each company, period and comparison in words; when the user's last message only agrees or points back (\"go ahead\", \"the second one\"), the question is the request being agreed to, never that message. Give a short title the user will see, the question, a brief with what to check, what was already settled here and what a good answer covers, and pins to the Memory it should read first. The brief names the requested answer language, defaulting to the language the user writes in. Use a distinct requestKey per hand-off, reused only on a retry. One per reply. Tell the user the session title; do not also research it here. While it runs, this conversation shows a link to the session, and the user opens it to watch it, guide it or stop it; no tool here reads its progress or controls it. When the session ends, a short summary of its answer is posted here once with a link to the session; the full answer with its tables and citations stays in the session, so tell the user that and never that the full result will appear here. The session is unattended: data connections, web research, calculate, run_python and Memory reads and saves work; it has no read/ls/find/grep/write/edit, no Skills, no charts, tables or documents, no questions to the user, no Journal or principle saves, and cannot see files attached here. Keep work that needs those in this conversation.",
+      "description": "Bot only. Hand a question that needs depth or several steps to a research session that runs on its own and reports back here. The session sees nothing of this conversation, and the user reads the question as the session's opening, so the question and the brief carry the whole request by themselves. Write the question as what the conversation arrived at, naming each company, period and comparison in words; when the user's last message only agrees or points back (\"go ahead\", \"the second one\"), the question is the request being agreed to, never that message. Give a short title the user will see, the question, a brief with what to check, what was already settled here and what a good answer covers, and pins to the Memory it should read first. The brief names the requested answer language, defaulting to the language the user writes in. Open a separate session for each distinct request that needs its own result. A Bot reply can open at most 4 distinct research sessions. Give each hand-off a different requestKey and reuse it with the same arguments only when retrying. Tell the user each session title and leave the research to those sessions. This conversation shows a link to each session, and the user opens it to watch it, guide it or stop it; no tool here reads its progress or controls it. When the session ends, a short summary of its answer is posted here once with a link to the session; the full answer with its tables and citations stays in the session, so tell the user that and never that the full result will appear here. The session is unattended: data connections, web research, calculate, run_python and Memory reads and saves work; it has no read/ls/find/grep/write/edit, no Skills, no charts, tables or documents, no questions to the user, no Journal or principle saves, and cannot see files attached here. Keep work that needs those in this conversation.",
       "parameters": {
         "type": "object",
         "additionalProperties": false,
@@ -5597,12 +5630,135 @@
       }
     },
     {
+      "name": "attention_list",
+      "method": "attention.list",
+      "permission": "always",
+      "component": null,
+      "label": "List items needing attention",
+      "description": "Bot only. List pending items waiting for the user in this Loupist: schedule, check and learning proposals, check updates, forwarded scheduling or learning handoffs, preset offers, questions left by scheduled runs, and paused or noisy watches. Call before approving, changing, answering or dismissing a waiting item.",
+      "parameters": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {},
+        "required": []
+      },
+      "progress": {
+        "category": "system",
+        "operation": "list",
+        "running": "Checking waiting items",
+        "done": "Checked waiting items"
+      }
+    },
+    {
+      "name": "attention_resolve",
+      "method": "attention.resolve",
+      "permission": "always",
+      "component": null,
+      "label": "Approve or answer a waiting item",
+      "description": "Bot only. Turn on an earlier proposal, check update or offer, resume a paused task, or record the user's choice on a waiting question when the user explicitly asks to do so in Bot. Works only in a direct Bot reply before reading outside web, filing, shared-pack or document text, and never in the reply that created the proposal. Pass expected_revision from attention_list (or from schedule_update after editing a proposal in place), version and sha256 for a check, and choice for a question. A forwarded handoff_question has no draft yet: propose it with learning_program_save or schedule_create, or clear it with attention_dismiss.",
+      "parameters": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "item_id",
+          "kind"
+        ],
+        "properties": {
+          "item_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "proposal",
+              "trigger_proposal",
+              "trigger_update",
+              "offer",
+              "ask",
+              "task_paused"
+            ]
+          },
+          "expected_revision": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "version": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "sha256": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{64}$"
+          },
+          "choice": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 3
+          }
+        }
+      },
+      "progress": {
+        "category": "system",
+        "operation": "edit",
+        "running": "Turning on the waiting item",
+        "done": "Turned on the waiting item"
+      }
+    },
+    {
+      "name": "attention_dismiss",
+      "method": "attention.dismiss",
+      "permission": "always",
+      "component": null,
+      "label": "Dismiss a waiting item",
+      "description": "Bot only. Clear a pending proposal, check update, forwarded handoff, offer, waiting question or watch alert when the user cancels it, declines it, or asks for a one-off answer instead of standing work. Call before reading outside sources. Pass expected_revision for task items. Dismissing a trigger_update drops only the pending version and keeps the approved check on; confirmed active tasks are managed with schedule_set_status or schedule_delete.",
+      "parameters": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "item_id",
+          "kind"
+        ],
+        "properties": {
+          "item_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "proposal",
+              "trigger_proposal",
+              "trigger_update",
+              "handoff_question",
+              "offer",
+              "ask",
+              "watch_quiet",
+              "watch_loud"
+            ]
+          },
+          "expected_revision": {
+            "type": "integer",
+            "minimum": 1
+          }
+        }
+      },
+      "progress": {
+        "category": "system",
+        "operation": "edit",
+        "running": "Clearing the waiting item",
+        "done": "Cleared the waiting item"
+      }
+    },
+    {
       "name": "schedule_list",
       "method": "schedule.list",
       "permission": "always",
       "component": "schedules",
       "label": "List scheduled tasks",
-      "description": "List and search this Loupist’s saved schedules, including paused and completed tasks, next runs, current time and device time zone. Use before creating to avoid duplicates and before resolving a task by name. If more than one matches an ambiguous request, ask the user which task; do not guess. Each task has a kind: briefing (a morning and an evening edition, each its own task, set with schedule_briefing) learning (a learning program, proposed with learning_program_save) or custom.",
+      "description": "List and search this Loupist’s saved schedules, including paused and completed tasks, next runs, current time and device time zone. Use before creating to avoid duplicates and before resolving a task by name. If more than one matches an ambiguous request, ask the user which task; do not guess. The kind identifies a custom schedule, a learning program, or an existing briefing you can manage as a regular schedule.",
       "parameters": {
         "type": "object",
         "additionalProperties": false,
@@ -5661,7 +5817,7 @@
       "permission": "always",
       "component": "schedules",
       "label": "Create a scheduled task",
-      "description": "Create a durable LOCAL app schedule when the user explicitly requests future or recurring work. Saves immediately even if the reply later fails. Each task has its own execution mode. Inherits this Chat’s selected model, effort and Memory settings. Use a distinct request_key per task, reusing the same key ONLY on retries. The Bot registers an explicit, unambiguous request immediately. State when it first runs once accepted, and the timezone. The app must be open to run it. Clear instructions authorize saving without asking first; ask only for material missing details. Check schedule_list first. A request for work a listed task already does is a change to that task (schedule_read, then schedule_update), or no change when it already matches: say what exists and what changed, and never create a second task for the same work. Create another only when the user asks for one in addition or the work differs; when you cannot tell, ask with ask_user. A briefing on what the user follows is never created here: set it with schedule_briefing. Neither is a learning program, for something the user wants kept current over time: propose it with learning_program_save. A watch, where the user wants to hear only when something happens, sets report to when_met. Its prompt states the condition, what to read to test it and what to report when it is met, and says that a run which made the check and found the condition not met calls schedule_quiet, which posts nothing. The first run of any task always reports, so the user sees where things stand and what a report looks like. When a preset fits (preset, with preset_params), pass it and leave prompt out: the app fills the check. terms is one line the task's card shows as what it checks, in the user's language. subjects names the followed assets the task is about, by the ids in What the user follows, so their pages can show it. notify says how a result reaches the user: now interrupts them, digest waits for the next digest, off stays in the Bot; leave it out unless they said. Each run is a model call and happens only while the app is open, so conditions on several assets go in one task and a daily check is usual. Every new task is saved paused and starts when the user accepts it in its card: status says what was asked (active or paused, or proposed for a task you suggested) and does not start it. The saved prompt names the requested answer language, defaulting to the language the user writes in. The run is unattended. It can use data connections, web research, calculate, run_python and Memory reads and saves (Sources, notes, Lens pages, asset reads). It has no read, ls, find, grep, write or edit tools, but run_python can read files in the Loupist folder (/workspace) and write under outputs/ or an existing subfolder (top-level files are read-only), so a task that summarizes a file or writes a report there is fine. Its run_python also reads the run's data connections and Memory through the loupist module and runs scripts saved in this Loupist, so the prompt can name a saved script and its arguments, or ask for work over many rows, many assets or reads that feed each other to be done in code; text the run must judge, such as a filing or a news report, it reads itself. dataset_export, dataset_import and workspace_capture are unavailable. It has no Skills, no charts, tables or documents, no question it can wait on and no Journal or principle saves. Write a prompt that needs none of those, tells the run to use run_python for any workspace file, and says what a finished result contains.",
+      "description": "Create a durable LOCAL app schedule when the user explicitly requests future or recurring work. Saves immediately even if the reply later fails. Each task has its own execution mode. Inherits this Chat’s selected model, effort and Memory settings. Use a distinct request_key per task, reusing the same key ONLY on retries. The Bot registers an explicit, unambiguous request immediately. State when it first runs once accepted, and the timezone. The app must be open to run it. Clear instructions authorize saving without asking first; ask only for material missing details. Check schedule_list first. A request for work a listed task already does is a change to that task (schedule_read, then schedule_update), or no change when it already matches: say what exists and what changed, and never create a second task for the same work. Create another only when the user asks for one in addition or the work differs; when you cannot tell, ask with ask_user. Use this tool for recurring summaries, including summaries of what changed for followed assets. For subjects the user wants kept current over time, propose a learning program with learning_program_save. A watch, where the user wants to hear only when something happens, sets report to when_met. Its prompt states the condition, what to read to test it and what to report when it is met, and says that a run which made the check and found the condition not met calls schedule_quiet, which posts nothing. The first run of any task always reports, so the user sees where things stand and what a report looks like. When a preset fits (preset, with preset_params), pass it and leave prompt out: the app fills the check. terms is one line the task's card shows as what it checks, in the user's language. subjects names the followed assets the task is about, by the ids in What the user follows, so their pages can show it. notify says how a result reaches the user: now interrupts them, digest waits for the next digest, off stays in the Bot; leave it out unless they said. Each run is a model call and happens only while the app is open, so conditions on several assets go in one task and a daily check is usual. Every new task is saved paused and starts when the user accepts it in its card: status says what was asked (active or paused, or proposed for a task you suggested) and does not start it. The saved prompt names the requested answer language, defaulting to the language the user writes in. The run is unattended. It can use data connections, web research, calculate, run_python and Memory reads and saves (Sources, notes, Lens pages, asset reads). It has no read, ls, find, grep, write or edit tools, but run_python can read files in the Loupist folder (/workspace) and write under outputs/ or an existing subfolder (top-level files are read-only), so a task that summarizes a file or writes a report there is fine. Its run_python also reads the run's data connections and Memory through the loupist module and runs scripts saved in this Loupist, so the prompt can name a saved script and its arguments, or ask for work over many rows, many assets or reads that feed each other to be done in code; text the run must judge, such as a filing or a news report, it reads itself. dataset_export, dataset_import and workspace_capture are unavailable. It has no Skills, no charts, tables or documents, no question it can wait on and no Journal or principle saves. Write a prompt that needs none of those, tells the run to use run_python for any workspace file, and says what a finished result contains.",
       "parameters": {
         "type": "object",
         "additionalProperties": false,
@@ -5941,7 +6097,7 @@
       "permission": "always",
       "component": "schedules",
       "label": "Save a learning program",
-      "description": "Bot only. Propose a learning program: research this Loupist repeats on a schedule to keep what it knows about a subject current. Use it when the user wants something learned or kept up to date over time; a one-off question is answered now, and a single condition to be told about is a watch or a check. prompt is the brief, written for a run that knows nothing of this conversation: what to learn and why, what counts as new, where to keep it, sources to prefer and when to report. The host enforces the other fields: subjects (the followed assets, World names or Lens pages it is about), schedule, depth (how many requests a run may use), scope (the connections it may read and whether it may use the web), keeps (whether a run may save Sources, file Lens pages and update the reads of its asset subjects), report (when_new, every_run or on_condition) and delivery (the Bot, the next briefing, or none, which leaves results in Schedule). Ask only for a detail that would change the program. It always creates a proposal, paused until the user turns it on from its card: say what it will learn, when it runs, what it keeps, and that each run is a model run on their AI account while the app is open. schedule_create cannot create a learning program. Needs Memory reads and saving on. A program with its own brief, or from the question preset, is refused for the rest of a reply that has read outside text; one from another bundled preset is not.",
+      "description": "Bot only. Propose a learning program: research this Loupist repeats on a schedule to keep what it knows about a subject current. Use it when the user wants something learned or kept up to date over time; a one-off question is answered now, and a single condition to be told about is a watch or a check. prompt is the brief, written for a run that knows nothing of this conversation: what to learn and why, what counts as new, where to keep it, sources to prefer and when to report. The host enforces the other fields: subjects (the followed assets, World names or Lens pages it is about), schedule, depth (how many requests a run may use), scope (the connections it may read and whether it may use the web), keeps (whether a run may save Sources, file Lens pages and update the reads of its asset subjects), report (when_new, every_run or on_condition) and delivery (Bot or none, which leaves results in Schedule). Ask only for a detail that would change the program. It always creates a proposal, paused until the user turns it on from its card: say what it will learn, when it runs, what it keeps, and that each run is a model run on their AI account while the app is open. schedule_create cannot create a learning program. Needs Memory reads and saving on. A program with its own brief, or from the question preset, is refused for the rest of a reply that has read outside text; one from another bundled preset is not.",
       "parameters": {
         "type": "object",
         "additionalProperties": false,
@@ -6066,7 +6222,7 @@
             "type": "object",
             "additionalProperties": false,
             "properties": {
-              "to": { "type": "string", "enum": ["bot", "briefing", "none"] }
+              "to": { "type": "string", "enum": ["bot", "none"] }
             },
             "required": ["to"]
           }
@@ -6087,7 +6243,7 @@
       "permission": "always",
       "component": "schedules",
       "label": "Hand a learning request to Bot",
-      "description": "Research sessions only. Forward the user's request to keep learning about something over time to Bot, which drafts a learning program for them to turn on. Use it when the user wants a subject kept current over time; a question for now is answered here, and a reminder, a recurring briefing or a condition to be told about goes to schedule_handoff. Bot sees nothing of this session, so request carries the whole request by itself. subjects names what the program is about: {asset} with an id from What the user follows, {world} with a World node id, {lens} with a Lens page id, or {name} for anything else. Bot asks the user before it drafts, so do not ask about the program here. Refused for the rest of a reply that has read outside text, so hand the request off before reading any.",
+      "description": "Research sessions only. Forward the user's request to keep learning about something over time to Bot, which drafts a learning program for them to turn on. Use it when the user wants a subject kept current over time; a question for now is answered here, and a reminder, a recurring summary or a condition to be told about goes to schedule_handoff. Bot sees nothing of this session, so request carries the whole request by itself. subjects names what the program is about: {asset} with an id from What the user follows, {world} with a World node id, {lens} with a Lens page id, or {name} for anything else. Bot asks the user before it drafts, so do not ask about the program here. Refused for the rest of a reply that has read outside text, so hand the request off before reading any.",
       "parameters": {
         "type": "object",
         "additionalProperties": false,
@@ -6322,154 +6478,12 @@
       }
     },
     {
-      "name": "schedule_briefing",
-      "method": "schedule.briefing",
-      "permission": "always",
-      "component": "schedules",
-      "label": "Schedule the Bot briefing",
-      "description": "Bot only. Set a briefing on what the user follows; schedule_list shows it with kind briefing. There are two editions, each its own task: morning, which covers what changed since the last briefing and what is due today, and evening, which covers the day and what is due the next trading day. A call sets the edition it names, the morning one when edition is omitted, and leaves the other as it is. Each run is given the followed list and what this Loupist's Memory gained since the last one, and decides for itself what to read. Use it whenever the user asks for a recurring briefing on what they follow, at any cadence, and the answer says what it was and what it is now. Needs Memory reads and saving on in this Chat.",
-      "parameters": {
-        "type": "object",
-        "additionalProperties": false,
-        "properties": {
-          "schedule": {
-            "oneOf": [
-              {
-                "type": "object",
-                "additionalProperties": false,
-                "properties": {
-                  "kind": {
-                    "const": "once"
-                  },
-                  "at": {
-                    "type": "string",
-                    "description": "Future RFC3339 timestamp WITH offset, e.g. 2027-01-15T09:00:00+09:00."
-                  }
-                },
-                "required": [
-                  "kind",
-                  "at"
-                ]
-              },
-              {
-                "type": "object",
-                "additionalProperties": false,
-                "properties": {
-                  "kind": {
-                    "const": "interval"
-                  },
-                  "every_minutes": {
-                    "type": "integer",
-                    "minimum": 1,
-                    "maximum": 10080
-                  }
-                },
-                "required": [
-                  "kind",
-                  "every_minutes"
-                ]
-              },
-              {
-                "type": "object",
-                "additionalProperties": false,
-                "properties": {
-                  "kind": {
-                    "const": "daily"
-                  },
-                  "hour": {
-                    "type": "integer",
-                    "minimum": 0,
-                    "maximum": 23
-                  },
-                  "minute": {
-                    "type": "integer",
-                    "minimum": 0,
-                    "maximum": 59
-                  },
-                  "timezone": {
-                    "type": "string",
-                    "description": "IANA zone such as Asia/Seoul. Use schedule_list.local_timezone when the user has not specified one."
-                  }
-                },
-                "required": [
-                  "kind",
-                  "hour",
-                  "minute",
-                  "timezone"
-                ]
-              },
-              {
-                "type": "object",
-                "additionalProperties": false,
-                "properties": {
-                  "kind": {
-                    "const": "weekly"
-                  },
-                  "days": {
-                    "type": "array",
-                    "items": {
-                      "type": "integer",
-                      "minimum": 0,
-                      "maximum": 6
-                    },
-                    "minItems": 1,
-                    "maxItems": 7,
-                    "uniqueItems": true,
-                    "description": "Sunday=0 through Saturday=6; weekdays=[1,2,3,4,5]."
-                  },
-                  "hour": {
-                    "type": "integer",
-                    "minimum": 0,
-                    "maximum": 23
-                  },
-                  "minute": {
-                    "type": "integer",
-                    "minimum": 0,
-                    "maximum": 59
-                  },
-                  "timezone": {
-                    "type": "string",
-                    "description": "IANA zone such as Asia/Seoul. Use schedule_list.local_timezone when the user has not specified one."
-                  }
-                },
-                "required": [
-                  "kind",
-                  "days",
-                  "hour",
-                  "minute",
-                  "timezone"
-                ]
-              }
-            ]
-          },
-          "enabled": {
-            "type": "boolean"
-          },
-          "edition": {
-            "type": "string",
-            "enum": ["morning", "evening"],
-            "description": "morning or evening; omitted means morning. Each edition is its own task with its own time and on or off."
-          }
-        },
-        "required": [
-          "schedule",
-          "enabled"
-        ]
-      },
-      "progress": {
-        "category": "system",
-        "operation": "edit",
-        "running": "Setting the briefing",
-        "done": "Set the briefing"
-      }
-    },
-    {
       "name": "schedule_update",
       "method": "schedule.update",
       "permission": "always",
       "component": "schedules",
       "label": "Update a scheduled task",
-      "description": "Change only requested fields of an existing schedule using its current revision from schedule_read. Preserves unmentioned settings, including model and Memory. Changing session mode starts a new execution context on the next run; existing results stay readable. A conflict requires a fresh read, never a duplicate replacement. Update affects future runs; pause/resume uses schedule_set_status. report, notify, subjects and terms change the same way; changing a watch's condition means changing its prompt and its terms together. A learning program's title, brief (prompt), schedule, report and subjects change here; its depth, scope and keeps do not.",
+      "description": "Change only requested fields of an existing schedule using its current revision. Preserves unmentioned settings, including model and Memory. Changing session mode starts a new execution context on the next run; existing results stay readable. A conflict requires a fresh read, never a duplicate replacement. Update affects future runs; pause/resume uses schedule_set_status. report, notify, subjects and terms change the same way; changing a watch's condition means changing its prompt and its terms together.",
       "parameters": {
         "type": "object",
         "additionalProperties": false,
@@ -6616,7 +6630,9 @@
             "type": "string",
             "enum": [
               "when_met",
-              "every_run"
+              "every_run",
+              "when_new",
+              "on_condition"
             ],
             "description": "when_met for a watch that speaks only when its condition is met; every_run for work that reports each time."
           },
@@ -6649,6 +6665,30 @@
                 {
                   "type": "object",
                   "properties": {
+                    "world": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "world"
+                  ],
+                  "additionalProperties": false
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "lens": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "lens"
+                  ],
+                  "additionalProperties": false
+                },
+                {
+                  "type": "object",
+                  "properties": {
                     "name": {
                       "type": "string"
                     }
@@ -6661,6 +6701,78 @@
               ]
             },
             "description": "up to 8 followed assets this task is about, each {asset: id} from What the user follows, or {name} for something not followed."
+          },
+          "depth": {
+            "type": "string",
+            "enum": [
+              "light",
+              "standard",
+              "deep"
+            ]
+          },
+          "scope": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "connections": {
+                "oneOf": [
+                  {
+                    "const": "all_enabled"
+                  },
+                  {
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "maxItems": 32
+                  }
+                ]
+              },
+              "web": {
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "connections",
+              "web"
+            ]
+          },
+          "keeps": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "sources": {
+                "type": "boolean"
+              },
+              "lens": {
+                "type": "boolean"
+              },
+              "asset_reads": {
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "sources",
+              "lens",
+              "asset_reads"
+            ]
+          },
+          "delivery": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "to": {
+                "type": "string",
+                "enum": [
+                  "bot",
+                  "none"
+                ]
+              }
+            },
+            "required": [
+              "to"
+            ]
           },
           "terms": {
             "type": "string",
@@ -6904,7 +7016,7 @@
       "id": "schedules",
       "preload": false,
       "name": "Scheduled tasks",
-      "description": "Load when the user asks to schedule, change or cancel recurring work, a recurring briefing, an alert for when something happens, or something to keep learning about over time."
+      "description": "Load when the user asks to schedule, change or cancel recurring checks, watches, research, summaries, or learning programs."
     }
   ]
 }

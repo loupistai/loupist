@@ -61,7 +61,8 @@ it("shows the link, vocabulary and hand-off cards a host post carries in the con
     showPath: screen.queryByRole("button", { name: "Show in World" }) !== null,
     undo: screen.queryByRole("button", { name: "Undo" }) !== null,
     open: screen.queryAllByRole("button", { name: "Open" }).length,
-    sessionEnded: screen.queryByText("Session ended: Hynix HBM supply") !== null,
+    sessionEnded: screen.queryByRole("heading", { name: "Hynix HBM supply" }) !== null
+      && screen.queryByText("Research complete") !== null,
   };
   expect(seen).toEqual({ lookInto: true, notUseful: true, showPath: true, undo: true, open: 2, sessionEnded: true });
 });

@@ -715,9 +715,9 @@ pub(crate) fn connection_off() -> BrokerError {
 fn is_offline(error: &BrokerError) -> bool {
     match error {
         BrokerError::Offline(_) => true,
-        BrokerError::WithNext { source, .. } | BrokerError::WithReason { source, .. } => {
-            is_offline(source)
-        }
+        BrokerError::WithNext { source, .. }
+        | BrokerError::WithReason { source, .. }
+        | BrokerError::WithAttentionNext(source) => is_offline(source),
         _ => false,
     }
 }
@@ -767,6 +767,9 @@ fn clone_error(error: &BrokerError) -> BrokerError {
         ProposalDisabled => ProposalDisabled,
         ConnectionDontSave => ConnectionDontSave,
         Malformed => Malformed,
+        Conflict => Conflict,
+        ResearchRequestConflict => ResearchRequestConflict,
+        ResearchHandoffLimit { limit } => ResearchHandoffLimit { limit: *limit },
         InvalidArguments { field, expected } => InvalidArguments {
             field: field.clone(),
             expected: expected.clone(),
@@ -775,6 +778,7 @@ fn clone_error(error: &BrokerError) -> BrokerError {
             source: Box::new(clone_error(source)),
             next: next.clone(),
         },
+        WithAttentionNext(source) => clone_error(source).with_attention_next(),
         WithReason { source, reason } => clone_error(source).with_reason(reason.clone()),
         Authentication => Authentication,
         FrameTooLarge => FrameTooLarge,

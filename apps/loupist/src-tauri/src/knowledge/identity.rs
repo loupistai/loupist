@@ -4,7 +4,7 @@ use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 use serde_json::Value;
 use unicode_normalization::UnicodeNormalization;
 
-use super::{GraphNode, WorldSnapshotBody};
+use super::GraphNode;
 use crate::market_calendar::is_us_session_market;
 use crate::store::user_context::MapContextItem;
 
@@ -359,12 +359,20 @@ fn keyed(name: &str) -> Keyed {
     Keyed { primary, keys }
 }
 
+/// All admitted spellings. User aliases have independent ownership from extracted aliases.
+pub(crate) fn spellings(node: &GraphNode) -> impl Iterator<Item = &str> {
+    std::iter::once(node.name.as_str())
+        .chain(node.aliases.iter().map(String::as_str))
+        .chain(super::world_entity_corrections::user_aliases(node))
+}
+
 /// One World revision's identity index: each node's spellings and kind, the
 /// company keys of a node computed the first time learning asks about it and
 /// kept for the filings after, and the components of nodes whose keys meet,
 /// computed once for the revision.
 pub(crate) struct WorldIdentity {
     nodes: BTreeMap<String, IdentityNode>,
+    separation: super::world_entity_corrections::Separations,
     keys: BTreeMap<String, BTreeSet<String>>,
     /// The nodes carrying each key, computed once for the revision.
     by_key: Option<BTreeMap<String, BTreeSet<String>>>,
@@ -384,16 +392,13 @@ thread_local! {
 }
 
 impl WorldIdentity {
-    pub(crate) fn new(world: &WorldSnapshotBody) -> Self {
+    pub(super) fn new(nodes: &[GraphNode]) -> Self {
         Self {
-            nodes: world
-                .nodes
+            separation: super::world_entity_corrections::Separations::from_nodes(nodes),
+            nodes: nodes
                 .iter()
                 .map(|node| {
-                    let spellings = std::iter::once(&node.name)
-                        .chain(&node.aliases)
-                        .cloned()
-                        .collect();
+                    let spellings = spellings(node).map(str::to_owned).collect();
                     let node_identity = IdentityNode {
                         spellings,
                         kind: node.kind.clone(),
@@ -537,6 +542,9 @@ impl WorldIdentity {
                 parent[a] = b;
             }
         }
+        let ambiguous = self
+            .separation
+            .ambiguous_groups(|id| position.get(id).map(|i| root(&mut parent, *i)));
         let mut smallest: BTreeMap<usize, &str> = BTreeMap::new();
         for (i, id) in ids.iter().enumerate() {
             let r = root(&mut parent, i);
@@ -547,7 +555,17 @@ impl WorldIdentity {
         }
         ids.iter()
             .enumerate()
-            .map(|(i, id)| (id.clone(), smallest[&root(&mut parent, i)].to_owned()))
+            .map(|(i, id)| {
+                let group = root(&mut parent, i);
+                (
+                    id.clone(),
+                    if ambiguous.contains(&group) {
+                        id.clone()
+                    } else {
+                        smallest[&group].to_owned()
+                    },
+                )
+            })
             .collect()
     }
 }
@@ -559,12 +577,12 @@ static WORLD_IDENTITY: Mutex<VecDeque<(String, String, WorldIdentity)>> =
 const CACHED_REVISIONS: usize = 4;
 
 /// Reads `revision` of `loupist`'s World through its identity index. `load`
-/// reads the revision's snapshot the first time it is asked about; later
+/// reads the revision's nodes the first time it is asked about; later
 /// filings on the same revision reuse the index.
 pub(crate) fn with_world_identity<R>(
     loupist: &str,
     revision: &str,
-    load: impl FnOnce() -> super::KnowledgeResult<WorldSnapshotBody>,
+    load: impl FnOnce() -> super::KnowledgeResult<Vec<GraphNode>>,
     read: impl FnOnce(&mut WorldIdentity) -> R,
 ) -> super::KnowledgeResult<R> {
     let cached =
@@ -719,11 +737,7 @@ pub(super) fn resolve_followed_excluding(
     let eligible = || nodes.iter().filter(|node| !rejected.contains(&node.id));
     let symbol = normalized(&item.symbol);
     let by_symbol = |node: &&GraphNode| {
-        let mut ids = node
-            .aliases
-            .iter()
-            .map(|value| normalized(value))
-            .collect::<BTreeSet<_>>();
+        let mut ids = spellings(node).map(normalized).collect::<BTreeSet<_>>();
         ids.extend(property_values(node, &SYMBOL_KEYS));
         ids.contains(&symbol)
     };
@@ -735,7 +749,7 @@ pub(super) fn resolve_followed_excluding(
     if hits.is_empty() {
         if let Some(name) = item.display_name.as_deref().map(normalized) {
             hits = eligible()
-                .filter(|node| normalized(&node.name) == name)
+                .filter(|node| spellings(node).any(|value| normalized(value) == name))
                 .collect();
         }
     }

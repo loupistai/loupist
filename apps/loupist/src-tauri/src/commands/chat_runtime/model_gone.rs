@@ -2,7 +2,8 @@
 //! provider processed nothing, so within the same turn Rust prunes the model,
 //! remembers it as gone, resolves Auto once and asks once more on a fresh Pi
 //! (providers spec §3.1). The renderer never resends on its own; the reply
-//! names the replaced model.
+//! names the replaced model. Host-started research and queued Bot turns pin
+//! their admitted settings and have no retry seed.
 use super::launch::{LaunchedChatTurn, PiCacheSeal};
 use super::stream::StreamedChatTurn;
 use super::*;
@@ -13,7 +14,6 @@ pub(super) struct GoneRetrySeed {
     /// The full turn context, before any abbreviation for a warm session.
     pub turn_envelope: String,
     pub current_prompt: String,
-    pub is_handoff: bool,
     pub chat_id: String,
     /// The Chat before this turn's request, for the cold bootstrap.
     pub history: Vec<ChatMessage>,
@@ -30,8 +30,7 @@ pub(super) fn retryable(turn: &LaunchedChatTurn, streamed: &StreamedChatTurn) ->
         && !streamed.completed
         && !streamed.aborted
         && streamed.content.is_empty()
-        && streamed.pending_controls.is_empty()
-        && streamed.settled_controls.is_empty()
+        && streamed.instructions.is_empty()
         && !streamed.progress.has_tool_activity()
 }
 
@@ -61,10 +60,10 @@ pub(super) async fn relaunch_on_auto(mut turn: LaunchedChatTurn) -> Relaunch {
         agent_harness::maybe_abbreviate_envelope(&seed.turn_envelope, None, false);
     let envelope = agent_harness::render_turn_context(&envelope);
     let mut images = Vec::new();
-    let Ok(prompt) = pi_chat_turn_prompt(
+    let Ok((prompt, material)) = crate::commands::attachments::pi_chat_turn_prompt_with_material(
         &seed.current_prompt,
         &envelope,
-        seed.is_handoff,
+        false,
         Some(ColdChatBootstrap {
             attachments_root: &seed.chat_attachments,
             thread_id: &seed.chat_id,
@@ -76,6 +75,7 @@ pub(super) async fn relaunch_on_auto(mut turn: LaunchedChatTurn) -> Relaunch {
     ) else {
         return Relaunch::Unchanged(Box::new(turn));
     };
+    material.admit(&turn.capture);
     images.extend(seed.current_pi_images);
     let mut config = seed.pi_config;
     config.provider = execution.artifacts.provider.clone();
@@ -91,6 +91,7 @@ pub(super) async fn relaunch_on_auto(mut turn: LaunchedChatTurn) -> Relaunch {
     let started = start_on_auto(
         config,
         &execution,
+        &turn.capture,
         &mut turn.turn_resources,
         &mut turn.cancel,
         &prompt,
@@ -104,6 +105,7 @@ pub(super) async fn relaunch_on_auto(mut turn: LaunchedChatTurn) -> Relaunch {
                 .set_failure_kind(classify_turn_failure(&error, kind));
             let _ = turn.broker.shutdown().await;
             turn.capture.shutdown_mcp().await;
+            crate::knowledge::world_store::clear_memo();
             TerminalReply {
                 state: &turn.app_state,
                 on_event: &turn.on_event,
@@ -128,7 +130,6 @@ pub(super) async fn relaunch_on_auto(mut turn: LaunchedChatTurn) -> Relaunch {
         sent_envelope_digest,
         ..turn.cache_seal
     };
-    turn.capture.set_chat_provider(&execution_model.provider);
     if let Some((_, record)) = turn
         .on_event
         .run_log
@@ -156,6 +157,7 @@ type StartedOnAuto = (
 async fn start_on_auto(
     config: PiLaunchConfig,
     execution: &PiExecutionConfig,
+    capture: &ToolCapture,
     turn_resources: &mut ChatTurnResources,
     cancel: &mut tokio::sync::watch::Receiver<bool>,
     prompt: &str,
@@ -172,6 +174,18 @@ async fn start_on_auto(
     )
     .await
     .map_err(|error| (ChatFailureKind::PiExited, error))?;
+    capture.set_chat_provider(&execution_model.provider);
+    if capture
+        .surface
+        .as_ref()
+        .is_some_and(|surface| surface.is_bot())
+    {
+        capture
+            .research_handoffs
+            .lock()
+            .await
+            .bind_model(execution_model.clone(), None);
+    }
     match pi.prompt_with_images(prompt, images).await {
         Ok(prompt_request_id) => Ok((
             pi,

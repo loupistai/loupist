@@ -11,7 +11,7 @@ import { usePendingSaves, withPendingSaves, type PendingSaves } from "../../chat
 import type { RecoveredChatRun } from "../../chat/loupistRunRegistry";
 import { isActionItem } from "../../chat/runStatus";
 import { noteRateLimitAttempt, rateLimitAttempt } from "../../chat/rateLimitAttempts";
-import type { ChatMessage, ChatThread, HomeHandoff, LoupistBridge } from "../../types";
+import type { ChatMessage, ChatThread, LoupistBridge } from "../../types";
 
 const t = i18n.getFixedT(null, "chat");
 
@@ -29,6 +29,7 @@ export function useChatRunState({
   setThreads,
   recoveredRun,
   pendingSaves,
+  botInboxRunId,
   onWatchHostedRun,
   onAbortRecoveredRun,
   onTurnComplete,
@@ -41,6 +42,8 @@ export function useChatRunState({
   setThreads: (value: ChatThread[] | ((current: ChatThread[]) => ChatThread[])) => void;
   recoveredRun?: RecoveredChatRun;
   pendingSaves?: PendingSaves;
+  /** Admitted durable Bot inbox run currently executing on Home. */
+  botInboxRunId?: string;
   onWatchHostedRun?: WatchHostedRun;
   onAbortRecoveredRun: () => void;
   onTurnComplete?: (message: ChatMessage, threadId: string) => void;
@@ -54,7 +57,6 @@ export function useChatRunState({
     error: localError,
     submit,
     steer,
-    commitSteers,
     abort,
     retryLast,
     replaceThread,
@@ -63,7 +65,7 @@ export function useChatRunState({
   const reportLive = chatMap?.reportLive;
   const lastMessage = messages.at(-1);
   const saving = lastMessage?.memorySaving;
-  const saves = usePendingSaves(pendingSaves, loupistId);
+  const saves = usePendingSaves(pendingSaves, loupistId, activeThread?.id);
   const savingMessages = useMemo(() => withPendingSaves(messages, saves), [messages, saves]);
   const replySaving = savingMessages.some((message) => message.memorySaving);
   const [skippingSaves, setSkippingSaves] = useState<ReadonlySet<string>>(() => new Set());
@@ -88,13 +90,13 @@ export function useChatRunState({
   }, [reportLive, loupistId, activeThread?.id, liveNames]);
   const activeRecoveredRun = localIsRunning ? undefined : recoveredRun;
   const handoffRunId = useMemo(() => runningHandoffRun(threads, activeThread?.id), [threads, activeThread?.id]);
-  const runningLinks = useMemo(() => new Map(threads.flatMap((thread) => {
-    const run = thread.handoff_run;
-    return run?.connection_id ? [[run.connection_id, {
-      handoffId: run.handoff_id, chatId: thread.id, title: thread.title, connectionId: run.connection_id, status: "running",
-    } satisfies HomeHandoff] as const] : [];
-  })), [threads]);
-  const hostedRun = useHostedRun(activeThread?.home ? undefined : onWatchHostedRun, activeThread?.id, handoffRunId);
+  const isDurableHome = Boolean(activeThread?.home && activeThread.id === `home-${loupistId}`);
+  const hostedRun = useHostedRun(
+    onWatchHostedRun,
+    activeThread?.id,
+    activeThread?.home ? botInboxRunId : handoffRunId,
+    isDurableHome && localIsRunning,
+  );
   const isRunning = localIsRunning || Boolean(activeRecoveredRun) || hostedRun.pending;
   const completedTurnRef = useRef<string | null>(null);
   useEffect(() => {
@@ -136,8 +138,8 @@ export function useChatRunState({
   useEffect(() => { noteRateLimitAttempt(chat, messages); }, [chat, messages]);
   return {
     messages, messageKeys, savingMessages, isRunning, localIsStopping, streamAnnouncement, error,
-    submit, steer, commitSteers, retryLast, replaceThread, saving, replySaving, skipSave, skippingSaves,
-    activeRecoveredRun, runningLinks, deepBudget, deepStep, deepWaiting, abortActiveRun,
+    submit, steer, retryLast, replaceThread, saving, replySaving, skipSave, skippingSaves,
+    activeRecoveredRun, deepBudget, deepStep, deepWaiting, abortActiveRun,
     retryAttempt: rateLimitAttempt(chat, messages),
   };
 }

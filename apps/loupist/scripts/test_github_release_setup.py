@@ -24,9 +24,12 @@ ACTIONS_APP = 15368
 ACTOR = {"actor_id": 1, "actor_type": "User", "bypass_mode": "always"}
 V_TAGS = {"ref_name": {"include": ["refs/tags/v*"]}}
 CUSTOM = {"protected_branches": False, "custom_branch_policies": True}
-ABSENT_FROM_PULL_REQUESTS = (
+EXTRA_CHECKS = (
     "Native macOS interaction",
     "Package smoke (aarch64-apple-darwin)",
+    "Rust lint (Linux)",
+    "Web contracts (1/2)",
+    "Unrecognized check",
     "Rust contracts (macOS)",
     "Rust lint (macOS)",
     "Rust tests (macOS)",
@@ -163,7 +166,7 @@ def env(s, index):
     return s["environments"]["environments"][index]
 
 
-def windows_ruleset(context):
+def additional_status_ruleset(context):
     checks = {"required_status_checks": [{"context": context}]}
     rules = [{"type": "required_status_checks", "parameters": checks}]
     return {**rulesets()[0], "rules": rules}
@@ -212,10 +215,10 @@ WEAKENED = [
     ("qualification secret", lambda s: s["environment_secrets"].update({"release-qualification": {WINDOWS_CERT}}), "environment release-qualification secret isolation", ISOLATION + WINDOWS_CERT),
     ("stable secret", lambda s: s["environment_secrets"].update({"stable-release": {UPDATER_KEY}}), "environment stable-release secret isolation", ISOLATION + UPDATER_KEY),
     *[
-        (f"{source} {context}", lambda s, m=mutation: m(s), "checks absent from pull requests", None)
-        for context in ABSENT_FROM_PULL_REQUESTS
+        (f"{source} {context}", lambda s, m=mutation: m(s), "unexpected required checks", None)
+        for context in EXTRA_CHECKS
         for source, mutation in (
-            ("ruleset", lambda s, c=context: s["rulesets"].append(windows_ruleset(c))),
+            ("ruleset", lambda s, c=context: s["rulesets"].append(additional_status_ruleset(c))),
             ("legacy checks", lambda s, c=context: s.update(main_legacy_protection={"required_status_checks": {"checks": [{"context": c}]}})),
             ("legacy contexts", lambda s, c=context: s.update(main_legacy_protection={"required_status_checks": {"contexts": [c]}})),
         )

@@ -18,7 +18,7 @@ use tauri::State;
 
 use crate::{
     app::{off_main_thread, AppState, CommandError},
-    domain::LoupistCapabilityBinding,
+    domain::{default_loupist_capability_bindings, LoupistCapabilityBinding, LoupistProfile},
     finance_data::openfigi::SOURCE_ID as ASSET_LOOKUP_SOURCE_ID,
     runs::maintenance::MaintenanceActivityKind,
 };
@@ -250,6 +250,17 @@ fn connector_status(
     entry: &MarketplaceEntryDto,
     state: &AppState,
 ) -> Result<MarketplaceConnectorStatusDto, CommandError> {
+    let mut status = connector_setup_status(entry, state)?;
+    if !runtime_ready(entry, state) {
+        status.readiness = MarketplaceConnectorReadiness::RuntimeUnavailable;
+    }
+    Ok(status)
+}
+
+fn connector_setup_status(
+    entry: &MarketplaceEntryDto,
+    state: &AppState,
+) -> Result<MarketplaceConnectorStatusDto, CommandError> {
     let (config, config_state) = match read_connector_config(state, &entry.id) {
         Ok(config) => {
             let status = config_state(entry, &config);
@@ -286,10 +297,7 @@ fn connector_status(
             )
         );
     let configuration_ready = !matches!(config_state, MarketplaceConfigState::Missing);
-    let runtime_ready = runtime_ready(entry, state);
-    let readiness = if !runtime_ready {
-        MarketplaceConnectorReadiness::RuntimeUnavailable
-    } else if configuration_ready && credentials_ready && !key_recovery_needed {
+    let readiness = if configuration_ready && credentials_ready && !key_recovery_needed {
         MarketplaceConnectorReadiness::Ready
     } else {
         MarketplaceConnectorReadiness::NeedsConfiguration
@@ -301,6 +309,49 @@ fn connector_status(
         credentials,
         readiness,
     })
+}
+
+/// Use shared setup to seed only a new profile. Runtime availability is checked
+/// separately when the Loupist uses a connection.
+pub(crate) fn new_loupist_bindings(
+    state: &AppState,
+    profile: &LoupistProfile,
+    _lifecycle_guard: &MutexGuard<'static, ()>,
+) -> Result<Vec<LoupistCapabilityBinding>, CommandError> {
+    let catalog = &bundled_marketplace()?.catalog;
+    let mut bindings = default_loupist_capability_bindings(&profile.id, profile.created_at_ms);
+    for binding in bindings.iter_mut().filter(|binding| !binding.enabled) {
+        let entry = catalog
+            .entries
+            .iter()
+            .find(|entry| entry.id == binding.entry_id)
+            .expect("a default binding comes from the bundled catalog");
+        // A credential deletion can be waiting on the OS after revoking the
+        // existing grants. Do not seed a grant from that in-flight credential.
+        if entry
+            .setup
+            .as_ref()
+            .is_some_and(|setup| !setup.credential_fields.is_empty())
+            && !matches!(
+                crate::finance_credentials::mutation_pending(state, &entry.id),
+                Ok(false)
+            )
+        {
+            continue;
+        }
+        if connector_setup_status(entry, state).is_ok_and(|status| {
+            status.readiness == MarketplaceConnectorReadiness::Ready
+                && (!status.config.is_empty()
+                    || status
+                        .credentials
+                        .iter()
+                        .any(|credential| credential.active))
+        }) {
+            binding.enabled = true;
+            binding.granted_permissions.push("execute".to_owned());
+        }
+    }
+    Ok(bindings)
 }
 
 fn runtime_ready(entry: &MarketplaceEntryDto, state: &AppState) -> bool {

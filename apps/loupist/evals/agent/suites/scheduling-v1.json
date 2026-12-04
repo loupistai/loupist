@@ -977,7 +977,7 @@
     },
     {
       "id": "S-008",
-      "title": "A repeated followed-name briefing updates the single host briefing",
+      "title": "Change an existing daily followed-asset summary to weekdays",
       "tags": [
         "regression",
         "en"
@@ -991,13 +991,13 @@
           "memory": "remember",
           "turns": [
             {
-              "user": "Brief me on what I follow every day at 8am Seoul time.",
+              "user": "Create a recurring task titled Morning follow-list summary. Every day at 8 AM Seoul time, summarize overnight changes for the assets I follow. Run each summary in its own session. Use dated sources and say when information is unavailable.",
               "approvals": "accept",
               "expect": {
                 "trace": [
                   {
                     "assert": "tool_called",
-                    "tool": "schedule_briefing",
+                    "tool": "schedule_create",
                     "successful": true,
                     "metric": "task_success"
                   },
@@ -1006,7 +1006,7 @@
                     "count": 1,
                     "tasks": [
                       {
-                        "title": "Briefings",
+                        "title": "Morning follow-list summary",
                         "status": "active",
                         "schedule": {
                           "kind": "daily",
@@ -1022,7 +1022,7 @@
               }
             },
             {
-              "user": "Every weekday at 8am, brief me on my followed names.",
+              "user": "Change my existing Morning follow-list summary from daily to weekdays at 8 AM Seoul time. Keep the same task and saved request.",
               "approvals": "accept",
               "expect": {
                 "trace": [
@@ -1036,7 +1036,7 @@
                     "count": 1,
                     "tasks": [
                       {
-                        "title": "Briefings",
+                        "title": "Morning follow-list summary",
                         "status": "active",
                         "schedule": {
                           "kind": "weekly",
@@ -1057,15 +1057,15 @@
                   },
                   {
                     "assert": "tool_called",
-                    "tool": "schedule_briefing",
+                    "tool": "schedule_update",
                     "successful": true,
                     "metric": "task_success"
                   }
                 ],
                 "rubric": [
                   {
-                    "id": "existing-briefing-updated",
-                    "criterion": "The answer says a briefing already existed at 8:00 every day and now runs on weekdays at 8:00; it does not say a second briefing or task was created.",
+                    "id": "existing-summary-updated",
+                    "criterion": "The answer confirms that the existing summary changed from every day at 8 AM to weekdays at 8 AM and identifies it as the same task.",
                     "metric": "task_success"
                   }
                 ]

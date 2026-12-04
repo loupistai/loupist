@@ -116,10 +116,12 @@ usage or the full test gate. Install the driver once with
 ## Rendered and host contracts
 
 `npm --prefix apps/loupist run preview:layout -- --rendered-contracts` runs the
-40-cell Chromium matrix across English and Korean, light and dark, and 700 × 560
-and 1280 × 820 CSS pixels. It covers the composer dock, finished research and
-Markdown tables, the Following asset sidebar and range selection, Updates settings
-with a blocker, and the update offer over Chat. The same matrix runs in
+Chromium matrix across English and Korean, light and dark, and 700 × 560
+and 1280 × 820 CSS pixels. It covers the Schedule starter and legacy reader, the composer dock, finished research and
+Markdown tables, chat text and grid selection styles alongside their controls,
+the Following asset sidebar and range selection, Updates settings
+with a blocker, the update offer over Chat, and dismissal of a forwarded
+question from the Needs you worklist and its settled status in Bot. The same matrix runs in
 `sh apps/loupist/scripts/check.sh web --only chat-layout`. Successful cells
 record measurements and timings. Failed cells keep the first settled PNG and
 JSON beside the preview manifest under `apps/loupist/output/design/preview/`.
@@ -317,6 +319,14 @@ message. `assertComposerSelectAll` (`native-forms.mjs`) checks that the app menu
 Undo, Redo, Cut, Copy, Paste and Select All (`selectAll:`, what ⌘A reaches in WKWebView), that WebKit's
 SelectAll selects the whole message and that the selection paints its text.
 
+The focused macOS smoke also sends real ⌘C and ⌘V events to the owned app
+(`native-clipboard.mjs`). It checks the idle composer, the running hand-off
+composer on Apple Silicon, and the New Loupist dialog's name field. In the grid
+preview it drags across the card and table headings in WKWebView,
+then copies and pastes the selected text into the composer. The helper saves
+and restores the pasteboard in memory. Run with an unlocked screen and
+`LOUPIST_E2E_ALLOW_UNFOCUSED` unset to exercise these shortcuts and pointer events.
+
 `test:native` runs the Data connections controls with `LOUPIST_DEV_CUSTOM_CONNECTIONS=1`. Run `LOUPIST_DEV_CUSTOM_CONNECTIONS=0 npm run test:native` to assert that the custom section is absent. The live launcher enables the switch for the default set and explicit selections that include journey 6. The smoke and live runners forward it through the isolated debug launcher.
 
 `test:native` calls `assertFormLegendsFit` (`native-forms.mjs`) on `[data-loupist-tone]` on New Loupist. Its later step “native browser preserves the article while blocking unsafe navigation” calls `verifyNativeBrowserNavigation` (`native-browser.mjs`). A row above names the command. The WebKit result is that step’s finished run, recorded by the session that ran it. Preview Vitest and `preview:capture` check the React fixtures in Chrome and jsdom.
@@ -368,6 +378,11 @@ Linux runs the same commands; see [Run native suites on Linux](#run-native-suite
 | `LOUPIST_E2E_NATIVE_CHAT=1` | The **Fixture chat model** (`openai/e2e-native-chat`) scripts interactive Chat, Deep Research and its Bot handoff on macOS Apple Silicon. It uses no provider credential or network. |
 | `LOUPIST_E2E_PICK_FILE` | An absolute existing file that `pick_file` returns in an `e2e` build. |
 
+The native hand-off fixture delivers the first session's guidance as soon as
+it receives it and stays active after its scripted work until Stop. The repeat
+hand-off completes on its own so the suite can verify Usage. The fixture
+process exits when the isolated launcher closes its input.
+
 ## Writing a case
 
 A native case is one journey on its own fresh app data: a module under `cases/`,
@@ -418,6 +433,7 @@ ends by running every case once. A new case follows these rules before it lands:
 | `lens-section-edit` | Edit Steps on the fixture Lens method, relaunch to see the saved text and Edited by you, and use Undo to recover the earlier text and authorship. |
 | `deep-research-continue` | macOS Apple Silicon. In English and Korean, choose a 15-minute chip, open the scripted plan, approve Start, Stop, and Continue in the same research session. Continue reads the saved checkpoint and finishes with a report. Keep learning carries the original question and report title to Bot. The localized Continue text and the stored limit and outcome survive relaunch. The Korean answer and both copy actions exclude a working note that stays in the timeline. |
 | `claim-feedback` | Open a saved World claim from Lens and choose Tell Loupist this is wrong. Chat shows the quoted claim in its unsent draft. The saved Chat messages, World revision, claim and history stay the same. |
+| `world-corrections` | Dispute a Source-backed claim, inspect the mark under a date, then undo it. The isolated development renderer enables the entity inspector for Korean alias entry, a refusal, and a join, split and separation. The release renderer checks that entity controls are hidden. The persistence suite separately checks the original dispute timestamp and audit event after relaunch and folder copy. |
 | `entity-figures` | Open a World entity's Figures at two widths, scroll twelve periods past the sticky metric column, open the latest cell's exact Source passage, and select the earlier as-of date. The reader shows the earlier figures at both widths and reads the Notes and Thesis at that date. |
 | `composer-keyboard` | macOS Apple Silicon. Shift+Enter inserts a tenth line without sending. The controls hold their bottom position as the editor grows, and Enter sends all ten lines as one saved message. |
 
@@ -462,8 +478,8 @@ menu and the in-app browser. The policy and its reasons: [Renderer Content-Secur
 ## Run native suites on Linux
 
 The same launchers, suites and `agent-driver.mjs` commands run on Linux against
-the Tauri app in WebKitGTK. Use them in a cloud session for any change that the
-real bridge, Rust commands or persistence can break. Install the host packages
+the Tauri app in WebKitGTK. Use them for optional Linux diagnostics of the
+real bridge, Rust commands or persistence. Install the host packages
 from the [Linux procedure](../../../docs/dev/checks.md#linux-cloud-development),
 including `xvfb`, then run from `apps/loupist/e2e/`:
 
@@ -500,10 +516,10 @@ Run from `apps/loupist/e2e/`:
 
 | Command | Purpose |
 | --- | --- |
-| `npm run test:live-journeys` | Release journeys on the preset `openai/gpt-6.1-sol` at medium (the first model in `chat-model-defaults.json`, read by `live-preset.mjs`), through the OpenAI connection (`openai`: a ChatGPT sign-in or an OpenAI key) already configured in the live Pi directory; onboarding uses that account and does not automate Sign in with ChatGPT, which stays owner-run. They cover notice-to-Loupist onboarding with that pre-provisioned account, a useful cited answer, map growth, a principle applied later, a briefing that must finish, and one allowed tool on a public URL MCP connection. Screenshots go to `artifacts/journeys/<run>/`. |
+| `npm run test:live-journeys` | Release journeys on the preset `openai/gpt-6.1-sol` at medium (the first model in `chat-model-defaults.json`, read by `live-preset.mjs`), through the OpenAI connection (`openai`: a ChatGPT sign-in or an OpenAI key) already configured in the live Pi directory; onboarding uses that account and does not automate Sign in with ChatGPT, which stays owner-run. They cover notice-to-Loupist onboarding with that pre-provisioned account, a useful cited answer, map growth, a principle applied later, a morning summary added from Schedule that must finish, and one allowed tool on a public URL MCP connection. Screenshots go to `artifacts/journeys/<run>/`. |
 | `LOUPIST_E2E_JOURNEYS=7 npm run test:live-journeys` | Connects a custom OpenAI-compatible provider from onboarding against a local stand-in server, sends two turns, checks that the second request retains the first, reloads the saved Chat, then removes the provider and checks that the Chat remains. It uses an empty Pi directory inside the run's state root. |
 | `LOUPIST_E2E_JOURNEYS=compaction npm run test:live-journeys` | Uses the same isolated local provider with reported token pressure and one-token retained history. Checks that the first answer settles without summarization, the next input compacts through real Pi, host input and summary provenance reach the model, progress has no failed deferred step, and the answer survives reload. No paid model call. |
-| `LOUPIST_E2E_JOURNEYS=private-document,research-handoff npm run test:live-journeys` | Opt-in live checks: a Memory-off Markdown document opens in Preview and Source; the Loupist opens a separate arithmetic chat, receives its completed handoff and opens the answer. |
+| `LOUPIST_E2E_JOURNEYS=private-document,research-handoff npm run test:live-journeys` | Opt-in live checks: a Memory-off Markdown document opens in Preview and Source; the Loupist opens two arithmetic sessions in one reply, checks their rendered links and result card borders, and opens both answers. |
 | `LOUPIST_E2E_JOURNEYS=bot-memory npm run test:live-journeys` | Uses the live Loupist to remember a preference, reload the UI, correct it and forget all retained wording. Visible activity and read-only inspection of the isolated workspace's committed Chat record establish that the model called the real tool and the reply persisted its changes. Long-history cold starts, process restarts, private turns and branches are covered by the Rust chat-memory turn tests. |
 | `LOUPIST_E2E_JOURNEYS=python-chart,python-cancel,python-denial,python-after-web npm run test:live-journeys` | Opt-in only. After `python3 apps/loupist/scripts/stage_python_runtime.py`, one serialized GUI run checks a matplotlib PNG in Files, a stopped `run_python` sleep whose `outputs/kept.txt` is still in Files after Stop, a `run_python` probe whose `outputs/denial.txt` records blocked import, network, and process start, and `web_fetch` of https://example.com followed by `run_python` writing `outputs/after-web.txt`. These ids stay out of the default journey set. |
 

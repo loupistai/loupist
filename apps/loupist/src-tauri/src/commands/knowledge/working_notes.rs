@@ -147,30 +147,37 @@ pub(in crate::commands) fn attach_journal_context(
     loupist_id: &str,
     envelope: &str,
 ) -> Result<String, CommandError> {
-    attach_journal_context_as_of(state, loupist_id, envelope, None).map(|(text, _)| text)
+    let value: serde_json::Value =
+        serde_json::from_str(envelope).map_err(|e| CommandError::internal(e.to_string()))?;
+    if value["memory_protocol"]["active"].as_bool() != Some(true) {
+        return Ok(envelope.into());
+    }
+    let (context, _) = journal_context_for_turn(state, loupist_id, None)?;
+    attach_journal_fields(envelope, &context)
 }
 
-/// Adds due Journal entries and the outcome record to the envelope. Under a
-/// cutoff, entries written later are left out (and returned as left out) and
-/// a later outcome reads as pending.
-pub(in crate::commands) fn attach_journal_context_as_of(
-    state: &AppState,
-    loupist_id: &str,
+pub(in crate::commands) fn attach_journal_fields(
     envelope: &str,
-    cutoff: Option<super::as_of::Cutoff>,
-) -> Result<(String, super::as_of::LeftOut), CommandError> {
-    let mut left = super::as_of::LeftOut::default();
+    context: &serde_json::Value,
+) -> Result<String, CommandError> {
     let mut value: serde_json::Value =
         serde_json::from_str(envelope).map_err(|e| CommandError::internal(e.to_string()))?;
-    let Some(protocol) = value
-        .get_mut("memory_protocol")
-        .and_then(serde_json::Value::as_object_mut)
-    else {
-        return Ok((envelope.into(), left));
-    };
-    if protocol.get("active").and_then(serde_json::Value::as_bool) != Some(true) {
-        return Ok((envelope.into(), left));
+    if let Some(protocol) = value["memory_protocol"].as_object_mut() {
+        if protocol.get("active").and_then(serde_json::Value::as_bool) == Some(true) {
+            if let Some(fields) = context.as_object() {
+                protocol.extend(fields.clone());
+            }
+        }
     }
+    Ok(value.to_string())
+}
+
+pub(in crate::commands) fn journal_context_for_turn(
+    state: &AppState,
+    loupist_id: &str,
+    cutoff: Option<super::as_of::Cutoff>,
+) -> Result<(serde_json::Value, super::as_of::LeftOut), CommandError> {
+    let mut left = super::as_of::LeftOut::default();
     let today = cutoff.map_or_else(
         || crate::local_time::today().to_string(),
         |cutoff| cutoff.day(),
@@ -179,7 +186,8 @@ pub(in crate::commands) fn attach_journal_context_as_of(
         state.store.clone(),
         knowledge_blobs_for_loupist(state, loupist_id)?,
         loupist_id,
-    );
+    )
+    .map_err(map_knowledge)?;
     let mut known = |record: crate::knowledge::JournalRecord| match cutoff {
         None => Some(record),
         Some(cutoff) => {
@@ -194,10 +202,7 @@ pub(in crate::commands) fn attach_journal_context_as_of(
     let context = store
         .read(|read| read.journal_context(loupist_id, &today, &mut known))
         .map_err(map_knowledge)?;
-    if let Some(context) = context.as_object() {
-        protocol.extend(context.clone());
-    }
-    Ok((value.to_string(), left))
+    Ok((context, left))
 }
 
 #[cfg(test)]

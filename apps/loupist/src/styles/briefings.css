@@ -219,7 +219,6 @@ button.schedule-subject-chip { cursor: pointer; }
 .schedule-option h3 { margin: 0; font-size: var(--gg-text-body); font-weight: var(--gg-weight-semibold); }
 .schedule-option p { margin: 0; color: var(--gg-color-text-secondary); line-height: var(--gg-leading-reading); }
 .schedule-option button { margin-top: auto; }
-.schedule-detail-title { display: flex; align-items: center; gap: var(--gg-space-2); }
 .schedule-task-heading strong { flex: 0 1 auto; }
 .schedule-task-status { margin-left: auto; }
 @media (max-width: 899px) {
@@ -234,15 +233,10 @@ button.schedule-subject-chip { cursor: pointer; }
 /* The footer follows the last row as the next row would: a hairline, then the row's inset. */
 .schedule-footer { margin: 0; padding: var(--gg-space-3) var(--gg-space-4) 0; border-top: 1px solid var(--gg-color-border-subtle); }
 .schedule-task-row .schedule-task-summary { padding-right: calc(var(--gg-space-3) + 20px); }
-/* The built-in briefing while it is off: Off and Turn on take the chevron's place at the row's end, centred together. */
-.schedule-task[data-status="off"] .schedule-task-row,
+/* Inline proposal controls take the chevron's place at the row's end. */
 .schedule-task[data-status="awaiting"] .schedule-task-row { align-items: center; }
-.schedule-task-off,
 .schedule-task-quick { display: flex; flex: none; align-items: center; gap: var(--gg-space-2); }
-.schedule-task[data-status="off"] .schedule-task-summary,
 .schedule-task[data-status="awaiting"] .schedule-task-summary { min-width: 0; padding-right: 0; }
-.schedule-task[data-status="off"] div.schedule-task-summary { cursor: default; }
-.schedule-task-turn-on { flex: none; }
 .schedule-task > .schedule-task-error { margin: 0; padding: 0 var(--gg-space-3) var(--gg-space-3) var(--gg-space-4); }
 .schedule-task-prompt-section .schedule-section-label { margin-top: var(--gg-space-2); }
 

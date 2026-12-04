@@ -1,9 +1,8 @@
 //! Tauri runs a synchronous command inside IPC dispatch, which in the app is
 //! the main thread: AppKit, accessibility and every click wait for it. These
 //! commands are the ones the renderer sends while World publishes a Source
-//! and a session runs. A World publication holds the Loupist's store lock for
-//! as long as it seals and indexes the World, so each must be dispatched off
-//! that thread and answer once the lock is free.
+//! and a session runs. Fill both the writer and the bounded WAL reader pool
+//! so slow database admission exercises every command's dispatch boundary.
 use std::sync::{mpsc, Arc, Barrier};
 use std::time::{Duration, Instant};
 
@@ -59,8 +58,8 @@ fn requests(chat_id: &str) -> Vec<(&'static str, Value)> {
             json!({"request": {"loupist_id": LOUPIST, "visit": 1}}),
         ),
         (
-            "bot_offer_dismiss",
-            json!({"request": {"loupistId": LOUPIST, "offerId": "missing"}}),
+            "attention_item_dismiss",
+            json!({"request": {"kind": "offer", "loupist_id": LOUPIST, "record_id": "missing"}}),
         ),
         (
             "bot_ask_answer",
@@ -80,9 +79,10 @@ fn app(state: AppState) -> (tauri::App<MockRuntime>, tauri::WebviewWindow<MockRu
             crate::commands::knowledge::principles::principle_list,
             crate::commands::knowledge::journal::journal_list,
             crate::commands::knowledge::method_learning::learning_review_list,
+            crate::commands::scheduled_tasks::scheduled_proposal_visit_start,
             crate::commands::scheduled_tasks::scheduled_proposal_set_declined,
             crate::commands::scheduled_tasks::scheduled_proposal_visit_end,
-            crate::commands::cards::bot_offer_dismiss,
+            crate::commands::attention::attention_item_dismiss,
             crate::commands::cards::bot_ask_answer,
             crate::commands::open_external_url,
         ])
@@ -132,14 +132,28 @@ fn renderer_commands_during_world_publication_leave_the_dispatching_thread_free(
     let holder = state.clone();
     let (_app, webview) = app(state);
 
+    // The renderer registers its visit before it can decline a proposal or
+    // finish that visit. Otherwise both commands can return without any I/O.
+    let visit = dispatch(
+        &webview,
+        "scheduled_proposal_visit_start",
+        json!({"request": {"loupist_id": LOUPIST, "visit": 1}}),
+    );
+    assert!(matches!(
+        visit.recv_timeout(Duration::from_secs(10)).unwrap().0,
+        InvokeResponse::Ok(_)
+    ));
     let mut blocked = Vec::new();
     for (command, body) in requests(&chat.id) {
-        // A World publication's transaction: the Loupist's store lock and an
-        // open write, held while the dispatching thread is asked to answer.
+        // Saturate this owner's pool as well as its writer. A sync reader
+        // would otherwise appear fast solely because WAL let it through.
         let started = Arc::new(Barrier::new(2));
         let held = started.clone();
         let store = holder.store.clone();
         let writer = std::thread::spawn(move || {
+            let _readers: Vec<_> = (0..4)
+                .map(|_| store.lock_loupist_read(LOUPIST).unwrap())
+                .collect();
             let connection = store.lock_loupist(LOUPIST).unwrap();
             connection.execute_batch("BEGIN IMMEDIATE").unwrap();
             held.wait();
@@ -158,10 +172,9 @@ fn renderer_commands_during_world_publication_leave_the_dispatching_thread_free(
         let (response, at) = reply
             .recv_timeout(Duration::from_secs(10))
             .unwrap_or_else(|_| panic!("{command} never answered"));
-        // It waited for the store, so it read what the write left behind.
         assert!(
             at >= released,
-            "{command} answered before the store lock was free"
+            "{command} answered before the occupied handles drained"
         );
         if let InvokeResponse::Err(error) = &response {
             let text = error.0.to_string();

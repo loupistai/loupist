@@ -158,7 +158,8 @@ it("updates all three task cards when a tool deletes the task at the same revisi
   await user.click(screen.getByRole("button", { name: "Send" }));
   const cards = () => screen.getAllByRole("article", { name: "Scheduled task: Harbor audit pulse" });
   await waitFor(() => {
-    expect(cards()).toHaveLength(2);
+    // The live read can already show the task confirmed in the host snapshot.
+    expect(cards()).toHaveLength(3);
     for (const card of cards()) {
       expect(within(card).getByText("Active")).toBeVisible();
       expect(within(card).getByText(/^Next run /)).toBeVisible();
@@ -236,6 +237,56 @@ const handoffResult = (content: string): ChatMessage => ({
   handoff: { handoffId: "handoff-1", chatId: "chat-handoff", title: "Hynix HBM supply", status: "done" },
 });
 
+it.each([0, 1])("opens the last sibling clicked when hydration %i finishes first", async (first) => {
+  const user = userEvent.setup();
+  const bridge = new MockLoupistBridge({ delay_ms: 0 });
+  const owner = "loupist-quality";
+  const children = [
+    { handoffId: "handoff-hbm", chatId: "hbm-chat", title: "HBM capacity" },
+    { handoffId: "handoff-dram", chatId: "dram-chat", title: "DRAM pricing" },
+  ];
+  const reply: ChatMessage = {
+    id: "sibling-reply", role: "assistant", status: "complete", content: "I opened two sessions.",
+    created_at: "2026-11-06T17:23:10.000Z", research_sessions: children,
+  };
+  const select = bridge.loupistSelect.bind(bridge);
+  let hydrated = false;
+  const pending: Array<() => void> = [];
+  vi.spyOn(bridge, "loupistSelect").mockImplementation(async id => {
+    const workspace = await select(id);
+    if (id !== owner) return workspace;
+    const threads = workspace.threads.map(thread => thread.home ? { ...thread, messages: [reply] } : thread);
+    if (hydrated) {
+      if (pending.length < 2) await new Promise<void>(resolve => pending.push(resolve));
+      for (const child of children) {
+        threads.push({
+          id: child.chatId, loupist_id: id, title: child.title, updated_at: reply.created_at,
+          use_memory: false, update_memory: false, messages: [],
+          research_handoff: { handoffId: child.handoffId, status: "created", createdAtMs: 1 },
+        });
+      }
+    }
+    return { ...workspace, threads, research_revision: hydrated ? 2 : 1 };
+  });
+  render(<App bridge={bridge} />);
+  expect(await screen.findByRole("heading", { name: "Bot" })).toBeVisible();
+  const inReply = () => within(screen.getByText(reply.content).closest("article")!);
+  expect(inReply().getByRole("button", { name: "HBM capacity" })).toBeVisible();
+  const dram = inReply().getByRole("button", { name: "DRAM pricing" });
+  hydrated = true;
+  await user.click(inReply().getByRole("button", { name: "HBM capacity" }));
+  await waitFor(() => expect(pending).toHaveLength(1));
+  await user.click(dram);
+  await waitFor(() => expect(pending).toHaveLength(2));
+  await act(async () => pending[first]());
+  expect(screen.queryByRole("heading", { name: "HBM capacity", level: 1 })).toBeNull();
+  await act(async () => pending[1 - first]());
+  expect(await screen.findByRole("heading", { name: "DRAM pricing", level: 1 })).toBeVisible();
+  await user.click(screen.getByRole("button", { name: "Bot" }));
+  await user.click(inReply().getByRole("button", { name: /HBM capacity/ }));
+  expect(await screen.findByRole("heading", { name: "HBM capacity", level: 1 })).toBeVisible();
+});
+
 it("posts nothing in Bot while a hand-off runs and its result once its session finishes, without reloading", async () => {
   const user = userEvent.setup();
   const bridge = new MockLoupistBridge({ delay_ms: 0 });
@@ -293,7 +344,9 @@ it("posts nothing in Bot while a hand-off runs and its result once its session f
   await user.click(screen.getByRole("button", { name: "Bot" }));
   const finished = await screen.findByRole("article", { name: "Research: Hynix HBM supply" });
   expect(acknowledgement().getByRole("button", { name: "Hynix HBM supply" })).toBeVisible();
-  expect(within(finished).getByText("Session ended: Hynix HBM supply")).toBeVisible();
+  expect(within(finished).getByText("Research complete")).toBeVisible();
+  expect(within(finished).getByRole("heading", { name: "Hynix HBM supply" })).toBeVisible();
+  expect(within(finished).getByText("Session ended")).toBeVisible();
   expect(within(finished).getByText(answer.content)).toBeVisible();
   expect(within(finished).getByRole("button", { name: "Open" })).toBeVisible();
   expect(screen.getAllByRole("article", { name: "Research: Hynix HBM supply" })).toHaveLength(1);

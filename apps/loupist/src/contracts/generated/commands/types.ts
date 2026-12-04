@@ -6,11 +6,12 @@ import type { LoupistAvailability } from "../app";
 import type { CalcOperation } from "../calculations";
 import type { ChatArtifact, ChatArtifactRef, ChatArtifactRevision } from "../chat/artifacts";
 import type { ChartDataset } from "../chat/chart";
-import type { LinkPath } from "../chat/handoff";
+import type { HandoffStatus, LinkPath } from "../chat/handoff";
 import type { ChatProgress, ChatProgressPatch, ChatSaveActivity } from "../chat/progress";
+import type { ChatTimelineItem } from "../chat/timeline";
 import type { DatasetRef } from "../datasets";
 import type { AsOfReport, NumberCheck } from "../domain/answer_checks";
-import type { ChatDeepResearch, ChatEvidenceDelivery, ChatEvidenceKind, ChatEvidenceMatch, ChatFailureKind, ChatFeedback, ChatFeedbackRating, ChatMessageStatus, ChatPerformance, ChatRetryIntent, ChatToolRefusal, DiscardedMemoryItem, HandoffAction, HistoricalSelection, HomeAlert, HomeAsk, HomeDelivery, HomeHandoff, HomeLink, HomeOffer, HomeVocabulary, MemorySaveSkipReason, MemoryUpdateResult, ScheduledTurn, UnsavedThesis } from "../domain/chat";
+import type { ChatDeepResearch, ChatEvidenceDelivery, ChatEvidenceKind, ChatEvidenceMatch, ChatFailureKind, ChatFeedback, ChatFeedbackRating, ChatMessageStatus, ChatPerformance, ChatRetryIntent, ChatSteer, ChatToolRefusal, DiscardedMemoryItem, DiscardedMemoryKind, HandoffAction, HistoricalSelection, HomeAlert, HomeAsk, HomeDelivery, HomeHandoff, HomeLink, HomeOffer, HomeVocabulary, MemorySaveSkipReason, MemoryUpdateResult, ResearchSessionRef, ScheduledTurn, UnsavedThesis } from "../domain/chat";
 import type { LoupistTemplate, LoupistTone } from "../domain/loupist";
 import type { LensReceipt } from "../domain/memory";
 import type { RecordKind, TimePoint } from "../knowledge/model";
@@ -86,9 +87,16 @@ export type ChatControlReceiptDto = {
   prompt: string,
   created_at: string,
   mode: ChatControlModeDto,
+  steering: ChatSteer,
 };
 
-export type ChatControlRequestDto = { loupist_id: string, thread_id: string, prompt: string };
+export type ChatControlRequestDto = {
+  loupist_id: string,
+  thread_id: string,
+  expected_run_id: string,
+  client_id: string,
+  prompt: string,
+};
 
 export type ChatCreateRequest = { loupist_id: string, title?: string | null };
 
@@ -155,6 +163,10 @@ export type ChatMemorySetAsideRequest = {
 };
 
 export type ChatMessageDto = {
+  itemOutcomes?: Array<SaveItemOutcome>,
+  pendingSave?: PendingSaveStatus,
+  pendingSaveReason?: PendingSaveReason,
+  saveGeneration?: number,
   retry_context?: ChatRetryContext,
   historical_selections?: Array<HistoricalSelection>,
   learning_question?: LearningQuestion,
@@ -169,8 +181,9 @@ export type ChatMessageDto = {
   feedback: ChatFeedback | null,
   failure_kind?: ChatFailureKind,
   host_composed: boolean,
-  /** Accepted live guidance, shown as a "Guided" row. */
+  /** Live guidance, including historical rows from before delivery tracking. */
   steer?: boolean,
+  steering?: ChatSteer,
   retry_after_seconds?: number,
   delivery?: HomeDelivery,
   /** The model Rust replaced with Auto for this answer (W17.5). */
@@ -184,6 +197,7 @@ export type ChatMessageDto = {
   ask?: HomeAsk,
   handoff: HomeHandoff | null,
   research_session_id?: string,
+  research_sessions?: Array<ResearchSessionRef>,
   handoff_note?: HandoffNoteDto,
   handoff_action?: HandoffAction,
   /** The request a scheduled run sent, which the user did not write. */
@@ -235,11 +249,14 @@ export type ChatRetryContext = {
 /** What a running reply is doing between progress steps. */
 export type ChatRunPhase = "thinking" | "writing" | "tool";
 
+export type ChatSaveRequest = { loupist_id: string, thread_id: string, message_id: string };
+
 /**
  * A stored reply whose Memory save waits on its own while its conversation
  * accepts new messages (docs/runtime/chat-turns.md#saves-that-wait-on-their-own).
  */
 export type ChatSaveState = {
+  generation?: number,
   run_id: string,
   thread_id: string,
   message_id: string,
@@ -287,6 +304,7 @@ export type ChatStreamEvent =
      */
     settles?: string,
   }
+  | { "type": "instruction", run_id: string, receipt: ChatControlReceiptDto }
   | { "type": "generation_finished", run_id: string, performance: ChatPerformance }
   | { "type": "title", run_id: string, title: string }
   | { "type": "progress", run_id: string, sequence: number, progress: ChatProgress }
@@ -299,6 +317,8 @@ export type ChatStreamEvent =
     waiting_for_other_chat: boolean,
     blocking_chat_id?: string,
     final_text?: string,
+    /** Updated UTF-8 answer offsets keyed by delivered instruction message ID. */
+    steering_offsets?: { [key in string]: number },
     number_checks?: Array<NumberCheck>,
     save_activity?: ChatSaveActivity,
   }
@@ -313,6 +333,7 @@ export type ChatStreamEvent =
     memory_save_skip?: MemorySaveSkipReason,
     discarded_memory_items?: Array<DiscardedMemoryItem>,
     research_session_id?: string,
+    research_sessions?: Array<ResearchSessionRef>,
     lens_receipts: Array<LensReceipt>,
     tool_refusals: Array<ChatToolRefusal>,
     offline_reads?: boolean,
@@ -321,6 +342,7 @@ export type ChatStreamEvent =
     run_id: string,
     message_id: string,
     final_text: string,
+    steering_offsets?: { [key in string]: number },
     created_at: string,
     execution_model: ExecutionModelLock,
     agent_harness: AgentHarnessSnapshot,
@@ -339,6 +361,7 @@ export type ChatStreamEvent =
     message: string,
     message_id: string,
     final_text: string,
+    steering_offsets?: { [key in string]: number },
     /** `final_text` is the host's failure placeholder, not model text. */
     placeholder?: boolean,
     created_at: string,
@@ -364,11 +387,14 @@ export type ChatThreadDto = {
   /** The root version that can restore a legacy empty pre-admission edit fork. */
   recovery_version_id?: string,
   messages: Array<ChatMessageDto>,
+  /** Display order when a delivered instruction splits an assistant reply. */
+  timeline?: Array<ChatTimelineItem>,
   /**
    * The Bot hand-off this research session is running, while this app runs it.
    * Bot posts nothing until it ends, so the session is where it is followed.
    */
   handoff_run?: HandoffRunDto,
+  research_handoff?: ResearchHandoffState,
 };
 
 /** One other version of a chat's tail, as the renderer lists it. */
@@ -484,7 +510,11 @@ export type LoupistSummary = {
   availability: LoupistAvailability,
 };
 
-export type LoupistWorkspace = { loupist: LoupistSummary, threads: Array<ChatThreadDto> };
+export type LoupistWorkspace = {
+  loupist: LoupistSummary,
+  threads: Array<ChatThreadDto>,
+  research_revision?: number,
+};
 
 export type MemoryEvidenceDate = { kind: MemoryEvidenceDateKind, time: TimePoint };
 
@@ -509,7 +539,36 @@ export type MemoryRefDto = {
   knowledge?: KnowledgeRefDto,
 };
 
+export type PendingSaveReason = "reset" | "expired" | "unavailable" | "discarded";
+
+export type PendingSaveStatus = "pending" | "not_kept";
+
+export type ResearchHandoffState = {
+  handoffId: string,
+  status: HandoffStatus,
+  connectionId?: string,
+  createdAtMs: number,
+};
+
 export type RunStarted = { run_id: string };
+
+export type SaveItemOutcome = {
+  itemRef: string,
+  ordinal: number,
+  kind: DiscardedMemoryKind,
+  title: string,
+  outcome: SaveItemStatus,
+  target?: string,
+  revision?: string,
+};
+
+export type SaveItemStatus =
+  | "applied"
+  | "already_known"
+  | "moved"
+  | "dependent"
+  | "refused"
+  | "overwritten_since";
 
 export type SourceTextSelection = { startUtf16: number, endUtf16: number, text: string };
 

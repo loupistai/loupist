@@ -18,7 +18,7 @@ export function BotHandoffOpening({ message, loupist, workspacePath }: {
   const publicText = publicBotHandoffOpeningText(message);
   return <article className="message assistant handoff-opening" data-message-id={message.id} data-turn-message="">
     <div className="message-meta"><LoupistAvatar loupist={loupist} size={32} /><span>{t("handoff.fromBot")}</span></div>
-    <div className="message-content"><SafeMessageResponse text={publicText} workspacePath={workspacePath} isAnimating={false} /></div>
+    <div className="message-content"><SafeMessageResponse text={publicText} workspacePath={workspacePath} isAnimating={false} expandTables /></div>
     {message.handoff_note && <HandoffNote note={message.handoff_note} fromLink={false} />}
     <CopyTextButton label={t("handoff.brief")} text={publicText} />
   </article>;

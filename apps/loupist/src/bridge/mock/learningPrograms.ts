@@ -18,6 +18,7 @@ export async function learningProgramUpdate(scheduled: MockScheduledTasks, reque
   if (current.kind !== "learning" || !current.program) throw commandError("invalid_request", "Only a learning program is edited here");
   if (current.revision !== request.revision) throw commandError("stale_revision", "This program changed.");
   const { patch } = request;
+  if (patch.delivery?.to === "briefing") throw refuse("delivery", "Choose Bot or no delivery");
   if (Object.values(patch).every(value => value === undefined || value === null)) throw commandError("invalid_request", "Change at least one field");
   if (patch.title != null && (!patch.title.trim() || bytes(patch.title) > LEARNING_PROGRAM_LIMITS.titleBytes)) throw refuse("title", "title must be 1 to 200 bytes");
   if (patch.prompt != null && (!patch.prompt.trim() || bytes(patch.prompt) > LEARNING_PROGRAM_LIMITS.briefBytes)) throw refuse("prompt", "learning briefs may be at most 8 KiB");
@@ -50,7 +51,7 @@ export async function learningProgramUpdate(scheduled: MockScheduledTasks, reque
 /** Mirrors `learning_program_undo_all`: every run newest first, in one transaction, or only the counts. */
 export async function learningProgramUndoAll(state: MockBridgeState, scheduled: MockScheduledTasks, request: LearningProgramUndoAllRequest): Promise<ProgramUndo> {
   const runs = (await scheduled.taskRuns({ loupist_id: request.loupistId, task_id: request.taskId }))
-    .filter(run => run.message_id && !recordedMessageUndo(state, run.message_id));
+    .filter(run => run.message_id && !recordedMessageUndo(state, run.loupist_id, run.message_id));
   const counts = mockUndoMessages(state, request.loupistId, runs.map(run => run.message_id!), !request.preview);
   return { runs: runs.length, ...counts };
 }
@@ -58,11 +59,11 @@ export async function learningProgramUndoAll(state: MockBridgeState, scheduled: 
 /** Adds `learned` to each section whose newest op a learning run filed, as the host computes it on read. */
 export async function withLearnedMarks(state: MockBridgeState, scheduled: MockScheduledTasks, loupistId: string, page: PageView): Promise<PageView> {
   if (page.body.kind === "principle") return page;
-  const learning = (await scheduled.list({ loupist_id: loupistId })).filter(task => task.kind === "learning");
+  const learning = scheduled.list({ loupist_id: loupistId }).filter(task => task.kind === "learning");
   const runs = new Map<string, LearnedMark>();
   for (const task of learning) {
     for (const run of await scheduled.taskRuns({ loupist_id: loupistId, task_id: task.id })) {
-      if (run.message_id && !recordedMessageUndo(state, run.message_id)) runs.set(run.message_id, { atMs: run.finished_at_ms ?? run.started_at_ms, taskId: task.id, runId: run.run_id, programTitle: task.title });
+      if (run.message_id && !recordedMessageUndo(state, run.loupist_id, run.message_id)) runs.set(run.message_id, { atMs: run.finished_at_ms ?? run.started_at_ms, taskId: task.id, runId: run.run_id, programTitle: task.title });
     }
   }
   const newest = mockNewestSectionOps(state, loupistId, page.recordId);

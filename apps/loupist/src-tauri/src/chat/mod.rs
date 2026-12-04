@@ -4,6 +4,7 @@
 pub(crate) mod activity;
 pub(crate) mod approvals;
 pub(crate) mod artifacts;
+pub(crate) mod bot_inbox;
 pub(crate) mod bot_memory;
 pub(crate) mod cards;
 pub(crate) mod chart;
@@ -18,4 +19,6 @@ pub(crate) mod progress;
 pub(crate) mod questions;
 pub(crate) mod replay;
 pub(crate) mod surface;
+pub(crate) mod timeline;
 pub(crate) mod turn;
+pub(crate) mod waiting;

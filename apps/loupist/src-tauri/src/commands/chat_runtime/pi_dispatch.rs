@@ -1,6 +1,7 @@
 //! Pi RPC handling for one Chat turn. The chat loop keeps select, cancellation,
 //! and the provider watchdog; this module applies one provider payload.
 use super::answer::AnswerStream;
+use super::controls::{ControlBinding, PiControls};
 use super::progress::emit_chat_phase;
 use super::*;
 
@@ -18,9 +19,9 @@ pub(super) struct PiRpcTurn<'a> {
     pub aborted: &'a mut bool,
     pub terminal_completion_claimed: &'a mut bool,
     pub failure: &'a mut Option<String>,
-    pub pending_controls: &'a mut HashMap<u64, (u64, ChatControlRequest)>,
-    pub settled_controls: &'a mut BTreeMap<u64, (ChatControlRequest, bool)>,
-    pub next_control_to_persist: &'a mut u64,
+    pub controls: &'a mut PiControls,
+    pub control_binding: &'a ControlBinding<'a>,
+    pub instructions: &'a mut Vec<AcceptedChatControl>,
     pub first_text_ms: &'a mut Option<u64>,
     pub answer_text_ms: &'a mut Option<u64>,
     pub generation_ms: &'a mut Option<u64>,
@@ -34,11 +35,7 @@ pub(super) struct PiRpcTurn<'a> {
     pub activity_recorder: &'a mut crate::chat::activity::ActivityRecorder,
     pub capture: &'a ToolCapture,
     pub pi: &'a mut PiProcess,
-    pub pi_events: &'a mut tokio::sync::broadcast::Receiver<PiEvent>,
-    pub chat_controls: &'a mut ChatControlReceiver,
     pub app_state: &'a AppState,
-    pub profile_id: &'a str,
-    pub thread_id: &'a str,
     pub prompt_request_id: u64,
     pub chat_started_at: Instant,
     pub setup_ms: u64,
@@ -55,9 +52,9 @@ pub(super) async fn apply_pi_rpc(turn: PiRpcTurn<'_>, payload: &Value) -> PiRpcS
         aborted,
         terminal_completion_claimed,
         failure,
-        pending_controls,
-        settled_controls,
-        next_control_to_persist,
+        controls,
+        control_binding,
+        instructions,
         first_text_ms,
         answer_text_ms,
         generation_ms,
@@ -71,17 +68,24 @@ pub(super) async fn apply_pi_rpc(turn: PiRpcTurn<'_>, payload: &Value) -> PiRpcS
         activity_recorder,
         capture,
         pi,
-        pi_events,
-        chat_controls,
         app_state,
-        profile_id,
-        thread_id,
         prompt_request_id,
         chat_started_at,
         setup_ms,
         resumed,
     } = turn;
     let mut arm_commentary = false;
+    if let Some(control) = controls.observe_boundary(payload) {
+        let offset = super::answer::instruction_boundary(content);
+        match control_binding.deliver(control, offset) {
+            Ok(receipt) => instructions.push(receipt),
+            Err(error) => {
+                *failure = Some(error.message);
+                let _ = pi.abort().await;
+                return PiRpcStep::Break;
+            }
+        }
+    }
     match payload.get("type").and_then(Value::as_str) {
         Some("message_start") => {
             let mut answer = AnswerStream {
@@ -418,57 +422,34 @@ pub(super) async fn apply_pi_rpc(turn: PiRpcTurn<'_>, payload: &Value) -> PiRpcS
                     match app_state.claim_run_completion(task_run_id, RunKind::Chat) {
                         Ok(true) => {
                             *terminal_completion_claimed = true;
-                            // The terminal run cutoff prevents a steer from
-                            // being accepted after this point. Every steer
-                            // already sent to Pi must still receive its RPC
-                            // acknowledgement before this answer can become
-                            // canonical; Pi may emit that acknowledgement
-                            // after `agent_settled`.
-                            reject_queued_chat_controls(chat_controls);
-                            match settle_chat_controls_before_completion(
-                                pi_events,
-                                pending_controls,
-                                settled_controls,
-                                next_control_to_persist,
-                                app_state.store.as_ref(),
-                                profile_id,
-                                thread_id,
-                            )
-                            .await
-                            {
-                                Ok(()) => {
-                                    if content.is_empty() {
-                                        *content = authoritative.to_owned();
-                                    }
-                                    *completed = true;
-                                    let elapsed = elapsed_millis(chat_started_at);
-                                    let generation_elapsed = elapsed.saturating_sub(setup_ms);
-                                    *generation_ms = Some(generation_elapsed);
-                                    let _ = on_event.send(ChatStreamEvent::GenerationFinished {
-                                        run_id: task_run_id.to_owned(),
-                                        performance: ChatPerformanceDto {
-                                            setup_ms,
-                                            first_text_ms: *first_text_ms,
-                                            answer_text_ms: *answer_text_ms,
-                                            generation_ms: generation_elapsed,
-                                            total_ms: elapsed,
-                                            session_cache: if resumed {
-                                                ChatSessionCacheStatusDto::Warm
-                                            } else {
-                                                ChatSessionCacheStatusDto::Cold
-                                            },
-                                            input_tokens: token_usage.input,
-                                            output_tokens: token_usage.output,
-                                            cache_read_tokens: token_usage.cache_read,
-                                            cache_write_tokens: token_usage.cache_write,
-                                            model_requests: token_usage.model_requests(),
-                                            cost_estimate: token_usage.cost_estimate(),
-                                        },
-                                    });
-                                }
-                                Err(error) => *failure = Some(error.message),
+                            if content.is_empty() {
+                                *content = authoritative.to_owned();
                             }
-                            reject_queued_chat_controls(chat_controls);
+                            *completed = true;
+                            let elapsed = elapsed_millis(chat_started_at);
+                            let generation_elapsed = elapsed.saturating_sub(setup_ms);
+                            *generation_ms = Some(generation_elapsed);
+                            let _ = on_event.send(ChatStreamEvent::GenerationFinished {
+                                run_id: task_run_id.to_owned(),
+                                performance: ChatPerformanceDto {
+                                    setup_ms,
+                                    first_text_ms: *first_text_ms,
+                                    answer_text_ms: *answer_text_ms,
+                                    generation_ms: generation_elapsed,
+                                    total_ms: elapsed,
+                                    session_cache: if resumed {
+                                        ChatSessionCacheStatusDto::Warm
+                                    } else {
+                                        ChatSessionCacheStatusDto::Cold
+                                    },
+                                    input_tokens: token_usage.input,
+                                    output_tokens: token_usage.output,
+                                    cache_read_tokens: token_usage.cache_read,
+                                    cache_write_tokens: token_usage.cache_write,
+                                    model_requests: token_usage.model_requests(),
+                                    cost_estimate: token_usage.cost_estimate(),
+                                },
+                            });
                         }
                         Ok(false) => *aborted = true,
                         Err(error) => *failure = Some(error.message),
@@ -480,23 +461,11 @@ pub(super) async fn apply_pi_rpc(turn: PiRpcTurn<'_>, payload: &Value) -> PiRpcS
         }
         Some("response") => {
             if let Some(request_id) = payload.get("id").and_then(Value::as_u64) {
-                if record_chat_control_response(
-                    pending_controls,
-                    settled_controls,
-                    request_id,
-                    payload.get("success").and_then(Value::as_bool) == Some(true),
-                ) {
-                    if let Err(error) = persist_contiguous_chat_controls(
-                        app_state.store.as_ref(),
-                        profile_id,
-                        thread_id,
-                        settled_controls,
-                        next_control_to_persist,
-                    ) {
-                        *failure = Some(error.message);
-                        let _ = pi.abort().await;
-                        return PiRpcStep::Break;
-                    }
+                if let Some(control) = controls.response(payload) {
+                    control_binding.reject(
+                        control,
+                        "Pi did not queue the instruction for model context",
+                    );
                 } else if request_id == prompt_request_id
                     && payload.get("success").and_then(Value::as_bool) == Some(false)
                 {

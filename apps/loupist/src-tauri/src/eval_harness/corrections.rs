@@ -2,12 +2,11 @@
 //! staged, through the bridge commands that make them in the app. A suite names
 //! a claim by its Source and scripted fact and an entity by name; staging
 //! resolves both to the ids the commands take, and fails the unit by name when
-//! one does not resolve or the command is not on this build.
+//! a reference does not resolve or the admitted command refuses the change.
 use super::{world::script, Result, Scenario};
 use crate::app::AppState;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
-use std::fmt;
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(untagged)]
@@ -91,29 +90,19 @@ impl Command {
     }
 }
 
-/// A correction command this build does not have yet.
-#[derive(Debug, PartialEq, Eq)]
-pub(super) struct NotAvailable {
-    pub command: &'static str,
-}
-
-impl fmt::Display for NotAvailable {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "{} is not available on this build", self.command)
+/// Use the same admitted commands as a local inspector, including their clock
+/// and folder transaction. The trace retains the renderer's request shape.
+fn send(state: &AppState, command: &Command) -> Result<()> {
+    use crate::commands::knowledge::{
+        world_corrections::correct_claim, world_entity_corrections::correct_entity,
+    };
+    let at_ms = crate::commands::now_ms();
+    let request = serde_json::to_value(command)?;
+    match command {
+        Command::Claim(_) => correct_claim(state, serde_json::from_value(request)?, at_ms),
+        Command::Entity(_) => correct_entity(state, serde_json::from_value(request)?, at_ms),
     }
-}
-
-impl std::error::Error for NotAvailable {}
-
-/// Send one correction through the bridge command that makes it in the app.
-/// Until stored corrections land, neither command exists and every call is
-/// refused with the command's name.
-fn send(_state: &AppState, command: &Command) -> std::result::Result<(), NotAvailable> {
-    // When C1 lands: call `knowledge_world_claim_correct` and
-    // `knowledge_world_entity_correct` here with `command`'s arguments.
-    Err(NotAvailable {
-        command: command.name(),
-    })
+    .map_err(|error| format!("{}: {}", command.name(), error.message).into())
 }
 
 /// Every correction names a fact its Source's seed publication scripts, or an
@@ -363,25 +352,7 @@ mod tests {
         staged
     }
 
-    /// The dry run of the correction units: each real unit loads through the
-    /// runner's contract, stages its World and resolves its correction, and is
-    /// then stopped, by name, before any model call, at the command this build lacks.
     #[tokio::test]
-    async fn corrections_dry_run_stages_every_unit_up_to_the_command() {
-        for (id, command, error) in stage_units().await {
-            assert_eq!(
-                error,
-                Some(format!(
-                    "{id}: seed.corrections: {command} is not available on this build"
-                ))
-            );
-        }
-    }
-
-    /// The operator's precondition for the correction units: every unit stages
-    /// with its correction applied. Fails until both commands are wired into [`send`].
-    #[tokio::test]
-    #[ignore = "a precondition of the paid correction units; passes once the commands exist"]
     async fn preflight_corrections_reach_the_host() {
         let failed: Vec<_> = stage_units()
             .await
@@ -392,25 +363,5 @@ mod tests {
             failed.is_empty(),
             "the correction units cannot run on this build: {failed:#?}"
         );
-    }
-
-    #[tokio::test]
-    async fn a_resolved_correction_is_refused_by_name_until_the_command_exists() {
-        let command = Command::Claim(ClaimCorrect {
-            loupist_id: "loupist-1".into(),
-            claim_id: "claim-1".into(),
-            action: ClaimAction::KeepCurrent,
-        });
-        assert_eq!(
-            serde_json::to_value(&command).unwrap(),
-            json!({"loupistId": "loupist-1", "claimId": "claim-1", "action": "keep_current"})
-        );
-        let temp = tempfile::tempdir().unwrap();
-        let state = AppState::for_eval(temp.path().join("app"));
-        assert_eq!(
-            send(&state, &command).unwrap_err().to_string(),
-            "knowledge_world_claim_correct is not available on this build"
-        );
-        state.shutdown().await.unwrap();
     }
 }

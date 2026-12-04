@@ -7,14 +7,18 @@ on:
       - main
   workflow_dispatch:
     inputs:
+      linux_rust:
+        description: Also run the full Rust suite on Linux
+        type: boolean
+        default: false
       linux_native:
-        description: Also run Linux WebKitGTK interaction and persistence for cloud-development validation
+        description: Also run WebKitGTK interaction and persistence on Linux
         type: boolean
         default: false
   workflow_call:
     inputs:
       full:
-        description: Run every check for the caller's exact commit
+        description: Run all shared and macOS product checks for the caller's exact commit
         type: boolean
         default: true
 
@@ -44,8 +48,8 @@ jobs:
       rust: ${{ steps.scope.outputs.rust }}
       native: ${{ steps.scope.outputs.native }}
       packaging: ${{ steps.scope.outputs.packaging }}
-      macos: ${{ steps.platform.outputs.macos }}
-      linux_native: ${{ steps.platform.outputs.linux_native }}
+      linux_rust: ${{ toJSON(github.event_name == 'workflow_dispatch' && inputs.linux_rust == true) }}
+      linux_native: ${{ toJSON(github.event_name == 'workflow_dispatch' && inputs.linux_native == true) }}
     steps:
       - name: Check out repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
@@ -55,28 +59,25 @@ jobs:
 
       - name: Find the last green main push
         id: base
-        if: github.event_name == 'push'
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && !inputs.full
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           sha=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs?branch=main&event=push&status=success&per_page=1" \
-            --jq '.workflow_runs[0].head_sha // ""')
-          echo "sha=$sha" >> "$GITHUB_OUTPUT"
+            --jq '.workflow_runs[0].head_sha // ""') || sha=""
+          # A rerun can see its own SHA or a later green run. Fall back to full CI.
+          if [[ -n "$sha" && "$sha" != "$GITHUB_SHA" ]] && git merge-base --is-ancestor "$sha" "$GITHUB_SHA"; then
+            echo "sha=$sha" >> "$GITHUB_OUTPUT"
+          fi
 
       - name: Classify affected surfaces
         id: scope
         env:
-          CI_FORCE_FULL: ${{ (inputs.full || github.event_name == 'workflow_dispatch') && '1' || '0' }}
+          CI_FORCE_FULL: ${{ (inputs.full == true || github.event_name == 'workflow_dispatch') && '1' || '0' }}
           CI_BASE_SHA: ${{ github.event.pull_request.base.sha || steps.base.outputs.sha }}
           CI_HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
           CI_DIFF_MODE: ${{ github.event_name == 'pull_request' && 'merge-base' || 'direct' }}
         run: python3 apps/loupist/scripts/ci_change_scope.py
-
-      - name: Select native platforms
-        id: platform
-        run: |
-          echo "macos=${{ github.event_name != 'pull_request' }}" >> "$GITHUB_OUTPUT"
-          echo "linux_native=${{ github.event_name == 'workflow_dispatch' && inputs.linux_native }}" >> "$GITHUB_OUTPUT"
 
       - name: Install pinned Node for dependency-free security checks
         uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
@@ -167,7 +168,7 @@ jobs:
 
   verify-rust:
     needs: changes
-    if: needs.changes.outputs.rust == 'true'
+    if: needs.changes.outputs.linux_rust == 'true'
     # The tests leg's lib suite exceeds the runner's 1800s default on a slow host.
     # 90 minutes leaves the previous setup margin after a 3600s command.
     timeout-minutes: ${{ case(matrix.leg == 'tests', 90, 60) }}
@@ -234,28 +235,11 @@ jobs:
           rust-components: clippy,rustfmt
           rust-cache-key: ${{ matrix.cache }}
 
-      # The pinned embedding model is a 265 MB download. setup.sh's --ensure
-      # checks a restored copy against the pins and downloads only on a miss.
-      - name: Restore the staged embedding model
-        if: matrix.runtime == 'true'
-        id: embed-cache
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: apps/loupist/src-tauri/resources/embed_assets
-          key: embed-assets-v1-${{ runner.os }}-${{ hashFiles('src/knowledge/embed_assets/pin.json', 'src/knowledge/embed_assets/NOTICE', 'apps/loupist/scripts/stage-embed-assets.py', 'apps/loupist/scripts/check_embed_assets.py') }}
-
       # setup.sh stages the Python runtime and the embedding model as the
       # runner user. apt above is the root step.
       - name: Install locked runtime test dependencies
         if: matrix.runtime == 'true'
         run: sh apps/loupist/scripts/setup.sh
-
-      - name: Save the staged embedding model
-        if: matrix.leg == 'tests' && github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.embed-cache.outputs.cache-hit != 'true'
-        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: apps/loupist/src-tauri/resources/embed_assets
-          key: ${{ steps.embed-cache.outputs.cache-primary-key }}
 
       - name: Build all Rust test targets
         if: matrix.leg == 'tests'
@@ -281,7 +265,7 @@ jobs:
 
   native-e2e-linux:
     needs: changes
-    if: needs.changes.outputs.native == 'true' && needs.changes.outputs.linux_native == 'true'
+    if: needs.changes.outputs.linux_native == 'true'
     timeout-minutes: 60
     name: Native Linux interaction (WebKitGTK)
     runs-on: ubuntu-24.04
@@ -335,18 +319,8 @@ jobs:
         working-directory: apps/loupist/e2e
         run: npm ci
 
-      # Selected only when this native job runs. verify-rust keeps the Linux
-      # runtime proof if native is later made opt-in. Staging is not the apt step.
       - name: Stage the pinned offline Python runtime
         run: python3 apps/loupist/scripts/stage_python_runtime.py --ensure
-
-      # verify-rust on main saves this key; --ensure checks the restored copy
-      # against the pins and downloads only on a miss.
-      - name: Restore the staged embedding model
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: apps/loupist/src-tauri/resources/embed_assets
-          key: embed-assets-v1-${{ runner.os }}-${{ hashFiles('src/knowledge/embed_assets/pin.json', 'src/knowledge/embed_assets/NOTICE', 'apps/loupist/scripts/stage-embed-assets.py', 'apps/loupist/scripts/check_embed_assets.py') }}
 
       - name: Stage the pinned local embedding model
         run: python3 apps/loupist/scripts/stage-embed-assets.py --ensure
@@ -375,9 +349,9 @@ jobs:
 
   verify-rust-macos:
     needs: changes
-    if: needs.changes.outputs.rust == 'true' && needs.changes.outputs.macos == 'true'
-    # Each test shard compiles locally and has separate build and execution deadlines.
-    timeout-minutes: ${{ case(matrix.partition != '', 90, 60) }}
+    if: needs.changes.outputs.rust == 'true'
+    # Allow a cold 80-minute build, then the existing 60-minute test deadline and setup.
+    timeout-minutes: ${{ case(matrix.partition != '', 150, 60) }}
     name: Rust ${{ matrix.leg }} (macOS)
     strategy:
       fail-fast: false
@@ -445,7 +419,11 @@ jobs:
 
       - name: Build all Rust test targets
         if: matrix.partition != ''
-        run: sh apps/loupist/scripts/check.sh rust --only embed-assets-verify,tests-build --timeout 3600
+        env:
+          LOUPIST_TRACE_RUST_BUILD: "1"
+          # Cargo writes this timing stream before completion, including on a timeout.
+          CARGO_LOG: cargo::core::compiler::job_queue=debug
+        run: sh apps/loupist/scripts/check.sh rust --only embed-assets-verify,tests-build --timeout 4800
 
       - name: Verify desktop Rust
         run: |
@@ -468,8 +446,8 @@ jobs:
 
   native-e2e:
     needs: changes
-    if: needs.changes.outputs.native == 'true' && needs.changes.outputs.macos == 'true'
-    timeout-minutes: 60
+    if: needs.changes.outputs.native == 'true'
+    timeout-minutes: 90
     name: Native macOS interaction
     runs-on: macos-15
     env:
@@ -506,13 +484,26 @@ jobs:
       - name: Stage verified unsigned macOS runtimes
         uses: ./.github/actions/stage-ci-runtimes
 
+      - name: Build native E2E host
+        working-directory: apps/loupist
+        timeout-minutes: 40
+        run: |
+          # Compile the same Tauri dev profile and URL without launching the app.
+          # Match run-app.sh's Cargo environment so CI cache settings do not trigger a rebuild.
+          /usr/bin/env -i PATH="$PATH" HOME="$HOME" TMPDIR="${TMPDIR:-/tmp}" LANG="${LANG:-C}" \
+            ${RUSTUP_HOME:+"RUSTUP_HOME=$RUSTUP_HOME"} \
+            ${CARGO_HOME:+"CARGO_HOME=$CARGO_HOME"} \
+            ${CARGO_TARGET_DIR:+"CARGO_TARGET_DIR=$CARGO_TARGET_DIR"} \
+            CARGO_TARGET_AARCH64_APPLE_DARWIN_RUNNER=/usr/bin/true \
+            node node_modules/@tauri-apps/cli/tauri.js dev --no-watch --no-dev-server-wait --features e2e \
+            --config src-tauri/tauri.e2e.conf.json \
+            --config "{\"build\":{\"beforeDevCommand\":\"\",\"devUrl\":\"http://127.0.0.1:$LOUPIST_E2E_DEV_PORT\"}}" \
+            -- --locked
+
       - name: Run native interaction regression suite
         working-directory: apps/loupist/e2e
         env:
           LOUPIST_E2E_REQUIRE_STAGED_RUNTIMES: "1"
-          # A fresh macOS runner must compile the Tauri test binary before its
-          # WebDriver endpoint can bind. Local runs retain the five-minute default.
-          LOUPIST_E2E_STARTUP_TIMEOUT_MS: "600000"
         run: |
           npm run test:native:full
           npm run test:persistence
@@ -553,7 +544,7 @@ jobs:
 
   package-smoke:
     needs: changes
-    if: needs.changes.outputs.packaging == 'true' && needs.changes.outputs.macos == 'true'
+    if: needs.changes.outputs.packaging == 'true'
     timeout-minutes: 60
     name: Package smoke (aarch64-apple-darwin)
     runs-on: macos-15
@@ -640,24 +631,25 @@ jobs:
       - native-e2e-linux
       - native-e2e
       - package-smoke
-    if: ${{ !cancelled() }}
+    if: always()
     runs-on: ubuntu-latest
     steps:
       - name: Require every selected check
+        if: always()
         env:
           WEB_REQUIRED: ${{ needs.changes.outputs.web }}
           WEB_RESULT: ${{ needs.verify-web.result }}
           PYTHON_REQUIRED: ${{ needs.changes.outputs.python }}
           PYTHON_RESULT: ${{ needs.verify-python.result }}
-          RUST_REQUIRED: ${{ needs.changes.outputs.rust }}
-          RUST_RESULT: ${{ needs.verify-rust.result }}
-          RUST_MACOS_REQUIRED: ${{ needs.changes.outputs.rust == 'true' && needs.changes.outputs.macos == 'true' }}
+          RUST_LINUX_REQUIRED: ${{ needs.changes.outputs.linux_rust }}
+          RUST_LINUX_RESULT: ${{ needs.verify-rust.result }}
+          RUST_MACOS_REQUIRED: ${{ needs.changes.outputs.rust }}
           RUST_MACOS_RESULT: ${{ needs.verify-rust-macos.result }}
-          NATIVE_LINUX_REQUIRED: ${{ needs.changes.outputs.native == 'true' && needs.changes.outputs.linux_native == 'true' }}
+          NATIVE_LINUX_REQUIRED: ${{ needs.changes.outputs.linux_native }}
           NATIVE_LINUX_RESULT: ${{ needs.native-e2e-linux.result }}
-          NATIVE_REQUIRED: ${{ needs.changes.outputs.native == 'true' && needs.changes.outputs.macos == 'true' }}
+          NATIVE_REQUIRED: ${{ needs.changes.outputs.native }}
           NATIVE_RESULT: ${{ needs.native-e2e.result }}
-          PACKAGE_REQUIRED: ${{ needs.changes.outputs.packaging == 'true' && needs.changes.outputs.macos == 'true' }}
+          PACKAGE_REQUIRED: ${{ needs.changes.outputs.packaging }}
           PACKAGE_RESULT: ${{ needs.package-smoke.result }}
         run: |
           set -euo pipefail
@@ -670,13 +662,17 @@ jobs:
           }
           require_scope "$WEB_REQUIRED" "$WEB_RESULT"
           require_scope "$PYTHON_REQUIRED" "$PYTHON_RESULT"
-          require_scope "$RUST_REQUIRED" "$RUST_RESULT"
+          require_scope "$RUST_LINUX_REQUIRED" "$RUST_LINUX_RESULT"
           require_scope "$RUST_MACOS_REQUIRED" "$RUST_MACOS_RESULT"
           require_scope "$NATIVE_LINUX_REQUIRED" "$NATIVE_LINUX_RESULT"
           require_scope "$NATIVE_REQUIRED" "$NATIVE_RESULT"
           require_scope "$PACKAGE_REQUIRED" "$PACKAGE_RESULT"
 
-      - name: Certify full release coverage v1
+      - name: Reject a cancelled workflow
+        if: cancelled()
+        run: exit 1
+
+      - name: Certify full release coverage v2
         if: >-
           github.event_name == 'push' && github.ref == 'refs/heads/main' &&
           needs.changes.outputs.web == 'true' &&
@@ -684,10 +680,8 @@ jobs:
           needs.changes.outputs.rust == 'true' &&
           needs.changes.outputs.native == 'true' &&
           needs.changes.outputs.packaging == 'true' &&
-          needs.changes.outputs.macos == 'true' &&
           needs.verify-web.result == 'success' &&
           needs.verify-python.result == 'success' &&
-          needs.verify-rust.result == 'success' &&
           needs.verify-rust-macos.result == 'success' &&
           needs.native-e2e.result == 'success' &&
           needs.package-smoke.result == 'success'

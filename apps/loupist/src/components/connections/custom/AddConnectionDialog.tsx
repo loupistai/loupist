@@ -1,9 +1,10 @@
+import type { LoupistBridge } from "../../../types";
 import { errorMessage } from "../../../lib/errors";
 import { jsonSyntaxIssue } from "./jsonSyntax";
 import { ConnectionAuth } from "./ConnectionAuth";
 import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { useTranslation } from "../../../i18n";
-import type { CustomConnection, CustomConnectionsBridge } from "../../../contracts/customConnections";
+import type { CustomConnection } from "../../../contracts/customConnections";
 import { Button } from "../../ui/button";
 import { Input } from "../../ui/input";
 import { Textarea } from "../../ui/textarea";
@@ -12,7 +13,7 @@ import { Disclosure } from "../../ui/disclosure";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogBody, DialogFooter } from "../../ui/dialog";
 import { ReviewHint, ToolReview, reviewComplete } from "./ToolReview";
 
-export function AddConnectionDialog({ bridge, loupistId, onClose, onChanged }: { bridge: CustomConnectionsBridge; loupistId: string; onClose: () => void; onChanged: () => void }) {
+export function AddConnectionDialog({ bridge, loupistId, onClose, onChanged }: { bridge: LoupistBridge; loupistId: string; onClose: () => void; onChanged: () => void }) {
   const { t } = useTranslation("settings");
   const [mode, setMode] = useState("url");
   const [url, setUrl] = useState("");

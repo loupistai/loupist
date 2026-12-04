@@ -37,6 +37,8 @@ known by then would: the World read and its hits, a claim's lineage, the change 
 Lens page with its section states. One projection decides (`as_of.rs`): a claim's
 evidence, ending, conflicts, status, attribution, assertion time and first reading
 come from the Sources the cutoff knows, and a label never names a Source it does not.
+The change feed projects the full dated window before applying the page cursor,
+so following that cursor returns the same rows as reading the window at once.
 
 When Reset removes the Source that introduced a claim, its first reading
 comes from the surviving episodes' projection timestamps. A legacy repeat can supply
@@ -44,13 +46,14 @@ its timestamp through a surviving sibling claim created by the same episode.
 If the legacy records cannot prove the timestamp, the claim has no Learned
 timestamp. The recorded-axis change feed still uses the episode's completion time.
 
-A dispute or withdrawal counts when the cutoff knows the Source that wrote it, or on
-the day it was recorded when no Source did (`transition_known`). World stores one such
-event per status change, and today a status changes only when a claim is imported
-disputed or removed. The first producer of disputes by reading, the user's "dispute"
-correction of a claim (`knowledge_world_claim_correct`, master plan 9.5, 0.1.9), must
-write an event for every dispute, a second dispute of a disputed claim included, so a
-cutoff that knows only one of its witnesses still shows the claim disputed.
+The cutoff admits a Source transition through its specific capture or cited span.
+It admits a personal correction on the device's local day. A retained dispute
+preserves its first timestamp until cleared. Each accepted Dispute, including a
+repeat, has a receipt. The replay folds corrections in committed order. An
+unknown disposition can withhold a typed status row while the witnessed fact
+and its Source remain available. Entity joins and splits also replay their
+recorded endpoint moves before a dated graph selects its center or applies filters.
+
 The feed's rows, a comparison's groups, a lineage and the Lens section transitions
 are that projection replayed reading by reading (`Replay`); until the first reading
 of a Source the cutoff does not know, the stored history is that World's history,
@@ -77,7 +80,10 @@ Lens pages that existed and were not archived by then, about the name then (a su
 applied anchor recorded by then, or a `world:` link in the page as the Lens log rolls it
 back), with the summary they had; and the asset page matched to the name with the reasons,
 lines and moves recorded by then, the read the last of those moves set and nothing to undo
-(`commands/knowledge/inspector_as_of.rs`).
+(`commands/knowledge/inspector_as_of.rs`). When a user join retargets a Lens
+anchor or an explicit asset binding, its receipt records the opaque identity of
+the affected reference. A dated inspector reverses only witnessed moves, so a
+page already attached to both names can still appear with each before the join.
 The cutoff oracle (`commands/knowledge/as_of_oracle.rs`) checks every reader against
 that World on generated Worlds; its reader table must name every Memory read tool and
 `knowledge_*` command, and give a cutoff row to every command whose generated request
@@ -95,6 +101,24 @@ out by id, once per turn: facts (World relationships), sources, notes (notes, Jo
 entries, chat messages and reports) and methods (methods and the standing
 perspective). `conversation_memory` note and message searches count only later items
 that would otherwise have been among the results shown.
+
+### World cutoff loader
+
+`knowledge/world_store/known.rs` builds the input to the shared cutoff
+projection. It resolves cited spans against authorized Sources in the World's
+dependency closure using span and capture metadata. A complete, current stamp
+allows it to read the citation index. For an incomplete or unstamped projection,
+it collects citations from the snapshot. Release A uses the snapshot for the
+World body. The table-backed loader can identify visible claims from indexed
+evidence and load their bodies by ID when the table store is enabled.
+
+The loader also supplies claim IDs and evidence span IDs for exclusion counts,
+and accepted episode facts for first-reading time and replay, including legacy
+evidence recovery. The projection evaluates dates on the user's calendar in
+Rust. A bounded memo for committed reads keys results by the folder and owner,
+World head, cutoff and the Source, episode and growth state used by the read.
+The storage row log serves checkpoint verification. Dated Memory replay uses
+episodes and growth events. [Memory under a cutoff](../knowledge/memory.md#memory-under-a-cutoff)
 
 
 ## Composer date control

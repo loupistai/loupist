@@ -24,7 +24,12 @@ const dayMs = (date: string) => Date.parse(`${date.slice(0, 10)}T00:00:00Z`);
 /** Points with a readable day and a finite value, oldest first, one per day (the last one stated for a day wins). */
 export function chartPoints(points: readonly AssetPricePoint[]): AssetPricePoint[] {
   const byDay = new Map<string, AssetPricePoint>();
-  for (const point of points) if (Number.isFinite(point.value) && Number.isFinite(dayMs(point.date))) byDay.set(point.date.slice(0, 10), point);
+  for (const point of points) {
+    const value = point.close ?? point.value;
+    if (Number.isFinite(value) && Number.isFinite(dayMs(point.date))) {
+      byDay.set(point.date.slice(0, 10), value === point.value ? point : { ...point, value });
+    }
+  }
   return [...byDay.entries()].sort(([a], [b]) => a.localeCompare(b)).map(([, point]) => point);
 }
 

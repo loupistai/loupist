@@ -10,7 +10,10 @@ use serde_json::{json, Value};
 use crate::{
     app::{AppState, CommandError},
     commands::map_store,
-    knowledge::{KnowledgeStore, RecordKind, WorldSnapshotBody},
+    knowledge::{
+        world_store::{self, Tier},
+        KnowledgeStore, RecordKind,
+    },
 };
 
 use super::types::{
@@ -82,15 +85,13 @@ pub(crate) fn build_context(
                 .as_ref()?
                 .read(|read| {
                     for record in read.list_records(owner)? {
-                        if record.kind == RecordKind::World {
-                            if let Some(revision) = record.revision_id {
-                                let head = read.get_revision(owner, &revision)?;
-                                if let Ok(snapshot) =
-                                    serde_json::from_value::<WorldSnapshotBody>(head.payload)
-                                {
-                                    return Ok(Some(snapshot));
-                                }
-                            }
+                        if record.kind == RecordKind::World && record.revision_id.is_some() {
+                            let (_, body) = world_store::load_body(
+                                read.transaction(),
+                                &record.record_id,
+                                Tier::Live,
+                            )?;
+                            return Ok(Some(body));
                         }
                     }
                     Ok(None)
@@ -561,9 +562,6 @@ mod tests {
             }
         );
         assert_eq!(preset.report, ReportPolicy::WhenNew);
-        assert_eq!(
-            preset.delivery.to,
-            super::super::types::DeliveryTarget::Briefing
-        );
+        assert_eq!(preset.delivery.to, super::super::types::DeliveryTarget::Bot);
     }
 }

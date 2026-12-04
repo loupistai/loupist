@@ -10,16 +10,15 @@ import { relationshipGroups, strokeWidth, type RelationshipGroup, type Relations
 const PER_GROUP = 6;
 
 /**
- * A counterpart chip: the category swatch and the name, which the chip's CSS ends with an
- * ellipsis only when it runs out of room (full name in the tooltip). Its left rule carries the claim's weight (1.5–3 px) and
- * turns dashed when the claim is disputed and dotted for a Lens entry, standing
- * in for the line on the canvas.
+ * The chip's outline reflects the claim's weight (1.5–3 px). A dashed outline
+ * identifies a disputed claim, and a dotted one identifies a Lens entry.
  */
 function Chip({ row, group, onSelect, onPoint }: { row: RelationshipRow; group?: RelationshipGroup; onSelect: (node: KnowledgeMapNode) => void; onPoint?: (edgeId?: string) => void }) {
-  const { i18n } = useTranslation("knowledge");
+  const { i18n, t } = useTranslation("knowledge");
   const name = entityLabel(row.node, i18n.language);
   return <button type="button" className="map-relationship-chip" title={name} data-status={row.edge.status === "disputed" ? "disputed" : undefined} data-lens={row.lens || undefined}
-    style={group ? { borderLeftWidth: `${strokeWidth(group.rows, row)}px` } : undefined} onClick={() => onSelect(row.node)}
+    aria-description={row.edge.status === "disputed" ? t("map.claimStatus.disputed") : row.lens ? t("map.seenThrough") : undefined}
+    style={group ? { borderWidth: `${strokeWidth(group.rows, row)}px` } : undefined} onClick={() => onSelect(row.node)}
     onPointerEnter={() => onPoint?.(row.edge.id)} onPointerLeave={() => onPoint?.()} onFocus={() => onPoint?.(row.edge.id)} onBlur={() => onPoint?.()}>
     <i className={`map-swatch is-${nodeCategory(row.node)}`} aria-hidden="true" /><span>{name}</span>
   </button>;

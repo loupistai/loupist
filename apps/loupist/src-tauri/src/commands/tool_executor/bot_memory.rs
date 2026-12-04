@@ -74,7 +74,7 @@ fn lens_principle_twins(
         .map(|principle| {
             json!({
                 "recordId": principle.record_id,
-                "title": crate::knowledge::principles::principle_title(&principle.statement),
+                "title": principle.title.unwrap_or_else(|| crate::knowledge::principles::principle_title(&principle.statement)),
             })
         })
         .collect()

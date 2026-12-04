@@ -1,14 +1,18 @@
 import type { DeliveryRequest, PresetCommand, ProposalDeclineRequest, ProposalVisitRequest, RunNowRequest, TriggerReviewRequest, TriggerDryRun, TriggerEvaluation, TriggerGetRequest, TriggerRevertRequest, TriggerView } from "../../contracts/generated";
 import type {
-  BriefingSettings, BriefingSettingsRequest, InboxRequest, InboxPage, InboxItem,
+  InboxRequest, InboxPage, InboxItem,
   ChatSendRequest, ChatStreamEvent, ScheduledCadence, ScheduledRun, ScheduledTask, ScheduledTaskListItem,
   ScheduledTaskCreateRequest, ScheduledTaskIdentity, ScheduledRunIdentity, ScheduledTaskWatch, StreamObserver,
 } from "../../types";
 import { clone, makeId, type MockBridgeState } from "./state";
 import { chatCreate, ensureHomeThread } from "./loupistChat";
 import { commandError } from "./commandError";
-import { recordedMessageUndo } from "./knowledge";
+import { installMessageUndo, recordedMessageUndo } from "./knowledge";
+import type { AttentionItem, AttentionKind } from "../../contracts/attention";
 import type { MockAssets } from "./assets";
+import legacyBriefingPrompt from "../../../evals/agent/fixtures/legacy-briefing-prompt.txt?raw";
+import legacyBriefingPromptDigests from "../../../agent/compatibility/legacy-briefing-prompt-digests.txt?raw";
+import morningSummaryPreset from "../../../agent/watch-presets/morning-summary.json";
 import assetDailyPreset from "../../../agent/learning-presets/asset-daily.json";
 import themePreset from "../../../agent/learning-presets/theme.json";
 import companyFilingsPreset from "../../../agent/learning-presets/company-filings.json";
@@ -22,6 +26,20 @@ const LEARNING_PRESETS = {
   "macro-series": macroSeriesPreset, question: questionPreset, market: marketPreset,
 } as const;
 type LearningPresetFile = (typeof LEARNING_PRESETS)[keyof typeof LEARNING_PRESETS];
+
+const legacyBriefingDigests = new Set(legacyBriefingPromptDigests.split("\n"));
+
+async function isLegacyBriefingPrompt(prompt: string) {
+  if (prompt === legacyBriefingPrompt) return true;
+  if (!globalThis.crypto?.subtle) return false;
+  const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(prompt)));
+  return legacyBriefingDigests.has(Array.from(digest, byte => byte.toString(16).padStart(2, "0")).join(""));
+}
+
+function summaryPrompt(language: string, assets = "every asset the user follows", evening = false) {
+  const period = evening ? "during the day and what is scheduled for the next trading day" : "overnight and what is scheduled for today";
+  return morningSummaryPreset.prompt.replace("{assets}", assets).replace("{period}", period).replace("{language}", language);
+}
 
 function preview(schedule: ScheduledCadence): number | null {
   const now = Date.now();
@@ -46,36 +64,26 @@ export class MockScheduledTasks {
   /** Sessions runs made, as Rust's `scheduled-chat-` prefix marks them. */
   private made = new Set<string>();
 
-  constructor(private state: MockBridgeState, private assets: MockAssets, private changed: (loupistId: string) => void = () => {}) {}
+  constructor(
+    private state: MockBridgeState,
+    private assets: MockAssets,
+    private changed: (loupistId: string) => void = () => {},
+    private language: () => string = () => "en",
+    private resolveModel: (task: ScheduledTask) => ScheduledTask["model_selection"] = task => task.model_selection,
+  ) {}
 
-  async briefingSettingsGet({ loupistId, edition }: { loupistId: string; edition?: "morning" | "evening" | null }): Promise<BriefingSettings> {
-    if (!this.state.loupists.some(loupist => loupist.id === loupistId)) throw new Error("Loupist not found.");
-    const wanted = edition ?? "morning";
-    const task = [...this.tasks.values()].find(task => task.loupist_id === loupistId && task.kind === "briefing" && (task.edition ?? "morning") === wanted) ?? null;
-    const hour = wanted === "evening" ? 18 : 8;
-    return clone({ enabled: task?.status === "active", task, schedule: task?.schedule ?? { kind: "weekly", days: [1,2,3,4,5], hour, minute: 0, timezone: Intl.DateTimeFormat().resolvedOptions().timeZone } });
+  /** Seed a legacy task for previews and tests that read its saved runs. */
+  async installLegacyBriefing(loupistId: string): Promise<ScheduledTask> {
+    const task = this.create({
+      loupist_id: loupistId, title: "Briefings", prompt: legacyBriefingPrompt,
+      schedule: { kind: "weekly", days: [1, 2, 3, 4, 5], hour: 8, minute: 0, timezone: Intl.DateTimeFormat().resolvedOptions().timeZone },
+      status: "active", target: { kind: "dedicated_chat" },
+      model_profile_id: "", thinking_level: "", run_options: {}, use_memory: true, update_memory: true,
+    });
+    const stored = { ...task, kind: "briefing" as const };
+    this.installTask(stored);
+    return clone(stored);
   }
-  async briefingSettingsSet(request: BriefingSettingsRequest): Promise<BriefingSettings> {
-    const edition = request.edition ?? "morning";
-    const previous = await this.briefingSettingsGet({ loupistId: request.loupistId, edition });
-    const schedule = request.schedule ?? previous.schedule;
-    const status = request.enabled ? "active" : "paused";
-    if (previous.task) {
-      const task = this.tasks.get(previous.task.id)!;
-      Object.assign(task, { schedule, status, edition, revision: task.revision + 1, updated_at_ms: Date.now(), next_run_at_ms: request.enabled ? preview(schedule) : null });
-    } else if (request.enabled || request.schedule) {
-      const task = await this.create({ loupist_id: request.loupistId, title: edition === "evening" ? "Evening briefing" : "Briefings", prompt: "Host-authored briefing", schedule, status, target: { kind: "dedicated_chat" }, model_profile_id: "", thinking_level: "", run_options: {}, use_memory: true, update_memory: true });
-      Object.assign(this.tasks.get(task.id)!, { kind: "briefing", edition });
-    }
-    this.changed(request.loupistId);
-    return this.briefingSettingsGet({ loupistId: request.loupistId, edition });
-  }
-  async acceptOffer(request: { loupistId: string; offerId: string }): Promise<ScheduledTask> {
-    const task = await this.fromPreset({ loupistId: request.loupistId, preset: "filings-and-results", subjects: [] });
-    return task;
-  }
-  async dismissOffer(_request: { loupistId: string; offerId: string }) {}
-  answerAsk(_request: { loupistId: string; askId: string; choice: number }) {}
   async inboxList({ loupistId, cursor, limit }: InboxRequest): Promise<InboxPage> {
     if (limit < 1 || limit > 100) throw new Error("Inbox limit must be between 1 and 100.");
     if (!this.state.loupists.some(loupist => loupist.id === loupistId)) throw new Error("Loupist not found.");
@@ -84,7 +92,7 @@ export class MockScheduledTasks {
     if (cursor && start === 0) throw new Error("Inbox cursor not found.");
     const page = runs.slice(start, start + limit);
     const items: InboxItem[] = page.map(run => {
-      const undo = recordedMessageUndo(this.state, run.message_id);
+      const undo = recordedMessageUndo(this.state, run.loupist_id, run.message_id);
       return { briefingContext: run.briefing_context, error: run.error, runId: run.run_id, taskId: run.task_id, kind: run.kind, title: run.task_title, status: run.status, summary: run.summary, startedAtMs: run.started_at_ms, finishedAtMs: run.finished_at_ms ?? null, readAtMs: run.read_at_ms, threadId: run.thread_id, messageId: run.message_id, skippedTools: run.skipped_tools, ...(undo ? { undo } : {}) };
     });
     return clone({ items, nextCursor: page.length === limit ? page.at(-1)!.run_id : null });
@@ -93,7 +101,7 @@ export class MockScheduledTasks {
     if (!this.state.loupists.some(loupist => loupist.id === loupistId)) throw new Error("Loupist not found.");
     const run = this.runs.get(runId);
     if (!run || run.loupist_id !== loupistId || (run.quiet && run.status === "succeeded")) return null;
-    const undo = recordedMessageUndo(this.state, run.message_id);
+    const undo = recordedMessageUndo(this.state, run.loupist_id, run.message_id);
     return clone({
       briefingContext: run.briefing_context, error: run.error, runId: run.run_id, taskId: run.task_id,
       kind: run.kind, title: run.task_title, status: run.status, summary: run.summary,
@@ -113,7 +121,7 @@ export class MockScheduledTasks {
 
   private withUndo(run: ScheduledRun | undefined): ScheduledRun | null {
     if (!run) return null;
-    const undo = recordedMessageUndo(this.state, run.message_id);
+    const undo = recordedMessageUndo(this.state, run.loupist_id, run.message_id);
     return undo ? { ...run, undo } : run.undo ? { ...run, undo: undefined } : run;
   }
   private task(request: ScheduledTaskIdentity) {
@@ -121,14 +129,16 @@ export class MockScheduledTasks {
     if (!task || task.loupist_id !== request.loupist_id) throw new Error("Scheduled task not found.");
     return task;
   }
-  async list({ loupist_id }: { loupist_id: string }): Promise<ScheduledTaskListItem[]> {
+  list({ loupist_id }: { loupist_id: string }): ScheduledTaskListItem[] {
     const latest = new Map<string, ScheduledRun>();
     for (const run of this.runs.values()) {
       if (run.loupist_id === loupist_id && (!latest.has(run.task_id) || latest.get(run.task_id)!.started_at_ms <= run.started_at_ms)) latest.set(run.task_id, run);
     }
-    return clone([...this.tasks.values()].filter((task) => task.loupist_id === loupist_id).map((task) => ({ ...task, latest_run: this.withUndo(latest.get(task.id)) })));
+    return clone([...this.tasks.values()].filter(task => task.loupist_id === loupist_id).map(task => ({
+      ...task, latest_run: this.withUndo(latest.get(task.id)), model_selection: this.resolveModel(task),
+    })));
   }
-  private async create(request: ScheduledTaskCreateRequest) {
+  private create(request: ScheduledTaskCreateRequest) {
     const now = Date.now();
     const task: ScheduledTask = { ...request, kind: "custom", id: makeId("schedule"), revision: 1, created_at_ms: now, updated_at_ms: now, next_run_at_ms: request.status === "active" ? preview(request.schedule) : null, last_run_at_ms: null, last_error: null, session_thread_id: null, awaiting_confirmation: false };
     this.tasks.set(task.id, task);
@@ -137,13 +147,17 @@ export class MockScheduledTasks {
   /** Preview and test helper: a task Rust created (the automatic results task) with its past runs. */
   installTask(task: ScheduledTask, runs: ScheduledRun[] = []) {
     this.tasks.set(task.id, clone({ ...task, latest_run: undefined }));
-    for (const run of runs) this.runs.set(run.run_id, clone(run));
+    for (const run of runs) {
+      if (run.message_id && run.undo) installMessageUndo(this.state, run.loupist_id, run.message_id, run.undo);
+      this.runs.set(run.run_id, clone(run));
+    }
     this.changed(task.loupist_id);
   }
   /** A task the Loupist proposed in conversation: saved paused until confirmed. */
   async propose(request: ScheduledTaskCreateRequest) {
-    const task = await this.create({ ...request, status: "paused" });
+    const task = this.create({ ...request, status: "paused" });
     this.tasks.get(task.id)!.awaiting_confirmation = true;
+    this.changed(task.loupist_id);
     return clone(this.tasks.get(task.id)!);
   }
   async get(request: ScheduledTaskIdentity) {
@@ -154,7 +168,10 @@ export class MockScheduledTasks {
     const task = this.task(request);
     if (task.revision !== request.expected_revision || !task.awaiting_confirmation || task.declined_in_visit !== undefined
       || task.trigger && !task.replaces) throw new Error("This scheduled task is not waiting for confirmation.");
-    Object.assign(task, { status: "active", awaiting_confirmation: false, next_run_at_ms: preview(task.schedule), revision: task.revision + 1, updated_at_ms: Date.now() });
+    Object.assign(task, {
+      status: "active", awaiting_confirmation: false, next_run_at_ms: preview(task.schedule),
+      confirmed_proposal_revision: task.revision, revision: task.revision + 1, updated_at_ms: Date.now(),
+    });
     this.changed(task.loupist_id);
     return clone(task);
   }
@@ -163,12 +180,13 @@ export class MockScheduledTasks {
     if (!task.awaiting_confirmation || (task.declined_in_visit !== undefined && task.declined_in_visit !== request.visit)
       || (!request.declined && task.declined_in_visit !== request.visit)) throw new Error("This proposal cannot be changed in this visit.");
     task.declined_in_visit = request.declined ? request.visit : undefined;
+    task.declined_at_ms = request.declined ? Date.now() : undefined;
     this.changed(task.loupist_id);
   }
   async endVisit(request: ProposalVisitRequest) {
     const before = this.tasks.size;
     for (const task of this.tasks.values()) {
-      if (task.loupist_id === request.loupist_id && task.declined_in_visit !== undefined && task.declined_in_visit <= request.visit) this.tasks.delete(task.id);
+      if (task.loupist_id === request.loupist_id && task.declined_in_visit === request.visit) this.tasks.delete(task.id);
     }
     if (this.tasks.size !== before) this.changed(request.loupist_id);
   }
@@ -178,6 +196,54 @@ export class MockScheduledTasks {
     this.tasks.delete(task.id);
     this.changed(task.loupist_id);
   }
+  attentionRows(loupistId: string, loupistName: string): AttentionItem[] {
+    const items: AttentionItem[] = [];
+    const unread = [...this.runs.values()].filter(run => run.loupist_id === loupistId && run.status !== "running"
+      && !(run.quiet && run.status === "succeeded") && run.read_at_ms === null);
+    const latest = unread.reduce<ScheduledRun | undefined>((latest, run) =>
+      !latest || (run.finished_at_ms ?? run.started_at_ms) >= (latest.finished_at_ms ?? latest.started_at_ms) ? run : latest, undefined);
+    if (latest) items.push({ kind: "unreadResults", loupistId, loupistName, scope: { loupist: loupistId },
+      recordId: latest.run_id, runId: latest.run_id, count: unread.length, title: "", atMs: latest.finished_at_ms ?? latest.started_at_ms });
+    for (const task of this.tasks.values()) {
+      if (task.loupist_id !== loupistId) continue;
+      const kind = task.awaiting_confirmation ? "proposal" : this.attentionKind(task);
+      if (kind) items.push({
+        kind, loupistId, loupistName, scope: { loupist: loupistId }, recordId: task.id, title: task.title,
+        ...(task.awaiting_confirmation && task.schedule.kind === "once" ? { expiresAtMs: task.schedule.at_ms } : {}),
+        messageId: task.proposed_in_message_id,
+        expectedRevision: task.revision, atMs: task.updated_at_ms,
+      });
+    }
+    return items;
+  }
+  private attentionKind(task: ScheduledTask): AttentionKind | undefined {
+    if (task.awaiting_confirmation) {
+      if (task.declined_in_visit !== undefined || (task.schedule.kind === "once" && task.schedule.at_ms <= Date.now())) return;
+      return "proposal";
+    }
+    if (task.trigger?.state === "failing") return "triggerFailing";
+    if (task.trigger?.state === "update_proposed" && task.trigger.pending) return "triggerUpdate";
+    if (task.status === "paused" && task.last_error) return "taskPaused";
+  }
+  async dismissAttentionTask(kind: AttentionKind, identity: ScheduledTaskIdentity, revision?: number, visit?: number) {
+    const task = this.task(identity);
+    if (task.revision !== revision) throw new Error("The task changed. Reload and try again.");
+    if (kind === "proposal" && this.attentionKind(task) === kind) {
+      if (visit === undefined) await this.discard(identity);
+      else await this.setDeclined({ ...identity, visit, declined: true });
+    } else if (kind === "triggerUpdate" && this.attentionKind(task) === kind && task.trigger?.approved) {
+      task.trigger.pending = undefined;
+      task.trigger.state = "on";
+      task.revision++;
+      task.updated_at_ms = Date.now();
+    } else if (kind === "watchQuiet") {
+      await this.setStatus({ ...identity, expected_revision: revision, status: "paused" });
+    } else if (kind === "watchLoud") {
+      await this.setDelivery({ loupistId: identity.loupist_id, taskId: identity.task_id, expectedRevision: revision, notify: "digest" });
+    } else {
+      throw new Error("The task has no waiting item of this kind.");
+    }
+  }
   async fromPreset(request: PresetCommand) {
     if (request.subjects && request.subject && JSON.stringify(request.subjects) !== JSON.stringify([request.subject])) {
       throw new Error("Use either subject or subjects.");
@@ -185,7 +251,7 @@ export class MockScheduledTasks {
     const subjects = request.subjects ?? (request.subject ? [request.subject] : []);
     const existing = [...this.tasks.values()].find(task => task.loupist_id === request.loupistId &&
       task.preset === request.preset && JSON.stringify(task.subjects) === JSON.stringify(subjects));
-    if (existing) return clone(existing);
+    if (existing && request.preset !== "morning-summary") return clone(existing);
     const rows = {
       "filings-and-results": { title: "Filings and results", days: [1, 2, 3, 4, 5], hour: 18, minute: 30 },
       "thesis-lines": { title: "Thesis lines", days: [6], hour: 10, minute: 0 },
@@ -198,10 +264,33 @@ export class MockScheduledTasks {
       return this.learningPreset(request, LEARNING_PRESETS[request.preset as keyof typeof LEARNING_PRESETS], subjects);
     }
     if (request.slots && Object.keys(request.slots).length) throw commandError("preset_slot", "This preset has no slot of that name.");
+    if (request.preset === "morning-summary") {
+      if (!this.state.loupists.some(loupist => loupist.id === request.loupistId)) throw commandError("not_found", "Loupist not found");
+      if (request.params?.results_date != null) throw commandError("invalid_request", "Only a results follow-up takes a results date");
+      const followed = subjects.some(subject => "asset" in subject) ? await this.assets.assetsList(request) : [];
+      const scoped = subjects.filter(subject => "name" in subject || "asset" in subject && followed.some(row => row.assetId === subject.asset));
+      if (subjects.length && !scoped.length) throw commandError("invalid_request", "Nothing left to watch");
+      const existing = [...this.tasks.values()].find(task => task.loupist_id === request.loupistId &&
+        task.preset === request.preset && JSON.stringify(task.subjects) === JSON.stringify(scoped));
+      if (existing) return clone(existing);
+      const names = scoped.flatMap(subject => "name" in subject ? [subject.name] :
+        "asset" in subject ? followed.filter(row => row.assetId === subject.asset).map(row => row.name) : []);
+      const { title, hour, minute, terms, report } = morningSummaryPreset;
+      const task = this.create({
+        loupist_id: request.loupistId, title, status: "active",
+        prompt: summaryPrompt(this.language(), names.length ? names.join(", ") : undefined),
+        schedule: { kind: "daily", hour, minute, timezone: Intl.DateTimeFormat().resolvedOptions().timeZone },
+        target: { kind: "new_chat" }, model_profile_id: "", thinking_level: "", run_options: {}, use_memory: true, update_memory: true,
+      });
+      const saved = this.tasks.get(task.id)!;
+      Object.assign(saved, { preset: request.preset, subjects: scoped, report: report as ScheduledTask["report"], terms } satisfies Partial<ScheduledTask>);
+      this.changed(task.loupist_id);
+      return clone(saved);
+    }
     const { title, days, hour, minute } = rows[request.preset as keyof typeof rows];
     if (request.preset === "price-move" || request.preset === "fact-changes") {
       const check = request.preset === "fact-changes";
-      const task = await this.create({
+      const task = this.create({
         loupist_id: request.loupistId, title, prompt: check ? "Report the fact." : "Report the move.",
         schedule: { kind: "interval", every_minutes: check ? 60 : 15 }, status: "paused",
         target: { kind: "new_chat" }, model_profile_id: "", thinking_level: "", run_options: {}, use_memory: true, update_memory: false,
@@ -227,7 +316,7 @@ export class MockScheduledTasks {
     const schedule: ScheduledCadence = once
       ? { kind: "once", at_ms: Date.parse(`${request.params?.results_date}T08:00:00`) + 86_400_000 }
       : { kind: "weekly", days, hour, minute, timezone: Intl.DateTimeFormat().resolvedOptions().timeZone };
-    const task = await this.create({
+    const task = this.create({
       loupist_id: request.loupistId, title, prompt: title, schedule, status: "active",
       target: { kind: "new_chat" }, model_profile_id: "", thinking_level: "", run_options: {}, use_memory: true, update_memory: true,
     });
@@ -267,13 +356,13 @@ export class MockScheduledTasks {
     const schedule: ScheduledCadence = preset.schedule.kind === "daily"
       ? { kind: "daily", hour: preset.schedule.hour, minute: preset.schedule.minute, timezone }
       : { kind: "weekly", days: [...(preset.schedule as { days: number[] }).days], hour: preset.schedule.hour, minute: preset.schedule.minute, timezone };
-    const task = await this.create({
+    const task = this.create({
       loupist_id: request.loupistId, title: fill(preset.title), prompt: fill(preset.brief), schedule, status: "active",
       target: { kind: "new_chat" }, model_profile_id: "", thinking_level: "", run_options: {}, use_memory: true, update_memory: true,
     });
     Object.assign(this.tasks.get(task.id)!, {
       kind: "learning", preset: preset.id === "asset-daily" ? "asset-daily" : undefined, subjects: programSubjects,
-      report: preset.report as ScheduledTask["report"], delivery: { to: preset.delivery.to as "bot" | "briefing" | "none" },
+      report: preset.report as ScheduledTask["report"], delivery: { to: preset.delivery.to as "bot" | "none" },
       program: { ...preset.program, preset: preset.id } as NonNullable<ScheduledTask["program"]>,
       budget: { soft: 20, hard: 26 },
     } satisfies Partial<ScheduledTask>);
@@ -311,6 +400,7 @@ export class MockScheduledTasks {
     trigger.approved_versions = [...trigger.approved_versions, trigger.approved];
     trigger.pending = undefined;
     trigger.state = "on";
+    if (task.awaiting_confirmation) task.confirmed_proposal_revision = task.revision;
     task.awaiting_confirmation = false;
     task.status = "active";
     task.next_run_at_ms = Date.now() + 15 * 60_000;
@@ -362,6 +452,8 @@ export class MockScheduledTasks {
     return clone(this.task(request).trigger?.evaluations ?? []);
   }
   async setDelivery(request: DeliveryRequest) {
+    if (request.to === "briefing") throw commandError("invalid_request", "Choose Bot or no delivery");
+    if (request.to == null && request.notify == null) throw commandError("invalid_request", "Choose a destination or notification policy");
     const task = this.task({ loupist_id: request.loupistId, task_id: request.taskId });
     if (task.revision !== request.expectedRevision) throw new Error("The task changed. Reload and try again.");
     task.delivery = { to: request.to ?? task.delivery?.to ?? "bot", notify: request.notify ?? task.delivery?.notify };
@@ -372,13 +464,12 @@ export class MockScheduledTasks {
   async setStatus(request: ScheduledTaskIdentity & { expected_revision: number; status: "active" | "paused" }) {
     const task = this.task(request);
     if (task.revision !== request.expected_revision || task.awaiting_confirmation) throw new Error("The task changed. Reload and try again.");
-    Object.assign(task, { status: request.status, awaiting_confirmation: false, next_run_at_ms: request.status === "active" ? preview(task.schedule) : null, revision: task.revision + 1, updated_at_ms: Date.now() });
+    Object.assign(task, { status: request.status, awaiting_confirmation: false, next_run_at_ms: request.status === "active" ? preview(task.schedule) : null, revision: task.revision + 1, updated_at_ms: Date.now(), last_error: null });
     this.changed(task.loupist_id);
     return clone(task);
   }
   async delete(request: ScheduledTaskIdentity & { expected_revision: number }) {
     const task = this.task(request);
-    if (task.kind === "briefing") throw new Error("Turn the briefing off instead of deleting it.");
     if (task.revision !== request.expected_revision) throw new Error("The task changed. Reload and try again.");
     const sessions = new Set([...this.runs.values()].filter((run) => run.task_id === task.id).map((run) => run.thread_id));
     if (task.session_thread_id) sessions.add(task.session_thread_id);
@@ -408,6 +499,7 @@ export class MockScheduledTasks {
     const home = ensureHomeThread(this.state, run.loupist_id);
     if (run.thread_id === home.id || home.messages.some((message) => message.delivery?.run_id === run.run_id)) return;
     const task = this.tasks.get(run.task_id);
+    if (task?.delivery?.to === "none") return;
     const finished = run.finished_at_ms ?? run.started_at_ms;
     home.messages.push({
       id: makeId("delivery"), role: "assistant", status: "complete", host_composed: true, created_at: new Date(finished).toISOString(),
@@ -417,7 +509,7 @@ export class MockScheduledTasks {
     home.updated_at = new Date(finished).toISOString();
   }
   async activity({ loupist_id }: { loupist_id: string }) {
-    return (await this.list({ loupist_id })).flatMap((task) => task.latest_run ? [task.latest_run] : []);
+    return this.list({ loupist_id }).flatMap((task) => task.latest_run ? [task.latest_run] : []);
   }
 
   learningRunning() {
@@ -427,6 +519,13 @@ export class MockScheduledTasks {
   async runNow(request: RunNowRequest, send: (request: ChatSendRequest, observer: StreamObserver<ChatStreamEvent>) => Promise<{ run_id: string }>) {
     const task = this.task(request);
     if (task.awaiting_confirmation) throw new Error("This scheduled task is waiting for approval.");
+    if (task.preset === "morning-summary" && !task.subjects?.length && !(await this.assets.assetsList({ loupistId: task.loupist_id })).length) {
+      if (task.status === "active") {
+        Object.assign(task, { status: "paused", next_run_at_ms: null, last_error: "nothing_left_to_watch", revision: task.revision + 1, updated_at_ms: Date.now() });
+        this.changed(task.loupist_id);
+      }
+      throw commandError("invalid_request", "Nothing left to watch");
+    }
     if (task.kind === "learning" && this.learningRunning()) throw commandError("conflict", "A learning program is already running");
     if ([...this.runs.values()].some((run) => run.task_id === task.id && run.status === "running")) throw new Error("This task is already running.");
     if (task.hold && !request.confirm) throw commandError("conflict", "Run now needs confirmation because background work is held.", { action: "ask_first", hold: task.hold });
@@ -437,7 +536,7 @@ export class MockScheduledTasks {
     if (!thread) throw new Error("The target Chat is unavailable.");
     if (task.target.kind !== "existing_chat") this.made.add(thread.id);
     const now = Date.now();
-    const run: ScheduledRun = { quiet: false, briefing_context: task.kind === "briefing" ? { symbols: [], principlesChecked: 0, newFacts: 0, disputedEntityIds: [], changed: { names: 0, relations: 0, conflicts: 0, rows: [] }, ahead: [] } : null, kind: task.kind, summary: "", read_at_ms: null, message_id: null, skipped_tools: [], id: makeId("scheduled-run"), task_id: task.id, loupist_id: task.loupist_id, task_revision: task.revision, task_title: task.title, thread_id: thread.id, run_id: makeId("chat-scheduled"), scheduled_for_ms: now, started_at_ms: now, status: "running", finished_at_ms: null, error: null };
+    const run: ScheduledRun = { quiet: false, briefing_context: null, kind: task.kind, summary: "", read_at_ms: null, message_id: null, skipped_tools: [], id: makeId("scheduled-run"), task_id: task.id, loupist_id: task.loupist_id, task_revision: task.revision, task_title: task.title, thread_id: thread.id, run_id: makeId("chat-scheduled"), scheduled_for_ms: now, started_at_ms: now, status: "running", finished_at_ms: null, error: null };
     this.runs.set(run.run_id, run);
     // As in Rust, history keeps 50 runs per task and a run leaving it takes its session along.
     const pruned = [...this.runs.values()].filter((item) => item.task_id === task.id).sort((a, b) => b.started_at_ms - a.started_at_ms).slice(50);
@@ -448,7 +547,9 @@ export class MockScheduledTasks {
     task.hold = undefined;
     task.updated_at_ms = now;
     try {
-      await send({ run_id: run.run_id, loupist_id: task.loupist_id, thread_id: thread.id, prompt: task.prompt, use_memory: task.use_memory, update_memory: task.update_memory, model_profile_id: task.model_profile_id, thinking_level: task.thinking_level, run_options: task.run_options, attachments: [] }, (event) => {
+      const prompt = task.kind === "briefing" && await isLegacyBriefingPrompt(task.prompt)
+        ? summaryPrompt(this.language(), undefined, task.edition === "evening") : task.prompt;
+      await send({ run_id: run.run_id, loupist_id: task.loupist_id, thread_id: thread.id, prompt, use_memory: task.use_memory, update_memory: task.update_memory, model_profile_id: task.model_profile_id, thinking_level: task.thinking_level, run_options: task.run_options, attachments: [] }, (event) => {
         this.events.get(run.run_id)?.push(clone(event));
         // Mock Chat saves its user message just after started, before the first progress event.
         if (event.type !== "started" && !this.baselines.has(run.run_id)) {

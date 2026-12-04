@@ -57,7 +57,6 @@ const TURN: &[&str] = &[
     "user",
     "attachments",
     "as_of",
-    "briefing",
     "replay_price",
     "scheduled",
     "approvals",
@@ -197,6 +196,9 @@ impl Check<'_> {
             .collect();
         for key in unknown {
             let named = format!("{object}.{key}");
+            if named == "turn.briefing" {
+                return Err(format!("{scenario}: retired flag {named}; use turn.scheduled").into());
+            }
             if !self.optional.contains(&named) {
                 return Err(format!(
                     "{scenario}: {object} has key {key}, which this runner does not stage; \

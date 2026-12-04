@@ -175,14 +175,18 @@ fn asset_follow_name_with_a_figi_prefers_the_listing_over_a_name_match() {
             3,
         )
         .unwrap();
+    let mut expected = original;
+    expected.reference.as_mut().unwrap().aliases = vec!["Previous Label".into()];
     assert_eq!(
         restored,
         AssetRow {
+            name: "Persistence Fund".into(),
             followed_at_ms: Some(3),
-            ..original
+            ..expected
         }
     );
-    assert_eq!(store.assets_list(A, false).unwrap(), vec![named, restored]);
+    assert_eq!(store.assets_list(A, false).unwrap().len(), 2);
+    assert_ne!(named.asset_id, restored.asset_id);
 }
 
 #[test]
@@ -205,12 +209,14 @@ fn asset_follow_name_with_a_figi_adds_a_reference_to_the_same_name() {
         followed,
         AssetRow {
             reference: Some(AssetReference {
+                aliases: Vec::new(),
                 fields: AssetReferenceFields {
                     exchange_name: Some("United States".into()),
                     ..fields
                 },
                 origin: AssetReferenceOrigin::Openfigi
             }),
+            name: "persistence FUND".into(),
             ..named
         }
     );
@@ -242,18 +248,36 @@ fn asset_follow_name_with_a_figi_creates_a_separate_listing_when_it_differs() {
             3,
         )
         .unwrap();
-    assert_ne!(first.asset_id, legacy.asset_id);
+    assert_eq!(first.asset_id, legacy.asset_id);
+    assert_eq!(first.followed_at_ms, legacy.followed_at_ms);
     assert_ne!(second.asset_id, first.asset_id);
-    assert_eq!(store.assets_list(A, false).unwrap().len(), 3);
+    assert_eq!(store.assets_list(A, false).unwrap().len(), 2);
     // Name-only follows still pick an asset already followed when several listings have that name.
     store.set_asset_followed(A, &first.asset_id, None).unwrap();
-    store.set_asset_followed(A, &legacy.asset_id, None).unwrap();
     assert_eq!(
         store
             .asset_follow_name(A, name, None, AssetReferenceOrigin::User, 4)
             .unwrap(),
         second
     );
+}
+
+#[test]
+fn bare_ambiguous_aliases_and_tickers_do_not_merge_distinct_listings() {
+    let store = store();
+    for (exchange, name) in [("NYSE", "United States listing"), ("LSE", "London listing")] {
+        let asset = store
+            .seed_followed_listing(A, "PERS", exchange, Some("Old name"))
+            .unwrap();
+        assert!(store.resolve_asset_name(A, &asset, name).unwrap());
+    }
+    let listed = store.assets_list(A, true).unwrap();
+    assert_eq!(listed.len(), 2);
+    for query in ["Old name", "PERS"] {
+        let typed = plan_follow(&listed, query, None, AssetReferenceOrigin::User, 3).unwrap();
+        assert!(typed.reference.is_none());
+        assert!(listed.iter().all(|row| row.asset_id != typed.asset_id));
+    }
 }
 
 #[test]
@@ -295,12 +319,12 @@ fn unfollow_preserves_the_asset_and_exact_lookup_uses_its_reference() {
     let typed = store
         .asset_follow_name(A, "nvda", None, AssetReferenceOrigin::User, 2)
         .unwrap();
-    assert_ne!(asset.asset_id, typed.asset_id);
+    assert_eq!(asset, typed);
     let rows = store.assets_list(A, false).unwrap();
     assert_eq!(matching(&rows, "nvda"), vec![&asset]);
     assert_eq!(matching(&rows, "Nvid"), vec![&asset]);
     store.set_asset_followed(A, &asset.asset_id, None).unwrap();
-    assert_eq!(store.assets_list(A, true).unwrap(), vec![typed]);
+    assert!(store.assets_list(A, true).unwrap().is_empty());
     let retained = store.asset_by_id(A, &asset.asset_id).unwrap().unwrap();
     assert_eq!(retained.followed_at_ms, None);
     assert_eq!(retained.reference, asset.reference);

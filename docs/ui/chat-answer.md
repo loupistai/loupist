@@ -9,13 +9,18 @@ open policy either: `TurnProvider` wraps it, and a step's page, a source row or 
 citation opens through the one `ChatDestination` path
 ([opening from chat](evidence-browser.md#opening-from-chat)).
 
+The compact Memory footer counts applied and unsaved items. Expanding it shows individual save outcomes. Expanding Sources shows citation details independently. A citation preview stays inside the transcript when an article is open beside it.
+
 Research answers use the full conversation column for paragraphs, headings, lists, charts,
-cards and the footer. Tables fill that column and scroll horizontally inside their frame
-when they need more room. In Lens pages, scheduled answers, artifact documents and workspace
+cards and the footer. Markdown tables in Bot and research replies fill the column and grow
+vertically to show every row. Wide tables scroll horizontally inside their frame.
+In Lens pages, scheduled answers, artifact documents and workspace
 Markdown previews the same editorial Markdown and ruled tables fill the reader. Up to three
 adjacent numbered citations stay attached to up to two trailing graphemes of the word they
 follow (including punctuation) using inline non-wrapping clusters, with wrap opportunities
 after every third citation and inside narrow table cells.
+Closing brackets and adjacent Korean particles stay with the citation, including
+when the answer inserts a space before the closing bracket.
 
 Post-answer surfaces use a two-tier layout below the answer body: Tier 1 (`.message-deliverable-shelf`)
 holds actionable handoff/schedule receipts, the finished Deep Research report card (matched by
@@ -512,6 +517,8 @@ measuring and writing.
   for itself once), after Jump to latest or End, or after scrolling to the very end.
 - Any upward scroll, by any amount and by any input (wheel, touch, key, scrollbar),
   releases the follow at once. So does opening something in the thread.
+- A layout change that clamps the scroll position to the bottom keeps following,
+  even immediately after a downward wheel gesture.
 - Returning to the very end while the reply runs resumes the follow.
 - A released reader is never moved: not by growth, not by a tall table or card
   arriving, not by the commit, not by the save's receipt. The block they read stays
@@ -539,18 +546,18 @@ text wraps.
 
 | State | Shows | Keys |
 | --- | --- | --- |
-| Running, empty | Stop alone in the trailing slot | Esc stops |
-| Running, with text | Send next (filled), Guide this response beside it, Stop | Enter queues; ⌘Enter (Ctrl+Enter) guides; Shift+Enter starts a new line; Esc stops |
+| Running, empty | Stop in the trailing slot, with Guide now disabled if delivery is pending | Esc stops |
+| Running, with text | Guide now (filled), Queue next beside it, Stop | Enter guides where available or queues attached context. ⌘Enter (Ctrl+Enter) queues. Shift+Enter starts a new line. Esc stops. |
 | Stopping | Stop dimmed, ignoring presses, until the host confirms | — |
 | Saving on the stream | Skip saving in Stop's place; Enter queues until the save ends | Enter queues |
 
-The hint line under the composer names the keys of the current state and only those
-(`runHelp`, `queueHelp`). It appears when the first character is typed during a run
-and leaves when the draft is empty or the reply settles; it takes a line that the
-notice line already holds, so nothing moves. A queued message appears as a row above
-the composer (`data-enter`); accepted guidance is a row in the reply (`Guiding`) and
-its composer note fades out. `ChatComposer.tsx` belongs to another lane; this table
-is the contract its controls follow.
+The composer shows shortcut cues while a Research Session reply runs. A pending
+instruction is a right-aligned user bubble with a dashed outline and a queued
+caption. On Pi's delivery confirmation that bubble settles in place. The
+host's UTF-8 offset splits the reply around the instruction in both live and
+reopened threads. The final segment holds the turn footer and actions for the
+canonical answer. A rejected instruction leaves the timeline and returns to
+the [composer](chat-composer.md#chat-composer).
 
 ### Saving, and the end
 
@@ -701,10 +708,12 @@ otherwise 20 s, then 40 s. A plan limit
 is never retried automatically; it offers Manage usage, Try again and Use another
 account. An ineligible plan offers an API key, needs reconnect offers Reconnect, and a context that is too long has no
 retry. The account kinds also set the [provider status](../runtime/providers.md#shared-providers-and-world-processing).
-A `model_gone` failure (404 `model_not_found`) before any text, tool call or
-accepted steer prunes the model and asks once more using the current default, in the same turn on a
-fresh cold Pi (`commands/chat_runtime/model_gone.rs`); the answer stores
-`replaced_model` and names the model that answered instead. While offline a banner
+A `model_gone` failure (404 `model_not_found`) prunes the model. Queued Bot
+inputs and host-started research sessions keep their pinned settings and report
+the failure. Other turns that have produced no text, tool call or accepted steer
+ask once more using the current default on a fresh cold Pi
+(`commands/chat_runtime/model_gone.rs`). The answer stores `replaced_model`
+and names the model that answered instead. While offline a banner
 shows and sent messages wait in the ordinary queue, sending on reconnect. Try again
 queues the original question from the latest stopped or failed exchange, with its
 attachments and as-of date. Admission verifies both saved message IDs and commits
@@ -725,6 +734,16 @@ other Lens page it delivered (methods, topics, ideas and a perspective), so no
 page is counted twice, and each segment opens its own scoped list one panel at a time. A private chat, where saving is
 off, shows no Learned part and does not ask Rust for one, and a running or failed answer
 shows no line.
+
+A reply with a durable ticket says **Answer saved. Memory save pending.**
+**Save again** queues that reply and **Discard** keeps the answer and cancels
+its Memory save. The controls sit inline with the receipt and the composer
+remains available. A reset replaces the actions with **Memory was reset after
+this answer.** A settled receipt lists what was saved and the items left out.
+When the host provides item outcomes, the expanded receipt distinguishes
+work already known, a target that changed, and an item whose dependency
+was left out. Older receipts retain their original summary.
+The row has no decorative left edge in either theme.
 
 When Memory saving is skipped, the receipt gives the reason and the retained
 answer stays as written. If an asset page changed during the reply and its new
@@ -747,4 +766,6 @@ Choosing Learned or ideas opens the card under the answer: each filed page, with
 added, replaced or retired section. Fix opens the Bot composer with the page pinned
 and "Correct this:" ahead of the cursor (the Lens pin path; it never sends). Forget
 retires that section through `memory_section_forget` and the row offers Undo. Nothing waits
-for approval. Used principles and pages open a compact one-row list: clicking a row opens the item beside chat in the Side Panel, while Not this time, Edit, and Archive (with Undo) live in a trailing overflow menu.
+for approval. Used principles and pages open a compact list spaced below the receipt.
+Each item fits on one row and opens beside chat in the Side Panel. Not this time,
+Edit, and Archive (with Undo) live in a trailing overflow menu.

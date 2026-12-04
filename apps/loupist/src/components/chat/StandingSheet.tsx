@@ -1,26 +1,13 @@
-import { useEffect, useId, useRef, useState } from "react";
+import { useEffect, useId, useRef } from "react";
 import { XIcon } from "lucide-react";
 import { useTranslation } from "@/i18n";
-import { formatDate } from "@/i18n/format";
-import { errorMessage } from "../../lib/errors";
-import type { BotMemoryListEntry } from "../../contracts/generated";
-import type { LoupistBridge } from "../../types";
 import { Button } from "../ui/button";
-import "@/styles/standing-sheet.css";
-
-const KINDS = {
-  preference: "standing.kinds.preference",
-  decision: "standing.kinds.decision",
-  open: "standing.kinds.open",
-  context: "standing.kinds.context",
-} as const;
-
-type Bridge = Pick<LoupistBridge, "botMemoryList" | "botMemoryForget" | "botMemoryUpdate">;
+import { StandingEntries, type StandingBridge } from "./StandingEntries";
 
 type Props = {
   open: boolean;
   loupistId: string;
-  bridge: Bridge;
+  bridge: StandingBridge;
   onClose: () => void;
 };
 
@@ -31,26 +18,6 @@ export function StandingSheet({ open, loupistId, bridge, onClose }: Props) {
   const { t } = useTranslation("chat");
   const titleId = useId();
   const root = useRef<HTMLElement>(null);
-  const [entries, setEntries] = useState<BotMemoryListEntry[] | null>(null);
-  const [loadError, setLoadError] = useState(false);
-  const [editing, setEditing] = useState<{ id: string; text: string } | null>(null);
-  const [busy, setBusy] = useState<string | null>(null);
-  const [actionError, setActionError] = useState<string | null>(null);
-
-  useEffect(() => {
-    if (!open) return undefined;
-    let current = true;
-    setEntries(null);
-    setLoadError(false);
-    setEditing(null);
-    setActionError(null);
-    void bridge.botMemoryList({ loupistId }).then(
-      list => { if (current) setEntries(list); },
-      () => { if (current) setLoadError(true); },
-    );
-    return () => { current = false; };
-  }, [bridge, loupistId, open]);
-
   const onCloseRef = useRef(onClose);
   onCloseRef.current = onClose;
 
@@ -73,23 +40,6 @@ export function StandingSheet({ open, loupistId, bridge, onClose }: Props) {
 
   if (!open) return null;
 
-  const save = (id: string, text: string) => {
-    setBusy(id);
-    setActionError(null);
-    void bridge.botMemoryUpdate({ loupistId, id, text }).then(
-      list => { setEntries(list); setEditing(null); setBusy(null); },
-      cause => { setActionError(errorMessage(cause, t("standing.saveError"))); setBusy(null); },
-    );
-  };
-  const forget = (id: string) => {
-    setBusy(id);
-    setActionError(null);
-    void bridge.botMemoryForget({ loupistId, id }).then(
-      result => { setEntries(result.entries); setEditing(current => current?.id === id ? null : current); setBusy(null); },
-      cause => { setActionError(errorMessage(cause, t("standing.saveError"))); setBusy(null); },
-    );
-  };
-
   return <>
     <div className="standing-scrim" onClick={onClose} />
     <aside ref={root} className="standing-sheet" role="dialog" aria-modal="true" aria-labelledby={titleId} tabIndex={-1} data-testid="standing-sheet">
@@ -99,33 +49,7 @@ export function StandingSheet({ open, loupistId, bridge, onClose }: Props) {
       </header>
       <div className="standing-sheet-body">
         <p className="standing-sheet-intro">{t("standing.intro")}</p>
-        {loadError ? <p className="standing-error" role="alert">{t("standing.loadError")}</p> : null}
-        {actionError ? <p className="standing-error" role="alert">{actionError}</p> : null}
-        {entries === null && !loadError ? <p className="standing-sheet-status" role="status">{t("standing.loading")}</p> : null}
-        {entries?.length === 0 ? <p className="standing-sheet-status" role="status">{t("standing.empty")}</p> : null}
-        {entries && entries.length > 0 ? <ul className="standing-list">{entries.map(entry => {
-          const editingThis = editing?.id === entry.id;
-          const waiting = busy === entry.id;
-          return <li key={entry.id} className="standing-entry">
-            <span className="standing-entry-kind">{t(KINDS[entry.kind])}</span>
-            {editingThis ? <textarea aria-label={t("standing.editText")} maxLength={300} value={editing.text}
-              onChange={event => setEditing({ id: entry.id, text: event.target.value })} /> : <p>{entry.text}</p>}
-            <p className="standing-entry-meta">
-              <time dateTime={new Date(entry.sinceMs).toISOString()}>{formatDate(entry.sinceMs)}</time>
-              {entry.updatedMs !== entry.sinceMs ? <span> · {t("standing.updated", { date: formatDate(entry.updatedMs) })}</span> : null}
-            </p>
-            <div className="standing-entry-actions">
-              {editingThis ? <>
-                <Button type="button" size="sm" disabled={waiting || editing.text.trim() === "" || editing.text.trim() === entry.text}
-                  onClick={() => save(entry.id, editing.text)}>{waiting ? t("standing.saving") : t("standing.save")}</Button>
-                <Button type="button" size="sm" variant="ghost" disabled={waiting} onClick={() => setEditing(null)}>{t("standing.cancel")}</Button>
-              </> : <>
-                <Button type="button" size="sm" variant="ghost" disabled={waiting} onClick={() => { setEditing({ id: entry.id, text: entry.text }); setActionError(null); }}>{t("standing.edit")}</Button>
-                <Button type="button" size="sm" variant="ghost" disabled={waiting} onClick={() => forget(entry.id)}>{t("standing.forget")}</Button>
-              </>}
-            </div>
-          </li>;
-        })}</ul> : null}
+        <StandingEntries key={loupistId} bridge={bridge} loupistId={loupistId} />
       </div>
     </aside>
   </>;

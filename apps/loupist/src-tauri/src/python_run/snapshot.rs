@@ -57,6 +57,7 @@ pub(crate) struct Prepared {
     pub(crate) omitted_count: usize,
     pub(crate) scan_truncated: bool,
     pub(crate) untrusted_inputs: bool,
+    pub(crate) has_file_inputs: bool,
 }
 
 #[derive(Default)]
@@ -153,6 +154,7 @@ pub(crate) fn prepare_sealed() -> Result<Prepared, PythonError> {
         omitted_count: 0,
         scan_truncated: false,
         untrusted_inputs: false,
+        has_file_inputs: false,
     })
 }
 
@@ -186,6 +188,7 @@ pub(crate) fn prepare(roots: &NativeRoots) -> Result<Prepared, PythonError> {
         omitted_count: 0,
         scan_truncated: false,
         untrusted_inputs: false,
+        has_file_inputs: false,
     };
     let mut budget = Budget {
         files: 0,
@@ -293,6 +296,7 @@ pub(crate) fn prepare(roots: &NativeRoots) -> Result<Prepared, PythonError> {
             &hex::encode(copied.sha256),
         )
         .map_err(|_| PythonError::failed("workspace input trust could not be checked"))?;
+        prepared.has_file_inputs = true;
         budget.files += 1;
         budget.bytes += copied.len;
         if matches!(candidate.root, SnapshotRoot::Workspace) && candidate.writable {

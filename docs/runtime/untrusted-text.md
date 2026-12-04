@@ -5,11 +5,10 @@ Third-party text raises a turn tier that pauses selected outbound tools and inst
 Third-party text raises a weaker tier of the same `TurnTaint`
 (`apps/loupist/src-tauri/src/custom_connections/taint.rs`). Which broker methods each
 tier pauses and which results raise a tier are their `ToolMethod::safety` rows
-(`broker/tool_class.rs`). After a `web_search`,
-`web_fetch`, `dart_filing_read` or bundled OpenBB data result outside the reviewed
-numeric-only list (`NUMERIC_ONLY_OPENBB_TOOLS`; profiles, filing documents, transcripts and
-news raise it, prices and statements do not), Rust refuses custom-connection calls
-and every schedule change, including create, update, status, Run now, delete and
+(`broker/tool_class.rs`). Results from `web_search`, `web_fetch`,
+`dart_filing_read`, `kis_symbol_lookup`, `kis_dividend_calendar`, and OpenBB
+routes outside `NUMERIC_ONLY_OPENBB_TOOLS` raise the tier. Rust then refuses
+custom-connection calls and every schedule change, including create, update, status, Run now, delete and
 stop, for the rest of the turn with
 `untrusted_text_paused`. Two proposals the user turns on from a card are the
 exception (`command_or_outbound_write`): a `trigger_save` that names a bundled check
@@ -19,6 +18,17 @@ its readings wrapped (`check_paused` in `tool_executor/python_reads.rs`), and a
 subject's name, with no brief of its own. A check with code the model wrote, a
 program with its own brief and the question preset, whose free-text slot goes into
 the brief of later unattended runs, stay paused. `run_python` stays allowed on every host, without a card or override.
+
+Bot Home's `attention_resolve` and `attention_dismiss` also require a direct
+user turn clear of pending or unanswered questions and approval taint. This
+turn-local flag rises on third-party text, current attachments or images,
+attachment bodies replayed from history, shared pack text, and admitted reads
+of ordinary files. It also rises before Python starts with files copied into
+its snapshot, because Python output can relay their content. Every admitted
+third-party text route, including KIS symbol lookup and the KIS dividend
+calendar, raises the flag before fetching material, as do workspace capture,
+import, paste and custom-connection calls. Numeric results and sealed bundled
+Skill reads leave the flag clear.
 
 A read served to Python raises the same tier as the direct tool. A custom
 connection stays paused after third-party text even if the guest asks for it
@@ -61,10 +71,14 @@ canonical evidence spans and use the Source capture's authorship, as Source read
 do. Asset lookup returns bounded structured listing metadata. It keeps the
 ordinary retention receipt and leaves same-turn follow and schedule operations available.
 
-Rust records whether either tier was raised in the reply's existing `tool_trace`
-JSON. `conversation_memory` and `chat_history` delimit that reply's returned text
-or snippets and raise the untrusted-text tier in the new turn. Ordinary history
-reads preserve user messages and clean replies. Bot's hand-off card read delimits
+Rust records newly admitted untrusted material in the reply's existing
+`tool_trace` JSON. `conversation_memory` and `chat_history` delimit that reply's
+returned text or snippets and raise the untrusted-text tier in the new turn.
+The automatic cold bootstrap raises the same tier for untrusted replies within
+its bounded transcript. The receipt stays on the originating reply, so tools
+recover their normal authority once that reply leaves the retained context and
+the current turn has no other untrusted material. Ordinary history reads
+preserve user messages and clean replies. Bot's hand-off card read delimits
 the linked session's guidance together with its saved answer and title.
 Offsets still address the original saved text. Replies saved before this receipt
 was recorded cannot retroactively recover it.

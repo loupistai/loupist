@@ -1,6 +1,6 @@
 import i18n, { useTranslation } from "@/i18n";
 import { formatNumber } from "@/i18n/format";
-import { ChevronRightIcon, CornerDownRightIcon } from "lucide-react";
+import { ChevronRightIcon } from "lucide-react";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { clockLabel, elapsedLabel, useNow, useThrottledAnnouncement } from "../../chat/runStatus";
 import { MOTION } from "../../chat/motion";
@@ -37,7 +37,7 @@ export function useShownLine(line: LiveLineView): LiveLineView {
       if (want.kind === "step") current.stepEnded = null;
       else if (current.stepEnded === null && showing.line.kind === "step") current.stepEnded = now;
       if (want.key === showing.line.key) return;
-      const urgent = want.kind === "stopping" || want.kind === "waiting";
+      const urgent = want.kind === "stopping" || want.kind === "waiting" || showing.line.kind === "waiting";
       let readyAt = urgent ? now : showing.at + DWELL_MS;
       if (!urgent && HELD_AFTER_STEP.has(want.kind) && current.stepEnded !== null) {
         readyAt = Math.max(readyAt, current.stepEnded + STEP_HOLD_MS);
@@ -49,7 +49,7 @@ export function useShownLine(line: LiveLineView): LiveLineView {
     evaluate();
     return () => window.clearTimeout(timer);
   }, [line.key]);
-  if (shown.line.key === line.key) return line;
+  if (line.kind === "waiting" || shown.line.kind === "waiting" || shown.line.key === line.key) return line;
   return shown.line;
 }
 
@@ -66,7 +66,7 @@ function LiveLine({ line, sinceMs }: { line: LiveLineView; sinceMs: number }) {
     <p className="turn-live" data-testid="turn-live" data-kind={shown.kind} data-sheen={shown.sheen || undefined} data-tone={shown.kind === "waiting" ? "you" : undefined}
       aria-label={t("chatProgressTimeline.runStatus")}>
       <span className="turn-live-glyph" aria-hidden="true"><TurnGlyph glyph={shown.glyph} /></span>
-      <Ticker id={shown.key} className="turn-live-text">
+      <Ticker key={shown.kind === "waiting" ? "waiting" : "working"} id={shown.key} className="turn-live-text">
         <span className="turn-live-label">{shown.label}</span>
         {shown.target ? <span className="turn-live-target" aria-hidden="true">{shown.target}</span> : null}
       </Ticker>
@@ -91,7 +91,7 @@ function BotWorkingLine({ line, sinceMs, onOpen }: { line: LiveLineView; sinceMs
     <button type="button" className="turn-live bot-working" data-testid="turn-live" data-kind={shown.kind} data-sheen={shown.sheen || undefined}
       data-tone={shown.kind === "waiting" ? "you" : undefined} onClick={onOpen} disabled={!onOpen}
       aria-label={t("bot.working", { label: [shown.label, shown.target].filter(Boolean).join(" · ") })}>
-      <Ticker id={shown.key} className="turn-live-text">
+      <Ticker key={shown.kind === "waiting" ? "waiting" : "working"} id={shown.key} className="turn-live-text">
         <span className="turn-live-label">{shown.label}</span>
         {shown.target ? <span className="turn-live-target">{shown.target}</span> : null}
       </Ticker>
@@ -107,8 +107,6 @@ type Props = {
   onOpenActivity?: () => void;
   /** The one live region for the whole turn, throttled. */
   announce: string;
-  /** Guidance sent while this reply runs; it applies after the current step. */
-  guiding?: readonly string[];
   /** The settled row: sources, copy and receipt, drawn by the card. */
   children?: ReactNode;
   /** The reply shows its notes on the page, so the line does not repeat the latest one. */
@@ -121,13 +119,14 @@ type Props = {
  * the actions, receipt and sources. At commit the live line fades out as the
  * action row fades in; nothing above the slot moves.
  */
-export function TurnFooter({ footer: given, announce, guiding, onOpenActivity, children, noteOnPage = false }: Props) {
+export function TurnFooter({ footer: given, announce, onOpenActivity, children, noteOnPage = false }: Props) {
   useTranslation("chat");
   const bot = useChatSurface().kind === "bot";
   // A note on the page right above the line is not said again: the line reads as working.
   const quiet = given.kind === "live" && noteOnPage ? given.line.besideNote : undefined;
   const footer = quiet && given.kind === "live" ? { ...given, line: quiet } : given;
-  const announced = useThrottledAnnouncement(quiet ? quiet.label : announce, true);
+  const waiting = footer.kind === "live" && footer.line.kind === "waiting";
+  const announced = useThrottledAnnouncement(quiet ? quiet.label : announce, !waiting);
   const arrived = useArrived();
   // The live line the reader last saw, kept for its exit when the slot settles.
   const [last, setLast] = useState<{ line: LiveLineView; sinceMs: number } | null>(footer.kind === "live" ? footer : null);
@@ -145,24 +144,13 @@ export function TurnFooter({ footer: given, announce, guiding, onOpenActivity, c
     <div className="turn-footer" data-state={footer.kind}>
       {footer.kind === "live" ? bot ? <BotWorkingLine line={footer.line} sinceMs={footer.sinceMs} onOpen={onOpenActivity} /> : <LiveLine line={footer.line} sinceMs={footer.sinceMs} />
         : <>
-          {last ? <p className={bot ? "turn-live bot-working" : "turn-live"} data-leaving="" aria-hidden="true">
+          {last && last.line.kind !== "waiting" ? <p className={bot ? "turn-live bot-working" : "turn-live"} data-leaving="" aria-hidden="true">
             {bot ? null : <span className="turn-live-glyph"><TurnGlyph glyph={last.line.glyph} /></span>}
             <span className="turn-live-label">{last.line.label}</span>
           </p> : null}
           <div className="message-action-bar message-footer-bar" data-arriving={arriving || undefined}>{children}</div>
         </>}
-      <span className="sr-only" aria-live="polite">{announced}</span>
-      {/* No status of its own: the conversation log already says a row it adds, once. */}
-      {footer.kind === "live" && guiding?.length ? <div className="chat-guiding">{guiding.map((text, index) => (
-        <div key={index} className="chat-guiding-row chat-steer-card" data-live="true">
-          <span className="chat-steer-badge">
-            <CornerDownRightIcon aria-hidden="true" />
-            <span>{t("chatProgressTimeline.steeringBadge")}</span>
-          </span>
-          <span className="chat-steer-text">{text}</span>
-          <span className="chat-steer-hint">{t("chatProgressTimeline.guidingHint")}</span>
-        </div>
-      ))}</div> : null}
+      <span className="sr-only" aria-live="polite">{!waiting && announced}</span>
     </div>
   );
 }

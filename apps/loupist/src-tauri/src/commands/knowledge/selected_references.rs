@@ -1,4 +1,5 @@
 use super::*;
+use crate::knowledge::world_store;
 
 const MAX_SELECTED_REFERENCES: usize = 8;
 const MAX_REFERENCE_ID_BYTES: usize = 128;
@@ -96,23 +97,26 @@ pub(in crate::commands) fn resolve_handoff_pins(
     admit(state, loupist_id)?;
     with_loupist_knowledge(state, loupist_id, |tx, blobs| {
         let read = crate::knowledge::KnowledgeWrite::bind(tx, blobs);
-        let worlds = if pins
+        let node_ids: std::collections::BTreeSet<_> = pins
             .iter()
-            .any(|pin| matches!(pin, HandoffPin::World { .. }))
-        {
+            .filter_map(|pin| match pin {
+                HandoffPin::World { world } => Some(world.as_str()),
+                HandoffPin::Lens { .. } => None,
+            })
+            .collect();
+        let worlds = if node_ids.is_empty() {
+            Vec::new()
+        } else {
             read.list_records(loupist_id)?
                 .into_iter()
                 .filter(|module| module.kind == RecordKind::World)
                 .filter_map(|record| {
-                    let revision = read
-                        .get_revision(loupist_id, record.revision_id.as_deref()?)
-                        .ok()?;
-                    let body = world_snapshot(&revision)?;
-                    Some((record, body))
+                    record.revision_id.as_ref()?;
+                    let nodes =
+                        world_store::nodes(tx, &record.record_id, node_ids.iter().copied()).ok()?;
+                    Some((record, nodes))
                 })
                 .collect::<Vec<_>>()
-        } else {
-            Vec::new()
         };
         let mut resolved = Vec::new();
         for pin in pins {
@@ -128,9 +132,7 @@ pub(in crate::commands) fn resolve_handoff_pins(
                     (module, "lens", lens)
                 }
                 HandoffPin::World { world } => {
-                    let mut matches = worlds
-                        .iter()
-                        .filter(|(_, body)| body.nodes.iter().any(|node| node.id == *world));
+                    let mut matches = worlds.iter().filter(|(_, nodes)| nodes.contains_key(world));
                     let Some((module, _)) = matches.next().filter(|_| matches.next().is_none())
                     else {
                         continue;
@@ -212,11 +214,17 @@ fn resolve_selected_reference(
         .as_deref()
         .filter(|value| !value.is_empty())?;
     let module = write.owned_record(loupist_id, record_id).ok()?;
+    let span_id = pin.span_id.as_deref().filter(|value| !value.is_empty());
+    if module.kind == RecordKind::World {
+        if span_id.is_some() || module.revision_id.as_deref() != Some(revision_id) {
+            return None;
+        }
+        return world_reference(write, &module, revision_id, &pin.kind, &pin.object_id);
+    }
     let revision = write.get_revision(loupist_id, revision_id).ok()?;
     if revision.record_id != module.record_id || revision.kind != module.kind {
         return None;
     }
-    let span_id = pin.span_id.as_deref().filter(|value| !value.is_empty());
     match pin.kind.as_str() {
         "source" if module.kind == RecordKind::Source => source_reference(
             write,
@@ -227,12 +235,6 @@ fn resolve_selected_reference(
         ),
         "lens" if module.kind == RecordKind::Lens && span_id.is_none() => {
             lens_reference(&module, &revision, &pin.object_id)
-        }
-        "world_node" if module.kind == RecordKind::World && span_id.is_none() => {
-            world_node_reference(&revision, &pin.object_id)
-        }
-        "world_claim" if module.kind == RecordKind::World && span_id.is_none() => {
-            world_claim_reference(&revision, &pin.object_id)
         }
         _ => None,
     }
@@ -300,48 +302,39 @@ fn lens_reference(
     }))
 }
 
-fn world_node_reference(
-    revision: &crate::knowledge::RecordRevision,
+fn world_reference(
+    write: &crate::knowledge::KnowledgeWrite<'_>,
+    module: &OwnedRecord,
+    revision_id: &str,
+    kind: &str,
     object_id: &str,
 ) -> Option<serde_json::Value> {
-    let body = world_snapshot(revision)?;
-    let node = body.nodes.iter().find(|node| node.id == object_id)?;
-    Some(serde_json::json!({
-        "kind": "world_node",
-        "objectId": node.id,
-        "tool": "world_read",
-        "read": {
-            "scope": "world",
-            "recordId": revision.record_id,
-            "revisionId": revision.revision_id,
-            "centerNodeId": node.id,
+    let tx = write.transaction();
+    let record_id = &module.record_id;
+    let mut read = serde_json::json!({
+        "scope": "world",
+        "recordId": record_id,
+        "revisionId": revision_id,
+    });
+    match kind {
+        "world_node" => {
+            let nodes = world_store::nodes(tx, record_id, [object_id]).ok()?;
+            nodes.get(object_id)?;
+            read["centerNodeId"] = serde_json::json!(object_id);
         }
-    }))
-}
-
-fn world_claim_reference(
-    revision: &crate::knowledge::RecordRevision,
-    object_id: &str,
-) -> Option<serde_json::Value> {
-    let body = world_snapshot(revision)?;
-    let claim = body.claims.iter().find(|claim| claim.id == object_id)?;
-    Some(serde_json::json!({
-        "kind": "world_claim",
-        "objectId": claim.id,
-        "tool": "world_read",
-        "read": {
-            "scope": "world",
-            "recordId": revision.record_id,
-            "revisionId": revision.revision_id,
-            "centerClaimId": claim.id,
+        "world_claim" => {
+            let claims = world_store::claims(tx, record_id, [object_id]).ok()?;
+            claims.get(object_id)?;
+            read["centerClaimId"] = serde_json::json!(object_id);
         }
+        _ => return None,
+    }
+    Some(serde_json::json!({
+        "kind": kind,
+        "objectId": object_id,
+        "tool": "world_read",
+        "read": read,
     }))
-}
-
-fn world_snapshot(
-    revision: &crate::knowledge::RecordRevision,
-) -> Option<crate::knowledge::WorldSnapshotBody> {
-    serde_json::from_value(revision.payload.clone()).ok()
 }
 
 fn reference_pin_bounded(pin: &crate::commands::ChatKnowledgePin) -> bool {

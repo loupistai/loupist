@@ -174,6 +174,55 @@ fn history_call(symbol: &str) -> SavedReadCall {
     }
 }
 
+/// A quote-only saved read can acquire daily bars for an explicit, unambiguous listing.
+pub(super) fn fallback_history_call(asset: &AssetRow) -> Option<SavedReadCall> {
+    let (symbols, needs_name) = symbols(&asset.reference.as_ref()?.fields);
+    match symbols.as_slice() {
+        [symbol] if !needs_name => Some(history_call(symbol)),
+        _ => None,
+    }
+}
+
+/// Only the validated fixed chart response can supply a catalog display name.
+pub(super) fn registered_name(
+    asset: &AssetRow,
+    call: &SavedReadCall,
+    payload: &serde_json::Value,
+) -> Option<String> {
+    let symbol = fast_symbol(call)?;
+    let reference = asset.reference.as_ref()?;
+    let (listings, verify_name) = symbols(&reference.fields);
+    if !listings.iter().any(|listing| listing == symbol)
+        || (verify_name && !matches_name(&asset.name, symbol, payload))
+        || payload.pointer("/listing/symbol")?.as_str()? != symbol
+    {
+        return None;
+    }
+    let english = ["/listing/longName", "/listing/shortName"]
+        .into_iter()
+        .filter_map(|key| payload.pointer(key).and_then(serde_json::Value::as_str))
+        .find_map(|name| crate::store::user_context::text(name, 256).ok())?;
+    // A selected registry name stays authoritative. Older rows may have retained
+    // the shorthand or ticker alongside the verified listing.
+    if reference.origin == AssetReferenceOrigin::Openfigi
+        && !reference
+            .fields
+            .ticker
+            .as_deref()
+            .is_some_and(|ticker| ticker.eq_ignore_ascii_case(&asset.name))
+        && !(identity_name(&english) != identity_name(&asset.name)
+            && matches_name(&asset.name, symbol, payload))
+    {
+        return None;
+    }
+    for local in ["삼성전자", "SK하이닉스"] {
+        if korean_symbol(symbol).is_some() && matches_name(local, symbol, payload) {
+            return Some(local.into());
+        }
+    }
+    Some(english)
+}
+
 fn yahoo_history_symbol(call: &SavedReadCall) -> Option<&str> {
     (call.tool == HISTORY
         && call.server.as_deref() == Some(SERVER)
@@ -246,8 +295,9 @@ fn identity_name(name: &str) -> String {
 fn matches_name(name: &str, symbol: &str, payload: &serde_json::Value) -> bool {
     let name = identity_name(name);
     let expected = match (symbol, name.as_str()) {
-        ("005930.KS", "삼성전자") => "samsung electronics",
-        ("000660.KS", "sk하이닉스" | "sk 하이닉스") => "sk hynix",
+        ("005930.KS", "삼성전자" | "삼전") => "samsung electronics",
+        ("000660.KS", "sk하이닉스" | "sk 하이닉스" | "하이닉스") => "sk hynix",
+        ("TSM", "tsmc") => "taiwan semiconductor manufacturing company",
         _ => &name,
     };
     !expected.is_empty()
@@ -287,42 +337,75 @@ where
         if verify_name && !matches_name(&asset.name, &symbol, &result.0) {
             continue;
         }
-        let Ok(history) = saved_read::history(&result.0, &call.fields) else {
+        let Ok(history) = saved_read::history(&result.0, &call.fields, listing.exchange.as_deref())
+        else {
             continue;
         };
+        let name = registered_name(asset, &call, &result.0);
         let Ok(price) = project_price(result, &call, None, Some(listing)) else {
             continue;
         };
-        matched.push(saved_read::StagedPriceRead {
-            asset_id: asset.asset_id.clone(),
-            read: SavedPriceRead {
-                state: PriceReadState::Ready,
-                current: call.clone(),
-                history: Some(call),
-                quoted_currency: None,
+        matched.push((
+            name,
+            saved_read::StagedPriceRead {
+                ack_ref: None,
+                expected: None,
+                expected_follow: None,
+                needs_follow: false,
+                history_dataset: None,
+                asset_id: asset.asset_id.clone(),
+                exchange: listing.exchange.clone(),
+                read: SavedPriceRead {
+                    state: PriceReadState::Ready,
+                    current: call.clone(),
+                    history: Some(call),
+                    quoted_currency: None,
+                },
+                price,
+                history,
             },
-            price,
-            history,
-        });
+        ));
     }
     if matched.len() > 1 && verify_name {
         return Ok(false);
     }
-    if let Some(staged) = matched
+    if let Some((name, staged)) = matched
         .into_iter()
-        .max_by(|a, b| a.price.date.cmp(&b.price.date))
+        .max_by(|(_, a), (_, b)| a.price.date.cmp(&b.price.date))
     {
-        return with_assets(state, loupist, true, |tx| {
+        let saved = with_assets(state, loupist, true, |tx| {
             let configured = saved_read::load(tx, loupist, &asset.asset_id)?
                 .is_some_and(|saved| saved.read.state != PriceReadState::None);
             if !configured {
                 assets::ensure_asset_page(tx, loupist, asset, now_ms())?;
                 saved_read::save(tx, loupist, &staged)?;
             }
-            Ok(true)
-        });
+            Ok(!configured)
+        })?;
+        if saved {
+            apply_registered_name(state, loupist, asset, name.as_deref())?;
+        }
+        return Ok(true);
     }
     Ok(false)
+}
+
+pub(super) fn apply_registered_name(
+    state: &AppState,
+    loupist: &str,
+    asset: &AssetRow,
+    name: Option<&str>,
+) -> Result<(), CommandError> {
+    if let Some(name) = name.filter(|name| *name != asset.name) {
+        if state
+            .store
+            .resolve_asset_name(loupist, asset, name)
+            .map_err(super::map_context_error)?
+        {
+            super::follows_changed(state);
+        }
+    }
+    Ok(())
 }
 
 #[cfg(test)]
@@ -378,6 +461,51 @@ mod tests {
                 ..Default::default()
             };
             assert_eq!(symbols(&listing), (vec![format!("005930.{suffix}")], false));
+        }
+    }
+
+    #[test]
+    fn a_legacy_listing_name_uses_only_its_own_verified_catalog_metadata() {
+        for (ticker, exchange, alias, long_name, expected) in [
+            (
+                "005930",
+                "KP",
+                "삼전",
+                "Samsung Electronics Co., Ltd.",
+                "삼성전자",
+            ),
+            ("000660", "KP", "하이닉스", "SK hynix Inc.", "SK하이닉스"),
+            (
+                "TSM",
+                "NYSE",
+                "tsmc",
+                "Taiwan Semiconductor Manufacturing Company Limited",
+                "Taiwan Semiconductor Manufacturing Company Limited",
+            ),
+        ] {
+            let asset = AssetRow {
+                asset_id: "persisted-id".into(),
+                name: alias.into(),
+                followed_at_ms: Some(1),
+                created_at_ms: 1,
+                reference: Some(AssetReference {
+                    aliases: Vec::new(),
+                    origin: AssetReferenceOrigin::Openfigi,
+                    fields: AssetReferenceFields {
+                        ticker: Some(ticker.into()),
+                        exchange: Some(exchange.into()),
+                        ..Default::default()
+                    },
+                }),
+            };
+            let call = fallback_history_call(&asset).unwrap();
+            let payload =
+                json!({"listing": {"symbol": call.arguments["symbol"], "longName": long_name}});
+            assert_eq!(
+                registered_name(&asset, &call, &payload).as_deref(),
+                Some(expected)
+            );
+            assert!(registered_name(&asset, &history_call("AA"), &payload).is_none());
         }
     }
 

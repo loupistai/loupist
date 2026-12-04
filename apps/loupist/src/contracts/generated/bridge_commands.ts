@@ -3,16 +3,19 @@
 
 import type { AgentSkillSummary } from "./agent_harness";
 import type { AppMenuContext } from "./app_menu";
-import type { BriefingSettings, BriefingSettingsRequest, BriefingsLoupistRequest, InboxItem, InboxPage, InboxRequest, InboxRunRequest, ReadRequest, UnreadCount } from "./briefings/commands";
+import type { InboxItem, InboxPage, InboxRequest, InboxRunRequest, ReadRequest, UnreadCount } from "./briefings/commands";
 import type { BotFocusRequest, ResidentRequest, TemplatesRequest } from "./briefings/desktop";
 import type { DesktopSettings, LoginItemRequest } from "./briefings/login_item";
 import type { ChatActivityDetail } from "./chat/activity";
 import type { ChatArtifact, ChatArtifactVersion } from "./chat/artifacts";
+import type { BotInboxItem } from "./chat/bot_inbox";
 import type { ModelVisibilityUpdateRequest } from "./commands";
 import type { ApprovalDecideRequest } from "./commands/approvals";
 import type { AssetEntitySetRequest, AssetVerdictUndoRequest } from "./commands/assets";
 import type { AssetFollowNameRequest, AssetIdRequest, AssetLookupRequest, AssetLookupResult, AssetOpenRequest, AssetPricePoint, AssetPriceSeriesRequest, AssetRow, AssetUnfollowOutcome, AssetUnfollowRequest, AssetsListRequest, StoredAssetQuote, ThinAssetPageView } from "./commands/assets/wire";
-import type { AttentionItem, NotifyRequest } from "./commands/attention";
+import type { AttentionDismissRequest, NotifyRequest } from "./commands/attention";
+import type { AttentionSnapshot } from "./commands/attention/projection";
+import type { BotInboxConnectivityRequest, BotInboxEditRequest, BotInboxEntryRequest, BotInboxRequest, BotInboxSubmitRequest } from "./commands/bot_inbox";
 import type { BotMemoryForgetRequest, BotMemoryForgetResponse, BotMemoryListEntry, BotMemoryListRequest, BotMemoryUpdateRequest } from "./commands/bot_memory";
 import type { AskAnswerRequest, OfferRequest } from "./commands/cards";
 import type { ChatRetryReceipt, ChatRetryRequest } from "./commands/chat_runtime";
@@ -34,15 +37,19 @@ import type { PrincipleArchiveRequest, PrincipleCreateRequest, PrincipleListRequ
 import type { SourceSelectionPin, SourceSelectionRequest } from "./commands/knowledge/source_selection";
 import type { WorkingNoteReadRequest, WorkingNotesPage, WorkingNotesRequest } from "./commands/knowledge/working_notes";
 import type { ClaimHistory, ClaimHistoryRequest, WorldChangesRequest, WorldChangesView } from "./commands/knowledge/world_changes";
+import type { ClaimCorrectRequest } from "./commands/knowledge/world_corrections";
+import type { EntityCorrectRequest } from "./commands/knowledge/world_entity_corrections";
+import type { WorldRereadSourcesRequest, WorldRestoreRequest } from "./commands/knowledge/world_restore";
 import type { RemoveRequest, UndoRequest, WorldSchemaLoupistRequest } from "./commands/knowledge/world_schema";
+import type { WorldStorageHealth, WorldStorageHealthRequest } from "./commands/knowledge/world_storage";
 import type { LegacyHoldingsStatus } from "./commands/legacy_holdings";
 import type { WorldKeepAwakeRequest } from "./commands/power";
 import type { ProviderQuotaRequest } from "./commands/provider_quota";
 import type { QuestionAnswerRequest } from "./commands/questions";
-import type { DeliveryRequest, HandoffResolutionsRequest, LearningProgramUndoAllRequest, LearningProgramUpdateRequest, PresetCommand, ProposalDeclineRequest, ProposalVisitRequest, RevisionRequest, RunNowRequest, RunRequest, ScheduledTasksLoupistRequest, StatusRequest, TaskRequest, TriggerGetRequest, TriggerRevertRequest, TriggerReviewRequest, TriggerView } from "./commands/scheduled_tasks";
+import type { DeliveryRequest, LearningProgramUndoAllRequest, LearningProgramUpdateRequest, PresetCommand, ProposalDeclineRequest, ProposalVisitRequest, RevisionRequest, RunNowRequest, RunRequest, ScheduledTasksLoupistRequest, StatusRequest, TaskRequest, TriggerGetRequest, TriggerRevertRequest, TriggerReviewRequest, TriggerView } from "./commands/scheduled_tasks";
 import type { PythonReplay, PythonStepReplayRequest, ScriptGetRequest, ScriptSaveRequest, ScriptTestRequest, ScriptsListRequest } from "./commands/scripts";
 import type { SkillCreateRequest, SkillDeleteRequest, SkillImportRequest, SkillReadRequest, SkillSaveRequest } from "./commands/skills";
-import type { ChatArtifactListRequest, ChatArtifactReadRequest, ChatArtifactRestoreRequest, ChatArtifactViewDto, ChatAttachmentReadDto, ChatAttachmentReadRequest, ChatBranchRequest, ChatControlReceiptDto, ChatControlRequestDto, ChatCreateRequest, ChatDeleteRequest, ChatFeedbackRequest, ChatMemorySetAsideRequest, ChatRenameRequest, ChatSaveState, ChatSavesRequest, ChatThreadDto, ChatVersionSwitchRequest, ChatWatchRequest, ChatWatchSnapshot, InteractiveChatSendRequest, LoupistArtifactItemDto, LoupistArtifactListRequest, LoupistCreateRequest, LoupistDeleteRequest, LoupistImportRequest, LoupistProfileUpdateRequest, LoupistReconnectRequest, LoupistSummary, LoupistWorkspace, RunStarted } from "./commands/types";
+import type { ChatArtifactListRequest, ChatArtifactReadRequest, ChatArtifactRestoreRequest, ChatArtifactViewDto, ChatAttachmentReadDto, ChatAttachmentReadRequest, ChatBranchRequest, ChatControlReceiptDto, ChatControlRequestDto, ChatCreateRequest, ChatDeleteRequest, ChatFeedbackRequest, ChatMemorySetAsideRequest, ChatRenameRequest, ChatSaveRequest, ChatSaveState, ChatSavesRequest, ChatThreadDto, ChatVersionSwitchRequest, ChatWatchRequest, ChatWatchSnapshot, InteractiveChatSendRequest, LoupistArtifactItemDto, LoupistArtifactListRequest, LoupistCreateRequest, LoupistDeleteRequest, LoupistImportRequest, LoupistProfileUpdateRequest, LoupistReconnectRequest, LoupistSummary, LoupistWorkspace, RunStarted } from "./commands/types";
 import type { UsageSummary, UsageSummaryRequest } from "./commands/usage";
 import type { ChatActivityRequest, WorkspacePathRequest } from "./commands/workspace";
 import type { DraftAttachment, DraftIdentity, StoredChatDraft, WorkspaceUiState, WorkspaceUiWriteRequest } from "./commands/workspace_ui";
@@ -67,6 +74,7 @@ import type { Principle } from "./knowledge/principles";
 import type { ProgramUndo } from "./knowledge/program_undo";
 import type { EntityFigures, EntityFiguresRequest } from "./knowledge/world_figures";
 import type { ConnectionView } from "./knowledge/world_followups";
+import type { WorldCheckpoints, WorldRestorePreview } from "./knowledge/world_restore";
 import type { WorldSchemaView } from "./knowledge/world_schema";
 import type { LoupistCapabilityBindingDto, LoupistCapabilityRequest, MarketplaceConnectorConfigureRequest, MarketplaceConnectorStatusDto, MarketplaceCredentialRequest, MarketplaceCredentialSaveRequest, MarketplaceCredentialStatusDto, MarketplaceSnapshotDto } from "./marketplace/catalog";
 import type { KeepAwakeStatus } from "./power";
@@ -80,7 +88,7 @@ import type { WorkbookRead, WorkbookRequest } from "./python_run/workbook";
 import type { RunActivity } from "./runs/coordinator";
 import type { DiagnosticsRequest } from "./runs/log";
 import type { WatchSnapshot } from "./scheduled_tasks";
-import type { HandoffResolution, Run, Task, TaskListItem, TriggerEvaluation } from "./scheduled_tasks/types";
+import type { Run, Task, TaskListItem, TriggerEvaluation } from "./scheduled_tasks/types";
 import type { ConfigReadRequest, ConfigSnapshot, ConfigUpdateRequest } from "./scoped_config";
 import type { SharingLoupistRequest } from "./sharing/commands";
 import type { PackAddRequest } from "./sharing/commands/add";
@@ -108,10 +116,7 @@ import type { BrowserTabBoundsRequest, BrowserTabHistoryRequest, BrowserTabNavig
 export type BridgeCommands = {
   app_menu_update: { request: AppMenuContext, response: null },
   bot_offer_accept: { request: OfferRequest, response: Task },
-  bot_offer_dismiss: { request: OfferRequest, response: null },
   bot_ask_answer: { request: AskAnswerRequest, response: null },
-  briefing_settings_get: { request: BriefingsLoupistRequest, response: BriefingSettings },
-  briefing_settings_set: { request: BriefingSettingsRequest, response: BriefingSettings },
   inbox_list: { request: InboxRequest, response: InboxPage },
   inbox_run_get: { request: InboxRunRequest, response: InboxItem | null },
   inbox_mark_read: { request: ReadRequest, response: null },
@@ -141,12 +146,21 @@ export type BridgeCommands = {
   watchlist_quotes: { request: AssetsListRequest, response: Array<StoredAssetQuote> },
   asset_price_series: { request: AssetPriceSeriesRequest, response: Array<AssetPricePoint> },
   asset_verdict_undo: { request: AssetVerdictUndoRequest, response: ThinAssetPageView },
-  attention_list: { request: never, response: Array<AttentionItem> },
+  attention_list: { request: never, response: AttentionSnapshot },
+  attention_item_dismiss: { request: AttentionDismissRequest, response: AttentionSnapshot },
   attention_notify: { request: NotifyRequest, response: boolean },
   chat_abort: { request: never, response: null },
   chat_retry_last: { request: ChatRetryRequest, response: ChatRetryReceipt },
   chat_deep_research_continue: { request: ChatDeepResearchContinueRequest, response: RunStarted },
   chat_saves: { request: ChatSavesRequest, response: Array<ChatSaveState> },
+  chat_save_retry: { request: ChatSaveRequest, response: null },
+  chat_save_discard: { request: ChatSaveRequest, response: null },
+  bot_submit: { request: BotInboxSubmitRequest, response: BotInboxItem },
+  bot_inbox_snapshot: { request: BotInboxRequest, response: Array<BotInboxItem> },
+  bot_inbox_edit: { request: BotInboxEditRequest, response: BotInboxItem },
+  bot_inbox_withdraw: { request: BotInboxEntryRequest, response: BotInboxItem },
+  bot_inbox_resume: { request: BotInboxRequest, response: Array<BotInboxItem> },
+  bot_inbox_connectivity: { request: BotInboxConnectivityRequest, response: null },
   chat_send: { request: InteractiveChatSendRequest, response: RunStarted },
   chat_steer: { request: ChatControlRequestDto, response: ChatControlReceiptDto },
   chat_unwatch: { request: ChatWatchRequest, response: null },
@@ -276,6 +290,7 @@ export type BridgeCommands = {
   scheduled_task_confirm: { request: RevisionRequest, response: Task },
   scheduled_task_delete: { request: RevisionRequest, response: null },
   scheduled_proposal_set_declined: { request: ProposalDeclineRequest, response: null },
+  scheduled_proposal_visit_start: { request: ProposalVisitRequest, response: null },
   scheduled_proposal_visit_end: { request: ProposalVisitRequest, response: null },
   scheduled_task_discard: { request: TaskRequest, response: null },
   notification_permission_settings_open: { request: never, response: null },
@@ -296,10 +311,6 @@ export type BridgeCommands = {
   learning_program_undo_all: { request: LearningProgramUndoAllRequest, response: ProgramUndo },
   scheduled_task_watch: { request: RunRequest, response: WatchSnapshot | null },
   scheduled_tasks_activity: { request: ScheduledTasksLoupistRequest, response: Array<Run> },
-  scheduled_handoff_resolutions: {
-    request: HandoffResolutionsRequest,
-    response: Array<HandoffResolution>,
-  },
   scheduled_tasks_list: { request: ScheduledTasksLoupistRequest, response: Array<TaskListItem> },
   skills_create: { request: SkillCreateRequest, response: SkillCatalog },
   skills_delete: { request: SkillDeleteRequest, response: SkillCatalog },
@@ -439,6 +450,16 @@ export type BridgeCommands = {
   site_favicon: { request: never, response: string | null },
   world_keep_awake_get: { request: never, response: KeepAwakeStatus },
   world_keep_awake_set: { request: WorldKeepAwakeRequest, response: KeepAwakeStatus },
+  knowledge_world_claim_correct: { request: ClaimCorrectRequest, response: null },
+  knowledge_world_entity_correct: { request: EntityCorrectRequest, response: null },
   lens_section_edit: { request: LensSectionEditRequest, response: null },
   knowledge_entity_figures: { request: EntityFiguresRequest, response: EntityFigures },
+  knowledge_world_storage_health: {
+    request: WorldStorageHealthRequest,
+    response: WorldStorageHealth,
+  },
+  knowledge_world_checkpoints: { request: KnowledgeCatalogRequest, response: WorldCheckpoints },
+  knowledge_world_restore: { request: WorldRestoreRequest, response: WorldRestorePreview },
+  knowledge_world_reread_sources: { request: WorldRereadSourcesRequest, response: SourcesRetried },
+  knowledge_world_export: { request: KnowledgeCatalogRequest, response: string | null },
 };

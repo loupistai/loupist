@@ -106,8 +106,15 @@ impl SqliteStore {
         }
         match self.persist_remounted_profile(&current, &root) {
             Ok(updated) => Ok(Some(updated)),
-            Err(_) => {
-                failures.insert(key);
+            Err(error) => {
+                // A verified WAL checkpoint can be held by an independent
+                // reader. Unlike a rejected identity this can clear on retry.
+                let busy = matches!(error, StoreError::Sqlite(ref e) if matches!(
+                    e.sqlite_error_code(), Some(rusqlite::ErrorCode::DatabaseBusy | rusqlite::ErrorCode::DatabaseLocked)
+                ));
+                if !busy {
+                    failures.insert(key);
+                }
                 eprintln!(
                     "Loupist could not verify a remounted folder for {}",
                     profile.id
@@ -131,10 +138,13 @@ impl SqliteStore {
         use std::path::Path;
 
         expected.validate().map_err(invalid)?;
+        let _admission = self.folder_admission()?;
+        let gate = self.bind_gate(&expected.id)?;
+        let _gate = super::lock_store(&gate)?;
         if super::lock_store(&self.folders)?.contains_key(&expected.id) {
             return Err(StoreError::Conflict("Loupist storage is already bound"));
         }
-        let dir = root.path().join(".loupist");
+        let dir = super::folder::data_directory(root)?;
         let data_root = BoundLoupistRoot::open_unbound(dir.clone()).map_err(invalid)?;
         let _folder_lock = crate::app::AppInstanceLock::acquire(&dir).map_err(invalid)?;
         // The instance lock prevents an in-process folder open while the
@@ -212,7 +222,9 @@ impl SqliteStore {
         let catalog = self.lock()?;
         // Both on-disk databases need rollback journals for SQLite's atomic
         // super-journal commit. The catalog mutex excludes its other callers.
-        catalog.pragma_update(None, "journal_mode", "DELETE")?;
+        super::folder::checkpoint(&database.connection)?;
+        super::folder::checkpoint(&catalog)?;
+        super::folder::set_journal(&catalog, None, "DELETE")?;
         let result: StoreResult<LoupistProfile> = (|| {
             let mut uri = tauri::Url::from_file_path(catalog_path)
                 .map_err(|_| StoreError::Conflict("Loupist catalog path is invalid"))?;
@@ -305,7 +317,9 @@ impl SqliteStore {
             detached?;
             Ok(updated)
         })();
-        let restored = catalog.pragma_update(None, "journal_mode", "WAL");
+        self.catalog_cleanup
+            .store(true, std::sync::atomic::Ordering::Release);
+        let restored = self.finish_catalog_cleanup(&catalog);
         let updated = result?;
         restored?;
         Ok(updated)
@@ -319,8 +333,8 @@ fn invalid(error: impl std::fmt::Display) -> StoreError {
 
 #[cfg(unix)]
 struct AdmittedDatabase {
-    file: std::fs::File,
     connection: rusqlite::Connection,
+    file: std::fs::File,
     path: std::path::PathBuf,
 }
 
@@ -330,7 +344,7 @@ impl AdmittedDatabase {
         use std::os::unix::fs::OpenOptionsExt;
         let file = std::fs::OpenOptions::new()
             .read(true)
-            .custom_flags(libc::O_NOFOLLOW | libc::O_CLOEXEC)
+            .custom_flags(libc::O_NOFOLLOW | libc::O_CLOEXEC | libc::O_NONBLOCK)
             .open(&path)
             .map_err(invalid)?;
         if !file.metadata().map_err(invalid)?.is_file() {
@@ -374,17 +388,8 @@ pub(super) fn verify_database(
         ));
     }
     let mut moved: std::ffi::c_int = 0;
-    // SAFETY: this connection is exclusively used on this thread, the schema is its
-    // retained folder database, and SQLite writes one integer to this pointer.
-    let result = unsafe {
-        rusqlite::ffi::sqlite3_file_control(
-            connection.handle(),
-            schema.as_ptr(),
-            rusqlite::ffi::SQLITE_FCNTL_HAS_MOVED,
-            (&mut moved as *mut std::ffi::c_int).cast(),
-        )
-    };
-    if result != rusqlite::ffi::SQLITE_OK || moved != 0 {
+    connection.file_control(Some(schema), rusqlite::FileControl::HasMoved(&mut moved))?;
+    if moved != 0 {
         return Err(StoreError::Conflict(
             "SQLite folder database no longer matches its held file",
         ));

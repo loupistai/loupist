@@ -8,6 +8,11 @@ import { canApproveTrigger, metDryRunDays, triggerArgumentRows, whenMetSummary }
 import { humanizeToolName } from "../connections/custom/toolTitle";
 import { Button } from "../ui/button";
 import { Spinner } from "../ui/spinner";
+import { useCurrentVisit } from "../../app/loupistVisit";
+import { useChatExecution } from "./ChatExecutionContext";
+import { useAttentionRecord } from "./attentionRecord";
+import { submitAttention } from "../../app/useAttention";
+import { useChatAction } from "./useChatAction";
 import "@/styles/bot-cards.css";
 
 /** Proposal, update and code for a check. Turn on pins the hash the host will run. */
@@ -26,8 +31,11 @@ type TriggerCardProps = {
 };
 
 export function TriggerCard(props: TriggerCardProps) {
+  const scope = useChatExecution();
+  const visit = useCurrentVisit(props.loupistId)?.id;
   const displayed = props.trigger.pending ?? props.trigger.script;
-  return <TriggerReview key={`${props.loupistId}:${props.taskId}:${props.revision}:${displayed.version}:${displayed.sha256}`} {...props} />;
+  return <TriggerReview key={JSON.stringify([props.loupistId, scope?.threadId, scope?.active, visit, props.taskId, props.revision, displayed.version, displayed.sha256])}
+    {...props} visit={visit} active={scope?.active ?? true} />;
 }
 
 // Estimate the reads on a day when this check actually runs.
@@ -127,16 +135,19 @@ function humanizeArgValue(
   return fallback;
 }
 
-function TriggerReview({ trigger, bridge, loupistId, taskId, revision, schedule, prompt, preset, onChanged, onChangeDraft }: TriggerCardProps) {
+function TriggerReview({ trigger, bridge, loupistId, taskId, revision, schedule, prompt, preset, onChanged, onChangeDraft, visit, active }: TriggerCardProps & { visit?: number; active: boolean }) {
   const { t } = useTranslation("briefings");
   const { t: tChat } = useTranslation("chat");
+  const capture = useChatAction(bridge, loupistId, visit);
   const [code, setCode] = useState<string | null>(null);
   const [instructions, setInstructions] = useState(false);
   const [assetLookup, setAssetLookup] = useState<AssetLookupState>(() => ({ status: typeof bridge.assetsList === "function" ? "loading" : "failed", names: new Map() }));
   const [busyAction, setBusyAction] = useState<"approve" | "test" | "code" | "revert" | null>(null);
   const [failed, setFailed] = useState(false);
   const [tested, setTested] = useState<string | null>(null);
-  const busy = busyAction !== null;
+  const { item, busy: submitting, key } = useAttentionRecord(bridge, loupistId,
+    trigger.pending ? "triggerUpdate" : trigger.state === "failing" ? "triggerFailing" : "proposal", taskId, { revision });
+  const busy = busyAction !== null || submitting;
   useEffect(() => {
     if (typeof bridge.assetsList !== "function") {
       setAssetLookup({ status: "failed", names: new Map() });
@@ -169,9 +180,13 @@ function TriggerReview({ trigger, bridge, loupistId, taskId, revision, schedule,
   const metDays = dry ? metDryRunDays(dry.days) : [];
   const version = trigger.pending?.version ?? trigger.script.version;
   const sha = trigger.pending?.sha256 ?? trigger.script.sha256;
-  const waiting = trigger.state === "proposed" || Boolean(trigger.pending);
+  const pending = trigger.state === "proposed" || Boolean(trigger.pending);
+  const waiting = Boolean(item) && pending;
   const canApprove = canApproveTrigger(trigger) !== null;
   const act = async (action: "approve" | "test" | "code" | "revert") => {
+    if (!active || busy) return;
+    const current = capture();
+    if (!current()) return;
     const review = { loupist_id: loupistId, task_id: taskId, expected_revision: revision, version, sha256: sha };
     setBusyAction(action);
     setFailed(false);
@@ -179,26 +194,30 @@ function TriggerReview({ trigger, bridge, loupistId, taskId, revision, schedule,
       if (action === "code") {
         if (code !== null) { setCode(null); return; }
         const view = await bridge.scheduledTriggerGet({ loupist_id: loupistId, task_id: taskId, version });
+        if (!current()) return;
         if (view.version !== version || view.sha256 !== sha) throw new Error();
         setCode(view.code);
       } else if (action === "test") {
-        const result = await bridge.scheduledTriggerTest(review);
+        const result = item ? await submitAttention(bridge, item, guard => bridge.scheduledTriggerTest({ ...review, ...guard })) : await bridge.scheduledTriggerTest(review);
+        if (!current()) return;
         if (result.version !== version || result.sha256 !== sha) throw new Error();
         setTested(result.reading || result.error || result.outcome);
         onChanged?.();
       } else if (action === "revert") {
         const prior = trigger.approved_versions.at(-2) ?? trigger.approved_versions.at(-1);
         if (!prior) return;
-        await bridge.scheduledTriggerRevert({ loupistId, taskId, toVersion: prior.version });
-        onChanged?.();
+        if (item) await submitAttention(bridge, item, guard => bridge.scheduledTriggerRevert({ loupistId, taskId, toVersion: prior.version, ...guard }));
+        else await bridge.scheduledTriggerRevert({ loupistId, taskId, toVersion: prior.version });
+        if (current()) onChanged?.();
       } else {
-        await bridge.scheduledTriggerApprove(review);
-        onChanged?.();
+        if (!item) return;
+        await submitAttention(bridge, item, guard => bridge.scheduledTriggerApprove({ ...review, ...guard }));
+        if (current()) onChanged?.();
       }
     } catch {
-      setFailed(true);
+      if (current()) setFailed(true);
     } finally {
-      setBusyAction(null);
+      if (current()) setBusyAction(null);
     }
   };
   const savedScores = dry?.scores;
@@ -210,7 +229,7 @@ function TriggerReview({ trigger, bridge, loupistId, taskId, revision, schedule,
     && "sha256" in baseline && baseline.sha256 === trigger.approved.sha256
     ? savedScores : undefined;
   const notComparable = scores ? scores.days.length - scores.compared : 0;
-  return <div className="trigger-review" data-trigger-state={trigger.state}>
+  return <div className="trigger-review" data-trigger-state={trigger.state} data-attention-key={key} tabIndex={-1}>
     <dl className="schedule-delivery">
       <div><dt>{t("schedule.checks")}</dt><dd>{summary}</dd></div>
       {args.map(row => <div key={row.key}><dt>{row.displayLabel}</dt><dd>{row.displayValue}</dd></div>)}
@@ -252,7 +271,7 @@ function TriggerReview({ trigger, bridge, loupistId, taskId, revision, schedule,
     <div className="message-schedule-actions">
       {waiting && <Button size="sm" disabled={busy || !canApprove} onClick={() => void act("approve")}>{trigger.pending ? t("schedule.check.update", { version }) : t("schedule.turnOn")}</Button>}
       {onChangeDraft && <Button size="sm" variant="ghost" onClick={() => onChangeDraft(t("schedule.changePrompt", { title: summary }))}>{t("schedule.check.change")}</Button>}
-      <Button size="sm" variant={waiting && !canApprove ? "outline" : "ghost"} disabled={busy} onClick={() => void act("test")}>{busyAction === "test" ? <Spinner aria-hidden="true" role={undefined} /> : null}{t("schedule.check.testNow")}</Button>
+      <Button size="sm" variant={waiting && !canApprove ? "outline" : "ghost"} disabled={busy || (pending && !item)} onClick={() => void act("test")}>{busyAction === "test" ? <Spinner aria-hidden="true" role={undefined} /> : null}{t("schedule.check.testNow")}</Button>
       <Button size="sm" variant="ghost" disabled={busy} aria-expanded={code !== null} onClick={() => void act("code")}>{code !== null ? t("schedule.check.hideCode") : t("schedule.check.viewCode")}</Button>
       {trigger.approved_versions.length > 1 && <Button size="sm" variant="ghost" disabled={busy} onClick={() => void act("revert")}>{t("schedule.check.revert")}</Button>}
     </div>

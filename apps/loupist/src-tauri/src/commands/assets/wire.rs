@@ -36,6 +36,10 @@ pub struct AssetReferenceFields {
 #[cfg_attr(test, derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub struct AssetReference {
+    /// Earlier names for this same listing, retained after the host resolves a canonical name.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[cfg_attr(test, ts(optional = nullable))]
+    pub aliases: Vec<String>,
     #[serde(flatten)]
     pub fields: AssetReferenceFields,
     pub origin: AssetReferenceOrigin,
@@ -284,6 +288,10 @@ pub struct AssetStoredPrice {
 #[cfg_attr(test, derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub struct AssetPricePoint {
+    /// A close returned for this listing session, independent of the last observed price.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
+    pub close: Option<f64>,
     pub value: f64,
     pub date: String,
 }

@@ -71,10 +71,11 @@ fn run(request: WorkerRequest) -> Result<i32, i32> {
     let module =
         Module::from_file(&engine, request.runtime.join("python-snapshot.wasm")).map_err(|_| 1)?;
     let mut wasi = WasiCtxBuilder::new();
-    // -I suppresses environment and project startup. The submitted source is
-    // compiled separately so a leading future-import still works.
+    // -I suppresses environment and project startup. Only the staged, read-only
+    // hooks can take precedence over the pinned stdlib zip. Compile the submitted
+    // source separately so a leading future-import still works.
     let source = format!(
-        "import os\nos.chdir('/workspace')\nexec(compile({}, '<run_python>', 'exec'), {{'__name__':'__main__'}})",
+        "import os, sys\nsys.path.insert(0, '/usr/local/lib/loupist')\nos.chdir('/workspace')\nexec(compile({}, '<run_python>', 'exec'), {{'__name__':'__main__'}})",
         serde_json::to_string(&request.code).map_err(|_| 125)?
     );
     // Read-only preopens are the runtime and the snapshot roots. Writable

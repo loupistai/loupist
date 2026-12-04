@@ -1,10 +1,10 @@
 import type { AppMenuContext, BotFocusRequest, BotMemoryForgetRequest, BotMemoryForgetResponse, BotMemoryListEntry, BotMemoryListRequest, BotMemoryUpdateRequest, DeliveryRequest, MessageUndo, OpenRouterQuota, PermissionProgress, PresetCommand, ProposalDeclineRequest, ProposalVisitRequest, ResidentRequest, RunNowRequest, TemplatesRequest, UsageSummary, UsageSummaryRequest } from "./generated";
 import type { LegacyHoldingsStatus } from "./legacyHoldings";
 import type { NoticeSettings } from "../bridge/notice";
-import type { AttentionItem, AttentionNotifyRequest } from "./attention";
+import type { AttentionDismissRequest, AttentionGuard, AttentionSnapshot, AttentionNotifyRequest } from "./attention";
 import type { AssetBridge } from "./assets";
 import type { JournalListRequest, JournalCreateRequest, JournalUpdateRequest, JournalArchiveRequest } from "./knowledge";
-import type { BriefingSettings, BriefingSettingsRequest, InboxRequest, InboxPage, InboxUnreadCount, InboxChangedEvent, InboxOpenEvent, BriefingResidentSettings } from "./scheduled";
+import type { InboxRequest, InboxPage, InboxUnreadCount, InboxChangedEvent, InboxOpenEvent, BriefingResidentSettings } from "./scheduled";
 import type { Principle, PrincipleListRequest, PrincipleCreateRequest, PrincipleUpdateRequest, PrincipleArchiveRequest } from "./knowledge";
 import type { CustomConnectionsBridge } from "./customConnections";
 import type { SharingBridge } from "./sharing";
@@ -24,6 +24,13 @@ import type {
   BrowserTabState,
 } from "./browser";
 import type {
+  BotInboxChanged,
+  BotInboxConnectivityRequest,
+  BotInboxEditRequest,
+  BotInboxEntryRequest,
+  BotInboxItem,
+  BotInboxRequest,
+  BotInboxSubmitRequest,
   ChatArtifact,
   ChatArtifactView,
   ChatArtifactVersion,
@@ -44,6 +51,7 @@ import type {
   ChatWatchRequest,
   ChatWatchSnapshot,
   ChatSaveState,
+  ChatSaveRequest,
   ChatSaveChangedEvent,
   LoupistWorkspace,
   ResearchHandoffReceipt,
@@ -167,11 +175,8 @@ export interface LoupistBridge extends CustomConnectionsBridge, AssetBridge, Sha
   configReveal(request: { scope: ConfigScope }): Promise<void>;
   runLogsReveal(request: { loupist_id: string | null }): Promise<void>;
   runLogsLastError(request: { loupist_id: string | null }): Promise<string | null>;
-  briefingSettingsGet(request: { loupistId: string }): Promise<BriefingSettings>;
-  briefingSettingsSet(request: BriefingSettingsRequest): Promise<BriefingSettings>;
-  botOfferAccept(request: { loupistId: string; offerId: string }): Promise<ScheduledTask>;
-  botOfferDismiss(request: { loupistId: string; offerId: string }): Promise<void>;
-  botAskAnswer(request: { loupistId: string; askId: string; choice: number }): Promise<void>;
+  botOfferAccept(request: Partial<AttentionGuard> & { loupistId: string; offerId: string }): Promise<ScheduledTask>;
+  botAskAnswer(request: Partial<AttentionGuard> & { loupistId: string; askId: string; choice: number }): Promise<void>;
   loginItemSet(request: { enabled: boolean }): Promise<BriefingResidentSettings>;
   loginItemHintDismiss(): Promise<BriefingResidentSettings>;
   loginItemOpenSettings(): Promise<void>;
@@ -183,8 +188,10 @@ export interface LoupistBridge extends CustomConnectionsBridge, AssetBridge, Sha
   inboxUnreadCounts(): Promise<InboxUnreadCount[]>;
   onInboxChanged(handler: (event: InboxChangedEvent) => void): () => void;
   onInboxOpen(handler: (event: InboxOpenEvent) => void): () => void;
-  /** Approvals still pending, unread scheduled results and checks coming due, across Loupists. */
-  attentionList(): Promise<AttentionItem[]>;
+  /** Full revisioned projection shared across attention surfaces in this window. */
+  attentionList(): Promise<AttentionSnapshot>;
+  onAttentionChanged(handler: (snapshot: AttentionSnapshot) => void, ready: () => void): () => void;
+  attentionItemDismiss(request: AttentionDismissRequest): Promise<AttentionSnapshot>;
   /** An OS notification for a chat the user is not watching; false when not sent. */
   attentionNotify(request: AttentionNotifyRequest): Promise<boolean>;
   scheduledTaskFromPreset(request: PresetCommand): Promise<ScheduledTask>;
@@ -205,19 +212,19 @@ export interface LoupistBridge extends CustomConnectionsBridge, AssetBridge, Sha
   /** Every scheduled task of the Loupist with its latest run, for the Schedule tab. */
   scheduledTasksList(request: { loupist_id: string }): Promise<ScheduledTaskListItem[]>;
   /** Pause or resume; the revision guards against a concurrent edit. */
-  scheduledTaskSetStatus(request: ScheduledTaskIdentity & { expected_revision: number; status: "active" | "paused" }): Promise<ScheduledTask>;
-  /** Deletes a custom task; the briefing is turned off from its settings instead. */
+  scheduledTaskSetStatus(request: ScheduledTaskIdentity & Partial<AttentionGuard> & { expected_revision: number; status: "active" | "paused" }): Promise<ScheduledTask>;
+  /** Deletes a scheduled task and its run history. */
   scheduledTaskDelete(request: ScheduledTaskIdentity & { expected_revision: number }): Promise<void>;
   /** The task's run history, newest first. */
   scheduledTaskRuns(request: ScheduledTaskIdentity): Promise<ScheduledRun[]>;
   /** The current task behind a Chat card, or null once it is gone. */
   scheduledTaskGet(request: ScheduledTaskIdentity): Promise<ScheduledTask | null>;
   /** The user's one-tap OK for a task the Loupist proposed in conversation. */
-  scheduledTaskConfirm(request: ScheduledTaskIdentity & { expected_revision: number }): Promise<ScheduledTask>;
+  scheduledTaskConfirm(request: ScheduledTaskIdentity & Partial<AttentionGuard> & { expected_revision: number }): Promise<ScheduledTask>;
   /** Declines a proposed task that was never confirmed. */
   scheduledProposalSetDeclined(request: ProposalDeclineRequest): Promise<void>;
+  scheduledProposalVisitStart(request: ProposalVisitRequest): Promise<void>;
   scheduledProposalVisitEnd(request: ProposalVisitRequest): Promise<void>;
-  scheduledHandoffResolutions?: ScriptCommand<"scheduled_handoff_resolutions">;
   scheduledTaskDiscard(request: ScheduledTaskIdentity): Promise<void>;
   scheduledTasksActivity(request: { loupist_id: string }): Promise<ScheduledRun[]>;
   scheduledTaskWatch(request: ScheduledRunIdentity, observer: StreamObserver<ChatStreamEvent>): Promise<ScheduledTaskWatch | null>;
@@ -268,7 +275,7 @@ export interface LoupistBridge extends CustomConnectionsBridge, AssetBridge, Sha
   /** Clears the pending "Now using …" line once it was shown (on send or ×). */
   modelNoticeAck(request: { id: string }): Promise<ModelCatalog>;
   /** Rust emits `provider-status` on every state or notice change. */
-  onProviderStatus(handler: (event: ProviderStatusEvent) => void): () => void;
+  onProviderStatus(handler: (event: ProviderStatusEvent) => void, ready?: () => void): () => void;
   marketplaceSnapshot(): Promise<MarketplaceSnapshot>;
   loupistCapabilityList(loupist_id: string): Promise<LoupistCapabilityBinding[]>;
   agentSkillCatalog(loupist_id: string): Promise<AgentSkillSummary[]>;
@@ -348,9 +355,9 @@ export interface LoupistBridge extends CustomConnectionsBridge, AssetBridge, Sha
   /** Shows another version of the chat's tail; the shown one becomes a version. */
   chatVersionSwitch(request: import("./chat").ChatVersionSwitchRequest): Promise<ChatThread>;
   /** The user's answer to an approval card; the waiting tool call resumes or is skipped. */
-  chatApprovalDecide(request: { loupist_id: string; request_id: string; decision: import("./chat").ChatApprovalDecision }): Promise<void>;
+  chatApprovalDecide(request: Partial<AttentionGuard> & { loupist_id: string; request_id: string; decision: import("./chat").ChatApprovalDecision }): Promise<void>;
   /** The user's answer to a question card: exactly one of `choice` (an option index) and `text`. */
-  chatQuestionAnswer(request: { loupist_id: string; request_id: string; choice?: number; text?: string }): Promise<void>;
+  chatQuestionAnswer(request: Partial<AttentionGuard> & { loupist_id: string; request_id: string; choice?: number; text?: string }): Promise<void>;
   chatDelete(request: ChatDeleteRequest): Promise<void>;
   chatAttachmentRead(
     loupist_id: string,
@@ -369,6 +376,14 @@ export interface LoupistBridge extends CustomConnectionsBridge, AssetBridge, Sha
   ): Promise<ChatArtifactView>;
   chatArtifactVersions(loupist_id: string, thread_id: string, artifact_id: string): Promise<ChatArtifactVersion[]>;
   chatArtifactRestore(request: ChatArtifactRestoreRequest): Promise<ChatArtifactView>;
+  botSubmit(request: BotInboxSubmitRequest): Promise<BotInboxItem>;
+  botInboxSnapshot(request: BotInboxRequest): Promise<BotInboxItem[]>;
+  botInboxEdit(request: BotInboxEditRequest): Promise<BotInboxItem>;
+  botInboxWithdraw(request: BotInboxEntryRequest): Promise<BotInboxItem>;
+  botInboxResume(request: BotInboxRequest): Promise<BotInboxItem[]>;
+  botInboxConnectivity(request: BotInboxConnectivityRequest): Promise<void>;
+  /** Subscribe before reading the snapshot. Merge both by client UUID and revision. */
+  onBotInboxChanged(handler: (event: BotInboxChanged) => void, onListening?: () => void): () => void;
   chatSend(
     request: ChatSendRequest,
     observer: StreamObserver<ChatStreamEvent>,
@@ -391,10 +406,14 @@ export interface LoupistBridge extends CustomConnectionsBridge, AssetBridge, Sha
   chatAbort(run_id: string): Promise<void>;
   /** Replies of the Loupist whose saves wait on their own, oldest first; read after subscribing to `onChatSaveChanged`. */
   chatSaves(request: { loupist_id: string }): Promise<ChatSaveState[]>;
-  onChatSaveChanged(handler: (event: ChatSaveChangedEvent) => void): () => void;
+  chatSaveRetry(request: ChatSaveRequest): Promise<void>;
+  chatSaveDiscard(request: ChatSaveRequest): Promise<void>;
+  onChatSaveChanged(handler: (event: ChatSaveChangedEvent) => void, onListening?: () => void): () => void;
   runActivityList(): Promise<RunActivity[]>;
   knowledgeGrowthEvents(request: import("./knowledge").GrowthEventsQuery): Promise<import("./knowledge").GrowthEventsPage>;
   knowledgeCatalog(request: KnowledgeCatalogRequest): Promise<KnowledgeCatalog>;
+  knowledgeWorldClaimCorrect(request: import("./knowledge").ClaimCorrectRequest): Promise<void>;
+  knowledgeWorldEntityCorrect(request: import("./knowledge").EntityCorrectRequest): Promise<void>;
   knowledgeWorldQuery(request: WorldGraphQuery): Promise<WorldGraphView>;
   knowledgeWorldChanges: ScriptCommand<"knowledge_world_changes">;
   knowledgeWorldClaimHistory: ScriptCommand<"knowledge_world_claim_history">;
@@ -451,4 +470,9 @@ export interface LoupistBridge extends CustomConnectionsBridge, AssetBridge, Sha
   /** The user writes one section in their own words; read the page again after it. A stale `revision` rejects with `conflict`. */
   lensSectionEdit(request: import("./lens").LensSectionEditRequest): Promise<void>;
   knowledgeEntityFigures(request: import("./knowledge").EntityFiguresRequest): Promise<import("./knowledge").EntityFigures>;
+  knowledgeWorldStorageHealth(request: import("./knowledge").WorldStorageHealthRequest): Promise<import("./knowledge").WorldStorageHealth>;
+  knowledgeWorldCheckpoints(request: KnowledgeCatalogRequest): Promise<import("./knowledge").WorldCheckpoints>;
+  knowledgeWorldRestore(request: import("./knowledge").WorldRestoreRequest): Promise<import("./knowledge").WorldRestorePreview>;
+  knowledgeWorldRereadSources(request: import("./knowledge").WorldRereadSourcesRequest): Promise<import("./knowledge").SourcesRetried>;
+  knowledgeWorldExport(request: KnowledgeCatalogRequest): Promise<string | null>;
 }

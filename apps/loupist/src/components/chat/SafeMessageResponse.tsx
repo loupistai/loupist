@@ -69,6 +69,8 @@ class MessageRenderBoundary extends Component<
 type Props = {
   text: string;
   isAnimating: boolean;
+  /** Inline replies grow with their rows so the conversation owns vertical scrolling. */
+  expandTables?: boolean;
   /** Fade each revealed word in (the reveal governor's units); only while animating. */
   fade?: boolean;
   numberChecks?: import("../../types").NumberCheck[];
@@ -119,7 +121,7 @@ function useDeferredMermaidPlugin(
   return { plugin: requiresMermaid ? plugin : undefined, requiresMermaid, failed };
 }
 
-export function SafeMessageResponse({ text, isAnimating, fade = false, numberChecks, workspacePath, workspaceBasePath }: Props) {
+export function SafeMessageResponse({ text, isAnimating, expandTables, fade = false, numberChecks, workspacePath, workspaceBasePath }: Props) {
   // A cold instance must keep its Lazy type after the module becomes warm.
   // Switching to the resolved function remounts citations, losing focus and a
   // press already in progress when unrelated chat state next renders.
@@ -136,6 +138,7 @@ export function SafeMessageResponse({ text, isAnimating, fade = false, numberChe
           isAnimating={isAnimating}
           animated={fade && isAnimating ? WORD_FADE : false}
           controls={isAnimating ? STREAMING_CONTROLS : undefined}
+          tableMaxHeight={expandTables ? 0 : undefined}
           mermaidPlugin={mermaid.plugin}
           holdDiagrams={holdDiagrams}
           numberChecks={numberChecks}

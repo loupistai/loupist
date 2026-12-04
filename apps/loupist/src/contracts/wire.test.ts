@@ -87,7 +87,6 @@ export type CompatibleContracts = [
 
 /** Hand types with the generated fields and optionality. */
 export type SameShapeContracts = [
-  Expect<SameShape<scheduled.BriefingSettings, Wire.BriefingSettings>>,
   Expect<SameShape<chat.ChartDataset, Wire.ChartDataset>>,
   Expect<Equal<Pick<Exclude<chat.ChartDocument["view"], { kind: "candlestick" }>, "stack">, { stack?: boolean }>>,
   Expect<SameShape<chat.ChatArtifactPayload, Wire.ChatArtifactPayload>>,
@@ -102,7 +101,7 @@ export type SameShapeContracts = [
   Expect<SameShape<customConnections.CustomConnection, Wire.CustomConnection>>,
   Expect<SameShape<knowledge.GraphClaim, Wire.GraphClaim>>,
   Expect<SameShape<knowledge.GraphEdge, Wire.GraphEdge>>,
-  Expect<SameShape<knowledge.GraphNode, Wire.GraphNode>>,
+  Expect<SameShape<knowledge.GraphNode, Wire.WorldQueryDto["nodes"][number]>>,
   Expect<SameShape<knowledge.GraphProcessingView, Wire.GraphProcessingView>>,
   Expect<SameShape<knowledge.GrowthEvent, Wire.GrowthEvent>>,
   Expect<SameShape<knowledge.GrowthEventsPage, Wire.GrowthEventsPage>>,
@@ -142,6 +141,8 @@ export type SameShapeContracts = [
 
 /** Hand request types Rust deserializes. */
 export type AcceptsContracts = [
+  Expect<Equal<chat.ChatSaveRequest, Wire.BridgeCommands["chat_save_retry"]["request"]>>,
+  Expect<Equal<chat.ChatSaveRequest, Wire.BridgeCommands["chat_save_discard"]["request"]>>,
   Expect<Accepts<chat.ChatBranchRequest, Wire.ChatBranchRequest>>,
   Expect<Accepts<chat.ChatCreateRequest, Wire.ChatCreateRequest>>,
   Expect<Accepts<chat.ChatFeedbackRequest, Wire.ChatFeedbackRequest>>,
@@ -172,6 +173,10 @@ export type AcceptsContracts = [
   Expect<Accepts<skills.SkillImportRequest, Wire.SkillImportRequest>>,
   Expect<Accepts<workspace.WorkspacePathRequest, Wire.WorkspacePathRequest>>,
   Expect<Accepts<workspace.WorkspaceUiTab, Wire.WorkspaceUiTab>>,
+  Expect<Accepts<knowledge.ClaimCorrectRequest, Wire.ClaimCorrectRequest>>,
+  Expect<Accepts<knowledge.EntityCorrectRequest, Wire.EntityCorrectRequest>>,
+  Expect<Equal<Wire.BridgeCommands["knowledge_world_claim_correct"], { request: knowledge.ClaimCorrectRequest; response: null }>>,
+  Expect<Equal<Wire.BridgeCommands["knowledge_world_entity_correct"], { request: knowledge.EntityCorrectRequest; response: null }>>,
   Expect<Accepts<knowledge.WorldGraphQuery, Wire.WorldGraphQuery>>,
   Expect<Accepts<lens.LensSectionEditRequest, Wire.LensSectionEditRequest>>,
   Expect<Accepts<knowledge.EntityFiguresRequest, Wire.EntityFiguresRequest>>,

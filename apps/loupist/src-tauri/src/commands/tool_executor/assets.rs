@@ -135,7 +135,7 @@ impl AppToolExecutor {
         &self,
         policy: &ToolPolicy,
         params: Value,
-        _delivery_id: &str,
+        delivery_id: &str,
     ) -> Result<Value, BrokerError> {
         self.ensure_scope(policy)?;
         #[derive(Deserialize)]
@@ -165,7 +165,7 @@ impl AppToolExecutor {
         };
         let as_of = effective_as_of(policy, &Value::Null)?;
         let asset_id = asset.asset_id.clone();
-        let (mut result, since_ms) = commands::with_assets(&self.state, &self.loupist_id, false, |tx| {
+        let (mut result, since_ms, revision) = commands::with_assets(&self.state, &self.loupist_id, false, |tx| {
             // A first agent read can inspect an empty page without persisting it.
             assets::ensure_asset_page(tx, &self.loupist_id, &asset, crate::commands::now_ms())?;
             let moved_at: Option<i64> = if as_of.is_none() {
@@ -179,10 +179,21 @@ impl AppToolExecutor {
             };
             let mut result = assets::model_read(tx, &self.loupist_id, asset, as_of)?;
             result["exists"] = json!(true);
-            Ok((result, moved_at.unwrap_or(0)))
+            let revision=assets::get_page(tx,&self.loupist_id,&asset_id)?.map(|p|p.revision);
+            Ok((result, moved_at.unwrap_or(0),revision))
         })
         .map_err(command_error)?;
         if as_of.is_none() {
+            if let Some(revision) = revision {
+                result["revision"] = json!(revision);
+                self.capture
+                    .stage(delivery_id, |pending| {
+                        pending
+                            .asset_read_versions
+                            .insert(asset_id.clone(), revision);
+                    })
+                    .await;
+            }
             if let Ok(block) = crate::commands::knowledge::world_changes::asset_since_read(
                 &self.state,
                 &self.loupist_id,
@@ -195,7 +206,11 @@ impl AppToolExecutor {
         Ok(result)
     }
 
-    pub(super) async fn asset_lookup(&self, params: Value) -> Result<Value, BrokerError> {
+    pub(super) async fn asset_lookup(
+        &self,
+        params: Value,
+        delivery_id: &str,
+    ) -> Result<Value, BrokerError> {
         #[derive(Deserialize)]
         #[serde(deny_unknown_fields)]
         struct Input {
@@ -215,6 +230,11 @@ impl AppToolExecutor {
         }
         let mut result =
             json!({"candidates":lookup.candidates,"source_id":source,"provider":"OpenFIGI"});
+        self.capture
+            .stage(delivery_id, |pending| {
+                pending.listing_candidates = lookup.candidates
+            })
+            .await;
         if lookup.saved_key_unread {
             result["notice"] = json!("The user's saved OpenFIGI API key could not be read, so this search used OpenFIGI's public route, which answers the same way at a lower rate limit. The results stand as they are; mention the key only if a search fails for its limit, and then point the user to Connections to allow access to it.");
         }
@@ -338,7 +358,7 @@ impl AppToolExecutor {
         let checked = self
             .checked_thesis_update(policy, asset_id.clone(), to, reason, reason_id, line, urls)
             .await;
-        let (update, checked) = match checked {
+        let (mut update, checked) = match checked {
             Ok(checked) => checked,
             Err(error) => {
                 // A refused update frees the asset for a corrected call.
@@ -346,6 +366,7 @@ impl AppToolExecutor {
                 return Err(error);
             }
         };
+        update.ack_ref = Some(delivery_id.to_owned());
         let staged = (checked.name, update.clone());
         self.capture
             .stage(delivery_id, move |pending| pending.theses.push(staged))
@@ -464,7 +485,9 @@ impl AppToolExecutor {
                 "thesis_line_not_found: the observed number, in the line's unit, is not printed exactly in a cited original (a filing, a data read or a fetched page)",
             ));
         }
-        let update = ThesisUpdate {
+        let mut update = ThesisUpdate {
+            ack_ref: None,
+            expected_revision: None,
             asset_id,
             to,
             reason,
@@ -474,7 +497,22 @@ impl AppToolExecutor {
             fact_date: dates.into_iter().max().unwrap_or(today),
         };
         // The same rules the commit applies, so the tool result is truthful.
+        let delivered = self
+            .capture
+            .asset_read_versions
+            .lock()
+            .await
+            .get(&update.asset_id)
+            .copied();
         let checked = crate::commands::assets::with_assets(&self.state, &loupist, false, |tx| {
+            update.expected_revision =
+                assets::get_page(tx, &loupist, &update.asset_id)?.map(|page| page.revision);
+            if delivered.is_some() && delivered != update.expected_revision {
+                return Err(crate::knowledge::KnowledgeError::RevisionConflict {
+                    expected: delivered.map(|v| v.to_string()),
+                    actual: update.expected_revision.map(|v| v.to_string()),
+                });
+            }
             assets::check_update(tx, &loupist, &update)
         })
         .map_err(|error| {

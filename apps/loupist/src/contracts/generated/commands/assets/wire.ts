@@ -43,7 +43,12 @@ export type AssetOpenRequest = {
   asOf?: string | null,
 };
 
-export type AssetPricePoint = { value: number, date: string };
+export type AssetPricePoint = {
+  /** A close returned for this listing session, independent of the last observed price. */
+  close?: number,
+  value: number,
+  date: string,
+};
 
 export type AssetPriceSeriesRequest = { loupistId: string, assetId: string, storedOnly?: boolean };
 
@@ -58,6 +63,8 @@ export type AssetQuoteKind =
   | "ask";
 
 export type AssetReference = {
+  /** Earlier names for this same listing, retained after the host resolves a canonical name. */
+  aliases?: Array<string>,
   origin: AssetReferenceOrigin,
   figi?: string | null,
   ticker?: string | null,

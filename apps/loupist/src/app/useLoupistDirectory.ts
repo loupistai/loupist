@@ -79,8 +79,16 @@ export function useLoupistDirectory(
   const loupistSelectionRequestRef = useRef(0);
   const desiredLoupistIdRef = useRef<string | null>(null);
   const desiredThreadIdRef = useRef<string | undefined>(undefined);
-  const { chatRegistry, runRegistry, hydrateThreadsForLoupist, setActiveThreadForLoupist } =
+  const { chatRegistry, runRegistry, pendingSaves, hydrateThreadsForLoupist, setActiveThreadForLoupist, readWorkspace } =
     chat;
+
+  const selectedOwner = selectedLoupist?.id;
+  useEffect(() => {
+    if (!selectedOwner) return;
+    const refresh = () => { void pendingSaves.refreshWaiting(selectedOwner).catch(() => undefined); };
+    window.addEventListener("focus", refresh);
+    return () => window.removeEventListener("focus", refresh);
+  }, [pendingSaves, selectedOwner]);
 
   const refreshLoupistAvailability = useCallback(
     async (loupistId: string) => {
@@ -127,7 +135,8 @@ export function useLoupistDirectory(
       if (changingLoupist) closeWorkspace();
       onSelectionStarted();
       try {
-        const workspace = await bridge.loupistSelect(loupistId);
+        await pendingSaves.whenListening(loupistId);
+        const workspace = await readWorkspace(loupistId);
         if (requestId !== loupistSelectionRequestRef.current) return;
         const nextThreads = workspace.threads.map((thread) =>
           chatRegistry.reconcile(thread),
@@ -157,9 +166,10 @@ export function useLoupistDirectory(
       }
     },
     [
-      bridge,
       chat.activeThreadIdsRef,
+      readWorkspace,
       chatRegistry,
+      pendingSaves,
       closeWorkspace,
       onSelectionStarted,
       setActiveThreadForLoupist,

@@ -1,9 +1,9 @@
-import { fireEvent, render, screen, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, within } from "@testing-library/react";
+import i18n from "@/i18n";
 import userEvent from "@testing-library/user-event";
 import { SidebarProvider } from "@/components/ui/sidebar";
 import { MOCK_LOUPISTS } from "../../bridge/mock/fixtures";
 import type { ChatThread } from "../../types";
-import type { AttentionItem } from "../../contracts/attention";
 import { AppNavigation } from "./AppNavigation";
 import { eligibleResearchSessions, getLoupistChatList, isScheduledSession, recentLoupistChats } from "./loupistNavigation";
 import { emptyChatThread } from "../../app/emptyChat";
@@ -20,11 +20,11 @@ const makeThread = (id: string, title: string, updated: string, extra: Partial<C
   ...extra,
 });
 
-function renderNav(overrides: Partial<Parameters<typeof AppNavigation>[0]> = {}) {
+function renderNav(overrides: Partial<Parameters<typeof AppNavigation>[0]> = {}, expanded = true) {
   const onAllSessions = vi.fn();
   const home = makeThread(`home-${loupist.id}`, "Bot", "2026-10-30T00:00:00Z", { home: true });
   const view = render(
-    <SidebarProvider open>
+    <SidebarProvider open={expanded}>
       <AppNavigation
         tab="chat"
         selectedLoupist={loupist}
@@ -59,20 +59,25 @@ function renderNav(overrides: Partial<Parameters<typeof AppNavigation>[0]> = {})
 }
 
 it("places NeedsAttention below the five primary navigation buttons and above Research sessions", () => {
-  const attention: AttentionItem[] = [
-    { kind: "question", loupistId: loupist.id, loupistName: loupist.name, chatId: "c1", title: "Margin check", atMs: 1 },
-    { kind: "unreadResults", loupistId: loupist.id, loupistName: loupist.name, title: "", count: 2, atMs: 2 },
-    { kind: "checkDue", loupistId: loupist.id, loupistName: loupist.name, recordId: "j1", title: "Capex flat", dueDate: "2026-11-01", atMs: 3 },
-  ];
-  const { container } = renderNav({ attention });
+  const { container } = renderNav({ attentionCount: 3 });
   const nav = container.querySelector<HTMLElement>("[data-testid=loupist-navigation]")!;
   const places = nav.querySelector<HTMLElement>(".loupist-places")!;
   const needs = nav.querySelector<HTMLElement>(".needs-attention")!;
   const sessionsHeading = nav.querySelector<HTMLElement>(".loupist-list-heading")!;
 
   expect(within(places).getAllByRole("button").length).toBeGreaterThanOrEqual(5);
+  expect(needs).toHaveAccessibleName("Needs you · 3");
   expect(places.compareDocumentPosition(needs) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   expect(needs.compareDocumentPosition(sessionsHeading) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+});
+
+it.each([["chat", false], ["settings", true]] as const)("keeps one counted worklist entry on %s navigation", (tab, expanded) => {
+  const open = vi.fn();
+  renderNav({ tab, attentionCount: 12, onOpenAttention: open }, expanded);
+  const entry = screen.getByRole("button", { name: "Needs you · 12" });
+  expect(entry).toHaveTextContent("12");
+  fireEvent.click(entry);
+  expect(open).toHaveBeenCalledOnce();
 });
 
 it("shows All sessions only when eligible research sessions exceed 5, excluding home and hidden tasks", () => {
@@ -230,4 +235,73 @@ it("classifies scheduled sessions strictly by opening origin and keeps active th
   const allList = getLoupistChatList(threads, unsentId, "all");
   const recentAll = recentLoupistChats(allList, unsentId, loupist.id, "all");
   expect(recentAll.map((t) => t.id)).toContain(unsentId);
+});
+
+it("provides accessible status context and hover Radix tooltip without duplicate native title for the sidebar World spinner in EN and KO", async () => {
+  const user = userEvent.setup();
+  const { rerender } = renderNav({ mapProcessing: { kind: "building", sourceCount: 3 } });
+  const enBtn = screen.getByRole("button", { name: "World · building from 3 sources" });
+  expect(enBtn.querySelector('[data-world-spinner="true"]')).toBeVisible();
+  expect(enBtn).toHaveAccessibleDescription("Updating World — reading 3 new sources");
+  expect(enBtn).not.toHaveAttribute("title");
+  await user.hover(enBtn);
+  expect(await screen.findByRole("tooltip")).toHaveTextContent("Updating World — reading 3 new sources");
+  await user.keyboard("{Escape}");
+
+  await act(async () => { await i18n.changeLanguage("ko"); });
+  try {
+    rerender(
+      <SidebarProvider open>
+        <AppNavigation
+          tab="chat"
+          selectedLoupist={loupist}
+          loupists={[loupist]}
+          runningLoupists={new Set()}
+          unreadCounts={{}}
+          onSelectLoupist={vi.fn()}
+          onCreateLoupist={vi.fn()}
+          onLoupistSettings={vi.fn()}
+          loading={false}
+          threadsByLoupist={{ [loupist.id]: [makeThread(`home-${loupist.id}`, "Bot", "2026-10-30T00:00:00Z", { home: true })] }}
+          activeThreadId={`home-${loupist.id}`}
+          runningThreadKeys={new Set()}
+          savingThreadKeys={new Set()}
+          settingsSection="model"
+          updateAvailable={false}
+          onTabChange={vi.fn()}
+          onSettingsSectionChange={vi.fn()}
+          onExitSettings={vi.fn()}
+          onCreateThread={vi.fn()}
+          onSelectThread={vi.fn()}
+          onRenameThread={vi.fn()}
+          onDeleteThread={vi.fn()}
+          onSearch={vi.fn()}
+          mapProcessing={{ kind: "building", sourceCount: 3 }}
+        />
+      </SidebarProvider>,
+    );
+    const koBtn = screen.getByRole("button", { name: "월드 · 자료 3개 읽는 중" });
+    expect(koBtn.querySelector('[data-world-spinner="true"]')).toBeVisible();
+    expect(koBtn).toHaveAccessibleDescription("월드 업데이트 중 — 새 자료 3개 읽는 중");
+  } finally {
+    await act(async () => { await i18n.changeLanguage("en"); });
+  }
+});
+
+it("places the top-left Loupist switcher tooltip below the button instead of via a native title over traffic lights", async () => {
+  const user = userEvent.setup();
+  renderNav();
+  const switcher = screen.getByTestId("loupist-header-identity");
+  expect(switcher).not.toHaveAttribute("title");
+
+  await user.hover(switcher);
+  const tooltip = await screen.findByRole("tooltip");
+  expect(tooltip).toHaveTextContent("Switch Loupist, its settings or a new one");
+  const content = tooltip.closest('[data-slot="tooltip-content"]');
+  expect(content).toHaveAttribute("data-side", "bottom");
+
+  // Opening the dropdown menu still works cleanly via keyboard/click and suppresses the tooltip.
+  fireEvent.keyDown(switcher, { key: "Enter" });
+  expect(await screen.findByRole("menuitem", { name: "New Loupist" })).toBeVisible();
+  expect(screen.queryByRole("tooltip")).toBeNull();
 });

@@ -1,5 +1,5 @@
 import { createMockBridgeState } from "./state";
-import { chatArtifactRead, chatArtifactRestore, chatArtifactVersions, chatCreate, chatSend, dismissHandoffLink, ensureHomeThread, researchHandoffStart } from "./loupistChat";
+import { chatAbort, chatArtifactRead, chatArtifactRestore, chatArtifactVersions, chatCreate, chatSend, chatSteer, dismissHandoffLink, ensureHomeThread, researchHandoffStart } from "./loupistChat";
 import { initialModelCatalog } from "./models";
 
 it("retains historical content and restores it as a new version without replacing either answer", async () => {
@@ -92,6 +92,35 @@ it("scopes retained hand-off links and preserves the first accepted settings acr
   });
   expect(await start({ ...request, updateMemory: true })).not.toEqual(first);
   expect(state.threads[loupistId]).toHaveLength(count + 2);
+});
+
+it("replays a steering receipt for the same client ID and links it to the active answer", async () => {
+  const state = createMockBridgeState(0);
+  state.chat_stream_gate = new Promise(() => {});
+  const loupist_id = state.loupists[0]!.id;
+  const { id: thread_id } = await chatCreate(state, { loupist_id });
+  const run_id = "run-steering";
+  const model = { profile_id: "test", provider: "test", model: "test", name: "Test", thinking_level: "medium", run_options: {} };
+  let finish!: () => void;
+  const stopped = new Promise<void>((resolve) => { finish = resolve; });
+  const { answer_id } = await chatSend(state, {
+    run_id, loupist_id, thread_id, prompt: "Compare the results.", model_profile_id: "test",
+    thinking_level: "medium", run_options: {}, use_memory: false, update_memory: false, attachments: [],
+  }, event => {
+    if (event.type === "aborted") finish();
+  }, [], model);
+  const request = { loupist_id, thread_id, expected_run_id: run_id, client_id: "correction", prompt: "Use the prior quarter." };
+  const [receipt, duplicate] = await Promise.all([chatSteer(state, request), chatSteer(state, request)]);
+  expect(duplicate).toEqual(receipt);
+  expect(receipt.steering.answerId).toBe(answer_id);
+  await expect(chatSteer(state, { ...request, prompt: "Use the full year." })).rejects.toMatchObject({ code: "conflict" });
+  await expect(chatSteer(state, { ...request, expected_run_id: "another-run" })).rejects.toMatchObject({ code: "conflict" });
+  await chatAbort(state, run_id);
+  await stopped;
+  await expect(chatSteer(state, request)).resolves.toEqual(receipt);
+  await expect(chatSteer(state, { ...request, client_id: "new" })).rejects.toMatchObject({ code: "conflict" });
+  const thread = state.threads[loupist_id]!.find(item => item.id === thread_id)!;
+  expect(thread.messages.map(message => message.id)).toEqual([expect.any(String), receipt.message_id, answer_id]);
 });
 
 it.each([

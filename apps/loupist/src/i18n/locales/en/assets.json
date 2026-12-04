@@ -2,7 +2,6 @@
   "_status": "translated",
   "page": {
     "label": "{{name}} asset page",
-    "checkNow": "Check now",
     "checking": "Checking {{name}}…",
     "follow": "Follow",
     "watching": "Following",
@@ -11,9 +10,9 @@
     "options": "More for this item"
   },
   "thesis": {
-    "title": "Your thesis",
+    "title": "{{loupist}}'s read & notes",
     "read": "{{loupist}}'s read",
-    "hint": "Your reasons for following it, and the lines that would change your mind."
+    "hint": "Tracked watchpoints and conditions that could change this read."
   },
   "verdict": {
     "holding": "Holding up",
@@ -28,33 +27,27 @@
     "chipLabelPlain": "{{verdict}}, step {{step}} of 4"
   },
   "reasons": {
-    "title": "Why you follow it",
-    "add": "Add a reason",
-    "meta": "Written {{date}} · from “{{chat}}”",
-    "written": "Written {{date}}",
-    "label": "Your reason"
+    "title": "Watchpoints",
+    "add": "Add watchpoint",
+    "meta": "Recorded {{date}} · from “{{chat}}”",
+    "written": "Recorded {{date}}",
+    "label": "Watchpoint"
   },
   "lines": {
-    "title": "What would change your mind",
-    "add": "Add a line",
+    "title": "Change conditions",
+    "add": "Add condition",
     "notChecked": "Not checked yet",
     "notCrossed": "Not crossed · last {{value}} ({{date}})",
     "crossed": "Crossed {{date}} · {{value}}",
-    "crossedReason": "crossed your line: {{claim}} ({{value}}, {{date}})",
-    "empty": "Add a line you'd want to know about."
-  },
-  "noThesis": {
-    "body": "You haven't written why you follow {{name}}. A few reasons and one line that would change your mind are enough.",
-    "inChat": "Work it out in Chat",
-    "prompt": "Help me write down why I follow {{name}} and what would change my mind. I'm referring to {{symbol}} on {{market}}.",
-    "promptNoTicker": "Help me write down why I follow {{name}} and what would change my mind."
+    "crossedReason": "crossed condition: {{claim}} ({{value}}, {{date}})",
+    "empty": "No watch conditions recorded yet."
   },
   "row": {
     "move": "{{from}} → {{to}} · {{reason}}"
   },
   "history": {
-    "title": "Thesis history",
-    "wrote": "You wrote this thesis"
+    "title": "Read history",
+    "wrote": "First watchpoint recorded"
   },
   "error": {
     "archive": "Couldn't archive this entry. Try again.",
@@ -66,7 +59,7 @@
     "follow": "Couldn't add {{name}} to what you follow. Try again.",
     "unlink": "Couldn't unlink this page from World. Try again."
   },
-  "offline": "You're offline. The stored price is shown; Check now works again when you're back online.",
+  "offline": "You're offline. Showing the stored price.",
   "offlineTooltip": "You're offline",
   "assetPage": {
     "converted": {
@@ -85,11 +78,24 @@
       "send": "Put the question in Bot",
       "note": "The question goes into Bot's message box. Nothing is sent until you send it.",
       "suggestions": "Suggested questions",
-      "checkThesis": "Check my thesis",
-      "writeThesis": "Help me write my thesis",
+      "checkRead": "Re-check latest read",
+      "learnDrivers": "Learn key drivers & risks",
+      "learnDriversPrompt": "Research {{subject}}: summarize the key business drivers, recent earnings or catalysts, main risks, and save sources to World.",
       "recent": "What changed recently"
     },
+    "learning": {
+      "buildingTitle": "{{loupist}} is reading and learning",
+      "buildingBody": "World is processing saved sources. Key figures and updates about {{name}} will appear here as they are extracted.",
+      "openWorld": "Open World",
+      "emptyTitle": "Nothing learned about {{name}} yet",
+      "emptyBody": "Let {{loupist}} research or track {{name}} automatically — key figures, report changes, and updates will appear here.",
+      "askResearch": "Ask {{loupist}} to research",
+      "researchPrompt": "Research {{subject}}: gather key financial metrics, recent earnings or catalysts, and link primary sources in World.",
+      "startLearning": "Start regular learning"
+    },
     "chart": {
+      "connection": "Connect the data source to load price history.",
+      "retry": "Retry price history",
       "label": "Price chart",
       "range": "Range",
       "rangeShort": {
@@ -111,7 +117,8 @@
       "keys": "Arrow keys read each price.",
       "failed": "Couldn't load the price chart.",
       "loading": "Getting price history…",
-      "empty": "No price history saved yet. Check now reads it.",
+      "empty": "No price history saved yet.",
+      "single": "1 price recorded so far. The price chart will appear as more days are stored.",
       "short": "Only {{number}} prices are stored so far.",
       "periodChange": "{{range}} change"
     },
@@ -131,6 +138,7 @@
     "ambiguous": "More than one asset you follow has the ticker {{ticker}}. Open the one you mean from Following."
   },
   "price": {
+    "changeUnavailable": "Prior close unavailable",
     "kind": {
       "open": "Open",
       "high": "High",
@@ -145,7 +153,7 @@
     "currencyUnknown": "Currency unknown",
     "currency": "Currency",
     "currencyFromListing": "{{currency}}, from the listing on {{exchange}}; the price result states none.",
-    "none": "No price yet. Select Check now or Find a price to have {{loupist}} look for a way to read it. If it can't find one, it explains why in Bot.",
+    "none": "No price yet. Select Find a price to have {{loupist}} look for a way to read it. If it can't find one, it explains why in Bot.",
     "failed": "{{loupist}} couldn't read the price last time.",
     "failedKept": "The latest read from {{connection}} failed. This is the last price it read.",
     "needsConnection": "The price needs {{connection}}, which is off for this Loupist.",

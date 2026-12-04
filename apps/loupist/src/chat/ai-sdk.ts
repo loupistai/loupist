@@ -103,7 +103,7 @@ export function createBufferedEventPipe<T>() {
 // Every stream event the renderer handles, typed from the contract so tsc fails when
 // a Rust variant is missing here. An event of any other type is ignored, not fatal.
 const STREAM_EVENT_TYPES: Record<ChatStreamEvent["type"], true> = {
-  started: true, memory: true, schedule: true, evidence: true, delta: true, generation_finished: true, title: true,
+  started: true, instruction: true, memory: true, schedule: true, evidence: true, delta: true, generation_finished: true, title: true,
   progress: true, progress_patch: true, turn_budget: true, phase: true, saving: true, memory_update: true, artifact_staged: true, artifact: true, completed: true,
   aborted: true, error: true, stream_reset: true,
 };

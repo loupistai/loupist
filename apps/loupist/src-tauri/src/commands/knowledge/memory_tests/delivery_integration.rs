@@ -61,7 +61,7 @@ fn quiet_finalize_preserves_the_chat_timestamp_and_hides_a_fresh_scheduled_sessi
                 None,
                 vec![],
                 Some((&claim.run.run_id, expected.updated_at_ms)),
-                None,
+                Vec::new(),
             )?;
             Ok(())
         })
@@ -119,6 +119,9 @@ fn finalized_learning_report_opens_canonical_sources_lens_and_journal_even_when_
         assumptions: "Fixture data".into(),
         evaluation: String::new(),
         journal: Some(StagedResearchJournal {
+            ack_ref: None,
+            expected_follow: None,
+            needs_follow: false,
             thesis: None,
             at_ms: 1,
             check: Some(crate::knowledge::journal::fixture_prediction()),
@@ -183,7 +186,7 @@ fn finalized_learning_report_opens_canonical_sources_lens_and_journal_even_when_
                 Some(performance.clone()),
                 Vec::new(),
                 Some(("no-longer-running", original.updated_at_ms)),
-                None,
+                Vec::new(),
             )?);
             Ok(())
         })

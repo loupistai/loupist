@@ -1,13 +1,15 @@
-import { render, screen, waitFor, within } from "@testing-library/react";
+import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { useLoupistVisit } from "../../app/loupistVisit";
+import { useAttention } from "../../app/useAttention";
+import { currentVisit, useLoupistVisit } from "../../app/loupistVisit";
 import { MockLoupistBridge } from "../../bridge/mockBridge";
 import { MOCK_LOUPISTS } from "../../bridge/mock/fixtures";
+import type { TaskTrigger } from "../../contracts/generated";
 import type { ScheduleReceipt } from "../../types";
+import { cadenceLabel } from "../briefings/scheduledPresentation";
 import { NeedsAttention } from "../app/NeedsAttention";
 import { SidebarProvider } from "../ui/sidebar";
 import { BotScheduleTasks, useBotScheduleTasks } from "./BotScheduleTasks";
-import { BotNeedsYou } from "./BotNeedsYou";
 import { ChatExecutionProvider } from "./ChatExecutionContext";
 import { OpenProvider } from "../navigation/Open";
 import { MessageSchedules } from "./MessageSchedules";
@@ -29,6 +31,13 @@ async function proposed() {
   return { bridge, task, receipt, view };
 }
 
+function BotReceipt({ bridge, receipt }: { bridge: MockLoupistBridge; receipt: ScheduleReceipt }) {
+  const tasks = useBotScheduleTasks(bridge, loupistId);
+  return <ChatExecutionProvider value={{ bridge, loupistId, threadId: "bot", surface: "bot", theme: "light", active: true }}>
+    <BotScheduleTasks.Provider value={tasks}><MessageSchedules receipts={[receipt]} /></BotScheduleTasks.Provider>
+  </ChatExecutionProvider>;
+}
+
 it("keeps a routine set up from a sentence paused until the user turns it on", async () => {
   const user = userEvent.setup();
   const { bridge, task, view } = await proposed();
@@ -48,50 +57,17 @@ it("sends the displayed revision and leaves a changed proposal paused", async ()
   const user = userEvent.setup();
   const { bridge, task, view } = await proposed();
   const confirm = vi.spyOn(bridge, "scheduledTaskConfirm");
+  // Simulate an edit that committed before an inbox notification reached this card.
+  vi.spyOn(bridge, "onAttentionChanged").mockImplementation((_handler, ready) => { ready(); return () => {}; });
   render(view());
   const button = await screen.findByRole("button", { name: "Turn on" });
   bridge.installScheduledTask({ ...task, revision: task.revision + 1, prompt: "A different check" });
   await user.click(button);
-  expect(confirm).toHaveBeenCalledExactlyOnceWith({
+  expect(confirm).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
     loupist_id: loupistId, task_id: task.id, expected_revision: task.revision,
-  });
+  }));
   expect((await bridge.scheduledTaskGet({ loupist_id: loupistId, task_id: task.id }))?.status).toBe("paused");
   await waitFor(() => expect(screen.queryByRole("button", { name: "Turn on" })).not.toBeInTheDocument());
-});
-
-it("shows and confirms the same proposal revision in Needs you", async () => {
-  const user = userEvent.setup();
-  const { bridge, task } = await proposed();
-  const next = { ...task, title: "Review cash flow", revision: task.revision + 1,
-    schedule: { kind: "interval" as const, every_minutes: 45 } };
-  bridge.installScheduledTask(next);
-  const confirm = vi.spyOn(bridge, "scheduledTaskConfirm");
-  render(<BotNeedsYou items={[{
-    kind: "proposal", recordId: task.id, loupistId, loupistName: "Research", title: task.title, atMs: 0,
-  }]} bridge={bridge} loupistId={loupistId} onOpen={vi.fn()} onAsk={vi.fn()} />);
-  expect(await screen.findByText(/Review cash flow/)).toBeVisible();
-  expect(screen.getByText(/45 minutes/)).toBeVisible();
-  expect(screen.queryByText(/Compare inventory days/)).not.toBeInTheDocument();
-  await user.click(screen.getByRole("button", { name: "Turn on" }));
-  expect(confirm).toHaveBeenCalledExactlyOnceWith({ loupist_id: loupistId, task_id: next.id, expected_revision: next.revision });
-});
-
-it.each(["Turn on", "Not now"] as const)("removes a proposal from the tray and the sidebar together after %s", async (action) => {
-  const user = userEvent.setup();
-  const { bridge, task } = await proposed();
-  const item = { kind: "proposal" as const, recordId: task.id, loupistId, loupistName: "Research", title: task.title, atMs: 0 };
-  const { SidebarProvider } = await import("../ui/sidebar");
-  const { NeedsAttention } = await import("../app/NeedsAttention");
-  render(<SidebarProvider>
-    <NeedsAttention items={[item]} onOpen={vi.fn()} />
-    <BotNeedsYou items={[item]} bridge={bridge} loupistId={loupistId} onOpen={vi.fn()} onAsk={vi.fn()} />
-  </SidebarProvider>);
-  expect(await screen.findAllByText("Turn on Compare inventory days?")).toHaveLength(2);
-  await waitFor(() => expect(screen.getByRole("button", { name: action })).toBeEnabled());
-  await user.click(screen.getByRole("button", { name: action }));
-  await waitFor(() => expect(screen.queryByText("Turn on Compare inventory days?")).not.toBeInTheDocument());
-  expect(screen.queryByRole("button", { name: "Turn on" })).not.toBeInTheDocument();
-  expect(screen.queryByRole("button", { name: "Not now" })).not.toBeInTheDocument();
 });
 
 it("discards a declined routine and shows the confirmed state after a reload", async () => {
@@ -115,10 +91,9 @@ it("restores a declined Bot proposal during the visit and removes it if still de
   const { bridge, task, receipt } = await proposed();
   bridge.installScheduledTask({ ...task, report: "when_met" });
   const scoping = { bridge, loupistId, threadId: "bot", surface: "bot" as const, theme: "light" as const, active: true };
-  const closeVisit = (loupist_id: string, visit: number) => { void bridge.scheduledProposalVisitEnd({ loupist_id, visit }); };
   function Bot({ present }: { present: boolean }) {
-    useLoupistVisit(loupistId, present, closeVisit);
-    const tasks = useBotScheduleTasks(bridge, loupistId, "bot");
+    useLoupistVisit(loupistId, present, bridge);
+    const tasks = useBotScheduleTasks(bridge, loupistId);
     return <ChatExecutionProvider value={scoping}>
       <BotScheduleTasks.Provider value={tasks}><MessageSchedules receipts={[receipt]} /></BotScheduleTasks.Provider>
     </ChatExecutionProvider>;
@@ -138,31 +113,65 @@ it("restores a declined Bot proposal during the visit and removes it if still de
 
 it("shows a restored proposal in Needs attention after Undo", async () => {
   const user = userEvent.setup();
-  const { bridge, task, receipt } = await proposed();
-  const item = { kind: "proposal" as const, recordId: task.id, loupistId, loupistName: "Research", title: task.title, atMs: 0 };
+  const { bridge, receipt } = await proposed();
   const scoping = { bridge, loupistId, threadId: "bot", surface: "bot" as const, theme: "light" as const, active: true };
-  const closeVisit = (loupist_id: string, visit: number) => { void bridge.scheduledProposalVisitEnd({ loupist_id, visit }); };
   function Bot() {
-    useLoupistVisit(loupistId, true, closeVisit);
-    const tasks = useBotScheduleTasks(bridge, loupistId, "bot");
+    const items = useAttention(bridge);
+    useLoupistVisit(loupistId, true, bridge);
+    const tasks = useBotScheduleTasks(bridge, loupistId);
     return <SidebarProvider>
-      <NeedsAttention items={[item]} onOpen={vi.fn()} />
-      <BotNeedsYou items={[item]} bridge={bridge} loupistId={loupistId} onOpen={vi.fn()} onAsk={vi.fn()} />
+      <NeedsAttention count={items.length} onOpen={vi.fn()} />
       <ChatExecutionProvider value={scoping}>
         <BotScheduleTasks.Provider value={tasks}><MessageSchedules receipts={[receipt]} /></BotScheduleTasks.Provider>
       </ChatExecutionProvider>
     </SidebarProvider>;
   }
   render(<Bot />);
-  const attention = "Turn on Compare inventory days?";
-  expect(await screen.findAllByText(attention)).toHaveLength(2);
+  const attention = /Needs you · 1/i;
+  expect(await screen.findByRole("button", {name: attention})).toBeVisible();
   const card = await screen.findByRole("article", { name: "Scheduled task: Compare inventory days" });
   await user.click(within(card).getByRole("button", { name: "Not now" }));
   expect(await within(card).findByRole("button", { name: "Undo" })).toBeVisible();
-  await waitFor(() => expect(screen.queryByText(attention)).not.toBeInTheDocument());
+  await waitFor(() => expect(screen.queryByRole("button", {name: attention})).not.toBeInTheDocument());
   await user.click(within(card).getByRole("button", { name: "Undo" }));
   expect(await within(card).findByRole("button", { name: "Turn on" })).toBeVisible();
-  await waitFor(() => expect(screen.getAllByText(attention)).toHaveLength(2));
+  await waitFor(() => expect(screen.getByRole("button", {name: attention})).toBeVisible());
+});
+
+it("restores a declined proposal from Research without dismissing it", async () => {
+  const { bridge, task, view } = await proposed();
+  function Research() {
+    useLoupistVisit(loupistId, true, bridge);
+    return view();
+  }
+  render(<Research />);
+  expect(await screen.findByRole("button", { name: "Turn on" })).toBeEnabled();
+  const visit = currentVisit(loupistId)!.id;
+  await act(async () => bridge.attentionItemDismiss({
+    loupist_id: loupistId, kind: "proposal", record_id: task.id, expected_revision: task.revision, visit,
+  }));
+  const dismiss = vi.spyOn(bridge, "attentionItemDismiss");
+  const setDeclined = vi.spyOn(bridge, "scheduledProposalSetDeclined");
+  await userEvent.click(await screen.findByRole("button", { name: "Undo" }));
+  await waitFor(() => expect(screen.getByRole("button", { name: "Turn on" })).toBeEnabled());
+  expect(setDeclined).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ loupist_id: loupistId, task_id: task.id, declined: false, visit }));
+  expect(dismiss).not.toHaveBeenCalled();
+  const restored = await bridge.scheduledTaskGet({ loupist_id: loupistId, task_id: task.id });
+  expect(restored).toMatchObject({ awaiting_confirmation: true, status: "paused" });
+  expect(restored?.declined_in_visit).toBeUndefined();
+});
+
+it("offers Deliver quietly on the exact loud-watch occurrence", async () => {
+  const { bridge, task, receipt } = await proposed();
+  bridge.installScheduledTask({ ...task, awaiting_confirmation: false, status: "active", report: "every_run", delivery: { to: "briefing", notify: "now" } });
+  bridge.attentionItems = [{ kind: "watchLoud", loupistId, loupistName: "Desk", recordId: task.id,
+    expectedRevision: task.revision, atMs: 105, title: task.title }];
+  const dismiss = vi.spyOn(bridge, "attentionItemDismiss");
+  render(<BotReceipt bridge={bridge} receipt={receipt} />);
+  await userEvent.setup().click(await screen.findByRole("button", { name: "Deliver quietly" }));
+  expect(dismiss).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+    kind: "watchLoud", loupist_id: loupistId, record_id: task.id, occurrence_at_ms: 105, expected_revision: task.revision,
+  }));
 });
 
 it("labels a hand-off receipt by the conversation's surface, not its id", () => {
@@ -235,7 +244,7 @@ it.each([
   expect(within(details).getByText("Standard")).toBeVisible();
   if (patch.budget) expect(within(details).getByText(/12/)).toBeVisible();
   await userEvent.setup().click(within(card).getByRole("button", { name: "Turn on" }));
-  expect(confirm).toHaveBeenCalledWith({ loupist_id: loupistId, task_id: "learn-1", expected_revision: 3 });
+  expect(confirm).toHaveBeenCalledWith(expect.objectContaining({ loupist_id: loupistId, task_id: "learn-1", expected_revision: 3 }));
   // Without a real run record, turning on shows Active rather than falsely claiming a first run started.
   expect(await within(card).findByText("Active")).toBeVisible();
   expect(within(card).queryByText("On · first run started")).toBeNull();
@@ -247,13 +256,21 @@ it("declines a learning program and says to turn it on in Schedule", async () =>
   const bridge = new MockLoupistBridge({ delay_ms: 0 });
   const saved = learningTask();
   bridge.installScheduledTask(saved as never);
-  const decline = vi.spyOn(bridge, "scheduledProposalSetDeclined");
-  render(<ChatExecutionProvider value={{ bridge, loupistId, threadId: "chat", surface: "session", theme: "light", active: true }}>
-    <MessageSchedules receipts={[learningReceipt(saved)]} />
-  </ChatExecutionProvider>);
+  const decline = vi.spyOn(bridge, "attentionItemDismiss");
+  function Visit() {
+    useLoupistVisit(loupistId, true, bridge);
+    return <ChatExecutionProvider value={{ bridge, loupistId, threadId: "chat", surface: "session", theme: "light", active: true }}>
+      <MessageSchedules receipts={[learningReceipt(saved)]} />
+    </ChatExecutionProvider>;
+  }
+  render(<Visit />);
   await userEvent.setup().click(await screen.findByRole("button", { name: "Not now" }));
-  expect(decline).toHaveBeenCalledWith(expect.objectContaining({ loupist_id: loupistId, task_id: "learn-1", declined: true }));
+  expect(decline).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+    loupist_id: loupistId, kind: "proposal", record_id: "learn-1", expected_revision: saved.revision, visit: expect.any(Number),
+  }));
   expect(await screen.findByText("Paused. Turn it on in Schedule.")).toBeVisible();
+  const paused = await bridge.scheduledTaskGet({ loupist_id: loupistId, task_id: saved.id });
+  expect(paused?.declined_in_visit).toBe(decline.mock.calls[0]?.[0].visit);
 });
 
 it("says when 20 programs are already on, and when the proposal was replaced or deleted", async () => {
@@ -323,33 +340,58 @@ it("keeps the plain kicker for a preset this build does not know, never its id",
   expect(card).not.toHaveTextContent("weather-patterns");
 });
 
-it("labels a proposed TriggerCard in Bot as Waiting for your OK instead of Paused", async () => {
+async function proposedTrigger() {
   const bridge = new MockLoupistBridge({ delay_ms: 0 });
   const task = await bridge.proposeScheduledTask({
     loupist_id: loupistId, title: "Price moves", prompt: "Explain the move.", schedule: weekly,
     target: { kind: "new_chat" }, model_profile_id: "model", thinking_level: "medium", run_options: {}, use_memory: true, update_memory: false, status: "active",
   });
-  const proposedTrigger = {
+  const trigger: TaskTrigger = {
     script: { name: "price-band", version: 1, sha256: "ab".repeat(32) },
     summary: "Prices outside 5% band", tools: [], args: {}, state: "proposed", script_state: {},
     evaluations: [], counters: { today: { day: "2026-11-24", evaluations: 0, reads: 0, met: 0 }, recent: [], agent_runs_today: 0, error_streak: 0, no_data_streak: 0, backoff_ms: 0, reads_blocked: false },
     approved_versions: [], stale_after_days: 5, reads_per_check: 0,
   };
-  const saved = { ...task, status: "paused" as const, awaiting_confirmation: true, trigger: proposedTrigger };
-  bridge.installScheduledTask(saved as never);
+  const saved = { ...task, status: "paused" as const, awaiting_confirmation: true, trigger };
+  bridge.installScheduledTask(saved);
   const receipt: ScheduleReceipt = {
     task_id: task.id, title: task.title, revision: task.revision, action: "created", status: "paused",
     schedule: weekly, target: { kind: "new_chat" }, next_run_at_ms: null, use_memory: true, update_memory: false,
-    awaiting_confirmation: true, trigger: proposedTrigger as never,
+    awaiting_confirmation: true,
   };
-  render(<ChatExecutionProvider value={{ bridge, loupistId, threadId: "bot", surface: "bot", theme: "light", active: true }}>
-    <BotScheduleTasks.Provider value={{ tasks: new Map([[task.id, saved as never]]), refresh: vi.fn() }}>
-      <MessageSchedules receipts={[receipt]} />
-    </BotScheduleTasks.Provider>
-  </ChatExecutionProvider>);
-  const card = await screen.findByRole("article", { name: "Scheduled task: Price moves" });
+  return { bridge, saved, receipt };
+}
+
+it("labels a proposed TriggerCard in Bot as Waiting for your OK instead of Paused", async () => {
+  const { bridge, receipt } = await proposedTrigger();
+  render(<BotReceipt bridge={bridge} receipt={receipt} />);
+  await screen.findByText("Waiting for your OK");
+  const card = screen.getByRole("article", { name: "Scheduled task: Price moves" });
   expect(within(card).getByText("Waiting for your OK")).toBeVisible();
   expect(within(card).queryByText("Paused")).toBeNull();
+});
+
+it.each(["bot", "session"] as const)("keeps the %s check pending through Test now and turns on the tested revision", async surface => {
+  const { bridge, saved, receipt } = await proposedTrigger();
+  const approve = vi.spyOn(bridge, "scheduledTriggerApprove");
+  render(surface === "bot" ? <BotReceipt bridge={bridge} receipt={receipt} />
+    : <ChatExecutionProvider value={{ bridge, loupistId, threadId: "research", surface, theme: "light", active: true }}>
+      <MessageSchedules receipts={[receipt]} />
+    </ChatExecutionProvider>);
+  expect(await screen.findByRole("button", { name: "Turn on" })).toBeDisabled();
+  await userEvent.click(await screen.findByRole("button", { name: "Test now" }));
+  await waitFor(() => expect(screen.getByRole("button", { name: "Turn on" })).toBeEnabled());
+  expect(screen.getByText("Waiting for your OK")).toBeVisible();
+  expect(screen.queryByText("Replaced")).not.toBeInTheDocument();
+  expect(await bridge.scheduledTaskGet({ loupist_id: loupistId, task_id: saved.id })).toMatchObject({
+    awaiting_confirmation: true, status: "paused", revision: saved.revision + 1,
+  });
+  await userEvent.click(screen.getByRole("button", { name: "Turn on" }));
+  expect(await screen.findByText("Active")).toBeVisible();
+  expect(approve).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+    loupist_id: loupistId, task_id: saved.id, expected_revision: saved.revision + 1,
+    version: saved.trigger.script.version, sha256: saved.trigger.script.sha256,
+  }));
 });
 
 it("offers Open and Ask Bot to change on an awaiting learning program card and settles NeedsAttention", async () => {
@@ -360,26 +402,172 @@ it("offers Open and Ask Bot to change on an awaiting learning program card and s
   const open = vi.fn(async () => undefined);
   const onChangeDraft = vi.fn();
   const onChanged = vi.fn();
-  const item = { kind: "proposal" as const, recordId: "learn-settle", loupistId, loupistName: "Research", title: "Semiconductors weekly", atMs: 0 };
   const { SidebarProvider } = await import("../ui/sidebar");
   const { NeedsAttention } = await import("../app/NeedsAttention");
-  render(<SidebarProvider>
-    <NeedsAttention items={[item]} onOpen={vi.fn()} />
-    <OpenProvider open={open}>
-      <ChatExecutionProvider value={{ bridge, loupistId, threadId: "bot", surface: "bot", theme: "light", active: true }}>
-        <BotScheduleTasks.Provider value={{ tasks: new Map([[saved.id, saved as never]]), refresh: onChanged }}>
-          <MessageSchedules receipts={[learningReceipt(saved)]} onChangeDraft={onChangeDraft} />
-        </BotScheduleTasks.Provider>
-      </ChatExecutionProvider>
-    </OpenProvider>
-  </SidebarProvider>);
+  function Attention() {
+    const items = useAttention(bridge);
+    return <SidebarProvider>
+      <NeedsAttention count={items.length} onOpen={vi.fn()} />
+      <OpenProvider open={open}>
+        <ChatExecutionProvider value={{ bridge, loupistId, threadId: "bot", surface: "bot", theme: "light", active: true }}>
+          <BotScheduleTasks.Provider value={{ tasks: new Map([[saved.id, saved as never]]), refresh: onChanged }}>
+            <MessageSchedules receipts={[learningReceipt(saved)]} onChangeDraft={onChangeDraft} />
+          </BotScheduleTasks.Provider>
+        </ChatExecutionProvider>
+      </OpenProvider>
+    </SidebarProvider>;
+  }
+  render(<Attention />);
   const card = await screen.findByRole("article", { name: "Scheduled task: Semiconductors weekly" });
-  expect(await screen.findByText("Turn on Semiconductors weekly?")).toBeVisible();
+  expect(await screen.findByRole("button", {name: /Needs you · 1/i})).toBeVisible();
   await user.click(within(card).getByRole("button", { name: "Open" }));
   expect(open).toHaveBeenCalledWith({ kind: "schedule", taskId: "learn-settle" });
   await user.click(within(card).getByRole("button", { name: "Change" }));
   expect(onChangeDraft).toHaveBeenCalledWith("Change my scheduled task “Semiconductors weekly”: ");
   await user.click(within(card).getByRole("button", { name: "Turn on" }));
-  await waitFor(() => expect(screen.queryByText("Turn on Semiconductors weekly?")).not.toBeInTheDocument());
+  await waitFor(() => expect(screen.queryByRole("button", {name: /Needs you · 1/i})).not.toBeInTheDocument());
   expect(onChanged).toHaveBeenCalled();
+});
+
+it("refreshes the mounted Research proposal and the global count when Bot confirms an earlier turn", async () => {
+  const { bridge, task, view } = await proposed();
+  bridge.attentionItems = [{ kind: "proposal", recordId: task.id, loupistId, loupistName: "Research", title: task.title, atMs: task.updated_at_ms }];
+  function Attention() {
+    const items = useAttention(bridge);
+    return <SidebarProvider>
+      <NeedsAttention count={items.length} onOpen={vi.fn()} />
+    </SidebarProvider>;
+  }
+  render(<><Attention />{view()}</>);
+  const card = await screen.findByRole("article");
+  expect(await within(card).findByRole("button", { name: "Turn on" })).toBeEnabled();
+  expect(await screen.findByRole("button", {name: /Needs you · 1/i})).toBeVisible();
+  await act(async () => {
+    await bridge.scheduledTaskConfirm({ loupist_id: loupistId, task_id: task.id, expected_revision: task.revision });
+  });
+  expect(within(card).getByText("Active")).toBeVisible();
+  expect(screen.queryByRole("button", {name: /Needs you · 1/i})).toBeNull();
+  expect(within(card).queryByRole("button", { name: "Turn on" })).toBeNull();
+});
+
+it("keeps the earlier receipt Replaced after the edited proposal turns on at 08:00", async () => {
+  const { bridge, task, receipt } = await proposed();
+  const daily = { kind: "daily" as const, hour: 8, minute: 0, timezone: "Asia/Seoul" };
+  const edited = { ...task, revision: task.revision + 1, schedule: daily };
+  bridge.installScheduledTask(edited);
+  const updated: ScheduleReceipt = { ...receipt, action: "updated", revision: edited.revision, schedule: daily };
+  function Bot() {
+    const tasks = useBotScheduleTasks(bridge, loupistId);
+    return <ChatExecutionProvider value={{ bridge, loupistId, threadId: `home-${loupistId}`, surface: "bot", theme: "light", active: true }}>
+      <BotScheduleTasks.Provider value={tasks}>
+        <div aria-label="Original proposal" role="group"><MessageSchedules receipts={[receipt]} /></div>
+        <div aria-label="Edited proposal" role="group"><MessageSchedules receipts={[updated]} /></div>
+      </BotScheduleTasks.Provider>
+    </ChatExecutionProvider>;
+  }
+  render(<Bot />);
+  const original = within(screen.getByRole("group", { name: "Original proposal" }));
+  const current = within(screen.getByRole("group", { name: "Edited proposal" }));
+  expect(await original.findByText("Replaced")).toBeVisible();
+  expect(current.getByRole("button", { name: "Turn on" })).toBeEnabled();
+  await act(async () => {
+    await bridge.scheduledTaskConfirm({ loupist_id: loupistId, task_id: task.id, expected_revision: edited.revision });
+  });
+  expect(current.getByText("Active")).toBeVisible();
+  expect(current.getByText(cadenceLabel(daily))).toBeVisible();
+  expect(original.getByText("Replaced")).toBeVisible();
+});
+
+it("shows Discarded on an open Research learning proposal when Bot dismisses it elsewhere", async () => {
+  const bridge = new MockLoupistBridge({ delay_ms: 0 });
+  const saved = learningTask();
+  bridge.installScheduledTask(saved as never);
+  render(<ChatExecutionProvider value={{ bridge, loupistId, threadId: "research", surface: "session", theme: "light", active: true }}>
+    <MessageSchedules receipts={[learningReceipt(saved)]} />
+  </ChatExecutionProvider>);
+  expect(await screen.findByRole("button", { name: "Turn on" })).toBeEnabled();
+  await act(async () => { await bridge.scheduledTaskDiscard({ loupist_id: loupistId, task_id: saved.id }); });
+  expect(screen.getByText("Discarded")).toBeVisible();
+  expect(screen.queryByRole("button", { name: "Turn on" })).toBeNull();
+});
+
+it("disables equivalent actions and keeps the proposal waiting until the visit write commits", async () => {
+  const { bridge, task, receipt } = await proposed();
+  const write = bridge.attentionItemDismiss.bind(bridge);
+  let release!: () => void;
+  const gate = new Promise<void>(resolve => { release = resolve; });
+  const decline = vi.spyOn(bridge, "attentionItemDismiss").mockImplementation(async request => {
+    await gate;
+    return write(request);
+  });
+  const undo = vi.spyOn(bridge, "scheduledProposalSetDeclined");
+  function Bot() {
+    useLoupistVisit(loupistId, true, bridge);
+    const tasks = useBotScheduleTasks(bridge, loupistId);
+    return <ChatExecutionProvider value={{ bridge, loupistId, threadId: `home-${loupistId}`, surface: "bot", theme: "light", active: true }}>
+      <BotScheduleTasks.Provider value={tasks}><MessageSchedules receipts={[receipt]} /></BotScheduleTasks.Provider>
+    </ChatExecutionProvider>;
+  }
+  render(<Bot />);
+  try {
+    await userEvent.click(await screen.findByRole("button", { name: "Not now" }));
+    expect(screen.queryByRole("button", { name: "Undo" })).toBeNull();
+    expect(screen.getByRole("button", { name: "Not now" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Turn on" })).toBeDisabled();
+    expect(decline).toHaveBeenCalledTimes(1);
+  } finally {
+    await act(async () => { release(); await gate; });
+  }
+  expect(screen.getByText("Not turned on")).toBeVisible();
+  expect((await bridge.scheduledTaskGet({ loupist_id: loupistId, task_id: task.id }))?.declined_in_visit).toEqual(expect.any(Number));
+  expect(decline).toHaveBeenCalledTimes(1);
+  expect(undo).not.toHaveBeenCalled();
+});
+
+it("finishes an accepted visit decline before sweeping the closed visit", async () => {
+  const { bridge, task, receipt } = await proposed();
+  const dismiss = bridge.attentionItemDismiss.bind(bridge);
+  let release!: () => void;
+  const gate = new Promise<void>(resolve => { release = resolve; });
+  vi.spyOn(bridge, "attentionItemDismiss").mockImplementation(async request => { await gate; return dismiss(request); });
+  const sweep = vi.spyOn(bridge, "scheduledProposalVisitEnd");
+  function Bot() {
+    useLoupistVisit(loupistId, true, bridge);
+    return <BotReceipt bridge={bridge} receipt={receipt} />;
+  }
+  const { unmount } = render(<Bot />);
+  const visit = currentVisit(loupistId)!.id;
+  try {
+    await userEvent.click(await screen.findByRole("button", { name: "Not now" }));
+    unmount();
+    expect(sweep).not.toHaveBeenCalledWith({ loupist_id: loupistId, visit });
+  } finally { await act(async () => { release(); await gate; }); }
+  await waitFor(() => expect(sweep).toHaveBeenCalledWith({ loupist_id: loupistId, visit }));
+  expect(await bridge.scheduledTaskGet({ loupist_id: loupistId, task_id: task.id })).toBeNull();
+});
+
+it.each(["watch", "learning program"] as const)("guards inline Bot Not now against an unseen revision of a %s", async kind => {
+  const { bridge, task, receipt } = await proposed();
+  const program = learningTask({ revision: 4 });
+  const displayed = kind === "watch" ? { ...task, revision: 4 } : program as typeof task;
+  const displayedReceipt = kind === "watch" ? { ...receipt, revision: 4 } : learningReceipt(program);
+  bridge.installScheduledTask(displayed);
+  const dismiss = vi.spyOn(bridge, "attentionItemDismiss");
+  vi.spyOn(bridge, "onAttentionChanged").mockImplementation((_handler, ready) => { ready(); return () => {}; });
+  function Bot() {
+    useLoupistVisit(loupistId, true, bridge);
+    return <BotReceipt bridge={bridge} receipt={displayedReceipt} />;
+  }
+  render(<Bot />);
+  const notNow = await screen.findByRole("button", { name: "Not now" });
+  const visit = currentVisit(loupistId)!.id;
+  bridge.installScheduledTask({ ...displayed, revision: 5, prompt: "Updated while the card was open" });
+  await userEvent.click(notNow);
+  expect(await screen.findByText("Replaced")).toBeVisible();
+  const pending = await bridge.scheduledTaskGet({ loupist_id: loupistId, task_id: displayed.id });
+  expect(pending).toMatchObject({ revision: 5, awaiting_confirmation: true, status: "paused" });
+  expect(pending?.declined_in_visit).toBeUndefined();
+  expect(dismiss).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+    loupist_id: loupistId, kind: "proposal", record_id: displayed.id, expected_revision: 4, visit,
+  }));
 });

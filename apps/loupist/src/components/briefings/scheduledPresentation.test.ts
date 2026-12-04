@@ -1,6 +1,6 @@
 import i18n from "@/i18n";
 import { act } from "@testing-library/react";
-import { allowanceHeader, cadencePhrase, canApproveTrigger, friendlyTimeZone, holdSentence, learnedOutcomeText, learnedThingCount, learningBudgetText, learningCapReached, learningPresetText, learningDefaultCadence, learningDepthText, learningKeepsText, learningReportText, learningRowOutcome, learningScopeText, localCadenceLabel, metDryRunDays, relativeRun, runUndoText, runUsageText, runWording, SCHEDULE_SECTIONS, scheduleSection, scheduledTaskTitle, subjectChipModel, taskKindKey, taskRowOutcome, tellsYouKey, triggerArgumentRows, whenMetSummary } from "./scheduledPresentation";
+import { allowanceHeader, cadencePhrase, canApproveTrigger, editableSubjectChips, friendlyTimeZone, holdSentence, learnedOutcomeText, learnedThingCount, learningBudgetText, learningCapReached, learningPresetText, learningDefaultCadence, learningDepthText, learningKeepsText, learningReportText, learningRowOutcome, learningScopeText, localCadenceLabel, metDryRunDays, relativeRun, runUndoText, runUsageText, runWording, SCHEDULE_SECTIONS, scheduleSection, scheduledTaskTitle, subjectChipModel, taskKindKey, taskRowOutcome, tellsYouKey, triggerArgumentRows, whenMetSummary } from "./scheduledPresentation";
 import type { TaskTrigger } from "../../contracts/generated";
 import type { ScheduledTaskListItem } from "../../types";
 
@@ -41,7 +41,8 @@ it("describes the next run as today or tomorrow in the task time zone, across sp
 
 it("keeps a saved task name and localizes only the host defaults", () => {
   expect(scheduledTaskTitle("briefing", "Briefings")).toBe("Briefing");
-  expect(scheduledTaskTitle("briefing", "Monday research")).toBe("Monday research");
+  expect(scheduledTaskTitle("briefing", "Evening briefing", "evening")).toBe("Evening briefing");
+  expect(scheduledTaskTitle("briefing", "Monday research", "evening")).toBe("Monday research");
   expect(scheduledTaskTitle("custom", "Supplier update")).toBe("Supplier update");
 });
 
@@ -59,15 +60,15 @@ it("calls a task with a trigger a check that tells you when the check is met", (
   expect(tellsYouKey({ report: "every_run" })).toBe("schedule.everyRun");
   expect(taskKindKey({ kind: "custom", trigger: {} })).toBe("schedule.kind.check");
   expect(taskKindKey({ kind: "custom" })).toBe("schedule.kind.custom");
-  expect(taskKindKey({ kind: "briefing" })).toBe("schedule.kind.briefing");
+  expect(taskKindKey({ kind: "briefing" })).toBe("schedule.kind.custom");
+  expect(scheduleSection({ kind: "briefing" })).toBe("research");
   expect(taskKindKey({ kind: "learning", trigger: {} })).toBe("schedule.kind.learning");
   expect([...SCHEDULE_SECTIONS]).toEqual([
-    scheduleSection({ kind: "briefing" }),
     scheduleSection({ kind: "custom", trigger: {} }),
     scheduleSection({ kind: "custom" }),
     scheduleSection({ kind: "learning", trigger: {} }),
   ]);
-  expect(runWording("briefing")).toBe("briefing");
+  expect(runWording("briefing")).toBe("custom");
   expect(runWording("learning")).toBe("learning");
   expect(runWording("custom")).toBe("custom");
 });
@@ -96,11 +97,11 @@ it("lists only the dry-run days the check would have been met", () => {
 });
 
 it("names allowance, holds, learning outcomes and track-daily states", async () => {
-  const bucket = (used: number, state: string) => ({ limit: 400, used, state });
-  expect(allowanceHeader(bucket(319, "ok"))).toBeNull();
+  const bucket = (used: number, state: string) => ({ limit: 2_000, used, state });
+  expect(allowanceHeader(bucket(1_599, "ok"))).toBeNull();
   expect(allowanceHeader({ limit: 0, used: 0, state: "off" })).toBeNull();
-  expect(allowanceHeader(bucket(320, "warning"))).toEqual({ tone: "warning", text: "80% of today's allowance used" });
-  expect(allowanceHeader(bucket(400, "reached"))).toEqual({ tone: "plain", text: "Waiting for tomorrow's allowance" });
+  expect(allowanceHeader(bucket(1_600, "warning"))).toEqual({ tone: "warning", text: "80% of today's allowance used" });
+  expect(allowanceHeader(bucket(2_000, "reached"))).toEqual({ tone: "plain", text: "Waiting for tomorrow's allowance" });
   expect(holdSentence("allowance")).toBe("Waiting for tomorrow's allowance");
   expect(holdSentence("daily_allowance")).toBe("Waiting for tomorrow's allowance");
   expect(holdSentence("plan_limit")).toBe("Your AI plan's limit was reached. Runs resume tomorrow.");
@@ -139,6 +140,34 @@ it("names allowance, holds, learning outcomes and track-daily states", async () 
   expect(chips.extra).toBe(2);
   expect(chips.shown.some(chip => JSON.stringify(chip).includes("world-1") || JSON.stringify(chip).includes("lens-1"))).toBe(false);
 
+  // Deduplicates repeated labels (including Unicode NFD vs NFC and case-equivalent names) before limiting.
+  const deduped = subjectChipModel([
+    { lens: "lens-1" },
+    { lens: "lens-2" },
+    { name: "Cafe\u0301" },
+    { name: "café" },
+    { name: "SK hynix" },
+    { name: "sk hynix" },
+    { world: "world-1" },
+    { world: "world-2" },
+    { asset: "asset-1" },
+    { asset: "asset-2" },
+  ], names);
+  expect(deduped.shown.map(chip => chip.label)).toEqual(["Lens", "Cafe\u0301", "SK hynix"]);
+  expect(deduped.extra).toBe(3);
+
+  // Editable chips keep 1-to-1 entries and exact source indexes without display dedup shifting them (P1-3).
+  const editable = editableSubjectChips([
+    { lens: "lens-1" },
+    { lens: "lens-2" },
+    { name: "HBM4" },
+  ], names);
+  expect(editable.map(chip => ({ label: chip.label, index: chip.index }))).toEqual([
+    { label: "Lens", index: 0 },
+    { label: "Lens", index: 1 },
+    { label: "HBM4", index: 2 },
+  ]);
+
   expect(learningDepthText("deep")).toBe("Deep");
   expect(learningScopeText({ connections: "all_enabled", web: true })).toBe("Every connection turned on for this Loupist · Web research on");
   expect(learningScopeText({ connections: ["conn-a", "conn-b"], web: false })).toBe("2 connections · Web research off");
@@ -162,8 +191,8 @@ it("names allowance, holds, learning outcomes and track-daily states", async () 
 
   await i18n.changeLanguage("ko");
   try {
-    expect(allowanceHeader(bucket(320, "warning"))?.text).toBe("오늘 허용량의 80%를 사용했습니다");
-    expect(allowanceHeader(bucket(400, "reached"))?.text).toBe("내일 허용량을 기다리는 중입니다");
+    expect(allowanceHeader(bucket(1_600, "warning"))?.text).toBe("오늘 허용량의 80%를 사용했습니다");
+    expect(allowanceHeader(bucket(2_000, "reached"))?.text).toBe("내일 허용량을 기다리는 중입니다");
     expect(holdSentence("out_of_credit")).toBe("이 계정의 크레딧이 떨어졌습니다.");
     expect(usage("refused", "interrupted")).toBe("요청 12회 · 요청 한도에서 멈췄습니다");
     expect(row({ status: "active", latest_run: { status: "interrupted", budget: { outcome: "cancelled" } } })).toBe("요청 한도에서 멈췄습니다.");

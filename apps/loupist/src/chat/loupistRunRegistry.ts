@@ -14,10 +14,10 @@ export type RecoveredChatRun = {
 
 type Handlers = {
   isLocalChatActive?: (loupistId: string, threadId: string) => boolean;
-  onRecoveredChatReconciled?: (
-    workspace: LoupistWorkspace,
-    threadId: string,
-  ) => void | Promise<void>;
+  recovery?: {
+    readWorkspace: (loupistId: string) => Promise<LoupistWorkspace>;
+    reconcile: (workspace: LoupistWorkspace, threadId: string) => void | Promise<void>;
+  };
 };
 
 type LoupistRunSnapshot = {
@@ -164,6 +164,14 @@ export class LoupistRunRegistry {
         this.#attach(activity);
   }
 
+  removeDeletedThread(loupistId: string, threadId: string) {
+    this.#epochs.set(loupistId, (this.#epochs.get(loupistId) ?? 0) + 1);
+    const hydrating = this.#hydrations.delete(loupistId);
+    this.#memoryWaiters.delete(timerKey(loupistId, threadId));
+    this.claimLocalChat(loupistId, threadId);
+    if (hydrating) void this.hydrateLoupist(loupistId);
+  }
+
   claimLocalChat(loupistId: string, threadId: string) {
     const run = this.getRecoveredChat(loupistId, threadId);
     if (!run) return false;
@@ -240,9 +248,12 @@ export class LoupistRunRegistry {
             error: undefined,
           }));
           try {
-            const workspace = await this.bridge.loupistSelect(loupistId);
-            if (!this.#isRun(loupistId, threadId, runId)) return;
-            await this.handlers.onRecoveredChatReconciled?.(workspace, threadId);
+            const recovery = this.handlers.recovery;
+            if (recovery) {
+              const workspace = await recovery.readWorkspace(loupistId);
+              if (!this.#isRun(loupistId, threadId, runId)) return;
+              await recovery.reconcile(workspace, threadId);
+            }
             this.#remove(loupistId, threadId, runId);
             return;
           } catch (cause) {

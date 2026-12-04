@@ -38,7 +38,7 @@ export function classifySendAction(input: SendActionInput): SendAction {
   if ((!input.running || promoteBotDeep) && !input.modelAvailable) return "noop";
   if (input.running && (input.bare || input.retry)) return "noop";
   if (input.running && !promoteBotDeep) {
-    if (input.saving || input.hasArtifact || input.hasPins || input.hasFiles || input.hasDeepRequest) return "enqueue";
+    if (input.home || input.saving || input.hasArtifact || input.hasPins || input.hasFiles || input.hasDeepRequest) return "enqueue";
     if (!input.hasText || !input.hasThread || input.emptyThread) return "noop";
     return "steer";
   }

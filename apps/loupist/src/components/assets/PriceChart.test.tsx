@@ -23,12 +23,12 @@ it("offers only the ranges the points can fill, plus the first that shows them a
 it("keeps one point per stated day in date order, and cuts a range back from the last point", () => {
   const points = chartPoints([
     { date: "2026-11-14T15:30:00Z", value: 12 },
-    { date: "2026-11-12", value: 10 },
+    { date: "2026-11-12", value: 9, close: 10 },
     { date: "2026-11-14", value: 11 },
     { date: "not a date", value: 9 },
     { date: "2026-11-13", value: Number.NaN },
   ]);
-  expect(points).toEqual([{ date: "2026-11-12", value: 10 }, { date: "2026-11-14", value: 11 }]);
+  expect(points).toEqual([{ date: "2026-11-12", value: 10, close: 10 }, { date: "2026-11-14", value: 11 }]);
   expect(rangePoints(weekdays(40), "1W").map(point => point.date)).toEqual(["2026-11-06", "2026-11-09", "2026-11-10", "2026-11-11", "2026-11-12", "2026-11-13"]);
 });
 

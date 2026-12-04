@@ -3,12 +3,26 @@
 //! save reports through after the reply's stream has ended, the query and
 //! event that carry its wait and receipt by message, and the guards that keep
 //! history rewrites away from a reply whose save is pending.
+pub(crate) use super::save_scheduler::Scheduler;
 use super::*;
 use crate::{
-    commands::types::{chat_dto_with_memory, ChatMessageDto, ChatSaveState, ChatSavesRequest},
+    commands::types::{
+        chat_dto_with_memory, ChatMessageDto, ChatSaveRequest, ChatSaveState, ChatSavesRequest,
+        ChatThreadDto, PendingSaveReason, PendingSaveStatus,
+    },
     events::ChatSaveChanged,
     runs::coordinator::{PendingSave, SaveWait},
+    store::pending_save as durable,
 };
+#[cfg(test)]
+pub(in crate::commands) async fn run_due(
+    state: &AppState,
+    owner: &str,
+    now: i64,
+) -> Result<(), CommandError> {
+    Scheduler::scan_owner(state, owner, now)?;
+    state.run_coordinator.drain().await
+}
 
 /// The reply a released save belongs to.
 #[derive(Clone)]
@@ -18,6 +32,7 @@ pub(super) struct ReleasedSave {
     pub thread_id: String,
     pub message_id: String,
     pub run_id: String,
+    pub generation: Option<u64>,
 }
 
 impl ReleasedSave {
@@ -25,6 +40,10 @@ impl ReleasedSave {
         publish(
             &self.state,
             ChatSaveChanged {
+                generation: message
+                    .as_ref()
+                    .and_then(|m| m.save_generation)
+                    .or_else(|| pending.as_ref().and_then(|save| save.generation)),
                 loupist_id: self.loupist_id.clone(),
                 thread_id: self.thread_id.clone(),
                 message_id: self.message_id.clone(),
@@ -35,6 +54,17 @@ impl ReleasedSave {
         );
     }
 
+    fn scope(state: &AppState, owner: &str, thread: &str, message: &str, attempt: &str) -> Self {
+        Self {
+            state: state.clone(),
+            loupist_id: owner.into(),
+            thread_id: thread.into(),
+            message_id: message.into(),
+            run_id: attempt.into(),
+            generation: None,
+        }
+    }
+
     /// Reports the wait, and stores it for a renderer that asks later.
     pub(super) fn waiting(
         &self,
@@ -42,15 +72,18 @@ impl ReleasedSave {
         blocking_chat_id: Option<String>,
         activity: crate::chat::progress::ChatSaveActivity,
     ) {
+        let generation = self.generation;
         self.state.run_coordinator.note_save_wait(
             &self.run_id,
             SaveWait {
+                generation,
                 waiting_for_other_chat,
                 activity: Some(activity.clone()),
             },
         );
         self.publish(
             Some(ChatSaveState {
+                generation,
                 run_id: self.run_id.clone(),
                 thread_id: self.thread_id.clone(),
                 message_id: self.message_id.clone(),
@@ -152,9 +185,240 @@ fn publish(state: &AppState, event: ChatSaveChanged) {
     crate::briefings::desktop::emit(crate::events::CHAT_SAVE_CHANGED, event);
 }
 
+pub(in crate::commands) fn publish_stored(
+    state: &AppState,
+    owner: &str,
+    thread: &str,
+    reply: &str,
+    attempt: Option<&str>,
+) {
+    let id = attempt
+        .map(str::to_owned)
+        .unwrap_or_else(|| new_id("save-change"));
+    let save = ReleasedSave::scope(state, owner, thread, reply, &id);
+    save.publish(None, save.stored_message());
+}
+
+fn request_reply(state: &AppState, request: &ChatSaveRequest) -> Result<(), CommandError> {
+    let ChatSaveRequest {
+        loupist_id,
+        thread_id,
+        message_id,
+    } = request;
+    for (value, label) in [
+        (loupist_id, "Loupist"),
+        (thread_id, "Chat"),
+        (message_id, "message"),
+    ] {
+        require_text(value, label, 512)?;
+    }
+    state.ensure_loupist_available(loupist_id)?;
+    let chat = state
+        .store
+        .get_chat_in_loupist(loupist_id, thread_id)
+        .map_err(map_store)?;
+    if !chat.is_some_and(|chat| {
+        chat.messages
+            .iter()
+            .any(|m| m.id == *message_id && m.role == ChatRole::Assistant)
+    }) {
+        return Err(CommandError::not_found("assistant reply"));
+    }
+    Ok(())
+}
+
+#[tauri::command(async, rename_all = "snake_case")]
+pub fn chat_save_retry(
+    request: ChatSaveRequest,
+    state: State<'_, AppState>,
+) -> Result<(), CommandError> {
+    save_again(&state, &request)
+}
+
+pub(in crate::commands) fn save_again(
+    state: &AppState,
+    request: &ChatSaveRequest,
+) -> Result<(), CommandError> {
+    request_reply(state, request)?;
+    match durable::wake(
+        &state.store,
+        &request.loupist_id,
+        &request.thread_id,
+        &request.message_id,
+        now_ms(),
+    ) {
+        Ok(()) => {}
+        Err(crate::store::StoreError::Conflict("pending_save_reset")) => {
+            return Err(CommandError::new(
+                CommandErrorCode::PendingSaveReset,
+                "Memory was reset after this answer",
+            ));
+        }
+        Err(crate::store::StoreError::Conflict(_)) if active(state, request)? => return Ok(()),
+        Err(error) => return Err(map_store(error)),
+    }
+    state.pending_saves.manual(request);
+    Ok(())
+}
+
+fn active(state: &AppState, request: &ChatSaveRequest) -> Result<bool, CommandError> {
+    Ok(state
+        .run_coordinator
+        .pending_saves(&request.loupist_id, Some(&request.thread_id))?
+        .into_iter()
+        .any(|save| save.message.message_id == request.message_id))
+}
+
+#[tauri::command(async, rename_all = "snake_case")]
+pub fn chat_save_discard(
+    request: ChatSaveRequest,
+    state: State<'_, AppState>,
+) -> Result<(), CommandError> {
+    discard(&state, &request)
+}
+
+pub(in crate::commands) fn discard(
+    state: &AppState,
+    request: &ChatSaveRequest,
+) -> Result<(), CommandError> {
+    request_reply(state, request)?;
+    if active(state, request)? {
+        return Err(saving_conflict());
+    }
+    durable::discard(
+        &state.store,
+        &request.loupist_id,
+        &request.thread_id,
+        &request.message_id,
+    )
+    .map_err(map_store)?;
+    state.pending_saves.wake();
+    publish_stored(
+        state,
+        &request.loupist_id,
+        &request.thread_id,
+        &request.message_id,
+        None,
+    );
+    Ok(())
+}
+
+/// Reads generations and canonical receipts from one SQLite snapshot. Chat
+/// list/get can already be in flight when a retry or reset commits.
+pub(in crate::commands) fn project(
+    state: &AppState,
+    chat: &crate::domain::ChatSession,
+    dto: &mut ChatThreadDto,
+) -> Result<(), CommandError> {
+    if chat.messages.is_empty() {
+        return Ok(());
+    }
+    let mut db = state
+        .store
+        .lock_loupist(&chat.loupist_id)
+        .map_err(map_store)?;
+    let tx = db.transaction().map_err(|e| map_store(e.into()))?;
+    let watchlist =
+        crate::store::save_outcomes::project(&tx, chat, dto, &state.credential_environment)
+            .map_err(map_store)?;
+    project_pending(&tx, chat, dto)?;
+    drop(tx);
+    drop(db);
+    crate::store::save_outcomes::project_watchlist(&state.store, &chat.loupist_id, dto, &watchlist)
+        .map_err(map_store)
+}
+
+fn project_pending(
+    tx: &rusqlite::Transaction<'_>,
+    chat: &crate::domain::ChatSession,
+    dto: &mut ChatThreadDto,
+) -> Result<(), CommandError> {
+    let mut overlays = durable::overlays_in(tx, &chat.loupist_id, &chat.id).map_err(map_store)?;
+    if overlays.is_empty() {
+        return Ok(());
+    }
+    use rusqlite::OptionalExtension;
+    let json: Option<String> = tx
+        .query_row(
+            "SELECT data_json FROM main.chat_sessions WHERE id=?1 AND loupist_id=?2",
+            rusqlite::params![chat.id, chat.loupist_id],
+            |r| r.get(0),
+        )
+        .optional()
+        .map_err(|e| map_store(e.into()))?;
+    let Some(json) = json else { return Ok(()) };
+    let canonical: crate::domain::ChatSession =
+        serde_json::from_str(&json).map_err(map_internal)?;
+    for (source, shown) in chat.messages.iter().zip(&mut dto.messages) {
+        let Some((status, generation)) = overlays.remove(&source.id) else {
+            continue;
+        };
+        if let Some(saved) = canonical.messages.iter().find(|m| {
+            m.id == source.id
+                && m.role == ChatRole::Assistant
+                && m.created_at_ms == source.created_at_ms
+                && m.content == source.content
+        }) {
+            shown.memory_update.clone_from(&saved.memory_update);
+            shown.progress.clone_from(&saved.progress);
+            shown.save_generation = Some(generation);
+            use PendingSaveReason as Reason;
+            (shown.pending_save, shown.pending_save_reason) = match status.as_str() {
+                "pending" => (Some(PendingSaveStatus::Pending), None),
+                "live" | "applied" => (None, None),
+                "discarded" => (None, Some(Reason::Discarded)),
+                "reset" => (Some(PendingSaveStatus::NotKept), Some(Reason::Reset)),
+                "expired" => (Some(PendingSaveStatus::NotKept), Some(Reason::Expired)),
+                _ => (Some(PendingSaveStatus::NotKept), Some(Reason::Unavailable)),
+            };
+        }
+    }
+    Ok(())
+}
+
+/// Patch an earlier Home card while a newer reply may still be streaming.
+pub(crate) fn publish_message_update(
+    state: &AppState,
+    before: &crate::domain::ChatSession,
+    committed: &crate::domain::ChatSession,
+) {
+    let changed: std::collections::BTreeSet<_> = before
+        .messages
+        .iter()
+        .zip(&committed.messages)
+        .filter(|(old, new)| old.offers != new.offers || old.ask != new.ask)
+        .map(|(_, new)| new.id.as_str())
+        .collect();
+    if changed.is_empty() {
+        return;
+    }
+    let Ok(thread) = chat_dto_with_memory(state, committed) else {
+        return;
+    };
+    for message in thread
+        .messages
+        .into_iter()
+        .filter(|message| changed.contains(message.id.as_str()))
+    {
+        publish(
+            state,
+            ChatSaveChanged {
+                loupist_id: committed.loupist_id.clone(),
+                thread_id: committed.id.clone(),
+                message_id: message.id.clone(),
+                run_id: String::new(),
+                generation: message.save_generation,
+                pending: None,
+                message: Some(message),
+            },
+        );
+    }
+}
+
 fn save_state(save: PendingSave) -> Option<ChatSaveState> {
     let activity = save.wait.activity?;
     Some(ChatSaveState {
+        generation: save.wait.generation,
         run_id: save.run_id,
         thread_id: save.message.thread_id,
         message_id: save.message.message_id,
@@ -212,6 +476,14 @@ pub(in crate::commands) fn ensure_saves_kept(
     if pending.iter().any(|save| !kept(&save.message.message_id)) {
         return Err(saving_conflict());
     }
+    if next.is_some()
+        && durable::tickets(&state.store, loupist_id)
+            .map_err(map_store)?
+            .iter()
+            .any(|save| save.thread_id == thread_id && !kept(&save.message_id))
+    {
+        return Err(saving_conflict());
+    }
     Ok(())
 }
 
@@ -258,6 +530,14 @@ pub(in crate::commands) fn pending_bot_memory(
         review.extend(save.message.reviewed);
         leaving.extend(save.message.leaving);
     }
+    for ticket in durable::tickets(&state.store, loupist_id)
+        .map_err(map_store)?
+        .into_iter()
+        .filter(|ticket| ticket.thread_id == thread_id)
+    {
+        review.extend(ticket.reviewed);
+        leaving.extend_ids(ticket.leaving_ids);
+    }
     Ok((review, leaving))
 }
 
@@ -265,7 +545,7 @@ pub(in crate::commands) fn pending_bot_memory(
 /// compare-and-swap. A released save's receipt and the next turn's writes on
 /// the same conversation can meet; each re-reads the row and applies its own
 /// change again.
-pub(in crate::commands) fn retry_chat_cas<T>(
+pub(crate) fn retry_chat_cas<T>(
     mut body: impl FnMut() -> Result<T, CommandError>,
 ) -> Result<T, CommandError> {
     const ATTEMPTS: usize = 4;
@@ -303,6 +583,9 @@ pub(in crate::commands) fn only_receipts_changed(
         }
         message.memory_update.clone_from(&original.memory_update);
         message.progress.clone_from(&original.progress);
+        message
+            .research_sessions
+            .clone_from(&original.research_sessions);
     }
     normalized == *base
 }
@@ -315,10 +598,17 @@ pub(super) fn append_after_receipts(
     state: &AppState,
     expected: &crate::domain::ChatSession,
     chat: &mut crate::domain::ChatSession,
+    inbox: Option<(&crate::chat::bot_inbox::Claim, &str, &str)>,
 ) -> Result<(), CommandError> {
     let mut base = expected.clone();
     for _ in 0..4 {
-        match state.store.replace_chat(&base, chat) {
+        let saved = match inbox {
+            Some((claim, user, answer)) => state
+                .store
+                .admit_bot_inbox_chat(&base, chat, claim, user, answer),
+            None => state.store.replace_chat(&base, chat),
+        };
+        match saved {
             Ok(()) => return Ok(()),
             Err(error) => {
                 let error = map_store(error);
@@ -336,6 +626,9 @@ pub(super) fn append_after_receipts(
                 for (message, stored) in chat.messages.iter_mut().zip(&current.messages) {
                     message.memory_update.clone_from(&stored.memory_update);
                     message.progress.clone_from(&stored.progress);
+                    message
+                        .research_sessions
+                        .clone_from(&stored.research_sessions);
                 }
                 chat.updated_at_ms = chat.updated_at_ms.max(current.updated_at_ms);
                 base = current;

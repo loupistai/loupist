@@ -1,3 +1,4 @@
+import { attentionKey } from "./useAttention";
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { LoupistSettingsSection } from "../components/agents/LoupistSettings";
 import { SHARED_SECTION_ITEM } from "../components/sharing/SharedPacks";
@@ -25,7 +26,6 @@ export type ShellNavigationInput = {
   bridge: LoupistBridge;
   guardProfileLeave: LeaveGuard;
   userSkills: boolean;
-  customConnections: boolean;
   loupist: LoupistDirectory;
   chat: ChatSessions;
   refreshKnowledge: () => void;
@@ -44,7 +44,6 @@ export function useShellNavigation({
   bridge,
   guardProfileLeave,
   userSkills,
-  customConnections,
   loupist,
   chat,
   refreshKnowledge,
@@ -338,7 +337,7 @@ export function useShellNavigation({
     setMemoryPage({ loupistId, item: recordId, key: Date.now() });
     setTab("lens");
   };
-  const openBriefing = async (loupistId: string, runId: string) => {
+  const openScheduledResult = async (loupistId: string, runId: string) => {
     if (loupistId !== selectedLoupistId) {
       const epoch = navigationEpoch.current;
       dispatchSurface({ type: "closeLoupistSettings" });
@@ -358,14 +357,17 @@ export function useShellNavigation({
       openSettings("connections", { entryId: null });
       return;
     }
-    if (item.kind === "approval" && !customConnections) return;
+    if (item.kind === "unreadResults" && item.runId) {
+      await openScheduledResult(item.loupistId, item.runId);
+      return;
+    }
     if (item.kind === "lineCrossed" && item.recordId) {
       if (!await selectLoupistFromNavigation(item.loupistId)) return;
       setMemoryPage(null);
       dispatchSurface({ type: "openAssetPage", page: { loupistId: item.loupistId, assetId: item.recordId, name: item.title, key: Date.now() } });
       return;
     }
-    if ((item.kind === "approval" || item.kind === "question" || item.kind === "offer" || item.kind === "ask") && item.chatId) {
+    if ((item.kind === "approval" || item.kind === "interactiveApproval" || item.kind === "question" || item.kind === "offer" || item.kind === "ask" || item.kind === "handoffQuestion") && item.chatId) {
       if (!await selectLoupistFromNavigation(item.loupistId, item.chatId)) return;
       showChat();
       // The sheet's inert flag is cleared in this turn, before the card is focused.
@@ -374,16 +376,15 @@ export function useShellNavigation({
         ? `[data-ask="${CSS.escape(item.recordId)}"]`
         : item.kind === "offer" && item.recordId
           ? `[data-offer="${CSS.escape(item.recordId)}"]`
-          : item.kind === "question"
-            ? ".question-card[data-request-id]"
-            : item.kind === "approval"
-              ? '.approval-card[data-request-id], .approval-line[data-state="settings"]'
-              : undefined;
+          : item.kind === "handoffQuestion" && item.recordId
+            ? `[data-message-id="${CSS.escape(item.messageId ?? item.recordId)}"]`
+            : `[data-attention-key="${CSS.escape(attentionKey(item))}"]`;
       if (selector) {
         onAttentionChatTarget?.({
           loupistId: item.loupistId,
           threadId: item.chatId,
           selector,
+          ...(item.kind === "handoffQuestion" && item.recordId ? { questionDraft: { id: item.recordId, text: item.title } } : {}),
           focusInteractive: true,
           epoch: navigationEpoch.current,
         });
@@ -397,7 +398,7 @@ export function useShellNavigation({
       return;
     }
     if (!await selectLoupistFromNavigation(item.loupistId)) return;
-    if ((item.kind === "proposal" || item.kind === "taskPaused") && item.recordId) {
+    if ((item.kind === "proposal" || item.kind === "taskPaused" || item.kind === "triggerUpdate" || item.kind === "triggerFailing" || item.kind === "watchQuiet" || item.kind === "watchLoud") && item.recordId) {
       setScheduledFocus({ loupistId: item.loupistId, taskId: item.recordId });
     }
     setTab("schedule");
@@ -423,7 +424,7 @@ export function useShellNavigation({
     inboxFocus, setInboxFocus, scheduledFocus, setScheduledFocus, showChat, mapVisit, memory, lens,
     navigate, pageFromChat, assetPage, closeAssetPage, nameAssetPage, openAssetPage, openPackReview, landSharedLoupist,
     openKnowledgePage, backKnowledgePage, openLearnedMethod, openLoupistSettingsFor, selectLoupistFromNavigation,
-    openPaletteMapNode, openPalettePrinciple, openPaletteThread, openBriefing, openAttention, changeSettingsSection, exitSettings,
+    openPaletteMapNode, openPalettePrinciple, openPaletteThread, openScheduledResult, openAttention, changeSettingsSection, exitSettings,
     pendingLearningLocation,
   };
 }

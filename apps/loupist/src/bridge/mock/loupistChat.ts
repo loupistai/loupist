@@ -269,6 +269,7 @@ export const researchHandoffStart = async (
         status: "complete", created_at: created },
     ],
     handoff_run: { handoff_id: handoffId, run_id: makeId("handoff"), connection_id: connectionId },
+    research_handoff: { handoffId, connectionId, status: "running", createdAtMs: Date.parse(created) },
   };
   state.threads[loupistId].unshift(session);
   onCreated?.(session.id, execution);
@@ -276,6 +277,7 @@ export const researchHandoffStart = async (
   // The session answers at once here; then Bot posts its result.
   await Promise.resolve();
   delete session.handoff_run;
+  if (session.research_handoff) session.research_handoff.status = "done";
   session.messages.push({ id: makeId("message"), role: "assistant", content: answer, status: "complete",
     created_at: created, execution_model: execution });
   home.messages.push({
@@ -596,7 +598,7 @@ export const chatSend = async (
   capability_ids: string[],
   execution_model: ExecutionModelLock,
   onArchiveVersion?: (thread: ChatThread, position: number, tail: ChatMessage[]) => void,
-): Promise<{ run_id: string }> => {
+): Promise<{ run_id: string; answer_id: string }> => {
   const run_id = request.run_id;
   const thread = state.threads[request.loupist_id]?.find((chat) => chat.id === request.thread_id);
   const retry = request.replace_last_exchange;
@@ -631,8 +633,9 @@ export const chatSend = async (
     target: request.thread_id,
     started_at_ms: Date.now(),
   });
-  state.chat_runs.set(run_id, controller);
   const created_at = new Date().toISOString();
+  const answer_id = makeId("assistant");
+  state.chat_runs.set(run_id, { controller, answer_id, observer });
   const hasRetryContext = Boolean(request.selected_artifact || (request.pins && request.pins.length > 0));
   if (thread) {
     thread.use_memory = request.use_memory;
@@ -659,8 +662,8 @@ export const chatSend = async (
       })),
     }];
   }
-  window.setTimeout(() => {
-    void streamChat(
+  const stream = new Promise<void>((resolve) => window.setTimeout(resolve, 0))
+    .then(() => streamChat(
       state,
       run_id,
       request,
@@ -669,33 +672,52 @@ export const chatSend = async (
       capability_ids,
       execution_model,
       created_at,
-    );
-  }, 0);
-  return { run_id };
+      answer_id,
+    ))
+    .finally(() => { state.chat_streams.delete(stream); });
+  state.chat_streams.add(stream);
+  return { run_id, answer_id };
 };
 
 const submitChatControl = async (
   state: MockBridgeState,
   request: ChatControlRequest,
 ): Promise<ChatControlReceipt> => {
-  const active = [...state.run_activities.values()].some(
-    (run) =>
-      run.kind === "chat" &&
-      run.loupist_id === request.loupist_id &&
-      run.target === request.thread_id,
-  );
-  if (!active) throw new Error("Active Chat run not found.");
+  if (request.thread_id === homeThreadId(request.loupist_id)) {
+    throw commandError("invalid_request", "Send a follow-up message in Bot. Use a Research Session to guide a running reply.");
+  }
   const thread = state.threads[request.loupist_id]?.find(
     (item) => item.id === request.thread_id,
   );
   if (!thread) throw new Error("Chat thread not found.");
   const prompt = request.prompt.trim();
   if (!prompt) throw new Error("Prompt is required.");
+  const receipts = state.chat_control_receipts.get(thread) ?? new Map<string, ChatControlReceipt>();
+  const existing = receipts.get(request.client_id);
+  if (existing) {
+    if (existing.steering.runId !== request.expected_run_id || existing.prompt !== prompt) {
+      throw commandError("conflict", "This client ID belongs to a different instruction.");
+    }
+    return clone(existing);
+  }
+  const activity = state.run_activities.get(request.expected_run_id);
+  const run = state.chat_runs.get(request.expected_run_id);
+  if (!run || run.controller.signal.aborted || activity?.kind !== "chat"
+    || activity.loupist_id !== request.loupist_id || activity.target !== request.thread_id) {
+    throw commandError("conflict", "The expected Chat run is no longer active.");
+  }
   const receipt: ChatControlReceipt = {
     message_id: makeId("message"),
     prompt,
     created_at: new Date().toISOString(),
     mode: "steer",
+    steering: {
+      clientId: request.client_id,
+      runId: request.expected_run_id,
+      answerId: run.answer_id,
+      answerByteOffset: 0,
+      deliveryState: "delivered",
+    },
   };
   thread.messages.push({
     id: receipt.message_id,
@@ -703,9 +725,14 @@ const submitChatControl = async (
     content: prompt,
     created_at: receipt.created_at,
     status: "complete",
+    steer: true,
+    steering: clone(receipt.steering),
   });
   thread.updated_at = receipt.created_at;
-  return receipt;
+  receipts.set(request.client_id, receipt);
+  state.chat_control_receipts.set(thread, receipts);
+  run.observer({ type: "instruction", run_id: request.expected_run_id, receipt: clone(receipt) });
+  return clone(receipt);
 };
 
 export const chatSteer = (
@@ -774,11 +801,12 @@ const streamChat = async (
   capability_ids: string[],
   execution_model: ExecutionModelLock,
   created_at: string,
+  message_id: string,
 ) => {
+  if (state.chat_runs.get(run_id)?.controller !== controller) return;
   const thread = state.threads[request.loupist_id]?.find(
     (item) => item.id === request.thread_id,
   );
-  const message_id = makeId("assistant");
   const loupist = state.loupists.find((item) => item.id === request.loupist_id);
   const agent_harness: AgentHarnessSnapshot = {
     schema: "loupist-harness/1",
@@ -1022,6 +1050,7 @@ const streamChat = async (
     const asOf = request.as_of
       ? { as_of: request.as_of, as_of_report: { cutoff: request.as_of, left_out: { facts: 0, sources: 0, notes: 0, methods: 0 } } }
       : {};
+    if (state.chat_runs.get(run_id)?.controller !== controller) return;
     observer({
       type: "completed", ...COMPLETED_RUN, offline_reads, ...asOf,
       run_id,
@@ -1057,6 +1086,7 @@ const streamChat = async (
       thread.updated_at = created_at;
     }
   } catch (error) {
+    if (state.chat_runs.get(run_id)?.controller !== controller) return;
     if (error instanceof DOMException && error.name === "AbortError") {
       progress.finishedAtMs = Date.now();
       for (const item of progress.items) {
@@ -1135,7 +1165,7 @@ const streamChat = async (
 export const chatAbort = async (state: MockBridgeState, run_id: string) => {
   const run = state.chat_runs.get(run_id);
   if (!run) throw new Error("Active Chat run not found.");
-  run.abort();
+  run.controller.abort();
 };
 
 function validateProfileUpdate(request: Omit<LoupistProfileUpdateRequest, "loupistId">) {

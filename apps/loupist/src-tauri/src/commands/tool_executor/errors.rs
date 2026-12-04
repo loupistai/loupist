@@ -4,6 +4,9 @@ use super::*;
 use crate::{app::CommandErrorCode, broker::BrokerRefusalReason};
 
 pub(super) fn command_error(error: crate::app::CommandError) -> BrokerError {
+    if error.code == "world_revision_expired" || error.code == "memory_revision_expired" {
+        return BrokerError::Execution(error.code.as_str().to_owned());
+    }
     if error.code == "credential_locked" {
         return BrokerError::KeychainUnavailable;
     }

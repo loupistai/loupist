@@ -5,6 +5,9 @@ compile_error!("eval-harness is forbidden in release builds");
 mod agent_harness;
 mod app;
 mod app_menu;
+#[cfg(all(target_os = "macos", debug_assertions))]
+#[doc(hidden)]
+pub use app_menu::macos::assert_edit_menu_contract;
 #[cfg(test)]
 mod bridge_contract;
 mod briefings;
@@ -28,6 +31,8 @@ mod local_time;
 mod market_calendar;
 mod marketplace;
 mod mcp;
+#[cfg(test)]
+mod pending_crash_probe;
 mod pi;
 mod power;
 mod privacy;
@@ -142,6 +147,10 @@ pub fn run() {
     let builder = builder.on_web_content_process_terminate(|webview| {
         // Registering this hook replaces Tauri's default macOS reload.
         app_menu::renderer_reset(webview);
+        commands::attention::reset_window(
+            tauri::Manager::app_handle(webview),
+            webview.window().label(),
+        );
         briefings::desktop::renderer_reset(webview);
         let _ = webview.reload();
     });
@@ -150,6 +159,10 @@ pub fn run() {
         .on_page_load(|webview, payload| {
             if payload.event() == tauri::webview::PageLoadEvent::Started {
                 app_menu::renderer_reset(webview);
+                commands::attention::reset_window(
+                    tauri::Manager::app_handle(webview),
+                    webview.window().label(),
+                );
                 briefings::desktop::renderer_reset(webview);
             }
         })
@@ -262,7 +275,9 @@ pub fn run() {
             });
             // Start any due launch check before the renderer can read update status.
             updater::start_auto_update_loop(app.handle().clone(), state.updates.clone());
+            app.manage(commands::chat_runtime::saves::Scheduler::start(&state));
             app.manage(state);
+            chat::handoff::resume_created_on_startup(&app.state::<app::AppState>());
             let catalog_app = app.handle().clone();
             tauri::async_runtime::spawn(async move {
                 let state = catalog_app.state::<app::AppState>();
@@ -323,10 +338,7 @@ pub fn run() {
             #[cfg(feature = "e2e")]
             commands::knowledge::e2e_fixture::e2e_fixture,
             commands::cards::bot_offer_accept,
-            commands::cards::bot_offer_dismiss,
             commands::cards::bot_ask_answer,
-            briefings::commands::briefing_settings_get,
-            briefings::commands::briefing_settings_set,
             briefings::commands::inbox_list,
             briefings::commands::inbox_run_get,
             briefings::commands::inbox_mark_read,
@@ -369,6 +381,7 @@ pub fn run() {
             commands::approvals::chat_approval_decide,
             commands::questions::chat_question_answer,
             commands::attention::attention_list,
+            commands::attention::attention_item_dismiss,
             commands::assets::assets_list,
             commands::assets::asset_follow_name,
             commands::assets::asset_unfollow,
@@ -400,9 +413,9 @@ pub fn run() {
             commands::scheduled_tasks::scheduled_task_confirm,
             commands::scheduled_tasks::scheduled_task_discard,
             commands::scheduled_tasks::scheduled_proposal_set_declined,
+            commands::scheduled_tasks::scheduled_proposal_visit_start,
             commands::scheduled_tasks::scheduled_proposal_visit_end,
             commands::scheduled_tasks::scheduled_tasks_list,
-            commands::scheduled_tasks::scheduled_handoff_resolutions,
             commands::scheduled_tasks::scheduled_task_set_status,
             commands::scheduled_tasks::learning_program_update,
             commands::scheduled_tasks::learning_program_undo_all,
@@ -437,6 +450,12 @@ pub fn run() {
             commands::workspace_ui::composer_model::chat_composer_model_write,
             commands::workspace_ui::workspace_ui_write,
             commands::chat_runtime::chat_send,
+            commands::bot_inbox::bot_submit,
+            commands::bot_inbox::bot_inbox_snapshot,
+            commands::bot_inbox::bot_inbox_edit,
+            commands::bot_inbox::bot_inbox_withdraw,
+            commands::bot_inbox::bot_inbox_resume,
+            commands::bot_inbox::bot_inbox_connectivity,
             commands::chat_runtime::chat_watch,
             commands::chat_runtime::chat_unwatch,
             commands::chat_runtime::chat_steer,
@@ -445,6 +464,8 @@ pub fn run() {
             commands::handoff::research_handoff_start,
             commands::chat_runtime::chat_abort,
             commands::chat_runtime::saves::chat_saves,
+            commands::chat_runtime::saves::chat_save_retry,
+            commands::chat_runtime::saves::chat_save_discard,
             commands::knowledge::knowledge_catalog,
             commands::knowledge::knowledge_growth_events,
             commands::knowledge::knowledge_learning_state,
@@ -469,6 +490,11 @@ pub fn run() {
             commands::knowledge::principles::principle_archive,
             commands::knowledge::lens_archive::knowledge_lens_archive,
             commands::knowledge::memory_usage::knowledge_memory_usage,
+            commands::knowledge::world_storage::knowledge_world_storage_health,
+            commands::knowledge::world_restore::knowledge_world_checkpoints,
+            commands::knowledge::world_restore::knowledge_world_restore,
+            commands::knowledge::world_restore::knowledge_world_reread_sources,
+            commands::knowledge::world_restore::knowledge_world_export,
             commands::knowledge::memory_controls::knowledge_memory_controls,
             commands::knowledge::memory_controls::knowledge_lens_pause,
             commands::knowledge::memory_controls::knowledge_memory_reset_preview,
@@ -594,6 +620,8 @@ pub fn run() {
             sharing::commands::gallery::gallery_listing_request,
             sharing::commands::deep_links::deep_link_pending,
             sharing::commands::deep_links::deep_link_dismiss,
+            commands::knowledge::world_corrections::knowledge_world_claim_correct,
+            commands::knowledge::world_entity_corrections::knowledge_world_entity_correct,
             commands::knowledge::lens_edit::lens_section_edit,
             commands::knowledge::entity_figures::knowledge_entity_figures,
         ])
@@ -610,8 +638,8 @@ pub fn run() {
                 if let Some(state) = handle.try_state::<app::AppState>() {
                     // Tauri exits the process directly after this callback;
                     // owned sidecars must stop before that boundary.
-                    if tauri::async_runtime::block_on(state.shutdown()).is_err() {
-                        eprintln!("Loupist shutdown did not finish draining work");
+                    if let Err(error) = tauri::async_runtime::block_on(state.shutdown()) {
+                        eprintln!("Loupist shutdown failed: {error}");
                     }
                 }
             }

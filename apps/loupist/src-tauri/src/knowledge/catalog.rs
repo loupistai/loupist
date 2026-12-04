@@ -75,7 +75,17 @@ pub(super) fn get_revision(
     revision_id: &str,
 ) -> KnowledgeResult<RecordRevision> {
     let revision = visible_revision(tx, loupist_id, revision_id)?;
-    revision.to_model()
+    revision_model(tx, revision)
+}
+
+pub(super) fn revision_model(
+    tx: &Transaction<'_>,
+    revision: StoredRevision,
+) -> KnowledgeResult<RecordRevision> {
+    match revision.kind {
+        RecordKind::World => super::world_store::record_revision(tx, revision),
+        _ => revision.to_model(),
+    }
 }
 
 #[cfg(feature = "eval-harness")]
@@ -84,8 +94,7 @@ pub(super) fn record_snapshot(
     loupist_id: &str,
     revision_id: &str,
 ) -> KnowledgeResult<RecordSnapshot> {
-    let revision = visible_revision(tx, loupist_id, revision_id)?;
-    let model = revision.to_model()?;
+    let model = get_revision(tx, loupist_id, revision_id)?;
     Ok(RecordSnapshot {
         format_version: KNOWLEDGE_FORMAT_VERSION,
         record_id: model.record_id,

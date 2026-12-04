@@ -1,10 +1,10 @@
-//! The Bot queue and durable learning handoff outcomes. The queue predates
+//! The Bot queue and durable handoff outcomes. The queue predates
 //! folder-owned databases and lives in the catalog. A proposal and its handoff
 //! outcome commit in the same owner database transaction; a leftover catalog
 //! row is safe to clear after a crash.
 use crate::{
     app::{AppState, CommandError},
-    commands::{map_internal, map_store, now_ms},
+    commands::{map_internal, map_sqlite, map_store, now_ms},
     store::{StoreError, StoreResult},
 };
 use rusqlite::{params, Connection, OptionalExtension, TransactionBehavior};
@@ -66,20 +66,38 @@ BEGIN
     WHERE loupist_id=OLD.loupist_id AND task_id=OLD.id;
 END;";
 
-pub(crate) fn is_learning(id: &str) -> bool {
+fn is_learning(id: &str) -> bool {
     id.starts_with(LEARNING_HANDOFF_PREFIX)
+}
+
+pub(crate) fn is_schedule(id: &str) -> bool {
+    id.strip_prefix(crate::chat::home::HANDOFF_PREFIX)
+        .is_some_and(|suffix| suffix.starts_with('-'))
+}
+
+pub(crate) fn is_tracked_handoff(id: &str) -> bool {
+    is_learning(id) || is_schedule(id)
+}
+
+/// A pending request's expiration travels with proposal creation into the
+/// owner transaction. A previously associated proposal has no deadline and
+/// can only use the idempotent path for its own task.
+#[derive(Clone)]
+pub(crate) struct PendingHandoff {
+    pub id: String,
+    pub expires_at_ms: Option<i64>,
 }
 
 fn queued(state: &AppState, owner: &str) -> Result<Vec<BotQuestion>, CommandError> {
     let db = state.store.lock().map_err(map_store)?;
-    db.execute_batch(QUEUE_DDL).map_err(map_internal)?;
+    db.execute_batch(QUEUE_DDL).map_err(map_sqlite)?;
     let mut stmt = db
         .prepare("SELECT body FROM bot_schedule_questions WHERE loupist_id=?1 ORDER BY rowid")
-        .map_err(map_internal)?;
+        .map_err(map_sqlite)?;
     let rows = stmt
         .query_map([owner], |row| row.get::<_, String>(0))
-        .map_err(map_internal)?;
-    rows.map(|row| serde_json::from_str(&row.map_err(map_internal)?).map_err(map_internal))
+        .map_err(map_sqlite)?;
+    rows.map(|row| serde_json::from_str(&row.map_err(map_sqlite)?).map_err(map_internal))
         .collect()
 }
 
@@ -150,31 +168,61 @@ fn legacy_proposal(
     Ok(None)
 }
 
+fn legacy_schedule(
+    db: &Connection,
+    owner: &str,
+    handoff_id: &str,
+) -> StoreResult<Option<(String, String)>> {
+    let id = format!("scheduled-{handoff_id}");
+    let outcome = db
+        .query_row(
+            "SELECT CASE
+                WHEN json_extract(data_json, '$.declined_in_visit') IS NOT NULL THEN 'declined'
+                WHEN json_extract(data_json, '$.awaiting_confirmation')=1 THEN 'proposed'
+                ELSE status END
+             FROM scheduled_tasks WHERE loupist_id=?1 AND id=?2",
+            [owner, &id],
+            |row| row.get::<_, String>(0),
+        )
+        .optional()?;
+    Ok(outcome.map(|outcome| (id, outcome)))
+}
+
 fn reconcile(
     state: &AppState,
     owner: &str,
     queue: &[BotQuestion],
     ids: &[&str],
 ) -> Result<BTreeMap<String, HandoffResolution>, CommandError> {
-    if !ids.iter().any(|id| is_learning(id)) {
+    if !ids.iter().any(|id| is_tracked_handoff(id)) {
         return Ok(BTreeMap::new());
     }
     let mut db = state.store.lock_loupist(owner).map_err(map_store)?;
     ensure_resolution_table(&db).map_err(map_store)?;
     let tx = db
         .transaction_with_behavior(TransactionBehavior::Immediate)
-        .map_err(map_internal)?;
+        .map_err(map_sqlite)?;
     let mut resolutions = BTreeMap::new();
     let now = now_ms();
-    for id in ids.iter().copied().filter(|id| is_learning(id)) {
+    for id in ids.iter().copied().filter(|id| is_tracked_handoff(id)) {
         let mut stored = read_resolution(&tx, owner, id).map_err(map_store)?;
+        if stored.is_none() && is_schedule(id) {
+            if let Some((task, outcome)) = legacy_schedule(&tx, owner, id).map_err(map_store)? {
+                tx.execute(
+                    "INSERT INTO bot_handoff_resolutions VALUES (?1,?2,?3,?4)",
+                    params![owner, id, outcome, task],
+                )
+                .map_err(map_sqlite)?;
+                stored = read_resolution(&tx, owner, id).map_err(map_store)?;
+            }
+        }
         if let Some(question) = queue.iter().find(|q| q.receipt.task_id == id) {
             let expires_at = question
                 .created_at_ms
                 .saturating_add(crate::chat::cards::CARD_TTL_MS);
             let expired = now >= expires_at;
             if stored.is_none() {
-                let recovered = if question.learning_question.is_none() {
+                let recovered = if is_learning(id) && question.learning_question.is_none() {
                     legacy_proposal(&tx, owner, id).map_err(map_store)?
                 } else {
                     None
@@ -187,7 +235,7 @@ fn reconcile(
                     "INSERT INTO bot_handoff_resolutions VALUES (?1,?2,?3,?4)",
                     params![owner, id, outcome, task],
                 )
-                .map_err(map_internal)?;
+                .map_err(map_sqlite)?;
                 stored = read_resolution(&tx, owner, id).map_err(map_store)?;
             } else if expired {
                 tx.execute(
@@ -195,7 +243,7 @@ fn reconcile(
                      WHERE loupist_id=?1 AND handoff_id=?2 AND outcome='pending'",
                     params![owner, id],
                 )
-                .map_err(map_internal)?;
+                .map_err(map_sqlite)?;
                 stored = read_resolution(&tx, owner, id).map_err(map_store)?;
             }
             if let Some(item) = stored
@@ -216,7 +264,7 @@ fn reconcile(
             }),
         );
     }
-    tx.commit().map_err(map_internal)?;
+    tx.commit().map_err(map_sqlite)?;
     Ok(resolutions)
 }
 
@@ -225,10 +273,34 @@ pub(crate) fn resolutions(
     owner: &str,
     ids: &[&str],
 ) -> Result<BTreeMap<String, HandoffResolution>, CommandError> {
-    if !ids.iter().any(|id| is_learning(id)) {
+    if !ids.iter().any(|id| is_tracked_handoff(id)) {
         return Ok(BTreeMap::new());
     }
     reconcile(state, owner, &queued(state, owner)?, ids)
+}
+
+/// Committed outcomes also belong to historical receipts after their queue row is gone.
+pub(crate) fn all_resolutions(
+    state: &AppState,
+    owner: &str,
+) -> StoreResult<Vec<HandoffResolution>> {
+    let db = state.store.lock_loupist(owner)?;
+    ensure_resolution_table(&db)?;
+    let mut stmt=db.prepare("SELECT handoff_id,outcome,task_id FROM bot_handoff_resolutions WHERE loupist_id=?1 ORDER BY handoff_id")?;
+    let rows = stmt.query_map([owner], |r| {
+        Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get(2)?))
+    })?;
+    rows.map(|row| {
+        let (id, outcome, task_id) = row?;
+        Ok(HandoffResolution {
+            post_id: id.clone(),
+            handoff_id: id,
+            outcome: serde_json::from_value(Value::String(outcome))?,
+            task_id,
+            expires_at_ms: None,
+        })
+    })
+    .collect()
 }
 
 pub(crate) fn pending(state: &AppState, owner: &str) -> Result<Vec<BotQuestion>, CommandError> {
@@ -242,7 +314,7 @@ pub(crate) fn pending(state: &AppState, owner: &str) -> Result<Vec<BotQuestion>,
     for mut question in queue {
         if let Some(resolution) = status.remove(&question.receipt.task_id) {
             if resolution.outcome != HandoffOutcome::Pending {
-                resolve(state, owner, &question.receipt.task_id)?;
+                clear_queue(state, owner, &question.receipt.task_id)?;
                 continue;
             }
             question.receipt.resolution = Some(resolution);
@@ -267,7 +339,7 @@ pub(crate) fn enqueue(
             return Err(CommandError::invalid("Learning question identity changed"));
         }
     }
-    if is_learning(&id) {
+    if is_tracked_handoff(&id) {
         let mut status = resolutions(state, owner, &[&id])?;
         if let Some(resolution) = status.remove(&id) {
             if !matches!(
@@ -303,9 +375,18 @@ pub(crate) fn enqueue(
         tx.commit().map_err(map_internal)?;
         serde_json::from_str(&saved).map_err(map_internal)?
     };
-    if is_learning(&id) {
+    if is_tracked_handoff(&id) {
         question.receipt.resolution = resolutions(state, owner, &[&id])?.remove(&id);
+        if question.receipt.resolution.as_ref().is_some_and(|item| {
+            !matches!(
+                item.outcome,
+                HandoffOutcome::Unknown | HandoffOutcome::Pending
+            )
+        }) {
+            clear_queue(state, owner, &id)?;
+        }
     }
+    crate::briefings::desktop::changed(owner);
     Ok(question)
 }
 
@@ -314,55 +395,52 @@ pub(crate) fn enqueue(
 pub(crate) fn associate_proposal_in(
     db: &Connection,
     owner: &str,
-    handoff: &str,
+    handoff: &PendingHandoff,
     task: &str,
 ) -> StoreResult<()> {
     let changed = db.execute(
         "UPDATE bot_handoff_resolutions SET outcome='proposed',task_id=?3
-         WHERE loupist_id=?1 AND handoff_id=?2 AND outcome='pending'",
-        [owner, handoff, task],
+         WHERE loupist_id=?1 AND handoff_id=?2 AND outcome='pending' AND task_id IS NULL AND ?4>?5",
+        params![owner, handoff.id, task, handoff.expires_at_ms, now_ms()],
     )?;
     if changed == 0
-        && read_resolution(db, owner, handoff)?.is_none_or(|item| {
+        && read_resolution(db, owner, &handoff.id)?.is_none_or(|item| {
             item.outcome != HandoffOutcome::Proposed || item.task_id.as_deref() != Some(task)
         })
     {
-        return Err(StoreError::Conflict(
-            "learning handoff is no longer pending",
-        ));
+        return Err(StoreError::Conflict("handoff is no longer pending"));
     }
     Ok(())
 }
 
 pub(crate) fn decline(state: &AppState, owner: &str, id: &str) -> Result<(), CommandError> {
-    let status = resolutions(state, owner, &[id])?.remove(id);
-    if status.is_none_or(|item| {
-        !matches!(
-            item.outcome,
-            HandoffOutcome::Pending | HandoffOutcome::Declined
-        ) || item.task_id.is_some()
-    }) {
-        return Err(CommandError::conflict(
-            "learning handoff is no longer pending",
-        ));
-    }
-    let changed = state.store.lock_loupist(owner).map_err(map_store)?.execute(
-        "UPDATE bot_handoff_resolutions SET outcome='declined'
-         WHERE loupist_id=?1 AND handoff_id=?2 AND outcome IN ('pending','declined') AND task_id IS NULL",
-        [owner, id],
-    )
-    .map_err(map_internal)?;
+    let expires_at = resolutions(state, owner, &[id])?
+        .remove(id)
+        .filter(|item| item.outcome == HandoffOutcome::Pending && item.task_id.is_none())
+        .and_then(|item| item.expires_at_ms)
+        .ok_or_else(|| CommandError::conflict("handoff is no longer pending"))?;
+    let db = state.store.lock_loupist(owner).map_err(map_store)?;
+    let changed = db
+        .execute(
+            "UPDATE bot_handoff_resolutions SET outcome='declined'
+         WHERE loupist_id=?1 AND handoff_id=?2 AND outcome='pending' AND task_id IS NULL AND ?3>?4",
+            params![owner, id, expires_at, now_ms()],
+        )
+        .map_err(map_sqlite)?;
+    drop(db);
     if changed != 1 {
-        return Err(CommandError::conflict(
-            "learning handoff is no longer pending",
-        ));
+        return Err(CommandError::conflict("handoff is no longer pending"));
     }
-    resolve(state, owner, id)?;
+    resolve(state, owner, id)
+}
+
+pub(crate) fn resolve(state: &AppState, owner: &str, id: &str) -> Result<(), CommandError> {
+    clear_queue(state, owner, id)?;
     crate::briefings::desktop::changed(owner);
     Ok(())
 }
 
-pub(crate) fn resolve(state: &AppState, owner: &str, id: &str) -> Result<(), CommandError> {
+fn clear_queue(state: &AppState, owner: &str, id: &str) -> Result<(), CommandError> {
     state
         .store
         .lock()
@@ -371,7 +449,7 @@ pub(crate) fn resolve(state: &AppState, owner: &str, id: &str) -> Result<(), Com
             "DELETE FROM bot_schedule_questions WHERE loupist_id=?1 AND id=?2",
             [owner, id],
         )
-        .map_err(map_internal)?;
+        .map_err(map_sqlite)?;
     Ok(())
 }
 

@@ -267,12 +267,13 @@ export function SourceWorkspace({ bridge, catalog, worldProcessing, location, so
   const buildingWithoutSources = activity?.kind === "building" && activity.sourceCount === 0;
   const queuedStatus = sourceDisplayStatus("queued", readiness);
   const matching = catalog.sources.flatMap(record => record.objects.map(item => ({
-    record, item, status: sourceDisplayStatus(item.processing?.status, readiness),
+    record, item, status: sourceDisplayStatus(item.processing?.status, readiness, item.processing),
     preview: sourcePreviewLine({ ...item, table: sourceListTable(item) }),
   }))).filter(({ item }) => !search || `${sourceTitle(item)} ${item.summary ?? ""} ${sourceOrigin(item) ?? ""}`.normalize("NFKC").toLowerCase().includes(search));
   const totalCount = matching.length;
   const processingCount = processingSourceCount(catalog, readiness);
   const needsAttention = (status?: string) => (status !== undefined && status === queuedStatus && !isMapProcessing(status))
+    || Boolean(sourceHold({ status }))
     || ["paused", "paused_budget", "failed_before_mutation", "failed_extraction", "provider_error", "reconcile_required", "reconciled_without_retry", "interrupted", "timed_out", "usage_uncertain", "cancelled_before_start", "unsupported", "no_text"].includes(status ?? "");
   const attentionCount = matching.filter(({ status }) => needsAttention(status)).length;
   const showMaintenance = attentionCount > 0 || processingCount > 0 || filter !== "all" || bulkRetryActive;
@@ -286,7 +287,7 @@ export function SourceWorkspace({ bridge, catalog, worldProcessing, location, so
     else displayedRecords.set(record.recordId, { ...record, objects: [item] });
   }
   const batchRecords = [...displayedRecords.values()];
-  const readerProcessing = sourceDisplayStatus(processing, readiness);
+  const readerProcessing = sourceDisplayStatus(processing, readiness, detail?.processing);
   const readerStop = detail ? stopOf(detail.processing, readerProcessing) : undefined;
   const readerHold = readerStop ? sourceHold(readerStop) : undefined;
   const readerNeedsStatus = Boolean(detail && readerStop && (
@@ -374,7 +375,7 @@ export function SourceWorkspace({ bridge, catalog, worldProcessing, location, so
             </span>
           </Button>
           <RowDroppedFigures bridge={bridge} loupistId={location.loupistId} jobId={item.processing?.jobId} finished={status === "completed"} />
-          {sourceHold(stopOf(item.processing, status)) ? <SourceRetry key={item.processing?.jobId ?? "read"} readNow retry={retrySource(record.recordId)} onRetried={rowRetried} /> : sourceRetryOffered(stopOf(item.processing, status)) ? <SourceRetry key={item.processing?.jobId ?? "retry"} retry={retrySource(record.recordId)} onRetried={rowRetried} /> : null}
+          {sourceHold(stopOf(item.processing, status)) ? <SourceRetry key={item.processing?.jobId ?? "read"} readNow retry={retrySource(record.recordId)} onRetried={rowRetried} /> : sourceRetryOffered(stopOf(item.processing, status)) ? <SourceRetry renewAllowance={status === "paused_budget"} key={item.processing?.jobId ?? "retry"} retry={retrySource(record.recordId)} onRetried={rowRetried} /> : null}
         </li>)}
       </ul>
     </div> : null}
@@ -423,7 +424,7 @@ export function SourceWorkspace({ bridge, catalog, worldProcessing, location, so
         {span && !textMedia(span.mediaType) ? <div className="knowledge-inspector-actions"><Button variant="outline" disabled={exporting} onClick={() => void exportFile()}>{exporting ? t("sourceWorkspace.exporting") : detail.material === "original" ? t("sourceWorkspace.exportOriginalFile") : t("sourceWorkspace.exportSavedFile")}</Button>{exported ? <span role="status">{t("sourceWorkspace.fileExported")}</span> : null}{exportError ? <p role="alert">{exportError}</p> : null}</div> : null}
         {detail.spans.length > 1 ? <div className="knowledge-inspector-actions" aria-label={t("sourceWorkspace.sourcePassages")}>{detail.spans.map((item, index) => <Button key={item.spanId} variant={item.spanId === span?.spanId ? "secondary" : "ghost"} onClick={() => onOpen({ ...location, selection: { ...selected, kind: "source", sourceId: detail.sourceId, spanId: item.spanId } })}>{t("sourceWorkspace.passage", { index: formatNumber(index + 1) })}</Button>)}</div> : null}
         <DroppedFigures job={readerDropped} />
-        {readerNeedsStatus && readerStop ? <div className="source-processing-status" data-attention={needsAttention(readerProcessing) || undefined}><div><span className="source-reader-eyebrow">{t("sourceWorkspace.worldProcessing")}</span><p role="status">{readerHold ? sourceHoldLine(readerHold) : stoppedSourceLine(readerStop)}</p>{detail.processing?.error ? <p className="knowledge-hint">{detail.processing.error}</p> : null}{readerHold ? <SourceRetry readNow retry={retrySource(detail.recordId)} onRetried={readerRetried} /> : sourceRetryOffered(readerStop) ? <SourceRetry retry={retrySource(detail.recordId)} onRetried={readerRetried} /> : null}</div>{statusControl(readerProcessing)}</div>
+        {readerNeedsStatus && readerStop ? <div className="source-processing-status" data-attention={needsAttention(readerProcessing) || undefined}><div><span className="source-reader-eyebrow">{t("sourceWorkspace.worldProcessing")}</span><p role="status">{readerHold ? sourceHoldLine(readerHold) : stoppedSourceLine(readerStop)}</p>{detail.processing?.error ? <p className="knowledge-hint">{detail.processing.error}</p> : null}{readerHold ? <SourceRetry readNow retry={retrySource(detail.recordId)} onRetried={readerRetried} /> : sourceRetryOffered(readerStop) ? <SourceRetry renewAllowance={readerProcessing === "paused_budget"} retry={retrySource(detail.recordId)} onRetried={readerRetried} /> : null}</div>{statusControl(readerProcessing)}</div>
           : isMapProcessing(readerProcessing) ? <p className="knowledge-hint source-reading-inline" role="status"><Spinner />{sourceProcessingLabel(readerProcessing)}</p>
           : null}
         {detailRefreshError ? <div className="knowledge-inspector-actions"><p role="alert">{detailRefreshError}</p><Button variant="outline" disabled={detailRefreshing} onClick={() => void refreshDetail()}>{detailRefreshing ? t("sourceWorkspace.refreshingSource") : t("sourceWorkspace.refreshSourceDetails")}</Button></div> : null}

@@ -29,7 +29,7 @@ it("dispatches an explicit post-Stop Send when a separate outbox retry is refuse
     await user.click(screen.getByRole("button", { name: "Send" }));
     await screen.findByRole("button", { name: "Stop response" });
     await user.type(composer(), "Earlier queued instruction");
-    await user.click(screen.getByRole("button", { name: "Queue" }));
+    await user.click(screen.getByRole("button", { name: "Queue next" }));
     await screen.findByText("Earlier queued instruction");
     await user.click(screen.getByRole("button", { name: "Stop response" }));
     await screen.findByText("Response stopped. Queued messages were kept.");

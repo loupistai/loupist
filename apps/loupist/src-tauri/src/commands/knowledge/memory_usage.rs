@@ -136,6 +136,15 @@ pub(in crate::commands) fn persist_deliveries(
         at_ms,
     })?;
     for receipt in receipts {
+        let owned: bool = tx.query_row("SELECT EXISTS(SELECT 1 FROM main.knowledge_records WHERE record_id=?1 AND owner_loupist_id=?2 AND kind='lens')",
+            rusqlite::params![receipt.record_id,loupist],|r|r.get(0))?;
+        if !owned
+            || crate::knowledge::memory_controls::load(tx, loupist)?
+                .removed
+                .contains(&receipt.record_id)
+        {
+            return Err(crate::knowledge::KnowledgeError::NotFound);
+        }
         let json = serde_json::to_string(receipt)?;
         tx.execute("INSERT INTO knowledge_lens_deliveries(delivery_id,turn_id,loupist_id,record_id,revision_id,revision_digest,document_json,body_digest,issued_at_ms) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9)",
             rusqlite::params![format!("dlv_{}", uuid::Uuid::new_v4().simple()),turn,loupist,receipt.record_id,receipt.revision_id,receipt.revision_digest,json,crate::util::sha256(json.as_bytes()),at_ms])?;

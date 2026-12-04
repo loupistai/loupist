@@ -1,7 +1,24 @@
 /** Preview scenarios, in the capture order `src/preview/scenarios.ts` assembles. */
 import { prepareFixture, previewKo } from "../fixtures";
 import { prepareMorningFixture, writtenEarlier } from "../fixtures/morning";
-import { base, click, hasLayout, messagesRendered, runningHeader, select, submitPrompt, until, type PreviewScenario } from "./kit";
+import { asSession, base, click, hasLayout, messagesRendered, select, submitPrompt, until, type PreviewScenario } from "./kit";
+
+import type { ChatControlReceipt, ChatStreamEvent, StreamObserver } from "../../types";
+import { executionModelLock } from "../../bridge/mock/models";
+
+const steerText = () => previewKo() ? "새 생산라인만 봐 줘." : "Focus on the new line only.";
+const preSteer = () => previewKo() ? "한울정밀 영업이익률은 14.8%입니다." : "Hanul Precision’s operating margin was 14.8%.";
+const postSteer = () => previewKo() ? "재고일수 비교 결과, 신규 생산라인은 54일입니다." : "Inventory days for the new line came to 54.";
+const byteOffset = () => new TextEncoder().encode(preSteer()).length;
+const steerAnswerId = "preview-answer";
+const steerMessageId = "preview-steer";
+
+function steerReceipt(clientId: string, runId: string, prompt = steerText()): ChatControlReceipt {
+  return {
+    message_id: steerMessageId, prompt, created_at: "2026-10-28T00:00:30Z", mode: "steer",
+    steering: { clientId, runId, answerId: steerAnswerId, answerByteOffset: byteOffset(), deliveryState: "delivered" },
+  };
+}
 
 /** The thread, answers, citations and the shapes a failed answer takes. */
 export const chatScenarios: PreviewScenario[] = [
@@ -33,15 +50,14 @@ export const chatScenarios: PreviewScenario[] = [
     ...base(id, title, () => select('textarea[data-chat-composer]') && select('.bot-greeting[aria-busy="false"] .bot-asks')),
     setup: bridge => prepareMorningFixture(bridge, state),
   })),
-  // First run: nothing followed and no briefing on, so the greeting's cards are the first moves.
+  // First run: nothing followed, so the greeting's cards are the first moves.
   { ...base("thread-first-run-setup", "Bot greeting: a new user's first moves", () => select('.bot-greeting[aria-busy="false"] [data-ask="follow"]')),
     setup: async bridge => {
       await prepareMorningFixture(bridge, "first-day");
       bridge.assetsList = async () => [];
-      bridge.briefingSettingsGet = async () => ({ enabled: false, task: null, schedule: { kind: "weekly", days: [1, 2, 3, 4, 5], hour: 8, minute: 0, timezone: "UTC" } });
     } },
-  // The news that closes Bot when the user has not written this visit: the unread briefing and the checks coming due.
-  { ...base("thread-news", "Bot's news since the last visit: the briefing and the checks coming due", () => {
+  // The news that closes Bot when the user has not written this visit: the checks coming due.
+  { ...base("thread-news", "Bot's news since the last visit: the checks coming due", () => {
     const message = select('.morning-message');
     return message?.querySelector(".morning-bullets") && message.querySelector(".morning-ask") ? message : null;
   }), setup: async bridge => { await prepareMorningFixture(bridge, "morning"); bridge.conversation = "answer"; writtenEarlier(bridge, 3); } },
@@ -138,39 +154,88 @@ export const chatScenarios: PreviewScenario[] = [
     await submitPrompt(root, previewKo() ? "다시 연결되면 마진을 비교해 줘." : "Compare the margins once I'm back online.");
   }), setup: async (bridge) => {
     await prepareFixture(bridge, "answer");
+    asSession(bridge);
     Object.defineProperty(window.navigator, "onLine", { configurable: true, get: () => false });
   } },
-  { ...base("chat-steer-queued", "Guidance waits in the timeline and a message waits its turn", () => select(".chat-guiding-row") && select(".chat-pending-card") && select(".chat-pending-heading"), async (root) => {
+  { ...base("chat-steer-queued", "Guidance waits in the timeline while a follow-up is queued", () =>
+    select('[data-steer-state="queued"] .steer-meta') && select('.chat-pending-card'), async (root) => {
     await submitPrompt(root);
-    await until(runningHeader, "Run header did not appear");
-    await until(() => select("button.composer-stop-action") && !select("button.composer-queue-action") && !select("button.composer-steer-action"), "An empty composer should show only stop");
     const composer = await until(() => root.querySelector<HTMLTextAreaElement>("textarea[data-chat-composer]"), "Composer did not appear");
     const type = (text: string) => {
+      composer.focus();
       Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(composer, text);
       composer.dispatchEvent(new Event("input", { bubbles: true }));
     };
-    type("Focus on the new line only");
-    await until(() => select("button.composer-queue-action") && select("button.composer-steer-action") && select("button.composer-stop-action"), "Typing should offer queue, guide and stop");
-    await click("button.composer-steer-action", root);
-    await until(() => select(".chat-guiding-row"), "The guiding row did not appear");
-    type("Then compare it with Morrow Components");
-    await click("button.composer-queue-action", root);
-    await until(() => select(".chat-pending-card") && select(".chat-pending-heading"), "The queued row did not appear");
+    await until(() => select(".message.assistant.streaming .message-content"), "The streamed answer did not appear");
+    type(steerText());
+    await click("[data-composer-steer]", root);
+    await until(() => select('[data-steer-state="queued"]'), "The pending steer did not appear");
+    type(previewKo() ? "다음에는 경쟁사와 비교해 줘." : "Then compare it with Morrow Components.");
+    await click(".composer-queue-action", root);
+    await until(() => select(".chat-pending-card"), "The follow-up did not queue");
   }), setup: async (bridge) => {
     await prepareFixture(bridge, "streaming");
-    bridge.chatSteer = async (request) => ({ message_id: "preview-steer", prompt: request.prompt, created_at: new Date().toISOString(), mode: "steer" });
+    asSession(bridge);
+    let observer: StreamObserver<ChatStreamEvent> | undefined;
+    bridge.chatSend = async (request, onEvent) => {
+      if (observer) throw { code: "conflict", message: "Fixture keeps the queued follow-up." };
+      observer = onEvent;
+      observer({ type: "started", run_id: request.run_id });
+      observer({ type: "delta", run_id: request.run_id, text: preSteer() });
+      return { run_id: request.run_id };
+    };
+    bridge.chatSteer = (request) => new Promise((resolve) => {
+      const run_id = request.expected_run_id;
+      const receipt = steerReceipt(request.client_id, run_id, request.prompt);
+      window.addEventListener("preview:deliver-steer", () => {
+        observer?.({ type: "instruction", run_id, receipt });
+        observer?.({ type: "delta", run_id, text: "\n\n" + postSteer() });
+        resolve(receipt);
+      }, { once: true });
+      window.addEventListener("preview:complete-steer", async () => {
+        observer?.({
+          type: "completed", run_id, message_id: steerAnswerId, created_at: receipt.created_at,
+          final_text: preSteer() + "\n\n" + postSteer(), steering_offsets: { [steerMessageId]: byteOffset() },
+          execution_model: executionModelLock(await bridge.modelCatalogGet(), "", "medium", {}),
+          agent_harness: { schema: "loupist-harness/1", mode: "chat", skill_ids: [], capability_ids: [], digest: "a".repeat(64) },
+          lens_receipts: [], tool_refusals: [], host_composed: false,
+          performance: { totalMs: 500, setupMs: 100, generationMs: 400, sessionCache: "warm", inputTokens: 100, outputTokens: 50, cacheReadTokens: 0, cacheWriteTokens: 0 },
+        });
+      }, { once: true });
+    });
   } },
-  { ...base("chat-steer-guided", "Guidance a finished reply accepted reads as a Guided row", () => {
-    const row = select(".chat-guided");
-    return row && !select(".composer-guidance[data-state='pending']") ? row : null;
-  }, async () => {
-    const row = await until(() => select(".chat-guided"), "The guided row did not appear");
-    await until(() => !select(".composer-guidance[data-state='pending']"), "A finished reply still shows waiting guidance");
-    // Narrow windows open at the answer; bring the question, the row and the answer's start into view.
-    if (hasLayout()) row.scrollIntoView({ block: "center" });
+  { ...base("chat-steer-ordered", "A saved instruction sits between the answer segments", () =>
+    select('[data-answer-segment="prefix"] .message-content') && select('[data-steer-state="delivered"]') && select('[data-answer-segment="final"] .message-content'),
+  async () => {
+    const bubble = await until(() => select('[data-steer-state="delivered"]'), "The saved steer did not appear");
+    if (hasLayout()) bubble.scrollIntoView({ block: "center" });
   }), setup: async (bridge) => {
-    bridge.guidedAnswer = true;
     await prepareFixture(bridge, "answer");
+    asSession(bridge);
+    const read = bridge.loupistSelect.bind(bridge);
+    bridge.loupistSelect = async (loupistId) => {
+      const workspace = await read(loupistId);
+      return { ...workspace, threads: workspace.threads.map((thread, index) => {
+        if (index) return thread;
+        const question = thread.messages.find((message) => message.role === "user")!;
+        const receipt = steerReceipt("preview-client", "preview-run");
+        const content = preSteer() + "\n\n" + postSteer();
+        return {
+          ...thread,
+          messages: [
+            question,
+            { id: receipt.message_id, role: "user", content: receipt.prompt, created_at: receipt.created_at, status: "complete", steer: true, steering: receipt.steering },
+            { id: steerAnswerId, role: "assistant", status: "complete", content, created_at: receipt.created_at },
+          ],
+          timeline: [
+            { kind: "message", message_id: question.id },
+            { kind: "answer", message_id: steerAnswerId, start_byte: 0, end_byte: byteOffset() },
+            { kind: "message", message_id: steerMessageId },
+            { kind: "answer", message_id: steerAnswerId, start_byte: byteOffset(), end_byte: new TextEncoder().encode(content).length },
+          ],
+        };
+      }) };
+    };
   } },
   // Back online: the banner goes and the message that waited is sent by itself.
   { ...base("chat-back-online", "Back online, the message that waited is sent without another press",
@@ -183,6 +248,7 @@ export const chatScenarios: PreviewScenario[] = [
       await until(() => !select(".chat-pending-card"), "The waiting message was not sent");
     }), setup: async (bridge) => {
     await prepareFixture(bridge, "answer");
+    asSession(bridge);
     Object.defineProperty(window.navigator, "onLine", { configurable: true, get: () => false });
   } },
 ];

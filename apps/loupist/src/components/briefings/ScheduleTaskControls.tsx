@@ -1,5 +1,9 @@
+import { attentionKey, submitAttention, useAttentionState } from "../../app/useAttention";
+import { dismissAttentionItem } from "../../app/attentionActions";
+import type { AttentionGuard } from "../../contracts/attention";
 import { SelectField, SelectItem } from "../ui/select";
 import { useState, type ReactNode } from "react";
+import { taskAttentionFor } from "./taskAttention";
 import { useTranslation } from "@/i18n";
 import type { LoupistBridge, ScheduledTask } from "@/types";
 import { errorMessage } from "../../lib/errors";
@@ -24,6 +28,10 @@ export function ScheduleTaskControls({ bridge, task, title, running, onChanged, 
 }) {
   const { t } = useTranslation("briefings");
   const [busy, setBusy] = useState<Busy>(null);
+  const attention = useAttentionState(bridge);
+  const record = taskAttentionFor(attention.items, task);
+  const unavailable = attention.snapshot?.unavailableScopes.some(scope => typeof scope === "object" && scope.loupist === task.loupist_id);
+  const blocked = busy !== null || Boolean(attention.error || unavailable || record && attention.submitting.has(attentionKey(record)));
   const [error, setError] = useState<string | null>(null);
   const [confirming, setConfirming] = useState(false);
   const identity = { loupist_id: task.loupist_id, task_id: task.id };
@@ -37,10 +45,10 @@ export function ScheduleTaskControls({ bridge, task, title, running, onChanged, 
   const statusLabel = task.awaiting_confirmation ? t("schedule.turnOn") : nextStatus === "paused" ? t("schedule.pause") : t("schedule.resume");
   // A completed one-time task cannot be reactivated without an edit; that edit is a conversation.
   const canToggle = task.status !== "completed"
+    && (!task.awaiting_confirmation || record?.kind === "proposal")
     && task.declined_in_visit === undefined
     && !(task.awaiting_confirmation && task.trigger && !task.replaces);
-  // The briefing is turned off, not deleted. A learning program is deleted like a custom task.
-  const canDelete = task.kind === "custom" || task.kind === "learning";
+  const canDelete = task.kind === "custom" || task.kind === "learning" || task.kind === "briefing";
   const askLabel = task.kind === "learning" ? t("schedule.learning.askChange") : t("schedule.changeAsk");
   // A proposed task is not running yet: turning it on is its primary action, as Resume is.
   const paused = nextStatus === "active";
@@ -50,12 +58,13 @@ export function ScheduleTaskControls({ bridge, task, title, running, onChanged, 
       setError(runNowRefusal(cause) ?? errorMessage(cause, t("schedule.runNowFailed")));
     }).finally(() => setBusy(null));
   };
-  const statusButton = (variant: "default" | "ghost") => <Button variant={variant} size="sm" disabled={busy !== null} data-schedule-status={nextStatus}
+  const statusButton = (variant: "default" | "ghost") => <Button variant={variant} size="sm" disabled={blocked} data-schedule-status={nextStatus}
     onClick={() => void act("status", () => {
-      const request = { ...identity, expected_revision: task.revision };
-      return task.awaiting_confirmation
-        ? bridge.scheduledTaskConfirm(request)
-        : bridge.scheduledTaskSetStatus({ ...request, status: nextStatus });
+      const write = (guard?: AttentionGuard) => {
+        const request = { ...identity, expected_revision: task.revision, ...guard };
+        return task.awaiting_confirmation ? bridge.scheduledTaskConfirm(request) : bridge.scheduledTaskSetStatus({ ...request, status: nextStatus });
+      };
+      return record ? submitAttention(bridge, record, write) : write();
     }, t("schedule.statusFailed")).then(ok => { if (ok) onChanged(); })}>
     {busy === "status" ? <Spinner /> : null}{statusLabel}
   </Button>;
@@ -63,14 +72,14 @@ export function ScheduleTaskControls({ bridge, task, title, running, onChanged, 
     {/* Active: Run now, then a quiet Pause. Paused: Resume is the one filled button. Delete sits in More. */}
     <div className="schedule-task-actions">
       {paused && canToggle ? statusButton("default") : null}
-      <Button variant="outline" size="sm" disabled={busy !== null || running || task.awaiting_confirmation} data-schedule-run-now
+      <Button variant="outline" size="sm" disabled={blocked || running || task.awaiting_confirmation} data-schedule-run-now
         onClick={startRun}>
         {busy === "run" || running ? <Spinner /> : null}{running ? t("schedule.runningNow") : t("schedule.runNow")}
       </Button>
       {!paused && canToggle ? statusButton("ghost") : null}
       {extraActions}
       {canDelete ? <DropdownMenu>
-        <DropdownMenuTrigger asChild><Button variant="ghost" size="icon-sm" aria-label={t("schedule.moreActions", { title })} disabled={busy !== null}><MoreHorizontalIcon /></Button></DropdownMenuTrigger>
+        <DropdownMenuTrigger asChild><Button variant="ghost" size="icon-sm" aria-label={t("schedule.moreActions", { title })} disabled={blocked}><MoreHorizontalIcon /></Button></DropdownMenuTrigger>
         <DropdownMenuContent align="end">
           <DropdownMenuItem disabled={running} onSelect={() => { setError(null); setConfirming(true); }}>{running ? t("schedule.deleteWhileRunning") : t("schedule.deleteEllipsis")}</DropdownMenuItem>
         </DropdownMenuContent>
@@ -80,18 +89,18 @@ export function ScheduleTaskControls({ bridge, task, title, running, onChanged, 
     {task.kind === "learning" ? null : <dl className="schedule-delivery">
       {!(task.trigger && !task.replaces) && task.terms && <div><dt>{t("schedule.checks")}</dt><dd>{task.terms}</dd></div>}
       {!(task.trigger && !task.replaces) && <div><dt>{t("schedule.tellsYou")}</dt><dd>{t(tellsYouKey(task))}</dd></div>}
-      <div><dt>{t("schedule.postsTo")}</dt><dd><SelectField compact aria-label={t("schedule.postsTo")} disabled={busy !== null}
-        value={task.delivery?.to ?? "bot"} onValueChange={value => {
+      <div><dt>{t("schedule.postsTo")}</dt><dd><SelectField compact aria-label={t("schedule.postsTo")} disabled={blocked}
+        value={task.delivery?.to === "none" ? "none" : "bot"} onValueChange={value => {
           const to = value as "bot" | "none";
           void act("delivery", () => bridge.scheduledTaskSetDelivery({ loupistId: task.loupist_id, taskId: task.id, expectedRevision: task.revision, to }), t("schedule.statusFailed")).then(ok => { if (ok) onChanged(); });
         }}>
         <SelectItem value="bot">{t("schedule.postBot")}</SelectItem>
         <SelectItem value="none">{t("schedule.postSchedule")}</SelectItem>
       </SelectField></dd></div>
-      <div><dt>{t("schedule.notifies")}</dt><dd><SelectField compact aria-label={t("schedule.notifies")} disabled={busy !== null || task.delivery?.to === "none"}
+      <div><dt>{t("schedule.notifies")}</dt><dd><SelectField compact aria-label={t("schedule.notifies")} disabled={blocked || task.delivery?.to === "none"}
         value={task.delivery?.notify ?? ""} placeholder={t("schedule.notifyInherited")} onValueChange={value => {
           const notify = value as "now" | "digest" | "off";
-          void act("delivery", () => bridge.scheduledTaskSetDelivery({ loupistId: task.loupist_id, taskId: task.id, expectedRevision: task.revision, notify }), t("schedule.statusFailed")).then(ok => { if (ok) onChanged(); });
+          void act("delivery", () => record?.kind === "watchLoud" && notify === "digest" ? dismissAttentionItem(bridge, record) : bridge.scheduledTaskSetDelivery({ loupistId: task.loupist_id, taskId: task.id, expectedRevision: task.revision, notify }), t("schedule.statusFailed")).then(ok => { if (ok) onChanged(); });
         }}>
         <SelectItem value="now" description={t("schedule.notifyNowDetail")}>{t("schedule.notifyNow")}</SelectItem>
         <SelectItem value="digest" description={t("schedule.notifyDigestDetail")}>{t("schedule.notifyDigest")}</SelectItem>
@@ -106,8 +115,11 @@ export function ScheduleTaskControls({ bridge, task, title, running, onChanged, 
         <DialogBody>{error ? <p className="inline-error" role="alert">{error}</p> : null}</DialogBody>
         <DialogFooter>
           <Button variant="outline" autoFocus disabled={busy === "delete"} onClick={() => setConfirming(false)}>{t("schedule.cancel")}</Button>
-          <Button variant="destructive" disabled={busy === "delete"} data-schedule-delete-confirm
-            onClick={() => void act("delete", () => bridge.scheduledTaskDelete({ ...identity, expected_revision: task.revision }), t("schedule.deleteFailed")).then(ok => { if (ok) { setConfirming(false); onDeleted(); } })}>
+          <Button variant="destructive" disabled={blocked} data-schedule-delete-confirm
+            onClick={() => void act("delete", () => {
+              const write = (guard?: AttentionGuard) => bridge.scheduledTaskDelete({ ...identity, expected_revision: task.revision, ...guard });
+              return record ? submitAttention(bridge, record, write) : write();
+            }, t("schedule.deleteFailed")).then(ok => { if (ok) { setConfirming(false); onDeleted(); } })}>
             {busy === "delete" ? <Spinner /> : null}{t("schedule.delete")}
           </Button>
         </DialogFooter>

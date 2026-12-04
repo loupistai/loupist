@@ -10,7 +10,7 @@ import {
   type Dispatch,
   type SetStateAction,
 } from "react";
-import type { ChatArtifactSelection, ChatKnowledgePin, ChatMessage, ChatThread, LoupistBridge } from "../types";
+import type { ChatControlReceipt, ChatArtifactSelection, ChatKnowledgePin, ChatMessage, ChatThread, LoupistBridge } from "../types";
 import { commandErrorCode, errorMessage } from "../lib/errors";
 import { admissionRefusal, type ChatAdmission, type ChatSubmission } from "./submission";
 import { lastTurnMessageIndex } from "./turnMessages";
@@ -19,7 +19,6 @@ import {
   RUNTIME_STOP_MARKER,
   fromLoupistUIMessage,
   fromStoreKeepingAnswers,
-  toLoupistUIMessage,
   type LoupistUIMessage,
 } from "./ai-sdk";
 
@@ -38,7 +37,6 @@ type Options = {
 const STREAM_RENDER_THROTTLE_MS = 32;
 
 // The registry-owned Chat survives navigation and view remounts.
-const pendingSteering = new WeakSet<Chat<LoupistUIMessage>>();
 const pendingEditVersions = new WeakMap<Chat<LoupistUIMessage>, string>();
 
 const markLatestAssistantAborted = (messages: LoupistUIMessage[]) => {
@@ -206,6 +204,7 @@ export function useLoupistChat({
       replaceLastExchange?: ChatSubmission["replaceLastExchange"],
       editMessageId?: ChatSubmission["editMessageId"],
       editVisualId?: string,
+      clientMessageId?: string,
     ): Promise<ChatAdmission> => {
       const capturedEpoch = chatScope.current.epoch;
       const now = new Date().toISOString();
@@ -228,7 +227,7 @@ export function useLoupistChat({
       return new Promise<ChatAdmission>((resolve) => {
         let settled = false;
         let admitted = false;
-        const optimisticId = `user-${crypto.randomUUID()}`;
+        const optimisticId = clientMessageId ?? `user-${crypto.randomUUID()}`;
         const onAdmission = (receipt: ChatAdmission) => {
           if (settled) return;
           settled = true;
@@ -332,73 +331,33 @@ export function useLoupistChat({
     [bridge, chat, loupistId, sendMessage, setThreads],
   );
 
-  const commitSteers = useCallback(
-    (steers: Array<{ id: string; text: string; createdAt: string }>) => {
-      if (steers.length === 0) return;
-      const append = (current: LoupistUIMessage[]) => {
-        const existing = new Set(
-          current.map((message) => message.metadata?.native_message_id ?? message.id),
-        );
-        const incoming = steers
-          .filter((item) => !existing.has(item.id))
-          .map((item) =>
-            toLoupistUIMessage({
-              id: item.id,
-              role: "user",
-              content: item.text,
-              steer: true,
-              created_at: item.createdAt,
-              status: "complete",
-            }),
-          );
-        if (incoming.length === 0) return current;
-        const insertAt =
-          current.at(-1)?.role === "assistant"
-            ? current.length - 1
-            : current.length;
-        return [
-          ...current.slice(0, insertAt),
-          ...incoming,
-          ...current.slice(insertAt),
-        ];
-      };
-      // A receipt can arrive after this hook has selected a different Chat.
-      chat.messages = append(chat.messages);
-    },
-    [chat],
-  );
-
-  const steer = useCallback(
-    async (text: string) => {
-      if (!activeThread?.id || pendingSteering.has(chat)) return null;
-      pendingSteering.add(chat);
-      const capturedEpoch = chatScope.current.epoch;
-      const stillThisChat = () => mountedRef.current && chatScope.current.epoch === capturedEpoch;
-      setError(null);
+  // A structured host rejection propagates. Null means delivery is still unconfirmed.
+  const steer = useCallback(async (text: string, clientId: string, expectedRunId: string): Promise<ChatControlReceipt | null> => {
+    if (!activeThread?.id) return null;
+    const request = {
+      loupist_id: loupistId,
+      thread_id: activeThread.id,
+      expected_run_id: expectedRunId,
+      client_id: clientId,
+      prompt: text,
+    };
+    try {
+      let receipt;
       try {
-        const receipt = await bridge.chatSteer({
-          loupist_id: loupistId,
-          thread_id: activeThread.id,
-          prompt: text,
-        });
-        markActive(loupistId);
-        // Not announced here: the Guiding row the conversation log adds says it once.
-        return {
-          id: receipt.message_id,
-          text: receipt.prompt,
-          createdAt: receipt.created_at,
-        };
+        receipt = await bridge.chatSteer(request);
       } catch (cause) {
-        if (!stillThisChat()) return null;
-        setError(errorMessage(cause, t("useLoupistChat.couldNotSteerTheActiveResponse")));
-        return null;
-      } finally {
-        pendingSteering.delete(chat);
+        // A host rejection is definitive. A lost IPC response can replay the same
+        // durable control, including after the run ended.
+        if (commandErrorCode(cause)) throw cause;
+        receipt = await bridge.chatSteer(request);
       }
-    },
-    [activeThread?.id, bridge, chat, loupistId],
-  );
-
+      markActive(loupistId);
+      return receipt;
+    } catch (cause) {
+      if (commandErrorCode(cause)) throw cause;
+      return null;
+    }
+  }, [activeThread?.id, bridge, loupistId]);
 
   const abort = useCallback(async () => {
     if (!isRunning || isStopping || isSkipping || !activeThread?.id) return;
@@ -558,7 +517,7 @@ export function useLoupistChat({
     pendingEditVersions.delete(chat);
     setMessages((current) => fromStoreKeepingAnswers(current, thread.messages));
     setThreads((current) => current.map((candidate) => candidate.id === thread.id
-      ? { ...candidate, messages: thread.messages, versions: thread.versions ?? [], recovery_version_id: thread.recovery_version_id, updated_at: thread.updated_at }
+      ? { ...candidate, messages: thread.messages, timeline: thread.timeline, versions: thread.versions ?? [], recovery_version_id: thread.recovery_version_id, updated_at: thread.updated_at }
       : candidate));
   }, [chat, setMessages, setThreads]);
 
@@ -574,7 +533,6 @@ export function useLoupistChat({
     error: error ?? (waitingForMemory || lastMessageStatus === "error" ? null : chatError?.message ?? null),
     submit,
     steer,
-    commitSteers,
     abort,
     retryLast,
   };

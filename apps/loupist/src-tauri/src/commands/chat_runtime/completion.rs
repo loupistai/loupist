@@ -1,7 +1,11 @@
 //! Completed-turn commit: one host transaction publishes the assistant reply
 //! with its staged Memory, receipts, citations and artifacts, then emits the
 //! completion, or recovers it when the commit outcome is ambiguous.
+mod items;
+mod writer;
+use super::pending_save::{self, StagedCommitV1, StoredTaint};
 use super::*;
+use crate::store::pending_save as tickets;
 use crate::{
     broker::tools::{ToolPermission, TOOL_CATALOG},
     chat::{artifacts::ArtifactCommit, progress::ChatSaveActivity},
@@ -43,7 +47,9 @@ fn checkpoint_answer(
     artifacts: &[ArtifactCommit],
     quiet_request: Option<&str>,
     title: Option<&str>,
-) -> Result<(i64, bool), CommandError> {
+    prepared: Option<&tickets::Prepared>,
+    steering_offsets: &BTreeMap<String, u32>,
+) -> Result<(i64, bool, Option<MemorySaveSkipReason>), CommandError> {
     let store = &reply.state.store;
     let expected = store
         .get_chat_in_loupist(reply.loupist_id, reply.thread_id)
@@ -60,24 +66,59 @@ fn checkpoint_answer(
                 .unwrap_or_default(),
         );
     }
+    remap_steering_offsets(&mut chat, steering_offsets);
     chat.messages.push(message.clone());
     chat.pi_session_cache = None;
+    let refusal = std::cell::Cell::new(None);
     let mark_quiet = |tx: &rusqlite::Transaction<'_>| {
+        if let Some(prepared) = prepared {
+            if tickets::publish(tx, prepared)? {
+                #[cfg(test)]
+                crate::pending_crash_probe::at("ticket_inserted");
+            } else {
+                let reason = tickets::overlays_in(tx, reply.loupist_id, reply.thread_id)?
+                    .remove(reply.message_id)
+                    .map(|(reason, _)| reason);
+                refusal.set(Some(match reason.as_deref() {
+                    Some("reset" | "revoked") => MemorySaveSkipReason::PolicyChanged,
+                    _ => MemorySaveSkipReason::Invalid,
+                }));
+            }
+        }
         if let Some(run_id) = quiet_request {
             let _ = crate::scheduled_tasks::store::mark_quiet(tx, reply.loupist_id, run_id);
         }
         Ok(())
     };
-    if artifacts.is_empty() {
-        store
-            .replace_chat_with(&expected, &chat, mark_quiet)
-            .map_err(map_store)?;
+    let result = if artifacts.is_empty() {
+        store.replace_chat_with(&expected, &chat, mark_quiet)
     } else {
-        store
-            .save_chat_with_artifacts_and(&expected, &chat, artifacts, mark_quiet)
-            .map_err(map_store)?;
+        store.save_chat_with_artifacts_and(&expected, &chat, artifacts, mark_quiet)
+    };
+    if let Err(error) = result {
+        let checkpointed = match prepared {
+            Some(ticket) => tickets::checkpoint_observed(store, &ticket.header).unwrap_or(false),
+            None => store
+                .get_chat_in_loupist(reply.loupist_id, reply.thread_id)
+                .ok()
+                .flatten()
+                .is_some_and(|chat| {
+                    chat.messages.iter().any(|m| {
+                        m.id == message.id
+                            && m.role == message.role
+                            && m.created_at_ms == message.created_at_ms
+                            && m.content == message.content
+                            && m.artifact_refs == message.artifact_refs
+                    })
+                }),
+        };
+        if !checkpointed {
+            return Err(map_store(error));
+        }
     }
-    Ok((expected.updated_at_ms, title_applied))
+    #[cfg(test)]
+    crate::pending_crash_probe::at("answer_committed");
+    Ok((expected.updated_at_ms, title_applied, refusal.get()))
 }
 
 fn checkpoint_save_activity(
@@ -107,95 +148,6 @@ fn checkpoint_save_activity(
 /// budget of each.
 const COMMIT_RETRY_PAUSES: [Duration; 2] = [Duration::from_secs(1), Duration::from_secs(3)];
 
-/// Commit stages a failed attempt left out because one of their items was
-/// refused, so the rest of the turn saves. Each stage is left out at most once.
-#[derive(Default)]
-struct LeftOut(Vec<CommitStage>);
-
-impl LeftOut {
-    /// Leaves a stage out of the next attempt; false when it cannot be, or
-    /// already was. The receipt, setup and a hand-off are never left out.
-    fn leave_out(&mut self, stage: CommitStage) -> bool {
-        let separable = matches!(
-            stage,
-            CommitStage::Research
-                | CommitStage::Principles
-                | CommitStage::Lens
-                | CommitStage::Deliveries
-                | CommitStage::Citations
-                | CommitStage::Assets
-                | CommitStage::Vocabulary
-                | CommitStage::BotMemory
-        );
-        if !separable || self.has(stage) {
-            return false;
-        }
-        self.0.push(stage);
-        true
-    }
-
-    fn has(&self, stage: CommitStage) -> bool {
-        self.0.contains(&stage)
-    }
-
-    fn is_empty(&self) -> bool {
-        self.0.is_empty()
-    }
-
-    fn len(&self) -> usize {
-        self.0.len()
-    }
-
-    /// What a left-out stage would have written: nothing.
-    fn keep<'a, T>(&self, stage: CommitStage, staged: &'a [T]) -> &'a [T] {
-        if self.has(stage) {
-            &[]
-        } else {
-            staged
-        }
-    }
-
-    /// The receipt's list of what was not kept, with each staged item of a
-    /// left-out stage named and its cause.
-    fn listed(
-        &self,
-        items: Option<Vec<crate::domain::DiscardedMemoryItem>>,
-        bot_memory_left_out: usize,
-        staged: &[crate::domain::DiscardedMemoryItem],
-    ) -> Option<Vec<crate::domain::DiscardedMemoryItem>> {
-        // Bot memory entries have bodies and no titles, as in a skipped save.
-        let bot = (bot_memory_left_out > 0).then(|| crate::domain::DiscardedMemoryItem {
-            kind: crate::domain::DiscardedMemoryKind::BotMemory,
-            title: "Bot".into(),
-            reason: None,
-        });
-        let left = staged
-            .iter()
-            .filter(|item| stage_of(item.kind).is_some_and(|stage| self.has(stage)))
-            .map(|item| crate::domain::DiscardedMemoryItem {
-                reason: Some(MemorySaveSkipReason::Invalid),
-                ..item.clone()
-            });
-        crate::commands::tool_executor::bounded_discarded_memory(
-            items.into_iter().flatten().chain(bot).chain(left),
-        )
-    }
-}
-
-/// The commit stage that writes a staged item of this kind.
-fn stage_of(kind: crate::domain::DiscardedMemoryKind) -> Option<CommitStage> {
-    use crate::domain::DiscardedMemoryKind as Kind;
-    Some(match kind {
-        Kind::Note | Kind::JournalEntry | Kind::Source => CommitStage::Research,
-        Kind::Principle => CommitStage::Principles,
-        Kind::LensSection | Kind::LensPage | Kind::Method => CommitStage::Lens,
-        Kind::Thesis | Kind::PriceRead => CommitStage::Assets,
-        Kind::WorldVocabulary => CommitStage::Vocabulary,
-        Kind::BotMemory => CommitStage::BotMemory,
-        Kind::Watchlist | Kind::ResearchFocus | Kind::ResearchHandoff => return None,
-    })
-}
-
 /// Ends a released reply's stream with its stored answer, title and
 /// artifacts. The receipt follows by message once the save resolves.
 fn emit_checkpoint(
@@ -203,6 +155,7 @@ fn emit_checkpoint(
     message: &ChatMessage,
     title: Option<String>,
     model: &ExecutionModelLock,
+    steering_offsets: &BTreeMap<String, u32>,
 ) {
     let Some(performance) = message.performance.clone() else {
         return;
@@ -217,6 +170,7 @@ fn emit_checkpoint(
         model,
         reply.harness,
         performance,
+        steering_offsets,
     );
 }
 
@@ -226,7 +180,8 @@ fn finish_skipped_save(
     model: &ExecutionModelLock,
     title: Option<&str>,
     reason: MemorySaveSkipReason,
-    applied_watchlist: &[(crate::domain::SetupChange, String)],
+    ticket: Option<&tickets::PendingHeaderV1>,
+    steering_offsets: &BTreeMap<String, u32>,
 ) {
     let Some(performance) = &message.performance else {
         reply
@@ -248,20 +203,17 @@ fn finish_skipped_save(
                 .iter_mut()
                 .find(|saved| saved.id == reply.message_id)
                 .ok_or_else(|| CommandError::not_found("saved answer"))?;
-            let mut discarded = message
+            if saved
+                .memory_update
+                .as_ref()
+                .is_some_and(|r| r.skip_reason.is_none())
+            {
+                return Ok((saved.clone(), None));
+            }
+            let discarded = message
                 .memory_update
                 .as_ref()
                 .and_then(|update| update.discarded_memory_items.clone());
-            if let Some(items) = &mut discarded {
-                // Watchlist changes use the catalog transaction and can survive
-                // a later failure in the Memory transaction.
-                items.retain(|item| {
-                    item.kind != crate::domain::DiscardedMemoryKind::Watchlist
-                        || !applied_watchlist
-                            .iter()
-                            .any(|(_, title)| *title == item.title)
-                });
-            }
             saved.memory_update = Some(skipped_memory(
                 reason,
                 discarded.filter(|items| !items.is_empty()),
@@ -278,7 +230,23 @@ fn finish_skipped_save(
             let applied_title = title
                 .filter(|title| chat.apply_reply_title(title))
                 .map(str::to_owned);
-            store.replace_chat(&expected, &chat).map_err(map_store)?;
+            store
+                .replace_chat_with(&expected, &chat, |tx| {
+                    if let Some(h) = ticket {
+                        match reason {
+                            MemorySaveSkipReason::User => tickets::retire_in(tx, h, "discarded")?,
+                            MemorySaveSkipReason::PolicyChanged => {
+                                tickets::retire_in(tx, h, "reset")?
+                            }
+                            MemorySaveSkipReason::Invalid => {
+                                tickets::retire_in(tx, h, "unavailable")?
+                            }
+                            _ => tickets::mark_pending_in(tx, h, now_ms(), false)?,
+                        }
+                    }
+                    Ok(())
+                })
+                .map_err(map_store)?;
             Ok::<_, CommandError>((saved, applied_title))
         })
     });
@@ -291,6 +259,7 @@ fn finish_skipped_save(
             model,
             reply.harness,
             performance.clone(),
+            steering_offsets,
         ),
         Err(error) => {
             record_commit_failure(reply.on_event, CommitStage::Chat, error.code.as_str());
@@ -304,6 +273,7 @@ fn finish_skipped_save(
                 model,
                 reply.harness,
                 performance.clone(),
+                steering_offsets,
             );
         }
     }
@@ -320,6 +290,7 @@ pub(super) struct CompletedTurn<'a> {
     pub progress: &'a mut ChatProgressProjection,
     pub failure: &'a mut Option<String>,
     pub content: String,
+    pub instructions: Vec<AcceptedChatControl>,
     pub sealed_cache: Option<PiSessionCache>,
     pub task_pins: &'a [crate::commands::ChatKnowledgePin],
     pub task_update_memory: bool,
@@ -373,6 +344,7 @@ fn save_failure_cause(code: &str) -> MemorySaveSkipReason {
 
 /// The run log's class for a failed Chat transaction, read before `map_store`
 /// sanitizes the error. A conflict is retried or recorded once the retries end.
+#[cfg(test)]
 fn chat_commit_failure_code(error: &crate::store::StoreError) -> Option<&'static str> {
     use crate::store::StoreError;
     Some(match error {
@@ -403,6 +375,7 @@ pub(super) async fn commit_completed_turn(turn: CompletedTurn<'_>) -> ControlFlo
         progress,
         failure,
         mut content,
+        instructions,
         sealed_cache,
         task_pins,
         task_update_memory,
@@ -428,7 +401,8 @@ pub(super) async fn commit_completed_turn(turn: CompletedTurn<'_>) -> ControlFlo
     } = *reply;
     // A custom result with Don't save enabled suppresses every staged
     // Memory mutation, including writes staged before that result arrived.
-    let task_update_memory = task_update_memory && !capture.turn_taint.memory_blocked();
+    let memory_blocked = capture.turn_taint.memory_blocked();
+    let task_update_memory = task_update_memory && !memory_blocked;
     let mut missing_snapshot = !runtime_settled;
     // Once the broker has drained, there should be no task holding capture
     // state. A broken cleanup must not keep a settled reply waiting here.
@@ -448,13 +422,19 @@ pub(super) async fn commit_completed_turn(turn: CompletedTurn<'_>) -> ControlFlo
     }
     let all_memories =
         snapshot!(capture.memories, guard => guard.values().cloned().collect::<Vec<_>>());
-    let mut lens_deliveries = snapshot!(capture.context_lens_receipts);
-    let citation_reads = snapshot!(capture.staged_reads);
-    lens_deliveries.extend(
-        citation_reads
-            .iter()
-            .filter_map(|read| read.lens_receipt("exact_read")),
-    );
+    let mut lens_deliveries = if memory_blocked {
+        Vec::new()
+    } else {
+        snapshot!(capture.context_lens_receipts)
+    };
+    let citation_reads = if memory_blocked {
+        Vec::new()
+    } else {
+        snapshot!(capture.staged_reads, reads => {
+            lens_deliveries.extend(reads.iter().filter_map(|read| read.lens_receipt("exact_read")));
+            if task_update_memory { reads.clone() } else { Vec::new() }
+        })
+    };
     let cited = crate::commands::knowledge::principles::answer_lens_links(&content)
         .collect::<std::collections::BTreeSet<_>>();
     // Delivery rows keep every principle the envelope carried. Activity keeps
@@ -490,7 +470,12 @@ pub(super) async fn commit_completed_turn(turn: CompletedTurn<'_>) -> ControlFlo
         content = crate::scheduled_tasks::QUIET_NO_REPORT.into();
     }
     let host_composed = content.trim().is_empty();
-    let saved_principles = snapshot!(capture.staged_principles);
+    let standing_writes = task_update_memory && !capture.turn_taint.has_untrusted_content();
+    let saved_principles = if standing_writes {
+        snapshot!(capture.staged_principles)
+    } else {
+        vec![]
+    };
     let saved_sources = if task_update_memory {
         snapshot!(capture.staged_sources)
     } else {
@@ -506,7 +491,7 @@ pub(super) async fn commit_completed_turn(turn: CompletedTurn<'_>) -> ControlFlo
     } else {
         None
     };
-    let mut saved_research = if task_update_memory {
+    let saved_research = if task_update_memory {
         snapshot!(capture.staged_research)
     } else {
         None
@@ -537,6 +522,7 @@ pub(super) async fn commit_completed_turn(turn: CompletedTurn<'_>) -> ControlFlo
                             content,
                             execution_model.clone(),
                             finish_chat_progress(on_event, task_run_id, progress, now_ms(), false),
+                            &BTreeMap::new(),
                         );
                         return ControlFlow::Break(());
                     }
@@ -548,8 +534,12 @@ pub(super) async fn commit_completed_turn(turn: CompletedTurn<'_>) -> ControlFlo
         let mut progress_snapshot =
             finish_chat_progress(on_event, task_run_id, progress, created_at_ms, false)
                 .unwrap_or_else(|| progress.snapshot());
-        content = crate::commands::tool_executor::number_checks::normalize_evidence_link_aliases(
-            &content,
+        let mut adjusted_offsets: Vec<_> = instructions
+            .iter()
+            .map(|receipt| receipt.steering.answer_byte_offset)
+            .collect();
+        content = crate::commands::tool_executor::number_checks::normalize_evidence_link_aliases_at_boundaries(
+            &content, &mut adjusted_offsets,
         );
         let evidence_refs = snapshot!(capture.evidence_refs);
         // Rust checks each number link against the evidence it names; the
@@ -560,7 +550,11 @@ pub(super) async fn commit_completed_turn(turn: CompletedTurn<'_>) -> ControlFlo
         } else {
             match tokio::time::timeout(
                 Duration::from_secs(2),
-                capture.number_checks(&content, &evidence_refs),
+                capture.number_checks_at_boundaries(
+                    &content,
+                    &evidence_refs,
+                    &mut adjusted_offsets,
+                ),
             )
             .await
             {
@@ -574,6 +568,12 @@ pub(super) async fn commit_completed_turn(turn: CompletedTurn<'_>) -> ControlFlo
                 }
             }
         };
+        let steering_offsets = instructions
+            .into_iter()
+            .zip(adjusted_offsets)
+            .filter(|(receipt, adjusted)| receipt.steering.answer_byte_offset != *adjusted)
+            .map(|(receipt, adjusted)| (receipt.message_id, adjusted))
+            .collect::<BTreeMap<_, _>>();
         let as_of_report = capture.as_of_report(&on_event.tool_trace.snapshot());
         let artifact_commits = snapshot!(capture.artifacts);
         let artifact_refs = artifact_commits
@@ -582,29 +582,15 @@ pub(super) async fn commit_completed_turn(turn: CompletedTurn<'_>) -> ControlFlo
             .collect::<Vec<_>>();
         // The broker has settled; snapshot staged Memory with async locks
         // before entering the synchronous storage transaction.
-        let mut saved_reads = if task_update_memory {
-            citation_reads.clone()
+        let context_reads = if task_update_memory {
+            snapshot!(capture.context_reads)
         } else {
             Vec::new()
         };
-        if task_update_memory {
-            saved_reads.extend(snapshot!(capture.context_reads));
-        }
-        let staged_handoff = snapshot!(capture.staged_handoff).map(|mut staged| {
-            staged
-                .run
-                .model_profile_id
-                .clone_from(&execution_model.profile_id);
-            staged
-                .run
-                .thinking_level
-                .clone_from(&execution_model.thinking_level);
-            staged
-                .run
-                .run_options
-                .clone_from(&execution_model.run_options);
-            staged
-        });
+        let (handoffs, composer_selection) = snapshot!(capture.research_handoffs, staged => (
+            staged.acknowledged().cloned().collect::<Vec<_>>(),
+            staged.composer_selection.clone(),
+        ));
         // Only a Bot reply with saving on changes Bot memory; one that read
         // third-party text keeps its review batch for the next reply.
         let bot_memory = if task_update_memory
@@ -619,7 +605,10 @@ pub(super) async fn commit_completed_turn(turn: CompletedTurn<'_>) -> ControlFlo
                 capture.bot_memory_review.clone()
             };
             Some((
-                snapshot!(capture.staged_bot_memory, guard => guard.delivered()),
+                snapshot!(capture.staged_bot_memory, guard => guard.delivered())
+                    .into_iter()
+                    .filter(|edit| standing_writes || edit.removes_entry())
+                    .collect::<Vec<_>>(),
                 reviewed,
             ))
         } else {
@@ -628,7 +617,7 @@ pub(super) async fn commit_completed_turn(turn: CompletedTurn<'_>) -> ControlFlo
         // Asset pages change only with Memory saving on and never under an as-of date.
         let asset_work = task_update_memory && !capture.as_of_turn();
         let saved_theses = if asset_work {
-            snapshot!(capture.staged_theses, guard => guard.iter().map(|(_, update)| update.clone()).collect::<Vec<_>>())
+            snapshot!(capture.staged_theses)
         } else {
             Vec::new()
         };
@@ -650,10 +639,10 @@ pub(super) async fn commit_completed_turn(turn: CompletedTurn<'_>) -> ControlFlo
         let direct_completion = interactive
             && !host_composed
             && !missing_snapshot
-            && !capture.turn_taint.memory_blocked()
+            && !memory_blocked
             && quiet_request.is_none()
             && !has_staged_memory
-            && staged_handoff.is_none()
+            && handoffs.is_empty()
             && bot_memory
                 .as_ref()
                 .is_none_or(|(edits, _)| edits.is_empty())
@@ -688,6 +677,7 @@ pub(super) async fn commit_completed_turn(turn: CompletedTurn<'_>) -> ControlFlo
             failure_kind: None,
             host_composed,
             steer: false,
+            steering: None,
             retry_after_seconds: None,
             delivery: None,
             replaced_model: on_event.replaced_model(),
@@ -699,6 +689,7 @@ pub(super) async fn commit_completed_turn(turn: CompletedTurn<'_>) -> ControlFlo
             vocabulary: None,
             handoff: None,
             research_session_id: None,
+            research_sessions: Vec::new(),
             handoff_note: None,
             handoff_action: None,
             scheduled: None,
@@ -743,6 +734,8 @@ pub(super) async fn commit_completed_turn(turn: CompletedTurn<'_>) -> ControlFlo
                 waiting_for_other_chat: false,
                 blocking_chat_id: None,
                 final_text: (!host_composed).then(|| content.clone()),
+                steering_offsets: (!host_composed && !steering_offsets.is_empty())
+                    .then(|| steering_offsets.clone()),
                 number_checks: (!host_composed).then_some(number_checks),
                 save_activity: Some(activity.clone()),
             });
@@ -751,6 +744,88 @@ pub(super) async fn commit_completed_turn(turn: CompletedTurn<'_>) -> ControlFlo
         // back once that answer is stored; its save then waits on its own and
         // reports by message (docs/runtime/chat-turns.md#saves-that-wait-on-their-own).
         let release = interactive && !host_composed && !direct_completion && !missing_snapshot;
+        let bot_basis = capture
+            .bot_memory_basis
+            .as_ref()
+            .filter(|_| task_update_memory && capture.surface.as_ref().is_some_and(|s| s.is_bot()));
+        // With Memory updates off, the live Chat transaction audits what reached
+        // the turn. These receipts cannot become replay or application inputs.
+        let live_read_only_deliveries = if task_update_memory {
+            Vec::new()
+        } else {
+            std::mem::take(&mut lens_deliveries)
+        };
+        let mut plan = StagedCommitV1 {
+            update_memory: task_update_memory,
+            pins: if task_update_memory {
+                task_pins.to_vec()
+            } else {
+                vec![]
+            },
+            sources: saved_sources,
+            context_reads,
+            citation_reads,
+            lens_deliveries,
+            note_delivery: if saved_research
+                .as_ref()
+                .is_some_and(|r| r.working_note.is_some())
+            {
+                snapshot!(capture.note_delivery)
+            } else {
+                None
+            },
+            research: saved_research,
+            principles: saved_principles,
+            filings: saved_filings,
+            theses: saved_theses,
+            vocabulary: saved_vocabulary,
+            price_reads: staged_price_reads,
+            setup: saved_setup,
+            handoffs,
+            composer_selection,
+            bot_memory_basis: bot_memory
+                .as_ref()
+                .and_then(|(edits, _)| bot_basis.map(|basis| basis.basis_for(edits))),
+            bot_context_digest: bot_basis.map(|basis| basis.context_digest()),
+            bot_memory,
+            user_message_id: capture.principle_user_message_id.clone(),
+            taint: StoredTaint::of(&capture.turn_taint),
+            unattended,
+            started_at_ms: progress.started_at_ms(),
+            created_at_ms,
+            surface: capture.surface.clone(),
+            as_of: capture.turn_as_of.clone(),
+            title: title.clone().filter(|_| !release),
+        };
+        // A Bot handoff is also an explicitly requested live Chat action. The
+        // recipient inherits Don't save. Its instructions never enter a retry file.
+        let live_handoffs = if task_update_memory {
+            Vec::new()
+        } else {
+            std::mem::take(&mut plan.handoffs)
+        };
+        let witness = capture.reset_witness.as_ref();
+        let prepared = witness
+            .filter(|_| {
+                !host_composed
+                    && !direct_completion
+                    && !missing_snapshot
+                    && task_update_memory
+                    && !memory_blocked
+            })
+            .and_then(|w| {
+                pending_save::prepare_live(
+                    app_state,
+                    thread_id,
+                    task_loupist_id,
+                    task_run_id,
+                    &completed_message,
+                    &plan,
+                    w,
+                )
+                .ok()
+            });
+        let ticket = prepared.as_ref().map(|p| &p.header);
         let mut released_title = None;
         // Persist the answer and its artifacts before waiting for Memory. If
         // the app exits before the second transaction, this is the terminal
@@ -786,10 +861,30 @@ pub(super) async fn commit_completed_turn(turn: CompletedTurn<'_>) -> ControlFlo
                         &artifact_commits,
                         quiet_request,
                         checkpoint_title,
+                        prepared.as_ref(),
+                        &steering_offsets,
                     )
                 })
             }) {
-                Ok((previous, title_applied)) => {
+                Ok((previous, title_applied, refusal)) => {
+                    if let Some(reason) = refusal {
+                        if let Some(title) = checkpoint_title.filter(|_| title_applied) {
+                            let _ = on_event.send(ChatStreamEvent::Title {
+                                run_id: task_run_id.to_owned(),
+                                title: title.to_owned(),
+                            });
+                        }
+                        finish_skipped_save(
+                            reply,
+                            &completed_message,
+                            execution_model,
+                            title.as_deref(),
+                            reason,
+                            None,
+                            &steering_offsets,
+                        );
+                        return ControlFlow::Break(());
+                    }
                     if title_applied {
                         released_title = checkpoint_title.map(str::to_owned);
                     }
@@ -801,6 +896,7 @@ pub(super) async fn commit_completed_turn(turn: CompletedTurn<'_>) -> ControlFlo
                         content,
                         execution_model.clone(),
                         progress_snapshot,
+                        &steering_offsets,
                     );
                     return ControlFlow::Break(());
                 }
@@ -818,12 +914,12 @@ pub(super) async fn commit_completed_turn(turn: CompletedTurn<'_>) -> ControlFlo
                 execution_model,
                 title.as_deref(),
                 on_event.save_failure(),
-                &[],
+                ticket,
+                &steering_offsets,
             );
             return ControlFlow::Break(());
         }
         let coordinator = &app_state.run_coordinator;
-        let wait_started = tokio::time::Instant::now();
         let mut waited = false;
         let queued = if direct_completion {
             Ok(false)
@@ -831,17 +927,19 @@ pub(super) async fn commit_completed_turn(turn: CompletedTurn<'_>) -> ControlFlo
             let saving = release.then(|| SavingMessage {
                 thread_id: thread_id.to_owned(),
                 message_id: message_id.clone(),
-                reviewed: bot_memory
+                reviewed: plan
+                    .bot_memory
                     .as_ref()
                     .map(|(_, reviewed)| reviewed.clone())
                     .unwrap_or_default(),
-                leaving: bot_memory
+                leaving: plan
+                    .bot_memory
                     .as_ref()
                     .map(|(staged, _)| crate::chat::bot_memory::Leaving::of(staged))
                     .unwrap_or_default(),
             });
             coordinator
-                .queue_chat_save(task_run_id, saving)
+                .prepare_chat_save(task_run_id, saving)
                 .map(|()| release)
         };
         let released = matches!(queued, Ok(true));
@@ -857,6 +955,7 @@ pub(super) async fn commit_completed_turn(turn: CompletedTurn<'_>) -> ControlFlo
                 thread_id: thread_id.to_owned(),
                 message_id: message_id.clone(),
                 run_id: task_run_id.to_owned(),
+                generation: ticket.map(|h| h.generation),
             });
             // The wait is on its message before the stream ends, so the reply
             // never shows as finished without its save.
@@ -865,10 +964,17 @@ pub(super) async fn commit_completed_turn(turn: CompletedTurn<'_>) -> ControlFlo
                 waiting_for_other_chat: false,
                 blocking_chat_id: None,
                 final_text: None,
+                steering_offsets: None,
                 number_checks: None,
                 save_activity: Some(activity.clone()),
             });
-            emit_checkpoint(reply, &completed_message, released_title, execution_model);
+            emit_checkpoint(
+                reply,
+                &completed_message,
+                released_title,
+                execution_model,
+                &steering_offsets,
+            );
             released_reply = TerminalReply {
                 on_event: &released_sink,
                 ..*reply
@@ -887,6 +993,20 @@ pub(super) async fn commit_completed_turn(turn: CompletedTurn<'_>) -> ControlFlo
             }
             (reply, on_event, title)
         };
+        let blobs = pending_save::prepare_sources(
+            app_state,
+            task_loupist_id,
+            ticket,
+            witness.map(|w| (thread_id, w)),
+            &plan,
+        );
+        let wait_started = tokio::time::Instant::now();
+        let queued = queued.and_then(|released| {
+            if !direct_completion {
+                coordinator.queue_prepared_save(task_run_id)?;
+            }
+            Ok(released)
+        });
         let admission = match queued {
             Ok(false) if direct_completion => Ok(None),
             Ok(_) => {
@@ -903,6 +1023,7 @@ pub(super) async fn commit_completed_turn(turn: CompletedTurn<'_>) -> ControlFlo
                             waiting_for_other_chat: true,
                             blocking_chat_id,
                             final_text: None,
+                            steering_offsets: None,
                             number_checks: None,
                             save_activity: Some(activity.clone()),
                         });
@@ -945,7 +1066,8 @@ pub(super) async fn commit_completed_turn(turn: CompletedTurn<'_>) -> ControlFlo
                     execution_model,
                     title.as_deref(),
                     reason,
-                    &[],
+                    ticket,
+                    &steering_offsets,
                 );
                 return ControlFlow::Break(());
             }
@@ -957,688 +1079,250 @@ pub(super) async fn commit_completed_turn(turn: CompletedTurn<'_>) -> ControlFlo
                     execution_model,
                     title.as_deref(),
                     on_event.save_failure(),
-                    &[],
+                    ticket,
+                    &steering_offsets,
                 );
                 return ControlFlow::Break(());
             }
         }
-        let answer_checkpoint = completed_message.clone();
-        let mut turn_assets = crate::commands::assets::TurnAssets::default();
-        let mut completion_performance = None;
-        let mut memory_reset = false;
-        let mut watchlist_changes = Vec::new();
-        let started_at_ms = progress.started_at_ms();
-        let prepared = crate::store::bounded_chat_save(|| {
-            if saved_setup.is_some() {
-                let connection = app_state
-                    .store
-                    .lock_loupist(task_loupist_id)
-                    .map_err(map_store)?;
-                if crate::knowledge::memory_reset::reset_since(
-                    &connection,
-                    task_loupist_id,
-                    started_at_ms,
-                )
-                .map_err(|error| map_store(error.into()))?
-                {
-                    memory_reset = true;
-                    return Err(CommandError::conflict("Memory was reset during the turn"));
-                }
-            }
-            watchlist_changes = saved_setup
-                .as_ref()
-                .map(|setup| {
-                    crate::commands::tool_executor::apply_setup_watchlist(
-                        app_state,
-                        task_loupist_id,
-                        setup,
-                    )
-                })
-                .unwrap_or_default();
-            // A same-turn follow can register this ID. A competing follow
-            // under a different ID or an unfollow during the wait can leave
-            // it unavailable. Read the catalog after both the wait and setup.
-            let mut price_reads = Vec::new();
-            let mut discarded_prices = Vec::new();
-            for (staged_asset, read) in &staged_price_reads {
-                match app_state
-                    .store
-                    .asset_by_id(task_loupist_id, &staged_asset.asset_id)
-                    .map_err(map_store)?
-                    .filter(|asset| asset.followed_at_ms.is_some())
-                {
-                    Some(asset) => price_reads.push((asset, read)),
-                    None => discarded_prices.push(staged_asset.name.as_str()),
-                }
-            }
-            let discarded_prices =
-                crate::commands::tool_executor::discarded_price_reads(discarded_prices);
-            let skipped_journal = saved_research.as_mut().map_or(Ok(false), |research| {
-                crate::commands::tool_executor::finish_setup_theses(
-                    &app_state.store,
-                    task_loupist_id,
-                    research,
-                )
-            });
-            app_state.ensure_loupist_available(task_loupist_id)?;
-            Ok::<_, CommandError>((price_reads, discarded_prices, skipped_journal))
-        });
-        // Each attempt is one transaction. One that fails on a refused item
-        // leaves that item's stage out and saves the rest; a busy or failing
-        // store is tried again after a pause. A landed commit never reruns.
-        // What a left-out stage did not keep. A setup preset is listed as World
-        // vocabulary but lands with setup, which is never left out.
-        let staged_items = capture.discarded_memory_candidates(&citation_reads, false);
-        let base_message = completed_message.clone();
-        let base_content = content.clone();
-        let base_failure_kind = on_event.failure_kind();
-        let mut left_out = LeftOut::default();
+        plan.title = title.clone();
+        let measure = || ChatPerformanceDto {
+            setup_ms,
+            first_text_ms,
+            answer_text_ms,
+            generation_ms: generation_ms
+                .unwrap_or_else(|| elapsed_millis(chat_started_at).saturating_sub(setup_ms)),
+            total_ms: elapsed_millis(chat_started_at),
+            session_cache: if resumed {
+                ChatSessionCacheStatusDto::Warm
+            } else {
+                ChatSessionCacheStatusDto::Cold
+            },
+            input_tokens: token_usage.input,
+            output_tokens: token_usage.output,
+            cache_read_tokens: token_usage.cache_read,
+            cache_write_tokens: token_usage.cache_write,
+            model_requests: token_usage.model_requests(),
+            cost_estimate: token_usage.cost_estimate(),
+        };
         let mut pauses = COMMIT_RETRY_PAUSES.iter();
-        let mut retried = 0usize;
-        let mut committed = false;
-        let mut opened_research = None;
-        let finalized: Result<_, CommandError> = match prepared {
+        let mut retry_skip = None;
+        let mut retries = 0;
+        let result = match blobs {
             Err(error) => Err(error),
-            Ok((price_reads, discarded_prices, skipped_journal)) => loop {
-                completed_message = base_message.clone();
-                content = base_content.clone();
-                on_event.set_failure_kind(base_failure_kind);
+            Ok(blobs) => loop {
                 on_event.begin_commit_attempt();
-                completion_performance = None;
-                let attempt = crate::store::bounded_chat_save(|| {
-                    // The save writes its own reply by ID. A newer turn of a released
-                    // conversation can win the row meanwhile; read it again and retry.
-                    super::saves::retry_chat_cas(|| {
-                        opened_research = None;
-                        let mut bot_memory_left_out = 0;
-                        let expected = app_state
-                            .store
-                            .get_chat_in_loupist(task_loupist_id, thread_id)
-                            .map_err(map_store)?
-                            .ok_or_else(|| CommandError::not_found("chat thread"))?;
-                        let mut chat = expected.clone();
-                        if let Some(saved) = chat
-                            .messages
-                            .iter_mut()
-                            .find(|message| message.id == message_id)
-                        {
-                            let feedback = saved.feedback.take();
-                            *saved = completed_message.clone();
-                            saved.feedback = feedback;
-                        } else if previous_updated_at.is_some() {
-                            return Err(CommandError::conflict("finalized Chat turn is missing"));
-                        } else {
-                            chat.messages.push(completed_message.clone());
-                        }
-                        // A Bot turn that began before an earlier reply's save changed Bot
-                        // memory carries the older entries in its envelope.
-                        let bot_memory_moved = capture
-                            .bot_memory_basis
-                            .as_ref()
-                            .is_some_and(|basis| basis.changes != expected.bot_memory.changes);
-                        if let Some((staged, reviewed)) = bot_memory
-                            .as_ref()
-                            .filter(|_| !left_out.has(CommitStage::BotMemory))
-                        {
-                            let user_message = capture.principle_user_message_id.as_deref();
-                            // Checked against memory an earlier save has changed since, a
-                            // change can meet an entry that save resolved or forgot, or a
-                            // full memory. Only that change is left out; the rest saves.
-                            let settled = if bot_memory_moved {
-                                crate::chat::bot_memory::settle_reply_after(
-                                    &mut chat,
-                                    &message_id,
-                                    created_at_ms,
-                                    staged,
-                                    reviewed,
-                                    user_message,
-                                )
+                let attempted = crate::store::bounded_chat_save(|| {
+                    let measured = std::cell::RefCell::new(None);
+                    let result = writer::commit_staged(
+                        writer::Target {
+                            state: app_state,
+                            owner: task_loupist_id,
+                            chat: thread_id,
+                            ticket,
+                            witness,
+                            checkpointed: previous_updated_at,
+                            artifacts: if previous_updated_at.is_none() {
+                                &artifact_commits
                             } else {
-                                crate::chat::bot_memory::settle_reply(
-                                    &mut chat,
-                                    &message_id,
-                                    created_at_ms,
-                                    staged,
-                                    reviewed,
-                                    user_message,
-                                )
-                                .map(|()| 0)
-                            };
-                            bot_memory_left_out = settled.map_err(|error| {
-                                record_commit_failure(on_event, CommitStage::BotMemory, "invalid");
-                                on_event.set_failure_kind(ChatFailureKind::MemoryCommitFailed);
-                                CommandError::internal(error)
-                            })?;
-                        }
-                        let title_applied = title
-                            .as_ref()
-                            .is_some_and(|title| chat.apply_reply_title(title));
-                        // A host receipt is absent from Pi's JSONL. Corrected or forgotten
-                        // Bot notes can still occur in its old envelopes and summaries.
-                        let bot_context_changed = bot_memory.as_ref().is_some_and(|(staged, _)| {
-                            staged
-                        .iter()
-                        .any(crate::chat::bot_memory::StagedBotMemory::invalidates_session_context)
-                        });
-                        // This turn's Pi cursor describes the transcript up to its reply.
-                        // Once a newer turn or post follows, that newer state owns the cache.
-                        let latest = chat
-                            .messages
-                            .last()
-                            .is_some_and(|message| message.id == message_id);
-                        chat.pi_session_cache =
-                            if host_composed || bot_context_changed || bot_memory_moved {
-                                None
-                            } else if latest {
-                                sealed_cache.clone()
-                            } else {
-                                expected.pi_session_cache.clone()
-                            };
-                        chat.updated_at_ms = created_at_ms.max(chat.updated_at_ms + 1).max(
-                            artifact_commits
-                                .iter()
-                                .map(|commit| commit.artifact.updated_at_ms)
-                                .max()
-                                .unwrap_or_default(),
-                        );
-                        let blobs = crate::commands::knowledge::knowledge_blobs_for_loupist(
-                            app_state,
-                            task_loupist_id,
-                        )?;
-                        let persist = |transaction: &rusqlite::Transaction<'_>| {
-                            if crate::knowledge::memory_reset::reset_since(
-                                transaction,
-                                task_loupist_id,
-                                started_at_ms,
-                            )? {
-                                memory_reset = true;
-                                return Err(crate::store::StoreError::Conflict(
-                                    "Memory was reset during the turn",
-                                ));
+                                &[]
+                            },
+                            cache: sealed_cache.as_ref(),
+                            steering: &steering_offsets,
+                            quiet: quiet_request,
+                            live_handoffs: &live_handoffs,
+                            live_read_only_deliveries: &live_read_only_deliveries,
+                            local: true,
+                            replay: false,
+                        },
+                        &plan,
+                        &completed_message,
+                        &blobs,
+                        || {
+                            let time = measure();
+                            *measured.borrow_mut() = Some(time.clone());
+                            time
+                        },
+                    );
+                    result.or_else(|(stage, error)| {
+                        // Resolve an uncertain COMMIT within this attempt's lock budget.
+                        let canonical = match ticket {
+                            Some(h) => {
+                                writer::canonical_after_commit(app_state, h).map(|m| (m, None))
                             }
-                            let skipped_journal = *skipped_journal.as_ref().map_err(|error| {
-                                crate::store::StoreError::Invalid(error.to_string())
-                            })?;
-                            let research = saved_research.as_ref().filter(|research| {
-                                !left_out.has(CommitStage::Research)
-                                    && (!skipped_journal
-                                        || research.journal.is_some()
-                                        || research.working_note.is_some())
-                            });
-                            let saved = crate::commands::knowledge::persist_saved_turn_sources(
-                                transaction,
-                                &blobs,
-                                task_loupist_id,
-                                thread_id,
-                                &message_id,
-                                created_at_ms,
-                                task_pins,
-                                task_update_memory,
-                                left_out.keep(CommitStage::Research, &saved_sources),
-                                &saved_reads,
-                                research,
-                            )
-                            .map_err(|error| {
-                                record_commit_failure(
-                                    on_event,
-                                    CommitStage::Research,
-                                    error.code.as_str(),
-                                );
-                                on_event.set_failure_kind(classify_turn_failure(
-                                    &error,
-                                    ChatFailureKind::MemoryCommitFailed,
-                                ));
-                                crate::store::StoreError::Invalid(error.to_string())
-                            })?;
-                            let mut changes = saved.changes;
-                            if task_update_memory {
-                                changes.extend(
-                                    crate::commands::knowledge::principles::persist_principles(
-                                        transaction,
-                                        task_loupist_id,
-                                        left_out.keep(CommitStage::Principles, &saved_principles),
-                                        created_at_ms,
-                                    )
-                                    .map_err(|error| {
-                                        record_commit_failure(
-                                            on_event,
-                                            CommitStage::Principles,
-                                            error.code.as_str(),
-                                        );
-                                        on_event.set_failure_kind(classify_turn_failure(
-                                            &error,
-                                            ChatFailureKind::MemoryCommitFailed,
-                                        ));
-                                        crate::store::StoreError::Invalid(error.to_string())
-                                    })?,
-                                );
-                                changes.extend(
-                                    crate::commands::tool_executor::commit_filings(
-                                        transaction,
-                                        &blobs,
-                                        task_loupist_id,
-                                        &crate::knowledge::lens_page::FilingOrigin::Turn {
-                                            chat_id: thread_id.to_owned(),
-                                            message_id: message_id.clone(),
-                                            user_message_id: capture
-                                                .principle_user_message_id
-                                                .clone(),
-                                            unattended,
-                                        },
-                                        created_at_ms,
-                                        left_out.keep(CommitStage::Lens, &saved_filings),
-                                        &saved.retained,
-                                    )
-                                    .map_err(|error| {
-                                        record_commit_failure(
-                                            on_event,
-                                            CommitStage::Lens,
-                                            error.code(),
-                                        );
-                                        on_event
-                                            .set_failure_kind(ChatFailureKind::MemoryCommitFailed);
-                                        crate::store::StoreError::Invalid(error.to_string())
-                                    })?,
-                                );
-                            }
-                            crate::commands::knowledge::memory_usage::persist_deliveries(
-                                transaction,
-                                &blobs,
-                                task_loupist_id,
-                                thread_id,
-                                &message_id,
-                                left_out.keep(CommitStage::Deliveries, &lens_deliveries),
-                                created_at_ms,
-                            )
-                            .map_err(|e| {
-                                record_commit_failure(on_event, CommitStage::Deliveries, e.code());
-                                crate::store::StoreError::Invalid(e.to_string())
-                            })?;
-                            if !direct_completion && !left_out.has(CommitStage::Citations) {
-                                let skipped_applications =
-                                    crate::commands::knowledge::principles::persist_citations(
-                                        transaction,
-                                        &blobs,
-                                        task_loupist_id,
-                                        &message_id,
-                                        &content,
-                                        crate::commands::knowledge::principles::CitationInputs {
-                                            reads: &citation_reads,
-                                            lens_deliveries: &lens_deliveries,
-                                        },
-                                        created_at_ms,
-                                    )
-                                    .map_err(|e| {
-                                        record_commit_failure(
-                                            on_event,
-                                            CommitStage::Citations,
-                                            e.code(),
-                                        );
-                                        crate::store::StoreError::Invalid(e.to_string())
-                                    })?;
-                                if skipped_applications != 0 {
-                                    if let Some((_, record)) = on_event
-                                        .run_log
-                                        .lock()
-                                        .unwrap_or_else(|error| error.into_inner())
-                                        .as_mut()
-                                    {
-                                        record.notes.push(format!(
-                                    "Skipped {skipped_applications} Lens application receipts after a revision or pause changed."
-                                ));
-                                    }
-                                }
-                            }
-                            turn_assets = crate::commands::assets::commit_turn(
-                                transaction,
-                                task_loupist_id,
-                                thread_id,
-                                &message_id,
-                                created_at_ms,
-                                left_out.keep(CommitStage::Assets, &saved_theses),
-                            )
-                            .map_err(|e| {
-                                record_commit_failure(on_event, CommitStage::Assets, e.code());
-                                crate::store::StoreError::Invalid(e.to_string())
-                            })?;
-                            changes.extend(
-                                crate::commands::tool_executor::commit_price_reads(
-                                    transaction,
-                                    task_loupist_id,
-                                    created_at_ms,
-                                    price_reads
-                                        .iter()
-                                        .filter(|_| !left_out.has(CommitStage::Assets))
-                                        .map(|(asset, read)| (asset, *read)),
-                                )
-                                .map_err(|error| {
-                                    record_commit_failure(
-                                        on_event,
-                                        CommitStage::Assets,
-                                        error.code(),
-                                    );
-                                    crate::store::StoreError::Invalid(error.to_string())
-                                })?,
-                            );
-                            let mut skipped_kinds =
-                                crate::commands::tool_executor::commit_vocabulary(
-                                    transaction,
-                                    task_loupist_id,
+                            None => measured.borrow().as_ref().and_then(|performance| {
+                                recovered_canonical_completion(
+                                    &app_state.store,
                                     thread_id,
-                                    created_at_ms,
-                                    left_out.keep(CommitStage::Vocabulary, &saved_vocabulary),
+                                    task_message_id,
+                                    CanonicalCompletionExpectation {
+                                        content: &completed_message.content,
+                                        memory_revision,
+                                        execution_model,
+                                        agent_harness: harness,
+                                        performance,
+                                        title: title.as_deref(),
+                                    },
                                 )
-                                .map_err(|e| {
-                                    record_commit_failure(
-                                        on_event,
-                                        CommitStage::Vocabulary,
-                                        e.code(),
-                                    );
-                                    crate::store::StoreError::Invalid(e.to_string())
-                                })?;
-                            if skipped_journal {
-                                skipped_kinds.push(crate::domain::MapKind {
-                                    name: crate::domain::SKIPPED_JOURNAL_SAVE.into(),
-                                    label: "Journal".into(),
-                                    label_ko: Some("저널".into()),
-                                });
-                            }
-                            let mut setup = watchlist_changes
-                                .iter()
-                                .map(|(change, _)| change.clone())
-                                .collect::<Vec<_>>();
-                            if let Some(staged) = &saved_setup {
-                                let (changed, skipped) =
-                                    crate::commands::tool_executor::commit_setup(
-                                        transaction,
-                                        task_loupist_id,
-                                        thread_id,
-                                        created_at_ms,
-                                        staged,
-                                    )
-                                    .map_err(|e| {
-                                        let code =
-                                            if matches!(e, crate::store::StoreError::Conflict(_)) {
-                                                "conflict"
-                                            } else {
-                                                "internal"
-                                            };
-                                        record_commit_failure(on_event, CommitStage::Setup, code);
-                                        e
-                                    })?;
-                                setup.extend(changed);
-                                skipped_kinds.extend(skipped);
-                            }
-                            let research_session_id = if let Some(staged) = &staged_handoff {
-                                let source_id = capture
-                                    .principle_user_message_id
-                                    .as_deref()
-                                    .ok_or_else(|| {
-                                        crate::store::StoreError::Invalid(
-                                            "The original Bot request is unavailable".into(),
-                                        )
-                                    })?;
-                                let (handoff, created) = crate::chat::handoff::commit_bot(
-                                    transaction,
-                                    task_loupist_id,
-                                    staged,
-                                    (thread_id, source_id),
-                                    &capture.turn_taint,
-                                    created_at_ms,
-                                )
-                                .map_err(|e| {
-                                    let code = if matches!(e, crate::store::StoreError::Conflict(_))
-                                    {
-                                        "conflict"
-                                    } else {
-                                        "internal"
-                                    };
-                                    record_commit_failure(on_event, CommitStage::Handoff, code);
-                                    e
-                                })?;
-                                if created {
-                                    opened_research = Some(handoff.chat_id.clone());
-                                }
-                                Some(handoff.chat_id)
-                            } else {
-                                None
-                            };
-                            if host_composed && changes.is_empty() && setup.is_empty() {
-                                on_event.set_failure_kind(ChatFailureKind::EmptyReply);
-                                return Err(crate::store::StoreError::Invalid(
-                                    "No committed receipts for an empty answer".into(),
-                                ));
-                            }
-                            // Include staged Memory writes in total time, then
-                            // freeze one receipt for persistence, live delivery,
-                            // and recovery. Final report serialization/CAS and
-                            // transaction COMMIT occur after this boundary.
-                            let performance = ChatPerformanceDto {
-                                setup_ms,
-                                first_text_ms,
-                                answer_text_ms,
-                                generation_ms: generation_ms.unwrap_or_else(|| {
-                                    elapsed_millis(chat_started_at).saturating_sub(setup_ms)
-                                }),
-                                total_ms: elapsed_millis(chat_started_at),
-                                session_cache: if resumed {
-                                    ChatSessionCacheStatusDto::Warm
-                                } else {
-                                    ChatSessionCacheStatusDto::Cold
-                                },
-                                input_tokens: token_usage.input,
-                                output_tokens: token_usage.output,
-                                cache_read_tokens: token_usage.cache_read,
-                                cache_write_tokens: token_usage.cache_write,
-                                model_requests: token_usage.model_requests(),
-                                cost_estimate: token_usage.cost_estimate(),
-                            };
-                            completion_performance = Some(performance.clone());
-                            completed_message =
-                                crate::commands::knowledge::write_chat_learning_report(
-                                    transaction,
-                                    &chat,
-                                    &message_id,
-                                    task_update_memory,
-                                    changes,
-                                    skipped_kinds,
-                                    left_out.listed(
-                                        discarded_prices.clone(),
-                                        bot_memory_left_out,
-                                        &staged_items,
-                                    ),
-                                    setup,
-                                    Some(performance),
-                                    turn_assets.trace_notes(elapsed_millis(chat_started_at)),
-                                    quiet_request.map(|run_id| {
-                                        (
-                                            run_id,
-                                            previous_updated_at.unwrap_or(expected.updated_at_ms),
-                                        )
-                                    }),
-                                    research_session_id,
-                                )?;
-                            content = completed_message.content.clone();
-                            Ok(())
+                            }),
                         };
-                        let outcome =
-                            if artifact_commits.is_empty() || previous_updated_at.is_some() {
-                                app_state.store.replace_chat_with(&expected, &chat, persist)
-                            } else {
-                                app_state.store.save_chat_with_artifacts_and(
-                                    &expected,
-                                    &chat,
-                                    &artifact_commits,
-                                    persist,
-                                )
-                            };
-                        outcome.map_err(|error| {
-                            if let Some(code) = chat_commit_failure_code(&error) {
-                                record_commit_failure(on_event, CommitStage::Chat, code);
-                            }
-                            map_store(error)
-                        })?;
-                        committed = true;
-                        let performance =
-                            completed_message.performance.clone().ok_or_else(|| {
-                                CommandError::internal("completed Chat performance is missing")
-                            })?;
-                        Ok((title_applied, completed_message.clone(), performance))
+                        canonical
+                            .map(|(message, title)| writer::Committed {
+                                message,
+                                title,
+                                follows: false,
+                                assets: false,
+                                crossed: false,
+                            })
+                            .ok_or_else(|| {
+                                record_commit_failure(on_event, stage, error.code.as_str());
+                                error
+                            })
                     })
                 });
-                let Err(error) = &attempt else {
-                    if retried > 0 || !left_out.is_empty() {
-                        on_event.note_saved_after_retries(retried, left_out.len());
-                    }
-                    break attempt;
-                };
-                let (stage, cause) = on_event
-                    .commit_failure()
-                    .unwrap_or((CommitStage::Chat, save_failure_cause(error.code.as_str())));
-                // An attempt that froze its receipt failed at the final write or
-                // COMMIT, whose outcome the recovery below reads from the store.
-                // Running the writes again could keep the turn twice.
-                if committed || memory_reset || completion_performance.is_some() {
-                    break attempt;
+                if attempted.is_ok() {
+                    break attempted;
                 }
-                match cause {
-                    MemorySaveSkipReason::Invalid if left_out.leave_out(stage) => {}
-                    MemorySaveSkipReason::StoreBusy | MemorySaveSkipReason::Storage => {
-                        match pauses.next() {
-                            Some(pause) => {
-                                retried += 1;
-                                tokio::time::sleep(*pause).await;
-                            }
-                            None => break attempt,
-                        }
+                let err = attempted.as_ref().err().expect("failed attempt");
+                if direct_completion
+                    || !matches!(
+                        save_failure_cause(err.code.as_str()),
+                        MemorySaveSkipReason::StoreBusy
+                            | MemorySaveSkipReason::Storage
+                            | MemorySaveSkipReason::Conflict
+                    )
+                {
+                    break attempted;
+                }
+                let Some(pause) = pauses.next() else {
+                    break attempted;
+                };
+                if let Err(error) = coordinator.release_save_writer(task_run_id) {
+                    break Err(error);
+                }
+                retries += 1;
+                tokio::time::sleep(*pause).await;
+                if let Err(error) = coordinator.queue_prepared_save(task_run_id) {
+                    break Err(error);
+                }
+                match coordinator.wait_for_chat_save(task_run_id, |_| {}).await {
+                    Ok(None) => {}
+                    Ok(reason) => {
+                        retry_skip = reason;
+                        break attempted;
                     }
-                    _ => break attempt,
+                    Err(error) => break Err(error),
                 }
             },
         };
         if !direct_completion {
             coordinator.finish_chat_save(task_run_id);
         }
-        if saved_setup.is_some()
-            && crate::store::bounded_chat_save(|| {
-                app_state.store.resync_folder_registration(task_loupist_id)
-            })
-            .is_err()
-        {
-            eprintln!("The Loupist list could not pick up the new focus yet");
-        }
-        let inherit_research_composer = |message: &ChatMessage| {
-            if let (Some(thread), Some(selection)) = (
-                opened_research.as_deref(),
-                capture.research_composer_selection.as_ref(),
-            ) {
-                if message.research_session_id.as_deref() == Some(thread) {
-                    crate::commands::workspace_ui::composer_model::inherit(
-                        app_state,
-                        task_loupist_id,
-                        thread,
-                        selection,
+        match result {
+            Ok(done) => {
+                if retries > 0 {
+                    on_event.note_saved_after_retries(
+                        retries,
+                        done.message
+                            .memory_update
+                            .as_ref()
+                            .and_then(|u| u.discarded_memory_items.as_ref())
+                            .map_or(0, Vec::len),
                     );
                 }
-            }
-        };
-        match finalized {
-            Ok((title_applied, completed_message, performance)) => {
-                inherit_research_composer(&completed_message);
-                app_state.graph.wake();
-                let saved_price = completed_message
-                    .memory_update
-                    .as_ref()
-                    .is_some_and(|update| {
-                        update
-                            .changes
-                            .iter()
-                            .any(|change| change.kind == crate::domain::PRICE_READ_CHANGE_KIND)
-                    });
-                if saved_price || !saved_theses.is_empty() {
-                    crate::commands::assets::changed();
-                }
-                if turn_assets.crossed {
-                    // The Thread announces a crossed line once; a busy Thread gets it later.
-                    let _ = crate::store::bounded_chat_save(|| {
-                        crate::chat::home::deliver_finished_runs(app_state, task_loupist_id)
-                    });
-                }
+                #[cfg(test)]
+                crate::pending_crash_probe::at("memory_committed");
+                done.notify(app_state, task_loupist_id);
+                let performance = done.message.performance.clone().unwrap_or_else(measure);
                 emit_completed_chat(
                     on_event,
                     task_run_id,
-                    &completed_message,
-                    if title_applied { title.clone() } else { None },
+                    &done.message,
+                    done.title,
                     execution_model,
                     harness,
                     performance,
+                    &steering_offsets,
                 );
+                #[cfg(test)]
+                crate::pending_crash_probe::at("event_sent");
             }
             Err(error) => {
-                let recovered = completion_performance.as_ref().and_then(|performance| {
-                    crate::store::bounded_chat_save(|| {
-                        recovered_canonical_completion(
-                            app_state.store.as_ref(),
-                            thread_id,
-                            task_message_id,
-                            CanonicalCompletionExpectation {
-                                content: &content,
-                                memory_revision,
-                                execution_model,
-                                agent_harness: harness,
-                                performance,
-                                title: title.as_deref(),
-                            },
-                        )
-                        .map(|(message, title)| (message, title, performance.clone()))
-                    })
-                });
-                if let Some((completed_message, recovered_title, performance)) = recovered {
-                    inherit_research_composer(&completed_message);
-                    emit_completed_chat(
-                        on_event,
-                        task_run_id,
-                        &completed_message,
-                        recovered_title,
-                        execution_model,
-                        harness,
-                        performance,
-                    );
-                } else {
-                    record_commit_failure(on_event, CommitStage::Chat, error.code.as_str());
-                    if error.code == "conflict" {
-                        on_event.set_failure_kind(ChatFailureKind::CancelledByConflict);
-                    }
-                    if previous_updated_at.is_some() {
-                        let reason = if memory_reset {
+                record_commit_failure(on_event, CommitStage::Chat, error.code.as_str());
+                if previous_updated_at.is_some() {
+                    let reason = retry_skip.unwrap_or_else(|| {
+                        if error.code == "pending_save_reset" {
                             MemorySaveSkipReason::PolicyChanged
                         } else {
                             on_event.save_failure()
-                        };
-                        finish_skipped_save(
-                            reply,
-                            &answer_checkpoint,
-                            execution_model,
-                            title.as_deref(),
-                            reason,
-                            &watchlist_changes,
-                        );
-                        return ControlFlow::Break(());
-                    }
-                    if direct_completion {
-                        reply.emit_unsaved_response(
-                            answer_checkpoint.content,
-                            execution_model.clone(),
-                            progress_snapshot,
-                        );
-                        return ControlFlow::Break(());
-                    }
-                    *failure = Some(error.message);
+                        }
+                    });
+                    finish_skipped_save(
+                        reply,
+                        &completed_message,
+                        execution_model,
+                        title.as_deref(),
+                        reason,
+                        ticket,
+                        &steering_offsets,
+                    );
+                    return ControlFlow::Break(());
                 }
+                if direct_completion {
+                    reply.emit_unsaved_response(
+                        completed_message.content,
+                        execution_model.clone(),
+                        progress_snapshot,
+                        &steering_offsets,
+                    );
+                    return ControlFlow::Break(());
+                }
+                *failure = Some(error.message);
             }
         }
     }
     ControlFlow::Continue(())
+}
+
+pub(super) fn apply_replay(
+    state: &AppState,
+    ticket: &tickets::PendingHeaderV1,
+    prepared: pending_save::PreparedReplay,
+) -> Result<Option<writer::Committed>, CommandError> {
+    let performance = prepared
+        .message
+        .performance
+        .clone()
+        .ok_or_else(|| CommandError::invalid("Checkpoint has no performance receipt"))?;
+    crate::store::bounded_chat_save(|| {
+        let result = writer::commit_staged(
+            writer::Target {
+                state,
+                owner: &ticket.loupist_id,
+                chat: &ticket.thread_id,
+                ticket: Some(ticket),
+                witness: None,
+                checkpointed: Some(ticket.created_at_ms),
+                artifacts: &[],
+                cache: None,
+                steering: &BTreeMap::new(),
+                quiet: None,
+                live_handoffs: &[],
+                live_read_only_deliveries: &[],
+                local: prepared.admitted,
+                replay: true,
+            },
+            &prepared.plan,
+            &prepared.message,
+            &prepared.blobs,
+            || performance.clone(),
+        );
+        match result {
+            Ok(done) => Ok(Some(done)),
+            Err(_) if writer::canonical_after_commit(state, ticket).is_some() => Ok(None),
+            Err((_, error)) => Err(error),
+        }
+    })
 }
 
 #[cfg(test)]
@@ -1647,39 +1331,71 @@ mod commit_failure_tests {
     use crate::{runs::log::CommitReason, store::StoreError};
 
     #[test]
-    fn partial_receipt_bounds_only_the_items_that_were_left_out() {
-        use crate::domain::{DiscardedMemoryItem, DiscardedMemoryKind as Kind};
-        let entries = |kind, prefix| {
-            (0..40).map(move |n| DiscardedMemoryItem {
-                kind,
-                title: format!("{prefix} {n}"),
-                reason: None,
-            })
+    fn attention_contract_card_patch_precedes_answer_checkpoint_and_survives_it() {
+        use crate::{
+            chat::{cards, home},
+            commands::tests::{profile, seed_profile},
+            test_fixtures::chat_message,
         };
-        let staged: Vec<_> = entries(Kind::LensSection, "Kept section")
-            .chain(entries(Kind::Source, "Left-out source"))
-            .chain([DiscardedMemoryItem {
-                kind: Kind::Thesis,
-                title: "Left-out thesis".into(),
-                reason: None,
-            }])
-            .collect();
-        let prices = crate::commands::tool_executor::discarded_price_reads(["Unavailable asset"]);
-        let mut left_out = LeftOut::default();
-        assert!(left_out.leave_out(CommitStage::Research));
-        assert!(left_out.leave_out(CommitStage::Assets));
 
-        let items = left_out.listed(prices, 2, &staged).unwrap();
-        assert_eq!(items.len(), crate::domain::MAX_DISCARDED_MEMORY_ITEMS);
-        assert_eq!(items[0].kind, Kind::PriceRead);
-        assert_eq!(items[1].kind, Kind::BotMemory);
-        assert_eq!(items[1].reason, None);
-        assert_eq!(items[30].title, "Left-out source 28");
-        assert_eq!(items[31].kind, Kind::Thesis);
-        assert!(items[2..].iter().all(|item| {
-            matches!(item.kind, Kind::Source | Kind::Thesis)
-                && item.reason == Some(MemorySaveSkipReason::Invalid)
-        }));
+        let temporary = tempfile::tempdir().unwrap();
+        let state = AppState::for_test(temporary.path().join("app"));
+        let owner = profile("owner", &temporary.path().join("workspace"), 1);
+        seed_profile(&state.store, &owner);
+        let ask = cards::prepare_ask(cards::AskInput {
+            question: "Which interval?".into(),
+            options: vec!["Day".into(), "Week".into()],
+            recommended: 0,
+        })
+        .unwrap();
+        let id = ask.id.clone();
+        cards::place(&state, &owner.id, vec![], Some(ask)).unwrap();
+        let before = home::ensure_home_thread(&state, &owner.id).unwrap();
+        let post_id = &before.messages.last().unwrap().id;
+        let answer = chat_message("reply", crate::domain::ChatRole::Assistant, "Updated.");
+        let reply = TerminalReply {
+            state: &state,
+            on_event: &ChatEventSink::new(|_| Ok(())),
+            run_id: "current-run",
+            loupist_id: &owner.id,
+            thread_id: &before.id,
+            message_id: &answer.id,
+            memory_revision: &None,
+            harness: &crate::agent_harness::snapshot("chat", &[], &[]).unwrap(),
+        };
+        cards::answer(&state, &owner.id, &id, 1).unwrap();
+        let patches = super::super::saves::published(&state, "");
+        checkpoint_answer(&reply, &answer, &[], None, None, None, &BTreeMap::new()).unwrap();
+        let after = home::ensure_home_thread(&state, &owner.id).unwrap();
+        assert_eq!(after.messages.len(), before.messages.len() + 1);
+        assert_eq!(after.messages.last().unwrap().id, answer.id);
+        assert_eq!(
+            after
+                .messages
+                .iter()
+                .find(|m| &m.id == post_id)
+                .unwrap()
+                .ask
+                .as_ref()
+                .unwrap()
+                .choice,
+            Some(1)
+        );
+        assert!(
+            patches.iter().any(|(_, event)| {
+                event.loupist_id == owner.id
+                    && event.thread_id == before.id
+                    && &event.message_id == post_id
+                    && event.pending.is_none()
+                    && event.message.as_ref().is_some_and(|m| {
+                        &m.id == post_id
+                            && m.ask
+                                .as_ref()
+                                .is_some_and(|a| a.id == id && a.choice == Some(1))
+                    })
+            }),
+            "the answered card needs a message-scoped event before the run checkpoints"
+        );
     }
 
     #[test]

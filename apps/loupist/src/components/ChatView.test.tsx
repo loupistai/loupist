@@ -14,7 +14,7 @@ import { renderWithOpen, destinations } from "../test/open";
 import { evidenceFixture } from "../test/evidenceFixtures";
 
 const actions = vi.hoisted(() => ({
-  submit: vi.fn(), steer: vi.fn(), commitSteers: vi.fn(), abort: vi.fn(), retryLast: vi.fn(),
+  submit: vi.fn(), steer: vi.fn(), abort: vi.fn(), retryLast: vi.fn(),
 }));
 
 vi.mock("../chat/useLoupistChat", () => ({
@@ -31,7 +31,7 @@ beforeEach(() => { actions.submit.mockReset(); });
 function viewProps(messages: ChatMessage[], extra: Partial<ComponentProps<typeof ChatView>> = {}): ComponentProps<typeof ChatView> {
   const thread: ChatThread = { id: "chat", loupist_id: "loupist-quality", title: "Research", updated_at: "2026-10-03T00:00:00Z", use_memory: false, update_memory: false, messages };
   return {
-    bridge: new MockLoupistBridge({ delay_ms: 0 }), chat: { id: thread.id } as Chat<LoupistUIMessage>, loupist: MOCK_LOUPISTS[0]!,
+    bridge: new MockLoupistBridge({ delay_ms: 0 }), chat: { id: thread.id, messages: [] } as unknown as Chat<LoupistUIMessage>, loupist: MOCK_LOUPISTS[0]!,
     threads: [thread], setThreads: vi.fn(), activeThreadId: thread.id, setActiveThreadId: vi.fn(),
     onCreateThread: vi.fn(), knowledgePins: [], onRemoveKnowledgePin: vi.fn(),
     modelCatalog: null, modelSelection: { model_profile_id: "", thinking_level: "off", run_options: {} },
@@ -68,6 +68,16 @@ describe("a learning request forwarded to Bot", () => {
     const session = { ...props.threads[0]!, messages: sources };
     const home = { ...props.threads[0]!, id: `home-${loupistId}`, home: true };
     const bridge = props.bridge as MockLoupistBridge;
+    const pending = new Set(posts.map(post => post.id));
+    for (const source of sources) {
+      for (const receipt of source.schedule_receipts ?? []) {
+        if ("question" in receipt) pending.add(receipt.task_id);
+      }
+    }
+    bridge.attentionItems = [...pending].map(id => ({
+      kind: "handoffQuestion", loupistId, loupistName: props.loupist.name, recordId: id,
+      chatId: home.id, messageId: id, title: question, atMs: Date.parse(at),
+    }));
     vi.spyOn(bridge, "assetsList").mockResolvedValue([
       { assetId: "asset-maersk", name: "Maersk", reference: null, followedAtMs: 0, createdAtMs: 0 },
     ]);
@@ -119,7 +129,7 @@ describe("a learning request forwarded to Bot", () => {
     const { source } = await fixture(request);
     const unrelated = { ...source, id: "ordinary-schedule", schedule_receipts: [{ task_id: "bot-handoff-schedule", title, question }] };
     show([], [source, unrelated], false);
-    const receipts = screen.getAllByText("봇에서 답변");
+    const receipts = await screen.findAllByText("봇에서 답변");
     expect(receipts).toHaveLength(2);
     expect(screen.getByText("학습 프로그램 요청")).toBeVisible();
     expect(screen.getByText(title)).toBeVisible();
@@ -426,7 +436,42 @@ describe("a research session Bot handed off", () => {
     expect(buttonInReply().getByRole("button", { name: "Revised title" })).toBeVisible();
     expect(buttonInReply().queryByText(/Researching it/)).toBeNull();
     view.rerender(show([]));
-    expect(buttonInReply().queryByRole("button", { name: "Revised title" })).toBeNull();
+    expect(buttonInReply().getByRole("button", { name: "Research session" })).toBeVisible();
+  });
+
+  it("shows distinct siblings in stored order before hydration and opens the chosen child", async () => {
+    const props = sessionProps("running", vi.fn());
+    const [bot, hydrated] = props.threads;
+    const reply: ChatMessage = {
+      id: "siblings", role: "assistant", content: "I opened both sessions.", created_at: result.created_at,
+      research_sessions: [
+        { chatId: hydrated!.id, handoffId: "first", title: "HBM" },
+        { chatId: "dram-sibling", handoffId: "second", title: "DRAM" },
+      ],
+    };
+    const home = { ...bot!, messages: [reply] };
+    const show = (sessions: ChatThread[]) => botView({ ...props, threads: [home, ...sessions] });
+    const view = renderWithOpen(show([]));
+    const inReply = () => within(screen.getByText(reply.content).closest("article")!);
+    const first = inReply().getByRole("button", { name: "HBM" });
+    const second = inReply().getByRole("button", { name: "DRAM" });
+    expect(first.compareDocumentPosition(second) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(view.open).not.toHaveBeenCalled();
+
+    const user = userEvent.setup();
+    await user.click(second);
+    view.rerender(show([
+      { ...hydrated!, id: "dram-sibling", title: "DRAM", loupist_id: "other-owner" },
+      { ...hydrated!, title: "HBM capacity", handoff_run: undefined,
+        research_handoff: { handoffId: "first", status: "created", createdAtMs: 1 } },
+    ]));
+    expect(inReply().getByRole("button", { name: "DRAM" })).toBe(second);
+    expect(inReply().getByRole("button", { name: "HBM capacity Waiting to start." })).toBe(first);
+    await user.click(first);
+    expect(destinations(view.open)).toEqual([
+      { kind: "chat", threadId: "dram-sibling" },
+      { kind: "chat", threadId: hydrated!.id },
+    ]);
   });
 
   it("joins the run while the session is shown and leaves it, still running, when Bot is shown again", async () => {
@@ -445,14 +490,17 @@ describe("a research session Bot handed off", () => {
 
   it("guides the run from the composer while joining, with no model chosen, and stops it by its id", async () => {
     const user = userEvent.setup();
-    actions.steer.mockResolvedValue({ id: "guide", text: "Focus on Samsung too.", createdAt: "2026-11-18T09:02:00Z" });
+    actions.steer.mockImplementation(async (prompt, clientId) => ({
+      message_id: "guide", prompt, created_at: "2026-11-18T09:02:00Z", mode: "steer",
+      steering: { clientId, runId: RUN, answerId: "result", answerByteOffset: 0, deliveryState: "delivered" },
+    }));
     const props = sessionProps("running", vi.fn(() => () => {}));
     const abort = vi.spyOn(props.bridge, "chatAbort").mockResolvedValue();
     render(<TooltipProvider><ChatView {...props} /></TooltipProvider>);
     await user.type(composer(), "Focus on Samsung too.");
-    await user.click(screen.getByRole("button", { name: "Steer" }));
-    await waitFor(() => expect(actions.steer).toHaveBeenCalledExactlyOnceWith("Focus on Samsung too."));
-    expect(actions.commitSteers).toHaveBeenCalledWith([{ id: "guide", text: "Focus on Samsung too.", createdAt: "2026-11-18T09:02:00Z" }]);
+    await user.click(screen.getByRole("button", { name: "Guide now" }));
+    await waitFor(() => expect(actions.steer).toHaveBeenCalledExactlyOnceWith("Focus on Samsung too.", expect.any(String), RUN));
+    await waitFor(() => expect(document.querySelector('[data-steer-state="delivered"]')).toHaveTextContent("Focus on Samsung too."));
     expect(actions.submit).not.toHaveBeenCalled();
     await waitFor(() => expect(composer()).toHaveValue(""));
     await user.click(screen.getByRole("button", { name: "Stop response" }));
@@ -552,6 +600,7 @@ it("keeps finished answers readable during a run and disables editing", async ()
   await user.click(earlier.getByTestId("number-chip"));
   expect(await screen.findByRole("dialog")).toHaveTextContent("Annual filing");
   await user.keyboard("{Escape}");
+  await user.click(earlier.getByRole("button", { name: "Memory · 1 learned" }));
   await user.click(earlier.getByRole("button", { name: "Saved 1 source" }));
   expect(earlier.getByRole("list", { name: "Saved in this answer" })).toHaveTextContent("Saved filing");
   await user.click(earlier.getByRole("button", { name: "1 source" }));
@@ -591,7 +640,7 @@ describe("a request another surface sends to Bot (plan 4.4)", () => {
     expect(actions.submit).not.toHaveBeenCalled();
   });
 
-  it("queues a pending Bot request into ChatPendingQueue when Bot is already streaming", async () => {
+  it("queues a pending Bot request when Bot is already streaming", async () => {
     const done = vi.fn();
     const pendingSend = { id: 9, threadId: "chat", text: "Keep my NVIDIA page current." };
     const props = await botProps({ pendingSend, onPendingSendDone: done });

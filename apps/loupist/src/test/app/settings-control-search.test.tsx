@@ -24,6 +24,9 @@ it("finds Appearance controls from another section by either language and focuse
   fireEvent.change(search, { target: { value: "Maximum retries" } });
   await user.click(await within(nav).findByRole("button", { name: "Maximum retries" }));
   await waitFor(() => expect(screen.getByRole("spinbutton", { name: "Maximum retries" })).toHaveFocus());
+  fireEvent.change(search, { target: { value: "Background work daily limit" } });
+  await user.click(await within(nav).findByRole("button", { name: "Background work daily limit" }));
+  await waitFor(() => expect(screen.getByRole("spinbutton", { name: "Background work daily limit" })).toHaveFocus());
 });
 
 it.each(settingsSections(true).map(item => item.id))("finds the labels displayed on the %s Settings page", async section => {

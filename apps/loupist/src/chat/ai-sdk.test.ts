@@ -98,6 +98,18 @@ describe("Loupist chat UI message conversion", () => {
     }
   });
 
+  it("keeps the newer canonical Memory receipt when an older transcript read finishes last", () => {
+    const message: ChatMessage = {
+      id: "reply", role: "assistant", created_at: "", content: "Answer.", pendingSave: "pending", saveGeneration: 1,
+    };
+    const applied: ChatMessage = { ...message, pendingSave: undefined, saveGeneration: 3,
+      memory_update: { status: "applied", commitId: "commit", changes: [] },
+      itemOutcomes: [{ itemRef: "ref", ordinal: 0, kind: "source", title: "Report", outcome: "applied" }],
+    };
+    const [result] = fromStoreKeepingAnswers([toLoupistUIMessage(applied)], [message]);
+    expect(fromLoupistUIMessage(result)).toMatchObject(applied);
+  });
+
   it("keeps live commentary and provider reasoning out of the answer", () => {
     const projected = fromLoupistUIMessage({
       id: "assistant-live", role: "assistant", metadata: { status: "streaming" },
@@ -426,6 +438,23 @@ describe("native stream transport", () => {
     expect(fromLoupistUIMessage(toLoupistUIMessage(live)).research_session_id).toBe("session-2");
   });
 
+  it("preserves every research reference in stream and stored message order", async () => {
+    const research_sessions = [
+      { handoffId: "hbm-handoff", chatId: "hbm-chat", title: "HBM supply" },
+      { handoffId: "dram-handoff", chatId: "dram-chat", title: "DRAM pricing" },
+    ];
+    const stream = await transport(async ({ run_id }, onEvent) => {
+      onEvent({ type: "started", run_id });
+      onEvent({ type: "completed", ...completedRun, run_id, message_id: "siblings", final_text: "Opened both.", research_sessions,
+        created_at: "2026-10-28T00:00:00Z", execution_model: { profile_id: "test", name: "Test", provider: "test", model: "test", thinking_level: "medium", run_options: {} },
+        agent_harness: { schema: "test", mode: "chat", skill_ids: [], capability_ids: [], digest: "test" } });
+      return { run_id };
+    }).sendMessages({ ...request, body });
+    const live = (await project(stream as ReadableStream<never>)).at(-1)!;
+    expect(live.research_sessions).toEqual(research_sessions);
+    expect(fromLoupistUIMessage(toLoupistUIMessage(live)).research_sessions).toEqual(research_sessions);
+  });
+
   it("carries custom tool refusals from stream completion into the answer", async () => {
     const tool_refusals = [{ connection_id: "custom-one", connection_name: "Company research", tool_name: "read_filings", reason: "needs_approval" as const }];
     const stream = await transport(async (sent, onEvent) => {
@@ -470,6 +499,10 @@ describe("reconciling with the saved Chat", () => {
     const next = fromStoreKeepingAnswers([earlier, asked, answering], stored);
     expect(next.map((message) => message.id)).toEqual(["msg-0", "client-user-1", "client-assistant-1"]);
     expect(next.map((message) => fromLoupistUIMessage(message).id)).toEqual(["msg-0", "msg-1", "msg-2"]);
+    // Subsequent store refreshes keep the same client turn key on the user message so earlier turns never remount.
+    const nextAgain = fromStoreKeepingAnswers(next, stored);
+    expect(nextAgain.map((message) => message.id)).toEqual(["msg-0", "client-user-1", "msg-2"]);
+    expect(nextAgain[2]?.metadata?.answer_key).toBe("answer-1");
     expect(next[2]?.metadata?.answer_key).toBe("answer-1");
     expect(fromLoupistUIMessage(next[2]!).status).toBe("aborted");
     // A different question in that place is a different message.

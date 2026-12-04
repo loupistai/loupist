@@ -97,3 +97,30 @@ latest failed entry. The existing settings scope selects a Loupist's logs; Globa
 defaults selects app sign-in logs. Empty logs and clipboard failures are reported
 in the control. App-data locations are owned by the
 [native tooling guide](../../apps/loupist/e2e/README.md#which-tool).
+
+## World storage diagnostics
+
+**Loupist settings → Learning → World storage** shows the selected Loupist's
+storage status and any failed writes or checks. **Check now** asks Rust to run
+the checks for that Loupist. The host also runs them when it first binds a folder
+in a process, at most once per local day per World at bind time. After a
+publication that rebuilt the projection or every sixteenth applied delta, the
+host runs the rebuild comparison against the committed head.
+
+| Check | Comparison |
+| --- | --- |
+| Rebuild | Stored projection against a fresh projection of the head snapshot |
+| Round trip | Canonical snapshot assembled from rows against the sealed snapshot bytes |
+| Replay | Oldest retained checkpoint plus row-log changes against the current projection |
+
+A mismatch is recorded before repair. For a readable snapshot, a successful
+repair rebuilds the projection and can establish a new history baseline when
+the old chain is missing or damaged. The host checks the result again and keeps
+the earlier mismatch in the evidence. [World revisions and checkpoints](../knowledge/worlds.md#retained-world-revisions-and-checkpoints)
+
+Evidence is local in the folder database's `app_settings` under
+`world_storage_evidence:<world_record_id>`. **Copy storage report** puts JSON
+with app and schema versions and per-World evidence on the clipboard. The
+evidence contains diagnostic metadata such as counts, dates, revision IDs and
+failure tags. World names, claim text and Source content are excluded. Sharing
+the report is a separate user action. [Release soak](../runtime/storage-authority.md#world-storage-release-gate)

@@ -29,17 +29,71 @@ const stream = <T, E>(command: string, args: Record<string, unknown>, observer: 
 /**
  * `listen()` attaches the handler only when its promise resolves, and events
  * before that are not replayed. `ready`, when given, runs once the handler is
- * attached or attaching failed, so a status read after it cannot miss a change.
+ * attached (or attaching failed when `retryOnFailure` is not set). Durable
+ * streams pass `{ retryOnFailure: true }` so failed attachments retry with
+ * bounded backoff and never fire `ready` until confirmed attached.
  */
-const subscribe = <T>(event: BridgeEventName, handler: (payload: T) => void, ready?: () => void) => {
+const subscribe = <T>(
+  event: BridgeEventName,
+  handler: (payload: T) => void,
+  ready?: () => void,
+  options?: { retryOnFailure?: boolean; baseRetryMs?: number },
+) => {
   let disposed = false;
   let stop: (() => void) | undefined;
-  const attached = listen<T>(event, (message) => { if (!disposed) handler(message.payload); }).then((unlisten) => {
-    if (disposed) unlisten(); else stop = unlisten;
-  });
-  if (ready) attached.then(ready, ready);
-  return () => { disposed = true; stop?.(); };
+  let retryTimer: ReturnType<typeof setTimeout> | undefined;
+  let attempt = 0;
+  const retryOnFailure = Boolean(options?.retryOnFailure);
+  const baseRetryMs = options?.baseRetryMs ?? 50;
+
+  const attach = () => {
+    if (disposed) return;
+    void listen<T>(event, (message) => {
+      if (!disposed) handler(message.payload);
+    }).then(
+      (unlisten) => {
+        if (disposed) {
+          unlisten();
+          return;
+        }
+        stop = unlisten;
+        ready?.();
+      },
+      () => {
+        if (disposed) return;
+        if (!retryOnFailure) {
+          ready?.();
+          return;
+        }
+        const delay = Math.min(baseRetryMs * (2 ** attempt), 1000);
+        attempt += 1;
+        retryTimer = setTimeout(attach, delay);
+      },
+    );
+  };
+
+  attach();
+  return () => {
+    disposed = true;
+    if (retryTimer !== undefined) clearTimeout(retryTimer);
+    stop?.();
+  };
 };
+
+const updateBotConnectivity = request<void>("bot_inbox_connectivity");
+let tracksBotConnectivity = false;
+
+function trackBotConnectivity() {
+  if (tracksBotConnectivity) return;
+  tracksBotConnectivity = true;
+  const report = () => {
+    void Promise.resolve(updateBotConnectivity({ online: navigator.onLine })).catch(() => {});
+  };
+  // The renderer can leave Home while its accepted submissions are waiting.
+  window.addEventListener("online", report);
+  window.addEventListener("offline", report);
+  report();
+}
 
 /**
  * Native bridge. Each method names the registered Rust command
@@ -93,10 +147,7 @@ const bridge = (): StrictBridge => ({
   runLogsReveal: request("run_logs_reveal"),
   runLogsLastError: request("run_logs_last_error"),
 
-  briefingSettingsGet: request("briefing_settings_get"),
-  briefingSettingsSet: request("briefing_settings_set"),
   botOfferAccept: request("bot_offer_accept"),
-  botOfferDismiss: request("bot_offer_dismiss"),
   botAskAnswer: request("bot_ask_answer"),
   loginItemSet: request("login_item_set"),
   loginItemHintDismiss: () => call("login_item_hint_dismiss"),
@@ -110,6 +161,8 @@ const bridge = (): StrictBridge => ({
   onInboxChanged: (handler) => subscribe(BRIDGE_EVENTS.inboxChanged, handler),
   onInboxOpen: (handler) => subscribe(BRIDGE_EVENTS.inboxOpen, handler),
   attentionList: () => call("attention_list"),
+  onAttentionChanged: (handler, ready) => subscribe(BRIDGE_EVENTS.attentionChanged, handler, ready, { retryOnFailure: true }),
+  attentionItemDismiss: request("attention_item_dismiss"),
   attentionNotify: request("attention_notify"),
   scheduledTaskFromPreset: request("scheduled_task_from_preset"),
   scheduledTriggerGet: request("scheduled_trigger_get"),
@@ -131,8 +184,8 @@ const bridge = (): StrictBridge => ({
   scheduledTaskGet: request("scheduled_task_get"),
   scheduledTaskConfirm: request("scheduled_task_confirm"),
   scheduledProposalSetDeclined: request("scheduled_proposal_set_declined"),
+  scheduledProposalVisitStart: request("scheduled_proposal_visit_start"),
   scheduledProposalVisitEnd: request("scheduled_proposal_visit_end"),
-  scheduledHandoffResolutions: request("scheduled_handoff_resolutions"),
   scheduledTaskDiscard: request("scheduled_task_discard"),
   scheduledTasksActivity: request("scheduled_tasks_activity"),
   scheduledTaskWatch: (body, observer) => stream("scheduled_task_watch", { request: body }, observer),
@@ -160,7 +213,7 @@ const bridge = (): StrictBridge => ({
   providerCustomSave: request("provider_custom_save"),
   providerCustomRemove: (provider) => call("provider_custom_remove", { request: { provider } }),
   modelNoticeAck: request("model_notice_ack"),
-  onProviderStatus: (handler) => subscribe(BRIDGE_EVENTS.providerStatus, handler),
+  onProviderStatus: (handler, ready) => subscribe(BRIDGE_EVENTS.providerStatus, handler, ready, { retryOnFailure: true }),
 
   marketplaceSnapshot: () => call("marketplace_snapshot"),
   loupistCapabilityList: (loupist_id) => call("loupist_capability_list", { loupist_id }),
@@ -239,6 +292,20 @@ const bridge = (): StrictBridge => ({
   chatArtifactVersions: (loupist_id, thread_id, artifact_id) =>
     call("artifact_versions", { request: { loupist_id, thread_id, artifact_id } }),
   chatArtifactRestore: (request) => call("artifact_restore", { request }),
+  botSubmit: async (body) => {
+    trackBotConnectivity();
+    if (navigator.onLine === false) await updateBotConnectivity({ online: false });
+    return request<Awaited<ReturnType<LoupistBridge["botSubmit"]>>>("bot_submit")(body);
+  },
+  botInboxSnapshot: request("bot_inbox_snapshot"),
+  botInboxEdit: request("bot_inbox_edit"),
+  botInboxWithdraw: request("bot_inbox_withdraw"),
+  botInboxResume: request("bot_inbox_resume"),
+  botInboxConnectivity: updateBotConnectivity,
+  onBotInboxChanged: (handler, onListening) => {
+    trackBotConnectivity();
+    return subscribe(BRIDGE_EVENTS.botInboxChanged, handler, onListening, { retryOnFailure: true });
+  },
   chatSend: (body, observer) => stream("chat_send", { request: body }, observer),
   chatDeepResearchContinue: (body, observer) => stream("chat_deep_research_continue", { request: body }, observer),
   chatWatch: (body, observer) => stream("chat_watch", { request: body }, observer),
@@ -249,10 +316,14 @@ const bridge = (): StrictBridge => ({
   knowledgeConnectionDismiss: request("knowledge_connection_dismiss"),
   chatAbort: (run_id) => call("chat_abort", { run_id }),
   chatSaves: request("chat_saves"),
-  onChatSaveChanged: (handler) => subscribe(BRIDGE_EVENTS.chatSaveChanged, handler),
+  chatSaveRetry: request("chat_save_retry"),
+  chatSaveDiscard: request("chat_save_discard"),
+  onChatSaveChanged: (handler, ready) => subscribe(BRIDGE_EVENTS.chatSaveChanged, handler, ready, { retryOnFailure: true }),
   runActivityList: () => call("run_activity_list"),
 
   knowledgeCatalog: request("knowledge_catalog"),
+  knowledgeWorldClaimCorrect: request("knowledge_world_claim_correct"),
+  knowledgeWorldEntityCorrect: request("knowledge_world_entity_correct"),
   knowledgeWorldQuery: request("knowledge_world_query"),
   knowledgeWorldChanges: request("knowledge_world_changes"),
   knowledgeWorldClaimHistory: request("knowledge_world_claim_history"),
@@ -359,4 +430,9 @@ const bridge = (): StrictBridge => ({
   onFxChanged: (handler, onListening) => subscribe(BRIDGE_EVENTS.fxChanged, handler, onListening),
   lensSectionEdit: request("lens_section_edit"),
   knowledgeEntityFigures: request("knowledge_entity_figures"),
+  knowledgeWorldStorageHealth: request("knowledge_world_storage_health"),
+  knowledgeWorldCheckpoints: request("knowledge_world_checkpoints"),
+  knowledgeWorldRestore: request("knowledge_world_restore"),
+  knowledgeWorldRereadSources: request("knowledge_world_reread_sources"),
+  knowledgeWorldExport: request("knowledge_world_export"),
 });

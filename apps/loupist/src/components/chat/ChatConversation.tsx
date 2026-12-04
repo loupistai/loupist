@@ -13,6 +13,7 @@ import type { ChatArtifactRef, ChatMessage, ChatThread, GraphJobView } from "../
 import type { HomeHandoff, LoupistBridge, LoupistTemplateId, ResearchHandoffChoices } from "../../types";
 import { revealFocused } from "../../lib/revealFocused";
 import { ChatMessageCard } from "./ChatMessageCard";
+import { TurnRevealProvider } from "./TurnProvider";
 import type { ProviderErrorAction } from "./ChatErrorState";
 import { QuoteAsk } from "./QuoteAsk";
 import { useSelectedCitations } from "./useSelectedCitations";
@@ -24,19 +25,37 @@ import { ThreadDelivery } from "./ThreadDelivery";
 import { BotScheduleTasks, useBotScheduleTasks } from "./BotScheduleTasks";
 import { ThreadHandoff } from "./ThreadHandoff";
 import { ThreadAlert } from "./ThreadAlert";
-import { ThreadLink } from "./ThreadLink";
+import { ThreadLink, type ResearchSessionLinkProps } from "./ThreadLink";
 import { ThreadVocabulary } from "./ThreadVocabulary";
 import { ThreadCards } from "./ThreadCards";
 import { ChatDivider } from "./ChatDivider";
 import { chatSeenAt, dividersBefore, firstNewSince, markChatSeen } from "../../chat/dividers";
 import { lastTurnMessageIndex } from "../../chat/turnMessages";
 import { scheduledDeliveryFailures } from "../../chat/scheduledDeliveryFailures";
+import { projectTurnRequests } from "./attentionRecord";
+import { useAttentionState } from "../../app/useAttention";
 import { isLearningHandoffQuestion, learningHandoffPrompt, learningHandoffSubjectStart } from "../../chat/learningHandoff";
-import type { HandoffResolution } from "../../contracts/generated";
+import { dedupeConversationScheduleReceipts } from "../../chat/scheduleReceipts";
 import { Button } from "../ui/button";
 import { useLearnRequests } from "../briefings/LearnRequest";
 import { deepResearchQuestion, keepLearningRequest } from "./deepResearch";
 import { isRunningPhase, isSavingPhase, replyPhaseOf } from "../../chat/replyPhase";
+import { botQueuedTurnKey } from "../../chat/submission";
+import { buildDisplayTimeline, type DisplayEntry, type PendingSteer } from "../../chat/visibleSteers";
+import { BotQueuedTurn, type BotQueueControls } from "./BotQueuedTurn";
+
+function researchLinks(message: ChatMessage, threads: ReadonlyMap<string, ChatThread>): ResearchSessionLinkProps[] | undefined {
+  const links = message.research_sessions?.length ? message.research_sessions
+    : message.research_session_id ? [{ chatId: message.research_session_id }] : undefined;
+  return links?.map(link => {
+    const thread = threads.get(link.chatId);
+    return {
+      chatId: link.chatId,
+      title: thread?.title || ("title" in link ? link.title : undefined),
+      status: thread?.research_handoff?.status ?? (thread?.handoff_run ? "running" : undefined),
+    };
+  });
+}
 
 const t = i18n.getFixedT(null, "chat");
 
@@ -68,8 +87,8 @@ type Props = {
   onSkipSave?: (runId: string) => void;
   /** Saves whose skip was asked for and has not resolved yet. */
   skippingSaves?: ReadonlySet<string>;
-  /** Guidance sent while the latest reply runs; shown in its timeline. */
-  guiding?: readonly string[];
+  timeline?: ChatThread["timeline"];
+  pendingSteers?: readonly PendingSteer[];
   onReadWorldJob?: (jobId: string) => Promise<GraphJobView>;
   onWorldChanged?: () => void;
   onSuggestion: (suggestion: string) => void;
@@ -110,13 +129,15 @@ type Props = {
   loupistTemplate?: LoupistTemplateId;
   /** The composer's run choices, read when a link's "Look into it" starts research. */
   composerChoices?: () => ResearchHandoffChoices;
-  researchSessions?: readonly ChatThread[];
-  /** Look into it sessions at work, by link: Bot posts nothing for them until they end. */
-  runningLinks?: ReadonlyMap<string, HomeHandoff>;
+  onResearchStarted?: (chatId: string) => Promise<boolean>;
   /** Continue the session's last deep research reply; absent where the session cannot. */
   onDeepContinue?: () => void;
   /** Why Continue cannot go (no AI account); it stays visible, disabled, with this under it. */
   deepContinueBlocked?: string;
+  /** Bot's queued follow-ups, rendered as trailing timeline turns rather than a composer drawer. */
+  botQueue?: BotQueueControls;
+  /** Explicit monotonic counter incremented only on local user sends/follow-ups (never on queue hydration or removal). */
+  sendScrollToken?: number;
 };
 
 export function ChatConversation({
@@ -133,7 +154,8 @@ export function ChatConversation({
   threads,
   onSkipSave,
   skippingSaves,
-  guiding,
+  timeline,
+  pendingSteers,
   onReadWorldJob,
   onWorldChanged,
   onSuggestion,
@@ -158,10 +180,11 @@ export function ChatConversation({
   offerQuestions = true,
   loupistTemplate,
   composerChoices,
-  researchSessions,
-  runningLinks,
+  onResearchStarted,
   onDeepContinue,
   deepContinueBlocked,
+  botQueue,
+  sendScrollToken,
 }: Props) {
   useTranslation("chat");
   useSelectedCitations(active);
@@ -212,7 +235,7 @@ export function ChatConversation({
     };
   }, [active, chatId]);
   // Sending a message answers what was new.
-  const lastUserIndex = messages.reduce((last, message, index) => message.role === "user" ? index : last, -1);
+  const lastUserIndex = messages.reduce((last, message, index) => message.role === "user" && !message.steer ? index : last, -1);
   const newSinceIndex = newSinceId ? messages.findIndex((message) => message.id === newSinceId) : -1;
   useEffect(() => {
     if (newSinceId && lastUserIndex > newSinceIndex) clearNewSince();
@@ -223,46 +246,6 @@ export function ChatConversation({
   const repliedThisVisit = messages.some((message) => message.role === "user" && Date.parse(message.created_at) > visitStartMs);
   const contentRef = useRef<HTMLDivElement>(null);
   const deliveredRunIds = useMemo(() => messages.flatMap(message => message.delivery ? [message.delivery.run_id] : []), [messages]);
-  const deliveryKey = JSON.stringify(deliveredRunIds);
-  useEffect(() => {
-    if (!home || !active || !bridge || !contentRef.current) return;
-    const cards = [...contentRef.current.querySelectorAll<HTMLElement>("[data-delivery-run]")];
-    if (!cards.length) return;
-    const markRead = (ids: string[]) => bridge.inboxMarkRead({ loupistId, runIds: ids }).catch(() => {});
-    // Older webviews cannot report visibility. Keep their existing batch behaviour.
-    if (typeof IntersectionObserver === "undefined") {
-      const timer = window.setTimeout(() => void markRead(cards.slice(-20).map(card => card.dataset.deliveryRun!)), 1000);
-      return () => window.clearTimeout(timer);
-    }
-    const timers = new Map<Element, number>();
-    const observer = new IntersectionObserver(entries => {
-      for (const entry of entries) {
-        window.clearTimeout(timers.get(entry.target));
-        timers.delete(entry.target);
-        if (!entry.isIntersecting || document.hidden) continue;
-        timers.set(entry.target, window.setTimeout(() => {
-          if (!document.hidden) {
-            void markRead([(entry.target as HTMLElement).dataset.deliveryRun!]);
-            observer.unobserve(entry.target);
-          }
-          timers.delete(entry.target);
-        }, 1000));
-      }
-    });
-    const observeVisible = () => {
-      observer.disconnect();
-      timers.forEach(timer => window.clearTimeout(timer));
-      timers.clear();
-      if (!document.hidden) cards.forEach(card => observer.observe(card));
-    };
-    observeVisible();
-    document.addEventListener("visibilitychange", observeVisible);
-    return () => {
-      observer.disconnect();
-      timers.forEach(timer => window.clearTimeout(timer));
-      document.removeEventListener("visibilitychange", observeVisible);
-    };
-  }, [home, active, bridge, loupistId, deliveryKey]);
   // Home shown again (back from Following, Settings…): the checklist reads its steps again.
   const [wasActive, setWasActive] = useState(active);
   const [homeRevision, setHomeRevision] = useState(0);
@@ -280,7 +263,6 @@ export function ChatConversation({
     onAsk={onSuggestion}
     lastWroteAtMs={Number.isFinite(lastWrote) ? lastWrote : undefined}
     refreshRevision={homeRevision}
-    deliveredRunIds={home ? deliveredRunIds.slice(-20) : undefined}
     template={loupistTemplate}
   /> : null;
   // Bot is a conversation with the Loupist: its face, bubbles and the greeting. A research session stays a document.
@@ -288,19 +270,148 @@ export function ChatConversation({
     [home, loupistId, loupistName, loupistAvatar]);
   const greeting = bridge ? <BotGreeting key={loupistId} bridge={bridge} loupistId={loupistId} loupist={{ id: loupistId, name: loupistName, avatar: loupistAvatar }}
     onAsk={onSuggestion} accountConnected={accountConnected} onConnectAccount={onConnectAccount} onOpenFollowing={onOpenFollowing} refreshRevision={homeRevision} /> : null;
-  const latestPromptKey = messageKeys[lastUserIndex] ?? messages[lastUserIndex]?.id ?? "";
+  // Lock each rendered message id to its first assigned React key for this visit so
+  // delayed bot_inbox hydration never changes a saved message's key and never remounts
+  // an existing user bubble with `data-entering`. Queued items settling into messages
+  // still inherit `botQueuedTurnKey(clientUuid)` when their message id first arrives.
+  const [lockedMessageKeys, setLockedMessageKeys] = useState<ReadonlyMap<string, string>>(() => {
+    const initial = new Map<string, string>();
+    messages.forEach((message, index) => {
+      const mappedUuid = home ? botQueue?.userMessageToClientUuid?.get(message.id) : undefined;
+      initial.set(message.id, mappedUuid ? botQueuedTurnKey(mappedUuid) : (messageKeys[index] ?? message.id));
+    });
+    return initial;
+  });
+  const effectiveMessageKeys = useMemo(() => messages.map((message, index) => {
+    const locked = lockedMessageKeys.get(message.id) ?? lockedMessageKeys.get(`pending-sdk:${messageKeys[index]}`);
+    if (locked !== undefined) return locked;
+    // The SDK keeps its key when the host replaces the provisional message id at settlement.
+    const prompt = messages[index - 1];
+    if (message.status === "streaming" && message.role === "assistant" && run?.running
+        && prompt?.role === "user" && !prompt.steer) {
+      return `pending-reply:${lockedMessageKeys.get(prompt.id) ?? messageKeys[index - 1] ?? prompt.id}`;
+    }
+    const mappedUuid = home ? botQueue?.userMessageToClientUuid?.get(message.id) : undefined;
+    return mappedUuid ? botQueuedTurnKey(mappedUuid) : (messageKeys[index] ?? message.id);
+  }), [botQueue?.userMessageToClientUuid, home, lockedMessageKeys, messageKeys, messages, run?.running]);
+  const unlockedEntries = messages
+    .map((message, index) => [message.id, effectiveMessageKeys[index]!, messageKeys[index]] as const)
+    .filter(([id]) => !lockedMessageKeys.has(id));
+  if (unlockedEntries.length > 0) {
+    const next = new Map(lockedMessageKeys);
+    for (const [id, key, sdkKey] of unlockedEntries) {
+      next.set(id, key);
+      if (sdkKey && key.startsWith("pending-reply:")) next.set(`pending-sdk:${sdkKey}`, key);
+    }
+    setLockedMessageKeys(next);
+  }
+  const latestPromptKey = effectiveMessageKeys[lastUserIndex] ?? messages[lastUserIndex]?.id ?? "";
   // Messages already here when the thread opened are drawn settled; a question sent now rises in.
-  const [openedWith] = useState(() => new Set(messageKeys));
+  const [openedMessageIds] = useState(() => new Set(messages.map((message) => message.id)));
+  const [openedWith] = useState(() => new Set(effectiveMessageKeys));
   const last = messages.at(-1);
+  const admittedKeySet = useMemo(() => new Set(effectiveMessageKeys), [effectiveMessageKeys]);
+  const admittedMessageIds = useMemo(() => new Set(messages.map((message) => message.id)), [messages]);
+  const visibleBotQueued = useMemo(() => {
+    if (!home || !botQueue) return [];
+    return botQueue.items.filter((item) => {
+      if (admittedKeySet.has(botQueuedTurnKey(item.id))) return false;
+      if (item.userMessageId && admittedMessageIds.has(item.userMessageId)) return false;
+      if (
+        (item.inboxState === "admitted"
+          || item.inboxState === "completed"
+          || item.inboxState === "stopped"
+          || item.inboxState === "failed")
+        && !item.text
+        && !(item.attachmentCount && item.attachmentCount > 0)
+        && item.files.length === 0
+      ) {
+        return false;
+      }
+      return true;
+    });
+  }, [admittedKeySet, admittedMessageIds, botQueue, home]);
+  const interruptedUserMessageIds = useMemo(() => {
+    const ids = new Set<string>();
+    if (!home || !botQueue) return ids;
+    for (const item of botQueue.items) {
+      if (item.inboxState === "interrupted" && item.userMessageId && admittedMessageIds.has(item.userMessageId)) {
+        ids.add(item.userMessageId);
+      }
+    }
+    return ids;
+  }, [admittedMessageIds, botQueue, home]);
+  const firstHeldId = useMemo(() => {
+    const explicitHeld = visibleBotQueued.find((item) => item.inboxState === "held");
+    if (explicitHeld) return explicitHeld.id;
+    return botQueue?.holdReason ? visibleBotQueued[0]?.id : undefined;
+  }, [botQueue?.holdReason, visibleBotQueued]);
+  // Queued Bot bubbles already sat in this turn slot before admission; suppress `data-entering` on settlement
+  // so the admitted user article never replays its rise-in animation.
+  const [seenQueuedKeys, setSeenQueuedKeys] = useState<ReadonlySet<string>>(
+    () => new Set(visibleBotQueued.map((item) => botQueuedTurnKey(item.id))),
+  );
+  const unseenQueuedKeys = visibleBotQueued
+    .map((item) => botQueuedTurnKey(item.id))
+    .filter((key) => !seenQueuedKeys.has(key));
+  if (unseenQueuedKeys.length > 0) {
+    setSeenQueuedKeys(new Set([...seenQueuedKeys, ...unseenQueuedKeys]));
+  }
+  const { snapshot, items: attention } = useAttentionState(bridge);
+  const inThread = attention.filter(item => item.loupistId === loupistId && item.chatId === chatId);
+  const waitingQuestion = inThread.some(item => item.kind === "question");
+  const waitingApproval = inThread.some(item => item.kind === "interactiveApproval");
+  const scrollPromptKey = home && sendScrollToken !== undefined
+    ? `bot-send:${sendScrollToken}`
+    : latestPromptKey;
   // The reply's shell appears as soon as the question is sent, before the host starts (DIRECTION 5.1).
   const shellAt = run?.running && last?.role === "user" && !last.steer ? latestPromptKey : "";
   const shell = useMemo<ChatMessage | null>(() => shellAt
     ? { id: `pending-reply:${shellAt}`, role: "assistant", status: "streaming", content: "", created_at: new Date().toISOString() }
     : null, [shellAt]);
-  const turns = useMemo(() => turnGroups(messages), [messages]);
+  const latestReply = last?.role === "assistant" ? last : shell ?? undefined;
+  const statusMessage = useMemo(() => latestReply && bridge ? projectTurnRequests(latestReply, chatId, loupistId, snapshot, messages[lastUserIndex]?.id) : latestReply,
+    [bridge, chatId, lastUserIndex, latestReply, loupistId, messages, snapshot]);
+  const turns = useMemo(() => turnGroups(buildDisplayTimeline(
+    shell ? [...messages, shell] : messages,
+    shell ? [...effectiveMessageKeys, shell.id] : effectiveMessageKeys,
+    timeline,
+    pendingSteers,
+  )), [effectiveMessageKeys, messages, pendingSteers, shell, timeline]);
+  const dedupedScheduleReceipts = useMemo(() => dedupeConversationScheduleReceipts(messages), [messages]);
   // A link's latest research: a session still at work, else the last one Bot posted.
-  const linkResearch = useMemo(() => new Map([...messages.flatMap(({ handoff }) =>
-    handoff?.connectionId ? [[handoff.connectionId, handoff] as const] : []), ...(runningLinks ?? [])]), [messages, runningLinks]);
+  const researchThreads = useMemo(() => new Map((threads ?? [])
+    .filter(thread => home && thread.loupist_id === loupistId && !thread.home)
+    .map(thread => [thread.id, thread])), [home, loupistId, threads]);
+  const linkResearch = useMemo(() => {
+    const research = new Map<string, HomeHandoff>();
+    const current = new Map<string, number>();
+    const posted = new Set<string>();
+    for (const { handoff, created_at } of messages) {
+      if (!handoff?.connectionId) continue;
+      posted.add(handoff.handoffId);
+      const finishedAt = Date.parse(created_at);
+      if ((current.get(handoff.connectionId) ?? -Infinity) > finishedAt) continue;
+      current.set(handoff.connectionId, finishedAt);
+      research.set(handoff.connectionId, handoff);
+    }
+    for (const thread of researchThreads.values()) {
+      const state = thread.research_handoff;
+      const connectionId = state?.connectionId ?? thread.handoff_run?.connection_id;
+      const handoffId = state?.handoffId ?? thread.handoff_run?.handoff_id;
+      if (!connectionId || !handoffId || posted.has(handoffId)) continue;
+      const createdAt = state?.createdAtMs ?? Date.parse(thread.updated_at);
+      // A different occurrence can start in the millisecond the previous one finished.
+      // Its own result, when present, already took precedence via the posted handoff ID.
+      if ((current.get(connectionId) ?? -1) > createdAt) continue;
+      current.set(connectionId, createdAt);
+      research.set(connectionId, {
+        handoffId, chatId: thread.id, title: thread.title, connectionId,
+        status: state?.status ?? "running",
+      });
+    }
+    return research;
+  }, [messages, researchThreads]);
   // The latest turn keeps a viewport of room below its question while it is the one being read.
   const reserve = Boolean(shell) || replyRuns(last) || (lastUserIndex >= 0 && !openedWith.has(latestPromptKey));
   const lastAssistantIndex = messages.reduce((last, message, index) => (message.role === "assistant" ? index : last), -1);
@@ -325,88 +436,8 @@ export function ChatConversation({
   const lastTurnIndex = lastTurnMessageIndex(messages);
   const lastRequest = messages[lastTurnMessageIndex(messages, lastTurnIndex)];
   const lastRequestScheduled = lastRequest?.role === "user" ? lastRequest.scheduled : undefined;
-  // Subscribe to owner-scoped HandoffResolution updates strictly for learning handoff receipts,
-  // chunked to the host maximum (100 IDs per request) so mixed/long histories never fail the batch.
-  const handoffIdsKey = useMemo(() => {
-    const ids = [...new Set(messages.flatMap((message) => (message.schedule_receipts ?? []).flatMap((receipt) =>
-      isLearningHandoffQuestion(receipt) ? [receipt.task_id] : [],
-    )))].sort();
-    return ids.join("\0");
-  }, [messages]);
-  const [handoffResolutions, setHandoffResolutions] = useState<{ owner: string; map: ReadonlyMap<string, HandoffResolution> }>();
-  useEffect(() => {
-    if (!active || !bridge?.scheduledHandoffResolutions || !handoffIdsKey) {
-      setHandoffResolutions(undefined);
-      return;
-    }
-    const ids = handoffIdsKey.split("\0");
-    const MAX_BATCH = 100;
-    let generation = 0;
-    let expiryTimer: ReturnType<typeof setTimeout> | undefined;
-    const load = async () => {
-      const ticket = ++generation;
-      if (expiryTimer !== undefined) { clearTimeout(expiryTimer); expiryTimer = undefined; }
-      const merged = new Map<string, HandoffResolution>();
-      let anySucceeded = false;
-      for (let offset = 0; offset < ids.length; offset += MAX_BATCH) {
-        const chunk = ids.slice(offset, offset + MAX_BATCH);
-        try {
-          const list = await bridge.scheduledHandoffResolutions!({ loupist_id: loupistId, handoff_ids: chunk });
-          if (ticket !== generation) return;
-          anySucceeded = true;
-          for (const item of list) merged.set(item.handoff_id, item);
-        } catch {
-          // Retain already-resolved chunks and previous resolutions for any transient chunk failure.
-        }
-      }
-      if (!anySucceeded || ticket !== generation) return;
-      let nextMap: ReadonlyMap<string, HandoffResolution> = merged;
-      setHandoffResolutions((prev) => {
-        const combined = new Map(prev?.owner === loupistId ? prev.map : []);
-        for (const [id, item] of merged) combined.set(id, item);
-        nextMap = combined;
-        return { owner: loupistId, map: combined };
-      });
-      // Schedule a refresh when the earliest pending handoff expires.
-      const now = Date.now();
-      let nextExpiry = Infinity;
-      for (const item of nextMap.values()) {
-        if (item.outcome === "pending" && typeof item.expires_at_ms === "number" && item.expires_at_ms > now) {
-          nextExpiry = Math.min(nextExpiry, item.expires_at_ms);
-        }
-      }
-      if (Number.isFinite(nextExpiry)) {
-        const delay = Math.min(Math.max(nextExpiry - now + 250, 250), 2_147_483_647);
-        expiryTimer = setTimeout(() => { void load(); }, delay);
-      }
-    };
-    void load();
-    const off = bridge.onInboxChanged((event) => { if (event.loupistId === loupistId) void load(); });
-    return () => {
-      generation += 1;
-      if (expiryTimer !== undefined) clearTimeout(expiryTimer);
-      off();
-    };
-  }, [active, bridge, loupistId, handoffIdsKey]);
-  const activeResolutions = handoffResolutions?.owner === loupistId ? handoffResolutions.map : undefined;
-  // A tool can replace a receipt without changing the revision, as when a read is followed by a delete.
-  const receiptKey = home && active ? messages
-    .flatMap(message => message.schedule_receipts ?? [])
-    .filter(receipt => "revision" in receipt)
-    .map(({ task_id, revision, action, status, next_run_at_ms }) => [task_id, revision, action, status, next_run_at_ms].join(":"))
-    .join(",") : "";
-  // In Research sessions, fetch current scheduled tasks only when a declined handoff receipt
-  // needs to verify whether its declined task still exists vs was discarded.
-  const declinedTaskKey = useMemo(() => {
-    if (!active || home) return "";
-    const ids = [...new Set(messages.flatMap((message) => (message.schedule_receipts ?? []).flatMap((receipt) => {
-      if (!("question" in receipt)) return [];
-      const resolved = activeResolutions?.get(receipt.task_id) ?? receipt.resolution;
-      return resolved?.outcome === "declined" && resolved.task_id ? [resolved.task_id] : [];
-    })))].sort();
-    return ids.join(",");
-  }, [active, home, messages, activeResolutions]);
-  const botTasks = useBotScheduleTasks(bridge, loupistId, home && active ? (receiptKey || "bot") : declinedTaskKey);
+  const visit = useCurrentVisit(loupistId);
+  const botTasks = useBotScheduleTasks(bridge, loupistId);
   const deliveryFailures = useMemo(() => scheduledDeliveryFailures(messages, threads, loupistId), [messages, threads, loupistId]);
   const needsLearningHandoffSources = home && messages.some(message => {
     if (message.learning_question) return false;
@@ -427,13 +458,73 @@ export function ChatConversation({
     }
     return sources;
   }, [needsLearningHandoffSources, loupistId, threads]);
-  const visit = useCurrentVisit(loupistId);
   const seenBeforeVisit = lastSeenAt(loupistId);
   const awaySince = Number.isFinite(lastWrote) ? Math.max(seenBeforeVisit ?? 0, lastWrote) : seenBeforeVisit;
   const grouped = home && !repliedThisVisit && !visit?.active && awaySince !== undefined && botNewsDue(awaySince, visit?.openedAtMs ?? visitStartMs)
-    ? messages.filter(message => message.delivery && message.delivery.finished_at_ms > awaySince && message.delivery.finished_at_ms < (visit?.openedAtMs ?? visitStartMs)).reverse()
+    ? messages.filter(message => message.delivery && !message.offers?.length && !message.ask && message.delivery.finished_at_ms > awaySince && message.delivery.finished_at_ms < (visit?.openedAtMs ?? visitStartMs)).reverse()
     : [];
   const groupedIds = new Set(grouped.map(message => message.id));
+  const deliveryKey = JSON.stringify([deliveredRunIds, grouped.length > 1 ? [...groupedIds] : []]);
+  useEffect(() => {
+    const content = contentRef.current;
+    if (!home || !active || !bridge || !content || typeof IntersectionObserver === "undefined") return;
+    const cards = [...content.querySelectorAll<HTMLElement>("[data-delivery-run]")];
+    if (!cards.length) return;
+    const timers = new Map<HTMLElement, number>();
+    const visible = new Set<HTMLElement>();
+    const writing = new Set<HTMLElement>();
+    const read = new Set<HTMLElement>();
+    let mounted = true;
+    const stopTimer = (card: HTMLElement) => {
+      window.clearTimeout(timers.get(card));
+      timers.delete(card);
+    };
+    const canRead = (card: HTMLElement) => mounted && !document.hidden && visible.has(card) && content.contains(card)
+      && !card.closest("details:not([open]), [hidden], [inert], [aria-hidden=true]");
+    const schedule = (card: HTMLElement, delay: number) => {
+      if (timers.has(card) || writing.has(card) || read.has(card)) return;
+      timers.set(card, window.setTimeout(async () => {
+        timers.delete(card);
+        if (!canRead(card) || !card.dataset.deliveryRun) return;
+        writing.add(card);
+        try {
+          await bridge.inboxMarkRead({ loupistId, runIds: [card.dataset.deliveryRun] });
+          if (mounted) { read.add(card); observer.unobserve(card); }
+        } catch {
+          // Keep a failed host acknowledgment observable and retry only while the run stays in view.
+        } finally {
+          writing.delete(card);
+          if (!read.has(card) && canRead(card)) schedule(card, Math.min(delay * 2, 30_000));
+        }
+      }, delay));
+    };
+    const observer = new IntersectionObserver(entries => {
+      for (const entry of entries) {
+        const card = entry.target as HTMLElement;
+        if (entry.isIntersecting && entry.intersectionRatio >= 0.01 && !document.hidden) {
+          visible.add(card);
+          schedule(card, 1000);
+        } else {
+          visible.delete(card);
+          stopTimer(card);
+        }
+      }
+    }, { threshold: 0.01 });
+    const observe = () => {
+      observer.disconnect();
+      visible.clear();
+      for (const card of timers.keys()) stopTimer(card);
+      if (!document.hidden) cards.filter(card => !read.has(card)).forEach(card => observer.observe(card));
+    };
+    observe();
+    document.addEventListener("visibilitychange", observe);
+    return () => {
+      mounted = false;
+      observer.disconnect();
+      for (const card of timers.keys()) stopTimer(card);
+      document.removeEventListener("visibilitychange", observe);
+    };
+  }, [home, active, bridge, loupistId, deliveryKey]);
   const dividerKey = JSON.stringify(messages.map(({ id, created_at }) => [id, created_at]));
   const dividerDay = new Date().toDateString();
   // Bot keeps the day between messages; "new since you left" belongs to research sessions read later.
@@ -449,15 +540,16 @@ export function ChatConversation({
       onFocus={revealFocused}
       aria-label={t("chatConversation.conversation")}
       aria-relevant="additions"
-      scrollResetKey={latestPromptKey}
+      aria-live={home ? undefined : "off"}
+      scrollResetKey={scrollPromptKey}
       running={Boolean(run?.running) || replyRuns(last)}
       followBottomOnSend={home}
-      autoScroll={messages.length > 0}
-      footer={messages.length > 0 ? <ChatStatusPill message={last?.role === "assistant" ? last : undefined} run={run} /> : null}
+      autoScroll={messages.length > 0 || visibleBotQueued.length > 0}
+      footer={messages.length > 0 ? <ChatStatusPill message={statusMessage} run={run} /> : null}
     >
       {onQuote && active ? <QuoteAsk onQuote={onQuote} /> : null}
       <ConversationContent ref={contentRef} className="conversation-content">
-        {!messages.length ? (
+        {!messages.length && !visibleBotQueued.length ? (
           // Empty legacy edit fork recovery when `recovery_version_id` is present; otherwise empty Bot greets and empty session offers questions.
           recoveryVersionId && onSwitchVersion ? (
             <div className="chat-fork-recovery" role="status">
@@ -467,17 +559,33 @@ export function ChatConversation({
             </div>
           ) : home ? greeting : offerQuestions ? morning("questions") : null
         ) : (<>
-          {turns.map((turn, turnIndex) => {
+          {[
+            ...turns.map((turn, turnIndex) => {
             const latestTurn = turnIndex === turns.length - 1;
-            return <section key={turn.start === null ? "lead" : messageKeys[turn.start] ?? messages[turn.start]?.id} className="turn" data-turn=""
-              data-turn-latest={latestTurn || undefined} data-turn-reserve={(latestTurn && reserve) || undefined}>
-          {turn.indexes.map((index) => { const message = messages[index]!; return grouped.length > 1 && groupedIds.has(message.id) ? null : <Fragment key={messageKeys[index] ?? message.id}>
-            {dividers[index]?.map((divider) => <ChatDivider key={divider.kind} divider={divider} onPassed={divider.kind === "new" ? clearNewSince : undefined} />)}
+            const turnUserMessage = turn.start !== null ? messages[turn.start] : undefined;
+            const turnHasSettledReply = turn.entries.some(({ message: candidate }) => {
+              return candidate?.role === "assistant" && (candidate.status === "complete" || candidate.status === "error");
+            });
+            const showInterruptedNote = Boolean(
+              turnUserMessage
+              && interruptedUserMessageIds.has(turnUserMessage.id)
+              && !turnHasSettledReply
+              && !(latestTurn && shell),
+            );
+            return <section key={turn.start === null ? "lead" : effectiveMessageKeys[turn.start] ?? messages[turn.start]?.id} className="turn" data-turn=""
+              data-turn-latest={latestTurn || undefined} data-turn-reserve={(!home && latestTurn && reserve && visibleBotQueued.length === 0) || undefined}>
+          <TurnRevealProvider>{turn.entries.map((entry) => {
+            const { message, index } = entry;
+            if (grouped.length > 1 && groupedIds.has(message.id)) return null;
+            const answerSlice = entry.kind === "answer_segment" ? entry.slice : undefined;
+            const primary = !answerSlice || answerSlice.isFinalSegment;
+            return <Fragment key={entry.key}>
+            {!message.steer && (!answerSlice || answerSlice.first) && dividers[index]?.map((divider) => <ChatDivider key={divider.kind} divider={divider} onPassed={divider.kind === "new" ? clearNewSince : undefined} />)}
             {message.vocabulary ? (
             <ThreadVocabulary message={message} bridge={bridge} loupistId={loupistId} loupistName={loupistName} />
           ) : message.link ? (
             <ThreadLink message={message} bridge={bridge} loupistId={loupistId} loupistName={loupistName} composerChoices={composerChoices}
-              research={linkResearch.get(message.link.connectionId)} />
+              research={linkResearch.get(message.link.connectionId)} onResearchStarted={onResearchStarted} />
           ) : message.alert ? (
             <ThreadAlert message={message} bridge={bridge} loupistId={loupistId} loupistName={loupistName} />
           ) : message.delivery ? (
@@ -492,23 +600,24 @@ export function ChatConversation({
               bridge={bridge}
               active={active}
               message={message}
-              handoffResolutions={activeResolutions}
+              sourceMessageId={turnUserMessage?.id}
+              scheduleReceipts={message.role === "assistant" ? dedupedScheduleReceipts[index] : undefined}
               learningHandoffSource={learningHandoffSources.get(message.id)}
               blockingChat={message.memorySaving?.blocking_chat_id ? threads?.find(thread => thread.id === message.memorySaving?.blocking_chat_id) : undefined}
               // A reply whose stream has ended carries its own Skip saving; a live one has the composer's.
               onSkipSave={savesOnItsOwn(message) ? onSkipSave : undefined}
               skippingSave={Boolean(message.memorySaving && skippingSaves?.has(message.memorySaving.run_id))}
               loupistAvatar={message.role === "bot_handoff" ? loupistAvatar : undefined}
-              researchSession={home && message.role === "assistant" && message.research_session_id
-                ? researchSessions?.find(thread => thread.id === message.research_session_id && thread.loupist_id === loupistId && !thread.home) : undefined}
+              researchSessions={home && message.role === "assistant" ? researchLinks(message, researchThreads) : undefined}
               loupistId={loupistId}
               chatId={chatId}
               loupistName={loupistName}
               workspacePath={workspacePath}
               progressFocus={progressFocus}
-              guiding={index === messages.length - 1 && replyRuns(message) ? guiding : undefined}
-              stopping={index === messages.length - 1 && Boolean(run?.stopping)}
-              onNextStep={index === messages.length - 1 && message.role === "assistant" && message.status === "complete" ? onSuggestion : undefined}
+              answerSlice={answerSlice}
+              steerState={entry.kind === "pending_steer" ? "queued" : message.steer ? "delivered" : undefined}
+              stopping={(message === shell || index === messages.length - 1) && Boolean(run?.stopping)}
+              onNextStep={primary && index === messages.length - 1 && message.role === "assistant" && message.status === "complete" ? onSuggestion : undefined}
               onFillComposer={message.role === "assistant" ? onSuggestion : undefined}
               previousQuestion={message.role === "assistant" ? previousQuestions[index] : undefined}
               onReadWorldJob={onReadWorldJob}
@@ -520,10 +629,10 @@ export function ChatConversation({
               mentionSkills={mentionSkills}
               mentionPlugins={mentionPlugins}
               // A chosen action has no words of the user's to edit.
-              onEditUser={message.role === "user" && !message.handoff_action && !message.scheduled && onEditUser ? editUser : undefined}
+              onEditUser={message.role === "user" && !message.steer && !message.handoff_action && !message.scheduled && onEditUser ? editUser : undefined}
               editDisabled={message.role === "user" && (Boolean(run?.running) || index < lastSavingIndex)}
-              onEarlierVersion={message.role === "user" && onSwitchVersion ? versionAt(index, "earlier", onSwitchVersion) : undefined}
-              onLaterVersion={message.role === "user" && onSwitchVersion ? versionAt(index, "later", onSwitchVersion) : undefined}
+              onEarlierVersion={message.role === "user" && !message.steer && onSwitchVersion ? versionAt(index, "earlier", onSwitchVersion) : undefined}
+              onLaterVersion={message.role === "user" && !message.steer && onSwitchVersion ? versionAt(index, "later", onSwitchVersion) : undefined}
               onRetry={message.role === "assistant" && index === lastTurnIndex && (message.status === "error" || message.status === "aborted") && lastRequest?.role === "user" && !lastRequestScheduled ? onRetry : undefined}
               scheduledRetry={message.role === "assistant" && index === lastTurnIndex && (message.status === "error" || message.status === "aborted") ? lastRequestScheduled : undefined}
               latest={message.role === "assistant" ? index === lastAssistantIndex : index === lastUserIndex}
@@ -533,22 +642,57 @@ export function ChatConversation({
               note={message.role === "assistant" && message.replaced_model && message.execution_model?.name
                 ? t("chatError.modelGone", { old: message.replaced_model, new: message.execution_model.name })
                 : undefined}
-              entering={message.role === "user" && !message.steer && !openedWith.has(messageKeys[index] ?? message.id)}
+              entering={message.role === "user" && !message.steer && !openedMessageIds.has(message.id) && !openedWith.has(effectiveMessageKeys[index] ?? message.id) && !seenQueuedKeys.has(effectiveMessageKeys[index] ?? message.id)}
               onDeepContinue={deepIdle && index === lastAssistantIndex ? onDeepContinue : undefined}
               deepContinueBlocked={deepContinueBlocked}
               // Suppress generic Keep learning whenever this answer already originated a learning handoff (across all resolution states).
               onDeepKeepLearning={message.deep && !message.schedule_receipts?.some(isLearningHandoffQuestion) ? keepLearning(index) : undefined}
               deepKeepLearningBlocked={keepLearningBlocked}
             />
-            {(message.offers?.length || message.ask) ? <ThreadCards message={message} bridge={bridge} loupistId={loupistId} loupistName={loupistName} /> : null}
+            {primary && (message.offers?.length || message.ask) ? <ThreadCards message={message} bridge={bridge} loupistId={loupistId} loupistName={loupistName} /> : null}
             </>
           )}
           {(message.delivery || message.handoff) && (message.offers?.length || message.ask)
             ? <ThreadCards message={message} bridge={bridge} loupistId={loupistId} loupistName={loupistName} /> : null}
-          </Fragment>; })}
-            {latestTurn && shell ? <ChatMessageCard key={shell.id} bridge={bridge} active={active} message={shell} loupistId={loupistId} chatId={chatId} loupistName={loupistName}
-              workspacePath={workspacePath} guiding={guiding} stopping={Boolean(run?.stopping)} onReadAttachment={onReadAttachment} entering /> : null}
-          </section>; })}
+          </Fragment>; })}</TurnRevealProvider>
+            {showInterruptedNote ? (
+              <p className="bot-interrupted-note" role="status" data-bot-interrupted-recovery="">
+                {t("botQueued.interruptedRecovery")}
+              </p>
+            ) : null}
+          </section>; }),
+            ...visibleBotQueued.map((item) => {
+              const modelName = item.modelProfileId ? botQueue?.models.find((model) => model.id === item.modelProfileId)?.name ?? null : "";
+              return (
+                <section
+                  key={botQueuedTurnKey(item.id)}
+                  className="turn"
+                  data-turn=""
+                  data-bot-queued=""
+                  data-bot-queued-state={item.inboxState ?? "queued"}
+                >
+                  <BotQueuedTurn
+                    item={item}
+                    isFirstHeld={item.id === firstHeldId}
+                    modelName={modelName}
+                    holdReason={botQueue?.holdReason}
+                    offline={Boolean(botQueue?.offline)}
+                    canSendNow={Boolean(botQueue?.canSendNow)}
+                    claiming={botQueue?.claimingId === item.id || item.inboxState === "claiming" || item.inboxState === "admitted"}
+                    editDraft={botQueue?.editingDrafts && Object.prototype.hasOwnProperty.call(botQueue.editingDrafts, item.id) ? botQueue.editingDrafts[item.id] : undefined}
+                    waitingQuestion={item.id === (firstHeldId ?? visibleBotQueued[0]?.id) && waitingQuestion}
+                    waitingApproval={item.id === (firstHeldId ?? visibleBotQueued[0]?.id) && waitingApproval}
+                    onBeginEdit={botQueue?.onBeginEdit ? () => botQueue.onBeginEdit!(item.id) : undefined}
+                    onEditDraftChange={botQueue?.onEditDraftChange ? (draft) => botQueue.onEditDraftChange!(item.id, draft) : undefined}
+                    onCancelEdit={botQueue?.onCancelEdit ? () => botQueue.onCancelEdit!(item.id) : undefined}
+                    onEdit={(text) => botQueue?.onEdit(item.id, text)}
+                    onRemove={() => botQueue?.onRemove(item.id)}
+                    onSendNow={() => botQueue?.onSendNow(item.id)}
+                  />
+                </section>
+              );
+            }),
+          ]}
           {grouped.length > 1 && <details className="bot-away-block">
             <summary>{t("thread.awayResults", { count: grouped.length })}</summary>
             {grouped.map(message => <ThreadDelivery key={message.id} message={message} failureKind={deliveryFailures.get(message.id)} loupistName={loupistName} />)}
@@ -568,13 +712,13 @@ export function ChatConversation({
  * The thread as turns: each question (not a steer) starts one and holds every
  * message up to the next. Messages before the first question form a lead group.
  */
-function turnGroups(messages: readonly ChatMessage[]): Array<{ start: number | null; indexes: number[] }> {
-  const turns: Array<{ start: number | null; indexes: number[] }> = [];
-  messages.forEach((message, index) => {
-    if (message.role === "user" && !message.steer) turns.push({ start: index, indexes: [index] });
-    else if (turns.length) turns.at(-1)!.indexes.push(index);
-    else turns.push({ start: null, indexes: [index] });
-  });
+function turnGroups(entries: readonly DisplayEntry[]): Array<{ start: number | null; entries: DisplayEntry[] }> {
+  const turns: Array<{ start: number | null; entries: DisplayEntry[] }> = [];
+  for (const entry of entries) {
+    if (entry.message.role === "user" && !entry.message.steer) turns.push({ start: entry.index, entries: [entry] });
+    else if (turns.length) turns.at(-1)!.entries.push(entry);
+    else turns.push({ start: null, entries: [entry] });
+  }
   return turns;
 }
 

@@ -2176,7 +2176,7 @@ fn explicit_source_retry_funds_one_span_and_its_tail_once_per_action() {
         .transact(|write| {
             reserve_model_call(write.tx, &first.job_id, old_attempt)?;
             reserve_model_call(write.tx, &first.job_id, old_attempt)?;
-            pause_exhausted_attempt(write.tx, &first.job_id, old_attempt, T + 1)
+            pause_exhausted_attempt(write.tx, &first.job_id, old_attempt, false, T + 1)
         })
         .unwrap();
     settings.max_llm_calls = 8;
@@ -2222,7 +2222,7 @@ fn explicit_source_retry_funds_one_span_and_its_tail_once_per_action() {
             for _ in 0..8 {
                 reserve_model_call(write.tx, &first.job_id, attempt)?;
             }
-            pause_exhausted_attempt(write.tx, &first.job_id, attempt, T + 3)
+            pause_exhausted_attempt(write.tx, &first.job_id, attempt, false, T + 3)
         })
         .unwrap();
     drop(store);

@@ -78,8 +78,8 @@ describe("the phases of a scripted reply", () => {
   it("shows a stored reply's pending save after a reload, and its end", async () => {
     const stored = (await play(script({ save: "none" }))).at(-1)!;
     expect(deriveReplyPhase({ message: stored }).phase).toBe("done");
-    const save = { run_id: "run-1", thread_id: "chat-a", message_id: stored.id, waiting_for_other_chat: true, blocking_chat_id: "chat-b", save_activity: { startedAtMs: STARTED, finishedAtMs: null } };
-    const pending = (waiting: boolean) => withPendingSaves([stored], new Map([[stored.id, { ...save, waiting_for_other_chat: waiting } as never]]))[0]!;
+    const save = { run_id: "run-1", thread_id: "chat-a", message_id: stored.id, waiting_for_other_chat: true, blocking_chat_id: "chat-b", save_activity: { startedAtMs: STARTED, finishedAtMs: null, waitedMs: 0 } };
+    const pending = (waiting: boolean) => withPendingSaves([stored], new Map([[stored.id, { active: { ...save, waiting_for_other_chat: waiting } }]]))[0]!;
     const seen = phases([stored, pending(true), pending(false), stored]);
     expect(seen).toEqual(["done", "saving_blocked", "saving", "done"]);
     expectAllowed(seen);

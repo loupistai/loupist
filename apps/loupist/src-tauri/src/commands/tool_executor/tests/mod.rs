@@ -133,15 +133,7 @@ async fn captured_file(executor: &AppToolExecutor, name: &str, contents: &str) -
 async fn persist_turn(state: &AppState, chat_id: &str, turn_id: &str, capture: &ToolCapture) {
     let sources = capture.staged_sources.lock().await.clone();
     let reads = capture.staged_reads.lock().await.clone();
-    let mut research = capture.staged_research.lock().await.clone();
-    if let Some(research) = &mut research {
-        assert!(!crate::commands::tool_executor::finish_setup_theses(
-            &state.store,
-            "loupist-a",
-            research,
-        )
-        .unwrap());
-    }
+    let research = capture.staged_research.lock().await.clone();
     let blobs = crate::commands::knowledge::knowledge_blobs(state).unwrap();
     let mut connection = state.store.lock().unwrap();
     let tx = connection.transaction().unwrap();
@@ -284,6 +276,9 @@ fn run_result_receipts_record_origin_provider_and_warnings() {
     assert_eq!(fetch.provider.as_deref(), Some("investor.example.test"));
 }
 
+mod attention_authority;
+mod attention_items;
+mod attention_state;
 mod change_feed;
 mod knowledge_seam;
 mod lens_file;
@@ -472,9 +467,12 @@ async fn direct_saved_key_tools_refuse_with_the_permission_recovery() {
 
 #[cfg(unix)]
 fn python_executor(state: &AppState, temporary: &tempfile::TempDir) -> AppToolExecutor {
-    static CACHE: std::sync::OnceLock<tempfile::TempDir> = std::sync::OnceLock::new();
-    let cache = CACHE.get_or_init(|| tempfile::tempdir().unwrap()).path();
-    python_executor_at(state, temporary.path(), "loupist", cache)
+    python_executor_at(
+        state,
+        temporary.path(),
+        "loupist",
+        crate::python_run::test_shared_cache_root(),
+    )
 }
 
 #[cfg(unix)]

@@ -3,25 +3,27 @@ import i18n from "../../i18n";
 import userEvent from "@testing-library/user-event";
 import type { ChatMessage, HomeHandoff } from "../../types";
 import { ThreadHandoff } from "./ThreadHandoff";
-import { renderWithOpen } from "../../test/open";
+import { destinations, renderWithOpen } from "../../test/open";
 
 const card = (handoff: Partial<HomeHandoff>, content = "HBM4 supply widens in 2027."): ChatMessage => ({
   id: "handoff-card", role: "assistant", content, status: "complete", created_at: "2026-11-06T09:00:00Z", host_composed: true,
   handoff: { handoffId: "handoff-1", chatId: "chat-session", title: "Hynix HBM supply", status: "done", ...handoff },
 });
 
-it("posts a finished session's answer lead under its title, with Open and no status word", async () => {
+it("posts a finished session as a distinct Research complete card with its title, preview, and Open action", async () => {
   const { open: onOpen } = renderWithOpen(<ThreadHandoff message={card({})} loupistName="Quality" />);
   const article = screen.getByRole("article", { name: "Research: Hynix HBM supply" });
   expect(article).toHaveAttribute("data-status", "done");
-  expect(within(article).getByText("Session ended: Hynix HBM supply")).toBeVisible();
+  expect(within(article).getByText("Research complete")).toBeVisible();
+  expect(within(article).getByRole("heading", { name: "Hynix HBM supply" })).toBeVisible();
   expect(within(article).getByText("HBM4 supply widens in 2027.")).toBeVisible();
-  // The heading already says it finished; nothing in the post runs or stops.
+  expect(within(article).getByText("Session ended")).toBeVisible();
+  // Nothing in the post runs or stops.
   expect(within(article).queryByText("Done")).toBeNull();
   expect(within(article).queryByText(/Learned/)).toBeNull();
   expect(within(article).queryByRole("button", { name: /^Stop/ })).toBeNull();
   await userEvent.setup().click(within(article).getByRole("button", { name: "Open" }));
-  expect(onOpen).toHaveBeenCalledExactlyOnceWith({ kind: "chat", threadId: "chat-session" });
+  expect(destinations(onOpen)).toEqual([{ kind: "chat", threadId: "chat-session" }]);
 });
 
 it("lists the items a finished hand-off could not keep", () => {
@@ -54,12 +56,12 @@ it("posts a failed session as a short status with Open and no preview", async ()
   const { open: onOpen } = renderWithOpen(<ThreadHandoff message={card({ status: "failed" }, "Research on Hynix HBM supply could not finish.")} loupistName="Quality" />);
   const article = screen.getByRole("article", { name: "Research: Hynix HBM supply" });
   expect(article).toHaveAttribute("data-status", "failed");
-  expect(within(article).getByText("Research: Hynix HBM supply")).toBeVisible();
+  expect(within(article).getByRole("heading", { name: "Hynix HBM supply" })).toBeVisible();
   expect(within(article).getByText("Couldn't finish")).toBeVisible();
   expect(within(article).queryByText("Research on Hynix HBM supply could not finish.")).toBeNull();
   expect(within(article).queryByText(/Ask again/)).toBeNull();
   await userEvent.setup().click(within(article).getByRole("button", { name: "Open" }));
-  expect(onOpen).toHaveBeenCalledExactlyOnceWith({ kind: "chat", threadId: "chat-session" });
+  expect(destinations(onOpen)).toEqual([{ kind: "chat", threadId: "chat-session" }]);
 });
 
 it("posts a session stopped in its own view as Stopped, with no reason line", () => {
@@ -79,7 +81,7 @@ it("says why a hand-off the host stopped before running did not run, and still o
   expect(within(article).getByText("Opened before an update. Ask again to run it.")).toBeVisible();
   expect(within(article).getByText("Stopped")).toBeVisible();
   await userEvent.setup().click(within(article).getByRole("button", { name: "Open" }));
-  expect(onOpen).toHaveBeenCalledExactlyOnceWith({ kind: "chat", threadId: "chat-session" });
+  expect(destinations(onOpen)).toEqual([{ kind: "chat", threadId: "chat-session" }]);
 
   rerender(<ThreadHandoff message={card({ status: "stopped", stopReason: "origin_unavailable" })} loupistName="Quality" />);
   expect(screen.getByText("The request it came from is no longer available. Ask again to run it.")).toBeVisible();
@@ -94,7 +96,8 @@ it("says why a hand-off the host stopped before running did not run, and still o
 it("shows no preview for a finished session with no prose, rather than the host's English caption", async () => {
   const { rerender } = render(<ThreadHandoff message={card({}, "Researched: Hynix HBM supply.")} loupistName="Quality" />);
   const article = screen.getByRole("article", { name: "Research: Hynix HBM supply" });
-  expect(within(article).getByText("Session ended: Hynix HBM supply")).toBeVisible();
+  expect(within(article).getByRole("heading", { name: "Hynix HBM supply" })).toBeVisible();
+  expect(within(article).getByText("Research complete")).toBeVisible();
   expect(within(article).queryByText("Researched: Hynix HBM supply.")).toBeNull();
   rerender(<ThreadHandoff message={card({}, "Session ended: Hynix HBM supply.")} loupistName="Quality" />);
   expect(within(article).queryByText("Session ended: Hynix HBM supply.")).toBeNull();
@@ -103,9 +106,22 @@ it("shows no preview for a finished session with no prose, rather than the host'
   expect(screen.queryByText("Researched: Look into it.")).toBeNull();
   await act(async () => { await i18n.changeLanguage("ko"); });
   rerender(<ThreadHandoff message={card({}, "Researched: Hynix HBM supply.")} loupistName="Quality" />);
-  expect(screen.getByText("세션 종료: Hynix HBM supply")).toBeVisible();
+  expect(screen.getByText("리서치 완료")).toBeVisible();
+  expect(screen.getByText("세션 종료")).toBeVisible();
   expect(screen.queryByText(/Researched/)).toBeNull();
   await act(async () => { await i18n.changeLanguage("en"); });
+});
+
+it("cleans legacy previews at a sentence boundary so dangling fragments never render", () => {
+  const truncated = "반도체 산업은 후방의 장비·소재가 생산능력을 만듭니다. 그 수요는 패키지 기판까지 거슬러 올라갑니다. 어느...";
+  renderWithOpen(<ThreadHandoff message={card({}, truncated)} loupistName="Quality" />);
+  expect(screen.getByText("반도체 산업은 후방의 장비·소재가 생산능력을 만듭니다. 그 수요는 패키지 기판까지 거슬러 올라갑니다.")).toBeVisible();
+  expect(screen.queryByText(/어느\.\.\./)).toBeNull();
+});
+
+it("renders every whole word in a shortened host preview", () => {
+  renderWithOpen(<ThreadHandoff message={card({}, "net income…")} loupistName="Quality" />);
+  expect(screen.getByText("net income…")).toBeVisible();
 });
 
 it("wraps its status line only between items: each separator leads the item it belongs to", () => {
@@ -114,7 +130,7 @@ it("wraps its status line only between items: each separator leads the item it b
   ] } })} loupistName="Quality" />);
   // Each item starts with its own silent "·"; the row clips the one that begins a line (bot-cards.css).
   const items = [...screen.getByRole("article").querySelectorAll(".thread-delivery-source .bot-meta-item")];
-  expect(items.map((item) => item.textContent)).toEqual(["·Session ended: Hynix HBM supply", "·Learned 1 thing", "·Open"]);
+  expect(items.map((item) => item.textContent)).toEqual(["·Session ended", "·Learned 1 thing"]);
   for (const item of items) expect(item.firstElementChild).toHaveAttribute("aria-hidden", "true");
 });
 
@@ -127,7 +143,7 @@ it("says plainly that the app quit while a session ran, and still opens it", asy
   expect(within(article).queryByText("Stopped")).toBeNull();
   expect(within(article).queryByText(/Ask again/)).toBeNull();
   await userEvent.setup().click(within(article).getByRole("button", { name: "Open" }));
-  expect(onOpen).toHaveBeenCalledExactlyOnceWith({ kind: "chat", threadId: "chat-session" });
+  expect(destinations(onOpen)).toEqual([{ kind: "chat", threadId: "chat-session" }]);
   await act(async () => { await i18n.changeLanguage("ko"); });
   rerender(<ThreadHandoff message={interrupted} loupistName="Quality" />);
   expect(screen.getByText("세션이 끝나기 전에 앱이 종료되었습니다.")).toBeVisible();

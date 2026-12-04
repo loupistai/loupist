@@ -1,8 +1,17 @@
 import { createHash } from 'node:crypto';
+import { readFileSync } from 'node:fs';
+import morningSummary from '../../agent/watch-presets/morning-summary.json' with { type: 'json' };
 
+const legacyBriefingDigests = new Set(readFileSync(new URL('../../agent/compatibility/legacy-briefing-prompt-digests.txt', import.meta.url), 'utf8').split('\n'));
 const present = value => typeof value === 'string' && value.trim().length > 0;
 const fail = detail => ({ pass: false, detail });
 const unknown = detail => ({ pass: null, detail });
+
+export function expectedLegacySummary(language) {
+  return morningSummary.prompt.replace('{assets}', 'every asset the user follows')
+    .replace('{period}', 'overnight and what is scheduled for today')
+    .replace('{language}', language);
+}
 
 function existingTaskEvidence(trace, task, admission, traces) {
   const earlier = traces.filter(row => row.run_id === trace.run_id && row.suite === trace.suite
@@ -35,21 +44,21 @@ export function scheduledDeliveryEvidence(trace, scenario, turn, traces = [], qu
     || run.thread_id !== admission.thread_id || source.thread_id !== run.thread_id) {
     return fail('task, run, surface, appearance or thread identity does not match');
   }
-  if (task.kind === 'custom') {
-    if (!present(task.prompt) || admission.prompt !== task.prompt) return fail('admission differs from the saved custom request');
+  if (task.kind === 'briefing') {
+    // The briefing fixture seeds an original shipped prompt.
+    if (!present(task.prompt) || !legacyBriefingDigests.has(createHash('sha256').update(task.prompt).digest('hex'))) {
+      return fail('the saved legacy request does not match a shipped briefing template');
+    }
+    if (admission.prompt !== expectedLegacySummary(trace.resolved_appearance)) {
+      return fail('legacy task did not run the standalone summary in the appearance language');
+    }
+  } else if (!present(task.prompt) || admission.prompt !== task.prompt) {
+    return fail('admission differs from the saved scheduled request');
+  } else if (task.kind === 'custom') {
     if (turn.scheduled.run_existing) {
       const mismatch = existingTaskEvidence(trace, task, admission, traces);
       if (mismatch) return mismatch;
     } else if (task.prompt !== turn.user) return fail('fixture did not run the requested prompt');
-  } else {
-    const prefix = `${task.prompt}\n`;
-    if (!present(task.prompt) || !present(admission.prompt) || !admission.prompt.startsWith(prefix)) {
-      return fail('admitted briefing prompt lacks the saved host template');
-    }
-    let data;
-    try { data = JSON.parse(admission.prompt.slice(prefix.length)); }
-    catch { return fail('admitted briefing context is invalid'); }
-    if (data?.appLanguage !== trace.resolved_appearance) return fail('admitted briefing appLanguage differs from appearance');
   }
   if (run.status !== 'succeeded'
     || ![run.scheduled_for_ms, run.started_at_ms, run.finished_at_ms].every(Number.isSafeInteger)

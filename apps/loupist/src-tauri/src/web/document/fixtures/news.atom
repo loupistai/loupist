@@ -1,0 +1,17 @@
+<?xml version="1.0"?>
+<feed xmlns="http://www.w3.org/2005/Atom" xml:base="/announcements/">
+  <title>Publisher &amp; partners</title>
+  <updated>2026-03-14T13:00:00Z</updated>
+  <entry xml:base="quarterly/">
+    <title>Quarterly earnings</title>
+    <link rel="self" href="entry.atom" />
+    <link rel="alternate" href="results" />
+    <published>2026-03-12T13:00:00Z</published>
+    <updated>2026-03-13T13:00:00Z</updated>
+  </entry>
+  <entry>
+    <title>Upcoming meeting</title>
+    <link href="/news/annual-meeting" />
+    <updated>2026-03-14T13:00:00Z</updated>
+  </entry>
+</feed>

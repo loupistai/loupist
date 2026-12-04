@@ -23,6 +23,7 @@
     "chartRange": "Selected chart range: {{start}} to {{end}}.",
     "withChartRange": "{{text}}\n\nSelected chart range: {{start}} to {{end}}.",
     "waitingForMemory": "Waiting for another task in this Loupist to finish saving",
+    "admissionConflict": "The conversation or its memory changed while preparing the request.",
     "retainedRequestError": "{{error}} The request was kept. Check the conversation before sending it again.",
     "appendWorkingNoteRequest": "{{prompt}}\n\nI'd like to change the research note: "
   },
@@ -71,10 +72,11 @@
     "addToThisMessage": "Add to this message",
     "manageSkillsTools": "Manage skills & tools",
     "memory": "Memory",
-    "sendNext": "Queue",
-    "guideThisResponse": "Steer",
-    "steerShort": "Steer",
-    "queueShort": "Queue",
+    "sendNext": "Queue next",
+    "steerPlaceholder": "Guide this reply…",
+    "guideThisResponse": "Guide now",
+    "steerShort": "Guide now",
+    "queueShort": "Queue next",
     "queueOnlyWithContext": "Attachments and references queue for the next turn",
     "stopResponse": "Stop response",
     "send": "Send",
@@ -82,7 +84,7 @@
     "askLoupistToAddContextForCommands": "Message {{loupistName}}",
     "askYourLoupist": "Message your Loupist",
     "manageSkillsAndConnections": "Manage skills and connections",
-    "useSendNextToIncludeAttachedFilesOrReferences": "Use Queue to include attached files or references after this response.",
+    "useSendNextToIncludeAttachedFilesOrReferences": "Use Queue next to include attachments or references.",
     "theSelectedModelDoesNotAcceptImages": "The selected model does not accept images.",
     "selectedWork": "Selected work",
     "addedToThisMessage": "Added to this message",
@@ -90,13 +92,10 @@
     "connectAModelProvider": "Connect an AI account",
     "chooseAThinkingLevel": "Choose a thinking level",
     "chooseAModel": "Choose a model",
-    "sendNextWaitsForThisReplyGuideThisResponse": "Steer updates the reply in progress. Queue waits for this reply to finish.",
-    "sendNextDetail": "Queue this for after the reply",
-    "guideThisResponseDetail": "Steer the reply in progress",
-    "runHelp": "{{send}} steers the reply in progress. {{guide}} queues for after the reply. {{newline}} starts a new line.",
-    "guidancePending": "Steering: {{text}}",
-    "guidanceAdmitted": "Steered: {{text}}",
-    "content": "Steer the response in progress",
+    "sendNextDetail": "Queue for the next turn",
+    "guideThisResponseDetail": "Guide the reply in progress",
+    "waitingForReplyToStart": "Waiting for the reply to start…",
+    "runHelp": "{{send}} guides now. {{guide}} queues for the next turn. {{newline}} starts a new line.",
     "shortcutMove": "move",
     "shortcutSelect": "select",
     "shortcutClose": "close",
@@ -227,6 +226,15 @@
     "default": "Default",
     "noAccount": "No AI account"
   },
+  "chatSteer": {
+    "queuedMeta": "Queued · applies next step",
+    "restoredNotice": "Reply ended before this applied — restored to your draft.",
+    "unsentNotice": "Not sent before the reply ended: {{text}}",
+    "restoreAction": "Restore",
+    "dismissAction": "Dismiss",
+    "queuedAnnouncement": "Queued guidance",
+    "deliveredAnnouncement": "Guidance applied"
+  },
   "chatPendingQueue": {
     "pendingChatInstructions": "Pending chat instructions",
     "messageActions": "Queued message actions",
@@ -237,7 +245,7 @@
     "saveQueuedMessage": "Save queued message",
     "cancelEdit": "Cancel edit",
     "sendQueuedMessageNow": "Send queued message now",
-    "steerQueuedMessage": "Steer current response",
+    "steerQueuedMessage": "Guide current reply",
     "steerBlockedContext": "Attachments, references, or deep research queue for the next turn",
     "sendNextNow": "Send next now",
     "waitsUntilTheCurrentResponseFinishes": "Waits until the current response finishes",
@@ -251,6 +259,23 @@
     "pins_one": "{{formattedCount}} reference",
     "pins_other": "{{formattedCount}} references",
     "queueHeading": "Up next <0>{{formattedCount}}</0>"
+  },
+  "botQueued": {
+    "upNext": "Up next",
+    "starting": "Starting…",
+    "waitingForAnswer": "Waiting for your answer above",
+    "waitingForApproval": "Waiting for your approval above",
+    "waitingOffline": "Waiting for connection",
+    "pausedStopped": "Paused · reply stopped",
+    "pausedFailed": "Paused · reply failed",
+    "pausedInterrupted": "Paused · app restarted",
+    "pausedSetupFailed": "Paused · couldn't start",
+    "pausedHistoryChanged": "Paused · conversation changed",
+    "interruptedRecovery": "Interrupted · didn't resend automatically",
+    "interruptedTurnFallback": "Previous message was interrupted",
+    "resumeFailed": "Could not resume the queued messages.",
+    "sendNow": "Send now",
+    "remove": "Remove"
   },
   "chatProgressTimeline": {
     "failed": "Failed",
@@ -283,10 +308,7 @@
     "plan": "Plan",
     "notDone": "Not done",
     "planDone": "Done",
-    "planPending": "Not started",
-    "steeringBadge": "Steering",
-    "steeredBadge": "Steered",
-    "guidingHint": "Applies after this step"
+    "planPending": "Not started"
   },
   "chatToolResult": {
     "toolResult": "Tool result",
@@ -343,11 +365,24 @@
     "openIn": "Open in {{value}}"
   },
   "memorySaving": {
+    "unsavedCount_one": "{{count}} item not saved",
+    "unsavedCount_other": "{{count}} items not saved",
     "label": "Saving to Memory",
-    "inProgress": "Saving notes…",
-    "waitingForChat": "Saving · waiting for “{{title}}” to finish",
-    "waitingForOthers": "Saving · waiting for other conversations in this Loupist",
+    "waitingForChat": "Waiting for a Memory step in “{{title}}”",
+    "waitingForOthers": "Waiting for other Memory steps in this Loupist",
     "skip": "Skip saving",
+    "pending": {
+      "waiting": "Answer saved. Memory save pending. Your Loupist will try again automatically.",
+      "queued": "Memory save queued.",
+      "saveAgain": "Save again",
+      "discard": "Discard",
+      "discarded": "Answer kept. Memory save discarded.",
+      "reset": "Memory was reset after this answer.",
+      "expired": "The pending Memory save expired.",
+      "unavailable": "The data for this Memory save is unavailable.",
+      "not_kept": "The data for this Memory save is no longer kept.",
+      "actionFailed": "Couldn’t complete that action. Try again."
+    },
     "skipDetail": "Keep the answer and skip saving it to Memory.",
     "skipFailed": "Could not skip saving. Try again.",
     "queueHelp": "{{send}} queues this until saving finishes. {{newline}} starts a new line.",
@@ -358,7 +393,17 @@
     "partlySaved": "Partly saved to Memory: Loupist refused something this answer tried to keep and saved the rest.",
     "claimPartlyNotKept": "Anything listed below that this answer says it saved or filed was not kept.",
     "notKept": "Not kept",
+    "outcomes": {
+      "label": "Memory save details",
+      "applied": "Saved",
+      "already_known": "Already saved",
+      "moved": "Changed since this reply",
+      "dependent": "A required item was not saved",
+      "refused": "Save declined",
+      "overwritten_since": "Changed after saving"
+    },
     "discardedKind": {
+      "lens_application": "Lens application",
       "note": "Note",
       "journal_entry": "Journal entry",
       "source": "Source",
@@ -379,7 +424,7 @@
       "deadline": "Not saved to Memory: another conversation was still running after 10 minutes.",
       "interrupted": "Saving to Memory was interrupted when Loupist closed. The answer was kept.",
       "failed": "Saving to Memory failed. The answer was kept.",
-      "policy_changed": "Not saved to Memory: Memory was reset while this answer was being written.",
+      "policy_changed": "Answer kept. Saving permissions changed before Loupist could save to Memory.",
       "invalid": "Not saved to Memory: Loupist refused something this answer tried to keep, so nothing from it was saved.",
       "store_busy": "Not saved to Memory: Loupist was busy saving other work and could not finish this save in time.",
       "storage": "Not saved to Memory: Loupist could not write to this Loupist’s data.",
@@ -481,6 +526,7 @@
     }
   },
   "learningHandoff": {
+    "proposed": "Proposed",
     "title": "Learning program request",
     "question": "Shall I draft a learning program for this? Say how often it should run if you have a preference; nothing runs until you turn it on.",
     "subjects": "Subjects for the program: {{subjects}}"
@@ -899,6 +945,7 @@
     "explainQuote": "Explain this."
   },
   "evidence": {
+    "federalRegisterAccess": "Federal Register access request page",
     "provenance": {
       "updated": "updated {{date}}",
       "fetched": "fetched {{date}}",
@@ -1002,7 +1049,6 @@
     "responseFailed": "Response failed.",
     "responseComplete": "Response complete.",
     "couldNotStartTheResponse": "Could not start the response.",
-    "couldNotSteerTheActiveResponse": "Could not steer the active response.",
     "nativeChatDidNotFinishSavingTheStoppedResponse": "The app did not finish saving the stopped response.",
     "couldNotStopTheResponse": "Could not stop the response.",
     "theAttachedFilesFromThatRequestCouldNotBe": "The attached files from that request could not be read.",
@@ -1108,6 +1154,7 @@
     "error": "Could not change this connection. Try again."
   },
   "approvalCard": {
+    "recordedRefusal": "{{connection}} did not run “{{tool}}”.",
     "label": "Approval for {{tool}}",
     "title": "Needs your OK",
     "waiting": "waiting {{time}}",
@@ -1169,8 +1216,6 @@
     "label": "Message from {{loupist}}",
     "leadOne": "One thing since {{day}}.",
     "lead_other": "{{formattedCount}} things since {{day}}.",
-    "briefingBullet": "{{title}} ({{date}}):",
-    "open": "Open",
     "checkDue": "To check by {{date}}: {{claim}}",
     "checkDueToday": "To check today: {{claim}}",
     "checkLate": "<0>Overdue</0> since {{date}}: {{claim}}",
@@ -1193,19 +1238,16 @@
       "explains": "What explains the change in {{subject}}?",
       "check": "Is my check on {{metric}} still on track?",
       "conflict": "Which side is right about {{name}}?",
-      "briefing": "Give me a quick briefing on {{symbol}}",
       "focus": "What matters in {{focus}} this week?",
       "learned": "What have you learned so far?",
       "general": "What should I know this week?",
       "markets": "What happened in the markets this week?",
-      "risks": "What risks should I keep an eye on?"
+      "risks": "What risks should I keep an eye on?",
+      "assetUpdate": "What changed recently for {{symbol}}?"
     },
     "setup": {
       "principle": {
         "insert": "My principle: "
-      },
-      "briefing": {
-        "insert": "Send me a briefing every weekday at 8:00 AM."
       }
     },
     "focusSubject": {
@@ -1220,6 +1262,18 @@
     }
   },
   "toolProgress": {
+    "attention_list": {
+      "running": "Checking waiting items",
+      "done": "Checked waiting items"
+    },
+    "attention_resolve": {
+      "running": "Turning on the waiting item",
+      "done": "Turned on the waiting item"
+    },
+    "attention_dismiss": {
+      "running": "Clearing the waiting item",
+      "done": "Cleared the waiting item"
+    },
     "dataset_import": {
       "running": "Importing local data",
       "done": "Imported local data"
@@ -1544,10 +1598,6 @@
       "running": "Testing a check",
       "done": "Proposed a check"
     },
-    "schedule_briefing": {
-      "running": "Setting the briefing",
-      "done": "Set the briefing"
-    },
     "learning_handoff": {
       "running": "Handing a learning request to Bot",
       "done": "Handed a learning request to Bot"
@@ -1615,7 +1665,9 @@
     "runRemoved": "This run's record was removed.",
     "deliveryLabel": "Result from {{title}}",
     "handoffLabel": "Research: {{title}}",
+    "handoffDoneBadge": "Research complete",
     "sessionEnded": "Session ended: {{title}}",
+    "sessionEndedShort": "Session ended",
     "handoffFailed": "Couldn't finish",
     "handoffStopped": "Stopped",
     "handoffInterrupted": "Interrupted",
@@ -1804,6 +1856,10 @@
     "lookInto": "Look into it",
     "notUseful": "Not useful",
     "opened": "Researching it. The result will arrive here.",
+    "queued": "Waiting to start.",
+    "researchSession": "Research session",
+    "statusUnavailable": "The research session opened. Its status is unavailable.",
+    "sessionUnavailable": "This research session couldn't be opened.",
     "dismissed": "Set aside. This link won't come up again.",
     "error": "Couldn't do that. Try again.",
     "gone": "This link is no longer available. Ask about it in a message instead.",
@@ -2547,6 +2603,7 @@
     "toCheck_one": "{{formattedCount}} figure to check",
     "toCheck_other": "{{formattedCount}} figures to check",
     "traceLabel": "Sources and checked figures for this answer",
+    "openSourcesHint": "Open verified figures and sources",
     "greeting": {
       "label": "{{name}} greets you",
       "morning": "Good morning",
@@ -2562,10 +2619,6 @@
           "hint": "Price, results and news in brief",
           "prompt": "Where does {{name}} stand? Give me the price, results and news in brief."
         },
-        "briefing": {
-          "label": "This morning's briefing",
-          "prompt": "Give me this morning's briefing on what I follow."
-        },
         "earnings": {
           "label": "{{name}}'s next earnings date",
           "hint": "The date and last quarter",
@@ -2580,6 +2633,10 @@
           "label": "What matters in markets this week",
           "hint": "Dates and figures to watch",
           "prompt": "What matters in markets this week? List the dates and figures to watch."
+        },
+        "overnight": {
+          "label": "Overnight changes for what I follow",
+          "prompt": "Summarize what changed overnight for the assets I follow, with dated sources."
         }
       },
       "setup": {
@@ -2588,10 +2645,6 @@
         },
         "follow": {
           "label": "Add assets to follow"
-        },
-        "briefing": {
-          "label": "Get a morning briefing",
-          "hint": "What changed, on weekday mornings"
         },
         "principle": "Tell {{name}} a principle to apply in every answer",
         "hide": "Hide this suggestion"
@@ -2623,6 +2676,7 @@
     "forget": "Forget",
     "saving": "Saving",
     "saveError": "Couldn't save that change.",
+    "principlesRemain": "These principles still apply in Lens. {{titles}}",
     "updated": "Updated {{date}}"
   },
   "python": {

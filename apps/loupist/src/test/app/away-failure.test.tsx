@@ -15,7 +15,7 @@ it("holds an explicit Send when the admitted outbox retry fails while another ch
     await user.click(screen.getByRole("button", { name: "Send" }));
     await screen.findByRole("button", { name: "Stop response" });
     await user.type(composer(), "Earlier queued instruction");
-    await user.click(screen.getByRole("button", { name: "Queue" }));
+    await user.click(screen.getByRole("button", { name: "Queue next" }));
     await screen.findByText("Earlier queued instruction");
     await user.click(screen.getByRole("button", { name: "Stop response" }));
     await screen.findByText("Response stopped. Queued messages were kept.");
@@ -52,9 +52,14 @@ it("holds an explicit Send when the admitted outbox retry fails while another ch
     await user.click(screen.getByRole("button", { name: "Send next now" }));
     await waitFor(() => expect(requests).toHaveBeenCalledTimes(2));
     await waitFor(() => expect(screen.queryByRole("button", { name: "Send next now" })).toBeNull());
-    await screen.findByText(/A visible partial response/);
+    const partial = "A visible partial response";
+    const streamingReply = () => document.querySelector(".message.assistant.streaming .message-content");
+    await waitFor(() => {
+      expect(streamingReply()).toBeVisible();
+      expect(streamingReply()).toHaveTextContent(partial);
+    });
     await user.click(newChatButton());
-    await waitFor(() => expect(screen.queryByText(/A visible partial response/)).toBeNull());
+    await waitFor(() => expect(streamingReply()?.textContent ?? "").not.toContain(partial));
     await act(async () => { fail(); });
     await user.click(screen.getByRole("button", { name: "How should we read the margin decline?" }));
     await screen.findByText(/The response could not be completed\. Try again/);

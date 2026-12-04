@@ -7,9 +7,7 @@ use serde_json::{json, Value};
 use super::*;
 use crate::chat::{
     approvals::APPROVAL_WAIT,
-    questions::{
-        self, check_question, ChatQuestion, ChatQuestionOption, QuestionAnswer, QuestionState,
-    },
+    questions::{check_question, ChatQuestion, ChatQuestionOption, QuestionAnswer, QuestionState},
     surface::ChatSurface,
 };
 
@@ -41,7 +39,7 @@ fn invalid(field: &str, expected: String) -> BrokerError {
 
 fn unanswered(question: &ChatQuestion) -> Value {
     json!({"answered": false, "assumed": question.recommended_label(), "next":
-        "The user did not answer. For a research or presentation choice, use the recommended option and say which one you used. Do not delete, stop, edit or pause a schedule; disable the briefing; retire a Lens section; unfollow an asset or replace the research focus; or update, resolve or forget Bot memory. Finish the reply and say what you need answered before making any of those changes. Other research, saves and work products may continue."})
+        "The user did not answer. For a research or presentation choice, use the recommended option and say which one you used. Do not delete, stop, edit or pause a schedule; retire a Lens section; unfollow an asset or replace the research focus; or update, resolve or forget Bot memory. Finish the reply and say what you need answered before making any of those changes. Other research, saves and work products may continue."})
 }
 
 impl AppToolExecutor {
@@ -101,14 +99,7 @@ impl AppToolExecutor {
             return Ok(unanswered(&question));
         };
         let call_id = current_tool_call_id();
-        let request_id = question.request_id.clone();
-        let receiver = questions::register(
-            &request_id,
-            &self.loupist_id,
-            self.capture.bound_chat_id.as_deref(),
-            self.capture.opening_task_id.as_deref(),
-            question.options.len(),
-        );
+        let receiver = crate::chat::waiting::question(self.waiting_source(), question.clone());
         let admission = park_tool_for_user();
         sink(call_id.clone(), question.clone());
         let answer = tokio::select! {

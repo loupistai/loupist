@@ -163,26 +163,29 @@ fn snapshot(state: &AppState, loupist: &str) -> Result<Value> {
         json!({"knowledgeMap":map,"nodes_by_kind":nodes,"edges_by_kind":edges,"growth_events":growth,"learning_reviews":reviews,"principles":principles,"methods":methods,"journal_count":journals.len(),"journals":journals,"inbox":inbox}),
     )
 }
-async fn briefing(state: &AppState, loupist: &str) -> Result<Value> {
-    let task = crate::briefings::commands::settings_set(
-        state,
-        crate::briefings::commands::SettingsRequest {
+async fn scheduled_summary(state: &AppState, loupist: &str) -> Result<Value> {
+    use crate::commands::scheduled_tasks::{open_preset, PresetCommand};
+    use crate::scheduled_tasks::types::{PresetId, WatchPreset};
+    let task = open_preset(
+        PresetCommand {
             loupist_id: loupist.into(),
-            enabled: true,
-            schedule: None,
-            edition: None,
+            preset: PresetId::Watch(WatchPreset::MorningSummary),
+            subjects: None,
+            subject: None,
+            params: None,
+            slots: None,
         },
-    )?
-    .task
-    .ok_or("missing briefing task")?;
+        state,
+    )
+    .await?;
     let selection = task
         .model_selection
         .as_ref()
-        .ok_or("missing briefing model selection")?;
+        .ok_or("missing scheduled summary model selection")?;
     if selection.model.as_ref().map(|m| m.id.as_str()) != Some(MODEL)
         || selection.thinking_level.as_deref() != Some("medium")
     {
-        return Err("briefing model mismatch".into());
+        return Err("scheduled summary model mismatch".into());
     }
     let captured = Arc::new(Mutex::new(trace::PiTrace::default()));
     let observer = captured.clone();
@@ -193,13 +196,13 @@ async fn briefing(state: &AppState, loupist: &str) -> Result<Value> {
         .scheduled
         .dispatch(state, loupist, &task.id, true)
         .await?
-        .ok_or("briefing not admitted")?;
+        .ok_or("scheduled summary not admitted")?;
     let receipt = tokio::time::timeout(Duration::from_secs(600), async {
         loop {
             let run = state
                 .store
                 .scheduled_task_run_get(loupist, &run.run_id)?
-                .ok_or("briefing missing")?;
+                .ok_or("scheduled summary missing")?;
             if run.status != crate::scheduled_tasks::types::RunStatus::Running {
                 return Ok::<_, Box<dyn std::error::Error + Send + Sync>>(run);
             }
@@ -213,15 +216,15 @@ async fn briefing(state: &AppState, loupist: &str) -> Result<Value> {
             receipt
                 .thread_id
                 .as_deref()
-                .ok_or("briefing chat missing")?,
+                .ok_or("scheduled summary chat missing")?,
         )?
-        .ok_or("briefing chat missing")?;
+        .ok_or("scheduled summary chat missing")?;
     let message = chat
         .messages
         .iter()
         .rev()
         .find(|m| m.role == crate::domain::ChatRole::Assistant)
-        .ok_or("briefing answer missing")?;
+        .ok_or("scheduled summary answer missing")?;
     let mut result = trace::persisted(message, &captured.lock().unwrap());
     trace::enrich_commits(state, &chat, message, &mut result)?;
     Ok(result)
@@ -329,7 +332,7 @@ async fn live_growth_scenario_v1() -> Result<()> {
                 processing = drain(&state,&loupist.id).await?;
             }
             let mut turns = vec![];
-            if index == 3 { turns.push(briefing(&state,&loupist.id).await?); }
+            if index == 3 { turns.push(scheduled_summary(&state,&loupist.id).await?); }
             else if !session.turns.is_empty() {
                 let chat = new_chat(&state,&loupist.id,&session.id)?;
                 for turn in &session.turns { turns.push(run_turn(&state,&chat,session,turn,MODEL,"medium",600_000).await?); }
@@ -341,7 +344,7 @@ async fn live_growth_scenario_v1() -> Result<()> {
             usage_start=ledger.len();
             append_atomic(&out,&mut bytes,&record)?;
             eprintln!("growth: saved {} nodes={} reviews={}",session.id,record["snapshot"]["knowledgeMap"]["nodes"].as_array().map_or(0,Vec::len),record["snapshot"]["learning_reviews"].as_array().map_or(0,Vec::len));
-            if turns.iter().any(|t|t["status"]!="completed") { return Err("Chat/briefing failed; snapshot preserved".into()); }
+            if turns.iter().any(|t|t["status"]!="completed") { return Err("Chat/scheduled summary failed; snapshot preserved".into()); }
         }
         Ok::<_,Box<dyn std::error::Error+Send+Sync>>(())
     }.await;

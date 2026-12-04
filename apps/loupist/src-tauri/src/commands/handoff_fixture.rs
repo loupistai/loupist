@@ -21,16 +21,31 @@ fn directory(state: &AppState) -> std::path::PathBuf {
     state.artifacts.app_data_dir.join("e2e-slow-handoff")
 }
 
+fn seeded_directory(state: &AppState) -> std::path::PathBuf {
+    state.artifacts.app_data_dir.join("e2e-seeded-chat")
+}
+
 pub(crate) fn prepare(state: &AppState) -> Result<(), CommandError> {
-    if !slow_handoff() && !release_learning() && !native_chat() {
+    let seeded_chat = cfg!(all(
+        target_os = "macos",
+        target_arch = "aarch64",
+        debug_assertions
+    )) && matches!(
+        std::env::var("LOUPIST_E2E_KNOWLEDGE_SEED").as_deref(),
+        Ok("1" | "persistence")
+    );
+    if !seeded_chat && !slow_handoff() && !release_learning() && !native_chat() {
         return Ok(());
     }
     #[cfg(all(target_os = "macos", target_arch = "aarch64", debug_assertions))]
     {
-        crate::commands::chat_fixture::install(
-            &directory(state),
-            include_str!("tests/fixtures/research_open_pi.py"),
-        )?;
+        let source = include_str!("tests/fixtures/research_open_pi.py");
+        if seeded_chat {
+            crate::commands::chat_fixture::install(&seeded_directory(state), source)?;
+        }
+        if slow_handoff() || release_learning() || native_chat() {
+            crate::commands::chat_fixture::install(&directory(state), source)?;
+        }
         Ok(())
     }
     #[cfg(not(all(target_os = "macos", target_arch = "aarch64", debug_assertions)))]
@@ -49,11 +64,19 @@ pub(crate) fn select(
     host_handoff: bool,
     mut artifacts: PiArtifacts,
 ) -> Result<PiArtifacts, CommandError> {
-    if (model_profile_id == MODEL_PROFILE && slow_handoff() && host_handoff)
+    let ordinary = model_profile_id == MODEL_PROFILE
+        && !host_handoff
+        && seeded_directory(state).join("fixture-pi").is_file();
+    if ordinary
+        || (model_profile_id == MODEL_PROFILE && slow_handoff() && host_handoff)
         || (model_profile_id == LEARNING_MODEL_PROFILE && release_learning())
         || (model_profile_id == CHAT_MODEL_PROFILE && native_chat())
     {
-        let directory = directory(state);
+        let directory = if ordinary {
+            seeded_directory(state)
+        } else {
+            directory(state)
+        };
         artifacts.executable = directory.join("fixture-pi");
         artifacts.runtime_dir = directory.join("fixture-runtime");
         artifacts.provider_credential = None;

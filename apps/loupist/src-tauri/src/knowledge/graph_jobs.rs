@@ -20,7 +20,19 @@ use super::model::{
 };
 use super::source::load_revision_span;
 use super::world_episodes::ReferenceBasis;
+use super::world_identity_log::{IdentityDecision, MergeOrigin, Resolved};
+use super::world_store::{self, Tier};
+use super::KnowledgeStore;
 use crate::util::sha256;
+
+mod call_transfer;
+use call_transfer::PendingCall;
+pub(super) use call_transfer::{account_model_call, refund_accounted_model_call};
+mod map_jobs;
+pub(in crate::knowledge) use map_jobs::{
+    active_phase_inputs, claim_empty_successor, claim_lane_head, claim_speculative_maps,
+    finish_map, predecessor, settle_superseded_map,
+};
 
 mod chunking;
 pub(crate) use chunking::Split;
@@ -53,6 +65,8 @@ pub const MAX_TIMEOUT_MS: u64 = 300_000;
 /// Sequential model waves in one episode (entities, entity resolution with
 /// relations, relation resolution with attributes, summaries) plus one spare.
 const EXTRACTION_WAVES: u64 = 5;
+/// Typical calls needed to start one episode. Denser episodes may spend more.
+const MIN_EPISODE_CALLS: u32 = 6;
 /// Extra runs for a Source whose attempt the host cut short: the app quit,
 /// crashed, lost power or the Mac slept mid-call.
 const HOST_INTERRUPTION_RETRIES: u8 = 2;
@@ -150,13 +164,71 @@ pub enum JobHoldCause {
     OutOfCredit,
 }
 
+/// Only the host dispatches these phases. Missing fields are the original serial job format.
+#[derive(Debug, Copy, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub(in crate::knowledge) enum AttemptPhase {
+    Map,
+    Reduce,
+}
+
+#[derive(Debug, Copy, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum SupersededMap {
+    Requeue,
+    Park,
+}
+
+#[derive(Debug, Copy, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum MapFunding {
+    Advance,
+    Independent,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(in crate::knowledge) struct MapCache {
+    pub input_digest: String,
+    pub mapped: super::world_extract::MappedEpisode,
+    pub calls_spent: u32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub previous_episode_key: Option<String>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub stage_ms: BTreeMap<String, u64>,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(test, derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub struct JobDocument {
     pub version: u32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(skip))]
+    pub(in crate::knowledge) phase: Option<AttemptPhase>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(skip))]
+    pub(in crate::knowledge) map_cache: Option<MapCache>,
+    /// An advance inherits the predecessor's balance at Reduce. A separately
+    /// funded legacy shard keeps its own grant, even if Map spent it all.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(skip))]
+    map_funding: Option<MapFunding>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(skip))]
+    superseded_map: Option<SupersededMap>,
     pub episode_kind: String,
     pub generation_id: String,
+    /// The generation that originally queued this Source chain. Recovery changes
+    /// the active generation, while historical predecessor receipts stay intact.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(skip))]
+    chain_generation_id: Option<String>,
+    /// The granted Source ceiling before debits. Old daily-exhaustion rows did
+    /// not record it; their positive remaining balance keeps its legacy meaning.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(skip))]
+    source_grant: Option<u32>,
     pub episode_key: String,
     /// Prior chunk of the same source span. Empty for a single-episode span.
     #[serde(default)]
@@ -209,7 +281,22 @@ pub struct JobDocument {
     /// Provenance shown to extraction.
     pub source_label: String,
     pub extraction: ExtractionBudget,
+    /// The unspent daily reservation of a running automatic Source attempt.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(skip))]
+    pub(super) daily_llm_calls: Option<u32>,
+    /// A partial daily reservation could not finish this chunk. Require more
+    /// calls before replaying it automatically, while keeping its spent calls.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(skip))]
+    daily_retry_min_calls: Option<u32>,
     pub dedup_key: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(skip))]
+    pending_call: Option<PendingCall>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    #[cfg_attr(test, ts(skip))]
+    metered_calls: BTreeMap<String, bool>,
     pub mutation_sent: bool,
     pub inference_attempted: bool,
     pub usage_uncertain: bool,
@@ -264,6 +351,21 @@ pub struct DroppedFigure {
 }
 
 impl JobDocument {
+    fn chain_generation(&self) -> &str {
+        self.chain_generation_id
+            .as_deref()
+            .unwrap_or(&self.generation_id)
+    }
+
+    fn rebase(&mut self, generation: &str) {
+        if self.generation_id != generation {
+            self.chain_generation_id
+                .get_or_insert_with(|| self.generation_id.clone());
+            self.generation_id = generation.to_owned();
+            self.map_cache = None;
+        }
+    }
+
     pub(super) fn reference_basis(&self) -> ReferenceBasis {
         self.reference_basis.unwrap_or_else(|| {
             if self
@@ -736,7 +838,8 @@ impl super::KnowledgeWrite<'_> {
                 continue;
             };
             let revision = super::revision::load_revision(self.tx, &revision_id)?;
-            let payload: super::SourceRecordPayload = serde_json::from_str(&revision.payload_json)?;
+            let payload: super::SourceRecordPayload =
+                serde_json::from_str(revision.payload_json()?)?;
             let source = payload.source;
             for capture in source.captures {
                 for representation in capture.representations {
@@ -820,7 +923,7 @@ impl super::KnowledgeWrite<'_> {
             return Ok(None);
         };
         let payload: super::SourceRecordPayload =
-            serde_json::from_str(&source_revision.payload_json)?;
+            serde_json::from_str(source_revision.payload_json()?)?;
         // A shared pack's reference Source enters the World only through its
         // pack's own claims; it is never sent to a model for extraction.
         let shared_pack = payload.source.provider_identity.starts_with("shared_pack:");
@@ -923,8 +1026,7 @@ impl super::KnowledgeWrite<'_> {
                     )?
                 {
                     let mut document = job.document.clone();
-                    document.generation_id =
-                        generation_for(self.tx, loupist_id, &job.world_record_id)?;
+                    document.rebase(&generation_for(self.tx, loupist_id, &job.world_record_id)?);
                     document.unsent_attempts = 0;
                     clear_lease(&mut document);
                     write_status(
@@ -1023,24 +1125,19 @@ impl super::KnowledgeWrite<'_> {
                 at_ms,
             })?,
         };
-        let revision_id = match world.revision_id {
-            Some(revision) => revision,
-            None => {
-                self.seal_world(SealWorld {
-                    loupist_id: loupist_id.into(),
-                    record_id: world.record_id.clone(),
-                    expected_revision_id: None,
-                    at_ms,
-                    nodes: Vec::new(),
-                    claims: Vec::new(),
-                    annotations: Vec::new(),
-                    dependencies: Vec::new(),
-                })?
-                .revision_id
-            }
-        };
-        let sealed = super::revision::load_revision(self.tx, &revision_id)?;
-        let snapshot: super::WorldSnapshotBody = serde_json::from_str(&sealed.payload_json)?;
+        if world.revision_id.is_none() {
+            self.seal_world(SealWorld {
+                loupist_id: loupist_id.into(),
+                record_id: world.record_id.clone(),
+                expected_revision_id: None,
+                at_ms,
+                nodes: Vec::new(),
+                claims: Vec::new(),
+                annotations: Vec::new(),
+                dependencies: Vec::new(),
+            })?;
+        }
+        let (revision, snapshot) = world_store::load_body(self.tx, &world.record_id, Tier::Live)?;
         let used: std::collections::BTreeSet<_> = snapshot
             .claims
             .iter()
@@ -1057,8 +1154,7 @@ impl super::KnowledgeWrite<'_> {
                     .flat_map(|annotation| annotation.source_span_ids.iter().map(String::as_str)),
             )
             .collect();
-        let dependencies: Vec<super::EvidenceRevision> =
-            serde_json::from_str(&sealed.dependency_json)?;
+        let dependencies = world_store::dependencies(self.tx, &world.record_id)?;
         let mut confirmed_spans = std::collections::BTreeSet::new();
         for dependency in dependencies
             .iter()
@@ -1066,7 +1162,7 @@ impl super::KnowledgeWrite<'_> {
         {
             let closed =
                 super::revision::current_source(self.tx, loupist_id, &dependency.record_id)?;
-            let payload: super::SourceRecordPayload = serde_json::from_str(&closed.payload_json)?;
+            let payload: super::SourceRecordPayload = serde_json::from_str(closed.payload_json()?)?;
             for span in payload
                 .source
                 .captures
@@ -1081,7 +1177,7 @@ impl super::KnowledgeWrite<'_> {
         }
         Ok(EnqueueWorld {
             record_id: world.record_id,
-            revision_id,
+            revision_id: revision.revision_id,
             confirmed_spans,
         })
     }
@@ -1157,7 +1253,7 @@ fn capture_authored_by_user(
     capture_id: &str,
 ) -> KnowledgeResult<bool> {
     let stored = super::revision::load_revision(tx, revision_id)?;
-    let payload: super::SourceRecordPayload = serde_json::from_str(&stored.payload_json)?;
+    let payload: super::SourceRecordPayload = serde_json::from_str(stored.payload_json()?)?;
     Ok(payload.source.captures.iter().any(|capture| {
         capture.capture_id == capture_id && capture.authorship == super::Authorship::User
     }))
@@ -1192,22 +1288,14 @@ fn claim_class(document: &JobDocument) -> u8 {
 /// Calls this claim would spend, including a predecessor's unused calls that
 /// move onto a follower when it starts. Nothing is written.
 pub(super) fn dispatch_calls(tx: &Transaction<'_>, job: &GraphJobView) -> KnowledgeResult<u32> {
-    if job.document.extraction.max_llm_calls != 0 || job.document.episode_kind != EPISODE_SPAN {
+    if job.document.map_funding == Some(MapFunding::Independent)
+        || (job.document.extraction.max_llm_calls != 0
+            && job.document.map_funding != Some(MapFunding::Advance))
+        || job.document.episode_kind != EPISODE_SPAN
+    {
         return Ok(job.document.extraction.max_llm_calls);
     }
-    let Some(previous_key) = &job.document.previous_episode_key else {
-        return Ok(0);
-    };
-    let previous = tx
-        .query_row(
-            "SELECT job_id, loupist_id, world_record_id, world_revision_id, status, payload_json,
-                payload_digest, created_at_ms
-         FROM knowledge_graph_outbox WHERE loupist_id = ?1
-           AND json_valid(payload_json) AND json_extract(payload_json, '$.episodeKey') = ?2",
-            params![job.loupist_id, previous_key],
-            row_to_job,
-        )
-        .optional()?;
+    let previous = predecessor(tx, job)?;
     let Some(previous) = previous else {
         return Ok(0);
     };
@@ -1216,19 +1304,29 @@ pub(super) fn dispatch_calls(tx: &Transaction<'_>, job: &GraphJobView) -> Knowle
     }
     let remaining = previous.document.extraction.max_llm_calls;
     let document = &job.document;
-    if remaining >= 2
-        && !document.mutation_sent
-        && !document.inference_attempted
-        && !document.usage_uncertain
-        && document.attempt_id.is_none()
-        && document.lease_expires_at_ms.is_none()
-        && document.interrupted_attempts == 0
-        && document.host_interruptions == 0
-        && document.unsent_attempts == 0
-    {
-        Ok(remaining)
+    if can_inherit(document, remaining, 1) {
+        Ok(remaining.saturating_add(document.extraction.max_llm_calls))
     } else {
-        Ok(0)
+        Ok(document.extraction.max_llm_calls)
+    }
+}
+
+fn can_inherit(document: &JobDocument, remaining: u32, minimum: u32) -> bool {
+    if document.mutation_sent || document.inference_attempted || has_unsettled_attempt(document) {
+        return false;
+    }
+    match document.map_funding {
+        // A recovered speculative attempt has not yet collected its predecessor's
+        // balance. Its retry counter does not cancel that one-time transfer.
+        Some(MapFunding::Advance) => true,
+        Some(MapFunding::Independent) => false,
+        None => {
+            document.extraction.max_llm_calls == 0
+                && remaining >= minimum
+                && document.interrupted_attempts == 0
+                && document.host_interruptions == 0
+                && document.unsent_attempts == 0
+        }
     }
 }
 
@@ -1242,23 +1340,55 @@ pub(super) fn allowance_limits(
         .unwrap_or_default()
 }
 
-/// A source span the daily allowance will not start. User attempts are never refused.
-pub(super) fn allowance_refuses(
+fn daily_admission_calls(document: &JobDocument, calls: u32) -> u32 {
+    let mapped = document.map_cache.as_ref().map_or(0, |m| m.calls_spent);
+    calls
+        .min(MIN_EPISODE_CALLS.saturating_sub(mapped))
+        .max(document.daily_retry_min_calls.unwrap_or_default())
+}
+
+fn world_attempt_admission(
     state: &crate::scheduled_tasks::allowance::AllowanceState,
     job: &GraphJobView,
     calls: u32,
-    provider: Option<&str>,
-) -> bool {
-    job.document.episode_kind == EPISODE_SPAN
-        && calls >= 2
-        && !job.document.user_attempt
-        && crate::scheduled_tasks::allowance::admit_world_attempt(
-            state,
-            allowance_origin(&job.document),
-            calls,
-            provider,
-        )
-        .is_err()
+    settings: &GraphProcessingSettings,
+) -> Result<Option<u32>, crate::scheduled_tasks::allowance::Hold> {
+    use crate::scheduled_tasks::allowance::{world_remaining, WorldOrigin};
+    let document = &job.document;
+    if document
+        .map_cache
+        .as_ref()
+        .is_some_and(|m| m.mapped.is_empty())
+    {
+        return Ok(Some(0));
+    }
+    if document.episode_kind != EPISODE_SPAN || calls == 0 || document.user_attempt {
+        return Ok(None);
+    }
+    let origin = allowance_origin(document);
+    let remaining = world_remaining(state, origin, settings.helper_provider.as_deref())?;
+    if origin == WorldOrigin::Background {
+        if let Some(hold) = settings
+            .fast_model_route()
+            .and_then(|(provider, _)| state.provider_holds.get(provider))
+        {
+            return Err(hold.clone());
+        }
+    }
+    if remaining < daily_admission_calls(document, calls) {
+        return Err(state.allowance_hold());
+    }
+    Ok(Some(calls.min(remaining)))
+}
+
+/// A source span the daily allowance will not start. User attempts are never refused.
+pub(super) fn world_attempt_hold(
+    state: &crate::scheduled_tasks::allowance::AllowanceState,
+    job: &GraphJobView,
+    calls: u32,
+    settings: &GraphProcessingSettings,
+) -> Option<crate::scheduled_tasks::allowance::Hold> {
+    world_attempt_admission(state, job, calls, settings).err()
 }
 
 /// User attempts, then chat, then background; oldest first inside a class.
@@ -1317,6 +1447,31 @@ pub(super) fn accept_cut(
     request: AddToWorld,
     new_chunker: u32,
 ) -> KnowledgeResult<GraphJobView> {
+    accept_cut_for(
+        tx,
+        blobs,
+        settings,
+        request,
+        new_chunker,
+        EpisodeAdmission::Standard,
+    )
+    .map(|(job, _)| job)
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum EpisodeAdmission {
+    Standard,
+    RestoreReread,
+}
+
+fn accept_cut_for(
+    tx: &Transaction<'_>,
+    blobs: &BlobStore,
+    settings: &GraphProcessingSettings,
+    request: AddToWorld,
+    new_chunker: u32,
+    admission: EpisodeAdmission,
+) -> KnowledgeResult<(GraphJobView, bool)> {
     validate_loupist_id(&request.loupist_id)?;
     validate_knowledge_id(&request.world_record_id, "rec")?;
     validate_knowledge_id(&request.world_revision_id, "rev")?;
@@ -1342,7 +1497,12 @@ pub(super) fn accept_cut(
         &request.world_record_id,
         &request.world_revision_id,
     )?;
-    let chunker = span_chunker(tx, &request)?.unwrap_or(new_chunker);
+    let reread = admission == EpisodeAdmission::RestoreReread;
+    let chunker = if reread {
+        new_chunker
+    } else {
+        span_chunker(tx, &request)?.unwrap_or(new_chunker)
+    };
     let material = load_revision_span(
         tx,
         blobs,
@@ -1407,6 +1567,7 @@ pub(super) fn accept_cut(
     )?;
     let chunks = chunk_episode(&body, chunker)?;
     let mut created = None;
+    let mut queued = false;
     let mut previous_episode_key = None;
     let (reference_time, reference_basis) =
         reference_time_for(material.publication_time.as_ref(), material.received_at_ms);
@@ -1432,12 +1593,27 @@ pub(super) fn accept_cut(
         if chunks.len() > 1 {
             identity["chunkIndex"] = json!(index);
         }
+        if reread {
+            identity["restoreRevisionId"] = json!(request.world_revision_id);
+            // A reindex, model change, or Source metadata edit must not open a
+            // second allowance for the same retained span and restore.
+            let identity = identity.as_object_mut().expect("episode identity object");
+            for key in [
+                "modelProfile",
+                "embeddingProfile",
+                "sourceRevisionId",
+                "generationId",
+            ] {
+                identity.remove(key);
+            }
+        }
         let dedup_key = dedup_digest(&identity)?;
         if let Some(existing) = find_dedup(
             tx,
             &request.loupist_id,
             &request.world_record_id,
             &dedup_key,
+            reread,
         )? {
             previous_episode_key = Some(existing.document.episode_key.clone());
             if created.is_none() {
@@ -1459,6 +1635,14 @@ pub(super) fn accept_cut(
                 share_budget(extraction.max_embedding_calls, chunks.len(), index);
         }
         let document = JobDocument {
+            chain_generation_id: None,
+            source_grant: Some(extraction.max_llm_calls),
+            pending_call: None,
+            metered_calls: BTreeMap::new(),
+            phase: None,
+            map_cache: None,
+            map_funding: None,
+            superseded_map: None,
             version: 1,
             episode_kind: EPISODE_SPAN.to_string(),
             generation_id: generation.clone(),
@@ -1469,8 +1653,8 @@ pub(super) fn accept_cut(
             source_binding: Some(chunk_binding),
             origin_chat_id: origin_chat_id.clone(),
             origin_message_id: origin_message_id.clone(),
-            origin,
-            user_attempt: false,
+            origin: if reread { JobOrigin::Chat } else { origin },
+            user_attempt: reread,
             artifact_utf8: None,
             logical_digest: None,
             publication_time: material.publication_time.clone(),
@@ -1484,6 +1668,8 @@ pub(super) fn accept_cut(
             chunker,
             source_label: source_label.clone(),
             extraction: chunk_extraction,
+            daily_llm_calls: None,
+            daily_retry_min_calls: None,
             dedup_key: dedup_key.clone(),
             mutation_sent: false,
             inference_attempted: false,
@@ -1510,12 +1696,15 @@ pub(super) fn accept_cut(
                 .saturating_add(i64::try_from(index).unwrap_or(i64::MAX)),
             &document,
         )?;
+        queued = true;
         previous_episode_key = Some(episode_key);
         if created.is_none() {
             created = Some(job);
         }
     }
-    created.ok_or(KnowledgeError::Invalid("graph episode was not queued"))
+    created
+        .map(|job| (job, queued))
+        .ok_or(KnowledgeError::Invalid("graph episode was not queued"))
 }
 
 #[cfg(any(test, feature = "eval-harness"))]
@@ -1561,10 +1750,19 @@ pub fn accept_sealed_world(
         &request.loupist_id,
         &request.world_record_id,
         &dedup_key,
+        false,
     )? {
         return Ok(existing);
     }
     let document = JobDocument {
+        chain_generation_id: None,
+        source_grant: None,
+        pending_call: None,
+        metered_calls: BTreeMap::new(),
+        phase: None,
+        map_cache: None,
+        map_funding: None,
+        superseded_map: None,
         version: 1,
         episode_kind: EPISODE_SEALED.to_string(),
         generation_id,
@@ -1598,6 +1796,8 @@ pub fn accept_sealed_world(
             max_embedding_calls: settings.max_embedding_calls,
             timeout_ms: settings.timeout_ms,
         },
+        daily_llm_calls: None,
+        daily_retry_min_calls: None,
         dedup_key: dedup_key.clone(),
         mutation_sent: false,
         inference_attempted: false,
@@ -1736,6 +1936,7 @@ pub(crate) fn reload_world(
     let Some(revision) = world.revision_id else {
         return Ok(None);
     };
+    invalidate_world_inputs(tx, loupist_id, &world.record_id)?;
     for job in list_jobs(tx, loupist_id)? {
         if job.world_record_id == world.record_id
             && job.document.episode_kind == EPISODE_RECOVERY
@@ -1760,6 +1961,36 @@ pub(crate) fn reload_world(
     .map(Some)
 }
 
+/// Speculative work from any Source can contain the old World's vocabulary
+/// or graph. Keep attempt receipts and balances while removing derived bytes.
+pub(super) fn invalidate_world_inputs(
+    tx: &Transaction<'_>,
+    owner: &str,
+    world: &str,
+) -> KnowledgeResult<()> {
+    // A dispatched Map may have no cached bytes yet. Keep its attempt alive
+    // to settle the paid call, but fence its reply even if the prompt still
+    // hashes to the same inputs. A parked predecessor remains authoritative.
+    tx.execute(
+        "UPDATE knowledge_graph_outbox
+         SET payload_json = json_set(payload_json, '$.supersededMap', 'requeue')
+         WHERE loupist_id = ?1 AND world_record_id = ?2 AND status = 'running'
+           AND json_valid(payload_json)
+           AND json_extract(payload_json, '$.phase') = 'map'
+           AND json_extract(payload_json, '$.supersededMap') IS NULL",
+        params![owner, world],
+    )?;
+    tx.execute(
+        "UPDATE knowledge_graph_outbox
+         SET payload_json = json_remove(payload_json, '$.mapCache', '$.artifactUtf8')
+         WHERE loupist_id = ?1 AND world_record_id = ?2 AND json_valid(payload_json)
+           AND (json_extract(payload_json, '$.mapCache') IS NOT NULL
+                OR json_extract(payload_json, '$.artifactUtf8') IS NOT NULL)",
+        params![owner, world],
+    )?;
+    super::world_extract::purge_index(tx, owner, Some(world))
+}
+
 /// Queue a local rebuild from the sealed head (recovery and reload).
 #[allow(clippy::too_many_arguments)]
 fn insert_world_load(
@@ -1778,6 +2009,14 @@ fn insert_world_load(
     let logical_digest = super::revision::load_revision(tx, revision)?.revision_digest;
     let dedup_key = format!("{revision}:{generation_id}");
     let document = JobDocument {
+        chain_generation_id: None,
+        source_grant: None,
+        pending_call: None,
+        metered_calls: BTreeMap::new(),
+        phase: None,
+        map_cache: None,
+        map_funding: None,
+        superseded_map: None,
         version: 1,
         episode_kind: EPISODE_RECOVERY.into(),
         generation_id,
@@ -1811,6 +2050,8 @@ fn insert_world_load(
             max_embedding_calls: settings.max_embedding_calls,
             timeout_ms: settings.timeout_ms,
         },
+        daily_llm_calls: None,
+        daily_retry_min_calls: None,
         dedup_key: dedup_key.clone(),
         mutation_sent: false,
         inference_attempted: false,
@@ -1935,74 +2176,33 @@ pub(super) fn queued_loupist_heads(
     tx: &Transaction<'_>,
     hot_chats: &[String],
 ) -> KnowledgeResult<Vec<GraphJobView>> {
-    // Read predecessor keys once. A correlated scan of full job JSON for each
-    // queued chunk makes a large backfill quadratic and blocks other folder reads.
-    // A chunk waits for the chunk before it, which is only extraction context:
-    // once that chunk can no longer finish, the rest of the Source still runs.
-    let mut statement = tx.prepare(
-        "WITH completed AS MATERIALIZED (
-           SELECT loupist_id, json_extract(payload_json, '$.episodeKey') AS episode_key
-           FROM knowledge_graph_outbox WHERE status = 'completed' AND json_valid(payload_json)
-         ), pending AS MATERIALIZED (
-           SELECT loupist_id, json_extract(payload_json, '$.episodeKey') AS episode_key
-           FROM knowledge_graph_outbox
-           WHERE status IN ('queued', 'running', 'paused_budget', 'reconcile_required',
-                            'failed_extraction', 'failed_before_mutation') AND json_valid(payload_json)
-         )
-         SELECT job_id, loupist_id, world_record_id, world_revision_id, status, payload_json,
-                payload_digest, created_at_ms
-         FROM knowledge_graph_outbox WHERE job_id IN (
-           SELECT job_id FROM (
-             SELECT job_id, ROW_NUMBER() OVER (
-               PARTITION BY loupist_id
-               ORDER BY COALESCE(json_extract(payload_json, '$.originChatId')
-                                   IN (SELECT value FROM json_each(?1)), 0) DESC,
-                        created_at_ms, job_id
-             ) AS position
-             FROM knowledge_graph_outbox candidate
-             WHERE status = 'queued' AND json_valid(payload_json)
-               AND (json_extract(payload_json, '$.episodeKind') = 'world_recovery'
-                 OR NOT EXISTS (
-                   SELECT 1 FROM knowledge_graph_outbox blocked
-                   WHERE blocked.world_record_id = candidate.world_record_id
-                     AND (blocked.status = 'reconcile_required'
-                       OR (blocked.status IN ('queued', 'running')
-                         AND json_valid(blocked.payload_json)
-                         AND json_extract(blocked.payload_json, '$.episodeKind') = 'world_recovery'))
-                 ))
-               AND (json_extract(payload_json, '$.previousEpisodeKey') IS NULL
-                 OR EXISTS (
-                   SELECT 1 FROM completed previous
-                   WHERE previous.loupist_id = candidate.loupist_id
-                     AND previous.episode_key = json_extract(candidate.payload_json, '$.previousEpisodeKey')
-                 )
-                 OR NOT EXISTS (
-                   SELECT 1 FROM pending previous
-                   WHERE previous.loupist_id = candidate.loupist_id
-                     AND previous.episode_key = json_extract(candidate.payload_json, '$.previousEpisodeKey')
-                 ))
-           ) WHERE position = 1
-         ) ORDER BY created_at_ms, job_id"
-    )?;
-    let rows = statement
-        .query_map([serde_json::to_string(hot_chats)?], row_to_job)?
-        .collect::<Result<Vec<_>, _>>()?;
-    Ok(rows)
+    let mut jobs = queued_runnable(tx)?;
+    jobs.sort_by_key(|job| {
+        !job.document
+            .origin_chat_id
+            .as_ref()
+            .is_some_and(|id| hot_chats.contains(id))
+    });
+    let mut owners = BTreeSet::new();
+    jobs.retain(|job| owners.insert(job.loupist_id.clone()));
+    jobs.sort_by(|a, b| (a.created_at_ms, &a.job_id).cmp(&(b.created_at_ms, &b.job_id)));
+    Ok(jobs)
 }
 
-/// Every queued job that can start now: its predecessor is settled or gone,
+/// Every queued job whose exact predecessor has settled (or has no predecessor),
 /// and recovery is not blocking its World. A job the allowance cannot admit
 /// is left in this list so the caller can skip it without blocking the rest.
 pub(super) fn queued_runnable(tx: &Transaction<'_>) -> KnowledgeResult<Vec<GraphJobView>> {
     let mut statement = tx.prepare(
-        "WITH completed AS MATERIALIZED (
-           SELECT loupist_id, json_extract(payload_json, '$.episodeKey') AS episode_key
-           FROM knowledge_graph_outbox WHERE status = 'completed' AND json_valid(payload_json)
-         ), pending AS MATERIALIZED (
-           SELECT loupist_id, json_extract(payload_json, '$.episodeKey') AS episode_key
-           FROM knowledge_graph_outbox
-           WHERE status IN ('queued', 'running', 'paused_budget', 'reconcile_required',
-                            'failed_extraction', 'failed_before_mutation') AND json_valid(payload_json)
+        "WITH settled AS MATERIALIZED (
+           SELECT loupist_id,world_record_id,
+                  json_extract(payload_json, '$.episodeKey') AS episode_key,
+                  coalesce(json_extract(payload_json,'$.chainGenerationId'),json_extract(payload_json,'$.generationId')) AS generation,
+                  json_extract(payload_json, '$.sourceBinding.sourceRecordId') AS source_record,
+                  json_extract(payload_json, '$.sourceBinding.sourceRevisionId') AS revision,
+                  json_extract(payload_json, '$.sourceBinding.spanId') AS span
+           FROM knowledge_graph_outbox WHERE status IN
+             ('completed','reconciled_without_retry','cancelled_before_start') AND json_valid(payload_json)
          )
          SELECT job_id, loupist_id, world_record_id, world_revision_id, status, payload_json,
                 payload_digest, created_at_ms
@@ -2019,14 +2219,14 @@ pub(super) fn queued_runnable(tx: &Transaction<'_>) -> KnowledgeResult<Vec<Graph
              ))
            AND (json_extract(payload_json, '$.previousEpisodeKey') IS NULL
              OR EXISTS (
-               SELECT 1 FROM completed previous
+               SELECT 1 FROM settled previous
                WHERE previous.loupist_id = candidate.loupist_id
+                 AND previous.world_record_id = candidate.world_record_id
                  AND previous.episode_key = json_extract(candidate.payload_json, '$.previousEpisodeKey')
-             )
-             OR NOT EXISTS (
-               SELECT 1 FROM pending previous
-               WHERE previous.loupist_id = candidate.loupist_id
-                 AND previous.episode_key = json_extract(candidate.payload_json, '$.previousEpisodeKey')
+                 AND previous.generation = coalesce(json_extract(candidate.payload_json,'$.chainGenerationId'),json_extract(candidate.payload_json,'$.generationId'))
+                 AND previous.source_record IS json_extract(candidate.payload_json, '$.sourceBinding.sourceRecordId')
+                 AND previous.revision IS json_extract(candidate.payload_json, '$.sourceBinding.sourceRevisionId')
+                 AND previous.span IS json_extract(candidate.payload_json, '$.sourceBinding.spanId')
              ))
          ORDER BY created_at_ms, job_id",
     )?;
@@ -2052,23 +2252,13 @@ pub(crate) fn queued_holds(
         .state(Some(&connection), limits, now_ms)
         .map_err(|_| KnowledgeError::Invalid("could not read the daily allowance"))?;
     let tx = connection.transaction()?;
-    let provider = load_settings(&tx, loupist_id)?
-        .helper_provider
-        .filter(|provider| !provider.is_empty());
+    let settings = load_settings(&tx, loupist_id)?;
     let mut holds = BTreeMap::new();
     for job in list_jobs_with_status(&tx, loupist_id, JOB_QUEUED)? {
         let calls = dispatch_calls(&tx, &job)?;
-        if !allowance_refuses(&state, &job, calls, provider.as_deref()) {
-            continue;
+        if let Some(hold) = world_attempt_hold(&state, &job, calls, &settings) {
+            holds.insert(job.job_id, job_hold(hold));
         }
-        let reason = crate::scheduled_tasks::allowance::admit_world_attempt(
-            &state,
-            allowance_origin(&job.document),
-            calls,
-            provider.as_deref(),
-        )
-        .expect_err("refused attempt");
-        holds.insert(job.job_id, job_hold(reason));
     }
     Ok(holds)
 }
@@ -2249,6 +2439,60 @@ pub fn pause_processing(
     Ok(changed)
 }
 
+fn has_unsettled_attempt(document: &JobDocument) -> bool {
+    document.mutation_sent
+        || document.usage_uncertain
+        || document.attempt_id.is_some()
+        || document.lease_expires_at_ms.is_some()
+}
+
+/// Older daily stops cleared the reservation and lease but left the
+/// inference flag set. They did not record the failed reservation's size,
+/// so use the ordinary admission minimum with the calls still available.
+fn daily_recovery_minimum(job: &GraphJobView) -> Option<u32> {
+    let document = &job.document;
+    if document.episode_kind != EPISODE_SPAN
+        || document.user_attempt
+        || document.failure.is_some()
+        || has_unsettled_attempt(document)
+        || document.extraction.max_embedding_calls == 0
+    {
+        return None;
+    }
+    document.daily_retry_min_calls.or_else(|| {
+        let remaining = document.extraction.max_llm_calls;
+        (job.status == JOB_PAUSED
+            && document.inference_attempted
+            && remaining >= 2
+            && document.source_grant.is_none_or(|grant| remaining < grant))
+        .then_some(remaining.min(MIN_EPISODE_CALLS))
+    })
+}
+
+fn blocks_resume(job: &GraphJobView) -> bool {
+    let document = &job.document;
+    if has_unsettled_attempt(document)
+        || document
+            .failure
+            .as_ref()
+            .is_some_and(|failure| failure.kind == JobFailureKind::WorldFull)
+    {
+        return true;
+    }
+    if let Some(minimum) = daily_recovery_minimum(job) {
+        return document.extraction.max_llm_calls < minimum;
+    }
+    document.inference_attempted
+        || (document.episode_kind == EPISODE_SPAN
+            && !document
+                .map_cache
+                .as_ref()
+                .is_some_and(|m| m.mapped.is_empty())
+            && (document.extraction.max_embedding_calls == 0
+                || (document.previous_episode_key.is_none()
+                    && document.extraction.max_llm_calls == 0)))
+}
+
 pub fn resume_processing(
     tx: &Transaction<'_>,
     settings: &mut GraphProcessingSettings,
@@ -2259,22 +2503,7 @@ pub fn resume_processing(
     let jobs = list_jobs_with_status(tx, loupist_id, JOB_PAUSED)?;
     let mut blocked = jobs
         .iter()
-        .filter(|job| {
-            let document = &job.document;
-            document.mutation_sent
-                || document.inference_attempted
-                || document.usage_uncertain
-                || document.attempt_id.is_some()
-                || document.lease_expires_at_ms.is_some()
-                || document
-                    .failure
-                    .as_ref()
-                    .is_some_and(|failure| failure.kind == JobFailureKind::WorldFull)
-                || (document.episode_kind == EPISODE_SPAN
-                    && document.previous_episode_key.is_none()
-                    && (document.extraction.max_llm_calls < 2
-                        || document.extraction.max_embedding_calls == 0))
-        })
+        .filter(|job| blocks_resume(job))
         .map(|job| job.job_id.clone())
         .collect::<BTreeSet<_>>();
     // A follower cannot run while its spent predecessor stays parked. Keep
@@ -2302,29 +2531,25 @@ pub fn resume_processing(
         }
     }
     for job in jobs {
-        let document = &job.document;
-        // Resume an untouched queue entry, never a previous paid or uncertain attempt.
+        // Resume a queue entry that can safely run on its remaining budget.
         if blocked.contains(&job.job_id)
-            || document.mutation_sent
-            || document.inference_attempted
-            || document.usage_uncertain
-            || document.attempt_id.is_some()
-            || document.lease_expires_at_ms.is_some()
-            || document
-                .failure
-                .as_ref()
-                .is_some_and(|failure| failure.kind == JobFailureKind::WorldFull)
             || settings
                 .inactive_loupists
                 .iter()
                 .any(|loupist| loupist == loupist_id)
             || settings
                 .quarantined_generations
-                .contains(&document.generation_id)
+                .contains(&job.document.generation_id)
         {
             continue;
         }
-        if write_status(tx, &job.job_id, JOB_PAUSED, JOB_QUEUED, document)? {
+        let minimum = daily_recovery_minimum(&job);
+        let mut document = job.document;
+        if minimum.is_some() {
+            document.daily_retry_min_calls = minimum;
+            document.inference_attempted = false;
+        }
+        if write_status(tx, &job.job_id, JOB_PAUSED, JOB_QUEUED, &document)? {
             changed += 1;
         }
     }
@@ -2417,18 +2642,53 @@ pub fn retry_source_with_allowance(
             "Source is price data, which World building does not read",
         ));
     }
+    // Read now can promote a deferred attempt even after the daily hold
+    // lifts. Keep the Source budget it still has.
+    if let Some(job) = jobs.iter().find(|job| {
+        matches!(job.status.as_str(), JOB_QUEUED | JOB_PAUSED)
+            && daily_recovery_minimum(job)
+                .is_some_and(|minimum| job.document.extraction.max_llm_calls >= minimum)
+    }) {
+        if !ready_to_run(settings, job) {
+            return Err(KnowledgeError::Invalid(
+                "enable World building before retrying",
+            ));
+        }
+        let mut document = job.document.clone();
+        document.daily_retry_min_calls = None;
+        document.inference_attempted = false;
+        document.user_attempt = true;
+        document.origin = JobOrigin::Chat;
+        write_status(tx, &job.job_id, &job.status, JOB_QUEUED, &document)?;
+        if job.status == JOB_PAUSED {
+            // Earlier versions parked the unfunded tail behind the daily
+            // stop. Requeue that tail so it can inherit the head's unused calls.
+            for follower in source_episode_tail(&jobs, job)?.into_iter().skip(1) {
+                if follower.status != JOB_PAUSED {
+                    continue;
+                }
+                if blocks_resume(follower) || follower.document.inference_attempted {
+                    break;
+                }
+                write_status(
+                    tx,
+                    &follower.job_id,
+                    JOB_PAUSED,
+                    JOB_QUEUED,
+                    &follower.document,
+                )?;
+            }
+        }
+        return load_job(tx, &job.job_id);
+    }
     if let Some(allowance) = allowance {
-        let provider = settings
-            .helper_provider
-            .as_deref()
-            .filter(|provider| !provider.is_empty());
         let mut held = None;
         for job in &jobs {
             if job.status != JOB_QUEUED {
                 continue;
             }
             let calls = dispatch_calls(tx, job)?;
-            if allowance_refuses(allowance, job, calls, provider) {
+            if world_attempt_hold(allowance, job, calls, settings).is_some() {
                 held = Some(job);
                 break;
             }
@@ -2446,6 +2706,7 @@ pub fn retry_source_with_allowance(
         matches!(job.status.as_str(), JOB_RUNNING | JOB_RECONCILE)
             || (job.status == JOB_QUEUED
                 && (job.document.extraction.max_llm_calls >= 2
+                    || job.document.map_cache.is_some()
                     || job.document.previous_episode_key.is_none()))
     }) {
         return Err(KnowledgeError::Invalid(
@@ -2455,7 +2716,7 @@ pub fn retry_source_with_allowance(
     // A stopped chunk can run once the one before it is settled for good:
     // completed, or retired after reconciliation. A retired chunk stays as it
     // ended; none of its calls run again.
-    let mut head = jobs
+    let head = jobs
         .iter()
         .find(|job| {
             job_retryable(job)
@@ -2473,11 +2734,10 @@ pub fn retry_source_with_allowance(
                         })
                     })
         })
-        .cloned()
         .ok_or(KnowledgeError::Invalid(
             "Source has no stopped span to retry",
         ))?;
-    if !ready_to_run(settings, &head)
+    if !ready_to_run(settings, head)
         || settings
             .quarantined_generations
             .contains(&head.document.generation_id)
@@ -2505,21 +2765,13 @@ pub fn retry_source_with_allowance(
     );
     if !stopped
         && !world_full
+        && daily_recovery_minimum(head).is_none()
         && head.document.extraction.max_llm_calls >= 2
         && head.document.extraction.max_embedding_calls > 0
     {
         return Err(KnowledgeError::Invalid("Source allowance has not run out"));
     }
-    let mut tail = vec![head.clone()];
-    while let Some(next) = jobs.iter().find(|job| {
-        job.document.previous_episode_key.as_ref()
-            == Some(&tail.last().unwrap().document.episode_key)
-    }) {
-        if tail.iter().any(|job| job.job_id == next.job_id) {
-            return Err(KnowledgeError::Invalid("Source episode chain is invalid"));
-        }
-        tail.push(next.clone());
-    }
+    let tail = source_episode_tail(&jobs, head)?;
     // A dispatched/uncertain follower is never silently reset with the head.
     if tail.iter().any(|job| {
         !matches!(
@@ -2538,6 +2790,9 @@ pub fn retry_source_with_allowance(
     for (index, job) in tail.iter().enumerate() {
         let mut document = job.document.clone();
         document.extraction = budget(settings);
+        document.source_grant = Some(document.extraction.max_llm_calls);
+        document.map_funding = None;
+        document.daily_retry_min_calls = None;
         if index > 0 {
             document.extraction.max_llm_calls = 0;
         }
@@ -2553,21 +2808,39 @@ pub fn retry_source_with_allowance(
         document.dropped_figures.clear();
         write_status(tx, &job.job_id, &job.status, JOB_QUEUED, &document)?;
     }
-    head = load_job(tx, &head.job_id)?;
-    Ok(head)
+    load_job(tx, &head.job_id)
+}
+
+fn source_episode_tail<'a>(
+    jobs: &'a [GraphJobView],
+    head: &'a GraphJobView,
+) -> KnowledgeResult<Vec<&'a GraphJobView>> {
+    let mut tail = vec![head];
+    let mut episode_key = &head.document.episode_key;
+    while let Some(next) = jobs.iter().find(|job| {
+        map_jobs::same_chain(job, head)
+            && job.document.previous_episode_key.as_ref() == Some(episode_key)
+    }) {
+        if tail.iter().any(|job| job.job_id == next.job_id) {
+            return Err(KnowledgeError::Invalid("Source episode chain is invalid"));
+        }
+        tail.push(next);
+        episode_key = &next.document.episode_key;
+    }
+    Ok(tail)
 }
 
 /// The most Sources one "Continue all" may name.
 pub const MAX_CONTINUED_SOURCES: usize = 1_000;
 
-/// What one "Continue all" did.
+/// How many named Sources were queued or skipped.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize)]
 #[cfg_attr(test, derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub struct SourcesRetried {
     /// Sources given a fresh allowance and queued again.
     pub continued: u32,
-    /// Sources [`retry_source_processing`] refused, left as they were.
+    /// Sources left as they were.
     pub skipped: u32,
 }
 
@@ -2585,15 +2858,7 @@ pub fn retry_sources_processing(
     record_ids: &[String],
     confirmed_llm_calls: u32,
 ) -> KnowledgeResult<SourcesRetried> {
-    validate_loupist_id(loupist_id)?;
-    if record_ids.is_empty() || record_ids.len() > MAX_CONTINUED_SOURCES {
-        return Err(KnowledgeError::Invalid(
-            "name between 1 and 1000 Sources to continue",
-        ));
-    }
-    if settings.max_llm_calls != confirmed_llm_calls {
-        return Err(KnowledgeError::AllowanceChanged);
-    }
+    validate_source_batch(settings, loupist_id, record_ids, confirmed_llm_calls)?;
     let mut retried = SourcesRetried::default();
     let unique: BTreeSet<&str> = record_ids.iter().map(String::as_str).collect();
     for record_id in unique {
@@ -2605,6 +2870,159 @@ pub fn retry_sources_processing(
         }
     }
     Ok(retried)
+}
+
+fn validate_source_batch(
+    settings: &GraphProcessingSettings,
+    loupist_id: &str,
+    record_ids: &[String],
+    confirmed_llm_calls: u32,
+) -> KnowledgeResult<()> {
+    validate_loupist_id(loupist_id)?;
+    if record_ids.is_empty() || record_ids.len() > MAX_CONTINUED_SOURCES {
+        return Err(KnowledgeError::Invalid(
+            "name between 1 and 1000 Sources to continue",
+        ));
+    }
+    if settings.max_llm_calls != confirmed_llm_calls {
+        return Err(KnowledgeError::AllowanceChanged);
+    }
+    Ok(())
+}
+
+impl super::KnowledgeWrite<'_> {
+    /// Re-enqueue completed reads explicitly confirmed for the current restored head.
+    /// The old jobs and receipts stay available, and each restored head admits a
+    /// span's reread only once. Ordinary retry continues to skip completed jobs.
+    pub fn reread_restored_sources(
+        &self,
+        settings: &GraphProcessingSettings,
+        loupist_id: &str,
+        restored_revision_id: &str,
+        record_ids: &[String],
+        confirmed_llm_calls: u32,
+        at_ms: i64,
+    ) -> KnowledgeResult<SourcesRetried> {
+        validate_source_batch(settings, loupist_id, record_ids, confirmed_llm_calls)?;
+        validate_time(at_ms)?;
+        let tx = self.tx;
+        let world =
+            super::catalog::world_record(tx, loupist_id)?.ok_or(KnowledgeError::NotFound)?;
+        require_world_write(tx, loupist_id, &world.record_id, restored_revision_id)?;
+        let (from, to): (i64, i64) = tx
+            .query_row(
+                "SELECT json_extract(g.origin, '$.checkpointSeq'), r.seq
+             FROM knowledge_growth_events g
+             JOIN knowledge_world_revisions r ON r.world_record_id = g.record_id
+             WHERE g.loupist_id = ?1 AND g.record_id = ?2 AND g.kind = 'world_restored'
+               AND r.revision_id = ?3 AND r.origin = 'restore'
+               AND json_extract(g.publication_json, '$.revisionId') = r.revision_id",
+                params![loupist_id, world.record_id, restored_revision_id],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .optional()?
+            .ok_or(KnowledgeError::Invalid(
+                "World reread requires a restored head",
+            ))?;
+        let mut query = tx.prepare_cached(
+            "SELECT e.source_record_id, e.span_id,
+                    coalesce(json_extract(j.payload_json, '$.sourceBinding.bindingRole'), 'extracted_from')
+             FROM knowledge_world_episodes e
+             JOIN knowledge_world_revisions r ON r.world_record_id = e.world_record_id
+               AND r.revision_id = e.sealed_revision_id
+             JOIN knowledge_graph_outbox j ON j.job_id = e.job_id AND j.status = 'completed'
+             WHERE e.loupist_id = ?1 AND e.world_record_id = ?2 AND r.seq > ?3 AND r.seq < ?4
+             ORDER BY r.seq DESC",
+        )?;
+        let mut completed = BTreeMap::<String, BTreeMap<String, String>>::new();
+        for row in query.query_map(params![loupist_id, world.record_id, from, to], |row| {
+            Ok((row.get(0)?, row.get(1)?, row.get(2)?))
+        })? {
+            let (source, span, role) = row?;
+            completed
+                .entry(source)
+                .or_default()
+                .entry(span)
+                .or_insert(role);
+        }
+        let busy: BTreeSet<_> = list_jobs(tx, loupist_id)?
+            .into_iter()
+            .filter(|job| {
+                matches!(
+                    job.status.as_str(),
+                    JOB_QUEUED | JOB_RUNNING | JOB_PAUSED | JOB_RECONCILE | JOB_PRICE_DATA
+                )
+            })
+            .filter_map(|job| {
+                job.document
+                    .source_binding
+                    .map(|binding| binding.source_record_id)
+            })
+            .collect();
+        let mut result = SourcesRetried::default();
+        for record_id in record_ids
+            .iter()
+            .map(String::as_str)
+            .collect::<BTreeSet<_>>()
+        {
+            let mut queued = false;
+            if let Some(spans) = completed
+                .remove(record_id)
+                .filter(|_| !busy.contains(record_id))
+            {
+                let source = match super::revision::current_source(tx, loupist_id, record_id) {
+                    Ok(source) => source,
+                    Err(KnowledgeError::NotFound) => {
+                        result.skipped += 1;
+                        continue;
+                    }
+                    Err(error) => return Err(error),
+                };
+                let body = serde_json::from_str(source.payload_json()?)?;
+                let spans: Vec<_> = spans
+                    .into_iter()
+                    .filter(|(span, _)| payload_has_span(&body, span))
+                    .collect();
+                let count = spans.len();
+                // Preserve the confirmed allowance across all selected spans of this Source.
+                if count > 0
+                    && count <= (confirmed_llm_calls / 2) as usize
+                    && count <= settings.max_embedding_calls as usize
+                {
+                    for (index, (span_id, binding_role)) in spans.into_iter().enumerate() {
+                        let mut allowance = settings.clone();
+                        allowance.max_llm_calls = share_budget(confirmed_llm_calls, count, index);
+                        allowance.max_embedding_calls =
+                            share_budget(settings.max_embedding_calls, count, index);
+                        let (_, added) = accept_cut_for(
+                            tx,
+                            self.blobs,
+                            &allowance,
+                            AddToWorld {
+                                loupist_id: loupist_id.to_owned(),
+                                world_record_id: world.record_id.clone(),
+                                world_revision_id: restored_revision_id.to_owned(),
+                                source_record_id: record_id.to_owned(),
+                                source_revision_id: source.revision_id.clone(),
+                                span_id,
+                                at_ms,
+                                binding_role,
+                            },
+                            CURRENT_CHUNKER,
+                            EpisodeAdmission::RestoreReread,
+                        )?;
+                        queued |= added;
+                    }
+                }
+            }
+            if queued {
+                result.continued += 1;
+            } else {
+                result.skipped += 1;
+            }
+        }
+        Ok(result)
+    }
 }
 
 /// Called once after acquiring the app-data lock and reclaiming orphaned processes.
@@ -2655,8 +3073,10 @@ fn recover_interrupted_in(
     while let Some(row) = rows.next()? {
         log_skipped_job(row, "invalid_json")?;
     }
+    map_jobs::recover_legacy_chains(tx, schema)?;
     let mut changed = 0;
-    for job in list_running(tx, schema, true)? {
+    for mut job in list_running(tx, schema, true)? {
+        call_transfer::recover(store, tx, &mut job)?;
         if job.document.episode_kind == EPISODE_ALLOWANCE {
             if account_allowance_reservation(store, tx, &job).is_ok()
                 && release_allowance_job(tx, &job, schema)?
@@ -2667,6 +3087,20 @@ fn recover_interrupted_in(
         }
         let mut settings = load_settings_in(tx, &job.loupist_id, schema)?;
         let mut document = job.document.clone();
+        if let Some(disposition) = document.superseded_map {
+            let status = if disposition == SupersededMap::Park || settings.paused {
+                JOB_PAUSED
+            } else {
+                JOB_QUEUED
+            };
+            document.inference_attempted = false;
+            document.map_cache = None;
+            clear_lease(&mut document);
+            if write_status_in(tx, &job.job_id, JOB_RUNNING, status, &document, schema)? {
+                changed += 1;
+            }
+            continue;
+        }
         let retried = host_interrupted(&mut document) || retry_once(&mut document);
         let uncertain = !retried
             && (document.mutation_sent || document.inference_attempted || document.usage_uncertain);
@@ -2691,16 +3125,21 @@ fn recover_interrupted_in(
 /// Reclaim abandoned attempts during normal scheduling. A live host worker is
 /// excluded even if queueing or sleep took it past its wall-clock lease.
 pub(super) fn recover_expired(
+    store: Option<&crate::store::SqliteStore>,
     tx: &Transaction<'_>,
     now_ms: i64,
-    live_loupists: &std::collections::HashSet<String>,
+    live_attempts: &std::collections::HashSet<String>,
 ) -> KnowledgeResult<Vec<String>> {
     let mut reclaimed = Vec::new();
-    for job in list_running(tx, "main", false)? {
+    for mut job in list_running(tx, "main", false)? {
         if job.document.episode_kind == EPISODE_ALLOWANCE {
             continue;
         }
-        if live_loupists.contains(&job.loupist_id)
+        if job
+            .document
+            .attempt_id
+            .as_ref()
+            .is_some_and(|id| live_attempts.contains(id))
             || job
                 .document
                 .lease_expires_at_ms
@@ -2708,11 +3147,19 @@ pub(super) fn recover_expired(
         {
             continue;
         }
+        if job.document.pending_call.is_some() {
+            call_transfer::recover(store, tx, &mut job)?;
+            write_status(tx, &job.job_id, JOB_RUNNING, JOB_RUNNING, &job.document)?;
+        }
         let mut settings = load_settings(tx, &job.loupist_id)?;
         let mut document = job.document.clone();
         if document.attempt_id.is_none() {
             document.attempt_id = Some(mint_id("atm"));
             write_status(tx, &job.job_id, JOB_RUNNING, JOB_RUNNING, &document)?;
+        }
+        if map_jobs::settle_superseded_map(tx, &job, &settings)?.is_some() {
+            reclaimed.push(job.job_id);
+            continue;
         }
         finish_unpublished(
             tx,
@@ -2723,6 +3170,7 @@ pub(super) fn recover_expired(
                 paid: job.document.inference_attempted,
                 uncertain: job.document.usage_uncertain,
                 cause: Some(ReconciliationCause::Interrupted),
+                suspended: job.document.phase.is_some(),
                 ..Unpublished::default()
             },
             now_ms,
@@ -2742,6 +3190,17 @@ pub(super) fn claim_running(
     now_ms: i64,
     allowance: Option<&crate::scheduled_tasks::allowance::AllowanceState>,
 ) -> KnowledgeResult<GraphJobClaim> {
+    claim_running_for(tx, settings, job_id, now_ms, allowance, false)
+}
+
+fn claim_running_for(
+    tx: &Transaction<'_>,
+    settings: &GraphProcessingSettings,
+    job_id: &str,
+    now_ms: i64,
+    allowance: Option<&crate::scheduled_tasks::allowance::AllowanceState>,
+    phased: bool,
+) -> KnowledgeResult<GraphJobClaim> {
     let mut job = load_job(tx, job_id)?;
     if job.status != JOB_QUEUED {
         return Ok(GraphJobClaim::Existing(job));
@@ -2749,18 +3208,38 @@ pub(super) fn claim_running(
     if !ready_to_run(settings, &job) {
         return Ok(GraphJobClaim::Existing(job));
     }
-    if world_processing_busy(tx, &job.world_record_id, &job.job_id)? {
+    let phase_claim = phased && job.document.episode_kind == EPISODE_SPAN;
+    if phase_claim
+        && job.document.map_cache.is_none()
+        && !map_jobs::map_slot_available(tx, &job.loupist_id)?
+    {
         return Ok(GraphJobClaim::Existing(job));
     }
+    let busy = if phase_claim {
+        tx.query_row("SELECT EXISTS(SELECT 1 FROM knowledge_graph_outbox WHERE loupist_id=?1
+            AND world_record_id=?2 AND job_id<>?3 AND (
+              (status='running' AND coalesce(json_extract(payload_json,'$.phase'),'')<>'map')
+              OR (status IN ('queued','running') AND json_extract(payload_json,'$.episodeKind') IN ('world_recovery','sealed_snapshot'))
+            ))",params![job.loupist_id,job.world_record_id,job_id],|r|r.get::<_,bool>(0))?
+    } else {
+        world_processing_busy(tx, &job.world_record_id, &job.job_id)?
+    };
+    if busy {
+        return Ok(GraphJobClaim::Existing(job));
+    }
+    if phased
+        && job.document.previous_episode_key.is_some()
+        && job.document.map_funding.is_none()
+        && job.document.extraction.max_llm_calls > 0
+    {
+        job.document.map_funding = Some(MapFunding::Independent);
+    }
     let mut carried_from: Option<GraphJobView> = None;
-    if let Some(previous_key) = &job.document.previous_episode_key {
-        let previous = tx.query_row(
-            "SELECT job_id, loupist_id, world_record_id, world_revision_id, status, payload_json,
-                    payload_digest, created_at_ms
-             FROM knowledge_graph_outbox WHERE loupist_id = ?1
-               AND json_valid(payload_json) AND json_extract(payload_json, '$.episodeKey') = ?2",
-            params![job.loupist_id, previous_key], row_to_job,
-        ).optional()?;
+    if job.document.previous_episode_key.is_some() {
+        let previous = predecessor(tx, &job)?;
+        if phased && previous.as_ref().is_none_or(|p| !funds_follower(&p.status)) {
+            return Ok(GraphJobClaim::Existing(job));
+        }
         if let Some(mut previous) = previous {
             if !final_status(&previous.status) {
                 return Ok(GraphJobClaim::Existing(job));
@@ -2774,22 +3253,14 @@ pub(super) fn claim_running(
             // follow a shard with fewer than two calls, which cannot run.
             // The move is written only once this claim is allowed to start.
             if funds_follower(&previous.status)
-                && job.document.extraction.max_llm_calls == 0
-                && remaining >= 2
-                && !job.document.mutation_sent
-                && !job.document.inference_attempted
-                && !job.document.usage_uncertain
-                && job.document.attempt_id.is_none()
-                && job.document.lease_expires_at_ms.is_none()
-                && job.document.interrupted_attempts == 0
-                && job.document.host_interruptions == 0
-                && job.document.unsent_attempts == 0
+                && can_inherit(&job.document, remaining, if phased { 1 } else { 2 })
             {
                 job.document.extraction.max_llm_calls = job
                     .document
                     .extraction
                     .max_llm_calls
                     .saturating_add(remaining);
+                job.document.map_funding = None;
                 previous.document.extraction.max_llm_calls = 0;
                 carried_from = Some(previous);
             }
@@ -2798,7 +3269,17 @@ pub(super) fn claim_running(
     // Even the minimum extraction needs entities and relationships. Park the
     // exhausted tail together so method learning can settle its Source.
     if job.document.episode_kind == EPISODE_SPAN
-        && (job.document.extraction.max_llm_calls < 2
+        && !job
+            .document
+            .map_cache
+            .as_ref()
+            .is_some_and(|m| m.mapped.is_empty())
+        && (job.document.extraction.max_llm_calls
+            < if phased || job.document.map_cache.is_some() {
+                1
+            } else {
+                2
+            }
             || job.document.extraction.max_embedding_calls == 0)
     {
         if !job.document.mutation_sent
@@ -2813,29 +3294,17 @@ pub(super) fn claim_running(
         }
         return load_job(tx, job_id).map(GraphJobClaim::Existing);
     }
-    // The daily allowance never changes max_llm_calls. A job it cannot admit
-    // stays queued: nothing is written to hold it. A user attempt is counted
-    // and still starts. Rebuilds call no model, so a refusal does not stop them.
-    if let Some(allowance) = allowance {
-        let provider = settings
-            .helper_provider
-            .as_deref()
-            .filter(|provider| !provider.is_empty());
+    // Reserve only what the local day can fund. The Source keeps its own
+    // ceiling, and user attempts retain their explicit ability to go ahead.
+    let daily_llm_calls = if let Some(allowance) = allowance {
         let calls = job.document.extraction.max_llm_calls;
-        let admitted = crate::scheduled_tasks::allowance::admit_world_attempt(
-            allowance,
-            allowance_origin(&job.document),
-            calls,
-            provider,
-        );
-        if admitted.is_err()
-            && job.document.episode_kind == EPISODE_SPAN
-            && calls >= 2
-            && !job.document.user_attempt
-        {
-            return Ok(GraphJobClaim::Existing(load_job(tx, job_id)?));
+        match world_attempt_admission(allowance, &job, calls, settings) {
+            Ok(reserved) => reserved,
+            Err(_) => return Ok(GraphJobClaim::Existing(load_job(tx, job_id)?)),
         }
-    }
+    } else {
+        None
+    };
     if let Some(previous) = &carried_from {
         write_status(
             tx,
@@ -2919,6 +3388,8 @@ pub(super) fn claim_running(
         document.extraction.run_options = selected.run_options;
         document.extraction.timeout_ms = selected.timeout_ms;
     }
+    document.daily_llm_calls = daily_llm_calls;
+    document.daily_retry_min_calls = None;
     document.attempt_id = Some(mint_id("atm"));
     document.lease_expires_at_ms =
         Some(now_ms.saturating_add(attempt_budget_ms(document.extraction.timeout_ms) as i64));
@@ -2928,6 +3399,7 @@ pub(super) fn claim_running(
     load_job(tx, job_id).map(GraphJobClaim::Acquired)
 }
 
+#[cfg(test)]
 pub fn note_inference_attempted(
     tx: &Transaction<'_>,
     job_id: &str,
@@ -2946,6 +3418,7 @@ pub fn note_inference_attempted(
 
 /// Reserve a model call durably before dispatch. Refused calls return it; a
 /// crash or uncertain reply keeps it spent, so retries cannot refill the pool.
+#[cfg(test)]
 pub(super) fn reserve_model_call(
     tx: &Transaction<'_>,
     job_id: &str,
@@ -2953,19 +3426,13 @@ pub(super) fn reserve_model_call(
 ) -> KnowledgeResult<()> {
     let job = active_attempt(tx, job_id, attempt_id)?;
     let mut document = job.document;
-    document.extraction.max_llm_calls =
-        document
-            .extraction
-            .max_llm_calls
-            .checked_sub(1)
-            .ok_or(KnowledgeError::Invalid(
-                "World model call budget is exhausted",
-            ))?;
+    call_transfer::adjust_balance(&mut document, false)?;
     document.inference_attempted = true;
     write_status(tx, job_id, JOB_RUNNING, JOB_RUNNING, &document)?;
     Ok(())
 }
 
+#[cfg(test)]
 pub(super) fn refund_model_call(
     tx: &Transaction<'_>,
     job_id: &str,
@@ -2973,7 +3440,7 @@ pub(super) fn refund_model_call(
 ) -> KnowledgeResult<()> {
     let job = active_attempt(tx, job_id, attempt_id)?;
     let mut document = job.document;
-    document.extraction.max_llm_calls = document.extraction.max_llm_calls.saturating_add(1);
+    call_transfer::adjust_balance(&mut document, true)?;
     write_status(tx, job_id, JOB_RUNNING, JOB_RUNNING, &document)?;
     Ok(())
 }
@@ -3062,8 +3529,8 @@ pub struct Unpublished {
     /// The Mac slept while the attempt ran.
     pub suspended: bool,
     /// The saved World settings stopped matching the ones the attempt started
-    /// with (model, thinking level, run options, request allowance or timeout),
-    /// so the host refused its next call or it ended while they differed.
+    /// with (main or fast model, thinking level, run options, request allowance
+    /// or timeout), so the host refused its next call or it ended while they differed.
     pub settings_changed: bool,
     pub(super) cause: Option<ReconciliationCause>,
 }
@@ -3083,8 +3550,19 @@ pub fn finish_unpublished(
     now_ms: i64,
 ) -> KnowledgeResult<GraphJobView> {
     let job = active_attempt(tx, job_id, attempt_id)?;
+    let purged =
+        job.document.phase == Some(AttemptPhase::Reduce) && job.document.map_cache.is_none();
+    if !purged && job.document.phase == Some(AttemptPhase::Reduce) && (end.paid || end.uncertain) {
+        if let Ok(record) =
+            super::authority::require_record(tx, &job.loupist_id, &job.world_record_id)
+        {
+            if record.head_revision_id.as_deref() != Some(&job.world_revision_id) {
+                return settle_without_head(tx, settings, &job, None, end.uncertain, now_ms);
+            }
+        }
+    }
     if job.document.episode_kind == EPISODE_SPAN
-        && end.settings_changed
+        && (purged || end.settings_changed)
         && !job.document.mutation_sent
     {
         // The host stopped the attempt. Its dispatched calls keep their
@@ -3200,14 +3678,7 @@ pub(crate) fn settle_timed_out_chunk(
     {
         return Ok(None);
     }
-    let material = load_revision_span(
-        tx,
-        write.blobs,
-        &job.loupist_id,
-        &binding.source_record_id,
-        &binding.source_revision_id,
-        &binding.span_id,
-    )?;
+    let material = super::source::load_job_span(write, &job.loupist_id, binding)?;
     let body = std::str::from_utf8(&material.bytes)
         .map_err(|_| KnowledgeError::Invalid("graph episode body must be UTF-8"))?;
     let chunk = Chunk {
@@ -3219,6 +3690,7 @@ pub(crate) fn settle_timed_out_chunk(
         return Ok(None);
     };
     let mut parent = document.clone();
+    parent.map_cache = None;
     clear_lease(&mut parent);
     let Some([first, second]) = split.halves.clone() else {
         parent.reconciliation_cause = Some(ReconciliationCause::TimedOut);
@@ -3246,6 +3718,7 @@ pub(crate) fn settle_timed_out_chunk(
     follower.episode_key = format!("ep_{}", &second_key[..16]);
     follower.previous_episode_key = Some(parent.episode_key.clone());
     follower.dedup_key = second_key.clone();
+    follower.map_funding = None;
     follower.extraction.max_llm_calls = 0;
     let remaining_embeddings = parent
         .extraction
@@ -3286,7 +3759,14 @@ pub(crate) fn settle_timed_out_chunk(
         .collect::<Result<_, _>>()?;
     for next in next {
         let mut later = load_job(tx, &next)?;
+        if !map_jobs::same_chain(&job, &later) {
+            continue;
+        }
         later.document.previous_episode_key = Some(follower.episode_key.clone());
+        later.document.map_cache = None;
+        if later.status == JOB_RUNNING && later.document.phase == Some(AttemptPhase::Map) {
+            later.document.superseded_map = Some(SupersededMap::Requeue);
+        }
         write_status(tx, &next, &later.status, &later.status, &later.document)?;
     }
     let current = saved_settings(tx, &job.loupist_id)?;
@@ -3328,60 +3808,47 @@ fn funds_follower(status: &str) -> bool {
 
 /// A retryable stop parks every queued follower that has not started.
 fn pause_waiting_followers(tx: &Transaction<'_>, job: &GraphJobView) -> KnowledgeResult<()> {
-    tx.execute(
-        "WITH RECURSIVE tail(episode_key) AS (
-           SELECT ?1 UNION
-           SELECT json_extract(payload_json, '$.episodeKey')
-           FROM knowledge_graph_outbox JOIN tail
-             ON json_extract(payload_json, '$.previousEpisodeKey') = tail.episode_key
-           WHERE loupist_id = ?2
-         )
-         UPDATE knowledge_graph_outbox SET status = ?3
-         WHERE loupist_id = ?2 AND status = ?4
-           AND json_extract(payload_json, '$.episodeKey') IN (SELECT episode_key FROM tail)
-           AND json_extract(payload_json, '$.mutationSent') = 0
-           AND json_extract(payload_json, '$.inferenceAttempted') = 0
-           AND json_extract(payload_json, '$.usageUncertain') = 0
-           AND json_extract(payload_json, '$.attemptId') IS NULL
-           AND json_extract(payload_json, '$.leaseExpiresAtMs') IS NULL",
-        params![
-            job.document.episode_key,
-            job.loupist_id,
-            JOB_PAUSED,
-            JOB_QUEUED
-        ],
-    )?;
-    Ok(())
+    map_jobs::park_followers(tx, job, false)
 }
 
 /// Followers without their own allowance cannot run after an exhausted chunk.
 fn pause_unfunded_followers(tx: &Transaction<'_>, job: &GraphJobView) -> KnowledgeResult<()> {
-    tx.execute(
-        "WITH RECURSIVE tail(episode_key) AS (
-           SELECT ?1 UNION
-           SELECT json_extract(payload_json, '$.episodeKey')
-           FROM knowledge_graph_outbox JOIN tail
-             ON json_extract(payload_json, '$.previousEpisodeKey') = tail.episode_key
-           WHERE loupist_id = ?2
-         )
-         UPDATE knowledge_graph_outbox SET status = ?3
-         WHERE loupist_id = ?2 AND status = ?4
-           AND json_extract(payload_json, '$.episodeKey') IN (SELECT episode_key FROM tail)
-           AND (json_extract(payload_json, '$.extraction.maxLlmCalls') < 2
-             OR json_extract(payload_json, '$.extraction.maxEmbeddingCalls') = 0)
-           AND json_extract(payload_json, '$.mutationSent') = 0
-           AND json_extract(payload_json, '$.inferenceAttempted') = 0
-           AND json_extract(payload_json, '$.usageUncertain') = 0
-           AND json_extract(payload_json, '$.attemptId') IS NULL
-           AND json_extract(payload_json, '$.leaseExpiresAtMs') IS NULL",
-        params![
-            job.document.episode_key,
-            job.loupist_id,
-            JOB_PAUSED,
-            JOB_QUEUED
-        ],
-    )?;
-    Ok(())
+    map_jobs::park_followers(tx, job, true)
+}
+
+/// The daily reservation ran out during extraction. The chunk has published
+/// nothing, and the attempted calls stay spent. A larger reservation can
+/// replay it, or Read now can use the Source calls still available.
+pub(super) fn defer_daily_exhaustion(
+    tx: &Transaction<'_>,
+    settings: &GraphProcessingSettings,
+    job_id: &str,
+    attempt_id: &str,
+    granted_calls: u32,
+    now_ms: i64,
+) -> KnowledgeResult<GraphJobView> {
+    let job = active_attempt(tx, job_id, attempt_id)?;
+    let mut document = job.document.clone();
+    let remaining = document.extraction.max_llm_calls;
+    if remaining < 2 {
+        return pause_exhausted_attempt(tx, job_id, attempt_id, false, now_ms);
+    }
+    clear_lease(&mut document);
+    document.inference_attempted = false;
+    let minimum = granted_calls.saturating_add(1);
+    document.daily_retry_min_calls = Some(minimum);
+    let status = if remaining < minimum {
+        // An explicit retry may fund a replay that can reach the next call.
+        JOB_PAUSED
+    } else {
+        requeued(settings, &document)
+    };
+    write_status(tx, job_id, JOB_RUNNING, status, &document)?;
+    if remaining < minimum {
+        pause_unfunded_followers(tx, &job)?;
+        source_job_settled(tx, &job, now_ms)?;
+    }
+    load_job(tx, job_id)
 }
 
 /// The frozen allowance cannot finish this episode. Repeating the paid calls
@@ -3391,10 +3858,14 @@ pub(super) fn pause_exhausted_attempt(
     tx: &Transaction<'_>,
     job_id: &str,
     attempt_id: &str,
+    embedding_exhausted: bool,
     now_ms: i64,
 ) -> KnowledgeResult<GraphJobView> {
     let job = active_attempt(tx, job_id, attempt_id)?;
     let mut document = job.document.clone();
+    if embedding_exhausted {
+        document.extraction.max_embedding_calls = 0;
+    }
     clear_lease(&mut document);
     write_status(tx, job_id, JOB_RUNNING, JOB_PAUSED, &document)?;
     pause_unfunded_followers(tx, &job)?;
@@ -3628,6 +4099,13 @@ pub struct GraphProcessingView {
 }
 
 impl GraphProcessingSettings {
+    pub(super) fn fast_model_route(&self) -> Option<(&str, &str)> {
+        self.fast_model
+            .as_deref()?
+            .split_once('/')
+            .filter(|(provider, model)| !provider.is_empty() && !model.is_empty())
+    }
+
     pub fn public_settings(&self) -> GraphPublicSettings {
         GraphPublicSettings {
             enrichment_enabled: self.enrichment_enabled,
@@ -3826,6 +4304,10 @@ fn quarantine(settings: &mut GraphProcessingSettings, generation_id: &str) {
 }
 
 fn clear_lease(document: &mut JobDocument) {
+    document.metered_calls.clear();
+    document.phase = None;
+    document.superseded_map = None;
+    document.daily_llm_calls = None;
     document.lease_expires_at_ms = None;
     document.attempt_id = None;
 }
@@ -3961,6 +4443,7 @@ fn find_dedup(
     loupist_id: &str,
     world_record_id: &str,
     dedup_key: &str,
+    include_stopped: bool,
 ) -> KnowledgeResult<Option<GraphJobView>> {
     let mut statement = tx.prepare(
         "SELECT job_id, loupist_id, world_record_id, world_revision_id, status, payload_json,
@@ -3973,10 +4456,16 @@ fn find_dedup(
         .query_row(params![loupist_id, world_record_id, dedup_key], row_to_job)
         .optional()?;
     Ok(job.filter(|job| {
-        matches!(
-            job.status.as_str(),
-            JOB_QUEUED | JOB_RUNNING | JOB_PAUSED | JOB_COMPLETED | JOB_RECONCILE | JOB_RECONCILED
-        )
+        include_stopped
+            || matches!(
+                job.status.as_str(),
+                JOB_QUEUED
+                    | JOB_RUNNING
+                    | JOB_PAUSED
+                    | JOB_COMPLETED
+                    | JOB_RECONCILE
+                    | JOB_RECONCILED
+            )
     }))
 }
 
@@ -4015,6 +4504,14 @@ pub(super) fn reserve_background_call(
         return Ok(());
     }
     let document = JobDocument {
+        chain_generation_id: None,
+        source_grant: None,
+        pending_call: None,
+        metered_calls: BTreeMap::new(),
+        phase: None,
+        map_cache: None,
+        map_funding: None,
+        superseded_map: None,
         version: 1,
         episode_kind: EPISODE_ALLOWANCE.into(),
         generation_id: mint_id("gen"),
@@ -4048,6 +4545,8 @@ pub(super) fn reserve_background_call(
             max_embedding_calls: 0,
             timeout_ms: 0,
         },
+        daily_llm_calls: None,
+        daily_retry_min_calls: None,
         dedup_key: review_id.into(),
         mutation_sent: false,
         inference_attempted: false,
@@ -4228,6 +4727,11 @@ fn write_status_in(
     document: &JobDocument,
     schema: &str,
 ) -> KnowledgeResult<bool> {
+    if expected == JOB_RUNNING && status != JOB_RUNNING && document.pending_call.is_some() {
+        return Err(KnowledgeError::Invalid(
+            "World call accounting has not settled",
+        ));
+    }
     let payload = serde_json::to_string(document)?;
     let changed = tx.execute(
         &format!(
@@ -4350,17 +4854,13 @@ fn row_to_job(row: &rusqlite::Row<'_>) -> rusqlite::Result<GraphJobView> {
 /// A stopped Source span Try again can fund again. A retired recovery settles
 /// the chunk before this one; it is not itself run again.
 pub(crate) fn job_retryable(job: &GraphJobView) -> bool {
-    if job.document.episode_kind != EPISODE_SPAN
-        || job.document.mutation_sent
-        || job.document.usage_uncertain
-        || job.document.attempt_id.is_some()
-        || job.document.lease_expires_at_ms.is_some()
-    {
+    if job.document.episode_kind != EPISODE_SPAN || has_unsettled_attempt(&job.document) {
         return false;
     }
     match job.status.as_str() {
         JOB_PAUSED => {
-            job.document.extraction.max_llm_calls < 2
+            daily_recovery_minimum(job).is_some()
+                || job.document.extraction.max_llm_calls < 2
                 || job.document.extraction.max_embedding_calls == 0
                 || job
                     .document
@@ -4426,7 +4926,8 @@ fn retire_span_price_jobs(
         .query_map(params![loupist_id, span_id], row_to_job)?
         .collect::<Result<Vec<_>, _>>()?;
     let mut retired = 0;
-    for job in jobs.iter().filter(|job| price_retirable(job)) {
+    for mut job in jobs.into_iter().filter(price_retirable) {
+        job.document.map_cache = None;
         if write_status(tx, &job.job_id, &job.status, JOB_PRICE_DATA, &job.document)? {
             retired += 1;
         }
@@ -4477,6 +4978,14 @@ fn mark_price_span(
     let (reference_time, reference_basis) =
         reference_time_for(material.publication_time.as_ref(), material.received_at_ms);
     let document = JobDocument {
+        chain_generation_id: None,
+        source_grant: None,
+        pending_call: None,
+        metered_calls: BTreeMap::new(),
+        phase: None,
+        map_cache: None,
+        map_funding: None,
+        superseded_map: None,
         version: 1,
         episode_kind: EPISODE_SPAN.into(),
         generation_id: generation,
@@ -4525,6 +5034,8 @@ fn mark_price_span(
             max_embedding_calls: 0,
             timeout_ms: DEFAULT_TIMEOUT_MS,
         },
+        daily_llm_calls: None,
+        daily_retry_min_calls: None,
         dedup_key: dedup_key.clone(),
         mutation_sent: false,
         inference_attempted: false,
@@ -4645,7 +5156,7 @@ fn world_episode(
         _ => legacy_chunk_range(write, job, binding)?,
     };
     Ok(WorldEpisode {
-        episode_id: String::new(),
+        episode_id: mint_id("eps"),
         loupist_id: job.loupist_id.clone(),
         world_record_id: job.world_record_id.clone(),
         job_id: job.job_id.clone(),
@@ -4676,34 +5187,21 @@ fn legacy_chunk_range(
     job: &GraphJobView,
     binding: &StoredSourceBinding,
 ) -> KnowledgeResult<(u32, u32, u32, u32)> {
-    let material = load_revision_span(
-        write.tx,
-        write.blobs,
-        &job.loupist_id,
-        &binding.source_record_id,
-        &binding.source_revision_id,
-        &binding.span_id,
-    )?;
+    let material = super::source::load_job_span(write, &job.loupist_id, binding)?;
     let body = std::str::from_utf8(&material.bytes)
         .map_err(|_| KnowledgeError::Invalid("graph episode body must be UTF-8"))?;
     let chunks = chunk_episode(body, job.document.chunker)?;
     let mut index = 0usize;
-    let mut previous = job.document.previous_episode_key.clone();
-    while let Some(key) = previous {
+    let mut cursor = job.clone();
+    while cursor.document.previous_episode_key.is_some() {
         index += 1;
         if index >= chunks.len() {
             return Err(KnowledgeError::Invalid(
                 "graph episode chunk chain is invalid",
             ));
         }
-        previous = write.tx.query_row(
-            "SELECT json_extract(payload_json, '$.previousEpisodeKey')
-             FROM knowledge_graph_outbox
-             WHERE loupist_id = ?1 AND world_record_id = ?2
-               AND json_extract(payload_json, '$.episodeKey') = ?3",
-            params![job.loupist_id, job.world_record_id, key],
-            |row| row.get(0),
-        )?;
+        cursor = predecessor(write.tx, &cursor)?
+            .ok_or(KnowledgeError::Invalid("graph predecessor is missing"))?;
     }
     let chunk = &chunks[index];
     if chunk.body != job.document.body {
@@ -4744,9 +5242,11 @@ pub fn publish_and_complete(
         usage_uncertain,
         followed,
         None,
+        Vec::new(),
     )
 }
 
+#[cfg(test)]
 #[allow(clippy::too_many_arguments)]
 pub(super) fn publish_host_extraction(
     write: &super::KnowledgeWrite<'_>,
@@ -4760,6 +5260,35 @@ pub(super) fn publish_host_extraction(
     followed: &[crate::store::user_context::MapContextItem],
     reading: super::world_episodes::AcceptedReading,
 ) -> KnowledgeResult<GraphJobView> {
+    publish_host_extraction_with_resolutions(
+        write,
+        settings,
+        job_id,
+        attempt_id,
+        artifact_utf8,
+        logical_digest,
+        at_ms,
+        usage_uncertain,
+        followed,
+        reading,
+        Vec::new(),
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(super) fn publish_host_extraction_with_resolutions(
+    write: &super::KnowledgeWrite<'_>,
+    settings: &mut GraphProcessingSettings,
+    job_id: &str,
+    attempt_id: &str,
+    artifact_utf8: &str,
+    logical_digest: &str,
+    at_ms: i64,
+    usage_uncertain: bool,
+    followed: &[crate::store::user_context::MapContextItem],
+    reading: super::world_episodes::AcceptedReading,
+    resolutions: Vec<Resolved>,
+) -> KnowledgeResult<GraphJobView> {
     publish_extraction(
         write,
         settings,
@@ -4771,6 +5300,7 @@ pub(super) fn publish_host_extraction(
         usage_uncertain,
         followed,
         Some(reading),
+        resolutions,
     )
 }
 
@@ -4786,17 +5316,33 @@ fn publish_extraction(
     usage_uncertain: bool,
     followed: &[crate::store::user_context::MapContextItem],
     reading: Option<super::world_episodes::AcceptedReading>,
+    resolutions: Vec<Resolved>,
 ) -> KnowledgeResult<GraphJobView> {
-    use super::model::{SealWorld, WorldSnapshotBody};
     let host = reading.is_some();
     if sha256(artifact_utf8.as_bytes()) != logical_digest {
         return Err(KnowledgeError::DigestMismatch);
     }
     let job = active_attempt(write.tx, job_id, attempt_id)?;
-    if job.document.episode_kind != EPISODE_SPAN {
+    if job.document.episode_kind != EPISODE_SPAN || job.document.phase == Some(AttemptPhase::Map) {
         return Err(KnowledgeError::Invalid(
             "publication requires source extraction",
         ));
+    }
+    // Reset/pack removal can erase the Map while this Reduce has paid work
+    // in flight. Its artifact may contain removed data even if the head also
+    // moved. Retain the debit and abandon the obsolete projection.
+    if job.document.phase == Some(AttemptPhase::Reduce) && job.document.map_cache.is_none() {
+        return finish_unpublished(
+            write.tx,
+            settings,
+            job_id,
+            attempt_id,
+            Unpublished {
+                uncertain: usage_uncertain,
+                ..Default::default()
+            },
+            at_ms,
+        );
     }
     let admitted = require_world_write(
         write.tx,
@@ -4809,8 +5355,7 @@ fn publish_extraction(
             write.tx,
             settings,
             &job,
-            artifact_utf8,
-            logical_digest,
+            Some((artifact_utf8, logical_digest)),
             usage_uncertain,
             at_ms,
         );
@@ -4820,16 +5365,51 @@ fn publish_extraction(
             write.tx,
             settings,
             &job,
-            artifact_utf8,
-            logical_digest,
+            Some((artifact_utf8, logical_digest)),
             true,
             at_ms,
         );
     }
-    let current = super::revision::load_revision(write.tx, &job.world_revision_id)?;
-    let previous: WorldSnapshotBody = serde_json::from_str(&current.payload_json)?;
+    let publication = prepare_extraction(write, &job, artifact_utf8, host, resolutions, at_ms)?;
+    finish_extraction(write, &job, publication, reading, followed, logical_digest)
+}
+
+struct SourcePublication {
+    request: super::SealWorld,
+    episode: super::world_episodes::WorldEpisode,
+    source: Option<super::growth::WorldGrowthSource>,
+    temporal: Option<super::model::WorldTemporal>,
+    decisions: Vec<IdentityDecision>,
+}
+
+fn prepare_extraction(
+    write: &super::KnowledgeWrite<'_>,
+    job: &GraphJobView,
+    artifact_utf8: &str,
+    host: bool,
+    mut resolutions: Vec<Resolved>,
+    at_ms: i64,
+) -> KnowledgeResult<SourcePublication> {
+    let (_, mut previous) = world_store::load_body(write.tx, &job.world_record_id, Tier::Live)?;
+    super::world_corrections::authenticate(write.tx, &job.loupist_id, &mut previous.claims)?;
+    // Every entry protects the qualifier budget. A disputed entry also gives
+    // the adapter the status to restore if an artifact echoes the user's mark.
+    let mut protected = BTreeMap::new();
+    for claim in &previous.claims {
+        if super::world_corrections::dispute(claim).is_some() {
+            protected.insert(
+                claim.id.clone(),
+                super::world_corrections::reading_status(write.tx, &job.loupist_id, claim)?,
+            );
+        }
+        if let Some(mark) = super::world_corrections::keep_current(claim) {
+            protected.entry(claim.id.clone()).or_default();
+            protected.entry(mark.pair).or_default();
+        }
+    }
     let ((mut nodes, mut claims, mut annotations), mut temporal) =
-        project_artifact(artifact_utf8, &previous.nodes, host)?;
+        project_artifact(artifact_utf8, &previous.nodes, host, &protected)?;
+    admit_resolutions(&mut resolutions, &nodes, &claims, &previous.claims);
     if !host {
         let by_id: std::collections::HashMap<_, _> = previous
             .claims
@@ -4850,14 +5430,17 @@ fn publish_extraction(
     }
     // Resolution from before identifying codes were held left wrong aliases
     // and duplicate nodes; each publication repairs what it finds.
-    let merged = super::entity_codes::repair::repair_world(
+    let merged = super::entity_codes::repair::repair_world_protected(
         write.tx,
         &job.loupist_id,
+        &previous,
         &mut nodes,
         &mut claims,
+        temporal.as_mut(),
+        at_ms,
     )?;
     if let Some(temporal) = &mut temporal {
-        super::world_episodes::remap_readings(&previous, &claims, temporal, &merged)?;
+        super::world_episodes::remap_readings(&previous, &claims, temporal, &merged.nodes)?;
     }
     if let Some(binding) = job.document.source_binding.as_ref().filter(|_| host) {
         super::world_episodes::keep_unreceipted_support(
@@ -4881,19 +5464,26 @@ fn publish_extraction(
     if let Some(binding) = &job.document.source_binding {
         spans.push(binding.span_id.clone());
     }
-    let previous_dependencies: Vec<super::model::EvidenceRevision> =
-        serde_json::from_str(&current.dependency_json)?;
-    let (dependencies, source) = source_closure(
-        write.tx,
-        &job.loupist_id,
-        &job,
-        &previous_dependencies,
-        &spans,
-    )?;
-    let episode = world_episode(write, &job, at_ms)?;
-    let sealed = super::world::seal_world_from_source(
-        write.tx,
-        SealWorld {
+    let (dependencies, source) = source_closure(write.tx, &job.loupist_id, job, &spans)?;
+    let episode = world_episode(write, job, at_ms)?;
+    let decisions = resolutions
+        .into_iter()
+        .map(|resolution| IdentityDecision::Resolved {
+            episode_id: episode.episode_id.clone(),
+            resolution,
+        })
+        .chain(
+            merged
+                .merges
+                .into_iter()
+                .map(|merge| IdentityDecision::Merged {
+                    origin: MergeOrigin::Repair,
+                    merge: Box::new(merge),
+                }),
+        )
+        .collect();
+    Ok(SourcePublication {
+        request: super::SealWorld {
             loupist_id: job.loupist_id.clone(),
             record_id: job.world_record_id.clone(),
             expected_revision_id: Some(job.world_revision_id.clone()),
@@ -4903,28 +5493,103 @@ fn publish_extraction(
             annotations,
             dependencies,
         },
-        job.document.origin_chat_id.as_deref(),
-        job.document.origin_message_id.as_deref(),
-        source,
-        followed,
         episode,
-        reading,
+        source,
         temporal,
-    )?;
+        decisions,
+    })
+}
+
+fn admit_resolutions(
+    resolutions: &mut Vec<Resolved>,
+    nodes: &[super::GraphNode],
+    claims: &[super::GraphClaim],
+    prior_claims: &[super::GraphClaim],
+) {
+    if resolutions.is_empty() {
+        return;
+    }
+    let nodes: BTreeMap<_, _> = nodes.iter().map(|node| (node.id.as_str(), node)).collect();
+    let prior: BTreeSet<_> = prior_claims.iter().map(|claim| claim.id.as_str()).collect();
+    let new_claims: BTreeMap<_, _> = claims
+        .iter()
+        .filter(|claim| !prior.contains(claim.id.as_str()))
+        .map(|claim| (claim.id.as_str(), &claim.endpoints))
+        .collect();
+    resolutions.retain_mut(|resolution| {
+        let Some(node) = nodes.get(resolution.survivor_node_id.as_str()) else {
+            return false;
+        };
+        resolution
+            .added_aliases
+            .retain(|alias| node.aliases.contains(alias));
+        resolution.endpoints.retain(|moved| {
+            new_claims
+                .get(moved.claim_id.as_str())
+                .is_some_and(|endpoints| {
+                    endpoints
+                        .iter()
+                        .any(|endpoint| endpoint.node_id == node.id && endpoint.role == moved.role)
+                })
+        });
+        true
+    });
+}
+
+fn finish_extraction(
+    write: &super::KnowledgeWrite<'_>,
+    job: &GraphJobView,
+    publication: SourcePublication,
+    reading: Option<super::world_episodes::AcceptedReading>,
+    followed: &[crate::store::user_context::MapContextItem],
+    logical_digest: &str,
+) -> KnowledgeResult<GraphJobView> {
+    let SourcePublication {
+        request,
+        episode,
+        source,
+        temporal,
+        decisions,
+    } = publication;
+    let at_ms = request.at_ms;
+    let chat_id = job.document.origin_chat_id.as_deref();
+    let message_id = job.document.origin_message_id.as_deref();
+    let sealed = if decisions.is_empty() {
+        super::world::seal_world_from_source(
+            write.tx, request, chat_id, message_id, source, followed, episode, reading, temporal,
+        )
+    } else {
+        super::world::seal_world_with_origin(
+            write.tx,
+            request,
+            "processing",
+            super::world::PublicationOrigin {
+                chat_id,
+                message_id,
+                source,
+                episode: Some(episode),
+                reading,
+                temporal,
+                identity_decisions: &decisions,
+                ..Default::default()
+            },
+            followed,
+        )
+    }?;
     let mut document = job.document.clone();
     finish_artifact(&mut document, logical_digest);
     document.sealed_revision_id = Some(sealed.revision_id);
     document.usage_uncertain = false;
     clear_lease(&mut document);
-    if !write_status(write.tx, job_id, JOB_RUNNING, JOB_COMPLETED, &document)? {
+    if !write_status(write.tx, &job.job_id, JOB_RUNNING, JOB_COMPLETED, &document)? {
         return Err(KnowledgeError::Invalid(
             "graph job attempt is no longer active",
         ));
     }
     // The seal rechecked learning while this job still ran; now its own
     // Source is processed.
-    source_job_settled(write.tx, &job, at_ms)?;
-    load_job(write.tx, job_id)
+    source_job_settled(write.tx, job, at_ms)?;
+    load_job(write.tx, &job.job_id)
 }
 
 pub(super) fn complete_reindex(
@@ -4986,7 +5651,8 @@ pub(super) fn complete_reindex(
             && !previous.document.usage_uncertain
         {
             let mut document = previous.document.clone();
-            document.generation_id = job.document.generation_id.clone();
+            document.map_cache = None;
+            document.rebase(&job.document.generation_id);
             document.sealed_revision_id = Some(job.world_revision_id.clone());
             clear_lease(&mut document);
             let status = if current.paused {
@@ -5039,6 +5705,7 @@ fn finish_indexed_head(
 fn finish_artifact(document: &mut JobDocument, logical_digest: &str) {
     // The canonical World and retained Source spans rebuild the derived index.
     // A settled job needs only its digest and usage receipt, not another graph copy.
+    document.map_cache = None;
     document.artifact_utf8 = None;
     document.logical_digest = Some(logical_digest.to_string());
 }
@@ -5047,14 +5714,15 @@ fn settle_without_head(
     tx: &Transaction<'_>,
     settings: &mut GraphProcessingSettings,
     job: &GraphJobView,
-    artifact_utf8: &str,
-    logical_digest: &str,
+    artifact: Option<(&str, &str)>,
     usage_uncertain: bool,
     at_ms: i64,
 ) -> KnowledgeResult<GraphJobView> {
     let mut document = job.document.clone();
-    document.artifact_utf8 = Some(artifact_utf8.to_string());
-    document.logical_digest = Some(logical_digest.to_string());
+    if let Some((body, digest)) = artifact {
+        document.artifact_utf8 = Some(body.to_owned());
+        document.logical_digest = Some(digest.to_owned());
+    }
     document.usage_uncertain = document.usage_uncertain || usage_uncertain;
     document.reconciliation_cause = usage_uncertain.then_some(ReconciliationCause::UsageUncertain);
     clear_lease(&mut document);
@@ -5125,7 +5793,7 @@ fn bound_source_catalog(
         return Err(KnowledgeError::Invalid("record is not a Source"));
     }
     super::authority::require_record(tx, loupist_id, &binding.source_record_id)?;
-    let payload: SourceRecordPayload = serde_json::from_str(&stored.payload_json)?;
+    let payload: SourceRecordPayload = serde_json::from_str(stored.payload_json()?)?;
     Ok((
         binding.source_record_id.clone(),
         stored.revision_digest,
@@ -5151,7 +5819,7 @@ pub(super) fn source_head_for_span(
         ));
     };
     let stored = super::revision::load_revision(tx, &head)?;
-    let payload: SourceRecordPayload = serde_json::from_str(&stored.payload_json)?;
+    let payload: SourceRecordPayload = serde_json::from_str(stored.payload_json()?)?;
     if !payload_has_span(&payload, span_id) {
         return Err(KnowledgeError::Invalid(
             "source span has no sealed revision",
@@ -5164,7 +5832,6 @@ fn source_closure(
     tx: &Transaction<'_>,
     loupist_id: &str,
     job: &GraphJobView,
-    previous: &[super::model::EvidenceRevision],
     span_ids: &[String],
 ) -> KnowledgeResult<(
     Vec<super::model::EvidenceRevision>,
@@ -5208,8 +5875,8 @@ fn source_closure(
             if previous_spans.is_none() {
                 let mut index: BTreeMap<String, BTreeSet<(String, String)>> = BTreeMap::new();
                 let mut loaded = BTreeSet::new();
-                for dependency in previous
-                    .iter()
+                for dependency in world_store::dependencies(tx, &job.world_record_id)?
+                    .into_iter()
                     .filter(|dependency| dependency.role == DependencyRole::WorldSource)
                 {
                     let key = (
@@ -5221,7 +5888,8 @@ fn source_closure(
                     }
                     let stored = super::revision::current_source(tx, loupist_id, &key.0)?;
                     let key = (stored.record_id.clone(), stored.revision_digest.clone());
-                    let payload: SourceRecordPayload = serde_json::from_str(&stored.payload_json)?;
+                    let payload: SourceRecordPayload =
+                        serde_json::from_str(stored.payload_json()?)?;
                     for capture in payload.source.captures {
                         for representation in capture.representations {
                             for span in representation.spans {
@@ -5387,3 +6055,398 @@ pub(crate) fn e2e_finished_with_dropped_figures(
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+pub(in crate::knowledge) mod storage_publication_tests {
+    use super::*;
+    use crate::knowledge::{
+        Authorship, Coverage, CreateRecord, KnowledgeStore, RecordKind, RepresentationRole,
+        RetainMaterial, RetainSource, RetainedSource, Selector, SourceClass,
+    };
+
+    const OWNER: &str = "loupist-storage-publication";
+    const AT: i64 = 1_700_000_000_000;
+
+    pub(in crate::knowledge) fn retain(
+        store: &KnowledgeStore,
+        owner: &str,
+        label: &str,
+    ) -> RetainedSource {
+        let source = store
+            .create_record(CreateRecord {
+                loupist_id: owner.into(),
+                kind: RecordKind::Source,
+                title: label.into(),
+                at_ms: AT,
+            })
+            .unwrap();
+        store
+            .retain_source(RetainSource {
+                origin: None,
+                loupist_id: owner.into(),
+                record_id: source.record_id,
+                expected_revision_id: None,
+                at_ms: AT,
+                source_id: None,
+                title: label.into(),
+                source_class: SourceClass::PublisherDocument,
+                origin_locator: "https://example.test/notes".into(),
+                provider_identity: "fixture".into(),
+                authorship: Authorship::Publisher,
+                coverage: Coverage::IncludedFull,
+                origin_chat_id: None,
+                request_ref: None,
+                declared_digest: None,
+                publication_time: None,
+                material: Some(RetainMaterial {
+                    media_type: "text/plain".into(),
+                    role: RepresentationRole::Original,
+                    document_id: "doc-notes".into(),
+                    parser_version: None,
+                    parent_representation_id: None,
+                    input_span_ids: Vec::new(),
+                    bytes: label.as_bytes().to_vec(),
+                    selector: Selector::ByteRange {
+                        start: 0,
+                        end: label.len() as u64,
+                    },
+                    context_note: String::new(),
+                }),
+            })
+            .unwrap()
+    }
+
+    #[test]
+    fn second_source_uses_tables_and_filters_unadmitted_resolutions() {
+        use crate::knowledge::world_identity_log::{ClaimMove, Mention, ResolutionOrigin};
+
+        let temp = tempfile::tempdir().unwrap();
+        let store = KnowledgeStore::open(temp.path().join("knowledge.sqlite")).unwrap();
+        let mut settings = GraphProcessingSettings {
+            enrichment_enabled: true,
+            helper_provider: Some("fixture".into()),
+            helper_model: Some("fixture-local".into()),
+            ..GraphProcessingSettings::default()
+        };
+        let source = retain(&store, OWNER, "Ada directed the engine.");
+        let first_span = source.span_id.as_deref().unwrap();
+        let first = store
+            .transact(|write| write.enqueue_source_world(OWNER, &source, &settings, AT))
+            .unwrap()
+            .unwrap();
+        let world = &first.world_record_id;
+        let running = store
+            .graph_mark_running(&settings, &first.job_id, AT + 1)
+            .unwrap();
+        let attempt = running.document.attempt_id.as_deref().unwrap();
+        store.graph_note_inference(&first.job_id, attempt).unwrap();
+        let artifact = tests::world_artifact(&[first_span]);
+        let first = store
+            .graph_publish_and_complete(
+                &mut settings,
+                &first.job_id,
+                attempt,
+                &artifact,
+                &sha256(artifact.as_bytes()),
+                AT + 2,
+                false,
+            )
+            .unwrap();
+        let first_revision = first.document.sealed_revision_id.as_deref().unwrap();
+        let prior = store.transact(|write| {
+            let prior = crate::knowledge::world_store::archived_world_columns(write.tx, first_revision)?;
+            write.tx.execute_batch(
+                "UPDATE knowledge_erasure SET armed = 1;
+                 DROP TRIGGER knowledge_record_revisions_no_update;",
+            )?;
+            assert_eq!(write.tx.execute("DELETE FROM knowledge_world_snapshots WHERE record_id = ?1", [world])?, 1);
+            write.tx.execute_batch("UPDATE knowledge_erasure SET armed = 0;")?;
+            write.tx.execute(
+                "UPDATE knowledge_record_revisions SET payload_json = '{}', dependency_json = '[]'
+                 WHERE revision_id = ?1",
+                [first_revision],
+            )?;
+            assert_eq!(write.tx.execute(
+                "UPDATE knowledge_world_tables_state SET store = 'tables' WHERE world_record_id = ?1",
+                [world],
+            )?, 1);
+            let context = write.enqueue_world_context(OWNER, AT + 3)?;
+            assert_eq!(context.revision_id, first_revision);
+            assert_eq!(context.confirmed_spans, [(source.record_id.clone(), first_span.into())].into());
+            Ok(prior)
+        }).unwrap();
+        let next_source = retain(&store, OWNER, "Ada left the engine.");
+        let second_span = next_source.span_id.as_deref().unwrap();
+        let second = store
+            .transact(|write| write.enqueue_source_world(OWNER, &next_source, &settings, AT + 4))
+            .unwrap()
+            .unwrap();
+
+        let running = store
+            .graph_mark_running(&settings, &second.job_id, AT + 5)
+            .unwrap();
+        let attempt = running.document.attempt_id.as_deref().unwrap();
+        store.graph_note_inference(&second.job_id, attempt).unwrap();
+        let mut artifact: Value =
+            serde_json::from_str(&tests::world_artifact(&[first_span, second_span])).unwrap();
+        artifact["nodes"][0]["aliases"] = json!(["Ada Lovelace"]);
+        let survivor = format!("nod_{}", "c".repeat(32));
+        let duplicate = format!("nod_{}", "d".repeat(32));
+        let unadmitted_node = format!("nod_{}", "e".repeat(32));
+        let unadmitted_claim = format!("clm_{}", "e".repeat(32));
+        let nodes = artifact["nodes"].as_array_mut().unwrap();
+        for (id, name) in [
+            (&survivor, "Subaru 7270.T"),
+            (&duplicate, "Subaru Corporation 7270.T"),
+        ] {
+            nodes.push(json!({
+                "adapter_id": id, "name": name, "kind": "Organization",
+                "aliases": [], "description": "", "source_role": "source", "properties": {}
+            }));
+        }
+        nodes.push(json!({
+            "adapter_id": unadmitted_node, "name": "$42 million", "kind": "Metric",
+            "aliases": [], "description": "", "source_role": "source", "properties": {}
+        }));
+        artifact["claims"][1]["endpoints"][1]["node_id"] = json!(duplicate);
+        let mut rejected = artifact["claims"][1].clone();
+        rejected["adapter_id"] = json!(unadmitted_claim);
+        rejected["endpoints"][1]["node_id"] = json!(unadmitted_node);
+        artifact["claims"].as_array_mut().unwrap().push(rejected);
+        let artifact = artifact.to_string();
+        let second = store.transact(|write| {
+            let job = active_attempt(write.tx, &second.job_id, attempt)?;
+            let surviving = Resolved {
+                origin: ResolutionOrigin::Resolver,
+                mention: Mention { name: "Ada Lovelace".into(), kind: "Entity".into(), aliases: Vec::new() },
+                survivor_node_id: format!("nod_{}", "a".repeat(32)),
+                added_aliases: vec!["Ada Lovelace".into()],
+                endpoints: [
+                    ClaimMove { claim_id: format!("clm_{}", "d".repeat(32)), role: "source".into() },
+                    ClaimMove { claim_id: format!("clm_{}", "d".repeat(32)), role: "target".into() },
+                    ClaimMove { claim_id: unadmitted_claim.clone(), role: "source".into() },
+                ].into(),
+            };
+            let rejected = Resolved {
+                origin: ResolutionOrigin::SameChunk,
+                mention: surviving.mention.clone(),
+                survivor_node_id: unadmitted_node.clone(),
+                added_aliases: Vec::new(),
+                endpoints: BTreeSet::new(),
+            };
+            let resolutions = vec![surviving, rejected];
+            let publication = prepare_extraction(write, &job, &artifact, false, resolutions, AT + 6)?;
+            assert_eq!(publication.request.dependencies.len(), 2);
+            let resolved: Vec<_> = publication.decisions.iter().filter_map(|decision| match decision {
+                IdentityDecision::Resolved { resolution, .. } => Some(resolution),
+                IdentityDecision::Merged { .. } => None,
+            }).collect();
+            assert_eq!(resolved.len(), 1);
+            assert_eq!(resolved[0].endpoints.len(), 1);
+            assert_eq!(resolved[0].endpoints.iter().next().unwrap().role, "source");
+            // Release A writes with the snapshot seal after exercising table-only reads.
+            write.tx.execute(
+                "UPDATE knowledge_record_revisions SET payload_json = ?2, dependency_json = ?3
+                 WHERE revision_id = ?1",
+                params![first_revision, prior.0, prior.1],
+            )?;
+            write.tx.execute_batch(
+                "CREATE TRIGGER knowledge_record_revisions_no_update BEFORE UPDATE ON knowledge_record_revisions
+                 BEGIN SELECT RAISE(ABORT, 'immutable'); END;",
+            )?;
+            write.tx.execute(
+                "UPDATE knowledge_world_tables_state SET store = 'snapshot' WHERE world_record_id = ?1",
+                [world],
+            )?;
+            finish_extraction(write, &job, publication, None, &[], &sha256(artifact.as_bytes()))
+        }).unwrap();
+        assert_eq!(second.status, JOB_COMPLETED);
+        let revision_id = second.document.sealed_revision_id.as_deref().unwrap();
+        drop(store);
+        let store = KnowledgeStore::open(temp.path().join("knowledge.sqlite")).unwrap();
+        assert_eq!(
+            store
+                .get_revision(OWNER, revision_id)
+                .unwrap()
+                .dependencies
+                .len(),
+            2
+        );
+        store
+            .read(|read| {
+                let row: (String, String, String, i64) = read.tx.query_row(
+                    "SELECT i.origin, i.episode_id, c.role, i.at_ms
+                 FROM knowledge_world_identity_log i
+                 JOIN knowledge_world_identity_claims c USING (world_record_id, decision_id)
+                 JOIN knowledge_world_episodes e USING (episode_id)
+                 WHERE e.job_id = ?1 AND e.sealed_revision_id = ?2",
+                    params![second.job_id, revision_id],
+                    |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
+                )?;
+                assert_eq!(row.0, "resolver");
+                assert!(row.1.starts_with("eps_"));
+                assert_eq!(row.2, "source");
+                assert_eq!(row.3, AT + 6);
+                let repair: (String, String) = read.tx.query_row(
+                    "SELECT i.survivor_node_id, c.role
+                     FROM knowledge_world_identity_log i
+                     JOIN knowledge_world_identity_claims c USING (world_record_id, decision_id)
+                     WHERE i.world_record_id = ?1 AND i.origin = 'repair' AND i.absorbed_node_id = ?2
+                       AND i.seq = (SELECT seq FROM knowledge_world_revisions WHERE revision_id = ?3)",
+                    params![world, duplicate, revision_id],
+                    |row| Ok((row.get(0)?, row.get(1)?)),
+                )?;
+                assert_eq!(repair, (survivor.clone(), "target".to_owned()));
+                Ok(())
+            })
+            .unwrap();
+    }
+
+    #[test]
+    fn confirmed_reread_queues_a_fresh_episode_and_preserves_completed_jobs() {
+        use crate::knowledge::world::seal_world_with_provenance;
+
+        let temp = tempfile::tempdir().unwrap();
+        let store = KnowledgeStore::open(temp.path().join("knowledge.sqlite")).unwrap();
+        let mut settings = GraphProcessingSettings {
+            enrichment_enabled: true,
+            helper_provider: Some("fixture".into()),
+            helper_model: Some("fixture".into()),
+            ..Default::default()
+        };
+        let source = retain(&store, OWNER, "Ada directed the engine.");
+        let first = store
+            .transact(|write| write.enqueue_source_world(OWNER, &source, &settings, AT))
+            .unwrap()
+            .unwrap();
+        let running = store
+            .graph_mark_running(&settings, &first.job_id, AT + 1)
+            .unwrap();
+        let attempt = running.document.attempt_id.as_deref().unwrap();
+        store.graph_note_inference(&first.job_id, attempt).unwrap();
+        let artifact = tests::world_artifact(&[source.span_id.as_deref().unwrap()]);
+        let finished = store
+            .graph_publish_and_complete(
+                &mut settings,
+                &first.job_id,
+                attempt,
+                &artifact,
+                &sha256(artifact.as_bytes()),
+                AT + 2,
+                false,
+            )
+            .unwrap();
+        assert_eq!(finished.status, JOB_COMPLETED);
+        let source_ids = [source.record_id];
+        let restored = store.transact(|write| {
+            let checkpoint_seq: i64 = write.tx.query_row(
+                "SELECT seq FROM knowledge_world_revisions WHERE revision_id = ?1",
+                [&first.world_revision_id], |row| row.get(0),
+            )?;
+            let restored = seal_world_with_provenance(write.tx, super::super::SealWorld {
+                record_id: first.world_record_id.clone(),
+                loupist_id: OWNER.into(),
+                expected_revision_id: finished.document.sealed_revision_id.clone(),
+                at_ms: AT + 3,
+                nodes: Vec::new(), claims: Vec::new(), annotations: Vec::new(),
+                dependencies: Vec::new(),
+            }, "user", Some(json!({"kind":"world_restore", "checkpointSeq":checkpoint_seq})), None)?;
+            // The K1 command writes this receipt beside the restore seal.
+            write.tx.execute(
+                "INSERT INTO knowledge_growth_events
+                 (event_id, loupist_id, at_ms, kind, record_id, actor, summary, origin, publication_json)
+                 VALUES (?1, ?2, ?3, 'world_restored', ?4, 'user', 'World restored', ?5, ?6)",
+                params![mint_id("evt"), OWNER, AT + 3, first.world_record_id,
+                    json!({"checkpointSeq":checkpoint_seq}).to_string(),
+                    json!({"revisionId":restored.revision_id}).to_string()],
+            )?;
+            Ok(restored.revision_id)
+        }).unwrap();
+        store
+            .transact(|write| {
+                let max = settings.max_llm_calls;
+                assert_eq!(
+                    retry_sources_processing(write.tx, &settings, OWNER, &source_ids, max)?,
+                    SourcesRetried {
+                        continued: 0,
+                        skipped: 1
+                    },
+                );
+                assert!(matches!(
+                    write.reread_restored_sources(
+                        &settings,
+                        OWNER,
+                        &restored,
+                        &source_ids,
+                        max + 1,
+                        AT + 4
+                    ),
+                    Err(KnowledgeError::AllowanceChanged),
+                ));
+                assert_eq!(
+                    write.reread_restored_sources(
+                        &settings,
+                        OWNER,
+                        &restored,
+                        &source_ids,
+                        max,
+                        AT + 4
+                    )?,
+                    SourcesRetried {
+                        continued: 1,
+                        skipped: 0
+                    },
+                );
+                assert_eq!(
+                    write.reread_restored_sources(
+                        &settings,
+                        OWNER,
+                        &restored,
+                        &source_ids,
+                        max,
+                        AT + 5
+                    )?,
+                    SourcesRetried {
+                        continued: 0,
+                        skipped: 1
+                    },
+                );
+                Ok(())
+            })
+            .unwrap();
+        let reread = store
+            .read(|read| {
+                let jobs = list_jobs(read.tx, OWNER)?;
+                assert_eq!(jobs.len(), 2);
+                Ok(jobs
+                    .into_iter()
+                    .find(|job| job.status == JOB_QUEUED)
+                    .unwrap())
+            })
+            .unwrap();
+        assert!(reread.document.user_attempt);
+        assert_eq!(reread.world_revision_id, restored);
+        assert_ne!(reread.document.episode_key, first.document.episode_key);
+        let running = store
+            .graph_mark_running(&settings, &reread.job_id, AT + 6)
+            .unwrap();
+        let attempt = running.document.attempt_id.as_deref().unwrap();
+        store.graph_note_inference(&reread.job_id, attempt).unwrap();
+        let finished = store
+            .graph_publish_and_complete(
+                &mut settings,
+                &reread.job_id,
+                attempt,
+                &artifact,
+                &sha256(artifact.as_bytes()),
+                AT + 7,
+                false,
+            )
+            .unwrap();
+        assert_eq!(finished.status, JOB_COMPLETED);
+        assert_eq!(
+            store.graph_job(OWNER, &first.job_id).unwrap().status,
+            JOB_COMPLETED
+        );
+    }
+}

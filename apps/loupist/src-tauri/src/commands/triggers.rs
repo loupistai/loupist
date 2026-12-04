@@ -518,6 +518,7 @@ pub(crate) fn note_saved_version(
         trigger.pending = Some(scheduled_tasks::types::TriggerPending {
             version,
             sha256: sha256.to_owned(),
+            proposed_in_message_id: None,
             test: None,
             configuration: Some(TriggerConfiguration {
                 summary: Some(trigger.summary.clone()),
@@ -649,6 +650,9 @@ pub(crate) fn approve(
     trigger.pending = None;
     trigger.state = TriggerPhase::On;
     task.watch.terms = Some(trigger.summary.clone());
+    if task.awaiting_confirmation {
+        task.confirmed_proposal_revision = Some(expected_revision);
+    }
     task.awaiting_confirmation = false;
     task.status = crate::scheduled_tasks::types::TaskStatus::Active;
     task.next_run_at_ms = trigger::next_open(
@@ -668,6 +672,30 @@ pub(crate) fn approve(
         .scheduled_trigger_promote(task, expected_revision, now)
         .map_err(map_store)?;
     state.scheduled.changed();
+    crate::briefings::desktop::changed(loupist_id);
+    Ok(saved)
+}
+
+pub(crate) fn dismiss_pending(
+    state: &AppState,
+    loupist_id: &str,
+    task_id: &str,
+    expected_revision: u64,
+) -> Result<Task, CommandError> {
+    let mut task = scheduled_tasks::service::get(state, loupist_id, task_id)?;
+    if task.revision != expected_revision || task.awaiting_confirmation {
+        return Err(CommandError::conflict("The check proposal changed"));
+    }
+    let trigger = task.trigger.as_mut().filter(|trigger| {
+        trigger.state == TriggerPhase::UpdateProposed
+            && trigger.pending.is_some()
+            && trigger.approved.is_some()
+    });
+    let trigger = trigger.ok_or_else(|| CommandError::conflict("The check proposal changed"))?;
+    trigger.pending = None;
+    trigger.state = TriggerPhase::On;
+    let saved = write(state, task, now_ms())?;
+    crate::briefings::desktop::changed(loupist_id);
     Ok(saved)
 }
 
@@ -748,6 +776,7 @@ pub(crate) fn revert(
         .scheduled_trigger_promote(task, revision, now)
         .map_err(map_store)?;
     state.scheduled.changed();
+    crate::briefings::desktop::changed(loupist_id);
     Ok(saved)
 }
 
@@ -827,6 +856,28 @@ pub(crate) async fn test_now(
     expected_version: u32,
     expected_sha256: &str,
 ) -> Result<crate::scheduled_tasks::types::TriggerEvaluation, CommandError> {
+    test_now_guarded(
+        state,
+        loupist_id,
+        task_id,
+        expected_revision,
+        expected_version,
+        expected_sha256,
+        || Ok(()),
+    )
+    .await
+    .map(|(evaluation, _)| evaluation)
+}
+
+pub(crate) async fn test_now_guarded(
+    state: &AppState,
+    loupist_id: &str,
+    task_id: &str,
+    expected_revision: u64,
+    expected_version: u32,
+    expected_sha256: &str,
+    guard: impl FnOnce() -> Result<(), CommandError>,
+) -> Result<(crate::scheduled_tasks::types::TriggerEvaluation, u64), CommandError> {
     state.ensure_loupist_available(loupist_id)?;
     let mut task = state
         .store
@@ -876,7 +927,7 @@ pub(crate) async fn test_now(
     let executor = super::tool_executor::AppToolExecutor::for_host_with_connector_authority(
         state, loupist_id, authority,
     );
-    let output = if trigger.pending.is_some() || task.awaiting_confirmation {
+    let (output, revision) = if trigger.pending.is_some() || task.awaiting_confirmation {
         let mut configuration = trigger
             .pending
             .as_ref()
@@ -922,12 +973,12 @@ pub(crate) async fn test_now(
             trigger.set_configuration(configuration);
             trigger.proposal_test = Some(review.test);
         }
-        let target = task.loupist_id.clone();
-        write(state, task, now_ms())?;
-        crate::briefings::desktop::changed(&target);
-        review.today
+        guard()?;
+        let saved = write(state, task, now_ms())?;
+        crate::briefings::desktop::changed(loupist_id);
+        (review.today, saved.revision)
     } else {
-        executor
+        let output = executor
             .run_check(super::tool_executor::CheckRun {
                 code: &script.code,
                 after_outside_text: script.summary.metadata.after_outside_text,
@@ -944,9 +995,10 @@ pub(crate) async fn test_now(
                 max_calls: 24,
             })
             .await
-            .unwrap_or_else(|error| errored(&error.to_string()))
+            .unwrap_or_else(|error| errored(&error.to_string()));
+        (output, expected_revision)
     };
-    Ok(crate::scheduled_tasks::types::TriggerEvaluation {
+    let evaluation = crate::scheduled_tasks::types::TriggerEvaluation {
         at_ms: now_ms(),
         scheduled_for_ms: now_ms(),
         outcome: output.outcome,
@@ -963,7 +1015,8 @@ pub(crate) async fn test_now(
         retry_after_seconds: output.retry_after_seconds,
         replay_boundary: None,
         replay_freshness: None,
-    })
+    };
+    Ok((evaluation, revision))
 }
 
 /// `args` is the check's JSON. `template_params` is the same bag when the
@@ -1111,6 +1164,7 @@ mod tests {
         check.pending = Some(TriggerPending {
             version: 2,
             sha256: pending_hash.clone(),
+            proposed_in_message_id: None,
             configuration: None,
             test: None,
         });
@@ -1353,7 +1407,7 @@ mod tests {
             let revision = task.revision;
             let task = state.store.scheduled_task_write(task, revision, 1).unwrap();
             let (occurrence, now) = evaluate_met(&state, task, "Moved 7%");
-            let bot = destination == DeliveryTarget::Bot;
+            let bot = destination.effective() == DeliveryTarget::Bot;
             assert_eq!(occurrence.card.is_some(), bot);
             assert_eq!(
                 occurrence.notify,
@@ -1373,7 +1427,7 @@ mod tests {
                 .scheduled_run_delivery("loupist-a", &claim.run.run_id)
                 .unwrap()
                 .unwrap();
-            assert_eq!(delivery.to, destination);
+            assert_eq!(delivery.to, destination.effective());
         }
         let cards = state
             .store
@@ -1381,7 +1435,7 @@ mod tests {
             .unwrap()
             .unwrap()
             .messages;
-        assert_eq!(cards.len(), 1);
+        assert_eq!(cards.len(), 2);
         assert_eq!(
             cards[0].delivery.as_ref().unwrap().task_title,
             "Check prices"
@@ -1669,6 +1723,7 @@ mod tests {
         check.pending = Some(scheduled_tasks::types::TriggerPending {
             version: first.version,
             sha256: first.sha256.clone(),
+            proposed_in_message_id: None,
             configuration: Some(check.configuration()),
             test: Some(trigger::reviewed_fixture()),
         });
@@ -1847,6 +1902,7 @@ mod tests {
             pending: Some(crate::scheduled_tasks::types::TriggerPending {
                 version: second.summary.version,
                 sha256: second.summary.sha256,
+                proposed_in_message_id: None,
                 test: None,
                 configuration: None,
             }),

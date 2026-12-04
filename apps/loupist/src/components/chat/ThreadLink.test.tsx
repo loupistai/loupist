@@ -158,6 +158,38 @@ it.each([
   expect(screen.getByRole("status")).toHaveTextContent("Researching it.");
 });
 
+it("releases the optimistic status when the post-start workspace refresh fails", async () => {
+  const bridge = { researchHandoffStart: vi.fn(async () => receipt) } as unknown as LoupistBridge;
+  const refresh = vi.fn().mockRejectedValue(new Error("workspace unavailable"));
+  render(<ThreadLink message={post()} bridge={bridge} loupistId="loupist-a" loupistName="Chip desk"
+    onResearchStarted={refresh} />);
+  await userEvent.setup().click(screen.getByRole("button", { name: "Look into it" }));
+  expect(refresh).toHaveBeenCalledWith(receipt.chatId);
+  expect(screen.getByRole("status")).toHaveTextContent("The research session opened. Its status is unavailable.");
+  expect(screen.queryByText(/Researching it/)).toBeNull();
+  expect(screen.getByRole("button", { name: "Look into it" })).toBeEnabled();
+});
+
+it("uses the matching child state before a result is posted to Bot", async () => {
+  const researchHandoffStart = vi.fn().mockResolvedValue(receipt);
+  const props = {
+    message: post(), bridge: { researchHandoffStart } as unknown as LoupistBridge,
+    loupistId: "loupist-a", loupistName: "Chip desk",
+  };
+  const child = { ...receipt, title: "Link: Alpha and Gamma", connectionId: "con_1" };
+  const view = render(<ThreadLink {...props} />);
+  await userEvent.setup().click(screen.getByRole("button", { name: "Look into it" }));
+  view.rerender(<ThreadLink {...props} research={{ ...child, status: "created" }} />);
+  expect(screen.getByRole("status")).toHaveTextContent("Waiting to start.");
+  view.rerender(<ThreadLink {...props} research={{ ...child, status: "running" }} />);
+  expect(screen.getByRole("status")).toHaveTextContent("Researching it.");
+  view.rerender(<ThreadLink {...props} research={{ ...child, status: "failed" }} />);
+  expect(screen.getByRole("status")).toHaveTextContent("The research couldn't finish.");
+  expect(screen.getByRole("button", { name: "Look into it again" })).toBeEnabled();
+  view.rerender(<ThreadLink {...props} />);
+  expect(screen.queryByRole("status")).toBeNull();
+});
+
 it("dismisses with Not useful and keeps the card when that fails", async () => {
   const knowledgeConnectionDismiss = vi.fn(async () => { throw new Error("offline"); });
   const bridge = { knowledgeConnectionDismiss } as unknown as LoupistBridge;

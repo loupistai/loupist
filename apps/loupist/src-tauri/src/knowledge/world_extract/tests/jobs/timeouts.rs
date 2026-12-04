@@ -365,6 +365,25 @@ fn a_chunk_cut_by_version_two_is_sent_again_unchanged_then_retired() {
     assert_eq!(read.status, "timed_out");
     // The rebuild requeues it; it runs on the calls the retired chunk left.
     assert_eq!(jobs[2].status, graph_jobs::JOB_QUEUED);
+    assert_ne!(
+        jobs[2].document.generation_id,
+        retired.document.generation_id
+    );
+    fixture.store.transact(|write| {
+        let budget = retired.document.extraction.max_llm_calls;
+        assert_eq!(graph_jobs::dispatch_calls(write.tx, &jobs[2])?, budget);
+        // A Pass 1 folder can already contain this rebased tail on upgrade.
+        write.tx.execute(
+            "UPDATE knowledge_graph_outbox SET payload_json = json_remove(payload_json, '$.chainGenerationId')
+             WHERE job_id = ?1",
+            [&jobs[2].job_id],
+        )?;
+        graph_jobs::recover_interrupted(write.tx)?;
+        let waiting = graph_jobs::get_job(write.tx, LOUPIST, &jobs[2].job_id)?;
+        assert_eq!(graph_jobs::dispatch_calls(write.tx, &waiting)?, budget);
+        assert!(graph_jobs::queued_runnable(write.tx)?.iter().any(|job| job.job_id == waiting.job_id));
+        Ok(())
+    }).unwrap();
     let tail = step(&mut fixture, &model).unwrap();
     assert_eq!(tail.status, graph_jobs::JOB_COMPLETED);
     assert!(tail.document.extraction.max_llm_calls > 0);
@@ -711,4 +730,55 @@ fn the_stage_log_records_each_timed_out_call_and_what_became_of_its_chunk() {
         .iter()
         .filter(|record| record["outcome"] == "left_out")
         .all(|record| record["halves"].is_null() && record["columns"] == COLUMNS));
+}
+
+#[tokio::test]
+async fn waiting_for_a_worker_cannot_charge_or_split_an_unsent_chunk() {
+    use std::sync::atomic::{AtomicI32, Ordering};
+    use std::time::Duration;
+
+    let mut fixture = Fixture::new();
+    fixture.settings.timeout_ms = 1_000;
+    let job = fixture.queue("Segment results", &wide_table(18));
+    let account = Arc::new(AtomicI32::new(0));
+    let counter = account.clone();
+    let view = world_extract::drive_job_with_account(
+        &fixture.store,
+        &mut fixture.settings,
+        &job.job_id,
+        "fixture",
+        AT + 1_000,
+        &[],
+        &assets(),
+        None,
+        None,
+        move |_, delta| {
+            counter.fetch_add(delta, Ordering::SeqCst);
+            Ok(())
+        },
+        |request, _| async move {
+            // The pool can return without dispatch after the execution
+            // deadline would have fired at the caller.
+            tokio::time::sleep(Duration::from_millis(
+                request["timeout_ms"].as_u64().unwrap() + 250,
+            ))
+            .await;
+            InferenceReply {
+                disposition: InferenceDisposition::NotSent,
+                body: json!({"status": "not_sent"}),
+            }
+        },
+    )
+    .await
+    .unwrap();
+    assert_eq!(account.load(Ordering::SeqCst), 0);
+    assert_eq!(view.status, graph_jobs::JOB_QUEUED);
+    assert_eq!(
+        view.document.extraction.max_llm_calls,
+        job.document.extraction.max_llm_calls
+    );
+    assert_eq!(view.document.unsent_attempts, 1);
+    assert_eq!(view.document.char_start, job.document.char_start);
+    assert_eq!(view.document.char_end, job.document.char_end);
+    assert_eq!(fixture.store.graph_jobs(LOUPIST).unwrap().len(), 1);
 }

@@ -54,8 +54,8 @@ async function checkSticky({ browser, capture }, label) {
   await capture(label);
 }
 
-async function setAsOf(context, day) {
-  const { browser, displayed, childWithText, waitForResponsive, waitForText } = context;
+export async function chooseWorldDay(context, day) {
+  const { browser, displayed, childWithText, waitForResponsive } = context;
   const [year, month, dayOfMonth] = day.split("-");
   const shortMonth = new Intl.DateTimeFormat("en", { month: "short", timeZone: "UTC" })
     .format(new Date(Date.UTC(Number(year), Number(month) - 1, Number(dayOfMonth))));
@@ -71,6 +71,11 @@ async function setAsOf(context, day) {
   await displayed(`${WORLD} [data-map-as-of-banner]`);
   const trigger = await displayed(`${WORLD} [data-map-as-of]`);
   if ((await trigger.getAttribute("aria-expanded")) === "true") await trigger.click();
+}
+
+async function setAsOf(context, day) {
+  const { displayed, waitForText } = context;
+  await chooseWorldDay(context, day);
   const fullDate = new Intl.DateTimeFormat("en", { dateStyle: "long", timeZone: "UTC" }).format(new Date(`${day}T12:00:00Z`));
   for (const marker of [`${FIGURES} [data-figures-as-of]`, `${NOTES} [data-inspector-as-of]`, `${THESIS} [data-inspector-as-of]`]) {
     await waitForText(await displayed(marker), fullDate);

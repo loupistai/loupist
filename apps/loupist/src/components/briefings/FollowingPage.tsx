@@ -206,14 +206,17 @@ export function FollowingPage({ bridge, loupist, onOpenConnections, onAskInChat,
     // Match the saved name first, using the same ID tie break as the host.
     const saved = rows.reduce<Row | null>((match, row) =>
       exact(row.asset.name) && (!match || row.asset.assetId < match.asset.assetId) ? row : match, null);
-    return saved ?? rows.find(row => exact(row.name)) ?? null;
+    const named = saved ?? rows.find(row => exact(row.name));
+    if (named) return named;
+    const listings = rows.filter(({ asset }) => asset.reference && [asset.reference.ticker ?? "", ...(asset.reference.aliases ?? [])].some(exact));
+    return listings.length === 1 ? listings[0]! : null;
   }, [rows, trimmed]);
 
   const options = useMemo((): Option[] => {
     if (!trimmed) return [];
     const needle = trimmed.toLocaleLowerCase();
     // Typing filters what is followed already; nothing leaves the Mac until Enter.
-    const local: Option[] = rows.filter(row => [row.name, row.asset.name, row.asset.reference?.ticker ?? ""].some(text => text.toLocaleLowerCase().includes(needle)))
+    const local: Option[] = rows.filter(row => [row.name, row.asset.name, row.asset.reference?.ticker ?? "", ...(row.asset.reference?.aliases ?? [])].some(text => text.toLocaleLowerCase().includes(needle)))
       .map(row => ({ key: `f:${row.asset.assetId}`, kind: "followed", row }));
     const shown = new Set(local.map(option => option.kind === "followed" ? option.row.asset.assetId : ""));
     // A listing already followed is that row; it shows once, among the followed matches when typing found it.
@@ -532,7 +535,7 @@ export function FollowingPage({ bridge, loupist, onOpenConnections, onAskInChat,
               : removal === "failed" ? t("following.stop.failed", { name: row.name })
               : null;
             return <li key={id} className="following-row" data-row-key={id} data-ticker={ticker ?? undefined} data-removing={removal === "pending" || undefined}>
-              <FollowingFacts key={loupistId} bridge={bridge} loupistId={loupistId} assetId={id} listRevision={listRevision} price={price} quoteState={quoteState} onRetryQuotes={retryQuotes} tasks={tasks} lead={lead} />
+              <FollowingFacts key={loupistId} bridge={bridge} loupistId={loupistId} assetId={id} listRevision={listRevision} price={price} quoteState={quoteState} onRetryQuotes={retryQuotes} tasks={tasks} lead={lead} exchange={row.asset.reference?.exchange} />
               <Button variant="ghost" size="sm" className="following-stop" aria-label={t("following.stop.label", { name: row.name })}
                 disabled={tasksState === "loading" && !partialPausedIds.has(id) && removal !== "partialPaused"}
                 aria-disabled={removal === "pending" || (tasksState === "loading" && !partialPausedIds.has(id) && removal !== "partialPaused") || undefined}
@@ -621,7 +624,7 @@ function selectVerifiedQuote(
   return batchPrice;
 }
 
-function FollowingFacts({ bridge, loupistId, assetId, listRevision, price, quoteState, onRetryQuotes, tasks, lead }: {
+function FollowingFacts({ bridge, loupistId, assetId, listRevision, price, quoteState, onRetryQuotes, tasks, lead, exchange }: {
   bridge: LoupistBridge;
   loupistId: string;
   assetId: string;
@@ -631,6 +634,7 @@ function FollowingFacts({ bridge, loupistId, assetId, listRevision, price, quote
   onRetryQuotes: () => void;
   tasks: readonly ScheduledTaskListItem[];
   lead: ReactNode;
+  exchange?: string | null;
 }) {
   const { t } = useTranslation(["briefings", "assets"]);
   const [series, setSeries] = useState<AssetPricePoint[] | null | undefined>(undefined);
@@ -666,7 +670,7 @@ function FollowingFacts({ bridge, loupistId, assetId, listRevision, price, quote
   const badges = page === "failed" ? [] : followingBadges(assetId, tasks);
   const normalizedPoints = useMemo(() => (series ? chartPoints(series) : null), [series]);
   const closes = useMemo(() => (normalizedPoints ? normalizedPoints.map(point => point.value) : []), [normalizedPoints]);
-  const change = resolvedPrice && normalizedPoints ? priceChange(resolvedPrice, normalizedPoints) : null;
+  const change = resolvedPrice && normalizedPoints ? priceChange(resolvedPrice, normalizedPoints, exchange) : null;
   const quoteCurrency = resolvedPrice?.currencySource === "none" ? undefined : resolvedPrice?.currency ?? undefined;
   const unseen = Boolean(read?.latestMove && read.latestMove.seenAtMs == null);
   const priceDate = resolvedPrice ? (resolvedPrice.kind ? `${t(`price.kind.${resolvedPrice.kind}`, { ns: "assets" })} · ${statedDate(resolvedPrice.date)}` : statedDate(resolvedPrice.date)) : "";
@@ -681,7 +685,7 @@ function FollowingFacts({ bridge, loupistId, assetId, listRevision, price, quote
         </span>
         <small className="following-quote-meta">
           {series === undefined && showWait ? <Spinner aria-hidden="true" /> : null}
-          {change ? <ChangePill percent={change.percent} change={change.delta} currency={quoteCurrency} size="sm" title={t("following.changeVersus", { date: statedDate(change.date) })} /> : null}
+          {change ? <ChangePill percent={change.percent} change={change.delta} currency={quoteCurrency} size="sm" title={t("following.changeVersus", { date: statedDate(change.date) })} /> : normalizedPoints ? <span>{t("price.changeUnavailable", { ns: "assets" })}</span> : null}
           {priceDate ? <span className="following-price-date">{priceDate}</span> : null}
         </small>
       </p>

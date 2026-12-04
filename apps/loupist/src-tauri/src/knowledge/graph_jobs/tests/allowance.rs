@@ -226,7 +226,7 @@ fn world_allowance_claim_table() {
     wait.usage(
         wait.now,
         Some(WorldOrigin::Chat),
-        u64::from(wait.limits.world_chat - 20),
+        u64::from(wait.limits.world_chat - 5),
         "openai",
         None,
     );
@@ -445,6 +445,246 @@ fn world_allowance_claim_table() {
         "the user attempt's calls were counted in the chat bucket"
     );
     drop(user);
+}
+
+#[test]
+fn twenty_daily_calls_admit_chunk_zero_and_stop_dispatch_at_twenty() {
+    let case = Case::open();
+    let job = queued(
+        &case.store,
+        &case.settings,
+        "loupist-a",
+        b"One source episode.",
+    );
+    let job = case.retag(&job, JobOrigin::Chat, false, DEFAULT_LLM_CALLS);
+    assert_eq!(job.document.chunk_index, Some(0));
+    case.usage(
+        case.now,
+        Some(WorldOrigin::Chat),
+        u64::from(case.limits.world_chat - 20),
+        "openai",
+        None,
+    );
+    assert!(queued_holds(&case.store.connection, "loupist-a", case.now)
+        .unwrap()
+        .is_empty());
+    let running = claim(&case.store, &case.settings, &job.job_id, case.now);
+    assert_eq!(running.status, JOB_RUNNING);
+    assert_eq!(running.document.extraction.max_llm_calls, DEFAULT_LLM_CALLS);
+    assert_eq!(running.document.daily_llm_calls, Some(20));
+    let attempt = running.document.attempt_id.as_deref().unwrap();
+    let mut log =
+        crate::runs::log::RunLog::new("world", &running.loupist_id, &job.job_id, case.now);
+    log.world_origin = Some(WorldOrigin::Chat);
+    let account =
+        crate::knowledge::graph_service::WorldAccount::new(case.store.connection.clone(), log);
+    let model = ("openai".into(), "fixture".into());
+    for _ in 0..20 {
+        let call =
+            crate::knowledge::world_extract::ModelCharge::new(attempt, model.clone(), case.now);
+        account.account(&call, 1).unwrap();
+        case.store
+            .transact(|write| reserve_model_call(write.tx, &job.job_id, attempt))
+            .unwrap();
+    }
+    assert!(case
+        .store
+        .transact(|write| reserve_model_call(write.tx, &job.job_id, attempt))
+        .is_err());
+    assert!(
+        admit_world_attempt(&case.state(case.now), WorldOrigin::Chat, 1, Some("openai")).is_err()
+    );
+    let paused = case
+        .store
+        .transact(|write| {
+            defer_daily_exhaustion(write.tx, &case.settings, &job.job_id, attempt, 20, case.now)
+        })
+        .unwrap();
+    assert_eq!(paused.status, JOB_PAUSED);
+    assert_eq!(paused.retryable, Some(true));
+    assert_eq!(
+        paused.document.extraction.max_llm_calls,
+        DEFAULT_LLM_CALLS - 20
+    );
+    assert_eq!(paused.document.daily_llm_calls, None);
+}
+
+fn recover_legacy_daily_stop(resume: bool) {
+    let mut case = Case::open();
+    let job = queued(
+        &case.store,
+        &case.settings,
+        "loupist-a",
+        "A".repeat(EPISODE_CHUNK_CHARS * 2).as_bytes(),
+    );
+    case.store
+        .transact(|write| store_settings(write.tx, "loupist-a", &case.settings))
+        .unwrap();
+    let source = &job
+        .document
+        .source_binding
+        .as_ref()
+        .unwrap()
+        .source_record_id;
+    let job = case.retag(&job, JobOrigin::Chat, false, DEFAULT_LLM_CALLS);
+    let spent = 20;
+    let remaining = DEFAULT_LLM_CALLS - spent;
+    case.usage(
+        case.now,
+        Some(WorldOrigin::Chat),
+        u64::from(case.limits.world_chat - spent),
+        "openai",
+        None,
+    );
+    let running = claim(&case.store, &case.settings, &job.job_id, case.now);
+    assert_eq!(running.document.daily_llm_calls, Some(spent));
+    let attempt = running.document.attempt_id.as_deref().unwrap();
+    let paused = case
+        .store
+        .transact(|write| {
+            for _ in 0..spent {
+                reserve_model_call(write.tx, &job.job_id, attempt)?;
+            }
+            // Earlier builds used the Source exhaustion transition here.
+            pause_exhausted_attempt(write.tx, &job.job_id, attempt, false, case.now)
+        })
+        .unwrap();
+    assert_eq!(paused.status, JOB_PAUSED);
+    assert!(paused.document.inference_attempted);
+    assert!(case
+        .payload(&job.job_id)
+        .get("dailyRetryMinCalls")
+        .is_none());
+    assert_eq!(paused.retryable, Some(true));
+    let before = case.store.graph_jobs("loupist-a").unwrap();
+    assert!(before.len() > 1);
+    assert!(before.iter().all(|span| span.status == JOB_PAUSED));
+
+    if resume {
+        case.settings.paused = true;
+        let count = case
+            .store
+            .transact(|write| resume_processing(write.tx, &mut case.settings, "loupist-a"))
+            .unwrap();
+        assert_eq!(count as usize, before.len());
+        assert!(!case.settings.paused);
+    } else {
+        let retried =
+            retry_admitted_source(&case.store.connection, "loupist-a", source, case.now).unwrap();
+        assert_eq!(retried.job_id, job.job_id);
+    }
+    let after = case.store.graph_jobs("loupist-a").unwrap();
+    assert!(after.iter().all(|span| span.status == JOB_QUEUED));
+    assert_eq!(
+        after
+            .iter()
+            .map(|span| span.document.extraction.max_llm_calls)
+            .sum::<u32>(),
+        remaining
+    );
+    let head = case.reload(&job);
+    assert!(!head.document.inference_attempted);
+    assert_eq!(head.document.user_attempt, !resume);
+    let start_at = if resume { case.later } else { case.now };
+    let running = claim(&case.store, &case.settings, &job.job_id, start_at);
+    assert_eq!(running.status, JOB_RUNNING);
+    assert_eq!(running.document.extraction.max_llm_calls, remaining);
+    assert_eq!(
+        running.document.daily_llm_calls,
+        resume.then_some(remaining)
+    );
+}
+
+#[test]
+fn resume_recovers_an_unmarked_daily_exhaustion() {
+    recover_legacy_daily_stop(true);
+}
+
+#[test]
+fn try_again_recovers_an_unmarked_daily_exhaustion() {
+    recover_legacy_daily_stop(false);
+}
+
+#[test]
+fn a_fast_provider_daily_hold_outlasts_its_probe_window_for_background_world_jobs() {
+    use crate::providers::status::{
+        background_hold, transition, BackgroundHold, CredentialKind, Trigger, PROBE_WINDOW_MS,
+    };
+
+    let mut case = Case::open();
+    case.settings.fast_model = Some("anthropic/fast".into());
+    let owner = "loupist-a";
+    let job = queued(&case.store, &case.settings, owner, b"A background filing.");
+    let job = case.retag(&job, JobOrigin::Background, false, DEFAULT_LLM_CALLS);
+    case.store
+        .transact(|write| store_settings(write.tx, owner, &case.settings))
+        .unwrap();
+    // This window is near local noon so a due probe is still on the day of the failure.
+    let limited_at = case.later - 2 * PROBE_WINDOW_MS;
+    let probe_at = limited_at + PROBE_WINDOW_MS;
+    let connected = transition(
+        None,
+        "anthropic",
+        Trigger::Connected(CredentialKind::Plan),
+        limited_at,
+    );
+    let limited = transition(
+        connected,
+        "anthropic",
+        Trigger::Failure(ChatFailureKind::PlanLimit),
+        limited_at,
+    )
+    .unwrap();
+    case.store
+        .connection
+        .provider_status_transition("anthropic", |_| Some((&limited).into()))
+        .unwrap();
+    case.usage(
+        limited_at,
+        Some(WorldOrigin::Chat),
+        1,
+        "anthropic",
+        Some(ChatFailureKind::PlanLimit),
+    );
+    assert_eq!(
+        background_hold(&case.store.connection, "anthropic", probe_at),
+        BackgroundHold::ProbeDue
+    );
+
+    let holds = queued_holds(&case.store.connection, owner, probe_at).unwrap();
+    assert_eq!(holds[&job.job_id].cause, JobHoldCause::PlanLimit);
+    assert_eq!(holds[&job.job_id].provider.as_deref(), Some("anthropic"));
+    let held = claim(&case.store, &case.settings, &job.job_id, probe_at);
+    assert_eq!(held.status, JOB_QUEUED);
+    assert_eq!(held.document.extraction.max_llm_calls, DEFAULT_LLM_CALLS);
+    assert!(held.document.daily_llm_calls.is_none());
+    let mut chat = held.clone();
+    chat.document.origin = JobOrigin::Chat;
+    assert!(world_attempt_hold(
+        &case.state(probe_at),
+        &chat,
+        DEFAULT_LLM_CALLS,
+        &case.settings
+    )
+    .is_none());
+    assert!(
+        queued_holds(&case.store.connection, owner, tomorrow_noon(probe_at))
+            .unwrap()
+            .is_empty()
+    );
+
+    let source = &held
+        .document
+        .source_binding
+        .as_ref()
+        .unwrap()
+        .source_record_id;
+    let promoted = retry_admitted_source(&case.store.connection, owner, source, probe_at).unwrap();
+    assert!(promoted.document.user_attempt);
+    assert_eq!(
+        claim(&case.store, &case.settings, &job.job_id, probe_at).status,
+        JOB_RUNNING
+    );
 }
 
 #[test]
@@ -704,7 +944,7 @@ fn an_allowance_held_world_job_keeps_its_hold_and_budget_across_restart() {
     row.data.model = "model".into();
     row.data.status = ModelUsageStatus::Ok;
     row.data.started_at_ms = now;
-    row.data.measures.requests = Some(u64::from(limits.world_chat - 20));
+    row.data.measures.requests = Some(u64::from(limits.world_chat - 5));
     store
         .connection
         .put_model_usage("held-world-budget", &row)
@@ -732,4 +972,220 @@ fn an_allowance_held_world_job_keeps_its_hold_and_budget_across_restart() {
             .map(|hold| hold.cause),
         Some(JobHoldCause::Allowance)
     );
+}
+
+#[test]
+fn cross_folder_admission_and_refund_see_one_complete_accounting_state() {
+    use crate::fs::loupist_root::BoundLoupistRoot;
+    use crate::runs::log::RunLog;
+    use crate::scheduled_tasks::allowance::{world_remaining, Admission};
+    use std::{sync::mpsc, time::Duration};
+
+    let directory = tempfile::tempdir().unwrap();
+    let store = std::sync::Arc::new(
+        crate::store::SqliteStore::open_catalog(directory.path().join("catalog.sqlite")).unwrap(),
+    );
+    let owner = "loupist-refund";
+    let target = "loupist-admit";
+    for id in [owner, target] {
+        let path = directory.path().join(id);
+        std::fs::create_dir(&path).unwrap();
+        let root = BoundLoupistRoot::open_unbound(path.canonicalize().unwrap()).unwrap();
+        let mut profile = crate::test_fixtures::loupist_profile(id);
+        profile.workspace_root = root.path().to_str().unwrap().into();
+        profile.root_filesystem_identity = root.identity();
+        store.create_loupist(&profile).unwrap();
+    }
+    let knowledge = KnowledgeStore::for_loupist(store.clone(), owner).unwrap();
+    let settings = enabled();
+    let job = queued(&knowledge, &settings, owner, b"Shared daily allowance.");
+    let now = crate::local_time::now().timestamp_millis();
+    let running = claim(&knowledge, &settings, &job.job_id, now);
+    let origin = allowance_origin(&running.document);
+    let attempt = running.document.attempt_id.unwrap();
+    let mut log = RunLog::new("world", owner, &job.job_id, now);
+    log.world_origin = Some(origin);
+    let account = crate::knowledge::graph_service::WorldAccount::new(store.clone(), log);
+    let model = ("fixture".into(), "fixture-local".into());
+    let call = crate::knowledge::world_extract::ModelCharge::new(&attempt, model, now);
+    assert!(
+        account_model_call(&knowledge, &job.job_id, &attempt, &call.id, || account
+            .account(&call, 1))
+        .unwrap()
+    );
+    assert!(
+        !account_model_call(&knowledge, &job.job_id, &attempt, &call.id, || panic!(
+            "duplicate debit"
+        ))
+        .unwrap()
+    );
+
+    // A different folder has already read the running reservation and will
+    // read the shared ledger only after opening its own transaction.
+    std::thread::scope(|scope| {
+        let admission = Admission::prepare(&store, Some(target)).unwrap();
+        let (started, wait_started) = mpsc::channel();
+        let (refunded, wait_refunded) = mpsc::channel();
+        let refund = scope.spawn(move || {
+            started.send(()).unwrap();
+            refund_accounted_model_call(&knowledge, &job.job_id, &attempt, &call.id, || {
+                account.account(&call, -1)
+            })
+            .unwrap();
+            refund_accounted_model_call(&knowledge, &job.job_id, &attempt, &call.id, || {
+                panic!("duplicate refund")
+            })
+            .unwrap();
+            refunded.send(()).unwrap();
+        });
+        wait_started.recv().unwrap();
+        let early_refund = wait_refunded.recv_timeout(Duration::from_millis(50));
+        let limits = Limits::default();
+        let remaining = |admission: &Admission<'_>| {
+            let connection = store.lock_loupist(target).unwrap();
+            let state = admission.state(Some(&connection), limits, now).unwrap();
+            world_remaining(&state, origin, None).unwrap()
+        };
+        let during = remaining(&admission);
+        drop(admission);
+        refund.join().unwrap();
+        let after = remaining(&Admission::prepare(&store, Some(target)).unwrap());
+        assert_eq!(early_refund, Err(mpsc::RecvTimeoutError::Timeout));
+        assert_eq!(during, limits.background / 2 - DEFAULT_LLM_CALLS);
+        assert_eq!(during, after);
+    });
+}
+
+#[test]
+fn paid_call_transfer_survives_process_kill() {
+    use crate::fs::loupist_root::BoundLoupistRoot;
+    use crate::knowledge::{graph_service::WorldAccount, world_extract::ModelCharge};
+    use crate::runs::log::RunLog;
+    use crate::store::SqliteStore;
+    use std::{
+        io::{BufRead, BufReader, Write},
+        process::{Command, Stdio},
+        sync::Arc,
+    };
+
+    let now = crate::local_time::now().timestamp_millis();
+    const OWNER: &str = "loupist-crash";
+    const POINT: &str = "LOUPIST_TEST_CALL_TRANSFER_POINT";
+    let open = |dir: &std::path::Path| {
+        Arc::new(SqliteStore::open_catalog(dir.join("catalog.sqlite")).unwrap())
+    };
+    if let Ok(point) = std::env::var(POINT) {
+        let directory =
+            std::path::PathBuf::from(std::env::var_os("LOUPIST_TEST_TRANSFER_ROOT").unwrap());
+        let id = std::env::var("LOUPIST_TEST_TRANSFER_JOB").unwrap();
+        let store = open(&directory);
+        let knowledge = KnowledgeStore::for_loupist(store.clone(), OWNER).unwrap();
+        let running = claim(&knowledge, &enabled(), &id, now);
+        let attempt = running.document.attempt_id.unwrap();
+        let call = ModelCharge::new(&attempt, ("fixture".into(), "model".into()), now);
+        let account = WorldAccount::new(store, RunLog::new("world", OWNER, &attempt, now));
+        let boundary = |name| {
+            if point == name {
+                println!("READY_FOR_PROCESS_KILL");
+                std::io::stdout().flush().unwrap();
+                loop {
+                    std::thread::park();
+                }
+            }
+        };
+        account_model_call(&knowledge, &id, &attempt, &call.id, || {
+            boundary("intent");
+            account.account(&call, 1)?;
+            boundary("ledger");
+            Ok(())
+        })
+        .unwrap();
+        boundary("debit");
+        refund_accounted_model_call(&knowledge, &id, &attempt, &call.id, || {
+            boundary("refund_intent");
+            account.account(&call, -1)?;
+            boundary("refund_ledger");
+            Ok(())
+        })
+        .unwrap();
+        panic!("unknown transfer crash point");
+    }
+    for point in [
+        "intent",
+        "ledger",
+        "debit",
+        "refund_intent",
+        "refund_ledger",
+    ] {
+        let directory = tempfile::tempdir().unwrap();
+        let id = {
+            let store = open(directory.path());
+            let folder = directory.path().join("workspace");
+            std::fs::create_dir(&folder).unwrap();
+            let root = BoundLoupistRoot::open_unbound(folder.canonicalize().unwrap()).unwrap();
+            let mut profile = crate::test_fixtures::loupist_profile(OWNER);
+            profile.workspace_root = root.path().to_str().unwrap().into();
+            profile.root_filesystem_identity = root.identity();
+            store.create_loupist(&profile).unwrap();
+            let knowledge = KnowledgeStore::for_loupist(store, OWNER).unwrap();
+            queued(&knowledge, &enabled(), OWNER, b"call identity").job_id
+        };
+        let test = std::thread::current().name().unwrap().to_owned();
+        let mut child = Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", &test, "--nocapture"])
+            .env(POINT, point)
+            .env("LOUPIST_TEST_TRANSFER_ROOT", directory.path())
+            .env("LOUPIST_TEST_TRANSFER_JOB", &id)
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let pipe = child.stdout.take().unwrap();
+        let (sender, receiver) = std::sync::mpsc::channel();
+        let progress = std::thread::spawn(move || {
+            let ready = BufReader::new(pipe)
+                .lines()
+                .map_while(Result::ok)
+                .any(|line| line.contains("READY_FOR_PROCESS_KILL"));
+            let _ = sender.send(ready);
+        });
+        if receiver.recv_timeout(std::time::Duration::from_secs(45)) != Ok(true) {
+            let _ = child.kill();
+            let _ = child.wait();
+            progress.join().unwrap();
+            panic!("child failed before {point}");
+        }
+        child.kill().unwrap();
+        assert!(!child.wait().unwrap().success());
+        progress.join().unwrap();
+        let store = open(directory.path());
+        let knowledge = KnowledgeStore::for_loupist(store.clone(), OWNER).unwrap();
+        for _ in 0..2 {
+            // Recovery can itself be retried after the folder commit.
+            knowledge
+                .transact(|w| recover_with_usage(&store, w.tx))
+                .unwrap();
+            let job = knowledge.graph_job(OWNER, &id).unwrap();
+            let spent = u32::from(matches!(point, "ledger" | "debit"));
+            assert_eq!(
+                job.document.extraction.max_llm_calls,
+                DEFAULT_LLM_CALLS - spent,
+                "{point}"
+            );
+            assert!(job.document.pending_call.is_none());
+            assert_eq!(
+                job.document.host_interruptions,
+                u8::try_from(spent).unwrap()
+            );
+            let total: u64 = store
+                .model_usage_in_range(
+                    now - 60_000,
+                    crate::local_time::now().timestamp_millis() + 1,
+                )
+                .unwrap()
+                .iter()
+                .filter_map(|row| row.data.measures.requests)
+                .sum();
+            assert_eq!(total, u64::from(spent), "{point}");
+        }
+    }
 }

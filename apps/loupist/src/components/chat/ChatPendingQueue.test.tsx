@@ -167,7 +167,7 @@ it("offers one-click Steer on steerable queued items while running and guards do
       queued={[queued("q1", "Focus on free cash flow"), queued("q2", "Compare peers")]}
     />,
   );
-  const steerButtons = screen.getAllByRole("button", { name: "Steer current response" });
+  const steerButtons = screen.getAllByRole("button", { name: "Guide current reply" });
   expect(steerButtons).toHaveLength(2);
   await user.click(steerButtons[0]!);
   expect(onSteer).toHaveBeenCalledExactlyOnceWith("q1");
@@ -202,10 +202,10 @@ it("blocks steering on queued items that carry files, pins, selected work, as-of
       queued={blockedItems}
     />,
   );
-  expect(screen.queryByRole("button", { name: "Steer current response" })).toBeNull();
+  expect(screen.queryByRole("button", { name: "Guide current reply" })).toBeNull();
   for (let index = 0; index < blockedItems.length; index += 1) {
     await openActions(user, index);
-    const menuItem = screen.getByRole("menuitem", { name: /Steer current response/ });
+    const menuItem = screen.getByRole("menuitem", { name: /Guide current reply/ });
     expect(menuItem).toHaveAttribute("aria-disabled", "true");
     expect(menuItem).toHaveTextContent(/Attachments, references, or deep research queue for the next turn/);
     await user.keyboard("{Escape}");

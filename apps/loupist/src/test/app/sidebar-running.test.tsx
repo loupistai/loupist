@@ -137,7 +137,7 @@ describe("Sidebar · a spinner on chats with a reply running", () => {
     expect(await screen.findByRole("article", { name: `Research: ${HANDOFF}` })).toHaveAttribute("data-status", ending.status);
   });
 
-  it("drafts the followed asset's thesis in Bot while its delegated research keeps running", async () => {
+  it("drafts asset research in Bot while its delegated research keeps running", async () => {
     const user = userEvent.setup();
     const bridge = new MockLoupistBridge({ delay_ms: 0 });
     bridge.assets.installAsset({ name: "Test Semiconductor", followedBy: ["loupist-quality"] });
@@ -151,9 +151,9 @@ describe("Sidebar · a spinner on chats with a reply running", () => {
 
     await user.click(document.querySelector<HTMLButtonElement>('[data-sidebar-place="following"] button')!);
     await user.click(await screen.findByText("Test Semiconductor", { selector: ".following-name" }));
-    await user.click(await screen.findByRole("button", { name: "Work it out in Chat" }));
+    await user.click(await screen.findByRole("button", { name: "Learn key drivers & risks" }));
     expect(await screen.findByRole("textbox", { name: "Message Loupist" })).toHaveValue(
-      "Help me write down why I follow Test Semiconductor and what would change my mind.",
+      "Research Test Semiconductor: summarize the key business drivers, recent earnings or catalysts, main risks, and save sources to World.",
     );
     await running(HANDOFF);
     expect(abort).not.toHaveBeenCalled();
@@ -179,7 +179,11 @@ describe("Sidebar · a spinner on chats with a reply running", () => {
     await screen.findByRole("heading", { name: "Bot" });
     await host.card({ status: "running" });
     await openChat(HANDOFF);
-    await screen.findByText("SK hynix");
+    await waitFor(() => {
+      const reply = document.querySelector(".message.assistant.streaming .message-content");
+      expect(reply).toBeVisible();
+      expect(reply).toHaveTextContent("SK hynix");
+    });
     await host.card({ status: "done" });
     expect(rowIsRunning(HANDOFF)).toBe(true);
     act(() => live({ type: "completed", ...completedRun, run_id: "handoff-1a2b3c4d", message_id: "handoff-answer", final_text: "SK hynix keeps the lead.", ...terminal }));
@@ -278,12 +282,15 @@ describe("Sidebar · Bot's row", () => {
 
 describe("Sidebar · Schedule's row", () => {
   it("names one running task in its tooltip and accessible name", async () => {
+    const user = userEvent.setup();
     const bridge = new MockLoupistBridge({ delay_ms: 0 });
     vi.spyOn(bridge, "scheduledTasksActivity").mockResolvedValue([scheduledRunFixture()]);
     await openApp(bridge);
     const row = await screen.findByRole("button", { name: "Schedule · running Daily source review" });
-    expect(row).toHaveAttribute("title", "Schedule · running Daily source review");
+    expect(row).not.toHaveAttribute("title");
     expect(row.querySelector(".thread-running")).toBeInTheDocument();
+    await user.hover(row);
+    expect(await screen.findByRole("tooltip")).toHaveTextContent("Schedule · running Daily source review");
   });
 
   it("takes the unread badge's place and restores the updated badge when the run finishes", async () => {
@@ -315,6 +322,7 @@ describe("Sidebar · Schedule's row", () => {
   });
 
   it("shows how many runs are in progress when two tasks run", async () => {
+    const user = userEvent.setup();
     const bridge = new MockLoupistBridge({ delay_ms: 0 });
     vi.spyOn(bridge, "scheduledTasksActivity").mockResolvedValue([
       scheduledRunFixture(),
@@ -322,8 +330,10 @@ describe("Sidebar · Schedule's row", () => {
     ]);
     await openApp(bridge);
     const row = await screen.findByRole("button", { name: "Schedule · 2 runs in progress" });
-    expect(row).toHaveAttribute("title", "Schedule · 2 runs in progress");
+    expect(row).not.toHaveAttribute("title");
     expect(row.querySelectorAll(".thread-running")).toHaveLength(1);
+    await user.hover(row);
+    expect(await screen.findByRole("tooltip")).toHaveTextContent("Schedule · 2 runs in progress");
   });
 
   it("shows no spinner when the selected Loupist has no running task", async () => {

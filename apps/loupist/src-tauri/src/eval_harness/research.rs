@@ -297,19 +297,22 @@ fn identity(arm: &Arm) -> Result<Value> {
             }
         }
     }
-    let snapshot: Option<String> = conn
+    let world: Option<String> = conn
         .query_row(
-            "SELECT s.snapshot_json FROM knowledge_world_snapshots s JOIN knowledge_record_heads h ON h.revision_id = s.revision_id
-             JOIN knowledge_records r ON r.record_id = h.record_id WHERE r.owner_loupist_id = ?1 AND r.kind = 'world'",
+            "SELECT r.record_id FROM knowledge_records r JOIN knowledge_record_heads h ON h.record_id = r.record_id
+             WHERE r.owner_loupist_id = ?1 AND r.kind = 'world'",
             [&arm.loupist],
             |r| r.get(0),
         )
         .optional()?;
-    let world: Value = snapshot
-        .as_deref()
-        .map(serde_json::from_str)
-        .transpose()?
-        .unwrap_or(Value::Null);
+    let world = match world {
+        Some(world) => {
+            use crate::knowledge::world_store::{load_body, Tier};
+            let (_, body) = load_body(&conn, &world, Tier::All)?;
+            serde_json::to_value(body)?
+        }
+        None => Value::Null,
+    };
     let nodes: Vec<Value> = world["nodes"].as_array().cloned().unwrap_or_default().iter()
         .map(|n| json!({"id": n["id"], "name": n["name"], "aliases": n["aliases"], "kind": n["kind"]}))
         .collect();

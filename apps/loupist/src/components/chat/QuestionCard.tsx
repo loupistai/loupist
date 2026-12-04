@@ -2,6 +2,9 @@ import { CheckCircle2Icon, CircleMinusIcon } from "lucide-react";
 import { clockLabel, useNow } from "../../chat/runStatus";
 import i18n, { useTranslation } from "@/i18n";
 import { useEffect, useId, useRef, useState } from "react";
+import { submitAttention } from "../../app/useAttention";
+import { committedRequest, useAttentionRecord } from "./attentionRecord";
+import { ResolutionTime } from "./ResolutionTime";
 import type { LoupistBridge } from "../../types";
 import type { ChatQuestion } from "../../contracts/chat";
 import { Button } from "../ui/button";
@@ -13,14 +16,8 @@ const MAX_TEXT_CHARS = 500;
 
 type Answer = { choice: number } | { text: string };
 
-/** Typing elsewhere is never interrupted by a card arriving. */
-const editingElsewhere = () => {
-  const active = document.activeElement;
-  return active instanceof HTMLElement && (active.isContentEditable || ["INPUT", "TEXTAREA", "SELECT"].includes(active.tagName));
-};
-
 /** Requests answered from inside their waiting card while it held focus. */
-const answeredFromCard = new Set<string>();
+const answeredFromCard = new WeakMap<HTMLElement, string>();
 
 /**
  * Called as the user answers a waiting card (a question or an approval). Its buttons go away when
@@ -28,15 +25,18 @@ const answeredFromCard = new Set<string>();
  * Returns the undo for an answer that did not go through.
  */
 export function keepFocusOnSettle(requestId: string, card: HTMLElement | null) {
-  if (card?.contains(document.activeElement)) answeredFromCard.add(requestId);
-  return () => { answeredFromCard.delete(requestId); };
+  const parent = card?.parentElement;
+  if (parent && card?.contains(document.activeElement)) answeredFromCard.set(parent, requestId);
+  return () => { if (parent) answeredFromCard.delete(parent); };
 }
 
 /** The settled line of a request answered from its focused card takes focus when it appears. */
 export function useSettledFocus<T extends HTMLElement>(requestId: string) {
   const ref = useRef<T>(null);
   useEffect(() => {
-    if (!answeredFromCard.delete(requestId)) return;
+    const parent = ref.current?.parentElement;
+    if (!parent || answeredFromCard.get(parent) !== requestId) return;
+    answeredFromCard.delete(parent);
     const focused = document.activeElement;
     if (focused && focused !== document.body && focused.isConnected) return;
     ref.current?.focus({ preventScroll: true });
@@ -64,23 +64,14 @@ export function holdTurnHeight(node: HTMLElement | null): () => void {
   };
 }
 
-function WaitingQuestion({ question, onAnswer, focusOnArrive }: { question: ChatQuestion; onAnswer: (answer: Answer) => Promise<void>; focusOnArrive: boolean }) {
+function WaitingQuestion({ question, onAnswer, busy, identity }: { question: ChatQuestion; onAnswer: (answer: Answer) => Promise<void>; busy: boolean; identity: string }) {
   const nowMs = useNow(true);
-  const recommendedRef = useRef<HTMLButtonElement>(null);
   const cardRef = useRef<HTMLElement>(null);
-  // The recommended answer takes focus only when the card arrives after the reply stopped streaming,
-  // so Enter chooses it; while text is still streaming, focus stays where the reader left it.
-  useEffect(() => {
-    if (focusOnArrive && !editingElsewhere()) recommendedRef.current?.focus({ preventScroll: true });
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- only the card's arrival moves focus.
-  }, []);
-  const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState(false);
   const [text, setText] = useState("");
   const otherId = useId();
   const answer = async (value: Answer) => {
-    const forget = keepFocusOnSettle(question.requestId, cardRef.current);
-    setBusy(true);
+    const forget = keepFocusOnSettle(identity, cardRef.current);
     setFailed(false);
     const release = holdTurnHeight(cardRef.current);
     try {
@@ -89,12 +80,11 @@ function WaitingQuestion({ question, onAnswer, focusOnArrive }: { question: Chat
       forget();
       release();
       setFailed(true);
-      setBusy(false);
     }
   };
   const own = text.trim();
   // The rail's "Needs your OK" row scrolls here and moves focus to the card, never to a button.
-  return <section ref={cardRef} className="question-card" data-request-id={question.requestId} tabIndex={-1}
+  return <section ref={cardRef} className="question-card" data-attention-key={identity} data-request-id={question.requestId} tabIndex={-1}
     aria-label={t("questionCard.label", { question: question.question })}>
     <header>
       <strong>{t("questionCard.title")}</strong>
@@ -104,7 +94,7 @@ function WaitingQuestion({ question, onAnswer, focusOnArrive }: { question: Chat
     <div className="question-card-options" role="group" aria-label={t("questionCard.options")}>
       {question.options.map((option, index) => {
         const recommended = question.recommended === index;
-        return <Button key={index} ref={recommended ? recommendedRef : undefined} type="button" variant="outline" className="question-card-option" data-recommended={recommended || undefined}
+        return <Button key={index} type="button" variant="outline" className="question-card-option" data-recommended={recommended || undefined}
           disabled={busy} onClick={() => void answer({ choice: index })}>
           <span className="question-card-option-label">
             {option.label}
@@ -154,17 +144,23 @@ function settledSummary(question: ChatQuestion): {
  * host resumes the reply on the answer, and a question nobody answers continues
  * with the recommended option.
  */
-export function QuestionCard({ question, bridge, loupistId, focusOnArrive = false }: { question: ChatQuestion; bridge: LoupistBridge; loupistId: string; focusOnArrive?: boolean }) {
+export function QuestionCard({ question, bridge, loupistId }: { question: ChatQuestion; bridge: LoupistBridge; loupistId: string }) {
   useTranslation("chat");
-  if (question.state === "waiting") {
-    return <WaitingQuestion question={question} focusOnArrive={focusOnArrive}
-      onAnswer={(answer) => bridge.chatQuestionAnswer({ loupist_id: loupistId, request_id: question.requestId, ...answer })} />;
+  const { item, resolved, key, busy } = useAttentionRecord(bridge, loupistId, "question", question.requestId, { atMs: question.requestedAtMs });
+  if (item && key) {
+    return <WaitingQuestion key={key} question={item.question ?? question} busy={busy} identity={key}
+      onAnswer={async answer => { await submitAttention(bridge, item, guard => bridge.chatQuestionAnswer({
+        loupist_id: loupistId, request_id: question.requestId, ...answer, ...guard,
+      })); }} />;
   }
-  return <SettledQuestion question={question} />;
+  const committed = resolved && committedRequest(resolved.item.question ?? question, resolved.disposition);
+  const terminal = committed && committed.state !== "waiting" ? committed : question;
+  if (terminal.state === "waiting") return <p className="question-line" data-request-id={question.requestId}>{question.question}</p>;
+  return <SettledQuestion question={terminal} identity={key ?? question.requestId} at={resolved?.atMs} />;
 }
 
-function SettledQuestion({ question }: { question: ChatQuestion }) {
-  const ref = useSettledFocus<HTMLDivElement>(question.requestId);
+function SettledQuestion({ question, identity, at }: { question: ChatQuestion; identity: string; at?: number }) {
+  const ref = useSettledFocus<HTMLDivElement>(identity);
   const summary = settledSummary(question);
   const prompt = question.question.trim();
   return (
@@ -181,14 +177,15 @@ function SettledQuestion({ question }: { question: ChatQuestion }) {
         <span>{summary.label}</span>
       </span>
       <span className="question-line-answer">{summary.value}</span>
+      <ResolutionTime at={at} />
       {prompt ? <span className="question-line-prompt">{prompt}</span> : null}
     </div>
   );
 }
 
-export function QuestionCards({ questions, bridge, loupistId, streaming = false }: { questions: readonly ChatQuestion[]; bridge: LoupistBridge; loupistId: string; streaming?: boolean }) {
+export function QuestionCards({ questions, bridge, loupistId }: { questions: readonly ChatQuestion[]; bridge: LoupistBridge; loupistId: string }) {
   if (!questions.length) return null;
   return <div className="question-cards">
-    {questions.map((question, index) => <QuestionCard key={question.requestId} question={question} bridge={bridge} loupistId={loupistId} focusOnArrive={!streaming && index === 0} />)}
+    {questions.map(question => <QuestionCard key={question.requestId} question={question} bridge={bridge} loupistId={loupistId} />)}
   </div>;
 }

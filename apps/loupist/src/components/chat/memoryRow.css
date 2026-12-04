@@ -46,8 +46,8 @@
   flex-direction: column;
   gap: var(--gg-space-1);
   margin: var(--gg-space-2) 0 0;
-  padding: var(--gg-space-2) 0 var(--gg-space-2) var(--gg-space-3);
-  border-left: 1px solid var(--gg-color-border-subtle);
+  padding: var(--gg-space-2) 0;
+  padding-inline-start: var(--gg-space-2);
   list-style: none;
 }
 
@@ -185,6 +185,26 @@
   margin: var(--gg-space-2) 0 0;
   padding: var(--gg-space-2) 0 var(--gg-space-2) var(--gg-space-3);
 }
+
+.memory-save-notice, .memory-save-warning {
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+
+.memory-save-notice p { margin: 0; }
+.memory-save-actions { display: flex; flex-wrap: wrap; gap: var(--gg-space-3); }
+.memory-save-actions button { min-height: var(--gg-size-control-sm); }
+.memory-save-actions button:focus-visible { outline: 2px solid currentColor; outline-offset: -2px; }
+.memory-save-actions button:disabled { color: var(--gg-color-text-tertiary); cursor: default; }
+
+.memory-item-outcomes {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  overflow-wrap: anywhere;
+}
+
+.memory-item-outcomes li > span { color: var(--gg-color-text-secondary); }
 
 /* Calm arrival highlight when jumping to a message or Bot card from another surface. */
 [data-target-turn="true"] {

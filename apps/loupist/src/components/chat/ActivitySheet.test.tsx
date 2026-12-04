@@ -5,6 +5,7 @@ import { formatTime } from "@/i18n/format";
 import i18n from "@/i18n";
 import userEvent from "@testing-library/user-event";
 import { ActivitySheet, OPEN_ACTIVITY_EVENT, useActivitySheet } from "./ActivitySheet";
+import "../../styles/activity-sheet.css";
 import { ChatLightboxProvider } from "./ChatLightbox";
 import { MOCK_LOUPISTS } from "../../bridge/mock/fixtures";
 import type { RailData } from "../../chat/chatRail";
@@ -31,7 +32,7 @@ const rail: RailData = {
   files: [{ key: "memo", kind: "file", filename: "memo.md", path: "memo.md", fromLoupist: true }],
   using: [{ key: "principle:p1", kind: "principle", label: "Check operating cash flow", recordId: "p1" }, { key: "connection:Morrow", kind: "connection", label: "Morrow" }],
   learned: { names: 2, relationships: 1, methods: 0, chips: [{ id: "hanul", label: "Hanul Precision", swatch: "company" }], highlightIds: new Set(["hanul", "morrow"]) },
-  learningPending: false, needs: [], waiting: [], questions: [], hasCards: true,
+  learningPending: false,
 };
 
 /** Bot's home thread holding these messages: there the sheet draws the reply's steps and sources. */
@@ -388,4 +389,73 @@ it("opens Bot's flagged calculation in Activity at the selected output", async (
   expect(output.querySelector("mark")).toHaveTextContent("50368.7433");
   openActivity({ messageId: second.id, tab: "steps" });
   expect(screen.queryByLabelText("In the result")).toBeNull();
+});
+
+it("keeps every checked figure in its own subgrid list row without truncating long figures in EN and KO", async () => {
+  const python = evidenceFixture({ id: "ev_py", kind: "derived", tool_name: "run_python", title: "run python" });
+  const longKorean = evidenceFixture({ id: "ev_kr", kind: "original", tool_name: "web_fetch", title: "외국인 2.9조 순매수 '3개월만에 최대'…삼전보다 닉스 더 샀다" });
+  const trade = evidenceFixture({ id: "ev_trade", kind: "original", tool_name: "web_fetch", title: "11월 수출입 동향" });
+  const message: ChatMessage = {
+    ...first,
+    id: "mixed-checks",
+    evidence_refs: [python, longKorean, trade],
+    number_checks: [
+      { link_index: 0, text: "5,596억 원", evidence_id: "", kind: "passage", status: "matched" },
+      { link_index: 1, text: "+11.44%", evidence_id: trade.id, kind: "passage", status: "unlinked" },
+      { link_index: 2, text: "+7.04%", evidence_id: python.id, kind: "step", status: "matched" },
+      { link_index: 3, text: "1조 3,805억 원", evidence_id: longKorean.id, kind: "passage", status: "matched" },
+      { link_index: 4, text: "-8%", evidence_id: trade.id, kind: "passage", status: "not_found" },
+      { link_index: 5, text: "$1,234,567,890,123.45", evidence_id: trade.id, kind: "passage", status: "matched" },
+    ],
+  };
+  const view = renderWithOpen(<Harness messages={[question, message]} />);
+  try {
+    openActivity({ messageId: message.id });
+    const checksSection = screen.getByTestId("activity-sheet").querySelector<HTMLElement>("[data-activity-section=checks]")!;
+    const list = within(checksSection).getByRole("list");
+    expect(list).toHaveAttribute("role", "list");
+    expect(getComputedStyle(list).display).toBe("grid");
+    const rows = () => within(list).getAllByRole("listitem") as HTMLLIElement[];
+    const snapshot = () => rows().map((row) => ({
+      rowClass: row.classList.contains("activity-check-row"),
+      statusAttr: row.dataset.status,
+      hasSource: row.dataset.hasSource,
+      figure: row.querySelector(".activity-check-figure")?.textContent ?? null,
+      figureTitle: row.querySelector(".activity-check-figure")?.getAttribute("title") ?? null,
+      status: row.querySelector(".activity-check-status")?.textContent ?? null,
+      source: row.querySelector(".activity-check-source")?.textContent ?? null,
+    }));
+
+    expect(snapshot()).toEqual([
+      { rowClass: true, statusAttr: "matched", hasSource: "false", figure: "5,596억 원", figureTitle: null, status: "Matches", source: null },
+      { rowClass: true, statusAttr: "unlinked", hasSource: "false", figure: "+11.44%", figureTitle: null, status: "No source is linked to this number in this reply.", source: null },
+      { rowClass: true, statusAttr: "matched", hasSource: "true", figure: "+7.04%", figureTitle: null, status: "Matches", source: "Ran Python" },
+      { rowClass: true, statusAttr: "matched", hasSource: "true", figure: "1조 3,805억 원", figureTitle: null, status: "Matches", source: longKorean.title },
+      { rowClass: true, statusAttr: "not_found", hasSource: "true", figure: "-8%", figureTitle: null, status: "Not in the source", source: trade.title },
+      { rowClass: true, statusAttr: "matched", hasSource: "true", figure: "$1,234,567,890,123.45", figureTitle: null, status: "Matches", source: trade.title },
+    ]);
+    for (const row of rows()) {
+      const rowStyle = getComputedStyle(row);
+      expect(rowStyle.display).toBe("grid");
+      expect(rowStyle.gridTemplateColumns).toBe("subgrid");
+      const figure = row.querySelector<HTMLElement>(".activity-check-figure")!;
+      const figureStyle = getComputedStyle(figure);
+      expect(figureStyle.whiteSpace).not.toBe("nowrap");
+      expect(figureStyle.textOverflow).not.toBe("ellipsis");
+      expect(figureStyle.overflowWrap).toBe("anywhere");
+    }
+
+    await act(async () => { await i18n.changeLanguage("ko"); });
+    expect(snapshot()).toEqual([
+      { rowClass: true, statusAttr: "matched", hasSource: "false", figure: "5,596억 원", figureTitle: null, status: "일치", source: null },
+      { rowClass: true, statusAttr: "unlinked", hasSource: "false", figure: "+11.44%", figureTitle: null, status: "이 답변에는 이 숫자에 연결된 출처가 없습니다.", source: null },
+      { rowClass: true, statusAttr: "matched", hasSource: "true", figure: "+7.04%", figureTitle: null, status: "일치", source: "파이썬 실행함" },
+      { rowClass: true, statusAttr: "matched", hasSource: "true", figure: "1조 3,805억 원", figureTitle: null, status: "일치", source: longKorean.title },
+      { rowClass: true, statusAttr: "not_found", hasSource: "true", figure: "-8%", figureTitle: null, status: "출처에 없음", source: trade.title },
+      { rowClass: true, statusAttr: "matched", hasSource: "true", figure: "$1,234,567,890,123.45", figureTitle: null, status: "일치", source: trade.title },
+    ]);
+  } finally {
+    view.unmount();
+    await i18n.changeLanguage("en");
+  }
 });

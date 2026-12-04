@@ -1,4 +1,12 @@
 use super::*;
+#[path = "large_source_save.rs"]
+mod large_source_save;
+#[path = "pending_actions.rs"]
+mod pending_actions;
+#[path = "pending_process_death.rs"]
+mod pending_process_death;
+#[path = "stored_saves.rs"]
+mod stored_saves;
 use crate::{
     broker::{ToolExecutor as _, ToolMethod, ToolPolicy},
     chat::surface::ChatSurface,
@@ -72,6 +80,7 @@ pub(super) async fn commit_test_reply(
             progress: &mut progress,
             failure: &mut failure,
             content: content.into(),
+            instructions: Vec::new(),
             sealed_cache: None,
             task_pins: &[],
             task_update_memory: true,
@@ -97,18 +106,18 @@ pub(super) async fn commit_test_reply(
     }
     let _ = save.await.expect("the test reply should finish saving");
     let persisted = state.store.get_chat(&chat.id).unwrap().unwrap();
-    let message = persisted.messages.into_iter().last().unwrap();
-    assert_eq!(
-        message
-            .progress
-            .as_ref()
-            .unwrap()
-            .save_activity
-            .as_ref()
-            .unwrap()
-            .waited_ms,
-        if wait { 599_000 } else { 0 },
-    );
+    let message = persisted
+        .messages
+        .into_iter()
+        .find(|message| message.id == reply.message_id)
+        .expect("the completed reply should still be stored");
+    let activity = message
+        .progress
+        .as_ref()
+        .and_then(|progress| progress.save_activity.as_ref())
+        .expect("the completed reply should have save progress");
+    assert!(activity.finished_at_ms.is_some());
+    assert_eq!(activity.waited_ms, if wait { 599_000 } else { 0 });
     message
 }
 
@@ -156,6 +165,10 @@ impl PendingMemoryFixture {
             display_currency: None,
         };
         let mut capture = ToolCapture::for_chat("settled-reply".into());
+        capture.reset_witness = Some(
+            crate::store::pending_save::capture_witness(&state.store, &profile.id, now_ms())
+                .unwrap(),
+        );
         capture.bound_chat_id = Some(chat.id.clone());
         capture.principle_user_message_id = Some(USER_MESSAGE.into());
         capture.surface = Some(surface);
@@ -178,6 +191,79 @@ impl PendingMemoryFixture {
             .execute(&self.policy, method, arguments)
             .await
             .unwrap()
+    }
+
+    fn enable_graph_capture(&self) {
+        let loupist = &self.policy.loupist_id;
+        with_assets(&self.executor.state, loupist, true, |tx| {
+            knowledge::store_settings(
+                tx,
+                loupist,
+                &GraphProcessingSettings {
+                    enrichment_enabled: true,
+                    paused: true,
+                    helper_provider: Some("openai".into()),
+                    helper_model: Some("fixture-model".into()),
+                    ..Default::default()
+                },
+            )
+        })
+        .unwrap();
+    }
+
+    async fn pending_checkpoint(&self) -> String {
+        use crate::commands::chat_runtime::pending_save;
+        use crate::store::pending_save as tickets;
+        let now = now_ms();
+        let chat = &self.chat;
+        let state = &self.executor.state;
+        let mut answer = crate::test_fixtures::chat_message(
+            "saved-reply",
+            ChatRole::Assistant,
+            "Here are the reports.",
+        );
+        answer.created_at_ms = now;
+        answer.performance = Some(stored_saves::performance());
+        answer.memory_update = Some(crate::domain::MemoryUpdateResult {
+            status: MemoryUpdateStatus::NoChange,
+            skip_reason: Some(crate::domain::MemorySaveSkipReason::Interrupted),
+            discarded_memory_items: None,
+            commit_id: None,
+            changes: vec![],
+            skipped_kinds: vec![],
+            setup: vec![],
+        });
+        let plan = pending_save::StagedCommitV1 {
+            sources: self.executor.capture.staged_sources.lock().await.clone(),
+            principles: self.executor.capture.staged_principles.lock().await.clone(),
+            setup: self.executor.capture.staged_setup.lock().await.clone(),
+            user_message_id: Some(USER_MESSAGE.into()),
+            surface: Some(ChatSurface::Session),
+            update_memory: true,
+            started_at_ms: now - 1,
+            created_at_ms: now,
+            ..Default::default()
+        };
+        let witness = tickets::capture_witness(&state.store, &chat.loupist_id, now - 1).unwrap();
+        let stage = pending_save::prepare_live(
+            state,
+            &chat.id,
+            &chat.loupist_id,
+            "original",
+            &answer,
+            &plan,
+            &witness,
+        )
+        .unwrap();
+        let mut saved = chat.clone();
+        saved.updated_at_ms = now;
+        saved.messages.push(answer.clone());
+        state
+            .store
+            .replace_chat_with(chat, &saved, |tx| tickets::publish(tx, &stage).map(|_| ()))
+            .unwrap();
+        tickets::mark_pending(&state.store, &stage.header, now, false).unwrap();
+        answer.id
     }
 
     async fn stage_source(&self) -> Value {
@@ -261,39 +347,91 @@ async fn a_staged_bot_hand_off_waits_for_the_older_reader() {
     let fixture =
         PendingMemoryFixture::for_surface("Compare these manufacturers.", ChatSurface::Bot);
     let capture = &fixture.executor.capture;
-    *capture.staged_handoff.lock().await = Some(StagedHandoff {
-        request: HandoffRequest::parse(&json!({
-            "title": "Manufacturer comparison",
-            "question": "Compare these manufacturers.",
-            "requestKey": "manufacturers"
-        }))
-        .unwrap(),
-        run: HandoffRun {
-            model_profile_id: "fixture".into(),
-            thinking_level: "medium".into(),
-            run_options: Default::default(),
-            use_memory: true,
-            update_memory: true,
-        },
-    });
+    capture
+        .research_handoffs
+        .lock()
+        .await
+        .reserve(
+            StagedHandoff {
+                request: HandoffRequest::parse(&json!({
+                    "title": "Manufacturer comparison",
+                    "question": "Compare these manufacturers.",
+                    "requestKey": "manufacturers"
+                }))
+                .unwrap(),
+                run: HandoffRun {
+                    model_profile_id: "fixture".into(),
+                    thinking_level: "medium".into(),
+                    run_options: Default::default(),
+                    use_memory: true,
+                    update_memory: true,
+                },
+            },
+            "fixture-delivery",
+        )
+        .unwrap();
+    capture
+        .research_handoffs
+        .lock()
+        .await
+        .settle("fixture-delivery", true);
+
     let state = &fixture.executor.state;
     let chat = &fixture.chat;
+    let owner = &chat.loupist_id;
+    let earlier =
+        handoff::commit_standalone(state, owner, &handoff::staged_fixture("earlier")).unwrap();
+    let (earlier_run, _) = handoff::claim_fixture(state, &earlier, "earlier-handoff");
     let reply = commit_test_reply(
         state,
         chat,
         capture,
         "I opened a session.",
         Some(|| {
-            assert!(handoff::list(state, &chat.loupist_id).unwrap().is_empty());
+            let handoffs = handoff::list(state, owner).unwrap();
+            assert_eq!(handoffs.len(), 1);
+            assert_eq!(handoffs[0].id, earlier.id);
+
+            // A result for an earlier session can reach Bot while this reply's
+            // save is still waiting for the older reader.
+            handoff::finish_done_fixture(state, owner, &earlier.id, None).unwrap();
+            drop(earlier_run);
+            assert_eq!(
+                crate::chat::home::deliver_finished_runs(state, owner).unwrap(),
+                1
+            );
+            assert_eq!(
+                crate::chat::home::deliver_finished_runs(state, owner).unwrap(),
+                0
+            );
+            let posted = state.store.get_chat(&chat.id).unwrap().unwrap();
+            let last = posted.messages.last().unwrap();
+            assert_eq!(last.handoff.as_ref().unwrap().handoff_id, earlier.id);
+            assert!(last.progress.is_none());
         }),
     )
     .await;
-    let handoffs = handoff::list(state, &chat.loupist_id).unwrap();
-    assert_eq!(handoffs.len(), 1);
-    assert_eq!(
-        reply.research_session_id.as_deref(),
-        Some(handoffs[0].chat_id.as_str())
-    );
+    let handoffs = handoff::list(state, owner).unwrap();
+    assert_eq!(handoffs.len(), 2);
+    let current = handoffs
+        .iter()
+        .find(|handoff| handoff.id != earlier.id)
+        .unwrap();
+    assert_eq!(reply.research_sessions.len(), 1);
+    assert_eq!(reply.research_sessions[0].chat_id, current.chat_id);
+    let stored = state.store.get_chat(&chat.id).unwrap().unwrap();
+    let reply_at = stored
+        .messages
+        .iter()
+        .position(|message| message.id == reply.id)
+        .unwrap();
+    let earlier_posts = stored.messages[reply_at + 1..].iter().filter(|message| {
+        message
+            .handoff
+            .as_ref()
+            .is_some_and(|handoff| handoff.handoff_id == earlier.id)
+    });
+    assert_eq!(earlier_posts.count(), 1);
 }
 
 #[tokio::test(start_paused = true)]
@@ -383,21 +521,7 @@ async fn a_pending_save_keeps_a_working_note() {
 #[tokio::test(start_paused = true)]
 async fn a_pending_save_keeps_the_world_enqueue() {
     let fixture = PendingMemoryFixture::new(MATERIAL);
-    let loupist = &fixture.policy.loupist_id;
-    with_assets(&fixture.executor.state, loupist, true, |tx| {
-        knowledge::store_settings(
-            tx,
-            loupist,
-            &GraphProcessingSettings {
-                enrichment_enabled: true,
-                paused: true,
-                helper_provider: Some("openai".into()),
-                helper_model: Some("fixture-model".into()),
-                ..Default::default()
-            },
-        )
-    })
-    .unwrap();
+    fixture.enable_graph_capture();
     fixture.stage_source().await;
     let change = fixture.finish("Source").await;
     fixture.read(|tx, _, loupist| {
@@ -409,6 +533,52 @@ async fn a_pending_save_keeps_the_world_enqueue() {
         );
         Ok(())
     });
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_late_dont_save_keeps_the_answer_without_a_lens_delivery_or_source() {
+    let fixture = PendingMemoryFixture::new(MATERIAL);
+    let state = &fixture.executor.state;
+    let owner = &fixture.chat.loupist_id;
+    let capture = &fixture.executor.capture;
+    let lens =
+        crate::commands::knowledge::file_test_perspective(state, owner, "Compare capacity units.");
+    fixture
+        .stage(ToolMethod::LensRead, json!({"recordId":lens}))
+        .await;
+    assert!(capture
+        .staged_reads
+        .lock()
+        .await
+        .iter()
+        .any(|read| read.record_id == lens));
+    fixture.stage_source().await;
+    capture
+        .turn_taint
+        .mark("test-connection", "Test connection", true);
+
+    let message = commit_test_reply(
+        state,
+        &fixture.chat,
+        capture,
+        "Here is the notice.",
+        None::<fn()>,
+    )
+    .await;
+    assert_eq!(message.content, "Here is the notice.");
+    assert!(message.lens_receipts.is_empty());
+    assert_eq!(source_records(&fixture), 0);
+    assert!(
+        crate::commands::knowledge::memory_usage::usage(state, owner)
+            .unwrap()
+            .is_empty()
+    );
+    let db = state.store.lock_loupist(owner).unwrap();
+    assert!(
+        crate::store::pending_save::overlays_in(&db, owner, &fixture.chat.id)
+            .unwrap()
+            .is_empty()
+    );
 }
 
 /// A research reply may keep every Source its budget admits and file several
@@ -502,6 +672,8 @@ fn source_records(fixture: &PendingMemoryFixture) -> i64 {
 /// that saving failed, and lists what it did not keep.
 #[tokio::test(start_paused = true)]
 async fn a_save_behind_a_store_busy_past_every_retry_names_the_cause() {
+    use crate::{commands::chat_runtime::pending_save, store::pending_save as tickets};
+
     crate::store::TEST_SAVE_BUDGET.set(Some(Duration::from_secs(1)));
     let fixture = PendingMemoryFixture::new(MATERIAL);
     fixture.stage_source().await;
@@ -530,6 +702,30 @@ async fn a_save_behind_a_store_busy_past_every_retry_names_the_cause() {
         "Capacity notice"
     );
     assert_eq!(source_records(&fixture), 0);
+
+    // All live attempts rolled back. The original admitted Source can still land once.
+    crate::store::TEST_SAVE_BUDGET.set(None);
+    let state = &fixture.executor.state;
+    let owner = &fixture.chat.loupist_id;
+    let pending = tickets::tickets(&state.store, owner).unwrap();
+    let [ticket] = pending.as_slice() else {
+        panic!("the exhausted save must keep its one ticket");
+    };
+    assert_eq!(ticket.message_id, message.id);
+    assert_eq!(ticket.state, tickets::SaveState::Pending);
+    let claim = tickets::claim(&state.store, ticket, ticket.due_at_ms).unwrap();
+    let input = pending_save::prepare_replay(state, &claim.header).unwrap();
+    let saved = completion::apply_replay(state, &claim.header, input)
+        .unwrap()
+        .unwrap();
+    assert_eq!(saved.message.id, message.id);
+    assert_eq!(
+        saved.message.memory_update.unwrap().status,
+        MemoryUpdateStatus::Applied
+    );
+    assert_eq!(source_records(&fixture), 1);
+    assert!(tickets::tickets(&state.store, owner).unwrap().is_empty());
+    assert!(tickets::claim(&state.store, ticket, ticket.due_at_ms).is_err());
 }
 
 #[tokio::test(start_paused = true)]
@@ -592,9 +788,12 @@ async fn one_refused_item_is_left_out_and_the_rest_of_the_turn_saves() {
         .lock()
         .await
         .push(crate::commands::tool_executor::StagedPrinciple {
+            ack_ref: None,
             record_id: format!("rec_{}", uuid::Uuid::new_v4().simple()),
             expected_revision_id: Some(format!("rev_{}", uuid::Uuid::new_v4().simple())),
             input: crate::knowledge::PrincipleInput {
+                kind: None,
+                title: None,
                 statement: "Check cash flow in both years".into(),
                 why: None,
                 example: None,

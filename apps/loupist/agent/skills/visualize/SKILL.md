@@ -17,9 +17,14 @@ description: Create or revise an in-app chart, Mermaid diagram, or image export 
 
 App charts do not execute arbitrary HTML, JavaScript, Vega specifications or
 custom slider controls. `chart_publish` is the in-app chart. A matplotlib figure
-is a file: save it as PNG under `/workspace/outputs/`. Bundled fonts do not cover
-Korean, Japanese or Chinese labels: use `chart_publish` for those, or label the
-figure in Latin script and say so. Files previews CSV/TSV as tables, and raster
+is a file: save it as PNG under `/workspace/outputs/`.
+Matplotlib uses the bundled `Gothic A1` font for Korean (Hangul) and Latin
+labels (pass `font="Gothic A1"` to `seaborn.set_theme()` or
+`rc={"font.sans-serif": ["Gothic A1"]}` to `seaborn.set_style()`, and avoid
+`fontstyle="italic"` on Korean text). Bundled
+fonts do not cover Chinese, Japanese Kanji, or Hanja labels: use `chart_publish`
+for those, or label the figure in Latin script and say so.
+Files previews CSV/TSV as tables, and raster
 formats and SVG as images; an SVG over 256 KiB and HTML open as source.
 
 ## Publish and revise

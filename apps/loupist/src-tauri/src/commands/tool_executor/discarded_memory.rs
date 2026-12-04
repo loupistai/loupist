@@ -98,17 +98,20 @@ impl Items {
     }
 }
 
+pub(super) fn filing_labels(
+    filing: &StagedFiling,
+    reads: &[StagedKnowledgeRead],
+) -> Vec<DiscardedMemoryItem> {
+    let mut items = Items::default();
+    items.filing(filing, reads);
+    items.0
+}
+
 pub(in crate::commands) fn bounded_discarded_memory(
     candidates: impl IntoIterator<Item = DiscardedMemoryItem>,
 ) -> Option<Vec<DiscardedMemoryItem>> {
     let mut items: Vec<DiscardedMemoryItem> = Vec::new();
     for item in candidates {
-        if items
-            .iter()
-            .any(|kept| kept.kind == item.kind && kept.title == item.title)
-        {
-            continue;
-        }
         if items.len() == MAX_DISCARDED_MEMORY_ITEMS {
             if items.iter().any(|kept| kept.kind == item.kind) {
                 continue;
@@ -127,16 +130,6 @@ pub(in crate::commands) fn bounded_discarded_memory(
         items.push(item);
     }
     (!items.is_empty()).then_some(items)
-}
-
-pub(in crate::commands) fn discarded_price_reads<'a>(
-    titles: impl IntoIterator<Item = &'a str>,
-) -> Option<Vec<DiscardedMemoryItem>> {
-    let mut items = Items::default();
-    for title in titles {
-        items.push(Kind::PriceRead, title);
-    }
-    bounded_discarded_memory(items.0)
 }
 
 impl ToolCapture {
@@ -169,10 +162,7 @@ impl ToolCapture {
         }
         if let Ok(principles) = self.staged_principles.try_lock() {
             for principle in principles.iter() {
-                items.push(
-                    Kind::Principle,
-                    &crate::knowledge::principles::principle_title(&principle.input.statement),
-                );
+                items.push(Kind::Principle, &principle.input.display_title());
             }
         }
         if let Ok(sources) = self.staged_sources.try_lock() {
@@ -241,8 +231,8 @@ impl ToolCapture {
                 items.push(Kind::BotMemory, "Bot");
             }
         }
-        if let Ok(handoff) = self.staged_handoff.try_lock() {
-            if let Some(handoff) = handoff.as_ref() {
+        if let Ok(handoffs) = self.research_handoffs.try_lock() {
+            for handoff in handoffs.acknowledged() {
                 items.push(Kind::ResearchHandoff, &handoff.request.title);
             }
         }
@@ -266,9 +256,12 @@ mod tests {
             capture
                 .stage(delivery, |pending| {
                     pending.principles.push(StagedPrinciple {
+                        ack_ref: None,
                         record_id: "same-principle".into(),
                         expected_revision_id: None,
                         input: crate::knowledge::PrincipleInput {
+                            kind: None,
+                            title: None,
                             statement: title.into(),
                             why: None,
                             example: None,
@@ -296,6 +289,7 @@ mod tests {
     #[test]
     fn lens_section_names_include_the_page_and_keep_no_markdown() {
         let filing = StagedFiling {
+            ack_ref: None,
             deltas: vec![PageDelta {
                 target: PageTarget::Create {
                     kind: PageKind::Method,
@@ -327,13 +321,13 @@ mod tests {
     }
 
     #[test]
-    fn receipt_titles_are_bounded_on_character_boundaries_and_deduplicated() {
+    fn distinct_items_keep_matching_titles_and_bound_them_on_character_boundaries() {
         let mut items = Items::default();
         let long = format!("거래량\n{}", "가".repeat(200));
         items.push(Kind::Note, &long);
         items.push(Kind::Note, &long);
         let items = bounded_discarded_memory(items.0).unwrap();
-        assert_eq!(items.len(), 1);
+        assert_eq!(items.len(), 2);
         assert_eq!(
             items[0].title.chars().count(),
             MAX_DISCARDED_MEMORY_TITLE_CHARS
@@ -364,7 +358,6 @@ mod tests {
             Kind::ResearchHandoff,
         ];
         for kind in late_kinds {
-            candidates.push(kind, "Title");
             candidates.push(kind, "Title");
         }
         let items = bounded_discarded_memory(candidates.0).unwrap();

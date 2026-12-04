@@ -611,6 +611,7 @@ pub(super) fn transcript_content_for_model(message: &ChatMessage) -> std::borrow
     }
 }
 
+#[cfg(test)]
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn bootstrap_pi_chat_session_from_sqlite(
     attachments_root: &Path,
@@ -622,13 +623,61 @@ pub(crate) fn bootstrap_pi_chat_session_from_sqlite(
     current_image_count: usize,
     historical_images: &mut Vec<PiImageContent>,
 ) -> Result<String, CommandError> {
+    bootstrap_pi_chat_session(
+        current_prompt,
+        turn_envelope,
+        ColdChatBootstrap {
+            attachments_root,
+            thread_id,
+            history,
+            current_image_bytes,
+            current_image_count,
+            historical_images,
+        },
+        &mut ColdChatMaterial::default(),
+    )
+}
+
+fn bootstrap_pi_chat_session(
+    current_prompt: &str,
+    turn_envelope: &str,
+    cold: ColdChatBootstrap<'_>,
+    material: &mut ColdChatMaterial,
+) -> Result<String, CommandError> {
+    let ColdChatBootstrap {
+        attachments_root,
+        thread_id,
+        history,
+        current_image_bytes,
+        current_image_count,
+        historical_images,
+    } = cold;
     let mut selected = Vec::new();
     let mut metadata_bytes = 0_usize;
-    for message in history.iter().rev() {
+    let history = crate::chat::timeline::transcript(history, false);
+    for part in history.iter().rev() {
+        let message = part.message;
         let role = match message.role {
             ChatRole::User => "user",
             ChatRole::Assistant => "assistant",
             ChatRole::System | ChatRole::Tool => continue,
+        };
+        let content = part
+            .text()
+            .map_or_else(|| transcript_content_for_model(message), Into::into);
+        let untrusted = message.has_untrusted_text()
+            && !content.is_empty()
+            && super::chat_runtime::interrupted_reply_placeholder(message).is_none();
+        let content = if untrusted && !message.has_trigger_card() {
+            use crate::custom_connections::taint::{delimited, fresh_id};
+            delimited(
+                &content,
+                &format!("earlier reply {}", message.id),
+                &fresh_id(),
+            )
+            .into()
+        } else {
+            content
         };
         let attachment_manifest = message
             .attachments
@@ -648,20 +697,20 @@ pub(crate) fn bootstrap_pi_chat_session_from_sqlite(
             })
             .collect::<Vec<_>>();
         let mut record = json!({
-            "message_id": message.id,
+            "message_id": part.id(),
             "role": role,
             "status": match message.status {
                 ChatMessageStatus::Complete => "complete",
                 ChatMessageStatus::Aborted => "aborted",
                 ChatMessageStatus::Error => "error",
             },
-            "content": transcript_content_for_model(message),
+            "content": content,
             "attachments": attachment_manifest,
         });
         if let Some(note) = handoff_note_for_model(message) {
             record["handoff_note"] = note;
         }
-        if let Some(work) = assistant_work_note(message) {
+        if let Some(work) = assistant_work_note(message).filter(|_| !part.is_prefix()) {
             record["work"] = work;
         }
         let metadata = serde_json::to_string(&record)
@@ -670,11 +719,11 @@ pub(crate) fn bootstrap_pi_chat_session_from_sqlite(
             break;
         }
         metadata_bytes += metadata.len();
-        selected.push((role, message, metadata));
+        selected.push((part, record, metadata, untrusted));
     }
     let total_messages = history
         .iter()
-        .filter(|message| matches!(message.role, ChatRole::User | ChatRole::Assistant))
+        .filter(|part| matches!(part.message.role, ChatRole::User | ChatRole::Assistant))
         .count();
     if total_messages == 0 {
         return Ok(wrap_current_turn(current_prompt, turn_envelope));
@@ -688,7 +737,8 @@ pub(crate) fn bootstrap_pi_chat_session_from_sqlite(
     let mut historical_image_bytes = 0_usize;
     let historical_image_limit =
         MAX_COLD_HISTORICAL_IMAGES.min(MAX_CHAT_ATTACHMENTS.saturating_sub(current_image_count));
-    for (role, message, metadata) in selected {
+    for (part, mut record, metadata, untrusted) in selected {
+        let message = part.message;
         let images_before = historical_images.len();
         let image_bytes_before = historical_image_bytes;
         let text_restore_bytes_before = text_restore_bytes;
@@ -781,23 +831,7 @@ pub(crate) fn bootstrap_pi_chat_session_from_sqlite(
                 "restoration": restoration,
             }));
         }
-        let mut record = json!({
-            "message_id": message.id,
-            "role": role,
-            "status": match message.status {
-                ChatMessageStatus::Complete => "complete",
-                ChatMessageStatus::Aborted => "aborted",
-                ChatMessageStatus::Error => "error",
-            },
-            "content": transcript_content_for_model(message),
-            "attachments": attachment_manifest,
-        });
-        if let Some(note) = handoff_note_for_model(message) {
-            record["handoff_note"] = note;
-        }
-        if let Some(work) = assistant_work_note(message) {
-            record["work"] = work;
-        }
+        record["attachments"] = json!(attachment_manifest);
         let enriched = serde_json::to_string(&record)
             .map_err(|_| CommandError::internal("chat transcript entry is not serializable"))?;
         let encoded = if retained_bytes.saturating_add(enriched.len()) <= MAX_CHAT_CONTEXT_BYTES {
@@ -811,8 +845,16 @@ pub(crate) fn bootstrap_pi_chat_session_from_sqlite(
         if retained_bytes.saturating_add(encoded.len()) > MAX_CHAT_CONTEXT_BYTES {
             break;
         }
+        material.attachments |= text_restore_bytes > text_restore_bytes_before
+            || historical_images.len() > images_before;
+        material.untrusted_text |= untrusted
+            || (record.get("handoff_note").is_some()
+                && message
+                    .handoff_note
+                    .as_ref()
+                    .is_some_and(|note| note.untrusted_id.is_some()));
         retained_bytes += encoded.len();
-        oldest_message_id = Some(message.id.as_str());
+        oldest_message_id = Some(part.id());
         retained.push(encoded);
     }
     retained.reverse();
@@ -886,37 +928,57 @@ pub(crate) struct ColdChatBootstrap<'a> {
     pub(crate) historical_images: &'a mut Vec<PiImageContent>,
 }
 
+#[derive(Default)]
+pub(crate) struct ColdChatMaterial {
+    attachments: bool,
+    untrusted_text: bool,
+}
+
+impl ColdChatMaterial {
+    pub(super) fn admit(self, capture: &super::tool_executor::ToolCapture) {
+        if self.untrusted_text {
+            capture.turn_taint.mark_replayed_untrusted_text();
+        }
+        if self.attachments {
+            capture.turn_taint.mark_approval_tainted();
+        }
+    }
+}
+
 pub(crate) fn pi_chat_turn_prompt(
     current_prompt: &str,
     turn_envelope: &str,
     is_handoff: bool,
     cold: Option<ColdChatBootstrap<'_>>,
 ) -> Result<String, CommandError> {
+    pi_chat_turn_prompt_with_material(current_prompt, turn_envelope, is_handoff, cold)
+        .map(|(prompt, _)| prompt)
+}
+
+pub(crate) fn pi_chat_turn_prompt_with_material(
+    current_prompt: &str,
+    turn_envelope: &str,
+    is_handoff: bool,
+    cold: Option<ColdChatBootstrap<'_>>,
+) -> Result<(String, ColdChatMaterial), CommandError> {
+    let mut material = ColdChatMaterial::default();
     let prompt = match cold {
-        Some(cold) => bootstrap_pi_chat_session_from_sqlite(
-            cold.attachments_root,
-            cold.thread_id,
-            cold.history,
-            current_prompt,
-            turn_envelope,
-            cold.current_image_bytes,
-            cold.current_image_count,
-            cold.historical_images,
-        ),
+        Some(cold) => bootstrap_pi_chat_session(current_prompt, turn_envelope, cold, &mut material),
         None => Ok(wrap_current_turn(current_prompt, turn_envelope)),
     }?;
     // Pi expands an explicit Skill only at the beginning of its input. Keep
     // the host envelope intact while forwarding the current user's selector
     // to that native entry point. Historical messages never select a Skill.
     if is_handoff {
-        return Ok(prompt);
+        return Ok((prompt, material));
     }
     let selector = current_prompt
         .split_whitespace()
         .next()
         .filter(|token| token.starts_with("/skill:") && token.len() > "/skill:".len());
-    Ok(match selector {
+    let prompt = match selector {
         Some(selector) if current_prompt.starts_with(selector) => format!("{selector} {prompt}"),
         _ => prompt,
-    })
+    };
+    Ok((prompt, material))
 }

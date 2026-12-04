@@ -42,11 +42,10 @@ export type ChatDestination =
   | { kind: "asset"; target: AssetPageTarget }
   | { kind: "schedule"; taskId: string; handoffReceipt?: boolean }
   /** Navigates directly to a specific Bot post (e.g. a pending learning handoff) in this Loupist's home chat. */
-  | { kind: "bot-post"; postId: string }
+  | { kind: "bot-post"; postId: string; questionDraft?: { id: string; text: string } }
   | { kind: "chat"; threadId: string }
   /** A specific occurrence in its task's Schedule history. */
   | { kind: "run"; runId: string; taskId: string }
-  | { kind: "briefing"; runId: string }
   | { kind: "settings"; section: "connections" }
   /** The Following page (what you follow, shared by every Loupist). */
   | { kind: "following" }

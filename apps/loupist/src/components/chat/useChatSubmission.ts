@@ -2,19 +2,23 @@ import i18n from "@/i18n";
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import type { Chat } from "@ai-sdk/react";
 import type { FileUIPart } from "ai";
-import { errorMessage } from "../../lib/errors";
+import { commandErrorCode, errorMessage } from "../../lib/errors";
 import { usableCatalogModel, visibleCatalogModels } from "../../lib/modelSelection";
 import { isEmptyChatThreadId } from "../../app/emptyChat";
+import { markActive } from "../../app/loupistVisit";
 import { useOnline } from "../../app/useOnline";
 import type { ChatDraft, ChatSessionDrafts } from "../../app/useChatDrafts";
 import { focusComposerAtEnd } from "./focusComposer";
+import { isBotInboxWaiting, useBotInboxPendingSendVersion, type BotInboxStore } from "../../chat/botInboxStore";
 import {
   createChatDraftSession,
   MEMORY_BUSY,
   OFFLINE_WAIT,
+  type ChatDraftSessionState,
   type StoredQueueHold,
+  type UnsentSteer,
 } from "../../chat/draftSession";
-import type { ChatAdmission, ChatSubmission } from "../../chat/submission";
+import { botQueuedTurnKey, type ChatAdmission, type ChatSubmission } from "../../chat/submission";
 import {
   classifySendAction,
   draftViewKey,
@@ -24,10 +28,11 @@ import {
   type DraftViewState,
 } from "../../chat/submissionPlan";
 import { lastTurnMessageIndex } from "../../chat/turnMessages";
-import type { VisibleSteer } from "../../chat/visibleSteers";
+import type { PendingSteer } from "../../chat/visibleSteers";
 import type { LoupistUIMessage } from "../../chat/ai-sdk";
+import { dataUrlPayload, fromLoupistUIMessage } from "../../chat/aiMessageProjection";
 import type { ComposerChip } from "../../chat/composerChips";
-import { rustTrim } from "../../chat/composerMentions";
+import { extractMentionedConnectionIds, rustTrim } from "../../chat/composerMentions";
 import {
   deepResearchContinueText,
   deepResearchMinutes,
@@ -39,6 +44,8 @@ import {
 import type { QueuedChatMessage } from "./ChatPendingQueue";
 import { canSteerQueuedItem } from "./steerability";
 import type {
+  BotInboxItem,
+  ChatControlReceipt,
   ChatArtifactRef,
   ChatArtifactSelection,
   ChatKnowledgePin,
@@ -52,6 +59,17 @@ import type {
   ModelRunSelection,
   ResearchHandoffChoices,
 } from "../../types";
+
+function deliveredReceipt(message: ChatMessage, clientId: string): ChatControlReceipt | undefined {
+  if (message.steering?.clientId === clientId) return {
+    mode: "steer", message_id: message.id, prompt: message.content, created_at: message.created_at, steering: message.steering,
+  };
+  return message.delivered_instructions?.find((receipt) => receipt.steering.clientId === clientId);
+}
+
+type SteerSettlement =
+  | { status: "delivered"; receipt?: ChatControlReceipt }
+  | { status: "rejected" | "unconfirmed"; recovery?: UnsentSteer };
 
 const t = i18n.getFixedT(null, "chat");
 
@@ -92,6 +110,7 @@ type SubmitChat = (
   replaceLastExchange?: ChatSubmission["replaceLastExchange"],
   editMessageId?: ChatSubmission["editMessageId"],
   editVisualId?: string,
+  clientMessageId?: string,
 ) => Promise<ChatAdmission>;
 
 type RetryReplay = {
@@ -204,6 +223,38 @@ type SendOptions = {
   retryContext?: { pins: ChatKnowledgePin[]; selectedArtifact?: ChatArtifactSelection };
 };
 
+const pruneEditingQueued = (
+  editing: Record<string, string> | undefined,
+  kept: ReadonlySet<string>,
+): { next: Record<string, string> | undefined; changed: boolean } => {
+  if (!editing) return { next: editing, changed: false };
+  let changed = false;
+  const next: Record<string, string> = {};
+  for (const [id, draft] of Object.entries(editing)) {
+    if (kept.has(id)) next[id] = draft;
+    else changed = true;
+  }
+  return { next: changed ? next : editing, changed };
+};
+
+function replaceQueuedItems(current: ChatDraftSessionState, threadId: string, items: QueuedChatMessage[]): ChatDraftSessionState {
+  const ready = current.ready[threadId];
+  const kept = new Set(items.map((item) => item.id));
+  const nextReady = ready?.filter((id) => kept.has(id));
+  const readyChanged = ready != null && nextReady != null && nextReady.length !== ready.length;
+  const prunedEditing = pruneEditingQueued(current.editingQueued[threadId], kept);
+  return {
+    ...current,
+    queued: { ...current.queued, [threadId]: items },
+    holds: !items.length && current.holds[threadId] === MEMORY_BUSY ? { ...current.holds, [threadId]: null } : current.holds,
+    ...(readyChanged ? { ready: { ...current.ready, [threadId]: nextReady } } : {}),
+    ...(prunedEditing.changed ? { editingQueued: { ...current.editingQueued, [threadId]: prunedEditing.next! } } : {}),
+  };
+}
+
+const isQueuedItemEditing = (editing: Record<string, string> | undefined, id: string) =>
+  editing !== undefined && Object.prototype.hasOwnProperty.call(editing, id);
+
 /** Latest assistant identity. A refused admission removes only its optimistic user turn. */
 function assistantSettlement(messages: readonly ChatMessage[]): { key: string; status: string | undefined } {
   let count = 0;
@@ -236,7 +287,6 @@ export function useChatSubmission({
   memorySaving,
   submit,
   steer,
-  commitSteers,
   retryLast,
   replaceThread,
   deepSkillEnabled,
@@ -264,6 +314,8 @@ export function useChatSubmission({
   onModelUsed,
   onResolveModelSelection,
   onStoreComposerModel,
+  botInbox,
+  botInboxItems,
 }: {
   bridge: LoupistBridge;
   chat: Chat<LoupistUIMessage>;
@@ -277,8 +329,7 @@ export function useChatSubmission({
   stopping?: boolean;
   memorySaving: boolean;
   submit: SubmitChat;
-  steer: (text: string) => Promise<VisibleSteer | null>;
-  commitSteers: (steers: VisibleSteer[]) => void;
+  steer: (text: string, clientId: string, runId: string) => Promise<ChatControlReceipt | null>;
   retryLast: () => Promise<RetryReplay | null>;
   replaceThread: (thread: ChatThread) => void;
   deepSkillEnabled: boolean;
@@ -297,7 +348,7 @@ export function useChatSubmission({
   onAcknowledgeModelNotice?: (id: string) => void;
   hostAuto?: boolean;
   initialPrompt?: string;
-  pendingSend?: { id: number; threadId: string; text: string };
+  pendingSend?: { id: number; clientUuid?: string; threadId: string; text: string };
   onPendingSendDone?: (id: number) => void;
   draft?: ChatDraft;
   sessionDrafts?: ChatSessionDrafts;
@@ -307,6 +358,8 @@ export function useChatSubmission({
   onModelUsed: (selection: ModelRunSelection) => void;
   onResolveModelSelection?: () => Promise<ModelRunSelection & { auto?: boolean; composerModel?: ComposerModelForSend; memoryDefaults?: { use_memory: boolean; update_memory: boolean } }>;
   onStoreComposerModel?: (threadId: string, model?: ComposerModelForSend) => Promise<void>;
+  botInbox?: BotInboxStore;
+  botInboxItems?: readonly BotInboxItem[];
 }) {
   const visibleDraft = useRef(draft);
   visibleDraft.current = draft;
@@ -314,16 +367,29 @@ export function useChatSubmission({
   const promptRef = useRef(prompt);
   promptRef.current = prompt;
   const setPrompt = useCallback((nextPrompt: string) => {
+    promptRef.current = nextPrompt;
     setLocalPrompt(nextPrompt);
     onDraftChange?.(nextPrompt);
   }, [onDraftChange]);
   const memoryChoices = useRef<{ loupistId?: string; threadId?: string; privateChat?: boolean }>({});
   const [privateChat, setPrivateChat] = useState(false);
+  const [localSendTokenByThread, setLocalSendTokenByThread] = useState<Record<string, number>>({});
+  const bumpLocalSendToken = useCallback((threadId: string) => {
+    setLocalSendTokenByThread((current) => ({ ...current, [threadId]: (current[threadId] ?? 0) + 1 }));
+  }, []);
   const draftSession = useSyncDraftSession(sessionDrafts);
-  const { queued: queuedByThread, steers: steersByThread, holds: queueHoldByThread, consumeThreads, ready: readyByThread } = useSyncExternalStore(draftSession.subscribe, draftSession.getSnapshot);
-  const setSteers = useCallback((updater: (current: Record<string, VisibleSteer[]>) => Record<string, VisibleSteer[]>) => {
-    draftSession.update((current) => ({ ...current, steers: updater(current.steers) }));
-  }, [draftSession]);
+  const {
+    queued: queuedByThread,
+    pendingSteers: pendingSteersByThread,
+    unsentSteers,
+    steerRetries,
+    steerAnnouncements,
+    holds: queueHoldByThread,
+    consumeThreads,
+    ready: readyByThread,
+    claiming: claimingByThread,
+    editingQueued: editingQueuedByThread,
+  } = useSyncExternalStore(draftSession.subscribe, draftSession.getSnapshot);
   const setQueueHold = useCallback((updater: (current: Record<string, StoredQueueHold>) => Record<string, StoredQueueHold>) => {
     draftSession.update((current) => ({ ...current, holds: updater(current.holds) }));
   }, [draftSession]);
@@ -333,6 +399,7 @@ export function useChatSubmission({
   const [isCreatingThread, setIsCreatingThread] = useState(false);
   const [configurationReadError, setConfigurationReadError] = useState<string | null>(null);
   const [editing, setEditingState] = useState<EditBuffer | null>(null);
+  const isEditingHere = Boolean(editing && editing.threadId === activeThread?.id);
   const editingRef = useRef<EditBuffer | null>(null);
   const setEditing = useCallback((next: EditBuffer | null | ((current: EditBuffer | null) => EditBuffer | null)) => {
     if (typeof next === "function") {
@@ -348,9 +415,21 @@ export function useChatSubmission({
   }, []);
   const editTokenRef = useRef(0);
   const editHydrationRef = useRef(0);
-  const admitting = useRef(new Set<string>());
-  const steeringQueuedRef = useRef<string | null>(null);
-  const [steeringQueuedId, setSteeringQueuedId] = useState<string | null>(null);
+  const threadId = activeThread?.id;
+  const pendingSteers = threadId ? pendingSteersByThread[threadId] : undefined;
+  const pendingSteering = pendingSteers?.some((item) => !item.receipt) ?? false;
+  const steeringQueuedId = pendingSteers?.find((item) => !item.receipt)?.queuedItemId;
+  const threadUnsent = threadId ? unsentSteers[threadId] : undefined;
+  const unsentSteer = threadUnsent?.[0];
+  const threadSteerRetries = threadId ? steerRetries[threadId] : undefined;
+  const steerAnnouncement = threadId ? steerAnnouncements[threadId] : undefined;
+  const liveAnswer = chat.lastMessage;
+  const steerRunId = (liveAnswer?.metadata?.status === "streaming"
+    ? liveAnswer.parts.find((part) => part.type === "data-run")?.data.run_id : undefined)
+    ?? activeThread?.handoff_run?.run_id;
+  const queuedSteering = useCallback((threadId: string, id: string) =>
+    draftSession.getSnapshot().pendingSteers[threadId]?.some((item) => !item.receipt && item.queuedItemId === id),
+  [draftSession]);
   const retryingLink = useRef(false);
   const [viewState, setViewState] = useState<DraftViewState>(() => ({
     shownThreadId: activeThread?.id,
@@ -369,6 +448,12 @@ export function useChatSubmission({
   serialRef.current = view.serial;
   const viewKey = draftViewKey(view, activeThread?.id);
   const online = useOnline();
+  const homeThreadId = `home-${loupist.id}`;
+  const durableBotInbox = Boolean(
+    botInbox
+    && activeThread?.home
+    && activeThread.id === homeThreadId,
+  );
   const selectedModelProfileId = modelSelection.model_profile_id;
   const selectedModelAvailable = configurationReady && Boolean(usableCatalogModel(modelCatalog, selectedModelProfileId));
   const workspaceAvailable = loupist.availability.status === "available";
@@ -417,18 +502,210 @@ export function useChatSubmission({
   }, [loupist.id, activeThread?.id, activeThread?.update_memory, activeThread?.use_memory, memoryDefaults?.use_memory, memoryDefaults?.update_memory]);
 
   const updateQueued = useCallback((threadId: string, updater: (items: QueuedChatMessage[]) => QueuedChatMessage[]) => {
+    draftSession.update((current) => replaceQueuedItems(current, threadId, updater(current.queued[threadId] ?? [])));
+  }, [draftSession]);
+
+  // Dismiss open inline editors gracefully when the host claims or withdraws a Bot inbox item.
+  useEffect(() => {
+    if (!durableBotInbox || !botInboxItems?.length) return;
+    const nonEditable = new Set(
+      botInboxItems
+        .filter((item) => !isBotInboxWaiting(item.state))
+        .map((item) => item.client_uuid),
+    );
+    if (nonEditable.size === 0) return;
     draftSession.update((current) => {
-      const items = updater(current.queued[threadId] ?? []);
-      const ready = current.ready[threadId];
-      const kept = new Set(items.map((item) => item.id));
-      const nextReady = ready?.filter((id) => kept.has(id));
-      const readyChanged = ready != null && nextReady != null && nextReady.length !== ready.length;
+      const existing = current.editingQueued[homeThreadId];
+      if (!existing) return current;
+      let changed = false;
+      const next: Record<string, string> = {};
+      for (const [id, draftText] of Object.entries(existing)) {
+        if (nonEditable.has(id)) changed = true;
+        else next[id] = draftText;
+      }
+      if (!changed) return current;
+      return { ...current, editingQueued: { ...current.editingQueued, [homeThreadId]: next } };
+    });
+  }, [botInboxItems, draftSession, durableBotInbox, homeThreadId]);
+
+  const beginEditQueued = useCallback((threadId: string, id: string): boolean => {
+    if (queuedSteering(threadId, id)) return false;
+    if (durableBotInbox && threadId === homeThreadId && botInbox) {
+      const item = botInbox.get(loupist.id).find((entry) => entry.client_uuid === id);
+      if (!item || !isBotInboxWaiting(item.state) || botInbox.isMutating(loupist.id, id)) return false;
+      const initialPrompt = item.preview?.prompt ?? "";
+      draftSession.update((current) => {
+        const existing = current.editingQueued[threadId] ?? {};
+        if (Object.prototype.hasOwnProperty.call(existing, id)) return current;
+        const existingGen = current.editingQueuedGen[threadId] ?? {};
+        return {
+          ...current,
+          editingQueued: { ...current.editingQueued, [threadId]: { ...existing, [id]: initialPrompt } },
+          editingQueuedGen: { ...current.editingQueuedGen, [threadId]: { ...existingGen, [id]: (existingGen[id] ?? 0) + 1 } },
+        };
+      });
+      return true;
+    }
+    let allowed = false;
+    draftSession.update((current) => {
+      if (current.claiming[threadId] === id) return current;
+      const item = (current.queued[threadId] ?? []).find((entry) => entry.id === id);
+      if (!item) return current;
+      allowed = true;
+      const existing = current.editingQueued[threadId] ?? {};
+      if (Object.prototype.hasOwnProperty.call(existing, id)) return current;
+      const existingGen = current.editingQueuedGen[threadId] ?? {};
       return {
         ...current,
-        queued: { ...current.queued, [threadId]: items },
-        holds: !items.length && current.holds[threadId] === MEMORY_BUSY ? { ...current.holds, [threadId]: null } : current.holds,
-        ...(readyChanged ? { ready: { ...current.ready, [threadId]: nextReady } } : {}),
+        editingQueued: { ...current.editingQueued, [threadId]: { ...existing, [id]: item.text } },
+        editingQueuedGen: { ...current.editingQueuedGen, [threadId]: { ...existingGen, [id]: (existingGen[id] ?? 0) + 1 } },
       };
+    });
+    return allowed;
+  }, [botInbox, draftSession, durableBotInbox, homeThreadId, loupist.id, queuedSteering]);
+
+  const setEditQueuedDraft = useCallback((threadId: string, id: string, draftText: string) => {
+    draftSession.update((current) => {
+      const existing = current.editingQueued[threadId];
+      if (!isQueuedItemEditing(existing, id) || existing![id] === draftText) return current;
+      const existingGen = current.editingQueuedGen[threadId] ?? {};
+      return {
+        ...current,
+        editingQueued: { ...current.editingQueued, [threadId]: { ...existing, [id]: draftText } },
+        editingQueuedGen: { ...current.editingQueuedGen, [threadId]: { ...existingGen, [id]: (existingGen[id] ?? 0) + 1 } },
+      };
+    });
+  }, [draftSession]);
+
+  const endEditQueued = useCallback((threadId: string, id: string) => {
+    draftSession.update((current) => {
+      const existing = current.editingQueued[threadId];
+      if (!isQueuedItemEditing(existing, id)) return current;
+      const next = { ...existing };
+      delete next[id];
+      const existingGen = current.editingQueuedGen[threadId] ?? {};
+      return {
+        ...current,
+        editingQueued: { ...current.editingQueued, [threadId]: next },
+        editingQueuedGen: { ...current.editingQueuedGen, [threadId]: { ...existingGen, [id]: (existingGen[id] ?? 0) + 1 } },
+      };
+    });
+  }, [draftSession]);
+
+  const editQueuedItem = useCallback((threadId: string, id: string, text: string): boolean => {
+    if (queuedSteering(threadId, id)) return false;
+    if (durableBotInbox && threadId === homeThreadId && botInbox) {
+      const trimmed = text.trim();
+      const item = botInbox.get(loupist.id).find((entry) => entry.client_uuid === id);
+      if (!item || !isBotInboxWaiting(item.state)) {
+        endEditQueued(threadId, id);
+        return false;
+      }
+      if (!trimmed && !(item.preview?.attachments.length)) return false;
+      const capturedLoupistId = loupist.id;
+      const capturedSession = draftSession;
+      const capturedThreadId = threadId;
+      const startedGen = draftSession.getSnapshot().editingQueuedGen[threadId]?.[id] ?? 0;
+      void botInbox.edit(capturedLoupistId, id, trimmed).then((result) => {
+        if (result.ok || result.reason === "claimed" || result.reason === "withdrawn") {
+          capturedSession.update((current) => {
+            const existing = current.editingQueued[capturedThreadId];
+            if (!isQueuedItemEditing(existing, id)) return current;
+            // If the user typed newer text while Save was pending, keep the editor open
+            // and preserve their draft instead of wiping it when the earlier Save settles.
+            if (result.ok && (current.editingQueuedGen[capturedThreadId]?.[id] ?? 0) !== startedGen) {
+              return current;
+            }
+            const next = { ...existing };
+            delete next[id];
+            return { ...current, editingQueued: { ...current.editingQueued, [capturedThreadId]: next } };
+          });
+          if (result.ok && mountedRef.current && liveRef.current.loupistId === capturedLoupistId) {
+            setConfigurationReadError(null);
+          }
+        } else if ((result.reason === "error" || result.reason === "conflict") && mountedRef.current && liveRef.current.loupistId === capturedLoupistId) {
+          setConfigurationReadError(errorMessage(result.error, t("useLoupistChat.couldNotStartTheResponse")));
+        }
+      });
+      return true;
+    }
+    let updated = false;
+    draftSession.update((current) => {
+      if (current.claiming[threadId] === id) return current;
+      const items = current.queued[threadId] ?? [];
+      if (!items.some((entry) => entry.id === id)) return current;
+      updated = true;
+      const nextItems = items.map((entry) => {
+        if (entry.id !== id || entry.text === text) return entry;
+        const edited = { ...entry, text };
+        delete edited.replaceLastExchange;
+        return edited;
+      });
+      const existingEditing = current.editingQueued[threadId];
+      let nextEditing = existingEditing;
+      if (isQueuedItemEditing(existingEditing, id)) {
+        nextEditing = { ...existingEditing };
+        delete nextEditing[id];
+      }
+      return {
+        ...current,
+        queued: { ...current.queued, [threadId]: nextItems },
+        ...(nextEditing !== existingEditing
+          ? { editingQueued: { ...current.editingQueued, [threadId]: nextEditing! } }
+          : {}),
+      };
+    });
+    return updated;
+  }, [botInbox, draftSession, durableBotInbox, endEditQueued, homeThreadId, loupist.id, queuedSteering]);
+
+  const removeQueuedItem = useCallback((threadId: string, id: string): boolean => {
+    if (queuedSteering(threadId, id)) return false;
+    if (durableBotInbox && threadId === homeThreadId && botInbox) {
+      const item = botInbox.get(loupist.id).find((entry) => entry.client_uuid === id);
+      if (!item || !isBotInboxWaiting(item.state)) return false;
+      endEditQueued(threadId, id);
+      const capturedLoupistId = loupist.id;
+      void botInbox.withdraw(capturedLoupistId, id).then((result) => {
+        if (!result.ok && result.reason === "error" && mountedRef.current && liveRef.current.loupistId === capturedLoupistId) {
+          setConfigurationReadError(errorMessage(result.error, t("useLoupistChat.couldNotStartTheResponse")));
+        }
+      });
+      return true;
+    }
+    let removed = false;
+    draftSession.update((current) => {
+      if (current.claiming[threadId] === id) return current;
+      const items = current.queued[threadId] ?? [];
+      const nextItems = items.filter((entry) => entry.id !== id);
+      if (nextItems.length === items.length) return current;
+      removed = true;
+      const kept = new Set(nextItems.map((entry) => entry.id));
+      const ready = current.ready[threadId];
+      const nextReady = ready?.filter((entry) => kept.has(entry));
+      const prunedEditing = pruneEditingQueued(current.editingQueued[threadId], kept);
+      return {
+        ...current,
+        queued: { ...current.queued, [threadId]: nextItems },
+        holds: !nextItems.length && current.holds[threadId] === MEMORY_BUSY ? { ...current.holds, [threadId]: null } : current.holds,
+        ...(ready != null && nextReady != null && nextReady.length !== ready.length ? { ready: { ...current.ready, [threadId]: nextReady } } : {}),
+        ...(prunedEditing.changed ? { editingQueued: { ...current.editingQueued, [threadId]: prunedEditing.next! } } : {}),
+      };
+    });
+    return removed;
+  }, [botInbox, draftSession, durableBotInbox, endEditQueued, homeThreadId, loupist.id, queuedSteering]);
+
+  const markReady = useCallback((threadId: string, itemId: string) => {
+    draftSession.update((current) => {
+      const ready = current.ready[threadId] ?? [];
+      if (ready.includes(itemId)) return current;
+      return { ...current, ready: { ...current.ready, [threadId]: [...ready, itemId] } };
+    });
+  }, [draftSession]);
+  const dropReady = useCallback((threadId: string, itemId: string) => {
+    draftSession.update((current) => {
+      const ready = current.ready[threadId] ?? [];
+      if (!ready.includes(itemId)) return current;
+      return { ...current, ready: { ...current.ready, [threadId]: ready.filter((id) => id !== itemId) } };
     });
   }, [draftSession]);
 
@@ -437,6 +714,8 @@ export function useChatSubmission({
     // Availability follows the current catalog and workspace. The Chat and submit stay with the thread that queued the text.
     const bound: BoundDispatch = owner ?? { loupistId: live.loupistId, submit: live.submit, chat: live.chat };
     const waitForMemory = live.onWaitForMemory;
+    const boundRunning = bound.chat.status === "submitted" || bound.chat.status === "streaming";
+    if (boundRunning || (owner === undefined && live.isRunning)) return null;
     if (navigator.onLine === false) {
       setQueueHold((current) => ({ ...current, [threadId]: OFFLINE_WAIT }));
       return null;
@@ -453,72 +732,107 @@ export function useChatSubmission({
       }));
       return null;
     }
-    if (admitting.current.has(item.id)) return null;
-    admitting.current.add(item.id);
-    setQueueHold((current) => ({ ...current, [threadId]: null }));
-    if (item.modelProfileId) live.onModelUsed({ model_profile_id: item.modelProfileId, thinking_level: item.thinkingLevel, run_options: item.runOptions });
+    // Atomic per-thread admission claim shared across visits/remounts. Refuses concurrent claims,
+    // items open for inline edit, and items already removed from the queue.
+    let claimed = false;
+    let claimedItem = item;
+    draftSession.update((current) => {
+      if (current.claiming[threadId]) return current;
+      if (isQueuedItemEditing(current.editingQueued[threadId], item.id)) return current;
+      if (!item.editMessageId) {
+        const latestItem = (current.queued[threadId] ?? []).find((entry) => entry.id === item.id);
+        if (!latestItem) return current;
+        claimedItem = latestItem;
+      }
+      claimed = true;
+      return {
+        ...current,
+        claiming: { ...current.claiming, [threadId]: item.id },
+        holds: { ...current.holds, [threadId]: null },
+      };
+    });
+    if (!claimed) return null;
+    if (claimedItem.modelProfileId) live.onModelUsed({ model_profile_id: claimedItem.modelProfileId, thinking_level: claimedItem.thinkingLevel, run_options: claimedItem.runOptions });
     // Stop during this await advances the generation and installs its own hold.
     const generationAtDispatch = draftSession.getSnapshot().terminalGeneration[threadId] ?? 0;
-    const receipt = await bound.submit(
-      threadId, item.text, item.privateChat, item.modelProfileId, item.thinkingLevel, item.runOptions,
-      item.files, item.pins, item.selectedArtifact, item.asOf, item.deepResearch, item.replaceLastExchange, item.editMessageId, item.editVisualId,
-    );
-    admitting.current.delete(item.id);
+    let receipt: ChatAdmission;
+    try {
+      receipt = await bound.submit(
+        threadId, claimedItem.text, claimedItem.privateChat, claimedItem.modelProfileId, claimedItem.thinkingLevel, claimedItem.runOptions,
+        claimedItem.files, claimedItem.pins, claimedItem.selectedArtifact, claimedItem.asOf, claimedItem.deepResearch, claimedItem.replaceLastExchange, claimedItem.editMessageId, claimedItem.editVisualId,
+        botQueuedTurnKey(claimedItem.id),
+      );
+    } catch (cause) {
+      draftSession.update((current) =>
+        current.claiming[threadId] === claimedItem.id
+          ? { ...current, claiming: { ...current.claiming, [threadId]: null } }
+          : current,
+      );
+      throw cause;
+    }
     if (receipt.accepted) {
-      updateQueued(threadId, (items) => items.filter((entry) => entry.id !== item.id));
       // The view may already be on another chat. This thread still owns the run,
       // so its stop or failure settles once on return. A refusal does not.
       const owned = `accepted:${receipt.runId}`;
       draftSession.update((current) => {
-        if (current.consumeThreads[threadId] && current.terminalRun[threadId] === "open") return current;
+        const nextItems = (current.queued[threadId] ?? []).filter((entry) => entry.id !== claimedItem.id);
+        const kept = new Set(nextItems.map((entry) => entry.id));
+        const ready = current.ready[threadId];
+        const nextReady = ready?.filter((entry) => kept.has(entry));
+        const prunedEditing = pruneEditingQueued(current.editingQueued[threadId], kept);
+        const alreadyOpen = current.consumeThreads[threadId] && current.terminalRun[threadId] === "open";
         return {
           ...current,
-          consumeThreads: { ...current.consumeThreads, [threadId]: true },
-          terminalRun: { ...current.terminalRun, [threadId]: "open" },
-          openedAssistant: { ...current.openedAssistant, [threadId]: owned },
+          claiming: current.claiming[threadId] === claimedItem.id ? { ...current.claiming, [threadId]: null } : current.claiming,
+          queued: { ...current.queued, [threadId]: nextItems },
+          holds: !nextItems.length && current.holds[threadId] === MEMORY_BUSY ? { ...current.holds, [threadId]: null } : current.holds,
+          ...(ready != null && nextReady != null && nextReady.length !== ready.length ? { ready: { ...current.ready, [threadId]: nextReady } } : {}),
+          ...(prunedEditing.changed ? { editingQueued: { ...current.editingQueued, [threadId]: prunedEditing.next! } } : {}),
+          ...(alreadyOpen ? {} : {
+            consumeThreads: { ...current.consumeThreads, [threadId]: true },
+            terminalRun: { ...current.terminalRun, [threadId]: "open" },
+            openedAssistant: { ...current.openedAssistant, [threadId]: owned },
+          }),
         };
       });
-      if ((item.replaceLastExchange || item.editMessageId) && shownRef.current === threadId) focusComposerOnceGone();
-    } else if (item.editMessageId) {
-      // A refused atomic edit leaves the conversation untouched and keeps edit mode + edited text intact.
-      updateQueued(threadId, (items) => items.filter((entry) => entry.id !== item.id));
-      if (mountedRef.current) setConfigurationReadError(receipt.error);
-    } else if (receipt.code === "memory_busy") {
-      if (!draftSession.getSnapshot().queued[threadId]?.length) return receipt;
-      // A newer stop or failure already holds the queue. Leave it, and do not arm a Memory waiter.
-      if ((draftSession.getSnapshot().terminalGeneration[threadId] ?? 0) !== generationAtDispatch) return receipt;
-      setQueueHold((current) => ({ ...current, [threadId]: MEMORY_BUSY }));
-      const waiterOwner = bound;
-      waitForMemory?.(waiterOwner.loupistId, threadId, () => {
-        const { queued, holds } = draftSession.getSnapshot();
-        const next = queued[threadId]?.[0];
-        if (!next || holds[threadId] !== MEMORY_BUSY) return true;
-        const busy = waiterOwner.chat.status === "submitted" || waiterOwner.chat.status === "streaming";
-        if (navigator.onLine === false || busy) return false;
-        void dispatchSubmission(threadId, next, waiterOwner);
-        return true;
-      });
+      if ((claimedItem.replaceLastExchange || claimedItem.editMessageId) && shownRef.current === threadId) focusComposerOnceGone();
     } else {
-      const reason = t("chatView.retainedRequestError", { error: receipt.error });
-      setQueueHold((current) => ({ ...current, [threadId]: reason }));
+      draftSession.update((current) =>
+        current.claiming[threadId] === claimedItem.id
+          ? { ...current, claiming: { ...current.claiming, [threadId]: null } }
+          : current,
+      );
+      if (claimedItem.editMessageId) {
+        // A refused atomic edit leaves the conversation untouched and keeps edit mode + edited text intact.
+        updateQueued(threadId, (items) => items.filter((entry) => entry.id !== claimedItem.id));
+        if (mountedRef.current) setConfigurationReadError(receipt.error);
+      } else if (receipt.code === "memory_busy") {
+        if (!draftSession.getSnapshot().queued[threadId]?.length) return receipt;
+        // A newer stop or failure already holds the queue. Leave it, and do not arm a Memory waiter.
+        if ((draftSession.getSnapshot().terminalGeneration[threadId] ?? 0) !== generationAtDispatch) return receipt;
+        setQueueHold((current) => ({ ...current, [threadId]: MEMORY_BUSY }));
+        const waiterOwner = bound;
+        waitForMemory?.(waiterOwner.loupistId, threadId, () => {
+          const { queued, holds, claiming, editingQueued } = draftSession.getSnapshot();
+          const next = queued[threadId]?.[0];
+          if (!next || holds[threadId] !== MEMORY_BUSY) return true;
+          const busy = waiterOwner.chat.status === "submitted" || waiterOwner.chat.status === "streaming" || Boolean(claiming[threadId]);
+          if (navigator.onLine === false || busy) return false;
+          if (isQueuedItemEditing(editingQueued[threadId], next.id)) {
+            setQueueHold((current) => current[threadId] === MEMORY_BUSY ? { ...current, [threadId]: null } : current);
+            markReady(threadId, next.id);
+            return true;
+          }
+          void dispatchSubmission(threadId, next, waiterOwner);
+          return true;
+        });
+      } else {
+        const reason = t("chatView.retainedRequestError", { error: receipt.error });
+        setQueueHold((current) => ({ ...current, [threadId]: reason }));
+      }
     }
     return receipt;
-  }, [draftSession, setQueueHold, updateQueued]);
-
-  const markReady = useCallback((threadId: string, itemId: string) => {
-    draftSession.update((current) => {
-      const ready = current.ready[threadId] ?? [];
-      if (ready.includes(itemId)) return current;
-      return { ...current, ready: { ...current.ready, [threadId]: [...ready, itemId] } };
-    });
-  }, [draftSession]);
-  const dropReady = useCallback((threadId: string, itemId: string) => {
-    draftSession.update((current) => {
-      const ready = current.ready[threadId] ?? [];
-      if (!ready.includes(itemId)) return current;
-      return { ...current, ready: { ...current.ready, [threadId]: ready.filter((id) => id !== itemId) } };
-    });
-  }, [draftSession]);
+  }, [draftSession, markReady, setQueueHold, updateQueued]);
 
   const composerChoices = useCallback((): ResearchHandoffChoices => ({
     modelProfileId: requestProfile,
@@ -549,6 +863,122 @@ export function useChatSubmission({
       ? t("chatView.withChartRange", { text, ...selectedArtifact.selected_range })
       : text;
   };
+  const beginSteer = (threadId: string, text: string, queuedItemId?: string) => {
+    const runId = steerRunId;
+    const current = draftSession.getSnapshot();
+    const pending = current.pendingSteers[threadId] ?? [];
+    if (!runId || stopping || pending.some((item) => !item.receipt)) return null;
+    const retries = (current.steerRetries[threadId] ?? []).filter((item) => item.runId === runId);
+    const retry = retries.find((item) => item.text === text && item.queuedItemId === queuedItemId);
+    const item: PendingSteer = { runId, clientId: retry?.clientId ?? crypto.randomUUID(), text, createdAt: new Date().toISOString(), queuedItemId };
+    const unsent = (current.unsentSteers[threadId] ?? []).filter((entry) => entry.clientId !== item.clientId && (queuedItemId || !entry.restored));
+    draftSession.update((state) => ({
+      ...state,
+      pendingSteers: { ...state.pendingSteers, [threadId]: [...pending, item] },
+      unsentSteers: { ...state.unsentSteers, [threadId]: unsent },
+      steerRetries: { ...state.steerRetries, [threadId]: retries },
+      steerAnnouncements: { ...state.steerAnnouncements, [threadId]: "queued" },
+    }));
+    return item;
+  };
+
+  const settleSteer = useCallback((threadId: string, clientId: string, result: SteerSettlement) => {
+    draftSession.update((current) => {
+      const pending = current.pendingSteers[threadId] ?? [];
+      const retries = current.steerRetries[threadId] ?? [];
+      const unsent = current.unsentSteers[threadId] ?? [];
+      const previous = pending.find((entry) => entry.clientId === clientId);
+      const delivered = result.status === "delivered";
+      // An IPC receipt supplies a fallback bubble until the thread shows delivery itself.
+      const receipt = delivered ? result.receipt : undefined;
+      const observed = delivered && !receipt;
+      const item = previous ?? retries.find((entry) => entry.clientId === clientId);
+      if (!previous && !(observed && (item || unsent.some((entry) => entry.clientId === clientId)))) return current;
+      const next = delivered && item?.queuedItemId
+        ? replaceQueuedItems(current, threadId, (current.queued[threadId] ?? []).filter((entry) => entry.id !== item.queuedItemId || rustTrim(entry.text) !== item.text))
+        : current;
+      const remaining = pending.filter((entry) => entry.clientId !== clientId);
+      if (previous && receipt) remaining.push({ ...previous, receipt });
+      const retryable = retries.filter((entry) => entry.clientId !== clientId);
+      if (previous && result.status === "unconfirmed") retryable.push(previous);
+      const nextUnsent = delivered ? unsent.filter((entry) => entry.clientId !== clientId)
+        : result.recovery ? [...unsent, result.recovery] : unsent;
+      return {
+        ...next,
+        pendingSteers: { ...current.pendingSteers, [threadId]: remaining },
+        steerRetries: { ...current.steerRetries, [threadId]: retryable },
+        unsentSteers: { ...current.unsentSteers, [threadId]: nextUnsent },
+        steerAnnouncements: delivered && !previous?.receipt
+          ? { ...current.steerAnnouncements, [threadId]: "delivered" }
+          : current.steerAnnouncements,
+      };
+    });
+  }, [draftSession]);
+
+  const submitSteer = async (threadId: string, item: PendingSteer, recovery?: UnsentSteer) => {
+    let outcome: SteerSettlement;
+    try {
+      const receipt = await steer(item.text, item.clientId, item.runId);
+      outcome = receipt ? { status: "delivered", receipt } : { status: "unconfirmed", recovery };
+    } catch (cause) {
+      outcome = { status: commandErrorCode(cause) ? "rejected" : "unconfirmed", recovery };
+    }
+    if (outcome.status !== "delivered") {
+      // The raw Chat can receive an instruction before React's throttled snapshot.
+      const receipt = chat.messages.map((message) => deliveredReceipt(fromLoupistUIMessage(message), item.clientId)).find((receipt) => receipt !== undefined);
+      if (receipt) outcome = { status: "delivered", receipt };
+    }
+    settleSteer(threadId, item.clientId, outcome);
+    return outcome.status === "delivered";
+  };
+
+  useEffect(() => {
+    if (!threadId) return;
+    const clientIds = new Set([...(pendingSteers ?? []), ...(threadSteerRetries ?? []), ...(threadUnsent ?? [])].map((item) => item.clientId));
+    for (const clientId of clientIds) {
+      if (!messages.some((message) => deliveredReceipt(message, clientId))) continue;
+      const restored = threadUnsent?.find((item) => item.clientId === clientId)?.restored;
+      const current = visibleDraft.current;
+      // Retract the recovered draft only while it still contains the untouched restoration.
+      if (restored && restored.prompt === (current && onDraftChange ? current.prompt : promptRef.current)) {
+        setPrompt(restored.priorPrompt);
+        if (restored.addedChips.length) onChipsChange?.((current?.chips ?? []).filter((chip) => !restored.addedChips.includes(chip)));
+      }
+      settleSteer(threadId, clientId, { status: "delivered" });
+    }
+  }, [messages, onChipsChange, onDraftChange, pendingSteers, setPrompt, settleSteer, threadId, threadSteerRetries, threadUnsent]);
+
+  const finishRecovery = useCallback((threadId: string, item: UnsentSteer, restored?: UnsentSteer["restored"]) => {
+    draftSession.update((current) => ({
+      ...current,
+      unsentSteers: { ...current.unsentSteers, [threadId]: (current.unsentSteers[threadId] ?? []).flatMap((entry) =>
+        item.clientId !== entry.clientId ? [entry] : restored ? [{ ...entry, restored }] : []) },
+      steerAnnouncements: { ...current.steerAnnouncements, [threadId]: restored ? "restored" : current.steerAnnouncements[threadId] },
+    }));
+  }, [draftSession]);
+
+  const recoverSteer = useCallback((threadId: string, item: UnsentSteer) => {
+    // Delivery reconciliation may have removed this entry earlier in this commit.
+    if (!draftSession.getSnapshot().unsentSteers[threadId]?.some((entry) => entry.clientId === item.clientId && !entry.restored)) return;
+    const priorPrompt = draft && onDraftChange ? draft.prompt : promptRef.current;
+    const prompt = priorPrompt.trim() ? `${priorPrompt}\n\n${item.text}` : item.text;
+    const existingChips = draft?.chips ?? [];
+    const keys = new Set(existingChips.map((chip) => chip.key));
+    const addedChips = item.chips.filter((chip) => !keys.has(chip.key));
+    setPrompt(prompt);
+    if (addedChips.length) onChipsChange?.([...existingChips, ...addedChips]);
+    finishRecovery(threadId, item, { priorPrompt, prompt, addedChips });
+    requestAnimationFrame(() => {
+      if (mountedRef.current && shownRef.current === threadId) focusComposerAtEnd();
+    });
+  }, [draft, draftSession, finishRecovery, onChipsChange, onDraftChange, setPrompt]);
+
+  useEffect(() => {
+    if (threadId && unsentSteer && !unsentSteer.restored && !isEditingHere && !(draft && onDraftChange ? draft.prompt : prompt).trim()) {
+      recoverSteer(threadId, unsentSteer);
+    }
+  }, [draft, isEditingHere, onDraftChange, prompt, recoverSteer, threadId, unsentSteer]);
+
   const applyCleanup = (
     target: ChatDraft | undefined,
     submittedText: string,
@@ -599,11 +1029,151 @@ export function useChatSubmission({
 
   const sendRef = useRef<(submittedPrompt?: string, files?: FileUIPart[], options?: SendOptions) => Promise<boolean>>(async () => false);
 
+  const submitBotInbox = async (
+    text: string,
+    files: FileUIPart[],
+    options: {
+      clientUuid?: string;
+      draftText?: string;
+      preserveDraft?: boolean;
+      asOf?: string | null;
+      bare?: boolean;
+      deepResearch?: DeepResearchRequest;
+      resolveModel: boolean;
+      onSubmitted?: () => void;
+      onCancelled?: () => void;
+    },
+  ): Promise<boolean> => {
+    if (!botInbox || (!text && !files.length) || !workspaceAvailable || !selectedModelAvailable) return false;
+    const startedVisit = visitEpoch.current;
+    const capturedLoupistId = loupist.id;
+    const capturedThreadId = homeThreadId;
+    const clientUuid = options.clientUuid || crypto.randomUUID();
+    const originDraft = draft;
+    const bare = Boolean(options.bare);
+    const submittedDraftText = options.draftText ?? text;
+    const effectiveAsOf = bare
+      ? undefined
+      : options.asOf === undefined ? draft?.asOf : options.asOf ?? undefined;
+    const capturedFiles = files.map((file) => ({ ...file }));
+    const capturedPins = bare ? [] : chatPins(knowledgePins);
+    const capturedArtifact = bare
+      ? undefined
+      : selectedArtifact ? { artifact_id: selectedArtifact.artifact_id, revision: selectedArtifact.revision } : undefined;
+    const capturedPrivateChat = privateChat;
+    let resolvedProfile = requestProfile;
+    let resolvedLevel = requestLevel;
+    let resolvedOptions = { ...requestOptions };
+    let composerModel: ComposerModelForSend | undefined;
+    let attachments: ReturnType<typeof dataUrlPayload>[];
+    try {
+      attachments = capturedFiles.map(dataUrlPayload);
+    } catch (cause) {
+      if (mountedRef.current) setConfigurationReadError(errorMessage(cause, t("useLoupistChat.couldNotStartTheResponse")));
+      return false;
+    }
+    const visitInvalidated = () =>
+      !mountedRef.current
+      || visitEpoch.current !== startedVisit
+      || liveRef.current.loupistId !== capturedLoupistId;
+
+    if (options.resolveModel && onResolveModelSelection) {
+      try {
+        const selection = await onResolveModelSelection();
+        if (visitInvalidated()) {
+          options.onCancelled?.();
+          return false;
+        }
+        if (!selection.auto && !selection.model_profile_id) {
+          throw new Error(t("chatView.chooseAnAvailableModelInChatOrSettingsChat"));
+        }
+        resolvedProfile = selection.model_profile_id;
+        resolvedLevel = selection.thinking_level;
+        resolvedOptions = { ...selection.run_options };
+        composerModel = selection.composerModel;
+        if (mountedRef.current) setConfigurationReadError(null);
+      } catch (cause) {
+        if (visitInvalidated()) {
+          options.onCancelled?.();
+          return false;
+        }
+        if (mountedRef.current) {
+          setConfigurationReadError(errorMessage(cause, t("chatView.couldNotReadConfigurationBeforeSending")));
+        }
+        return false;
+      }
+    }
+    if (modelNotice && mountedRef.current) onAcknowledgeModelNotice?.(modelNotice.id);
+    if (onStoreComposerModel) {
+      const storedModel = await storeComposerModel(capturedThreadId, composerModel);
+      if (visitInvalidated()) {
+        options.onCancelled?.();
+        return false;
+      }
+      if (!storedModel) return false;
+    }
+    try {
+      options.onSubmitted?.();
+      await botInbox.submit(
+        {
+          loupist_id: capturedLoupistId,
+          client_uuid: clientUuid,
+          draft: {
+            prompt: text,
+            use_memory: !capturedPrivateChat,
+            update_memory: !capturedPrivateChat,
+            ...(effectiveAsOf ? { as_of: effectiveAsOf } : {}),
+            model_profile_id: resolvedProfile,
+            thinking_level: resolvedLevel,
+            run_options: resolvedOptions,
+            mentioned_connection_ids: extractMentionedConnectionIds(text),
+            attachments,
+            pins: capturedPins,
+            ...(capturedArtifact ? { selected_artifact: capturedArtifact } : {}),
+            ...(options.deepResearch ? { deepResearch: options.deepResearch } : {}),
+          },
+        },
+        capturedFiles,
+      );
+    } catch (cause) {
+      if (mountedRef.current && liveRef.current.loupistId === capturedLoupistId) {
+        setConfigurationReadError(errorMessage(cause, t("useLoupistChat.couldNotStartTheResponse")));
+      }
+      return false;
+    }
+    markActive(capturedLoupistId);
+    if (mountedRef.current) bumpLocalSendToken(capturedThreadId);
+    if (resolvedProfile) {
+      liveRef.current.onModelUsed({
+        model_profile_id: resolvedProfile,
+        thinking_level: resolvedLevel,
+        run_options: resolvedOptions,
+      });
+    }
+    if (mountedRef.current && liveRef.current.loupistId === capturedLoupistId) {
+      setConfigurationReadError(null);
+    }
+    if (!options.preserveDraft && !bare) {
+      applyCleanup(originDraft, submittedDraftText, capturedThreadId, false, []);
+    }
+    return true;
+  };
+  const submitBotInboxRef = useRef(submitBotInbox);
+  submitBotInboxRef.current = submitBotInbox;
+
   const enqueueFollowUp = async (submittedText = prompt, files: FileUIPart[] = [], draftText?: string, deepResearch?: DeepResearchRequest, submittedChips?: readonly ComposerChip[]): Promise<boolean> => {
     if (activeThread?.home && deepResearch && deepSkillEnabled) {
       return sendRef.current(submittedText, files, { draftText, submittedChips, deepResearch: { kind: "request", request: deepResearch } });
     }
     const text = withArtifactRange(submittedText);
+    if (durableBotInbox) {
+      if ((!text && !files.length) || !selectedModelAvailable || !workspaceAvailable) return false;
+      return submitBotInbox(text, files, {
+        draftText: draftText ?? submittedText,
+        deepResearch,
+        resolveModel: !isRunning,
+      });
+    }
     if (!isRunning || (!text && !files.length) || !activeThread?.id || !selectedModelAvailable || !workspaceAvailable) return false;
     const threadId = activeThread.id;
     const item = captureSubmission(text, files, draft?.asOf, deepResearch && { kind: "request", request: deepResearch });
@@ -615,6 +1185,7 @@ export function useChatSubmission({
       consumeThreads: { ...current.consumeThreads, [threadId]: true },
     }));
     applyCleanup(draft, draftText ?? submittedText, threadId, false, []);
+    if (mountedRef.current) bumpLocalSendToken(threadId);
     return true;
   };
 
@@ -713,6 +1284,7 @@ export function useChatSubmission({
       const receipt = await dispatchSubmission(activeEdit.threadId, item, capturedOwner);
       if (receipt?.accepted) {
         if (mountedRef.current) {
+          if (activeThread.home) bumpLocalSendToken(activeEdit.threadId);
           setEditing((current) => current?.editToken === startedEditToken ? null : current);
         }
         return true;
@@ -739,19 +1311,28 @@ export function useChatSubmission({
       emptyThread: !activeThread?.id || isEmptyChatThreadId(activeThread.id),
     });
     if (action === "noop") return false;
+    if (durableBotInbox && !retry && action !== "promote_bot_deep") {
+      return submitBotInbox(text, files, {
+        draftText: options?.draftText ?? submittedPrompt ?? prompt,
+        preserveDraft: options?.preserveDraft,
+        asOf: options?.asOf,
+        bare,
+        deepResearch: deep,
+        resolveModel: !isRunning,
+      });
+    }
     if (action === "enqueue") return enqueueFollowUp(text, files, options?.draftText, deep);
     if (action === "steer") {
       const threadId = activeThread?.id;
       if (!threadId) return false;
-      const originDraft = draft;
-      const submittedChips = options?.submittedChips ? [...options.submittedChips] : [];
-      const receipt = await steer(text);
-      if (receipt) {
-        commitSteers([receipt]);
-        setSteers((current) => ({ ...current, [threadId]: [...(current[threadId] ?? []), receipt] }));
-        if (!options?.preserveDraft) applyCleanup(originDraft, options?.draftText ?? submittedPrompt ?? prompt, threadId, false, submittedChips);
-      }
-      return Boolean(receipt);
+      const instruction = beginSteer(threadId, text);
+      if (!instruction) return false;
+      const draftText = options?.draftText ?? submittedPrompt ?? prompt;
+      const chips = options?.submittedChips ?? [];
+      if (!options?.preserveDraft) applyCleanup(draft, draftText, threadId, false, chips);
+      const delivered = await submitSteer(threadId, instruction, { clientId: instruction.clientId, text: draftText || text, chips });
+      if (delivered && mountedRef.current) bumpLocalSendToken(threadId);
+      return delivered;
     }
     const promoteBotDeep = action === "promote_bot_deep";
     const originDraft = draft;
@@ -848,8 +1429,37 @@ export function useChatSubmission({
       setQueueHold((current) => ({ ...current, [threadId]: OFFLINE_WAIT }));
       return true;
     }
-    if (shownRef.current !== targetThread.id) markReady(targetThread.id, item.id);
-    else void dispatchSubmission(targetThread.id, item);
+    // On Bot, queued turns already appear in timeline order; a fresh Send resumes from the FIFO head
+    // rather than jumping ahead of held follow-ups after Stop or failure.
+    const snapAfter = draftSession.getSnapshot();
+    const threadId = targetThread.id;
+    const dispatchTarget = targetThread.home
+      ? (snapAfter.queued[threadId]?.[0] ?? item)
+      : item;
+    const liveChatBusy = liveRef.current.chat.status === "submitted" || liveRef.current.chat.status === "streaming";
+    const threadBusy = Boolean(snapAfter.claiming[threadId])
+      || (mountedRef.current && shownRef.current === threadId && (liveRef.current.isRunning || liveChatBusy));
+    const targetEditing = isQueuedItemEditing(snapAfter.editingQueued[threadId], dispatchTarget.id);
+    if (threadBusy) {
+      // A run or admission started while this send awaited configuration/storage; leave the item queued
+      // and ensure settlement drains the queue in FIFO order once the active turn finishes.
+      draftSession.update((current) => (
+        current.consumeThreads[threadId]
+          ? current
+          : { ...current, consumeThreads: { ...current.consumeThreads, [threadId]: true } }
+      ));
+      if (mountedRef.current) bumpLocalSendToken(threadId);
+      return true;
+    }
+    if (!mountedRef.current || shownRef.current !== threadId || targetEditing) {
+      if (targetThread.home && holdNow) {
+        setQueueHold((current) => ({ ...current, [threadId]: null }));
+      }
+      markReady(threadId, dispatchTarget.id);
+    } else {
+      bumpLocalSendToken(threadId);
+      void dispatchSubmission(threadId, dispatchTarget);
+    }
     return true;
   };
   sendRef.current = send;
@@ -865,12 +1475,52 @@ export function useChatSubmission({
       holds: { ...current.holds, [threadId]: null },
       consumeThreads: { ...current.consumeThreads, [threadId]: true },
     }));
+    bumpLocalSendToken(threadId);
   };
 
   const sentRequest = useRef<number | null>(null);
+  const pendingSendVersion = useBotInboxPendingSendVersion(durableBotInbox ? botInbox : undefined);
   useEffect(() => {
     if (!pendingSend || sentRequest.current === pendingSend.id) return;
     if (activeThread?.id !== pendingSend.threadId) return;
+    if (durableBotInbox && botInbox) {
+      if (!selectedModelAvailable || !workspaceAvailable) return;
+      const capturedLoupistId = loupist.id;
+      const pendingId = pendingSend.id;
+      const claim = botInbox.claimPendingSend(capturedLoupistId, pendingId, pendingSend.clientUuid);
+      if (!claim.claimed) {
+        // Only mark permanently handled once settled; if another visit is still in
+        // preflight and later releases the claim, `pendingSendVersion` will wake this
+        // mounted visit so the handoff submits exactly once.
+        if (claim.state === "done") sentRequest.current = pendingId;
+        return;
+      }
+      sentRequest.current = pendingId;
+      let dispatchedToHost = false;
+      let cancelledByNavigation = false;
+      void submitBotInboxRef.current(pendingSend.text.trim(), [], {
+        clientUuid: claim.clientUuid,
+        bare: true,
+        resolveModel: !isRunning,
+        onSubmitted: () => { dispatchedToHost = true; },
+        onCancelled: () => { cancelledByNavigation = true; },
+      }).then((ok) => {
+        if (!ok && cancelledByNavigation && !dispatchedToHost) {
+          // Navigation/unmount cancelled preflight before any rejection or submit:
+          // clear the local ref (for same-Loupist Bot -> Research -> Bot switches where
+          // ChatView stays mounted) and release the store claim so the active visit
+          // submits once with the same stable UUID.
+          if (sentRequest.current === pendingId) sentRequest.current = null;
+          botInbox.releasePendingSend(capturedLoupistId, pendingId);
+        } else {
+          // Settled (succeeded, attempted on host, or failed in preflight on this visit):
+          // consume the shell request so a failed write never loops on the same visit.
+          botInbox.completePendingSend(capturedLoupistId, pendingId);
+          onPendingSendDone?.(pendingId);
+        }
+      });
+      return;
+    }
     if (isRunning) {
       sentRequest.current = pendingSend.id;
       // Keep the composer's unsent draft. The request waits in the queue until the reply and the model can take it.
@@ -881,7 +1531,7 @@ export function useChatSubmission({
     if (!selectedModelAvailable || !workspaceAvailable) return;
     sentRequest.current = pendingSend.id;
     void sendRef.current(pendingSend.text, [], { bare: true }).finally(() => onPendingSendDone?.(pendingSend.id));
-  }, [pendingSend, activeThread?.id, isRunning, selectedModelAvailable, workspaceAvailable, onPendingSendDone]);
+  }, [pendingSend, pendingSendVersion, activeThread?.id, botInbox, durableBotInbox, isRunning, loupist.id, selectedModelAvailable, workspaceAvailable, onPendingSendDone]);
 
   const continueDeepResearch = () => { void send(deepResearchContinueText(), [], { bare: true, deepResearch: { kind: "continue" } }); };
 
@@ -922,76 +1572,48 @@ export function useChatSubmission({
   };
 
   const sendQueuedNow = (id: string) => {
-    if (!activeThread?.id || isRunning || steeringQueuedRef.current === id) return;
-    const item = (draftSession.getSnapshot().queued[activeThread.id] ?? []).find((entry) => entry.id === id);
-    if (item) void dispatchSubmission(activeThread.id, item);
+    const threadId = activeThread?.id;
+    if (!threadId || isRunning || queuedSteering(threadId, id)) return;
+    if (durableBotInbox && threadId === homeThreadId && botInbox) {
+      const items = botInbox.get(loupist.id);
+      if (items.some((entry) => entry.state === "claiming" || entry.state === "admitted")) return;
+      const capturedLoupistId = loupist.id;
+      void botInbox.resume(capturedLoupistId).then((result) => {
+        if (!mountedRef.current || liveRef.current.loupistId !== capturedLoupistId) return;
+        if (!result.ok && result.reason === "error") {
+          setConfigurationReadError(errorMessage(result.error, t("botQueued.resumeFailed")));
+        } else if (result.ok) {
+          setConfigurationReadError(null);
+          bumpLocalSendToken(threadId);
+        }
+      });
+      return;
+    }
+    const snap = draftSession.getSnapshot();
+    if (snap.claiming[threadId] || isQueuedItemEditing(snap.editingQueued[threadId], id)) return;
+    const item = (snap.queued[threadId] ?? []).find((entry) => entry.id === id);
+    if (item) {
+      bumpLocalSendToken(threadId);
+      void dispatchSubmission(threadId, item);
+    }
   };
 
-  /** Promote a steerable queued message directly into steering the currently running response. */
-  const steerQueued = useCallback(async (id: string): Promise<boolean> => {
+  /** Promote a steerable follow-up; it remains queued until the host confirms delivery. */
+  const steerQueued = async (id: string): Promise<boolean> => {
     const threadId = activeThread?.id;
-    if (!threadId || !isRunning || memorySaving || !workspaceAvailable || !selectedModelAvailable) return false;
-    if (navigator.onLine === false) return false;
-    if (steeringQueuedRef.current !== null) return false;
+    if (!threadId || activeThread.home || !isRunning || memorySaving || stopping || !online || !workspaceAvailable || !selectedModelAvailable) return false;
     const item = (draftSession.getSnapshot().queued[threadId] ?? []).find((entry) => entry.id === id);
-    const activePrivateChat = activeThread && !isEmptyChatThreadId(activeThread.id)
-      ? !(activeThread.use_memory && activeThread.update_memory)
-      : privateChat;
+    const activePrivateChat = !(activeThread.use_memory && activeThread.update_memory);
     if (!item || !canSteerQueuedItem(item, activePrivateChat)) return false;
-
-    const startedLoupistId = liveRef.current.loupistId;
-    const startedThreadId = threadId;
-    const startedDraftSession = draftSession;
-    const startedVisit = visitEpoch.current;
-    const steeredText = item.text;
-    const trimmed = item.text.trim();
-    steeringQueuedRef.current = id;
-    if (mountedRef.current) setSteeringQueuedId(id);
-
-    let receipt: VisibleSteer | null = null;
-    try {
-      receipt = await steer(trimmed);
-    } catch {
-      receipt = null;
-    } finally {
-      if (steeringQueuedRef.current === id) steeringQueuedRef.current = null;
-      if (mountedRef.current) setSteeringQueuedId((current) => current === id ? null : current);
-    }
-    // Zero-loss rule: keep the queued item intact whenever steering fails or was not admitted.
-    if (!receipt) return false;
-    // Always reconcile the captured draftSession for the captured (loupistId, threadId) on accepted
-    // steer, even if the user switched Loupists/threads or unmounted while the call was in flight,
-    // so returning to this thread can never re-send the already-steered item.
-    // If the queued row was edited to newer text before resolution, keep the newer edited entry.
-    startedDraftSession.update((current) => {
-      const items = current.queued[startedThreadId] ?? [];
-      const nextItems = items.filter((entry) => !(entry.id === id && entry.text === steeredText));
-      const ready = current.ready[startedThreadId];
-      const kept = new Set(nextItems.map((entry) => entry.id));
-      const nextReady = ready?.filter((readyId) => kept.has(readyId));
-      const readyChanged = ready != null && nextReady != null && nextReady.length !== ready.length;
-      return {
-        ...current,
-        steers: { ...current.steers, [startedThreadId]: [...(current.steers[startedThreadId] ?? []), receipt] },
-        queued: { ...current.queued, [startedThreadId]: nextItems },
-        holds: !nextItems.length && current.holds[startedThreadId] === MEMORY_BUSY
-          ? { ...current.holds, [startedThreadId]: null }
-          : current.holds,
-        ...(readyChanged ? { ready: { ...current.ready, [startedThreadId]: nextReady } } : {}),
-      };
-    });
-    // Fence live UI timeline callbacks by mount, Loupist ownership, and visit epoch.
-    if (mountedRef.current && liveRef.current.loupistId === startedLoupistId && visitEpoch.current === startedVisit) {
-      commitSteers([receipt]);
-    }
-    return true;
-  }, [activeThread, commitSteers, draftSession, isRunning, memorySaving, privateChat, selectedModelAvailable, steer, workspaceAvailable]);
+    const instruction = beginSteer(threadId, rustTrim(item.text), id);
+    return instruction ? submitSteer(threadId, instruction) : false;
+  };
 
   const assistant = assistantSettlement(messages);
   const assistantKey = assistant.key;
   const assistantStreaming = assistant.status === "streaming";
   useEffect(() => {
-    if (!isRunning || !activeThread?.id) return;
+    if (durableBotInbox || !isRunning || !activeThread?.id) return;
     const threadId = activeThread.id;
     draftSession.update((current) => {
       const fresh = assistantKey !== (current.settledAssistant[threadId] ?? "");
@@ -1008,29 +1630,31 @@ export function useChatSubmission({
         explicitStop: explicit && !current.explicitStop[threadId] ? { ...current.explicitStop, [threadId]: true } : current.explicitStop,
       };
     });
-  }, [activeThread?.id, assistantKey, assistantStreaming, draftSession, isRunning, stopping]);
+  }, [activeThread?.id, assistantKey, assistantStreaming, draftSession, durableBotInbox, isRunning, stopping]);
 
   useEffect(() => {
-    if (isRunning || !activeThread?.id) return;
+    if (durableBotInbox || isRunning || !activeThread?.id) return;
     const threadId = activeThread.id;
     draftSession.update((current) => {
       if (current.consumeThreads[threadId] && current.terminalRun[threadId] === "open") return current;
       if ((current.settledAssistant[threadId] ?? "") === assistantKey) return current;
       return { ...current, settledAssistant: { ...current.settledAssistant, [threadId]: assistantKey } };
     });
-  }, [activeThread?.id, assistantKey, draftSession, isRunning]);
+  }, [activeThread?.id, assistantKey, draftSession, durableBotInbox, isRunning]);
 
   const lastStatus = messages.at(-1)?.status;
   const consumeActive = Boolean(activeThread?.id && consumeThreads[activeThread.id]);
   const activeQueueKey = activeThread?.id ? (queuedByThread[activeThread.id] ?? []).map((item) => item.id).join("\0") : "";
   const activeReadyKey = activeThread?.id ? (readyByThread[activeThread.id] ?? []).join("\0") : "";
   const activeHold = activeThread?.id ? queueHoldByThread[activeThread.id] ?? null : null;
+  const activeClaiming = activeThread?.id ? claimingByThread[activeThread.id] ?? null : null;
+  const activeEditingQueuedKey = activeThread?.id ? Object.keys(editingQueuedByThread[activeThread.id] ?? {}).sort().join("\0") : "";
   // Settlement and parked readiness share one decision. Stop, failure, and an
   // existing hold are applied before any automatic submit, so effect order cannot
   // send a parked message on the aborted transition.
   useEffect(() => {
     const threadId = activeThread?.id;
-    if (!threadId || isRunning || steeringQueuedRef.current !== null || steeringQueuedId !== null) return;
+    if (durableBotInbox || !threadId || isRunning || Boolean(steeringQueuedId)) return;
     const snapshot = () => draftSession.getSnapshot();
     const terminal = lastStatus === "complete" || lastStatus === "aborted" || lastStatus === "error";
     if (snapshot().consumeThreads[threadId] && terminal) {
@@ -1065,7 +1689,6 @@ export function useChatSubmission({
       // A new stop or failure replaces an offline or Memory hold. Re-seeing an old Stop does not.
       const failureBeatsAutomatic = counted && (hold === OFFLINE_WAIT || hold === MEMORY_BUSY);
       if (hold && !failureBeatsAutomatic) return;
-      commitSteers(snapshot().steers[threadId] ?? []);
       const queued = snapshot().queued[threadId] ?? [];
       const decision = resolveQueueHoldOnSettle({ lastStatus, online, hasExistingHold: false, queuedCount: queued.length });
       if (decision.action === "hold") {
@@ -1075,17 +1698,26 @@ export function useChatSubmission({
       if (decision.action === "dispatch_next") {
         const next = queued[0];
         if (next) {
+          if (snapshot().claiming[threadId] || isQueuedItemEditing(snapshot().editingQueued[threadId], next.id)) {
+            markReady(threadId, next.id);
+            return;
+          }
           dropReady(threadId, next.id);
           void dispatchSubmission(threadId, next);
         }
       }
       return;
     }
+    if (snapshot().claiming[threadId]) return;
     if (snapshot().holds[threadId] === OFFLINE_WAIT) {
       if (!online) return;
       setQueueHold((current) => current[threadId] === OFFLINE_WAIT ? { ...current, [threadId]: null } : current);
       const next = snapshot().queued[threadId]?.[0];
       if (next) {
+        if (isQueuedItemEditing(snapshot().editingQueued[threadId], next.id)) {
+          markReady(threadId, next.id);
+          return;
+        }
         dropReady(threadId, next.id);
         void dispatchSubmission(threadId, next);
       }
@@ -1096,20 +1728,10 @@ export function useChatSubmission({
     const ready = snapshot().ready[threadId] ?? [];
     const head = queued[0];
     if (!head || !ready.includes(head.id)) return;
+    if (isQueuedItemEditing(snapshot().editingQueued[threadId], head.id)) return;
     dropReady(threadId, head.id);
     void dispatchSubmission(threadId, head);
-  }, [activeHold, activeQueueKey, activeReadyKey, activeThread?.id, assistantKey, commitSteers, consumeActive, dispatchSubmission, draftSession, dropReady, isRunning, lastStatus, online, setQueueHold, steeringQueuedId]);
-
-  useEffect(() => {
-    if (isRunning || !activeThread?.id) return;
-    const threadId = activeThread.id;
-    const delivered = steersByThread[threadId] ?? [];
-    if (delivered.length === 0) return;
-    const present = new Set(messages.map((message) => message.id));
-    const remaining = delivered.filter((item) => !present.has(item.id));
-    if (remaining.length === delivered.length) return;
-    setSteers((current) => ({ ...current, [threadId]: remaining }));
-  }, [activeThread?.id, isRunning, messages, steersByThread, setSteers]);
+  }, [activeClaiming, activeEditingQueuedKey, activeHold, activeQueueKey, activeReadyKey, activeThread?.id, assistantKey, consumeActive, dispatchSubmission, draftSession, dropReady, durableBotInbox, isRunning, lastStatus, markReady, online, setQueueHold, steeringQueuedId]);
 
   const loadEditAttachments = useCallback((edit: EditBuffer) => {
     const attachments = edit.sourceMessage.attachments ?? [];
@@ -1240,7 +1862,6 @@ export function useChatSubmission({
     requestAnimationFrame(() => focusComposerAtEnd());
   }, [activeThread?.id, chat, loadEditAttachments, messages, setEditing]);
 
-  const isEditingHere = Boolean(editing && editing.threadId === activeThread?.id);
   const cancelEditing = useCallback(() => {
     editHydrationRef.current += 1;
     editTokenRef.current += 1;
@@ -1304,9 +1925,25 @@ export function useChatSubmission({
     setConfigurationReadError,
     viewKey,
     queuedByThread,
-    steersByThread,
+    pendingSteers,
+    pendingSteering,
+    waitingForSteerRun: !steerRunId,
+    unsentSteer: isEditingHere ? undefined : unsentSteer,
+    steerAnnouncement,
+    restoreSteer: threadId && unsentSteer ? () => recoverSteer(threadId, unsentSteer) : undefined,
+    dismissSteer: threadId && unsentSteer ? () => {
+      finishRecovery(threadId, unsentSteer);
+      focusComposerOnceGone();
+    } : undefined,
     queueHoldByThread,
+    claimingByThread,
+    editingQueuedByThread,
     updateQueued,
+    beginEditQueued,
+    setEditQueuedDraft,
+    endEditQueued,
+    editQueuedItem,
+    removeQueuedItem,
     send,
     enqueueFollowUp,
     sendQueuedNow,
@@ -1317,6 +1954,7 @@ export function useChatSubmission({
     editUser,
     switchVersion,
     composerChoices,
+    localSendToken: activeThread?.id ? (localSendTokenByThread[activeThread.id] ?? 0) : 0,
   };
 }
 

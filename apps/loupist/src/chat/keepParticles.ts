@@ -5,6 +5,21 @@ import type { Element, ElementContent, Root, Text } from "hast";
  * closing punctuation ("[price quote](#evidence-…).", "…)", "。"), in any order.
  */
 const TRAILING = /^(?:\p{Script=Hangul}|\p{Pe}|\p{Pf}|[.,;:!?…、。，．：；！？])+/u;
+/** A closing bracket or quote can attach even when it directly leads into a Korean particle. */
+const SPACE_BEFORE_CLOSING_BRACKET = /^[ \t]+(?=[\p{Pe}\p{Pf}])/u;
+/**
+ * Closing punctuation inadvertently separated from a citation by horizontal spaces (e.g. "[SEC] ,").
+ * Requires a trailing boundary (end-of-string, whitespace, or closing bracket/quote) so dot-prefixed
+ * Latin/numeric tokens like ".NET", ".env", or ".5" never lose their preceding space.
+ */
+const SPACED_CLOSING_PUNCT = /^[ \t]+((?:\p{Pe}|\p{Pf}|[.,;:!?…、。，．：；！？])+)(?=$|\s|\p{Pe}|\p{Pf})/u;
+/**
+ * Unambiguous Korean particles and copulas inadvertently separated from a citation or
+ * number chip by horizontal spaces (e.g. "[미 SEC 투자설명서] 에서" or "[1] 에서" -> "...에서").
+ * Intentionally excludes standalone nouns/conjunctions/determiners like "이" and "및", and
+ * never collapses spaces before Latin text.
+ */
+const SPACED_KOREAN_PARTICLE = /^[ \t]+((?:에서(?:는|도|의|만|부터|까지)?|에는|에도|에의|에만|으로(?:는|도|서|서의|써|부터|의|만)?|로서(?:의)?|로써|로부터|로의|로는|로도|로만|에게(?:는|도|서)?|께서(?:는)?|부터(?:는|도|의)?|까지(?:는|도|의|만)?|보다(?:는|도)?|처럼|만큼|마저|조차|밖에|과는|과도|과의|와는|와도|와의|이나(?:마)?|이라도|이며|이고|이든(?:지)?|이랑|이라는|이라고|이라면|이라며|이라서|이라든(?:가|지)|라는|라고|라면|라며|라도|라서|라든(?:가|지)|입니다|입니까|이다|이었다(?:고)?|이었으며|이었고|였다(?:고)?|였으며|였고|인지|인가|은|는|가|을|를|의|에|와|과|로|도|만|께)(?:(?:\p{Pe}|\p{Pf}|[.,;:!?…、。，．：；！？])+(?=$|\s|\p{Pe}|\p{Pf}))?)(?=$|[\s\p{P}])/u;
 /** An opening bracket or quote right before a link: it never ends a line apart from it. */
 const LEADING = /(?:\p{Ps}|\p{Pi})+$/u;
 
@@ -118,7 +133,23 @@ function wrapOneEvidenceLink(children: ElementContent[], index: number): { group
   const previous = children[index - 1];
   const next = children[index + 1];
   const opening = previous?.type === "text" ? previous.value.match(LEADING)?.[0] : undefined;
-  const closing = next?.type === "text" ? next.value.match(TRAILING)?.[0] : undefined;
+  let closing: string | undefined;
+  let consumedNext = 0;
+  if (next?.type === "text") {
+    const bracketGap = next.value.match(SPACE_BEFORE_CLOSING_BRACKET)?.[0].length ?? 0;
+    const direct = next.value.slice(bracketGap).match(TRAILING)?.[0];
+    if (direct) {
+      closing = direct;
+      consumedNext = bracketGap + direct.length;
+    } else {
+      const spaced = next.value.match(SPACED_KOREAN_PARTICLE)
+        ?? next.value.match(SPACED_CLOSING_PUNCT);
+      if (spaced?.[1]) {
+        closing = spaced[1];
+        consumedNext = spaced[0].length;
+      }
+    }
+  }
   // Every evidence link has its group, so the period that streams in after it joins the group
   // and the chip keeps its place in the tree: it is never mounted again, open card and all.
   const group: Element = {
@@ -130,9 +161,9 @@ function wrapOneEvidenceLink(children: ElementContent[], index: number): { group
   let start = index;
   let count = 1;
   const after: Text[] = [];
-  if (closing && next?.type === "text") {
+  if (closing && consumedNext > 0 && next?.type === "text") {
     count += 1;
-    const rest = next.value.slice(closing.length);
+    const rest = next.value.slice(consumedNext);
     if (rest) after.push(text(rest));
   }
   if (opening && previous?.type === "text") {

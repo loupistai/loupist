@@ -325,14 +325,6 @@
 }
 
 .workspace-tab-fixed + .workspace-tab:not(.workspace-tab-fixed) { margin-left: var(--gg-space-3); }
-.workspace-tab-fixed + .workspace-tab:not(.workspace-tab-fixed)::before {
-  content: "";
-  position: absolute;
-  inset-block: calc(var(--gg-space-3) + 1px);
-  left: calc(var(--gg-space-2) * -1);
-  width: 1px;
-  background: var(--gg-color-border-default);
-}
 
 .workspace-tab > [role="tab"] {
   min-width: 0;
@@ -576,7 +568,7 @@
   text-align: left;
 }
 button.work-row { cursor: pointer; }
-button.work-row:hover:not(:disabled) { background: var(--gg-color-bg-hover); }
+button.work-row:hover:not(:disabled, [aria-current="true"]) { background: var(--gg-color-bg-hover); }
 .work-row > svg {
   flex: none;
   width: 16px;
@@ -1137,7 +1129,8 @@ button.work-row:hover:not(:disabled) { background: var(--gg-color-bg-hover); }
 .source-index-number { flex: none; min-width: 20px; padding-top: 1px; color: var(--gg-color-text-tertiary); font-size: var(--gg-text-meta); font-variant-numeric: tabular-nums; text-align: end; }
 /* A long title wraps to two lines here; the meta line keeps the ellipsis. */
 .source-index-row .work-row-text strong { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; white-space: normal; overflow-wrap: anywhere; }
-.work-row[aria-current="true"] { background: var(--gg-color-bg-selected); box-shadow: inset 2px 0 0 var(--gg-color-accent); }
+.work-row[aria-current="true"] { background: var(--gg-color-bg-selected); }
+.work-row[aria-current="true"] .work-row-text strong { font-weight: var(--gg-weight-semibold); }
 
 /* The reader's two trailing actions share the end of the status row. */
 .workspace-status-action ~ .workspace-status-action { margin-left: 0; }

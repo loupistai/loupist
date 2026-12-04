@@ -1,11 +1,17 @@
 use std::cell::OnceCell;
 
 use objc2::{
-    class, define_class, msg_send, rc::Retained, runtime::AnyObject, sel, DefinedClass,
-    MainThreadMarker, MainThreadOnly,
+    define_class, msg_send, rc::Retained, runtime::AnyObject, sel, DefinedClass, MainThreadMarker,
+    MainThreadOnly,
 };
+use objc2_app_kit::{NSApplication, NSMenu};
 use objc2_foundation::{NSNotification, NSNotificationCenter, NSObject, NSString, NSUserDefaults};
 use tauri::{AppHandle, WebviewWindow};
+
+#[cfg(debug_assertions)]
+mod contract;
+#[cfg(debug_assertions)]
+pub use contract::assert_edit_menu_contract;
 
 /// AppKit adds items of its own to an app's menus: Enter Full Screen to the
 /// View menu, and Start Dictation… and Emoji & Symbols to the Edit menu.
@@ -23,47 +29,39 @@ pub(crate) fn disable_automatic_menu_items() {
     }
 }
 
-/// AppKit appends AutoFill (Contact…, Passwords…) to the Edit menu each time
-/// a main menu is set, with no setting to turn it off and in English under a
-/// Korean interface. It comes after the items Loupist put there, so the Edit
-/// submenu at `position` keeps its first `own` items. Runs on the main thread
-/// after the menu is set; a submenu not titled `title` is left alone.
-pub(super) fn keep_own_edit_items(position: usize, title: &str, own: usize) {
-    let (Ok(position), Ok(own)) = (isize::try_from(position), isize::try_from(own)) else {
+/// AppKit can insert AutoFill and other system items when the main menu is
+/// installed. Preserve the native editing actions regardless of insertion order.
+pub(super) fn keep_own_edit_items(title: &str) {
+    let Some(submenu) = installed_edit_menu(title) else {
         return;
     };
-    // The app menu is AppKit's, read and changed on the main thread.
-    unsafe {
-        let main: Option<Retained<AnyObject>> = msg_send![&*application(), mainMenu];
-        let Some(main) = main else {
-            return;
-        };
-        let top: isize = msg_send![&*main, numberOfItems];
-        if position >= top {
-            return;
-        }
-        let item: Option<Retained<AnyObject>> = msg_send![&*main, itemAtIndex: position];
-        let submenu: Option<Retained<AnyObject>> = item.and_then(|item| msg_send![&*item, submenu]);
-        let Some(submenu) = submenu else {
-            return;
-        };
-        let shown: Retained<NSString> = msg_send![&*submenu, title];
-        if shown.to_string() != title {
-            return;
-        }
-        loop {
-            let count: isize = msg_send![&*submenu, numberOfItems];
-            if count <= own {
-                break;
+    trim_edit_menu(&submenu);
+}
+
+fn installed_edit_menu(title: &str) -> Option<Retained<NSMenu>> {
+    application()
+        .mainMenu()?
+        .itemWithTitle(&NSString::from_str(title))?
+        .submenu()
+}
+
+fn trim_edit_menu(menu: &NSMenu) {
+    // Keep the separator immediately following Redo along with the native selectors.
+    let mut after_redo = false;
+    for item in menu.itemArray().to_vec() {
+        match item.action().map(|selector| selector.name().to_bytes()) {
+            Some(b"redo:") => after_redo = true,
+            Some(b"undo:" | b"cut:" | b"copy:" | b"paste:" | b"selectAll:") => {
+                after_redo = false;
             }
-            let _: () = msg_send![&*submenu, removeItemAtIndex: count - 1];
+            _ if after_redo && item.isSeparatorItem() => after_redo = false,
+            _ => menu.removeItem(&item),
         }
     }
 }
 
-fn application() -> Retained<AnyObject> {
-    // AppKit is initialized and this is called only on the event loop's main thread.
-    unsafe { msg_send![class!(NSApplication), sharedApplication] }
+fn application() -> Retained<NSApplication> {
+    NSApplication::sharedApplication(MainThreadMarker::new().expect("AppKit menu on main thread"))
 }
 
 pub(super) fn native_modal(window: &WebviewWindow) -> bool {
@@ -167,36 +165,26 @@ pub(crate) async fn e2e_native_menu_snapshot(
 
 #[cfg(feature = "e2e")]
 fn menu_snapshot() -> serde_json::Value {
-    use objc2::runtime::{Bool, Sel};
-    use objc2_foundation::NSArray;
-
     // The actual AppKit tree also includes any items AppKit inserted itself.
-    fn items(menu: &AnyObject) -> Vec<serde_json::Value> {
-        unsafe {
-            let entries: Retained<NSArray<AnyObject>> = msg_send![menu, itemArray];
-            entries
-                .to_vec()
-                .into_iter()
-                .filter_map(|item| {
-                    let separator: Bool = msg_send![&*item, isSeparatorItem];
-                    if separator.as_bool() {
-                        return None;
-                    }
-                    let title: Retained<NSString> = msg_send![&*item, title];
-                    let enabled: Bool = msg_send![&*item, isEnabled];
-                    let action: Option<Sel> = msg_send![&*item, action];
-                    let submenu: Option<Retained<AnyObject>> = msg_send![&*item, submenu];
-                    Some(serde_json::json!({
-                        "title": title.to_string(),
-                        "enabled": enabled.as_bool(),
-                        "action": action.map(|selector| selector.name().to_string_lossy()),
-                        "items": submenu.as_deref().map(items),
-                    }))
+    fn items(menu: &NSMenu) -> Vec<serde_json::Value> {
+        menu.itemArray()
+            .to_vec()
+            .into_iter()
+            .filter(|item| !item.isSeparatorItem())
+            .map(|item| {
+                serde_json::json!({
+                    "title": item.title().to_string(),
+                    "enabled": item.isEnabled(),
+                    "action": item.action().map(|selector| selector.name().to_string_lossy()),
+                    "items": item.submenu().as_deref().map(items),
                 })
-                .collect()
-        }
+            })
+            .collect()
     }
 
-    let menu: Option<Retained<AnyObject>> = unsafe { msg_send![&*application(), mainMenu] };
-    serde_json::json!(menu.as_deref().map(items).unwrap_or_default())
+    serde_json::json!(application()
+        .mainMenu()
+        .as_deref()
+        .map(items)
+        .unwrap_or_default())
 }

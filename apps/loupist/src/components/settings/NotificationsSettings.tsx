@@ -14,7 +14,7 @@ const defaultHours = { start: "22:00", end: "07:00" };
 const defaults: NotificationSettings = { quietHours: defaultHours, dailyCap: 6, showDetails: true,
   defaults: { crossedLine: "now", filings: "now", briefing: "now", other: "digest", failures: "digest" },
 };
-const kinds = ["crossedLine", "filings", "briefing", "other", "failures"] as const;
+const kinds = ["crossedLine", "filings", "other", "failures"] as const;
 
 function QuietHoursTime({ label, value, disabled, onChange }: {
   label: string;

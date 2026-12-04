@@ -58,28 +58,6 @@ fn same_thesis_target(a: &StagedThesis, b: &StagedThesis) -> bool {
     a.0.asset_id == b.0.asset_id
 }
 
-pub(in crate::commands) fn finish_setup_theses(
-    store: &crate::store::SqliteStore,
-    loupist_id: &str,
-    research: &mut StagedResearch,
-) -> crate::store::StoreResult<bool> {
-    let mut skipped = false;
-    for entry in [&mut research.journal, &mut research.thesis_pair] {
-        let Some((thesis, Some(_))) = entry.as_ref().and_then(|journal| journal.thesis.as_ref())
-        else {
-            continue;
-        };
-        if store.asset_by_id(loupist_id, &thesis.asset_id)?.is_none() {
-            *entry = None;
-            skipped = true;
-        }
-    }
-    if research.journal.is_none() {
-        research.journal = research.thesis_pair.take();
-    }
-    Ok(skipped)
-}
-
 impl AppToolExecutor {
     async fn validate_note_references(
         &self,
@@ -413,7 +391,7 @@ impl AppToolExecutor {
                 crate::knowledge::SourceClass::ToolResult
             },
             title,
-            bytes,
+            bytes: bytes.into(),
             media_type: if workspace_file || provided.is_some() {
                 result
                     .payload
@@ -625,6 +603,9 @@ impl AppToolExecutor {
             outcome.reviewed_as_of = cutoff.map(|cutoff| cutoff.to_string());
             (
                 StagedResearchJournal {
+                    ack_ref: None,
+                    expected_follow: None,
+                    needs_follow: false,
                     thesis: None,
                     at_ms: now_ms(),
                     judgment: record.judgment,
@@ -687,11 +668,29 @@ impl AppToolExecutor {
                 &follows,
                 &query,
             )?;
+            {
+                let mut db = self.state.store.lock().map_err(store_error)?;
+                let tx = db.transaction().map_err(|e| store_error(e.into()))?;
+                let current = crate::store::user_context::by_id(&tx, &self.loupist_id, &asset_id)
+                    .map_err(store_error)?;
+                journal.needs_follow = current.is_none_or(|a| a.followed_at_ms.is_none())
+                    && follows.iter().any(|a| a.asset_id == asset_id);
+                journal.expected_follow = Some(
+                    crate::store::user_context::follow_basis(
+                        &tx,
+                        "main",
+                        &self.loupist_id,
+                        &asset_id,
+                    )
+                    .map_err(store_error)?,
+                );
+            }
             journal.thesis = Some((
                 crate::knowledge::assets::JournalThesis { asset_id, role },
                 page,
             ));
         }
+        journal.ack_ref = Some(delivery_id.to_owned());
         if !review {
             crate::knowledge::journal::validate_draft_fields(
                 &journal.judgment,

@@ -8,6 +8,7 @@ import { LoupistTracking } from "./LoupistTracking";
 import { LoupistLearningSettings } from "./LoupistLearningSettings";
 import { AgentSettings } from "../settings/AgentSettings";
 import { SkillsSettings } from "../settings/SkillsSettings";
+import { WorldStorageCard } from "../settings/WorldStorageCard";
 import { WorldProcessingSettings } from "../knowledge/WorldProcessingSettings";
 import { MemoryResetDialog } from "../memory/MemoryResetDialog";
 import { StandingSheet } from "../chat/StandingSheet";
@@ -122,17 +123,20 @@ export function LoupistSettings({
   const [busyCapabilityId, setBusyCapabilityId] = useState<string | null>(null);
   const [deleteOpen, setDeleteOpen] = useState(false);
   const [resetOpen, setResetOpen] = useState(false);
+  const [memoryResetKey, setMemoryResetKey] = useState(0);
   const [standingOpen, setStandingOpen] = useState(false);
   const { userSkills } = useExtensionAvailability();
   const [managingSkills, setManageSkills] = useState(false);
   const manageSkills = userSkills && managingSkills;
   const [worldOpen, setWorldOpen] = useState(initialSection === "world");
+  const [learningOpen, setLearningOpen] = useState(false);
   const selectedAgentId = selectedAgent?.id ?? null;
   const selectedAgentIdRef = useRef(selectedAgentId);
   const titleRef = useRef<HTMLHeadingElement>(null);
   const bodyRef = useRef<HTMLDivElement>(null);
   const openSection = (section: string) => {
     if (section === "world") setWorldOpen(true);
+    if (section === "learning") setLearningOpen(true);
     const target = bodyRef.current?.querySelector<HTMLElement>(`[data-loupist-section="${section}"]`);
     // A section inside a disclosure (connections) opens the disclosure that holds it.
     const details = target instanceof HTMLDetailsElement ? target : target?.closest("details");
@@ -394,13 +398,14 @@ export function LoupistSettings({
               <Disclosure title={i18n.t("settings:loupistSettings.chatPreferences")} defaultOpen={initialSection === "chat"} data-loupist-section="chat">
                 <AgentSettings onConnectAccount={onConnectAccount} onChatDefaultSaved={onChatDefaultSaved} bridge={bridge} loupists={[selectedAgent]} catalog={catalog} scope={{ kind: "project", loupistId: selectedAgent.id }} />
               </Disclosure>
-              <Disclosure title={i18n.t("knowledge:memoryPage.about.learning")} data-loupist-section="learning">
+              <Disclosure title={i18n.t("knowledge:memoryPage.about.learning")} open={learningOpen} onOpenChange={setLearningOpen} data-loupist-section="learning">
                 <LoupistLearningSettings key={selectedAgent.id} bridge={bridge} loupistId={selectedAgent.id} onChanged={onChanged} />
                 <div className="flex flex-wrap items-center gap-2">
                   <Button type="button" variant="outline" size="sm" data-loupist-standing onClick={() => setStandingOpen(true)}>
                     {i18n.t("chat:standing.label")}
                   </Button>
                 </div>
+                {learningOpen ? <WorldStorageCard key={memoryResetKey} bridge={bridge} loupistId={selectedAgent.id} onChanged={onChanged} /> : null}
                 <details className="knowledge-advanced" data-memory-maintenance>
                   <summary>{i18n.t("settings:loupistSettings.learningMaintenance")}</summary>
                   <div className="memory-maintenance-body">
@@ -411,7 +416,11 @@ export function LoupistSettings({
                   </div>
                 </details>
                 <StandingSheet open={standingOpen} loupistId={selectedAgent.id} bridge={bridge} onClose={() => setStandingOpen(false)} />
-                <MemoryResetDialog bridge={bridge} loupistId={selectedAgent.id} name={selectedAgent.name} open={resetOpen} onOpenChange={setResetOpen} onChanged={onChanged} />
+                <MemoryResetDialog bridge={bridge} loupistId={selectedAgent.id} name={selectedAgent.name} open={resetOpen} onOpenChange={setResetOpen} onChanged={() => {
+                  if (selectedAgentIdRef.current !== selectedAgent.id) return;
+                  setMemoryResetKey(key => key + 1);
+                  onChanged();
+                }} />
               </Disclosure>
             </> : null}
             {!available ? <LoupistAvailabilityBoundary availability={selectedAgent.availability} busy={mutationBusy} error={mutationError} onReconnect={onReconnect} onRemove={() => setDeleteOpen(true)} className="agent-workspace-recovery" compact /> : null}

@@ -6,6 +6,8 @@ import type {
   GrowthEventsPage,
   BindingRole,
   ClaimStatus,
+  ClaimCorrectRequest,
+  EntityCorrectRequest,
   JournalRecord,
   JournalSourceRead,
   GraphClaim,
@@ -27,14 +29,24 @@ import type {
   ResearchRecord,
   RetainedSource,
   SourceDetail,
+  SourcesRetried,
   TimePoint,
   WorldGraphQuery,
   WorldGraphView,
+  WorldEvidence,
+  WorldStorageHealth,
+  WorldStorageHealthRequest,
+  WorldCheckpoint,
+  WorldCheckpoints,
+  WorldRereadSourcesRequest,
+  WorldRestorePreview,
+  WorldRestoreRequest,
 } from "../../contracts/knowledge";
 import type { ModelCatalog } from "../../contracts/model";
 import type { LearnedDigest, LensKind, LensLogEntryView, LensSearchHit, PageSummary, PageView, SectionView } from "../../contracts/lens";
 import { clone, makeId, shortPause, type MockBridgeState } from "./state";
-import { commandError } from "./commandError";
+import { commandError, worldRestoreBusy, worldRestoreUnavailable } from "./commandError";
+import { correctClaim, correctEntity } from "./worldCorrections";
 
 const WORLD_GRAPH_BYTE_LIMIT = 262_144;
 const WORLD_GRAPH_SERVER_CAP = 100;
@@ -50,6 +62,7 @@ const worldQueryKey = (request: WorldGraphQuery) =>
       loupistId: request.loupistId,
       recordId: request.recordId,
       revisionId: request.revisionId,
+      asOf: request.asOf,
       search: request.search.trim(),
       centerNodeId: request.centerNodeId ?? null,
       centerClaimId: request.centerClaimId ?? null,
@@ -93,6 +106,14 @@ type GraphBody = {
 type LogRow = { recordId: string; entry: LensLogEntryView; before?: SectionView; after?: SectionView };
 
 type Store = {
+  beforeCorrection?: Map<string, GraphBody>;
+  worldStorage?: WorldEvidence;
+  worldRestore?: {
+    seq: number;
+    revisionId: string;
+    checkpoints: Array<{ metadata: WorldCheckpoint; body: GraphBody }>;
+    rereadSources?: Set<string>;
+  };
   memoryControls?: import("../../contracts/knowledge").MemoryControls;
   learnMethods?: boolean;
   seeded: boolean;
@@ -471,7 +492,7 @@ const filterGraph = (graph: GraphBody, request: WorldGraphQuery) => {
   const publicationTimes = request.publicationTimes ?? [];
   const eligibleNodes = graph.nodes.filter((node) => !kinds.length || kinds.includes(node.kind));
   const nodesById = new Map(eligibleNodes.map((node) => [node.id, node]));
-  const searchNodes = new Set(eligibleNodes.filter((node) => !search || [node.name, node.kind, node.description, ...node.aliases]
+  const searchNodes = new Set(eligibleNodes.filter((node) => !search || [node.name, node.kind, node.description, ...node.aliases, ...node.userAliases ?? []]
     .some((value) => value.toLowerCase().includes(search))).map((node) => node.id));
   const edges = graph.edges.filter((edge) => (!relations.length || relations.includes(edge.relation))
     && (!roles.length || edge.claim.evidence.some((binding) => roles.includes(binding.role)))
@@ -540,7 +561,7 @@ export const knowledgeCatalog = async (
   const store = ensure(state, request.loupistId);
   return {
     loupistId: request.loupistId,
-    worlds: [{ recordId: WORLD, kind: "world", title: "World", revisionId: OWNED, revisionDigest: store.owned.revisionDigest,
+    worlds: [{ recordId: WORLD, kind: "world", title: "World", revisionId: store.worldRestore?.revisionId ?? OWNED, revisionDigest: store.owned.revisionDigest,
       readOnly: false, indexingState: store.owned.indexingState, objects: [] }],
     lenses: store.lenses.map((lens) => ({ recordId: lens.recordId, kind: "lens" as const, title: lens.title, lensKind: lens.kind, archived: lens.archived,
       updatedAtMs: lens.updatedAtMs, summary: pageSummary(lens), learned: lens.learned || store.log.some((row) => row.recordId === lens.recordId),
@@ -632,10 +653,11 @@ export const knowledgeWorldQuery = async (
   await shortPause(state);
   const store = ensure(state, request.loupistId);
   if (request.recordId !== WORLD) throw new Error("World not found.");
-  if (request.cursor && request.revisionId !== OWNED) throw new Error("World revision not found.");
+  const revisionId = store.worldRestore?.revisionId ?? OWNED;
+  if (request.cursor && request.revisionId !== revisionId) throw new Error("World revision not found.");
   checkAsOf(request.asOf);
   const { graph, report } = graphAsOf(store, store.owned, request.asOf);
-  request = { ...request, revisionId: OWNED };
+  request = { ...request, revisionId };
   const queryKey = worldQueryKey(request);
   let offset = 0;
   if (request.cursor) {
@@ -694,6 +716,8 @@ export const knowledgeWorldQuery = async (
  */
 function graphAsOf(store: Store, graph: GraphBody, asOf: string | undefined) {
   if (!asOf) return { graph, report: undefined };
+  const nextDay = [...(store.beforeCorrection?.keys() ?? [])].sort().find(day => day > asOf);
+  if (nextDay) graph = store.beforeCorrection!.get(nextDay)!;
   const published = (item: GraphEdge) => item.claim.publicationTime?.precision === "date" && !!item.claim.publicationTime.value && item.claim.publicationTime.value <= asOf;
   const edges = graph.edges.filter(published);
   const later = graph.edges.filter(item => !published(item));
@@ -837,15 +861,28 @@ export const memoryOpUndo = async (state: MockBridgeState, request: { loupistId:
 
 const undoneMessages = new WeakMap<MockBridgeState, Map<string, { undone: number; kept: number }>>();
 
+const undoKey = (owner: string, message: string) => JSON.stringify([owner, message]);
+
+function undoRecords(state: MockBridgeState) {
+  let records = undoneMessages.get(state);
+  if (!records) { records = new Map(); undoneMessages.set(state, records); }
+  return records;
+}
+
+/** A fixture loaded from disk carries the same receipt the runtime ledger would return. */
+export function installMessageUndo(state: MockBridgeState, loupistId: string, messageId: string, undo: { undone: number; kept: number }) {
+  undoRecords(state).set(undoKey(loupistId, messageId), { ...undo });
+}
+
 /** Counts stored with a message undo, the same record a loaded run returns. */
-export function recordedMessageUndo(state: MockBridgeState, messageId: string | null | undefined) {
+export function recordedMessageUndo(state: MockBridgeState, loupistId: string, messageId: string | null | undefined) {
   if (!messageId) return undefined;
-  return undoneMessages.get(state)?.get(messageId);
+  return undoneMessages.get(state)?.get(undoKey(loupistId, messageId));
 }
 
 export const memoryMessageUndo = async (state: MockBridgeState, request: { loupistId: string; messageId: string }): Promise<{ undone: number; kept: number }> => {
   await shortPause(state);
-  return recordedMessageUndo(state, request.messageId) ?? mockUndoMessages(state, request.loupistId, [request.messageId], true);
+  return recordedMessageUndo(state, request.loupistId, request.messageId) ?? mockUndoMessages(state, request.loupistId, [request.messageId], true);
 };
 
 /**
@@ -855,14 +892,14 @@ export const memoryMessageUndo = async (state: MockBridgeState, request: { loupi
  * it only counts.
  */
 export function mockUndoMessages(state: MockBridgeState, loupistId: string, messageIds: readonly string[], apply: boolean): { undone: number; kept: number } {
-  const settled = undoneMessages.get(state) ?? new Map<string, { undone: number; kept: number }>();
-  undoneMessages.set(state, settled);
+  const settled = undoRecords(state);
   const store = ensure(state, loupistId);
   const own = new Set(messageIds);
   const keptSections = new Set<string>();
   let undone = 0;
   for (const messageId of messageIds) {
-    if (settled.has(messageId)) continue;
+    const key = undoKey(loupistId, messageId);
+    if (settled.has(key)) continue;
     const rows = store.log.filter((row) => row.entry.messageId === messageId && !row.entry.undoesOpId);
     const groups = new Map<string, typeof rows>();
     for (const row of rows) {
@@ -889,7 +926,7 @@ export function mockUndoMessages(state: MockBridgeState, loupistId: string, mess
         : page.body.sections.filter((item) => item.key !== last.entry.key);
     }
     undone += messageUndone;
-    if (apply) settled.set(messageId, { undone: messageUndone, kept: messageKept });
+    if (apply) settled.set(key, { undone: messageUndone, kept: messageKept });
   }
   return { undone, kept: keptSections.size };
 }
@@ -957,6 +994,14 @@ const defaultSettings = (): GraphProcessingSettings => ({
   anchors: [],
   fastModel: null,
 });
+
+export const maxSourceCallLimit = (state: MockBridgeState) => {
+  const floor = defaultSettings().maxLlmCalls;
+  return state.loupists.reduce((minimum, loupist) => {
+    const store = state.knowledgeStores[loupist.id] as Store | undefined;
+    return Math.max(minimum, store?.settings.maxLlmCalls ?? floor);
+  }, floor);
+};
 
 const textMedia = (mediaType: string) =>
   mediaType.startsWith("text/") || mediaType === "application/json";
@@ -1316,11 +1361,12 @@ export async function knowledgeMap(state: MockBridgeState, request: import("../.
     const shown = shownNodes.filter((node) => node.kind === kind).length + shownEdges.filter((edge) => edge.kind === kind).length;
     counts[kind] = { total, shown, truncated: shown < total };
   }
-  return { ...(asOfReport ? { asOfReport } : {}), nodes: shownNodes, edges: shownEdges, counts, unmatchedWatchlist: [], worldRevisionId: nodes.length ? OWNED : null, generatedAtMs: Math.max(nodes.length ? start + 29 * day : 0, ...ensure(state,request.loupistId).principles.map(p => p.updatedAtMs)) };
+  const store = ensure(state, request.loupistId);
+  return { ...(asOfReport ? { asOfReport } : {}), nodes: shownNodes, edges: shownEdges, counts, unmatchedWatchlist: [], worldRevisionId: nodes.length ? store.worldRestore?.revisionId ?? OWNED : null, generatedAtMs: Math.max(nodes.length ? start + 29 * day : 0, ...store.principles.map(p => p.updatedAtMs)) };
 }
 
 function principleLens(p: Principle): PageView {
-  return pageOf(p.recordId, "principle", [...p.statement.replace(/\s+/g, " ")].slice(0, 80).join(""), p.statement, [], {
+  return pageOf(p.recordId, "principle", p.title ?? [...p.statement.replace(/\s+/g, " ")].slice(0, 80).join(""), p.statement, [], {
     revisionId: p.revisionId, revisionDigest: p.revisionId, archived: p.archived, createdAtMs: p.createdAtMs, updatedAtMs: p.updatedAtMs,
     body: { kind: "principle", statement: p.statement, why: p.why ?? "", example: p.example ?? "", origin: p.origin },
   });
@@ -1353,12 +1399,28 @@ export async function principleCreate(state: MockBridgeState, request: Principle
   return clone(p);
 }
 export async function principleUpdate(state: MockBridgeState, request: PrincipleUpdateRequest): Promise<Principle> {
-  const store=ensure(state,request.loupistId); const p=store.principles.find(p=>p.recordId===request.recordId);
+  const store = ensure(state, request.loupistId);
+  const p = store.principles.find(item => item.recordId === request.recordId);
   if (!p) throw commandError("not_found", "Principle not found");
-  if (p.revisionId!==request.expectedRevisionId) throw commandError("conflict", "revision conflict");
-  const next={...p,statement:request.statement??p.statement,why:request.why??p.why,example:request.example??p.example,origin:"settings" as const,originChatId:undefined,originMessageId:undefined,revisionId:makeId("rev"),updatedAtMs:Date.now()};
-  checkPrinciple(next); uniquePrinciple(store,next.statement,p.recordId); Object.assign(p,next); store.lenses[store.lenses.findIndex(l=>l.recordId===p.recordId)]=principleLens(p);
-  store.growth.push({...growthEvent(p.loupistId,p.recordId,"lens_revised",p.statement,{actor:"user"}),origin:"settings"}); return clone(p);
+  if (p.revisionId !== request.expectedRevisionId) throw commandError("conflict", "revision conflict");
+  const next = {
+    ...p,
+    statement: request.statement ?? p.statement,
+    why: request.why ?? p.why,
+    example: request.example ?? p.example,
+  };
+  checkPrinciple(next);
+  uniquePrinciple(store, next.statement, p.recordId);
+  if (next.statement === p.statement && next.why === p.why && next.example === p.example) return clone(p);
+  Object.assign(p, next, { revisionId: makeId("rev"), updatedAtMs: Date.now() });
+  store.lenses[store.lenses.findIndex(lens => lens.recordId === p.recordId)] = principleLens(p);
+  store.growth.push({
+    ...growthEvent(p.loupistId, p.recordId, "lens_revised", p.statement, { actor: "user" }),
+    origin: p.origin,
+    originChatId: p.originChatId ?? null,
+    originMessageId: p.originMessageId ?? null,
+  });
+  return clone(p);
 }
 export async function principleArchive(state: MockBridgeState, request: PrincipleArchiveRequest): Promise<Principle> {
   const store=ensure(state,request.loupistId); const p=store.principles.find(p=>p.recordId===request.recordId);
@@ -1422,6 +1484,63 @@ export async function knowledgeLensArchive(state: MockBridgeState, request: { lo
   if (Boolean(lens.archived) === request.archived) return;
   lens.archived = request.archived;
   store.growth.push(growthEvent(request.loupistId, lens.recordId, request.archived ? "lens_archived" : "lens_restored", lens.title, { actor: "user", beforeSummary: request.archived ? "active" : "archived", afterSummary: request.archived ? "archived" : "active" }));
+}
+
+function editableWorld(state: MockBridgeState, loupistId: string) {
+  const store = mockWorld(state, loupistId);
+  if (store.jobs.some(job => job.status === "running")) throw commandError("world_busy", "World is being updated.");
+  return store;
+}
+
+function publishCorrection(store: Store, before: GraphBody, atMs: number) {
+  const day = localDay(atMs);
+  store.beforeCorrection ??= new Map();
+  if (!store.beforeCorrection.has(day)) store.beforeCorrection.set(day, before);
+  const history = store.worldRestore!;
+  history.seq += 1;
+  history.revisionId = makeId("rev-world-correction");
+  store.owned.revisionDigest = makeId("digest");
+}
+
+export async function knowledgeWorldClaimCorrect(state: MockBridgeState, request: ClaimCorrectRequest): Promise<void> {
+  await shortPause(state);
+  const store = editableWorld(state, request.loupistId);
+  const edge = store.owned.edges.find(item => item.claim.id === request.claimId);
+  if (!edge) throw commandError("not_found", "World claim not found.");
+  const before = clone(store.owned);
+  const pair = request.action === "keep_current" ? edge.claim.qualifiers.find(q => q.key === "superseded_by_claim")?.value : undefined;
+  const atMs = Date.now();
+  if (correctClaim(store.owned, edge, request, atMs)) {
+    publishCorrection(store, before, atMs);
+    for (const page of store.lenses) for (const section of pageSections(page)) {
+      if (!section.basis.refs.some(ref => ref.kind === "claim" && ref.claimId === request.claimId)) continue;
+      const claims = new Set(section.contestedClaimIds);
+      if (edge.claim.status === "active") claims.delete(request.claimId);
+      else claims.add(request.claimId);
+      section.contestedClaimIds = [...claims];
+      section.contested = !!claims.size;
+    }
+  }
+  store.growth.push(growthEvent(request.loupistId, WORLD, "claim_corrected", edge.claim.proposition, {
+    subjectId: request.claimId, atMs, publication: { revisionId: store.worldRestore!.revisionId },
+    origin: { kind: "claim_correction", action: request.action, ...(pair && { pair }) },
+  }));
+}
+
+export async function knowledgeWorldEntityCorrect(state: MockBridgeState, request: EntityCorrectRequest): Promise<void> {
+  await shortPause(state);
+  const store = editableWorld(state, request.loupistId);
+  const node = store.owned.nodes.find(item => item.id === request.nodeId);
+  if (!node) throw commandError("not_found", "World name not found.");
+  const before = clone(store.owned);
+  const atMs = Date.now();
+  correctEntity(store.owned, node, request, atMs);
+  publishCorrection(store, before, atMs);
+  const { action, otherNodeId } = request;
+  store.growth.push(growthEvent(request.loupistId, WORLD, "entity_corrected", "Corrected an entity", {
+    subjectId: node.id, atMs, publication: { revisionId: store.worldRestore!.revisionId },
+    origin: { kind: "entity_correction", action, otherNodeId: otherNodeId ?? null },
+  }));
 }
 
 /** The user's own text over one section, as `lens_section_edit` files it. */
@@ -1503,5 +1622,214 @@ export async function knowledgeMemoryReset(state: MockBridgeState, request: { lo
   store.lenses = store.lenses.filter(lens => { if (lens.kind === "perspective" || !owned.includes(lens.recordId)) return true; controls.removed.push(lens.recordId); return false; });
   controls.paused = controls.paused.filter(id => !controls.removed.includes(id));
   store.memoryControls = controls;
+  if (store.seeded || store.worldRestore) {
+    const history = mockWorld(state, request.loupistId).worldRestore!;
+    history.seq += 1;
+    history.revisionId = makeId("rev-world-reset");
+    delete history.rereadSources;
+    const metadata = checkpointMetadata(history.seq, "after_reset", store.owned, Date.now());
+    history.checkpoints = [{ metadata, body: clone(store.owned) }];
+  }
   return counts;
+}
+
+export async function knowledgeWorldStorageHealth(
+  state: MockBridgeState,
+  request: WorldStorageHealthRequest,
+): Promise<WorldStorageHealth> {
+  await shortPause(state);
+  if (!state.loupists.some(({ id }) => id === request.loupistId)) {
+    throw commandError("not_found", "Loupist");
+  }
+  const store = ensure(state, request.loupistId);
+  const atMs = Date.parse("2026-10-17T15:00:00.000Z");
+  const held = request.loupistId === "loupist-cycle";
+  const mismatch = request.loupistId === "loupist-value";
+  if (!store.worldStorage && store.seeded) {
+    store.worldStorage = {
+      v: 1,
+      deltaVersion: 1,
+      sinceMs: atMs,
+      publications: { applied: 0, rebuilt: 1, failed: 0 },
+      starts: { stamped: 1, unstamped: 0 },
+      checks: { equal: mismatch ? 0 : 1, mismatch: mismatch ? 1 : 0, unreadable: 0, roundTripEqual: 0, roundTripMismatch: 0, replayEqual: 0, replayMismatch: 0 },
+      cleanStreak: 0,
+      projectionVersion: 1,
+      soak: { firstCompleteAtMs: null, roundTripDays: [] },
+      lastFailure: null,
+      lastMismatch: mismatch ? {
+        atMs, check: "rebuild", revisionId: OWNED, tables: { knowledge_world_nodes: 1 },
+      } : null,
+      lastCheck: { atMs, revisionId: OWNED, result: mismatch ? "mismatch" : "equal" },
+      conversion: { state: held ? "held" : "snapshot", atMs, reason: held ? "evidence" : "" },
+    };
+  }
+  const evidence = store.worldStorage;
+  if (request.check && evidence) {
+    evidence.checks.equal += 1;
+    evidence.lastCheck = { atMs: Date.now(), revisionId: store.worldRestore?.revisionId ?? OWNED, result: "equal" };
+  }
+  const lastCheck = evidence?.lastCheck;
+  return { worlds: [{
+    recordId: WORLD,
+    store: "snapshot",
+    state: held && evidence ? "held" : lastCheck?.result === "equal" ? "matched" : lastCheck?.result === "mismatch" ? "rebuilding" : "unchecked",
+    ...(held && evidence ? { heldReason: evidence.conversion.reason } : {}),
+    ...(lastCheck ? { lastCheckedAtMs: lastCheck.atMs } : {}),
+    evidence: evidence ? clone(evidence) : null,
+  }] };
+}
+
+function checkpointMetadata(seq: number, reason: string, body: GraphBody, takenAtMs: number): WorldCheckpoint {
+  return {
+    seq, reason, takenAtMs,
+    counts: {
+      nodes: body.nodes.length,
+      claims: body.edges.length,
+      endpoints: body.edges.reduce((count, edge) => count + edge.endpoints.length, 0),
+      evidence: body.edges.reduce((count, edge) => count + edge.claim.evidence.length, 0),
+    },
+  };
+}
+
+function mockWorld(state: MockBridgeState, loupistId: string): Store {
+  if (!state.loupists.some(({ id }) => id === loupistId)) {
+    throw commandError("not_found", "Loupist");
+  }
+  const store = ensure(state, loupistId);
+  if (!store.worldRestore) {
+    const nodes = store.owned.nodes.slice(0, -2);
+    const ids = new Set(nodes.map(node => node.id));
+    const body = clone({ ...store.owned, nodes, edges: store.owned.edges.filter(edge =>
+      edge.endpoints.every(endpoint => ids.has(endpoint.nodeId))) });
+    const metadata = checkpointMetadata(1, "first", body, Date.parse("2026-10-17T15:00:00.000Z"));
+    store.worldRestore = {
+      seq: 2, revisionId: OWNED,
+      checkpoints: store.seeded ? [{ metadata, body }] : [],
+    };
+  }
+  return store;
+}
+
+export async function knowledgeWorldCheckpoints(
+  state: MockBridgeState, request: KnowledgeCatalogRequest,
+): Promise<WorldCheckpoints> {
+  await shortPause(state);
+  const history = mockWorld(state, request.loupistId).worldRestore!;
+  return { checkpoints: clone(history.checkpoints.map(item => item.metadata)) };
+}
+
+export async function knowledgeWorldRestore(
+  state: MockBridgeState, request: WorldRestoreRequest,
+): Promise<WorldRestorePreview> {
+  await shortPause(state);
+  const store = mockWorld(state, request.loupistId);
+  const history = store.worldRestore!;
+  if (!request.preview && store.jobs.some(job => job.status === "running")) {
+    throw worldRestoreBusy();
+  }
+  if (request.revision !== history.revisionId) {
+    throw commandError("conflict", "World changed.");
+  }
+  const target = history.checkpoints.find(item => item.metadata.seq === request.checkpointSeq);
+  if (!target) {
+    throw worldRestoreUnavailable();
+  }
+  const missing = <T>(a: T[], b: T[], id: (item: T) => string) => {
+    const ids = new Set(b.map(id));
+    return a.filter(item => !ids.has(id(item)));
+  };
+  const removed = missing(store.owned.edges, target.body.edges, edge => edge.claim.id);
+  const removedSpans = new Set(removed.flatMap(edge => edge.claim.evidence.map(binding => binding.spanId)));
+  const removedClaims = new Set(removed.map(edge => edge.claim.id));
+  const affectedSections = store.lenses.flatMap(page => {
+    if (page.archived || page.body.kind === "principle") return [];
+    return page.body.sections.flatMap(section => {
+      const claims = section.basis.refs.flatMap(ref =>
+        ref.kind === "claim" && removedClaims.has(ref.claimId) ? [ref.claimId] : []);
+      const contested = new Set(section.contestedClaimIds);
+      return claims.some(id => !contested.has(id)) ? [{ section, claims }] : [];
+    });
+  });
+  const result: WorldRestorePreview = {
+    claimsRemoved: removed.length,
+    claimsReturned: missing(target.body.edges, store.owned.edges, edge => edge.claim.id).length,
+    nodesRemoved: missing(store.owned.nodes, target.body.nodes, node => node.id).length,
+    nodesReturned: missing(target.body.nodes, store.owned.nodes, node => node.id).length,
+    sourcesReadSince: store.sources.filter(source => source.spans.some(span => removedSpans.has(span.spanId))).map(source => source.recordId),
+    lensSectionsAffected: affectedSections.length,
+  };
+  if (request.preview) return result;
+
+  const atMs = Date.now();
+  history.checkpoints = [
+    { metadata: checkpointMetadata(history.seq, "before_restore", store.owned, atMs), body: clone(store.owned) },
+    ...(target.metadata.seq === history.seq ? [] : [target]),
+  ];
+  for (const { section, claims } of affectedSections) {
+    section.contested = true;
+    section.contestedClaimIds = [...new Set([...section.contestedClaimIds, ...claims])].sort();
+    delete section.sinceMs;
+    delete section.claimIds;
+  }
+  history.seq += 1;
+  history.revisionId = makeId("rev-world-restore");
+  history.rereadSources = new Set(result.sourcesReadSince);
+  store.owned = clone(target.body);
+  if (store.worldStorage) {
+    store.worldStorage.lastCheck = { atMs, revisionId: history.revisionId, result: "equal" };
+  }
+  store.growth.push(growthEvent(request.loupistId, WORLD, "world_restored", "World restored", { atMs, actor: "user" }));
+  return { ...result, revisionId: history.revisionId };
+}
+
+export async function knowledgeWorldRereadSources(
+  state: MockBridgeState, request: WorldRereadSourcesRequest,
+): Promise<SourcesRetried> {
+  await shortPause(state);
+  const store = mockWorld(state, request.loupistId);
+  const history = store.worldRestore!;
+  if (request.recordIds.length === 0 || request.recordIds.length > 1000) {
+    throw commandError("invalid", "Name between 1 and 1000 Sources to continue.");
+  }
+  if (store.settings.maxLlmCalls !== request.maxLlmCalls) {
+    throw commandError("allowance_changed", "The confirmed request allowance changed.");
+  }
+  if (history.revisionId !== request.restoredRevisionId) {
+    throw commandError("conflict", "World changed.");
+  }
+  if (!history.rereadSources) throw commandError("invalid", "World reread requires a restored head.");
+
+  const requested = new Set(request.recordIds);
+  let continued = 0;
+  for (const source of store.sources) {
+    if (!requested.has(source.recordId) || !history.rereadSources.has(source.recordId)) continue;
+    const processing = source.processing;
+    if (processing?.status !== "completed" || !store.jobs.some(job =>
+      job.jobId === processing.jobId && job.status === "completed"
+    )) continue;
+    const span = source.spans.find(({ text }) => Boolean(text));
+    if (!span || request.maxLlmCalls < 2) continue;
+    if (store.settings.paused || !store.settings.enrichmentEnabled || !store.settings.helperModelProfileId) {
+      throw commandError("invalid", "World processing is unavailable.");
+    }
+    const job: GraphJobView = {
+      jobId: makeId("job"), loupistId: request.loupistId, worldRecordId: WORLD,
+      worldRevisionId: history.revisionId, status: "queued", payloadDigest: span.spanId,
+      createdAtMs: Date.now(), hostMayRedrive: false,
+    };
+    store.jobs.push(job);
+    source.processing = { jobId: job.jobId, status: job.status, error: null };
+    history.rereadSources.delete(source.recordId);
+    continued += 1;
+  }
+  return { continued, skipped: requested.size - continued };
+}
+
+export async function knowledgeWorldExport(
+  state: MockBridgeState, request: KnowledgeCatalogRequest,
+): Promise<string | null> {
+  await shortPause(state);
+  mockWorld(state, request.loupistId);
+  return "/exports/world.json";
 }

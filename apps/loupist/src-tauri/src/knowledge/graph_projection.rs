@@ -27,13 +27,18 @@ pub(super) fn worker_node(node: &GraphNode) -> KnowledgeResult<Value> {
     }
     let mut aliases = node.aliases.clone();
     aliases.sort();
+    let properties: std::collections::BTreeMap<_, _> = node
+        .properties
+        .iter()
+        .filter(|(k, _)| !super::world_entity_corrections::is_reserved(k))
+        .collect();
     Ok(json!({
         "adapter_id": node.id,
         "aliases": aliases,
         "description": node.description,
         "kind": node.kind,
         "name": node.name,
-        "properties": node.properties,
+        "properties": properties,
         "source_role": node.source_role,
         "topic_id": Value::Null,
     }))

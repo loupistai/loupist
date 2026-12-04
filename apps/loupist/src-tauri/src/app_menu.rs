@@ -212,7 +212,7 @@ impl MenuGroup {
     }
 }
 
-fn app_display_name(app: &AppHandle) -> String {
+fn app_display_name<R: tauri::Runtime>(app: &AppHandle<R>) -> String {
     #[cfg(target_os = "macos")]
     {
         use objc2_foundation::{NSBundle, NSString};
@@ -234,11 +234,11 @@ fn app_display_name(app: &AppHandle) -> String {
         .unwrap_or_else(|| "Loupist".to_owned())
 }
 
-fn native_item(
-    app: &AppHandle,
+fn native_item<R: tauri::Runtime>(
+    app: &AppHandle<R>,
     role: NativeRole,
     label: &str,
-) -> tauri::Result<Option<PredefinedMenuItem<tauri::Wry>>> {
+) -> tauri::Result<Option<PredefinedMenuItem<R>>> {
     let label = Some(label);
     let item = match role {
         NativeRole::About => PredefinedMenuItem::about(app, label, None),
@@ -268,20 +268,31 @@ fn native_item(
     item.map(Some)
 }
 
-fn build_menu(app: &AppHandle, state: MenuState) -> tauri::Result<()> {
+fn build_menu<R: tauri::Runtime>(app: &AppHandle<R>, state: MenuState) -> tauri::Result<()> {
     let mac = cfg!(target_os = "macos");
     // Muda treats unescaped ampersands as mnemonics in menu titles.
     let app_name = app_display_name(app).replace('&', "&&");
     let menu = Menu::new(app)?;
-    // The Edit submenu's place in the bar, title and item count.
-    let mut edit = None;
-    for (position, group) in MENU.iter().enumerate() {
+    #[cfg(target_os = "macos")]
+    let mut edit_title = None;
+    for group in MENU.iter() {
         let title = group.label(state.context.language, &app_name);
+        #[cfg(target_os = "macos")]
+        let id = if group.id == "window" {
+            // Tauri registers this submenu with AppKit after setting the main menu.
+            tauri::menu::WINDOW_SUBMENU_ID
+        } else {
+            &group.id
+        };
+        #[cfg(not(target_os = "macos"))]
+        let id = &group.id;
         let submenu = Submenu::with_id(
             app,
-            &group.id,
+            id,
             &title,
-            group.id != "edit" || state.window.available,
+            // AppKit routes Edit through the current first responder, which can be
+            // a native panel even while the main webview reports itself unavailable.
+            mac || group.id != "edit" || state.window.available,
         )?;
         for row in group.items.iter().filter(|row| !row.mac_only || mac) {
             if matches!(row.role, Some(NativeRole::Separator)) {
@@ -318,24 +329,19 @@ fn build_menu(app: &AppHandle, state: MenuState) -> tauri::Result<()> {
             )?;
             submenu.append(&item)?;
         }
-        if group.id == "edit" {
-            edit = Some((position, title, submenu.items()?.len()));
-        }
         menu.append(&submenu)?;
         #[cfg(target_os = "macos")]
-        if group.id == "window" {
-            submenu.set_as_windows_menu_for_nsapp()?;
+        if group.id == "edit" {
+            edit_title = Some(title);
         }
     }
     app.set_menu(menu)?;
     // Queued after the menu is installed on the main thread, or run straight
-    // after it there, so AppKit has appended its own Edit items.
+    // after it there, so AppKit has inserted its own Edit items.
     #[cfg(target_os = "macos")]
-    if let Some((position, title, own)) = edit {
-        app.run_on_main_thread(move || macos::keep_own_edit_items(position, &title, own))?;
+    if let Some(title) = edit_title {
+        app.run_on_main_thread(move || macos::keep_own_edit_items(&title))?;
     }
-    #[cfg(not(target_os = "macos"))]
-    let _ = edit;
     Ok(())
 }
 

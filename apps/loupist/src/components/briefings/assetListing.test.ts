@@ -34,16 +34,27 @@ it("matches only the host-stamped single-asset Track daily preset and excludes w
 
 it("omits a change when no earlier stored close exists and never treats that as zero", () => {
   expect(priceChange({ value: 10, date: "2026-11-24" }, [])).toBeNull();
-  expect(priceChange({ value: 10, date: "2026-11-24" }, [{ value: 8, date: "2026-11-20" }, { value: 9, date: "2026-11-24" }])).toEqual({ delta: 2, percent: 0.25, date: "2026-11-20" });
+  expect(priceChange({ value: 10, date: "2026-11-24" }, [{ value: 7, close: 8, date: "2026-11-20" }, { value: 9, date: "2026-11-24" }])).toEqual({ delta: 2, percent: 0.25, date: "2026-11-20" });
+});
+
+it("compares an intraday Micron quote with the prior trading session across midnight UTC", () => {
+  const quote = { date: "2026-12-01T00:10:00Z", value: 719.51 };
+  const today = { date: "2026-11-30", value: quote.value };
+  const friday = { date: "2026-11-27", value: 701, close: 700 };
+  const change = priceChange(quote, [today, friday], "NASDAQ");
+  expect(change?.delta).toBeCloseTo(19.51);
+  expect((change?.percent ?? 0) * 100).toBeCloseTo(2.79);
+  expect(priceChange(quote, [today, { value: 699, date: friday.date }], "NASDAQ")).toBeNull();
+  expect(priceChange(quote, [{ ...friday, close: quote.value }], "NASDAQ")?.delta).toBe(0);
 });
 
 it("uses amount-only for a zero baseline and absolute denominator for negative baselines (Finding 6)", () => {
-  expect(priceChange({ value: 12, date: "2026-11-24" }, [{ value: 0, date: "2026-11-20" }])).toEqual({
+  expect(priceChange({ value: 12, date: "2026-11-24" }, [{ value: 0, close: 0, date: "2026-11-20" }])).toEqual({
     delta: 12,
     percent: null,
     date: "2026-11-20",
   });
-  expect(priceChange({ value: -5, date: "2026-11-24" }, [{ value: -10, date: "2026-11-20" }])).toEqual({
+  expect(priceChange({ value: -5, date: "2026-11-24" }, [{ value: -10, close: -10, date: "2026-11-20" }])).toEqual({
     delta: 5,
     percent: 0.5,
     date: "2026-11-20",

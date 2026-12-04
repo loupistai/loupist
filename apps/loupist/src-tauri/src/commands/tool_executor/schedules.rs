@@ -5,10 +5,10 @@ use crate::{
     scheduled_tasks::{
         service,
         types::{
-            LearningDepth, LearningKeeps, LearningProgram, LearningScope, NotifyPolicy,
-            ReportPolicy, Schedule, ScheduleAction, ScheduleReceipt, Task, TaskDefinition,
-            TaskDelivery, TaskDraft, TaskKind, TaskStatus, TaskSubject, TaskTarget, TaskTrigger,
-            TaskWatch, TriggerDryRun, TriggerOutcome, TriggerPhase, TriggerScriptRef,
+            HandoffOutcome, LearningDepth, LearningKeeps, LearningProgram, LearningScope,
+            NotifyPolicy, ReportPolicy, Schedule, ScheduleAction, ScheduleReceipt, Task,
+            TaskDefinition, TaskDelivery, TaskDraft, TaskKind, TaskStatus, TaskSubject, TaskTarget,
+            TaskTrigger, TaskWatch, TriggerDryRun, TriggerOutcome, TriggerPhase, TriggerScriptRef,
             TriggerToolGrant, WatchPreset,
         },
     },
@@ -117,9 +117,6 @@ pub(crate) async fn eval_dry_run_check(
 
 #[derive(Clone)]
 pub(crate) struct ScheduleContext {
-    /// Research continues the admitted Bot turn. Schedules keep the user's
-    /// requested defaults, including an unresolved Auto choice.
-    pub research_model: Option<crate::providers::catalog::ExecutionModelLock>,
     pub model_profile_id: String,
     pub thinking_level: String,
     pub run_options: BTreeMap<String, String>,
@@ -234,6 +231,10 @@ struct UpdateRequest {
     session_mode: Option<SessionMode>,
     active_hours: Option<crate::scheduled_tasks::types::TriggerActiveHours>,
     args: Option<serde_json::Map<String, Value>>,
+    depth: Option<LearningDepth>,
+    scope: Option<LearningScope>,
+    keeps: Option<LearningKeeps>,
+    delivery: Option<TaskDelivery>,
 }
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -367,11 +368,25 @@ fn memory_schedule_refusal() -> BrokerError {
     BrokerError::invalid("memory", "This needs Memory reads and saving, which are off for this Chat. Tell the user it was not changed.")
 }
 
-fn require_task_memory(policy: &ToolPolicy, task: &Task) -> Result<(), BrokerError> {
-    if task.kind == crate::scheduled_tasks::types::TaskKind::Briefing
-        && (!policy.use_memory || !policy.propose_memory_updates)
-    {
+pub(super) fn require_task_memory(
+    state: &AppState,
+    policy: &ToolPolicy,
+    task: &Task,
+) -> Result<(), BrokerError> {
+    if policy.use_memory && policy.propose_memory_updates {
+        return Ok(());
+    }
+    if task.kind == TaskKind::Learning {
         return Err(memory_schedule_refusal());
+    }
+    if let Some(target) = &task.replaces {
+        if service::get(state, &task.loupist_id, &target.id)
+            .map_err(error)?
+            .kind
+            == TaskKind::Learning
+        {
+            return Err(memory_schedule_refusal());
+        }
     }
     Ok(())
 }
@@ -442,7 +457,7 @@ fn compact(task: &Task) -> Value {
 const RUN_FAILED: &str = "The last scheduled run failed. Review the run in Chat.";
 
 fn safe_run(run: crate::scheduled_tasks::types::Run) -> Value {
-    // Schedule management also works in Private chats. A run's briefing
+    // Schedule management also works in Private chats. A run's historical briefing
     // context and answer summaries can contain Memory and third-party text;
     // they belong to the run's Chat, not this always-available control receipt.
     json!({
@@ -488,7 +503,7 @@ impl AppToolExecutor {
         let Some(run_id) = self.capture.scheduled_run_id() else {
             return Err(BrokerError::invalid(
                 "schedule_quiet",
-                "Requires a scheduled custom run.",
+                "Requires a running scheduled task.",
             ));
         };
         if params != json!({})
@@ -505,12 +520,13 @@ impl AppToolExecutor {
             matches!(
                 run.kind,
                 crate::scheduled_tasks::types::TaskKind::Custom
+                    | crate::scheduled_tasks::types::TaskKind::Briefing
                     | crate::scheduled_tasks::types::TaskKind::Learning
             ) && run.status == crate::scheduled_tasks::types::RunStatus::Running
         }) else {
             return Err(BrokerError::invalid(
                 "schedule_quiet",
-                "Requires a scheduled custom run.",
+                "Requires a running scheduled task.",
             ));
         };
         if !self
@@ -592,44 +608,6 @@ impl AppToolExecutor {
         let state = &self.state;
         let loupist = &self.loupist_id;
         let (task, action) = match method {
-            ToolMethod::ScheduleBriefing => {
-                if !policy.use_memory || !policy.propose_memory_updates {
-                    return Err(memory_schedule_refusal());
-                }
-                #[derive(Deserialize)]
-                #[serde(deny_unknown_fields)]
-                struct BriefingRequest {
-                    schedule: ScheduleInput,
-                    enabled: bool,
-                    #[serde(default)]
-                    edition: Option<crate::scheduled_tasks::types::BriefingEdition>,
-                }
-                let r: BriefingRequest = decode(params)?;
-                let request = crate::briefings::commands::SettingsRequest {
-                    loupist_id: loupist.to_owned(),
-                    schedule: if r.enabled {
-                        Some(r.schedule.resolve()?)
-                    } else {
-                        None
-                    },
-                    enabled: r.enabled,
-                    edition: r.edition,
-                };
-                let settings = if request.enabled {
-                    crate::briefings::commands::propose_settings(
-                        state,
-                        request,
-                        self.schedule_source()?,
-                    )
-                } else {
-                    crate::briefings::commands::settings_set(state, request)
-                }
-                .map_err(error)?;
-                (
-                    settings.task.ok_or_else(|| BrokerError::invalid("schedule", "No briefing task was returned. Read schedule_list before changing it again."))?,
-                    ScheduleAction::Updated,
-                )
-            }
             ToolMethod::ScheduleList => {
                 let request: ListRequest = decode(params)?;
                 if request.query.len() > 200 {
@@ -669,6 +647,12 @@ impl AppToolExecutor {
             ToolMethod::ScheduleCreate | ToolMethod::ScheduleHandoff => {
                 let request: CreateRequest = decode(params)?;
                 refuse_saved_task_kind(request.kind.as_deref())?;
+                if request.preset == Some(WatchPreset::MorningSummary) {
+                    return Err(BrokerError::invalid(
+                        "preset",
+                        "The Morning Summary starter is available in Schedule. To create a summary here, provide its prompt and cadence.",
+                    ));
+                }
                 if request.request_key.is_empty()
                     || request.request_key.len() > 64
                     || !request
@@ -746,7 +730,7 @@ impl AppToolExecutor {
                     );
                 }
                 let origin = if let Some(ref key) = request.handoff_id {
-                    if !is_bot || !key.starts_with("bot-handoff-") {
+                    if !is_bot || !questions::is_schedule(key) {
                         return Err(BrokerError::invalid("handoff_id", "Use a pending handoff_id from schedule_list in the Bot, or omit this field for a new task."));
                     }
                     id = format!("scheduled-{key}");
@@ -755,6 +739,24 @@ impl AppToolExecutor {
                         .into_iter()
                         .find(|q| &q.receipt.task_id == key);
                     if pending.is_none() {
+                        questions::resolutions(state, loupist, &[key])
+                            .map_err(error)?
+                            .remove(key)
+                            .filter(|resolution| {
+                                resolution.task_id.as_deref() == Some(id.as_str())
+                                    && matches!(
+                                        resolution.outcome,
+                                        HandoffOutcome::Proposed
+                                            | HandoffOutcome::Active
+                                            | HandoffOutcome::Paused
+                                            | HandoffOutcome::Completed
+                                    )
+                            })
+                            .ok_or_else(|| {
+                                error(crate::app::CommandError::conflict(
+                                    "handoff is no longer pending",
+                                ))
+                            })?;
                         let existing = service::get(state, loupist, &id).map_err(error)?;
                         return Ok(compact(&existing));
                     }
@@ -846,6 +848,10 @@ impl AppToolExecutor {
                 let definition = TaskDefinition {
                     watch,
                     trigger,
+                    handoff: origin.as_ref().map(|q| questions::PendingHandoff {
+                        id: q.receipt.task_id.clone(),
+                        expires_at_ms: q.receipt.resolution.as_ref().and_then(|r| r.expires_at_ms),
+                    }),
                     proposed_in_message_id: Some(message.to_owned()),
                     ..Default::default()
                 };
@@ -926,21 +932,14 @@ impl AppToolExecutor {
                     && request.terms.is_none()
                     && request.active_hours.is_none()
                     && request.args.is_none()
+                    && request.depth.is_none()
+                    && request.scope.is_none()
+                    && request.keeps.is_none()
+                    && request.delivery.is_none()
                 {
                     return Err(BrokerError::invalid("update", "at least one changed field"));
                 }
                 let mut current = service::get(state, loupist, &request.task_id).map_err(error)?;
-                if current.kind == crate::scheduled_tasks::types::TaskKind::Briefing
-                    || current
-                        .replaces
-                        .as_ref()
-                        .is_some_and(|target| target.id.starts_with("briefing-"))
-                {
-                    return Err(BrokerError::invalid(
-                        "schedule",
-                        "The briefing is host-authored and is not edited here. Set it with schedule_briefing.",
-                    ));
-                }
                 if current.watch.preset == Some(WatchPreset::PriceMove)
                     && current
                         .trigger
@@ -959,67 +958,118 @@ impl AppToolExecutor {
                         "A check's arguments change through trigger_save, which runs the check once with them before saving.",
                     ));
                 }
-                if let Some(hours) = request.active_hours {
-                    let trigger = current.trigger.as_mut().ok_or_else(|| {
-                        BrokerError::invalid("trigger", "This task has no check to change.")
-                    })?;
-                    trigger.set_active_hours(Some(hours));
-                    trigger
-                        .validate()
-                        .map_err(crate::commands::tool_executor::store_error)?;
-                }
-                let mut draft = current.draft();
-                let mut watch = current.watch.clone();
-                apply_watch_fields(
-                    &mut watch,
-                    request.report,
-                    request.notify,
-                    request.subjects,
-                    request.terms,
-                );
-                if let Some(title) = request.title {
-                    draft.title = title;
-                }
-                if let Some(prompt) = request.prompt {
-                    draft.prompt = prompt;
-                }
-                if let Some(schedule) = request.schedule {
-                    draft.schedule = schedule.resolve()?;
-                }
-                if let Some(mode) = request.session_mode {
-                    draft.target = mode.target();
-                }
-                let task = if !matches!(draft.schedule, Schedule::Once { .. })
-                    || !matches!(current.schedule, Schedule::Once { .. })
-                    || current.status == TaskStatus::Completed
-                    || current.awaiting_confirmation
-                {
-                    service::propose_change(
+                if current.kind == TaskKind::Learning {
+                    require_task_memory(state, policy, &current)?;
+                    if request
+                        .session_mode
+                        .is_some_and(|mode| !matches!(mode, SessionMode::Fresh))
+                        || request.terms.is_some()
+                        || request.active_hours.is_some()
+                    {
+                        return Err(BrokerError::Malformed);
+                    }
+                    let delivery = if let Some(notify) = request.notify {
+                        Some(TaskDelivery {
+                            notify: Some(notify),
+                            ..request.delivery.unwrap_or_else(|| {
+                                let mut delivery = current.delivery();
+                                delivery.to = delivery.to.effective();
+                                delivery
+                            })
+                        })
+                    } else {
+                        request.delivery
+                    };
+                    let patch = crate::scheduled_tasks::program_edit::ProgramPatch {
+                        title: request.title,
+                        prompt: request.prompt,
+                        subjects: request.subjects,
+                        schedule: request.schedule.map(ScheduleInput::resolve).transpose()?,
+                        depth: request.depth,
+                        sources: request.scope,
+                        keeps: request.keeps,
+                        report: request.report,
+                        delivery,
+                    };
+                    let task = crate::scheduled_tasks::program_edit::propose(
                         state,
-                        &current,
+                        current,
                         request.expected_revision,
-                        draft,
-                        watch,
+                        patch,
                         self.schedule_source()?,
                     )
+                    .map_err(revision_error)?;
+                    (task, ScheduleAction::Updated)
                 } else {
-                    service::update(
-                        state,
-                        loupist,
-                        &request.task_id,
-                        request.expected_revision,
-                        draft,
-                        watch,
-                        None,
-                    )
+                    if request.depth.is_some()
+                        || request.scope.is_some()
+                        || request.keeps.is_some()
+                        || request.delivery.is_some()
+                    {
+                        return Err(BrokerError::Malformed);
+                    }
+                    if let Some(hours) = request.active_hours {
+                        let trigger = current.trigger.as_mut().ok_or_else(|| {
+                            BrokerError::invalid("trigger", "This task has no check to change.")
+                        })?;
+                        trigger.set_active_hours(Some(hours));
+                        trigger
+                            .validate()
+                            .map_err(crate::commands::tool_executor::store_error)?;
+                    }
+                    let mut draft = current.draft();
+                    let mut watch = current.watch.clone();
+                    apply_watch_fields(
+                        &mut watch,
+                        request.report,
+                        request.notify,
+                        request.subjects,
+                        request.terms,
+                    );
+                    if let Some(title) = request.title {
+                        draft.title = title;
+                    }
+                    if let Some(prompt) = request.prompt {
+                        draft.prompt = prompt;
+                    }
+                    if let Some(schedule) = request.schedule {
+                        draft.schedule = schedule.resolve()?;
+                    }
+                    if let Some(mode) = request.session_mode {
+                        draft.target = mode.target();
+                    }
+                    let task = if !matches!(draft.schedule, Schedule::Once { .. })
+                        || !matches!(current.schedule, Schedule::Once { .. })
+                        || current.status == TaskStatus::Completed
+                        || current.awaiting_confirmation
+                    {
+                        service::propose_change(
+                            state,
+                            &current,
+                            request.expected_revision,
+                            draft,
+                            watch,
+                            self.schedule_source()?,
+                        )
+                    } else {
+                        service::update(
+                            state,
+                            loupist,
+                            &request.task_id,
+                            request.expected_revision,
+                            draft,
+                            watch,
+                            None,
+                        )
+                    }
+                    .map_err(revision_error)?;
+                    (task, ScheduleAction::Updated)
                 }
-                .map_err(revision_error)?;
-                (task, ScheduleAction::Updated)
             }
             ToolMethod::ScheduleSetStatus => {
                 let request: StatusRequest = decode(params)?;
                 let task = service::get(state, loupist, &request.task_id).map_err(error)?;
-                require_task_memory(policy, &task)?;
+                require_task_memory(state, policy, &task)?;
                 let action = match request.status {
                     TaskStatus::Paused => ScheduleAction::Paused,
                     TaskStatus::Active => ScheduleAction::Resumed,
@@ -1070,8 +1120,20 @@ impl AppToolExecutor {
                             "Use a pending learning handoff from Bot and expected_revision 1.",
                         ));
                     }
-                    crate::scheduled_tasks::questions::decline(state, loupist, &request.task_id)
-                        .map_err(error)?;
+                    let decline = questions::decline(state, loupist, &request.task_id);
+                    if let Err(failure) = decline {
+                        let already_declined = failure.code == "conflict"
+                            && questions::resolutions(state, loupist, &[&request.task_id])
+                                .map_err(error)?
+                                .get(&request.task_id)
+                                .is_some_and(|item| {
+                                    item.outcome == HandoffOutcome::Declined
+                                        && item.task_id.is_none()
+                                });
+                        if !already_declined {
+                            return Err(error(failure));
+                        }
+                    }
                     return Ok(
                         json!({"declined": true, "handoff_id": request.task_id, "saved": false,
                         "notice": "Declined: the forwarded learning request is cleared and no program was saved."}),
@@ -1085,7 +1147,7 @@ impl AppToolExecutor {
             ToolMethod::ScheduleRunNow => {
                 let request: ReadRequest = decode(params)?;
                 let task = service::get(state, loupist, &request.task_id).map_err(error)?;
-                require_task_memory(policy, &task)?;
+                require_task_memory(state, policy, &task)?;
                 service::run_now(state, loupist, &request.task_id, false)
                     .await
                     .map_err(error)?;
@@ -1124,12 +1186,17 @@ impl AppToolExecutor {
             result["notice"] = json!("Saved as a proposal: paused until the user accepts it in the card under your reply. A task it would change keeps running as it is until then. Tell the user so without naming a button, and do not turn it on yourself in this reply.");
         }
         if let Some(trigger) = &task.trigger {
+            let test = match &trigger.pending {
+                Some(pending) => pending.test.as_ref(),
+                None => trigger.proposal_test.as_ref(),
+            };
             result["trigger"] = json!({
                 "state": trigger.state,
                 "summary": trigger.summary,
                 "when_met_summary": trigger.when_met_summary,
                 "tools": trigger.tools,
                 "script": trigger.script,
+                "dry_run_ready": test.is_some_and(crate::scheduled_tasks::trigger::tested),
                 "approved": trigger.approved.as_ref().map(|approved| json!({
                     "version": approved.version,
                     "sha256": approved.sha256,
@@ -1141,7 +1208,33 @@ impl AppToolExecutor {
                     "when_met_summary": pending.configuration.as_ref().and_then(|plan| plan.when_met_summary.as_ref()),
                 })),
             });
-            if policy.use_memory && task.use_memory {
+            if policy.use_memory && task.use_memory && method == ToolMethod::TriggerSave {
+                if let Some(test) = test {
+                    let tools = trigger
+                        .pending
+                        .as_ref()
+                        .and_then(|pending| pending.configuration.as_ref())
+                        .map_or(trigger.tools.as_slice(), |configuration| {
+                            configuration.tools.as_slice()
+                        });
+                    // A dry run that used data still returns its delimited
+                    // review. A check using only its arguments needs only its
+                    // verdicts and dates, without replaying earlier readings.
+                    result["dry_run"] = if self.capture.turn_taint.has_untrusted_content()
+                        || !tools.is_empty()
+                    {
+                        json!(test)
+                    } else {
+                        json!({
+                            "today_met": test.today_met, "today_outcome": test.today_outcome,
+                            "fired_on": test.fired_on, "replayed": test.replayed,
+                            "unreplayed": test.unreplayed, "reads": test.reads, "scores": test.scores,
+                            "days": test.days.iter().map(|day| json!({"date": day.date, "outcome": day.outcome})).collect::<Vec<_>>(),
+                        })
+                    };
+                }
+            } else if policy.use_memory && task.use_memory && method != ToolMethod::ScheduleUpdate {
+                // The edit receipt leaves the prior reading in the card.
                 let summary = |evaluation: &crate::scheduled_tasks::types::TriggerEvaluation| json!({"outcome": evaluation.outcome, "reading": evaluation.reading, "as_of": evaluation.as_of, "error": evaluation.error, "at_ms": evaluation.at_ms});
                 result["trigger"]["last"] = json!(trigger.last.as_ref().map(summary));
                 result["trigger"]["evaluations"] = json!(trigger
@@ -1150,10 +1243,6 @@ impl AppToolExecutor {
                     .take(5)
                     .map(summary)
                     .collect::<Vec<_>>());
-                let test = match &trigger.pending {
-                    Some(pending) => pending.test.as_ref(),
-                    None => trigger.proposal_test.as_ref(),
-                };
                 if let Some(test) = test {
                     result["dry_run"] = json!(test);
                 }
@@ -1200,6 +1289,12 @@ impl AppToolExecutor {
             delivery: TaskDelivery,
         }
         let request: Request = decode(params)?;
+        if request.delivery.to == crate::scheduled_tasks::types::DeliveryTarget::Briefing {
+            return Err(BrokerError::invalid(
+                "delivery",
+                "Choose Bot or no delivery",
+            ));
+        }
         // The preset id is kept on the program for display only.
         if request
             .preset
@@ -1252,7 +1347,7 @@ impl AppToolExecutor {
             update_memory: true,
             status: TaskStatus::Paused,
         };
-        let learning_handoff_id = if request.request_key.starts_with(LEARNING_HANDOFF_PREFIX) {
+        let handoff = if request.request_key.starts_with(LEARNING_HANDOFF_PREFIX) {
             let resolution =
                 questions::resolutions(&self.state, &self.loupist_id, &[&request.request_key])
                     .map_err(error)?
@@ -1276,12 +1371,15 @@ impl AppToolExecutor {
                     "This learning handoff already has a proposal.",
                 ));
             }
-            Some(request.request_key.clone())
+            Some(questions::PendingHandoff {
+                id: request.request_key.clone(),
+                expires_at_ms: resolution.expires_at_ms,
+            })
         } else {
             None
         };
         let definition = TaskDefinition {
-            learning_handoff_id,
+            handoff,
             program: Some(LearningProgram {
                 depth: request.depth,
                 scope: request.scope,
@@ -1418,6 +1516,11 @@ impl AppToolExecutor {
         let mut price_subjects = None;
         let mut test_args = args;
         let (use_memory, previous, baseline) = if let Some(task) = &original {
+            if task.declined_in_visit.is_some() {
+                return Err(error(crate::app::CommandError::conflict(
+                    "the check proposal was declined",
+                )));
+            }
             let existing = task
                 .trigger
                 .as_ref()
@@ -1484,6 +1587,7 @@ impl AppToolExecutor {
                 existing.pending = Some(crate::scheduled_tasks::types::TriggerPending {
                     version: trigger.script.version,
                     sha256: trigger.script.sha256.clone(),
+                    proposed_in_message_id: Some(message.to_owned()),
                     test: trigger.proposal_test.clone(),
                     configuration: Some(configuration),
                 });
@@ -1491,6 +1595,7 @@ impl AppToolExecutor {
                     existing.state = TriggerPhase::UpdateProposed;
                 }
             } else {
+                task.proposed_in_message_id = Some(message.to_owned());
                 task.watch.terms = Some(trigger.summary.clone());
                 if let Some(subjects) = price_subjects {
                     task.watch.subjects = Some(subjects);
@@ -1502,6 +1607,7 @@ impl AppToolExecutor {
                 .store
                 .scheduled_task_write(task, revision, crate::commands::now_ms())
                 .map_err(|err| BrokerError::Execution(err.to_string()))?;
+            let saved = service::saved_task(state, saved).map_err(error)?;
             return Ok((saved, ScheduleAction::Updated));
         }
         let schedule = request
@@ -1784,7 +1890,7 @@ where
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
     use crate::{
         app::PiArtifacts,
@@ -2344,7 +2450,7 @@ mod tests {
         }
     }
 
-    fn fixture(
+    pub(in crate::commands::tool_executor) fn fixture(
         temp: &tempfile::TempDir,
         management_enabled: bool,
         thread: &str,
@@ -2391,7 +2497,6 @@ mod tests {
             (false, _) => ChatSurface::Scheduled,
         });
         capture.schedule_context = Some(ScheduleContext {
-            research_model: None,
             model_profile_id: "fixture".into(),
             thinking_level: "medium".into(),
             run_options: BTreeMap::new(),
@@ -2420,7 +2525,7 @@ mod tests {
         json!({"request_key":key,"title":format!("Review {key}"),"prompt":"Summarize the local report.","schedule":{"kind":"weekly","days":[1,2,3,4,5],"hour":9,"minute":0,"timezone":"Asia/Seoul"},"session_mode":mode,"status":"active"})
     }
 
-    fn configure_preset_model(executor: &AppToolExecutor) {
+    pub(in crate::commands::tool_executor) fn configure_preset_model(executor: &AppToolExecutor) {
         let directory =
             crate::commands::loupist_config_directory(&executor.state, &executor.loupist_id)
                 .unwrap();
@@ -2440,6 +2545,65 @@ mod tests {
             receipt["revision"].as_u64().unwrap(),
         )
         .unwrap()
+    }
+
+    #[tokio::test]
+    async fn bot_creates_a_fresh_morning_summary_but_cannot_use_the_schedule_starter_preset() {
+        let temp = tempfile::tempdir().unwrap();
+        let (executor, policy) = fixture(&temp, true, "home-loupist-a");
+        let cadence = Schedule::Weekly {
+            days: vec![1, 2, 3, 4, 5],
+            hour: 8,
+            minute: 0,
+            timezone: "Asia/Seoul".into(),
+        };
+        let prompt =
+            "Summarize overnight changes for followed assets, with dates and sources. Answer in English.";
+        let mut request = json!({
+            "request_key": "morning-summary",
+            "title": "Weekday morning summary",
+            "status": "active",
+            "prompt": prompt,
+            "report": "every_run",
+            "schedule": cadence,
+        });
+        let missing_mode = executor
+            .execute(&policy, ToolMethod::ScheduleCreate, request.clone())
+            .await
+            .unwrap_err();
+        assert!(missing_mode.to_string().contains("session_mode"));
+        let hidden_preset = executor
+            .execute(
+                &policy,
+                ToolMethod::ScheduleCreate,
+                json!({
+                    "request_key": "starter",
+                    "title": "Morning overnight summary",
+                    "status": "active",
+                    "preset": "morning-summary",
+                }),
+            )
+            .await
+            .unwrap_err();
+        assert!(hidden_preset.to_string().contains("available in Schedule"));
+        assert!(service::list(&executor.state, &policy.loupist_id)
+            .unwrap()
+            .is_empty());
+
+        request["session_mode"] = json!("fresh");
+        let receipt = executor
+            .execute(&policy, ToolMethod::ScheduleCreate, request)
+            .await
+            .unwrap();
+        assert_eq!(receipt["awaiting_confirmation"], true);
+        let task = approve(&executor, &receipt);
+        assert_eq!(task.kind, TaskKind::Custom);
+        assert_eq!(task.status, TaskStatus::Active);
+        assert_eq!(task.target, TaskTarget::NewChat);
+        assert_eq!(task.schedule, cadence);
+        assert_eq!(task.prompt, prompt);
+        assert_eq!(task.watch.report, Some(ReportPolicy::EveryRun));
+        assert_eq!(task.watch.preset, None);
     }
 
     #[tokio::test]
@@ -2474,7 +2638,7 @@ mod tests {
     #[tokio::test]
     async fn model_activation_and_recurring_edits_require_the_users_confirmation() {
         let temp = tempfile::tempdir().unwrap();
-        let (executor, mut policy) = fixture(&temp, true, "home-loupist-a");
+        let (executor, policy) = fixture(&temp, true, "home-loupist-a");
         configure_preset_model(&executor);
         let created = executor
             .execute(
@@ -2511,35 +2675,6 @@ mod tests {
         );
         assert_eq!(applied.prompt, "A different check");
         assert_eq!(applied.schedule, Schedule::Interval { every_minutes: 45 });
-
-        policy.use_memory = true;
-        policy.propose_memory_updates = true;
-        let briefing = executor.execute(&policy, ToolMethod::ScheduleBriefing, json!({
-            "enabled":true, "schedule":{"kind":"daily","hour":8,"minute":0,"timezone":"Asia/Seoul"}
-        })).await.unwrap();
-        assert_eq!(briefing["awaiting_confirmation"], true);
-        assert_eq!(briefing["status"], "paused");
-        assert!(
-            !crate::briefings::commands::settings_get(&executor.state, "loupist-a")
-                .unwrap()
-                .enabled
-        );
-        assert!(crate::briefings::commands::settings_set(
-            &executor.state,
-            crate::briefings::commands::SettingsRequest {
-                loupist_id: "loupist-a".into(),
-                enabled: true,
-                schedule: None,
-                edition: None,
-            },
-        )
-        .is_err());
-        approve(&executor, &briefing);
-        assert!(
-            crate::briefings::commands::settings_get(&executor.state, "loupist-a")
-                .unwrap()
-                .enabled
-        );
     }
 
     #[tokio::test]
@@ -3342,6 +3477,65 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn legacy_briefing_can_be_quiet_after_its_first_report() {
+        use crate::scheduled_tasks::types::RunStatus;
+
+        let temp = tempfile::tempdir().unwrap();
+        let (mut executor, mut policy) = fixture(&temp, false, "legacy-scheduled-chat");
+        let store = &executor.state.store;
+        let task = store
+            .scheduled_task_create_kind(
+                &policy.loupist_id,
+                "briefing-loupist-a",
+                TaskDraft {
+                    title: "Briefings".into(),
+                    prompt: "Check for filings and report changes.".into(),
+                    schedule: Schedule::Interval { every_minutes: 60 },
+                    target: TaskTarget::Dedicated,
+                    model_profile_id: "fixture".into(),
+                    thinking_level: "medium".into(),
+                    run_options: BTreeMap::new(),
+                    use_memory: true,
+                    update_memory: true,
+                    status: TaskStatus::Active,
+                },
+                TaskKind::Briefing,
+                1,
+            )
+            .unwrap();
+        let claim = || {
+            store
+                .scheduled_task_claim_with(&policy.loupist_id, &task.id, now_ms(), true, |_| Ok(()))
+                .unwrap()
+                .unwrap()
+                .0
+                .run
+        };
+        let first = claim();
+        store
+            .scheduled_task_finish(
+                &policy.loupist_id,
+                &first.run_id,
+                RunStatus::Succeeded,
+                None,
+                now_ms(),
+            )
+            .unwrap();
+        let next = claim();
+        policy.session_id = next.thread_id.unwrap();
+        let capture = Arc::get_mut(&mut executor.capture).unwrap();
+        capture.bound_chat_id = Some(policy.session_id.clone());
+        capture.unattended_run_id = Some(next.run_id);
+        assert_eq!(
+            executor
+                .execute(&policy, ToolMethod::ScheduleQuiet, json!({}))
+                .await
+                .unwrap(),
+            json!({"quiet":true}),
+        );
+    }
+
+    #[tokio::test]
     async fn schedule_quiet_requires_a_committed_original_after_a_data_attempt() {
         let temp = tempfile::tempdir().unwrap();
         let (mut executor, policy) = fixture(&temp, true, "home-loupist-a");
@@ -3636,10 +3830,12 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn memory_schedules_require_both_grants_before_reading_or_saving() {
+    async fn ordinary_schedule_tools_edit_and_delete_a_legacy_briefing() {
         let temp = tempfile::tempdir().unwrap();
         let (executor, mut policy) = fixture(&temp, true, "home-loupist-a");
-        executor
+        policy.use_memory = false;
+        policy.propose_memory_updates = false;
+        let task = executor
             .state
             .store
             .scheduled_task_create_kind(
@@ -3647,7 +3843,7 @@ mod tests {
                 "briefing-loupist-a",
                 TaskDraft {
                     title: "Briefings".into(),
-                    prompt: "Read saved research".into(),
+                    prompt: "This is a scheduled briefing.".into(),
                     schedule: Schedule::Daily {
                         hour: 9,
                         minute: 0,
@@ -3661,158 +3857,39 @@ mod tests {
                     update_memory: true,
                     status: TaskStatus::Paused,
                 },
-                crate::scheduled_tasks::types::TaskKind::Briefing,
-                1,
-            )
-            .unwrap();
-        let briefing = json!({"schedule":{"kind":"daily","hour":9,"minute":0,"timezone":"Asia/Seoul"},"enabled":false});
-        for method in [ToolMethod::ScheduleBriefing] {
-            let params = { briefing.clone() };
-            for (read, save) in [(false, false), (true, false), (false, true)] {
-                policy.use_memory = read;
-                policy.propose_memory_updates = save;
-                assert!(
-                    matches!(
-                        executor.execute(&policy, method, params.clone()).await,
-                        Err(BrokerError::InvalidArguments { ref field, ref expected }) if field == "memory" && expected == "This needs Memory reads and saving, which are off for this Chat. Tell the user it was not changed."
-                    ),
-                    "{method:?}, read={read}, save={save}"
-                );
-            }
-            policy.use_memory = true;
-            policy.propose_memory_updates = true;
-            executor.execute(&policy, method, params).await.unwrap();
-        }
-        assert_eq!(
-            service::list(&executor.state, "loupist-a").unwrap().len(),
-            1
-        );
-    }
-
-    #[tokio::test]
-    async fn generic_briefing_controls_require_both_memory_grants_before_any_effect() {
-        use crate::scheduled_tasks::types::TaskKind;
-        let temp = tempfile::tempdir().unwrap();
-        let (executor, mut policy) = fixture(&temp, true, "home-loupist-a");
-        let draft = TaskDraft {
-            title: "Briefings".into(),
-            prompt: "Read saved research".into(),
-            schedule: Schedule::Daily {
-                hour: 9,
-                minute: 0,
-                timezone: "Asia/Seoul".into(),
-            },
-            target: TaskTarget::Dedicated,
-            model_profile_id: "fixture".into(),
-            thinking_level: "medium".into(),
-            run_options: BTreeMap::new(),
-            use_memory: true,
-            update_memory: true,
-            status: TaskStatus::Paused,
-        };
-        let task = executor
-            .state
-            .store
-            .scheduled_task_create_kind(
-                "loupist-a",
-                "briefing-loupist-a",
-                draft.clone(),
                 TaskKind::Briefing,
                 1,
             )
             .unwrap();
-        for (read, save) in [(false, false), (true, false), (false, true)] {
-            policy.use_memory = read;
-            policy.propose_memory_updates = save;
-            for (method, params) in [
-                (
-                    ToolMethod::ScheduleSetStatus,
-                    json!({"task_id":task.id,"expected_revision":task.revision,"status":"active"}),
-                ),
-                (
-                    ToolMethod::ScheduleSetStatus,
-                    json!({"task_id":task.id,"expected_revision":task.revision,"status":"paused"}),
-                ),
-                (ToolMethod::ScheduleRunNow, json!({"task_id":task.id})),
-            ] {
-                assert!(
-                    matches!(executor.execute(&policy, method, params).await,
-                    Err(BrokerError::InvalidArguments { ref field, .. }) if field == "memory"),
-                    "{method:?}: read={read}, save={save}"
-                );
-            }
-            let stored = service::get(&executor.state, "loupist-a", &task.id).unwrap();
-            assert_eq!(stored.revision, task.revision);
-            assert_eq!(stored.status, task.status);
-            assert!(service::runs(&executor.state, "loupist-a", &task.id)
-                .unwrap()
-                .is_empty());
-        }
-        // Both grants pass the status gate; custom tasks still need neither grant.
-        for (kind, read, save) in [
-            (TaskKind::Briefing, true, true),
-            (TaskKind::Custom, false, false),
-        ] {
-            policy.use_memory = read;
-            policy.propose_memory_updates = save;
-            let task = if kind == TaskKind::Briefing {
-                task.clone()
-            } else {
-                executor
-                    .state
-                    .store
-                    .scheduled_task_create(
-                        "loupist-a",
-                        TaskDraft {
-                            use_memory: false,
-                            update_memory: false,
-                            ..draft.clone()
-                        },
-                        1,
-                    )
-                    .unwrap()
-            };
-            let updated = executor
-                .execute(
-                    &policy,
-                    ToolMethod::ScheduleSetStatus,
-                    json!({"task_id":task.id,"expected_revision":task.revision,"status":"active"}),
-                )
-                .await
-                .unwrap();
-            assert_eq!(updated["status"], "paused");
-            assert_eq!(updated["awaiting_confirmation"], true);
-            approve(&executor, &updated);
-            // A durable in-flight claim proves Run now reaches the service after
-            // the grant gate without launching a process or making provider calls.
-            executor
-                .state
-                .store
-                .scheduled_task_claim_with("loupist-a", &task.id, 1_000, true, |_| Ok(()))
-                .unwrap()
-                .unwrap();
-            let refused = executor
-                .execute(
-                    &policy,
-                    ToolMethod::ScheduleRunNow,
-                    json!({"task_id":task.id}),
-                )
-                .await
-                .unwrap_err();
-            assert_eq!(refused.trace_reason(), "conflict");
-            let body = error_body(&refused);
-            assert_eq!(body["code"], "execution_failed");
-            assert_eq!(
-                body["message"],
-                "tool execution failed: This scheduled task is already running."
-            );
-            assert_eq!(
-                service::runs(&executor.state, "loupist-a", &task.id)
-                    .unwrap()
-                    .len(),
-                1
-            );
-        }
+        let prompt = "Summarize the latest filings. Answer in English.";
+        let proposal = executor
+            .execute(
+                &policy,
+                ToolMethod::ScheduleUpdate,
+                json!({
+                    "task_id": task.id, "expected_revision": task.revision,
+                    "prompt": prompt, "session_mode": "fresh",
+                }),
+            )
+            .await
+            .unwrap();
+        assert_eq!(proposal["awaiting_confirmation"], true);
+        let updated = approve(&executor, &proposal);
+        assert_eq!(updated.id, task.id);
+        assert_eq!(updated.kind, TaskKind::Briefing);
+        assert_eq!(updated.prompt, prompt);
+        assert_eq!(updated.target, TaskTarget::NewChat);
+        executor
+            .execute(
+                &policy,
+                ToolMethod::ScheduleDelete,
+                json!({"task_id": updated.id, "expected_revision": updated.revision}),
+            )
+            .await
+            .unwrap();
+        assert!(service::find(&executor.state, "loupist-a", &task.id)
+            .unwrap()
+            .is_none());
     }
 
     #[tokio::test]
@@ -4092,7 +4169,6 @@ mod tests {
         let (executor, policy) = fixture(&temp, false, "home-loupist-a");
         for method in [
             ToolMethod::ScheduleHandoff,
-            ToolMethod::ScheduleBriefing,
             ToolMethod::ScheduleCreate,
             ToolMethod::ScheduleUpdate,
             ToolMethod::ScheduleSetStatus,
@@ -4130,7 +4206,7 @@ mod tests {
             .is_empty());
     }
 
-    fn learning_program(valid: bool) -> Value {
+    pub(in crate::commands::tool_executor) fn learning_program(valid: bool) -> Value {
         let mut body = json!({
             "request_key": "track",
             "title": "Northwind daily",
@@ -4141,7 +4217,7 @@ mod tests {
             "scope": {"connections": "all_enabled", "web": true},
             "keeps": {"sources": true, "lens": true, "asset_reads": true},
             "report": "when_new",
-            "delivery": {"to": "briefing"},
+            "delivery": {"to": "bot"},
         });
         if !valid {
             body["subjects"] = json!([{"name": "A theme with no asset"}]);
@@ -4627,7 +4703,11 @@ mod tests {
             .is_empty());
     }
 
-    fn queue_learning_handoff(executor: &AppToolExecutor, id: &str, created_at_ms: i64) {
+    pub(in crate::commands::tool_executor) fn queue_learning_handoff(
+        executor: &AppToolExecutor,
+        id: &str,
+        created_at_ms: i64,
+    ) {
         use crate::scheduled_tasks::{questions, types::QuestionReceipt};
         questions::enqueue(
             &executor.state,

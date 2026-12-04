@@ -13,8 +13,10 @@ pub(crate) mod memory_controls;
 pub(crate) mod memory_usage;
 pub(crate) mod method_learning;
 pub(crate) mod principles;
+pub(crate) mod world_restore;
 pub(crate) mod world_schema;
 mod world_setup;
+pub(crate) mod world_storage;
 pub(crate) use followed::{sync_followed_assets, FollowedSync};
 pub(crate) use world_setup::{
     follow_recommended_world_model, follow_recommended_world_models,
@@ -459,7 +461,7 @@ pub(crate) fn map(
         .store
         .map_context(&request.loupist_id)
         .map_err(super::map_store)?;
-    with_loupist_knowledge(state, &request.loupist_id, |tx, blobs| {
+    read_loupist_knowledge(state, &request.loupist_id, |tx, blobs| {
         let write = crate::knowledge::KnowledgeWrite::bind(tx, blobs);
         let Some(cutoff) = cutoff else {
             return write.map(&request, &context, None);
@@ -1330,7 +1332,7 @@ pub(crate) fn world_query(
 ) -> Result<WorldQueryDto, CommandError> {
     admit(state, &request.loupist_id)?;
     let cutoff = as_of::Cutoff::requested(request.as_of.as_deref())?;
-    with_loupist_knowledge(state, &request.loupist_id.clone(), |tx, blobs| {
+    read_loupist_knowledge(state, &request.loupist_id.clone(), |tx, blobs| {
         let write = crate::knowledge::KnowledgeWrite::bind(tx, blobs);
         // The renderer browses the live World. A continuation still belongs to
         // the exact snapshot that issued its cursor, as do model reads.
@@ -2051,6 +2053,13 @@ fn summarize(
     let revision_id = module.revision_id.clone().unwrap_or_default();
     let revision_digest = if revision_id.is_empty() {
         String::new()
+    } else if module.kind == RecordKind::World {
+        crate::knowledge::world_changes::head_revision(
+            write.transaction(),
+            &module.record_id,
+            &revision_id,
+        )?
+        .revision_digest
     } else {
         write
             .get_revision(loupist_id, &revision_id)?
@@ -2185,11 +2194,38 @@ pub(crate) fn with_loupist_knowledge<T>(
     loupist_id: &str,
     body: impl FnOnce(&rusqlite::Transaction<'_>, &BlobStore) -> crate::knowledge::KnowledgeResult<T>,
 ) -> Result<T, CommandError> {
-    let blobs = knowledge_blobs_for_loupist(state, loupist_id)?;
-    let mut connection = state
-        .store
-        .lock_loupist(loupist_id)
-        .map_err(map_knowledge_store)?;
+    with_knowledge_connection(state, loupist_id, false, body)
+}
+
+pub(in crate::commands) fn read_loupist_knowledge<T>(
+    state: &AppState,
+    loupist_id: &str,
+    body: impl FnOnce(&rusqlite::Transaction<'_>, &BlobStore) -> crate::knowledge::KnowledgeResult<T>,
+) -> Result<T, CommandError> {
+    with_knowledge_connection(state, loupist_id, true, body)
+}
+
+fn with_knowledge_connection<T>(
+    state: &AppState,
+    loupist_id: &str,
+    read_only: bool,
+    body: impl FnOnce(&rusqlite::Transaction<'_>, &BlobStore) -> crate::knowledge::KnowledgeResult<T>,
+) -> Result<T, CommandError> {
+    let mut connection = if read_only {
+        state.store.lock_loupist_read(loupist_id)
+    } else {
+        state.store.lock_loupist(loupist_id)
+    }
+    .map_err(map_knowledge_store)?;
+    let blobs = if state.store.is_folder_catalog() {
+        let directory = connection
+            .path()
+            .and_then(|path| std::path::Path::new(path).parent())
+            .ok_or_else(|| CommandError::internal("Loupist folder unavailable"))?;
+        BlobStore::open(directory.join("knowledge-blobs")).map_err(map_knowledge)?
+    } else {
+        knowledge_blobs(state)?
+    };
     let transaction = connection
         .transaction()
         .map_err(|error| map_knowledge_store(error.into()))?;
@@ -2253,6 +2289,9 @@ fn map_knowledge(error: KnowledgeError) -> CommandError {
     }
     if matches!(error, KnowledgeError::AllowanceChanged) {
         return CommandError::new(crate::app::CommandErrorCode::AllowanceChanged, "");
+    }
+    if let Some(refusal) = world_restore::refusal(&error) {
+        return refusal;
     }
     let code = error.code();
     match code {
@@ -2353,9 +2392,9 @@ mod memory_error_tests {
 }
 
 pub(crate) mod world_changes;
-pub(in crate::commands) use world_changes::{
-    read_between, read_changes, read_lineage, since_read_block,
-};
+pub(crate) mod world_corrections;
+pub(crate) mod world_entity_corrections;
+pub(in crate::commands) use world_changes::{read_between, read_changes_scoped, since_read_block};
 
 #[cfg(test)]
 mod table_preview_tests {
@@ -2410,7 +2449,7 @@ pub(crate) mod e2e_fixture;
 pub(crate) use e2e_fixture::seed_e2e_knowledge_fixture;
 
 #[cfg(test)]
-pub(in crate::commands) mod as_of_oracle;
+pub(crate) mod as_of_oracle;
 #[cfg(test)]
 mod memory_tests;
 #[cfg(test)]
@@ -2422,6 +2461,289 @@ mod selected_reference_tests;
 
 #[cfg(test)]
 mod world_tables_oracle;
+
+#[cfg(test)]
+mod world_store_reader_tests {
+    use super::as_of_oracle::{build, normalize, run_tool, Spec, LOUPIST, SEARCH_WORD};
+    use super::*;
+    use crate::broker::ToolMethod;
+    use serde_json::{json, Value};
+
+    fn switch_to_tables(
+        tx: &rusqlite::Transaction<'_>,
+        world: &str,
+    ) -> crate::knowledge::KnowledgeResult<()> {
+        tx.execute_batch("UPDATE knowledge_erasure SET armed = 1 WHERE id = 1")?;
+        assert_eq!(
+            tx.execute(
+                "DELETE FROM knowledge_world_snapshots WHERE record_id = ?1",
+                [world]
+            )?,
+            1
+        );
+        tx.execute_batch("UPDATE knowledge_erasure SET armed = 0 WHERE id = 1")?;
+        assert_eq!(
+            tx.execute(
+                "UPDATE knowledge_world_tables_state SET store = 'tables' WHERE world_record_id = ?1",
+                [world],
+            )?,
+            1
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn readers_return_the_same_answers_without_a_world_snapshot() {
+        let spec = Spec::generate(0);
+        let built = build(&spec, &spec.plan());
+        let revision = with_loupist_knowledge(&built.state, LOUPIST, |tx, _| {
+            Ok(tx.query_row(
+                "SELECT revision_id FROM knowledge_record_heads WHERE record_id = ?1",
+                [&built.world],
+                |row| row.get::<_, String>(0),
+            )?)
+        })
+        .unwrap();
+        let pin = crate::commands::ChatKnowledgePin {
+            kind: "world_node".into(),
+            record_id: Some(built.world.clone()),
+            revision_id: Some(revision),
+            object_id: "node-c0".into(),
+            span_id: None,
+            label: String::new(),
+            selection: None,
+        };
+        let read_views = || {
+            let catalog = catalog(
+                &built.state,
+                KnowledgeCatalogRequest {
+                    loupist_id: LOUPIST.into(),
+                },
+            )
+            .unwrap();
+            let map = map(
+                &built.state,
+                crate::knowledge::KnowledgeMapQuery {
+                    loupist_id: LOUPIST.into(),
+                    max_nodes: None,
+                    as_of: None,
+                },
+            )
+            .unwrap();
+            let selected =
+                selected_reference_hints(&built.state, LOUPIST, std::slice::from_ref(&pin))
+                    .unwrap()
+                    .expect("the World node must resolve");
+            let filtered = host_search_with_options(
+                &built.state,
+                LOUPIST,
+                "*",
+                "world",
+                &crate::knowledge::SearchOptions {
+                    companies: spec
+                        .nodes
+                        .iter()
+                        .filter(|node| node.kind == "company")
+                        .map(|node| node.name.clone())
+                        .collect(),
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+            assert!(filtered.as_array().is_some_and(|hits| !hits.is_empty()));
+            json!({"catalog": catalog, "map": map, "selected": selected, "filtered": filtered})
+        };
+        let read_tools =
+            || {
+                let tools: Vec<_> = [
+                (
+                    ToolMethod::WorldRead,
+                    json!({"scope": "world", "recordId": built.world, "centerNodeId": "node-c0"}),
+                ),
+                (ToolMethod::WorldSearch, json!({"query": SEARCH_WORD, "scope": "world"})),
+                (
+                    ToolMethod::WorldChanges,
+                    json!({"since": "2025-12-01", "axis": "recorded", "limit": 50}),
+                ),
+            ]
+            .into_iter()
+            .map(|(method, params)| {
+                let answer = run_tool(&built, None, method, params);
+                assert!(answer.result.get("error").is_none(), "{}", answer.result);
+                json!({"result": answer.result, "receipts": answer.receipts})
+            })
+            .collect();
+                normalize(&json!(tools), &built.names)
+            };
+        let expected = (read_views(), read_tools());
+        with_loupist_knowledge(&built.state, LOUPIST, |tx, _| {
+            switch_to_tables(tx, &built.world)
+        })
+        .unwrap();
+        let actual = (read_views(), read_tools());
+        assert_eq!(actual, expected);
+        with_loupist_knowledge(&built.state, LOUPIST, |tx, _| {
+            tx.execute_batch("DROP TRIGGER knowledge_record_revisions_no_update")?;
+            tx.execute(
+                "UPDATE knowledge_record_revisions SET payload_json = '{}' WHERE record_id = ?1",
+                [&built.world],
+            )?;
+            tx.execute_batch(
+                "CREATE TRIGGER knowledge_record_revisions_no_update BEFORE UPDATE ON knowledge_record_revisions
+                 BEGIN SELECT RAISE(ABORT, 'immutable'); END;",
+            )?;
+            Ok(())
+        }).unwrap();
+        let views: Value = read_views();
+        assert_eq!(views, expected.0);
+    }
+
+    #[test]
+    fn shared_pack_import_reads_dependencies_from_the_table_store() {
+        use crate::knowledge::{shared_pack, world_store};
+
+        let mut spec = Spec::generate(0);
+        spec.recaptures.clear();
+        spec.reset = None;
+        let built = build(&spec, &spec.plan());
+        with_loupist_knowledge(&built.state, LOUPIST, |tx, blobs| {
+            let dependencies = world_store::dependencies(tx, &built.world)?;
+            assert!(!dependencies.is_empty());
+            let (head, _) = world_store::load_body(tx, &built.world, world_store::Tier::All)?;
+            // Release A exercises table-backed reads. A withdrawal for a
+            // missing claim reads the body and dependencies without sealing.
+            let import = || shared_pack::import_world(
+                tx,
+                blobs,
+                LOUPIST,
+                &shared_pack::WorldImport {
+                    import_id: "r1-fixture",
+                    pack_id: "r1-fixture",
+                    pack_name: "Reader parity",
+                    author: None,
+                    license: "CC0-1.0",
+                    entities: &[],
+                    claims: &[],
+                    sources: &[],
+                    at_ms: head.at_ms + 1_000,
+                    known_spans: &Default::default(),
+                    withdraw: &std::collections::BTreeSet::from(["claim-not-in-world".into()]),
+                    version: None,
+                },
+            );
+            let expected = import()?;
+            assert_eq!(expected, shared_pack::WorldImported::default());
+            switch_to_tables(tx, &built.world)?;
+            tx.execute_batch("DROP TRIGGER knowledge_record_revisions_no_update")?;
+            tx.execute(
+                "UPDATE knowledge_record_revisions SET payload_json = '{}', dependency_json = '{}'
+                 WHERE record_id = ?1",
+                [&built.world],
+            )?;
+            tx.execute_batch(
+                "CREATE TRIGGER knowledge_record_revisions_no_update BEFORE UPDATE ON knowledge_record_revisions
+                 BEGIN SELECT RAISE(ABORT, 'immutable'); END;",
+            )?;
+            assert_eq!(import()?, expected);
+            assert_eq!(world_store::dependencies(tx, &built.world)?, dependencies);
+            Ok(())
+        }).unwrap();
+    }
+
+    #[test]
+    fn shared_pack_removal_purges_a_source_left_only_in_world_history() {
+        use super::as_of_oracle::{claim, source};
+        use crate::knowledge::{shared_pack, world_store, Authorship, KnowledgeWrite, SealWorld};
+        use rusqlite::params;
+
+        const CANARY: &str = "removed-pack-history-canary";
+        let spec = Spec::manual(
+            vec![source(
+                "pack-source",
+                Authorship::Publisher,
+                Some("2026-04-05"),
+                "2026-04-05",
+            )],
+            vec![claim(CANARY, [0, 1], &[0])],
+        );
+        let built = build(&spec, &spec.plan());
+        let source = &built.sources[&0];
+        with_loupist_knowledge(&built.state, LOUPIST, |tx, blobs| {
+            let world = &built.world;
+            let (head, body) = world_store::load_body(tx, world, world_store::Tier::All)?;
+            assert!(body.claims.iter().any(|claim| claim.id == CANARY));
+            assert_eq!(
+                tx.execute(
+                    "INSERT OR REPLACE INTO knowledge_world_checkpoints (
+                       world_record_id, seq, revision_id, revision_digest, taken_at_ms, reason,
+                       counts_json, dependency_json, snapshot_json
+                     )
+                     SELECT t.world_record_id, t.seq, r.revision_id, r.revision_digest,
+                            r.created_at_ms, 'periodic', t.counts_json, r.dependency_json, s.snapshot_json
+                     FROM knowledge_world_tables_state t
+                     JOIN knowledge_record_revisions r ON r.revision_id = t.revision_id
+                     JOIN knowledge_world_snapshots s ON s.revision_id = r.revision_id
+                     WHERE t.world_record_id = ?1",
+                    [world],
+                )?,
+                1
+            );
+            let write = KnowledgeWrite::bind(tx, blobs);
+            let clean = write.seal_world(SealWorld {
+                loupist_id: LOUPIST.into(),
+                record_id: world.clone(),
+                expected_revision_id: Some(head.revision_id),
+                at_ms: head.at_ms + 1,
+                nodes: body.nodes,
+                claims: Vec::new(),
+                annotations: Vec::new(),
+                dependencies: Vec::new(),
+            })?;
+            let (_, clean_body) = world_store::load_body(tx, world, world_store::Tier::All)?;
+            assert!(clean_body.claims.is_empty());
+            assert!(world_store::dependencies(tx, world)?.is_empty());
+            assert!(tx.query_row(
+                "SELECT EXISTS(SELECT 1 FROM knowledge_world_checkpoints
+                     WHERE world_record_id = ?1 AND instr(snapshot_json, ?2) > 0
+                       AND instr(dependency_json, ?3) > 0)
+                     AND EXISTS(SELECT 1 FROM knowledge_world_row_log
+                     WHERE world_record_id = ?1 AND instr(before_json, ?2) > 0)",
+                params![world, CANARY, source.record_id],
+                |row| row.get::<_, bool>(0),
+            )?);
+            let refs = shared_pack::ImportRefs {
+                claims: [CANARY.into()].into(),
+                spans: [source.span_id.clone().unwrap()].into(),
+                sources: [source.record_id.clone()].into(),
+                ..Default::default()
+            };
+            assert_eq!(
+                shared_pack::remove_world(
+                    tx, blobs, LOUPIST, "pack", "Pack", &refs, head.at_ms + 2,
+                )?,
+                (0, 0)
+            );
+            let (new_head, new_body) = world_store::load_body(tx, world, world_store::Tier::All)?;
+            assert_ne!(new_head.revision_id, clean.revision_id);
+            assert_eq!(new_body, clean_body);
+            assert!(tx.query_row(
+                "SELECT count(*) = 1
+                        AND max(revision_id = ?2 AND reason = 'after_reset'
+                            AND instr(snapshot_json, ?3) = 0 AND instr(dependency_json, ?4) = 0)
+                 FROM knowledge_world_checkpoints WHERE world_record_id = ?1",
+                params![world, new_head.revision_id, CANARY, source.record_id],
+                |row| row.get::<_, bool>(0),
+            )?);
+            assert!(!tx.query_row(
+                "SELECT EXISTS(SELECT 1 FROM knowledge_world_row_log WHERE world_record_id = ?1)",
+                [world],
+                |row| row.get::<_, bool>(0),
+            )?);
+            Ok(())
+        })
+        .unwrap();
+    }
+}
 
 #[cfg(test)]
 #[test]

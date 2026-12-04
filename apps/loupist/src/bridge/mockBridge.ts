@@ -1,6 +1,8 @@
 import type { DeliveryRequest, LearningProgramUndoAllRequest, LearningProgramUpdateRequest, PresetCommand, ResidentRequest, RunNowRequest, TemplatesRequest, BotFocusRequest, ProposalDeclineRequest, ProposalVisitRequest } from "../contracts/generated";
 import { MockLegacyHoldings } from "./mock/legacyHoldings";
-import type { AttentionItem, AttentionNotifyRequest } from "../contracts/attention";
+import type { AttentionDismissRequest, AttentionGuard, AttentionSnapshot, AttentionNotifyRequest } from "../contracts/attention";
+import { liveRequestTtlMs, MockAttention, type AttentionSeed } from "./mock/attention";
+import { isAttentionObservation } from "../contracts/attention";
 import { CURRENT_NOTICE_VERSION } from "./notice";
 import type { PrincipleListRequest, PrincipleCreateRequest, PrincipleUpdateRequest, PrincipleArchiveRequest } from "../contracts/knowledge";
 import { MockCustomConnections } from "./mock/customConnections";
@@ -13,8 +15,9 @@ import { MockSharing } from "./mock/sharing";
 import type { SharingBridge } from "../contracts/sharing";
 import { workspaceFolderName } from "../lib/loupistFolder";
 import { AGENT_SKILLS, FIXED_AGENT_SKILLS, visibleSkill } from "../lib/agentSkills";
+import { resolveLanguage } from "../i18n/useLanguage";
 import type * as Contract from "../types";
-import type { ComposerModelRead, ComposerModelSelection, ComposerModelWrite } from "../contracts/generated";
+import type { BotMemoryListEntry, ComposerModelRead, ComposerModelSelection, ComposerModelWrite } from "../contracts/generated";
 import {
   ASSET_LOOKUP_SOURCE_ID,
   createMockLoupistCapabilityBindings,
@@ -33,6 +36,7 @@ import worldDefaults from "../../world-model-defaults.json";
 import { defaultRunOptions } from "../lib/modelSelection";
 import { executionModelLock, initialModelCatalog, listProviderModels, mockModelSelection, mockProviderStatus, type MockModelIdentity } from "./mock/models";
 import { commandError } from "./mock/commandError";
+import { MockBotInbox } from "./mock/botInbox";
 
 /** The host's lowest learning allowance above 0 (a light update's hard budget) and its program cap. */
 const MOCK_LEARNING_MINIMUM = 26;
@@ -43,6 +47,31 @@ import { mockUsageSummary } from "./mock/usage";
 const bundledSkillSources = import.meta.glob<string>("../../agent/skills/*/SKILL.md", { query: "?raw", import: "default" });
 /** The SKILL.md body after its front matter, as `skills.rs` returns it. */
 const skillBody = (source: string) => source.replace(/^---\r?\n[\s\S]*?\r?\n---\r?\n/, "").replace(/^\n+/, "");
+
+/** Mirrors the host's util/credential_text.rs for preview Memory edits. */
+function containsCredentialText(text: string): boolean {
+  const lower = text.replace(/[A-Z]/g, letter => letter.toLowerCase());
+  if (lower.includes("-----begin")) return true;
+
+  const assignedNames = /(?<![a-z0-9])(?:access_token|api[_-]?key|app_?key|appsecret|authorization|client_secret|credentials?|crtfc_key|passwd|password|private_key|refresh_token|secret|token)/g;
+  for (const name of lower.matchAll(assignedNames)) {
+    const rest = lower.slice(name.index + name[0].length);
+    if (/^["']*\p{White_Space}*[:=]["'\p{White_Space}]*[^"'\p{White_Space},}\]]/u.test(rest)) return true;
+  }
+
+  const authSchemes = /(?<![a-z0-9])(?:bearer|basic)/gi;
+  for (const scheme of text.matchAll(authSchemes)) {
+    const rest = text.slice(scheme.index + scheme[0].length);
+    const token = /^\p{White_Space}+([^\p{White_Space}"',;]+)/u.exec(rest)?.[1];
+    if (token && /^[a-zA-Z0-9._~+/=-]{12,}$/.test(token) &&
+        (/[0-9+/=]/.test(token) || (/[A-Z]/.test(token) && /[a-z]/.test(token)))) return true;
+  }
+
+  const secretQuery = /[?&](?:key|token|apikey|api_key|access_token|secret|sig|signature|password)=/;
+  const keyPrefix = /(?<![a-z0-9])(?:sk-[a-z0-9_-]{6}|(?:gh[pos]_|github_pat_)[a-z0-9_-]{20}|xox[bp]-[a-z0-9_-]{10}|akia[a-z0-9_-]{16}|aiza[a-z0-9_-]{30})/;
+  const urlUserinfo = /:\/\/[^\p{White_Space}/?#]*@/u;
+  return secretQuery.test(lower) || keyPrefix.test(lower) || urlUserinfo.test(lower);
+}
 
 export class MockLoupistBridge implements Contract.LoupistBridge {
   private scripts = new Map<string, import("../contracts/generated").ScriptVersion[]>();
@@ -106,7 +135,13 @@ export class MockLoupistBridge implements Contract.LoupistBridge {
   customConnectionAuthorize(request: Parameters<CustomConnectionsBridge["customConnectionAuthorize"]>[0]) { return this.customConnections.customConnectionAuthorize(request); }
   customConnectionSignIn(request: Parameters<CustomConnectionsBridge["customConnectionSignIn"]>[0]) { return this.customConnections.customConnectionSignIn(request); }
   customConnectionSignInCancel(request: Parameters<CustomConnectionsBridge["customConnectionSignInCancel"]>[0]) { return this.customConnections.customConnectionSignInCancel(request); }
-  customToolApprove(request: Parameters<CustomConnectionsBridge["customToolApprove"]>[0]) { return this.customConnections.customToolApprove(request); }
+  async customToolApprove(request: Parameters<CustomConnectionsBridge["customToolApprove"]>[0]) {
+    this.attention.guard(request);
+    const connection = await this.customConnections.customToolApprove(request);
+    this.attentionItems = this.attentionItems.filter(row => row.kind !== "approval" || row.loupistId !== request.loupist_id
+      || row.connectionId !== request.connection_id || row.toolName !== request.tool_name);
+    return connection;
+  }
   /** Sharing fixtures; previews and tests adjust its public fields. */
   readonly sharing = new MockSharing({
     createLoupist: async (name, tone) => (await this.loupistCreate({ name, tone })).id,
@@ -154,7 +189,7 @@ export class MockLoupistBridge implements Contract.LoupistBridge {
   async pickFile(_request: { title: string; filters: { name: string; extensions: string[] }[] }): Promise<string | null> { return "/mock/holdings.csv"; }
   async clipboardReadImage(): ReturnType<Contract.LoupistBridge["clipboardReadImage"]> { return { status: "unavailable" }; }
 
-  private admitAssetLoupist(loupistId: string) {
+  private admitLoupist(loupistId: string) {
     if (!this.state.loupists.some(item => item.id === loupistId && item.availability.status === "available")) {
       throw commandError("loupist_storage_unavailable", "Loupist storage is unavailable.");
     }
@@ -163,7 +198,7 @@ export class MockLoupistBridge implements Contract.LoupistBridge {
   /** The asset catalog, pages and stored prices; previews and tests install fixtures here. */
   readonly assets = new MockAssets(
     loupistId => (this.state.knowledgeStores[loupistId] as { journals?: Contract.JournalRecord[] } | undefined)?.journals ?? [],
-    loupistId => this.admitAssetLoupist(loupistId),
+    loupistId => this.admitLoupist(loupistId),
     () => this.state.loupists.map(loupist => loupist.id),
   );
   assetsList(request: AssetsListRequest) { return this.assets.assetsList(request); }
@@ -214,7 +249,11 @@ export class MockLoupistBridge implements Contract.LoupistBridge {
   assetPriceCheck(request: AssetIdRequest) { return this.assets.assetPriceCheck(request); }
   assetPriceSeries(request: AssetPriceSeriesRequest) { return this.assets.assetPriceSeries(request); }
   watchlistQuotes(request: AssetsListRequest) { return this.assets.watchlistQuotes(request); }
-  assetPageSeen(request: AssetIdRequest) { return this.assets.assetPageSeen(request); }
+  async assetPageSeen(request: AssetIdRequest) {
+    await this.assets.assetPageSeen(request);
+    this.attentionItems = this.attentionItems.filter(row => row.loupistId !== request.loupistId || row.kind !== "lineCrossed" || row.recordId !== request.assetId);
+    this.emitInbox(request.loupistId);
+  }
   assetEntitySet(request: AssetEntitySetRequest) { return this.assets.assetEntitySet(request); }
   assetVerdictUndo(request: AssetVerdictUndoRequest) { return this.assets.assetVerdictUndo(request); }
   onAssetsChanged(handler: () => void) { return this.assets.onAssetsChanged(handler); }
@@ -231,7 +270,7 @@ export class MockLoupistBridge implements Contract.LoupistBridge {
   /** Shared FX fixtures and an invalidation publisher for tests and previews. */
   readonly fxDisplayControl = new MockFxDisplay();
   async fxDisplay({ loupistId }: Contract.FxDisplayRequest): Promise<Contract.FxDisplay> {
-    this.admitAssetLoupist(loupistId);
+    this.admitLoupist(loupistId);
     const { display_currency: currency } = this.configuration.read({ kind: "global" }).effective.appearance;
     if (!currency) return { state: "unset" };
     const bindings = await this.loupistCapabilityList(loupistId);
@@ -263,6 +302,20 @@ export class MockLoupistBridge implements Contract.LoupistBridge {
     if (cap !== undefined && (cap < 1 || cap > MOCK_LEARNING_CAP)) {
       throw commandError("invalid_configuration", `learning_program_cap must be between 1 and ${MOCK_LEARNING_CAP}, not ${cap}`, { reason: "learning_program_cap", minimum: 1, maximum: MOCK_LEARNING_CAP });
     }
+    // The host's per-source floor (`commands::configuration::update_config`).
+    if (scope.kind === "global") {
+      const allowances = [request.set.background_daily_requests, request.set.world_chat_daily_requests];
+      if (allowances.some((limit) => limit !== undefined && limit > 0)) {
+        const minimum = knowledge.maxSourceCallLimit(this.state);
+        if (allowances.some((limit) => limit !== undefined && limit > 0 && limit < minimum)) {
+          throw commandError(
+            "invalid_configuration",
+            `A daily allowance must be zero or at least ${minimum}.`,
+            { reason: "below_source_call_limit", minimum },
+          );
+        }
+      }
+    }
     const workspace = scope.kind === "project" ? this.state.loupists.find((loupist) => loupist.id === scope.loupistId)?.workspace_path : undefined;
     if (scope.kind === "project" && !workspace) throw new Error("Loupist not found.");
     const previousCurrency = this.configuration.read(scope, workspace).effective.appearance.display_currency;
@@ -286,12 +339,33 @@ export class MockLoupistBridge implements Contract.LoupistBridge {
   private readonly inboxListeners = new Set<(event: Contract.InboxChangedEvent) => void>();
   onInboxChanged(handler: (event: Contract.InboxChangedEvent) => void) { this.inboxListeners.add(handler); return () => { this.inboxListeners.delete(handler); }; }
   onInboxOpen(_handler: (event: Contract.InboxOpenEvent) => void) { return () => {}; }
-  briefingSettingsGet(request: { loupistId: string }) { return this.scheduled.briefingSettingsGet(request); }
-  briefingSettingsSet(request: Contract.BriefingSettingsRequest) { return this.scheduled.briefingSettingsSet(request); }
-  botOfferAccept(request: { loupistId: string; offerId: string }) { return this.scheduled.acceptOffer(request); }
-  botOfferDismiss(request: { loupistId: string; offerId: string }) { return this.scheduled.dismissOffer(request); }
-  async botAskAnswer(request: { loupistId: string; askId: string; choice: number }) { this.scheduled.answerAsk(request); }
-  // The fixture already has a briefing, so the automatic default has turned menu-bar residence on.
+  private homeOffer(owner: string, id: string) {
+    return this.state.threads[owner]?.flatMap(thread => thread.messages).flatMap(message => message.offers ?? []).find(offer => offer.id === id)
+      ?? this.attentionItems.find(item => item.loupistId === owner && item.kind === "offer" && item.recordId === id)?.offer;
+  }
+  async botOfferAccept(request: Partial<AttentionGuard> & { loupistId: string; offerId: string }) {
+    this.attention.guard(request);
+    const offer = this.homeOffer(request.loupistId, request.offerId);
+    if (!offer || offer.dismissed || offer.dismissalPending || Math.min(offer.expiresAtMs, offer.runAtMs ?? Infinity) <= Date.now() || offer.taskId) throw new Error("This offer is no longer waiting.");
+    return this.attention.commitTogether(async () => {
+      const task = await this.scheduled.fromPreset({ loupistId: request.loupistId, preset: offer.preset, subjects: [{ asset: offer.assetId }],
+        params: offer.resultsDate ? { results_date: offer.resultsDate } : undefined });
+      offer.taskId = task.id;
+      offer.resolvedAtMs = Date.now();
+      this.emitInbox(request.loupistId);
+      return task;
+    });
+  }
+  async botAskAnswer(request: Partial<AttentionGuard> & { loupistId: string; askId: string; choice: number }) {
+    this.attention.guard(request);
+    const ask = this.state.threads[request.loupistId]?.flatMap(thread => thread.messages).find(row => row.ask?.id === request.askId)?.ask
+      ?? this.attentionItems.find(item => item.loupistId === request.loupistId && item.kind === "ask" && item.recordId === request.askId)?.ask;
+    if (!ask || ask.dismissed || ask.choice !== undefined || ask.expiresAtMs <= Date.now() || !ask.options[request.choice]) throw new Error("This question is no longer waiting.");
+    ask.choice = request.choice;
+    ask.resolvedAtMs = Date.now();
+    this.emitInbox(request.loupistId);
+  }
+  // The fixture already has a schedule, so the automatic default has turned menu-bar residence on.
   resident: Contract.BriefingResidentSettings = { keepRunning: true, notificationPermissionAsked: false, keepRunningChoice: null, loginItem: "unavailable", loginItemTurnedOff: false };
   async briefingResidentSettingsGet() { return { ...this.resident, loginItemTurnedOff: false }; }
   async briefingResidentSettingsSet({ keepRunning, notifications }: ResidentRequest) {
@@ -315,22 +389,89 @@ export class MockLoupistBridge implements Contract.LoupistBridge {
   inboxRunGet(request: import("../contracts/generated").InboxRunRequest) { return this.scheduled.inboxRunGet(request); }
   inboxMarkRead(request: { loupistId: string; runIds: string[] }) { return this.scheduled.inboxMarkRead(request); }
   inboxUnreadCounts() { return this.scheduled.inboxUnreadCounts(); }
-  /** Previews and tests set this; the mock has no refused tools or due checks of its own. */
-  attentionItems: AttentionItem[] = [];
-  async attentionList() { return structuredClone(this.attentionItems); }
+  private readonly attention: MockAttention;
+  private emitInbox(loupistId: string) {
+    this.attention.read();
+    for (const handler of this.inboxListeners) handler({ loupistId });
+  }
+  get attentionItems() { return this.attention.seeds; }
+  set attentionItems(rows: AttentionSeed[]) { this.attention.seeds = rows; this.attention.read(); }
+  /** Stream fixture lifecycle; the committed projection also works before the message mounts. */
+  setLiveAttention(request: Pick<Contract.ChatSendRequest, "loupist_id" | "thread_id" | "run_id">, card: Contract.ChatApproval | Contract.ChatQuestion) {
+    const common = { loupistId: request.loupist_id, loupistName: this.state.loupists.find(owner => owner.id === request.loupist_id)?.name ?? "",
+      recordId: card.requestId, chatId: request.thread_id, runId: request.run_id, atMs: card.requestedAtMs,
+      expiresAtMs: card.requestedAtMs + liveRequestTtlMs };
+    const row: AttentionSeed = "question" in card
+      ? { ...common, kind: "question", title: card.question, question: structuredClone(card) }
+      : { ...common, kind: "interactiveApproval", title: card.connectionName + " · " + card.toolName, approval: structuredClone(card),
+        connectionId: card.connectionId, connectionName: card.connectionName, toolName: card.toolName };
+    this.attentionItems = [...this.attentionItems.filter(seed => seed.loupistId !== row.loupistId || seed.kind !== row.kind || seed.recordId !== row.recordId), row];
+  }
+  expireRunAttention(runId: string) {
+    for (const item of this.attentionItems) {
+      if (item.runId !== runId) continue;
+      if (item.approval?.state === "waiting") item.approval.state = "expired";
+      if (item.question?.state === "waiting") item.question.state = "expired";
+    }
+    this.attention.read();
+  }
+  async attentionList() { return this.attention.read(); }
+  onAttentionChanged(handler: (snapshot: AttentionSnapshot) => void, ready: () => void) {
+    return this.attention.subscribe(handler, ready);
+  }
+  async attentionItemDismiss(request: AttentionDismissRequest) {
+    this.attention.guard(request);
+    const { loupist_id, kind, record_id, expected_revision, visit } = request;
+    if (visit != null) this.requireVisit(loupist_id, visit);
+    const matches = (item: AttentionSeed) => item.loupistId === loupist_id && item.kind === kind && item.recordId === record_id;
+    const item = this.attention.read().items.find(matches);
+    if (item && isAttentionObservation(item)) {
+      if (request.occurrence_at_ms !== item.atMs || request.due_date !== item.dueDate) throw new Error("The waiting item changed.");
+      this.attention.acknowledge(item);
+      return this.attention.read();
+    }
+    if (kind === "handoffQuestion") {
+      const explicit = this.handoffResolutions.get(`${loupist_id}\0${record_id}`);
+      if (explicit ? explicit.outcome !== "pending" || (explicit.expires_at_ms ?? Infinity) <= Date.now() : !this.attentionItems.some(matches)) {
+        throw new Error("The waiting item changed. Reload and try again.");
+      }
+      this.setHandoffResolution(loupist_id, { handoff_id: record_id, post_id: record_id, ...explicit, outcome: "declined" });
+      return this.attention.read();
+    }
+    if (kind === "offer" || kind === "ask") {
+      const home = this.state.threads[loupist_id]?.find(thread => thread.id === `home-${loupist_id}`);
+      const message = home?.messages.find(row => kind === "ask" ? row.ask?.id === record_id : row.offers?.some(offer => offer.id === record_id));
+      const seed = this.attentionItems.find(matches);
+      const card = kind === "ask" ? message?.ask ?? seed?.ask : message?.offers?.find(row => row.id === record_id) ?? seed?.offer;
+      if (!item) throw new Error("The waiting item changed. Reload and try again.");
+      if (card) {
+        card.dismissed = true;
+        card.resolvedAtMs = Date.now();
+        if ("dismissalPending" in card) card.dismissalPending = false;
+        if (home && message) this.emitChatSave({ loupist_id, thread_id: home.id, message_id: message.id, run_id: "", message });
+        this.emitInbox(loupist_id);
+        return this.attention.read();
+      }
+    } else {
+      await this.scheduled.dismissAttentionTask(kind, { loupist_id, task_id: record_id }, expected_revision ?? undefined, visit ?? undefined);
+    }
+    this.attention.seeds = this.attention.seeds.filter(row => !matches(row));
+    this.emitInbox(loupist_id);
+    return this.attention.read();
+  }
   notifications: AttentionNotifyRequest[] = [];
   async attentionNotify(request: AttentionNotifyRequest) { this.notifications.push(request); return true; }
   private readonly scheduled: MockScheduledTasks;
   async scheduledTasksList(request: { loupist_id: string }): Promise<Contract.ScheduledTaskListItem[]> {
-    return (await this.scheduled.list(request)).map(task => ({ ...task, model_selection: mockModelSelection(this.modelCatalog, task) }));
+    return this.scheduled.list(request);
   }
-  scheduledTaskSetStatus(request: Contract.ScheduledTaskIdentity & { expected_revision: number; status: "active" | "paused" }) { return this.scheduled.setStatus(request); }
+  scheduledTaskSetStatus(request: Contract.ScheduledTaskIdentity & Partial<AttentionGuard> & { expected_revision: number; status: "active" | "paused" }) { this.attention.guard(request); return this.scheduled.setStatus(request); }
   scheduledTaskDelete(request: Contract.ScheduledTaskIdentity & { expected_revision: number }) { return this.scheduled.delete(request); }
   scheduledTaskRuns(request: Contract.ScheduledTaskIdentity) { return this.scheduled.taskRuns(request); }
   scheduledTaskSetDelivery(request: DeliveryRequest) { return this.scheduled.setDelivery(request); }
   async scheduledTaskFromPreset(request: PresetCommand) {
     const task = await this.scheduled.fromPreset(request);
-    if (task.status === "active" && task.schedule.kind !== "once" && task.last_run_at_ms === null && !task.trigger) {
+    if (request.preset !== "morning-summary" && task.status === "active" && task.schedule.kind !== "once" && task.last_run_at_ms === null && !task.trigger) {
       await this.scheduledTaskRunNow({ loupist_id: task.loupist_id, task_id: task.id });
     }
     return this.scheduled.get({ loupist_id: task.loupist_id, task_id: task.id }).then(current => current ?? task);
@@ -341,51 +482,40 @@ export class MockLoupistBridge implements Contract.LoupistBridge {
   scheduledTaskRunNow(request: RunNowRequest) { return this.scheduled.runNow(request, (input, observer) => this.chatSend(input, observer)); }
   /** Preview and test helper: a task the Loupist proposed in conversation, waiting for the user's OK. */
   proposeScheduledTask(request: Contract.ScheduledTaskCreateRequest) { return this.scheduled.propose(request); }
+  /** Preview and test helper for reading historical briefing results. */
+  installLegacyBriefing(loupistId: string) { return this.scheduled.installLegacyBriefing(loupistId); }
   /** Preview and test helper: a task Rust created by itself (the results task) and its runs. */
   installScheduledTask(task: Contract.ScheduledTask, runs: Contract.ScheduledRun[] = []) { this.scheduled.installTask(task, runs); }
   scheduledTaskGet(request: Contract.ScheduledTaskIdentity) { return this.scheduled.get(request); }
-  scheduledTaskConfirm(request: Contract.ScheduledTaskIdentity & { expected_revision: number }) { return this.scheduled.confirm(request); }
+  scheduledTaskConfirm(request: Contract.ScheduledTaskIdentity & Partial<AttentionGuard> & { expected_revision: number }) { this.attention.guard(request); return this.scheduled.confirm(request); }
   scheduledTriggerGet(request: import("../contracts/generated").TriggerGetRequest) { return this.scheduled.triggerGet(request); }
-  scheduledTriggerApprove(request: import("../contracts/generated").TriggerReviewRequest) { return this.scheduled.triggerApprove(request); }
-  scheduledTriggerRevert(request: import("../contracts/generated").TriggerRevertRequest) { return this.scheduled.triggerRevert(request); }
-  scheduledTriggerTest(request: import("../contracts/generated").TriggerReviewRequest) { return this.scheduled.triggerTest(request); }
+  scheduledTriggerApprove(request: Partial<AttentionGuard> & import("../contracts/generated").TriggerReviewRequest) { this.attention.guard(request); return this.scheduled.triggerApprove(request); }
+  scheduledTriggerRevert(request: Partial<AttentionGuard> & import("../contracts/generated").TriggerRevertRequest) { this.attention.guard(request); return this.scheduled.triggerRevert(request); }
+  scheduledTriggerTest(request: Partial<AttentionGuard> & import("../contracts/generated").TriggerReviewRequest) { this.attention.guard(request); return this.scheduled.triggerTest(request); }
   scheduledTriggerEvaluations(request: Contract.ScheduledTaskIdentity) { return this.scheduled.triggerEvaluations(request); }
-  scheduledProposalSetDeclined(request: ProposalDeclineRequest) { return this.scheduled.setDeclined(request); }
-  scheduledProposalVisitEnd(request: ProposalVisitRequest) { return this.scheduled.endVisit(request); }
+  private readonly visits = new Map<number, string>();
+  private requireVisit(owner: string, visit: number) {
+    if (this.visits.get(visit) !== owner) throw commandError("stale_revision", "This visit has ended.");
+  }
+  async scheduledProposalSetDeclined(request: ProposalDeclineRequest & Partial<AttentionGuard>) {
+    this.attention.guard(request);
+    this.requireVisit(request.loupist_id, request.visit);
+    return this.scheduled.setDeclined(request);
+  }
+  async scheduledProposalVisitStart({ loupist_id, visit }: ProposalVisitRequest) {
+    if (this.visits.has(visit)) this.requireVisit(loupist_id, visit);
+    this.visits.set(visit, loupist_id);
+  }
+  async scheduledProposalVisitEnd(request: ProposalVisitRequest) {
+    this.requireVisit(request.loupist_id, request.visit);
+    await this.scheduled.endVisit(request);
+    this.visits.delete(request.visit);
+  }
   private readonly handoffResolutions = new Map<string, import("../contracts/generated").HandoffResolution>();
   /** Preview and test helper: set or update an owner-scoped handoff resolution and emit inbox-changed. */
   setHandoffResolution(loupistId: string, resolution: import("../contracts/generated").HandoffResolution) {
     this.handoffResolutions.set(`${loupistId}\0${resolution.handoff_id}`, structuredClone(resolution));
-    for (const handler of this.inboxListeners) handler({ loupistId });
-  }
-  async scheduledHandoffResolutions(request: import("../contracts/generated").HandoffResolutionsRequest): Promise<import("../contracts/generated").HandoffResolution[]> {
-    if (!this.state.loupists.some((item) => item.id === request.loupist_id)) {
-      throw new Error("Loupist not found.");
-    }
-    if (request.handoff_ids.length > 100) {
-      throw new Error("invalid_request: at most 100 handoff_ids are allowed.");
-    }
-    for (const handoffId of request.handoff_ids) {
-      if (!/^bot-learning-[0-9a-f]{32}$/u.test(handoffId)) {
-        throw new Error(`invalid_request: unsupported handoff_id ${handoffId}`);
-      }
-    }
-    const homeId = `home-${request.loupist_id}`;
-    const home = this.state.threads[request.loupist_id]?.find((thread) => thread.id === homeId || thread.home);
-    const tasks = await this.scheduled.list({ loupist_id: request.loupist_id });
-    return request.handoff_ids.map((handoff_id) => {
-      const explicit = this.handoffResolutions.get(`${request.loupist_id}\0${handoff_id}`);
-      if (explicit) return structuredClone(explicit);
-      const matchedTask = tasks.find((task) => task.id === handoff_id || task.confirmed_proposal_id === handoff_id);
-      if (matchedTask) {
-        const outcome = matchedTask.declined_in_visit !== undefined ? "declined"
-          : matchedTask.awaiting_confirmation ? "proposed"
-          : matchedTask.status;
-        return { handoff_id, outcome, task_id: matchedTask.id, post_id: handoff_id };
-      }
-      const hasPost = home?.messages.some((message) => message.id === handoff_id) ?? false;
-      return { handoff_id, outcome: hasPost ? "pending" : "unknown", post_id: handoff_id };
-    });
+    this.emitInbox(loupistId);
   }
   scheduledTaskDiscard(request: Contract.ScheduledTaskIdentity) { return this.scheduled.discard(request); }
   scheduledTasksActivity(request: { loupist_id: string }) { return this.scheduled.activity(request); }
@@ -393,6 +523,8 @@ export class MockLoupistBridge implements Contract.LoupistBridge {
   learningProgramUpdate(request: LearningProgramUpdateRequest) { return learningPrograms.learningProgramUpdate(this.scheduled, request); }
   learningProgramUndoAll(request: LearningProgramUndoAllRequest) { return learningPrograms.learningProgramUndoAll(this.state, this.scheduled, request); }
   private readonly state: MockBridgeState;
+  private readonly botInbox: MockBotInbox;
+  private chatDisposed = false;
   private readonly composerModels = new Map<string, Map<string, ComposerModelSelection>>();
   private lastComposerModel: ComposerModelSelection | null = null;
   private workspaceUi: Contract.WorkspaceUiState | null = null;
@@ -418,12 +550,41 @@ export class MockLoupistBridge implements Contract.LoupistBridge {
     this.configuration = new MockConfig(this.extensionFlags);
     this.noticeVersion = notice_acknowledged_version ?? CURRENT_NOTICE_VERSION;
     this.state = createMockBridgeState(delay_ms ?? 110);
-    this.scheduled = new MockScheduledTasks(this.state, this.assets, loupistId => { for (const handler of this.inboxListeners) handler({ loupistId }); });
+    this.botInbox = new MockBotInbox(
+      this.state,
+      async (request, observer) => {
+        const started = await this.chatSend(request, observer);
+        const answer_id = this.state.chat_runs.get(started.run_id)?.answer_id ?? null;
+        return { run_id: started.run_id, answer_id };
+      },
+      async (owner) => {
+        const workspace = await this.loupistSelect(owner);
+        return workspace.threads.find((thread) => thread.id === `home-${owner}` || thread.home);
+      },
+    );
+    this.scheduled = new MockScheduledTasks(this.state, this.assets, loupistId => this.emitInbox(loupistId),
+      () => resolveLanguage(this.configuration.read({ kind: "global" }).effective.appearance.language),
+      task => mockModelSelection(this.modelCatalog, task));
+    this.attention = new MockAttention(this.state, this.scheduled, this.handoffResolutions);
   }
 
   /** Adjusts pacing of future mock stream chunks; use pauseChatStreams for lifecycle control. */
   setStreamDelay(delay_ms: number): void {
     this.state.delay_ms = delay_ms;
+  }
+
+  /** Ends test-owned Chat work even if the test failed before it released a paused reply. */
+  async disposeChatForTest() {
+    this.chatDisposed = true;
+    this.botInbox.dispose();
+    const runs = [...this.state.chat_runs];
+    this.state.chat_runs.clear();
+    delete this.state.chat_stream_gate;
+    for (const [id, { controller }] of runs) {
+      this.state.run_activities.delete(id);
+      controller.abort();
+    }
+    await Promise.all(this.state.chat_streams);
   }
 
   /** Hold newly started Chat streams until released; Stop remains active. */
@@ -487,8 +648,9 @@ export class MockLoupistBridge implements Contract.LoupistBridge {
   }
 
   private readonly providerStatusListeners = new Set<(event: Contract.ProviderStatusEvent) => void>();
-  onProviderStatus(handler: (event: Contract.ProviderStatusEvent) => void) {
+  onProviderStatus(handler: (event: Contract.ProviderStatusEvent) => void, ready?: () => void) {
     this.providerStatusListeners.add(handler);
+    ready?.();
     return () => { this.providerStatusListeners.delete(handler); };
   }
 
@@ -573,16 +735,46 @@ export class MockLoupistBridge implements Contract.LoupistBridge {
 
   async providerOpenUsage(_request: { provider: string }) {}
   async usageSummary(request: Parameters<Contract.LoupistBridge["usageSummary"]>[0]) {
-    return mockUsageSummary(request, (await this.loupistList())[0], this.scheduled.learningRunning());
+    const loupist = (await this.loupistList())[0];
+    const limits = this.configuration.read({ kind: "global" }).effective;
+    return mockUsageSummary(request, loupist, this.scheduled.learningRunning(), limits);
   }
-  async botMemoryList(_request: Parameters<Contract.LoupistBridge["botMemoryList"]>[0]) {
-    return [];
+  readonly botMemory = new Map<string, BotMemoryListEntry[]>();
+
+  private readBotMemory(loupistId: string) {
+    this.admitLoupist(loupistId);
+    return structuredClone(this.botMemory.get(loupistId) ?? []);
   }
-  async botMemoryForget(request: Parameters<Contract.LoupistBridge["botMemoryForget"]>[0]) {
-    return { entries: await this.botMemoryList(request), principles: [] };
+  async botMemoryList({ loupistId }: Parameters<Contract.LoupistBridge["botMemoryList"]>[0]) {
+    return this.readBotMemory(loupistId);
   }
-  async botMemoryUpdate(request: Parameters<Contract.LoupistBridge["botMemoryUpdate"]>[0]) {
-    return this.botMemoryList(request);
+  async botMemoryForget({ loupistId, id }: Parameters<Contract.LoupistBridge["botMemoryForget"]>[0]) {
+    const list = this.readBotMemory(loupistId);
+    const forgotten = list.find(entry => entry.id === id);
+    if (!forgotten) throw commandError("not_found", "Entry not found.");
+    const entries = list.filter(entry => entry.id !== id);
+    this.botMemory.set(loupistId, entries);
+    const fold = (text: string) => text.trim().replace(/\s+/gu, " ").toLowerCase();
+    const principles = (await this.principleList({ loupistId }))
+      .filter(principle => fold(principle.statement) === fold(forgotten.text))
+      .map(principle => ({ recordId: principle.recordId, title: principle.title ?? [...principle.statement.replace(/\s+/gu, " ")].slice(0, 80).join("") }));
+    return { entries: structuredClone(entries), principles };
+  }
+  async botMemoryUpdate({ loupistId, id, text }: Parameters<Contract.LoupistBridge["botMemoryUpdate"]>[0]) {
+    const trimmed = text.replace(/^\p{White_Space}+|\p{White_Space}+$/gu, "");
+    if (containsCredentialText(trimmed)) {
+      throw commandError("invalid_request", "This looks like a credential, token or other secret, and Memory never keeps those.");
+    }
+    const entries = this.readBotMemory(loupistId);
+    const entry = entries.find(item => item.id === id);
+    if (!entry) throw commandError("not_found", "Entry not found.");
+    if (!trimmed || [...trimmed].length > 300 || trimmed.includes("\0")) {
+      throw commandError("invalid_request", "text must be 1–300 characters without surrounding spaces");
+    }
+    entry.text = trimmed;
+    entry.updatedMs = Math.max(Date.now(), entry.updatedMs + 1);
+    this.botMemory.set(loupistId, entries);
+    return structuredClone(entries);
   }
 
   async providerPresetSave(request: Contract.ProviderPresetRequest) {
@@ -897,7 +1089,9 @@ export class MockLoupistBridge implements Contract.LoupistBridge {
   async marketplaceCredentialsAllowAccess(
     _request: string,
     _observer: Parameters<Contract.LoupistBridge["marketplaceCredentialsAllowAccess"]>[1],
-  ) {}
+  ) {
+    this.attentionItems = this.attentionItems.filter(row => row.kind !== "savedKeyPermission");
+  }
   async marketplaceCredentialsCancelAccess(_request: string) {}
 
   async marketplaceCredentialDelete(
@@ -1048,9 +1242,11 @@ export class MockLoupistBridge implements Contract.LoupistBridge {
 
   async loupistDelete(request: Contract.LoupistDeleteRequest) {
     await loupistChat.loupistDelete(this.state, request);
+    this.botInbox.remove(request.loupist_id);
     this.composerModels.delete(request.loupist_id);
     this.disabledCapabilities.delete(request.loupist_id);
     this.assets.forgetLoupist(request.loupist_id);
+    this.attention.forgetOwner(request.loupist_id);
   }
 
   async chatCreate(request: Contract.ChatCreateRequest): Promise<Contract.ChatThread> {
@@ -1163,35 +1359,40 @@ export class MockLoupistBridge implements Contract.LoupistBridge {
 
   /** Mock decision: settles the waiting card in the stored reply, as the host's next progress patch would.
    * Like Rust, "always" counts as once for every kind but a custom connection's tool and a command. */
-  async chatApprovalDecide(request: { loupist_id: string; request_id: string; decision: Contract.ChatApprovalDecision }): Promise<void> {
-    for (const thread of this.state.threads[request.loupist_id] ?? []) {
-      for (const message of thread.messages) {
-        const approval = message.progress?.approvals?.find((item) => item.requestId === request.request_id);
-        if (!approval) continue;
-        if (approval.state !== "waiting") throw new Error("This approval is no longer waiting");
-        approval.state = request.decision === "deny" ? "declined"
-          : request.decision === "always" ? "always_allowed" : "allowed_once";
-        return;
-      }
+  async chatApprovalDecide(request: Partial<AttentionGuard> & { loupist_id: string; request_id: string; decision: Contract.ChatApprovalDecision }): Promise<void> {
+    this.attention.guard(request);
+    if (!this.attention.read().items.some(row => row.kind === "interactiveApproval" && row.loupistId === request.loupist_id && row.recordId === request.request_id)) {
+      throw new Error("This approval is no longer waiting");
+    }
+    const approval = this.state.threads[request.loupist_id]?.flatMap(thread => thread.messages)
+      .flatMap(message => message.progress?.approvals ?? []).find(item => item.requestId === request.request_id)
+      ?? this.attentionItems.find(item => item.kind === "interactiveApproval" && item.loupistId === request.loupist_id && item.recordId === request.request_id)?.approval;
+    if (approval?.state === "waiting") {
+      approval.state = request.decision === "deny" ? "declined" : request.decision === "always" ? "always_allowed" : "allowed_once";
+      this.emitInbox(request.loupist_id);
+      return;
     }
     throw new Error("This approval is no longer waiting");
   }
 
   /** Mock answer: settles the waiting question in the stored reply, as the host's next progress patch would. */
-  async chatQuestionAnswer(request: { loupist_id: string; request_id: string; choice?: number; text?: string }): Promise<void> {
+  async chatQuestionAnswer(request: Partial<AttentionGuard> & { loupist_id: string; request_id: string; choice?: number; text?: string }): Promise<void> {
+    this.attention.guard(request);
+    if (!this.attention.read().items.some(row => row.kind === "question" && row.loupistId === request.loupist_id && row.recordId === request.request_id)) {
+      throw new Error("This question is no longer waiting");
+    }
     if ((request.choice === undefined) === (request.text === undefined)) throw new Error("Send exactly one of choice and text");
-    for (const thread of this.state.threads[request.loupist_id] ?? []) {
-      for (const message of thread.messages) {
-        const question = message.progress?.questions?.find((item) => item.requestId === request.request_id);
-        if (!question) continue;
-        if (question.state !== "waiting") throw new Error("This question is no longer waiting");
-        if (request.choice !== undefined && !question.options[request.choice]) throw new Error("choice is not one of the options");
-        const text = request.text?.trim();
-        if (request.text !== undefined && (!text || text.length > 500)) throw new Error("text must be 1-500 characters");
-        question.state = "answered";
-        question.answer = request.choice !== undefined ? { choice: request.choice } : { text: text! };
-        return;
-      }
+    const question = this.state.threads[request.loupist_id]?.flatMap(thread => thread.messages)
+      .flatMap(message => message.progress?.questions ?? []).find(item => item.requestId === request.request_id)
+      ?? this.attentionItems.find(item => item.kind === "question" && item.loupistId === request.loupist_id && item.recordId === request.request_id)?.question;
+    if (question?.state === "waiting") {
+      if (request.choice !== undefined && !question.options[request.choice]) throw new Error("choice is not one of the options");
+      const text = request.text?.trim();
+      if (request.text !== undefined && (!text || text.length > 500)) throw new Error("text must be 1-500 characters");
+      question.state = "answered";
+      question.answer = request.choice !== undefined ? { choice: request.choice } : { text: text! };
+      this.emitInbox(request.loupist_id);
+      return;
     }
     throw new Error("This question is no longer waiting");
   }
@@ -1199,6 +1400,7 @@ export class MockLoupistBridge implements Contract.LoupistBridge {
   async chatDelete(request: Contract.ChatDeleteRequest): Promise<void> {
     await loupistChat.chatDelete(this.state, request);
     this.composerModels.get(request.loupist_id)?.delete(request.thread_id);
+    this.emitInbox(request.loupist_id);
   }
 
   chatAttachmentRead(
@@ -1240,8 +1442,8 @@ export class MockLoupistBridge implements Contract.LoupistBridge {
     return loupistChat.chatArtifactRestore(this.state, request);
   }
 
-  researchHandoffStart(request: Contract.ResearchHandoffRequest) {
-    return loupistChat.researchHandoffStart(this.state, request, this.modelCatalog, () => {
+  async researchHandoffStart(request: Contract.ResearchHandoffRequest) {
+    const receipt = await loupistChat.researchHandoffStart(this.state, request, this.modelCatalog, () => {
       const profile = this.state.loupists.find((item) => item.id === request.loupistId);
       return this.configuration.read({ kind: "project", loupistId: request.loupistId }, profile?.workspace_path).effective.chat;
     }, (chatId, execution) => {
@@ -1255,18 +1457,42 @@ export class MockLoupistBridge implements Contract.LoupistBridge {
         choices?.set(chatId, structuredClone(choice));
       }
     });
+    for (const handler of this.inboxListeners) handler({ loupistId: request.loupistId });
+    return receipt;
   }
   async knowledgeConnectionDismiss(request: { loupistId: string; connectionId: string }) {
     return loupistChat.dismissHandoffLink(this.state, request.loupistId, request.connectionId);
   }
-  async chatWatch(_request: Contract.ChatWatchRequest, _observer: Contract.StreamObserver<Contract.ChatStreamEvent>): Promise<Contract.ChatWatchSnapshot | null> {
-    return null;
+  async botSubmit(request: Contract.BotInboxSubmitRequest) {
+    if (typeof navigator !== "undefined" && navigator.onLine === false) {
+      this.botInbox.setOnline(false);
+    }
+    return this.botInbox.submit(request);
   }
-  async chatUnwatch(_request: Contract.ChatWatchRequest): Promise<void> {}
+  async botInboxSnapshot(request: Contract.BotInboxRequest) { return this.botInbox.snapshot(request.loupist_id); }
+  async botInboxEdit(request: Contract.BotInboxEditRequest) { return this.botInbox.edit(request); }
+  async botInboxWithdraw(request: Contract.BotInboxEntryRequest) { return this.botInbox.withdraw(request); }
+  async botInboxResume(request: Contract.BotInboxRequest) { return this.botInbox.resume(request.loupist_id); }
+  async botInboxConnectivity(request: Contract.BotInboxConnectivityRequest) { this.botInbox.setOnline(request.online); }
+  /** Test helper mirroring Rust `bot_inbox::recover` across an app restart. */
+  simulateBotInboxRestart() { this.botInbox.recoverForRestart(); }
+  onBotInboxChanged(handler: (event: Contract.BotInboxChanged) => void, ready?: () => void) {
+    return this.botInbox.subscribe(handler, ready);
+  }
+
+  async chatWatch(request: Contract.ChatWatchRequest, observer: Contract.StreamObserver<Contract.ChatStreamEvent>): Promise<Contract.ChatWatchSnapshot | null> {
+    return this.botInbox.watch(request, observer);
+  }
+  async chatUnwatch(request: Contract.ChatWatchRequest): Promise<void> { this.botInbox.unwatch(request); }
   chatSend(
     request: Contract.ChatSendRequest,
     observer: Contract.StreamObserver<Contract.ChatStreamEvent>,
   ): Promise<{ run_id: string }> {
+    if (this.chatDisposed) return Promise.reject(new Error("Mock Chat was disposed"));
+    return this.sendMockChat(request, observer).then(({ run_id }) => ({ run_id }));
+  }
+
+  private async sendMockChat(request: Contract.ChatSendRequest, observer: Contract.StreamObserver<Contract.ChatStreamEvent>) {
     const capabilities = createMockLoupistCapabilityBindings(
       this.disabledCapabilities.get(request.loupist_id) ?? new Set(),
       this.enabledCapabilities.get(request.loupist_id) ?? new Set(),
@@ -1281,7 +1507,12 @@ export class MockLoupistBridge implements Contract.LoupistBridge {
     return loupistChat.chatSend(
       this.state,
       request,
-      observer,
+      (event) => {
+        observer(event);
+        if (request.thread_id === `home-${request.loupist_id}`) {
+          this.botInbox.observe(request.loupist_id, event);
+        }
+      },
       capabilities,
       this.executionModelLock(
         request.model_profile_id,
@@ -1307,8 +1538,10 @@ export class MockLoupistBridge implements Contract.LoupistBridge {
     return Promise.resolve(loupistChat.chatRetryLast(this.state, request));
   }
 
-  chatAbort(run_id: string): Promise<void> {
-    return loupistChat.chatAbort(this.state, run_id);
+  async chatAbort(run_id: string): Promise<void> {
+    this.botInbox.pauseForStop(run_id);
+    await loupistChat.chatAbort(this.state, run_id);
+    this.expireRunAttention(run_id);
   }
 
   private readonly saveListeners = new Set<(event: Contract.ChatSaveChangedEvent) => void>();
@@ -1319,15 +1552,78 @@ export class MockLoupistBridge implements Contract.LoupistBridge {
     return structuredClone(this.pendingSaves.get(request.loupist_id) ?? []);
   }
 
-  onChatSaveChanged(handler: (event: Contract.ChatSaveChangedEvent) => void) {
+  private saveThread(request: Contract.ChatSaveRequest) {
+    return this.state.threads[request.loupist_id]?.find(item => item.id === request.thread_id);
+  }
+
+  private storedSave(request: Contract.ChatSaveRequest) {
+    const reply = this.saveThread(request)?.messages.find(item => item.id === request.message_id && item.role === "assistant");
+    if (!reply) throw commandError("not_found", "Reply not found");
+    return reply;
+  }
+
+  private hasActiveSave({ loupist_id, thread_id, message_id }: Contract.ChatSaveRequest) {
+    return this.pendingSaves.get(loupist_id)?.some(save => save.thread_id === thread_id && save.message_id === message_id);
+  }
+
+  async chatSaveRetry(request: Contract.ChatSaveRequest) {
+    if (this.hasActiveSave(request)) return;
+    const message = this.storedSave(request);
+    if (message.pendingSaveReason === "reset") throw commandError("pending_save_reset", "Memory was reset after this answer.");
+    if (message.pendingSave !== "pending") throw commandError("conflict", "No pending save");
+    const generation = (message.saveGeneration ?? 0) + 1;
+    const run_id = crypto.randomUUID();
+    const { thread_id, message_id } = request;
+    this.emitChatSave({ ...request, generation, run_id, pending: {
+      thread_id, message_id, run_id, generation, waiting_for_other_chat: false,
+      save_activity: { startedAtMs: Date.now(), finishedAtMs: null, waitedMs: 0 },
+    } });
+    await Promise.resolve();
+    message.saveGeneration = generation + 1;
+    delete message.pendingSave;
+    delete message.pendingSaveReason;
+    message.memory_update = { status: "no_change", changes: [], commitId: null };
+    this.emitChatSave({ ...request, generation: message.saveGeneration, run_id, message });
+  }
+
+  async chatSaveDiscard(request: Contract.ChatSaveRequest) {
+    if (this.hasActiveSave(request)) throw commandError("conflict", "Memory save is active");
+    const message = this.storedSave(request);
+    if (message.pendingSaveReason === "discarded") return;
+    if (message.pendingSave !== "pending") throw commandError("conflict", "No pending save");
+    message.saveGeneration = (message.saveGeneration ?? 0) + 1;
+    delete message.pendingSave;
+    message.pendingSaveReason = "discarded";
+    message.memory_update = { status: "no_change", changes: [], commitId: null, skipReason: "user" };
+    this.emitChatSave({ ...request, generation: message.saveGeneration, run_id: crypto.randomUUID(), message });
+  }
+
+  onChatSaveChanged(handler: (event: Contract.ChatSaveChangedEvent) => void, ready?: () => void) {
     this.saveListeners.add(handler);
+    ready?.();
     return () => { this.saveListeners.delete(handler); };
   }
 
   /** What Rust emits when a reply's own save waits or resolves (tests and previews). */
   emitChatSave(event: Contract.ChatSaveChangedEvent) {
-    const others = (this.pendingSaves.get(event.loupist_id) ?? []).filter((save) => save.run_id !== event.run_id);
-    this.pendingSaves.set(event.loupist_id, event.pending ? [...others, event.pending] : others);
+    const thread = this.saveThread(event);
+    const reply = thread?.messages.findIndex(item => item.id === event.message_id && item.role === "assistant") ?? -1;
+    const listed = this.pendingSaves.get(event.loupist_id) ?? [];
+    const sameReply = (save: Contract.ChatSaveState) => save.thread_id === event.thread_id && save.message_id === event.message_id;
+    const active = listed.find(sameReply);
+    const generation = event.generation ?? event.pending?.generation ?? event.message?.saveGeneration ?? (active?.run_id === event.run_id ? active.generation : undefined);
+    const current = Math.max(active?.generation ?? -1, thread?.messages[reply]?.saveGeneration ?? -1);
+    if (!event.run_id && !event.pending && event.message?.id === event.message_id && thread && reply >= 0) {
+      thread.messages[reply] = { ...thread.messages[reply], offers: event.message.offers, ask: event.message.ask };
+      this.attention.read();
+    } else if ((generation ?? -1) >= current) {
+      if (thread && reply >= 0 && event.message?.id === event.message_id && event.message.role === "assistant") {
+        thread.messages[reply] = structuredClone({ ...event.message, saveGeneration: generation });
+        this.attention.read();
+      }
+      const others = listed.filter(save => !sameReply(save));
+      this.pendingSaves.set(event.loupist_id, event.pending ? [...others, { ...event.pending, generation }] : others);
+    }
     for (const handler of this.saveListeners) handler(structuredClone(event));
   }
 
@@ -1341,6 +1637,14 @@ export class MockLoupistBridge implements Contract.LoupistBridge {
 
   knowledgeCatalog(request: Contract.KnowledgeCatalogRequest) {
     return knowledge.knowledgeCatalog(this.state, request);
+  }
+
+  knowledgeWorldClaimCorrect(request: Contract.ClaimCorrectRequest) {
+    return knowledge.knowledgeWorldClaimCorrect(this.state, request);
+  }
+
+  knowledgeWorldEntityCorrect(request: Contract.EntityCorrectRequest) {
+    return knowledge.knowledgeWorldEntityCorrect(this.state, request);
   }
 
   knowledgeWorldQuery(request: Contract.WorldGraphQuery) {
@@ -1548,14 +1852,20 @@ export class MockLoupistBridge implements Contract.LoupistBridge {
   journalList(request: Contract.JournalListRequest) {
     return knowledge.journalList(this.state, request);
   }
-  journalCreate(request: Contract.JournalCreateRequest) {
-    return knowledge.journalCreate(this.state, request);
+  async journalCreate(request: Contract.JournalCreateRequest) {
+    const record = await knowledge.journalCreate(this.state, request);
+    this.attention.read();
+    return record;
   }
-  journalUpdate(request: Contract.JournalUpdateRequest) {
-    return knowledge.journalUpdate(this.state, request);
+  async journalUpdate(request: Contract.JournalUpdateRequest) {
+    const record = await knowledge.journalUpdate(this.state, request);
+    this.attention.read();
+    return record;
   }
-  journalArchive(request: Contract.JournalArchiveRequest) {
-    return knowledge.journalArchive(this.state, request);
+  async journalArchive(request: Contract.JournalArchiveRequest) {
+    const record = await knowledge.journalArchive(this.state, request);
+    this.attention.read();
+    return record;
   }
   knowledgeJournalRead(request: Contract.KnowledgeJournalReadRequest) {
     return knowledge.knowledgeJournalRead(this.state, request);
@@ -1590,5 +1900,22 @@ export class MockLoupistBridge implements Contract.LoupistBridge {
 
   knowledgeEntityFigures(request: Contract.EntityFiguresRequest) {
     return knowledgeEntityFigures(request);
+  }
+
+  knowledgeWorldStorageHealth(request: Contract.WorldStorageHealthRequest) {
+    return knowledge.knowledgeWorldStorageHealth(this.state, request);
+  }
+  knowledgeWorldCheckpoints(request: Contract.KnowledgeCatalogRequest) {
+    return knowledge.knowledgeWorldCheckpoints(this.state, request);
+  }
+  knowledgeWorldRestore(request: Contract.WorldRestoreRequest) {
+    return knowledge.knowledgeWorldRestore(this.state, request);
+  }
+
+  knowledgeWorldRereadSources(request: Contract.WorldRereadSourcesRequest) {
+    return knowledge.knowledgeWorldRereadSources(this.state, request);
+  }
+  knowledgeWorldExport(request: Contract.KnowledgeCatalogRequest) {
+    return knowledge.knowledgeWorldExport(this.state, request);
   }
 }

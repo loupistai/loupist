@@ -2,7 +2,7 @@
   {
     "key": "en.briefings.schedule.notifyDigest",
     "term": "Digest",
-    "reason": "Named notification policy that groups results for the next briefing"
+    "reason": "Named notification policy that groups scheduled results in the daily digest"
   },
   {
     "key": "en.briefings.following.securityType.depositaryReceipt",
