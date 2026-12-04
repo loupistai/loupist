@@ -25,6 +25,10 @@ three scopes one after another (web → python → rust). Rust includes feature-
 headless contracts without paid calls. The Rust check has separate all-target
 build and test steps, `tests-build` and `tests`. The local and Linux test command
 runs as one partition. macOS CI alone splits execution into two shards.
+Each macOS partition's build receipt includes Cargo unit start and finish times
+and a separate log sampled every 30 seconds. The samples record compiler and
+linker processes, memory, swap and target-volume free space. The timing stream
+and samples are written during the build and retained on a build timeout.
 Default macOS `cargo test` includes the AppKit Edit menu contract in its own
 main-thread test harness. Run it on its own with `cargo test --test macos_edit_menu`
 from `apps/loupist/src-tauri/`.

@@ -466,6 +466,50 @@ def stop_process(process):
     process.wait()
 
 
+def sample_command(*command):
+    try:
+        return subprocess.check_output(command, text=True, timeout=1).strip()
+    except (OSError, subprocess.SubprocessError) as error:
+        return f"unavailable: {error}"
+
+
+def sample_rust_build(process, target, started):
+    rows = sample_command(
+        "/bin/ps", "-axo", "pgid=,pid=,ppid=,pcpu=,rss=,state=,etime=,comm="
+    )
+    # With a new session per step, the group includes Cargo, rustc and their
+    # linkers. Record executable names and resource use, without arguments.
+    members = []
+    for row in rows.splitlines():
+        fields = row.split(maxsplit=7)
+        if len(fields) == 8 and fields[0] == str(process.pid):
+            _, pid, parent, cpu, rss, state, elapsed, executable = fields
+            members.append(
+                {
+                    "pid": int(pid),
+                    "parent_pid": int(parent),
+                    "cpu_percent": float(cpu),
+                    "rss_kib": int(rss),
+                    "state": state,
+                    "elapsed": elapsed,
+                    "executable": Path(executable).name,
+                }
+            )
+    members.sort(key=lambda member: member["rss_kib"], reverse=True)
+    disk = shutil.disk_usage(target)
+    return {
+        "elapsed_seconds": round(time.monotonic() - started, 2),
+        "logical_cpus": os.cpu_count(),
+        "process_group": process.pid,
+        "process_count": len(members),
+        "processes": members[:64],
+        "disk_free_bytes": disk.free,
+        "disk_total_bytes": disk.total,
+        "vm_stat": sample_command("/usr/bin/vm_stat"),
+        "swap": sample_command("/usr/sbin/sysctl", "-n", "vm.swapusage"),
+    }
+
+
 def execute(item, directory, timeout, cancelled, lock_fds=()):
     started = time.monotonic()
     result = {
@@ -475,6 +519,15 @@ def execute(item, directory, timeout, cancelled, lock_fds=()):
     }
     process = None
     status = None
+    trace_build = (
+        sys.platform == "darwin"
+        and item["name"] == "tests-build"
+        and os.environ.get("LOUPIST_TRACE_RUST_BUILD") == "1"
+    )
+    next_sample = started
+    sample_count = 0
+    if trace_build:
+        result["resources_log"] = "rust-tests-build-resources.jsonl"
     with (
         (directory / result["log"]).open("wb") as log,
         # A short /tmp path leaves room for UNIX socket names created by tests.
@@ -513,6 +566,34 @@ def execute(item, directory, timeout, cancelled, lock_fds=()):
                     status = "cancelled"
                 elif time.monotonic() - started > timeout:
                     status = "timed_out"
+                elif (
+                    trace_build
+                    and sample_count < 180
+                    and time.monotonic() >= next_sample
+                ):
+                    target = Path(item["cwd"]) / environment.get(
+                        "CARGO_TARGET_DIR", str(APP / "src-tauri")
+                    )
+                    # A custom target directory may not exist in the first sample.
+                    while not target.exists():
+                        target = target.parent
+                    try:
+                        sample = sample_rust_build(process, target, started)
+                        record = json.dumps(sample, separators=(",", ":"))
+                        with (directory / result["resources_log"]).open(
+                            "a"
+                        ) as resources:
+                            resources.write(record + "\n")
+                        # A hosted job may lose its runner before artifact upload.
+                        print(f"[rust build resources] {record}", flush=True)
+                    except (OSError, ValueError) as error:
+                        print(
+                            f"[rust build resources] {error}",
+                            file=sys.stderr,
+                            flush=True,
+                        )
+                    sample_count += 1
+                    next_sample = time.monotonic() + 30
             if status:
                 stop_process(process)
             result["exit_code"] = process.wait()

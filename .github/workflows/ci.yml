@@ -419,6 +419,10 @@ jobs:
 
       - name: Build all Rust test targets
         if: matrix.partition != ''
+        env:
+          LOUPIST_TRACE_RUST_BUILD: "1"
+          # Cargo writes this timing stream before completion, including on a timeout.
+          CARGO_LOG: cargo::core::compiler::job_queue=debug
         run: sh apps/loupist/scripts/check.sh rust --only embed-assets-verify,tests-build --timeout 4800
 
       - name: Verify desktop Rust

@@ -112,6 +112,40 @@ class CheckRunnerTests(unittest.TestCase):
     def item(self, name, code):
         return {**self.command(name, code), "scope": "web"}
 
+    @unittest.skipUnless(sys.platform == "darwin", "macOS resource sampler")
+    def test_rust_build_samples_survive_a_real_command_timeout(self):
+        from contextlib import redirect_stdout
+        from io import StringIO
+
+        item = {
+            **self.item(
+                "tests-build",
+                "import time; print('cargo unit start', flush=True); time.sleep(30)",
+            ),
+            "scope": "rust",
+        }
+        report = StringIO()
+        with (
+            patch.dict(os.environ, {"LOUPIST_TRACE_RUST_BUILD": "1"}),
+            redirect_stdout(report),
+        ):
+            result = checks.execute(item, self.root, 1, threading.Event())
+        self.assertEqual(result["status"], "timed_out")
+        samples = [
+            json.loads(line)
+            for line in (self.root / result["resources_log"]).read_text().splitlines()
+        ]
+        self.assertEqual(len(samples), 1)
+        sample = samples[0]
+        self.assertIn(
+            sample["process_group"], [row["pid"] for row in sample["processes"]]
+        )
+        self.assertGreater(sample["disk_total_bytes"], 0)
+        self.assertIn("Pages", sample["vm_stat"])
+        self.assertIn("used", sample["swap"])
+        self.assertIn("[rust build resources]", report.getvalue())
+        self.assertIn("cargo unit start", (self.root / result["log"]).read_text())
+
     def test_failure_is_kept_without_retry_and_other_scopes_still_run(self):
         attempts = self.root / "attempts"
         failing = f"from pathlib import Path; p = Path({str(attempts)!r}); p.write_text((p.read_text() if p.exists() else '') + 'x'); print('real failure'); raise SystemExit(7)"
