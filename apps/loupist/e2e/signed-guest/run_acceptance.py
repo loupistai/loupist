@@ -173,6 +173,10 @@ class SignedRun:
         self.press("Send", role="AXButton")
         self.await_visible(answer, seconds=120)
 
+    def await_reopened_research(self):
+        # The sidebar renders New research before the workspace has hydrated.
+        self.await_visible(READ_REQUEST, seconds=150)
+
     def open_world(self):
         # Queued work can replace the World sidebar button's accessible name.
         labels = ("World", "Choose another AI model", "World · waiting for a model")
@@ -393,7 +397,7 @@ class SignedRun:
         verified["app"] = mounted(self.source, self.assets, self.root, TAG, self.app)
         self.local_receipt("signed-dmg-migration", verified)
         self.launch()
-        self.await_visible("New research")
+        self.await_reopened_research()
         self.open_world()
         self.observe("candidate-populated-world")
         after = self.state("after-dmg-migration")
@@ -451,15 +455,14 @@ def main():
                 )
                 runner.quit()
                 runner.launch()
-                runner.await_visible("New research")
+                runner.await_reopened_research()
                 runner.open_world()
                 reopened = runner.state("predecessor-world-after-reopen")
                 runner.preserve(before, reopened, expected)
                 before = runner.migrate_from_signed_dmg(reopened)
             runner.quit()
             runner.launch()
-            # Wait for the actual desktop renderer before checking persisted receipts.
-            runner.await_visible("New research")
+            runner.await_reopened_research()
             if migration:
                 runner.open_world()
             after = runner.state("after-ordinary-restart")
@@ -491,6 +494,16 @@ def main():
         if runner.pid is not None and primary is not None:
             try:
                 runner.observe("failure-window")
+                cmd(
+                    "/usr/bin/sample",
+                    runner.pid,
+                    2,
+                    10,
+                    "-file",
+                    runner.evidence / "failure-process-sample.txt",
+                    check=False,
+                    capture=True,
+                )
             except (RuntimeError, subprocess.CalledProcessError) as diagnostic:
                 primary.add_note(f"Could not save owned AX tree: {diagnostic}")
         try:
