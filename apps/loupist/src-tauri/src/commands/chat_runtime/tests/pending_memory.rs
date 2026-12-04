@@ -106,18 +106,18 @@ pub(super) async fn commit_test_reply(
     }
     let _ = save.await.expect("the test reply should finish saving");
     let persisted = state.store.get_chat(&chat.id).unwrap().unwrap();
-    let message = persisted.messages.into_iter().last().unwrap();
-    assert_eq!(
-        message
-            .progress
-            .as_ref()
-            .unwrap()
-            .save_activity
-            .as_ref()
-            .unwrap()
-            .waited_ms,
-        if wait { 599_000 } else { 0 },
-    );
+    let message = persisted
+        .messages
+        .into_iter()
+        .find(|message| message.id == reply.message_id)
+        .expect("the completed reply should still be stored");
+    let activity = message
+        .progress
+        .as_ref()
+        .and_then(|progress| progress.save_activity.as_ref())
+        .expect("the completed reply should have save progress");
+    assert!(activity.finished_at_ms.is_some());
+    assert_eq!(activity.waited_ms, if wait { 599_000 } else { 0 });
     message
 }
 
@@ -378,19 +378,60 @@ async fn a_staged_bot_hand_off_waits_for_the_older_reader() {
 
     let state = &fixture.executor.state;
     let chat = &fixture.chat;
+    let owner = &chat.loupist_id;
+    let earlier =
+        handoff::commit_standalone(state, owner, &handoff::staged_fixture("earlier")).unwrap();
+    let (earlier_run, _) = handoff::claim_fixture(state, &earlier, "earlier-handoff");
     let reply = commit_test_reply(
         state,
         chat,
         capture,
         "I opened a session.",
         Some(|| {
-            assert!(handoff::list(state, &chat.loupist_id).unwrap().is_empty());
+            let handoffs = handoff::list(state, owner).unwrap();
+            assert_eq!(handoffs.len(), 1);
+            assert_eq!(handoffs[0].id, earlier.id);
+
+            // A result for an earlier session can reach Bot while this reply's
+            // save is still waiting for the older reader.
+            handoff::finish_done_fixture(state, owner, &earlier.id, None).unwrap();
+            drop(earlier_run);
+            assert_eq!(
+                crate::chat::home::deliver_finished_runs(state, owner).unwrap(),
+                1
+            );
+            assert_eq!(
+                crate::chat::home::deliver_finished_runs(state, owner).unwrap(),
+                0
+            );
+            let posted = state.store.get_chat(&chat.id).unwrap().unwrap();
+            let last = posted.messages.last().unwrap();
+            assert_eq!(last.handoff.as_ref().unwrap().handoff_id, earlier.id);
+            assert!(last.progress.is_none());
         }),
     )
     .await;
-    let handoffs = handoff::list(state, &chat.loupist_id).unwrap();
-    assert_eq!(handoffs.len(), 1);
-    assert_eq!(reply.research_sessions[0].chat_id, handoffs[0].chat_id);
+    let handoffs = handoff::list(state, owner).unwrap();
+    assert_eq!(handoffs.len(), 2);
+    let current = handoffs
+        .iter()
+        .find(|handoff| handoff.id != earlier.id)
+        .unwrap();
+    assert_eq!(reply.research_sessions.len(), 1);
+    assert_eq!(reply.research_sessions[0].chat_id, current.chat_id);
+    let stored = state.store.get_chat(&chat.id).unwrap().unwrap();
+    let reply_at = stored
+        .messages
+        .iter()
+        .position(|message| message.id == reply.id)
+        .unwrap();
+    let earlier_posts = stored.messages[reply_at + 1..].iter().filter(|message| {
+        message
+            .handoff
+            .as_ref()
+            .is_some_and(|handoff| handoff.handoff_id == earlier.id)
+    });
+    assert_eq!(earlier_posts.count(), 1);
 }
 
 #[tokio::test(start_paused = true)]
