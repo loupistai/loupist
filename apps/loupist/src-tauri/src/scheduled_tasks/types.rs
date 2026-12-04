@@ -244,8 +244,8 @@ impl TaskWatch {
 }
 
 /// A Loupist's learning settings when its config states none.
-pub(crate) const DEFAULT_LEARNING_DAILY_REQUESTS: u32 = 132;
-pub(crate) const DEFAULT_LEARNING_PROGRAM_CAP: u32 = 20;
+pub(crate) const DEFAULT_LEARNING_DAILY_REQUESTS: u32 = 400;
+pub(crate) const DEFAULT_LEARNING_PROGRAM_CAP: u32 = 40;
 pub(crate) const MAX_LEARNING_PROGRAM_CAP: u32 = 50;
 const MAX_LEARNING_BRIEF_BYTES: usize = 8 * 1024;
 
@@ -402,13 +402,13 @@ pub(crate) fn validate_when_met_summary(value: &str) -> StoreResult<()> {
     )
 }
 
-pub const MAX_ACTIVE_TRIGGERS: usize = 10;
+pub const MAX_ACTIVE_TRIGGERS: usize = 24;
 pub const MIN_TRIGGER_INTERVAL_MINUTES: u32 = 5;
-pub const MAX_TRIGGER_READS_PER_EVALUATION: usize = 24;
+pub const MAX_TRIGGER_READS_PER_EVALUATION: usize = 64;
 pub const MAX_TRIGGER_ROUNDS: u32 = 3;
-pub const MAX_TRIGGER_READS_PER_DAY: u32 = 2_000;
-pub const MAX_TRIGGER_AGENT_RUNS_PER_DAY: u32 = 3;
-pub const MAX_TRIGGERED_RUNS_PER_LOUPIST_DAY: u32 = 6;
+pub const MAX_TRIGGER_READS_PER_DAY: u32 = 8_000;
+pub const MAX_TRIGGER_AGENT_RUNS_PER_DAY: u32 = 12;
+pub const MAX_TRIGGERED_RUNS_PER_LOUPIST_DAY: u32 = 36;
 pub const MAX_STORED_EVALUATIONS: usize = 20;
 pub const MAX_TRIGGER_ARGS_BYTES: usize = 2 * 1024;
 pub const MAX_TRIGGER_STATE_BYTES: usize = 8 * 1024;
@@ -417,7 +417,7 @@ pub const MAX_TRIGGER_EVIDENCE_BYTES: usize = 4 * 1024;
 pub const TRIGGER_TIMEOUT_SECONDS: u64 = 20;
 pub const TRIGGER_QUEUE_WAIT: std::time::Duration = std::time::Duration::from_secs(60);
 pub const TRIGGER_DRY_RUN_DAYS: usize = 20;
-pub const TRIGGER_DRY_RUN_READS: usize = 80;
+pub const TRIGGER_DRY_RUN_READS: usize = 320;
 pub const TRIGGER_STALE_AFTER_DAYS: u32 = 5;
 pub const TRIGGER_FAILURE_STREAK: u32 = 3;
 

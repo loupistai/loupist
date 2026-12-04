@@ -629,13 +629,16 @@ mod session_context {
     use crate::commands::{
         chat_runtime::{send_chat, ChatEventSink},
         tests::chat_behavior::{drain, install_chat_rpc_fixture, send_request},
-        ChatAttachmentInput, MAX_CHAT_CONTEXT_BYTES,
+        ChatAttachmentInput,
     };
     use crate::domain::ChatMessageStatus;
+    use crate::scheduled_tasks::{
+        service,
+        types::{Schedule, TaskDraft, TaskKind, TaskStatus, TaskTarget},
+    };
 
     const URL: &str = "https://issuer.example/quarterly-report";
     const ORIGINAL: &str = "Original report answer.";
-    const FOLLOWUP: &str = "Follow-up answer.";
 
     async fn start() -> Turn {
         let mut turn = Turn::start().await;
@@ -679,6 +682,8 @@ mod session_context {
         fs::write(root.join("bot-memory-turn.json"), script.to_string()).unwrap();
         let mut request = send_request(id, "loupist-a", HOME, prompt);
         request.attachments.extend(attachment);
+        request.use_memory = script["memory"] == true;
+        request.update_memory = request.use_memory;
         let state = &turn.executor.state;
         send_chat(request, ChatEventSink::new(|_| Ok(())), state, None)
             .await
@@ -765,77 +770,133 @@ mod session_context {
                 source == "clean",
                 "{source}"
             );
-            // A cold start can replay the attachment or third-party reply,
-            // but raw workspace file reads only existed in the old JSONL.
-            let can_approve = matches!(source, "clean" | "workspace");
+            // A cold start restores attachments. Bot defers the externally
+            // sourced answer, and raw workspace reads were in the old JSONL.
+            let can_approve = matches!(source, "clean" | "workspace" | "web");
             assert_eq!(third["results"][0]["ok"], can_approve, "{source}");
             assert_eq!(turn.card().choice, can_approve.then_some(1), "{source}");
         }
     }
 
     #[tokio::test]
-    async fn replayed_untrusted_reply_pauses_writes_until_it_leaves_bounded_history() {
+    async fn bot_schedules_recover_after_external_replies_and_require_confirmation() {
         let turn = start().await;
+        let state = &turn.executor.state;
+        let owner = &turn.executor.loupist_id;
+        let existing = state
+            .store
+            .scheduled_task_create_kind(
+                owner,
+                "us-briefing",
+                TaskDraft {
+                    title: "미국 증시 오전 8시 브리핑".into(),
+                    prompt: "Summarize the US market.".into(),
+                    schedule: Schedule::Daily {
+                        hour: 8,
+                        minute: 0,
+                        timezone: "Asia/Seoul".into(),
+                    },
+                    target: TaskTarget::Dedicated,
+                    model_profile_id: "fixture".into(),
+                    thinking_level: "medium".into(),
+                    run_options: Default::default(),
+                    use_memory: true,
+                    update_memory: true,
+                    status: TaskStatus::Active,
+                },
+                TaskKind::Briefing,
+                now_ms(),
+            )
+            .unwrap();
         let _web = crate::web::script::install(vec![(
             URL,
             vec![crate::web::script::ok("text/plain", MATERIAL)],
         )]);
-        // A cold replay fits either reply, but the follow-up pushes the
-        // original out of the next prompt's bounded transcript.
-        let fill = "x".repeat(MAX_CHAT_CONTEXT_BYTES / 2);
-        let (_, first) = send(
+        let schedule = json!({"method":"schedule.create","params":{
+            "request_key":"korea-30", "title":"국내 증시 30분 리서치", "session_mode":"fresh",
+            "status":"active", "prompt":"30분마다 국내 증시 변화를 조사하고 한국어로 요약합니다.",
+            "schedule":{"kind":"interval", "every_minutes":30},
+        }});
+        let mut program = schedules::tests::learning_program(true);
+        program["title"] = json!("국내 증시 30분 학습");
+        program["prompt"] = json!("30분마다 국내 증시의 변화를 조사하고 한국어로 기록합니다.");
+        program["schedule"] = json!({"kind":"interval", "every_minutes":30});
+        let learning = json!({"method":"learning_program.save","params":program});
+        let list = json!({"method":"schedule.list","params":{}});
+        let (fresh_read, first) = send(
             &turn,
             "report",
-            "Read the quarterly report.",
-            json!({"calls":[web_read()],"answer":format!("{ORIGINAL} {fill}")}),
+            "외부 보고서를 읽고 국내 증시 일정을 30분마다 예약해 줘.",
+            json!({"calls":[web_read(), list, schedule, learning],"answer":ORIGINAL,"memory":true}),
             None,
         )
         .await;
-        assert!(first.messages.last().unwrap().has_untrusted_text());
-        // Exercise cold replay independently of the tainted-cache safeguard.
-        let mut cold = first.clone();
-        cold.pi_session_cache = None;
-        turn.executor
-            .state
-            .store
-            .replace_chat(&first, &cold)
-            .unwrap();
-        let schedule = json!({"method":"schedule.create","params":{
-            "request_key":"weekly", "title":"Weekly review", "session_mode":"fresh",
-            "status":"proposed", "prompt":"Review revenue.",
-            "schedule":{"kind":"weekly", "days":[1], "hour":9, "minute":0, "timezone":"UTC"},
-        }});
-        let (in_context, second) = send(
-            &turn,
-            "replay",
-            "Choose cash and propose a weekly review.",
-            json!({"calls":[{"method":"attention.list","params":{}}, approval(&turn), schedule],
-                   "answer":format!("{FOLLOWUP} {fill}")}),
-            None,
-        )
-        .await;
-        assert!(in_context["prompt"].as_str().unwrap().contains(ORIGINAL));
-        assert_eq!(in_context["results"][0]["ok"], true);
-        for result in &in_context["results"].as_array().unwrap()[1..] {
+        assert_eq!(fresh_read["results"][0]["ok"], true);
+        assert_eq!(
+            fresh_read["results"][1]["result"]["tasks"][0]["title"],
+            existing.title
+        );
+        for result in &fresh_read["results"].as_array().unwrap()[2..] {
             assert_eq!(result["error"]["code"], "untrusted_text_paused", "{result}");
         }
-        assert!(turn.card().open(now_ms()));
-        assert!(!second.messages.last().unwrap().has_untrusted_text());
+        assert_eq!(service::list(state, owner).unwrap().len(), 1);
+        let prior = first.messages.last().unwrap();
+        assert!(prior.has_untrusted_text());
+        assert!(first.pi_session_cache.is_none());
 
-        let (out_of_context, third) = send(
+        let read = json!({"method":"chat.history","params":{"message_id":prior.id}});
+        let (explicit_read, _) = send(
             &turn,
-            "clean",
-            "Choose cash and propose a weekly review.",
-            json!({"calls":[approval(&turn), schedule]}),
+            "reopen-report",
+            "앞선 보고서를 다시 읽은 뒤 30분 일정을 예약해 줘.",
+            json!({"calls":[list, read, schedule, learning],"memory":true}),
             None,
         )
         .await;
-        let prompt = out_of_context["prompt"].as_str().unwrap();
+        assert_eq!(explicit_read["results"][1]["ok"], true);
+        assert!(explicit_read["results"][1]["result"]
+            .to_string()
+            .contains(ORIGINAL));
+        for result in &explicit_read["results"].as_array().unwrap()[2..] {
+            assert_eq!(result["error"]["code"], "untrusted_text_paused", "{result}");
+        }
+        assert_eq!(service::list(state, owner).unwrap().len(), 1);
+
+        let (repeated, saved) = send(
+            &turn,
+            "repeat",
+            "국내 증시 30분 리서치 일정과 학습 프로그램을 예약해 줘.",
+            json!({"calls":[list, schedule, learning],"memory":true}),
+            None,
+        )
+        .await;
+        let prompt = repeated["prompt"].as_str().unwrap();
         assert!(!prompt.contains(ORIGINAL));
-        assert!(prompt.contains(FOLLOWUP));
-        assert_eq!(out_of_context["results"][0]["ok"], true);
-        assert_eq!(out_of_context["results"][1]["ok"], true);
-        assert_eq!(turn.card().choice, Some(1));
-        assert!(!third.messages.last().unwrap().has_untrusted_text());
+        assert!(prompt.contains(&prior.id) && prompt.contains("Use chat_history"));
+        assert!(!saved.messages.last().unwrap().has_untrusted_text());
+        assert_eq!(
+            repeated["results"][0]["result"]["tasks"][0]["title"],
+            existing.title
+        );
+        let tasks = service::list(state, owner).unwrap();
+        assert_eq!(tasks.len(), 3);
+        for result in &repeated["results"].as_array().unwrap()[1..] {
+            assert_eq!(result["ok"], true, "{result}");
+            let receipt = &result["result"];
+            let id = receipt["task_id"].as_str().unwrap();
+            let task = service::get(state, owner, id).unwrap();
+            assert_eq!(task.schedule, Schedule::Interval { every_minutes: 30 });
+            assert_eq!(task.status, TaskStatus::Paused);
+            assert!(task.awaiting_confirmation);
+            assert_eq!(task.next_run_at_ms, None);
+            let accepted = service::confirm(state, owner, id, task.revision).unwrap();
+            assert_eq!(accepted.status, TaskStatus::Active);
+            assert!(!accepted.awaiting_confirmation);
+            assert!(accepted.next_run_at_ms.is_some());
+        }
+        assert_eq!(
+            service::get(state, owner, &existing.id).unwrap().title,
+            existing.title
+        );
     }
 }

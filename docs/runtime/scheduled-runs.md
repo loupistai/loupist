@@ -68,7 +68,7 @@ evidence asks for approval before any run. New approvals survive later pauses.
 
 ## Triggers
 
-A trigger is a pinned script version the host runs on the task's schedule, with no model call. It stores `when_met_summary`, one line of at most 160 characters validated like watch terms. `trigger_save` takes that line and the host keeps it on the trigger and in the reviewed configuration. A bundled preset stores a locale key instead of a sentence. A trigger saved before the field shows that preset's summary, or one generic line when it has no preset. The card and Schedule show the line; the run's instructions stay behind Show instructions. The definition, the script's `script_state` (the lifecycle field is `state`), counters and up to 20 evaluations live on the task. The code lives in `scripts`. The host runs only the approved hash. A pending version waits while the approved one keeps running with its own arguments and tool and provider grants. A successful dry run saves that version’s terms, arguments, observed grants and replay scores. The card shows the candidate’s terms and arguments and the tool receipt returns its own dry run. Library changes and bundled presets need Test now before approval. Test now validates the displayed task revision, script version and hash before running the check or making a provider read. Editing an unapproved check clears its dry run and requires another test. Going back restores the tested configuration for the approved version. Evaluations use a sealed Python snapshot: no workspace files, no attachments, and nothing writable except scratch. The host serves approved reads between worker starts. Run now evaluates an enabled trigger with the same verdict requirement as the due poll. A trigger preset always uses the check proposal path. Not met writes no run. The host reserves the remaining daily read allowance before each evaluation and charges the actual reads when the worker returns. Capacity adds the live dry run’s reads per check on each local calendar day and excludes the definition being replaced. Weekly checks contribute only on their run dates, and interval checks count the active window on each eligible day. Met posts a card on the home Thread and starts at most three agent runs a day for that check, and at most six triggered runs a Loupist a day. Three evaluation errors in a row mark the trigger `failing` and stop evaluations. A check can sit on a custom task or a learning program. The task's schedule is when the check runs, at least every five minutes, daily or weekly.
+A trigger is a pinned script version the host runs on the task's schedule, with no model call. It stores `when_met_summary`, one line of at most 160 characters validated like watch terms. `trigger_save` takes that line and the host keeps it on the trigger and in the reviewed configuration. A bundled preset stores a locale key instead of a sentence. A trigger saved before the field shows that preset's summary, or one generic line when it has no preset. The card and Schedule show the line; the run's instructions stay behind Show instructions. The definition, the script's `script_state` (the lifecycle field is `state`), counters and up to 20 evaluations live on the task. The code lives in `scripts`. The host runs only the approved hash. A pending version waits while the approved one keeps running with its own arguments and tool and provider grants. A successful dry run saves that version’s terms, arguments, observed grants and replay scores. The card shows the candidate’s terms and arguments and the tool receipt returns its own dry run. Library changes and bundled presets need Test now before approval. Test now validates the displayed task revision, script version and hash before running the check or making a provider read. Editing an unapproved check clears its dry run and requires another test. Going back restores the tested configuration for the approved version. Evaluations use a sealed Python snapshot: no workspace files, no attachments, and nothing writable except scratch. The host serves approved reads between worker starts. Run now evaluates an enabled trigger with the same verdict requirement as the due poll. A trigger preset always uses the check proposal path. Not met writes no run. The host reserves the remaining daily read allowance before each evaluation and charges the actual reads when the worker returns. Capacity adds the live dry run’s reads per check on each local calendar day and excludes the definition being replaced. Weekly checks contribute only on their run dates, and interval checks count the active window on each eligible day. Met posts a card on the home Thread and starts up to 12 agent runs per check per local day, with a shared ceiling of 36 triggered runs per Loupist. Up to 24 checks can be active per Loupist. Each evaluation can serve 64 reads within the daily allowance of 8,000 reads per Loupist. The schedule capacity check projects load against that allowance. Three evaluation errors in a row mark the trigger `failing` and stop evaluations. A check can sit on a custom task or a learning program. The task's schedule is when the check runs, at least every five minutes, daily or weekly.
 
 Each due check claims its task and reserves its read allowance before starting.
 Python-worker wait, execution and provider reads share a 90-second deadline.
@@ -126,7 +126,7 @@ the model those fields.
 Proposal replay starts with empty state on the oldest of the previous 20
 weekdays. It carries state forward through successful evaluations and charges
 every data attempt, including refusals and unavailable results, against the
-80-read proposal budget. Before a historical cutoff, replay can use currently followed assets that
+320-read proposal budget. Before a historical cutoff, replay can use currently followed assets that
 were already followed on that date and the saved observations through that
 date. It omits current quote receipts and later observations. Version comparisons start from empty state at each
 recorded reset, including approval of the same script version and revert.
@@ -142,8 +142,12 @@ script pin and shows how many of its checks were not comparable. The task store 
 
 ## Runs
 
-The run coordinator allows at most four model workers and rejects concurrent runs
-against the same Loupist target. Canonical finalization is serialized through Rust.
+The run coordinator admits up to 60 model workers across all Loupist profiles
+in the app. It rejects concurrent runs against the same target within a
+Loupist. Schedules and automatic research openings share up to 59 slots,
+leaving one for interactive work. Provider rate limits and tool-specific
+concurrency limits still apply to admitted runs.
+Canonical finalization is serialized through Rust.
 Completed runs also append a content-free local diagnostic. Paths, retention and
 the reader are in [Diagnostics](../dev/diagnostics.md#diagnostics).
 Update installation shares a maintenance gate with Chat, graph processing, manual
@@ -267,7 +271,7 @@ Usage shows a warning at 80% and shows when the allowance has been reached.
 An elapsed slot held by the allowance or a provider limit appears on the task.
 It produces no run receipt or Bot post and leaves the failure streak intact.
 The hold clears at the start of a run or on the next local day. The interface sends one ordinary Run now request and displays the host’s hold
-if admission is refused. The per-run request and time limits also apply.
+if admission is refused. Custom scheduled runs start wrapping up at 64 model rounds and reach their hard threshold at 80, with up to eight settlement rounds when the remaining allowance permits. The per-run time limit also applies.
 
 Missed recurring occurrences coalesce into one due run. Startup marks unfinished
 runs interrupted; a failure in one Loupist's recovery is skipped so other
@@ -309,7 +313,7 @@ New scheduled tasks are custom tasks or [learning programs](../knowledge/learnin
 A learning program keeps its depth, connection and web scope, and Memory
 save choices on its task. It opens a fresh Memory-enabled Chat for each run.
 Schedule shows the program's request budget and the usage recorded for each run.
-Up to 20 programs can be active in each Loupist. A budget cancellation records
+The default per-Loupist caps are 40 active programs and 400 learning requests per local day. Explicitly configured limits take precedence. A budget cancellation records
 an interrupted run with a cancelled budget outcome.
 
 The `morning-summary` starter in Schedule creates an ordinary recurring task at 08:00 in
@@ -373,7 +377,7 @@ handling.
 
 ### Watch definitions and delivery
 
-Watch metadata lives with the task definition in its existing JSON record. The store validates the eight-subject and one-line terms limits and caps active watches at 20 per Loupist. A proposal stays paused until the user confirms the revision displayed on the card. The activation transaction rejects a stale revision. Run now uses the same approval guard as the due poll. A recurring watch with When met reporting and no check script becomes due
+Watch metadata lives with the task definition in its existing JSON record. The store validates the eight-subject and one-line terms limits and caps active watches at 60 per Loupist. A proposal stays paused until the user confirms the revision displayed on the card. The activation transaction rejects a stale revision. Run now uses the same approval guard as the due poll. A recurring watch with When met reporting and no check script becomes due
 when it is created active or confirmed. An approved scripted check first
 evaluates at the next scheduled slot within its active hours. Use Run now
 to evaluate the approved script manually. A one-time follow-up keeps its

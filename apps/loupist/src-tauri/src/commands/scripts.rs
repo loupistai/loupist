@@ -248,7 +248,7 @@ pub async fn python_step_replay(
         .ok_or_else(unavailable)?;
     let record = saved_python_step(&state.store, &chat.loupist_id, message, &request.step_id)
         .ok_or_else(unavailable)?;
-    if record["bootstrap"] != ledger::bootstrap_digest() {
+    if !ledger::replay_bootstrap_matches(&record["bootstrap"]) {
         return Err(unavailable());
     }
     let mut run: RunLedger =

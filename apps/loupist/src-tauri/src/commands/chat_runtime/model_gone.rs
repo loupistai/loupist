@@ -17,6 +17,7 @@ pub(super) struct GoneRetrySeed {
     pub chat_id: String,
     /// The Chat before this turn's request, for the cold bootstrap.
     pub history: Vec<ChatMessage>,
+    pub defer_bot_replies: bool,
     pub chat_attachments: PathBuf,
     pub current_image_bytes: usize,
     pub current_pi_images: Vec<PiImageContent>,
@@ -68,6 +69,7 @@ pub(super) async fn relaunch_on_auto(mut turn: LaunchedChatTurn) -> Relaunch {
             attachments_root: &seed.chat_attachments,
             thread_id: &seed.chat_id,
             history: &seed.history,
+            defer_bot_replies: seed.defer_bot_replies,
             current_image_bytes: seed.current_image_bytes,
             current_image_count: seed.current_pi_images.len(),
             historical_images: &mut images,

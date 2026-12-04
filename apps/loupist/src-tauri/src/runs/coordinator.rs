@@ -14,8 +14,10 @@ use crate::{
     runs::maintenance::{ActivityLease, MaintenanceBlocker, MaintenanceCoordinator},
 };
 
-pub const MAX_MODEL_WORKERS: usize = 4;
-const MODEL_POOL_FULL: &str = "the four-worker model execution pool is full";
+pub const MAX_MODEL_WORKERS: usize = 60;
+pub(crate) const MAX_BACKGROUND_MODEL_WORKERS: usize = MAX_MODEL_WORKERS - 1;
+const MODEL_POOL_FULL: &str = "the model execution pool is full";
+const BACKGROUND_POOL_FULL: &str = "the background model execution pool is full";
 const TARGET_BUSY: &str = "this Loupist target already has an active run";
 const CLOSING: &str = "Loupist is closing";
 const CHAT_SAVE_WAIT: Duration = Duration::from_secs(10 * 60);
@@ -88,7 +90,7 @@ pub struct RunSpec {
 #[derive(Debug)]
 struct ActiveRun {
     spec: RunSpec,
-    scheduled: bool,
+    background: bool,
     started_at_ms: i64,
     cancel: watch::Sender<bool>,
     chat_control: Option<ChatControlHandle>,
@@ -151,13 +153,13 @@ impl ActiveRun {
         spec: RunSpec,
         cancel: watch::Sender<bool>,
         chat_control: Option<ChatControlHandle>,
-        scheduled: bool,
+        background: bool,
     ) -> Self {
         Self {
             spec,
             cancel,
             chat_control,
-            scheduled,
+            background,
             started_at_ms: chrono::Utc::now().timestamp_millis(),
             terminal: TerminalState::Running,
             chat_access: ChatAccess::Reading,
@@ -776,7 +778,7 @@ impl RunCoordinator {
         &self,
         spec: RunSpec,
         chat_control: ChatControlHandle,
-        scheduled: bool,
+        background: bool,
         availability_check: impl FnOnce() -> Result<(), CommandError>,
     ) -> Result<RunRegistration, CommandError> {
         if spec.kind != RunKind::Chat {
@@ -784,14 +786,14 @@ impl RunCoordinator {
                 "Chat controls may only be attached to Chat runs",
             ));
         }
-        self.register_with_controls(spec, Some(chat_control), scheduled, availability_check)
+        self.register_with_controls(spec, Some(chat_control), background, availability_check)
     }
 
     fn register_with_controls(
         &self,
         spec: RunSpec,
         chat_control: Option<ChatControlHandle>,
-        scheduled: bool,
+        background: bool,
         availability_check: impl FnOnce() -> Result<(), CommandError>,
     ) -> Result<RunRegistration, CommandError> {
         let activity = self.maintenance.admit_activity(MaintenanceBlocker {
@@ -807,13 +809,13 @@ impl RunCoordinator {
         // admission. Loupist deletion quarantines under this lock too, closing the
         // check/register race without holding a lock across async work.
         availability_check()?;
-        Self::admit(&table, &spec, scheduled)?;
+        Self::admit(&table, &spec, background)?;
 
         let (cancel, receiver) = watch::channel(false);
         let run_id = spec.run_id.clone();
         table.runs.insert(
             run_id.clone(),
-            ActiveRun::new(spec, cancel, chat_control, scheduled),
+            ActiveRun::new(spec, cancel, chat_control, background),
         );
         drop(table);
         self.notify_change();
@@ -879,22 +881,20 @@ impl RunCoordinator {
             .map_err(map_control)
     }
 
-    fn admit(table: &RunTable, incoming: &RunSpec, scheduled: bool) -> Result<(), CommandError> {
+    fn admit(table: &RunTable, incoming: &RunSpec, background: bool) -> Result<(), CommandError> {
         Self::admit_during_shutdown(table)?;
         if table.runs.contains_key(&incoming.run_id) {
             return Err(CommandError::conflict("run id is already active"));
         }
-        if scheduled
+        if background
             && table
                 .runs
                 .values()
-                .filter(|run| run.scheduled && run.chat_access == ChatAccess::Reading)
+                .filter(|run| run.background && run.chat_access == ChatAccess::Reading)
                 .count()
-                >= MAX_MODEL_WORKERS - 1
+                >= MAX_BACKGROUND_MODEL_WORKERS
         {
-            return Err(CommandError::conflict(
-                "the scheduled model execution pool is full",
-            ));
+            return Err(CommandError::conflict(BACKGROUND_POOL_FULL));
         }
         if incoming.kind.consumes_model_slot()
             && table
@@ -960,7 +960,7 @@ impl RunCoordinator {
             || (error.code == Conflict
                 && matches!(
                     error.message.as_str(),
-                    MODEL_POOL_FULL | TARGET_BUSY | CLOSING
+                    MODEL_POOL_FULL | BACKGROUND_POOL_FULL | TARGET_BUSY | CLOSING
                 ))
     }
 
@@ -1169,27 +1169,114 @@ impl RunCoordinator {
 mod tests {
     use super::*;
 
-    #[test]
-    fn bot_inbox_scheduled_work_leaves_an_interactive_model_worker() {
-        let coordinator = RunCoordinator::new(MaintenanceCoordinator::default());
-        let scheduled = |id: &str| {
-            let (control, _) = crate::chat::control::chat_control_channel();
-            coordinator.register_chat(spec(id, RunKind::Chat, id), control, true, || Ok(()))
-        };
-        let _scheduled = (0..MAX_MODEL_WORKERS - 1)
-            .map(|index| scheduled(&format!("scheduled-{index}")).unwrap())
-            .collect::<Vec<_>>();
-        assert!(scheduled("background-overflow").is_err());
-        let bot = coordinator
-            .register(spec("interactive-bot", RunKind::Chat, "home"), || Ok(()))
-            .unwrap();
-        assert!(coordinator
-            .register(spec("research", RunKind::Chat, "research"), || Ok(()))
-            .is_err());
-        drop(bot);
-        assert!(coordinator
-            .register(spec("research", RunKind::Chat, "research"), || Ok(()))
-            .is_ok());
+    #[tokio::test]
+    async fn sixty_model_runs_across_profiles_make_progress_and_release_capacity() {
+        tokio::time::timeout(Duration::from_secs(10), async {
+            use tokio::{
+                sync::{mpsc, Barrier},
+                task::JoinSet,
+            };
+
+            let coordinator = RunCoordinator::default();
+            let together = Arc::new(Barrier::new(61));
+            let (ready, mut ready_rx) = mpsc::channel(60);
+            let (progress, mut progress_rx) = mpsc::channel(60);
+            let mut workers = JoinSet::new();
+            let spawn_worker = |workers: &mut JoinSet<usize>, index: usize, background| {
+                let coordinator = coordinator.clone();
+                let together = together.clone();
+                let ready = ready.clone();
+                let progress = progress.clone();
+                workers.spawn(async move {
+                    let run_id = format!("run-{index}");
+                    // Other profiles may use the same target name independently.
+                    let mut run = spec(&run_id, RunKind::Chat, &format!("chat-{}", index / 3));
+                    run.loupist_id = format!("profile-{}", index % 3);
+                    let (control, _) = crate::chat::control::chat_control_channel();
+                    let mut registration = coordinator
+                        .register_chat(run, control, background, || Ok(()))
+                        .unwrap();
+                    let first_tool = coordinator.begin_chat_tool(&run_id).await.unwrap();
+                    ready.send(index).await.unwrap();
+                    together.wait().await;
+                    drop(first_tool);
+                    let _next_tool = coordinator.begin_chat_tool(&run_id).await.unwrap();
+                    progress.send(index).await.unwrap();
+                    registration
+                        .cancel
+                        .wait_for(|stopped| *stopped)
+                        .await
+                        .unwrap();
+                    index
+                });
+            };
+            let register = |id, owner: &str, target, background| {
+                let mut run = spec(id, RunKind::Chat, target);
+                run.loupist_id = owner.into();
+                let (control, _) = crate::chat::control::chat_control_channel();
+                coordinator.register_chat(run, control, background, || Ok(()))
+            };
+
+            for index in 0..59 {
+                spawn_worker(&mut workers, index, true);
+            }
+            for _ in 0..59 {
+                ready_rx.recv().await.unwrap();
+            }
+            let background_overflow =
+                register("background-overflow", "fourth-profile", "new", true).unwrap_err();
+            assert_eq!(background_overflow.message, BACKGROUND_POOL_FULL);
+            assert!(RunCoordinator::chat_admission_waits(&background_overflow));
+
+            spawn_worker(&mut workers, 59, false);
+            assert_eq!(ready_rx.recv().await, Some(59));
+            let activities = coordinator.activities().unwrap();
+            assert_eq!(activities.len(), 60);
+            for profile in 0..3 {
+                assert_eq!(
+                    activities
+                        .iter()
+                        .filter(|run| { run.loupist_id == format!("profile-{profile}") })
+                        .count(),
+                    20
+                );
+            }
+            let overflow = register("overflow", "fourth-profile", "new", false).unwrap_err();
+            assert_eq!(overflow.message, MODEL_POOL_FULL);
+
+            together.wait().await;
+            let mut progressed = std::collections::BTreeSet::new();
+            for _ in 0..60 {
+                progressed.insert(progress_rx.recv().await.unwrap());
+            }
+            assert_eq!(progressed.len(), 60);
+            assert_eq!(coordinator.active_count(), 60);
+
+            let mut releases = coordinator.subscribe_admission_releases();
+            coordinator.cancel("run-1", RunKind::Chat).await.unwrap();
+            assert_eq!(workers.join_next().await.unwrap().unwrap(), 1);
+            releases.changed().await.unwrap();
+            assert_eq!(coordinator.active_count(), 59);
+            let duplicate = register("duplicate", "profile-0", "chat-0", false).unwrap_err();
+            assert_eq!(duplicate.message, TARGET_BUSY);
+            let replacement = register("replacement", "fourth-profile", "new", true).unwrap();
+            assert_eq!(coordinator.active_count(), 60);
+            drop(replacement);
+
+            for index in (0..60).filter(|index| *index != 1) {
+                coordinator
+                    .cancel(&format!("run-{index}"), RunKind::Chat)
+                    .await
+                    .unwrap();
+            }
+            while let Some(result) = workers.join_next().await {
+                result.unwrap();
+            }
+            coordinator.drain().await.unwrap();
+            assert_eq!(coordinator.active_count(), 0);
+        })
+        .await
+        .expect("the 60 fixture workers must progress and settle");
     }
 
     fn spec(run_id: &str, kind: RunKind, target: &str) -> RunSpec {
@@ -1331,9 +1418,9 @@ mod tests {
                     .unwrap(),
             );
         }
-        assert_eq!(coordinator.active_count(), 4);
+        assert_eq!(coordinator.active_count(), MAX_MODEL_WORKERS);
         assert!(coordinator
-            .register(spec("fifth", RunKind::Chat, "chat-5"), || Ok(()))
+            .register(spec("overflow", RunKind::Chat, "new-target"), || Ok(()))
             .is_err());
         coordinator.cancel("run-1", RunKind::Chat).await.unwrap();
         for (i, registration) in registrations.iter().enumerate() {
@@ -1344,9 +1431,16 @@ mod tests {
             .register(spec("same-target", RunKind::Chat, "chat-0"), || Ok(()))
             .is_err());
         let replacement = coordinator
-            .register(spec("replacement", RunKind::Chat, "chat-3"), || Ok(()))
+            .register(
+                spec(
+                    "replacement",
+                    RunKind::Chat,
+                    &format!("chat-{}", MAX_MODEL_WORKERS - 1),
+                ),
+                || Ok(()),
+            )
             .unwrap();
-        assert_eq!(coordinator.active_count(), 4);
+        assert_eq!(coordinator.active_count(), MAX_MODEL_WORKERS);
         drop(registrations);
         drop(replacement);
         assert_eq!(coordinator.active_count(), 0);

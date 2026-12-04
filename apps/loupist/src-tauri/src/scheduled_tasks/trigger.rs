@@ -482,7 +482,10 @@ pub(crate) fn turn_on_allowed(
     now: i64,
 ) -> StoreResult<()> {
     if load.active >= super::types::MAX_ACTIVE_TRIGGERS {
-        return Err(invalid("this Loupist already has 10 checks turned on"));
+        let limit = super::types::MAX_ACTIVE_TRIGGERS;
+        return Err(invalid(&format!(
+            "this Loupist already has {limit} checks turned on"
+        )));
     }
     let projected = projected_daily_reads(
         schedule,
@@ -496,9 +499,9 @@ pub(crate) fn turn_on_allowed(
         .zip(projected)
         .any(|(existing, next)| existing.saturating_add(next) > MAX_TRIGGER_READS_PER_DAY)
     {
-        return Err(invalid(
-            "turning this check on would pass 2,000 data reads a day",
-        ));
+        return Err(invalid(&format!(
+            "turning this check on would pass {MAX_TRIGGER_READS_PER_DAY} data reads a day"
+        )));
     }
     Ok(())
 }
@@ -1289,15 +1292,31 @@ mod tests {
         assert_eq!(check.last.as_ref().unwrap().outcome, TriggerOutcome::NotMet);
         let effect = apply_output(&mut check, 2_000, 2_000, met("Northwind -7.4%"), 0);
         assert!(effect.post_card && effect.start_run);
-        check.counters.agent_runs_today = 3;
-        let effect = apply_output(&mut check, 3_000, 3_000, met("again"), 0);
-        assert!(effect.post_card && !effect.start_run);
+        for index in 1..=2 * MAX_TRIGGER_AGENT_RUNS_PER_DAY {
+            let now = 2_000 + i64::from(index) * 1_000;
+            let effect = apply_output(&mut check, now, now, met("again"), index);
+            assert!(effect.post_card);
+            assert_eq!(effect.start_run, index < MAX_TRIGGER_AGENT_RUNS_PER_DAY);
+            if !effect.start_run {
+                assert_eq!(
+                    effect.no_run_reason,
+                    Some(crate::domain::TriggerDeliveryReason::DailyCap)
+                );
+            }
+        }
         assert_eq!(
-            effect.no_run_reason,
-            Some(crate::domain::TriggerDeliveryReason::DailyCap)
+            check.counters.agent_runs_today,
+            MAX_TRIGGER_AGENT_RUNS_PER_DAY
         );
-        let effect = apply_output(&mut check, 4_000, 4_000, met("loupist"), 6);
-        assert!(!effect.start_run);
+        let mut other_check = trigger();
+        let effect = apply_output(
+            &mut other_check,
+            4_000,
+            4_000,
+            met("loupist"),
+            MAX_TRIGGERED_RUNS_PER_LOUPIST_DAY,
+        );
+        assert!(effect.post_card && !effect.start_run);
     }
 
     #[test]
@@ -1606,7 +1625,12 @@ mod tests {
             reads_today: 0,
             agent_runs_today: 0,
             active: 1,
-            projected_daily_reads: projected_daily_reads(&weekly(vec![0]), None, 1990, now),
+            projected_daily_reads: projected_daily_reads(
+                &weekly(vec![0]),
+                None,
+                MAX_TRIGGER_READS_PER_DAY - 10,
+                now,
+            ),
         };
         let mut check = trigger();
         check.reads_per_check = 24;
@@ -1620,9 +1644,10 @@ mod tests {
     fn the_daily_read_budget_refuses_turn_on_and_a_worker_timeout_is_a_code_error() {
         let check = trigger();
         let mut heavy = check.clone();
-        heavy.reads_per_check = 24;
+        heavy.reads_per_check = super::super::types::MAX_TRIGGER_READS_PER_EVALUATION as u32;
         let schedule = Schedule::Interval { every_minutes: 5 };
-        let projected = projected_daily_reads(&schedule, None, 24, 1_800_000_000_000);
+        let projected =
+            projected_daily_reads(&schedule, None, heavy.reads_per_check, 1_800_000_000_000);
         assert!(projected
             .iter()
             .all(|&reads| reads > MAX_TRIGGER_READS_PER_DAY));

@@ -1,6 +1,9 @@
 use std::collections::BTreeSet;
 
-use crate::custom_connections::taint::{WebFetchGrant, WebFetchTarget};
+use crate::{
+    chat::surface::ChatSurface,
+    custom_connections::taint::{WebFetchGrant, WebFetchTarget},
+};
 
 use super::arguments::bounded_text;
 use super::*;
@@ -252,9 +255,15 @@ impl AppToolExecutor {
                 if content_offset != 0 {
                     return Err(BrokerError::Malformed);
                 }
-                let fetched = crate::web::fetch_with_sec_contact(&source, contact.as_deref())
+                let fetched = if grant == WebFetchGrant::PublicDocument {
+                    crate::web::fetch_public_document(&source, &|url| {
+                        self.capture.turn_taint.public_document_url(url)
+                    })
                     .await
-                    .map_err(web_error)?;
+                } else {
+                    crate::web::fetch_with_sec_contact(&source, contact.as_deref()).await
+                }
+                .map_err(web_error)?;
                 (
                     RunWebFetchSnapshot {
                         fetched,
@@ -318,11 +327,19 @@ impl AppToolExecutor {
     }
 
     /// After third-party text, a fetch can carry data out in its URL (B88).
-    /// The turn's taint decides; a new site is refused with `web_search` as
-    /// the way to it.
+    /// A new site in interactive Research can use the anonymous document
+    /// transport. Bot, hand-offs and background runs keep their existing rules.
     fn web_fetch_gate(&self, url: &str) -> Result<WebFetchGrant, BrokerError> {
         match self.capture.turn_taint.web_fetch_target(url) {
             WebFetchTarget::Allowed(grant) => Ok(grant),
+            WebFetchTarget::Refused(crate::custom_connections::taint::WEB_FETCH_SITE_REFUSAL)
+                if matches!(self.capture.surface, Some(ChatSurface::Session))
+                    && !self.capture.host_handoff
+                    && reqwest::Url::parse(url)
+                        .is_ok_and(|url| self.capture.turn_taint.public_document_url(&url)) =>
+            {
+                Ok(WebFetchGrant::PublicDocument)
+            }
             WebFetchTarget::Refused(next) => Err(BrokerError::UntrustedTextPaused.with_next(next)),
         }
     }

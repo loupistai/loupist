@@ -238,6 +238,7 @@ pub enum WebFetchTarget {
 pub enum WebFetchGrant {
     Site,
     Exact,
+    PublicDocument,
 }
 
 impl TurnTaint {
@@ -387,6 +388,9 @@ impl TurnTaint {
                         .map(|url| exact(&url)),
                 );
             }
+            // Paging uses the fetch snapshot. A new request to any address
+            // on this chain must go through the URL checks again.
+            WebFetchGrant::PublicDocument => {}
         }
     }
 
@@ -464,6 +468,23 @@ impl TurnTaint {
             return WebFetchTarget::Allowed(WebFetchGrant::Exact);
         }
         WebFetchTarget::Refused(WEB_FETCH_SITE_REFUSAL)
+    }
+
+    /// Research may open a public document on an unfamiliar site through an
+    /// anonymous fetch. Apply the same boundary to every redirect target.
+    pub(crate) fn public_document_url(&self, url: &Url) -> bool {
+        url.scheme() == "https"
+            && url.username().is_empty()
+            && url.password().is_none()
+            && url.port().is_none()
+            && url.domain().is_some_and(|domain| {
+                bare_site(domain) && !domain.split('.').any(|label| label.starts_with("xn--"))
+            })
+            && !crate::web::sec_host(url)
+            && url.query().is_none()
+            && url.fragment().is_none()
+            && url.path().len() <= MAX_TAINTED_PATH_BYTES
+            && !self.carries_private_text(&decoded_locator(url))
     }
 
     fn seen(&self) -> std::sync::MutexGuard<'_, SeenWeb> {

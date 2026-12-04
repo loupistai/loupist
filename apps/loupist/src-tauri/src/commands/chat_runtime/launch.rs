@@ -380,9 +380,18 @@ pub(super) async fn launch_chat_turn(
         }
     };
     let is_handoff = handoff_trust.is_some();
+    let defer_bot_replies = surface.is_bot();
     let turn_envelope =
         crate::commands::attachments::attach_handoff_note(&turn_envelope, chat.messages.last());
-    let turn_envelope = agent_harness::attach_unlinked_figures(&turn_envelope, &chat.messages);
+    let previous_reply = chat
+        .messages
+        .iter()
+        .rev()
+        .find(|message| message.role == ChatRole::Assistant)
+        .filter(|message| {
+            !defer_bot_replies || !crate::commands::attachments::defer_bot_history_reply(message)
+        });
+    let turn_envelope = agent_harness::attach_unlinked_figures(&turn_envelope, previous_reply);
     let turn_envelope = if let Some(path) = &continue_plan_path {
         let mut fields: Value = serde_json::from_str(&turn_envelope).map_err(map_internal)?;
         fields[agent_harness::DEEP_RESEARCH_CONTINUE_BLOCK] =
@@ -471,6 +480,7 @@ pub(super) async fn launch_chat_turn(
             attachments_root: &chat_attachments,
             thread_id: &chat.id,
             history: &chat.messages[..chat.messages.len().saturating_sub(1)],
+            defer_bot_replies,
             current_image_bytes,
             current_image_count: current_pi_images.len(),
             historical_images: &mut historical_images,
@@ -572,6 +582,7 @@ pub(super) async fn launch_chat_turn(
             current_prompt,
             chat_id: chat.id.clone(),
             history,
+            defer_bot_replies,
             chat_attachments,
             current_image_bytes,
             current_pi_images: pi_images.split_off(historical_image_count),

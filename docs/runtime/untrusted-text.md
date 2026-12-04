@@ -75,9 +75,13 @@ Rust records newly admitted untrusted material in the reply's existing
 `tool_trace` JSON. `conversation_memory` and `chat_history` delimit that reply's
 returned text or snippets and raise the untrusted-text tier in the new turn.
 The automatic cold bootstrap raises the same tier for untrusted replies within
-its bounded transcript. The receipt stays on the originating reply, so tools
-recover their normal authority once that reply leaves the retained context and
-the current turn has no other untrusted material. Ordinary history reads
+its bounded research transcript. In Bot, the bootstrap replaces a previous
+reply marked by its tool trace with a history reference. Bot can use
+`chat_history` when the current request needs that reply's content, which
+raises the tier before the content arrives. A new schedule can be proposed
+from the user's request with the usual card confirmation. Trigger deliveries
+keep their existing trust handling. The receipt stays on the originating
+reply. Ordinary history reads
 preserve user messages and clean replies. Bot's hand-off card read delimits
 the linked session's guidance together with its saved answer and title.
 Offsets still address the original saved text. Replies saved before this receipt
@@ -108,12 +112,12 @@ unresolved, so the native result is conservatively delimited as file text and
 raises the untrusted-text tier. It never becomes a trusted result merely because
 the scan stopped. Small ordinary user files keep their existing tier.
 
-Redirect hops, short private values on already-seen sites and `web_search`
-queries are not checked for exfiltration. A hostile publisher can offer many links
+Short private values on already-seen sites, standard redirect hops and `web_search`
+queries are outside the private-text check. A hostile publisher can offer many links
 and try to make the model choose one based on a private fact, leaking a few bits
 per fetch. The same channel already exists for search results.
 
-Once the tier is up, `TurnTaint::web_fetch_target` applies the same rules in
+Once the tier is up, `TurnTaint::web_fetch_target` applies the base rules in
 interactive, scheduled and hand-off runs. A search result (by `source_id` or its
 exact URL), a URL acquired through a fetch with a site grant, and a URL the user
 typed open before the private-text check. The host refuses other URLs that
@@ -151,6 +155,17 @@ On a site the turn already saw, a composed URL opens when its path is at most
 1,024 bytes and its query and fragment total at most 256 bytes. The path bound
 accommodates percent-encoded Korean article slugs. Other composed URLs are
 refused with `untrusted_text_paused` and guidance to use `web_search`.
+
+An interactive Research session can also open an unfamiliar HTTPS document
+URL, including a blog or community permalink, without discovery. This fetch
+uses anonymous GET and applies the private-text check to the host and path of
+the requested address and every redirect. Each address needs a DNS hostname,
+the default HTTPS port, a path within the same bound, and no credentials, query
+or fragment. Internationalized hostnames in Punycode stay outside this path
+because the private-text check does not decode them. SEC contact requests use
+the standard route. Every hop still resolves and pins public addresses before
+connection. The result remains untrusted and the snapshot supports paging.
+Opening the document grants no other address on the site.
 
 These URL privacy checks run in production builds as well as tests. The app has no current
 ownership records or wallet addresses. URLs with numbers follow the same site

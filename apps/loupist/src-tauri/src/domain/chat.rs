@@ -124,7 +124,7 @@ pub struct DiscardedMemoryItem {
 /// A reply's receipt lists each non-price change its turn could stage: 16
 /// Sources, a note's two entries, 8 principles and 8 filed Lens pages. A
 /// smaller bound refuses the receipt and so loses the turn's whole save.
-pub(crate) const MAX_MEMORY_UPDATE_CHANGES: usize = 34;
+pub(crate) const MAX_MEMORY_UPDATE_CHANGES: usize = 106;
 pub(crate) const MAX_DISCARDED_MEMORY_ITEMS: usize = 32;
 pub(crate) const MAX_DISCARDED_MEMORY_TITLE_CHARS: usize = 160;
 
@@ -496,12 +496,13 @@ pub enum ChatSessionCacheStatus {
 pub const MAX_CHAT_ATTACHMENT_BYTES: usize = 25 * 1024 * 1024;
 /// The longest provider retry hint a busy answer counts down from.
 pub const MAX_RETRY_AFTER_SECONDS: u32 = 120;
-pub const MAX_CHAT_EVIDENCE_REFS: usize = 256;
+pub const MAX_CHAT_EVIDENCE_REFS: usize = 512;
 pub const MAX_CHAT_EVIDENCE_EXCERPT_BYTES: usize = 8 * 1024;
 // Reserve one retained excerpt and one delivered-sample excerpt per admitted
 // reference. An acknowledged late passage must never lose its matching text.
 pub const MAX_CHAT_EVIDENCE_TOTAL_EXCERPT_BYTES: usize =
     MAX_CHAT_EVIDENCE_REFS * 2 * MAX_CHAT_EVIDENCE_EXCERPT_BYTES;
+const MAX_UPSTREAM_EVIDENCE_REFS: usize = 256;
 
 /// A bounded, host-created excerpt of the retained tool result. When the agent
 /// received a compacted sample, `model_delivery` records that distinct payload.
@@ -1803,7 +1804,7 @@ impl ChatMessage {
                 || evidence.model_delivery.as_ref().is_some_and(|delivery| {
                     delivery.excerpt.len() > MAX_CHAT_EVIDENCE_EXCERPT_BYTES
                 })
-                || evidence.upstream_evidence_ids.len() > MAX_CHAT_EVIDENCE_REFS
+                || evidence.upstream_evidence_ids.len() > MAX_UPSTREAM_EVIDENCE_REFS
                 || evidence.upstream_evidence_ids.iter().any(|id| {
                     !id.starts_with("ev_")
                         || id.len() != 35

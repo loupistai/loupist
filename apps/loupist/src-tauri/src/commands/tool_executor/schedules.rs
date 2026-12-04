@@ -2,6 +2,7 @@
 use super::*;
 use crate::{
     chat::surface::ChatSurface,
+    runs::coordinator::{MAX_BACKGROUND_MODEL_WORKERS, MAX_MODEL_WORKERS},
     scheduled_tasks::{
         service,
         types::{
@@ -632,7 +633,9 @@ impl AppToolExecutor {
                     .collect::<Vec<_>>();
                 return Ok(
                     json!({"tasks":tasks,"pending_questions":if is_bot { crate::scheduled_tasks::questions::pending(state,loupist).map_err(error)?.into_iter().map(pending_question).collect::<Vec<_>>() } else { vec![] },"total":items.len(),"local_timezone":crate::scheduled_tasks::presets::local_timezone().to_string(),
-                    "current_time":Utc::now().to_rfc3339(),"execution":"local_app_open","max_concurrent_runs":4,
+                    "current_time":Utc::now().to_rfc3339(),"execution":"local_app_open",
+                    "max_concurrent_runs":MAX_MODEL_WORKERS,
+                    "max_concurrent_background_runs":MAX_BACKGROUND_MODEL_WORKERS,
                     "notice":"Includes active, paused and completed tasks in this Loupist. Read a task before changing it. Runs need Loupist open; missed recurring times catch up once. A request for work a listed task already does changes that task; it is not a new one."}),
                 );
             }
@@ -2975,8 +2978,12 @@ pub(super) mod tests {
                 assert_eq!(attempted.len(), 20);
                 assert_eq!(dry.reads, 23);
             } else {
-                assert_eq!(attempted.len(), 4);
-                assert_eq!(dry.reads, 80);
+                use crate::scheduled_tasks::types::TRIGGER_DRY_RUN_READS;
+                assert_eq!(
+                    attempted.len(),
+                    (TRIGGER_DRY_RUN_READS - 3).div_ceil(reads_per_date as usize)
+                );
+                assert_eq!(dry.reads as usize, TRIGGER_DRY_RUN_READS);
             }
         }
     }
@@ -3369,7 +3376,7 @@ pub(super) mod tests {
     }
 
     #[tokio::test]
-    async fn schedule_list_names_a_zone_when_the_system_zone_has_no_name() {
+    async fn schedule_list_reports_the_shared_capacity_and_a_fallback_zone() {
         let temp = tempfile::tempdir().unwrap();
         let (executor, policy) = fixture(&temp, true, "home-loupist-a");
         crate::scheduled_tasks::presets::SYSTEM_ZONE_NAME
@@ -3378,7 +3385,10 @@ pub(super) mod tests {
             .execute(&policy, ToolMethod::ScheduleList, json!({}))
             .await;
         crate::scheduled_tasks::presets::SYSTEM_ZONE_NAME.with(|name| *name.borrow_mut() = None);
-        let zone = listed.unwrap()["local_timezone"]
+        let listed = listed.unwrap();
+        assert_eq!(listed["max_concurrent_runs"], 60);
+        assert_eq!(listed["max_concurrent_background_runs"], 59);
+        let zone = listed["local_timezone"]
             .as_str()
             .expect("a zone, not null")
             .parse::<chrono_tz::Tz>()

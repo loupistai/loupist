@@ -312,7 +312,7 @@ struct PendingToolCapture {
     call_id: Option<String>,
 }
 
-pub(super) const MAX_RESEARCH_HANDOFFS_PER_REPLY: usize = 4;
+pub(super) const MAX_RESEARCH_HANDOFFS_PER_REPLY: usize = 12;
 
 type StagedHandoff = crate::chat::handoff::StagedHandoff;
 

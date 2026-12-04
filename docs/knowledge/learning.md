@@ -39,8 +39,8 @@ fallback answers `schedule_list.local_timezone` and sets the daily digest time.
 ## Budget and delivery
 
 One program can run at a time across the app. The allowance view reports whether
-that slot is occupied. Automatic learning runs can use up to 132
-requests per Loupist per local day, within the shared background allowance.
+that slot is occupied. The default learning allowance is 400 requests per Loupist per local day,
+within the shared background allowance.
 The Loupist's config sets this as `learning_daily_requests`. At 0 every
 learning run is held for the allowance. Any other value must be at least
 the hard budget of the largest light update (26 requests), so each light

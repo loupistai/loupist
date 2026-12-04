@@ -98,6 +98,7 @@ next_step = None
 steering_queue = []
 step = 0
 awaiting_stop = False
+repeat_rounds = 0
 hold_native_handoff = False
 
 
@@ -282,7 +283,16 @@ while True:
         request = requests.get(timeout=None if next_step is None else max(0, next_step - time.monotonic()))
     except queue.Empty:
         deliver_steering()
-        if step == len(steps):
+        if repeat_rounds:
+            fixture_tool(f"loop-{step}", "calculation.run", {"operation": "sum", "series": [1, 2]})
+            step += 1
+            if step == repeat_rounds:
+                repeat_rounds = 0
+                next_step = None
+                finish_answer("Fixture exhausted its repeated rounds.")
+            else:
+                next_step = time.monotonic() + 0.005
+        elif step == len(steps):
             next_step = None
             finish_answer()
         else:
@@ -340,6 +350,11 @@ while True:
         user_message(prompt)
         envelope = json.loads(prompt.split("<turn_envelope>\n", 1)[1].split("\n</turn_envelope>", 1)[0])
         surface = envelope["chat_surface"]["surface"]
+        if surface == "bot" and options.get("repeat_rounds"):
+            repeat_rounds = options["repeat_rounds"]
+            step = 0
+            next_step = time.monotonic()
+            continue
         if fixture_root.name == "e2e-seeded-chat":
             finish_answer("Fixture received the message.")
             continue
@@ -416,6 +431,10 @@ while True:
         if hold_native_handoff:
             deliver_steering()
     elif command == "abort":
+        if repeat_rounds:
+            with calls_file.open("a") as output:
+                output.write(json.dumps({"rounds_before_abort": step}) + "\n")
+            repeat_rounds = 0
         if hold_native_handoff:
             native_stop_receipt.touch()
             hold_native_handoff = False

@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.1.13 - 2026-12-04
+
+- Fixed an issue where older Bot answers could block a new schedule or learning proposal. Proposals still require approval before they run.
+- Fixed public web navigation in Research.
+- Raised the shared model run limit to 60 across Loupist profiles, with one slot reserved for interactive work when background tasks fill the pool.
+
 ## 0.1.12 - 2026-12-04
 
 **Workspace upgrade.** Opening a v0.1.11 workspace upgrades it to Store 15 and Knowledge 17. Keep a copy of the older workspace if you need to open it with v0.1.11.

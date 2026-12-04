@@ -8,7 +8,7 @@ use crate::chat::grid::{GridDocument, GRID_SCHEMA};
 const MARKDOWN_SCHEMA: &str = "loupist-markdown/1";
 const MAX_TITLE_BYTES: usize = 200;
 const MAX_MARKDOWN_BYTES: usize = 256 * 1024;
-pub const MAX_CHAT_TURN_ARTIFACTS: usize = 4;
+pub const MAX_CHAT_TURN_ARTIFACTS: usize = 16;
 /// Newest-first retention, including the current revision and its data snapshot.
 pub const MAX_ARTIFACT_REVISIONS: usize = 20;
 pub const MAX_ARTIFACT_HISTORY_BYTES: usize = 32 * 1024 * 1024;

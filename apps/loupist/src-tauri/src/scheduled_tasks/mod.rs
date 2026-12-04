@@ -731,7 +731,7 @@ impl ScheduledSupervisor {
         };
         let mut admission_error = None;
         let admit = |claim: &types::Claim| {
-            ChatAdmission::new_scheduled(
+            ChatAdmission::new_background(
                 state,
                 &claim.run.run_id,
                 &claim.run.loupist_id,

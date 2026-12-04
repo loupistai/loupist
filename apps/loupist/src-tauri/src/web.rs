@@ -67,6 +67,8 @@ pub enum WebError {
     Replay(String),
     #[error("web request URL is not allowed")]
     UrlDenied,
+    #[error("The destination is outside the anonymous public document URL rules.")]
+    PublicDocumentUrlDenied,
     #[error("web request resolved to a non-public address")]
     AddressDenied,
     #[error("web request could not resolve its host")]
@@ -390,7 +392,7 @@ pub(crate) async fn search_exa_once(query: &WebSearchQuery) -> Result<SearchHits
         SEARCH_TIMEOUT,
         MAX_SEARCH_RESPONSE_BYTES,
         "application/json, text/event-stream",
-        None,
+        FetchAccess::Standard(None),
     )
     .await?;
     if !response.status.is_success() {
@@ -631,14 +633,23 @@ pub(crate) async fn fetch_with_sec_contact(
         match fetch_official(source, &target).await {
             Ok(snapshot) => return Ok(snapshot),
             Err(error) if official_allows_generic_fallback(&error) => {
-                let mut snapshot = fetch_generic(source, &requested, contact).await?;
+                let mut snapshot =
+                    fetch_generic(source, &requested, FetchAccess::Standard(contact)).await?;
                 push_warning(&mut snapshot.quality_warnings, "official_fallback");
                 return Ok(snapshot);
             }
             Err(error) => return Err(error),
         }
     }
-    fetch_generic(source, &requested, contact).await
+    fetch_generic(source, &requested, FetchAccess::Standard(contact)).await
+}
+
+pub(crate) async fn fetch_public_document(
+    source: &WebSource,
+    admit_url: &(dyn Fn(&Url) -> bool + Send + Sync),
+) -> Result<WebFetchSnapshot, WebError> {
+    let requested = validate_source_url(&source.url)?;
+    fetch_generic(source, &requested, FetchAccess::PublicDocument(admit_url)).await
 }
 
 fn official_allows_generic_fallback(error: &WebError) -> bool {
@@ -666,7 +677,7 @@ async fn fetch_official(
     let response = get_with_429_retry(
         target.representation_url.clone(),
         FETCH_OFFICIAL_ACCEPT,
-        None,
+        FetchAccess::Standard(None),
     )
     .await?;
     if !response.status.is_success() {
@@ -717,9 +728,9 @@ async fn fetch_official(
 async fn fetch_generic(
     source: &WebSource,
     requested: &Url,
-    contact: Option<&str>,
+    access: FetchAccess<'_>,
 ) -> Result<WebFetchSnapshot, WebError> {
-    let response = get_with_429_retry(requested.clone(), FETCH_ACCEPT, contact).await?;
+    let response = get_with_429_retry(requested.clone(), FETCH_ACCEPT, access).await?;
     if response.challenge
         || response.final_url.host_str() == Some("unblock.federalregister.gov")
         || (response.status == StatusCode::FORBIDDEN
@@ -800,7 +811,7 @@ async fn fetch_generic(
 async fn get_with_429_retry(
     url: Url,
     accept: &str,
-    contact: Option<&str>,
+    access: FetchAccess<'_>,
 ) -> Result<BoundedResponse, WebError> {
     let started = Instant::now();
     let response = request_bounded(
@@ -810,7 +821,7 @@ async fn get_with_429_retry(
         FETCH_TIMEOUT,
         MAX_FETCH_RESPONSE_BYTES,
         accept,
-        contact,
+        access,
     )
     .await?;
     if response.status != StatusCode::TOO_MANY_REQUESTS {
@@ -837,7 +848,7 @@ async fn get_with_429_retry(
         remaining,
         MAX_FETCH_RESPONSE_BYTES,
         accept,
-        contact,
+        access,
     )
     .await
 }
@@ -898,6 +909,22 @@ impl reqwest::dns::Resolve for FetchResolver {
     }
 }
 
+#[derive(Clone, Copy)]
+enum FetchAccess<'a> {
+    Standard(Option<&'a str>),
+    PublicDocument(&'a (dyn Fn(&Url) -> bool + Send + Sync)),
+}
+
+impl FetchAccess<'_> {
+    fn user_agent(self, url: &Url, first_host: Option<&str>) -> Result<String, WebError> {
+        match self {
+            Self::Standard(contact) => user_agent_for_hop(url, first_host, contact),
+            Self::PublicDocument(admit_url) if admit_url(url) => Ok(WEB_USER_AGENT.into()),
+            Self::PublicDocument(_) => Err(WebError::PublicDocumentUrlDenied),
+        }
+    }
+}
+
 async fn request_bounded(
     method: Method,
     mut url: Url,
@@ -905,7 +932,7 @@ async fn request_bounded(
     timeout: Duration,
     max_bytes: usize,
     accept: &str,
-    contact: Option<&str>,
+    access: FetchAccess<'_>,
 ) -> Result<BoundedResponse, WebError> {
     let first_host = url.host_str().map(str::to_owned);
     #[cfg(feature = "eval-harness")]
@@ -913,6 +940,9 @@ async fn request_bounded(
         "web",
         &json!({"method": method.as_str(), "url": url.as_str(), "body": json_body}),
     ) {
+        if matches!(access, FetchAccess::PublicDocument(_)) {
+            access.user_agent(&url, first_host.as_deref())?;
+        }
         let response = response.map_err(WebError::Replay)?;
         let bytes = response.bytes().map_err(WebError::Replay)?;
         if bytes.len() > max_bytes {
@@ -945,7 +975,7 @@ async fn request_bounded(
         if remaining.is_zero() {
             return Err(WebError::Timeout);
         }
-        let user_agent = user_agent_for_hop(&url, first_host.as_deref(), contact)?;
+        let user_agent = access.user_agent(&url, first_host.as_deref())?;
         #[cfg(test)]
         if let Some(scripted) = script::take(&url, accept, &user_agent) {
             if (300..400).contains(&scripted.status) && scripted.status != 304 {

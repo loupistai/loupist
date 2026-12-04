@@ -6,10 +6,12 @@ use std::collections::BTreeMap;
 
 use crate::{broker::BrokerError, datasets::DatasetRef};
 
-pub(crate) const MAX_ROUNDS: u32 = 4;
-pub(crate) const MAX_CALLS: usize = 32;
+pub(crate) const MAX_ROUNDS: u32 = 6;
+pub(crate) const MAX_CALLS: usize = 96;
 pub(crate) const MAX_REQUEST_BYTES: usize = 256 * 1024;
 pub(crate) const MAX_LEDGER_BYTES: usize = 32 * 1024 * 1024;
+const LEGACY_BOOTSTRAP_DIGEST: &str =
+    "735f35086d4316e4a9d153e170ad615a4c052f85836dc95e7b54c8696aadf6e1";
 pub(crate) const BOOTSTRAP: &str = include_str!("loupist_bootstrap.py");
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
@@ -117,6 +119,9 @@ pub(crate) struct RunLedger {
     pub(crate) inputs: BTreeMap<String, ReadCall>,
     pub(crate) entries: Vec<LedgerEntry>,
     pub(crate) final_round: bool,
+    // Old saved Python steps replay with their original gather ceiling.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) max_calls: Option<usize>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub(crate) bar_dates: BTreeMap<String, [String; 3]>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -235,6 +240,12 @@ pub struct PythonStep {
     pub status: String,
     pub reads: Vec<ReadSummary>,
     pub rounds: u32,
+}
+
+pub(crate) fn replay_bootstrap_matches(digest: &Value) -> bool {
+    digest
+        .as_str()
+        .is_some_and(|digest| digest == LEGACY_BOOTSTRAP_DIGEST || digest == bootstrap_digest())
 }
 
 pub(crate) fn bootstrap_digest() -> String {

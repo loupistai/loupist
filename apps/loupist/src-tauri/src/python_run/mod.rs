@@ -107,6 +107,7 @@ pub(crate) async fn execute(
         inputs: Default::default(),
         entries: Vec::new(),
         final_round: true,
+        max_calls: Some(ledger::MAX_CALLS),
         bar_dates: Default::default(),
         check_stale_days: None,
     };

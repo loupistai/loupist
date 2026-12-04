@@ -1120,7 +1120,11 @@ fn claim(
         transaction.commit().map_err(map_sqlite)?;
         return Ok(LaunchClaim::Stopped);
     };
-    let mut admission = match ChatAdmission::new(state, run_id, loupist_id, &row.chat_id) {
+    let register = match origin {
+        HandoffOrigin::UserMessage { .. } => ChatAdmission::new_background,
+        HandoffOrigin::CardAction { .. } => ChatAdmission::new,
+    };
+    let mut admission = match register(state, run_id, loupist_id, &row.chat_id) {
         Ok(admission) => admission,
         Err(error) if RunCoordinator::chat_admission_waits(&error) => {
             return Ok(LaunchClaim::Queued);
