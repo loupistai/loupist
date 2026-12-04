@@ -264,6 +264,121 @@ fn speculative_grants_keep_head_floor_and_fence_failed_or_recut_predecessors() {
 }
 
 #[test]
+fn speculative_claims_resolve_duplicate_keys_in_order_and_validate_only_matching_rows() {
+    let mut f = Fixture::new();
+    f.settings.max_llm_calls = 10;
+    let first = long_source(&f);
+    let primary = head(&f.store, &f.settings, &first.job_id);
+    f.store
+        .transact(|w| {
+            w.tx.execute(
+                "UPDATE knowledge_graph_outbox SET created_at_ms=created_at_ms+json_extract(payload_json,'$.chunkIndex')
+                 WHERE status='queued'",
+                [],
+            )?;
+            let copy = |id: &str, status: &str, order: i64, edit: &str| {
+                w.tx.execute(
+                    &format!(
+                        "INSERT INTO knowledge_graph_outbox
+                         SELECT ?2,loupist_id,world_record_id,world_revision_id,?3,
+                         {edit},payload_digest,created_at_ms+?4
+                         FROM knowledge_graph_outbox WHERE job_id=?1"
+                    ),
+                    rusqlite::params![primary.job_id, id, status, order],
+                )
+            };
+            copy("zz-equal-time", graph_jobs::JOB_PAUSED, 0, "payload_json")?;
+            copy(
+                "wrong-binding",
+                graph_jobs::JOB_PAUSED,
+                1,
+                "json_set(payload_json,'$.sourceBinding.sourceRevisionId','other-revision')",
+            )?;
+            copy(
+                "wrong-generation",
+                graph_jobs::JOB_PAUSED,
+                2,
+                "json_set(payload_json,'$.chainGenerationId','other-generation')",
+            )?;
+            copy(
+                "unrelated-damaged-row",
+                graph_jobs::JOB_COMPLETED,
+                3,
+                "json_object('episodeKey','unrelated')",
+            )?;
+            copy("newest", graph_jobs::JOB_PAUSED, 4, "payload_json")?;
+            Ok(())
+        })
+        .unwrap();
+    assert!(claim_maps(&f, &primary).is_empty());
+
+    f.store
+        .transact(|w| {
+            w.tx.execute(
+                "UPDATE knowledge_graph_outbox SET payload_json=json_remove(payload_json,'$.sourceLabel')
+                 WHERE job_id='newest'",
+                [],
+            )?;
+            Ok(())
+        })
+        .unwrap();
+    assert!(graph_jobs::claim_speculative_maps(&f.store, &f.settings, &primary, AT + 31).is_err());
+
+    f.store
+        .transact(|w| {
+            w.tx.execute(
+                "DELETE FROM knowledge_graph_outbox WHERE job_id='newest'",
+                [],
+            )?;
+            Ok(())
+        })
+        .unwrap();
+    let maps = claim_maps(&f, &primary);
+    assert_eq!(maps.len(), 2);
+    assert_eq!(maps[0].document.chunk_index, Some(1));
+    assert_eq!(maps[1].document.chunk_index, Some(2));
+    let remaining = f
+        .store
+        .read(|r| graph_jobs::get_job(r.tx, LOUPIST, &primary.job_id))
+        .unwrap();
+    assert_eq!(remaining.document.extraction.max_llm_calls, 6);
+}
+
+#[test]
+fn speculative_claims_fence_a_cycle_even_with_independent_funding() {
+    let mut f = Fixture::new();
+    f.settings.max_llm_calls = 10;
+    let first = long_source(&f);
+    let primary = head(&f.store, &f.settings, &first.job_id);
+    f.store
+        .transact(|w| {
+            w.tx.execute(
+                "UPDATE knowledge_graph_outbox
+                 SET payload_json=json_set(payload_json,
+                     '$.previousEpisodeKey',json_extract(payload_json,'$.episodeKey'),
+                     '$.extraction.maxLlmCalls',2)
+                 WHERE status='queued' AND json_extract(payload_json,'$.chunkIndex')=1",
+                [],
+            )?;
+            Ok(())
+        })
+        .unwrap();
+    assert!(claim_maps(&f, &primary).is_empty());
+    f.store
+        .transact(|w| {
+            w.tx.execute(
+                "UPDATE knowledge_graph_outbox
+                 SET payload_json=json_set(payload_json,'$.previousEpisodeKey',?1)
+                 WHERE status='queued' AND json_extract(payload_json,'$.chunkIndex')=1",
+                [&primary.document.episode_key],
+            )?;
+            Ok(())
+        })
+        .unwrap();
+    assert_eq!(claim_maps(&f, &primary).len(), 2);
+}
+
+#[test]
 fn timeout_split_invalidates_both_halves_and_fences_the_running_follower() {
     let f = Fixture::new();
     // Multiple short blocks in the first chunk leave a legal midpoint for the splitter.
