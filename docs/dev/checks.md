@@ -36,7 +36,9 @@ from `apps/loupist/src-tauri/`.
 For a World storage benchmark, run `LOUPIST_BENCH_COMMIT=$(git rev-parse HEAD)
 cargo run --release --example world_bench -- --claims 10000 --nodes 1500` from
 `apps/loupist/src-tauri/` with the release build inputs staged. The JSON includes
-five-run medians, machine model and build commit. It reports the number of
+five-run medians, machine model and build commit. All-target Clippy checks the
+standalone benchmark. The all-target test build gives it an empty harness so
+the storage assertions run once in the desktop library. It reports the number of
 distinct row texts embedded in each fresh World index and times the one-time
 model load separately. The Knowledge 14 → 15 sample times the complete
 upgrade, including the first checkpoint and commit. The backup has a separate

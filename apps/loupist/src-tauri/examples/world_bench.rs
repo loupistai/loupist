@@ -1,5 +1,8 @@
 // Use the production modules in this crate to time internal storage entry
 // points without adding a public benchmarking API to the desktop library.
+// Cargo also builds an example harness under --all-targets. Keep the storage
+// test registrations in the desktop library's harness.
+#![cfg(not(test))]
 #![allow(dead_code, unused_imports)]
 
 include!("../src/lib.rs");
