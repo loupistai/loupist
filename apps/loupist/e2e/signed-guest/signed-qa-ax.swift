@@ -59,6 +59,58 @@ func sendKey(_ pid: pid_t, _ code: CGKeyCode, _ flags: CGEventFlags = []) {
     }
 }
 
+func clickDisclosure(_ item: AXUIElement, _ app: NSRunningApplication) {
+    let pid = app.processIdentifier
+    guard let rawPosition = attr(item, "AXPosition"), CFGetTypeID(rawPosition) == AXValueGetTypeID(),
+          let rawSize = attr(item, "AXSize"), CFGetTypeID(rawSize) == AXValueGetTypeID() else {
+        fail("The owned native disclosure has no screen bounds.")
+    }
+    var position = CGPoint.zero
+    var size = CGSize.zero
+    guard AXValueGetValue(unsafeBitCast(rawPosition, to: AXValue.self), .cgPoint, &position),
+          AXValueGetValue(unsafeBitCast(rawSize, to: AXValue.self), .cgSize, &size),
+          size.width > 0, size.height > 0 else {
+        fail("The owned native disclosure has invalid screen bounds.")
+    }
+    let point = CGPoint(x: position.x + size.width / 2, y: position.y + size.height / 2)
+    _ = app.activate(options: [])
+    let activationDeadline = Date().addingTimeInterval(3)
+    while NSWorkspace.shared.frontmostApplication?.processIdentifier != pid && Date() < activationDeadline {
+        Thread.sleep(forTimeInterval: 0.05)
+    }
+    func windowAtPoint() -> Int64 {
+        guard NSWorkspace.shared.frontmostApplication?.processIdentifier == pid else {
+            fail("The owned candidate lost the ordinary pointer target.")
+        }
+        let windows = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID)
+            as? [[String: Any]] ?? []
+        let topmost = windows.first { window in
+            guard (window[kCGWindowLayer as String] as? NSNumber)?.intValue == 0,
+                  let value = window[kCGWindowBounds as String] as? NSDictionary,
+                  let bounds = CGRect(dictionaryRepresentation: value) else { return false }
+            return bounds.contains(point)
+        }
+        guard (topmost?[kCGWindowOwnerPID as String] as? NSNumber)?.int32Value == pid,
+              let number = (topmost?[kCGWindowNumber as String] as? NSNumber)?.int64Value else {
+            fail("The native disclosure is not inside the topmost owned candidate window.")
+        }
+        return number
+    }
+    let window = windowAtPoint()
+    for kind: CGEventType in [.mouseMoved, .leftMouseDown, .leftMouseUp] {
+        guard windowAtPoint() == window,
+              let event = CGEvent(mouseEventSource: nil, mouseType: kind, mouseCursorPosition: point, mouseButton: .left) else {
+            fail("The owned candidate lost the ordinary pointer target.")
+        }
+        event.setIntegerValueField(.mouseEventClickState, value: 1)
+        event.setIntegerValueField(.eventTargetUnixProcessID, value: Int64(pid))
+        event.setIntegerValueField(.mouseEventWindowUnderMousePointer, value: window)
+        event.setIntegerValueField(.mouseEventWindowUnderMousePointerThatCanHandleThisEvent, value: window)
+        event.post(tap: .cghidEventTap)
+        Thread.sleep(forTimeInterval: 0.025)
+    }
+}
+
 let args = Array(CommandLine.arguments.dropFirst())
 guard args.count >= 3, let pid = Int32(args[0]) else {
     fail("Usage: signed-qa-ax PID EXACT_EXECUTABLE find|visible|press|fill|tree|quit [ROLE LABEL [TEXT]]")
@@ -139,6 +191,9 @@ _ = exactApp(pid, path)
 let item = matches[0]
 
 switch command {
+case "click-disclosure":
+    guard role == "AXDisclosureTriangle" else { fail("Expected an Accessibility disclosure control.") }
+    clickDisclosure(item, app)
 case "press", "press-containing":
     guard AXUIElementPerformAction(item, "AXPress" as CFString) == .success else {
         fail("The exact native control refused AXPress.")

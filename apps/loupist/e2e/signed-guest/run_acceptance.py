@@ -163,7 +163,9 @@ class SignedRun:
     def seed_and_read(self, endpoint):
         self.press("I understand", role="AXCheckBox")
         self.press("Get started")
-        self.press("Other ways to connect")
+        self.ax("click-disclosure", "AXDisclosureTriangle", "Other ways to connect")
+        self.await_visible("Custom endpoint")
+        self.observe("provider-disclosure-open")
         self.press("Custom endpoint")
         self.await_visible("Server address")
         self.fill("Name", "Signed acceptance fixture")
