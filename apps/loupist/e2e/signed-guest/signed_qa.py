@@ -17,10 +17,10 @@ import time
 import tomllib
 
 REPO = "loupistai/loupist"
-TAG = "v0.1.12"
-SOURCE = "5b4b416b66edeba41182484a5ef67a06ef88186c"
-PREDECESSOR = "v0.1.11"
-OLD_SOURCE = "fe72350c48e4c4f33bf91f256e56f78ebbc6564a"
+TAG = "v0.1.13"
+SOURCE = "f88c0cfbe51cd5d879306462882ed7eb79d43277"
+PREDECESSOR = "v0.1.12"
+OLD_SOURCE = "5b4b416b66edeba41182484a5ef67a06ef88186c"
 TEAM = "FX2J28HNK6"
 BUNDLE_ID = "com.monarchjuno.loupist"
 HERE = Path(__file__).resolve().parent
@@ -337,6 +337,27 @@ def database(path, root, workspace, first_answer, marker, locator):
         source_ids = sorted(
             key for key, title in sources.items() if title == "Signed QA Source"
         )
+        world_jobs = db.execute(
+            """
+            SELECT job.job_id, job.loupist_id, job.world_record_id,
+                   job.world_revision_id, job.status,
+                   world.owner_loupist_id AS world_owner, head.revision_id AS world_head,
+                   source.title AS source_title,
+                   json_extract(job.payload_json, '$.sourceBinding.sourceRevisionId')
+                       AS source_revision_id,
+                   json_extract(job.payload_json, '$.sourceBinding.spanId') AS span_id
+            FROM knowledge_graph_outbox job
+            LEFT JOIN knowledge_records world
+                ON world.record_id = job.world_record_id AND world.kind = 'world'
+            LEFT JOIN knowledge_record_heads head ON head.record_id = world.record_id
+            LEFT JOIN knowledge_records source
+                ON source.record_id = json_extract(job.payload_json, '$.sourceBinding.sourceRecordId')
+                AND source.kind = 'source'
+            WHERE json_extract(job.payload_json, '$.episodeKind') = 'source_span'
+            ORDER BY job.job_id
+            """
+        )
+        world_jobs.row_factory = sqlite3.Row
         return {
             "schema": [
                 db.execute("PRAGMA user_version").fetchone()[0],
@@ -363,6 +384,7 @@ def database(path, root, workspace, first_answer, marker, locator):
             },
             "source_ids": source_ids,
             "exact_source_reads": exact_source_reads(chats, marker, locator),
+            "world_source_jobs": [dict(row) for row in world_jobs],
             "settings_digest": hashlib.sha256(
                 json.dumps(settings_rows, sort_keys=True).encode()
             ).hexdigest(),

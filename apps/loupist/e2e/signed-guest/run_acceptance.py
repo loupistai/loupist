@@ -2,7 +2,7 @@
 """Drive the unchanged signed app and verify synthetic acceptance in a fresh hosted VM."""
 
 import argparse
-from contextlib import contextmanager
+from contextlib import closing, contextmanager
 from http.server import ThreadingHTTPServer
 import json
 import os
@@ -42,6 +42,7 @@ from signed_qa import (
 )
 
 TITLE = "Signed QA Source"
+WORLD_FOLLOWUP_TITLE = "Signed QA World Follow-up"
 
 
 def terminate_on_signal(_number, _frame):
@@ -172,7 +173,56 @@ class SignedRun:
         self.press("Send", role="AXButton")
         self.await_visible(answer, seconds=120)
 
-    def seed_and_read(self, endpoint):
+    def open_world(self):
+        self.press("World", role="AXButton")
+        self.await_visible("Add source")
+
+    def prepare_world_queue(self):
+        # A saved, disconnected World model lets the signed app enqueue its
+        # own Source episodes without using an external account or model.
+        self.quit()
+        ensure(not pids(), "A Loupist process still owns the fixture database.")
+        defaults = json.loads(
+            (self.source / "apps/loupist/world-model-defaults.json").read_text()
+        )
+        model = next(row["models"][0] for row in defaults if row["provider"] == "openai")
+        uri = self.library_database().as_uri() + "?mode=rw"
+        with closing(sqlite3.connect(uri, uri=True, timeout=5)) as db, db:
+            rows = db.execute(
+                "SELECT id, data_json FROM app_settings WHERE id IN "
+                "(SELECT 'world_processing:' || id FROM loupist_profiles)"
+            ).fetchall()
+            ensure(len(rows) == 1, "Expected one signed fixture World settings row.")
+            key, payload = rows[0]
+            settings = json.loads(payload)
+            settings.update(
+                enrichmentEnabled=True,
+                saveLearning=True,
+                paused=False,
+                worldModelChoice="chosen",
+                helperProvider="openai",
+                helperModel=model["id"],
+                helperModelProfileId="openai/" + model["id"],
+                thinkingLevel=model["thinking_level"],
+                runOptions={},
+            )
+            db.execute(
+                "UPDATE app_settings SET data_json = ? WHERE id = ?",
+                (json.dumps(settings), key),
+            )
+        self.launch()
+        self.await_visible("New research")
+
+    def save_source(self, title, text):
+        self.open_world()
+        self.press("Add source", role="AXButton")
+        self.await_visible("Source title")
+        self.fill("Source title", title)
+        self.fill("Source text", text, "AXTextArea")
+        self.press("Save source", role="AXButton")
+        self.await_visible(title)
+
+    def seed_and_read(self, endpoint, *, queue_world=False):
         self.press("I understand", role="AXCheckBox")
         self.press("Get started")
         self.ax("click-disclosure", "AXDisclosureTriangle", "Other ways to connect")
@@ -200,18 +250,11 @@ class SignedRun:
         self.press("New research", role="AXButton")
         self.await_visible("Message Loupist")
         self.send(FIRST_REQUEST + " Verify a native signed Chat turn.", FIRST_ANSWER)
-        self.press("World", role="AXButton")
-        self.press("Add source", role="AXButton")
-        self.await_visible("Source title")
-        self.fill("Source title", TITLE)
-        self.fill(
-            "Source text",
-            "Disposable signed-arm64 fixture. The exact source marker is "
-            + self.marker,
-            "AXTextArea",
+        if queue_world:
+            self.prepare_world_queue()
+        self.save_source(
+            TITLE, "Disposable signed-arm64 fixture. The exact source marker is " + self.marker
         )
-        self.press("Save source", role="AXButton")
-        self.await_visible(TITLE)
         self.record_source_save()
         self.press("New research", role="AXButton")
         self.await_visible("Message Loupist")
@@ -228,17 +271,26 @@ class SignedRun:
             self.marker,
         )
         self.observe("retained-memory-answer")
+        if queue_world:
+            self.save_source(
+                WORLD_FOLLOWUP_TITLE,
+                "Disposable World queue fixture. Example Robotics opened its first laboratory.",
+            )
+            self.observe("predecessor-populated-world")
+
+    def library_database(self):
+        workspace = self.user_home / ".loupist" / "loupists"
+        ensure(workspace == workspace.resolve(strict=True), "The guest workspace is redirected.")
+        libraries = list(workspace.glob("**/.loupist/loupist.sqlite3"))
+        ensure(
+            len(libraries) == 1 and libraries[0] == libraries[0].resolve(strict=True),
+            "No unique managed folder database in the guest workspace.",
+        )
+        return libraries[0].resolve(strict=True)
 
     def record_source_save(self):
-        profile = (self.user_home / ".loupist" / "loupists").resolve(strict=True)
-        libraries = list(profile.glob("**/.loupist/loupist.sqlite3"))
-        ensure(
-            len(libraries) == 1 and libraries[0].resolve().is_relative_to(profile),
-            "No unique managed folder database for the saved Source.",
-        )
-        with sqlite3.connect(
-            libraries[0].resolve().as_uri() + "?mode=ro", uri=True, timeout=5
-        ) as db:
+        uri = self.library_database().as_uri() + "?mode=ro"
+        with closing(sqlite3.connect(uri, uri=True, timeout=5)) as db:
             rows = db.execute(
                 "SELECT s.record_id,p.span_id,p.selected_digest FROM knowledge_sources s "
                 "JOIN knowledge_source_spans p ON p.record_id=s.record_id WHERE s.title=?",
@@ -313,6 +365,8 @@ class SignedRun:
                 "source_ids",
                 "saved_chat",
                 "exact_source_reads",
+                "world_source_jobs",
+                "backups",
             ):
                 ensure(
                     before[key][field] == after[key][field],
@@ -330,13 +384,10 @@ class SignedRun:
         self.local_receipt("signed-dmg-migration", verified)
         self.launch()
         self.await_visible("New research")
+        self.open_world()
+        self.observe("candidate-populated-world")
         after = self.state("after-dmg-migration")
         self.preserve(before, after, {"catalog": [15, 17], "library": [15, 17]})
-        for key in ("catalog", "library"):
-            ensure(
-                set(after[key]["backups"]) - set(before[key]["backups"]),
-                f"No new upgrade backup for {key}.",
-            )
         return after
 
 
@@ -361,25 +412,48 @@ def main():
             else:
                 ensure(
                     args.predecessor_assets is not None,
-                    "Supply the verified v0.1.11 predecessor.",
+                    "Supply the verified v0.1.12 predecessor.",
                 )
                 runner.install(
                     args.predecessor_assets.resolve(strict=True),
                     PREDECESSOR,
                     OLD_SOURCE,
                 )
-            runner.seed_and_read(endpoint)
+            migration = args.mode == "migration"
+            runner.seed_and_read(endpoint, queue_world=migration)
             before = runner.state("before-restart")
-            expected = [15, 17] if args.mode == "clean" else [14, 14]
-            runner.preserve(before, before, {"catalog": expected, "library": expected})
-            if args.mode == "migration":
-                before = runner.migrate_from_signed_dmg(before)
+            expected = {"catalog": [15, 17], "library": [15, 17]}
+            runner.preserve(before, before, expected)
+            if migration:
+                jobs = before["library"]["world_source_jobs"]
+                ensure(
+                    {job["source_title"] for job in jobs} == {TITLE, WORLD_FOLLOWUP_TITLE}
+                    and len({job["world_record_id"] for job in jobs}) == 1
+                    and all(
+                        job["status"] == "queued"
+                        and job["world_owner"] == job["loupist_id"]
+                        and job["world_head"] is not None
+                        and job["source_revision_id"]
+                        and job["span_id"]
+                        for job in jobs
+                    ),
+                    "The signed predecessor did not create two Source episodes in one pending World.",
+                )
+                runner.quit()
+                runner.launch()
+                runner.await_visible("New research")
+                runner.open_world()
+                reopened = runner.state("predecessor-world-after-reopen")
+                runner.preserve(before, reopened, expected)
+                before = runner.migrate_from_signed_dmg(reopened)
             runner.quit()
             runner.launch()
             # Wait for the actual desktop renderer before checking persisted receipts.
             runner.await_visible("New research")
+            if migration:
+                runner.open_world()
             after = runner.state("after-ordinary-restart")
-            runner.preserve(before, after, {"catalog": [15, 17], "library": [15, 17]})
+            runner.preserve(before, after, expected)
             observed = [
                 json.loads(line)["stage"]
                 for line in provider_log.read_text().splitlines()
@@ -427,7 +501,8 @@ def main():
                 "exact_retained_read": True,
                 "source_discovery_matched": discovery,
                 "restart_verified": True,
-                "signed_dmg_migration": args.mode == "migration",
+                "signed_dmg_migration": migration,
+                "populated_world_queue_preserved": migration,
                 "native_predecessor_update": False,
             },
         )

@@ -23,9 +23,9 @@ jobs:
         mode: [clean, migration]
     name: signed guest (${{ matrix.mode }})
     env:
-      CANDIDATE_SHA: 5b4b416b66edeba41182484a5ef67a06ef88186c
-      CANDIDATE_SET: c668b498a6789c895489115bb303a9e72d95d1205fe15fff77eb6268062cc464
-      RELEASE_RUN: "47296494831"
+      CANDIDATE_SHA: f88c0cfbe51cd5d879306462882ed7eb79d43277
+      CANDIDATE_SET: 9a34c367b2e07e5d1748c04cc5843d6f679bbab6f7f03bfd7170f2b7422041a2
+      RELEASE_RUN: "47420237194"
       PYTHONDONTWRITEBYTECODE: "1"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
@@ -61,8 +61,8 @@ jobs:
           args=(--mode "$QA_MODE" --root "$qa_root" --source release-source
                 --assets "$RUNNER_TEMP/sealed-candidate" --candidate-set "$CANDIDATE_SET")
           if [[ "$QA_MODE" == migration ]]; then
-            test "$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq .tag_name)" = v0.1.11
-            gh release download v0.1.11 --repo "$GITHUB_REPOSITORY" --pattern '*' --dir "$qa_root/predecessor"
+            test "$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq .tag_name)" = v0.1.12
+            gh release download v0.1.12 --repo "$GITHUB_REPOSITORY" --pattern '*' --dir "$qa_root/predecessor"
             args+=(--predecessor-assets "$qa_root/predecessor")
           fi
           python3 driver/apps/loupist/e2e/signed-guest/run_acceptance.py "${args[@]}"
