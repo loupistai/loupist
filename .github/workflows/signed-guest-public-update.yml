@@ -12,16 +12,16 @@ permissions:
   attestations: read
 
 env:
-  CANDIDATE_SHA: 5b4b416b66edeba41182484a5ef67a06ef88186c
-  CANDIDATE_SET: c668b498a6789c895489115bb303a9e72d95d1205fe15fff77eb6268062cc464
-  RELEASE_ID: "468909162"
-  FEED_SHA: f6d2f27b516087513f4b7605a733dbebda74cb3a243b58f5c3777c6ea3283df5
+  CANDIDATE_SHA: f88c0cfbe51cd5d879306462882ed7eb79d43277
+  CANDIDATE_SET: 9a34c367b2e07e5d1748c04cc5843d6f679bbab6f7f03bfd7170f2b7422041a2
+  RELEASE_ID: "469733644"
+  FEED_SHA: ea423d7d3adf72ff767f583a44975325bb6fe7256590af883d4ed0c6589c2d7b
   FEED_URL: https://github.com/loupistai/loupist/releases/latest/download/latest.json
   PYTHONDONTWRITEBYTECODE: "1"
 
 jobs:
   pin-public-feed:
-    name: Verify v0.1.12 is public Latest
+    name: Verify v0.1.13 is public Latest
     if: github.repository == 'loupistai/loupist'
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -34,13 +34,13 @@ jobs:
           set -euo pipefail
           gh api "repos/$GITHUB_REPOSITORY/releases/latest" |
             jq -e --argjson id "$RELEASE_ID" \
-              '.id == $id and .tag_name == "v0.1.12" and .draft == false and .published_at != null'
+              '.id == $id and .tag_name == "v0.1.13" and .draft == false and .published_at != null'
           curl --fail --silent --show-error --location --max-time 60 \
             --proto '=https' --proto-redir '=https' "$FEED_URL" -o "$RUNNER_TEMP/public-latest.json"
           printf '%s  %s\n' "$FEED_SHA" "$RUNNER_TEMP/public-latest.json" | sha256sum --check
 
   native-update:
-    name: Native public update v0.1.11 to v0.1.12
+    name: Native public update v0.1.12 to v0.1.13
     needs: pin-public-feed
     runs-on: macos-15
     timeout-minutes: 45
@@ -67,8 +67,8 @@ jobs:
           test "$(stat -f %u /dev/console)" = "$(id -u)"
           qa_root="$(mktemp -d "$RUNNER_TEMP/loupist-signed-qa-XXXXXX")"
           echo "QA_ROOT=$qa_root" >> "$GITHUB_ENV"
-          gh release download v0.1.11 --repo "$GITHUB_REPOSITORY" --pattern '*' --dir "$qa_root/predecessor"
-          gh release download v0.1.12 --repo "$GITHUB_REPOSITORY" --pattern '*' --dir "$qa_root/candidate"
+          gh release download v0.1.12 --repo "$GITHUB_REPOSITORY" --pattern '*' --dir "$qa_root/predecessor"
+          gh release download v0.1.13 --repo "$GITHUB_REPOSITORY" --pattern '*' --dir "$qa_root/candidate"
           python3 driver/apps/loupist/e2e/signed-guest/run_acceptance.py \
             --mode public-update --root "$qa_root" --source release-source \
             --assets "$qa_root/candidate" --candidate-set "$CANDIDATE_SET" \
