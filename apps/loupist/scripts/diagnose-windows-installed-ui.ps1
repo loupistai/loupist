@@ -261,30 +261,23 @@ try {
         if ($evidence.clipboard.ctrlVFixture -eq 'clipboard-unavailable') {
             $evidence.clipboard.ctrlV = 'unobserved-clipboard-unavailable'
         } else {
-            $edit = Find-Control @('Connect an AI account', 'AI 계정을 연결') 'Edit' -Prefix
+            $edit = Wait-Observation { Find-Control @('Message Loupist', 'Loupist에게 메시지') 'Edit' }
             if (-not $edit) {
-                $root = [Windows.Automation.AutomationElement]::FromHandle($script:App.MainWindowHandle)
-                $edits = @($root.FindAll($script:Descendants, $script:Condition) | Where-Object {
-                    $_.Current.ControlType -eq [Windows.Automation.ControlType]::Edit -and
-                        -not $_.Current.IsOffscreen -and $_.Current.IsKeyboardFocusable
-                })
-                if ($edits.Count -eq 1) { $edit = $edits[0] }
-            }
-            $focused = $false
-            if ($edit -and (New-Object -ComObject WScript.Shell).AppActivate($script:App.Id)) {
-                try {
-                    $edit.SetFocus()
-                    $focused = [Windows.Automation.Automation]::Compare([Windows.Automation.AutomationElement]::FocusedElement, $edit)
-                    if ($focused) { [Windows.Forms.SendKeys]::SendWait('^v') }
-                } catch {
-                    $focused = $false
-                }
-            }
-            if ($focused) {
-                $pasted = Wait-Observation { (Read-AttachmentCount) -eq ($originalCount + 1) }
-                $evidence.clipboard.ctrlV = if ($pasted) { 'one-image-attached' } else { 'fail-no-added-image' }
+                $evidence.clipboard.ctrlV = 'unobserved-composer-control'
             } else {
-                $evidence.clipboard.ctrlV = 'unobserved-no-focused-input'
+                $keyboard = New-Object -ComObject WScript.Shell
+                $focused = Wait-Observation {
+                    if (-not $keyboard.AppActivate($script:App.Id)) { return }
+                    $edit.SetFocus()
+                    return [Windows.Automation.Automation]::Compare([Windows.Automation.AutomationElement]::FocusedElement, $edit)
+                }
+                if ($focused) {
+                    [Windows.Forms.SendKeys]::SendWait('^v')
+                    $pasted = Wait-Observation { (Read-AttachmentCount) -eq ($originalCount + 1) }
+                    $evidence.clipboard.ctrlV = if ($pasted) { 'one-image-attached' } else { 'fail-no-added-image' }
+                } else {
+                    $evidence.clipboard.ctrlV = 'unobserved-no-focused-input'
+                }
             }
         }
     } catch {
@@ -312,22 +305,28 @@ try {
         $evidence.clipboard.menu = 'unobserved-menu-or-clipboard-control'
     }
 
-    $script:Step = 'open the saved Korean/spaced fixture'
+    $script:Step = 'locate the disposable workspace'
     try {
         $query = @'
-import pathlib, sqlite3, sys
+import json, pathlib, sqlite3, sys
 with sqlite3.connect(pathlib.Path(sys.argv[1]).as_uri() + "?mode=ro", uri=True) as db:
     paths = db.execute("SELECT workspace_root FROM loupist_profiles WHERE json_extract(data_json, '$.name') = ?", (sys.argv[2],)).fetchall()
 if len(paths) != 1 or not paths[0][0]:
     raise SystemExit("Expected one synthetic workspace")
-print(paths[0][0])
+print(json.dumps({"workspace": paths[0][0]}, ensure_ascii=True))
 '@
-        $workspace = & python.exe -c $query (Join-Path $profile 'catalog.sqlite3') $name
-        if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath $workspace -PathType Container)) {
+        # Windows PowerShell strips embedded quotes in native -c arguments.
+        $workspaceJson = $query | & python.exe - (Join-Path $profile 'catalog.sqlite3') $name
+        if ($LASTEXITCODE -ne 0 -or -not $workspaceJson) {
             throw 'The disposable workspace cannot be located.'
         }
+        $workspace = (ConvertFrom-Json -InputObject $workspaceJson).workspace
         # Explorer reports DOS paths even when SQLite returns a verbatim path.
         if ($workspace.StartsWith('\\?\')) { $workspace = $workspace.Substring(4) }
+        if (-not (Test-Path -LiteralPath $workspace -PathType Container)) {
+            throw 'The disposable workspace does not exist.'
+        }
+        $script:Step = 'open the saved Korean/spaced fixture'
         $fixtureName = '저장 재열기 QA.txt'
         $fixtureFile = Join-Path $workspace $fixtureName
         $fixtureContents = 'Windows installed UI synthetic file'
@@ -340,7 +339,7 @@ print(paths[0][0])
         $script:Step = 'file reveal'
         $evidence.explorer = Measure-ExplorerSelection $fixtureFile
     } catch {
-        $evidence.explorer = 'unobserved-file-preview-or-reveal-control'
+        $evidence.explorer = "unobserved ($script:Step)"
     }
 
     $script:Step = 'save appearance'
