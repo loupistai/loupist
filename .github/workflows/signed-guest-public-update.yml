@@ -1,0 +1,48 @@
+name: Loupist v0.2.0 signed public-feed Mac update
+
+on:
+  push:
+    branches: [codex/v020-mac-public-qa]
+    paths: [apps/loupist/e2e/signed-guest/candidate-pins.json]
+
+permissions:
+  contents: read
+  actions: read
+  attestations: read
+
+jobs:
+  signed:
+    if: github.repository == 'loupistai/loupist'
+    name: Signed public updater v0.1.13 to v0.2.0
+    runs-on: macos-15
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
+        with:
+          python-version: "3.12"
+      - name: Verify immutable Latest and use its real public updater feed
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          test "$RUNNER_ENVIRONMENT:$RUNNER_OS:$RUNNER_ARCH" = github-hosted:macOS:ARM64
+          test "$(stat -f %u /dev/console)" = "$(id -u)"
+          qa_root="$(mktemp -d "$RUNNER_TEMP/loupist-signed-qa-XXXXXX")"
+          echo "QA_ROOT=$qa_root" >> "$GITHUB_ENV"
+          python3 apps/loupist/e2e/signed-guest/stage.py --mode public-update --root "$qa_root" \
+            --pins apps/loupist/e2e/signed-guest/candidate-pins.json
+      - name: Retain synthetic public updater evidence
+        if: always() && env.QA_ROOT != ''
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: macos-v020-public-update
+          path: |
+            ${{ env.QA_ROOT }}/release-pins.json
+            ${{ env.QA_ROOT }}/public-latest.json
+            ${{ env.QA_ROOT }}/evidence/
+          if-no-files-found: ignore
+          retention-days: 7
