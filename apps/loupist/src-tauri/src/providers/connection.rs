@@ -1722,6 +1722,7 @@ enum ExtensionProviderEvent {
         token_error: Option<String>,
         http_status: Option<u16>,
         socket_error: Option<String>,
+        device_stage: Option<String>,
     },
 }
 
@@ -1755,14 +1756,24 @@ pub(crate) async fn check_bundled_chatgpt_callback(
         ProviderFailed,
     }
 
+    let coordinator = crate::providers::support::ProviderSupportCoordinator::default();
+    let admission = coordinator
+        .acquire_oauth()
+        .await
+        .map_err(|_| "ChatGPT support admission failed")?;
+    if !matches!(coordinator.acquire_oauth().await, Err(error) if error.code == "conflict") {
+        return Err("ChatGPT support admitted a second login".into());
+    }
     let outcome = pi_support::run(
         launch,
         "/loupist-provider-login openai en",
         Duration::from_secs(45),
-        std::future::pending(),
+        admission.cancelled(),
         |payload| match provider_event(payload).map_err(|_| Probe::InvalidEvent)? {
             Some(ExtensionProviderEvent::AuthorizationUrl { url, .. }) => {
-                validate_authorization_url(&url).map_err(|_| Probe::InvalidEvent)?;
+                present_sign_in_page(&admission, &url, |_| false)
+                    .map_err(|_| Probe::InvalidEvent)?;
+                coordinator.cancel_oauth();
                 Err(Probe::AuthorizationReady)
             }
             Some(ExtensionProviderEvent::Failed { reason, .. }) => {
@@ -1783,7 +1794,15 @@ pub(crate) async fn check_bundled_chatgpt_callback(
         .map_err(|_| "ChatGPT support shutdown failed")?;
     let failure = match outcome.result {
         Err(SupportFailure::Operation(Probe::AuthorizationReady)) => {
-            println!("Installed ChatGPT support passed: authorization stage reached");
+            if !admission.is_cancelled() {
+                return Err("ChatGPT support did not cancel the active login".into());
+            }
+            drop(admission);
+            coordinator
+                .acquire_oauth()
+                .await
+                .map_err(|_| "ChatGPT support did not release the login")?;
+            println!("Installed ChatGPT support passed: authorization, duplicate rejection and cancellation");
             return Ok(());
         }
         Err(SupportFailure::Operation(Probe::InvalidEvent)) => "invalid_event",
@@ -1897,12 +1916,18 @@ fn handle_provider_event_with_browser(
             token_error,
             http_status,
             socket_error,
+            device_stage,
         } => {
             if let (Some(code), Some(status @ 100..=599)) = (token_error, http_status) {
                 eprintln!(
                     "Loupist ChatGPT token exchange failed: HTTP {status}, error={}",
                     token_error_for_log(&code)
                 );
+            }
+            if let (Some(stage @ ("authorization" | "token_polling")), Some(status @ 100..=599)) =
+                (device_stage.as_deref(), http_status)
+            {
+                eprintln!("Loupist SuperGrok sign-in failed: stage={stage}, HTTP {status}");
             }
             let reason = ConnectFailure::from_extension(&reason);
             if reason == ConnectFailure::PortInUse {

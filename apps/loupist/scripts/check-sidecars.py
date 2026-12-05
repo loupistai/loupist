@@ -1471,9 +1471,13 @@ def provider_device_smoke(
     while time.monotonic() < deadline:
         message = read_json_line(lines, max(0.01, deadline - time.monotonic()))
         value = message.get("message")
-        if message.get("type") == "extension_error":
+        if (
+            message.get("type") == "response"
+            and message.get("id") == "login-xai-fixture"
+            and message.get("success") is not True
+        ):
             raise RuntimeError(
-                "SuperGrok provider extension failed before device authorization"
+                "SuperGrok provider command was rejected before device authorization"
             )
         if (
             message.get("method") == "notify"

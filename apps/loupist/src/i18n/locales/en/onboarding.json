@@ -42,7 +42,7 @@
     "welcomeLead": "A Loupist is a research companion for one topic. It watches what you follow, remembers what you read together, and explains what changed—with sources attached.",
     "start": "Get started",
     "connectTitle": "Connect your AI account",
-    "connectBody": "Loupist runs on your own AI account. Your sign-in or key stays on this Mac, and requests go straight to your provider.",
+    "connectBody": "Loupist runs on your own AI account. Your sign-in or key stays on this device, and requests go straight to your provider.",
     "chatgpt": "Continue with ChatGPT",
     "planNote": "Available with eligible ChatGPT plans and workspaces.",
     "cancel": "Cancel",

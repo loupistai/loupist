@@ -23,6 +23,9 @@ not open. Typed failures offer Retry or Use an API key for an ineligible plan.
 If ChatGPT cannot listen on its loopback port, the alert identifies the local
 port and the support diagnostic records a fixed socket error category.
 Local setup failures use the same bounded failure event as provider errors.
+On Windows, the isolated Pi sign-in process receives the OS-provided
+`SystemRoot` for loopback sockets and TLS. SuperGrok HTTP failures record
+the device authorization or token polling stage and the status code only.
 
 Create shows My portfolio preselected in the template grid (`LoupistTemplateFields`)
 and Continue. Custom also asks for Focus. Crypto, Macro and Commodities offer follow

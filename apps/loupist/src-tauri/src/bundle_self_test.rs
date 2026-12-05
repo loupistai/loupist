@@ -164,7 +164,15 @@ async fn check_data_helpers(
     let attachments = scratch.join("attachments");
     let run_scratch = scratch.join("python-scratch");
     let global = scratch.join("global");
-    for path in [&workspace, &app_data, &attachments, &run_scratch, &global] {
+    let cache = scratch.join("cache");
+    for path in [
+        &workspace,
+        &app_data,
+        &attachments,
+        &run_scratch,
+        &global,
+        &cache,
+    ] {
         std::fs::create_dir(path).map_err(|error| error.to_string())?;
     }
     let roots = NativeRoots::new(
@@ -180,7 +188,7 @@ async fn check_data_helpers(
     // this constant in WASI, with only disposable state and no writable grants.
     let result = crate::python_run::execute(
         &roots,
-        &scratch.join("cache"),
+        &cache,
         "import loupist\nassert not loupist.inputs\nprint('loupist-release-helper-ok')",
         120,
         SearchCancel::never(),
@@ -193,7 +201,7 @@ async fn check_data_helpers(
         return Err("Python worker did not complete the offline probe".into());
     }
     #[cfg(windows)]
-    check_workbook(&workspace, &scratch.join("cache")).await?;
+    check_workbook(&workspace, &cache).await?;
     #[cfg(target_os = "macos")]
     println!("Release helper preflight passed: Pi RPC, OpenBB local tool, run_python");
     #[cfg(windows)]

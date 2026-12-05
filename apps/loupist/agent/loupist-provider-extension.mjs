@@ -261,6 +261,15 @@ const TOKEN_ERRORS = new Set([
 /** Pi embeds the entire token response in its exception. Only fixed categories leave this process. */
 export function loginFailure(error) {
   const message = String(error?.message ?? error ?? "");
+  const device = /^xAI OAuth device (authorization|token polling) failed \(HTTP ([1-5]\d\d)\)(?::|$)/u.exec(message);
+  if (device) {
+    const status = Number(device[2]);
+    return {
+      reason: status === 401 || status === 403 ? "denied" : "other",
+      http_status: status,
+      device_stage: device[1] === "authorization" ? "authorization" : "token_polling",
+    };
+  }
   const exchange = /^OpenAI OAuth token request failed \(([1-5]\d\d)\): ([\s\S]*)$/u.exec(message);
   if (!exchange) {
     const reason = loginFailureReason(message.toLowerCase());

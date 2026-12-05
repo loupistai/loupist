@@ -43,7 +43,7 @@
     "welcomeLead": "Loupist는 한 가지 주제를 함께 조사하는 리서치 동료입니다. 관심 자산을 지켜보고, 함께 읽은 내용을 자동으로 기억하며, 달라진 점을 출처와 함께 설명합니다.",
     "start": "시작하기",
     "connectTitle": "AI 계정 연결",
-    "connectBody": "Loupist는 내 AI 계정으로 동작합니다. 로그인 정보와 키는 이 Mac에만 남고, 요청은 AI 서비스로 바로 전달됩니다.",
+    "connectBody": "Loupist는 내 AI 계정으로 동작합니다. 로그인 정보와 키는 이 기기에만 남고, 요청은 AI 서비스로 바로 전달됩니다.",
     "chatgpt": "ChatGPT로 계속하기",
     "planNote": "OpenAI가 허용한 ChatGPT 요금제와 워크스페이스에서 연결할 수 있습니다.",
     "cancel": "취소",

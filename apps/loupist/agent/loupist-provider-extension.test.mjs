@@ -809,6 +809,12 @@ test("sign-in failures map to fixed reasons", async () => {
   assert.deepEqual(loginFailure(Object.assign(new Error("private fixture"), { code: "EACCES", syscall: "open" })), {
     reason: "other",
   });
+  assert.deepEqual(loginFailure(new Error("xAI OAuth device authorization failed (HTTP 503): private error body")), {
+    reason: "other", http_status: 503, device_stage: "authorization",
+  });
+  assert.deepEqual(loginFailure(new Error("xAI OAuth device token polling failed (HTTP 403): private error body")), {
+    reason: "denied", http_status: 403, device_stage: "token_polling",
+  });
 });
 
 test("provider setup errors leave through the bounded OAuth failure channel", async (t) => {
