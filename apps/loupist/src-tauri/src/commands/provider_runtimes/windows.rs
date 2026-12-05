@@ -256,8 +256,7 @@ impl Child {
                     .wait_for_exit(Duration::from_secs(3))
                     .await
                     .map_err(super::google::unconfirmed_exit)?;
-                return Err(io::Error::new(
-                    io::ErrorKind::Other,
+                return Err(io::Error::other(
                     "Windows client required forced termination after ACP stdin closed",
                 ));
             }

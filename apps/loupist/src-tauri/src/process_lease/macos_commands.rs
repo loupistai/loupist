@@ -9,6 +9,7 @@ use std::{
     time::Duration,
 };
 
+#[cfg(any(not(debug_assertions), test))]
 pub(crate) fn status(command: &mut Command) -> io::Result<ExitStatus> {
     let (child, group) = OwnedProcessGroup::spawn_std(command.process_group(0))?;
     reap(child, group)
