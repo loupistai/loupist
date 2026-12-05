@@ -3,6 +3,7 @@
 
 /** The composer's current choices; the host supplies the message itself. */
 export type ChatDeepResearchContinueRequest = {
+  plan_provider?: string,
   run_id: string,
   loupist_id: string,
   thread_id: string,

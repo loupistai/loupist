@@ -14,6 +14,9 @@ use crate::store::{self, StoreResult};
 #[cfg_attr(test, derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct ComposerModelSelection {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
+    plan_provider: Option<String>,
     model_profile_id: String,
     thinking_level: String,
     #[cfg_attr(test, ts(type = "Record<string, string>"))]
@@ -23,6 +26,13 @@ pub(crate) struct ComposerModelSelection {
 impl ComposerModelSelection {
     fn validate(&self) -> Result<(), CommandError> {
         text(&self.model_profile_id, 512, false)?;
+        if let Some(provider) = &self.plan_provider {
+            if provider != crate::providers::unknown::profile_provider(&self.model_profile_id) {
+                return Err(CommandError::invalid(
+                    "subscription does not match selected model",
+                ));
+            }
+        }
         text(&self.thinking_level, 128, true)?;
         if self.run_options.len() > 32 {
             return Err(CommandError::invalid("too many composer model options"));
@@ -392,6 +402,7 @@ mod tests {
         }
 
         let selection = ComposerModelSelection {
+            plan_provider: None,
             model_profile_id: "model-a".into(),
             thinking_level: "high".into(),
             run_options: BTreeMap::new(),
@@ -484,11 +495,13 @@ mod tests {
             thread_id: thread.into(),
         };
         let first = ComposerModelSelection {
+            plan_provider: None,
             model_profile_id: "model-a".into(),
             thinking_level: "high".into(),
             run_options: BTreeMap::from([("performance".into(), "fast".into())]),
         };
         let second = ComposerModelSelection {
+            plan_provider: None,
             model_profile_id: "model-b".into(),
             thinking_level: "low".into(),
             run_options: BTreeMap::new(),

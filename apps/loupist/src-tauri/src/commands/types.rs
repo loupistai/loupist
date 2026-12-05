@@ -568,6 +568,9 @@ pub struct ChatDeleteRequest {
 #[cfg_attr(test, derive(ts_rs::TS), ts(optional_fields = nullable))]
 #[serde(deny_unknown_fields)]
 pub struct ChatSendRequest {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
+    pub plan_provider: Option<String>,
     pub run_id: String,
     pub loupist_id: String,
     pub thread_id: String,

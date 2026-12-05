@@ -21,6 +21,7 @@ pub struct ProviderSupportCoordinator {
     state: Arc<Mutex<ProviderSupportState>>,
     maintenance: MaintenanceCoordinator,
     discovery_queue: Arc<tokio::sync::Mutex<()>>,
+    chatgpt_funding: Arc<tokio::sync::RwLock<()>>,
 }
 
 #[derive(Debug)]
@@ -253,7 +254,34 @@ impl ProviderSupportCoordinator {
             state: Arc::default(),
             maintenance,
             discovery_queue: Arc::default(),
+            chatgpt_funding: Arc::default(),
         }
+    }
+
+    /// The same provider key can hold either ChatGPT OAuth or an OpenAI API
+    /// key. Keep an explicit subscription turn on its admitted billing mode.
+    pub(crate) fn pin_chatgpt_funding(
+        &self,
+    ) -> Result<tokio::sync::OwnedRwLockReadGuard<()>, CommandError> {
+        self.chatgpt_funding.clone().try_read_owned().map_err(|_| {
+            CommandError::conflict("ChatGPT sign-in is changing. Try again when it finishes.")
+        })
+    }
+
+    pub(crate) fn changing_funding(
+        &self,
+        provider: &str,
+    ) -> Result<Option<tokio::sync::OwnedRwLockWriteGuard<()>>, CommandError> {
+        if provider != "openai" {
+            return Ok(None);
+        }
+        self.chatgpt_funding
+            .clone()
+            .try_write_owned()
+            .map(Some)
+            .map_err(|_| {
+                CommandError::conflict("Stop the active ChatGPT turn before changing its account.")
+            })
     }
 
     pub fn try_acquire_search(&self) -> Result<ProviderSupportLease, CommandError> {

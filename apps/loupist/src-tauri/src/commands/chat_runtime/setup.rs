@@ -528,8 +528,19 @@ fn prepare_chat_turn(
     } else {
         request.thinking_level.clone()
     };
-    let pi_execution =
+    let mut pi_execution =
         state.pi_execution(&request.model_profile_id, &level, &request.run_options)?;
+    if let Some(provider) = &request.plan_provider {
+        if &pi_execution.model.provider != provider
+            || pi_execution.model.id != request.model_profile_id
+        {
+            return Err(CommandError::new(
+                "provider_unavailable",
+                "The selected subscription model is unavailable.",
+            ));
+        }
+        pi_execution.artifacts.provider_credential = None;
+    }
     if (handoff.is_some() || inbox.is_some())
         && (request.model_profile_id != pi_execution.model.id
             || request.thinking_level != pi_execution.thinking_level

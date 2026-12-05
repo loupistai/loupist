@@ -14,6 +14,9 @@ use crate::domain::{ChatDeepResearch, ChatMessage, ChatSession, DeepResearchOutc
 #[cfg_attr(test, derive(ts_rs::TS))]
 #[serde(deny_unknown_fields)]
 pub struct ChatDeepResearchContinueRequest {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
+    pub plan_provider: Option<String>,
     pub run_id: String,
     pub loupist_id: String,
     pub thread_id: String,
@@ -58,6 +61,7 @@ pub(super) fn continue_request(
     crate::agent_harness::interface::resolve_language(&mut language);
     let minutes = u32::try_from(deep.limit_ms / 60_000).unwrap_or(u32::MAX);
     let turn = ChatSendRequest {
+        plan_provider: request.plan_provider,
         run_id: request.run_id,
         loupist_id: request.loupist_id,
         thread_id: request.thread_id,

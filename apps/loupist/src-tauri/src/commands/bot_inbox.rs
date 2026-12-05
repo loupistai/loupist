@@ -28,6 +28,9 @@ use super::{
 #[cfg_attr(test, derive(ts_rs::TS), ts(optional_fields = nullable))]
 #[serde(deny_unknown_fields)]
 pub struct BotInboxDraft {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
+    pub plan_provider: Option<String>,
     pub prompt: String,
     pub use_memory: bool,
     pub update_memory: bool,
@@ -155,6 +158,23 @@ pub(super) fn submit(
     };
     let choice =
         crate::providers::auto::admit(state, &draft.model_profile_id, &level, &draft.run_options)?;
+    if let Some(provider) = &draft.plan_provider {
+        if provider != "openai"
+            || &choice.model.provider != provider
+            || choice.model.id != draft.model_profile_id
+            || crate::providers::catalog::saved_credential_kind(
+                &state.pi_agent_data_dir()?,
+                provider,
+            )?
+            .as_deref()
+                != Some("oauth")
+        {
+            return Err(CommandError::new(
+                "provider_unavailable",
+                "The selected ChatGPT subscription is unavailable.",
+            ));
+        }
+    }
     let thread_id = home::home_thread_id(&loupist_id);
     let branch = state
         .store
@@ -164,6 +184,7 @@ pub(super) fn submit(
         .as_ref()
         .map(bot_inbox::branch);
     let turn = ChatSendRequest {
+        plan_provider: draft.plan_provider,
         run_id: String::new(),
         loupist_id: loupist_id.clone(),
         thread_id,

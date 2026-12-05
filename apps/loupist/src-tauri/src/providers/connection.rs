@@ -443,6 +443,11 @@ pub async fn provider_configure(
         validate_api_key(api_key)?;
     }
     let mutates_credentials = api_key.is_some() || request.clear_saved_key;
+    let _funding = if mutates_credentials {
+        state.provider_support.changing_funding(&request.provider)?
+    } else {
+        None
+    };
     let admission = if mutates_credentials {
         state.provider_support.acquire_mutation().await?
     } else {
@@ -504,6 +509,7 @@ pub async fn provider_connect(
     app: tauri::AppHandle,
 ) -> Result<ModelCatalogView, CommandError> {
     let provider = sign_in_option(&request.provider)?;
+    let _funding = state.provider_support.changing_funding(&request.provider)?;
     let admission = state.provider_support.acquire_oauth().await?;
 
     // OAuth may replace durable authority before the support command reports
@@ -696,6 +702,7 @@ pub async fn provider_disconnect(
             .map_err(|error| CommandError::internal(error.to_string()))?;
         return state.model_catalog_view();
     }
+    let _funding = state.provider_support.changing_funding(&request.provider)?;
     let admission = state.provider_support.acquire_mutation().await?;
     state.provider_model_cache.invalidate(&request.provider);
     let result = run_support_command(

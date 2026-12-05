@@ -55,6 +55,7 @@
   },
   "useModelCatalog": {
     "couldNotLoadAvailableModels": "사용 가능한 모델을 불러오지 못했습니다. 설정에서 연결 상태를 확인하십시오.",
+    "subscriptionDisconnected": "선택한 구독에 다시 로그인하거나 다른 계정을 선택한 후 전송하세요.",
     "couldNotLoadModelSettings": "모델 설정을 불러오지 못했습니다. 다시 시도하십시오.",
     "couldNotReloadModelSettings": "모델 설정을 다시 불러오지 못했습니다. 연결 상태를 확인하십시오."
   },

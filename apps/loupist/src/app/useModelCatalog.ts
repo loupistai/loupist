@@ -23,11 +23,13 @@ const chatIdentity = (key: string) => {
   return { loupist_id, thread_id };
 };
 const toWire = (selection: ModelRunSelection): ComposerModelSelection => ({
+  ...(selection.plan_provider ? { planProvider: selection.plan_provider } : {}),
   modelProfileId: selection.model_profile_id,
   thinkingLevel: selection.thinking_level,
   runOptions: selection.run_options,
 });
 const fromWire = (selection: ComposerModelSelection): ModelRunSelection => ({
+  ...(selection.planProvider ? { plan_provider: selection.planProvider } : {}),
   model_profile_id: selection.modelProfileId,
   thinking_level: selection.thinkingLevel,
   run_options: selection.runOptions,
@@ -248,7 +250,7 @@ export function useModelCatalog(bridge: LoupistBridge) {
   // Default row, so the Loupist's default answers from now on, including after the account comes back.
   const usableSelections = useMemo(() => {
     if (!catalog) return selections;
-    const dropped = Object.entries(selections).filter(([, selection]) => selection && !usableCatalogModel(catalog, selection.model_profile_id));
+    const dropped = Object.entries(selections).filter(([, selection]) => selection && !selection.plan_provider && !usableCatalogModel(catalog, selection.model_profile_id));
     return dropped.length ? { ...selections, ...Object.fromEntries(dropped.map(([key]) => [key, null])) } : selections;
   }, [catalog, selections]);
   useEffect(() => {
@@ -257,7 +259,7 @@ export function useModelCatalog(bridge: LoupistBridge) {
       if (selection && usableSelections[key] === null) resetSelection(key);
     }
   }, [selections, usableSelections, resetSelection]);
-  const usableLastSent = lastSent && catalog && !usableCatalogModel(catalog, lastSent.model_profile_id) ? undefined : lastSent;
+  const usableLastSent = lastSent && !lastSent.plan_provider && catalog && !usableCatalogModel(catalog, lastSent.model_profile_id) ? undefined : lastSent;
 
   /** Provider operations used by Settings; each refreshes the catalog it returns. */
   const providerActions = useMemo<ModelProviderActions>(() => {

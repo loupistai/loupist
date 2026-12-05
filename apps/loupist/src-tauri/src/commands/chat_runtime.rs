@@ -989,12 +989,49 @@ async fn send_chat_inner(
             phase: ChatStartPhase::CredentialPresence,
             error,
         })?;
+    let funding = request
+        .turn
+        .plan_provider
+        .as_deref()
+        .map(|provider| {
+            if provider != "openai"
+                || crate::providers::unknown::profile_provider(&request.turn.model_profile_id)
+                    != provider
+            {
+                return Err(CommandError::invalid(
+                    "subscription does not match the selected model",
+                ));
+            }
+            let lease = state.provider_support.pin_chatgpt_funding()?;
+            if crate::providers::catalog::saved_credential_kind(
+                &state.pi_agent_data_dir()?,
+                provider,
+            )?
+            .as_deref()
+                != Some("oauth")
+            {
+                return Err(CommandError::new(
+                    "provider_unavailable",
+                    "Reconnect the selected ChatGPT subscription or choose another account.",
+                ));
+            }
+            Ok(lease)
+        })
+        .transpose()
+        .map_err(|error| ChatStartError {
+            phase: ChatStartPhase::Model,
+            error,
+        })?;
     let admitted = match setup::admit_chat_turn(request, on_event, state, admission)? {
         ControlFlow::Continue(admitted) => admitted,
         ControlFlow::Break(settled) => return Ok(settled),
     };
     let provider = admitted.configured_model.provider.clone();
-    let credential_kind = live_credential_kind(state, &provider);
+    let credential_kind = if funding.is_some() {
+        CredentialKind::Plan
+    } else {
+        live_credential_kind(state, &provider)
+    };
     let mut launched = match launch::launch_chat_turn(admitted, state)
         .await
         .map_err(|error| ChatStartError {
@@ -1009,6 +1046,7 @@ async fn send_chat_inner(
         .on_event
         .set_usage_account(&provider, credential_kind);
     tauri::async_runtime::spawn(async move {
+        let _funding = funding;
         let mut streamed = stream::stream_chat_turn(&mut launched).await;
         if model_gone::retryable(&launched, &streamed) {
             launched = match model_gone::relaunch_on_auto(launched, credential_kind).await {

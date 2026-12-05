@@ -10,6 +10,7 @@ export type ChatSubmission = {
   createdAt: string;
   privateChat: boolean;
   modelProfileId: string;
+  planProvider?: string;
   thinkingLevel: string;
   runOptions: Record<string, string>;
   files: FileUIPart[];

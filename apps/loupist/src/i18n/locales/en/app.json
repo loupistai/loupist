@@ -54,6 +54,7 @@
   },
   "useModelCatalog": {
     "couldNotLoadAvailableModels": "Could not load available models.",
+    "subscriptionDisconnected": "Reconnect the selected subscription or choose a different account before sending.",
     "couldNotLoadModelSettings": "Could not load model settings.",
     "couldNotReloadModelSettings": "Could not reload model settings."
   },

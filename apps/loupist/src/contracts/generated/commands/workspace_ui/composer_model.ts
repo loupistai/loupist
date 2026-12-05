@@ -9,6 +9,7 @@ export type ComposerModelRead = {
 };
 
 export type ComposerModelSelection = {
+  planProvider?: string,
   modelProfileId: string,
   thinkingLevel: string,
   runOptions: Record<string, string>,

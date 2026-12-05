@@ -268,6 +268,7 @@ export type ChatSaveState = {
 export type ChatSavesRequest = { loupist_id: string };
 
 export type ChatSendRequest = {
+  plan_provider?: string,
   run_id: string,
   loupist_id: string,
   thread_id: string,
@@ -432,6 +433,7 @@ export type InteractiveChatSendRequest = {
   replace_last_exchange?: ChatRetryIntent | null,
   /** Atomically archives the tail from this native user message and admits the edit. */
   edit_message_id?: string | null,
+  plan_provider?: string,
   run_id: string,
   loupist_id: string,
   thread_id: string,

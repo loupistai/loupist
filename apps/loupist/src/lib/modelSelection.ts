@@ -78,12 +78,13 @@ export const resolveExplicitSelection = (
   selection: ModelRunSelection,
 ): ModelRunSelection => {
   const model = usableCatalogModel(catalog, selection.model_profile_id);
-  if (!model) return emptyModelRunSelection();
+  if (!model) return selection.plan_provider ? selection : emptyModelRunSelection();
   const options = selection.run_options;
   const supported = model.run_controls.length === Object.keys(options).length
     && model.run_controls.every(control => control.choices.some(choice => choice.id === options[control.id]));
   return {
     model_profile_id: model.id,
+    ...(selection.plan_provider ? { plan_provider: selection.plan_provider } : {}),
     thinking_level: model.thinking_levels.includes(selection.thinking_level) ? selection.thinking_level : "",
     run_options: supported ? options : defaultRunOptions(model),
   };
@@ -91,7 +92,7 @@ export const resolveExplicitSelection = (
 
 /** Two choices answer with the same model, reasoning level and run options. */
 export const sameRunSelection = (a: ModelRunSelection, b: ModelRunSelection) =>
-  a.model_profile_id === b.model_profile_id && a.thinking_level === b.thinking_level &&
+  a.plan_provider === b.plan_provider && a.model_profile_id === b.model_profile_id && a.thinking_level === b.thinking_level &&
   Object.keys(a.run_options).length === Object.keys(b.run_options).length &&
   Object.entries(a.run_options).every(([key, value]) => b.run_options[key] === value);
 

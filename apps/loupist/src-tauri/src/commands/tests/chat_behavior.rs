@@ -11,6 +11,7 @@ pub(in crate::commands) fn send_request(
     prompt: &str,
 ) -> ChatSendRequest {
     ChatSendRequest {
+        plan_provider: None,
         deep_research: None,
         run_id: run_id.into(),
         loupist_id: loupist_id.into(),
@@ -941,6 +942,63 @@ async fn a_gone_model_is_retried_once_on_auto_within_the_same_turn() {
         state.store.gone_models("openai").unwrap(),
         ["openai/gone-model"]
     );
+}
+
+#[cfg(all(target_os = "macos", target_arch = "aarch64", debug_assertions))]
+#[tokio::test]
+async fn an_explicit_subscription_rejects_a_saved_key_before_admission() {
+    use crate::commands::chat_runtime::{send_chat, ChatEventSink};
+    let temporary = tempfile::tempdir().unwrap();
+    let workspace = temporary.path().join("workspace");
+    initialized_workspace(&workspace, "lost-plan");
+    let mut state = AppState::for_test(temporary.path().join("app"));
+    install_chat_rpc_fixture(
+        &mut state,
+        temporary.path(),
+        include_str!("fixtures/model_gone_pi.py"),
+    );
+    install_model_gone_catalog(&state);
+    let owner = profile("loupist-lost-plan", &workspace, 1);
+    seed_profile(state.store.as_ref(), &owner);
+    let thread = chat("chat-lost-plan", &owner.id, 1);
+    state.store.create_chat(&thread).unwrap();
+    let request = ChatSendRequest {
+        model_profile_id: "openai/gone-model".into(),
+        plan_provider: Some("openai".into()),
+        ..send_request(
+            "lost-plan",
+            &owner.id,
+            &thread.id,
+            "Synthetic subscriber request.",
+        )
+    };
+    let error = send_chat(request, ChatEventSink::new(|_| Ok(())), &state, None)
+        .await
+        .err()
+        .unwrap();
+    assert_eq!(error.code.as_str(), "provider_unavailable");
+    assert!(state
+        .store
+        .get_chat(&thread.id)
+        .unwrap()
+        .unwrap()
+        .messages
+        .is_empty());
+    assert!(!temporary.path().join("launches.txt").exists());
+
+    let lease = state.provider_support.pin_chatgpt_funding().unwrap();
+    assert!(state.provider_support.changing_funding("openai").is_err());
+    assert!(state
+        .provider_support
+        .changing_funding("xai")
+        .unwrap()
+        .is_none());
+    drop(lease);
+    assert!(state
+        .provider_support
+        .changing_funding("openai")
+        .unwrap()
+        .is_some());
 }
 
 #[cfg(all(target_os = "macos", target_arch = "aarch64", debug_assertions))]

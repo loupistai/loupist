@@ -492,7 +492,12 @@ removed that model, the turn fails with
 
 When a subscription provider removes the selected Chat model, Loupist records the
 failed reply and removes that model from the catalog. The next request requires
-a new send. This prevents a model-removal retry from charging an API key.
+a new send. An explicit ChatGPT plan choice stays with its Chat and queued
+input across restart and reasoning-level edits. Before saving the request or
+starting Pi, the host checks that the selected model still belongs to the
+signed-in subscription. Changing the account waits for the active plan turn
+to finish or stop. If only an API key remains, reconnect the subscription or
+choose another model before sending.
 
 Created children wait for an ordinary Chat admission. The host resumes them at
 startup and when model capacity or Memory writer exclusion releases. It gives each

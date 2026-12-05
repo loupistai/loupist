@@ -6,6 +6,7 @@ export type ResearchHandoffReceipt = { chatId: string, handoffId: string };
 export type ResearchHandoffRequest = {
   loupistId: string,
   connectionId: string,
+  planProvider?: string | null,
   modelProfileId?: string | null,
   thinkingLevel?: string | null,
   runOptions?: { [key in string]: string } | null,

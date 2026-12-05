@@ -37,6 +37,22 @@ it("shows and submits the same saved reasoning default on both surfaces, preserv
   expect(await result.current!.onResolveModelSelection!()).toMatchObject({ thinking_level: "medium" });
 });
 
+it("retains a saved plan for busy input and control edits after its key replaces the subscription", async () => {
+  const choice = { model_profile_id: "openai/synthetic", thinking_level: "high", run_options: {}, plan_provider: "openai" };
+  for (const home of [false, true]) {
+    const props = input(home, null, choice);
+    const model = { ...props.model.catalog!.models[0]!, id: choice.model_profile_id, provider: "openai" };
+    props.model.catalog = { ...props.model.catalog!, models: [model] };
+    const { result, unmount } = renderHook(() => useChatViewModel(props));
+    expect(result.current!.modelSelection).toEqual(choice);
+    const edited = { ...result.current!.modelSelection, thinking_level: "low" };
+    act(() => result.current!.onModelSelectionChange!(edited));
+    expect(props.model.changeSelection).toHaveBeenCalledWith(CHAT, { ...choice, thinking_level: "low" });
+    await expect(result.current!.onResolveModelSelection!()).rejects.toThrow();
+    unmount();
+  }
+});
+
 it("names the host-selected model and submits the saved controls without pinning it", async () => {
   const { result } = renderHook(() => useChatViewModel(input(true, null)));
   expect(result.current!.modelSelection.thinking_level).toBe("high");
