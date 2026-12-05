@@ -153,6 +153,17 @@ function Test-InstalledQaRestart([string]$Binary, [string]$Product, [string]$Ide
                 $app.Dispose()
             }
         }
+        Invoke-CheckedProcess $Binary @("--check-windows-workspace") 480
+        $receipt = Join-Path $profileDirectory "windows-workspace-qa.json"
+        $observed = Get-Content -LiteralPath $receipt -Raw | ConvertFrom-Json
+        if ($observed.run_python.stdout -cne "42" -or
+            $observed.run_python.'outputs/result.txt' -cne "42" -or
+            $observed.workspace_workbook_read.sheet -cne "Comparison" -or
+            $observed.workspace_workbook_read.B2 -cne "12,000") {
+            throw "Installed Windows host results differ from the synthetic fixtures."
+        }
+        Copy-Item -LiteralPath $receipt -Destination (Join-Path $env:RUNNER_TEMP "windows-workspace-qa.json")
+        Write-Host "Installed run_python returned 42 and wrote 42 to outputs/result.txt. Installed workspace_workbook_read returned Comparison!B2 = 12,000."
     } finally {
         if (Test-Path -LiteralPath $profileDirectory) {
             Remove-Item -LiteralPath $profileDirectory -Recurse -Force

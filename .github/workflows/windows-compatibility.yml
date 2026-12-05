@@ -12,6 +12,25 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  host-tests:
+    if: github.repository == 'loupistai/loupist'
+    runs-on: windows-latest
+    timeout-minutes: 45
+    env:
+      CARGO_INCREMENTAL: "0"
+      CARGO_PROFILE_TEST_DEBUG: "0"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-toolchains
+        with:
+          rust: "true"
+          save-cache: "false"
+      - name: Run Windows workspace host regressions
+        working-directory: apps/loupist/src-tauri
+        run: cargo test --locked --lib -- python_run::snapshot:: python_run::supervise:: python_run::windows_runtime:: fs::workspace_files::tests:: python_run::workbook::tests::
+
   package-smoke:
     if: github.repository == 'loupistai/loupist'
     runs-on: windows-latest
@@ -66,7 +85,7 @@ jobs:
         working-directory: apps/loupist
         shell: pwsh
         run: >
-          npm exec -- tauri build --debug --target $env:TARGET --bundles nsis
+          npm exec -- tauri build --debug --features windows-qa --target $env:TARGET --bundles nsis
           --config src-tauri/tauri.package-smoke.conf.json
           --config src-tauri/tauri.windows-qa.conf.json -- --locked
 
@@ -88,6 +107,7 @@ jobs:
           $artifact = Join-Path $env:RUNNER_TEMP "loupist-windows-x64-qa"
           New-Item -ItemType Directory -Path $artifact | Out-Null
           Copy-Item -LiteralPath $installer.FullName -Destination $artifact
+          Copy-Item -LiteralPath (Join-Path $env:RUNNER_TEMP "windows-workspace-qa.json") -Destination $artifact
           "$digest  $($installer.Name)" | Set-Content (Join-Path $artifact "SHA256SUMS") -Encoding ascii
           @(
             "Source commit: $env:GITHUB_SHA",

@@ -47,6 +47,8 @@ pub(crate) use tool_executor::number_checks::replay::ReplayCache;
 pub(crate) use tool_executor::prewarm_market_data;
 pub mod types;
 pub(crate) mod usage;
+#[cfg(all(windows, debug_assertions, feature = "windows-qa"))]
+pub(crate) mod windows_qa;
 pub(crate) mod workspace;
 pub(crate) mod workspace_ui;
 

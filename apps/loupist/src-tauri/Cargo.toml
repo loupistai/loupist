@@ -12,6 +12,7 @@ name = "loupist_desktop"
 path = "src/lib.rs"
 
 [features]
+windows-qa = []
 eval-harness = []
 webdriver = ["dep:tauri-plugin-wdio-webdriver"]
 e2e = ["webdriver"]

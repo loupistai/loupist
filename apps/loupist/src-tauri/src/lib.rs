@@ -75,6 +75,15 @@ pub fn run() {
         std::process::exit(if result.is_ok() { 0 } else { 1 });
     }
     let context = tauri::generate_context!();
+    #[cfg(all(windows, feature = "windows-qa"))]
+    {
+        #[cfg(not(debug_assertions))]
+        compile_error!("windows-qa is only available for Windows debug builds");
+        assert_eq!(
+            context.config().identifier,
+            "com.monarchjuno.loupist.windows-qa"
+        );
+    }
     // Configured windows are created before Tauri calls setup. Defer presentation
     // only for the installed Mac app so a login launch never flashes the window.
     #[cfg(target_os = "macos")]
@@ -277,6 +286,21 @@ pub fn run() {
             updater::start_auto_update_loop(app.handle().clone(), state.updates.clone());
             app.manage(commands::chat_runtime::saves::Scheduler::start(&state));
             app.manage(state);
+            #[cfg(all(windows, debug_assertions, feature = "windows-qa"))]
+            if std::env::args_os()
+                .skip(1)
+                .eq([std::ffi::OsString::from("--check-windows-workspace")])
+            {
+                let handle = app.handle().clone();
+                tauri::async_runtime::spawn(async move {
+                    let result = commands::windows_qa::check(&handle).await;
+                    if let Err(error) = &result {
+                        eprintln!("Installed workspace check failed: {error}");
+                    }
+                    handle.exit(i32::from(result.is_err()));
+                });
+                return Ok(());
+            }
             chat::handoff::resume_created_on_startup(&app.state::<app::AppState>());
             let catalog_app = app.handle().clone();
             tauri::async_runtime::spawn(async move {
