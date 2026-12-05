@@ -1,6 +1,8 @@
 //! Locate native subscription clients without launching them or accessing accounts.
 use std::path::{Path, PathBuf};
 
+#[cfg(test)]
+mod acp;
 pub(crate) mod control;
 #[cfg(test)]
 mod isolated_test;

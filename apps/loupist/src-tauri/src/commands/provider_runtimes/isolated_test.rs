@@ -65,14 +65,19 @@ async fn run_controls(
                 ]);
         }
         OfficialClient::Agy => {
+            let profile = temp.join(".gemini");
+            super::acp::initialize_profile(&profile)?;
             command
                 .args([
                     "acp",
                     "--disable-telemetry",
                     "--include-default-customizations=false",
+                    "--sandbox",
+                    "--agent",
+                    "loupist-chat",
                     "--gemini-dir",
                 ])
-                .arg(temp.join("gemini"));
+                .arg(profile);
         }
     }
     #[cfg(unix)]
@@ -99,13 +104,10 @@ async fn run_controls(
     let mut output = BufReader::new(child.stdout.take().ok_or_else(invalid)?);
     match client {
         OfficialClient::Agy => {
-            let reply = exchange(&mut input, &mut output,
-                json!({"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":1,"clientCapabilities":{}}}), |v| v["id"] == 1).await?;
-            if reply["jsonrpc"] != "2.0"
-                || reply["result"]["protocolVersion"] != 1
-                || !reply["result"]["authMethods"]
-                    .as_array()
-                    .is_some_and(|methods| methods.iter().any(|m| m["id"] == "oauth-personal"))
+            let mut client = super::acp::Acp::new(&mut output, &mut input);
+            client.initialize().await?;
+            let result = client.start(&work).await;
+            if !matches!(result, Err(ref error) if error.kind() == io::ErrorKind::PermissionDenied)
             {
                 return Err(invalid());
             }

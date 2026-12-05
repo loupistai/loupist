@@ -1739,12 +1739,39 @@ def official_runtime_controls(name: str, executable: Path) -> int:
                 "stream-json",
             ]
         else:
+            profile = home / ".gemini"
+            controls = (
+                Path(__file__).resolve().parents[1]
+                / "src-tauri/src/commands/provider_runtimes"
+            )
+            agent = profile / "config/agents/loupist-chat/agent.md"
+            agent.parent.mkdir(parents=True)
+            agent.write_bytes((controls / "antigravity-agent.md").read_bytes())
+            settings = profile / "antigravity-cli/settings.json"
+            settings.parent.mkdir(parents=True)
+            settings.write_bytes((controls / "antigravity-settings.json").read_bytes())
+            listed = subprocess.run(
+                [executable, "agents"],
+                cwd=cwd,
+                env=env,
+                capture_output=True,
+                text=True,
+                timeout=20,
+                check=True,
+            )
+            if "loupist-chat" not in listed.stdout.splitlines():
+                raise RuntimeError(
+                    "The official runtime did not discover the restricted agent"
+                )
             args = [
                 "acp",
                 "--disable-telemetry",
                 "--gemini-dir",
-                str(home / "gemini"),
+                str(profile),
                 "--include-default-customizations=false",
+                "--sandbox",
+                "--agent",
+                "loupist-chat",
             ]
         process = subprocess.Popen(
             [executable, *args],
