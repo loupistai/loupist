@@ -70,7 +70,7 @@ jobs:
           $evidence = Join-Path $env:RUNNER_TEMP 'installed-ui-evidence'
           New-Item -ItemType Directory -Path $evidence | Out-Null
           & powershell.exe -NoLogo -NoProfile -NonInteractive -STA -File apps/loupist/scripts/diagnose-windows-installed-ui.ps1 `
-            -Installer $env:LOUPIST_DIAG_INSTALLER -InstallerSha256 $env:LOUPIST_DIAG_SHA256 -EvidenceDirectory $evidence
+            -Installer $env:LOUPIST_DIAG_INSTALLER -InstallerSha256 $env:LOUPIST_DIAG_SHA256 -EvidenceDirectory $evidence -RevealByKeyboard
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: Upload installed UI observations

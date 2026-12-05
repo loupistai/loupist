@@ -1,7 +1,8 @@
 ﻿param(
     [Parameter(Mandatory = $true)][string]$Installer,
     [Parameter(Mandatory = $true)][string]$InstallerSha256,
-    [Parameter(Mandatory = $true)][string]$EvidenceDirectory
+    [Parameter(Mandatory = $true)][string]$EvidenceDirectory,
+    [switch]$RevealByKeyboard
 )
 
 $ErrorActionPreference = 'Stop'
@@ -29,7 +30,9 @@ $evidence = [ordered]@{
         matchedBy = 'not-run'; activated = $false
     }
     revealTrace = [ordered]@{
+        activation = if ($RevealByKeyboard) { 'keyboard-enter' } else { 'native-click' }
         appHwnd = $null; before = $null; immediatelyAfterClick = $null; last = $null
+        focusedRevealBeforeEnter = $null; focusedRevealName = $null; enterSent = $false; immediatelyAfterEnter = $null
         nativeMouseEvents = 0; clickPointSource = $null; foregroundTransitions = @()
         explorerForegroundObserved = $false; targetExplorerForegroundObserved = $false
         renderedErrorBefore = $null; renderedErrorAfter = $null; renderedErrorObservationUnavailable = $false
@@ -674,7 +677,7 @@ print(json.dumps({"workspace": paths[0][0]}, ensure_ascii=True))
         if (-not $reveal -or $evidence.explorerButton.matchedBy -cne 'file-reader') {
             throw 'Could not identify an unambiguous Reveal button in the Files reader.'
         }
-        $script:Step = 'confirm foreground Files reader before native click'
+        $script:Step = 'confirm foreground Files reader before activation'
         $script:App.Refresh()
         $appWindow = $script:App.MainWindowHandle
         $evidence.revealTrace.appHwnd = $appWindow.ToInt64()
@@ -691,13 +694,38 @@ print(json.dumps({"workspace": paths[0][0]}, ensure_ascii=True))
         } catch {
             $evidence.revealTrace.renderedErrorObservationUnavailable = $true
         }
-        $point = Get-FileRevealClickPoint $reveal
-        if ($null -eq $point) { throw 'The Files Reveal button had no clickable point.' }
-        $script:Step = 'file reveal'
-        $sent = [RevealInputProbe]::Click($appWindow, [int]$point.X, [int]$point.Y)
-        $evidence.revealTrace.nativeMouseEvents = $sent
-        $evidence.revealTrace.immediatelyAfterClick = Get-RevealForeground
-        if ($sent -ne 2) { throw 'The native mouse click did not reach the foreground Files reader.' }
+        if ($RevealByKeyboard) {
+            $script:Step = 'confirm keyboard focus on the Files Reveal button'
+            if (-not $reveal.Current.IsKeyboardFocusable) { throw 'The Files Reveal button was not keyboard focusable.' }
+            $reveal.SetFocus()
+            $focused = Wait-Observation {
+                $snapshot = Get-RevealForeground
+                $evidence.revealTrace.before = $snapshot
+                $currentFocus = [Windows.Automation.AutomationElement]::FocusedElement
+                $sameControl = $currentFocus -and [Windows.Automation.Automation]::Compare($currentFocus, $reveal)
+                $evidence.revealTrace.focusedRevealBeforeEnter = $sameControl
+                return ($sameControl -and $snapshot.hwnd -eq $appWindow.ToInt64() -and $snapshot.processId -eq $script:App.Id)
+            }
+            $currentFocus = [Windows.Automation.AutomationElement]::FocusedElement
+            if (-not $focused -or [RevealInputProbe]::GetForegroundWindow() -ne $appWindow -or
+                -not $currentFocus -or -not [Windows.Automation.Automation]::Compare($currentFocus, $reveal)) {
+                $evidence.revealTrace.focusedRevealBeforeEnter = $false
+                throw 'The foreground app did not retain keyboard focus on its Files Reveal button.'
+            }
+            $evidence.revealTrace.focusedRevealName = $reveal.Current.Name
+            $script:Step = 'file reveal'
+            [Windows.Forms.SendKeys]::SendWait('{ENTER}')
+            $evidence.revealTrace.enterSent = $true
+            $evidence.revealTrace.immediatelyAfterEnter = Get-RevealForeground
+        } else {
+            $point = Get-FileRevealClickPoint $reveal
+            if ($null -eq $point) { throw 'The Files Reveal button had no clickable point.' }
+            $script:Step = 'file reveal'
+            $sent = [RevealInputProbe]::Click($appWindow, [int]$point.X, [int]$point.Y)
+            $evidence.revealTrace.nativeMouseEvents = $sent
+            $evidence.revealTrace.immediatelyAfterClick = Get-RevealForeground
+            if ($sent -ne 2) { throw 'The native mouse click did not reach the foreground Files reader.' }
+        }
         $evidence.explorerButton.activated = $true
         $evidence.explorer = Measure-ExplorerSelection $fixtureFile 'explorerObservation' `
             -ObservedHandles $appRevealHandles -RequireBothWitnesses -TraceReveal
