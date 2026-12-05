@@ -14,8 +14,8 @@ jobs:
     runs-on: windows-latest
     timeout-minutes: 20
     env:
-      SOURCE_RUN: "47544853571"
-      SOURCE_COMMIT: ed123a52a6aaf20970780a38823f91250e9c3280
+      SOURCE_RUN: "47552427740"
+      SOURCE_COMMIT: c4a0baeb311064b6810bfc19d0ac95b75fb5cada
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
