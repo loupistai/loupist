@@ -7,6 +7,7 @@ import { emptyChatThread } from "../../app/emptyChat";
 import { MOCK_LOUPISTS } from "../../bridge/mock/fixtures";
 import { MockLoupistBridge } from "../../bridge/mockBridge";
 import { chooseLoupist } from "../../test/renderApp";
+import { createOwnedMockChatBridge } from "../../test/mockChatFixture";
 import { TauriChatTransport, type LoupistUIMessage } from "../../chat/ai-sdk";
 import { createChatDraftSession, REPLY_STOPPED } from "../../chat/draftSession";
 import type { ChatAdmission } from "../../chat/submission";
@@ -184,7 +185,7 @@ describe("Bot queue race and editing contracts", () => {
   });
 
   it("gracefully dismisses an open inline edit and refreshes from host snapshot if a queued item is claimed mid-edit", async () => {
-    const appBridge = new MockLoupistBridge({ delay_ms: 0 });
+    const appBridge = createOwnedMockChatBridge();
     const release = appBridge.pauseChatStreams();
     onTestFinished(release);
     const send = vi.spyOn(appBridge, "chatSend");
@@ -285,7 +286,7 @@ describe("Bot queue race and editing contracts", () => {
   });
 
   it("preserves an open inline edit and hold on a held durable Bot item across switching Loupists", async () => {
-    const appBridge = new MockLoupistBridge({ delay_ms: 0 });
+    const appBridge = createOwnedMockChatBridge();
     const release = appBridge.pauseChatStreams();
     onTestFinished(release);
     const send = vi.spyOn(appBridge, "chatSend");
