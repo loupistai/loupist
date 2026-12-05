@@ -47,7 +47,11 @@ read-only check with `apps/loupist/scripts/verify-published-release.sh TAG`.
    does not qualify.
 2. For either path, set the product to `X.Y.Z`. In `CHANGELOG.md`, manually
    rename `## Unreleased` to `## X.Y.Z - YYYY-MM-DD` using the release date.
-   Land both changes on `main` and wait for that exact commit's CI run to pass.
+   Squash-merge with an explicit release summary. GitHub can include earlier
+   commit messages in the default squash body, and any inherited
+   [workflow skip directive](https://docs.github.com/en/actions/how-tos/manage-workflow-runs/skip-workflow-runs)
+   can suppress the push checks. Before tagging, verify that `ci.yml` passed
+   for a `push` on `main` at the merged SHA.
    Push `vX.Y.Z` to build and stage the stable draft. Approve the signing build
    and then the verified draft publication in the `release` environment.
 3. Qualify the stable draft on macOS Apple Silicon. Use the current Latest
