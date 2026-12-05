@@ -77,10 +77,16 @@ second half that opens inside a table repeats that table's context, as a continu
 chunk does. The first half queues again on the calls the Source has left; the
 timed-out call stays spent. The second half starts with no calls and is funded from
 what the first leaves, as any next chunk is, so the halves never spend more than the
-Source's allowance. The default is 32 provider calls across the entire Source,
-including the optional Figures stage. Only an explicit eligible retry can fund a
-stopped tail again, and completed chunks keep their results. Each call retains its
-configured time limit of 240 seconds by default and 300 seconds at most.
+Source's allowance. A Source span defaults to 512 model requests, including Figures,
+and 4,096 local embedding batches. Chunks share the model balance in order. Each chunk
+receives a share of the embedding batches when queued. A batch can embed several
+distinct texts. Cache hits and unsent callbacks cost zero. Each attempt checks its
+local balance before dispatch and persists completed or uncertain batches once its
+pipeline returns. If the process dies during an attempt, its in-memory local count is
+lost and the host interruption bound applies. The daily ledger counts provider
+requests only. The 66-chunk financial statement regression takes 261 scripted model
+requests and 131 batches on the bundled local embedding model. Each request retains
+its configured time limit of 240 seconds by default and 300 seconds at most.
 A half of fewer than six pieces is not split again. When it times
 out, it is retired as `reconciled_without_retry` with the cause `timed_out`, without
 quarantining the World, and the chunk after it runs on its unused calls. Halves keep
@@ -466,10 +472,9 @@ It requeues only that span's unfunded tail, sharing the new allowance; it refuse
 active, uncertain, quarantined, stale-revision or user-paused work. Duplicate clicks
 while queued cannot refill it. If this attempt exhausts its allowance again it
 stops again; only another explicit Source retry can fund it. Resuming World building,
-settings changes and restarts never refill a spent allowance.
-Such a chunk never resumes by itself. Its Library row and the Source reader then
-read "World building paused for this source: it reached the request allowance set
-in World building settings.", without a spinner. World's canvas status pill stays quiet
+settings changes and ordinary restarts never refill a spent allowance.
+Its Library row and the Source reader name the exhausted model or local embedding
+allowance. World's canvas status pill stays quiet
 for per-source `paused_budget` stops so graph exploration is undisturbed, while surfacing
 global blockers (`no_account`, `model_unavailable`, `reconciliation_required`, and
 `recovering`). Library › Sources tucks its 3-way status filter (`All` | `Processing` |
@@ -480,19 +485,29 @@ beside the passage in the Source reader so completed sources stay quiet without 
 figure-mismatch evidence. World settings (`Loupist settings → World building`) keeps
 automatic reading, model choice, held sources, and model-free quarantine recovery directly
 visible, groups research guidance and request/timeout limits (Maximum model requests per
-source, 1–64, default 32 per Loupist, since a clean run of a 20 KB filing needs up to 24
-on every recommended model; that per-Source count is separate from the local-day allowance
-below) inside one disclosure (`Research guidance & limits`), and mounts stopped-source bulk
-retry outside the settings form so bulk retries preserve unsaved drafts. World settings
-saved before Loupists recorded their World model choice that still hold the old default,
-16, read as 32 and record it on the next save; settings saved since keep what they hold.
+source, 1–4,096, default 512 per Loupist) inside one disclosure
+(`Research guidance & limits`), and mounts stopped-source bulk retry outside the settings form so bulk
+retries preserve unsaved drafts. The automatic Source ceiling leaves the minimum
+nonzero daily setting at 32. A custom Source limit can raise that minimum when editing
+a daily limit.
+
+Unversioned settings at the shipped defaults of 32 model requests or 64 local batches
+take the new defaults independently. The earlier pre-model-choice default of 16 also
+upgrades. Older rows recorded only the numeric value, so an explicit value equal to
+the shipped default is indistinguishable. Other saved limits and newly saved values
+are retained. Startup adds the increase once to eligible unfinished tails of legacy
+default-funded spans. It keeps spent model calls, completed receipts, valid Map
+caches, the user's pause and daily/provider admission. Manually authorized retries and
+uncertain or failed attempts retain their original limits.
+
 Chat's status reads plain state-accurate sentences (such as "Stopped at this source's
 request limit" for `paused_budget`). A row reads "World building paused" only while the
 user has paused World building (`source_processing` and `knowledge_graph_job` report such
 a job as `paused`, an exhausted one keeps `paused_budget`). Chat reads parked jobs once on
 opening and offers Refresh status without scheduling work.
-The Library, the Source reader and Chat offer **Re-read source** when the recorded stop
-is retryable. A held source offers **Read now**. Either action runs once on activation,
+The Library, Source reader and Chat offer **Continue with another request allowance**
+for a Source allowance stop and **Re-read source** for retryable failures. A held Source
+offers **Read now**. Each action runs once on activation,
 shows a refusal inline and follows the job that the host returns.
 Library › Sources and World settings offer **Re-read N sources** for eligible records. The
 Library click captures the unique records in the active search and status filter, limited to

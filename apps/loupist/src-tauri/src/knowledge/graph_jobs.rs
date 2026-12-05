@@ -26,6 +26,7 @@ use super::KnowledgeStore;
 use crate::util::sha256;
 
 mod call_transfer;
+mod source_allowance;
 use call_transfer::PendingCall;
 pub(super) use call_transfer::{account_model_call, refund_accounted_model_call};
 mod map_jobs;
@@ -55,9 +56,11 @@ pub const LOCAL_OPERATION_BUDGET_MS: u64 = 600_000;
 /// Per-request World model limit. A high-thinking extraction of a full episode
 /// can take minutes; the shared provider path accepts up to five.
 pub const DEFAULT_TIMEOUT_MS: u64 = 240_000;
-/// Model requests a new Source span may use. A clean run of a 20 KB filing
-/// needs up to 24 on every recommended World model.
-pub const DEFAULT_LLM_CALLS: u32 = 32;
+/// A dense filing can need multiple model stages and local batches per chunk.
+pub const DEFAULT_LLM_CALLS: u32 = 512;
+const DEFAULT_EMBEDDING_BATCHES: u32 = 4_096;
+const PREVIOUS_LLM_CALLS: u32 = 32;
+const PREVIOUS_EMBEDDING_BATCHES: u32 = 64;
 /// The default before 32, in rows saved before Loupists recorded their World
 /// model choice.
 const LEGACY_DEFAULT_LLM_CALLS: u64 = 16;
@@ -229,6 +232,10 @@ pub struct JobDocument {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(test, ts(skip))]
     source_grant: Option<u32>,
+    /// Source ceiling policy at admission or its one-time upgrade.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    #[cfg_attr(test, ts(skip))]
+    source_allowance_version: u8,
     pub episode_key: String,
     /// Prior chunk of the same source span. Empty for a single-episode span.
     #[serde(default)]
@@ -425,6 +432,8 @@ pub enum JobFailureKind {
     OutputSize,
     ContentType,
     WorldFull,
+    ModelAllowance,
+    EmbeddingAllowance,
 }
 
 impl From<ReconciliationCause> for JobFailureKind {
@@ -539,6 +548,9 @@ pub(crate) enum GraphJobClaim {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct GraphProcessingSettings {
+    /// Rows saved by this release distinguish an explicit 32 from the old default.
+    #[serde(default)]
+    pub(crate) allowance_version: u8,
     pub enrichment_enabled: bool,
     pub save_learning: bool,
     pub paused: bool,
@@ -609,6 +621,7 @@ pub struct WorldAnchor {
 impl Default for GraphProcessingSettings {
     fn default() -> Self {
         Self {
+            allowance_version: 1,
             enrichment_enabled: false,
             save_learning: true,
             paused: false,
@@ -616,7 +629,7 @@ impl Default for GraphProcessingSettings {
             helper_model: None,
             embedding_profile: super::graph_inference::LOCAL_EMBEDDING_PROFILE.to_string(),
             max_llm_calls: DEFAULT_LLM_CALLS,
-            max_embedding_calls: 64,
+            max_embedding_calls: DEFAULT_EMBEDDING_BATCHES,
             timeout_ms: DEFAULT_TIMEOUT_MS,
             inactive_loupists: Vec::new(),
             quarantined_generations: Vec::new(),
@@ -702,17 +715,27 @@ fn load_settings_in(
 /// Settings JSON as stored. Rows written before Loupists recorded their World
 /// model choice name a model without saying who picked it: one an earlier
 /// bundled list could have saved counts as Recommended, any other as Chosen.
-/// Such a row that still holds the old request allowance default (16) takes the
-/// current one; a row saved since keeps what it holds, 16 included. Allowances
-/// already frozen into queued or paused jobs do not change.
+/// Unversioned rows use the shipped defaults. Each counter upgrades independently.
 pub(crate) fn parse_settings(json: &str) -> KnowledgeResult<GraphProcessingSettings> {
     let mut value: Value = serde_json::from_str(json)?;
     if let Some(stored) = value.as_object_mut() {
         stored.remove("awaitingDefaultModel");
-        if !stored.contains_key("worldModelChoice")
-            && stored.get("maxLlmCalls").and_then(Value::as_u64) == Some(LEGACY_DEFAULT_LLM_CALLS)
-        {
-            stored.insert("maxLlmCalls".into(), DEFAULT_LLM_CALLS.into());
+        if !stored.contains_key("allowanceVersion") {
+            let calls = stored.get("maxLlmCalls").and_then(Value::as_u64);
+            let previous_default = if stored.contains_key("worldModelChoice") {
+                u64::from(PREVIOUS_LLM_CALLS)
+            } else {
+                LEGACY_DEFAULT_LLM_CALLS
+            };
+            if calls == Some(previous_default) {
+                stored.insert("maxLlmCalls".into(), DEFAULT_LLM_CALLS.into());
+            }
+            if stored.get("maxEmbeddingCalls").and_then(Value::as_u64)
+                == Some(u64::from(PREVIOUS_EMBEDDING_BATCHES))
+            {
+                stored.insert("maxEmbeddingCalls".into(), DEFAULT_EMBEDDING_BATCHES.into());
+            }
+            stored.insert("allowanceVersion".into(), 1.into());
         }
         if !stored.contains_key("worldModelChoice") {
             let text = |key: &str| stored.get(key).and_then(Value::as_str);
@@ -1743,6 +1766,7 @@ fn accept_cut_for(
         let document = JobDocument {
             chain_generation_id: None,
             source_grant: Some(extraction.max_llm_calls),
+            source_allowance_version: 1,
             pending_call: None,
             metered_calls: BTreeMap::new(),
             phase: None,
@@ -1863,6 +1887,7 @@ pub fn accept_sealed_world(
     let document = JobDocument {
         chain_generation_id: None,
         source_grant: None,
+        source_allowance_version: 0,
         pending_call: None,
         metered_calls: BTreeMap::new(),
         phase: None,
@@ -2117,6 +2142,7 @@ fn insert_world_load(
     let document = JobDocument {
         chain_generation_id: None,
         source_grant: None,
+        source_allowance_version: 0,
         pending_call: None,
         metered_calls: BTreeMap::new(),
         phase: None,
@@ -2435,11 +2461,11 @@ pub(super) fn source_status_job(
                UNION
                SELECT follower.episode_key FROM source_jobs follower JOIN parked
                  ON follower.previous_key = parked.episode_key
-               WHERE follower.status = 'queued'
+               WHERE follower.status IN ('queued', 'paused_budget')
              )
              SELECT job_id FROM source_jobs
-             WHERE status != 'queued' OR NOT EXISTS (
-               SELECT 1 FROM parked WHERE parked.episode_key = source_jobs.episode_key
+             WHERE status NOT IN ('queued', 'paused_budget') OR NOT EXISTS (
+               SELECT 1 FROM parked WHERE parked.episode_key = source_jobs.previous_key
              )
              ORDER BY (status = 'running') DESC, (status = 'queued') DESC,
                       (status = 'price_data') ASC, (status = 'completed') ASC,
@@ -2578,10 +2604,14 @@ fn daily_recovery_minimum(job: &GraphJobView) -> Option<u32> {
 fn blocks_resume(job: &GraphJobView) -> bool {
     let document = &job.document;
     if has_unsettled_attempt(document)
-        || document
-            .failure
-            .as_ref()
-            .is_some_and(|failure| failure.kind == JobFailureKind::WorldFull)
+        || document.failure.as_ref().is_some_and(|failure| {
+            matches!(
+                failure.kind,
+                JobFailureKind::WorldFull
+                    | JobFailureKind::ModelAllowance
+                    | JobFailureKind::EmbeddingAllowance
+            )
+        })
     {
         return true;
     }
@@ -2897,6 +2927,9 @@ pub fn retry_source_with_allowance(
         let mut document = job.document.clone();
         document.extraction = budget(settings);
         document.source_grant = Some(document.extraction.max_llm_calls);
+        document.source_allowance_version = 1;
+        document.extraction.max_embedding_calls =
+            share_budget(settings.max_embedding_calls, tail.len(), index);
         document.map_funding = None;
         document.daily_retry_min_calls = None;
         if index > 0 {
@@ -3226,6 +3259,7 @@ fn recover_interrupted_in(
             store_settings_in(tx, &job.loupist_id, &settings, schema)?;
         }
     }
+    source_allowance::upgrade_queued(tx, schema)?;
     Ok(changed)
 }
 
@@ -3395,6 +3429,25 @@ fn claim_running_for(
             && job.document.attempt_id.is_none()
             && job.document.lease_expires_at_ms.is_none()
         {
+            let kind = if job.document.extraction.max_embedding_calls == 0 {
+                JobFailureKind::EmbeddingAllowance
+            } else {
+                JobFailureKind::ModelAllowance
+            };
+            job.document.failure = Some(JobFailure {
+                kind,
+                at_ms: now_ms,
+            });
+            if let Some(previous) = &carried_from {
+                // Parking also persists the recipient's balance. Complete the transfer once.
+                write_status(
+                    tx,
+                    &previous.job_id,
+                    &previous.status,
+                    &previous.status,
+                    &previous.document,
+                )?;
+            }
             write_status(tx, job_id, JOB_QUEUED, JOB_PAUSED, &job.document)?;
             pause_unfunded_followers(tx, &job)?;
             source_job_settled(tx, &job, now_ms)?;
@@ -3766,7 +3819,6 @@ pub(crate) fn settle_timed_out_chunk(
     settings: &GraphProcessingSettings,
     job_id: &str,
     attempt_id: &str,
-    embedding_calls: u32,
     now_ms: i64,
 ) -> KnowledgeResult<Option<TimedOutChunk>> {
     let tx = write.tx;
@@ -3827,10 +3879,7 @@ pub(crate) fn settle_timed_out_chunk(
     follower.dedup_key = second_key.clone();
     follower.map_funding = None;
     follower.extraction.max_llm_calls = 0;
-    let remaining_embeddings = parent
-        .extraction
-        .max_embedding_calls
-        .saturating_sub(embedding_calls);
+    let remaining_embeddings = parent.extraction.max_embedding_calls;
     parent.extraction.max_embedding_calls = share_budget(remaining_embeddings, 2, 0);
     follower.extraction.max_embedding_calls = share_budget(remaining_embeddings, 2, 1);
     follower.inference_attempted = false;
@@ -3958,6 +4007,25 @@ pub(super) fn defer_daily_exhaustion(
     load_job(tx, job_id)
 }
 
+/// Persist the bridge's completed and uncertain local batches once per attempt.
+pub(super) fn settle_embedding_batches(
+    tx: &Transaction<'_>,
+    job_id: &str,
+    attempt: &str,
+    batches: u32,
+) -> KnowledgeResult<()> {
+    let mut doc = active_attempt(tx, job_id, attempt)?.document;
+    doc.extraction.max_embedding_calls = doc
+        .extraction
+        .max_embedding_calls
+        .checked_sub(batches)
+        .ok_or(KnowledgeError::Invalid(
+            "invalid local embedding batch balance",
+        ))?;
+    write_status(tx, job_id, JOB_RUNNING, JOB_RUNNING, &doc)?;
+    Ok(())
+}
+
 /// The frozen allowance cannot finish this episode. Repeating the paid calls
 /// cannot increase it, and no publication took place, so leave the episode
 /// paused without quarantining the rest of the World.
@@ -3970,9 +4038,16 @@ pub(super) fn pause_exhausted_attempt(
 ) -> KnowledgeResult<GraphJobView> {
     let job = active_attempt(tx, job_id, attempt_id)?;
     let mut document = job.document.clone();
-    if embedding_exhausted {
+    let kind = if embedding_exhausted {
         document.extraction.max_embedding_calls = 0;
-    }
+        JobFailureKind::EmbeddingAllowance
+    } else {
+        JobFailureKind::ModelAllowance
+    };
+    document.failure = Some(JobFailure {
+        kind,
+        at_ms: now_ms,
+    });
     clear_lease(&mut document);
     write_status(tx, job_id, JOB_RUNNING, JOB_PAUSED, &document)?;
     pause_unfunded_followers(tx, &job)?;
@@ -4232,9 +4307,9 @@ impl GraphProcessingSettings {
 
     pub fn validate(&self) -> KnowledgeResult<()> {
         if self.max_llm_calls == 0
-            || self.max_llm_calls > 64
+            || self.max_llm_calls > 4_096
             || self.max_embedding_calls == 0
-            || self.max_embedding_calls > 256
+            || self.max_embedding_calls > DEFAULT_EMBEDDING_BATCHES
             || self.timeout_ms < 1_000
             || self.timeout_ms > MAX_TIMEOUT_MS
             || self.embedding_profile != super::graph_inference::LOCAL_EMBEDDING_PROFILE
@@ -4613,6 +4688,7 @@ pub(super) fn reserve_background_call(
     let document = JobDocument {
         chain_generation_id: None,
         source_grant: None,
+        source_allowance_version: 0,
         pending_call: None,
         metered_calls: BTreeMap::new(),
         phase: None,
@@ -5087,6 +5163,7 @@ fn mark_price_span(
     let document = JobDocument {
         chain_generation_id: None,
         source_grant: None,
+        source_allowance_version: 0,
         pending_call: None,
         metered_calls: BTreeMap::new(),
         phase: None,

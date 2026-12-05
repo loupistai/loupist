@@ -81,6 +81,8 @@ const MODEL_OUTPUT = new Set(["invalid_json", "schema_mismatch", "incomplete_res
  */
 export function stoppedSourceLine(processing?: StoppedSource | null) {
   const kind = processing?.failure?.kind;
+  if (processing?.status !== "paused" && kind === "embedding_allowance") return i18n.t("knowledge:sourceWorkspace.embeddingAllowanceSpent");
+  if (processing?.status !== "paused" && kind === "model_allowance") return i18n.t("knowledge:sourceWorkspace.modelAllowanceSpent");
   if (kind === "world_full") return i18n.t("knowledge:sourceWorkspace.worldFull");
   if (kind && MODEL_OUTPUT.has(kind)) return i18n.t("knowledge:sourceWorkspace.modelReplyUnusable");
   if (kind === "provider_error") return i18n.t("knowledge:sourceWorkspace.providerError");

@@ -142,12 +142,16 @@ pub(super) fn update_config(
             request.set.world_chat_daily_requests,
         ];
         if allowances.into_iter().flatten().any(|limit| limit > 0) {
-            let mut minimum = crate::knowledge::GraphProcessingSettings::default().max_llm_calls;
+            let mut minimum = crate::scheduled_tasks::allowance::MIN_DAILY_REQUESTS;
             for profile in state.store.list_loupists().map_err(super::map_store)? {
                 if let Ok(connection) = state.store.lock_loupist(&profile.id) {
                     if let Ok(settings) = crate::knowledge::load_settings(&connection, &profile.id)
                     {
-                        minimum = minimum.max(settings.max_llm_calls);
+                        if settings.max_llm_calls
+                            != crate::knowledge::GraphProcessingSettings::default().max_llm_calls
+                        {
+                            minimum = minimum.max(settings.max_llm_calls);
+                        }
                     }
                 }
             }

@@ -451,6 +451,8 @@ fn settings(options: &Options, scenario: &Scenario) -> Result<GraphProcessingSet
         helper_model_profile_id: Some(options.world_model.clone()),
         world_model_choice: crate::knowledge::WorldModelChoice::Chosen,
         thinking_level: options.world_thinking.clone(),
+        // Paid evaluation arms retain their documented per-Source spending ceiling.
+        max_llm_calls: 32,
         timeout_ms: options.world_timeout_ms,
         research_focus: scenario.research_focus.trim().to_string(),
         ..Default::default()

@@ -3,7 +3,10 @@ use super::*;
 const AT: i64 = 1_700_000_000_000;
 
 fn queued_pair(store: &KnowledgeStore, loupist: &str) -> (GraphJobView, GraphJobView) {
-    let settings = enabled();
+    let settings = GraphProcessingSettings {
+        max_llm_calls: 32,
+        ..enabled()
+    };
     store
         .transact(|write| store_settings(write.tx, loupist, &settings))
         .unwrap();

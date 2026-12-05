@@ -433,7 +433,7 @@ fn renderer_settings_cannot_spoof_authority_or_clear_quarantine() {
     assert!(current.paused);
     let store = crate::store::SqliteStore::open_in_memory().unwrap();
     let unbounded = GraphProcessingSettings {
-        max_llm_calls: 65,
+        max_llm_calls: 4097,
         ..Default::default()
     };
     assert!(store_settings(&store.lock().unwrap(), "loupist-a", &unbounded).is_err());
@@ -1584,20 +1584,27 @@ fn a_row_saved_before_the_world_model_choice_reads_by_what_the_list_chose() {
 }
 
 #[test]
-fn the_request_allowance_defaults_to_32_and_an_old_default_moves_while_frozen_spans_stay() {
-    assert_eq!(GraphProcessingSettings::default().max_llm_calls, 32);
+fn the_request_allowance_defaults_to_new_limits_and_an_old_default_moves_while_frozen_spans_stay() {
+    assert_eq!(
+        GraphProcessingSettings::default().max_llm_calls,
+        DEFAULT_LLM_CALLS
+    );
     let legacy = |calls: u32| {
         let mut row = serde_json::to_value(enabled()).unwrap();
         let fields = row.as_object_mut().unwrap();
         fields.remove("worldModelChoice");
+        fields.remove("allowanceVersion");
         fields.insert("awaitingDefaultModel".into(), json!(false));
         fields.insert("maxLlmCalls".into(), json!(calls));
         row.to_string()
     };
     // A row from before this version that still holds the old default moves.
-    assert_eq!(parse_settings(&legacy(16)).unwrap().max_llm_calls, 32);
+    assert_eq!(
+        parse_settings(&legacy(16)).unwrap().max_llm_calls,
+        DEFAULT_LLM_CALLS
+    );
     // Any other value was set by the user and stays.
-    for calls in [1, 6, 24, 64] {
+    for calls in [1, 6, 24, 32, 64] {
         assert_eq!(parse_settings(&legacy(calls)).unwrap().max_llm_calls, calls);
     }
     // A row saved by this version keeps what it holds, 16 included.
@@ -1639,7 +1646,7 @@ fn the_request_allowance_defaults_to_32_and_an_old_default_moves_while_frozen_sp
     let loaded = store
         .read(|read| load_settings(read.tx, "loupist-a"))
         .unwrap();
-    assert_eq!(loaded.max_llm_calls, 32);
+    assert_eq!(loaded.max_llm_calls, DEFAULT_LLM_CALLS);
     assert_eq!(
         claim(&store, &loaded, &job.job_id, T + 1)
             .document
@@ -1653,7 +1660,7 @@ fn the_request_allowance_defaults_to_32_and_an_old_default_moves_while_frozen_sp
         .transact(|write| store_settings(write.tx, "loupist-a", &loaded))
         .unwrap();
     let recorded = raw(&store);
-    assert_eq!(recorded["maxLlmCalls"], json!(32));
+    assert_eq!(recorded["maxLlmCalls"], json!(DEFAULT_LLM_CALLS));
     assert!(recorded.get("worldModelChoice").is_some());
 }
 
@@ -2691,4 +2698,50 @@ fn model_output_stops_are_failed_extraction_and_only_retryable_stops_run_again()
             .is_err());
         assert_eq!(store.graph_job("loupist-a", &job.job_id).unwrap(), before);
     }
+}
+
+#[test]
+fn legacy_source_limits_upgrade_independently_without_unpausing_or_refunding_spent_calls() {
+    for (llm, embeddings, pause) in [
+        (32, 9, false),
+        (7, 64, false),
+        (32, 64, true),
+        (7, 9, false),
+    ] {
+        let (_dir, store) = open();
+        let mut settings = enabled();
+        settings.max_llm_calls = llm;
+        settings.max_embedding_calls = embeddings;
+        let job = queued(&store, &settings, "loupist-a", b"Retained filing.");
+        settings.paused = pause;
+        store.transact(|w| {
+            store_settings(w.tx, "loupist-a", &settings)?;
+            w.tx.execute("UPDATE app_settings SET data_json=json_remove(data_json,'$.allowanceVersion') WHERE id='world_processing:loupist-a'", [])?;
+            // The old head spent its model calls. Its local share remains available.
+            w.tx.execute("UPDATE knowledge_graph_outbox SET status='paused_budget', payload_json=json_set(
+                json_remove(payload_json,'$.sourceAllowanceVersion'), '$.extraction.maxLlmCalls',0,
+                '$.inferenceAttempted',json('true')) WHERE job_id=?1", [&job.job_id])?;
+            recover_interrupted(w.tx)?;
+            let saved = load_settings(w.tx, "loupist-a")?;
+            let after = get_job(w.tx, "loupist-a", &job.job_id)?;
+            let upgraded = llm == PREVIOUS_LLM_CALLS;
+            assert_eq!(saved.paused, pause);
+            assert_eq!(after.status, if upgraded && !pause { JOB_QUEUED } else { JOB_PAUSED });
+            assert_eq!(after.document.extraction.max_llm_calls, if upgraded { DEFAULT_LLM_CALLS - llm } else { 0 });
+            assert_eq!(after.document.extraction.max_embedding_calls, if embeddings == PREVIOUS_EMBEDDING_BATCHES { DEFAULT_EMBEDDING_BATCHES } else { embeddings });
+            assert_eq!(saved.max_llm_calls, if upgraded { DEFAULT_LLM_CALLS } else { llm });
+            assert_eq!(saved.max_embedding_calls, after.document.extraction.max_embedding_calls);
+            recover_interrupted(w.tx)?;
+            assert_eq!(after, get_job(w.tx, "loupist-a", &job.job_id)?);
+            Ok(())
+        }).unwrap();
+    }
+    // A post-upgrade save at the exact former defaults is an explicit limit.
+    let mut current = enabled();
+    current.max_llm_calls = PREVIOUS_LLM_CALLS;
+    current.max_embedding_calls = PREVIOUS_EMBEDDING_BATCHES;
+    assert_eq!(
+        parse_settings(&serde_json::to_string(&current).unwrap()).unwrap(),
+        current
+    );
 }

@@ -18,6 +18,8 @@ use crate::{
 };
 
 const DAY_MS: i64 = 86_400_000;
+/// Minimum nonzero daily setting, independent of the automatic Source allowance.
+pub(crate) const MIN_DAILY_REQUESTS: u32 = 32;
 pub(crate) const START_FLOOR: u32 = 5;
 pub(crate) const DEFAULT_BACKGROUND: u32 = 2_000;
 pub(crate) const DEFAULT_WORLD_CHAT: u32 = 2_000;

@@ -448,8 +448,8 @@ where
                         graph_jobs::account_model_call(store, &owned_id, &attempt, &reservation.id, || account(&reservation, 1))
                     }).await
                 } else {
-                    // A local CPU embedding spends no allowance and does not
-                    // turn an undispatched model attempt into a paid retry.
+                    // The bridge enforces the local chunk balance in memory. Only
+                    // provider dispatch needs a transfer to the daily usage ledger.
                     Ok(true)
                 };
                 if !matches!(admitted, Ok(true)) {
@@ -521,6 +521,11 @@ where
         }
     };
     let now_ms = current_ms();
+    if embedding_calls > 0 {
+        store.transact(|w| {
+            graph_jobs::settle_embedding_batches(w.tx, job_id, &attempt_id, embedding_calls)
+        })?;
+    }
     let Ok(ran) = joined else {
         return finish(store, settings, job, &attempt_id, true, now_ms);
     };
@@ -570,14 +575,7 @@ where
         && !settings_moved(store, job, settings, settings_changed)
     {
         let settled = store.transact(|write| {
-            graph_jobs::settle_timed_out_chunk(
-                write,
-                settings,
-                job_id,
-                &attempt_id,
-                embedding_calls,
-                now_ms,
-            )
+            graph_jobs::settle_timed_out_chunk(write, settings, job_id, &attempt_id, now_ms)
         });
         if let Ok(Some(settled)) = settled {
             write_timeout_log(job_id, &opened, &settled, started.elapsed());

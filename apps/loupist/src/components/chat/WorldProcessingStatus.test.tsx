@@ -111,21 +111,32 @@ it("reads parked jobs once and distinguishes a Source stop from the user's pause
   expect(screen.getByRole("status")).toHaveTextContent("Stopped at this source’s request limit");
 });
 
+it.each([
+  ["embedding_allowance", "local embedding batch allowance"],
+  ["model_allowance", "model request allowance"],
+] as const)("names the %s stop and offers the same continuation as Sources", async (kind, label) => {
+  const read = vi.fn().mockResolvedValue({ ...job("paused_budget"), retryable: true, failure: { kind, atMs: 1 } });
+  render(<WorldProcessingStatus jobId="job-1" initialStatus="paused_budget" readJob={read} retrySource={vi.fn()} />);
+  await act(async () => {});
+  expect(screen.getByRole("status")).toHaveTextContent(label);
+  expect(screen.getByRole("button", { name: "Continue with another request allowance" })).toBeEnabled();
+});
+
 describe("Try again on a Source that stopped", () => {
-  it("hides Re-read source while readJob is pending and keeps it hidden when host resolves non-retryable", async () => {
+  it("hides Continue with another request allowance while readJob is pending and keeps it hidden when host resolves non-retryable", async () => {
     let resolveFirst!: (value: GraphJobView) => void;
     let resolveSecond!: (value: GraphJobView) => void;
     const read = vi.fn()
       .mockImplementationOnce(() => new Promise<GraphJobView>(resolve => { resolveFirst = resolve; }))
       .mockImplementationOnce(() => new Promise<GraphJobView>(resolve => { resolveSecond = resolve; }));
     const view = render(<WorldProcessingStatus jobId="job-1" initialStatus="paused_budget" readJob={read} retrySource={vi.fn()} />);
-    expect(screen.queryByRole("button", { name: "Re-read source" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Continue with another request allowance" })).toBeNull();
     await act(async () => resolveFirst({ ...job("paused_budget"), retryable: false }));
-    expect(screen.queryByRole("button", { name: "Re-read source" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Continue with another request allowance" })).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Refresh status" }));
-    expect(screen.queryByRole("button", { name: "Re-read source" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Continue with another request allowance" })).toBeNull();
     await act(async () => resolveSecond({ ...job("paused_budget"), retryable: true }));
-    expect(screen.getByRole("button", { name: "Re-read source" })).toBeEnabled();
+    expect(screen.getByRole("button", { name: "Continue with another request allowance" })).toBeEnabled();
     view.unmount();
   });
 
@@ -134,14 +145,14 @@ describe("Try again on a Source that stopped", () => {
     const retry = vi.fn();
     const view = render(<WorldProcessingStatus jobId="job-1" initialStatus="paused" readJob={read} retrySource={retry} />);
     await act(async () => {});
-    expect(screen.queryByRole("button", { name: "Re-read source" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Continue with another request allowance" })).toBeNull();
     read.mockResolvedValue({ ...job("paused_budget"), retryable: true });
     view.rerender(<WorldProcessingStatus jobId="job-1" initialStatus="paused_budget" readJob={read} />);
     await act(async () => {});
-    expect(screen.queryByRole("button", { name: "Re-read source" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Continue with another request allowance" })).toBeNull();
     view.rerender(<WorldProcessingStatus jobId="job-1" initialStatus="paused_budget" readJob={read} retrySource={retry} />);
     await act(async () => {});
-    expect(screen.getByRole("button", { name: "Re-read source" })).toBeEnabled();
+    expect(screen.getByRole("button", { name: "Continue with another request allowance" })).toBeEnabled();
     expect(screen.getByRole("status")).not.toHaveTextContent("Uses one more allowance of model requests per source, as set in World building.");
   });
 
@@ -151,11 +162,11 @@ describe("Try again on a Source that stopped", () => {
     const retry = vi.fn(() => new Promise<GraphJobView>((_, reject) => { refuse = reject; }));
     render(<WorldProcessingStatus jobId="job-1" initialStatus="paused_budget" readJob={read} retrySource={retry} />);
     await act(async () => {});
-    fireEvent.click(screen.getByRole("button", { name: "Re-read source" }));
+    fireEvent.click(screen.getByRole("button", { name: "Continue with another request allowance" }));
     expect(screen.getByRole("button", { name: "Trying again…" })).toBeDisabled();
     await act(async () => refuse(new Error("Source processing is active or uncertain")));
     expect(screen.getByRole("alert")).toHaveTextContent("Source processing is active or uncertain");
-    expect(screen.getByRole("button", { name: "Re-read source" })).toBeEnabled();
+    expect(screen.getByRole("button", { name: "Continue with another request allowance" })).toBeEnabled();
   });
 
   it("follows the returned job after the host accepts", async () => {
@@ -165,11 +176,11 @@ describe("Try again on a Source that stopped", () => {
       const changed = vi.fn();
       render(<WorldProcessingStatus jobId="job-1" initialStatus="paused_budget" readJob={read} onChanged={changed} retrySource={() => Promise.resolve({ ...job("queued"), jobId: "job-2" })} />);
       await act(async () => {});
-      await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Re-read source" })); });
+      await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Continue with another request allowance" })); });
       expect(changed).toHaveBeenCalledOnce();
       expect(read).toHaveBeenLastCalledWith("job-2");
       expect(screen.getByRole("status")).toHaveTextContent("Reading into World…");
-      expect(screen.queryByRole("button", { name: "Re-read source" })).toBeNull();
+      expect(screen.queryByRole("button", { name: "Continue with another request allowance" })).toBeNull();
       await act(async () => vi.advanceTimersByTimeAsync(2_000));
       expect(screen.getByRole("status")).toHaveTextContent("Added to World");
       expect(changed).toHaveBeenCalledTimes(2);
@@ -181,7 +192,7 @@ describe("Try again on a Source that stopped", () => {
     const view = render(<WorldProcessingStatus jobId="job-1" initialStatus="paused_budget" readJob={read} retrySource={vi.fn()} />);
     await act(async () => {});
     expect(screen.getByRole("status")).toHaveTextContent("World is full. This Source is kept but not read into World.");
-    expect(screen.queryByRole("button", { name: "Re-read source" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Continue with another request allowance" })).toBeNull();
     read.mockResolvedValue({ ...job("failed_extraction"), failure: { kind: "invalid_json" as const, atMs: 1 }, retryable: true });
     view.rerender(<WorldProcessingStatus jobId="job-1" initialStatus="failed_extraction" readJob={read} retrySource={vi.fn()} />);
     await act(async () => {});

@@ -96,7 +96,7 @@ fn continue_all_gives_each_stopped_source_one_fresh_allowance_and_skips_what_try
         T + 20,
     );
     // Stopped behind a chunk whose paid attempt failed: Try again refuses it,
-    // though the Library shows it stopped on the allowance like the others.
+    // and the Library reports the blocking predecessor.
     let d = {
         let record = source_module(&store, L);
         let body = "D".repeat(EPISODE_CHUNK_CHARS * 2);
@@ -145,9 +145,11 @@ fn continue_all_gives_each_stopped_source_one_fresh_allowance_and_skips_what_try
             jobs: chunks.iter().map(|job| job.job_id.clone()).collect(),
         }
     };
-    for paused in [&a, &b, &c, &d] {
+    for paused in [&a, &b, &c] {
         assert_eq!(status(&store, &paused.record), JOB_PAUSED);
     }
+
+    assert_eq!(status(&store, &d.record), JOB_FAILED_BEFORE);
 
     // The current settings give each a fresh allowance.
     settings.max_llm_calls = 8;
@@ -229,10 +231,10 @@ fn continue_all_gives_each_stopped_source_one_fresh_allowance_and_skips_what_try
         .collect();
     assert_eq!(
         statuses,
-        [JOB_COMPLETED, JOB_PAUSED, JOB_QUEUED, JOB_PAUSED],
-        "two Sources are paused at the request limit now"
+        [JOB_COMPLETED, JOB_PAUSED, JOB_QUEUED, JOB_FAILED_BEFORE],
+        "only B stopped at the request limit"
     );
-    // Continuing those two funds B once more and still skips D.
+    // Continuing both records funds B once more and still skips D.
     assert_eq!(
         continue_all(&store, &settings, &[&b, &d], 8).unwrap(),
         SourcesRetried {
