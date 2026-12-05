@@ -58,7 +58,7 @@ pub(crate) async fn provider_check_client(
     let client = request.client;
     let path = client_location(client, &home, local.as_deref());
     // Admission stays with the blocking read if the WebView disappears.
-    // The Mac protocol probe holds the same slot until its child exits.
+    // Protocol checks hold the same slot until the child and its sandbox close.
     let Ok(permit) = SLOT.try_acquire() else {
         return Ok(ClientCheck::Busy);
     };
@@ -78,15 +78,16 @@ pub(crate) async fn provider_check_client(
             }
             #[cfg(windows)]
             {
-                tokio::time::timeout(
-                    std::time::Duration::from_secs(40),
-                    super::google::check_windows(&path),
-                )
-                .await
-                .map_err(|_| io::Error::from(io::ErrorKind::TimedOut))?
+                super::google::check_windows(&path).await
             }
         });
-        return Ok(match checked.await {
+        // A late result may stop blocking the UI, but only the owned task
+        // can release admission after it has finished process cleanup.
+        let Ok(result) = tokio::time::timeout(std::time::Duration::from_secs(60), checked).await
+        else {
+            return Ok(ClientCheck::Failed);
+        };
+        return Ok(match result {
             Ok(Ok(())) => ClientCheck::VerifiedOfflineProtocol,
             Ok(Err(error))
                 if error.kind() == io::ErrorKind::NotFound

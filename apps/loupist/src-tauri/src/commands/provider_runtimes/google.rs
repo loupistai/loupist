@@ -33,10 +33,12 @@ pub(in crate::commands) struct Client {
 }
 
 pub(super) struct Process {
-    #[cfg(unix)]
-    pub child: tokio::process::Child,
+    // Rust drops fields in declaration order. Even if close is interrupted,
+    // the group guard must finish signaling before the child can reap its PID.
     #[cfg(unix)]
     pub group: crate::process_lease::OwnedProcessGroup,
+    #[cfg(unix)]
+    pub child: tokio::process::Child,
     #[cfg(windows)]
     pub native: super::windows::Child,
     pub files: tempfile::TempDir,
@@ -78,33 +80,37 @@ impl Process {
                 .child
                 .id()
                 .ok_or_else(|| unconfirmed_exit("missing process id"))?;
+            // Reserve the leader PID until all members have exited. Reaping it
+            // earlier would make a later process-group signal unsafe.
+            let group_id = pid as i32;
             if stop
-                || tokio::time::timeout(Duration::from_secs(2), self.child.wait())
-                    .await
-                    .is_err()
-            {
-                self.group.kill().map_err(unconfirmed_exit)?;
-            }
-            let status = tokio::time::timeout(Duration::from_secs(3), self.child.wait())
-                .await
-                .map_err(unconfirmed_exit)?
-                .map_err(unconfirmed_exit)?;
-            if !crate::process_lease::confirm_process_group_exit(pid as i32, Duration::from_secs(2))
-                .await
-                .is_confirmed()
-            {
-                self.group.kill().map_err(unconfirmed_exit)?;
-                if !crate::process_lease::confirm_process_group_exit(
-                    pid as i32,
+                || !crate::process_lease::confirm_process_group_exit(
+                    group_id,
                     Duration::from_secs(2),
                 )
                 .await
                 .is_confirmed()
+            {
+                // Darwin can reject a signal to a group whose last member
+                // has already become a zombie. Only the subsequent whole-group
+                // observation can release this account for reuse.
+                let signal = self.group.kill();
+                if !crate::process_lease::confirm_process_group_exit(
+                    group_id,
+                    Duration::from_secs(3),
+                )
+                .await
+                .is_confirmed()
                 {
-                    return Err(unconfirmed_exit("Google client did not exit"));
+                    signal.map_err(unconfirmed_exit)?;
+                    return Err(unconfirmed_exit("process group still active"));
                 }
             }
             self.group.disarm();
+            let status = tokio::time::timeout(Duration::from_secs(3), self.child.wait())
+                .await
+                .map_err(unconfirmed_exit)?
+                .map_err(unconfirmed_exit)?;
             self.group.complete().map_err(io::Error::other)?;
             if !stop && !status.success() {
                 return Err(io::Error::other("Google client exited unsuccessfully"));
@@ -143,35 +149,30 @@ impl Client {
 }
 
 #[cfg(windows)]
-async fn connect_pipe(mut process: Process, connect: bool) -> io::Result<(Wire, Process)> {
-    let (reader, writer) = process.pipes()?;
-    let mut wire = Acp::new(BufReader::new(reader), writer);
-    wire.initialize_mode(connect).await?;
-    Ok((wire, process))
-}
-
-#[cfg(windows)]
 pub(super) async fn check_windows(path: &Path) -> io::Result<()> {
     let process = super::windows::spawn(path.to_owned(), None, false)
         .await
         .map_err(|e| io::Error::new(e.kind(), format!("Windows AppContainer preparation: {e}")))?;
-    let (mut wire, process) =
-        tokio::time::timeout(Duration::from_secs(15), connect_pipe(process, false))
+    check_offline(process).await
+}
+
+#[cfg(any(target_os = "macos", windows))]
+pub(super) async fn check_offline(mut process: Process) -> io::Result<()> {
+    let result = async {
+        let (reader, writer) = process.pipes()?;
+        let mut wire = Acp::new(BufReader::new(reader), writer);
+        tokio::time::timeout(Duration::from_secs(15), wire.initialize())
             .await
-            .map_err(|_| {
-                io::Error::new(io::ErrorKind::TimedOut, "Windows ACP initialize deadline")
-            })??;
-    let result = tokio::time::timeout(
-        Duration::from_secs(15),
-        wire.check_disconnected(&process.workspace),
-    )
+            .map_err(|_| io::Error::new(io::ErrorKind::TimedOut, "ACP initialize deadline"))??;
+        tokio::time::timeout(
+            Duration::from_secs(15),
+            wire.check_disconnected(&process.workspace),
+        )
+        .await
+        .map_err(|_| io::Error::new(io::ErrorKind::TimedOut, "ACP session/new deadline"))?
+        .map_err(|e| io::Error::new(e.kind(), format!("ACP signed-out response: {e}")))
+    }
     .await;
-    drop(wire);
-    let result = result
-        .map_err(|_| io::Error::new(io::ErrorKind::TimedOut, "Windows ACP session/new deadline"))
-        .and_then(|v| {
-            v.map_err(|e| io::Error::new(e.kind(), format!("Windows ACP signed-out response: {e}")))
-        });
     process.close(result.is_err()).await?;
     result
 }

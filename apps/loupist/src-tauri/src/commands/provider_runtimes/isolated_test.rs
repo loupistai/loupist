@@ -188,9 +188,8 @@ async fn official_client_answers_the_app_control_channel() {
     #[cfg(windows)]
     if matches!(client, OfficialClient::Agy) {
         // The normal host path already verifies and stages its own private copy.
-        timeout(Duration::from_secs(45), super::google::check_windows(&path))
+        super::google::check_windows(&path)
             .await
-            .expect("Windows ACP host exceeded its total deadline")
             .expect("Windows ACP host did not finish the offline protocol");
         return;
     }

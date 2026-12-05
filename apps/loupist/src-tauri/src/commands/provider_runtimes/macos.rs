@@ -1,11 +1,9 @@
 //! Offline protocol check for the pinned Google client. The disposable profile
 //! has no access to the user's account or Chat workspace.
 use super::{acp, control::copy_verified, OfficialClient};
-use crate::process_lease::{
-    OwnedProcessGroup, ProcessGroupTermination, ProcessKind, ProcessLeaseError,
-};
+use crate::process_lease::{OwnedProcessGroup, ProcessKind, ProcessLeaseError};
 use std::{io, os::unix::fs::PermissionsExt, path::Path, process::Stdio, time::Duration};
-use tokio::{io::BufReader, process::Command};
+use tokio::process::Command;
 
 async fn spawn(
     installed: &Path,
@@ -168,40 +166,6 @@ pub(super) async fn spawn_chat(
 }
 
 pub(super) async fn check(installed: &Path, leases: &Path) -> io::Result<()> {
-    let super::google::Process {
-        mut child,
-        group,
-        files: temp,
-        workspace,
-    } = spawn(installed, leases, None, false).await?;
-    let pid = child.id().ok_or_else(super::control::invalid)? as i32;
-    let result = tokio::time::timeout(Duration::from_secs(12), async {
-        let reader = BufReader::new(child.stdout.take().ok_or_else(super::control::invalid)?);
-        let writer = child.stdin.take().ok_or_else(super::control::invalid)?;
-        let mut client = acp::Acp::new(reader, writer);
-        client.initialize().await?;
-        client.check_disconnected(&workspace).await?;
-        drop(client);
-        if !child.wait().await?.success() {
-            return Err(super::control::invalid());
-        }
-        Ok(())
-    })
-    .await
-    .map_err(|_| io::Error::from(io::ErrorKind::TimedOut))
-    .and_then(|result| result);
-    if result.is_err() {
-        group.kill().map_err(io::Error::other)?;
-        child.wait().await?;
-    }
-    if !matches!(
-        crate::process_lease::confirm_process_group_exit(pid, Duration::from_secs(3)).await,
-        ProcessGroupTermination::Confirmed
-    ) {
-        return Err(io::Error::other("Google client did not stop"));
-    }
-    group.disarm();
-    group.complete().map_err(io::Error::other)?;
-    temp.close()?;
-    result
+    let process = spawn(installed, leases, None, false).await?;
+    super::google::check_offline(process).await
 }
