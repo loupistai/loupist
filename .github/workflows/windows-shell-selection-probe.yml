@@ -1,0 +1,36 @@
+name: Windows Shell selection probe
+
+on:
+  push:
+    branches: [codex/windows-shell-selection-probe]
+
+permissions:
+  contents: read
+
+jobs:
+  shell-selection:
+    if: github.repository == 'loupistai/loupist'
+    runs-on: windows-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+
+      - name: Probe Windows Shell selection with synthetic files
+        shell: pwsh
+        run: |
+          $evidence = Join-Path $env:RUNNER_TEMP 'shell-selection-evidence'
+          New-Item -ItemType Directory -Path $evidence | Out-Null
+          & powershell.exe -NoLogo -NoProfile -NonInteractive -STA -File apps/loupist/scripts/diagnose-windows-installed-ui.ps1 `
+            -ProbeShellSelection -EvidenceDirectory $evidence
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Upload Shell selection observations
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: windows-shell-selection-observations
+          path: ${{ runner.temp }}/shell-selection-evidence/
+          if-no-files-found: error
+          retention-days: 7

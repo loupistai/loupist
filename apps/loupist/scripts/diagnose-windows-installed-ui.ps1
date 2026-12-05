@@ -1,6 +1,8 @@
-﻿param(
-    [Parameter(Mandatory = $true)][string]$Installer,
-    [Parameter(Mandatory = $true)][string]$InstallerSha256,
+﻿[CmdletBinding(DefaultParameterSetName = 'InstalledApp')]
+param(
+    [Parameter(Mandatory = $true, ParameterSetName = 'InstalledApp')][string]$Installer,
+    [Parameter(Mandatory = $true, ParameterSetName = 'InstalledApp')][string]$InstallerSha256,
+    [Parameter(Mandatory = $true, ParameterSetName = 'ShellSelection')][switch]$ProbeShellSelection,
     [Parameter(Mandatory = $true)][string]$EvidenceDirectory
 )
 
@@ -349,7 +351,7 @@ function Measure-ExplorerSelection(
     } catch {
         return 'unobserved-shell-automation-unavailable'
     }
-    if (@(Get-Process explorer -ErrorAction SilentlyContinue | Where-Object SessionId -eq $script:App.SessionId).Count -eq 0) {
+    if (@(Get-Process explorer -ErrorAction SilentlyContinue | Where-Object SessionId -eq $evidence.session).Count -eq 0) {
         return 'unobserved-no-interactive-explorer'
     }
     if (-not $counts.windows) {
@@ -360,17 +362,17 @@ function Measure-ExplorerSelection(
     return 'fail-expected-selection-not-observed'
 }
 
-function Invoke-ExplorerObserverCalibration([string]$ExpectedFile, [Collections.Generic.HashSet[long]]$AppHandles) {
+function Find-ExplorerFixtureView([string]$ExpectedFile, [Collections.Generic.HashSet[long]]$ExcludedHandles) {
     $target = Normalize-ShellPath $ExpectedFile
     $parent = [IO.Path]::GetDirectoryName($target)
     $comparison = [StringComparer]::OrdinalIgnoreCase
     $shell = New-Object -ComObject Shell.Application
-    $fixtureView = Wait-Observation {
+    return Wait-Observation {
         foreach ($window in $shell.Windows()) {
             try {
                 if (-not $comparison.Equals([IO.Path]::GetFileName($window.FullName), 'explorer.exe')) { continue }
                 $handle = [long]$window.HWND
-                if (-not $handle -or $AppHandles.Contains($handle)) { continue }
+                if (-not $handle -or ($null -ne $ExcludedHandles -and $ExcludedHandles.Contains($handle))) { continue }
                 $view = $window.Document
                 if (-not $comparison.Equals((Normalize-ShellPath $view.Folder.Self.Path), $parent)) { continue }
                 $item = Find-ExactShellFixture $view $target
@@ -380,11 +382,24 @@ function Invoke-ExplorerObserverCalibration([string]$ExpectedFile, [Collections.
             }
         }
     }
+}
+
+function Select-ExplorerFixture($FixtureView) {
+    # SVSI_SELECT | SVSI_ENSUREVISIBLE.
+    $FixtureView.View.SelectItem($FixtureView.Item, (0x1 -bor 0x8)) | Out-Null
+}
+
+function Invoke-ExplorerObserverCalibration([string]$ExpectedFile, [Collections.Generic.HashSet[long]]$AppHandles) {
+    $fixtureView = Find-ExplorerFixtureView $ExpectedFile $AppHandles
     if (-not $fixtureView) { return 'unobserved-separate-calibration-view' }
-    # SVSI_SELECT | SVSI_ENSUREVISIBLE. This is the only selection mutation in the probe.
-    $fixtureView.View.SelectItem($fixtureView.Item, (0x1 -bor 0x8)) | Out-Null
+    Select-ExplorerFixture $fixtureView
     $evidence.explorerCalibrationInvoked = $true
     return Measure-ExplorerSelection $ExpectedFile 'explorerCalibrationObservation' $fixtureView.Handle
+}
+
+if ($ProbeShellSelection) {
+    . (Join-Path $PSScriptRoot 'probe-windows-shell-selection.ps1')
+    return
 }
 
 try {
