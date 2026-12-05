@@ -1,0 +1,158 @@
+//! Ask the Windows shell to select an existing item in its parent folder.
+use std::{
+    io,
+    os::windows::ffi::OsStrExt,
+    path::Path,
+    ptr::{self, NonNull},
+    time::{Duration, Instant},
+};
+use windows::{
+    core::{Interface, PCWSTR},
+    Win32::{
+        Foundation::{E_UNEXPECTED, RPC_E_CHANGED_MODE},
+        System::Com::{
+            CoCreateInstance, CoInitializeEx, CoTaskMemFree, CoUninitialize, IDispatch,
+            IServiceProvider, CLSCTX_LOCAL_SERVER, COINIT_APARTMENTTHREADED,
+            COINIT_DISABLE_OLE1DDE,
+        },
+        UI::Shell::{
+            Common::ITEMIDLIST, IFolderView2, ILClone, ILFindLastID, ILIsEqual, ILRemoveLastID,
+            IPersistFolder2, IShellBrowser, IShellView, IShellWindows, SHOpenFolderAndSelectItems,
+            SHParseDisplayName, SID_STopLevelBrowser, ShellWindows, SVSI_DESELECTOTHERS,
+            SVSI_ENSUREVISIBLE, SVSI_FOCUSED, SVSI_SELECT,
+        },
+    },
+};
+
+/// Owns a Shell-allocated absolute item ID list.
+struct ShellId(NonNull<ITEMIDLIST>);
+
+impl ShellId {
+    fn owned(raw: *mut ITEMIDLIST) -> windows::core::Result<Self> {
+        NonNull::new(raw)
+            .map(Self)
+            .ok_or_else(|| E_UNEXPECTED.into())
+    }
+
+    fn ptr(&self) -> *const ITEMIDLIST {
+        self.0.as_ptr()
+    }
+}
+
+impl Drop for ShellId {
+    fn drop(&mut self) {
+        // SAFETY: this object owns one Shell task allocation.
+        unsafe { CoTaskMemFree(Some(self.ptr().cast())) }
+    }
+}
+
+fn shell_path(path: &Path) -> io::Result<Vec<u16>> {
+    let mut wide: Vec<u16> = dunce::simplified(path).as_os_str().encode_wide().collect();
+    if !path.is_absolute() || wide.iter().any(|c| matches!(*c, 0 | 34)) {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "expected an absolute file path",
+        ));
+    }
+    wide.push(0);
+    Ok(wide)
+}
+
+pub(crate) fn reveal(path: &Path) -> io::Result<()> {
+    let name = shell_path(path)?;
+    // SAFETY: COM is thread-local. A caller already using a different
+    // apartment keeps its own initialization.
+    let initialized =
+        unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE) };
+    if initialized != RPC_E_CHANGED_MODE {
+        initialized.ok().map_err(io::Error::other)?;
+    }
+    let result = open_and_select(&name);
+    if initialized.is_ok() {
+        unsafe { CoUninitialize() };
+    }
+    result
+}
+
+fn open_and_select(name: &[u16]) -> io::Result<()> {
+    // SAFETY: COM is initialized and the path is NUL-terminated. The child
+    // points into the live absolute item and the parent owns an independent copy.
+    unsafe {
+        let mut raw = ptr::null_mut();
+        SHParseDisplayName(PCWSTR(name.as_ptr()), None, &mut raw, 0, None)?;
+        let item = ShellId::owned(raw)?;
+        let parent = ShellId::owned(ILClone(item.ptr()))?;
+        if !ILRemoveLastID(Some(parent.0.as_ptr())).as_bool() {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "item has no shell parent",
+            ));
+        }
+        let child = ILFindLastID(item.ptr());
+        SHOpenFolderAndSelectItems(item.ptr(), None, 0)?;
+        let windows: IShellWindows = CoCreateInstance(&ShellWindows, None, CLSCTX_LOCAL_SERVER)?;
+        // A newly opened Explorer window can discard its initial selection
+        // while populating the view. Select in the actual parent once ready.
+        let deadline = Instant::now() + Duration::from_secs(5);
+        loop {
+            for index in 0..windows.Count()? {
+                if let Ok(window) = windows.Item(&index.into()) {
+                    if select_in_parent(&window, &parent, child).unwrap_or(false) {
+                        return Ok(());
+                    }
+                }
+            }
+            if Instant::now() >= deadline {
+                return Err(io::Error::new(
+                    io::ErrorKind::TimedOut,
+                    "Explorer did not select the item",
+                ));
+            }
+            std::thread::sleep(Duration::from_millis(100));
+        }
+    }
+}
+
+fn select_in_parent(
+    window: &IDispatch,
+    parent: &ShellId,
+    child: *const ITEMIDLIST,
+) -> windows::core::Result<bool> {
+    // SAFETY: the caller retains the child PIDL for this call. An unrelated
+    // shell view is skipped before we inspect or change its selection.
+    unsafe {
+        let site: IServiceProvider = window.cast()?;
+        let browser: IShellBrowser = site.QueryService(&SID_STopLevelBrowser)?;
+        let view: IShellView = browser.QueryActiveShellView()?;
+        let folder: IFolderView2 = view.cast()?;
+        let location: IPersistFolder2 = folder.GetFolder()?;
+        let current = ShellId::owned(location.GetCurFolder()?)?;
+        if !ILIsEqual(current.ptr(), parent.ptr()).as_bool() {
+            return Ok(false);
+        }
+        let selected = SVSI_SELECT.0 as u32;
+        if folder.GetSelectionState(child)? & selected == 0 {
+            let flags =
+                SVSI_SELECT.0 | SVSI_DESELECTOTHERS.0 | SVSI_ENSUREVISIBLE.0 | SVSI_FOCUSED.0;
+            view.SelectItem(child, flags as u32)?;
+        }
+        Ok(folder.GetSelectionState(child)? & selected != 0)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn shell_selection_keeps_the_exact_unicode_filename_and_ordinary_drive_path() {
+        let path = Path::new(r"\\?\C:\작업 폴더\a, b.xlsx");
+        let expected: Vec<u16> = r"C:\작업 폴더\a, b.xlsx"
+            .encode_utf16()
+            .chain([0])
+            .collect();
+        assert_eq!(shell_path(path).unwrap(), expected);
+        assert!(shell_path(Path::new(r#"C:\x"y"#)).is_err());
+        assert!(shell_path(Path::new("file.xlsx")).is_err());
+    }
+}

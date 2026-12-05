@@ -17,7 +17,22 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Probe Windows Shell selection with synthetic files
+      - name: Build only the exact Rust adapter probe
+        shell: pwsh
+        run: |
+          $root = 'apps/loupist/scripts/windows-ready-view-probe'
+          $source = Join-Path $root 'src/windows_reveal.rs'
+          $actual = (Get-FileHash -LiteralPath $source -Algorithm SHA256).Hash.ToLowerInvariant()
+          if ($actual -cne 'd9a71ae921e9f6f2467662c61c29fd9af980db2ee4762230382773886f035970') {
+            throw 'The Rust adapter does not match the reviewed module.'
+          }
+          $target = Join-Path $env:RUNNER_TEMP 'shell-ready-view-target'
+          cargo build --locked --manifest-path "$root/Cargo.toml" --target x86_64-pc-windows-msvc --target-dir $target
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          "LOUPIST_READY_VIEW_PROBE=$(Join-Path $target 'x86_64-pc-windows-msvc/debug/windows-ready-view-probe.exe')" >> $env:GITHUB_ENV
+          "LOUPIST_READY_VIEW_SHA256=$actual" >> $env:GITHUB_ENV
+
+      - name: Probe the Rust adapter with synthetic files
         shell: pwsh
         run: |
           $evidence = Join-Path $env:RUNNER_TEMP 'shell-selection-evidence'

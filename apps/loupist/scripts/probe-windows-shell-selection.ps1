@@ -2,6 +2,10 @@
 if (-not $ProbeShellSelection -or $env:GITHUB_ACTIONS -ne 'true' -or $env:RUNNER_ENVIRONMENT -ne 'github-hosted') {
     throw 'Launch the Shell probe through the isolated hosted Windows diagnostic.'
 }
+if ($env:LOUPIST_READY_VIEW_PROBE) {
+    . (Join-Path $PSScriptRoot 'probe-windows-ready-view.ps1')
+    return
+}
 Add-Type -TypeDefinition @'
 using System;
 using System.IO;
