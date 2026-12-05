@@ -27,7 +27,10 @@ pub(crate) fn open(url: &str) -> io::Result<()> {
 
     #[cfg(target_os = "macos")]
     {
-        let status = crate::process_lease::macos_commands::status(&mut macos_open_command(url))?;
+        let status = crate::process_lease::macos_commands::status_with_timeout(
+            &mut macos_open_command(url),
+            std::time::Duration::from_secs(10),
+        )?;
         if !status.success() {
             return Err(io::Error::other(format!(
                 "macOS open exited with status {status}"

@@ -1655,16 +1655,20 @@ async fn command_signatures() {
     let _: Result<crate::providers::catalog::ModelCatalogView, CommandError> =
         crate::providers::connection::provider_connect(
             any::<crate::providers::connection::ProviderConnectionRequest>(),
+            any::<Option<String>>(),
             any(),
             any(),
             any(),
         )
         .await;
-    let _: () = crate::providers::connection::provider_connect_cancel(any());
+    let _: () =
+        crate::providers::connection::provider_connect_cancel(any(), any::<Option<String>>());
     let _: Result<(), CommandError> =
-        crate::providers::connection::provider_connect_open_browser(any());
+        crate::providers::connection::provider_connect_open_browser(any(), any::<Option<String>>())
+            .await;
     let _: Result<(), CommandError> = crate::providers::connection::provider_connect_submit_code(
         any::<crate::providers::connection::ProviderSubmitCodeRequest>(),
+        any::<Option<String>>(),
         any(),
     );
     let _: Result<crate::providers::catalog::ModelCatalogView, CommandError> =

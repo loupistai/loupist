@@ -1,7 +1,7 @@
 import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MockLoupistBridge } from "@/bridge/mockBridge";
-import type { ModelCatalog } from "@/types";
+import type { LoupistBridge, ModelCatalog } from "@/types";
 import { ConnectSheet, type ConnectSheetTarget } from "./ConnectSheet";
 
 async function open(target: ConnectSheetTarget, prepare?: (bridge: MockLoupistBridge) => Promise<void> | void) {
@@ -257,7 +257,36 @@ it("links the official Google session through its own provider without requestin
   await user.click(within(sheet).getByRole("button", {name: /Using a .*Google subscription/}));
   await user.click(within(sheet).getByRole("button", {name: "Check standard install locations"}));
   await user.click(await within(sheet).findByRole("button", {name: "Use my Google subscription"}));
-  expect(connect).toHaveBeenCalledWith("google-antigravity", expect.any(Function));
+  expect(connect).toHaveBeenCalledWith("google-antigravity", expect.any(Function),expect.stringMatching(/^[0-9a-f-]{36}$/));
   expect(key).not.toHaveBeenCalled();
   expect(onConnected).toHaveBeenCalledWith("google-antigravity","Google Antigravity");
+});
+
+it("routes the masked Google approval, browser reopen and cancellation to one Connect attempt", async () => {
+  const { bridge, user, sheet, onConnected } = await open({ kind: "picker" });
+  const api: LoupistBridge = bridge;
+  vi.spyOn(bridge, "providerRuntimeFiles").mockResolvedValue(["agy"]);
+  const connect = vi.spyOn(api, "providerConnect").mockImplementation(async (_provider, observe) => {
+    observe({ type: "opening_browser", opened: true, url: null, message: "Synthetic approval" });
+    observe({ type: "manual_entry" });
+    return new Promise<ModelCatalog>(() => {});
+  });
+  const reopen = vi.spyOn(api, "providerConnectOpenBrowser").mockResolvedValue();
+  const submit = vi.spyOn(api, "providerConnectSubmitCode").mockResolvedValue();
+  const cancel = vi.spyOn(api, "providerConnectCancel").mockResolvedValue();
+  await user.click(within(sheet).getByRole("button", { name: /Using a .*Google subscription/ }));
+  await user.click(within(sheet).getByRole("button", { name: "Check standard install locations" }));
+  await user.click(await within(sheet).findByRole("button", { name: "Use my Google subscription" }));
+  const attemptId = connect.mock.calls[0]?.[2];
+  expect(attemptId).toMatch(/^[0-9a-f-]{36}$/);
+  const code = await within(sheet).findByLabelText(/Enter the one-time code/);
+  expect(code).toHaveAttribute("type", "password");
+  await user.click(within(sheet).getByRole("button", { name: "Open the sign-in page again" }));
+  await user.type(code, "fixture-code");
+  await user.click(within(sheet).getByRole("button", { name: "Continue" }));
+  await user.click(within(sheet).getByRole("button", { name: "Cancel" }));
+  expect(reopen).toHaveBeenCalledExactlyOnceWith(attemptId);
+  expect(submit).toHaveBeenCalledExactlyOnceWith({ value: "fixture-code" }, attemptId);
+  expect(cancel).toHaveBeenCalledExactlyOnceWith(attemptId);
+  expect(onConnected).not.toHaveBeenCalled();
 });

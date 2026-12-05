@@ -859,7 +859,7 @@ impl AppState {
         let polite_deadline = (started + polite_budget).into();
         self.scheduled.stop();
         let cancellation = self.run_coordinator.request_shutdown(polite_deadline);
-        self.provider_support.cancel_oauth();
+        self.provider_support.cancel_oauth_for_shutdown();
         self.mcp_pool.close_admission();
         self.artifacts.inference_pool.close();
         let drain = async {

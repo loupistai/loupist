@@ -124,7 +124,7 @@ fn text_blocks(messages: &[ChatMessage], user_id: &str) -> io::Result<Vec<Value>
         if message.status != ChatMessageStatus::Complete
             || message.host_composed
             || message.scheduled.is_some()
-            || message.delivery.is_some()
+            || message.is_bot_post()
             || message.has_untrusted_text()
             || (message.steer && message.steering.is_none())
         {
@@ -172,25 +172,7 @@ fn invalid() -> io::Error {
 }
 
 fn authentication_required(error: &Value) -> bool {
-    if error["code"] != -32000 {
-        return false;
-    }
-    let message = error["message"].as_str().unwrap_or_default();
-    let data = error.get("data").map(Value::to_string).unwrap_or_default();
-    let reason = format!("{message} {data}").to_ascii_lowercase();
-    [
-        "authentication required",
-        "authentication is required",
-        "unauthenticated",
-        "not authenticated",
-        "please sign in",
-        "please log in",
-        "login required",
-        "sign-in required",
-        "must authenticate",
-    ]
-    .iter()
-    .any(|marker| reason.contains(marker))
+    error["code"] == -32000 && error["message"].as_str() == Some("Authentication required")
 }
 
 impl<R: AsyncBufRead + Unpin, W: AsyncWrite + Unpin> Acp<R, W> {
@@ -341,15 +323,6 @@ impl<R: AsyncBufRead + Unpin, W: AsyncWrite + Unpin> Acp<R, W> {
         Ok(())
     }
 
-    #[cfg(test)]
-    pub(in crate::commands) async fn authenticate(&mut self) -> io::Result<()> {
-        self.request("authenticate", json!({"methodId":"oauth-personal"}), |_| {
-            Ok(())
-        })
-        .await?;
-        Ok(())
-    }
-
     #[cfg(any(target_os = "macos", windows, test))]
     pub(in crate::commands) async fn check_disconnected(
         &mut self,
@@ -463,6 +436,9 @@ mod tests {
             &json!({"code":-32000,"message":"Authentication required"})
         ));
         assert!(!authentication_required(
+            &json!({"code":-32000,"message":"Unknown failure","data":{"hint":"Authentication required"}})
+        ));
+        assert!(!authentication_required(
             &json!({"code":-32000,"message":"Permission denied"})
         ));
         assert!(!authentication_required(
@@ -481,6 +457,11 @@ mod tests {
             chat_message("b1", ChatRole::User, "other question"),
             chat_message("b2", ChatRole::Assistant, "other answer"),
             failed,
+            chat_message(
+                "price-setup-reply-other-session",
+                ChatRole::Assistant,
+                "delivered Bot card",
+            ),
             chat_message("tool", ChatRole::Tool, "private path and tool grant"),
             chat_message("a3", ChatRole::User, "returning question"),
         ];
@@ -521,21 +502,19 @@ mod tests {
                     "initialize",
                     json!({"protocolVersion":1,"authMethods":[{"id":"oauth-personal"}]}),
                 ),
-                (2, "authenticate", json!({})),
                 (
-                    3,
+                    2,
                     "session/new",
                     json!({"sessionId":"current","models":{"currentModelId":"id-x","availableModels":[{"modelId":"id-g","name":"Gemini Fixture"},{"modelId":"id-x","name":"Other vendor"}]}}),
                 ),
-                (4, "session/set_model", json!({})),
-                (5, "session/prompt", json!({"stopReason":"end_turn"})),
+                (3, "session/set_model", json!({})),
+                (4, "session/prompt", json!({"stopReason":"end_turn"})),
             ] {
                 let line = lines.next_line().await.unwrap().unwrap();
                 let req: Value = serde_json::from_str(&line).unwrap();
                 assert_eq!(req["method"], method);
                 match method {
                     "initialize" => assert_eq!(req["params"]["clientCapabilities"], json!({})),
-                    "authenticate" => assert_eq!(req["params"]["methodId"], "oauth-personal"),
                     "session/new" => assert_eq!(req["params"]["mcpServers"], json!([])),
                     "session/set_model" => assert_eq!(
                         req["params"],
@@ -572,7 +551,6 @@ mod tests {
             }
         });
         client.initialize().await.unwrap();
-        client.authenticate().await.unwrap();
         let models = client.start(Path::new("disposable")).await.unwrap();
         let messages = [crate::test_fixtures::chat_message(
             "user-1",

@@ -504,12 +504,18 @@ pub async fn provider_configure(
 #[tauri::command(rename_all = "snake_case")]
 pub async fn provider_connect(
     request: ProviderConnectionRequest,
+    attempt_id: Option<String>,
     on_event: Channel<ProviderConnectionEvent>,
     state: State<'_, AppState>,
     app: tauri::AppHandle,
 ) -> Result<ModelCatalogView, CommandError> {
     if request.provider == crate::commands::provider_runtimes::google::PROVIDER {
-        return crate::commands::provider_runtimes::google::connect(&state, Some(&on_event)).await;
+        return crate::commands::provider_runtimes::google::connect(
+            &state,
+            &on_event,
+            attempt_id.as_deref(),
+        )
+        .await;
     }
     let provider = sign_in_option(&request.provider)?;
     let _funding = state.provider_support.changing_funding(&request.provider)?;
@@ -543,7 +549,10 @@ pub async fn provider_connect(
     )
     .await;
     // Only take focus back after a browser handoff. Escape/Cancel stays quiet.
-    if state.provider_support.oauth_authorization_url().is_some()
+    if state
+        .provider_support
+        .oauth_authorization_url(None)
+        .is_some()
         && !matches!(&result, Err(error) if error.code == "cancelled")
     {
         crate::briefings::desktop::open(&app, None);
@@ -590,13 +599,25 @@ pub async fn provider_connect(
 }
 
 #[tauri::command(rename_all = "snake_case")]
-pub fn provider_connect_cancel(state: State<'_, AppState>) {
-    state.provider_support.cancel_oauth();
+pub fn provider_connect_cancel(state: State<'_, AppState>, attempt_id: Option<String>) {
+    state.provider_support.cancel_oauth(attempt_id.as_deref());
 }
 
 #[tauri::command(rename_all = "snake_case")]
-pub fn provider_connect_open_browser(state: State<'_, AppState>) -> Result<(), CommandError> {
-    reopen_sign_in_page(&state.provider_support, crate::web::external_browser::open)
+pub async fn provider_connect_open_browser(
+    state: State<'_, AppState>,
+    attempt_id: Option<String>,
+) -> Result<(), CommandError> {
+    let coordinator = state.provider_support.clone();
+    tokio::task::spawn_blocking(move || {
+        reopen_sign_in_page(
+            &coordinator,
+            attempt_id.as_deref(),
+            crate::web::external_browser::open,
+        )
+    })
+    .await
+    .map_err(|_| CommandError::internal("Opening the sign-in page failed"))?
 }
 
 #[derive(Clone, Debug, Deserialize)]
@@ -611,9 +632,12 @@ pub struct ProviderSubmitCodeRequest {
 #[tauri::command(rename_all = "snake_case")]
 pub fn provider_connect_submit_code(
     request: ProviderSubmitCodeRequest,
+    attempt_id: Option<String>,
     state: State<'_, AppState>,
 ) -> Result<(), CommandError> {
-    state.provider_support.submit_oauth_code(&request.value)
+    state
+        .provider_support
+        .submit_oauth_code(&request.value, attempt_id.as_deref())
 }
 
 #[derive(Clone, Debug, Deserialize)]
@@ -1786,7 +1810,7 @@ pub(crate) async fn check_bundled_chatgpt_callback(
             Some(ExtensionProviderEvent::AuthorizationUrl { url, .. }) => {
                 present_sign_in_page(&admission, &url, |_| false)
                     .map_err(|_| Probe::InvalidEvent)?;
-                coordinator.cancel_oauth();
+                coordinator.cancel_oauth(None);
                 Err(Probe::AuthorizationReady)
             }
             Some(ExtensionProviderEvent::Failed { reason, .. }) => {
@@ -1987,10 +2011,11 @@ fn handle_provider_event_with_browser(
 
 fn reopen_sign_in_page(
     coordinator: &ProviderSupportCoordinator,
+    attempt: Option<&str>,
     open_browser: impl FnOnce(&str) -> std::io::Result<()>,
 ) -> Result<(), CommandError> {
     let url = coordinator
-        .oauth_authorization_url()
+        .oauth_authorization_url(attempt)
         .ok_or_else(|| CommandError::conflict("no active sign-in page is ready"))?;
     // Only the explicit official-client Connect command can store this URL.
     if !crate::commands::provider_runtimes::google::login_url(&url) {
@@ -2240,7 +2265,10 @@ mod tests {
         assert_eq!(wire[0]["browser_opened"], false);
         assert_eq!(wire[1]["browser_opened"], true);
         assert_eq!(wire[0]["verification_uri"], url);
-        assert_eq!(coordinator.oauth_authorization_url().as_deref(), Some(url));
+        assert_eq!(
+            coordinator.oauth_authorization_url(None).as_deref(),
+            Some(url)
+        );
     }
 
     #[tokio::test]
@@ -2273,7 +2301,7 @@ mod tests {
         assert_eq!(wire[0]["opened"], true);
         assert!(wire[0]["url"].is_null());
 
-        let error = reopen_sign_in_page(&coordinator, |reopened_url| {
+        let error = reopen_sign_in_page(&coordinator, None, |reopened_url| {
             assert_eq!(reopened_url, url);
             Err(std::io::Error::other("browser unavailable"))
         })
@@ -2282,8 +2310,9 @@ mod tests {
         assert_eq!(wire["detail"]["url"], url);
         assert!(!wire["message"].as_str().unwrap().contains(url));
 
-        coordinator.cancel_oauth();
-        let error = reopen_sign_in_page(&coordinator, |_| panic!("cancelled sign-in")).unwrap_err();
+        coordinator.cancel_oauth(None);
+        let error =
+            reopen_sign_in_page(&coordinator, None, |_| panic!("cancelled sign-in")).unwrap_err();
         assert!(error.detail.is_none());
     }
 
@@ -2308,7 +2337,7 @@ mod tests {
         .unwrap()
         .unwrap();
         handle_provider_event(event, Some(&session), &admission).unwrap();
-        let stored = coordinator.oauth_authorization_url().unwrap();
+        let stored = coordinator.oauth_authorization_url(None).unwrap();
         assert_eq!(stored, original);
         assert!(validate_authorization_url(&stored).is_ok(), "{stored}");
     }
@@ -2362,7 +2391,10 @@ mod tests {
         assert_eq!(manual_code_request(&other), None);
         // The Codex client's browser shows its own callback address; Pi gets code#state.
         coordinator
-            .submit_oauth_code("http://localhost:1455/auth/callback?code=code&state=state")
+            .submit_oauth_code(
+                "http://localhost:1455/auth/callback?code=code&state=state",
+                None,
+            )
             .unwrap();
         assert_eq!(
             pasted.recv().await,
@@ -2379,7 +2411,7 @@ mod tests {
         .unwrap();
         handle_provider_event(device, Some(&session), &admission).unwrap();
         assert_eq!(
-            coordinator.oauth_authorization_url().as_deref(),
+            coordinator.oauth_authorization_url(None).as_deref(),
             Some("https://accounts.x.ai/oauth2/device?user_code=WDJB-MJHT")
         );
         let forged = provider_event(&notify(serde_json::json!({

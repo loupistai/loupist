@@ -2142,13 +2142,42 @@ async fn finished_answers_store_number_checks_and_the_as_of_date() {
 }
 
 #[cfg(all(target_os = "macos", target_arch = "aarch64", debug_assertions))]
+pub(in crate::commands) fn install_google_fixture(state: &AppState) -> std::path::PathBuf {
+    use std::os::unix::fs::PermissionsExt;
+    let fixtures = state.artifacts.app_data_dir.join("fixtures");
+    fs::create_dir(&fixtures).unwrap();
+    let agent = fixtures.join("antigravity-acp");
+    fs::write(&agent, include_str!("fixtures/google_switch.py")).unwrap();
+    fs::set_permissions(&agent, fs::Permissions::from_mode(0o700)).unwrap();
+    fixtures
+}
+
+#[cfg(all(target_os = "macos", target_arch = "aarch64", debug_assertions))]
+pub(in crate::commands) async fn link_google_fixture(
+    state: &AppState,
+) -> Result<crate::providers::catalog::ModelCatalogView, CommandError> {
+    let attempt = uuid::Uuid::new_v4().to_string();
+    let attempt_for_code = attempt.clone();
+    let support = state.provider_support.clone();
+    let channel = tauri::ipc::Channel::new(move |event| {
+        let message = event.deserialize::<serde_json::Value>()?;
+        if message["type"] == "manual_entry" {
+            support
+                .submit_oauth_code("synthetic-approval", Some(&attempt_for_code))
+                .unwrap();
+        }
+        Ok(())
+    });
+    crate::commands::provider_runtimes::google::connect(state, &channel, Some(&attempt)).await
+}
+
+#[cfg(all(target_os = "macos", target_arch = "aarch64", debug_assertions))]
 #[tokio::test]
 async fn research_chat_switches_from_google_to_chatgpt_and_back_after_restart() {
     use crate::commands::{
         chat_runtime::{send_chat, ChatEventSink},
         provider_runtimes::google,
     };
-    use std::os::unix::fs::PermissionsExt;
     let temp = tempfile::tempdir().unwrap();
     let workspace = temp.path().join("workspace");
     initialized_workspace(&workspace, "switch");
@@ -2162,12 +2191,8 @@ async fn research_chat_switches_from_google_to_chatgpt_and_back_after_restart() 
     install_model_gone_catalog(&state);
     fs::write(state.pi_agent_data_dir().unwrap().join("auth.json"),
         r#"{"openai":{"type":"oauth","access":"fixture","refresh":"fixture","expires":4102444800000}}"#).unwrap();
-    let fixtures = app.join("fixtures");
-    fs::create_dir(&fixtures).unwrap();
-    let agent = fixtures.join("antigravity-acp");
-    fs::write(&agent, include_str!("fixtures/google_switch.py")).unwrap();
-    fs::set_permissions(&agent, fs::Permissions::from_mode(0o700)).unwrap();
-    let view = google::connect(&state, None).await.unwrap();
+    let fixtures = install_google_fixture(&state);
+    let view = link_google_fixture(&state).await.unwrap();
     let gemini = &view
         .models
         .iter()
@@ -2298,6 +2323,22 @@ async fn research_chat_switches_from_google_to_chatgpt_and_back_after_restart() 
         crate::domain::ChatMessageStatus::Aborted
     );
     assert_eq!(stopped.messages.last().unwrap().content, "text before Stop");
+    // Official login can change the vendor account before model discovery fails.
+    fs::write(fixtures.join("session-refused"), []).unwrap();
+    assert!(link_google_fixture(&reopened).await.is_err());
+    assert!(!google::offered(&reopened, "fixture-gemini"));
+    fs::remove_file(fixtures.join("session-refused")).unwrap();
+    let (_cancel_sender, mut cancel) = tokio::sync::watch::channel(false);
+    assert!(google::open(&reopened, "fixture-gemini", &mut cancel)
+        .await
+        .is_err());
+    link_google_fixture(&reopened).await.unwrap();
+    assert!(google::offered(&reopened, "fixture-gemini"));
+    reopened.provider_support.mark_google_shutdown_unconfirmed();
+    assert!(google::open(&reopened, "fixture-gemini", &mut cancel)
+        .await
+        .is_err());
+    assert!(link_google_fixture(&reopened).await.is_err());
     google::forget(&reopened).unwrap();
     assert!(send_chat(
         request("switch-forgotten", gemini, "must never fall back", None),

@@ -14,6 +14,25 @@ pub(crate) fn status(command: &mut Command) -> io::Result<ExitStatus> {
     reap(child, group)
 }
 
+/// Bound the LaunchServices helper even when the browser is unresponsive.
+pub(crate) fn status_with_timeout(
+    command: &mut Command,
+    timeout: Duration,
+) -> io::Result<ExitStatus> {
+    let (mut child, group) = OwnedProcessGroup::spawn_std(command.process_group(0))?;
+    let deadline = std::time::Instant::now() + timeout;
+    while !process_group_has_exited(child.id() as i32).map_err(io::Error::other)? {
+        if std::time::Instant::now() >= deadline {
+            group.kill().map_err(io::Error::other)?;
+            child.wait()?;
+            return Err(io::ErrorKind::TimedOut.into());
+        }
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    group.disarm();
+    child.wait()
+}
+
 pub(crate) fn output(command: &mut Command) -> io::Result<Output> {
     let (mut child, group) = OwnedProcessGroup::spawn_std(
         command

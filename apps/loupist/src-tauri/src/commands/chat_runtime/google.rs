@@ -74,10 +74,7 @@ pub(super) async fn start(
     }
     // No user message is admitted until the requested account and model are live.
     let started = Instant::now();
-    let mut client = tokio::select! {
-        result = provider::open(state, model) => result?,
-        _ = cancel.changed() => return Err(CommandError::conflict("The response was stopped")),
-    };
+    let mut client = provider::open(state, model, &mut cancel).await?;
     let lock = ExecutionModelLock {
         profile_id: turn.model_profile_id.clone(),
         name: client.model.name.clone(),
@@ -166,27 +163,23 @@ pub(super) async fn start(
         };
         let closed = client.close(outcome != Some(true)).await;
         if outcome.is_none() {
-            if let Ok(trace) = empty_memory_trace() {
-                let _ = reply.aborted(content, trace, lock, None);
-            }
-            return;
-        }
-        if closed.is_err() || outcome != Some(true) || content.trim().is_empty() {
-            reply.failed_with_stop_precedence(lock, None);
+            reply.stop_text(content, lock);
             return;
         }
         match state.claim_run_completion(&run_id, RunKind::Chat) {
             Ok(true) => {}
             Ok(false) => {
-                if let Ok(trace) = empty_memory_trace() {
-                    let _ = reply.aborted(content, trace, lock, None);
-                }
+                reply.stop_text(content, lock);
                 return;
             }
             Err(_) => {
                 reply.failed(lock, None);
                 return;
             }
+        }
+        if closed.is_err() || outcome != Some(true) || content.trim().is_empty() {
+            reply.failed(lock, None);
+            return;
         }
         performance.total_ms = started.elapsed().as_millis() as u64;
         performance.generation_ms = performance.total_ms.saturating_sub(performance.setup_ms);

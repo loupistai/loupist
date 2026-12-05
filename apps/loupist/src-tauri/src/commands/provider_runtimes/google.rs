@@ -1,6 +1,7 @@
 //! Personal Antigravity sessions use the official agent's ACP pipe. Chat supplies
 //! text only; the runtime owns the account and its private profile.
 use super::acp::{Acp, GeminiModel};
+use crate::providers::support::ProviderSupportLease;
 use crate::{
     app::{AppState, CommandError},
     domain::ChatMessage,
@@ -28,6 +29,7 @@ pub(in crate::commands) struct Client {
     pub model: GeminiModel,
     process: Process,
     _account: tokio::sync::OwnedRwLockReadGuard<()>,
+    support: crate::providers::support::ProviderSupportCoordinator,
 }
 
 pub(super) struct Process {
@@ -39,6 +41,13 @@ pub(super) struct Process {
     pub native: super::windows::Child,
     pub files: tempfile::TempDir,
     pub workspace: PathBuf,
+}
+
+pub(super) fn unconfirmed_exit(error: impl std::fmt::Display) -> io::Error {
+    io::Error::new(
+        io::ErrorKind::TimedOut,
+        format!("Google process exit unconfirmed: {error}"),
+    )
 }
 
 impl Process {
@@ -65,22 +74,26 @@ impl Process {
     async fn close(mut self, stop: bool) -> io::Result<()> {
         #[cfg(unix)]
         {
-            let pid = self.child.id().ok_or_else(super::control::invalid)?;
+            let pid = self
+                .child
+                .id()
+                .ok_or_else(|| unconfirmed_exit("missing process id"))?;
             if stop
                 || tokio::time::timeout(Duration::from_secs(2), self.child.wait())
                     .await
                     .is_err()
             {
-                self.group.kill().map_err(io::Error::other)?;
+                self.group.kill().map_err(unconfirmed_exit)?;
             }
             let status = tokio::time::timeout(Duration::from_secs(3), self.child.wait())
                 .await
-                .map_err(|_| io::Error::from(io::ErrorKind::TimedOut))??;
+                .map_err(unconfirmed_exit)?
+                .map_err(unconfirmed_exit)?;
             if !crate::process_lease::confirm_process_group_exit(pid as i32, Duration::from_secs(2))
                 .await
                 .is_confirmed()
             {
-                self.group.kill().map_err(io::Error::other)?;
+                self.group.kill().map_err(unconfirmed_exit)?;
                 if !crate::process_lease::confirm_process_group_exit(
                     pid as i32,
                     Duration::from_secs(2),
@@ -88,7 +101,7 @@ impl Process {
                 .await
                 .is_confirmed()
                 {
-                    return Err(io::Error::other("Google client did not exit"));
+                    return Err(unconfirmed_exit("Google client did not exit"));
                 }
             }
             self.group.disarm();
@@ -111,10 +124,11 @@ impl Client {
             wire,
             process,
             _account,
+            support,
             ..
         } = self;
         drop(wire);
-        let result = process.close(stop).await;
+        let result = close_owned(process, stop, &support).await;
         drop(_account);
         result
     }
@@ -128,6 +142,7 @@ impl Client {
     }
 }
 
+#[cfg(windows)]
 async fn connect_pipe(mut process: Process, connect: bool) -> io::Result<(Wire, Process)> {
     let (reader, writer) = process.pipes()?;
     let mut wire = Acp::new(BufReader::new(reader), writer);
@@ -175,6 +190,7 @@ pub(in crate::commands) fn offered(state: &AppState, id: &str) -> bool {
 pub(in crate::commands) async fn open(
     state: &AppState,
     model_id: &str,
+    cancel: &mut tokio::sync::watch::Receiver<bool>,
 ) -> Result<Client, CommandError> {
     let account = state
         .provider_support
@@ -182,11 +198,23 @@ pub(in crate::commands) async fn open(
         .clone()
         .try_read_owned()
         .map_err(|_| CommandError::conflict("The Google connection is changing."))?;
-    let result = tokio::time::timeout(Duration::from_secs(30), async {
-        if !offered(state, model_id) {
-            return Err(io::Error::from(io::ErrorKind::PermissionDenied));
-        }
-        let (mut wire, process) = connect_pipe(spawn(state, false).await?, false).await?;
+    state.provider_support.ensure_google_process_stopped()?;
+    let unavailable = || {
+        CommandError::new(
+            "provider_unavailable",
+            "Connect the official Google Antigravity client and choose an available Gemini model.",
+        )
+    };
+    if !offered(state, model_id) {
+        return Err(unavailable());
+    }
+    // Windows process creation can finish in a blocking task after Stop. Keep
+    // the account and run leases until that child has been observed and closed.
+    let mut process = spawn(state, false).await.map_err(|_| unavailable())?;
+    let handshake = async {
+        let (reader, writer) = process.pipes()?;
+        let mut wire = Acp::new(BufReader::new(reader), writer);
+        wire.initialize().await?;
         let choices = wire.start(&process.workspace).await?;
         let model = choices
             .offered
@@ -195,21 +223,44 @@ pub(in crate::commands) async fn open(
             .ok_or_else(|| io::Error::from(io::ErrorKind::NotFound))?
             .clone();
         wire.select_model(&choices, &model).await?;
-        Ok::<_, io::Error>(Client {
+        Ok::<_, io::Error>((wire, model))
+    };
+    let result = tokio::select! {
+        biased;
+        _ = cancel.changed() => Err(CommandError::conflict("The response was stopped")),
+        result = tokio::time::timeout(Duration::from_secs(30), handshake) =>
+            result.ok().and_then(Result::ok).ok_or_else(unavailable),
+    };
+    match result {
+        Ok((wire, model)) => Ok(Client {
             wire,
             model,
-            _account: account,
             process,
-        })
-    })
-    .await;
-    match result {
-        Ok(Ok(client)) => Ok(client),
-        _ => Err(CommandError::new(
-            "provider_unavailable",
-            "Connect the official Google Antigravity client and choose an available Gemini model.",
-        )),
+            _account: account,
+            support: state.provider_support.clone(),
+        }),
+        Err(error) => {
+            close_owned(process, true, &state.provider_support)
+                .await
+                .map_err(|_| unavailable())?;
+            Err(error)
+        }
     }
+}
+
+async fn close_owned(
+    process: Process,
+    stop: bool,
+    support: &crate::providers::support::ProviderSupportCoordinator,
+) -> io::Result<()> {
+    let result = process.close(stop).await;
+    if result
+        .as_ref()
+        .is_err_and(|error| error.kind() == io::ErrorKind::TimedOut)
+    {
+        support.mark_google_shutdown_unconfirmed();
+    }
+    result
 }
 
 async fn spawn(state: &AppState, login: bool) -> io::Result<Process> {
@@ -275,20 +326,35 @@ async fn spawn(state: &AppState, login: bool) -> io::Result<Process> {
 }
 
 pub(super) fn models(root: &Path) -> io::Result<Vec<GeminiModel>> {
-    let path = root.join("connected-models.json");
-    let file = std::fs::File::open(path)?;
-    if file.metadata()?.len() > 64 * 1024 {
-        return Err(super::control::invalid());
-    }
-    Ok(serde_json::from_reader(file)?)
+    let bytes = crate::fs::artifact_trust::read_private_regular_file_bounded(
+        &root.join("connected-models.json"),
+        64 * 1024,
+    )
+    .map_err(io::Error::other)?;
+    Ok(serde_json::from_slice(&bytes)?)
 }
 
-async fn account_models(state: &AppState, connecting: bool) -> io::Result<Vec<GeminiModel>> {
-    let (mut wire, process) = connect_pipe(spawn(state, false).await?, connecting).await?;
-    let result = wire.start(&process.workspace).await;
-    drop(wire);
-    process.close(false).await?;
-    Ok(result?.offered)
+// Keep the admission lease until the blocking Windows spawn returns and every
+// owned process has exited. A cancelled handshake cannot become a later login.
+async fn connection_stage<T>(
+    state: &AppState,
+    lease: &ProviderSupportLease,
+    login: bool,
+    timeout: Duration,
+    work: impl for<'a> AsyncFnOnce(&'a mut Process) -> io::Result<T>,
+) -> io::Result<T> {
+    if lease.is_cancelled() {
+        return Err(io::ErrorKind::Interrupted.into());
+    }
+    let mut process = spawn(state, login).await?;
+    let result = tokio::select! {
+        biased;
+        _ = lease.cancelled() => Err(io::ErrorKind::Interrupted.into()),
+        response = tokio::time::timeout(timeout, work(&mut process)) =>
+            response.map_err(|_|io::Error::from(io::ErrorKind::TimedOut)).and_then(|v|v),
+    };
+    close_owned(process, result.is_err(), &state.provider_support).await?;
+    result
 }
 
 pub(crate) fn login_url(url: &str) -> bool {
@@ -307,13 +373,29 @@ pub(crate) fn login_url(url: &str) -> bool {
         && parsed.password().is_none()
         && parsed.fragment().is_none()
         && url.len() <= 4096
+        && parsed
+            .query_pairs()
+            .filter(|(name, _)| name == "code_challenge")
+            .count()
+            == 1
+        && parsed.query_pairs().any(|(name, value)| {
+            name == "code_challenge"
+                && value.len() == 43
+                && value
+                    .bytes()
+                    .all(|c| c.is_ascii_alphanumeric() || c == b'_' || c == b'-')
+        })
+        && single(
+            "client_id",
+            "1071006060591-tmhssin2h21lcre235vtolojh4g403ep.apps.googleusercontent.com",
+        )
         && single("response_type", "code")
         && single("code_challenge_method", "S256")
         && single("redirect_uri", "https://antigravity.google/oauth-callback")
 }
 
 async fn terminal_login(
-    state: &AppState,
+    process: &mut Process,
     lease: &crate::providers::support::ProviderSupportLease,
     events: &tauri::ipc::Channel<crate::providers::connection::ProviderConnectionEvent>,
 ) -> io::Result<()> {
@@ -322,18 +404,21 @@ async fn terminal_login(
         support::{ManualEntry, PasteRule},
     };
     use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt};
-    let mut process = spawn(state, true).await?;
     let (reader, mut writer) = process.pipes()?;
     let mut output = BufReader::new(reader).take(16 * 1024);
-    let url = loop {
-        let mut line = String::new();
-        if output.read_line(&mut line).await? == 0 {
-            return Err(super::control::invalid());
+    let url = tokio::time::timeout(Duration::from_secs(25), async {
+        loop {
+            let mut line = String::new();
+            if output.read_line(&mut line).await? == 0 {
+                return Err(super::control::invalid());
+            }
+            if let Some(url) = line.split_ascii_whitespace().find(|token| login_url(token)) {
+                return Ok::<_, io::Error>(url.to_owned());
+            }
         }
-        if let Some(url) = line.split_ascii_whitespace().find(|token| login_url(token)) {
-            break url.to_owned();
-        }
-    };
+    })
+    .await
+    .map_err(|_| io::Error::from(io::ErrorKind::TimedOut))??;
     lease
         .set_oauth_authorization_url(url.clone())
         .map_err(|_| super::control::invalid())?;
@@ -345,7 +430,14 @@ async fn terminal_login(
             responder: sender,
         })
         .map_err(|_| super::control::invalid())?;
-    let opened = crate::web::external_browser::open(&url).is_ok();
+    let opened = if cfg!(test) {
+        true
+    } else {
+        let link = url.clone();
+        tokio::task::spawn_blocking(move || crate::web::external_browser::open(&link).is_ok())
+            .await
+            .map_err(io::Error::other)?
+    };
     events
         .send(ProviderConnectionEvent::OpeningBrowser {
             message: "Google Antigravity sign-in".into(),
@@ -363,16 +455,21 @@ async fn terminal_login(
     drop(writer);
     // Consume bounded terminal output to EOF without exposing provider output
     // or the code. The next authenticated ACP session validates the result.
-    tokio::io::copy(&mut output, &mut tokio::io::sink()).await?;
-    drop(output);
-    process.close(false).await
+    tokio::time::timeout(
+        Duration::from_secs(30),
+        tokio::io::copy(&mut output, &mut tokio::io::sink()),
+    )
+    .await
+    .map_err(|_| io::Error::from(io::ErrorKind::TimedOut))??;
+    Ok(())
 }
 
 /// The user explicitly links the account owned by the official client. Store
 /// its offered text models only after personal OAuth and session/new succeed.
 pub(crate) async fn connect(
     state: &AppState,
-    events: Option<&tauri::ipc::Channel<crate::providers::connection::ProviderConnectionEvent>>,
+    channel: &tauri::ipc::Channel<crate::providers::connection::ProviderConnectionEvent>,
+    attempt: Option<&str>,
 ) -> Result<crate::providers::catalog::ModelCatalogView, CommandError> {
     let _account = state
         .provider_support
@@ -381,32 +478,56 @@ pub(crate) async fn connect(
         .map_err(|_| {
             CommandError::conflict("Stop the active Google turn before changing accounts.")
         })?;
-    let lease = state.provider_support.acquire_oauth().await?;
-    let result = tokio::select! {
-        _ = lease.cancelled() => return Err(CommandError::new("cancelled", "Google connection was cancelled.")),
-        result = tokio::time::timeout(Duration::from_secs(600),async {
-            let offered = match account_models(state, true).await {
-                Ok(models) => models,
-                Err(error) if error.kind() == io::ErrorKind::PermissionDenied => {
-                    let channel = events.ok_or(error)?;
-                    terminal_login(state, &lease, channel).await?;
-                    account_models(state, false).await?
-                }
-                Err(error) => return Err(error),
-            };
-            let root = runtime_dir(state);
-            std::fs::create_dir_all(&root)?;
-            let mut file = tempfile::NamedTempFile::new_in(&root)?;
-            serde_json::to_writer(&mut file,&offered)?;
-            file.as_file().sync_all()?;
-            file.persist(root.join("connected-models.json")).map_err(|error|error.error)?;
-            Ok::<_,io::Error>(())
-        }) => result,
-    };
-    if !matches!(result, Ok(Ok(()))) {
+    state.provider_support.ensure_google_process_stopped()?;
+    let id = attempt
+        .and_then(|s| uuid::Uuid::parse_str(s).ok())
+        .ok_or_else(|| CommandError::invalid("Missing sign-in attempt"))?;
+    let lease = state.provider_support.acquire_personal_oauth(id).await?;
+    let result = async {
+        connection_stage(state, &lease, false, Duration::from_secs(30), async |p| {
+            let (reader, writer) = p.pipes()?;
+            Acp::new(BufReader::new(reader), writer)
+                .initialize_mode(true)
+                .await
+        })
+        .await?;
+        // Connect is an explicit account choice, even if another installed
+        // Google client left an authenticated session in the system keyring.
+        invalidate_models(state)?;
+        connection_stage(state, &lease, true, Duration::from_secs(600), async |p| {
+            terminal_login(p, &lease, channel).await
+        })
+        .await?;
+        let offered = connection_stage(state, &lease, false, Duration::from_secs(30), async |p| {
+            let (reader, writer) = p.pipes()?;
+            let mut wire = Acp::new(BufReader::new(reader), writer);
+            wire.initialize().await?;
+            Ok(wire.start(&p.workspace).await?.offered)
+        })
+        .await?;
+        if lease.is_cancelled() {
+            return Err(io::ErrorKind::Interrupted.into());
+        }
+        let root = runtime_dir(state);
+        std::fs::create_dir_all(&root)?;
+        let mut file = tempfile::NamedTempFile::new_in(&root)?;
+        serde_json::to_writer(&mut file, &offered)?;
+        file.as_file().sync_all()?;
+        file.persist(root.join("connected-models.json"))
+            .map_err(|error| error.error)?;
+        Ok::<_, io::Error>(())
+    }
+    .await;
+    if let Err(error) = result {
+        if error.kind() == io::ErrorKind::Interrupted {
+            return Err(CommandError::new(
+                "cancelled",
+                "Google connection was cancelled.",
+            ));
+        }
         return Err(CommandError::new(
             "provider_unavailable",
-            "Sign in using the official Google Antigravity client, then reconnect.",
+            "The official Google Antigravity client could not finish connecting.",
         ));
     }
     state.model_catalog_view()
@@ -420,12 +541,15 @@ pub(crate) fn forget(
         .google_account
         .try_write()
         .map_err(|_| CommandError::conflict("Stop the active Google turn before disconnecting."))?;
-    match std::fs::remove_file(runtime_dir(state).join("connected-models.json")) {
-        Ok(()) => {}
-        Err(e) if e.kind() == io::ErrorKind::NotFound => {}
-        Err(e) => return Err(crate::commands::map_internal(e)),
-    }
+    invalidate_models(state).map_err(crate::commands::map_internal)?;
     state.model_catalog_view()
+}
+
+fn invalidate_models(state: &AppState) -> io::Result<()> {
+    match std::fs::remove_file(runtime_dir(state).join("connected-models.json")) {
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
+        result => result,
+    }
 }
 
 pub(crate) fn append_models(
@@ -450,31 +574,5 @@ pub(crate) fn append_models(
                 credential_source: CredentialSource::Saved,
             });
         }
-    }
-}
-
-#[cfg(all(test, target_os = "macos", target_arch = "aarch64"))]
-mod personal_acceptance {
-    use super::*;
-
-    /// Must be intentionally invoked by the single authorized account operator.
-    /// Both operations stop before session/prompt. Output contains no identity.
-    #[tokio::test]
-    #[ignore = "requires explicit permission to verify the official personal client"]
-    async fn personal_mac_account_lists_models_without_inference() {
-        let dir = tempfile::tempdir().unwrap();
-        let state = AppState::for_test(dir.path().join("app"));
-        let view = connect(&state, None).await.unwrap();
-        let model = view
-            .models
-            .iter()
-            .find(|m| m.provider == PROVIDER)
-            .expect("vendor offered no Gemini model");
-        let client = open(&state, &model.model)
-            .await
-            .expect("fresh account session");
-        client.close(false).await.unwrap();
-        forget(&state).unwrap();
-        assert!(!offered(&state, &model.model));
     }
 }

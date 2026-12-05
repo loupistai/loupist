@@ -58,6 +58,7 @@ function extractRecoveryUrl(value: unknown): string | null {
 export function useSignIn(bridge: SignInBridge, onConnected: (provider: string, catalog: ModelCatalog) => void) {
   const [state, setState] = useState<SignInState>({ phase: "idle" });
   const operation = useRef(0);
+  const attemptArgs = useRef<[] | [string]>([]);
   const active = useRef(false);
   const cancelled = useRef(false);
   const revealTimer = useRef<number | undefined>(undefined);
@@ -70,7 +71,7 @@ export function useSignIn(bridge: SignInBridge, onConnected: (provider: string, 
   useEffect(() => () => {
     operation.current++;
     clearReveal();
-    if (active.current) void bridgeRef.current.providerConnectCancel().catch(() => {});
+    if (active.current) void bridgeRef.current.providerConnectCancel(...attemptArgs.current).catch(() => {});
   }, []);
 
   const update = (id: number, change: (current: SignInState) => SignInState) => {
@@ -80,6 +81,7 @@ export function useSignIn(bridge: SignInBridge, onConnected: (provider: string, 
   const start = useCallback(async (provider: string) => {
     if (active.current) return;
     const id = ++operation.current;
+    attemptArgs.current = provider === "google-antigravity" ? [crypto.randomUUID()] : [];
     active.current = true;
     cancelled.current = false;
     clearReveal();
@@ -106,7 +108,7 @@ export function useSignIn(bridge: SignInBridge, onConnected: (provider: string, 
         } else if (event.type === "failed") {
           failure = event.reason;
         }
-      });
+      }, ...attemptArgs.current);
       if (id !== operation.current) return;
       setState({ phase: "idle" });
       connectedRef.current(provider, catalog);
@@ -130,14 +132,14 @@ export function useSignIn(bridge: SignInBridge, onConnected: (provider: string, 
     active.current = false;
     clearReveal();
     setState({ phase: "idle" });
-    await bridgeRef.current.providerConnectCancel().catch(() => {});
+    await bridgeRef.current.providerConnectCancel(...attemptArgs.current).catch(() => {});
   }, []);
 
   const dismiss = useCallback(() => { if (!active.current) setState({ phase: "idle" }); }, []);
   const openAgain = useCallback(async (): Promise<boolean> => {
     const id = operation.current;
     try {
-      const result: unknown = await bridgeRef.current.providerConnectOpenBrowser();
+      const result: unknown = await bridgeRef.current.providerConnectOpenBrowser(...attemptArgs.current);
       const url = extractRecoveryUrl(result);
       if (url) {
         update(id, current => (current.phase === "waiting" ? { ...current, url } : current));
@@ -151,7 +153,7 @@ export function useSignIn(bridge: SignInBridge, onConnected: (provider: string, 
   }, []);
   /** Rust validates the pasted value; it rejects with code `paste_invalid` and forwards nothing. */
   const submitCode = useCallback(async (value: string): Promise<"ok" | "invalid" | "failed"> => {
-    try { await bridgeRef.current.providerConnectSubmitCode({ value: value.trim() }); return "ok"; }
+    try { await bridgeRef.current.providerConnectSubmitCode({ value: value.trim() }, ...attemptArgs.current); return "ok"; }
     catch (cause) { return commandErrorCode(cause) === "paste_invalid" ? "invalid" : "failed"; }
   }, []);
 

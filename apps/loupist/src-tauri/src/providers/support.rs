@@ -22,6 +22,7 @@ pub struct ProviderSupportCoordinator {
     maintenance: MaintenanceCoordinator,
     discovery_queue: Arc<tokio::sync::Mutex<()>>,
     chatgpt_funding: Arc<tokio::sync::RwLock<()>>,
+    google_shutdown_unconfirmed: Arc<AtomicBool>,
     pub(crate) google_account: Arc<tokio::sync::RwLock<()>>,
 }
 
@@ -51,6 +52,7 @@ enum SupportKind {
 
 #[derive(Debug)]
 struct SupportOperation {
+    attempt: Option<uuid::Uuid>,
     kind: SupportKind,
     cancellation: SupportCancellation,
     released: AtomicBool,
@@ -269,7 +271,22 @@ impl ProviderSupportCoordinator {
             discovery_queue: Arc::default(),
             chatgpt_funding: Arc::default(),
             google_account: Arc::default(),
+            google_shutdown_unconfirmed: Arc::default(),
         }
+    }
+
+    pub(crate) fn ensure_google_process_stopped(&self) -> Result<(), CommandError> {
+        if self.google_shutdown_unconfirmed.load(Ordering::Acquire) {
+            return Err(CommandError::conflict(
+                "Restart Loupist before using the Google connection again.",
+            ));
+        }
+        Ok(())
+    }
+
+    pub(crate) fn mark_google_shutdown_unconfirmed(&self) {
+        self.google_shutdown_unconfirmed
+            .store(true, Ordering::Release);
     }
 
     /// The same provider key can hold either ChatGPT OAuth or an OpenAI API
@@ -365,12 +382,29 @@ impl ProviderSupportCoordinator {
         oauth: bool,
         shutdown_timeout: Duration,
     ) -> Result<ProviderSupportLease, CommandError> {
+        self.acquire_scoped(oauth, shutdown_timeout, None).await
+    }
+
+    pub(crate) async fn acquire_personal_oauth(
+        &self,
+        attempt: uuid::Uuid,
+    ) -> Result<ProviderSupportLease, CommandError> {
+        self.acquire_scoped(true, DISCOVERY_SHUTDOWN_TIMEOUT, Some(attempt))
+            .await
+    }
+
+    async fn acquire_scoped(
+        &self,
+        oauth: bool,
+        shutdown_timeout: Duration,
+        attempt: Option<uuid::Uuid>,
+    ) -> Result<ProviderSupportLease, CommandError> {
         let kind = if oauth {
             SupportKind::OAuth
         } else {
             SupportKind::Ordinary
         };
-        let (lease, discovery) = self.admit_operation(kind, true)?;
+        let (lease, discovery) = self.admit_operation(kind, true, attempt)?;
         let Some(discovery) = discovery else {
             return Ok(lease);
         };
@@ -402,7 +436,7 @@ impl ProviderSupportCoordinator {
         Ok(lease)
     }
 
-    fn oauth_operation(&self) -> Option<Arc<SupportOperation>> {
+    fn active_oauth(&self) -> Option<Arc<SupportOperation>> {
         let state = self
             .state
             .lock()
@@ -421,14 +455,31 @@ impl ProviderSupportCoordinator {
             })
     }
 
+    pub fn cancel_oauth_for_shutdown(&self) {
+        if let Some(operation) = self.active_oauth() {
+            operation.cancellation.cancel();
+        }
+    }
+
+    fn oauth_operation(&self, attempt: Option<&str>) -> Option<Arc<SupportOperation>> {
+        self.active_oauth()
+            .filter(|op| match (op.attempt, attempt) {
+                (None, None) => true,
+                (Some(expected), Some(id)) => uuid::Uuid::parse_str(id) == Ok(expected),
+                _ => false,
+            })
+    }
+
     fn try_acquire_inner(&self, kind: SupportKind) -> Result<ProviderSupportLease, CommandError> {
-        self.admit_operation(kind, false).map(|(lease, _)| lease)
+        self.admit_operation(kind, false, None)
+            .map(|(lease, _)| lease)
     }
 
     fn admit_operation(
         &self,
         kind: SupportKind,
         preempt_discovery: bool,
+        attempt: Option<uuid::Uuid>,
     ) -> Result<(ProviderSupportLease, Option<Arc<SupportOperation>>), CommandError> {
         let id = if kind == SupportKind::UpgradeDiscovery {
             "provider-upgrade-discovery"
@@ -476,6 +527,7 @@ impl ProviderSupportCoordinator {
             ));
         }
         let operation = Arc::new(SupportOperation {
+            attempt,
             kind,
             cancellation: SupportCancellation::default(),
             released: AtomicBool::new(false),
@@ -498,22 +550,29 @@ impl ProviderSupportCoordinator {
         ))
     }
 
-    pub fn cancel_oauth(&self) {
-        if let Some(active) = self.oauth_operation() {
+    pub fn cancel_oauth(&self, attempt: Option<&str>) {
+        if let Some(active) = self.oauth_operation(attempt) {
             active.cancellation.cancel();
         }
     }
 
     /// Forwards a pasted sign-in address or code to Pi's waiting prompt once.
-    pub fn submit_oauth_code(&self, value: &str) -> Result<(), CommandError> {
+    pub fn submit_oauth_code(
+        &self,
+        value: &str,
+        attempt: Option<&str>,
+    ) -> Result<(), CommandError> {
         let operation = self
-            .oauth_operation()
+            .oauth_operation(attempt)
             .ok_or_else(|| CommandError::conflict("no sign-in is waiting for a pasted address"))?;
         let mut entry = operation
             .cancellation
             .manual_entry
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
+        if operation.cancellation.cancelled.load(Ordering::Acquire) {
+            return Err(CommandError::conflict("The sign-in was cancelled."));
+        }
         let rule = entry
             .as_ref()
             .ok_or_else(|| {
@@ -530,8 +589,8 @@ impl ProviderSupportCoordinator {
             .map_err(|_| CommandError::conflict("the sign-in already ended"))
     }
 
-    pub fn oauth_authorization_url(&self) -> Option<String> {
-        let active = self.oauth_operation()?;
+    pub fn oauth_authorization_url(&self, attempt: Option<&str>) -> Option<String> {
+        let active = self.oauth_operation(attempt)?;
         let url = active
             .cancellation
             .authorization_url
@@ -702,15 +761,56 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn personal_approval_and_browser_actions_belong_to_the_active_attempt() {
+        let support = ProviderSupportCoordinator::default();
+        let id = uuid::Uuid::new_v4();
+        let other = uuid::Uuid::new_v4().to_string();
+        let lease = support.acquire_personal_oauth(id).await.unwrap();
+        let this = id.to_string();
+        lease.set_oauth_authorization_url("fixture".into()).unwrap();
+        let (sender, mut recv) = tokio::sync::mpsc::unbounded_channel();
+        lease
+            .set_manual_entry(ManualEntry {
+                request_id: this.clone(),
+                rule: PasteRule::GoogleOfficialCode,
+                responder: sender,
+            })
+            .unwrap();
+        for stale in [None, Some(other.as_str())] {
+            assert!(support.oauth_authorization_url(stale).is_none());
+            assert!(support.submit_oauth_code("synthetic", stale).is_err());
+            support.cancel_oauth(stale);
+            assert!(!lease.is_cancelled());
+        }
+        assert!(support
+            .submit_oauth_code("invalid\ncode", Some(&this))
+            .is_err());
+        assert_eq!(
+            support.oauth_authorization_url(Some(&this)).as_deref(),
+            Some("fixture")
+        );
+        support.cancel_oauth(Some(&this));
+        assert!(lease.is_cancelled());
+        assert!(support.submit_oauth_code("synthetic", Some(&this)).is_err());
+        assert!(recv.try_recv().is_err());
+    }
+
+    #[tokio::test]
     async fn a_pasted_value_reaches_only_the_active_sign_in_once() {
         let coordinator = ProviderSupportCoordinator::default();
         assert_eq!(
-            coordinator.submit_oauth_code("abc#def").unwrap_err().code,
+            coordinator
+                .submit_oauth_code("abc#def", None)
+                .unwrap_err()
+                .code,
             "conflict"
         );
         let lease = coordinator.acquire_oauth().await.unwrap();
         assert_eq!(
-            coordinator.submit_oauth_code("abc#def").unwrap_err().code,
+            coordinator
+                .submit_oauth_code("abc#def", None)
+                .unwrap_err()
+                .code,
             "conflict"
         );
         let (sender, mut receiver) = tokio::sync::mpsc::unbounded_channel();
@@ -723,19 +823,22 @@ mod tests {
             .unwrap();
         assert_eq!(
             coordinator
-                .submit_oauth_code("not a code")
+                .submit_oauth_code("not a code", None)
                 .unwrap_err()
                 .code,
             "paste_invalid"
         );
-        coordinator.submit_oauth_code("abc#def").unwrap();
+        coordinator.submit_oauth_code("abc#def", None).unwrap();
         assert_eq!(
             receiver.recv().await,
             Some(("request-1".to_owned(), "abc#def".to_owned()))
         );
         // The prompt is answered; a second paste has nothing to answer.
         assert_eq!(
-            coordinator.submit_oauth_code("abc#def").unwrap_err().code,
+            coordinator
+                .submit_oauth_code("abc#def", None)
+                .unwrap_err()
+                .code,
             "conflict"
         );
     }
@@ -770,17 +873,17 @@ mod tests {
             )
             .unwrap();
         assert_eq!(
-            coordinator.oauth_authorization_url().as_deref(),
+            coordinator.oauth_authorization_url(None).as_deref(),
             Some("https://auth.openai.com/oauth/authorize?state=test")
         );
-        coordinator.cancel_oauth();
+        coordinator.cancel_oauth(None);
         tokio::time::timeout(std::time::Duration::from_millis(100), oauth.cancelled())
             .await
             .unwrap();
         drop(oauth);
-        assert_eq!(coordinator.oauth_authorization_url(), None);
+        assert_eq!(coordinator.oauth_authorization_url(None), None);
 
-        coordinator.cancel_oauth();
+        coordinator.cancel_oauth(None);
         let ordinary = coordinator.try_acquire_search().unwrap();
         assert!(
             tokio::time::timeout(std::time::Duration::from_millis(10), ordinary.cancelled())
@@ -941,7 +1044,7 @@ mod tests {
             _ = discovery.cancelled() => {},
             result = &mut reconnect => panic!("reconnect started before discovery stopped: {result:?}"),
         }
-        coordinator.cancel_oauth();
+        coordinator.cancel_oauth(None);
         assert_eq!(reconnect.await.unwrap_err().code, "cancelled");
         assert_eq!(
             coordinator.try_acquire_search().unwrap_err().code,

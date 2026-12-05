@@ -235,7 +235,9 @@ impl Child {
     }
     pub(super) async fn close(&mut self, stop: bool) -> io::Result<()> {
         if stop {
-            self.job.terminate().map_err(io::Error::other)?;
+            self.job
+                .terminate()
+                .map_err(super::google::unconfirmed_exit)?;
         }
         let deadline = tokio::time::Instant::now() + Duration::from_secs(8);
         loop {
@@ -244,30 +246,32 @@ impl Child {
                 break;
             }
             if wait != WAIT_TIMEOUT {
-                return Err(io::Error::last_os_error());
+                return Err(super::google::unconfirmed_exit(io::Error::last_os_error()));
             }
             if tokio::time::Instant::now() >= deadline {
-                self.job.terminate().map_err(io::Error::other)?;
+                self.job
+                    .terminate()
+                    .map_err(super::google::unconfirmed_exit)?;
                 self.job
                     .wait_for_exit(Duration::from_secs(3))
                     .await
-                    .map_err(io::Error::other)?;
+                    .map_err(super::google::unconfirmed_exit)?;
                 return Err(io::Error::new(
-                    io::ErrorKind::TimedOut,
-                    "Windows client did not exit after ACP stdin closed",
+                    io::ErrorKind::Other,
+                    "Windows client required forced termination after ACP stdin closed",
                 ));
             }
             tokio::time::sleep(Duration::from_millis(15)).await;
         }
+        self.job
+            .wait_for_exit(Duration::from_secs(3))
+            .await
+            .map_err(super::google::unconfirmed_exit)?;
         let mut exit = 0;
         ok(unsafe { GetExitCodeProcess(self.process.as_raw_handle(), &mut exit) })?;
         if !stop && exit != 0 {
             return Err(control::invalid());
         }
-        self.job
-            .wait_for_exit(Duration::from_secs(3))
-            .await
-            .map_err(io::Error::other)?;
         self.guards.clear();
         self.package.delete_temporary()
     }
