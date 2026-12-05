@@ -49,7 +49,11 @@ void i18n.use(initReactI18next).use(koreanParticles).init({
 });
 export default i18n;
 
-export function fileRevealLabel(finderKey: string) {
+export function fileRevealLabel(finderKey:
+  | "chat:chatMessageCard.showInFinder"
+  | "settings:runDiagnostics.reveal"
+  | "sharing:showInFinder"
+): string {
   if (isMacPlatform()) return i18n.t(finderKey);
   return i18n.t(isWindowsPlatform() ? "chat:workspaceFiles.showInFileExplorer" : "chat:workspaceFiles.showInFileManager");
 }
