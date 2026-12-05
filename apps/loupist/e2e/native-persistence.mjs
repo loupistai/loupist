@@ -1087,8 +1087,7 @@ async function followTypedAssets(loupistId) {
       timeout: 10_000, timeoutMsg: `${name} was not followed as typed`,
     });
   }
-  const more = await displayed(`${FOLLOWING} button[aria-label=${JSON.stringify(`More for ${TYPED[0].name}`)}]`);
-  await more.click();
+  await clickControl(browser, `${FOLLOWING} button[aria-label=${JSON.stringify(`More for ${TYPED[0].name}`)}]`);
   const stopSelector = '[role="menuitem"][data-variant="destructive"]';
   await browser.waitUntil(async () => {
     const [button] = await browser.$$(stopSelector);
