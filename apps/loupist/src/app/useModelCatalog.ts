@@ -280,7 +280,6 @@ export function useModelCatalog(bridge: LoupistBridge) {
   }, [bridge]);
 
   const needsProviderSetup =
-    resolved &&
     catalog !== null &&
     catalog.providers.every(
       (provider) => provider.credential_source === "missing",

@@ -339,7 +339,7 @@ impl AppState {
         Ok(Arc::new(SecureDeletionRoot::open(&dir)?))
     }
 
-    pub fn initialize(app: &AppHandle) -> Result<Self, CommandError> {
+    pub(crate) fn data_directory(app: &AppHandle) -> Result<PathBuf, CommandError> {
         #[cfg(not(feature = "e2e"))]
         let user_home = app
             .path()
@@ -358,7 +358,7 @@ impl AppState {
         #[cfg(not(feature = "e2e"))]
         let requested_app_data_dir =
             app_data_dir_for_build(user_home, app.config().identifier.as_str());
-        Self::initialize_in(app, &requested_app_data_dir)
+        Ok(requested_app_data_dir)
     }
 
     pub(crate) fn initialize_in(app: &AppHandle, directory: &Path) -> Result<Self, CommandError> {
@@ -1248,22 +1248,51 @@ pub(crate) const CATALOG_NEWER_VERSION: &str = "catalog_newer_version";
 /// A catalog upgrade step failed and rolled back after the backup was written.
 pub(crate) const CATALOG_UPGRADE_FAILED: &str = "catalog_upgrade_failed";
 
-/// The native dialog (title, body) for a startup failure the user can act
-/// on. Other startup failures only reach the log.
-pub(crate) fn startup_storage_notice(error: &CommandError) -> Option<(&'static str, String)> {
+/// Seed only the main app document, including on an upgrade with no renderer cache.
+pub(crate) fn apply_launch_appearance(
+    window: &mut tauri::utils::config::WindowConfig,
+    directory: Option<&Path>,
+) {
+    if window.url != tauri::WebviewUrl::default() {
+        return;
+    }
+    let appearance = directory
+        .and_then(|path| crate::scoped_config::resolve(path, None).ok())
+        .map(|config| config.appearance);
+    let (theme, language) = appearance
+        .as_ref()
+        .map(|a| (a.theme.as_str(), a.language.as_str()))
+        .unwrap_or(("system", "system"));
+    // Match the window backing surface to the document while the webview starts.
+    use tauri::window::Color;
+    window.background_color = match theme {
+        "light" => Some(Color(245, 245, 248, 255)),
+        "dark" => Some(Color(17, 17, 22, 255)),
+        _ => window.background_color,
+    };
+    // Scoped config validates these two preferences. The first document consumes
+    // the fragment locally so reloads can follow later changes in Settings.
+    window.url = tauri::WebviewUrl::App(format!("#launch={theme},{language}").into());
+}
+
+/// Explain startup failures before the renderer can offer recovery.
+pub(crate) fn startup_notice(error: &CommandError) -> (&'static str, String) {
     match error.code.as_str() {
-        CATALOG_NEWER_VERSION => Some((
+        CATALOG_NEWER_VERSION => (
             "Loupist can't open your data",
             "Your Loupist data was saved by a newer version of Loupist. This version can't read it and has left it unchanged.\n\nInstall the latest Loupist to continue.".into(),
-        )),
-        CATALOG_UPGRADE_FAILED => Some((
+        ),
+        CATALOG_UPGRADE_FAILED => (
             "Loupist couldn't upgrade your data",
             format!(
                 "Loupist stopped before finishing the upgrade of its data. The step that failed changed nothing, and a copy was saved before the upgrade began.\n\n{}",
                 error.message
             ),
-        )),
-        _ => None,
+        ),
+        _ => (
+            "Loupist couldn't start",
+            format!("{}\n\nReopen Loupist to try again.", error.message),
+        ),
     }
 }
 

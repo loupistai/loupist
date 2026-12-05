@@ -126,6 +126,13 @@ question from the Needs you worklist and its settled status in Bot. The same mat
 record measurements and timings. Failed cells keep the first settled PNG and
 JSON beside the preview manifest under `apps/loupist/output/design/preview/`.
 
+The cold-start report records `logoFirstPaintMs` only when the webview reports
+first contentful paint while the initial launch document is still visible.
+`firstInteractiveMs` timestamps the first commit with the Loupist switcher or
+onboarding heading. The 3 s budget uses this second mark, or the later driver
+observation if the mark is unavailable. Process launch to observation remains
+a separate wall-clock measurement.
+
 The native smoke case seeds an ordinary local file and a populated session in
 a managed workspace in the isolated E2E profile. It exercises the slash, context and as-of
 popovers with WebDriver pointer actions at measured viewport coordinates in

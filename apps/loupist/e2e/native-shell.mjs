@@ -399,12 +399,18 @@ export async function pageTiming(browser) {
     const navigation = performance.getEntriesByType("navigation")[0];
     const paint = performance.getEntriesByName("first-contentful-paint")[0];
     const largest = performance.getEntriesByType("largest-contentful-paint").at(-1);
+    const launchEnd = performance.getEntriesByName("loupist-launch-end")[0]?.startTime;
+    const paintedLaunch = launchEnd == null ? Boolean(document.querySelector("#launch svg")?.getClientRects().length)
+      : paint && paint.startTime < launchEnd;
+    const firstInteractiveMs = performance.getEntriesByName("loupist-first-interactive")[0]?.startTime ?? null;
     const shell = Boolean(document.querySelector("[data-testid=loupist-header-selector]"));
     const interactive = shell || Boolean(document.querySelector("main[data-onboarding] h1"));
     return {
       domContentLoadedMs: navigation?.domContentLoadedEventEnd ?? null,
       loadMs: navigation?.loadEventEnd ?? null,
       firstContentfulPaintMs: paint?.startTime ?? null,
+      logoFirstPaintMs: paintedLaunch ? paint?.startTime ?? null : null,
+      firstInteractiveMs,
       largestContentfulPaintMs: largest?.startTime ?? null,
       observedMs: performance.now(),
       interactivePresent: interactive,
@@ -414,15 +420,9 @@ export async function pageTiming(browser) {
 }
 
 export function coldStartMark(timing) {
-  const candidates = [
-    timing.largestContentfulPaintMs,
-    timing.firstContentfulPaintMs,
-    timing.domContentLoadedMs,
-  ].filter((value) => Number.isFinite(value) && value > 0);
-  const contentMs = candidates.length ? Math.min(...candidates) : null;
-  // Once the control is on screen, a late WebDriver attach makes observedMs
-  // an upper bound. The content mark is the page's own paint time.
-  const budgetMs = timing.interactivePresent && contentMs != null ? contentMs : timing.observedMs;
+  // An attached driver may see controls after their first commit. Its observation
+  // is a conservative fallback on a webview with no interactive mark.
+  const budgetMs = timing.firstInteractiveMs ?? timing.observedMs;
   return { ...timing, budgetMs };
 }
 

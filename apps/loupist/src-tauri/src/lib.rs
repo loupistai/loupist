@@ -76,7 +76,7 @@ pub fn run() {
         }
         std::process::exit(if result.is_ok() { 0 } else { 1 });
     }
-    let context = app_context();
+    let mut context = app_context();
     #[cfg(all(windows, feature = "windows-qa"))]
     {
         #[cfg(not(debug_assertions))]
@@ -86,26 +86,18 @@ pub fn run() {
             "com.monarchjuno.loupist.windows-qa"
         );
     }
-    // Configured windows are created before Tauri calls setup. Defer presentation
-    // only for the installed Mac app so a login launch never flashes the window.
-    #[cfg(target_os = "macos")]
-    let (context, deferred_window) = {
-        let mut context = context;
-        let main = context
-            .config_mut()
-            .app
-            .windows
-            .iter_mut()
-            .find(|w| w.label == "main");
-        let deferred = main.is_some_and(|window| {
-            let defer = window.visible && briefings::login_item::macos::available();
-            if defer {
-                window.visible = false;
-            }
-            defer
+    // Build the main window at the start of setup, with the saved appearance
+    // available to its first document. Other configured windows keep Tauri's lifecycle.
+    let launch_window = context
+        .config_mut()
+        .app
+        .windows
+        .iter_mut()
+        .find(|window| window.label == "main" && window.create)
+        .map(|window| {
+            window.create = false;
+            window.clone()
         });
-        (context, deferred)
-    };
     #[cfg(target_os = "macos")]
     app_menu::macos::disable_automatic_menu_items();
     let builder = tauri::Builder::default();
@@ -185,13 +177,31 @@ pub fn run() {
         .setup(move |app| {
             use tauri::Manager;
 
+            let directory = app::AppState::data_directory(app.handle());
             #[cfg(target_os = "macos")]
-            let login_launch = deferred_window && briefings::login_item::macos::login_launch();
+            let defer_window = launch_window.as_ref().is_some_and(|window| window.visible)
+                && briefings::login_item::macos::available();
+            if let Some(mut window) = launch_window {
+                #[cfg(target_os = "macos")]
+                if defer_window {
+                    window.visible = false;
+                }
+                app::apply_launch_appearance(&mut window, directory.as_deref().ok());
+                if let Err(error) = tauri::WebviewWindowBuilder::from_config(app, &window)
+                    .and_then(|builder| builder.build())
+                {
+                    exit_with_startup_notice(app, &app::CommandError::internal(error.to_string()));
+                }
+            }
             #[cfg(target_os = "macos")]
-            if deferred_window && !login_launch {
+            let login_launch = defer_window && briefings::login_item::macos::login_launch();
+            #[cfg(target_os = "macos")]
+            if defer_window && !login_launch {
                 briefings::desktop::open(app.handle(), None);
             }
-            let state = match app::AppState::initialize(app.handle()) {
+            let state = match directory
+                .and_then(|path| app::AppState::initialize_in(app.handle(), &path))
+            {
                 Ok(state) => state,
                 Err(error) if app::is_app_instance_conflict(&error) => {
                     // The official single-instance plugin normally exits before
@@ -205,16 +215,7 @@ pub fn run() {
                     app.cleanup_before_exit();
                     std::process::exit(0);
                 }
-                Err(error) => {
-                    eprintln!("Loupist failed to start: {error}");
-                    // No window exists yet: a newer or failed-upgrade catalog
-                    // would otherwise quit without telling the user why.
-                    if let Some((title, body)) = app::startup_storage_notice(&error) {
-                        show_startup_notice(title, &body);
-                    }
-                    app.cleanup_before_exit();
-                    std::process::exit(1);
-                }
+                Err(error) => exit_with_startup_notice(app, &error),
             };
             // The embedding model takes seconds to load; searches before then
             // rank by words alone, so start it now on its own thread.
@@ -270,9 +271,7 @@ pub fn run() {
                     .map_err(|error| app::CommandError::internal(error.to_string()))?;
                 Ok::<(), app::CommandError>(())
             }) {
-                eprintln!("Loupist failed to start: {error}");
-                app.cleanup_before_exit();
-                std::process::exit(1);
+                exit_with_startup_notice(app, &error);
             }
             // Sessions earlier runs made and no longer need go off the launch path.
             let release_state = state.clone();
@@ -675,7 +674,9 @@ pub fn run() {
 }
 
 /// A blocking native alert shown before the app exits during startup.
-fn show_startup_notice(title: &str, body: &str) {
+fn exit_with_startup_notice(app: &tauri::App, error: &app::CommandError) -> ! {
+    eprintln!("Loupist failed to start: {error}");
+    let (title, body) = app::startup_notice(error);
     // The E2E harness drives no native dialogs; the message is in the log.
     #[cfg(not(feature = "e2e"))]
     {
@@ -688,6 +689,8 @@ fn show_startup_notice(title: &str, body: &str) {
     }
     #[cfg(feature = "e2e")]
     let _ = (title, body);
+    app.cleanup_before_exit();
+    std::process::exit(1);
 }
 
 fn app_context() -> tauri::Context<tauri::Wry> {

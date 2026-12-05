@@ -1,7 +1,14 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { runInNewContext } from "node:vm";
-import { mapNameCount, measureMapDrawProbe, measureMapProbe, openComposerModelMenu, openMapLibrary, openCustomConnections, openLoupistSwitcher, openMainTab, readVisibleMapStats, removeUntilOnboarding, selectLoupistTemplate, switcherLoupists, waitForNoLayers, waitForRenderedButton } from "./native-shell.mjs";
+import { coldStartMark, mapNameCount, measureMapDrawProbe, measureMapProbe, openComposerModelMenu, openMapLibrary, openCustomConnections, openLoupistSwitcher, openMainTab, readVisibleMapStats, removeUntilOnboarding, selectLoupistTemplate, switcherLoupists, waitForNoLayers, waitForRenderedButton } from "./native-shell.mjs";
+
+test("the startup budget measures interactive controls even when the logo painted much earlier", () => {
+  const timing = { interactivePresent: true, logoFirstPaintMs: 20, firstContentfulPaintMs: 20,
+    largestContentfulPaintMs: 30, domContentLoadedMs: 100, observedMs: 4_200 };
+  assert.equal(coldStartMark({ ...timing, firstInteractiveMs: 3_500 }).budgetMs, 3_500);
+  assert.equal(coldStartMark({ ...timing, firstInteractiveMs: null }).budgetMs, 4_200);
+});
 
 test("reopening the Loupist switcher activates its trigger during menu exit", async () => {
   let expanded = false;

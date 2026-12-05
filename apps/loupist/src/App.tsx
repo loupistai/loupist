@@ -1,4 +1,5 @@
 import { chatTitle as displayThreadTitle, scheduledSessionOrigin } from "./app/chatTitle";
+import { CURRENT_NOTICE_VERSION } from "./bridge/notice";
 import { LaunchNotice } from "./components/onboarding/Notice";
 import { useInboxCounts } from "./components/briefings/useInboxCounts";
 import { LearningToasts, useLearningNotifications } from "./components/map/LearningToast";
@@ -188,18 +189,20 @@ function AppContent({ bridge: providedBridge }: { bridge?: LoupistBridge }) {
     bridge, guardProfileLeave, userSkills, loupist, chat, refreshKnowledge, clearDeepLink, closePackLink, onAttentionChatTarget,
   });
   closeLoupistSettingsRef.current = () => dispatchSurface({ type: "closeLoupistSettings" });
+  const recovering = Boolean(loupist.error || (selectedLoupist && selectedLoupist.availability.status !== "available"));
   const {
+    launchPending,
     onboardingActive,
-    noticeAcknowledgedVersion,
+    noticeAcknowledgedVersion, noticeReadFailed, readNotice, acknowledgeNotice,
     needsOnboarding,
     shellMenuReady,
     finishOnboarding,
   } = useOnboardingGate({
     bridge,
-    modelResolved: model.resolved,
+    catalogRead: model.catalog !== null || model.resolved,
     needsProviderSetup: model.needsProviderSetup,
     loupistLoading: loupist.loading,
-    loupistError: loupist.error,
+    recovering,
     loupistCount: loupists.length,
     selectedLoupistId: selectedLoupist?.id ?? null,
     setActiveThreadForLoupist,
@@ -524,7 +527,8 @@ function AppContent({ bridge: providedBridge }: { bridge?: LoupistBridge }) {
           onDeleteThread={threadActions.deleteThread}
         />;
 
-  if (onboardingActive || needsOnboarding) return <TooltipProvider><Onboarding bridge={bridge} catalog={model.catalog}
+  if (launchPending) return null;
+  if (!recovering && (onboardingActive || needsOnboarding)) return <TooltipProvider><Onboarding bridge={bridge} catalog={model.catalog}
     onImport={dialogs.openImportLoupist} onCatalogChange={model.setCatalog} onCreate={loupist.addLoupist} onComplete={finishOnboarding}
     busy={loupist.mutationBusy} error={loupist.mutationError} hasLoupist={loupists.length > 0}
     loupist={selectedLoupist ?? loupists[0] ?? null} onLoupistUpdated={loupist.updateLoupist} />{appDialogs}</TooltipProvider>;
@@ -539,7 +543,9 @@ function AppContent({ bridge: providedBridge }: { bridge?: LoupistBridge }) {
         className="app-shell" data-testid="app-shell"
         data-theme={resolvedTheme}
       >
-        <LaunchNotice bridge={bridge} enabled={model.resolved && !loupist.loading && !loupist.error} />
+        {!recovering && !loupist.loading && noticeAcknowledgedVersion !== null && noticeAcknowledgedVersion < CURRENT_NOTICE_VERSION && (
+          <LaunchNotice readFailed={noticeReadFailed} onRetry={readNotice} onAcknowledge={acknowledgeNotice} />
+        )}
         {briefingToast && <div className="briefings-toast" role="status">{briefingToast}</div>}
         {failedUrl ? <div className="external-link-toast"><ExternalLinkError url={failedUrl} /></div> : null}
         <LearningToasts notifications={learningNotifications} onView={openLearnedMethod} />
@@ -769,7 +775,7 @@ function AppContent({ bridge: providedBridge }: { bridge?: LoupistBridge }) {
                     />
                   </div>
                 </div>
-              ) : loupist.loading || (noticeAcknowledgedVersion === null && model.resolved) || (!model.resolved && !selectedLoupist) ? (
+              ) : loupist.loading ? (
                 <main className="app-loading" aria-label={i18n.t("app:app.openingLoupist")}>
                   <Spinner className="size-6" />
                   <strong>{i18n.t("app:app.opening")}</strong>

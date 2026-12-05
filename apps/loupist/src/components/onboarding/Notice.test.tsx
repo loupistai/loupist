@@ -2,7 +2,7 @@ import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { App } from "@/App";
 import { MockLoupistBridge } from "@/bridge/mockBridge";
-import { LaunchNotice, NoticeSettingsRow } from "./Notice";
+import { NoticeSettingsRow } from "./Notice";
 
 it("requires a checkbox, blocks Escape/outside dismissal, saves and stays dismissed on relaunch", async () => {
   const bridge = new MockLoupistBridge({ delay_ms: 0, notice_acknowledged_version: 0 });
@@ -29,7 +29,7 @@ it("requires a checkbox, blocks Escape/outside dismissal, saves and stays dismis
 it("fails closed when the stored version cannot be read and supports retry", async () => {
   const bridge = new MockLoupistBridge({ delay_ms: 0 });
   vi.spyOn(bridge, "noticeSettingsGet").mockRejectedValueOnce(new Error("read failed"));
-  const user = userEvent.setup(); render(<LaunchNotice bridge={bridge} />);
+  const user = userEvent.setup(); render(<App bridge={bridge} />);
   expect(await screen.findByRole("alert")).toHaveTextContent("The notice status couldn’t be loaded");
   expect(screen.getByRole("checkbox")).toBeDisabled();
   await user.click(screen.getByRole("button", { name: "Try again" }));

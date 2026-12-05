@@ -1,5 +1,16 @@
 # Onboarding
 
+At launch the desktop document centers the Loupist face in the last saved theme,
+using the system appearance for a fresh profile. A slow launch adds one quiet
+status after 600 ms. The first usable welcome, workspace, or recovery view
+replaces the face immediately. The launch screen takes no focus and has no
+animation. Changing tabs or switching Loupists keeps the shell mounted.
+An empty profile can start Welcome while provider discovery continues. A returning
+profile with an acknowledged notice can open its workspace during discovery.
+Folder recovery takes precedence over onboarding and the notice dialog.
+If the renderer module fails to load, the document offers Reload app.
+Host setup failures show a native error before the process exits.
+
 Creating or importing a Loupist finishes in Bot. Failed creation leaves the name step open; a failed notice save leaves the shell notice gate available to retry, with or without an AI account. Onboarding opens with no Loupist, or for a new profile with neither an AI account nor an acknowledged notice. Once open it stays open until it finishes, even when connecting an account or creating the Loupist clears that condition; once finished it opens again only when the last Loupist is removed. `App.tsx` latches it while rendering, not in an effect: without an AI account, creating the Loupist makes the condition true again until the notice is saved, and an effect of that commit can run after the notice reply and reopen the name step (seen in a background WKWebView window). Removing the last AI account leaves saved Chats and research readable; new answers need an account.
 
 Welcome requires acknowledgment of the AI notice and offers trusted folder import.

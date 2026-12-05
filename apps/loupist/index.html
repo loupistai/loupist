@@ -9,10 +9,39 @@
       content="Build an investment Loupist that shows its work. Primary filings, sourced claims, and timestamped judgments, local on your machine with a supported provider API key or account sign-in."
     />
     <title>Loupist</title>
-    <script src="/theme-bootstrap.js"></script>
+    <style>
+      #launch {
+        --launch-face: #6a55f2;
+        --launch-ink: #1b1640;
+        position: fixed;
+        inset: 0;
+        display: grid;
+        place-items: center;
+        background: #f5f5f8;
+        color: #4f4f66;
+        font: 13px/1.5 system-ui, sans-serif;
+      }
+      [data-theme="dark"] #launch {
+        --launch-face: #7c69fa;
+        --launch-ink: #15112f;
+        background: #111116;
+        color: #b3b3c2;
+      }
+      #launch svg { display: block; width: 72px; height: 72px; }
+      #launch [role="status"] { position: absolute; top: calc(50% + 48px); }
+      #launch [role="alert"] { text-align: center; }
+      #launch a { color: inherit; }
+      #launch [hidden], #root:not(:empty) + #launch { display: none; }
+    </style>
+    <script src="/launch-bootstrap.js"></script>
   </head>
   <body>
     <div id="root"></div>
+    <div id="launch">
+      <div aria-hidden="true"><!-- loupist-face --></div>
+      <div role="status"></div>
+      <div role="alert" hidden><p>Could not open Loupist</p><a href="">Reload app</a></div>
+    </div>
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>

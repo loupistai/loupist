@@ -8,8 +8,11 @@ it("persists the theme in global configuration and reloads external changes on f
   await waitFor(() => expect(first.result.current.configuration.snapshot).not.toBeNull());
   act(() => first.result.current.setPreference("dark"));
   await waitFor(() => expect(first.result.current.preference).toBe("dark"));
+  expect(localStorage.getItem("loupist:theme:v1")).toBe("dark");
   first.unmount();
   const second = renderHook(() => useTheme(bridge));
+  expect(second.result.current.configuration.snapshot).toBeNull();
+  expect(second.result.current.resolved).toBe("dark");
   await waitFor(() => expect(second.result.current.preference).toBe("dark"));
   const current = await bridge.configRead({ scope: { kind: "global" } });
   await bridge.configUpdate({ scope: current.scope, expectedRevision: current.revision, set: { appearance: { theme: "light" } }, unset: [] });

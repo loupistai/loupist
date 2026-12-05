@@ -479,7 +479,7 @@ fn a_newer_catalog_is_refused_with_a_dialog_and_left_untouched() {
     let bytes = std::fs::read(&path).unwrap();
     let error = super::open_app_store(&path).err().unwrap();
     assert_eq!(error.code, super::CATALOG_NEWER_VERSION);
-    let (title, body) = super::startup_storage_notice(&error).unwrap();
+    let (title, body) = super::startup_notice(&error);
     assert_eq!(title, "Loupist can't open your data");
     assert!(body.contains("newer version of Loupist"), "{body}");
     assert_eq!(std::fs::read(&path).unwrap(), bytes);
@@ -489,6 +489,28 @@ fn a_newer_catalog_is_refused_with_a_dialog_and_left_untouched() {
         .filter(|name| name.contains(".earlier-") || name.contains(".upgrade-backup-"))
         .count();
     assert_eq!(siblings, 0);
-    // Other startup failures are logged without a dialog.
-    assert!(super::startup_storage_notice(&CommandError::internal("x")).is_none());
+}
+
+#[test]
+fn launch_appearance_reads_the_existing_profile_before_the_first_document() {
+    let root = tempfile::tempdir().unwrap();
+    std::fs::write(
+        root.path().join("config.toml"),
+        "[appearance]\ntheme = 'dark'\nlanguage = 'ko'",
+    )
+    .unwrap();
+    let mut window = tauri::utils::config::WindowConfig::default();
+    super::apply_launch_appearance(&mut window, Some(root.path()));
+    assert_eq!(window.url, tauri::WebviewUrl::App("#launch=dark,ko".into()));
+    assert_eq!(
+        window.background_color,
+        Some(tauri::window::Color(17, 17, 22, 255))
+    );
+}
+
+#[test]
+fn other_startup_failures_offer_a_native_recovery_instruction() {
+    let (_, body) = super::startup_notice(&CommandError::internal("Storage unavailable"));
+    assert!(body.contains("Storage unavailable"));
+    assert!(body.contains("Reopen Loupist"));
 }

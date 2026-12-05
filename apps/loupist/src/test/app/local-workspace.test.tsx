@@ -1,4 +1,4 @@
-import { render, screen, waitFor, within } from "@testing-library/react";
+import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { App } from "../../App";
 import { MockLoupistBridge } from "../../bridge/mockBridge";
@@ -25,6 +25,38 @@ const reconnectFolder = async (user: ReturnType<typeof userEvent.setup>) => {
   await user.click(within(dialog).getByRole("checkbox", { name: /I trust this folder/ }));
   await user.click(within(dialog).getByRole("button", { name: "Reconnect folder" }));
 };
+
+it("opens the saved workspace once the directory is ready while provider discovery is pending", async () => {
+  const bridge = new MockLoupistBridge({ delay_ms: 0 });
+  const loupists = await bridge.loupistList();
+  let releaseDirectory!: () => void;
+  vi.spyOn(bridge, "loupistList").mockReturnValue(new Promise(resolve => {
+    releaseDirectory = () => resolve(loupists);
+  }));
+  vi.spyOn(bridge, "modelCatalogGet").mockReturnValue(new Promise(() => {}));
+  render(<App bridge={bridge} />);
+  expect(screen.queryByTestId("app-shell")).toBeNull();
+  await act(async () => releaseDirectory());
+  expect(await screen.findByTestId("loupist-header-identity")).toBeEnabled();
+  expect(await screen.findByRole("textbox", { name: "Message Loupist" })).toBeVisible();
+});
+
+it.each(["missing folder", "directory failure"])("opens actionable %s recovery while startup reads are pending", async failure => {
+  const bridge = new MockLoupistBridge({ delay_ms: 0 });
+  vi.spyOn(bridge, "modelCatalogGet").mockReturnValue(new Promise(() => {}));
+  vi.spyOn(bridge, "noticeSettingsGet").mockReturnValue(new Promise(() => {}));
+  if (failure === "missing folder") unavailable(bridge);
+  else vi.spyOn(bridge, "loupistList").mockRejectedValue(new Error("Directory unavailable"));
+  render(<App bridge={bridge} />);
+  if (failure === "missing folder") {
+    await userEvent.click(await screen.findByRole("button", { name: "Reconnect folder" }));
+    expect(screen.getByRole("dialog", { name: "Reconnect workspace folder" })).toBeVisible();
+  } else {
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent("Directory unavailable");
+    expect(within(alert).getByRole("button", { name: "Try again" })).toBeEnabled();
+  }
+});
 
 it.each(["empty", "cached without credentials"])("keeps saved research readable with %s models and no connected account", async (modelState) => {
   const bridge = new MockLoupistBridge({ delay_ms: 0 });
