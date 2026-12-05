@@ -569,9 +569,10 @@ identity: an old worker cannot record calls or publish after reclamation.
 
 A queued Source span also waits on the local-day allowance (`scheduled_tasks::allowance`).
 An automatic episode can start with six daily calls left, or with fewer when
-that is all the Source has left. The running attempt reserves up to the smaller
-of the remaining daily and Source allowances. Each dispatch spends one call from
-both. When the daily reservation cannot finish a required stage, the episode
+that is all the Source has left. An ordered Map reserves this admission minimum
+for the day, including any higher retry minimum, while its Source keeps the full
+remaining balance. Reduce reserves up to the smaller of the available daily and
+Source allowances after the Map settles. Each dispatch spends one call from both. When the daily reservation cannot finish a required stage, the episode
 publishes nothing and queues again with its remaining Source calls. The next
 automatic attempt requires a larger daily reservation so it can get past the
 stage that stopped it. Resume unpauses that queue. Read now or Try again can

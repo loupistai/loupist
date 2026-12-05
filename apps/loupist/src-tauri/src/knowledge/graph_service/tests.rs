@@ -1160,6 +1160,11 @@ async fn world_extract_two_lanes_share_four_paid_permits_across_six_maps() {
         else {
             panic!("head not claimed")
         };
+        assert_eq!(head.document.daily_llm_calls, Some(6));
+        assert_eq!(
+            head.document.extraction.max_llm_calls,
+            settings.max_llm_calls
+        );
         let maps =
             graph_jobs::claim_speculative_maps(&knowledge, &settings, &head, at + 4).unwrap();
         assert_eq!(maps.len(), 2);

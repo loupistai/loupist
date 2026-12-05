@@ -3350,10 +3350,8 @@ fn claim_running_for(
         return Ok(GraphJobClaim::Existing(job));
     }
     let phase_claim = phased && job.document.episode_kind == EPISODE_SPAN;
-    if phase_claim
-        && job.document.map_cache.is_none()
-        && !map_jobs::map_slot_available(tx, &job.loupist_id)?
-    {
+    let starts_map = phase_claim && job.document.map_cache.is_none();
+    if starts_map && !map_jobs::map_slot_available(tx, &job.loupist_id)? {
         return Ok(GraphJobClaim::Existing(job));
     }
     let busy = if phase_claim {
@@ -3459,6 +3457,11 @@ fn claim_running_for(
     let daily_llm_calls = if let Some(allowance) = allowance {
         let calls = job.document.extraction.max_llm_calls;
         match world_attempt_admission(allowance, &job, calls, settings) {
+            // Map dispatches at most two calls. Keep its ordered admission floor
+            // (including a retry minimum) and fund Reduce after the Map settles.
+            Ok(Some(reserved)) if starts_map => {
+                Some(reserved.min(daily_admission_calls(&job.document, calls)))
+            }
             Ok(reserved) => reserved,
             Err(_) => return Ok(GraphJobClaim::Existing(load_job(tx, job_id)?)),
         }
