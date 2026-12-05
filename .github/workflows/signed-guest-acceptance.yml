@@ -3,7 +3,9 @@ name: Loupist v0.2.0 signed draft Mac acceptance
 on:
   push:
     branches: [codex/v020-mac-draft-qa]
-    paths: [apps/loupist/e2e/signed-guest/candidate-pins.json]
+    paths:
+      - apps/loupist/e2e/signed-guest/candidate-pins.json
+      - apps/loupist/e2e/signed-guest/stage.py
 
 permissions:
   contents: read
