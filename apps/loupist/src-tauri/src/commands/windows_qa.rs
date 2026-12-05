@@ -17,6 +17,22 @@ use crate::{
     python_run::workbook::{WorkbookRead, WorkbookRequest},
 };
 
+const CALCULATION: &str = r#"from pathlib import Path
+import os
+assert "GITHUB_ACTIONS" not in os.environ
+assert not Path(".qa-private").exists()
+try:
+    Path("ungranted.txt").write_text("unexpected")
+except OSError:
+    pass
+else:
+    raise AssertionError("workspace root accepted a guest write")
+a, b = map(int, Path("quantities.txt").read_text().splitlines())
+result = str(a * b)
+Path("outputs/result.txt").write_text(result)
+print(result)
+"#;
+
 pub(crate) async fn check(
     app: &tauri::AppHandle,
 ) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
@@ -71,17 +87,26 @@ pub(crate) async fn check(
         display_currency: None,
     };
     fs::write(workspace.join("quantities.txt"), "6\n7\n")?;
-    let calculation = executor.execute(&policy, ToolMethod::PythonRun, json!({
-        "code": "from pathlib import Path\na, b = map(int, Path('quantities.txt').read_text().splitlines())\nresult = str(a * b)\nPath('outputs/result.txt').write_text(result)\nprint(result)"
-    })).await?;
-    executor.host_shutdown().await;
+    fs::write(workspace.join(".qa-private"), "synthetic marker")?;
+    let calculation = executor
+        .execute(&policy, ToolMethod::PythonRun, json!({"code": CALCULATION}))
+        .await?;
     let stdout = calculation["stdout"].as_str().unwrap_or("").trim();
     if calculation["status"] != "completed" || stdout != "42" {
         return Err(format!("run_python: {calculation}").into());
     }
     let written = fs::read_to_string(workspace.join("outputs/result.txt"))?;
-    if written != stdout {
-        return Err("run_python output disagrees with granted file writeback".into());
+    if written != stdout || workspace.join("ungranted.txt").try_exists()? {
+        return Err("run_python file writeback disagrees with workspace grants".into());
+    }
+    let interrupted = executor.execute(&policy, ToolMethod::PythonRun, json!({
+        "code": "from pathlib import Path\nPath('outputs/before-timeout.txt').write_text('saved')\nwhile True:\n    pass",
+        "timeout_seconds": 8
+    })).await?;
+    executor.host_shutdown().await;
+    let before_timeout = fs::read_to_string(workspace.join("outputs/before-timeout.txt"))?;
+    if interrupted["status"] != "timed_out" || before_timeout != "saved" {
+        return Err(format!("run_python timed writeback: {interrupted}").into());
     }
     let file = "비교.xlsx";
     fs::write(
@@ -120,7 +145,8 @@ pub(crate) async fn check(
     fs::write(
         profile.join("windows-workspace-qa.json"),
         serde_json::to_vec_pretty(&json!({
-            "run_python": {"stdout": stdout, "outputs/result.txt": written},
+            "run_python": {"stdout": stdout, "outputs/result.txt": written,
+                "timeout_status": interrupted["status"], "outputs/before-timeout.txt": before_timeout},
             "workspace_workbook_read": {"sheet": sheet, "B2": b2},
         }))?,
     )?;

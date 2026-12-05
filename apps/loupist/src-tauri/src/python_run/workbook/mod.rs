@@ -12,6 +12,7 @@ use tokio::sync::Mutex;
 use crate::{
     app::CommandError,
     fs::{loupist_root::BoundLoupistRoot, workspace_files},
+    web::SearchCancel,
 };
 
 const MAX_CACHE_ENTRIES: usize = 16;
@@ -186,7 +187,7 @@ pub(crate) async fn read(
     if !["xlsx", "xlsm"].iter().any(|e| ext.eq_ignore_ascii_case(e)) {
         return Ok(WorkbookRead::UnsupportedFormat);
     }
-    let mut entries = previews.0.lock().await;
+    let mut entries = previews.0.clone().lock_owned().await;
     let input = tokio::task::spawn_blocking(move || {
         let bytes =
             workspace_files::exact_bytes(&root, &request.path, super::MAX_FILE_BYTES as usize)?;
@@ -215,18 +216,25 @@ pub(crate) async fn read(
         return Ok(WorkbookRead::Ready(entry.projection.clone()));
     }
     progress(WorkbookProgress::ReadingSheet);
+    let cache_root = cache_root.to_path_buf();
+    #[cfg(windows)]
+    let snapshot_parent = cache_root.clone();
     let snapshot = tokio::task::spawn_blocking(move || {
         guard(&bytes)?;
-        let mut builder = tempfile::Builder::new();
-        builder.prefix("loupist-workbook-");
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            builder.permissions(std::fs::Permissions::from_mode(0o700));
-        }
-        let dir = builder
-            .tempdir()
-            .map_err(|_| WorkbookRead::WorkerUnavailable)?;
+        #[cfg(windows)]
+        let dir = super::snapshot::Staging::new_in(&snapshot_parent);
+        #[cfg(not(windows))]
+        let dir = {
+            let mut builder = tempfile::Builder::new();
+            builder.prefix("loupist-workbook-");
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                builder.permissions(std::fs::Permissions::from_mode(0o700));
+            }
+            builder.tempdir()
+        };
+        let dir = dir.map_err(|_| WorkbookRead::WorkerUnavailable)?;
         for name in ["workspace", "attachments", "scratch"] {
             std::fs::create_dir(dir.path().join(name))
                 .map_err(|_| WorkbookRead::WorkerUnavailable)?;
@@ -241,24 +249,41 @@ pub(crate) async fn read(
         Ok(dir) => dir,
         Err(reason) => return Ok(reason),
     };
-    let result = project(snapshot.path(), cache_root, request.sheet_index).await;
-    if let WorkbookRead::Ready(projection) = &result {
-        if entries.len() == MAX_CACHE_ENTRIES {
-            entries.pop_front();
+    // If the renderer request goes away, the channel closes. The detached
+    // task still owns the snapshot and the preview lane until worker cleanup.
+    let (_caller, receiver) = tokio::sync::watch::channel(false);
+    tokio::spawn(async move {
+        let result = project(
+            snapshot.path(),
+            &cache_root,
+            request.sheet_index,
+            SearchCancel::from_watch(receiver),
+        )
+        .await;
+        if let WorkbookRead::Ready(projection) = &result {
+            if entries.len() == MAX_CACHE_ENTRIES {
+                entries.pop_front();
+            }
+            entries.push_back(Cached {
+                digest,
+                default_sheet: request.sheet_index.is_none(),
+                projection: projection.clone(),
+            });
         }
-        entries.push_back(Cached {
-            digest,
-            default_sheet: request.sheet_index.is_none(),
-            projection: projection.clone(),
-        });
-    }
-    Ok(result)
+        result
+    })
+    .await
+    .map_err(|_| CommandError::internal("workbook projection interrupted"))
 }
 
-#[cfg(unix)]
-async fn project(snapshot: &Path, cache_root: &Path, index: Option<u16>) -> WorkbookRead {
+#[cfg(any(unix, windows))]
+async fn project(
+    snapshot: &Path,
+    cache_root: &Path,
+    index: Option<u16>,
+    disconnected: SearchCancel,
+) -> WorkbookRead {
     use super::{compiled_identity, supervise_worker, PythonCache, WorkerRequest};
-    use crate::web::SearchCancel;
     let (Some(worker), Some(runtime)) = (super::worker_path(), super::runtime_dir()) else {
         return WorkbookRead::WorkerUnavailable;
     };
@@ -277,18 +302,8 @@ async fn project(snapshot: &Path, cache_root: &Path, index: Option<u16>) -> Work
         snapshot: snapshot.into(),
         writable: Vec::new(),
     };
-    let Ok(bytes) = serde_json::to_vec(&request) else {
-        return WorkbookRead::WorkerUnavailable;
-    };
-    let Ok(out) = supervise_worker(
-        &worker,
-        snapshot,
-        &bytes,
-        wall,
-        SearchCancel::never(),
-        SearchCancel::never(),
-    )
-    .await
+    let Ok(out) =
+        supervise_worker(&worker, &request, wall, SearchCancel::never(), disconnected).await
     else {
         return WorkbookRead::WorkerUnavailable;
     };
@@ -305,8 +320,8 @@ async fn project(snapshot: &Path, cache_root: &Path, index: Option<u16>) -> Work
     }
 }
 
-#[cfg(not(unix))]
-async fn project(_: &Path, _: &Path, _: Option<u16>) -> WorkbookRead {
+#[cfg(not(any(unix, windows)))]
+async fn project(_: &Path, _: &Path, _: Option<u16>, _: SearchCancel) -> WorkbookRead {
     WorkbookRead::WorkerUnavailable
 }
 

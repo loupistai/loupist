@@ -158,6 +158,8 @@ function Test-InstalledQaRestart([string]$Binary, [string]$Product, [string]$Ide
         $observed = Get-Content -LiteralPath $receipt -Raw | ConvertFrom-Json
         if ($observed.run_python.stdout -cne "42" -or
             $observed.run_python.'outputs/result.txt' -cne "42" -or
+            $observed.run_python.timeout_status -cne "timed_out" -or
+            $observed.run_python.'outputs/before-timeout.txt' -cne "saved" -or
             $observed.workspace_workbook_read.sheet -cne "Comparison" -or
             $observed.workspace_workbook_read.B2 -cne "12,000") {
             throw "Installed Windows host results differ from the synthetic fixtures."

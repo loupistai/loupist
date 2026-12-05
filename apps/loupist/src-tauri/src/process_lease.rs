@@ -43,10 +43,11 @@ use windows_sys::Win32::{
             AssignProcessToJobObject, CreateJobObjectW, JobObjectBasicAccountingInformation,
             JobObjectExtendedLimitInformation, QueryInformationJobObject, SetInformationJobObject,
             TerminateJobObject, JOBOBJECT_BASIC_ACCOUNTING_INFORMATION,
-            JOBOBJECT_EXTENDED_LIMIT_INFORMATION, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
+            JOBOBJECT_EXTENDED_LIMIT_INFORMATION, JOB_OBJECT_LIMIT_ACTIVE_PROCESS,
+            JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
         },
         Threading::{
-            GetProcessIdOfThread, OpenThread, ResumeThread, CREATE_SUSPENDED,
+            GetProcessIdOfThread, OpenThread, ResumeThread, CREATE_NO_WINDOW, CREATE_SUSPENDED,
             THREAD_QUERY_LIMITED_INFORMATION, THREAD_SUSPEND_RESUME,
         },
     },
@@ -201,6 +202,21 @@ impl ChildProcessJob {
     }
 
     pub fn assign(child: &Child) -> Result<Self, ProcessLeaseError> {
+        Self::assign_with_process_limit(child, None)
+    }
+
+    pub(crate) fn configure_single_process_command(command: &mut tokio::process::Command) {
+        command.creation_flags(CREATE_SUSPENDED | CREATE_NO_WINDOW);
+    }
+
+    pub(crate) fn assign_single_process(child: &Child) -> Result<Self, ProcessLeaseError> {
+        Self::assign_with_process_limit(child, Some(1))
+    }
+
+    fn assign_with_process_limit(
+        child: &Child,
+        active_process_limit: Option<u32>,
+    ) -> Result<Self, ProcessLeaseError> {
         let process_id = child.id().ok_or(ProcessLeaseError::IdentityMismatch)?;
         let process = child
             .raw_handle()
@@ -214,6 +230,10 @@ impl ChildProcessJob {
 
         let mut limits = JOBOBJECT_EXTENDED_LIMIT_INFORMATION::default();
         limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+        if let Some(limit) = active_process_limit {
+            limits.BasicLimitInformation.LimitFlags |= JOB_OBJECT_LIMIT_ACTIVE_PROCESS;
+            limits.BasicLimitInformation.ActiveProcessLimit = limit;
+        }
         // SAFETY: `limits` has the exact layout and size required by the
         // JobObjectExtendedLimitInformation information class.
         let configured = unsafe {

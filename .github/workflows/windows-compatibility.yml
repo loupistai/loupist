@@ -33,6 +33,7 @@ jobs:
           cargo test --locked --lib --
           python_run::snapshot:: python_run::supervise:: python_run::windows_runtime::
           fs::workspace_files::tests:: python_run::workbook::tests::
+          exact_bytes_ single_process_job_refuses_descendants
 
   package-smoke:
     if: github.repository == 'loupistai/loupist'

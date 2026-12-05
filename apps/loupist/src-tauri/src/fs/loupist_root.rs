@@ -13,27 +13,24 @@ use crate::{
 #[cfg(unix)]
 use crate::fs::pinned_root::{PinnedLoupistRoot, PinnedRootError};
 #[cfg(windows)]
-use crate::fs::windows::{filesystem_identity, open_directory_no_reparse};
+use crate::fs::windows::{filesystem_identity, open_workspace_root};
 
 #[cfg(windows)]
 #[derive(Debug)]
 struct WindowsPinnedLoupistRoot {
-    _handle: File,
+    handle: File,
     identity: RootFilesystemIdentity,
 }
 
 #[cfg(windows)]
 impl WindowsPinnedLoupistRoot {
-    fn open_unbound(path: PathBuf) -> Result<Self, std::io::Error> {
-        let handle = open_directory_no_reparse(&path)?;
+    fn open_unbound(path: &Path) -> Result<Self, std::io::Error> {
+        let handle = open_workspace_root(path)?;
         let identity = filesystem_identity(&handle)?;
-        Ok(Self {
-            _handle: handle,
-            identity,
-        })
+        Ok(Self { handle, identity })
     }
 
-    fn open(path: PathBuf, expected: &RootFilesystemIdentity) -> Result<Self, std::io::Error> {
+    fn open(path: &Path, expected: &RootFilesystemIdentity) -> Result<Self, std::io::Error> {
         let pinned = Self::open_unbound(path)?;
         if !pinned.identity.matches_binding(expected) {
             return Err(std::io::Error::new(
@@ -78,8 +75,7 @@ impl BoundLoupistRoot {
         }
         #[cfg(windows)]
         {
-            let pinned =
-                WindowsPinnedLoupistRoot::open_unbound(path.clone()).map_err(map_internal)?;
+            let pinned = WindowsPinnedLoupistRoot::open_unbound(&path).map_err(map_internal)?;
             Ok(Self {
                 pinned: Arc::new(pinned),
                 path,
@@ -106,6 +102,11 @@ impl BoundLoupistRoot {
         {
             &self.path
         }
+    }
+
+    #[cfg(windows)]
+    pub(crate) fn directory_handle(&self) -> &File {
+        &self.pinned.handle
     }
 
     pub(crate) fn identity(&self) -> Option<RootFilesystemIdentity> {
@@ -149,7 +150,7 @@ pub(crate) fn profile_workspace(
         let expected = profile.root_filesystem_identity.as_ref().ok_or_else(|| {
             CommandError::conflict("Loupist root identity is missing; reconnect its folder")
         })?;
-        let pinned = WindowsPinnedLoupistRoot::open(path.clone(), expected).map_err(|_| {
+        let pinned = WindowsPinnedLoupistRoot::open(&path, expected).map_err(|_| {
             CommandError::conflict("Loupist root moved or was rebound; reconnect its folder")
         })?;
         Ok(BoundLoupistRoot {
@@ -205,6 +206,75 @@ fn map_profile_root_error(error: PinnedRootError) -> CommandError {
         PinnedRootError::InvalidPath | PinnedRootError::NotDirectory | PinnedRootError::Io(_) => {
             CommandError::conflict("Loupist root moved or was rebound; reconnect its folder")
         }
+    }
+}
+
+#[cfg(all(test, windows))]
+mod windows_tests {
+    use super::*;
+    use crate::fs::workspace_files;
+
+    #[test]
+    fn exact_bytes_stays_with_the_bound_root_if_its_path_points_elsewhere() {
+        let temporary = tempfile::tempdir().unwrap();
+        let admitted = temporary.path().join("admitted");
+        let alternate = temporary.path().join("alternate");
+        for (directory, bytes) in [(&admitted, b"trusted"), (&alternate, b"outside")] {
+            std::fs::create_dir_all(directory.join("reports")).unwrap();
+            std::fs::write(directory.join("reports/comparison.xlsx"), bytes).unwrap();
+        }
+        let mut root = BoundLoupistRoot::open_unbound(admitted.canonicalize().unwrap()).unwrap();
+        root.path = alternate.canonicalize().unwrap();
+        assert_eq!(
+            workspace_files::exact_bytes(&root, "reports/comparison.xlsx", 20).unwrap(),
+            b"trusted"
+        );
+        assert!(workspace_files::list(&root, "reports").is_err());
+    }
+
+    #[test]
+    fn exact_bytes_rejects_hard_link_aliases_and_alternate_streams() {
+        let temporary = tempfile::tempdir().unwrap();
+        let admitted = temporary.path().join("admitted");
+        std::fs::create_dir(&admitted).unwrap();
+        let outside = temporary.path().join("outside.xlsx");
+        std::fs::write(&outside, b"outside").unwrap();
+        std::fs::hard_link(&outside, admitted.join("aliased.xlsx")).unwrap();
+        std::fs::write(admitted.join("comparison.xlsx"), b"ordinary").unwrap();
+        std::fs::write(admitted.join("comparison.xlsx:outside.xlsx"), b"stream").unwrap();
+        let root = BoundLoupistRoot::open_unbound(admitted.canonicalize().unwrap()).unwrap();
+        assert_eq!(
+            workspace_files::exact_bytes(&root, "comparison.xlsx", 20).unwrap(),
+            b"ordinary"
+        );
+        assert!(workspace_files::exact_bytes(&root, "aliased.xlsx", 20).is_err());
+        assert!(workspace_files::exact_bytes(&root, "comparison.xlsx:outside.xlsx", 20).is_err());
+    }
+
+    #[test]
+    fn exact_bytes_and_root_binding_reject_windows_reparse_points() {
+        use std::os::windows::fs::{symlink_dir, symlink_file};
+
+        let temporary = tempfile::tempdir().unwrap();
+        let admitted = temporary.path().join("admitted");
+        let outside = temporary.path().join("outside");
+        std::fs::create_dir(&admitted).unwrap();
+        std::fs::create_dir(&outside).unwrap();
+        let report = outside.join("comparison.xlsx");
+        std::fs::write(&report, b"outside").unwrap();
+        if let Err(error) = symlink_file(&report, admitted.join("comparison.xlsx")) {
+            if error.kind() == std::io::ErrorKind::PermissionDenied {
+                eprintln!("Windows test host lacks symlink creation privileges");
+                return;
+            }
+            panic!("failed to create a workbook symlink: {error}");
+        }
+        let directory_link = admitted.join("reports");
+        symlink_dir(&outside, &directory_link).unwrap();
+        let root = BoundLoupistRoot::open_unbound(admitted.canonicalize().unwrap()).unwrap();
+        assert!(workspace_files::exact_bytes(&root, "comparison.xlsx", 20).is_err());
+        assert!(workspace_files::exact_bytes(&root, "reports/comparison.xlsx", 20).is_err());
+        assert!(BoundLoupistRoot::open_unbound(directory_link).is_err());
     }
 }
 

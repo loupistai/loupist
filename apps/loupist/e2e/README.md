@@ -231,8 +231,13 @@ same readable SQLite catalog across both launches before uninstalling.
 
 On the PC, exercise the interactive installer, rendered WebView2 controls,
 Korean IME, native file picker, and user changes saved across a restart.
-The bundled Python WASI smoke starts the worker directly. The Windows app's
-`run_python` and workbook preview commands remain unavailable.
+The Windows QA workflow also launches the installed app with
+`--check-windows-workspace`. In the disposable QA profile, the production
+`run_python` broker method multiplies two numbers from a workspace file and
+writes `42` to `outputs/result.txt`. The Files command
+`workspace_workbook_read` opens a synthetic workbook and reads `12,000` from
+`Comparison!B2`. The installer artifact includes the observed values in
+`windows-workspace-qa.json`.
 
 ### Prepare the PC and verify the installer
 
@@ -297,7 +302,12 @@ The bundled Python WASI smoke starts the worker directly. The Windows app's
    Task Manager, and launch it again from the same Start entry. Reopen Bot
    if needed. Confirm the Loupist name, language, theme, draft, and single
    attachment survived the process restart without repeating onboarding.
-6. Close the QA app and uninstall **Loupist Windows QA** through Installed
+6. Copy the [synthetic comparison workbook](../src-tauri/src/python_run/workbook/comparison.xlsx)
+   into the QA Loupist's workspace with Explorer. Open it in the **Files**
+   panel. Confirm the selected sheet is **Comparison**, A2 shows **Issuer A**
+   and B2 shows **12,000**. Record the visible cells and Korean filename if
+   you renamed the fixture.
+7. Close the QA app and uninstall **Loupist Windows QA** through Installed
    apps. Check that the QA entry and installed executable disappear. If the
    uninstaller offers to remove app data, keep it until the report is complete.
    Record any remaining QA files separately from the installed binaries.

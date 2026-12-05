@@ -108,7 +108,7 @@ impl Drop for WindowsPipeSecurity {
 }
 
 #[cfg(windows)]
-fn current_user_sid_string() -> io::Result<String> {
+pub(crate) fn current_user_sid_string() -> io::Result<String> {
     let mut token: HANDLE = std::ptr::null_mut();
     // SAFETY: the pseudo process handle is always valid and `token` is writable.
     if unsafe { OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut token) } == 0 {

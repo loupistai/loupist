@@ -25,6 +25,9 @@ fn main() {
     println!("cargo:rerun-if-env-changed=LOUPIST_COMMUNITY_INDEX_URL");
     println!("cargo:rerun-if-env-changed=LOUPIST_GALLERY_TERMS_URL");
     embed_pi_runtime_tree_digest();
+    if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("windows") {
+        embed_windows_python_manifest_digest();
+    }
     embed_marketplace_bundle();
     check_world_model_list();
     tauri_build::build()
@@ -144,6 +147,25 @@ fn embed_pi_runtime_tree_digest() {
             println!("cargo:rustc-env=LOUPIST_PI_RUNTIME_TREE_SHA256=unavailable");
         }
         Err(error) => panic!("release Pi runtime tree is unavailable: {error}"),
+    }
+}
+
+fn embed_windows_python_manifest_digest() {
+    let path = Path::new("resources/python-runtime/.runtime.json");
+    println!("cargo:rerun-if-changed={}", path.display());
+    match fs::read(path) {
+        Ok(bytes) => {
+            let digest = hex_digest(Sha256::digest(bytes).as_slice());
+            println!("cargo:rustc-env=LOUPIST_WINDOWS_PYTHON_MANIFEST_SHA256={digest}");
+        }
+        Err(_)
+            if !release_profile()
+                && tauri_build::is_dev()
+                && std::env::var_os("CARGO_FEATURE_WINDOWS_QA").is_none() =>
+        {
+            println!("cargo:rustc-env=LOUPIST_WINDOWS_PYTHON_MANIFEST_SHA256=unavailable");
+        }
+        Err(error) => panic!("staged Windows Python manifest is unavailable: {error}"),
     }
 }
 

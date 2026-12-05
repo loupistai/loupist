@@ -121,13 +121,29 @@ pub(super) fn open_relative(
     path: &str,
     directory: bool,
 ) -> Result<File, CommandError> {
-    let full = root.path().join(path);
-    let _ancestors =
-        crate::fs::windows::open_parent_directories_no_reparse(&full).map_err(io_error)?;
+    use crate::fs::windows::{open_child_directory, open_child_regular};
+    use std::ffi::OsStr;
+
+    if path == "." {
+        if !directory {
+            return Err(CommandError::invalid("select a workspace file"));
+        }
+        return root.directory_handle().try_clone().map_err(io_error);
+    }
+    let mut parts = path.rsplitn(2, '/');
+    let leaf = OsStr::new(parts.next().unwrap());
+    let mut ancestors = Vec::new();
+    if let Some(parent) = parts.next() {
+        for component in parent.split('/') {
+            let current = ancestors.last().unwrap_or(root.directory_handle());
+            ancestors.push(open_child_directory(current, OsStr::new(component)).map_err(io_error)?);
+        }
+    }
+    let parent = ancestors.last().unwrap_or(root.directory_handle());
     if directory {
-        crate::fs::windows::open_directory_no_reparse(&full).map_err(io_error)
+        open_child_directory(parent, leaf).map_err(io_error)
     } else {
-        crate::fs::windows::open_regular_no_reparse(&full).map_err(io_error)
+        open_child_regular(parent, leaf).map_err(io_error)
     }
 }
 
@@ -188,11 +204,19 @@ pub(crate) fn list(
     }
     #[cfg(windows)]
     {
+        use crate::fs::windows::{
+            filesystem_identity, open_directory_no_reparse, open_parent_directories_no_reparse,
+        };
         // Windows directory handles omit delete sharing; retained ancestors stop
         // a rename/reparse replacement during this path-based directory walk.
         let full = root.path().join(&path);
-        let _ancestors =
-            crate::fs::windows::open_parent_directories_no_reparse(&full).map_err(io_error)?;
+        let _ancestors = open_parent_directories_no_reparse(&full).map_err(io_error)?;
+        let named = open_directory_no_reparse(&full).map_err(io_error)?;
+        if filesystem_identity(&directory).map_err(io_error)?
+            != filesystem_identity(&named).map_err(io_error)?
+        {
+            return Err(CommandError::conflict("workspace directory changed; retry"));
+        }
         for (index, entry) in std::fs::read_dir(&full).map_err(io_error)?.enumerate() {
             if index >= MAX_DIRECTORY_ENTRIES {
                 truncated = true;
@@ -326,6 +350,17 @@ pub(crate) fn exact_bytes(
     let path = relative_path(input)?;
     let file = open_relative(root, &path, false)?;
     let before = file.metadata().map_err(io_error)?;
+    #[cfg(windows)]
+    let validate_link_count = || {
+        if crate::fs::windows::number_of_links(&file).map_err(io_error)? != 1 {
+            return Err(CommandError::invalid(
+                "select a workspace file without hard links",
+            ));
+        }
+        Ok(())
+    };
+    #[cfg(windows)]
+    validate_link_count()?;
     let limit_error = || {
         let size = if limit >= 1024 * 1024 && limit.is_multiple_of(1024 * 1024) {
             format!("{} MiB", limit / (1024 * 1024))
@@ -349,6 +384,8 @@ pub(crate) fn exact_bytes(
         .read_to_end(&mut bytes)
         .map_err(io_error)?;
     let after = file.metadata().map_err(io_error)?;
+    #[cfg(windows)]
+    validate_link_count()?;
     if bytes.len() > limit {
         return Err(limit_error());
     }

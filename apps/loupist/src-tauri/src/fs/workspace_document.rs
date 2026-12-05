@@ -258,17 +258,39 @@ fn open_with(
     };
     match admit(root, input) {
         Err(reason) => WorkspaceDocumentOpen::Refused { reason },
-        Ok((relative, file)) => match dispatch(&file, &root.path().join(relative)) {
-            Ok(application_name) => WorkspaceDocumentOpen::Requested { application_name },
-            Err(error) => {
-                let description = error.to_string();
-                let reason = description.split_whitespace().collect::<Vec<_>>().join(" ");
-                WorkspaceDocumentOpen::HandlerUnavailable {
-                    application_name: application_name(&file),
-                    reason: (!reason.is_empty()).then(|| crate::util::shorten(&reason, 384)),
+        Ok((relative, file)) => {
+            let path = root.path().join(relative);
+            #[cfg(windows)]
+            let _named_file = {
+                use super::windows::{filesystem_identity, open_regular_no_reparse};
+                let checked = || {
+                    let named = open_regular_no_reparse(&path)?;
+                    if filesystem_identity(&file)? != filesystem_identity(&named)? {
+                        return Err(io::Error::other("document path changed"));
+                    }
+                    Ok(named)
+                };
+                match checked() {
+                    Ok(named) => named,
+                    Err(_) => {
+                        return WorkspaceDocumentOpen::Refused {
+                            reason: DocumentRefusal::InaccessibleFile,
+                        };
+                    }
+                }
+            };
+            match dispatch(&file, &path) {
+                Ok(application_name) => WorkspaceDocumentOpen::Requested { application_name },
+                Err(error) => {
+                    let description = error.to_string();
+                    let reason = description.split_whitespace().collect::<Vec<_>>().join(" ");
+                    WorkspaceDocumentOpen::HandlerUnavailable {
+                        application_name: application_name(&file),
+                        reason: (!reason.is_empty()).then(|| crate::util::shorten(&reason, 384)),
+                    }
                 }
             }
-        },
+        }
     }
 }
 

@@ -57,15 +57,15 @@ fn large_sheet() -> Vec<u8> {
     dst.finish().unwrap().into_inner()
 }
 
-#[cfg(unix)]
+#[cfg(any(unix, windows))]
 #[tokio::test]
 #[ignore = "requires the staged WASI Python runtime"]
 async fn workbook_projection_in_the_pinned_worker() {
+    let _worker = crate::python_run::PYTHON_WORKER_TEST_LOCK.lock().await;
     let dir = tempfile::tempdir().unwrap();
     let root = BoundLoupistRoot::open_unbound(dir.path().canonicalize().unwrap()).unwrap();
     let cache = WorkbookCache::default();
     let compiler = tempfile::tempdir().unwrap();
-    let large = large_sheet();
     // Optionally time a QA export with the same command and cache as Files.
     let qa = std::env::var_os("LOUPIST_WORKBOOK_TIMING_FIXTURE")
         .map(|path| std::fs::read(path).unwrap());
@@ -73,12 +73,14 @@ async fn workbook_projection_in_the_pinned_worker() {
     if let Some(bytes) = qa.as_deref() {
         cases.push(("qa-export", bytes, None));
     }
-    cases.extend([
-        ("comparison", COMPARISON, Some(4)),
-        ("100k", large.as_slice(), Some(100000)),
-    ]);
+    cases.push(("comparison", COMPARISON, Some(4)));
+    #[cfg(unix)]
+    let large = large_sheet();
+    #[cfg(unix)]
+    cases.push(("100k", large.as_slice(), Some(100000)));
+    std::fs::create_dir(root.path().join("비교 자료")).unwrap();
     for (label, bytes, total) in cases {
-        let path = format!("{label}.xlsx");
+        let path = format!("비교 자료/{label}.xlsx");
         std::fs::write(root.path().join(&path), bytes).unwrap();
         let request = |sheet_index| WorkbookRequest {
             loupist_id: "fixture".into(),
@@ -117,6 +119,8 @@ async fn workbook_projection_in_the_pinned_worker() {
             continue;
         }
         assert_eq!(result.selected_sheet, Some(1));
+        assert_eq!(result.sheets[1].name, "Comparison");
+        assert_eq!((result.first_row, result.first_column), (Some(1), Some(1)));
         assert!(result.sheets[2].hidden);
         let vals: Vec<_> = result.rows[1].iter().map(|c| c.display.as_str()).collect();
         assert_eq!(&vals[..3], &["Issuer A", "12,000", "12.5%"]);
