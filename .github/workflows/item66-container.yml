@@ -22,10 +22,6 @@ jobs:
           if ($LASTEXITCODE) { throw 'Download failed' }
           if ((Get-FileHash -Algorithm SHA512 $binary).Hash -ne 'e1fed5a7e87a1235822a3714f898481bffa0597be98fa72bc6b1fce7e31930daf1b0d47c1d6ba949202d8853862551b3c9ab382d7c935a7af0e1d0bbc646f2e5') { throw 'Digest mismatch' }
           if ((Get-AuthenticodeSignature $binary).Status -ne 'Valid') { throw 'Signature mismatch' }
-      - name: Restricted AppContainer
+      - name: Inspect the personal OAuth terminal capability
         shell: pwsh
-        run: python .github/qa/agy_appcontainer_probe.py --temporary-runner-profile --agy "$env:RUNNER_TEMP/agy.exe"
-      - name: Standard AppContainer
-        if: '!cancelled() && steps.verify.outcome == ''success'''
-        shell: pwsh
-        run: python .github/qa/agy_appcontainer_probe.py --temporary-runner-profile --agy "$env:RUNNER_TEMP/agy.exe" --appcontainer
+        run: python .github/qa/agy_appcontainer_probe_terminal.py --temporary-runner-profile --agy "$env:RUNNER_TEMP/agy.exe" --appcontainer
