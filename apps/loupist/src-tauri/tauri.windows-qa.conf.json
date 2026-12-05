@@ -1,0 +1,25 @@
+{
+  "productName": "Loupist Windows QA",
+  "identifier": "com.monarchjuno.loupist.windows-qa",
+  "app": {
+    "windows": [
+      {
+        "label": "main",
+        "title": "Loupist Windows QA",
+        "width": 1280,
+        "height": 820,
+        "minWidth": 700,
+        "minHeight": 560,
+        "resizable": true,
+        "dragDropEnabled": false
+      }
+    ]
+  },
+  "plugins": {
+    "deep-link": {
+      "desktop": {
+        "schemes": []
+      }
+    }
+  }
+}

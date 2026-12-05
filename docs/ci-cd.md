@@ -63,6 +63,22 @@ audit prints `WARN`. When another maintainer joins, restore
 `prevent_self_review: true`; the audit rejects self-review with multiple maintainers.
 Enable immutable GitHub Releases.
 
+## Windows x64 QA
+
+Pushes to `codex/windows-x64-qa` in the public repository run the Windows
+compatibility workflow on a standard `windows-latest` runner. It builds a
+current-user NSIS installer from that exact commit using the shared package
+resource map, pinned Pi, OpenBB, ripgrep, the embedding model and Python WASI.
+The job installs into a disposable path containing Korean characters, checks
+the installed x64 executables and resource contents, runs offline helper
+checks and uninstalls the app.
+
+The artifact contains the installer, its SHA-256 and the build identity.
+Loupist Windows QA uses the source version, a separate profile and the debug
+helper trust policy to make the unsigned build usable on a test PC. Use test
+data for this build. Windows release signing and publication are outside this
+workflow.
+
 Before every release tag and stable promotion, run the checked-in, read-only audit
 from an authenticated GitHub CLI session:
 

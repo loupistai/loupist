@@ -5,7 +5,9 @@ param(
     [Parameter(Mandatory = $true)]
     [string]$ExpectedVersion,
 
-    [switch]$RequireDistributionSigning
+    [switch]$RequireDistributionSigning,
+
+    [switch]$Qa
 )
 
 $ErrorActionPreference = "Stop"
@@ -158,9 +160,18 @@ $repoRoot = (Resolve-Path (Join-Path $appRoot "..\..")).Path
 $tauriConfigPath = Join-Path $appRoot "src-tauri\tauri.conf.json"
 $tauriConfig = Get-Content -LiteralPath $tauriConfigPath -Raw | ConvertFrom-Json
 $productName = [string]$tauriConfig.productName
+if ($Qa) {
+    if ($RequireDistributionSigning) {
+        throw "QA expects the unsigned test package."
+    }
+    $qaConfig = Get-Content -LiteralPath (Join-Path $appRoot "src-tauri\tauri.windows-qa.conf.json") -Raw |
+        ConvertFrom-Json
+    $productName = [string]$qaConfig.productName
+}
 $publisher = [string]$tauriConfig.bundle.publisher
 $bundleIdentifier = [string]$tauriConfig.identifier
-if ($productName -ne "Loupist" -or
+$expectedProduct = if ($Qa) { "Loupist Windows QA" } else { "Loupist" }
+if ($productName -ne $expectedProduct -or
     $publisher -ne "Loupist" -or
     $bundleIdentifier -ne "com.monarchjuno.loupist" -or
     $tauriConfig.bundle.windows.nsis.installMode -ne "currentUser" -or
@@ -200,7 +211,7 @@ $publisherRegistryExisted = Test-Path -LiteralPath $publisherRegistryPath
 
 $temporaryParent = if ($env:RUNNER_TEMP) { $env:RUNNER_TEMP } else { [IO.Path]::GetTempPath() }
 $temporaryParent = (Resolve-Path -LiteralPath $temporaryParent).Path
-$installRoot = Join-Path $temporaryParent ("loupist-installed-" + [guid]::NewGuid().ToString("N"))
+$installRoot = Join-Path $temporaryParent ("loupist-installed-한글-" + [guid]::NewGuid().ToString("N"))
 if (Test-Path -LiteralPath $installRoot) {
     throw "Generated install root already exists."
 }
@@ -221,6 +232,10 @@ try {
     $openbbRuntime = Join-Path $runtimeDir "openbb"
     $openbbBinary = Join-Path $openbbRuntime "loupist-openbb.exe"
     $agentDir = Join-Path $installRoot "loupist-agent"
+    $pythonRuntime = Join-Path $installRoot "python-runtime"
+    $pythonWorker = Join-Path $pythonRuntime "loupist-python-worker.exe"
+    $ripgrep = Join-Path $runtimeDir "workspace-tools\rg.exe"
+    $embedAssets = Join-Path $installRoot "embed_assets"
     $uninstaller = Join-Path $installRoot "uninstall.exe"
 
     $retiredCore = Join-Path $installRoot "loupist-core.exe"
@@ -232,6 +247,11 @@ try {
         $mainBinary,
         $piBinary,
         $openbbBinary,
+        $pythonWorker,
+        $ripgrep,
+        (Join-Path $embedAssets "config.json"),
+        (Join-Path $embedAssets "model.safetensors"),
+        (Join-Path $embedAssets "tokenizer.json"),
         (Join-Path $runtimeDir "package.json"),
         (Join-Path $runtimeDir ".pi-version"),
         (Join-Path $runtimeDir ".pi-archive.sha256"),
@@ -299,7 +319,7 @@ try {
     if ($openbbNativeFiles.Count -eq 0) {
         throw "Installed OpenBB runtime contains no native Windows files."
     }
-    $installedNativeBinaries = @($mainBinary, $piBinary)
+    $installedNativeBinaries = @($mainBinary, $piBinary, $pythonWorker, $ripgrep)
     $installedNativeBinaries += $openbbNativeFiles
     foreach ($binary in $installedNativeBinaries) {
         Assert-X64Pe $binary
@@ -320,15 +340,16 @@ try {
         throw "Installed app registration identity is invalid."
     }
 
-    $sourceAgentDir = Join-Path $appRoot "agent"
-    $sourceAgentFiles = @(Get-ChildItem -LiteralPath $sourceAgentDir -Recurse -File -Force)
+    $resourceConfig = if ($Qa) { "tauri.package-smoke.conf.json" } else { "tauri.release.conf.json" }
+    $resourceMap = (Get-Content -LiteralPath (Join-Path $appRoot "src-tauri\$resourceConfig") -Raw |
+        ConvertFrom-Json).bundle.resources
+    $agentEntries = @($resourceMap.PSObject.Properties | Where-Object { $_.Value -like "loupist-agent/*" })
     $installedAgentFiles = @(Get-ChildItem -LiteralPath $agentDir -Recurse -File -Force)
-    if ($sourceAgentFiles.Count -ne $installedAgentFiles.Count) {
-        throw "Installed agent tree differs from the source tree."
+    if ($agentEntries.Count -eq 0 -or $agentEntries.Count -ne $installedAgentFiles.Count) {
+        throw "Installed agent tree differs from the configured bundle."
     }
-    foreach ($sourceFile in $sourceAgentFiles) {
-        $relative = [IO.Path]::GetRelativePath($sourceAgentDir, $sourceFile.FullName)
-        Assert-SameFile $sourceFile.FullName (Join-Path $agentDir $relative)
+    foreach ($entry in $agentEntries) {
+        Assert-SameFile (Join-Path "$appRoot\src-tauri" $entry.Name) (Join-Path $installRoot $entry.Value)
     }
     Assert-SameFile (Join-Path $repoRoot "LICENSE") (Join-Path $installRoot "LICENSE")
     Assert-SameFile (Join-Path $repoRoot "NOTICE") (Join-Path $installRoot "NOTICE")
@@ -353,6 +374,18 @@ try {
         "--openbb", $openbbBinary,
         "--openbb-runtime", $openbbRuntime
     ) 300
+
+    Invoke-CheckedProcess $pythonBinary @(
+        (Join-Path $scriptDir "stage_python_runtime.py"),
+        "--runtime", $pythonRuntime,
+        "--smoke"
+    ) 300
+    Invoke-CheckedProcess $pythonBinary @(
+        (Join-Path $scriptDir "stage_workspace_tools.py"),
+        "--runtime", $runtimeDir,
+        "--target", "x86_64-pc-windows-msvc",
+        "--verify"
+    )
 
     if ($RequireDistributionSigning) {
         $signedBinaries = @($mainBinary, $piBinary, $uninstaller)

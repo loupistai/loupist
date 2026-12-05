@@ -1,0 +1,104 @@
+name: Loupist Windows x64 QA
+
+on:
+  push:
+    branches: [codex/windows-x64-qa]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: loupist-windows-x64-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  package-smoke:
+    if: github.repository == 'loupistai/loupist'
+    runs-on: windows-latest
+    timeout-minutes: 90
+    env:
+      CARGO_INCREMENTAL: "0"
+      CARGO_PROFILE_DEV_DEBUG: "0"
+      PYTHONUTF8: "1"
+      TARGET: x86_64-pc-windows-msvc
+    steps:
+      - name: Check out public QA source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+
+      - name: Install pinned toolchains
+        uses: ./.github/actions/setup-toolchains
+        with:
+          node: "true"
+          rust: "true"
+          rust-targets: ${{ env.TARGET }}
+          python: "true"
+          save-cache: "false"
+
+      - name: Verify Windows host and toolchains
+        shell: pwsh
+        run: |
+          if ([Runtime.InteropServices.RuntimeInformation]::OSArchitecture -ne 'X64') {
+            throw "The QA build requires a native x64 runner."
+          }
+          rustc -vV
+          node --version
+          python --version
+          python apps/loupist/scripts/set-version.py --check
+          python apps/loupist/scripts/check-sidecars.py --windows-job-self-test
+
+      - name: Install renderer dependencies and test workspace paths
+        working-directory: apps/loupist
+        shell: pwsh
+        run: |
+          npm ci
+          node --test agent/workspace-resources.test.mjs agent/workspace-tools.test.mjs
+
+      - name: Stage pinned Windows helpers
+        shell: pwsh
+        run: apps/loupist/scripts/stage-windows-x64.ps1
+
+      - name: Build unsigned x64 NSIS test installer
+        working-directory: apps/loupist
+        shell: pwsh
+        run: >
+          npm exec -- tauri build --debug --target $env:TARGET --bundles nsis
+          --config src-tauri/tauri.package-smoke.conf.json
+          --config src-tauri/tauri.windows-qa.conf.json -- --locked
+
+      - name: Install, inspect and smoke-test the package
+        shell: pwsh
+        timeout-minutes: 20
+        run: |
+          $bundle = "apps/loupist/src-tauri/target/$env:TARGET/debug/bundle/nsis"
+          $installers = @(Get-ChildItem -LiteralPath $bundle -Filter "*-setup.exe" -File)
+          if ($installers.Count -ne 1) {
+            throw "Expected one Windows x64 NSIS installer."
+          }
+          $installer = $installers[0]
+          $version = (Get-Content apps/loupist/src-tauri/tauri.conf.json -Raw | ConvertFrom-Json).version
+          & apps/loupist/scripts/check-windows-installer.ps1 -Installer $installer.FullName -ExpectedVersion $version -Qa
+          $digest = (Get-FileHash -Algorithm SHA256 -LiteralPath $installer.FullName).Hash.ToLowerInvariant()
+          $signature = (Get-AuthenticodeSignature -LiteralPath $installer.FullName).Status
+          if ($signature -ne 'NotSigned') { throw "Unexpected installer signature: $signature" }
+          $artifact = Join-Path $env:RUNNER_TEMP "loupist-windows-x64-qa"
+          New-Item -ItemType Directory -Path $artifact | Out-Null
+          Copy-Item -LiteralPath $installer.FullName -Destination $artifact
+          "$digest  $($installer.Name)" | Set-Content (Join-Path $artifact "SHA256SUMS") -Encoding ascii
+          @(
+            "Source commit: $env:GITHUB_SHA",
+            "Source version: $version",
+            "Target: $env:TARGET",
+            "Installer Authenticode: $signature",
+            "Installer SHA-256: $digest"
+          ) | Set-Content (Join-Path $artifact "BUILD-INFO.txt") -Encoding ascii
+
+      - name: Upload Windows x64 QA installer
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: loupist-windows-x64-qa
+          path: ${{ runner.temp }}/loupist-windows-x64-qa/
+          if-no-files-found: error
+          retention-days: 30
+          compression-level: 0
