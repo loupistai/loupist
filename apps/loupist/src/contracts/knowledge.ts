@@ -102,6 +102,8 @@ export type KnowledgeCatalogRequest = Wire.KnowledgeCatalogRequest;
 
 export type KnowledgeCatalog = {
   loupistId: string;
+  /** Opaque host version for content used by the Map overview. */
+  mapContentVersion?: string;
   worlds: KnowledgeRecordSummary[];
   lenses: KnowledgeRecordSummary[];
   sources: KnowledgeRecordSummary[];

@@ -214,3 +214,396 @@ fn external_browser_launch_leaves_the_dispatching_thread_free() {
     assert!(matches!(response, InvokeResponse::Ok(_)));
     assert!(finished.duration_since(asked) >= HOLD);
 }
+
+#[test]
+fn world_status_reads_the_committed_folder_while_a_write_is_open() {
+    use crate::commands::knowledge::{
+        catalog, graph_settings, host_world_jobs, knowledge_blobs_for_loupist,
+        with_loupist_knowledge, KnowledgeCatalogRequest,
+    };
+    use crate::knowledge::{
+        load_settings, store_settings, CreateRecord, KnowledgeWrite, RecordKind,
+    };
+
+    let temporary = tempfile::tempdir().unwrap();
+    let state = AppState::for_folder_test(temporary.path().join("app"));
+    state
+        .set_model_catalog(crate::providers::catalog::ModelCatalog { models: Vec::new() })
+        .unwrap();
+    crate::test_fixtures::create_folder_loupist(
+        state.store.as_ref(),
+        LOUPIST,
+        &temporary.path().join("workspace"),
+    );
+    with_loupist_knowledge(&state, LOUPIST, |tx, blobs| {
+        let mut settings = load_settings(tx, LOUPIST)?;
+        settings.enrichment_enabled = false;
+        store_settings(tx, LOUPIST, &settings)?;
+        KnowledgeWrite::bind(tx, blobs).create_record(CreateRecord {
+            loupist_id: LOUPIST.into(),
+            kind: RecordKind::World,
+            title: "Committed World".into(),
+            at_ms: 1,
+        })
+    })
+    .unwrap();
+
+    // A catalog with no queued Sources does not need the cross-folder admission snapshot.
+    let blobs = knowledge_blobs_for_loupist(&state, LOUPIST).unwrap();
+    let claims = crate::scheduled_tasks::allowance::lock_claims().unwrap();
+    let mut writer = state.store.lock_loupist(LOUPIST).unwrap();
+    let tx = writer.transaction().unwrap();
+    let mut settings = load_settings(&tx, LOUPIST).unwrap();
+    settings.enrichment_enabled = true;
+    store_settings(&tx, LOUPIST, &settings).unwrap();
+    KnowledgeWrite::bind(&tx, &blobs)
+        .create_record(CreateRecord {
+            loupist_id: LOUPIST.into(),
+            kind: RecordKind::Source,
+            title: "Uncommitted Source".into(),
+            at_ms: 2,
+        })
+        .unwrap();
+
+    let (send, receive) = mpsc::channel();
+    let catalog_state = state.clone();
+    let catalog_reader = std::thread::spawn(move || {
+        let page = catalog(
+            &catalog_state,
+            KnowledgeCatalogRequest {
+                loupist_id: LOUPIST.into(),
+            },
+        );
+        let _ = send.send(page);
+    });
+    let (send, read_settings) = mpsc::channel();
+    let readiness_state = state.clone();
+    let readiness_reader = std::thread::spawn(move || {
+        let _ = send.send((
+            graph_settings(&readiness_state, LOUPIST),
+            host_world_jobs(&readiness_state, LOUPIST),
+        ));
+    });
+    let page = receive.recv_timeout(Duration::from_secs(2));
+    let readiness = read_settings.recv_timeout(Duration::from_secs(2));
+    tx.rollback().unwrap();
+    drop(writer);
+    drop(claims);
+    catalog_reader.join().unwrap();
+    readiness_reader.join().unwrap();
+
+    let page = page
+        .expect("World catalog waited for the writer or the allowance lock")
+        .unwrap();
+    assert_eq!(page.worlds[0].title, "Committed World");
+    assert!(page.sources.is_empty());
+    assert!(page.map_content_version.is_none());
+    let (readiness, jobs) = readiness.expect("World readiness or jobs waited for a lock");
+    assert_eq!(readiness.unwrap().readiness.status, "disabled");
+    assert_eq!(jobs.unwrap(), json!([]));
+}
+
+#[test]
+fn workspace_threads_project_committed_memory_while_a_write_is_open() {
+    use crate::commands::types::{SaveItemOutcome, SaveItemStatus};
+    use crate::domain::{ChatRole, DiscardedMemoryKind};
+    use crate::test_fixtures::{chat_message, chat_session, create_folder_loupist};
+
+    let temporary = tempfile::tempdir().unwrap();
+    let state = AppState::for_folder_test(temporary.path().join("app"));
+    create_folder_loupist(
+        state.store.as_ref(),
+        LOUPIST,
+        &temporary.path().join("workspace"),
+    );
+    let mut chat = chat_session("chat-hydration", LOUPIST);
+    chat.messages = vec![
+        chat_message("request", ChatRole::User, "Save this principle."),
+        chat_message("reply", ChatRole::Assistant, "Saved."),
+    ];
+    state.store.create_chat(&chat).unwrap();
+    let saved = SaveItemOutcome {
+        item_ref: "save-hydration".into(),
+        ordinal: 0,
+        kind: DiscardedMemoryKind::Principle,
+        title: "Check the source".into(),
+        outcome: SaveItemStatus::Applied,
+        target: None,
+        revision: None,
+    };
+    let mut writer = state.store.lock_loupist(LOUPIST).unwrap();
+    let tx = writer.transaction().unwrap();
+    crate::store::save_outcomes::write_item_outcomes(
+        &tx,
+        &chat,
+        "reply",
+        std::slice::from_ref(&saved),
+        &state.credential_environment,
+    )
+    .unwrap();
+    tx.commit().unwrap();
+    let tx = writer.transaction().unwrap();
+    crate::store::save_outcomes::forget_thread(&tx, LOUPIST, &chat.id).unwrap();
+
+    let reader_state = state.clone();
+    let (send, receive) = mpsc::channel();
+    let reader = std::thread::spawn(move || {
+        let result = crate::commands::loupist::thread_dtos(&reader_state, LOUPIST, &[chat]);
+        let _ = send.send(result);
+    });
+    let threads = receive.recv_timeout(Duration::from_secs(2));
+    tx.rollback().unwrap();
+    drop(writer);
+    reader.join().unwrap();
+
+    let threads = threads.expect("workspace Chat hydration waited for the writer");
+    assert_eq!(threads[0].messages[1].item_outcomes, Some(vec![saved]));
+}
+
+#[test]
+fn catalog_map_content_version_tracks_inputs_without_queue_progress() {
+    use crate::commands::knowledge::{catalog, with_loupist_knowledge, KnowledgeCatalogRequest};
+    use crate::knowledge::principles::{principle_save, PrincipleInput};
+
+    const OTHER: &str = "loupist-other";
+    let temporary = tempfile::tempdir().unwrap();
+    let state = AppState::for_folder_test(temporary.path().join("app"));
+    for owner in [LOUPIST, OTHER] {
+        crate::test_fixtures::create_folder_loupist(
+            state.store.as_ref(),
+            owner,
+            &temporary.path().join(owner),
+        );
+    }
+    let version = || {
+        // The first bind may still be checking the database on a background thread.
+        let deadline = Instant::now() + Duration::from_secs(2);
+        loop {
+            let page = catalog(
+                &state,
+                KnowledgeCatalogRequest {
+                    loupist_id: LOUPIST.into(),
+                },
+            )
+            .unwrap();
+            if let Some(version) = page.map_content_version {
+                break version;
+            }
+            assert!(
+                Instant::now() < deadline,
+                "stable catalog never received a Map token"
+            );
+            std::thread::yield_now();
+        }
+    };
+    let initial = version();
+    assert_eq!(initial, version());
+    with_loupist_knowledge(&state, LOUPIST, |tx, _| {
+        tx.execute(
+            "INSERT INTO knowledge_graph_outbox VALUES ('job-progress',?1,'world','revision','running','{}','digest',1)",
+            [LOUPIST],
+        )?;
+        tx.execute("UPDATE knowledge_graph_outbox SET status='completed' WHERE job_id='job-progress'", [])?;
+        Ok(())
+    }).unwrap();
+    assert_eq!(
+        initial,
+        version(),
+        "job progress alone changed the Map token"
+    );
+    state
+        .store
+        .seed_followed_listing(OTHER, "PEER", "NASDAQ", None)
+        .unwrap();
+    assert_eq!(
+        initial,
+        version(),
+        "a different Loupist's watch changed the Map token"
+    );
+    state
+        .store
+        .seed_followed_listing(LOUPIST, "HOME", "NASDAQ", None)
+        .unwrap();
+    let followed = version();
+    assert_ne!(initial, followed);
+
+    let principle = with_loupist_knowledge(&state, LOUPIST, |tx, _| {
+        principle_save(
+            tx,
+            LOUPIST,
+            None,
+            None,
+            PrincipleInput {
+                statement: "Read the original Source".into(),
+                kind: None,
+                title: None,
+                why: None,
+                example: None,
+                origin: "settings".into(),
+                origin_chat_id: None,
+                origin_message_id: None,
+            },
+            2,
+        )
+    })
+    .unwrap();
+    let filed = version();
+    assert_ne!(followed, filed);
+
+    let path = state
+        .store
+        .loupist_data_dir(LOUPIST)
+        .unwrap()
+        .join("loupist.sqlite3");
+    let separate = rusqlite::Connection::open(path).unwrap();
+    separate
+        .execute(
+            "UPDATE knowledge_lens_metadata SET title='Separate connection' WHERE record_id=?1",
+            [&principle.record_id],
+        )
+        .unwrap();
+    let external_edit = version();
+    assert_ne!(filed, external_edit);
+
+    let file_journal = || {
+        with_loupist_knowledge(&state, LOUPIST, |tx, _| {
+            tx.execute(
+                "INSERT INTO knowledge_journals VALUES ('journal','research',?1,?2,'digest',3)",
+                rusqlite::params![
+                    LOUPIST,
+                    json!({
+                        "journalId": "journal", "researchId": "research", "loupistId": LOUPIST,
+                        "judgment": "Read the evidence", "reasoning": "Check the original",
+                        "inputs": {"sources": [], "worlds": [], "lenses": [], "earlier": []},
+                        "inputDigest": "digest", "createdAtMs": 3, "updatedAtMs": 3,
+                        "originChatId": null, "archived": false,
+                    })
+                    .to_string()
+                ],
+            )?;
+            Ok(())
+        })
+        .unwrap()
+    };
+    let mut prior = external_edit;
+    for _ in 0..2 {
+        file_journal();
+        let journal = version();
+        assert_ne!(prior, journal);
+        with_loupist_knowledge(&state, LOUPIST, |tx, _| {
+            assert_eq!(
+                tx.prepare_cached("DELETE FROM knowledge_journals")?
+                    .execute([])?,
+                1
+            );
+            Ok(())
+        })
+        .unwrap();
+        prior = version();
+        assert_ne!(
+            journal, prior,
+            "a cached bulk Journal delete must invalidate the Map"
+        );
+    }
+}
+
+#[test]
+fn folder_map_observation_does_not_interfere_with_ddl() {
+    let temporary = tempfile::tempdir().unwrap();
+    let state = AppState::for_folder_test(temporary.path().join("app"));
+    crate::test_fixtures::create_folder_loupist(
+        state.store.as_ref(),
+        LOUPIST,
+        &temporary.path().join("workspace"),
+    );
+    let db = state.store.lock_loupist(LOUPIST).unwrap();
+    db.execute_batch(
+        "CREATE TABLE drop_fixture (content TEXT);
+         CREATE TRIGGER drop_guard BEFORE INSERT ON drop_fixture
+         BEGIN SELECT RAISE(ABORT, 'guarded'); END;",
+    )
+    .unwrap();
+    assert!(db
+        .execute("INSERT INTO drop_fixture VALUES ('guarded')", [])
+        .is_err());
+    db.execute_batch("DROP TRIGGER drop_guard; INSERT INTO drop_fixture VALUES ('kept');")
+        .unwrap();
+    assert_eq!(
+        db.query_row("SELECT content FROM drop_fixture", [], |row| row
+            .get::<_, String>(0))
+            .unwrap(),
+        "kept"
+    );
+    db.execute_batch("DROP TABLE drop_fixture").unwrap();
+    let objects: i64 = db
+        .query_row(
+            "SELECT COUNT(*) FROM sqlite_schema WHERE name IN ('drop_fixture', 'drop_guard')",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(objects, 0);
+}
+
+#[test]
+fn folder_map_tokens_resume_after_lazy_world_index_and_rowidless_writes() {
+    use crate::commands::knowledge::with_loupist_knowledge;
+
+    let temporary = tempfile::tempdir().unwrap();
+    let state = AppState::for_folder_test(temporary.path().join("app"));
+    crate::test_fixtures::create_folder_loupist(
+        state.store.as_ref(),
+        LOUPIST,
+        &temporary.path().join("workspace"),
+    );
+    let version = || {
+        let deadline = Instant::now() + Duration::from_secs(2);
+        loop {
+            let reader = state.store.lock_loupist_read(LOUPIST).unwrap();
+            if let Some(stamp) = reader.map_content_stamp() {
+                break stamp;
+            }
+            assert!(
+                Instant::now() < deadline,
+                "idle writer never produced a Map stamp"
+            );
+            drop(reader);
+            std::thread::yield_now();
+        }
+    };
+    let before = version();
+    with_loupist_knowledge(&state, LOUPIST, |tx, _| {
+        crate::knowledge::world_extract::ensure_index_fixture(tx)?;
+        let fts_shadow_exists: bool = tx.query_row(
+            "SELECT EXISTS(SELECT 1 FROM pragma_table_list
+              WHERE type = 'shadow' AND wr AND name = 'world_index_node_text_idx')",
+            [],
+            |row| row.get(0),
+        )?;
+        assert!(fts_shadow_exists);
+        Ok(())
+    })
+    .unwrap();
+    let indexed = version();
+    assert_ne!(before, indexed);
+    assert_eq!(indexed, version());
+
+    with_loupist_knowledge(&state, LOUPIST, |tx, _| {
+        tx.execute_batch("CREATE TABLE map_without_rowid (id INTEGER PRIMARY KEY) WITHOUT ROWID")?;
+        Ok(())
+    })
+    .unwrap();
+    let mut prior = version();
+    for id in [1, 2] {
+        with_loupist_knowledge(&state, LOUPIST, |tx, _| {
+            tx.prepare_cached("INSERT INTO map_without_rowid VALUES (?1)")?
+                .execute([id])?;
+            Ok(())
+        })
+        .unwrap();
+        let revised = version();
+        assert_ne!(prior, revised);
+        assert_eq!(revised, version());
+        prior = revised;
+    }
+}

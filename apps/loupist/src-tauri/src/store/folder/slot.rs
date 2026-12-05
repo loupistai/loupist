@@ -9,7 +9,10 @@ use crate::store::{
     CHAT_SAVE_DEADLINE,
 };
 use parking_lot::{ArcMutexGuard, ArcRwLockReadGuard, Condvar, Mutex, RawMutex, RawRwLock, RwLock};
-use rusqlite::{Connection, OpenFlags};
+use rusqlite::{
+    hooks::{AuthAction, AuthContext, Authorization},
+    Connection, OpenFlags,
+};
 use std::{
     collections::HashMap,
     ops::{Deref, DerefMut},
@@ -84,6 +87,8 @@ pub(in crate::store) struct FolderSlot {
     pub(super) root: BoundLoupistRoot,
     pub(super) pin: DatabasePin,
     pub(super) generation: u64,
+    map_content_epoch: AtomicU64,
+    map_content_dirty: Option<Arc<AtomicBool>>,
     lifecycle: Arc<RwLock<Option<AppInstanceLock>>>,
 }
 
@@ -121,6 +126,43 @@ pub(crate) struct FolderRead {
     connection: Option<Box<Connection>>,
     pool: Arc<FolderSlot>,
     _lease: Lease,
+}
+impl FolderRead {
+    pub(super) fn map_content_stamp(&self) -> Option<[u64; 4]> {
+        // Each SQLite handle owns its own data_version. Sample the bound
+        // writer and use the statement epoch for its same-handle writes.
+        let dirty = self.pool.map_content_dirty.as_ref()?;
+        let writer = self.pool.writer.try_lock()?;
+        let db = writer.as_ref().filter(|db| db.is_autocommit())?;
+        let timeout = db
+            .pragma_query_value(None, "busy_timeout", |row| row.get::<_, u32>(0))
+            .ok()?;
+        // A custom SQLite busy handler has no timeout to restore.
+        if timeout == 0 {
+            return None;
+        }
+        if dirty.swap(false, Ordering::Relaxed) {
+            // The writer is idle. Evict cached statements so every later use
+            // of a map-affecting write must pass the authorizer again.
+            db.flush_prepared_statement_cache();
+            self.pool.map_content_epoch.fetch_add(1, Ordering::Relaxed);
+        }
+        db.busy_timeout(Duration::ZERO).ok()?;
+        let versions = db.query_row(
+            "SELECT data_version, schema_version FROM pragma_data_version, pragma_schema_version",
+            [],
+            |row| Ok((row.get::<_, u32>(0)?, row.get::<_, u32>(1)?)),
+        );
+        db.busy_timeout(Duration::from_millis(timeout.into()))
+            .ok()?;
+        let (external, schema) = versions.ok()?;
+        Some([
+            self.pool.generation,
+            self.pool.map_content_epoch.load(Ordering::Relaxed),
+            external.into(),
+            schema.into(),
+        ])
+    }
 }
 impl Deref for FolderRead {
     type Target = Connection;
@@ -306,18 +348,45 @@ impl DatabasePin {
     }
 }
 
+fn observe_map_writes(writer: &mut Connection, observer: Arc<AtomicBool>) -> rusqlite::Result<()> {
+    writer.authorizer(Some(move |context: AuthContext<'_>| {
+        if context.database_name == Some("main") {
+            // The outbox carries only progress and allowance state. A
+            // statement may also mutate another table through a trigger.
+            match context.action {
+                AuthAction::Insert { table_name }
+                | AuthAction::Update { table_name, .. }
+                | AuthAction::Delete { table_name }
+                    if table_name != "knowledge_graph_outbox" =>
+                {
+                    observer.store(true, Ordering::Relaxed);
+                }
+                _ => {}
+            }
+        }
+        // The observer must preserve SQLite's DDL and DML behavior.
+        Authorization::Allow
+    }))
+}
+
 impl FolderSlot {
     pub(super) fn bind(
         workspace: BoundLoupistRoot,
         root: BoundLoupistRoot,
         pin: DatabasePin,
         lock: AppInstanceLock,
-        writer: Connection,
+        mut writer: Connection,
     ) -> StoreResult<Arc<Self>> {
         pin.verify(&root, &writer)?;
         set_folder_mode(&writer, &root.path().join("loupist.sqlite3"), "wal")?;
+        let dirty = Arc::new(AtomicBool::new(false));
+        let map_content_dirty = observe_map_writes(&mut writer, dirty.clone())
+            .ok()
+            .map(|()| dirty);
         Ok(Arc::new(Self {
             generation: NEXT_BINDING.fetch_add(1, Ordering::Relaxed),
+            map_content_epoch: AtomicU64::new(0),
+            map_content_dirty,
             workspace,
             root,
             pin,
@@ -521,6 +590,7 @@ impl FolderSlot {
         self.readers.lock().idle.clear();
         let mut writer = self.writer.lock();
         let mut db = super::StoreConnection::Exclusive(writer.as_mut().expect("live writer"));
+        self.map_content_epoch.fetch_add(1, Ordering::Relaxed);
         crate::store::install_save_deadline(&mut db)?;
         self.verify_checkout(&db)?;
         let path = self.root.path().join("loupist.sqlite3");
@@ -601,11 +671,17 @@ impl FolderSlot {
             // closing it must not unlink a replacement folder's side files.
             db.file_control(Some("main"), rusqlite::FileControl::PersistWal(&mut 1))?;
             let path = root.path().join("loupist.sqlite3");
-            let replacement = Connection::open_with_flags(
+            let mut replacement = Connection::open_with_flags(
                 &path,
                 OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_NOFOLLOW,
             )?;
             self.pin.verify(&root, &replacement)?;
+            if let Some(dirty) = &self.map_content_dirty {
+                // A failed close can leave this handle serving the folder. Attach
+                // before replacing the writer, and fence handle-local data_version.
+                observe_map_writes(&mut replacement, dirty.clone())?;
+                dirty.store(true, Ordering::Relaxed);
+            }
             checkpoint(db)?;
             *writer = Some(replacement);
             let replacement = writer.as_ref().expect("moved writer");

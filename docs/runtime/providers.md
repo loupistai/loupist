@@ -99,7 +99,9 @@ as a model failure. A queued load rechecks the credential generation and cache a
 admission, and a discovery preempted by a credential change retries against the
 new account. Startup discovers every connected provider absent from the catalog,
 even when another account already has usable models; intentionally hidden models
-stay hidden. A sign-in or key returns the provider's models itself, so Settings
+stay hidden. With a usable saved default on a connected account without a
+provider notice, the app can enable its menus while other accounts load.
+A sign-in or key returns the provider's models itself, so Settings
 starts no model load while the connect sheet is open. A card shows a localized load
 error with Reload models only after discovery fails, never the backend's English error.
 Removing a custom endpoint always deletes its card and status row, even when saved model choices still name it.

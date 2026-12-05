@@ -326,6 +326,52 @@ class CheckRunnerTests(unittest.TestCase):
             result["status"], "passed", (self.root / result["log"]).read_text()
         )
 
+    def test_affected_web_reuses_repository_checks_and_keeps_standalone_steps(self):
+        app = Path(checks.__file__).resolve().parents[1]
+
+        def requested_plans(*arguments):
+            with (
+                patch.object(checks, "APP", app),
+                patch.object(checks, "affected_scopes", return_value=["web"]),
+                patch.object(
+                    checks, "run", return_value=({"status": "passed"}, self.root)
+                ) as run,
+            ):
+                self.assertEqual(
+                    checks.main([*arguments, "--output", str(self.root)]), 0
+                )
+                return {
+                    scope: {item["name"]: item["command"] for item in steps}
+                    for scope, steps in run.call_args.args[-1].items()
+                }
+
+        combined = requested_plans("all", "--affected")
+        repository, web = combined["repository"], combined["web"]
+        standalone = requested_plans("web")["web"]
+        self.assertEqual(
+            set(standalone) - set(web), {"repository-guidance", "e2e-security"}
+        )
+        self.assertEqual(
+            repository["repository-guidance"][-2:],
+            [str(app.parents[1] / "scripts/guide.py"), "--check"],
+        )
+        self.assertEqual(
+            repository["credential-boundaries"],
+            ["node", str(app / "e2e/verify-security.mjs")],
+        )
+        for web_step, repository_step in (
+            ("shell-syntax", "cloud-setup-syntax"),
+            ("node-contracts", "node-toolchain"),
+        ):
+            with self.subTest(step=web_step):
+                removed = set(standalone[web_step]) - set(web[web_step])
+                self.assertEqual(
+                    {Path(path).resolve() for path in removed},
+                    {Path(repository[repository_step][-1])},
+                )
+        targeted = requested_plans("all", "--affected", "--only", "e2e-security")
+        self.assertEqual(targeted["web"], {"e2e-security": standalone["e2e-security"]})
+
     def test_rust_runs_after_python_install_and_only_when_it_passed(self):
         marker = self.root / "python-ready"
         ready = f"from pathlib import Path; assert Path({str(marker)!r}).exists()"

@@ -5,6 +5,11 @@ An accepted edit in Bot also scrolls to the bottom and follows the new reply.
 
 The persistent home Thread appears as Bot (봇). Each Loupist has one Bot. Research sessions have separate titles and drafts. The app restores the selected conversation and its unsent draft on restart, including attached files, the exact inline references, the selected work, Skills and the as-of date. Scheduled results, crossed lines and the morning message are host posts, not model calls.
 
+On launch the app reads the Loupist list, then checks for live Chat runs for
+those Loupists. It restores the remembered conversation after run discovery
+and once the save listener is attached. A run that finishes during restoration
+can therefore appear through its live status or its saved reply.
+
 Each Loupist has one persisted home Thread (`home-{loupist}`), created on workspace load
 with the Loupist's Chat defaults; rename and delete refuse it. Opening a Loupist lands
 there unless a saved chat or an unsent new chat was open. When a scheduled run

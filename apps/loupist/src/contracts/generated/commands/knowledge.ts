@@ -19,6 +19,8 @@ export type JournalSourceReadDto = {
 
 export type KnowledgeCatalogDto = {
   loupistId: string,
+  /** Opaque token for the expensive Map projection, apart from queue status. */
+  mapContentVersion?: string,
   worlds: Array<KnowledgeRecordSummaryDto>,
   lenses: Array<KnowledgeRecordSummaryDto>,
   sources: Array<KnowledgeRecordSummaryDto>,

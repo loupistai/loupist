@@ -3,6 +3,15 @@ use crate::knowledge::{
     AddToWorld, CreateRecord, RecordKind, RetainMaterial, RetainSource, Selector, SourceClass,
 };
 
+#[cfg(all(
+    feature = "eval-harness",
+    target_os = "macos",
+    target_arch = "aarch64",
+    debug_assertions,
+))]
+#[path = "tests/mixed_backlog.rs"]
+mod mixed_backlog;
+
 fn supervised(directory: &Path, resources: Option<PathBuf>) -> (GraphSupervisor, KnowledgeStore) {
     let store = Arc::new(SqliteStore::open(directory.join("app.sqlite")).unwrap());
     let supervisor = GraphSupervisor::with_inference(

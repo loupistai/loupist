@@ -9,7 +9,7 @@ mod bridge;
 pub(crate) mod hints;
 mod index;
 #[cfg(test)]
-pub(in crate::knowledge) use index::ensure as ensure_index_fixture;
+pub(crate) use index::ensure as ensure_index_fixture;
 pub(in crate::knowledge) use index::{discard_text_index, purge as purge_index};
 mod job;
 pub(super) mod ontology;

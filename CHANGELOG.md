@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.1.13 - 2026-12-04
+## 0.1.13 - Unreleased
 
 - Fixed an issue where older Bot answers could block a new schedule or learning proposal. Proposals still require approval before they run.
 - Fixed public web navigation in Research.

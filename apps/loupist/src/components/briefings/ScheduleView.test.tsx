@@ -388,8 +388,10 @@ describe("Schedule's login hint", () => {
     const bridge = new MockLoupistBridge({ delay_ms: 0 });
     bridge.resident = { ...bridge.resident, keepRunning: false, loginItem: "off" };
     installTasks(bridge, [task(running)]);
+    const readResident = vi.spyOn(bridge, "briefingResidentSettingsGet");
     visit(bridge);
-    await screen.findByRole("heading", { name: "Scheduled work" });
+    expect(await screen.findByRole("button", { name: /Chip news/ })).toBeVisible();
+    expect(readResident).not.toHaveBeenCalled();
     expect(screen.queryByRole("button", { name: "Open at login" })).toBeNull();
   });
   it.each(["dismiss", "enable"])("remembers %s across visits and only confirms for the enabling visit", async action => {

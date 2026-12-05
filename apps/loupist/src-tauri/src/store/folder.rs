@@ -34,6 +34,13 @@ pub(crate) enum StoreConnection<'a> {
     Reader(FolderRead),
 }
 impl StoreConnection<'_> {
+    pub(crate) fn map_content_stamp(&self) -> Option<[u64; 4]> {
+        match self {
+            Self::Reader(reader) => reader.map_content_stamp(),
+            _ => None,
+        }
+    }
+
     pub(super) fn pending_root(&self, store: &SqliteStore) -> Option<BoundLoupistRoot> {
         match self {
             Self::Folder(writer) => Some(writer.root.clone()),

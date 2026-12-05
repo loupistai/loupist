@@ -962,7 +962,10 @@ pub(crate) fn commit_standalone(
 }
 
 pub(crate) fn list(state: &AppState, loupist_id: &str) -> Result<Vec<Handoff>, CommandError> {
-    let connection = state.store.lock_loupist(loupist_id).map_err(map_store)?;
+    let connection = state
+        .store
+        .lock_loupist_read(loupist_id)
+        .map_err(map_store)?;
     load_all(&connection, loupist_id).map_err(map_store)
 }
 

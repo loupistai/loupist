@@ -2,6 +2,7 @@ import { act, fireEvent, renderHook, screen, waitFor, within } from "@testing-li
 import userEvent from "@testing-library/user-event";
 import { useNativeMenu } from "../../app/useNativeMenu";
 import { MockLoupistBridge } from "../../bridge/mockBridge";
+import type { ModelCatalog } from "../../types";
 import { chooseLoupist, openApp } from "../renderApp";
 
 it("requests a localized menu after Settings changes language and dispatches New Loupist", async () => {
@@ -53,6 +54,29 @@ it("re-enables menu commands after confirming a new Loupist", async () => {
   await waitFor(() => expect(update).toHaveBeenLastCalledWith(expect.objectContaining({ modal: true })));
   await user.click(within(dialog).getByRole("button", { name: "Create Loupist" }));
   await waitFor(() => expect(update).toHaveBeenLastCalledWith(expect.objectContaining({ shell: true, loupist: true, modal: false })));
+});
+
+it("opens native Settings with a saved default while a second provider is still loading", async () => {
+  const bridge = new MockLoupistBridge({ delay_ms: 0 });
+  const saved = await bridge.modelCatalogGet();
+  const secondary = saved.providers.find(provider => provider.credential_source === "missing")!;
+  vi.spyOn(bridge, "modelCatalogGet").mockResolvedValue({
+    ...saved,
+    providers: saved.providers.map(provider => provider.id === secondary.id
+      ? { ...provider, credential_source: "saved", status: { ...provider.status, state: "connected" } }
+      : provider),
+  });
+  let finish!: (cause: Error) => void;
+  const discover = vi.spyOn(bridge, "providerModels").mockReturnValue(new Promise<ModelCatalog>((_, reject) => { finish = reject; }));
+  const update = vi.spyOn(bridge, "appMenuUpdate");
+
+  await openApp(bridge);
+  expect(discover).toHaveBeenCalledWith(secondary.id);
+  await waitFor(() => expect(update).toHaveBeenLastCalledWith(expect.objectContaining({ shell: true, loupist: true })));
+  act(() => bridge.emitMenuAction("settings"));
+  expect(await screen.findByRole("navigation", { name: "Settings sections" })).toBeVisible();
+  await act(async () => finish(new Error("Secondary provider offline")));
+  expect(update).toHaveBeenLastCalledWith(expect.objectContaining({ shell: true, loupist: true }));
 });
 
 it("reports action availability when switching between available and unavailable Loupists", async () => {

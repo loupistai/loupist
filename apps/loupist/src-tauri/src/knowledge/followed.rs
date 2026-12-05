@@ -337,10 +337,13 @@ impl KnowledgeWrite<'_> {
         anchor_followed(&mut settings, &new);
         graph_jobs::store_settings(self.tx, loupist_id, &settings)?;
         let mut queued = 0;
+        let mut world = graph_jobs::SourceEnqueueContext::default();
         for batch in new.chunks(FOLLOWED_PER_SOURCE) {
             let saved = self.retain_new_source(followed_source(loupist_id, batch, at_ms))?;
             if self
-                .enqueue_source_world(loupist_id, &saved, &settings, at_ms)?
+                .enqueue_source_world_with_context(
+                    loupist_id, &saved, &settings, at_ms, &mut world,
+                )?
                 .is_some()
             {
                 queued += 1;
@@ -436,6 +439,48 @@ pub struct FollowedStatus {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn followed_source_batches_share_one_world_context() {
+        let dir = tempfile::tempdir().unwrap();
+        let store =
+            super::super::KnowledgeStore::open(dir.path().join("knowledge.sqlite")).unwrap();
+        let assets: Vec<_> = (0..=FOLLOWED_PER_SOURCE)
+            .map(|index| {
+                let ticker = format!("ASSET{index}");
+                FollowedAsset::new(
+                    &crate::knowledge::assets::asset_id(&ticker, "NASDAQ"),
+                    &ticker,
+                    "NASDAQ",
+                    None,
+                )
+            })
+            .collect();
+        store
+            .transact(|write| {
+                let owner = "loupist-a";
+                let settings = GraphProcessingSettings {
+                    enrichment_enabled: true,
+                    helper_provider: Some("fixture".into()),
+                    helper_model: Some("fixture".into()),
+                    ..Default::default()
+                };
+                graph_jobs::store_settings(write.tx, owner, &settings)?;
+                let (queued, counts) =
+                    graph_jobs::measure_enqueue_reads(|| write.sync_followed(owner, &assets, 1));
+                assert_eq!(queued?, 2);
+                assert_eq!(counts, (2, 1));
+                let jobs = graph_jobs::list_jobs(write.tx, owner)?;
+                assert_eq!(jobs.len(), 2);
+                assert_eq!(jobs[0].world_revision_id, jobs[1].world_revision_id);
+                assert!(jobs.iter().any(|job| job
+                    .document
+                    .body
+                    .contains(&format!("ASSET{FOLLOWED_PER_SOURCE}"))));
+                Ok(())
+            })
+            .unwrap();
+    }
 
     #[test]
     fn each_line_names_one_asset_and_reads_back_to_its_symbol_and_market() {

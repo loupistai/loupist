@@ -18,7 +18,7 @@ use super::model::{
     mint_id, validate_knowledge_id, validate_loupist_id, validate_text, validate_time,
     PassageRange, TimePoint,
 };
-use super::source::load_revision_span;
+use super::source::{load_revision_span, SpanMaterial};
 use super::world_episodes::ReferenceBasis;
 use super::world_identity_log::{IdentityDecision, MergeOrigin, Resolved};
 use super::world_store::{self, Tier};
@@ -780,12 +780,30 @@ pub(crate) fn validate_saved_settings(connection: &rusqlite::Connection) -> Know
     Ok(())
 }
 
-// A backfill only creates jobs, so its World head stays fixed in this transaction.
-// Decode that head and its closed evidence once, instead of once per source span.
+/// Decodes the World head and its evidence once while a group of Source saves
+/// registers jobs in the same transaction. A clone can be staged in a savepoint
+/// and carried forward once it releases successfully.
+#[derive(Clone, Default)]
+pub(crate) struct SourceEnqueueContext(Option<std::sync::Arc<EnqueueWorld>>);
+
 struct EnqueueWorld {
+    owner: String,
     record_id: String,
     revision_id: String,
     confirmed_spans: std::collections::BTreeSet<(String, String)>,
+}
+
+#[cfg(test)]
+thread_local! {
+    static ENQUEUE_READ_COUNTS: std::cell::Cell<(usize, usize)> = const { std::cell::Cell::new((0, 0)) };
+}
+
+#[cfg(test)]
+pub(crate) fn measure_enqueue_reads<T>(operation: impl FnOnce() -> T) -> (T, (usize, usize)) {
+    let (spans_before, worlds_before) = ENQUEUE_READ_COUNTS.with(std::cell::Cell::get);
+    let result = operation();
+    let (spans, worlds) = ENQUEUE_READ_COUNTS.with(std::cell::Cell::get);
+    (result, (spans - spans_before, worlds - worlds_before))
 }
 
 impl super::KnowledgeWrite<'_> {
@@ -829,7 +847,7 @@ impl super::KnowledgeWrite<'_> {
     ) -> KnowledgeResult<Vec<GraphJobView>> {
         let mut jobs = Vec::new();
         let existing = list_jobs(self.tx, loupist_id)?;
-        let mut world = None;
+        let mut world = SourceEnqueueContext::default();
         for record in super::catalog::list_records(self.tx, loupist_id)? {
             if record.kind != super::RecordKind::Source {
                 continue;
@@ -844,7 +862,7 @@ impl super::KnowledgeWrite<'_> {
             for capture in source.captures {
                 for representation in capture.representations {
                     for span in representation.spans {
-                        if world.as_ref().is_some_and(|world: &EnqueueWorld| {
+                        if world.0.as_ref().is_some_and(|world| {
                             world
                                 .confirmed_spans
                                 .contains(&(record.record_id.clone(), span.span_id.clone()))
@@ -897,16 +915,22 @@ impl super::KnowledgeWrite<'_> {
         settings: &GraphProcessingSettings,
         at_ms: i64,
     ) -> KnowledgeResult<Option<GraphJobView>> {
-        self.enqueue_source_world_with_context(loupist_id, retained, settings, at_ms, &mut None)
+        self.enqueue_source_world_with_context(
+            loupist_id,
+            retained,
+            settings,
+            at_ms,
+            &mut SourceEnqueueContext::default(),
+        )
     }
 
-    fn enqueue_source_world_with_context(
+    pub(crate) fn enqueue_source_world_with_context(
         &self,
         loupist_id: &str,
         retained: &super::RetainedSource,
         settings: &GraphProcessingSettings,
         at_ms: i64,
-        world: &mut Option<EnqueueWorld>,
+        world: &mut SourceEnqueueContext,
     ) -> KnowledgeResult<Option<GraphJobView>> {
         use super::RecordKind;
         validate_loupist_id(loupist_id)?;
@@ -945,7 +969,7 @@ impl super::KnowledgeWrite<'_> {
         // now is not price data; the path below reports it as before.
         let material = (text_representation && !shared_pack)
             .then(|| {
-                load_revision_span(
+                BoundEpisodeSpan::load(
                     self.tx,
                     self.blobs,
                     loupist_id,
@@ -959,7 +983,7 @@ impl super::KnowledgeWrite<'_> {
         // Price data is kept and citable but never read by World building:
         // its waiting work leaves the queue and a final row says why.
         if let Some(material) = &material {
-            if super::price_data::stored_price_data(self.tx, loupist_id, material)? {
+            if super::price_data::stored_price_data(self.tx, loupist_id, &material.material)? {
                 if retire_span_price_jobs(self.tx, loupist_id, span_id)? > 0 {
                     super::learning::world_job_settled(self.tx, loupist_id, at_ms)?;
                 }
@@ -971,10 +995,7 @@ impl super::KnowledgeWrite<'_> {
                         .as_deref()
                         .is_some_and(|model| !model.is_empty());
                 if configured && !span_has_jobs(self.tx, loupist_id, span_id)? {
-                    if world.is_none() {
-                        *world = Some(self.enqueue_world_context(loupist_id, at_ms)?);
-                    }
-                    let world = world.as_ref().expect("loaded enqueue World");
+                    let world = self.source_enqueue_world(world, loupist_id, at_ms)?;
                     // World already holds what it read from this span.
                     if !world
                         .confirmed_spans
@@ -986,7 +1007,7 @@ impl super::KnowledgeWrite<'_> {
                             world,
                             &source.record_id,
                             &retained.revision_id,
-                            material,
+                            &material.material,
                             at_ms,
                         )?;
                         super::learning::world_job_settled(self.tx, loupist_id, at_ms)?;
@@ -1052,7 +1073,7 @@ impl super::KnowledgeWrite<'_> {
         }
         let material = match material {
             Some(material) => material,
-            None => load_revision_span(
+            None => BoundEpisodeSpan::load(
                 self.tx,
                 self.blobs,
                 loupist_id,
@@ -1061,13 +1082,10 @@ impl super::KnowledgeWrite<'_> {
                 span_id,
             )?,
         };
-        if !is_world_source_text(&material.bytes) {
+        if !is_world_source_text(&material.material.bytes) {
             return Ok(None);
         }
-        if world.is_none() {
-            *world = Some(self.enqueue_world_context(loupist_id, at_ms)?);
-        }
-        let world = world.as_ref().expect("loaded enqueue World");
+        let world = self.source_enqueue_world(world, loupist_id, at_ms)?;
         if world
             .confirmed_spans
             .contains(&(source.record_id.clone(), span_id.clone()))
@@ -1083,7 +1101,7 @@ impl super::KnowledgeWrite<'_> {
         // Pausing suspends execution, not capture of newly saved source work.
         let mut admission = settings.clone();
         admission.paused = false;
-        let job = accept_episode(
+        let (job, _) = accept_cut_for(
             self.tx,
             self.blobs,
             &admission,
@@ -1091,12 +1109,15 @@ impl super::KnowledgeWrite<'_> {
                 loupist_id: loupist_id.into(),
                 world_record_id: world.record_id.clone(),
                 world_revision_id: world.revision_id.clone(),
-                source_record_id: source.record_id,
+                source_record_id: source.record_id.clone(),
                 source_revision_id: retained.revision_id.clone(),
                 span_id: span_id.clone(),
                 at_ms,
                 binding_role: "extracted_from".into(),
             },
+            CURRENT_CHUNKER,
+            EpisodeAdmission::Standard,
+            Some(material),
         )?;
         if settings.paused && job.status == JOB_QUEUED {
             self.tx.execute(
@@ -1110,7 +1131,34 @@ impl super::KnowledgeWrite<'_> {
         Ok(Some(job))
     }
 
+    fn source_enqueue_world<'a>(
+        &self,
+        context: &'a mut SourceEnqueueContext,
+        loupist_id: &str,
+        at_ms: i64,
+    ) -> KnowledgeResult<&'a EnqueueWorld> {
+        if context.0.is_none() {
+            context.0 = Some(std::sync::Arc::new(
+                self.enqueue_world_context(loupist_id, at_ms)?,
+            ));
+        }
+        let world = context.0.as_deref().expect("loaded enqueue World");
+        if world.owner != loupist_id {
+            return Err(KnowledgeError::Invalid(
+                "World enqueue context belongs to another Loupist",
+            ));
+        }
+        Ok(world)
+    }
+
     fn enqueue_world_context(&self, loupist_id: &str, at_ms: i64) -> KnowledgeResult<EnqueueWorld> {
+        #[cfg(feature = "eval-harness")]
+        let _cost = crate::eval_harness::world::writer_cost::Stage::SourceWorldContext.start();
+        #[cfg(test)]
+        ENQUEUE_READ_COUNTS.with(|counter| {
+            let (spans, worlds) = counter.get();
+            counter.set((spans, worlds + 1));
+        });
         use super::{CreateRecord, RecordKind, SealWorld};
         let record_id: Option<String> = self.tx.query_row(
             "SELECT record_id FROM knowledge_records WHERE owner_loupist_id = ?1 AND kind = 'world'",
@@ -1176,6 +1224,7 @@ impl super::KnowledgeWrite<'_> {
             }
         }
         Ok(EnqueueWorld {
+            owner: loupist_id.into(),
             record_id: world.record_id,
             revision_id: revision.revision_id,
             confirmed_spans,
@@ -1430,6 +1479,7 @@ pub(super) fn note_claim_streak(streak: u8, document: &JobDocument) -> u8 {
     }
 }
 
+#[cfg(any(test, feature = "e2e"))]
 pub fn accept_episode(
     tx: &Transaction<'_>,
     blobs: &BlobStore,
@@ -1440,6 +1490,7 @@ pub fn accept_episode(
 }
 
 /// [`accept_episode`], cutting a Source span with no job by `new_chunker`.
+#[cfg(any(test, feature = "e2e"))]
 pub(super) fn accept_cut(
     tx: &Transaction<'_>,
     blobs: &BlobStore,
@@ -1454,6 +1505,7 @@ pub(super) fn accept_cut(
         request,
         new_chunker,
         EpisodeAdmission::Standard,
+        None,
     )
     .map(|(job, _)| job)
 }
@@ -1464,6 +1516,53 @@ enum EpisodeAdmission {
     RestoreReread,
 }
 
+struct BoundEpisodeSpan<'a> {
+    owner: &'a str,
+    record: &'a str,
+    revision: &'a str,
+    span: &'a str,
+    material: SpanMaterial,
+}
+
+impl<'a> BoundEpisodeSpan<'a> {
+    fn load(
+        tx: &Transaction<'_>,
+        blobs: &BlobStore,
+        owner: &'a str,
+        record: &'a str,
+        revision: &'a str,
+        span: &'a str,
+    ) -> KnowledgeResult<Self> {
+        #[cfg(feature = "eval-harness")]
+        let _cost = crate::eval_harness::world::writer_cost::Stage::SourceSpanLoad.start();
+        #[cfg(test)]
+        ENQUEUE_READ_COUNTS.with(|counter| {
+            let (spans, worlds) = counter.get();
+            counter.set((spans + 1, worlds));
+        });
+        Ok(Self {
+            owner,
+            record,
+            revision,
+            span,
+            material: load_revision_span(tx, blobs, owner, record, revision, span)?,
+        })
+    }
+
+    fn into_material(self, request: &AddToWorld) -> KnowledgeResult<SpanMaterial> {
+        if self.owner != request.loupist_id
+            || self.record != request.source_record_id
+            || self.revision != request.source_revision_id
+            || self.span != request.span_id
+        {
+            return Err(KnowledgeError::Invalid(
+                "World Source material binding changed",
+            ));
+        }
+        Ok(self.material)
+    }
+}
+
 fn accept_cut_for(
     tx: &Transaction<'_>,
     blobs: &BlobStore,
@@ -1471,6 +1570,7 @@ fn accept_cut_for(
     request: AddToWorld,
     new_chunker: u32,
     admission: EpisodeAdmission,
+    material: Option<BoundEpisodeSpan<'_>>,
 ) -> KnowledgeResult<(GraphJobView, bool)> {
     validate_loupist_id(&request.loupist_id)?;
     validate_knowledge_id(&request.world_record_id, "rec")?;
@@ -1503,14 +1603,20 @@ fn accept_cut_for(
     } else {
         span_chunker(tx, &request)?.unwrap_or(new_chunker)
     };
-    let material = load_revision_span(
-        tx,
-        blobs,
-        &request.loupist_id,
-        &request.source_record_id,
-        &request.source_revision_id,
-        &request.span_id,
-    )?;
+    let material = match material {
+        Some(material) => material.into_material(&request)?,
+        None => {
+            BoundEpisodeSpan::load(
+                tx,
+                blobs,
+                &request.loupist_id,
+                &request.source_record_id,
+                &request.source_revision_id,
+                &request.span_id,
+            )?
+            .material
+        }
+    };
     let body = String::from_utf8(material.bytes)
         .map_err(|_| KnowledgeError::Invalid("graph episode body must be UTF-8"))?;
     validate_text(
@@ -2246,12 +2352,12 @@ pub(crate) fn queued_holds(
     let admission = crate::scheduled_tasks::allowance::Admission::prepare(store, Some(loupist_id))
         .map_err(|_| KnowledgeError::Invalid("could not read the daily allowance"))?;
     let mut connection = store
-        .lock_loupist(loupist_id)
+        .lock_loupist_read(loupist_id)
         .map_err(|_| KnowledgeError::LockPoisoned)?;
-    let state = admission
-        .state(Some(&connection), limits, now_ms)
-        .map_err(|_| KnowledgeError::Invalid("could not read the daily allowance"))?;
     let tx = connection.transaction()?;
+    let state = admission
+        .state(Some(&tx), limits, now_ms)
+        .map_err(|_| KnowledgeError::Invalid("could not read the daily allowance"))?;
     let settings = load_settings(&tx, loupist_id)?;
     let mut holds = BTreeMap::new();
     for job in list_jobs_with_status(&tx, loupist_id, JOB_QUEUED)? {
@@ -3010,6 +3116,7 @@ impl super::KnowledgeWrite<'_> {
                             },
                             CURRENT_CHUNKER,
                             EpisodeAdmission::RestoreReread,
+                            None,
                         )?;
                         queued |= added;
                     }

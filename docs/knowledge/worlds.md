@@ -406,6 +406,12 @@ Changes that affect the actual extraction inputs require a new Map. Each Source
 span keeps its own allowance. Speculation borrows from that span while leaving
 the ordered head funds for resolution.
 
+When Chat saves several Sources together, their enqueue checks can share the
+World and Source-dependency snapshot from that save transaction. An item that
+rolls back cannot supply the next item's snapshot. A successful classification
+can also supply the bytes for cutting the same admitted Source revision and
+span. Each cut still checks World write authority and retains its own binding.
+
 Reduce resolves identities, relations, attributes, summaries and figures against
 the current World head. Every accepted chunk keeps its real revision, history
 sequence, growth events, identity decisions and passage receipts. A Reduce that
@@ -414,6 +420,11 @@ starts. Up to eight ready chunks can commit together when the successors have
 empty Maps. Each successor sees the preceding repaired body. The transaction
 syncs the derived index at the last publication. A failed successor can resume
 from the published prefix.
+
+Indexing reuses Reduce embeddings for an exact search text when its local
+model fingerprint matches the model used to publish the index. A changed
+alias, code or model can require new vectors under the writer. Index rows and
+the World revision become visible in the same commit.
 
 Each request has a time limit, four minutes by default and at most five
 (`DEFAULT_TIMEOUT_MS`, `MAX_TIMEOUT_MS`); saved limits, including 60 seconds, are

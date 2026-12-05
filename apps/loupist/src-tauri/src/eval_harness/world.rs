@@ -15,9 +15,123 @@ use std::{
     collections::{BTreeMap, BTreeSet},
     fs,
     path::PathBuf,
-    sync::Arc,
+    sync::{Arc, OnceLock},
     time::{Duration, Instant},
 };
+
+/// Process-local monotonic clock, shared by the eval reader and the writer
+/// on its blocking thread. Independent of the fixture's publication clock.
+pub(crate) fn publication_tick() -> u64 {
+    static EPOCH: OnceLock<Instant> = OnceLock::new();
+    EPOCH.get_or_init(Instant::now).elapsed().as_micros() as u64
+}
+
+/// Synchronous measurements local to the blocking thread holding one World
+/// transaction. Timers accumulate only counts and monotonic elapsed time.
+pub(crate) mod writer_cost {
+    use std::{cell::RefCell, time::Instant};
+
+    #[derive(Clone, Copy)]
+    pub(crate) enum Stage {
+        SourceSpanLoad,
+        SourceWorldContext,
+        RevisionWrite,
+        SnapshotWrite,
+        TableBefore,
+        TableAfter,
+        TableDiffAdvance,
+        TableCheckpoint,
+        IndexLoad,
+        IndexPlan,
+        IndexEmbed,
+        IndexSync,
+    }
+
+    #[derive(Clone, Copy, Default, serde::Serialize)]
+    struct Cost {
+        calls: u32,
+        elapsed_us: u64,
+    }
+
+    #[derive(Default, serde::Serialize)]
+    pub(crate) struct Timings {
+        source_span_load: Cost,
+        source_world_context: Cost,
+        revision_write: Cost,
+        snapshot_write: Cost,
+        table_before: Cost,
+        table_after: Cost,
+        table_diff_advance: Cost,
+        table_checkpoint: Cost,
+        index_load: Cost,
+        index_plan: Cost,
+        index_embed: Cost,
+        index_sync: Cost,
+    }
+
+    thread_local! {
+        static ACTIVE: RefCell<Option<Timings>> = const { RefCell::new(None) };
+    }
+
+    pub(crate) fn measure<T>(enabled: bool, operation: impl FnOnce() -> T) -> (T, Option<Timings>) {
+        if !enabled {
+            return (operation(), None);
+        }
+        struct Restore(Option<Timings>);
+        impl Drop for Restore {
+            fn drop(&mut self) {
+                ACTIVE.with(|cost| cost.replace(self.0.take()));
+            }
+        }
+        let _restore = Restore(ACTIVE.with(|cost| cost.replace(Some(Timings::default()))));
+        let result = operation();
+        (result, ACTIVE.with(|cost| cost.take()))
+    }
+
+    impl Stage {
+        pub(crate) fn start(self) -> Timer {
+            Timer {
+                stage: self,
+                started: ACTIVE
+                    .with(|cost| cost.borrow().is_some())
+                    .then(Instant::now),
+            }
+        }
+    }
+
+    pub(crate) struct Timer {
+        stage: Stage,
+        started: Option<Instant>,
+    }
+
+    impl Drop for Timer {
+        fn drop(&mut self) {
+            let Some(started) = self.started else { return };
+            ACTIVE.with(|active| {
+                let mut active = active.borrow_mut();
+                let Some(cost) = active.as_mut() else { return };
+                let slot = match self.stage {
+                    Stage::SourceSpanLoad => &mut cost.source_span_load,
+                    Stage::SourceWorldContext => &mut cost.source_world_context,
+                    Stage::RevisionWrite => &mut cost.revision_write,
+                    Stage::SnapshotWrite => &mut cost.snapshot_write,
+                    Stage::TableBefore => &mut cost.table_before,
+                    Stage::TableAfter => &mut cost.table_after,
+                    Stage::TableDiffAdvance => &mut cost.table_diff_advance,
+                    Stage::TableCheckpoint => &mut cost.table_checkpoint,
+                    Stage::IndexLoad => &mut cost.index_load,
+                    Stage::IndexPlan => &mut cost.index_plan,
+                    Stage::IndexEmbed => &mut cost.index_embed,
+                    Stage::IndexSync => &mut cost.index_sync,
+                };
+                slot.calls = slot.calls.saturating_add(1);
+                slot.elapsed_us = slot
+                    .elapsed_us
+                    .saturating_add(started.elapsed().as_micros() as u64);
+            });
+        }
+    }
+}
 
 pub struct Options {
     pub suite: PathBuf,
@@ -422,7 +536,14 @@ fn ingest(
             .as_deref()
             .map(time_point)
             .transpose()?;
-        let saved = store.transact(|write| {
+        let measure = std::env::var_os("LOUPIST_WORLD_STAGE_LOG").is_some();
+        let save_started_us = measure.then(publication_tick);
+        let mut writer_entered_us = None;
+        let mut retain_finished_us = None;
+        let mut enqueue_finished_us = None;
+        let mut previously_sealed = false;
+        let save = |write: &KnowledgeWrite<'_>| {
+            writer_entered_us = measure.then(publication_tick);
             let retained = write.retain_new_source(RetainNewSource {
                 origin: None,
                 loupist_id: loupist_id.into(),
@@ -452,9 +573,15 @@ fn ingest(
                     context_note: "Frozen fictional World evaluation source".into(),
                 }),
             })?;
-            write.enqueue_source_world(loupist_id, &retained, config, at_ms)?;
+            retain_finished_us = measure.then(publication_tick);
+            let job = write.enqueue_source_world(loupist_id, &retained, config, at_ms)?;
+            previously_sealed = job.is_some_and(|job| job.status == "completed");
+            enqueue_finished_us = measure.then(publication_tick);
             Ok(retained)
-        })?;
+        };
+        let (saved, costs) = writer_cost::measure(measure, || store.transact(save));
+        let saved = saved?;
+        let committed_us = measure.then(publication_tick);
         let span = store.read_capture_material(ReadCapture {
             loupist_id: loupist_id.into(),
             record_id: saved.record_id.clone(),
@@ -465,9 +592,22 @@ fn ingest(
         if actual_text != source.text {
             return Err("canonical retained bytes differ from fixture".into());
         }
-        records.push(json!({"fixture_id":source.id,"saved":saved,"canonical_text":actual_text,
+        let mut record = json!({"fixture_id":source.id,"saved":saved,"canonical_text":actual_text,
             "selected_digest":span.selected_digest,"coverage":span.coverage,"publication_time":source.publication_time,
-            "acquired_at_ms":at_ms,"authorship":source.authorship}));
+            "acquired_at_ms":at_ms,"authorship":source.authorship});
+        if measure {
+            record["publication_timing"] = json!({
+                "save_started_us": save_started_us,
+                "writer_entered_us": writer_entered_us,
+                "retain_finished_us": retain_finished_us,
+                "enqueue_finished_us": enqueue_finished_us,
+                "committed_us": committed_us,
+                "stage_costs": costs,
+                "retained_bytes": source.text.len(),
+                "previously_sealed": previously_sealed,
+            });
+        }
+        records.push(record);
     }
     Ok(json!(records))
 }
@@ -528,6 +668,223 @@ async fn drain(
             }
         }
     }
+}
+
+/// Check the renderer's normal paginated World read, then open the exact
+/// Source target. A pre-existing claim qualifies only with this span's support.
+fn read_cited_publication(
+    state: &AppState,
+    loupist_id: &str,
+    source: &RetainedSource,
+    search: &str,
+) -> Result<Option<Value>> {
+    use crate::commands::knowledge::{source_read, world_query, KnowledgeSourceReadRequest};
+
+    let Some(span_id) = &source.span_id else {
+        return Ok(None);
+    };
+    let store = KnowledgeStore::for_loupist(state.store.clone(), loupist_id)?;
+    for world in store.list_records(loupist_id)? {
+        let Some(revision) = world
+            .revision_id
+            .filter(|_| world.kind == RecordKind::World)
+        else {
+            continue;
+        };
+        let mut query: WorldGraphQuery = serde_json::from_value(json!({
+            "loupistId": loupist_id,
+            "recordId": world.record_id,
+            "revisionId": revision,
+            "search": search,
+        }))?;
+        loop {
+            let query_started_us = publication_tick();
+            let view = world_query(state, query.clone())?.view;
+            let query_finished_us = publication_tick();
+            if let Some(target) = view.source_targets.get(span_id).filter(|target| {
+                target.record_id == source.record_id
+                    && target.revision_id == source.revision_id
+                    && target.source_id == source.source_id
+                    && target.span_id == *span_id
+            }) {
+                for edge in &view.edges {
+                    let Some(passage) = edge.claim.evidence.iter().find_map(|evidence| {
+                        (evidence.span_id == *span_id)
+                            .then_some(evidence.passage)
+                            .flatten()
+                    }) else {
+                        continue;
+                    };
+                    let detail = source_read(
+                        state,
+                        KnowledgeSourceReadRequest {
+                            loupist_id: loupist_id.to_owned(),
+                            record_id: target.record_id.clone(),
+                            revision_id: target.revision_id.clone(),
+                            source_id: Some(target.source_id.clone()),
+                            span_id: Some(span_id.clone()),
+                            purpose: "renderer_inspection".into(),
+                            world_record_id: Some(target.world_record_id.clone()),
+                            world_revision_id: Some(target.world_revision_id.clone()),
+                            figure: None,
+                        },
+                    )?;
+                    let text = detail
+                        .spans
+                        .iter()
+                        .find_map(|span| {
+                            (span.span_id == *span_id)
+                                .then_some(span.text.as_deref())
+                                .flatten()
+                        })
+                        .ok_or("World cited span could not be reopened as text")?;
+                    let count = passage
+                        .char_end
+                        .checked_sub(passage.char_start)
+                        .ok_or("World cited range is reversed")?
+                        as usize;
+                    let selected: String = text
+                        .chars()
+                        .skip(passage.char_start as usize)
+                        .take(count)
+                        .collect();
+                    if count == 0 || selected.chars().count() != count {
+                        return Err("World cited range is outside the reopened span".into());
+                    }
+                    return Ok(Some(json!({
+                        "query_started_us": query_started_us,
+                        "query_finished_us": query_finished_us,
+                        "source_opened_us": publication_tick(),
+                        "claim_id": edge.claim.id,
+                        "target": target,
+                        "passage": passage,
+                        "passage_sha256": crate::util::sha256(selected.as_bytes()),
+                    })));
+                }
+            }
+            let Some(cursor) = view.next_cursor else {
+                break;
+            };
+            query.cursor = Some(cursor);
+        }
+    }
+    Ok(None)
+}
+
+const PUBLICATION_POLL_MS: u64 = 20;
+
+/// A trial-scoped reader interleaved with the worker, plus one read after the
+/// driver has settled. The source IDs and evidence digests are the only data
+/// returned by the probe.
+async fn watch_cited_publication(
+    state: &AppState,
+    loupist_id: &str,
+    source: &RetainedSource,
+    search: &str,
+    mut settled: tokio::sync::watch::Receiver<bool>,
+) -> Result<Option<Value>> {
+    let sample = || {
+        let state = state.clone();
+        let loupist_id = loupist_id.to_owned();
+        let source = source.clone();
+        let search = search.to_owned();
+        tokio::task::spawn_blocking(move || {
+            read_cited_publication(&state, &loupist_id, &source, &search)
+        })
+    };
+    loop {
+        if let Some(hit) = sample().await?? {
+            return Ok(Some(hit));
+        }
+        tokio::select! {
+            _ = settled.changed() => return sample().await?,
+            _ = tokio::time::sleep(Duration::from_millis(PUBLICATION_POLL_MS)) => (),
+        }
+    }
+}
+
+async fn drain_with_publication_probe(
+    state: &AppState,
+    loupist_id: &str,
+    enabled: bool,
+    timeout_ms: u64,
+    ingestion: [&Value; 2],
+) -> Result<(Value, Option<Value>)> {
+    if !enabled || std::env::var_os("LOUPIST_WORLD_STAGE_LOG").is_none() {
+        return Ok((drain(state, loupist_id, enabled, timeout_ms).await?, None));
+    }
+    let sources: Vec<RetainedSource> = ingestion
+        .into_iter()
+        .filter_map(Value::as_array)
+        .flatten()
+        .filter(|row| row["publication_timing"]["previously_sealed"] != true)
+        .map(|row| serde_json::from_value(row["saved"].clone()))
+        .collect::<std::result::Result<_, _>>()?;
+    if sources.is_empty() {
+        return Ok((drain(state, loupist_id, enabled, timeout_ms).await?, None));
+    }
+    let (send, receive) = tokio::sync::watch::channel(false);
+    let drive = async {
+        let result = drain(state, loupist_id, enabled, timeout_ms).await;
+        let _ = send.send(true);
+        (result, publication_tick())
+    };
+    let reads = futures_util::future::join_all(
+        sources
+            .iter()
+            .map(|source| watch_cited_publication(state, loupist_id, source, "", receive.clone())),
+    );
+    let ((processing, drained_us), reads) = tokio::join!(drive, reads);
+    let store = KnowledgeStore::for_loupist(state.store.clone(), loupist_id)?;
+    let jobs = store.graph_jobs(loupist_id)?;
+    let observed = sources
+        .iter()
+        .zip(reads)
+        .map(|(source, read)| {
+            let receipts = jobs
+                .iter()
+                .filter(|job| {
+                    job.document.source_binding.as_ref().is_some_and(|binding| {
+                        binding.source_record_id == source.record_id
+                            && binding.source_revision_id == source.revision_id
+                            && Some(&binding.span_id) == source.span_id.as_ref()
+                    })
+                })
+                .map(|job| {
+                    json!({
+                        "job": job.job_id,
+                        "episode": job.document.episode_key,
+                        "status": job.status,
+                        "chunk_index": job.document.chunk_index,
+                        "chunk_count": job.document.chunk_count,
+                        "sealed_revision": job.document.sealed_revision_id,
+                        "hold": job.hold,
+                    })
+                })
+                .collect::<Vec<_>>();
+            let full = !receipts.is_empty()
+                && receipts.iter().all(|receipt| {
+                    receipt["status"] == "completed" && receipt["sealed_revision"].is_string()
+                });
+            let (first, error) = match read {
+                Ok(hit) => (hit, None),
+                Err(_) => (None, Some("citation_probe_failed")),
+            };
+            json!({
+                "source_record_id": source.record_id,
+                "source_revision_id": source.revision_id,
+                "span_id": source.span_id,
+                "first": first,
+                "read_error": error,
+                "all_tracked_jobs_sealed_by_us": full.then_some(drained_us),
+                "receipts": receipts,
+            })
+        })
+        .collect::<Vec<_>>();
+    Ok((
+        processing?,
+        Some(json!({"poll_ms":PUBLICATION_POLL_MS,"drained_us":drained_us,"sources":observed})),
+    ))
 }
 
 pub(super) async fn snapshot(
@@ -924,7 +1281,10 @@ pub async fn run(options: Options) -> Result<()> {
                         }
                     }
                     record["source_ingestion"] = ingest(&state, &loupist_id, &config, &step.sources)?;
-                    record["processing"] = drain(&state, &loupist_id, scenario.world_enabled, options.stage_timeout_ms).await?;
+                    let (processing, publication) = drain_with_publication_probe(&state, &loupist_id,
+                        scenario.world_enabled, options.stage_timeout_ms, [&record["seed_ingestion"], &record["source_ingestion"]]).await?;
+                    record["processing"] = processing;
+                    if let Some(publication) = publication { record["publication_probe"] = publication; }
                     record["before_chat"] = snapshot(&state, &loupist_id, step.query.as_deref()).await?;
                     if record["processing"]["status"] != "completed" { return Err("World processing did not complete".into()); }
                     if record["before_chat"]["query_status"] == "failed" { return Err("World retrieval did not complete".into()); }
@@ -1052,6 +1412,172 @@ mod tests {
         }
     }
 
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn world_eval_first_cited_publication_is_readable_before_the_full_backlog() {
+        let temp = tempfile::tempdir().unwrap();
+        let state = AppState::for_eval(temp.path().join("app"));
+        let workspace = temp.path().join("workspace");
+        fs::create_dir(&workspace).unwrap();
+        let loupist = crate::commands::loupist::create_folder_loupist(&state, &workspace)
+            .await
+            .unwrap();
+        let a = source();
+        let b = Source {
+            id: "fixture-other".into(),
+            title: "Fictional other filing".into(),
+            text: "Fictional Morrow Loom had USD 16 million consolidated revenue in 2026 Q2."
+                .into(),
+            origin: "https://fictional.example/morrow/q2".into(),
+            ..source()
+        };
+        let first = script::After::seed();
+        let later = script::After::turn("later", 0);
+        let script_publication = |source: &Source, issuer: &str, after| script::Publication {
+            source: source.id.clone(),
+            after,
+            recorded_time: None,
+            script: Some(script::Script {
+                entities: vec![script::Entity {
+                    name: issuer.into(),
+                    kind: "Organization".into(),
+                    codes: vec![],
+                }],
+                facts: vec![script::Fact {
+                    id: source.id.clone(),
+                    subject: issuer.into(),
+                    object: issuer.into(),
+                    relation: "REPORTS".into(),
+                    text: source.text.clone(),
+                    figure: None,
+                    valid_at: None,
+                    invalid_at: None,
+                }],
+                ..Default::default()
+            }),
+        };
+        let world = script::WorldBlock {
+            mode: script::Mode::Scripted,
+            publications: vec![
+                script_publication(&a, "Fictional Seorim Labs", first.clone()),
+                script_publication(&b, "Fictional Morrow Loom", later.clone()),
+            ],
+        };
+        let recorded = BTreeMap::from([
+            (a.id.clone(), acquired(&a).unwrap()),
+            (b.id.clone(), acquired(&b).unwrap()),
+        ]);
+        let assets = super::super::staged_resources("embed_assets")
+            .unwrap()
+            .join("embed_assets");
+        let mut staging = script::Staging::new(&world, &recorded, assets).unwrap();
+        let model = state.model_catalog().unwrap().resolve("fixture").unwrap();
+        let config = staging.settings(&model, "medium");
+        save_settings(&state, &loupist.id, &config).unwrap();
+        let started_us = publication_tick();
+        let ingested = ingest(&state, &loupist.id, &config, &[a, b]).unwrap();
+        let saved_us = publication_tick();
+        let retained: BTreeMap<String, RetainedSource> = ingested
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|row| {
+                (
+                    row["fixture_id"].as_str().unwrap().to_owned(),
+                    serde_json::from_value(row["saved"].clone()).unwrap(),
+                )
+            })
+            .collect();
+        staging.queue(&state, &loupist.id, &retained).unwrap();
+        let first_source = &retained["fixture-original"];
+        let later_source = &retained["fixture-other"];
+        let store = KnowledgeStore::for_loupist(state.store.clone(), &loupist.id).unwrap();
+        assert_eq!(store.graph_jobs(&loupist.id).unwrap().len(), 2);
+        assert!(
+            read_cited_publication(&state, &loupist.id, first_source, "")
+                .unwrap()
+                .is_none()
+        );
+        let (first_settled, watch_first) = tokio::sync::watch::channel(false);
+        let (allow_later, wait_later) = tokio::sync::oneshot::channel();
+        let drive = async {
+            staging
+                .publish(&state, &loupist.id, &retained, &first, 120_000)
+                .await
+                .unwrap();
+            first_settled.send(true).unwrap_or_default();
+            wait_later.await.unwrap();
+            staging
+                .publish(&state, &loupist.id, &retained, &later, 120_000)
+                .await
+                .unwrap();
+            publication_tick()
+        };
+        let read = async {
+            let hit = watch_cited_publication(&state, &loupist.id, first_source, "", watch_first)
+                .await
+                .unwrap()
+                .expect("first Source has a readable citation");
+            assert!(
+                read_cited_publication(&state, &loupist.id, later_source, "")
+                    .unwrap()
+                    .is_none()
+            );
+            assert!(store
+                .graph_jobs(&loupist.id)
+                .unwrap()
+                .iter()
+                .any(|job| job.status == "queued"));
+            allow_later.send(()).unwrap();
+            hit
+        };
+        let (full_us, first_hit) = tokio::time::timeout(Duration::from_secs(120), async {
+            tokio::join!(drive, read)
+        })
+        .await
+        .unwrap();
+        let second_hit = read_cited_publication(&state, &loupist.id, later_source, "")
+            .unwrap()
+            .expect("second Source has a readable citation");
+        assert!(first_hit["query_finished_us"].as_u64().unwrap() >= saved_us);
+        assert!(first_hit["source_opened_us"].as_u64().unwrap() <= full_us);
+        for (fixture, hit) in [
+            ("fixture-original", &first_hit),
+            ("fixture-other", &second_hit),
+        ] {
+            assert_eq!(hit["claim_id"], staging.claim(fixture).unwrap());
+            let material = ingested
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|row| row["fixture_id"] == fixture)
+                .unwrap();
+            assert_eq!(
+                hit["passage_sha256"],
+                crate::util::sha256(material["canonical_text"].as_str().unwrap().as_bytes())
+            );
+        }
+        let jobs = store.graph_jobs(&loupist.id).unwrap();
+        assert!(jobs
+            .iter()
+            .all(|job| job.status == "completed" && job.document.sealed_revision_id.is_some()));
+        eprintln!(
+            "{}",
+            json!({
+                "kind": "scripted_publication_probe",
+                "scenario": "two_sources_with_second_held_until_first_citation",
+                "poll_ms": PUBLICATION_POLL_MS,
+                "save_started_us": started_us,
+                "save_finished_us": saved_us,
+            "retain_timing": ingested.as_array().unwrap().iter().map(|row| &row["publication_timing"]).collect::<Vec<_>>(),
+                "full_us": full_us,
+                "first": first_hit,
+                "second": second_hit,
+                "stages": staging.trace(&state, &loupist.id).unwrap()["publications"],
+            })
+        );
+        state.shutdown().await.unwrap();
+    }
+
     #[tokio::test]
     async fn world_eval_retains_exact_material_and_deduplicates_without_enabling_processing() {
         let temp = tempfile::tempdir().unwrap();
@@ -1107,6 +1633,227 @@ mod tests {
             .unwrap()
             .record_snapshot(&b.id, record.revision_id.as_deref().unwrap())
             .is_err());
+        state.shutdown().await.unwrap();
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn world_eval_cited_prefix_precedes_full_chunked_source() {
+        let temporary = tempfile::tempdir().unwrap();
+        let state = AppState::for_eval(temporary.path().join("app"));
+        let workspace = temporary.path().join("workspace");
+        fs::create_dir(&workspace).unwrap();
+        let owner = crate::commands::loupist::create_folder_loupist(&state, &workspace)
+            .await
+            .unwrap()
+            .id;
+        let chat = new_chat(&state, &owner, "World publication probe").unwrap();
+        let store = KnowledgeStore::for_loupist(state.store.clone(), &owner).unwrap();
+        let names = ["Seorim Books", "Morrow Paper"];
+        let mut table = String::from("| Issuer | Comment | Detail |\n| --- | --- | --- |\n");
+        for name in names {
+            for _ in 0..16 {
+                table.push_str(&format!(
+                    "| {name} | described the catalog | {} |\n",
+                    "reference material ".repeat(13)
+                ));
+            }
+        }
+        let source = Source {
+            text: table.clone(),
+            ..source()
+        };
+        let at = acquired(&source).unwrap();
+        let _clock = super::super::clock::install(source.acquired_at.as_deref()).unwrap();
+        let scripts = names.map(|name| script::Script {
+            entities: vec![script::Entity {
+                name: name.into(),
+                kind: "Organization".into(),
+                codes: vec![],
+            }],
+            facts: vec![script::Fact {
+                id: name.into(),
+                subject: name.into(),
+                object: name.into(),
+                relation: "REPORTS".into(),
+                text: format!("{name} described the catalog."),
+                figure: None,
+                valid_at: None,
+                invalid_at: None,
+            }],
+            ..Default::default()
+        });
+        let facts = scripts
+            .iter()
+            .flat_map(|script| &script.facts)
+            .map(|fact| (fact.id.clone(), fact.clone()))
+            .collect();
+        let assets = super::super::staged_resources("embed_assets")
+            .unwrap()
+            .join("embed_assets");
+        let staging = script::Staging::new(
+            &script::WorldBlock {
+                mode: script::Mode::Scripted,
+                publications: vec![],
+            },
+            &BTreeMap::new(),
+            assets.clone(),
+        )
+        .unwrap();
+        let config = staging.settings(
+            &state.model_catalog().unwrap().resolve("fixture").unwrap(),
+            "medium",
+        );
+        save_settings(&state, &owner, &config).unwrap();
+        let save_started_us = publication_tick();
+        let ingested = ingest(&state, &owner, &config, &[source]).unwrap();
+        let save_returned_us = publication_tick();
+        let retained: RetainedSource =
+            serde_json::from_value(ingested[0]["saved"].clone()).unwrap();
+        let mut jobs = store.graph_jobs(&owner).unwrap();
+        jobs.sort_by_key(|job| job.document.chunk_index);
+        assert_eq!(
+            jobs.len(),
+            2,
+            "the active table cutter should produce two chunks"
+        );
+        for (index, job) in jobs.iter().enumerate() {
+            assert_eq!(job.document.chunk_index, Some(index as u32));
+            assert!(job.document.body.contains(names[index]));
+        }
+        let (first_settled, watch_first) = tokio::sync::watch::channel(false);
+        let (allow_tail, wait_tail) = tokio::sync::oneshot::channel();
+        let drive = async {
+            let mut calls = Vec::new();
+            let mut allow_tail = Some(wait_tail);
+            for (index, job) in jobs.iter().enumerate() {
+                if let Some(wait) = allow_tail.take_if(|_| index > 0) {
+                    wait.await.unwrap();
+                }
+                let (status, count, unresolved, _) = script::drive(
+                    &store,
+                    &[],
+                    &config,
+                    &job.job_id,
+                    at,
+                    &scripts[index],
+                    &facts,
+                    &assets,
+                )
+                .await
+                .unwrap();
+                assert_eq!(status, "completed");
+                assert!(unresolved.is_empty());
+                calls.push(count);
+                if index == 0 {
+                    let _ = first_settled.send(true);
+                }
+            }
+            (publication_tick(), calls)
+        };
+        let read = async {
+            let first = watch_cited_publication(&state, &owner, &retained, names[0], watch_first)
+                .await
+                .unwrap()
+                .expect("sealed prefix is citable");
+            assert_eq!(first["passage"]["chunkIndex"], 0);
+            assert!(read_cited_publication(&state, &owner, &retained, names[1])
+                .unwrap()
+                .is_none());
+            let explicit = crate::commands::eval_explicit_world_search(&state, &chat, names[0])
+                .await
+                .unwrap();
+            let explicit_read_us = publication_tick();
+            let indexed = explicit["hits"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|hit| {
+                    hit["scope"] == "world"
+                        && hit["indexed"] == true
+                        && hit["recordId"] == first["target"]["worldRecordId"]
+                        && hit["revisionId"] == first["target"]["worldRevisionId"]
+                })
+                .expect("explicit World search admitted the sealed index");
+            // The ordinary tool delivery encloses publisher material in one
+            // untrusted block. Parse the delivered JSON without changing the
+            // executor's text handling or counting Source-only matches.
+            let indexed_view: Value = match &indexed["view"] {
+                Value::String(text) => serde_json::from_str(
+                    crate::custom_connections::taint::delimited_body(text)
+                        .expect("published World content has a valid host delimiter"),
+                )
+                .unwrap(),
+                view @ Value::Object(_) => view.clone(),
+                _ => panic!("indexed World search did not deliver its bounded view"),
+            };
+            let claim = indexed_view["view"]["edges"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|claim| claim["adapter_id"] == first["claim_id"])
+                .expect("same cited claim is returned");
+            assert!(claim["evidence"].as_array().unwrap().iter().any(|binding| {
+                binding["span_id"] == first["target"]["spanId"]
+                    && binding["passage"]["chunk_index"] == first["passage"]["chunkIndex"]
+                    && binding["passage"]["char_start"] == first["passage"]["charStart"]
+                    && binding["passage"]["char_end"] == first["passage"]["charEnd"]
+            }));
+            assert!(store
+                .graph_jobs(&owner)
+                .unwrap()
+                .iter()
+                .any(|job| job.job_id == jobs[1].job_id && job.status == "queued"));
+            allow_tail.send(()).unwrap();
+            (first, explicit_read_us)
+        };
+        let ((full_us, calls), (first, explicit_read_us)) =
+            tokio::time::timeout(Duration::from_secs(120), async {
+                tokio::join!(drive, read)
+            })
+            .await
+            .unwrap();
+        assert!(first["query_finished_us"].as_u64().unwrap() >= save_returned_us);
+        assert!(explicit_read_us <= full_us);
+        let mut full = Vec::new();
+        for (index, name) in names.into_iter().enumerate() {
+            let read = read_cited_publication(&state, &owner, &retained, name)
+                .unwrap()
+                .unwrap();
+            let job = &jobs[index].document;
+            let start = job.char_start.unwrap();
+            let end = job.char_end.unwrap();
+            assert_eq!(
+                read["passage"],
+                json!({"chunkIndex":index,"charStart":start,"charEnd":end})
+            );
+            let expected: String = table
+                .chars()
+                .skip(start as usize)
+                .take((end - start) as usize)
+                .collect();
+            assert!(expected.contains(name));
+            assert_eq!(
+                read["passage_sha256"],
+                crate::util::sha256(expected.as_bytes())
+            );
+            full.push(read);
+        }
+        let receipts = store.graph_jobs(&owner).unwrap();
+        assert_eq!(receipts.len(), jobs.len());
+        assert!(receipts.iter().all(|receipt| receipt.status == "completed"
+            && receipt.document.sealed_revision_id.is_some()));
+        let model_calls = calls.iter().flat_map(|chunk| chunk.values()).sum::<u32>();
+        assert!(model_calls > 0 && model_calls <= config.max_llm_calls);
+        eprintln!(
+            "{}",
+            json!({
+                "kind": "scripted_publication_probe", "scenario": "two_chunks_held_tail",
+                "poll_ms": PUBLICATION_POLL_MS, "save_started_us": save_started_us, "save_returned_us": save_returned_us,
+            "retain_timing": ingested[0]["publication_timing"],
+                "first": first, "explicit_read_us": explicit_read_us, "full_us": full_us, "full_citations": full,
+                "stage_calls_by_chunk": calls, "model_calls": model_calls, "source_call_limit":config.max_llm_calls, "jobs": receipts,
+            })
+        );
         state.shutdown().await.unwrap();
     }
 

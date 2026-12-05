@@ -136,6 +136,7 @@ export function useLoupistDirectory(
       onSelectionStarted();
       try {
         await pendingSaves.whenListening(loupistId);
+        if (requestId !== loupistSelectionRequestRef.current) return;
         const workspace = await readWorkspace(loupistId);
         if (requestId !== loupistSelectionRequestRef.current) return;
         const nextThreads = workspace.threads.map((thread) =>
@@ -180,22 +181,22 @@ export function useLoupistDirectory(
   useEffect(() => {
     let active = true;
     const revision = listRevisionRef.current;
-    void bridge
-      .loupistList()
-      .then(async (next) => {
+    const restore = async () => {
+      if (!active) return;
+      try {
+        const next = await bridge.loupistList();
         if (!active) return;
-        let resolvedList = withoutDeleted(next, deletedLoupistIdsRef.current);
-        if (listRevisionRef.current === revision) {
-          loupistsRef.current = resolvedList;
-          setLoupists(resolvedList);
-        } else {
-          resolvedList = mergeListSnapshot(loupistsRef.current, next, deletedLoupistIdsRef.current);
-          loupistsRef.current = resolvedList;
-          setLoupists((current) => mergeListSnapshot(current, next, deletedLoupistIdsRef.current));
-        }
-        await runRegistry.hydrateActivities(resolvedList.map((loupist) => loupist.id));
-        if (!active) return;
-        if (desiredLoupistIdRef.current !== null) return;
+        const deleted = deletedLoupistIdsRef.current;
+        const resolved = listRevisionRef.current === revision
+          ? withoutDeleted(next, deleted)
+          : mergeListSnapshot(loupistsRef.current, next, deleted);
+        loupistsRef.current = resolved;
+        setLoupists((current) => listRevisionRef.current === revision
+          ? resolved
+          : mergeListSnapshot(current, next, deletedLoupistIdsRef.current));
+        // Sample live runs after listing their owners and before restoring the transcript.
+        if (resolved.length) await runRegistry.hydrateActivities(resolved.map((loupist) => loupist.id));
+        if (!active || desiredLoupistIdRef.current !== null) return;
         const currentList = withoutDeleted(loupistsRef.current, deletedLoupistIdsRef.current);
         let last: unknown;
         try { last = JSON.parse(localStorage.getItem("loupist.lastConversation") ?? "null"); } catch { /* Ignore obsolete preferences. */ }
@@ -205,12 +206,13 @@ export function useLoupistDirectory(
           currentList[0];
         if (first) await selectLoupist(first.id, restored && Array.isArray(last) && typeof last[1] === "string" ? last[1] : undefined);
         else setLoading(false);
-      })
-      .catch((cause: unknown) => {
-        if (!active) return;
+      } catch (cause) {
+        if (!active || desiredLoupistIdRef.current !== null) return;
         setError(errorMessage(cause, i18n.t("app:useLoupistDirectory.couldNotLoadYourLoupists")));
         setLoading(false);
-      });
+      }
+    };
+    queueMicrotask(() => { void restore(); });
     return () => {
       active = false;
     };

@@ -17,6 +17,10 @@ Node and OpenBB installs its host tests use. It prints when native interaction o
 packaging is also in scope; those run outside this gate. Plain `scripts/verify.sh`
 runs every scope whatever changed.
 
+When the affected gate selects web, the repository scope checks guide links,
+credential boundaries, cloud setup syntax and the Node pin once for both scopes.
+Standalone web checks and explicit `--only` selections retain those checks.
+
 From `apps/loupist/`, `npm run check:web`, `check:rust` and `check:python` run
 one scope without reinstalling dependencies. Web and harness checks reject npm
 inventories that differ from the checked-in locks. `check:harness` runs the

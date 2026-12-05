@@ -180,6 +180,8 @@ pub(crate) struct Bridge<'a> {
     /// A sent call whose outcome or usage could not be confirmed.
     pub uncertain: bool,
     cache: HashMap<String, Vec<f32>>,
+    // Set by Reduce. Any missing or mismatched callback stamp disables index reuse.
+    pub(super) index_model: Option<String>,
     pub stages: Vec<StageRecord>,
 }
 
@@ -227,6 +229,7 @@ impl<'a> Bridge<'a> {
             embedding_calls: 0,
             uncertain: false,
             cache: HashMap::new(),
+            index_model: None,
             stages: Vec::new(),
         }
     }
@@ -437,6 +440,14 @@ impl<'a> Bridge<'a> {
                 request["inputs"] = json!(batch);
                 let started = Instant::now();
                 let body = self.complete(request)?;
+                if self.index_model.is_some()
+                    && body["embedding_fingerprint"]
+                        .as_str()
+                        .map(super::index::stamp_for)
+                        != self.index_model
+                {
+                    self.index_model = None;
+                }
                 let vectors = body
                     .get("vectors")
                     .and_then(Value::as_array)
@@ -485,6 +496,12 @@ impl<'a> Bridge<'a> {
                     .unwrap_or_default()
             })
             .collect())
+    }
+
+    pub(super) fn take_index_vectors(&mut self) -> Option<(String, HashMap<String, Vec<f32>>)> {
+        self.index_model
+            .take()
+            .map(|model| (model, std::mem::take(&mut self.cache)))
     }
 
     /// plan_embedding_batches over the encoded callback frame.
@@ -612,6 +629,34 @@ mod tests {
             timeout_ms: 1000,
             max_llm_calls,
             max_embedding_calls: 1,
+        }
+    }
+
+    #[test]
+    fn index_reuse_requires_every_embedding_batch_to_match_the_prepared_model() {
+        for final_fingerprint in [Some("first"), Some("replacement"), None] {
+            let mut fingerprints = [Some("first"), final_fingerprint].into_iter();
+            let mut infer = |_: Value| InferenceReply {
+                disposition: InferenceDisposition::Completed,
+                body: json!({"status":"ok", "vectors":[[0.5, 1.0]],
+                    "embedding_fingerprint": fingerprints.next().unwrap()}),
+            };
+            let mut config = config(0);
+            config.max_embedding_calls = 2;
+            let mut bridge = Bridge::new(config, &mut infer);
+            bridge.index_model = Some(super::super::index::stamp_for("first"));
+            for text in ["Acme", "Acme ACME.X"] {
+                assert_eq!(bridge.embed(&[text.to_string()]).unwrap().len(), 1);
+            }
+            let staged = bridge.take_index_vectors();
+            if final_fingerprint == Some("first") {
+                let (model, vectors) = staged.unwrap();
+                assert_eq!(model, super::super::index::stamp_for("first"));
+                assert_eq!(vectors.len(), 2);
+                assert_eq!(vectors["Acme ACME.X"], [0.5, 1.0]);
+            } else {
+                assert!(staged.is_none());
+            }
         }
     }
 

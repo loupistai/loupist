@@ -174,6 +174,90 @@ fn folder_wal_checkpoint_failure_retains_registration_and_then_closes_portably()
     assert!(store.lock_loupist_read(&owner.id).is_err());
 }
 
+#[cfg(unix)]
+#[test]
+fn folder_relocated_close_failure_observes_retained_writer_writes() {
+    let (temp, store, owner, _, _) = world_folder();
+    let original = store.loupist_data_dir(&owner.id).unwrap();
+    let moved = temp.path().canonicalize().unwrap().join("moved-data");
+    let generation = store.folder_generation(&owner.id);
+    let writer = store.lock_loupist(&owner.id).unwrap();
+    writer.busy_timeout(Duration::ZERO).unwrap();
+    let old_writer_cache = -1234_i64;
+    writer
+        .pragma_update(None, "cache_size", old_writer_cache)
+        .unwrap();
+    checkpoint(&writer).unwrap();
+    drop(writer);
+
+    std::fs::rename(&original, &moved).unwrap();
+    let moved_root = BoundLoupistRoot::open_unbound(moved.clone()).unwrap();
+    let blocker = Connection::open_with_flags(
+        moved.join("loupist.sqlite3"),
+        rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY,
+    )
+    .unwrap();
+    // An empty WAL can be checkpointed, but this reader blocks leaving WAL.
+    blocker
+        .execute_batch("BEGIN; SELECT count(*) FROM loupist_profiles")
+        .unwrap();
+    let error = store
+        .retire_folder(&owner.id, Some(&moved_root))
+        .err()
+        .expect("the external reader still pins the journal mode");
+    assert!(matches!(error, StoreError::Sqlite(ref error) if matches!(
+        error.sqlite_error_code(),
+        Some(rusqlite::ErrorCode::DatabaseBusy | rusqlite::ErrorCode::DatabaseLocked)
+    )));
+    drop(blocker);
+
+    // Restore the registered folder. The disposable alias keeps the already
+    // open SQLite handle's second pathname attached to that same inode.
+    std::fs::rename(&moved, &original).unwrap();
+    std::os::unix::fs::symlink(&original, &moved).unwrap();
+    assert_eq!(
+        moved.join("loupist.sqlite3").canonicalize().unwrap(),
+        original.join("loupist.sqlite3")
+    );
+
+    let read_stamp = |armed| {
+        let reader = store.lock_loupist_read(&owner.id).unwrap();
+        let seen: i64 = reader
+            .query_row("SELECT armed FROM knowledge_erasure", [], |row| row.get(0))
+            .unwrap();
+        assert_eq!(seen, armed);
+        reader
+            .map_content_stamp()
+            .expect("the registered folder can be stamped")
+    };
+    let mut stamp = read_stamp(0);
+    assert_eq!(store.folder_generation(&owner.id), generation);
+    for armed in [1_i64, 0] {
+        let writer = store.lock_loupist(&owner.id).unwrap();
+        let cache: i64 = writer
+            .pragma_query_value(None, "cache_size", |row| row.get(0))
+            .unwrap();
+        assert_ne!(
+            cache, old_writer_cache,
+            "the relocated writer was installed before close failed"
+        );
+        assert_eq!(
+            writer
+                .prepare_cached("UPDATE knowledge_erasure SET armed=?1")
+                .unwrap()
+                .execute([armed])
+                .unwrap(),
+            1
+        );
+        drop(writer);
+
+        let next = read_stamp(armed);
+        assert_ne!(next, stamp);
+        stamp = next;
+    }
+    store.close_folders().unwrap();
+}
+
 #[test]
 fn folder_wal_recovers_committed_frames_after_process_kill() {
     const ENV: &str = "LOUPIST_FOLDER_WAL_KILL_FIXTURE";

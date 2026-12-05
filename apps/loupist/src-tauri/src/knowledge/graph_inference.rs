@@ -165,19 +165,26 @@ fn embed_locally(
         }
         texts.push(text.to_owned());
     }
-    let vectors = match embed_local_batch(assets, &texts) {
-        Ok(vectors) => vectors,
-        Err(_) => return uncertain("local embedding failed"),
-    };
-    InferenceReply {
-        disposition: InferenceDisposition::Completed,
-        body: json!({
-            "status": "ok",
-            "json_object": null,
-            "vectors": vectors,
-            "usage": {"input_tokens": 0, "output_tokens": 0, "certainty": "accounted"}
-        }),
+    match local_embedding_reply(assets, &texts) {
+        Ok(body) => InferenceReply {
+            disposition: InferenceDisposition::Completed,
+            body,
+        },
+        Err(_) => uncertain("local embedding failed"),
     }
+}
+
+/// Stamp the vectors with the same loaded model handle that produced them.
+pub(crate) fn local_embedding_reply(assets: &Path, texts: &[String]) -> Result<Value, String> {
+    let model = local_model(assets)?;
+    let vectors = model.embed_batch(texts)?;
+    Ok(json!({
+        "status": "ok",
+        "json_object": null,
+        "vectors": vectors,
+        "embedding_fingerprint": model.fingerprint(),
+        "usage": {"input_tokens": 0, "output_tokens": 0, "certainty": "accounted"}
+    }))
 }
 
 /// Small Graphiti calls may name the saved fast model. Any other profile stays
@@ -488,6 +495,7 @@ pub(crate) fn loaded_local_model(assets: &Path) -> ModelLookup {
     local_models().loaded(assets)
 }
 
+#[cfg(test)]
 pub(crate) fn embed_local_batch(assets: &Path, texts: &[String]) -> Result<Vec<Vec<f32>>, String> {
     local_model(assets)?.embed_batch(texts)
 }

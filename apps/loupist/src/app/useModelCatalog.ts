@@ -119,10 +119,18 @@ export function useModelCatalog(bridge: LoupistBridge) {
         if (!active) return;
         setCatalog(settings);
         setSettingsError(null);
+        const providers = [...settings.providers, ...settings.custom_providers];
+        const savedDefault = settings.default_selection?.model;
+        if (savedDefault && usableCatalogModel(settings, savedDefault.id) && providers.some(provider =>
+          provider.id === savedDefault.provider && provider.status.state === "connected" && !provider.status.notice
+        )) {
+          // A usable saved default can open the shell while other accounts load.
+          setResolved(true);
+        }
         // Restore every connected provider missing from the catalog. A usable
         // first account must not hide the others until Settings happens to open.
         // Existing models, including deliberately hidden ones, are kept.
-        for (const provider of [...settings.providers, ...settings.custom_providers]) {
+        for (const provider of providers) {
           if (provider.credential_source === "missing" || settings.models.some(model => model.provider === provider.id)) continue;
           try {
             const next = await bridge.providerModels(provider.id);

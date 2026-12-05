@@ -49,7 +49,7 @@ pub(super) use working_notes::{
 use crate::app::{AppState, CommandError};
 use crate::knowledge::{
     present_world, BindingRole, BlobStore, ClaimStatus, Coverage, KnowledgeError, OwnedRecord,
-    ReadinessNote, RecordKind, SourceRecordPayload, WorldGraphQuery, WorldGraphView,
+    ReadinessNote, RecordKind, SourceRecordPayload, WorldGraphQuery, WorldGraphView, JOB_QUEUED,
 };
 use crate::runs::maintenance::{ActivityLease, MaintenanceActivityKind};
 
@@ -135,6 +135,10 @@ fn is_false(value: &bool) -> bool {
 #[serde(rename_all = "camelCase")]
 pub struct KnowledgeCatalogDto {
     pub loupist_id: String,
+    /// Opaque token for the expensive Map projection, apart from queue status.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
+    pub map_content_version: Option<String>,
     pub worlds: Vec<KnowledgeRecordSummaryDto>,
     pub lenses: Vec<KnowledgeRecordSummaryDto>,
     pub sources: Vec<KnowledgeRecordSummaryDto>,
@@ -941,7 +945,7 @@ fn load_graph_settings(
     state: &AppState,
     loupist_id: &str,
 ) -> Result<crate::knowledge::GraphProcessingSettings, CommandError> {
-    with_loupist_knowledge(state, loupist_id, |tx, _| {
+    read_loupist_knowledge(state, loupist_id, |tx, _| {
         crate::knowledge::load_settings(tx, loupist_id)
     })
 }
@@ -966,7 +970,7 @@ fn graph_settings_view(
             .readiness(&model.provider, &model.model)
             .ok()
     });
-    let recovery = with_loupist_knowledge(state, loupist_id, |tx, _| {
+    let recovery = read_loupist_knowledge(state, loupist_id, |tx, _| {
         crate::knowledge::recovery_status(tx, loupist_id)
     })?;
     let status = if let Some(recovery) = recovery {
@@ -1037,13 +1041,12 @@ pub fn knowledge_graph_job(
     state: State<'_, AppState>,
 ) -> Result<crate::knowledge::GraphJobView, CommandError> {
     admit(state.inner(), &request.loupist_id)?;
-    let mut job =
-        with_loupist_knowledge(state.inner(), &request.loupist_id.clone(), |tx, _blobs| {
-            crate::knowledge::get_processing_job(tx, &request.loupist_id, &request.job_id)
-        })?;
-    job.hold = queued_holds(state.inner(), &request.loupist_id)
-        .get(&job.job_id)
-        .cloned();
+    let mut job = read_loupist_knowledge(state.inner(), &request.loupist_id, |tx, _| {
+        crate::knowledge::get_processing_job(tx, &request.loupist_id, &request.job_id)
+    })?;
+    if job.status == JOB_QUEUED {
+        job.hold = queued_holds(state.inner(), &request.loupist_id).remove(&job.job_id);
+    }
     Ok(job)
 }
 
@@ -1052,12 +1055,18 @@ pub(crate) fn host_world_jobs(
     loupist_id: &str,
 ) -> Result<serde_json::Value, CommandError> {
     admit(state, loupist_id)?;
-    let mut jobs = with_loupist_knowledge(state, loupist_id, |tx, _| {
+    let mut jobs = read_loupist_knowledge(state, loupist_id, |tx, _| {
         crate::knowledge::list_jobs(tx, loupist_id)
     })?;
-    let holds = queued_holds(state, loupist_id);
-    for job in &mut jobs {
-        job.hold = holds.get(&job.job_id).cloned();
+    let mut queued = jobs
+        .iter_mut()
+        .filter(|job| job.status == JOB_QUEUED)
+        .peekable();
+    if queued.peek().is_some() {
+        let holds = queued_holds(state, loupist_id);
+        for job in queued {
+            job.hold = holds.get(&job.job_id).cloned();
+        }
     }
     serde_json::to_value(jobs).map_err(|error| CommandError::internal(error.to_string()))
 }
@@ -1276,11 +1285,8 @@ fn queued_holds(
 
 fn apply_processing_hold(
     holds: &std::collections::BTreeMap<String, crate::knowledge::JobHold>,
-    processing: &mut Option<crate::knowledge::SourceProcessing>,
+    processing: &mut crate::knowledge::SourceProcessing,
 ) {
-    let Some(processing) = processing else {
-        return;
-    };
     processing.hold = processing
         .job_id
         .as_ref()
@@ -1292,13 +1298,23 @@ pub(crate) fn catalog(
     request: KnowledgeCatalogRequest,
 ) -> Result<KnowledgeCatalogDto, CommandError> {
     admit(state, &request.loupist_id)?;
-    let mut page = with_loupist_knowledge(state, &request.loupist_id.clone(), |tx, blobs| {
-        let write = crate::knowledge::KnowledgeWrite::bind(tx, blobs);
+    let context = state
+        .store
+        .is_folder_catalog()
+        .then(|| state.store.map_context(&request.loupist_id).ok())
+        .flatten();
+    let (mut connection, blobs) = knowledge_connection(state, &request.loupist_id, true)?;
+    let before = connection.map_content_stamp();
+    let tx = connection
+        .transaction()
+        .map_err(|error| map_knowledge_store(error.into()))?;
+    let read_page = || -> crate::knowledge::KnowledgeResult<_> {
+        let write = crate::knowledge::KnowledgeWrite::bind(&tx, &blobs);
         let mut worlds = Vec::new();
         let mut lenses = Vec::new();
         let mut sources = Vec::new();
         // Reference Sources of a removed shared pack stay hidden.
-        let removed = removed_pack_sources(tx, &request.loupist_id)?;
+        let removed = removed_pack_sources(&tx, &request.loupist_id)?;
         for module in write.list_records(&request.loupist_id)? {
             if removed.contains(&module.record_id) {
                 continue;
@@ -1312,15 +1328,35 @@ pub(crate) fn catalog(
         }
         Ok(KnowledgeCatalogDto {
             loupist_id: request.loupist_id,
+            map_content_version: None,
             worlds,
             lenses,
             sources,
         })
-    })?;
-    let holds = queued_holds(state, &page.loupist_id);
-    for source in &mut page.sources {
-        for object in &mut source.objects {
-            apply_processing_hold(&holds, &mut object.processing);
+    };
+    let mut page = read_page().map_err(map_knowledge)?;
+    tx.commit()
+        .map_err(|error| map_knowledge_store(error.into()))?;
+    if let (Some(context), Some(before)) = (context, before) {
+        if connection.map_content_stamp() == Some(before) {
+            page.map_content_version =
+                serde_json::to_vec(&(before, context.updated_at_ms, context.watchlist))
+                    .ok()
+                    .map(|bytes| crate::util::sha256(&bytes));
+        }
+    }
+    drop(connection);
+    let mut queued = page
+        .sources
+        .iter_mut()
+        .flat_map(|source| &mut source.objects)
+        .filter_map(|object| object.processing.as_mut())
+        .filter(|processing| processing.status == JOB_QUEUED)
+        .peekable();
+    if queued.peek().is_some() {
+        let holds = queued_holds(state, &page.loupist_id);
+        for processing in queued {
+            apply_processing_hold(&holds, processing);
         }
     }
     Ok(page)
@@ -1745,8 +1781,14 @@ pub(crate) fn source_read(
             provided,
         })
     })?;
-    let holds = queued_holds(state, &loupist_id);
-    apply_processing_hold(&holds, &mut detail.processing);
+    if let Some(processing) = detail
+        .processing
+        .as_mut()
+        .filter(|job| job.status == JOB_QUEUED)
+    {
+        let holds = queued_holds(state, &loupist_id);
+        apply_processing_hold(&holds, processing);
+    }
     Ok(detail)
 }
 
@@ -2051,24 +2093,27 @@ fn summarize(
     write.record_permissions(loupist_id, &module.record_id)?;
     let read_only = false;
     let revision_id = module.revision_id.clone().unwrap_or_default();
-    let revision_digest = if revision_id.is_empty() {
-        String::new()
+    let (revision_digest, source) = if revision_id.is_empty() {
+        (String::new(), None)
     } else if module.kind == RecordKind::World {
-        crate::knowledge::world_changes::head_revision(
-            write.transaction(),
-            &module.record_id,
-            &revision_id,
-        )?
-        .revision_digest
+        (
+            crate::knowledge::world_changes::head_revision(
+                write.transaction(),
+                &module.record_id,
+                &revision_id,
+            )?
+            .revision_digest,
+            None,
+        )
     } else {
-        write
-            .get_revision(loupist_id, &revision_id)?
-            .revision_digest
+        let revision = write.get_revision(loupist_id, &revision_id)?;
+        let source = (module.kind == RecordKind::Source)
+            .then(|| serde_json::from_value::<SourceRecordPayload>(revision.payload))
+            .transpose()?
+            .map(|payload| payload.source);
+        (revision.revision_digest, source)
     };
-    let objects = if module.kind == RecordKind::Source && !revision_id.is_empty() {
-        let payload: SourceRecordPayload =
-            serde_json::from_value(write.get_revision(loupist_id, &revision_id)?.payload)?;
-        let source = payload.source;
+    let objects = if let Some(source) = source {
         let capture = source.captures.last();
         let mut table_preview = None;
         let summary = capture.and_then(|capture| {
@@ -2211,7 +2256,23 @@ fn with_knowledge_connection<T>(
     read_only: bool,
     body: impl FnOnce(&rusqlite::Transaction<'_>, &BlobStore) -> crate::knowledge::KnowledgeResult<T>,
 ) -> Result<T, CommandError> {
-    let mut connection = if read_only {
+    let (mut connection, blobs) = knowledge_connection(state, loupist_id, read_only)?;
+    let transaction = connection
+        .transaction()
+        .map_err(|error| map_knowledge_store(error.into()))?;
+    let value = body(&transaction, &blobs).map_err(map_knowledge)?;
+    transaction
+        .commit()
+        .map_err(|error| map_knowledge_store(error.into()))?;
+    Ok(value)
+}
+
+fn knowledge_connection<'a>(
+    state: &'a AppState,
+    loupist_id: &str,
+    read_only: bool,
+) -> Result<(crate::store::StoreConnection<'a>, BlobStore), CommandError> {
+    let connection = if read_only {
         state.store.lock_loupist_read(loupist_id)
     } else {
         state.store.lock_loupist(loupist_id)
@@ -2226,14 +2287,7 @@ fn with_knowledge_connection<T>(
     } else {
         knowledge_blobs(state)?
     };
-    let transaction = connection
-        .transaction()
-        .map_err(|error| map_knowledge_store(error.into()))?;
-    let value = body(&transaction, &blobs).map_err(map_knowledge)?;
-    transaction
-        .commit()
-        .map_err(|error| map_knowledge_store(error.into()))?;
-    Ok(value)
+    Ok((connection, blobs))
 }
 
 pub(crate) fn knowledge_blobs_for_loupist(

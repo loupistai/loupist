@@ -53,6 +53,93 @@ fn request(world: &(String, String), source: &str, revision: &str, span: &str) -
 }
 
 #[test]
+fn source_enqueue_reads_one_bound_span_and_keeps_the_same_chunk_documents() {
+    let (_directory, store) = open();
+    let settings = enabled();
+    let source = source_module(&store, LOUPIST);
+    let saved = store
+        .retain_source(source_request(LOUPIST, &source, table_source().as_bytes()))
+        .unwrap();
+    let world = world(&store, LOUPIST);
+    let request = request(
+        &world,
+        &source,
+        &saved.revision_id,
+        saved.span_id.as_deref().unwrap(),
+    );
+    let earlier = source_module(&store, LOUPIST);
+    let (earlier_span, earlier_revision) =
+        retain(&store, LOUPIST, &earlier, None, b"Earlier source.");
+    accept_with(
+        &store,
+        &settings,
+        self::request(&world, &earlier, &earlier_revision, &earlier_span),
+        CURRENT_CHUNKER,
+    );
+    store
+        .transact(|write| {
+            let documents = || -> KnowledgeResult<Vec<Value>> {
+                let mut jobs = list_jobs(write.tx, LOUPIST)?;
+                jobs.retain(|job| {
+                    job.document
+                        .source_binding
+                        .as_ref()
+                        .is_some_and(|binding| binding.source_record_id == source)
+                });
+                jobs.sort_by_key(|job| job.document.chunk_index);
+                Ok(jobs
+                    .into_iter()
+                    .map(|job| serde_json::to_value(job.document).unwrap())
+                    .collect())
+            };
+            write.tx.execute_batch("SAVEPOINT separate_load")?;
+            accept_cut(write.tx, write.blobs, &settings, request, CURRENT_CHUNKER)?;
+            let baseline = documents()?;
+            write
+                .tx
+                .execute_batch("ROLLBACK TO separate_load; RELEASE separate_load")?;
+
+            let (queued, counts) =
+                measure_enqueue_reads(|| write.enqueue_source_world(LOUPIST, &saved, &settings, T));
+            assert!(queued?.is_some());
+            assert_eq!(counts, (1, 1));
+            assert!(baseline.len() > 1);
+            assert_eq!(baseline, documents()?);
+            Ok(())
+        })
+        .unwrap();
+}
+
+#[test]
+fn source_enqueue_retries_a_failed_classification_and_refuses_another_owner() {
+    let (_directory, store) = open();
+    let settings = enabled();
+    let source = source_module(&store, LOUPIST);
+    let saved = store
+        .retain_source(source_request(LOUPIST, &source, b"A retained note."))
+        .unwrap();
+    let (result, counts) = measure_enqueue_reads(|| {
+        store.transact(|write| write.enqueue_source_world("loupist-other", &saved, &settings, T))
+    });
+    assert!(matches!(result, Err(KnowledgeError::Unauthorized(_))));
+    assert_eq!(counts, (0, 0));
+
+    let path = store
+        .read(|write| {
+            write
+                .blobs
+                .path_for(saved.material_digest.as_deref().unwrap())
+        })
+        .unwrap();
+    std::fs::remove_file(path).unwrap();
+    let (result, counts) = measure_enqueue_reads(|| {
+        store.transact(|write| write.enqueue_source_world(LOUPIST, &saved, &settings, T))
+    });
+    assert!(matches!(result, Err(KnowledgeError::MissingBytes)));
+    assert_eq!(counts, (2, 0));
+}
+
+#[test]
 fn a_continuation_chunk_repeats_its_header_and_keeps_its_true_source_range() {
     let (_directory, store) = open();
     let mut settings = enabled();

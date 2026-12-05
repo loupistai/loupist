@@ -80,7 +80,7 @@ def node(name, arguments):
     return step(name, ["node", *arguments.split()])
 
 
-def web_plan(harness, install):
+def web_plan(harness, install, *, repository_checks=True):
     install_roots = ["."]
     commands = [step("node-version", ["node", "-e", NODE_VERSION])]
     if install:
@@ -121,7 +121,12 @@ def web_plan(harness, install):
     modules = existing("agent/*.mjs", "agent/*/*.mjs", "e2e/*.mjs", "scripts/*.mjs")
     modules += existing("evals/*.mjs", "evals/*/*.mjs")
     modules = [path for path in modules if not path.endswith(".test.mjs")]
-    return [
+    tests = contract_tests()
+    if not repository_checks:
+        # The repository scope already checks these two files directly.
+        shells.remove(str(APP / "../../scripts/cloud-setup.sh"))
+        tests.remove(str(APP / "scripts/node-toolchain.test.mjs"))
+    steps = [
         *commands,
         step("process-tools", [sys.executable, "-c", PROCESS_TOOLS]),
         step(
@@ -130,7 +135,7 @@ def web_plan(harness, install):
         step("shell-syntax", ["sh", "-c", SHELL_SYNTAX, "sh", *shells]),
         step("tauri-e2e-config", ["node", "-e", TAURI_E2E_CONFIG]),
         step("module-syntax", ["sh", "-c", MODULE_SYNTAX, "sh", *modules]),
-        step("node-contracts", ["node", "--test", *contract_tests()]),
+        step("node-contracts", ["node", "--test", *tests]),
         step("e2e-security", ["npm", "run", "verify-security"], APP / "e2e"),
         node("i18n-literals", "scripts/check-i18n.mjs --enforce"),
         node("i18n-parity", "scripts/check-i18n-parity.mjs"),
@@ -145,6 +150,13 @@ def web_plan(harness, install):
         # The built renderer under the shipped Content-Security-Policy; any violation fails it.
         step("release-policy", ["npm", "run", "preview:policy"]),
         step("renderer-build", ["npm", "run", "build"]),
+    ]
+    if repository_checks:
+        return steps
+    return [
+        item
+        for item in steps
+        if item["name"] not in ("repository-guidance", "e2e-security")
     ]
 
 
@@ -957,7 +969,12 @@ def main(argv=None):
         scopes = [REPOSITORY, *affected_scopes(args.base)]
     else:
         scopes = list(SCOPES) if args.scope == "all" else [args.scope]
-    plans = {scope: plan(scope, install) for scope in scopes}
+    plans = {
+        scope: web_plan(False, install, repository_checks=False)
+        if scope == "web" and args.affected and args.only is None
+        else plan(scope, install)
+        for scope in scopes
+    }
     if args.rust_test_partition:
         plans["rust"] = rust_plan(install, args.rust_test_partition)
     if args.affected and install and "rust" in scopes:
