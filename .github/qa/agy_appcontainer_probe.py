@@ -23,6 +23,7 @@ PIN = (
     "b382d7c935a7af0e1d0bbc646f2e5"
 )
 LINE_LIMIT = 1024 * 1024
+ALL_APPLICATION_PACKAGES = "S-1-15-2-1"
 AUTH_REQUIRED = re.compile(
     r"authentication (?:is )?required|not authenticated|"
     r"(?:must|please|need to) (?:sign[ -]in|log[ -]in|authenticate)|"
@@ -266,21 +267,20 @@ def open_canary(api, path, expected_error):
         raise RuntimeError(f"canary expected Win32 {expected_error}, observed {error}")
 
 
-def verify_token_and_canaries(api, process, expected_sid, read_canary, denied_canary, lpac):
+def verify_token_and_canaries(api, process, expected_sid, canaries, lpac):
+    read_canary, denied_canary, all_packages_canary = canaries
     child = w.HANDLE()
     check(api.open_token(process, 0xA, ct.byref(child)), "OpenProcessToken(child)")
     try:
         if token_scalar(api, child, 29) != 1 or token_scalar(api, child, 30) != 0:
             raise RuntimeError("child must have an AppContainer token with zero capabilities")
-        actual_lpac = token_scalar(api, child, 46)
-        if actual_lpac != int(lpac):
-            raise RuntimeError(f"child LPAC state {actual_lpac} differs from requested state")
         token_sid = query_token(api, child, 31)
         if not api.equal_sid(PTR.from_buffer(token_sid), expected_sid):
             raise RuntimeError("child token contains the wrong AppContainer SID")
-        receipt("token", appcontainer=True, lpac=lpac, capabilities=0)
+        receipt("token", appcontainer=True, capabilities=0)
 
         open_canary(api, denied_canary, expected_error=0)
+        open_canary(api, all_packages_canary, expected_error=0)
         duplicate = w.HANDLE()
         check(
             api.duplicate_token(child, 0xC, None, 2, 2, ct.byref(duplicate)),
@@ -291,12 +291,19 @@ def verify_token_and_canaries(api, process, expected_sid, read_canary, denied_ca
             try:
                 open_canary(api, read_canary, expected_error=0)
                 open_canary(api, denied_canary, expected_error=5)
+                # Access through ALL APPLICATION PACKAGES is the effective
+                # distinction between a standard container and LPAC.
+                open_canary(api, all_packages_canary, expected_error=5 if lpac else 0)
             finally:
                 if not api.revert():
                     os._exit(92)
         finally:
             api.close(duplicate)
-        receipt("canary", granted="open", ungranted="ERROR_ACCESS_DENIED", host_ungranted="open")
+        receipt(
+            "canary", granted="open", ungranted="ERROR_ACCESS_DENIED", host_ungranted="open",
+            all_application_packages="ERROR_ACCESS_DENIED" if lpac else "open",
+            lpac=lpac,
+        )
     finally:
         api.close(child)
 
@@ -388,7 +395,7 @@ def acp_probe(api, process, input_pipe, output_pipe, workspace, deadline):
 def launch(api, sid, executable, folders, lpac, timeout):
     import msvcrt
 
-    gemini, home, workspace, read_canary, denied_canary = folders
+    gemini, home, workspace, canaries = folders
     system_root = os.environ["SystemRoot"]
     environment = {
         "APPDATA": str(home / "roaming"),
@@ -469,7 +476,7 @@ def launch(api, sid, executable, folders, lpac, timeout):
               "CreateProcessW(AppContainer)")
         check(api.assign_job(job, process.process), "AssignProcessToJobObject")
         assigned = True
-        verify_token_and_canaries(api, process.process, sid, read_canary, denied_canary, lpac)
+        verify_token_and_canaries(api, process.process, sid, canaries, lpac)
         for child_handle in (child_in, child_out):
             api.close(child_handle)
             child_handle.value = None
@@ -484,7 +491,14 @@ def launch(api, sid, executable, folders, lpac, timeout):
         output_pipe = os.fdopen(output_fd, "rb")
         if api.resume(process.thread) == 0xFFFFFFFF:
             raise RuntimeError(f"ResumeThread: Win32 error {ct.get_last_error()}")
-        acp_probe(api, process.process, input_pipe, output_pipe, workspace, time.monotonic() + timeout)
+        try:
+            acp_probe(api, process.process, input_pipe, output_pipe, workspace, time.monotonic() + timeout)
+        except (RuntimeError, OSError):
+            if api.wait(process.process, 100) == 0:
+                code = w.DWORD()
+                if api.exit_code(process.process, ct.byref(code)):
+                    receipt("client_exit_before_completion", exit_code=code.value)
+            raise
     finally:
         if process.process and api.wait(process.process, 0) != 0:
             if assigned:
@@ -546,6 +560,12 @@ def run(source, lpac, timeout, temporary_runner_profile):
             acl(api, blocked, user_sid)
             denied_canary = blocked / "denied.txt"
             denied_canary.write_text("deny", encoding="ascii")
+            all_packages = root / "all-packages"
+            all_packages.mkdir()
+            acl(api, all_packages, user_sid, ALL_APPLICATION_PACKAGES, read_only=True)
+            all_packages_canary = all_packages / "all-packages.txt"
+            all_packages_canary.write_text("all application packages", encoding="ascii")
+            canaries = read_canary, denied_canary, all_packages_canary
             work = root / "work"
             work.mkdir()
             acl(api, work, user_sid, app_sid)
@@ -560,7 +580,7 @@ def run(source, lpac, timeout, temporary_runner_profile):
             for directory in (gemini, home, workspace, home / "local", home / "roaming", home / "tmp"):
                 directory.mkdir()
             launch(api, package_sid, executable,
-                   (gemini, home, workspace, read_canary, denied_canary), lpac, timeout)
+                   (gemini, home, workspace, canaries), lpac, timeout)
     finally:
         api.free_sid(package_sid)
         if temporary_runner_profile:
