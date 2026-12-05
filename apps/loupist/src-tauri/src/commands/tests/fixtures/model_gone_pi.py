@@ -48,6 +48,10 @@ for line in sys.stdin:
     elif command == "prompt" and request.get("message", "").startswith("/loupist-verify-settings "):
         respond(request, {"disposition": "handled"})
     elif command == "prompt":
+        if model == "gone-model" and (root / "replace-plan-with-fixture-key").is_file():
+            (root / "app/pi/auth.json").write_text(json.dumps({
+                "openai": {"type": "api_key", "key": "synthetic-key"}
+            }))
         appearance = root / "retry-appearance.toml"
         (root / f"{model}-prompt.txt").write_text(request["message"])
         if appearance.exists() and model == "gone-model":

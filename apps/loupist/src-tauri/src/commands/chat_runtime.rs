@@ -993,6 +993,8 @@ async fn send_chat_inner(
         ControlFlow::Continue(admitted) => admitted,
         ControlFlow::Break(settled) => return Ok(settled),
     };
+    let provider = admitted.configured_model.provider.clone();
+    let credential_kind = live_credential_kind(state, &provider);
     let mut launched = match launch::launch_chat_turn(admitted, state)
         .await
         .map_err(|error| ChatStartError {
@@ -1003,15 +1005,13 @@ async fn send_chat_inner(
         ControlFlow::Break(settled) => return Ok(settled),
     };
     let run_id = launched.run_id.clone();
-    let provider = launched.execution_model.provider.clone();
-    let credential_kind = live_credential_kind(state, &provider);
     launched
         .on_event
         .set_usage_account(&provider, credential_kind);
     tauri::async_runtime::spawn(async move {
         let mut streamed = stream::stream_chat_turn(&mut launched).await;
         if model_gone::retryable(&launched, &streamed) {
-            launched = match model_gone::relaunch_on_auto(launched).await {
+            launched = match model_gone::relaunch_on_auto(launched, credential_kind).await {
                 model_gone::Relaunch::Retried(relaunched) => {
                     let mut relaunched = *relaunched;
                     // The renderer's progress continues in sequence.

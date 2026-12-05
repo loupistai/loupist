@@ -945,6 +945,59 @@ async fn a_gone_model_is_retried_once_on_auto_within_the_same_turn() {
 
 #[cfg(all(target_os = "macos", target_arch = "aarch64", debug_assertions))]
 #[tokio::test]
+async fn a_removed_subscription_model_never_retries_with_an_api_key() {
+    use crate::commands::chat_runtime::{send_chat, ChatEventSink};
+
+    let temporary = tempfile::tempdir().unwrap();
+    let workspace = temporary.path().join("workspace");
+    initialized_workspace(&workspace, "plan-gone");
+    let mut state = AppState::for_test(temporary.path().join("app"));
+    install_chat_rpc_fixture(
+        &mut state,
+        temporary.path(),
+        include_str!("fixtures/model_gone_pi.py"),
+    );
+    install_model_gone_catalog(&state);
+    let auth = state.pi_agent_data_dir().unwrap().join("auth.json");
+    fs::write(&auth, r#"{"openai":{"type":"oauth","access":"fixture","refresh":"fixture","expires":4102444800000}}"#).unwrap();
+    fs::write(temporary.path().join("replace-plan-with-fixture-key"), []).unwrap();
+    let owner = profile("loupist-plan-gone", &workspace, 1);
+    seed_profile(state.store.as_ref(), &owner);
+    let thread = chat("chat-plan-gone", &owner.id, 1);
+    state.store.create_chat(&thread).unwrap();
+    let request = ChatSendRequest {
+        model_profile_id: "openai/gone-model".into(),
+        thinking_level: "high".into(),
+        ..send_request(
+            "plan-gone",
+            &owner.id,
+            &thread.id,
+            "Synthetic plan request.",
+        )
+    };
+    send_chat(request, ChatEventSink::new(|_| Ok(())), &state, None)
+        .await
+        .unwrap();
+    drain(&state).await;
+    assert_eq!(
+        fs::read_to_string(temporary.path().join("launches.txt")).unwrap(),
+        "gone-model\n"
+    );
+    let stored = state.store.get_chat(&thread.id).unwrap().unwrap();
+    assert_eq!(stored.messages.len(), 2);
+    assert_eq!(
+        stored.messages[1].failure_kind,
+        Some(crate::domain::ChatFailureKind::ModelGone)
+    );
+    assert!(state
+        .model_catalog()
+        .unwrap()
+        .resolve("openai/gone-model")
+        .is_err());
+}
+
+#[cfg(all(target_os = "macos", target_arch = "aarch64", debug_assertions))]
+#[tokio::test]
 async fn chat_followup_after_first_stop_gets_a_title_and_preserves_a_rename() {
     use crate::commands::chat_runtime::{send_chat, ChatEventSink};
     use futures_util::FutureExt;

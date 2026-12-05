@@ -45,12 +45,21 @@ pub(super) enum Relaunch {
 }
 
 /// Stops the failed Pi and starts the same turn on Auto.
-pub(super) async fn relaunch_on_auto(mut turn: LaunchedChatTurn) -> Relaunch {
+pub(super) async fn relaunch_on_auto(
+    mut turn: LaunchedChatTurn,
+    admitted_credential: CredentialKind,
+) -> Relaunch {
     let Some(seed) = turn.gone_retry.take() else {
         return Relaunch::Unchanged(Box::new(turn));
     };
     let gone = turn.execution_model.clone();
     crate::providers::auto::prune_gone(&turn.app_state, &gone.profile_id);
+    // Auto can select a key-funded model, including one with the same
+    // provider ID after a disconnect. Starting it would incur a new charge
+    // without the person choosing that account.
+    if admitted_credential == CredentialKind::Plan {
+        return Relaunch::Unchanged(Box::new(turn));
+    }
     // A gone choice falls back to Auto with Auto's own controls.
     let Ok(mut execution) = turn.app_state.pi_execution("", "", &BTreeMap::new()) else {
         return Relaunch::Unchanged(Box::new(turn));

@@ -490,6 +490,10 @@ The host-started opening turn uses its admitted model. If the provider has
 removed that model, the turn fails with
 `model_gone` and the Bot receives the failure.
 
+When a subscription provider removes the selected Chat model, Loupist records the
+failed reply and removes that model from the catalog. The next request requires
+a new send. This prevents a model-removal retry from charging an API key.
+
 Created children wait for an ordinary Chat admission. The host resumes them at
 startup and when model capacity or Memory writer exclusion releases. It gives each
 waiting Loupist a turn before admitting another child for the same Loupist.
