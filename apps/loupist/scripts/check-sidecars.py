@@ -1690,6 +1690,31 @@ export default provider;
             finish_smoke_process(process, process_group, job, completed=completed)
 
 
+def official_client_query(
+    executable: Path, args: list[str], cwd: Path, env: dict[str, str]
+) -> tuple[int, str]:
+    """Run a credential-free CLI query inside the same owned job as its descendants."""
+    with subprocess.Popen(
+        [executable, *args],
+        cwd=cwd,
+        env=env,
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.DEVNULL,
+        text=True,
+        encoding="utf-8",
+        **spawn_options(),
+    ) as process:
+        job = own_process_tree(process, process.pid)
+        completed = False
+        try:
+            stdout, _ = process.communicate(timeout=20)
+            completed = True
+            return process.returncode, stdout
+        finally:
+            finish_smoke_process(process, process.pid, job, completed=completed)
+
+
 def official_runtime_controls(name: str, executable: Path) -> int:
     """Only exercise protocol setup. No auth request, user message, inference or install."""
     if (
@@ -1712,17 +1737,10 @@ def official_runtime_controls(name: str, executable: Path) -> int:
                 CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC="1",
                 DISABLE_AUTOUPDATER="1",
             )
-            status = subprocess.run(
-                [executable, "auth", "status"],
-                env=env,
-                cwd=cwd,
-                capture_output=True,
-                timeout=20,
+            code, status = official_client_query(
+                executable, ["auth", "status"], cwd, env
             )
-            if (
-                status.returncode != 1
-                or json.loads(status.stdout).get("loggedIn") is not False
-            ):
+            if code != 1 or json.loads(status).get("loggedIn") is not False:
                 raise RuntimeError("expected unauthenticated Claude Code")
             args = [
                 "-p",
@@ -1750,16 +1768,9 @@ def official_runtime_controls(name: str, executable: Path) -> int:
             settings = profile / "antigravity-cli/settings.json"
             settings.parent.mkdir(parents=True)
             settings.write_bytes((controls / "antigravity-settings.json").read_bytes())
-            listed = subprocess.run(
-                [executable, "agents"],
-                cwd=cwd,
-                env=env,
-                capture_output=True,
-                text=True,
-                timeout=20,
-                check=True,
-            )
-            if "loupist-chat" not in listed.stdout.splitlines():
+            env["AGY_DISABLE_UPDATES"] = "1"
+            code, listed = official_client_query(executable, ["agents"], cwd, env)
+            if code != 0 or "loupist-chat" not in listed.splitlines():
                 raise RuntimeError(
                     "The official runtime did not discover the restricted agent"
                 )
