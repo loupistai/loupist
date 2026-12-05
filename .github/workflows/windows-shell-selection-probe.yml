@@ -23,7 +23,7 @@ jobs:
           $root = 'apps/loupist/scripts/windows-ready-view-probe'
           $source = Join-Path $root 'src/windows_reveal.rs'
           $actual = (Get-FileHash -LiteralPath $source -Algorithm SHA256).Hash.ToLowerInvariant()
-          if ($actual -cne 'd9a71ae921e9f6f2467662c61c29fd9af980db2ee4762230382773886f035970') {
+          if ($actual -cne 'a6d6e2afc8f016523916cbd53158abbb448ba7454e53765fb089e0cf0f466224') {
             throw 'The Rust adapter does not match the reviewed module.'
           }
           $target = Join-Path $env:RUNNER_TEMP 'shell-ready-view-target'
@@ -40,6 +40,8 @@ jobs:
           & powershell.exe -NoLogo -NoProfile -NonInteractive -STA -File apps/loupist/scripts/diagnose-windows-installed-ui.ps1 `
             -ProbeShellSelection -EvidenceDirectory $evidence
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $receipt = Get-Content -LiteralPath (Join-Path $evidence 'windows-ready-view.json') -Raw | ConvertFrom-Json
+          if ($receipt.passed -ne $true) { exit 1 }
 
       - name: Upload Shell selection observations
         if: always()
