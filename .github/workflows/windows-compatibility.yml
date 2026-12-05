@@ -28,39 +28,25 @@ jobs:
           save-cache: "false"
       - name: Run Windows workspace host regressions
         working-directory: apps/loupist/src-tauri
-        run: >
-          cargo test --locked --lib --
-          python_run::snapshot:: python_run::supervise:: python_run::windows_runtime::
-          fs::workspace_files::tests:: python_run::workbook::tests::
-          exact_bytes_ single_process_job_refuses_descendants
-          first_attachment_is_readable_in_the_same_turn_python_snapshot
-          prepare_reuses_the_thread_and_wipe_keeps_only_the_runtime_directory
-      - name: Diagnose Windows test image startup on failure
-        if: failure()
         shell: pwsh
         run: |
-          $tests = Get-ChildItem apps/loupist/src-tauri/target/debug/deps/loupist_desktop-*.exe
-          foreach ($test in $tests) {
-            Write-Host "Checking imports of $($test.Name)"
-            $library = [IntPtr]::Zero
-            foreach ($line in (& llvm-readobj --coff-imports $test.FullName)) {
-              if ($line -match '^\s+Name: (.+\.dll)$') {
-                $dll = $Matches[1]
-                $library = [IntPtr]::Zero
-                if (-not [System.Runtime.InteropServices.NativeLibrary]::TryLoad($dll, [ref]$library)) {
-                  Write-Host "Unavailable DLL: $dll"
-                }
-              } elseif ($library -ne [IntPtr]::Zero -and $line -match '^\s+Symbol: (\S+) \(\d+\)$') {
-                $symbol = $Matches[1]
-                $address = [IntPtr]::Zero
-                if (-not [System.Runtime.InteropServices.NativeLibrary]::TryGetExport($library, $symbol, [ref]$address)) {
-                  Write-Host "Missing import: $dll!$symbol"
-                }
-              }
-            }
-          }
-          Get-WinEvent -FilterHashtable @{LogName='System'; Id=26; StartTime=(Get-Date).AddMinutes(-30)} -ErrorAction SilentlyContinue |
-            Select-Object -First 5 -ExpandProperty Message
+          cargo test --locked --lib --no-run
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $test = @(Get-ChildItem target/debug/deps/loupist_desktop-*.exe)
+          if ($test.Count -ne 1) { throw "Expected one Loupist library test executable." }
+          # Tauri embeds Common Controls v6 in the app binary. Its library test
+          # executable imports the same dialog API and needs the same manifest.
+          $metadata = cargo metadata --locked --format-version 1 --filter-platform x86_64-pc-windows-msvc | ConvertFrom-Json
+          $tauriBuild = $metadata.packages | Where-Object name -eq 'tauri-build'
+          $manifest = Join-Path (Split-Path $tauriBuild.manifest_path) 'src/windows-app-manifest.xml'
+          $kits = Join-Path ${env:ProgramFiles(x86)} 'Windows Kits/10/bin'
+          $mt = Get-ChildItem "$kits/*/x64/mt.exe" | Sort-Object FullName -Descending | Select-Object -First 1
+          & $mt.FullName -nologo -manifest $manifest "-outputresource:$($test[0].FullName);#1"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          & $test[0].FullName python_run::snapshot:: python_run::supervise:: python_run::windows_runtime:: `
+            fs::workspace_files::tests:: python_run::workbook::tests:: exact_bytes_ single_process_job_refuses_descendants `
+            first_attachment_is_readable_in_the_same_turn_python_snapshot prepare_reuses_the_thread_and_wipe_keeps_only_the_runtime_directory
+          exit $LASTEXITCODE
 
   package-smoke:
     if: github.repository == 'loupistai/loupist'
