@@ -111,8 +111,13 @@ def verify_download_dir(path, expected):
 
 def check_source(path, tag, source):
     cmd("git", "init", "--quiet", path)
-    cmd("git", "-C", path, "fetch", "--quiet", "--depth=1",
-        f"https://github.com/{REPO}.git", f"refs/tags/{tag}")
+    # The workflow token is available as GH_TOKEN, but checkout deliberately
+    # did not persist credentials and this is a separate repository.
+    cmd("git", "-C", path, "-c", "credential.helper=",
+        "-c", "credential.helper=!gh auth git-credential",
+        "fetch", "--quiet", "--depth=1",
+        f"https://github.com/{REPO}.git", f"refs/tags/{tag}",
+        env={**os.environ, "GIT_TERMINAL_PROMPT": "0"})
     commit = cmd("git", "-C", path, "rev-parse", "FETCH_HEAD^{commit}", capture=True).stdout.strip()
     ensure(commit == source, "The remote annotated tag does not peel to the pinned source.")
     cmd("git", "-C", path, "checkout", "--detach", "--quiet", commit)
