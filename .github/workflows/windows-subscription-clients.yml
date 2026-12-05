@@ -2,7 +2,7 @@ name: Windows official subscription client checks
 
 on:
   push:
-    branches: [codex/windows-beta]
+    branches: [codex/joint-v0.2.0]
     paths:
       - .github/workflows/windows-subscription-clients.yml
       - apps/loupist/scripts/check-sidecars.py

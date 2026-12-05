@@ -45,6 +45,7 @@ def canonical_names(version: str) -> list[str]:
         f"Loupist-{version}-darwin-aarch64.app.tar.gz.sig",
         f"Loupist-{version}.spdx.json",
         "latest.json",
+        f"Loupist-{version}-x86_64-pc-windows-msvc-setup.exe",
     ]
 
 
@@ -96,6 +97,7 @@ def main() -> int:
     canonical = canonical_names(arguments.version)
     aliases = {
         "Loupist-macOS-arm64.dmg": canonical[0],
+        "Loupist-Windows-x64-setup.exe": f"Loupist-{arguments.version}-x86_64-pc-windows-msvc-setup.exe",
     }
     expected = {*canonical, *aliases, "RELEASE-METADATA.json", "SHA256SUMS"}
     actual = {path.name for path in arguments.assets.iterdir()}

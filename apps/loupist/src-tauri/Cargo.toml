@@ -1,6 +1,6 @@
 [package]
 name = "loupist-desktop"
-version = "0.1.14-rc.1"
+version = "0.2.0"
 edition = "2021"
 rust-version = "1.97"
 description = "Local native app for research with durable Loupist memory"
@@ -13,7 +13,7 @@ path = "src/lib.rs"
 
 [features]
 windows-qa = []
-windows-beta = []
+windows-distribution = []
 eval-harness = []
 webdriver = ["dep:tauri-plugin-wdio-webdriver"]
 e2e = ["webdriver"]

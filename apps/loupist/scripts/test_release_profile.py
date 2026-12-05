@@ -14,7 +14,7 @@ SCRIPTS = Path(__file__).resolve().parent
 class ReleaseProfileTests(unittest.TestCase):
     def test_beta_uses_an_unpinned_developer_id_leaf(self):
         profile = load_profile(rehearsal=True)
-        self.assertEqual(profile["channel"], "beta")
+        self.assertEqual(profile["channel"], "stable")
         self.assertEqual(
             profile["macos_signing"],
             {
@@ -150,6 +150,7 @@ class ReleaseProfileTests(unittest.TestCase):
         render = runpy.run_path(str(SCRIPTS / "release-notes.py"))["render"]
         profile = load_profile(rehearsal=True)
         profile["macos_signing"].update(mode="self-signed", certificate_sha256="A" * 64)
+        profile["channel"] = "beta"
         beta = render("0.1.0-rc.1", profile)
         self.assertIn("Loupist 0.1.0-rc.1 (Beta)", beta)
         self.assertIn("Not notarized", beta)

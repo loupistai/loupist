@@ -30,6 +30,7 @@ REPOSITORY = "loupistai/loupist"
 COMMIT = "0123456789abcdef0123456789abcdef01234567"
 RELEASE = ["--version", VERSION, "--tag", TAG, "--repository", REPOSITORY]
 DMG = f"Loupist-{VERSION}-aarch64-apple-darwin.dmg"
+WINDOWS = f"Loupist-{VERSION}-x86_64-pc-windows-msvc-setup.exe"
 UPDATER = f"Loupist-{VERSION}-darwin-aarch64.app.tar.gz"
 QUALIFY = ["--candidate-tag", TAG, "--repository", REPOSITORY]
 QUALIFY += ["--source-commit", COMMIT, "--release-id", "99", "--workflow-run-id", "100"]
@@ -82,6 +83,11 @@ class ReleaseAssetsContractTest(unittest.TestCase):
             arguments = (*arguments, "--signing-report", self.report)
         if name == "release-qualification.py" and arguments[0] in {"write", "verify"}:
             arguments = (*arguments, "--profile", self.profile)
+            if arguments[0] == "write":
+                arguments = (
+                    *arguments, "--windows-installer-sha256", sha256(self.assets / WINDOWS),
+                    "--windows-product-acceptance-evidence-url", "https://example.com/windows",
+                )
             if arguments[0] == "write" and "--update-check" not in arguments:
                 arguments = (
                     *arguments,
@@ -114,6 +120,7 @@ class ReleaseAssetsContractTest(unittest.TestCase):
         self.assets.mkdir()
         for name, contents in {
             DMG: b"fixture dmg\n",
+            WINDOWS: b"fixture Windows NSIS installer\n",
             UPDATER: b"fixture mac updater\n",
             f"{UPDATER}.sig": b"fixture mac signature\n",
             f"Loupist-{VERSION}.spdx.json": b'{"spdxVersion": "SPDX-2.3"}',
@@ -141,10 +148,10 @@ class ReleaseAssetsContractTest(unittest.TestCase):
 
     def test_shared_vocabulary_matches_the_published_asset_contract(self) -> None:
         spdx = f"Loupist-{VERSION}.spdx.json"
-        expected = [DMG, UPDATER, f"{UPDATER}.sig", spdx, "latest.json"]
+        expected = [DMG, UPDATER, f"{UPDATER}.sig", spdx, "latest.json", WINDOWS]
         self.assertEqual(canonical_asset_names(VERSION), expected)
         self.assertEqual(updater_artifact_names(VERSION), {"darwin-aarch64": UPDATER})
-        aliases = {"Loupist-macOS-arm64.dmg": DMG}
+        aliases = {"Loupist-macOS-arm64.dmg": DMG, "Loupist-Windows-x64-setup.exe": WINDOWS}
         self.assertEqual(download_aliases(VERSION), aliases)
 
     def test_attestation_gate_accepts_the_assembled_set_only(self) -> None:
@@ -200,13 +207,12 @@ class ReleaseAssetsContractTest(unittest.TestCase):
             },
             "windows": {
                 "nsis/fixture-setup.exe": b"installer",
-                "nsis/fixture-setup.exe.sig": b"signature",
             },
         }
         windows = f"Loupist-{VERSION}-x86_64-pc-windows-msvc-setup.exe"
         expected = {
             "macos": set(canonical_asset_names(VERSION)[:3]),
-            "windows": {windows, f"{windows}.sig"},
+            "windows": {windows},
         }
         for platform, files in bundles.items():
             bundle, output = self.root / f"{platform}-bundle", self.root / platform
@@ -241,6 +247,7 @@ class ReleaseAssetsContractTest(unittest.TestCase):
         self.assertEqual(metadata["macos_bundle_version"], "17")
         alias = (assets / "Loupist-macOS-arm64.dmg").read_bytes()
         self.assertEqual(alias, (assets / DMG).read_bytes())
+        self.assertEqual((assets / "Loupist-Windows-x64-setup.exe").read_bytes(), (assets / WINDOWS).read_bytes())
         server = runpy.run_path(str(SCRIPTS / "serve-update-candidate.py"))
         prefix, resolved = f"/{REPOSITORY}/releases", assets.resolve()
         self.assertEqual(
@@ -255,11 +262,13 @@ class ReleaseAssetsContractTest(unittest.TestCase):
         self,
     ) -> None:
         verify = ["verify-release-assets.py", *RELEASE, "--assets", self.assets]
-        for mutation in ("missing macos signature", "extra windows installer"):
+        for mutation in ("missing macos signature", "missing windows installer", "extra windows installer"):
             with self.subTest(mutation):
                 self.assemble()
                 if mutation == "missing macos signature":
                     (self.assets / f"{UPDATER}.sig").unlink()
+                elif mutation == "missing windows installer":
+                    (self.assets / WINDOWS).unlink()
                 else:
                     (self.assets / "Loupist-Windows-x64.exe").write_bytes(b"x")
                 self.rewrite_checksums()
@@ -299,18 +308,22 @@ class ReleaseAssetsContractTest(unittest.TestCase):
         self.assertEqual(sealed["qualified_predecessor_tag"], "v0.0.0")
         self.assertEqual(set(sealed["platforms"]), {"macos-aarch64"})
         self.assertEqual(
-            sealed["product_acceptance"],
+            sealed["product_acceptance"]["macos-aarch64"],
             {
-                "macos-aarch64": {
-                    "method": "clean-isolated-machine",
-                    "result": "passed",
-                    "evidence_url": acceptance,
-                    "candidate_set_sha256": digest,
-                }
+                "method": "clean-isolated-machine",
+                "result": "passed",
+                "evidence_url": acceptance,
+                "candidate_set_sha256": digest,
             },
         )
         verify = [qualification, "verify", *QUALIFY, *metadata, "--receipt", receipt]
         self.script(*verify)
+        windows = sealed["product_acceptance"]["windows-x64"]
+        self.assertEqual(windows["sha256"], sha256(self.assets / WINDOWS))
+        windows["sha256"] = "0" * 64
+        write_json(receipt, sealed)
+        self.refused("Windows installer digest", *verify)
+        windows["sha256"] = sha256(self.assets / WINDOWS)
         sealed["product_acceptance"]["macos-aarch64"]["candidate_set_sha256"] = "0" * 64
         write_json(receipt, sealed)
         self.refused("product acceptance candidate-set digest", *verify)
@@ -619,7 +632,7 @@ esac
         self.refused("unperformed checks", *args)
         self.script(*args, "--unperformed-checks", omitted)
         value = json.loads(receipt.read_text())
-        self.assertEqual(value["schema_version"], 2)
+        self.assertEqual(value["schema_version"], 3)
         self.assertEqual(value["platforms"]["macos-aarch64"]["result"], "not_performed")
         self.assertEqual(
             value["product_acceptance"]["macos-aarch64"]["result"], "passed"

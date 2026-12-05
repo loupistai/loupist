@@ -219,6 +219,18 @@ jobs:
     with:
       full: true
 
+  build-windows:
+    name: Windows x64 release build
+    needs: [validate, full-ci]
+    if: >-
+      !cancelled() && needs.validate.result == 'success' &&
+      (needs.validate.outputs.dry_run == 'true' || needs.validate.outputs.dry_run == 'false') &&
+      (needs.validate.outputs.full_main_verified == 'true' || needs.validate.outputs.full_main_verified == 'false') &&
+      ((needs.validate.outputs.repeat_full == 'true' && needs.full-ci.result == 'success') ||
+       (needs.validate.outputs.repeat_full == 'false' && needs.full-ci.result == 'skipped' &&
+        (needs.validate.outputs.dry_run == 'true' || needs.validate.outputs.full_main_verified == 'true')))
+    uses: ./.github/workflows/windows-distribution.yml
+
   build-macos:
     timeout-minutes: 240
     name: macOS arm64 release build
@@ -487,10 +499,11 @@ jobs:
   assemble:
     timeout-minutes: 30
     name: Assemble and verify release candidate
-    if: always() && needs.validate.result == 'success' && needs.build-macos.result == 'success'
+    if: always() && needs.validate.result == 'success' && needs.build-macos.result == 'success' && needs.build-windows.result == 'success'
     needs:
       - validate
       - build-macos
+      - build-windows
     runs-on: ubuntu-latest
     steps:
       - name: Check out repository
@@ -508,6 +521,12 @@ jobs:
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: loupist-${{ needs.validate.outputs.version }}-macos-aarch64
+          path: release-assets
+
+      - name: Download the verified Windows installer from this run
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: loupist-windows-x64
           path: release-assets
 
       - name: Download signing report

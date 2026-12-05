@@ -1,8 +1,9 @@
-name: Loupist Windows x64 beta
+name: Loupist Windows x64 distribution
 
 on:
+  workflow_call:
   push:
-    branches: [codex/windows-beta]
+    branches: [codex/joint-v0.2.0]
 
 permissions:
   contents: read
@@ -32,7 +33,7 @@ jobs:
         shell: pwsh
         run: |
           if ([Runtime.InteropServices.RuntimeInformation]::OSArchitecture -ne 'X64') {
-            throw "The Windows beta requires a native x64 runner."
+            throw "The Windows distribution requires a native x64 runner."
           }
           python apps/loupist/scripts/set-version.py --check
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
@@ -55,11 +56,11 @@ jobs:
           node --test agent/loupist-provider-extension.test.mjs
           agent/workspace-resources.test.mjs agent/workspace-tools.test.mjs
 
-      - name: Build the production-identity beta NSIS installer
+      - name: Build the production NSIS installer
         working-directory: apps/loupist
         shell: pwsh
         run: >
-          npm exec -- tauri build --features windows-beta --target $env:TARGET --bundles nsis
+          npm exec -- tauri build --features windows-distribution --target $env:TARGET --bundles nsis
           --config src-tauri/tauri.package-smoke.conf.json -- --locked
 
       - name: Install and qualify the production-identity package
@@ -71,28 +72,19 @@ jobs:
           if ($installers.Count -ne 1) { throw "Expected one Windows x64 NSIS installer." }
           $installer = $installers[0]
           $version = (Get-Content apps/loupist/src-tauri/tauri.conf.json -Raw | ConvertFrom-Json).version
-          if ($version -notmatch '-rc\.[1-9][0-9]*$') { throw "The beta requires a prerelease version." }
-          & apps/loupist/scripts/check-windows-installer.ps1 -Installer $installer.FullName -ExpectedVersion $version -Beta
-          $digest = (Get-FileHash -Algorithm SHA256 -LiteralPath $installer.FullName).Hash.ToLowerInvariant()
+          & apps/loupist/scripts/check-windows-installer.ps1 -Installer $installer.FullName -ExpectedVersion $version -Distribution
           $signature = (Get-AuthenticodeSignature -LiteralPath $installer.FullName).Status
           if ($signature -ne 'NotSigned') { throw "Unexpected installer signature: $signature" }
-          $artifact = Join-Path $env:RUNNER_TEMP "loupist-windows-x64-beta"
-          New-Item -ItemType Directory -Path $artifact | Out-Null
-          Copy-Item -LiteralPath $installer.FullName -Destination $artifact
-          "$digest  $($installer.Name)" | Set-Content (Join-Path $artifact "SHA256SUMS") -Encoding ascii
-          @(
-            "Source commit: $env:GITHUB_SHA",
-            "Source version: $version",
-            "Target: $env:TARGET",
-            "Installer Authenticode: $signature",
-            "Installer SHA-256: $digest"
-          ) | Set-Content (Join-Path $artifact "BUILD-INFO.txt") -Encoding ascii
+          $digest = (Get-FileHash -Algorithm SHA256 -LiteralPath $installer.FullName).Hash.ToLowerInvariant()
+          Write-Host "Qualified Windows x64 installer: source $env:GITHUB_SHA, version $version, SHA-256 $digest, Authenticode $signature"
+          python apps/loupist/scripts/prepare-release-assets.py --platform windows --version $version --bundle-root (Split-Path $bundle) --output release-assets
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
-      - name: Upload the qualified Windows x64 beta
+      - name: Upload the installed and verified Windows package
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
-          name: loupist-windows-x64-beta
-          path: ${{ runner.temp }}/loupist-windows-x64-beta/
+          name: loupist-windows-x64
+          path: release-assets/*-setup.exe
           if-no-files-found: error
-          retention-days: 30
+          retention-days: 14
           compression-level: 0

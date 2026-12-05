@@ -1,5 +1,5 @@
 {
-  "channel": "beta",
+  "channel": "stable",
   "macos_signing": {
     "mode": "developer-id",
     "team_id": "FX2J28HNK6",

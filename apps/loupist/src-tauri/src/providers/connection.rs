@@ -1745,7 +1745,7 @@ fn provider_event(payload: &Value) -> Result<Option<ExtensionProviderEvent>, Com
 
 // Stop the real packaged support command at the first authorization event.
 // It has no credential, token exchange, browser launch, or production profile.
-#[cfg(all(windows, feature = "windows-beta"))]
+#[cfg(all(windows, feature = "windows-distribution"))]
 pub(crate) async fn check_bundled_chatgpt_callback(
     launch: PiSupportLaunchConfig,
 ) -> Result<(), String> {

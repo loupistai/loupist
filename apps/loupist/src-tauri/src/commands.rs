@@ -78,7 +78,7 @@ pub(crate) mod usage;
 #[cfg(all(
     windows,
     any(
-        feature = "windows-beta",
+        feature = "windows-distribution",
         all(debug_assertions, feature = "windows-qa")
     )
 ))]

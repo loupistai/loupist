@@ -81,15 +81,15 @@ helper trust policy to make the unsigned build usable on a test PC. Use test
 data for this build. Windows release signing and publication are outside this
 workflow.
 
-## Windows x64 beta
+## Windows x64 distribution
 
-Pushes to `codex/windows-beta` run the Windows beta workflow on the public
-repository's standard `windows-latest` runner. The production-identity build
-uses the `windows-beta` feature. It admits only the pinned bundled Pi and OpenBB
-runtime tree and the pinned Python worker and runtime manifest. The unsigned
-installer requires a manual download. The beta workflow generates no updater
-assets, uses no signing credentials, and uploads the qualified installer,
-`SHA256SUMS`, and `BUILD-INFO.txt` as CI evidence.
+The joint release calls `windows-distribution.yml` at the same commit as the
+macOS build. Candidate branch pushes also run this workflow on a standard
+public Windows x64 runner. It builds the production identity with
+`windows-distribution` and pins the bundled Pi, OpenBB, Python worker and
+runtime manifests. The job verifies the unsigned NSIS installer, records its
+SHA-256 in the job log, and uploads the installed and tested bytes to the
+release assembly job. Windows updates use a manual download.
 
 The package check installs into a disposable directory, restarts the app with
 its production profile, and runs the installed host against offline Pi, OpenBB,
@@ -108,7 +108,7 @@ It verifies the public repository identity, immutable releases, `main`
 pull-request protection, an active `v*` tag rule that restricts creation,
 updates, and deletion, each required protected environment, and the **names** of every
 secret required by the checked-in release profile. The updater secrets and the
-six Developer ID secret names must be present in the `release` environment for the current Beta. The two self-signed secret names are required only for self-signed tags.
+six Developer ID secret names must be present in the `release` environment for Developer ID releases. The two self-signed secret names are required only for self-signed tags.
 Repository-level secrets and all secrets in non-signing environments are refused,
 including names unrelated to this signing mode. The other signing mode's names may be absent. The union of updater
 and per-mode secret sets must match every secret reference in `release.yml`.

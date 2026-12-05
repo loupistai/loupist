@@ -412,14 +412,16 @@ class ReviewTests(unittest.TestCase):
         )
         self.assertLess(
             source.index("bundle_self_test::requested"),
-            source.index("tauri::generate_context!"),
+            source.index("let context = app_context();"),
+        )
+        self.assertLess(
+            source.index("bundle_self_test::requested"),
+            source.index("tauri::Builder::default()"),
         )
         module = (ROOT / "apps/loupist/src-tauri/src/lib.rs").read_text()
-        self.assertIn('#[cfg(target_os = "macos")]\nmod bundle_self_test;', module)
-        self.assertIn(
-            '#[cfg(target_os = "macos")]\n    if let Some(result) = bundle_self_test::requested',
-            source,
-        )
+        guard = '#[cfg(any(target_os = "macos", all(windows, feature = "windows-distribution")))]'
+        self.assertIn(f"{guard}\nmod bundle_self_test;", module)
+        self.assertIn(f"{guard}\n    if let Some(result) = bundle_self_test::requested", source)
         trust = (ROOT / "apps/loupist/src-tauri/src/fs/artifact_trust.rs").read_text()
         preflight = (
             ROOT / "apps/loupist/src-tauri/src/bundle_self_test.rs"

@@ -258,6 +258,19 @@ def check_result(method: str, url: str, digest: str, *, product: bool = False) -
     }
 
 
+def windows_acceptance(metadata: dict, measured_sha256: str, url: str) -> dict:
+    name = f"Loupist-{metadata['version']}-x86_64-pc-windows-msvc-setup.exe"
+    digest = metadata["artifacts"][name]["sha256"]
+    required_candidate_digest(measured_sha256, "Windows installer digest", digest)
+    return {
+        "installer": name,
+        "sha256": digest,
+        "method": "installed-app",
+        "result": "passed",
+        "evidence_url": evidence_url(url, "Windows product acceptance evidence URL"),
+    }
+
+
 def write_receipt(arguments: argparse.Namespace) -> int:
     metadata = load_metadata(arguments.release_metadata)
     profile = load_profile(arguments.profile)
@@ -283,7 +296,7 @@ def write_receipt(arguments: argparse.Namespace) -> int:
         candidate_digest,
     )
     receipt = {
-        "schema_version": 2,
+        "schema_version": 3,
         "channel": profile["channel"],
         "macos_signing_mode": profile["macos_signing"]["mode"],
         "repository": arguments.repository,
@@ -304,6 +317,9 @@ def write_receipt(arguments: argparse.Namespace) -> int:
             )
         },
         "product_acceptance": {
+            "windows-x64": windows_acceptance(
+                metadata, arguments.windows_installer_sha256, arguments.windows_product_acceptance_evidence_url
+            ),
             "macos-aarch64": check_result(
                 arguments.product_acceptance,
                 arguments.macos_product_acceptance_evidence_url,
@@ -351,8 +367,8 @@ def verify_receipt(arguments: argparse.Namespace) -> int:
         "macos_signing_mode",
         "unperformed_checks",
     }
-    if set(receipt) != required or receipt["schema_version"] != 2:
-        raise RuntimeError("qualification receipt schema is not exactly version 2")
+    if set(receipt) != required or receipt["schema_version"] != 3:
+        raise RuntimeError("qualification receipt schema is not exactly version 3")
     candidate_version = validate_identity(
         candidate_tag=arguments.candidate_tag,
         previous_tag=receipt["qualified_predecessor_tag"],
@@ -382,8 +398,15 @@ def verify_receipt(arguments: argparse.Namespace) -> int:
     methods = []
     for section, product in [("platforms", False), ("product_acceptance", True)]:
         results = receipt[section]
-        if not isinstance(results, dict) or set(results) != {"macos-aarch64"}:
-            raise RuntimeError("qualification receipt must cover macOS Apple Silicon")
+        platforms = {"macos-aarch64", "windows-x64"} if product else {"macos-aarch64"}
+        if not isinstance(results, dict) or set(results) != platforms:
+            raise RuntimeError(f"qualification receipt must cover {sorted(platforms)}")
+        if product:
+            windows = results["windows-x64"]
+            if not isinstance(windows, dict) or windows != windows_acceptance(
+                metadata, windows.get("sha256"), windows.get("evidence_url", "")
+            ):
+                raise RuntimeError("Windows product acceptance differs from the tested installer")
         result = results["macos-aarch64"]
         if not isinstance(result, dict) or set(result) != {
             "method",
@@ -479,6 +502,8 @@ def main() -> int:
     )
     write.add_argument("--macos-candidate-set-sha256", required=True)
     write.add_argument("--macos-product-acceptance-evidence-url", required=True)
+    write.add_argument("--windows-installer-sha256", required=True)
+    write.add_argument("--windows-product-acceptance-evidence-url", required=True)
     write.add_argument("--output", required=True, type=Path)
     write.set_defaults(handler=write_receipt)
 

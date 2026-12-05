@@ -916,18 +916,18 @@ fn verify_pi_runtime(executable: &Path, runtime_dir: &Path) -> Result<VerifiedPi
     {
         return Err(PiError::UntrustedRuntime);
     }
-    #[cfg(all(not(debug_assertions), not(feature = "windows-beta")))]
+    #[cfg(all(not(debug_assertions), not(feature = "windows-distribution")))]
     let _tree_handles = verify_pi_runtime_tree(runtime_dir)?;
     Ok(VerifiedPiRuntime {
         _executable: verified_executable,
-        #[cfg(all(windows, not(debug_assertions), not(feature = "windows-beta")))]
+        #[cfg(all(windows, not(debug_assertions), not(feature = "windows-distribution")))]
         _tree_handles,
-        #[cfg(all(windows, any(debug_assertions, feature = "windows-beta")))]
+        #[cfg(all(windows, any(debug_assertions, feature = "windows-distribution")))]
         _tree_handles: Vec::new(),
     })
 }
 
-#[cfg(all(not(debug_assertions), not(feature = "windows-beta")))]
+#[cfg(all(not(debug_assertions), not(feature = "windows-distribution")))]
 fn verify_pi_runtime_tree(runtime_dir: &Path) -> Result<Vec<File>, PiError> {
     static VERIFIED_TREE: OnceLock<String> = OnceLock::new();
     let expected = env!("LOUPIST_PI_RUNTIME_TREE_SHA256");
@@ -1423,7 +1423,7 @@ pub struct PiProcess {
     next_id: AtomicU64,
     host_context_file: Option<BootstrapFile>,
     broker_token: Option<BrokerTokenHandoff>,
-    #[cfg(all(windows, feature = "windows-beta"))]
+    #[cfg(all(windows, feature = "windows-distribution"))]
     _runtime: Option<VerifiedPiRuntime>,
 }
 
@@ -1531,7 +1531,7 @@ impl PiProcess {
             host_context_file,
             broker_token,
         )?;
-        #[cfg(all(windows, feature = "windows-beta"))]
+        #[cfg(all(windows, feature = "windows-distribution"))]
         let process = {
             let mut process = process;
             process._runtime = Some(_verified_runtime);
@@ -1614,7 +1614,7 @@ impl PiProcess {
             next_id: AtomicU64::new(1),
             host_context_file,
             broker_token,
-            #[cfg(all(windows, feature = "windows-beta"))]
+            #[cfg(all(windows, feature = "windows-distribution"))]
             _runtime: None,
         })
     }

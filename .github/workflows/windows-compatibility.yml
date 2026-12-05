@@ -2,7 +2,7 @@ name: Loupist Windows x64 QA
 
 on:
   push:
-    branches: [codex/windows-x64-qa, codex/windows-beta]
+    branches: [codex/windows-x64-qa, codex/joint-v0.2.0]
 
 permissions:
   contents: read

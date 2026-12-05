@@ -40,7 +40,7 @@ def macos_updater_name(version: str) -> str:
     return f"Loupist-{version}-darwin-aarch64.app.tar.gz"
 
 
-def windows_updater_name(version: str) -> str:
+def windows_installer_name(version: str) -> str:
     return f"Loupist-{version}-x86_64-pc-windows-msvc-setup.exe"
 
 
@@ -66,10 +66,12 @@ def canonical_asset_names(version: str) -> list[str]:
         updater_signature_name(macos_updater),
         sbom_name(version),
         UPDATER_MANIFEST_NAME,
+        windows_installer_name(version),
     ]
 
 
 def download_aliases(version: str) -> dict[str, str]:
     return {
         MACOS_INSTALLER_ALIAS: macos_installer_name(version),
+        "Loupist-Windows-x64-setup.exe": windows_installer_name(version),
     }

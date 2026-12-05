@@ -1,10 +1,6 @@
-# Install Loupist (Beta)
+# Install Loupist
 
 ## macOS 13 or newer on Apple Silicon
-
-**Install Loupist (Beta)**
-
-Loupist runs on macOS 13 or newer on Apple Silicon. Windows, Intel Macs and Linux are not supported.
 
 1. Download [Loupist-macOS-arm64.dmg](https://github.com/loupistai/loupist/releases/latest/download/Loupist-macOS-arm64.dmg).
 2. Open the file and drag Loupist to Applications.
@@ -39,19 +35,25 @@ codesign -dvv /Applications/Loupist.app
 xcrun stapler validate /Applications/Loupist.app
 ```
 
-**What Beta means**
+**Workspace and account upgrades**
 
-- The app is complete enough to use for real research, and it will change. Expect rough edges and report them in [Issues](https://github.com/loupistai/loupist/issues).
-- It has been tested by its maintainer on one Mac. It has not been tested on every supported macOS version.
 - Your data stays in your Loupist folders and is upgraded in place by later versions, after a backup is written beside each database. Downgrading is not supported.
 - When updating from 0.1.2, macOS asks once per saved Data connection key because the app’s signing identity changes. Enter your Mac login password and click **Always Allow**. Later updates from the same Developer ID team should retain access to that key without another prompt. If you choose **Deny**, the key stays saved. Open **Settings → Data connections → Try again** to grant access later. A saved GitHub sharing token can prompt in the same way. AI sign-ins are unaffected.
 - Loupist is a research tool. It places no orders and is not a licensed adviser. Read the [disclaimer](README.md#disclaimer) before you rely on it.
 
+## Windows x64
+
+Download [Loupist-Windows-x64-setup.exe](https://github.com/loupistai/loupist/releases/latest/download/Loupist-Windows-x64-setup.exe) and compare its SHA-256 with the entry in the same release’s `SHA256SUMS`. Run this command in the download folder:
+
+```powershell
+Get-FileHash .\Loupist-Windows-x64-setup.exe -Algorithm SHA256
+```
+
+Open the installer to install Loupist for your Windows account. The app uses Microsoft Edge WebView2 Runtime. The installer is unsigned, so Windows may display an unknown-publisher warning or block installation under your device policy. To update, download the new installer from the release page.
+
 ## 한국어 설치 안내
 
-**Loupist(베타) 설치**
-
-Loupist는 Apple Silicon Mac의 macOS 13 이상에서 동작합니다. Windows, Intel Mac, Linux는 지원하지 않습니다.
+**Apple Silicon Mac · macOS 13 이상**
 
 1. [Loupist-macOS-arm64.dmg](https://github.com/loupistai/loupist/releases/latest/download/Loupist-macOS-arm64.dmg)를 내려받습니다.
 2. 파일을 열고 Loupist를 응용 프로그램 폴더로 끌어다 놓습니다.
@@ -86,15 +88,17 @@ codesign -dvv /Applications/Loupist.app
 xcrun stapler validate /Applications/Loupist.app
 ```
 
-**베타의 의미**
+**작업 폴더와 계정 업데이트**
 
-- 실제 리서치에 쓸 수 있을 만큼 갖춰져 있지만 앞으로 바뀝니다. 거친 부분이 있을 수 있으니 [Issues](https://github.com/loupistai/loupist/issues)에 알려 주십시오.
-- 관리자가 Mac 한 대에서 테스트했습니다. 지원하는 모든 macOS 버전에서 테스트하지는 못했습니다.
 - 데이터는 각 Loupist 폴더에 남고, 이후 버전이 데이터베이스 옆에 백업을 만든 뒤 그 자리에서 업그레이드합니다. 다운그레이드는 지원하지 않습니다.
 - 0.1.2에서 업데이트하면 앱의 서명 정보가 바뀌기 때문에 macOS가 저장된 데이터 연결 키마다 한 번씩 접근 권한을 묻습니다. Mac 로그인 암호를 입력하고 **항상 허용**을 누르십시오. 이후 같은 Developer ID 팀이 서명한 업데이트에서는 다시 묻지 않고 키를 사용할 수 있을 것으로 예상합니다. **거부**해도 키는 저장된 상태로 남습니다. 나중에 **설정 → 데이터 연결 → 다시 시도**에서 접근을 허용할 수 있습니다. 저장된 GitHub 공유 토큰에도 같은 요청이 나타날 수 있습니다. AI 로그인에는 영향이 없습니다.
 - Loupist는 리서치 도구입니다. 주문을 내지 않으며 인가받은 투자자문업자가 아닙니다. 사용하기 전에 [면책 조항](README.md#disclaimer)을 읽으십시오.
 
-## Updates
+**Windows x64**
+
+[Loupist-Windows-x64-setup.exe](https://github.com/loupistai/loupist/releases/latest/download/Loupist-Windows-x64-setup.exe)를 내려받습니다. 다운로드 폴더에서 PowerShell로 `Get-FileHash .\Loupist-Windows-x64-setup.exe -Algorithm SHA256`을 실행하고 같은 릴리스의 `SHA256SUMS`와 대조한 뒤 설치 파일을 여십시오. 현재 Windows 계정에 설치되며 Microsoft Edge WebView2 런타임을 사용합니다. 설치 파일에 서명이 없어 Windows에서 게시자 경고를 표시하거나 기기 정책에 따라 설치를 차단할 수 있습니다. 업데이트할 때는 릴리스 페이지에서 새 설치 파일을 내려받으십시오.
+
+## macOS updates
 
 Loupist checks the stable signed update feed daily after a successful check, with shorter retries after failures. Settings → Updates also provides **Check for updates**. Download, installation, and restart always require user confirmation. Prereleases are never offered on the stable channel.
 

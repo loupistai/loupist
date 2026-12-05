@@ -12,7 +12,7 @@ pub use app_menu::macos::assert_edit_menu_contract;
 mod bridge_contract;
 mod briefings;
 mod broker;
-#[cfg(any(target_os = "macos", all(windows, feature = "windows-beta")))]
+#[cfg(any(target_os = "macos", all(windows, feature = "windows-distribution")))]
 mod bundle_self_test;
 mod calculations;
 mod chat;
@@ -67,16 +67,16 @@ pub(crate) const E2E_APP_IDENTIFIER: &str = "com.monarchjuno.loupist.e2e";
 pub fn run() {
     // Run before Tauri construction, single-instance registration or app-data
     // recovery: preflight must never open the production profile or a window.
-    let context = tauri::generate_context!();
-    #[cfg(any(target_os = "macos", all(windows, feature = "windows-beta")))]
+    #[cfg(any(target_os = "macos", all(windows, feature = "windows-distribution")))]
     if let Some(result) = bundle_self_test::requested(std::env::args_os()) {
-        #[cfg(all(windows, feature = "windows-beta"))]
-        let result = result.and_then(|_| commands::windows_qa::check_beta(context));
+        #[cfg(all(windows, feature = "windows-distribution"))]
+        let result = result.and_then(|_| commands::windows_qa::check_distribution(app_context()));
         if let Err(error) = &result {
             eprintln!("Release helper preflight failed: {error}");
         }
         std::process::exit(if result.is_ok() { 0 } else { 1 });
     }
+    let context = app_context();
     #[cfg(all(windows, feature = "windows-qa"))]
     {
         #[cfg(not(debug_assertions))]
@@ -687,4 +687,8 @@ fn show_startup_notice(title: &str, body: &str) {
     }
     #[cfg(feature = "e2e")]
     let _ = (title, body);
+}
+
+fn app_context() -> tauri::Context<tauri::Wry> {
+    tauri::generate_context!()
 }

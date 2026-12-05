@@ -1,6 +1,11 @@
 # Changelog
 
-## 0.1.13 - Unreleased
+## 0.2.0 - 2026-12-05
+
+- Install Loupist on Windows x64. Chat runs offline Python calculations with workspace file grants, and Files previews workbooks with Korean names and spaces in their paths.
+- On Windows, paste screenshots into Chat and reveal a workspace file in File Explorer. General settings show the background options available on the device.
+
+## 0.1.13 - 2026-12-04
 
 - Fixed an issue where older Bot answers could block a new schedule or learning proposal. Proposals still require approval before they run.
 - Fixed public web navigation in Research.

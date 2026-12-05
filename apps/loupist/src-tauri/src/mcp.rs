@@ -710,7 +710,7 @@ pub struct McpSession {
     pending: Pending,
     tools_changed: Arc<AtomicBool>,
     reader: JoinHandle<()>,
-    #[cfg(all(windows, feature = "windows-beta"))]
+    #[cfg(all(windows, feature = "windows-distribution"))]
     _runtime: Option<crate::fs::artifact_trust::VerifiedExecutable>,
 }
 
@@ -850,7 +850,7 @@ impl McpSession {
             pending,
             tools_changed,
             reader,
-            #[cfg(all(windows, feature = "windows-beta"))]
+            #[cfg(all(windows, feature = "windows-distribution"))]
             _runtime: _verified_executable,
         };
 

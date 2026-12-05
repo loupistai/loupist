@@ -19,7 +19,7 @@ use crate::fs::windows::{
     ensure_no_reparse_points, filesystem_identity, metadata_is_reparse, open_directory_no_reparse,
     open_parent_directories_no_reparse, reopen_regular_no_reparse_for_identity,
 };
-#[cfg(all(not(debug_assertions), windows, not(feature = "windows-beta")))]
+#[cfg(all(not(debug_assertions), windows, not(feature = "windows-distribution")))]
 use crate::fs::windows::{authenticode_signer_certificate, open_regular_no_reparse};
 
 static APP_EXECUTABLE: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
@@ -74,7 +74,7 @@ pub struct VerifiedExecutable {
     _opened: File,
     #[cfg(windows)]
     _parent_directories: Vec<File>,
-    #[cfg(all(windows, feature = "windows-beta"))]
+    #[cfg(all(windows, feature = "windows-distribution"))]
     _bundle_files: Vec<File>,
 }
 
@@ -347,7 +347,7 @@ fn reject_changed_path(
 /// helper to remain inside the current signed app bundle, the whole bundle and
 /// helper signatures to validate, and both executables to share an Apple-anchored Team ID
 /// or (for a teamless app) its actual leaf certificate. Ad-hoc apps fail closed. A
-/// Windows release requires Authenticode. The unsigned Windows beta uses
+/// Windows release requires Authenticode. The unsigned Windows distribution uses
 /// build-pinned bundle resources and keeps their files open through launch.
 pub fn verify_executable(path: &Path) -> Result<VerifiedExecutable, ArtifactTrustError> {
     #[cfg(windows)]
@@ -378,7 +378,7 @@ pub fn verify_executable(path: &Path) -> Result<VerifiedExecutable, ArtifactTrus
     #[cfg(all(not(debug_assertions), target_os = "macos"))]
     verify_macos_distribution_identity(path)?;
 
-    #[cfg(all(not(debug_assertions), windows, not(feature = "windows-beta")))]
+    #[cfg(all(not(debug_assertions), windows, not(feature = "windows-distribution")))]
     {
         let helper_signer =
             authenticode_signer_certificate(path, &opened).ok_or(ArtifactTrustError::Untrusted)?;
@@ -393,21 +393,24 @@ pub fn verify_executable(path: &Path) -> Result<VerifiedExecutable, ArtifactTrus
         }
     }
 
-    #[cfg(all(windows, feature = "windows-beta"))]
-    let bundle_files = verify_windows_beta_bundle(path, &opened)?;
+    #[cfg(all(windows, feature = "windows-distribution"))]
+    let bundle_files = verify_windows_distribution_bundle(path, &opened)?;
 
     Ok(VerifiedExecutable {
         #[cfg(windows)]
         _opened: opened,
         #[cfg(windows)]
         _parent_directories: parent_directories,
-        #[cfg(all(windows, feature = "windows-beta"))]
+        #[cfg(all(windows, feature = "windows-distribution"))]
         _bundle_files: bundle_files,
     })
 }
 
-#[cfg(all(windows, feature = "windows-beta"))]
-fn verify_windows_beta_bundle(path: &Path, opened: &File) -> Result<Vec<File>, ArtifactTrustError> {
+#[cfg(all(windows, feature = "windows-distribution"))]
+fn verify_windows_distribution_bundle(
+    path: &Path,
+    opened: &File,
+) -> Result<Vec<File>, ArtifactTrustError> {
     let app = app_executable()?;
     let resources = app.parent().ok_or(ArtifactTrustError::Untrusted)?;
     let path = path.canonicalize()?;
@@ -436,7 +439,7 @@ fn verify_windows_beta_bundle(path: &Path, opened: &File) -> Result<Vec<File>, A
             hash.update(&buffer[..size]);
         }
         if stream.limit() != 0
-            && hex::encode(hash.finalize()) == env!("LOUPIST_WINDOWS_BETA_WORKER_SHA256")
+            && hex::encode(hash.finalize()) == env!("LOUPIST_WINDOWS_DISTRIBUTION_WORKER_SHA256")
         {
             return Ok(Vec::new());
         }

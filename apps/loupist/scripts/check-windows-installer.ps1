@@ -9,7 +9,7 @@ param(
 
     [switch]$Qa,
 
-    [switch]$Beta
+    [switch]$Distribution
 )
 
 $ErrorActionPreference = "Stop"
@@ -237,11 +237,11 @@ if ($ExpectedVersion -notmatch '^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]
     throw "Expected version must be canonical X.Y.Z or X.Y.Z-rc.N."
 }
 
-if (($Qa -and $Beta) -or (($Qa -or $Beta) -and $RequireDistributionSigning)) {
-    throw "Choose one of QA, unsigned beta, or signed distribution."
+if ($Qa -and ($Distribution -or $RequireDistributionSigning)) {
+    throw "QA and distribution inspection are mutually exclusive."
 }
-if ($Beta -and $env:GITHUB_ACTIONS -ne "true") {
-    throw "The Windows beta inspection requires a disposable GitHub Actions runner."
+if ($Distribution -and $env:GITHUB_ACTIONS -ne "true") {
+    throw "Distribution inspection requires a disposable GitHub Actions runner."
 }
 
 $scriptDir = $PSScriptRoot
@@ -309,7 +309,7 @@ if ($installRoot -match '\s') {
 $startMenu = [Environment]::GetFolderPath("Programs")
 $startLink = Join-Path $startMenu "$productName.lnk"
 $desktopLink = Join-Path ([Environment]::GetFolderPath("DesktopDirectory")) "$productName.lnk"
-if ($Beta -and ((Test-Path -LiteralPath $startLink) -or (Test-Path -LiteralPath $desktopLink))) {
+if ($Distribution -and ((Test-Path -LiteralPath $startLink) -or (Test-Path -LiteralPath $desktopLink))) {
     throw "A Loupist shortcut already exists on the runner."
 }
 
@@ -318,11 +318,11 @@ $primaryError = $null
 $cleanupError = $null
 try {
     $installStarted = $true
-    $installFlags = if ($Beta) { @("/S", "/D=$installRoot") } else { @("/S", "/NS", "/D=$installRoot") }
+    $installFlags = if ($Distribution) { @("/S", "/D=$installRoot") } else { @("/S", "/NS", "/D=$installRoot") }
     Invoke-CheckedProcess $resolvedInstaller $installFlags
 
     $mainBinary = Join-Path $installRoot "loupist.exe"
-    if ($Beta) {
+    if ($Distribution) {
         if (-not (Test-Path -LiteralPath $startLink -PathType Leaf)) {
             throw "Start menu shortcut missing after install."
         }
@@ -447,7 +447,7 @@ try {
         throw "Installed app registration identity is invalid."
     }
 
-    $resourceConfig = if ($Qa -or $Beta) { "tauri.package-smoke.conf.json" } else { "tauri.release.conf.json" }
+    $resourceConfig = if ($Qa -or $Distribution) { "tauri.package-smoke.conf.json" } else { "tauri.release.conf.json" }
     $resourceMap = (Get-Content -LiteralPath (Join-Path $appRoot "src-tauri\$resourceConfig") -Raw |
         ConvertFrom-Json).bundle.resources
     $agentEntries = @($resourceMap.PSObject.Properties | Where-Object { $_.Value -like "loupist-agent/*" })
@@ -504,18 +504,18 @@ try {
         $qaProfile = Join-Path $homeDirectory ".loupist\profiles\$($qaConfig.identifier)"
         Test-InstalledRestart $mainBinary $productName $qaProfile $pythonBinary -WorkspaceQa
     }
-    if ($Beta) {
+    if ($Distribution) {
         $homeDirectory = [Environment]::GetFolderPath("UserProfile")
         $productionProfile = Join-Path $homeDirectory ".loupist"
         Test-InstalledRestart $mainBinary $productName $productionProfile $pythonBinary
         Invoke-CheckedProcess $mainBinary @("--check-bundled-helpers") 420
         if (Test-Path -LiteralPath $productionProfile) {
-            throw "Headless beta preflight wrote to the production app profile."
+            throw "Headless distribution preflight wrote to the production app profile."
         }
     }
 
     if ($RequireDistributionSigning) {
-        $signedBinaries = @($mainBinary, $piBinary, $uninstaller)
+        $signedBinaries = @($mainBinary, $piBinary, $pythonWorker, $ripgrep, $uninstaller)
         $signedBinaries += $openbbNativeFiles
         foreach ($binary in $signedBinaries) {
             Assert-Authenticode $binary
@@ -547,7 +547,7 @@ try {
                 $installRoot `
                 $uninstallRegistryPath `
                 $productRegistryPath
-            if ($Beta -and ((Test-Path -LiteralPath $startLink) -or (Test-Path -LiteralPath $desktopLink))) {
+            if ($Distribution -and ((Test-Path -LiteralPath $startLink) -or (Test-Path -LiteralPath $desktopLink))) {
                 throw "An installed shortcut remained after uninstall."
             }
         }

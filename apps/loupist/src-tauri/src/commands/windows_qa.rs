@@ -55,8 +55,8 @@ pub(crate) async fn check(app: &tauri::AppHandle) -> Result<(), CheckError> {
 /// Use the installed distribution resources and real Tauri command state with
 /// a fresh temporary catalog. No startup, renderer, login, tray or profile recovery
 /// for the user's normal installation is involved in this fixed preflight.
-#[cfg(feature = "windows-beta")]
-pub(crate) fn check_beta(mut context: tauri::Context<tauri::Wry>) -> Result<(), String> {
+#[cfg(feature = "windows-distribution")]
+pub(crate) fn check_distribution(mut context: tauri::Context<tauri::Wry>) -> Result<(), String> {
     let workspace_check = || -> Result<(), CheckError> {
         let temporary = tempfile::Builder::new()
             .prefix("loupist-workspace-preflight-")
