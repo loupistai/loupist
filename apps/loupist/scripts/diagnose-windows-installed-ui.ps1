@@ -326,16 +326,25 @@ print(json.dumps({"workspace": paths[0][0]}, ensure_ascii=True))
         if (-not (Test-Path -LiteralPath $workspace -PathType Container)) {
             throw 'The disposable workspace does not exist.'
         }
-        $script:Step = 'open the saved Korean/spaced fixture'
+        $script:Step = 'write the Korean/spaced fixture'
         $fixtureName = '저장 재열기 QA.txt'
         $fixtureFile = Join-Path $workspace $fixtureName
         $fixtureContents = 'Windows installed UI synthetic file'
         [IO.File]::WriteAllText($fixtureFile, $fixtureContents, [Text.UTF8Encoding]::new($false))
-        Click-Control @('Split left and right', '좌우 분할')
-        Activate-Control (Require-Control @('Add tab', '탭 추가'))
+
+        $script:Step = 'open the files panel'
+        $addTabLabels = @('Add a tab', '탭 추가')
+        if (-not (Find-Control $addTabLabels)) {
+            Click-Control @('Split left and right', '좌우 분할')
+        }
+        $script:Step = 'open the workspace folder tab'
+        Activate-Control (Require-Control $addTabLabels)
         Click-Control @('Workspace folder', 'Browse folder', '작업 폴더 탐색') 'MenuItem'
+
+        $script:Step = 'open the Korean/spaced file entry'
         Activate-Control (Require-Control @($fixtureName) 'Button' -Prefix)
-        $null = Require-Control @($fixtureContents) 'Text'
+        $script:Step = 'observe Korean/spaced file contents'
+        $null = Require-Control @($fixtureContents)
         $script:Step = 'file reveal'
         $evidence.explorer = Measure-ExplorerSelection $fixtureFile
     } catch {
