@@ -318,14 +318,16 @@ def write_receipt(arguments: argparse.Namespace) -> int:
         },
         "product_acceptance": {
             "windows-x64": windows_acceptance(
-                metadata, arguments.windows_installer_sha256, arguments.windows_product_acceptance_evidence_url
+                metadata,
+                arguments.windows_installer_sha256,
+                arguments.windows_product_acceptance_evidence_url,
             ),
             "macos-aarch64": check_result(
                 arguments.product_acceptance,
                 arguments.macos_product_acceptance_evidence_url,
                 candidate_digest,
                 product=True,
-            )
+            ),
         },
     }
     arguments.output.parent.mkdir(parents=True, exist_ok=True)
@@ -406,7 +408,9 @@ def verify_receipt(arguments: argparse.Namespace) -> int:
             if not isinstance(windows, dict) or windows != windows_acceptance(
                 metadata, windows.get("sha256"), windows.get("evidence_url", "")
             ):
-                raise RuntimeError("Windows product acceptance differs from the tested installer")
+                raise RuntimeError(
+                    "Windows product acceptance differs from the tested installer"
+                )
         result = results["macos-aarch64"]
         if not isinstance(result, dict) or set(result) != {
             "method",

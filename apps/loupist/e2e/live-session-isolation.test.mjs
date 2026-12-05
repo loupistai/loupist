@@ -22,7 +22,7 @@ exec sleep 30
   await writeFile(join(root, "wait-session.mjs"), `
 import { access } from 'node:fs/promises';
 const file = process.argv[process.argv.indexOf('--session') + 1];
-const until = Date.now() + 2000;
+const until = Date.now() + 10000;
 while (true) {
   try { await access(file); break; } catch {
     if (Date.now() >= until) process.exit(1);

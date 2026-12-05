@@ -1692,7 +1692,11 @@ export default provider;
 
 def official_runtime_controls(name: str, executable: Path) -> int:
     """Only exercise protocol setup. No auth request, user message, inference or install."""
-    if not WINDOWS or os.environ.get("GITHUB_ACTIONS") != "true" or name not in {"claude", "agy"}:
+    if (
+        not WINDOWS
+        or os.environ.get("GITHUB_ACTIONS") != "true"
+        or name not in {"claude", "agy"}
+    ):
         raise RuntimeError("requires a disposable Windows Actions runner")
     with tempfile.TemporaryDirectory(prefix="loupist-client-") as raw:
         home = Path(raw)
@@ -1702,38 +1706,96 @@ def official_runtime_controls(name: str, executable: Path) -> int:
         for key in ("HOME", "USERPROFILE", "APPDATA", "LOCALAPPDATA", "TEMP", "TMP"):
             env[key] = str(home)
         if name == "claude":
-            env.update(CLAUDE_CONFIG_DIR=str(home / "claude"), ANTHROPIC_CONFIG_DIR=str(home / "anthropic"),
-                       CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC="1", DISABLE_AUTOUPDATER="1")
-            status = subprocess.run([executable, "auth", "status"], env=env, cwd=cwd, capture_output=True, timeout=20)
-            if status.returncode != 1 or json.loads(status.stdout).get("loggedIn") is not False:
+            env.update(
+                CLAUDE_CONFIG_DIR=str(home / "claude"),
+                ANTHROPIC_CONFIG_DIR=str(home / "anthropic"),
+                CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC="1",
+                DISABLE_AUTOUPDATER="1",
+            )
+            status = subprocess.run(
+                [executable, "auth", "status"],
+                env=env,
+                cwd=cwd,
+                capture_output=True,
+                timeout=20,
+            )
+            if (
+                status.returncode != 1
+                or json.loads(status.stdout).get("loggedIn") is not False
+            ):
                 raise RuntimeError("expected unauthenticated Claude Code")
-            args = ["-p", "--restricted", "--tools=", "--setting-sources=", "--strict-mcp-config",
-                    '--mcp-config={"mcpServers":{}}', "--output-format", "stream-json", "--verbose",
-                    "--system-prompt=", "--input-format", "stream-json"]
+            args = [
+                "-p",
+                "--restricted",
+                "--tools=",
+                "--setting-sources=",
+                "--strict-mcp-config",
+                '--mcp-config={"mcpServers":{}}',
+                "--output-format",
+                "stream-json",
+                "--verbose",
+                "--system-prompt=",
+                "--input-format",
+                "stream-json",
+            ]
         else:
-            args = ["acp", "--disable-telemetry", "--gemini-dir", str(home / "gemini"),
-                    "--include-default-customizations=false"]
-        process = subprocess.Popen([executable, *args], cwd=cwd, env=env, stdin=subprocess.PIPE,
-                                   stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
-                                   text=True, encoding="utf-8", **spawn_options())
+            args = [
+                "acp",
+                "--disable-telemetry",
+                "--gemini-dir",
+                str(home / "gemini"),
+                "--include-default-customizations=false",
+            ]
+        process = subprocess.Popen(
+            [executable, *args],
+            cwd=cwd,
+            env=env,
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
+            text=True,
+            encoding="utf-8",
+            **spawn_options(),
+        )
         job = own_process_tree(process, process.pid)
         completed = False
         try:
             lines: queue.Queue[str] = queue.Queue()
             assert process.stdout and process.stdin
-            threading.Thread(target=stream_lines, args=(process.stdout, lines), daemon=True).start()
+            threading.Thread(
+                target=stream_lines, args=(process.stdout, lines), daemon=True
+            ).start()
             if name == "agy":
-                send_json(process, {"jsonrpc": "2.0", "id": 1, "method": "initialize",
-                                    "params": {"protocolVersion": 1, "clientCapabilities": {}}})
+                send_json(
+                    process,
+                    {
+                        "jsonrpc": "2.0",
+                        "id": 1,
+                        "method": "initialize",
+                        "params": {"protocolVersion": 1, "clientCapabilities": {}},
+                    },
+                )
                 reply = read_response(lines, 1, 30)[0]["result"]
                 methods = [method["id"] for method in reply["authMethods"]]
                 if reply["protocolVersion"] != 1 or "oauth-personal" not in methods:
                     raise RuntimeError("personal OAuth or ACP v1 missing")
-                send_json(process, {"jsonrpc": "2.0", "id": 2, "method": "session/new",
-                                    "params": {"cwd": str(cwd), "mcpServers": []}})
-                if read_response(lines, 2, 45)[0].get("error", {}).get("code") != -32000:
+                send_json(
+                    process,
+                    {
+                        "jsonrpc": "2.0",
+                        "id": 2,
+                        "method": "session/new",
+                        "params": {"cwd": str(cwd), "mcpServers": []},
+                    },
+                )
+                if (
+                    read_response(lines, 2, 45)[0].get("error", {}).get("code")
+                    != -32000
+                ):
                     raise RuntimeError("expected an unauthenticated ACP session")
-                print("Official ACP v1 / oauth-personal / isolated session returned Authentication required.")
+                print(
+                    "Official ACP v1 / oauth-personal / isolated session returned Authentication required."
+                )
             else:
                 for kind in ("initialize", "mcp_status", "get_context_usage"):
                     request = {"subtype": kind}
@@ -1741,12 +1803,24 @@ def official_runtime_controls(name: str, executable: Path) -> int:
                         request.update(hooks=None, skills=[])
                     if kind == "get_context_usage":
                         request["detail"] = "summary"
-                    send_json(process, {"type": "control_request", "request_id": kind, "request": request})
+                    send_json(
+                        process,
+                        {
+                            "type": "control_request",
+                            "request_id": kind,
+                            "request": request,
+                        },
+                    )
                     until = time.monotonic() + 30
                     while time.monotonic() < until:
-                        frame = read_json_line(lines, max(0.001, until - time.monotonic()))
+                        frame = read_json_line(
+                            lines, max(0.001, until - time.monotonic())
+                        )
                         response = frame.get("response", {})
-                        if frame.get("type") == "control_response" and response.get("request_id") == kind:
+                        if (
+                            frame.get("type") == "control_response"
+                            and response.get("request_id") == kind
+                        ):
                             break
                     else:
                         raise RuntimeError("missing official control response")
@@ -1756,12 +1830,20 @@ def official_runtime_controls(name: str, executable: Path) -> int:
                     if kind == "mcp_status" and result.get("mcpServers") != []:
                         raise RuntimeError("unexpected MCP server")
                     if kind == "get_context_usage":
-                        if "categories" not in result or result.get("apiUsage") is not None:
+                        if (
+                            "categories" not in result
+                            or result.get("apiUsage") is not None
+                        ):
                             raise RuntimeError("unexpected context usage response")
-                        if any(c.get("id") in {"system_tools", "system_tools_deferred"} and c.get("tokens")
-                               for c in result["categories"]):
+                        if any(
+                            c.get("id") in {"system_tools", "system_tools_deferred"}
+                            and c.get("tokens")
+                            for c in result["categories"]
+                        ):
                             raise RuntimeError("unexpected native tool inventory")
-                print("Official Claude print mode / empty account / empty MCP and native tool inventories.")
+                print(
+                    "Official Claude print mode / empty account / empty MCP and native tool inventories."
+                )
             process.stdin.close()
             process.wait(timeout=15)
             if process.returncode != 0:
@@ -1774,8 +1856,13 @@ def official_runtime_controls(name: str, executable: Path) -> int:
 
 def main() -> int:
     internal_arguments = sys.argv[1:]
-    if len(internal_arguments) == 3 and internal_arguments[0] == "--official-runtime-controls":
-        return official_runtime_controls(internal_arguments[1], Path(internal_arguments[2]))
+    if (
+        len(internal_arguments) == 3
+        and internal_arguments[0] == "--official-runtime-controls"
+    ):
+        return official_runtime_controls(
+            internal_arguments[1], Path(internal_arguments[2])
+        )
     if internal_arguments == ["--windows-job-self-test"]:
         return windows_job_self_test()
     if internal_arguments == ["--windows-job-self-test-child"]:

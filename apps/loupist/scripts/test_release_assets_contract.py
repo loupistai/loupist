@@ -85,8 +85,11 @@ class ReleaseAssetsContractTest(unittest.TestCase):
             arguments = (*arguments, "--profile", self.profile)
             if arguments[0] == "write":
                 arguments = (
-                    *arguments, "--windows-installer-sha256", sha256(self.assets / WINDOWS),
-                    "--windows-product-acceptance-evidence-url", "https://example.com/windows",
+                    *arguments,
+                    "--windows-installer-sha256",
+                    sha256(self.assets / WINDOWS),
+                    "--windows-product-acceptance-evidence-url",
+                    "https://example.com/windows",
                 )
             if arguments[0] == "write" and "--update-check" not in arguments:
                 arguments = (
@@ -151,7 +154,10 @@ class ReleaseAssetsContractTest(unittest.TestCase):
         expected = [DMG, UPDATER, f"{UPDATER}.sig", spdx, "latest.json", WINDOWS]
         self.assertEqual(canonical_asset_names(VERSION), expected)
         self.assertEqual(updater_artifact_names(VERSION), {"darwin-aarch64": UPDATER})
-        aliases = {"Loupist-macOS-arm64.dmg": DMG, "Loupist-Windows-x64-setup.exe": WINDOWS}
+        aliases = {
+            "Loupist-macOS-arm64.dmg": DMG,
+            "Loupist-Windows-x64-setup.exe": WINDOWS,
+        }
         self.assertEqual(download_aliases(VERSION), aliases)
 
     def test_attestation_gate_accepts_the_assembled_set_only(self) -> None:
@@ -247,7 +253,10 @@ class ReleaseAssetsContractTest(unittest.TestCase):
         self.assertEqual(metadata["macos_bundle_version"], "17")
         alias = (assets / "Loupist-macOS-arm64.dmg").read_bytes()
         self.assertEqual(alias, (assets / DMG).read_bytes())
-        self.assertEqual((assets / "Loupist-Windows-x64-setup.exe").read_bytes(), (assets / WINDOWS).read_bytes())
+        self.assertEqual(
+            (assets / "Loupist-Windows-x64-setup.exe").read_bytes(),
+            (assets / WINDOWS).read_bytes(),
+        )
         server = runpy.run_path(str(SCRIPTS / "serve-update-candidate.py"))
         prefix, resolved = f"/{REPOSITORY}/releases", assets.resolve()
         self.assertEqual(
@@ -262,7 +271,11 @@ class ReleaseAssetsContractTest(unittest.TestCase):
         self,
     ) -> None:
         verify = ["verify-release-assets.py", *RELEASE, "--assets", self.assets]
-        for mutation in ("missing macos signature", "missing windows installer", "extra windows installer"):
+        for mutation in (
+            "missing macos signature",
+            "missing windows installer",
+            "extra windows installer",
+        ):
             with self.subTest(mutation):
                 self.assemble()
                 if mutation == "missing macos signature":

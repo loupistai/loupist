@@ -421,7 +421,9 @@ class ReviewTests(unittest.TestCase):
         module = (ROOT / "apps/loupist/src-tauri/src/lib.rs").read_text()
         guard = '#[cfg(any(target_os = "macos", all(windows, feature = "windows-distribution")))]'
         self.assertIn(f"{guard}\nmod bundle_self_test;", module)
-        self.assertIn(f"{guard}\n    if let Some(result) = bundle_self_test::requested", source)
+        self.assertIn(
+            f"{guard}\n    if let Some(result) = bundle_self_test::requested", source
+        )
         trust = (ROOT / "apps/loupist/src-tauri/src/fs/artifact_trust.rs").read_text()
         preflight = (
             ROOT / "apps/loupist/src-tauri/src/bundle_self_test.rs"
