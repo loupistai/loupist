@@ -777,6 +777,11 @@ impl McpSession {
             }
             command.env(key, value);
         }
+        // Winsock initialization needs the OS directory even for offline MCP requests.
+        #[cfg(windows)]
+        if bundled {
+            command.env("SystemRoot", crate::util::windows_system_root()?);
+        }
         #[cfg(unix)]
         command.process_group(0);
         #[cfg(windows)]
