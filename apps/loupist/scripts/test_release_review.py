@@ -435,7 +435,7 @@ class ReviewTests(unittest.TestCase):
         )
         self.assertLess(
             source.index("bundle_self_test::requested"),
-            source.index("let context = app_context();"),
+            source.index(" = app_context();"),
         )
         self.assertLess(
             source.index("bundle_self_test::requested"),

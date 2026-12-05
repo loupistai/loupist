@@ -1,9 +1,12 @@
 # Changelog
 
-## 0.2.0 - 2026-12-05
+## 0.2.0 - 2026-12-06
 
 - Install Loupist on Windows x64. Chat runs offline Python calculations with workspace file grants, and Files previews workbooks with Korean names and spaces in their paths.
 - On Windows, paste screenshots into Chat and reveal a workspace file in File Explorer. General settings show the background options available on the device.
+- Use a personal Google Antigravity subscription for text Chat through the official client. Choose a connected Gemini model in the conversation.
+- Long World Sources can resume from saved progress with higher bounded processing allowances.
+- Open a watchlist figure to inspect its source, and bring the question to Bot as an editable draft. The desktop shows its launch logo until the first interactive view is ready.
 
 ## 0.1.13 - 2026-12-04
 

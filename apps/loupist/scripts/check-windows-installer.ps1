@@ -111,7 +111,19 @@ function Test-InstalledRestart([string]$Binary, [string]$Product, [string]$Profi
             $startInfo.UseShellExecute = $false
             $app = [Diagnostics.Process]::Start($startInfo)
             if ($null -eq $app) { throw "Failed to start the installed app." }
+            $observer = $null
             try {
+                # Windows PowerShell loads the system UI Automation assemblies.
+                # Its observation clock includes observer and accessibility startup.
+                $probe = [Diagnostics.ProcessStartInfo]::new(
+                    (Join-Path ([Environment]::SystemDirectory) "WindowsPowerShell/v1.0/powershell.exe"))
+                $probe.UseShellExecute = $false
+                $probe.CreateNoWindow = $true
+                foreach ($argValue in @("-NoProfile", "-NonInteractive", "-File",
+                        (Join-Path $PSScriptRoot "measure-windows-startup.ps1"), "-AppProcessId", "$($app.Id)")) {
+                    $probe.ArgumentList.Add($argValue)
+                }
+                $observer = [Diagnostics.Process]::Start($probe)
                 $deadline = [DateTime]::UtcNow.AddSeconds(120)
                 while ($true) {
                     if ($app.HasExited) {
@@ -134,6 +146,11 @@ function Test-InstalledRestart([string]$Binary, [string]$Product, [string]$Profi
                     throw "The catalog was replaced on restart."
                 }
                 $created = $catalogCreated
+                if (-not $observer.WaitForExit(12000)) {
+                    $observer.Kill($true)
+                    $observer.WaitForExit()
+                    Write-Host "Windows first-usable timing unavailable: UI Automation observer deadline."
+                }
                 if (-not $app.CloseMainWindow() -or -not $app.WaitForExit(20000) -or $app.ExitCode -ne 0) {
                     throw "The installed app did not close cleanly."
                 }
@@ -144,6 +161,10 @@ function Test-InstalledRestart([string]$Binary, [string]$Product, [string]$Profi
                 ) 15
                 Write-Host "Installed $Product launch $launch passed: native window, WebView2, catalog, clean exit."
             } finally {
+                if ($null -ne $observer) {
+                    if (-not $observer.HasExited) { $observer.Kill($true); $observer.WaitForExit() }
+                    $observer.Dispose()
+                }
                 if (-not $app.HasExited) {
                     $app.Kill($true)
                     if (-not $app.WaitForExit(10000)) {
