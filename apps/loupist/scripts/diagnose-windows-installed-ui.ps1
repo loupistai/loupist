@@ -284,6 +284,7 @@ function Read-ExplorerFixtureUia([long]$Handle, [string]$Name, $Counts) {
         $Counts.uiaSelectedFixtureNodes += $selected
         if ($visiblePatterns -eq 1 -and $selectable -eq 1 -and $selected -eq 1) {
             $Counts.uiaExactSelectionWindows++
+            return $true
         }
     } catch {
         # The view can be recreated during navigation. Let the next poll try again.
@@ -293,7 +294,8 @@ function Read-ExplorerFixtureUia([long]$Handle, [string]$Name, $Counts) {
 
 function Measure-ExplorerSelection(
     [string]$ExpectedFile, [string]$ObservationKey, [long]$OnlyHandle = 0,
-    [Collections.Generic.HashSet[long]]$ObservedHandles, [Collections.Generic.HashSet[long]]$ExcludedHandles
+    [Collections.Generic.HashSet[long]]$ObservedHandles, [Collections.Generic.HashSet[long]]$ExcludedHandles,
+    [switch]$RequireBothWitnesses
 ) {
     $comparison = [StringComparer]::OrdinalIgnoreCase
     $target = Normalize-ShellPath $ExpectedFile
@@ -306,6 +308,7 @@ function Measure-ExplorerSelection(
         shellFixtureWindows = 0; shellFixtureUnavailableWindows = 0
         uiaWindows = 0; uiaUnavailableWindows = 0; uiaFixtureNodes = 0; uiaVisibleFixtureNodes = 0; uiaFixturePatternNodes = 0
         uiaSelectableFixtureNodes = 0; uiaSelectedFixtureNodes = 0; uiaExactSelectionWindows = 0
+        bothWitnessesWindows = 0
     }
     $evidence[$ObservationKey] = $counts
     try {
@@ -324,26 +327,34 @@ function Measure-ExplorerSelection(
                     $view = $window.Document
                     if (-not $comparison.Equals((Normalize-ShellPath $view.Folder.Self.Path), $parent)) { continue }
                     $counts.targetDirectoryWindows++
-                    Read-ExplorerFixtureUia $handle $name $counts
+                    $uiaSelected = Read-ExplorerFixtureUia $handle $name $counts
                     try {
                         if (Find-ExactShellFixture $view $target) { $counts.shellFixtureWindows++ }
                     } catch {
                         $counts.shellFixtureUnavailableWindows++
                     }
+                    $shellSelected = $false
                     foreach ($entry in $view.SelectedItems()) {
                         $counts.selectedItems++
                         $selectedPath = Normalize-ShellPath $entry.Path
                         if ($selectedPath -and $comparison.Equals([IO.Path]::GetFileName($selectedPath), $name)) {
                             $counts.matchingSelectedNames++
                         }
-                        if ($comparison.Equals($selectedPath, $target)) { $counts.matchingSelectedPaths++ }
+                        if ($comparison.Equals($selectedPath, $target)) {
+                            $counts.matchingSelectedPaths++
+                            $shellSelected = $true
+                        }
                     }
+                    if ($shellSelected -and $uiaSelected) { $counts.bothWitnessesWindows++ }
                 } catch {
                     # A shell window can become unavailable as it opens, navigates or closes.
                     $counts.unavailableWindows++
                 }
             }
-            if ($counts.matchingSelectedPaths -or $counts.uiaExactSelectionWindows) { return 'selected-exact-file' }
+            $confirmed = if ($RequireBothWitnesses) { $counts.bothWitnessesWindows } else {
+                $counts.matchingSelectedPaths -or $counts.uiaExactSelectionWindows
+            }
+            if ($confirmed) { return 'selected-exact-file' }
         } 12
         if ($status) { return $status }
     } catch {
@@ -357,6 +368,9 @@ function Measure-ExplorerSelection(
         return 'unobserved-no-explorer-window'
     }
     if ($counts.unavailableWindows -ge $counts.windows) { return 'unobserved-explorer-windows-unavailable' }
+    if ($RequireBothWitnesses -and ($counts.matchingSelectedPaths -or $counts.uiaExactSelectionWindows)) {
+        return 'unobserved-selection-witness-agreement'
+    }
     return 'fail-expected-selection-not-observed'
 }
 
@@ -529,7 +543,8 @@ print(json.dumps({"workspace": paths[0][0]}, ensure_ascii=True))
         $script:Step = 'file reveal'
         Activate-Control $reveal
         $evidence.explorerButton.activated = $true
-        $evidence.explorer = Measure-ExplorerSelection $fixtureFile 'explorerObservation' -ObservedHandles $appRevealHandles
+        $evidence.explorer = Measure-ExplorerSelection $fixtureFile 'explorerObservation' `
+            -ObservedHandles $appRevealHandles -RequireBothWitnesses
     } catch {
         $evidence.explorer = "unobserved ($script:Step)"
     }
@@ -592,6 +607,7 @@ print(json.dumps({"workspace": paths[0][0]}, ensure_ascii=True))
 
 if ($evidence.blockedAt -or $evidence.clipboard.ctrlV -ne 'one-image-attached' -or
     $evidence.clipboard.menu -ne 'one-image-attached' -or $evidence.explorer -ne 'selected-exact-file' -or
+    $evidence.explorerButton.matchedBy -ne 'file-reader' -or -not $evidence.explorerButton.activated -or
     $evidence.closeExitCode -ne 0 -or -not $evidence.restartNewProcess -or $evidence.appearance -ne 'restored') {
     exit 1
 }
