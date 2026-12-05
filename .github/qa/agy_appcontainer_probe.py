@@ -103,6 +103,11 @@ class Win32:
             userenv, "DeriveAppContainerSidFromAppContainerName", ct.c_long,
             text, ct.POINTER(PTR)
         )
+        self.create_profile = bind(
+            userenv, "CreateAppContainerProfile", ct.c_long,
+            text, text, text, PTR, dword, ct.POINTER(PTR)
+        )
+        self.delete_profile = bind(userenv, "DeleteAppContainerProfile", ct.c_long, text)
         self.free_sid = bind(security, "FreeSid", PTR, PTR)
         self.current_process = bind(kernel, "GetCurrentProcess", handle)
         self.local_free = bind(kernel, "LocalFree", PTR, PTR)
@@ -502,7 +507,7 @@ def launch(api, sid, executable, folders, lpac, timeout):
             api.delete_attributes(attribute_storage)
 
 
-def run(source, lpac, timeout):
+def run(source, lpac, timeout, temporary_runner_profile):
     with source.open("rb") as reader:
         if hashlib.file_digest(reader, "sha512").hexdigest() != PIN:
             raise RuntimeError("vendor binary does not match the pinned SHA-512")
@@ -511,9 +516,16 @@ def run(source, lpac, timeout):
     api = Win32()
     package_sid = PTR()
     name = "LoupistAgyQa" + uuid.uuid4().hex
-    status = api.derive_sid(name, ct.byref(package_sid))
-    if status < 0 or not package_sid.value:
-        raise RuntimeError(f"DeriveAppContainerSidFromAppContainerName: HRESULT {status & 0xffffffff:08x}")
+    if temporary_runner_profile:
+        title = "Disposable Loupist Antigravity qualification"
+        status = api.create_profile(name, title, title, None, 0, ct.byref(package_sid))
+        operation = "CreateAppContainerProfile"
+    else:
+        status = api.derive_sid(name, ct.byref(package_sid))
+        operation = "DeriveAppContainerSidFromAppContainerName"
+    if status != 0 or not package_sid.value:
+        raise RuntimeError(f"{operation}: HRESULT {status & 0xffffffff:08x}")
+    receipt("container_identity", temporary_appcontainer_profile=temporary_runner_profile)
     try:
         app_sid = as_sid_string(api, package_sid)
         user_sid = current_user_sid(api)
@@ -551,6 +563,14 @@ def run(source, lpac, timeout):
                    (gemini, home, workspace, read_canary, denied_canary), lpac, timeout)
     finally:
         api.free_sid(package_sid)
+        if temporary_runner_profile:
+            status = api.delete_profile(name)
+            if status != 0:
+                status = api.delete_profile(name)
+            if status != 0:
+                receipt("container_cleanup", temporary_appcontainer_profile_deleted=False)
+                raise RuntimeError(f"DeleteAppContainerProfile: HRESULT {status & 0xffffffff:08x}")
+            receipt("container_cleanup", temporary_appcontainer_profile_deleted=True)
     receipt("complete", passed=True)
 
 
@@ -561,11 +581,20 @@ def main():
                         metavar="5..60", help="seconds for ACP and vendor exit")
     parser.add_argument("--appcontainer", action="store_true",
                         help="explicit diagnostic run without LPAC opt-out")
+    parser.add_argument("--temporary-runner-profile", action="store_true",
+                        help="create and delete a one-off Windows AppContainer registration")
     args = parser.parse_args()
     if os.name != "nt" or ct.sizeof(PTR) != 8:
         parser.error("this qualification requires 64-bit Windows")
+    hosted_actions = (
+        os.environ.get("GITHUB_ACTIONS") == "true"
+        and os.environ.get("RUNNER_ENVIRONMENT") == "github-hosted"
+    )
+    if args.temporary_runner_profile and not hosted_actions:
+        parser.error("temporary AppContainer registration is available only on GitHub-hosted Actions")
     try:
-        run(args.agy.resolve(strict=True), not args.appcontainer, args.timeout)
+        run(args.agy.resolve(strict=True), not args.appcontainer, args.timeout,
+            args.temporary_runner_profile)
     except RuntimeError as exc:
         receipt("failed", reason=str(exc))
         return 1

@@ -24,8 +24,8 @@ jobs:
           if ((Get-AuthenticodeSignature $binary).Status -ne 'Valid') { throw 'Signature mismatch' }
       - name: Restricted AppContainer
         shell: pwsh
-        run: python .github/qa/agy_appcontainer_probe.py --agy "$env:RUNNER_TEMP/agy.exe"
+        run: python .github/qa/agy_appcontainer_probe.py --temporary-runner-profile --agy "$env:RUNNER_TEMP/agy.exe"
       - name: Standard AppContainer
         if: '!cancelled() && steps.verify.outcome == ''success'''
         shell: pwsh
-        run: python .github/qa/agy_appcontainer_probe.py --agy "$env:RUNNER_TEMP/agy.exe" --appcontainer
+        run: python .github/qa/agy_appcontainer_probe.py --temporary-runner-profile --agy "$env:RUNNER_TEMP/agy.exe" --appcontainer
