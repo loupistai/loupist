@@ -44,7 +44,7 @@ jobs:
           & $mt.FullName -nologo -manifest $manifest "-outputresource:$($test[0].FullName);#1"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           & $test[0].FullName python_run::snapshot:: python_run::supervise:: python_run::windows_runtime:: `
-            commands::provider_runtimes:: support_launch_starts_on_the_manifest_bootstrap util::windows_reveal::tests:: commands::clipboard::windows::tests:: fs::workspace_files::tests:: python_run::workbook::tests:: exact_bytes_ single_process_job_refuses_descendants `
+            providers::custom::tests:: bounded_read_rejects_an_absent_file_below_a_junction commands::provider_runtimes:: support_launch_starts_on_the_manifest_bootstrap util::windows_reveal::tests:: commands::clipboard::windows::tests:: fs::workspace_files::tests:: python_run::workbook::tests:: exact_bytes_ single_process_job_refuses_descendants `
             first_attachment_is_readable_in_the_same_turn_python_snapshot prepare_reuses_the_thread_and_wipe_keeps_only_the_runtime_directory
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           # Only the disposable runner's interactive clipboard is touched.

@@ -173,7 +173,13 @@ pub(crate) fn read_private_regular_file_bounded(
     max_bytes: u64,
 ) -> Result<Vec<u8>, ArtifactTrustError> {
     #[cfg(windows)]
-    ensure_no_reparse_points(path).map_err(|_| ArtifactTrustError::Untrusted)?;
+    ensure_no_reparse_points(path).map_err(|error| {
+        if error.kind() == io::ErrorKind::NotFound {
+            ArtifactTrustError::Io(error)
+        } else {
+            ArtifactTrustError::Untrusted
+        }
+    })?;
     let metadata = std::fs::symlink_metadata(path)?;
     if metadata_is_untrusted(&metadata) || !metadata.is_file() {
         return Err(ArtifactTrustError::Untrusted);
@@ -748,6 +754,25 @@ mod tests {
         assert!(matches!(
             digest_bounded_regular_file(&artifact, 4),
             Err(ArtifactTrustError::Oversized)
+        ));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn bounded_read_rejects_an_absent_file_below_a_junction() {
+        let directory = tempfile::tempdir().unwrap();
+        let target = tempfile::tempdir().unwrap();
+        let link = directory.path().join("redirect");
+        let junction = std::process::Command::new("cmd.exe")
+            .args(["/d", "/c", "mklink", "/j"])
+            .arg(&link)
+            .arg(target.path())
+            .output()
+            .unwrap();
+        assert!(junction.status.success(), "{junction:?}");
+        assert!(matches!(
+            read_private_regular_file_bounded(&link.join("absent.json"), 1024),
+            Err(ArtifactTrustError::Untrusted)
         ));
     }
 

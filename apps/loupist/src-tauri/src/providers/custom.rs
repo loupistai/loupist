@@ -302,6 +302,18 @@ mod tests {
     }
 
     #[test]
+    fn first_custom_provider_can_be_saved_and_reopened() {
+        let agent = tempfile::tempdir().unwrap();
+        assert!(list(agent.path()).unwrap().is_empty());
+        let provider =
+            prepare(agent.path(), &request("Local", "http://localhost:11434/v1")).unwrap();
+        write(agent.path(), &provider).unwrap();
+        let saved = find(agent.path(), &provider.id).unwrap().unwrap();
+        assert_eq!(saved.base_url, provider.base_url);
+        assert_eq!(saved.model_ids, provider.model_ids);
+    }
+
+    #[test]
     fn writes_only_literal_custom_entries_and_keeps_other_providers() {
         let dir = tempfile::tempdir().unwrap();
         std::fs::write(
