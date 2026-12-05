@@ -31,6 +31,9 @@ $evidence = [ordered]@{
     explorerObservation = $null
     explorerControl = 'not-run'
     explorerControlObservation = $null
+    explorerCalibration = 'not-run'
+    explorerCalibrationInvoked = $false
+    explorerCalibrationObservation = $null
     appearance = 'not-run'
     closeExitCode = $null
     restartNewProcess = $null
@@ -197,6 +200,7 @@ function Read-AttachmentCount {
 }
 
 function Normalize-ShellPath([string]$Path) {
+    if (-not $Path) { return }
     if ($Path.StartsWith('\\?\UNC\', [StringComparison]::OrdinalIgnoreCase)) {
         $Path = '\\' + $Path.Substring(8)
     } elseif ($Path.StartsWith('\\?\', [StringComparison]::Ordinal)) {
@@ -243,7 +247,54 @@ function Find-FileRevealControl([string]$FixtureContents, [string]$FixtureName) 
     }
 }
 
-function Measure-ExplorerSelection([string]$ExpectedFile, [string]$ObservationKey) {
+function Find-ExactShellFixture($View, [string]$Target) {
+    foreach ($item in $View.Folder.Items()) {
+        if ([StringComparer]::OrdinalIgnoreCase.Equals((Normalize-ShellPath $item.Path), $Target)) {
+            return $item
+        }
+    }
+}
+
+function Read-ExplorerFixtureUia([long]$Handle, [string]$Name, $Counts) {
+    $comparison = [StringComparer]::OrdinalIgnoreCase
+    $stem = [IO.Path]::GetFileNameWithoutExtension($Name)
+    $visiblePatterns = 0
+    $selectable = 0
+    $selected = 0
+    try {
+        $root = [Windows.Automation.AutomationElement]::FromHandle([IntPtr]::new($Handle))
+        $Counts.uiaWindows++
+        foreach ($node in $root.FindAll($script:Descendants, $script:Condition)) {
+            $current = $node.Current
+            if (-not ($comparison.Equals($current.Name, $Name) -or $comparison.Equals($current.Name, $stem))) {
+                continue
+            }
+            $Counts.uiaFixtureNodes++
+            if ($current.IsOffscreen) { continue }
+            $Counts.uiaVisibleFixtureNodes++
+            $selection = $null
+            if ($node.TryGetCurrentPattern([Windows.Automation.SelectionItemPattern]::Pattern, [ref]$selection)) {
+                $visiblePatterns++
+                if ($current.IsEnabled) { $selectable++ }
+                if ($selection.Current.IsSelected) { $selected++ }
+            }
+        }
+        $Counts.uiaFixturePatternNodes += $visiblePatterns
+        $Counts.uiaSelectableFixtureNodes += $selectable
+        $Counts.uiaSelectedFixtureNodes += $selected
+        if ($visiblePatterns -eq 1 -and $selectable -eq 1 -and $selected -eq 1) {
+            $Counts.uiaExactSelectionWindows++
+        }
+    } catch {
+        # The view can be recreated during navigation. Let the next poll try again.
+        $Counts.uiaUnavailableWindows++
+    }
+}
+
+function Measure-ExplorerSelection(
+    [string]$ExpectedFile, [string]$ObservationKey, [long]$OnlyHandle = 0,
+    [Collections.Generic.HashSet[long]]$ObservedHandles, [Collections.Generic.HashSet[long]]$ExcludedHandles
+) {
     $comparison = [StringComparer]::OrdinalIgnoreCase
     $target = Normalize-ShellPath $ExpectedFile
     if (-not $target) { throw 'The Explorer fixture is not an absolute Windows path.' }
@@ -252,19 +303,32 @@ function Measure-ExplorerSelection([string]$ExpectedFile, [string]$ObservationKe
     $counts = [ordered]@{
         windows = 0; targetDirectoryWindows = 0; selectedItems = 0
         matchingSelectedNames = 0; matchingSelectedPaths = 0; unavailableWindows = 0
+        shellFixtureWindows = 0; shellFixtureUnavailableWindows = 0
+        uiaWindows = 0; uiaUnavailableWindows = 0; uiaFixtureNodes = 0; uiaVisibleFixtureNodes = 0; uiaFixturePatternNodes = 0
+        uiaSelectableFixtureNodes = 0; uiaSelectedFixtureNodes = 0; uiaExactSelectionWindows = 0
     }
     $evidence[$ObservationKey] = $counts
     try {
         $shell = New-Object -ComObject Shell.Application
+        Start-Sleep -Milliseconds 600
         $status = Wait-Observation {
             foreach ($key in @($counts.Keys)) { $counts[$key] = 0 }
             foreach ($window in $shell.Windows()) {
                 try {
                     if (-not $comparison.Equals([IO.Path]::GetFileName($window.FullName), 'explorer.exe')) { continue }
+                    $handle = [long]$window.HWND
+                    if ($OnlyHandle -and $handle -ne $OnlyHandle) { continue }
+                    if ($null -ne $ExcludedHandles -and $ExcludedHandles.Contains($handle)) { continue }
+                    if ($null -ne $ObservedHandles -and $handle) { $null = $ObservedHandles.Add($handle) }
                     $counts.windows++
                     $view = $window.Document
-                    if ($comparison.Equals((Normalize-ShellPath $view.Folder.Self.Path), $parent)) {
-                        $counts.targetDirectoryWindows++
+                    if (-not $comparison.Equals((Normalize-ShellPath $view.Folder.Self.Path), $parent)) { continue }
+                    $counts.targetDirectoryWindows++
+                    Read-ExplorerFixtureUia $handle $name $counts
+                    try {
+                        if (Find-ExactShellFixture $view $target) { $counts.shellFixtureWindows++ }
+                    } catch {
+                        $counts.shellFixtureUnavailableWindows++
                     }
                     foreach ($entry in $view.SelectedItems()) {
                         $counts.selectedItems++
@@ -279,8 +343,8 @@ function Measure-ExplorerSelection([string]$ExpectedFile, [string]$ObservationKe
                     $counts.unavailableWindows++
                 }
             }
-            if ($counts.matchingSelectedPaths) { return 'selected-exact-file' }
-        }
+            if ($counts.matchingSelectedPaths -or $counts.uiaExactSelectionWindows) { return 'selected-exact-file' }
+        } 12
         if ($status) { return $status }
     } catch {
         return 'unobserved-shell-automation-unavailable'
@@ -288,9 +352,39 @@ function Measure-ExplorerSelection([string]$ExpectedFile, [string]$ObservationKe
     if (@(Get-Process explorer -ErrorAction SilentlyContinue | Where-Object SessionId -eq $script:App.SessionId).Count -eq 0) {
         return 'unobserved-no-interactive-explorer'
     }
-    if (-not $counts.windows) { return 'unobserved-no-explorer-window' }
+    if (-not $counts.windows) {
+        if ($null -ne $ExcludedHandles) { return 'unobserved-no-separate-explorer-window' }
+        return 'unobserved-no-explorer-window'
+    }
     if ($counts.unavailableWindows -ge $counts.windows) { return 'unobserved-explorer-windows-unavailable' }
     return 'fail-expected-selection-not-observed'
+}
+
+function Invoke-ExplorerObserverCalibration([string]$ExpectedFile, [Collections.Generic.HashSet[long]]$AppHandles) {
+    $target = Normalize-ShellPath $ExpectedFile
+    $parent = [IO.Path]::GetDirectoryName($target)
+    $comparison = [StringComparer]::OrdinalIgnoreCase
+    $shell = New-Object -ComObject Shell.Application
+    $fixtureView = Wait-Observation {
+        foreach ($window in $shell.Windows()) {
+            try {
+                if (-not $comparison.Equals([IO.Path]::GetFileName($window.FullName), 'explorer.exe')) { continue }
+                $handle = [long]$window.HWND
+                if (-not $handle -or $AppHandles.Contains($handle)) { continue }
+                $view = $window.Document
+                if (-not $comparison.Equals((Normalize-ShellPath $view.Folder.Self.Path), $parent)) { continue }
+                $item = Find-ExactShellFixture $view $target
+                if ($item) { return [pscustomobject]@{ View = $view; Item = $item; Handle = $handle } }
+            } catch {
+                # Explorer can replace a shell view during navigation.
+            }
+        }
+    }
+    if (-not $fixtureView) { return 'unobserved-separate-calibration-view' }
+    # SVSI_SELECT | SVSI_ENSUREVISIBLE. This is the only selection mutation in the probe.
+    $fixtureView.View.SelectItem($fixtureView.Item, (0x1 -bor 0x8)) | Out-Null
+    $evidence.explorerCalibrationInvoked = $true
+    return Measure-ExplorerSelection $ExpectedFile 'explorerCalibrationObservation' $fixtureView.Handle
 }
 
 try {
@@ -388,6 +482,7 @@ try {
         $evidence.clipboard.menu = 'unobserved-menu-or-clipboard-control'
     }
 
+    $appRevealHandles = [Collections.Generic.HashSet[long]]::new()
     $script:Step = 'locate the disposable workspace'
     try {
         $query = @'
@@ -434,17 +529,22 @@ print(json.dumps({"workspace": paths[0][0]}, ensure_ascii=True))
         $script:Step = 'file reveal'
         Activate-Control $reveal
         $evidence.explorerButton.activated = $true
-        $evidence.explorer = Measure-ExplorerSelection $fixtureFile 'explorerObservation'
+        $evidence.explorer = Measure-ExplorerSelection $fixtureFile 'explorerObservation' -ObservedHandles $appRevealHandles
     } catch {
         $evidence.explorer = "unobserved ($script:Step)"
     }
-    if ($script:Step -eq 'file reveal' -and $evidence.explorer -ne 'selected-exact-file') {
+    if ($script:Step -eq 'file reveal') {
         try {
             $explorer = Join-Path ([Environment]::GetFolderPath('Windows')) 'explorer.exe'
             Start-Process -FilePath $explorer -ArgumentList ('/select,"' + $fixtureFile + '"')
-            $evidence.explorerControl = Measure-ExplorerSelection $fixtureFile 'explorerControlObservation'
+            $evidence.explorerControl = Measure-ExplorerSelection $fixtureFile 'explorerControlObservation' -ExcludedHandles $appRevealHandles
         } catch {
             $evidence.explorerControl = 'unobserved-control-launch-error'
+        }
+        try {
+            $evidence.explorerCalibration = Invoke-ExplorerObserverCalibration $fixtureFile $appRevealHandles
+        } catch {
+            $evidence.explorerCalibration = 'unobserved-calibration-error'
         }
     }
 
