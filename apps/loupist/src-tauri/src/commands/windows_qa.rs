@@ -1,8 +1,8 @@
 //! Fixed offline acceptance cases for the installed Windows QA application.
 use std::{fs, path::Path, sync::Arc};
 
-use serde_json::json;
-use tauri::{ipc::Channel, Manager};
+use serde_json::{json, Value};
+use tauri::{ipc::Channel, Manager, State};
 
 use super::{
     loupist::create_managed_loupist,
@@ -33,9 +33,9 @@ Path("outputs/result.txt").write_text(result)
 print(result)
 "#;
 
-pub(crate) async fn check(
-    app: &tauri::AppHandle,
-) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+type CheckError = Box<dyn std::error::Error + Send + Sync>;
+
+pub(crate) async fn check(app: &tauri::AppHandle) -> Result<(), CheckError> {
     let state = app.state::<AppState>();
     let profile = &state.artifacts.app_data_dir;
     if std::env::var("GITHUB_ACTIONS").as_deref() != Ok("true")
@@ -63,6 +63,32 @@ pub(crate) async fn check(
     )
     .await?;
     let workspace = Path::new(&loupist.workspace_path);
+    let python = check_python(state.clone(), workspace, &loupist.id, chat.id).await;
+    let workbook = check_workbook(state.clone(), workspace, loupist.id).await;
+    for (name, result) in [
+        ("run_python", &python),
+        ("workspace_workbook_read", &workbook),
+    ] {
+        match result {
+            Ok(observed) => eprintln!("Installed {name} passed: {observed}"),
+            Err(error) => eprintln!("Installed {name} failed: {error}"),
+        }
+    }
+    let receipt = json!({"run_python": python?, "workspace_workbook_read": workbook?});
+    fs::write(
+        profile.join("windows-workspace-qa.json"),
+        serde_json::to_vec_pretty(&receipt)?,
+    )?;
+    Ok(())
+}
+
+async fn check_python(
+    state: State<'_, AppState>,
+    workspace: &Path,
+    loupist_id: &str,
+    session_id: String,
+) -> Result<Value, CheckError> {
+    let profile = &state.artifacts.app_data_dir;
     let absent = profile.join("unused-qa-grant");
     let roots = NativeRoots::new(
         workspace,
@@ -73,13 +99,13 @@ pub(crate) async fn check(
         &absent,
         None,
     );
-    let mut executor = AppToolExecutor::for_host(&state, &loupist.id, Default::default());
+    let mut executor = AppToolExecutor::for_host(&state, loupist_id, Default::default());
     Arc::get_mut(&mut executor.capture)
         .ok_or("expected exclusive QA capture")?
         .native = NativeGate::for_turn(roots);
     let policy = ToolPolicy {
-        loupist_id: loupist.id.clone(),
-        session_id: chat.id,
+        loupist_id: loupist_id.to_owned(),
+        session_id,
         use_memory: false,
         propose_memory_updates: false,
         memory_proposal_budget: 0,
@@ -95,7 +121,8 @@ pub(crate) async fn check(
     if calculation["status"] != "completed" || stdout != "42" {
         return Err(format!("run_python: {calculation}").into());
     }
-    let written = fs::read_to_string(workspace.join("outputs/result.txt"))?;
+    let written = fs::read_to_string(workspace.join("outputs/result.txt"))
+        .map_err(|error| format!("outputs/result.txt: {error}; tool returned {calculation}"))?;
     if written != stdout || workspace.join("ungranted.txt").try_exists()? {
         return Err("run_python file writeback disagrees with workspace grants".into());
     }
@@ -104,10 +131,22 @@ pub(crate) async fn check(
         "timeout_seconds": 8
     })).await?;
     executor.host_shutdown().await;
-    let before_timeout = fs::read_to_string(workspace.join("outputs/before-timeout.txt"))?;
+    let before_timeout =
+        fs::read_to_string(workspace.join("outputs/before-timeout.txt")).map_err(|error| {
+            format!("outputs/before-timeout.txt: {error}; tool returned {interrupted}")
+        })?;
     if interrupted["status"] != "timed_out" || before_timeout != "saved" {
         return Err(format!("run_python timed writeback: {interrupted}").into());
     }
+    Ok(json!({"stdout": stdout, "outputs/result.txt": written,
+        "timeout_status": interrupted["status"], "outputs/before-timeout.txt": before_timeout}))
+}
+
+async fn check_workbook(
+    state: State<'_, AppState>,
+    workspace: &Path,
+    loupist_id: String,
+) -> Result<Value, CheckError> {
     let file = "비교.xlsx";
     fs::write(
         workspace.join(file),
@@ -115,12 +154,12 @@ pub(crate) async fn check(
     )?;
     let preview = workspace_workbook_read(
         WorkbookRequest {
-            loupist_id: loupist.id,
+            loupist_id,
             path: file.into(),
             sheet_index: Some(1),
         },
         Channel::new(|_| Ok(())),
-        state.clone(),
+        state,
     )
     .await?;
     let WorkbookRead::Ready(preview) = preview else {
@@ -142,13 +181,5 @@ pub(crate) async fn check(
     {
         return Err("workspace_workbook_read returned an unexpected sheet, range or cell".into());
     }
-    fs::write(
-        profile.join("windows-workspace-qa.json"),
-        serde_json::to_vec_pretty(&json!({
-            "run_python": {"stdout": stdout, "outputs/result.txt": written,
-                "timeout_status": interrupted["status"], "outputs/before-timeout.txt": before_timeout},
-            "workspace_workbook_read": {"sheet": sheet, "B2": b2},
-        }))?,
-    )?;
-    Ok(())
+    Ok(json!({"sheet": sheet, "B2": b2}))
 }

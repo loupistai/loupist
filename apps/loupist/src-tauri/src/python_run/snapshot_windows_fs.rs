@@ -1,5 +1,5 @@
 use std::{
-    ffi::{OsStr, OsString},
+    ffi::{c_void, OsStr, OsString},
     fs::{File, OpenOptions},
     io,
     mem::{offset_of, size_of},
@@ -14,7 +14,8 @@ use std::{
 
 use windows_sys::Win32::{
     Foundation::{
-        LocalFree, ERROR_INSUFFICIENT_BUFFER, ERROR_NO_MORE_FILES, FILETIME, GENERIC_WRITE,
+        LocalFree, RtlNtStatusToDosError, ERROR_INSUFFICIENT_BUFFER, ERROR_NO_MORE_FILES, FILETIME,
+        GENERIC_WRITE, HANDLE,
     },
     Security::{
         Authorization::{ConvertSecurityDescriptorToStringSecurityDescriptorW, SDDL_REVISION_1},
@@ -23,13 +24,12 @@ use windows_sys::Win32::{
     },
     Storage::FileSystem::{
         FileDispositionInfo, FileIdBothDirectoryInfo, FileIdBothDirectoryRestartInfo,
-        FileRenameInfo, FileStreamInfo, GetDriveTypeW, GetFileInformationByHandle,
-        GetFileInformationByHandleEx, GetFileType, GetVolumeInformationByHandleW,
-        SetFileInformationByHandle, SetFileTime, BY_HANDLE_FILE_INFORMATION, DELETE,
-        FILE_ATTRIBUTE_DIRECTORY, FILE_DISPOSITION_INFO, FILE_FLAG_BACKUP_SEMANTICS,
-        FILE_FLAG_OPEN_REPARSE_POINT, FILE_ID_BOTH_DIR_INFO, FILE_LIST_DIRECTORY,
-        FILE_READ_ATTRIBUTES, FILE_RENAME_INFO, FILE_SHARE_READ, FILE_SHARE_WRITE,
-        FILE_STREAM_INFO, FILE_TYPE_DISK, READ_CONTROL,
+        FileStreamInfo, GetDriveTypeW, GetFileInformationByHandle, GetFileInformationByHandleEx,
+        GetFileType, GetVolumeInformationByHandleW, SetFileInformationByHandle, SetFileTime,
+        BY_HANDLE_FILE_INFORMATION, DELETE, FILE_ATTRIBUTE_DIRECTORY, FILE_DISPOSITION_INFO,
+        FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT, FILE_ID_BOTH_DIR_INFO,
+        FILE_LIST_DIRECTORY, FILE_READ_ATTRIBUTES, FILE_RENAME_INFO, FILE_SHARE_READ,
+        FILE_SHARE_WRITE, FILE_STREAM_INFO, FILE_TRAVERSE, FILE_TYPE_DISK, READ_CONTROL,
     },
 };
 
@@ -39,7 +39,7 @@ const FILE_OPEN: u32 = 1;
 const FILE_CREATE: u32 = 2;
 const FILE_DIRECTORY_FILE: u32 = 1;
 const FILE_NON_DIRECTORY_FILE: u32 = 0x40;
-const DIR_READ: u32 = FILE_READ_ATTRIBUTES | FILE_LIST_DIRECTORY;
+pub(super) const DIR_READ: u32 = FILE_READ_ATTRIBUTES | FILE_LIST_DIRECTORY | FILE_TRAVERSE;
 const DIR_SHARE: u32 = FILE_SHARE_READ | FILE_SHARE_WRITE;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -522,32 +522,68 @@ fn invalid_directory_data() -> io::Error {
     io::Error::new(io::ErrorKind::InvalidData, "invalid directory information")
 }
 
-/// Rename an exact opened file within its held directory, without clobbering.
-pub(super) fn rename(file: &File, parent: &File, name: &OsStr) -> io::Result<()> {
+#[repr(C)]
+struct IoStatusBlock {
+    status_or_pointer: usize,
+    information: usize,
+}
+
+#[link(name = "ntdll")]
+extern "system" {
+    fn NtSetInformationFile(
+        file: HANDLE,
+        status: *mut IoStatusBlock,
+        information: *const c_void,
+        length: u32,
+        class: i32,
+    ) -> i32;
+}
+
+/// Rename the exact opened file without clobbering. A supplied directory is
+/// a retained target handle for a cross-directory move. Otherwise the kernel
+/// renames within the file's current parent, without a pathname lookup for it.
+pub(super) fn rename(file: &File, parent: Option<&File>, name: &OsStr) -> io::Result<()> {
+    const FILE_RENAME_INFORMATION: i32 = 10;
+    if !name.to_str().is_some_and(safe_name) {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "invalid rename destination",
+        ));
+    }
     let name: Vec<_> = name.encode_wide().collect();
+    let name_bytes = u32::try_from(std::mem::size_of_val(name.as_slice()))
+        .map_err(|_| io::ErrorKind::InvalidInput)?;
     let offset = offset_of!(FILE_RENAME_INFO, FileName);
-    let bytes = (offset + (name.len() + 1) * 2).max(size_of::<FILE_RENAME_INFO>());
-    let mut storage = vec![0usize; bytes.div_ceil(size_of::<usize>())];
+    let bytes = (size_of::<FILE_RENAME_INFO>() as u32)
+        .checked_add(name_bytes)
+        .ok_or(io::ErrorKind::InvalidInput)?;
+    let mut storage = vec![0usize; (bytes as usize).div_ceil(size_of::<usize>())];
     let rename = storage.as_mut_ptr().cast::<FILE_RENAME_INFO>();
-    // SAFETY: storage is correctly aligned, covers the flexible name buffer,
-    // and starts zeroed (ReplaceIfExists=false). Both handles remain live.
+    let mut status = std::mem::MaybeUninit::uninit();
+    // SAFETY: FILE_RENAME_INFO has the same layout as native
+    // FILE_RENAME_INFORMATION. The buffer is aligned and zeroed (no
+    // replacement), covers the header and UTF-16 name, and all handles
+    // remain live for this synchronous native call.
     let result = unsafe {
-        (*rename).RootDirectory = parent.as_raw_handle().cast();
-        (*rename).FileNameLength = (name.len() * 2) as u32;
+        (*rename).RootDirectory = parent.map_or(ptr::null_mut(), AsRawHandle::as_raw_handle);
+        (*rename).FileNameLength = name_bytes;
         ptr::copy_nonoverlapping(
             name.as_ptr(),
             storage.as_mut_ptr().cast::<u8>().add(offset).cast::<u16>(),
             name.len(),
         );
-        SetFileInformationByHandle(
-            file.as_raw_handle().cast(),
-            FileRenameInfo,
+        NtSetInformationFile(
+            file.as_raw_handle(),
+            status.as_mut_ptr(),
             rename.cast(),
-            bytes as u32,
+            bytes,
+            FILE_RENAME_INFORMATION,
         )
     };
-    if result == 0 {
-        Err(io::Error::last_os_error())
+    if result < 0 {
+        // SAFETY: the conversion accepts any NTSTATUS.
+        let code = unsafe { RtlNtStatusToDosError(result) };
+        Err(io::Error::from_raw_os_error(code as i32))
     } else {
         Ok(())
     }

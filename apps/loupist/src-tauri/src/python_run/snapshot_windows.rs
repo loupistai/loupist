@@ -704,7 +704,7 @@ impl Source {
         let host = match fs::open_entry(
             host_parent,
             host_name,
-            fs::HOST_READ,
+            fs::DIR_READ,
             FILE_SHARE_READ | FILE_SHARE_WRITE,
         ) {
             Ok(host) => {
@@ -1033,7 +1033,7 @@ fn publish(
     let backup = format!(".loupist-pybackup-{id}");
     let mut staged = match fs::create_file(parent, temp.as_ref(), security.as_ref()) {
         Ok(file) => file,
-        Err(error) => return Ok(Published::Conflict(conflict_for(&error))),
+        Err(error) => return Ok(publish_failure("staging file creation", &error)),
     };
     let name = OsStr::new(name);
     let mut backup_dir = None;
@@ -1065,20 +1065,21 @@ fn publish(
             }
             fs::set_creation_time(&staged, old).map_err(writeback_error)?;
             let dir = fs::make_directory(parent, backup.as_ref()).map_err(writeback_error)?;
-            let move_result = fs::rename(old, &dir, name);
+            let move_result = fs::rename(old, Some(&dir), name);
             backup_dir = Some(dir);
             if let Err(error) = move_result {
-                return Ok(Published::Conflict(conflict_for(&error)));
+                return Ok(publish_failure("move original into backup", &error));
             }
         }
-        if let Err(error) = fs::rename(&staged, parent, name) {
-            if old
-                .as_ref()
-                .is_some_and(|old| fs::rename(old, parent, name).is_err())
-            {
-                return Ok(Published::Conflict("host_changed_backup_retained"));
+        if let Err(error) = fs::rename(&staged, None, name) {
+            let failure = publish_failure("publish staged file", &error);
+            if let Some(old) = &old {
+                if let Err(error) = fs::rename(old, Some(parent), name) {
+                    publish_failure("restore guarded backup", &error);
+                    return Ok(Published::Conflict("host_changed_backup_retained"));
+                }
             }
-            return Ok(Published::Conflict(conflict_for(&error)));
+            return Ok(failure);
         }
         if old.as_ref().is_some_and(|old| fs::delete(old).is_err()) {
             return Ok(Published::BackupRetained);
@@ -1095,6 +1096,15 @@ fn publish(
         let _ = fs::remove_owned_directory(parent, backup.as_ref(), dir);
     }
     result
+}
+
+fn publish_failure(_operation: &str, error: &io::Error) -> Published {
+    #[cfg(test)]
+    eprintln!(
+        "Windows Python writeback {_operation}: error {:?}",
+        error.raw_os_error()
+    );
+    Published::Conflict(conflict_for(error))
 }
 
 impl WriteReport {
