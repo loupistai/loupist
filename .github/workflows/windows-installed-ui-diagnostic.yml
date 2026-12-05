@@ -1,0 +1,83 @@
+name: Windows installed UI diagnostic
+
+on:
+  push:
+    branches: [codex/windows-installed-ui-diagnostic]
+
+permissions:
+  actions: read
+  contents: read
+
+jobs:
+  installed-ui:
+    if: github.repository == 'loupistai/loupist'
+    runs-on: windows-latest
+    timeout-minutes: 20
+    env:
+      SOURCE_RUN: "47544853571"
+      SOURCE_COMMIT: ed123a52a6aaf20970780a38823f91250e9c3280
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+
+      - name: Verify and download the exact installer artifact
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $ErrorActionPreference = "Stop"
+          $repo = $env:GITHUB_REPOSITORY
+          $runJson = gh api "repos/$repo/actions/runs/$env:SOURCE_RUN"
+          if ($LASTEXITCODE -ne 0) { throw "Could not read source run." }
+          $run = $runJson | ConvertFrom-Json
+          if ($run.head_sha -cne $env:SOURCE_COMMIT -or $run.conclusion -cne 'success' -or
+              $run.path -cne '.github/workflows/windows-distribution.yml' -or
+              $run.head_repository.full_name -cne $repo) {
+            throw "The pinned Windows distribution run is not successful on the expected source."
+          }
+
+          $artifactJson = gh api "repos/$repo/actions/runs/$env:SOURCE_RUN/artifacts?per_page=100"
+          if ($LASTEXITCODE -ne 0) { throw "Could not read source artifacts." }
+          $artifacts = @(($artifactJson | ConvertFrom-Json).artifacts | Where-Object {
+            $_.name -ceq 'loupist-windows-x64' -and -not $_.expired
+          })
+          if ($artifacts.Count -ne 1 -or $artifacts[0].digest -cnotmatch '^sha256:[0-9a-f]{64}$') {
+            throw "Expected one unexpired Windows artifact with a sealed archive digest."
+          }
+          $artifact = $artifacts[0]
+          $zip = Join-Path $env:RUNNER_TEMP 'sealed-loupist-windows.zip'
+          curl.exe --fail --silent --show-error --location --output $zip `
+            --header "Authorization: Bearer $env:GH_TOKEN" `
+            "$env:GITHUB_API_URL/repos/$repo/actions/artifacts/$($artifact.id)/zip"
+          if ($LASTEXITCODE -ne 0) { throw "Installer archive download failed." }
+          $actual = (Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash.ToLowerInvariant()
+          if ("sha256:$actual" -cne $artifact.digest) { throw "Installer archive digest mismatch." }
+
+          $directory = Join-Path $env:RUNNER_TEMP 'sealed-loupist-windows'
+          Expand-Archive -LiteralPath $zip -DestinationPath $directory
+          $installers = @(Get-ChildItem -LiteralPath $directory -File -Recurse -Filter '*-setup.exe')
+          if ($installers.Count -ne 1) { throw "Expected one NSIS setup executable." }
+          $installer = $installers[0].FullName
+          $sha256 = (Get-FileHash -LiteralPath $installer -Algorithm SHA256).Hash.ToLowerInvariant()
+          "LOUPIST_DIAG_INSTALLER=$installer" >> $env:GITHUB_ENV
+          "LOUPIST_DIAG_SHA256=$sha256" >> $env:GITHUB_ENV
+          Write-Host "Source $($run.head_sha), workflow run $($run.id), artifact $($artifact.id), archive SHA-256 $actual, installer SHA-256 $sha256."
+
+      - name: Exercise the installed Windows UI without an account
+        shell: pwsh
+        run: |
+          $evidence = Join-Path $env:RUNNER_TEMP 'installed-ui-evidence'
+          New-Item -ItemType Directory -Path $evidence | Out-Null
+          & powershell.exe -NoLogo -NoProfile -NonInteractive -STA -File apps/loupist/scripts/diagnose-windows-installed-ui.ps1 `
+            -Installer $env:LOUPIST_DIAG_INSTALLER -InstallerSha256 $env:LOUPIST_DIAG_SHA256 -EvidenceDirectory $evidence
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Upload installed UI observations
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: windows-installed-ui-observations
+          path: ${{ runner.temp }}/installed-ui-evidence/
+          if-no-files-found: ignore
+          retention-days: 7

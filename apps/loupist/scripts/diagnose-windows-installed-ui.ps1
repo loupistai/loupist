@@ -1,0 +1,392 @@
+﻿param(
+    [Parameter(Mandatory = $true)][string]$Installer,
+    [Parameter(Mandatory = $true)][string]$InstallerSha256,
+    [Parameter(Mandatory = $true)][string]$EvidenceDirectory
+)
+
+$ErrorActionPreference = 'Stop'
+if ($env:GITHUB_ACTIONS -ne 'true' -or $env:RUNNER_ENVIRONMENT -ne 'github-hosted' -or
+    [Environment]::OSVersion.Platform -ne [PlatformID]::Win32NT) {
+    throw 'An isolated GitHub-hosted Windows runner is required.'
+}
+
+$evidence = [ordered]@{
+    source = $env:SOURCE_COMMIT
+    sourceRun = $env:SOURCE_RUN
+    installerSha256 = $InstallerSha256
+    install = 'not-run'
+    session = (Get-Process -Id $PID).SessionId
+    userInteractive = [Environment]::UserInteractive
+    firstWindowMs = $null
+    firstUsableMs = $null
+    startupLogo = 'unobserved-by-UIA'
+    clipboard = [ordered]@{
+        ctrlVFixture = 'not-run'; ctrlV = 'not-run'; menuFixture = 'not-run'; menu = 'not-run'
+    }
+    explorer = 'not-run'
+    appearance = 'not-run'
+    closeExitCode = $null
+    restartNewProcess = $null
+    blockedAt = $null
+}
+
+Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes, System.Windows.Forms, System.Drawing
+$script:App = $null
+$script:Onset = $null
+$script:Step = 'installer verification'
+$script:Descendants = [Windows.Automation.TreeScope]::Descendants
+$script:Condition = [Windows.Automation.Condition]::TrueCondition
+
+function Wait-Observation([scriptblock]$Probe, [int]$Seconds = 8) {
+    $stop = [Diagnostics.Stopwatch]::StartNew()
+    do {
+        $value = & $Probe
+        if ($value) { return $value }
+        Start-Sleep -Milliseconds 100
+    } while ($stop.Elapsed.TotalSeconds -lt $Seconds)
+    return $null
+}
+
+function Find-Control([string[]]$Labels, [string]$Type, [switch]$Prefix) {
+    if (-not $script:App -or $script:App.HasExited) { return }
+    $script:App.Refresh()
+    if ($script:App.MainWindowHandle -eq [IntPtr]::Zero) { return }
+    if ($null -eq $evidence.firstWindowMs) {
+        $evidence.firstWindowMs = $script:Onset.ElapsedMilliseconds
+    }
+    try {
+        $root = [Windows.Automation.AutomationElement]::FromHandle($script:App.MainWindowHandle)
+        foreach ($element in $root.FindAll($script:Descendants, $script:Condition)) {
+            $current = $element.Current
+            if ($current.IsOffscreen -or ($Type -and $current.ControlType.ProgrammaticName -ne "ControlType.$Type")) {
+                continue
+            }
+            foreach ($label in $Labels) {
+                if ($null -ne $current.Name -and ($current.Name -ceq $label -or
+                    ($Prefix -and $current.Name.StartsWith($label, [StringComparison]::Ordinal)))) {
+                    return $element
+                }
+            }
+        }
+    } catch [Windows.Automation.ElementNotAvailableException] {
+        # WebView2 may replace a node between enumeration and inspection.
+    }
+}
+
+function Require-Control([string[]]$Labels, [string]$Type, [int]$Seconds = 8, [switch]$Prefix) {
+    $control = Wait-Observation { Find-Control $Labels $Type -Prefix:$Prefix } $Seconds
+    if (-not $control) { throw "The expected app control was not observable." }
+    return $control
+}
+
+function Activate-Control($Control) {
+    $pattern = $null
+    if ($Control.TryGetCurrentPattern([Windows.Automation.InvokePattern]::Pattern, [ref]$pattern)) {
+        $pattern.Invoke()
+    } elseif ($Control.TryGetCurrentPattern([Windows.Automation.TogglePattern]::Pattern, [ref]$pattern)) {
+        $pattern.Toggle()
+    } elseif ($Control.TryGetCurrentPattern([Windows.Automation.ExpandCollapsePattern]::Pattern, [ref]$pattern)) {
+        $pattern.Expand()
+    } elseif ($Control.TryGetCurrentPattern([Windows.Automation.SelectionItemPattern]::Pattern, [ref]$pattern)) {
+        $pattern.Select()
+    } else {
+        throw "The app control exposes no supported UI Automation action."
+    }
+}
+
+function Click-Control([string[]]$Labels, [string]$Type = 'Button') {
+    Activate-Control (Require-Control $Labels $Type)
+}
+
+function Is-Pressed($Control) {
+    $toggle = $null
+    return $Control.TryGetCurrentPattern([Windows.Automation.TogglePattern]::Pattern, [ref]$toggle) -and
+        $toggle.Current.ToggleState -eq [Windows.Automation.ToggleState]::On
+}
+
+function Open-Appearance {
+    if (Find-Control @('Dark', '다크') 'Button') { return }
+    $appearance = Find-Control @('Appearance', '화면') 'Button'
+    if (-not $appearance) {
+        Click-Control @('Settings', '설정')
+        $appearance = Require-Control @('Appearance', '화면') 'Button'
+    }
+    Activate-Control $appearance
+}
+
+function Start-App([string]$Binary, [string]$Root) {
+    $start = [Diagnostics.ProcessStartInfo]::new($Binary)
+    $start.UseShellExecute = $false
+    $start.WorkingDirectory = $Root
+    $script:Onset = [Diagnostics.Stopwatch]::StartNew()
+    $script:App = [Diagnostics.Process]::Start($start)
+}
+
+function New-SyntheticClipboardImage([Drawing.Color]$Color) {
+    $form = [Windows.Forms.Form]::new()
+    $form.ClientSize = [Drawing.Size]::new(172, 96)
+    $form.StartPosition = 'CenterScreen'
+    $form.TopMost = $true
+    $form.Text = 'Synthetic UI diagnostic'
+    $form.BackColor = $Color
+    $label = [Windows.Forms.TextBox]::new()
+    $label.ReadOnly = $true
+    $label.SetBounds(20, 35, 130, 28)
+    $label.Text = 'Clipboard fixture'
+    $form.Controls.Add($label)
+
+    $image = [Drawing.Bitmap]::new(172, 96)
+    $graphics = [Drawing.Graphics]::FromImage($image)
+    $fixture = 'synthetic-bitmap-no-screen'
+    try {
+        if ([Environment]::UserInteractive) {
+            try {
+                $form.Show()
+                $form.Activate()
+                $label.Focus() | Out-Null
+                [Windows.Forms.Application]::DoEvents()
+                Start-Sleep -Milliseconds 180
+                [Windows.Forms.Application]::DoEvents()
+                $focused = [Windows.Automation.AutomationElement]::FocusedElement
+                if ($form.ContainsFocus -and $focused.Current.ProcessId -eq $PID) {
+                    $graphics.CopyFromScreen($form.PointToScreen([Drawing.Point]::Empty),
+                        [Drawing.Point]::Empty, $form.ClientSize)
+                    if ($image.GetPixel(5, 5).ToArgb() -eq $Color.ToArgb() -and
+                        $image.GetPixel(160, 88).ToArgb() -eq $Color.ToArgb()) {
+                        $fixture = 'owned-window-screenshot'
+                    }
+                }
+            } catch {
+                # A hosted session may have accessible controls without pixels.
+            }
+        }
+        if ($fixture -ne 'owned-window-screenshot') { $graphics.Clear($Color) }
+        [Windows.Forms.Clipboard]::SetImage($image)
+        if (-not [Windows.Forms.Clipboard]::ContainsImage()) { return 'clipboard-unavailable' }
+        return $fixture
+    } catch {
+        return 'clipboard-unavailable'
+    } finally {
+        $form.Close()
+        $graphics.Dispose()
+        $image.Dispose()
+        $form.Dispose()
+    }
+}
+
+function Read-AttachmentCount {
+    $script:App.Refresh()
+    $root = [Windows.Automation.AutomationElement]::FromHandle($script:App.MainWindowHandle)
+    foreach ($node in $root.FindAll($script:Descendants, $script:Condition)) {
+        if ($node.Current.ControlType -eq [Windows.Automation.ControlType]::Group -and
+            $node.Current.Name -match '^(?:첨부 )?(\d+)(?:개| attachments?)$') {
+            return [int]$Matches[1]
+        }
+    }
+    return 0
+}
+
+function Measure-ExplorerSelection([string]$ExpectedFile) {
+    Click-Control @('Show in File Explorer', '파일 탐색기에서 보기', 'Show in file manager', '파일 관리자에서 보기')
+    $session = $script:App.SessionId
+    try {
+        $shell = New-Object -ComObject Shell.Application
+        $status = Wait-Observation {
+            foreach ($window in $shell.Windows()) {
+                if ([IO.Path]::GetFileName($window.FullName) -cne 'explorer.exe') { continue }
+                foreach ($entry in $window.Document.SelectedItems()) {
+                    if ($entry.Path -eq $ExpectedFile) { return 'selected-exact-file' }
+                }
+            }
+        }
+        if ($status) { return $status }
+    } catch {
+        return 'unobserved-shell-automation-unavailable'
+    }
+    if (@(Get-Process explorer -ErrorAction SilentlyContinue | Where-Object SessionId -eq $session).Count -eq 0) {
+        return 'unobserved-no-interactive-explorer'
+    }
+    if (-not $shell.Windows().Count) { return 'unobserved-no-explorer-window' }
+    return 'fail-expected-selection-not-observed'
+}
+
+try {
+    if ($InstallerSha256 -cnotmatch '^[0-9a-f]{64}$' -or
+        (Get-FileHash -LiteralPath $Installer -Algorithm SHA256).Hash.ToLowerInvariant() -cne $InstallerSha256) {
+        throw 'Installer changed after archive verification.'
+    }
+    $profile = Join-Path ([Environment]::GetFolderPath('UserProfile')) '.loupist'
+    if ((Test-Path -LiteralPath $profile) -or
+        (Test-Path -LiteralPath 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\Loupist') -or
+        (Test-Path -LiteralPath 'HKCU:\Software\Loupist\Loupist')) {
+        throw 'Expected an empty disposable user profile and no existing product installation.'
+    }
+    $installRoot = Join-Path $env:RUNNER_TEMP ('loupist-ui-' + [guid]::NewGuid().ToString('N'))
+    if ($installRoot -match '\s') { throw 'NSIS fixture destination must lack whitespace.' }
+    $setup = Start-Process -FilePath $Installer -ArgumentList @('/S', '/NS', "/D=$installRoot") -PassThru
+    if (-not $setup.WaitForExit(180000) -or $setup.ExitCode -ne 0) { throw 'The sealed installer failed.' }
+    $binary = Join-Path $installRoot 'loupist.exe'
+    if (-not (Test-Path -LiteralPath $binary -PathType Leaf)) { throw 'The installed binary is missing.' }
+    $evidence.install = 'pass'
+
+    $script:Step = 'first usable control'
+    Start-App $binary $installRoot
+    $notice = Wait-Observation {
+        $checkBox = Find-Control @('I understand', '이해했습니다') 'CheckBox'
+        if ($checkBox -and $checkBox.Current.IsEnabled) { return $checkBox }
+    } 45
+    if (-not $notice) { throw 'No enabled onboarding control was observable in the hosted session.' }
+    $evidence.firstUsableMs = $script:Onset.ElapsedMilliseconds
+
+    $script:Step = 'guest onboarding'
+    Activate-Control $notice
+    Click-Control @('Get started', '시작하기', '시작')
+    Click-Control @('Look around first', '먼저 둘러보기')
+    Click-Control @('Continue', '계속')
+    $name = 'Windows Diagnostic Workspace'
+    $nameBox = Require-Control @('Name', '이름') 'Edit'
+    $value = $null
+    if (-not $nameBox.TryGetCurrentPattern([Windows.Automation.ValuePattern]::Pattern, [ref]$value)) {
+        throw 'The fixture name field is not writable.'
+    }
+    $value.SetValue($name)
+    Click-Control @('Create Loupist', 'Loupist 만들기')
+    $addLabels = @('Add to this message', '메시지에 추가')
+    $null = Require-Control $addLabels 'Button' 30
+
+    $script:Step = 'native Ctrl+V'
+    try {
+        $originalCount = Read-AttachmentCount
+        $evidence.clipboard.ctrlVFixture = New-SyntheticClipboardImage ([Drawing.Color]::SteelBlue)
+        if ($evidence.clipboard.ctrlVFixture -eq 'clipboard-unavailable') {
+            $evidence.clipboard.ctrlV = 'unobserved-clipboard-unavailable'
+        } else {
+            $edit = Find-Control @('Connect an AI account', 'AI 계정을 연결') 'Edit' -Prefix
+            if (-not $edit) {
+                $root = [Windows.Automation.AutomationElement]::FromHandle($script:App.MainWindowHandle)
+                $edits = @($root.FindAll($script:Descendants, $script:Condition) | Where-Object {
+                    $_.Current.ControlType -eq [Windows.Automation.ControlType]::Edit -and
+                        -not $_.Current.IsOffscreen -and $_.Current.IsKeyboardFocusable
+                })
+                if ($edits.Count -eq 1) { $edit = $edits[0] }
+            }
+            $focused = $false
+            if ($edit -and (New-Object -ComObject WScript.Shell).AppActivate($script:App.Id)) {
+                try {
+                    $edit.SetFocus()
+                    $focused = [Windows.Automation.Automation]::Compare([Windows.Automation.AutomationElement]::FocusedElement, $edit)
+                    if ($focused) { [Windows.Forms.SendKeys]::SendWait('^v') }
+                } catch {
+                    $focused = $false
+                }
+            }
+            if ($focused) {
+                $pasted = Wait-Observation { (Read-AttachmentCount) -eq ($originalCount + 1) }
+                $evidence.clipboard.ctrlV = if ($pasted) { 'one-image-attached' } else { 'fail-no-added-image' }
+            } else {
+                $evidence.clipboard.ctrlV = 'unobserved-no-focused-input'
+            }
+        }
+    } catch {
+        $evidence.clipboard.ctrlV = 'unobserved-native-input-error'
+    }
+
+    $script:Step = 'attachment-menu paste'
+    try {
+        $evidence.clipboard.menuFixture = New-SyntheticClipboardImage ([Drawing.Color]::DarkOrange)
+        if ($evidence.clipboard.menuFixture -eq 'clipboard-unavailable') {
+            $evidence.clipboard.menu = 'unobserved-clipboard-unavailable'
+        } else {
+            $before = Read-AttachmentCount
+            Click-Control $addLabels
+            Click-Control @('Paste image', '이미지 붙여넣기') 'MenuItem'
+            $menuOutcome = Wait-Observation {
+                if ((Read-AttachmentCount) -eq ($before + 1)) { return 'one-image-attached' }
+                if (Find-Control @('The clipboard was not read', 'Clipboard was not read', '클립보드를 읽지 않았습니다') -Prefix) {
+                    return 'fail-keyboard-fallback'
+                }
+            }
+            $evidence.clipboard.menu = if ($menuOutcome) { $menuOutcome } else { 'fail-no-added-image-or-fallback' }
+        }
+    } catch {
+        $evidence.clipboard.menu = 'unobserved-menu-or-clipboard-control'
+    }
+
+    $script:Step = 'open the saved Korean/spaced fixture'
+    try {
+        $query = @'
+import pathlib, sqlite3, sys
+with sqlite3.connect(pathlib.Path(sys.argv[1]).as_uri() + "?mode=ro", uri=True) as db:
+    paths = db.execute("SELECT workspace_root FROM loupist_profiles WHERE json_extract(data_json, '$.name') = ?", (sys.argv[2],)).fetchall()
+if len(paths) != 1 or not paths[0][0]:
+    raise SystemExit("Expected one synthetic workspace")
+print(paths[0][0])
+'@
+        $workspace = & python.exe -c $query (Join-Path $profile 'catalog.sqlite3') $name
+        if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath $workspace -PathType Container)) {
+            throw 'The disposable workspace cannot be located.'
+        }
+        # Explorer reports DOS paths even when SQLite returns a verbatim path.
+        if ($workspace.StartsWith('\\?\')) { $workspace = $workspace.Substring(4) }
+        $fixtureName = '저장 재열기 QA.txt'
+        $fixtureFile = Join-Path $workspace $fixtureName
+        $fixtureContents = 'Windows installed UI synthetic file'
+        [IO.File]::WriteAllText($fixtureFile, $fixtureContents, [Text.UTF8Encoding]::new($false))
+        Click-Control @('Split left and right', '좌우 분할')
+        Activate-Control (Require-Control @('Add tab', '탭 추가'))
+        Click-Control @('Workspace folder', 'Browse folder', '작업 폴더 탐색') 'MenuItem'
+        Activate-Control (Require-Control @($fixtureName) 'Button' -Prefix)
+        $null = Require-Control @($fixtureContents) 'Text'
+        $script:Step = 'file reveal'
+        $evidence.explorer = Measure-ExplorerSelection $fixtureFile
+    } catch {
+        $evidence.explorer = 'unobserved-file-preview-or-reveal-control'
+    }
+
+    $script:Step = 'save appearance'
+    Open-Appearance
+    $dark = Require-Control @('Dark', '다크') 'Button'
+    $light = Require-Control @('Light', '라이트') 'Button'
+    $changedTheme = @('Dark', '다크')
+    $changeControl = $dark
+    if (Is-Pressed $dark) {
+        $changedTheme = @('Light', '라이트')
+        $changeControl = $light
+    }
+    Activate-Control $changeControl
+    if (-not (Wait-Observation { $control = Find-Control $changedTheme 'Button'; $control -and (Is-Pressed $control) })) {
+        throw 'The chosen appearance was not selected before closing.'
+    }
+
+    $script:Step = 'restart and observe saved appearance'
+    $firstPid = $script:App.Id
+    if (-not $script:App.CloseMainWindow() -or -not $script:App.WaitForExit(18000)) {
+        throw 'The installed window did not close normally.'
+    }
+    $evidence.closeExitCode = $script:App.ExitCode
+    Start-App $binary $installRoot
+    $evidence.restartNewProcess = $script:App.Id -ne $firstPid
+    $null = Wait-Observation {
+        (Find-Control @('Dark', '다크', 'Appearance', '화면', 'Settings', '설정') 'Button')
+    } 35
+    Open-Appearance
+    $evidence.appearance = if (Is-Pressed (Require-Control $changedTheme 'Button')) { 'restored' } else { 'fail-not-restored' }
+} catch {
+    $evidence.blockedAt = "$script:Step ($($_.Exception.GetType().Name))"
+    Write-Warning $_.Exception.Message
+} finally {
+    if ($script:App -and -not $script:App.HasExited) {
+        try {
+            if ($script:App.CloseMainWindow()) { $null = $script:App.WaitForExit(8000) }
+        } catch {}
+    }
+    $receipt = $evidence | ConvertTo-Json -Depth 4
+    $receipt | Set-Content -LiteralPath (Join-Path $EvidenceDirectory 'windows-installed-ui.json') -Encoding UTF8
+    Write-Output $receipt
+}
+
+if ($evidence.blockedAt -or $evidence.clipboard.ctrlV -ne 'one-image-attached' -or
+    $evidence.clipboard.menu -ne 'one-image-attached' -or $evidence.explorer -ne 'selected-exact-file' -or
+    $evidence.closeExitCode -ne 0 -or -not $evidence.restartNewProcess -or $evidence.appearance -ne 'restored') {
+    exit 1
+}
