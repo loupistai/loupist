@@ -1,0 +1,52 @@
+name: Loupist v0.2.0 signed draft Mac acceptance
+
+on:
+  push:
+    branches: [codex/v020-mac-draft-qa]
+    paths: [apps/loupist/e2e/signed-guest/candidate-pins.json]
+
+permissions:
+  contents: read
+  actions: read
+  attestations: read
+
+jobs:
+  signed:
+    if: github.repository == 'loupistai/loupist'
+    name: Signed Mac ${{ matrix.mode }}
+    runs-on: macos-15
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        mode: [clean, fixture-update]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
+        with:
+          python-version: "3.12"
+      - name: Verify and exercise the exact draft in a fresh graphical guest
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          QA_MODE: ${{ matrix.mode }}
+        run: |
+          set -euo pipefail
+          test "$RUNNER_ENVIRONMENT:$RUNNER_OS:$RUNNER_ARCH" = github-hosted:macOS:ARM64
+          test "$(stat -f %u /dev/console)" = "$(id -u)"
+          qa_root="$(mktemp -d "$RUNNER_TEMP/loupist-signed-qa-XXXXXX")"
+          echo "QA_ROOT=$qa_root" >> "$GITHUB_ENV"
+          python3 apps/loupist/e2e/signed-guest/stage.py --mode "$QA_MODE" --root "$qa_root" \
+            --pins apps/loupist/e2e/signed-guest/candidate-pins.json
+      - name: Retain synthetic Mac draft evidence
+        if: always() && env.QA_ROOT != ''
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: macos-v020-${{ matrix.mode }}
+          path: |
+            ${{ env.QA_ROOT }}/release-pins.json
+            ${{ env.QA_ROOT }}/evidence/
+          if-no-files-found: ignore
+          retention-days: 7
