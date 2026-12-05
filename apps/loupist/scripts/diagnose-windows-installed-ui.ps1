@@ -24,6 +24,10 @@ $evidence = [ordered]@{
         ctrlVFixture = 'not-run'; ctrlV = 'not-run'; menuFixture = 'not-run'; menu = 'not-run'
     }
     explorer = 'not-run'
+    explorerButton = [ordered]@{
+        visibleCount = $null; multipleVisible = $null; readerVisibleCount = $null
+        matchedBy = 'not-run'; activated = $false
+    }
     explorerObservation = $null
     explorerControl = 'not-run'
     explorerControlObservation = $null
@@ -50,7 +54,7 @@ function Wait-Observation([scriptblock]$Probe, [int]$Seconds = 8) {
     return $null
 }
 
-function Find-Control([string[]]$Labels, [string]$Type, [switch]$Prefix) {
+function Find-Control([string[]]$Labels, [string]$Type, [switch]$Prefix, $Scope, [switch]$All) {
     if (-not $script:App -or $script:App.HasExited) { return }
     $script:App.Refresh()
     if ($script:App.MainWindowHandle -eq [IntPtr]::Zero) { return }
@@ -58,7 +62,8 @@ function Find-Control([string[]]$Labels, [string]$Type, [switch]$Prefix) {
         $evidence.firstWindowMs = $script:Onset.ElapsedMilliseconds
     }
     try {
-        $root = [Windows.Automation.AutomationElement]::FromHandle($script:App.MainWindowHandle)
+        $root = $Scope
+        if (-not $root) { $root = [Windows.Automation.AutomationElement]::FromHandle($script:App.MainWindowHandle) }
         foreach ($element in $root.FindAll($script:Descendants, $script:Condition)) {
             $current = $element.Current
             if ($current.IsOffscreen -or ($Type -and $current.ControlType.ProgrammaticName -ne "ControlType.$Type")) {
@@ -67,7 +72,9 @@ function Find-Control([string[]]$Labels, [string]$Type, [switch]$Prefix) {
             foreach ($label in $Labels) {
                 if ($null -ne $current.Name -and ($current.Name -ceq $label -or
                     ($Prefix -and $current.Name.StartsWith($label, [StringComparison]::Ordinal)))) {
-                    return $element
+                    if (-not $All) { return $element }
+                    $element
+                    break
                 }
             }
         }
@@ -197,6 +204,42 @@ function Normalize-ShellPath([string]$Path) {
     }
     if ($Path -and [IO.Path]::IsPathRooted($Path)) {
         try { return [IO.Path]::GetFullPath($Path).TrimEnd([char]'\') } catch {}
+    }
+}
+
+function Find-FileRevealControl([string]$FixtureContents, [string]$FixtureName) {
+    $reveal = @('Show in File Explorer', '파일 탐색기에서 보기', 'Show in file manager', '파일 관리자에서 보기')
+    $probe = $evidence.explorerButton
+    $buttons = @(Find-Control $reveal 'Button' -All)
+    $probe.visibleCount = $buttons.Count
+    $probe.multipleVisible = $buttons.Count -gt 1
+    $probe.readerVisibleCount = $null
+    $probe.matchedBy = 'unobserved'
+    $preview = Find-Control @($FixtureContents)
+    if (-not $preview) { return }
+
+    $readerLabels = @('Workspace files', '작업 폴더 파일', $FixtureName)
+    $walker = [Windows.Automation.TreeWalker]::RawViewWalker
+    try {
+        $ancestor = $walker.GetParent($preview)
+        while ($ancestor -and $ancestor.Current.ControlType -ne [Windows.Automation.ControlType]::Window) {
+            if ($readerLabels -ccontains $ancestor.Current.Name) {
+                $readerButtons = @(Find-Control $reveal 'Button' -Scope $ancestor -All)
+                $probe.readerVisibleCount = $readerButtons.Count
+                if ($readerButtons.Count -eq 1 -and $readerButtons[0].Current.IsEnabled) {
+                    $probe.matchedBy = 'file-reader'
+                    return $readerButtons[0]
+                }
+                return
+            }
+            $ancestor = $walker.GetParent($ancestor)
+        }
+        if ($buttons.Count -eq 1 -and $buttons[0].Current.IsEnabled) {
+            $probe.matchedBy = 'only-visible-reveal'
+            return $buttons[0]
+        }
+    } catch [Windows.Automation.ElementNotAvailableException] {
+        # Reacquire the file reader and its controls on the next poll.
     }
 }
 
@@ -385,8 +428,12 @@ print(json.dumps({"workspace": paths[0][0]}, ensure_ascii=True))
         Activate-Control (Require-Control @($fixtureName) 'Button' -Prefix)
         $script:Step = 'observe Korean/spaced file contents'
         $null = Require-Control @($fixtureContents)
+        $script:Step = 'find the file reader Reveal control'
+        $reveal = Wait-Observation { Find-FileRevealControl $fixtureContents $fixtureName }
+        if (-not $reveal) { throw 'Could not identify an unambiguous file Reveal button.' }
         $script:Step = 'file reveal'
-        Click-Control @('Show in File Explorer', '파일 탐색기에서 보기', 'Show in file manager', '파일 관리자에서 보기')
+        Activate-Control $reveal
+        $evidence.explorerButton.activated = $true
         $evidence.explorer = Measure-ExplorerSelection $fixtureFile 'explorerObservation'
     } catch {
         $evidence.explorer = "unobserved ($script:Step)"
