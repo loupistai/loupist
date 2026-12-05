@@ -1,10 +1,10 @@
-import { useCallback, useContext, useEffect, useRef, useState, type ReactNode } from "react";
+import { useCallback, useContext, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import i18n, { useTranslation } from "../../i18n";
 import type { EntityFigures, EntityFiguresRequest, FigureCell, FigureRow, KnowledgeLocation, LoupistBridge } from "../../types";
-import { currencyName } from "../../i18n/format";
+import { currencyName, formatDate } from "../../i18n/format";
 import { formatAsOf } from "../../chat/asOf";
 import { Button } from "../ui/button";
-import { figureGrid, figureValueText } from "./figureGrid";
+import { figureGrid, figureValueText, type FigureColumn } from "./figureGrid";
 import { WorldAsOfContext } from "./useMapData";
 import "./figures.css";
 
@@ -91,6 +91,7 @@ function FiguresTable({ rows, loupistId, onOpen, onOpenClaim }: {
 }) {
   const { t } = useTranslation("knowledge");
   const grid = figureGrid(rows);
+  const [expanded, setExpanded] = useState(false);
   const scroller = useRef<HTMLDivElement>(null);
   const [scrollCue, setScrollCue] = useState({ scrolled: false, overflowRight: false });
   const syncScrollCue = useCallback(() => {
@@ -100,7 +101,8 @@ function FiguresTable({ rows, loupistId, onOpen, onOpenClaim }: {
     const overflowRight = node.scrollWidth - node.clientWidth - node.scrollLeft > 1;
     setScrollCue((prev) => prev.scrolled === scrolled && prev.overflowRight === overflowRight ? prev : { scrolled, overflowRight });
   }, []);
-  useEffect(() => {
+  useLayoutEffect(() => {
+    if (scroller.current) scroller.current.scrollLeft = scroller.current.scrollWidth;
     syncScrollCue();
     const node = scroller.current;
     if (!node || typeof ResizeObserver === "undefined") return undefined;
@@ -108,21 +110,46 @@ function FiguresTable({ rows, loupistId, onOpen, onOpenClaim }: {
     observer.observe(node);
     return () => observer.disconnect();
   }, [rows, syncScrollCue]);
-  return <div ref={scroller} className="figures-scroll" role="region" aria-label={t("figures.table")} tabIndex={0}
+  return <><p className="figures-as-of">{t("figures.hint")}</p><div ref={scroller} className="figures-scroll" role="region" aria-label={t("figures.table")} tabIndex={0}
     data-scrolled={scrollCue.scrolled || undefined} data-overflow-right={scrollCue.overflowRight || undefined} onScroll={syncScrollCue}>
     <table>
       <thead><tr>
         <th scope="col">{t("figures.metric")}</th>
-        {grid.columns.map(column => <th scope="col" key={column.key}>{column.labels.join(" · ")}</th>)}
+        {grid.columns.map(column => <PeriodHeading key={column.key} column={column} />)}
       </tr></thead>
-      <tbody>{rows.map((row, rowIndex) => <tr key={row.key}>
-        <th scope="row"><span className="figures-metric">{row.metric}</span>{rowNote(row) ? <small>{rowNote(row)}</small> : null}</th>
+      <tbody>{(expanded ? rows : rows.slice(0, 8)).map((row, rowIndex) => <tr key={row.key}>
+        <th scope="row"><span className="figures-metric" title={row.metric}>{row.metric}</span>{rowNote(row) ? <small>{rowNote(row)}</small> : null}</th>
         {grid.slots[rowIndex]!.map((slot, columnIndex) => <td key={grid.columns[columnIndex]!.key}>
+          {!slot.length && <><span aria-hidden="true">–</span><span className="sr-only">{t("figures.noValue")}</span></>}
           {slot.map(cell => <FigureCellView key={cell.claimId} row={row} cell={cell} loupistId={loupistId} onOpen={onOpen} onOpenClaim={onOpenClaim} />)}
         </td>)}
       </tr>)}</tbody>
     </table>
-  </div>;
+  </div>
+    {rows.length > 8 && <Button type="button" variant="ghost" size="sm" className="figures-more"
+      aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>
+      {expanded ? t("figures.showLess") : t("figures.showAll", { count: rows.length })}
+    </Button>}
+  </>;
+}
+
+function PeriodHeading({ column }: { column: FigureColumn }) {
+  const { t } = useTranslation("knowledge");
+  const { periodEnd, kind, labels } = column;
+  const raw = labels.join(" · ");
+  if (!periodEnd || kind === "unknown") {
+    const label = labels[0] ?? "";
+    return <th scope="col" aria-label={raw} title={raw}>{label.length > 24 ? label.slice(0, 23) + "…" : label}</th>;
+  }
+  const [year, month, day] = periodEnd.split("-").map(Number);
+  const longDate = formatDate(new Date(year!, (month ?? 1) - 1, day ?? 1), {
+    year: "numeric", month: month ? "long" : undefined, day: day ? "numeric" : undefined,
+  });
+  const period = t(`figures.kind.${kind}`);
+  return <th scope="col" aria-label={[longDate + " " + period, raw].join(" · ")}>
+    <span className="gg-num">{periodEnd.slice(0, kind === "point" ? 10 : 7).replaceAll("-", ".")}</span>
+    <small>{period}</small>
+  </th>;
 }
 
 /** What tells two rows of one metric apart: currency, scope and basis, when the Source states them. */

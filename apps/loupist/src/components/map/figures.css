@@ -10,13 +10,14 @@
 .figures-scroll thead th { color: var(--gg-color-text-secondary); font-size: var(--gg-text-meta); font-weight: var(--gg-weight-regular); }
 .figures-scroll th:first-child { position: sticky; inset-inline-start: 0; z-index: var(--gg-z-sticky); background: var(--gg-color-bg-raised); text-align: start; white-space: normal; min-width: 8rem; max-width: 14rem; border-inline-end: 1px solid var(--gg-color-border-subtle); }
 .figures-scroll[data-scrolled] th:first-child { border-inline-end-color: var(--gg-color-border-strong); box-shadow: var(--gg-shadow-xs); }
-.figures-scroll tbody th small { display: block; color: var(--gg-color-text-secondary); font-size: var(--gg-text-meta); font-weight: var(--gg-weight-regular); }
-.figures-metric { overflow-wrap: anywhere; }
+.figures-scroll th small { display: block; color: var(--gg-color-text-secondary); font-size: var(--gg-text-meta); font-weight: var(--gg-weight-regular); }
+.figures-metric { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; }
 .figures-cell { display: grid; justify-items: end; gap: var(--gg-space-1); }
 .figures-cell + .figures-cell { margin-top: var(--gg-space-2); }
-.figures-open { padding: 0; border: 0; background: none; color: var(--gg-color-accent-ink); font: inherit; cursor: pointer; }
-.figures-open:hover .figures-value { text-decoration: underline; }
+.figures-open { padding: 0; border: 0; background: none; color: var(--gg-color-text-primary); font: inherit; cursor: pointer; }
+.figures-open:is(:hover, :focus-visible) .figures-value { text-decoration: underline; }
 .figures-value[data-ended] { color: var(--gg-color-text-secondary); text-decoration: line-through; }
 .figures-note, .figures-ended { max-width: 12rem; white-space: normal; text-align: end; color: var(--gg-color-text-secondary); font-size: var(--gg-text-meta); }
 .figures-note { color: var(--gg-color-warning); }
 .figures-ended button { height: auto; padding: 0; font-size: inherit; }
+.figures-more { justify-self: start; }

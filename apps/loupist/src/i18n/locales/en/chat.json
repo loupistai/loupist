@@ -138,7 +138,8 @@
     "asofDetail": "Answer with only what was known on a date.",
     "attachmentTooLarge": "Each file must be 25 MB or smaller. Remove the larger file and send again.",
     "draftSaveFailed": "Couldn't save this draft. Keep the window open and try again.",
-    "draftTooLarge": "This draft exceeds the storage limit. Shorten the message or remove large references."
+    "draftTooLarge": "This draft exceeds the storage limit. Shorten the message or remove large references.",
+    "draftReadFailed": "Couldn't open the saved Bot draft. Try again."
   },
   "chatConversation": {
     "conversation": "Conversation",

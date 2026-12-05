@@ -10,7 +10,7 @@ import { workspaceOverlayMedia } from "../components/workspace/useWorkspacePanel
 import type { ChatArtifactRef } from "../contracts/chat";
 import type { WorkspaceFile } from "../contracts/workspace";
 import { EMPTY_CHAT_THREAD_ID, isEmptyChatThreadId } from "./emptyChat";
-import { storedChatDraft } from "./usePersistedChatDraft";
+import { restoreChatDraft, storedChatDraft } from "./usePersistedChatDraft";
 import type { ChatDraft } from "./useChatDrafts";
 import type { AppTab } from "./navigation";
 import type {
@@ -367,7 +367,9 @@ export function useChatHandoffs({
     if (!selectedLoupistId) return;
     const targetThreadId = threadId ?? (tab === "chat" ? effectiveThreadId ?? EMPTY_CHAT_THREAD_ID : `home-${selectedLoupistId}`);
     const draft = drafts.get(chatSessionKey(selectedLoupistId, targetThreadId));
-    if (!draft.prompt.includes(text.trim())) draft.prompt = [draft.prompt.trimEnd(), text].filter(Boolean).join(draft.prompt.trim() ? "\n\n" : "");
+    if (!draft.prompt.split("\n\n").some(paragraph => paragraph.trimEnd() === text.trimEnd())) {
+      draft.prompt += (draft.prompt ? "\n\n" : "") + text;
+    }
     drafts.refresh();
     focusDraftInChat({
       loupistId: selectedLoupistId, threadId: targetThreadId, sessionKey: chatSessionKey(selectedLoupistId, targetThreadId),
@@ -375,6 +377,30 @@ export function useChatHandoffs({
       openDraftChatForLoupist, setActiveThreadForLoupist, setTab,
     });
   }, [selectedLoupistId, tab, effectiveThreadId, drafts, openDraftChatForLoupist, setActiveThreadForLoupist, setTab, setMemoryPage, dispatchSurface, setNoteReaderOpen, closeWorkspace, requestComposerFocus]);
+  // Home may never have been visited this session. Restore its saved draft before seeding the composer.
+  const askBotDraft = useCallback(async (text: string) => {
+    if (!selectedLoupistId) return;
+    const owner = selectedLoupistId;
+    const threadId = "home-" + owner;
+    const key = chatSessionKey(owner, threadId);
+    const draft = drafts.get(key);
+    if (!draft.initialized && !draft.prompt && !storedChatDraft(draft).context) {
+      const epoch = navigationEpoch.current;
+      try {
+        const stored = await bridge.chatDraftRead({ loupist_id: owner, thread_id: threadId });
+        if (epoch !== navigationEpoch.current || liveNavigation.current.loupistId !== owner) return;
+        if (!draft.initialized && !draft.prompt && !storedChatDraft(draft).context && stored) {
+          restoreChatDraft(draft, stored, owner);
+          if (stored.context?.artifact) selectArtifactForChat(key, stored.context.artifact);
+        }
+        draft.initialized = true;
+      } catch {
+        if (liveNavigation.current.loupistId === owner) setBriefingToast(i18n.t("chat:chatComposer.draftReadFailed"));
+        return;
+      }
+    }
+    askInChat(text, threadId);
+  }, [askInChat, bridge, drafts, navigationEpoch, selectArtifactForChat, selectedLoupistId, setBriefingToast]);
   const correctClaim = useCallback((text: string) => {
     if (!selectedLoupistId) return;
     if (tab === "chat") {
@@ -470,7 +496,7 @@ export function useChatHandoffs({
   }, [tab, selectedLoupistId, effectiveChatKey, setMemoryPage, dispatchSurface, setNoteReaderOpen, closeWorkspace, requestComposerFocus, openDraftChatForLoupist, setActiveThreadForLoupist, setTab]);
 
   return {
-    quoteReaderSelection, addKnowledgeToChat, fixMemory, lookBack, explainDisagreement, askInChat, correctClaim,
+    quoteReaderSelection, addKnowledgeToChat, fixMemory, lookBack, explainDisagreement, askInChat, askBotDraft, correctClaim,
     askBot, askFile, askArtifact, draftSkill, openScheduledTask, openBotPost, requestTurn, botRequest, setBotRequest,
     rememberChatMessage, startChatFor, focusOpenChat,
   };

@@ -29,7 +29,10 @@ it("reads the asset's figures and opens a cell's Source", async () => {
   expect(within(card).getByRole("heading", { level: 2, name: "Figures" })).toBeVisible();
   expect(knowledgeEntityFigures).toHaveBeenCalledWith({ loupistId: "loupist", assetId: "ast_br" });
   await userEvent.click(within(card).getByRole("button", { name: /Open the passage$/u }));
-  expect(onOpenSource).toHaveBeenCalledWith("rec-q2");
+  expect(onOpenSource).toHaveBeenCalledWith("rec-q2", {
+    loupistId: "loupist", surface: "source", recordId: "rec-q2", revisionId: "rev-q2", objectId: "src-q2",
+    selection: { kind: "source", sourceId: "src-q2", spanId: "span-q2", worldRecordId: "world", worldRevisionId: "world-r" },
+  });
 });
 
 it("opens an ended cell's claim history under the table, without leaving the page", async () => {
@@ -37,7 +40,10 @@ it("opens an ended cell's claim history under the table, without leaving the pag
   await userEvent.click(await screen.findByRole("button", { name: "History of Receita líquida, 2T25" }));
   expect(knowledgeWorldClaimHistory).toHaveBeenCalledWith({ loupistId: "loupist", claimId: "old" });
   await userEvent.click(await screen.findByRole("button", { name: "Relatório 2T25" }));
-  expect(onOpenSource).toHaveBeenCalledWith("rec-q2");
+  expect(onOpenSource).toHaveBeenCalledWith("rec-q2", {
+    loupistId: "loupist", surface: "source", recordId: "rec-q2", revisionId: "rev-q2",
+    selection: { kind: "source", sourceId: "rec-q2", spanId: "span-q2" },
+  });
   // The claim that replaced it lives in the World; the page opens the Map at the asset's entity.
   await userEvent.click(screen.getByRole("button", { name: "Open the claim that ended it" }));
   expect(onOpenMap).toHaveBeenCalledWith("ent_br");

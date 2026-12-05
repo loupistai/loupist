@@ -1222,7 +1222,19 @@
     "scope": {
       "consolidated": "Consolidated",
       "separate": "Separate"
-    }
+    },
+    "kind": {
+      "point": "Point in time",
+      "month": "Month",
+      "quarter": "Quarter",
+      "half": "Half year",
+      "fiscal_year": "Year",
+      "range": "Period"
+    },
+    "showAll": "Show all items ({{count}})",
+    "showLess": "Show fewer items",
+    "hint": "Select a value to open its source passage.",
+    "noValue": "No value"
   },
   "corrections": {
     "undo": "Undo",

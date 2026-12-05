@@ -1,7 +1,7 @@
 import { useTranslation } from "@/i18n";
 import { formatNumber } from "@/i18n/format";
 import { useCallback, useEffect, useId, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
-import { SearchIcon, XIcon } from "lucide-react";
+import { EllipsisIcon, SearchIcon, XIcon } from "lucide-react";
 import type { LoupistBridge, LoupistSummary, ScheduledTaskListItem } from "../../types";
 import { assetTicker, type AssetLookupCandidate, type AssetPage, type AssetPricePoint, type AssetRow, type AssetStoredPrice } from "../../contracts/assets";
 import { useOnline } from "../../app/useOnline";
@@ -16,15 +16,14 @@ import { useAssetPageOpener } from "../assets/assetOpener";
 import { AssetTile } from "../market/AssetTile";
 import { ChangePill } from "../market/ChangePill";
 import { PriceText } from "../market/PriceText";
-import { Sparkline } from "../market/Sparkline";
-import { chartPoints } from "../assets/PriceChart";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "../ui/dropdown-menu";
+import { priceChange } from "../market/pricePoints";
 import { useAssetNames } from "../assets/assetName";
-import { followingBadges, listingLabel, priceChange, trackDailyFor } from "./assetListing";
+import { followingBadges, listingLabel, questionSubject, trackDailyFor } from "./assetListing";
 import { SegmentedControl, SegmentedControlItem } from "../ui/segmented-control";
 import { FollowingAhead } from "./FollowingAhead";
 import { VerdictChip } from "../assets/VerdictChip";
-import { verdictLabel } from "../assets/assetText";
-import { statedDate } from "../market/priceAsOf";
+import { normalizePriceDate, statedDate } from "../market/priceAsOf";
 import "@/styles/following.css";
 
 /** The host refuses longer queries and names (`asset_lookup`, `asset_follow_name`). */
@@ -103,6 +102,7 @@ export function FollowingPage({ bridge, loupist, onOpenConnections, onAskInChat,
 
   const [assets, setAssets] = useState<AssetRow[] | null>(null);
   const [prices, setPrices] = useState(new Map<string, AssetStoredPrice>());
+  const draftingFromMenu = useRef(false);
   const [quoteState, setQuoteState] = useState<"loading" | "loaded" | "failed">("loading");
   const [quoteRevision, setQuoteRevision] = useState(0);
   const [tasks, setTasks] = useState<ScheduledTaskListItem[]>([]);
@@ -192,7 +192,7 @@ export function FollowingPage({ bridge, loupist, onOpenConnections, onAskInChat,
     .map(asset => {
       const ticker = assetTicker(asset);
       const name = names({ name: asset.name, assetId: asset.assetId, symbol: ticker ?? undefined, market: asset.reference?.exchange });
-      return { asset, name, identity: (asset.reference ? listing(asset.reference) : null) ?? t("following.nameOnly") };
+      return { asset, name, identity: (asset.reference ? listing(asset.reference, true) : null) ?? t("following.nameOnly") };
     })
     .sort((a, b) => collator.compare(a.name, b.name) || collator.compare(a.asset.assetId, b.asset.assetId)), [assets, collator, listing, names, t]);
 
@@ -511,35 +511,38 @@ export function FollowingPage({ bridge, loupist, onOpenConnections, onAskInChat,
       {quoteState === "failed" && rows.length > 0 ? <div role="alert" className="inline-error following-line" data-following-quotes-failed>
         <span>{t("following.quoteLoadFailed")}</span>{" "}<Button variant="outline" size="sm" onClick={retryQuotes}>{t("retry")}</Button>
       </div> : null}
-      {rows.length === 0 ? <EmptyState className="following-empty" title={t("following.emptyTitle")} description={t("following.emptyBody")} />
+      {rows.length === 0 ? <EmptyState className="following-empty" title={t("following.emptyTitle")} description={t("following.emptyBody", { loupist: loupist.name })} />
         : <ul className="following-list" aria-label={t("following.listLabel")}>
           {rows.map(row => {
             const id = row.asset.assetId;
             const removal = removals[id];
             const price = prices.get(id);
             const ticker = assetTicker(row.asset);
-            const content = <>
-              <AssetTile name={row.name} symbol={ticker ?? undefined} size="sm" />
-              <span className="following-names">
-                {/* A long name ends in an ellipsis; the pointer shows it whole (the button's name already has it). */}
-                <span className="following-name" title={row.name}>{row.name}</span>
-                <span className="following-identity gg-num">{row.identity}</span>
-              </span>
-            </>;
-            const lead = openAsset
-              ? <button type="button" className="following-open" onClick={() => openAsset({ loupistId, assetId: id, name: row.name })}>{content}</button>
-              : <span className="following-open">{content}</span>;
+            const subject = questionSubject(row.name, ticker, row.asset.reference?.exchange);
             const errorMessage = removal === "tasksFailed" ? t("following.stop.tasksFailed", { name: row.name })
               : removal === "taskChanged" ? t("following.stop.taskChanged", { name: row.name })
               : removal === "partialPaused" ? t("following.stop.partialPaused", { name: row.name })
               : removal === "failed" ? t("following.stop.failed", { name: row.name })
               : null;
             return <li key={id} className="following-row" data-row-key={id} data-ticker={ticker ?? undefined} data-removing={removal === "pending" || undefined}>
-              <FollowingFacts key={loupistId} bridge={bridge} loupistId={loupistId} assetId={id} listRevision={listRevision} price={price} quoteState={quoteState} onRetryQuotes={retryQuotes} tasks={tasks} lead={lead} exchange={row.asset.reference?.exchange} />
-              <Button variant="ghost" size="sm" className="following-stop" aria-label={t("following.stop.label", { name: row.name })}
-                disabled={tasksState === "loading" && !partialPausedIds.has(id) && removal !== "partialPaused"}
-                aria-disabled={removal === "pending" || (tasksState === "loading" && !partialPausedIds.has(id) && removal !== "partialPaused") || undefined}
-                onClick={() => requestStop(row)}>{t("following.stop.action")}</Button>
+              <FollowingFacts key={loupistId} bridge={bridge} loupistId={loupistId} row={row} loupistName={loupist.name} listRevision={listRevision}
+                price={price} quoteState={quoteState} onRetryQuotes={retryQuotes} tasks={tasks} />
+              <DropdownMenu>
+                <DropdownMenuTrigger asChild><Button variant="ghost" size="icon-sm" aria-label={t("following.row.more", { name: row.name })}>
+                  <EllipsisIcon aria-hidden="true" />
+                </Button></DropdownMenuTrigger>
+                <DropdownMenuContent align="end" className="w-max" onCloseAutoFocus={event => {
+                  if (draftingFromMenu.current) { event.preventDefault(); draftingFromMenu.current = false; }
+                }}>
+                  {onAskInChat ? <>
+                    <DropdownMenuItem onSelect={() => { draftingFromMenu.current = true; onAskInChat(subject + " "); }}>{t("following.row.ask")}</DropdownMenuItem>
+                    <DropdownMenuItem onSelect={() => { draftingFromMenu.current = true; onAskInChat(t("schedule.assetBot.starterMovesPrompt", { subject })); }}>{t("following.row.delegate")}</DropdownMenuItem>
+                    <DropdownMenuSeparator />
+                  </> : null}
+                  <DropdownMenuItem variant="destructive" disabled={removal === "pending" || (tasksState === "loading" && !partialPausedIds.has(id) && removal !== "partialPaused")}
+                    onSelect={() => requestStop(row)}>{t("following.stop.action")}</DropdownMenuItem>
+                </DropdownMenuContent>
+              </DropdownMenu>
               {errorMessage ? <p role="alert" className="following-row-error">
                 {errorMessage}{" "}<Button variant="link" size="sm" onClick={() => { if (removal === "tasksFailed") retryTasks(); else requestStop(row); }}>{t("retry")}</Button>
               </p> : null}
@@ -619,27 +622,31 @@ function selectVerifiedQuote(
   if (!batchFailed) return batchPrice;
   const compatibleCurrency = !batchPrice.currency || !pagePrice.currency || batchPrice.currency === pagePrice.currency;
   if (!compatibleCurrency) return batchPrice;
-  if (pagePrice.date > batchPrice.date) return pagePrice;
-  if (pagePrice.date === batchPrice.date && batchPrice.currencySource === "none" && pagePrice.currencySource !== "none") return pagePrice;
+  const pageDate = normalizePriceDate(pagePrice.date);
+  const batchDate = normalizePriceDate(batchPrice.date);
+  if (pageDate > batchDate) return pagePrice;
+  if (pageDate === batchDate && batchPrice.currencySource === "none" && pagePrice.currencySource !== "none") return pagePrice;
   return batchPrice;
 }
 
-function FollowingFacts({ bridge, loupistId, assetId, listRevision, price, quoteState, onRetryQuotes, tasks, lead, exchange }: {
+function FollowingFacts({ bridge, loupistId, listRevision, price, quoteState, onRetryQuotes, tasks, row, loupistName }: {
   bridge: LoupistBridge;
   loupistId: string;
-  assetId: string;
+  row: Row;
+  loupistName: string;
   listRevision: number;
   price?: AssetStoredPrice;
   quoteState: "loading" | "loaded" | "failed";
   onRetryQuotes: () => void;
   tasks: readonly ScheduledTaskListItem[];
-  lead: ReactNode;
-  exchange?: string | null;
 }) {
   const { t } = useTranslation(["briefings", "assets"]);
+  const openAsset = useAssetPageOpener();
+  const assetId = row.asset.assetId;
+  const ticker = assetTicker(row.asset);
+  const exchange = row.asset.reference?.exchange;
   const [series, setSeries] = useState<AssetPricePoint[] | null | undefined>(undefined);
   const [page, setPage] = useState<AssetPage | "failed" | undefined>(undefined);
-  const [showWait, setShowWait] = useState(false);
   const [attempt, setAttempt] = useState(0);
   const pagePrice = page !== "failed" ? page?.currentPrice : undefined;
   const resolvedPrice = selectVerifiedQuote(price, pagePrice, quoteState === "failed");
@@ -659,53 +666,44 @@ function FollowingFacts({ bridge, loupistId, assetId, listRevision, price, quote
       .then(points => { if (live) setSeries(points); }, () => { if (live) setSeries(null); });
     return () => { live = false; };
   }, [bridge, loupistId, assetId, hasPrice, listRevision, attempt]);
-  const pending = (hasPrice && series === undefined) || page === undefined;
-  useEffect(() => {
-    if (!pending) { setShowWait(false); return; }
-    const timer = window.setTimeout(() => setShowWait(true), 300);
-    return () => window.clearTimeout(timer);
-  }, [pending]);
   const read = page !== "failed" && page ? page.read : null;
   const setup = page !== "failed" && page ? page.priceSetupRunning : false;
   const badges = page === "failed" ? [] : followingBadges(assetId, tasks);
-  const normalizedPoints = useMemo(() => (series ? chartPoints(series) : null), [series]);
-  const closes = useMemo(() => (normalizedPoints ? normalizedPoints.map(point => point.value) : []), [normalizedPoints]);
-  const change = resolvedPrice && normalizedPoints ? priceChange(resolvedPrice, normalizedPoints, exchange) : null;
+  const change = resolvedPrice && series ? priceChange(resolvedPrice, series, exchange) : null;
   const quoteCurrency = resolvedPrice?.currencySource === "none" ? undefined : resolvedPrice?.currency ?? undefined;
   const unseen = Boolean(read?.latestMove && read.latestMove.seenAtMs == null);
-  const priceDate = resolvedPrice ? (resolvedPrice.kind ? `${t(`price.kind.${resolvedPrice.kind}`, { ns: "assets" })} · ${statedDate(resolvedPrice.date)}` : statedDate(resolvedPrice.date)) : "";
-  const quote = !resolvedPrice && setup ? <p className="following-quote-meta">{t("following.priceFinding")}</p>
-    : !resolvedPrice && (pending || quoteState === "loading") && showWait ? <p className="following-quote-meta" role="status"><Spinner aria-hidden="true" />{t("following.priceFinding")}</p>
-    : !resolvedPrice && !pending && quoteState === "loaded" ? <p className="following-quote-meta">{t("following.priceNone")}</p>
-    : resolvedPrice ? <div className="following-quote-group">
-      <Sparkline closes={closes} currency={quoteCurrency} width={64} height={22} />
-      <p className="following-quote">
-        <span title={resolvedPrice.currencySource === "none" ? t("following.currencyUnstated") : undefined}>
+  const stale = page !== "failed" && (page?.savedRead?.state === "failed" || page?.savedRead?.state === "needs_connection");
+  const statuses: ReactNode[] = [];
+  if (unseen) statuses.push(<span key="new" className="following-thesis"><i className="following-move-dot" aria-hidden="true" />{t("following.newChange")}</span>);
+  if (read) statuses.push(<VerdictChip key="verdict" verdict={read.verdict} />);
+  for (const badge of badges) statuses.push(<span key={badge.kind} className="following-badge" data-failing={badge.failing || undefined}>
+    {badge.failing ? t("following.checkFailing") : t(`following.badge.${badge.kind}`, { count: badge.count })}
+  </span>);
+  const content = <>
+    <AssetTile name={row.name} symbol={ticker ?? undefined} size="sm" />
+    <span className="following-names"><span className="following-name" title={row.name}>{row.name}</span>
+      <span className="following-identity gg-num">{row.identity}{!row.asset.reference && !resolvedPrice && setup ? " · " + t("following.nameLookup", { loupist: loupistName }) : ""}</span>
+    </span>
+    <span className="following-badges">{statuses.slice(0, 2)}{statuses.length > 2 ? <span>+{statuses.length - 2}<span className="sr-only">{statuses.slice(2)}</span></span> : null}</span>
+    <span className="following-quote">
+      {resolvedPrice ? <>
+        <span title={quoteCurrency ? undefined : t("following.currencyUnstated")}>
           <PriceText value={resolvedPrice.value} currency={quoteCurrency} digits="auto" />
+          {!quoteCurrency && <> ({t("following.currencyUnknown")})</>}
         </span>
         <small className="following-quote-meta">
-          {series === undefined && showWait ? <Spinner aria-hidden="true" /> : null}
-          {change ? <ChangePill percent={change.percent} change={change.delta} currency={quoteCurrency} size="sm" title={t("following.changeVersus", { date: statedDate(change.date) })} /> : normalizedPoints ? <span>{t("price.changeUnavailable", { ns: "assets" })}</span> : null}
-          {priceDate ? <span className="following-price-date">{priceDate}</span> : null}
+          {change && !stale ? <ChangePill percent={change.percent} change={change.percent === null ? change.delta : undefined} currency={quoteCurrency} size="sm" /> : null}
+          {statedDate(resolvedPrice.date)}{stale && <> · {t("price.stale", { ns: "assets" })}</>}
         </small>
-      </p>
-    </div> : null;
-  const chipName = read && unseen ? `${verdictLabel(read.verdict)} · ${t("following.newMove")}` : undefined;
+      </> : setup && row.asset.reference ? <small className="following-quote-meta">{t("following.priceFinding")}</small> : null}
+    </span>
+  </>;
   const canRetry = page === "failed" || series === null || (!resolvedPrice && quoteState === "failed");
   return <>
-    <div className="following-lead">
-      {lead}
-      {read ? <span className="following-thesis" role={unseen ? "img" : undefined} aria-label={chipName}>
-        {unseen ? <i className="following-move-dot" aria-hidden="true" /> : null}
-        <span aria-hidden={unseen || undefined}><VerdictChip verdict={read.verdict} /></span>
-      </span> : null}
-    </div>
-    <span className="following-badges">
-      {badges.map(badge => <span key={badge.kind} className="following-badge" data-failing={badge.failing || undefined}>
-        {badge.kind === "watch" && badge.count > 1 ? t("following.badge.watches", { count: badge.count }) : t(`following.badge.${badge.kind}`)}
-      </span>)}
-    </span>
-    {quote}
-    {canRetry ? <Button variant="link" size="sm" className="following-row-retry" onClick={() => { if (quoteState === "failed") onRetryQuotes(); setAttempt(value => value + 1); }}>{t("retry")}</Button> : null}
+    {openAsset ? <button type="button" className="following-open" onClick={() => openAsset({ loupistId, assetId, name: row.name })}>{content}</button>
+      : <span className="following-open">{content}</span>}
+    {canRetry ? <p className="following-row-error" role="alert">{t("following.quoteRowFailed")}{" "}
+      <Button variant="link" size="sm" onClick={() => { if (quoteState === "failed") onRetryQuotes(); setAttempt(value => value + 1); }}>{t("retry")}</Button>
+    </p> : null}
   </>;
 }

@@ -667,7 +667,6 @@ const TYPED = [
   { name: "Persistence Harbor Fund — Class B", watchpoint: "Distributions covered every capital call so far." },
 ];
 const NAME_ONLY = "Name only";
-const NO_PRICE = '[data-price-note="none"]';
 const typedPage = `[aria-label=${JSON.stringify(`${TYPED[1].name} asset page`)}]`;
 const typedRow = (assetId) => `${FOLLOWING} li.following-row[data-row-key=${JSON.stringify(assetId)}]`;
 
@@ -683,7 +682,7 @@ async function followedNames() {
 
 /** Back from an asset page to the tab under it. */
 async function leaveAssetPage(page) {
-  await clickButton("Back", page);
+  await (await page.$('button[aria-label="Back to Following"]')).click();
   await waitGone(page, "The asset page did not close");
 }
 
@@ -757,7 +756,7 @@ async function verifyDailyProgram(loupistId, { seed, taskId } = {}) {
 
   let page = await openFixtureAsset();
   assert.equal((await page.$$('.asset-bot-card [role="switch"]')).length, 0, "AssetBotCard must not render preset switches");
-  const delegate = await displayed(".asset-bot-card [data-asset-delegate]");
+  const delegate = await displayed("[data-testid='asset-schedule-draft']");
   await delegate.waitForEnabled();
   if (seed) {
     const assets = await host("assets_list", { loupistId });
@@ -1088,8 +1087,9 @@ async function followTypedAssets(loupistId) {
       timeout: 10_000, timeoutMsg: `${name} was not followed as typed`,
     });
   }
-  // Following reloads scheduled tasks after a follow and disables removal until they settle.
-  const stopSelector = `${FOLLOWING} button[aria-label=${JSON.stringify(`Stop following ${TYPED[0].name}`)}]`;
+  const more = await displayed(`${FOLLOWING} button[aria-label=${JSON.stringify(`More for ${TYPED[0].name}`)}]`);
+  await more.click();
+  const stopSelector = '[role="menuitem"][data-variant="destructive"]';
   await browser.waitUntil(async () => {
     const [button] = await browser.$$(stopSelector);
     if (!button) return false;
@@ -1110,11 +1110,11 @@ async function followTypedAssets(loupistId) {
   await waitForText(await displayed(typedRow(assetId)), NAME_ONLY);
   await (await displayed(`${typedRow(assetId)} .following-open`)).click();
   const page = await displayed(typedPage);
-  await displayed(`${typedPage} ${NO_PRICE}`);
-  await clickButton("Learn key drivers & risks", page);
+  assert.equal(await page.$("[data-price-date]").isExisting(), false);
+  await (await childWithText(page, "button", "Summarize recent changes")).click();
   await waitGone(page, "The asset page did not close after drafting research");
   const composer = await displayed("#main-panel-chat textarea[data-chat-composer]");
-  const draft = `Research ${TYPED[1].name}: summarize the key business drivers`;
+  const draft = `${TYPED[1].name} Summarize recent changes`;
   await browser.waitUntil(async () => (await composer.getValue()).includes(draft), {
     timeout: 5_000, timeoutMsg: "Bot's composer did not contain the asset research draft",
   });
@@ -1150,7 +1150,7 @@ async function verifyTypedAsset(assetId, { copied }) {
   await (await row.$(".following-open")).click();
   const page = await displayed(typedPage);
   await waitForText(page, TYPED[1].watchpoint);
-  await displayed(`${typedPage} ${NO_PRICE}`);
+  assert.equal(await page.$("[data-price-date]").isExisting(), false);
   await leaveAssetPage(page);
 }
 

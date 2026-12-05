@@ -1191,7 +1191,19 @@
     "scope": {
       "consolidated": "연결",
       "separate": "별도"
-    }
+    },
+    "kind": {
+      "point": "시점",
+      "month": "월",
+      "quarter": "분기",
+      "half": "반기",
+      "fiscal_year": "연간",
+      "range": "기간"
+    },
+    "showAll": "항목 모두 보기 ({{count}})",
+    "showLess": "접기",
+    "hint": "값을 누르면 출처 구절이 열립니다.",
+    "noValue": "값 없음"
   },
   "corrections": {
     "undo": "실행 취소",

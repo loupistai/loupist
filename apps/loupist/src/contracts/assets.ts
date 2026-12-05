@@ -71,7 +71,7 @@ export interface AssetBridge {
 }
 
 /** Where the asset page opens: by id, or a saved link's ticker; `section` scrolls to the thesis history. */
-export type AssetPageTarget = { loupistId: string; assetId?: string; ticker?: string; name?: string; section?: "history" };
+export type AssetPageTarget = { loupistId: string; assetId?: string; ticker?: string; name?: string; origin?: "following"; section?: "history" };
 
 /** The ticker an asset shows, if its reference has one. */
 export const assetTicker = (asset: Pick<AssetRow, "reference">) => asset.reference?.ticker?.trim() || null;

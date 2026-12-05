@@ -6,7 +6,7 @@ type Props = {
   currency?: string;
   /** Decimals to show in place of the currency's own, or "auto" for a saved price in its stated currency or bounded decimal precision. */
   digits?: number | "auto";
-  /** body: a row's price; title: a card's headline; figure: the 38 px headline price of an asset. */
+  /** body: a row's price; title: a card's headline; figure: a large display value. */
   size?: "body" | "title" | "figure";
   className?: string;
 };

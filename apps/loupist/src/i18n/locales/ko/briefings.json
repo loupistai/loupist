@@ -209,17 +209,8 @@
     "ownExample": "평일 아침마다 반도체 공급망 변화를 스스로 학습해서 정리해 줘.",
     "askBot": "봇에 요청",
     "assetBot": {
-      "empty": "{{name}}의 주요 변동 알림이나 정기 학습을 봇에게 맡기면 스스로 추적하고 정리합니다.",
-      "delegate": "+ 봇에게 추적 맡기기",
-      "delegatePrompt": "{{subject}} 추적을 맡기고 싶어. 이 자산의 성격에 맞는 조건 점검이나 정기 리서치·학습을 제안해 줘.",
-      "startersLabel": "추적 예시",
-      "starterMoves": "주요 변동·이슈 알림",
-      "starterMovesPrompt": "{{subject}}에 큰 가격 변동이나 중요한 이슈가 생기면 알려 주도록 예약을 제안해 줘.",
-      "starterLines": "설정한 조건 점검",
+      "starterMovesPrompt": "{{subject}}에 큰 가격 변동이나 중요한 공시·뉴스가 생기면 알려 주는 예약을 제안해 줘. 확인 주기와 기준은 내가 고칠 수 있게 보여 줘.",
       "starterLinesPrompt": "{{subject}}에 설정된 조건을 주기적으로 점검하고 넘는 항목이 있으면 알려 줘.",
-      "starterLearn": "정기 학습·정리",
-      "starterLearnPrompt": "{{subject}}에 관한 지식을 스스로 최신 상태로 유지하고 중요한 변화가 있으면 알려 주는 학습 프로그램을 만들어 줘.",
-      "unfollowed": "{{name}} 추적을 봇에게 맡기려면 먼저 관심 자산에 추가하십시오.",
       "offline": "오프라인 상태입니다. 봇에서 보낸 요청은 다시 연결되면 전달됩니다.",
       "shared": "공통"
     },
@@ -362,17 +353,15 @@
     "typedHint": "이름만으로 추가하며, 종목과 가격은 {{loupist}}이(가) 나중에 찾습니다.",
     "typedOpen": "“{{name}}” 열기",
     "typedFollowed": "이미 관심 자산에 있음",
+    "nameLookup": "가격은 {{loupist}}이(가) 찾는 중",
     "nameOnly": "이름만",
-    "priceNone": "아직 가격이 없습니다",
-    "priceFinding": "가격을 찾는 중입니다…",
+    "priceFinding": "가격 찾는 중…",
     "quoteLoadFailed": "최근 가격을 새로고침하지 못했습니다.",
+    "currencyUnknown": "통화 미상",
     "currencyUnstated": "통화가 표시되지 않았습니다",
-    "changeVersus": "{{date}} 종가 대비",
-    "newMove": "새 움직임",
     "badge": {
-      "check": "확인",
-      "watch": "지켜보기",
-      "watches": "지켜보기 {{count}}",
+      "check": "확인 {{count}}",
+      "watch": "지켜보기 {{count}}",
       "daily": "매일 학습"
     },
     "view": {
@@ -427,8 +416,8 @@
     },
     "listLabel": "관심 자산 목록",
     "loading": "관심 자산을 불러오는 중…",
-    "emptyTitle": "관심 자산 없음",
-    "emptyBody": "관심자산을 추가하려면 위에서 이름이나 종목 코드로 검색하십시오. 루피스트가 가격을 찾고 예약 보고서에 변화를 정리합니다.",
+    "emptyTitle": "관심 자산이 없습니다",
+    "emptyBody": "이름이나 종목 코드로 검색해 추가하십시오. {{loupist}}이(가) 가격을 찾고 변화를 정리합니다.",
     "result": {
       "follow": "관심 추가",
       "followed": "관심 자산에 있음",
@@ -473,7 +462,15 @@
       "confirm": "{{name}}을(를) 관심 목록에서 빼시겠습니까?",
       "pauseDaily": "{{name}}의 매일 학습도 일시정지하시겠습니까?",
       "cancel": "취소"
-    }
+    },
+    "row": {
+      "more": "{{name}} 더 보기",
+      "ask": "봇에게 묻기",
+      "delegate": "변동 알림 맡기기"
+    },
+    "newChange": "새 변화",
+    "checkFailing": "확인 멈춤",
+    "quoteRowFailed": "가격을 불러오지 못했습니다."
   },
   "standing": {
     "account": "AI 계정을 연결하면 시작할 수 있습니다",

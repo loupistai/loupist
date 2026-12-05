@@ -25,6 +25,8 @@ export type DraftFilesOwner = {
 };
 
 export type ChatDraft = {
+  /** This session has read or edited the stored prompt and context for this thread. */
+  initialized?: boolean;
   prompt: string;
   pins: KnowledgePin[];
   files: (FileUIPart & { id: string })[];

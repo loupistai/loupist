@@ -1,9 +1,10 @@
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, vi, describe, expect, it } from "vitest";
 import i18n from "@/i18n";
 import { formatDay, formatTime } from "@/i18n/format";
 import { priceAsOf, statedDate } from "./priceAsOf";
 
-afterEach(async () => { await i18n.changeLanguage("en"); });
+beforeEach(() => { vi.useFakeTimers({ toFake: ["Date"] }); vi.setSystemTime(new Date(2026, 11, 6)); });
+afterEach(async () => { vi.useRealTimers(); await i18n.changeLanguage("en"); });
 
 const localStamp = (year: number, month: number, day: number, hour: number, minute: number) => {
   const instant = new Date(year, month - 1, day, hour, minute);
@@ -16,6 +17,13 @@ describe("statedDate", () => {
     expect(statedDate("2026-10-27")).toBe(formatDay("2026-10-27"));
     expect(statedDate(" 2026-11-18 ")).toBe(formatDay("2026-11-18"));
     expect(statedDate("not a date")).toBe("not a date");
+  });
+
+  it("localizes compact and slash-separated KIS dates with their stated year", async () => {
+    await i18n.changeLanguage("ko");
+    expect(statedDate("20261204")).toBe("12월 4일");
+    expect(statedDate("2026/12/04")).toBe("12월 4일");
+    expect(statedDate("2025-12-04")).toBe("2025년 12월 4일");
   });
 
   it("reads a timestamp's date and time on the same local side of midnight", async () => {
@@ -45,7 +53,7 @@ describe("priceAsOf", () => {
 
     await i18n.changeLanguage("ko");
     expect(priceAsOf("2026-11-18")).toBe(`${formatDay("2026-11-18")} 기준`);
-    expect(priceAsOf("2026-11-18", "close")).toBe(`종가 · ${formatDay("2026-11-18")}`);
-    expect(priceAsOf(close.text, "close")).toBe(`종가 · ${formatDay(close.isoDay)} ${formatTime(close.instant)}`);
+    expect(priceAsOf("2026-11-18", "close")).toBe(`${formatDay("2026-11-18")} 종가`);
+    expect(priceAsOf(close.text, "close")).toBe(`${formatDay(close.isoDay)} ${formatTime(close.instant)} 종가`);
   });
 });

@@ -1,5 +1,5 @@
 import i18n, { type resources } from "@/i18n";
-import type { AssetPricePoint, AssetReferenceFields, AssetStoredPrice } from "../../contracts/assets";
+import type { AssetReferenceFields } from "../../contracts/assets";
 import type { TaskSubject } from "../../contracts/generated/scheduled_tasks/types";
 import type { ScheduledTaskListItem } from "../../types";
 import { listingExchange } from "../assets/listingExchange";
@@ -29,12 +29,16 @@ const types = new Map<string, SecurityType>([
 /** Format generic listing labels with the interface language, keeping the provider's reference fields intact. */
 export function listingLabel(language: string) {
   const t = i18n.getFixedT(language, "briefings");
-  return (fields: AssetReferenceFields) => {
+  return (fields: AssetReferenceFields, hideCommonStock = false) => {
     const { exchange } = listingExchange(fields, language);
     const type = fields.securityType?.trim();
     const key = type && types.get(type.toLowerCase());
-    return [fields.ticker?.trim(), exchange, key ? t(`following.securityType.${key}`) : type].filter(Boolean).join(" · ") || null;
+    return [fields.ticker?.trim(), exchange, hideCommonStock && key === "commonStock" ? null : key ? t(`following.securityType.${key}`) : type].filter(Boolean).join(" · ") || null;
   };
+}
+
+export function questionSubject(name: string, ticker?: string | null, exchange?: string | null) {
+  return ticker ? name + " (" + [ticker, exchange].filter(Boolean).join(", ") + ")" : name;
 }
 
 const subjectAsset = (subject: TaskSubject) => "asset" in subject ? subject.asset : null;
@@ -113,49 +117,4 @@ export function assetTasksFor(
       assetTaskRank(left) - assetTaskRank(right)
       || scheduledTaskTitle(left.kind, left.title, left.edition, left.preset).localeCompare(scheduledTaskTitle(right.kind, right.title, right.edition, right.preset)),
     );
-}
-
-const exchangeZones: Record<string, string> = Object.fromEntries(
-  Object.entries({
-    "America/New_York": [
-      "US", "USA", "UA", "UN", "UQ", "UW", "NASDAQ", "NYSE", "AMEX", "ARCA", "NYSEARCA",
-      "BATS", "CBOE", "NMS", "NGM", "NCM", "NYQ", "ASE", "PCX", "XNAS", "XNYS", "XASE", "ARCX",
-    ],
-    "Asia/Seoul": ["KR", "KS", "KP", "KQ", "KRX", "KOSPI", "KOSDAQ", "KONEX", "KSC", "KOE", "XKRX"],
-    "Asia/Tokyo": ["JP", "JT", "XTKS"],
-    "Europe/London": ["LN", "XLON"],
-  }).flatMap(([zone, exchanges]) => exchanges.map(exchange => [exchange, zone])),
-);
-
-function tradingDay(date: string, exchange?: string | null) {
-  const civil = /^(\d{4})[-/]?(\d{2})[-/]?(\d{2})(?:$|[T ])/u.exec(date);
-  if (!civil) return "";
-  const zone = exchangeZones[exchange?.trim().toUpperCase() ?? ""];
-  if (zone && /(?:Z|[+-]\d{2}:?\d{2})$/iu.test(date)) {
-    const instant = Date.parse(date);
-    if (!Number.isFinite(instant)) return "";
-    const parts = new Intl.DateTimeFormat("en", {
-      timeZone: zone, year: "numeric", month: "2-digit", day: "2-digit",
-    }).formatToParts(instant);
-    return ["year", "month", "day"].map(key => parts.find(part => part.type === key)?.value).join("-");
-  }
-  return civil.slice(1).join("-");
-}
-
-/** Find the last available close strictly before the quote's listing session. */
-export function priceChange(price: Pick<AssetStoredPrice, "value" | "date">, points: readonly AssetPricePoint[], exchange?: string | null) {
-  const day = tradingDay(price.date, exchange);
-  let previous: { value: number; date: string } | undefined;
-  let previousDay = "";
-  for (const point of points) {
-    const candidate = tradingDay(point.date, exchange);
-    if (candidate > previousDay && candidate < day && point.close !== undefined && Number.isFinite(point.close)) {
-      previous = { date: point.date, value: point.close };
-      previousDay = candidate;
-    }
-  }
-  if (!previous) return null;
-  const delta = price.value - previous.value;
-  const percent = previous.value === 0 ? null : delta / Math.abs(previous.value);
-  return { delta, percent, date: previous.date };
 }

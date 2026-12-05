@@ -277,7 +277,7 @@ function AppContent({ bridge: providedBridge }: { bridge?: LoupistBridge }) {
   }, [selectedLoupistId, effectiveThreadId, loupist.loading]);
 
   const {
-    quoteReaderSelection, addKnowledgeToChat, fixMemory, lookBack, explainDisagreement, askInChat, correctClaim,
+    quoteReaderSelection, addKnowledgeToChat, fixMemory, lookBack, explainDisagreement, askBotDraft, correctClaim,
     askBot, askFile, askArtifact, draftSkill, openScheduledTask, openBotPost, requestTurn, botRequest, setBotRequest,
     rememberChatMessage, startChatFor, focusOpenChat,
   } = useChatHandoffs({
@@ -462,7 +462,7 @@ function AppContent({ bridge: providedBridge }: { bridge?: LoupistBridge }) {
     openBotPost,
     openSettings,
     openFollowing: () => setTab("following"),
-    askBotDraft: text => { closeAssetPage(); if (selectedLoupistId) askInChat(text, `home-${selectedLoupistId}`); },
+    askBotDraft,
   });
   const openLink = useCallback((url: string) => appOpenIn(null, { kind: "link", url }), [appOpenIn]);
   const openBrowser = useCallback((url: string) => bridge.openExternalUrl(url), [bridge]);
@@ -705,11 +705,11 @@ function AppContent({ bridge: providedBridge }: { bridge?: LoupistBridge }) {
                 <AssetPage key={assetPage.key} bridge={bridge} loupist={selectedLoupist} target={assetPage} threads={threads}
                   mapProcessing={mapCatalog.processing.activity}
                   onBack={() => closeAssetPage({ restoreFocus: true })}
-                  onAsk={text => { closeAssetPage(); askInChat(text); }}
+                  onAsk={askBotDraft}
                   onOpenChat={threadId => { closeAssetPage(); chat.setActiveThreadForLoupist(selectedLoupist.id, threadId); setTab("chat"); }}
                   onOpenMap={entityId => { closeAssetPage(); openKnowledgePage({ loupistId: selectedLoupist.id, surface: "world", ...(entityId ? { selection: { kind: "node", id: entityId } } : {}) }); }}
                   onOpenLink={openLink}
-                  onOpenSource={recordId => { closeAssetPage(); openKnowledgePage({ loupistId: selectedLoupist.id, surface: "source", recordId }); }}
+                  onOpenSource={(recordId, passage) => { closeAssetPage(); openKnowledgePage({ ...passage, loupistId: selectedLoupist.id, surface: "source", recordId }); }}
                   onOpenConnections={() => { closeAssetPage(); openSettings("connections"); }}
                   onChanged={refreshKnowledge} onName={nameAssetPage} />
               </Suspense></div> : null}
@@ -811,10 +811,10 @@ function AppContent({ bridge: providedBridge }: { bridge?: LoupistBridge }) {
                       }} /> : null}
                   </div>
                   {tab === "following" ? <div className="app-panel following-route" id="main-panel-following" aria-labelledby="current-location">
-                    <FollowingPage key={selectedLoupist.id} bridge={bridge} loupist={selectedLoupist} focusSearch={followingSearchFocus} onAskInChat={askInChat} onOpenTask={openScheduledTask} onOpenConnections={connectionId => openSettings("connections", { entryId: connectionId })} />
+                    <FollowingPage key={selectedLoupist.id} bridge={bridge} loupist={selectedLoupist} focusSearch={followingSearchFocus} onAskInChat={askBotDraft} onOpenTask={openScheduledTask} onOpenConnections={connectionId => openSettings("connections", { entryId: connectionId })} />
                   </div> : null}
                   {tab === "schedule" ? <div className="app-panel" id="main-panel-schedule" aria-labelledby="current-location">
-                    <ScheduleView covered={view.covered} onOpenModelSettings={() => openSettings("model")} onAskHome={text => askInChat(text, `home-${selectedLoupist.id}`)} modelCatalog={model.catalog} initialRun={inboxFocus?.loupistId === selectedLoupist.id ? inboxFocus.run : undefined} initialRunId={inboxFocus?.loupistId === selectedLoupist.id ? inboxFocus.runId ?? undefined : undefined} initialTaskId={scheduledFocus?.loupistId === selectedLoupist.id ? scheduledFocus.taskId : undefined} onInitialConsumed={() => { setInboxFocus(null); setScheduledFocus(null); }} key={`${selectedLoupist.id}:${selectedLoupist.workspace_path}`} bridge={bridge} loupist={selectedLoupist} theme={resolvedTheme}
+                    <ScheduleView covered={view.covered} onOpenModelSettings={() => openSettings("model")} onAskHome={askBotDraft} modelCatalog={model.catalog} initialRun={inboxFocus?.loupistId === selectedLoupist.id ? inboxFocus.run : undefined} initialRunId={inboxFocus?.loupistId === selectedLoupist.id ? inboxFocus.runId ?? undefined : undefined} initialTaskId={scheduledFocus?.loupistId === selectedLoupist.id ? scheduledFocus.taskId : undefined} onInitialConsumed={() => { setInboxFocus(null); setScheduledFocus(null); }} key={`${selectedLoupist.id}:${selectedLoupist.workspace_path}`} bridge={bridge} loupist={selectedLoupist} theme={resolvedTheme}
                       open={(item, to, how) => {
                         const url = how?.external || (!item.threadId && to.kind === "link") ? externalUrl(to) : null;
                         return url ? openBrowserLink(url) : appOpenIn(item.threadId, to, how);

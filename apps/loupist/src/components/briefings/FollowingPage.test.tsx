@@ -27,6 +27,10 @@ const field = () => screen.getByRole("combobox", { name: "Find or add by name or
 const results = () => screen.getByRole("listbox", { name: "Search results" });
 const options = () => within(results()).getAllByRole("option");
 const row = (name: string) => screen.getByText(name, { selector: ".following-name" }).closest("li") as HTMLElement;
+async function stopFollowing(user: ReturnType<typeof userEvent.setup>, name: string) {
+  await user.click(screen.getByRole("button", { name: "More for " + name }));
+  await user.click(await screen.findByRole("menuitem", { name: "Stop following" }));
+}
 const settle = () => act(() => new Promise(resolve => setTimeout(resolve, 300)));
 /** The line under the results for one lookup state, once it shows. */
 const lookupLine = (state: string) => waitFor(() => { const line = document.querySelector<HTMLElement>(`[data-lookup="${state}"]`); expect(line).not.toBeNull(); return line!; });
@@ -41,10 +45,35 @@ it("lists each followed asset by its name and reference fields, or Name only, so
   });
   const list = screen.getByRole("list", { name: "Followed assets" });
   expect(within(list).getAllByRole("listitem").map(item => item.querySelector(".following-name")?.textContent)).toEqual(["Alpine office stake", "NVIDIA CORP", "Zeta Instruments"]);
-  expect(row("NVIDIA CORP").querySelector(".following-identity")).toHaveTextContent("NVDA · US · Common Stock");
+  expect(row("NVIDIA CORP").querySelector(".following-identity")).toHaveTextContent("NVDA · US");
   expect(row("Alpine office stake").querySelector(".following-identity")).toHaveTextContent("Name only");
-  expect(within(row("Zeta Instruments")).getByRole("button", { name: "Stop following Zeta Instruments" })).toBeVisible();
+  expect(within(row("Zeta Instruments")).getByRole("button", { name: "More for Zeta Instruments" })).toBeVisible();
   expect(screen.getByTestId("following-page")).not.toHaveTextContent(/\$|%|Alerts|Watching|Kind/iu);
+});
+
+it("keeps row price inside the open target and exposes the draft actions through the keyboard menu", async () => {
+  const ask = vi.fn();
+  const { openAsset, user } = await fixture((bridge, owner) => {
+    const asset = bridge.assets.installAsset(NVIDIA);
+    bridge.assets.installPrice(owner.id, asset.assetId, { price: {
+      value: 100, currency: "USD", currencySource: "result", date: "20261204", provider: "kis",
+      sourceUrl: null, dataset: { dataset_id: "price", revision: 1, digest: "q" },
+    } });
+  }, { onAskInChat: ask });
+  const item = row("NVIDIA CORP");
+  const price = await within(item).findByText("$100.00");
+  await user.click(price);
+  expect(openAsset).toHaveBeenCalledOnce();
+  const trigger = within(item).getByRole("button", { name: "More for NVIDIA CORP" });
+  await user.tab();
+  expect(trigger).toHaveFocus();
+  await user.keyboard("{Enter}{Escape}");
+  await waitFor(() => expect(trigger).toHaveFocus());
+  await user.keyboard("{Enter}");
+  const action = await screen.findByRole("menuitem", { name: "Ask Bot" });
+  expect(action).toHaveFocus();
+  await user.keyboard("{Enter}");
+  expect(ask).toHaveBeenCalledExactlyOnceWith("NVIDIA CORP (NVDA, US) ");
 });
 
 it("shows each available stored price beside its followed asset", async () => {
@@ -76,13 +105,13 @@ it("shows the price with its currency, the change from the previous close, and a
   });
   const item = row("NVIDIA CORP");
   expect(await within(item).findByText("$120.00")).toBeVisible();
-  expect(within(item).getByText(/Close · Nov 24/)).toBeVisible();
-  const pill = within(item).getByTitle("vs close on Nov 20");
+  expect(within(item).getByText(/Nov 24/)).toBeVisible();
+  const pill = (await within(item).findByText("20.00%")).parentElement!;
   expect(pill).toHaveAttribute("data-direction", "up");
-  expect(pill).toHaveTextContent("Up 20.00 · 20.00%");
+  expect(pill).toHaveTextContent("Up 20.00%");
   expect(pill.textContent).not.toMatch(/[+\-−]/u);
-  expect(within(item).getByRole("img", { name: /Trend from \$100\.00 to \$120\.00/u })).toBeVisible();
-  expect(within(item).getByText("Watch")).toBeVisible();
+  expect(within(item).queryByRole("img", { name: /Trend/ })).toBeNull();
+  expect(within(item).getByText("Watches 1")).toBeVisible();
 });
 
 it("shows Micron’s prior-session change when a same-day point matches its intraday quote", async () => {
@@ -93,8 +122,8 @@ it("shows Micron’s prior-session change when a same-day point matches its intr
       provider: "test", sourceUrl: null, dataset: { dataset_id: "quote", revision: 1, digest: "test" },
     }, points: [{ date: "2026-11-27", value: 699, close: 700 }, { date: "2026-11-30", value: 719.51 }] });
   });
-  const change = await within(row("Micron Technology")).findByTitle("vs close on Nov 27");
-  expect(change).toHaveTextContent("Up 19.51 · 2.79%");
+  const change = (await within(row("Micron Technology")).findByText("2.79%")).parentElement;
+  expect(change).toHaveTextContent("Up 2.79%");
 });
 
 it("formats KRW and JPY price change deltas without unnecessary fractional digits", async () => {
@@ -110,8 +139,8 @@ it("formats KRW and JPY price change deltas without unnecessary fractional digit
       sourceUrl: null, dataset: { dataset_id: "quote-jp", revision: 1, digest: "test" },
     }, points: [{ value: 1450, close: 1450, date: "2026-11-20" }, { value: 1500, date: "2026-11-24" }] });
   });
-  expect(await within(row("Hanul Precision")).findByTitle("vs close on Nov 20")).toHaveTextContent("Up 1,200 · 3.10%");
-  expect(await within(row("Nippon Robotics")).findByTitle("vs close on Nov 20")).toHaveTextContent("Up 50 · 3.45%");
+  expect((await within(row("Hanul Precision")).findByText("3.10%")).parentElement).toHaveTextContent("Up 3.10%");
+  expect((await within(row("Nippon Robotics")).findByText("3.45%")).parentElement).toHaveTextContent("Up 3.45%");
   const fieldGroup = field().closest(".following-field")!;
   expect(fieldGroup.querySelector('[data-slot="input-group-addon"][data-align="inline-start"] svg')).not.toBeNull();
 });
@@ -135,12 +164,12 @@ it.each([true, false])("refreshes a row when background setup settles (price ava
   act(() => bridge.assets.finishSetup(loupist.id, asset!.assetId));
   if (hasPrice) {
     expect(await within(item).findByText("$120.00")).toBeVisible();
-    expect(await within(item).findByTitle("vs close on Nov 20")).toHaveTextContent("Up 20.00 · 20.00%");
+    expect((await within(item).findByText("20.00%")).parentElement).toHaveTextContent("Up 20.00%");
   } else {
-    expect(await within(item).findByText(i18n.t("briefings:following.priceNone"))).toBeVisible();
+    await waitFor(() => expect(within(item).queryByText(finding)).toBeNull());
   }
   expect(within(item).queryByText(finding)).toBeNull();
-  expect(await within(row("Zeta Instruments")).findByText(finding)).toBeVisible();
+  expect(row("Zeta Instruments")).toHaveTextContent(i18n.t("briefings:following.nameLookup", { loupist: loupist.name }));
 });
 
 it("opens an asset page from a row by its id", async () => {
@@ -152,7 +181,7 @@ it("opens an asset page from a row by its id", async () => {
 
 it("says when nothing is followed and focuses the field", async () => {
   await fixture();
-  expect(screen.getByRole("heading", { name: "No assets followed" })).toBeVisible();
+  expect(screen.getByRole("heading", { name: "No followed assets" })).toBeVisible();
   await waitFor(() => expect(field()).toHaveFocus());
 });
 
@@ -206,7 +235,7 @@ it("keeps the host's ranking and carries the selected exchange name into the fol
   await user.click(top);
   expect(followName).toHaveBeenCalledWith({ loupistId: loupist.id, name: first.name,
     reference: { figi: first.figi, ticker: first.ticker, exchange: "UB", exchangeName: "Example Exchange", securityType: first.securityType } });
-  expect(row(first.name).querySelector(".following-identity")).toHaveTextContent("NVDA · Example Exchange · Common Stock");
+  expect(row(first.name).querySelector(".following-identity")).toHaveTextContent("NVDA · Example Exchange");
 });
 
 it("localizes generic listing labels and accessible names while saving the provider fields", async () => {
@@ -229,9 +258,9 @@ it("localizes generic listing labels and accessible names while saving the provi
     await user.click(country);
     const { name, ...reference } = domestic;
     expect(followName).toHaveBeenCalledWith({ loupistId: loupist.id, name, reference });
-    expect(row(name).querySelector(".following-identity")).toHaveTextContent("005930 · 대한민국 · 보통주");
+    expect(row(name).querySelector(".following-identity")).toHaveTextContent("005930 · 대한민국");
     await act(async () => { await i18n.changeLanguage("en"); });
-    expect(row(name).querySelector(".following-identity")).toHaveTextContent("005930 · South Korea · Common Stock");
+    expect(row(name).querySelector(".following-identity")).toHaveTextContent("005930 · South Korea");
   } finally {
     cleanup();
     await i18n.changeLanguage("en");
@@ -379,7 +408,7 @@ it("follows the typed name offline without starting listing lookup or price setu
   expect(await lookupLine("offline")).toHaveTextContent("Listing search is unavailable offline. You can still follow it as typed.");
   expect(lookup).not.toHaveBeenCalled();
   await user.click(within(results()).getByRole("option", { name: "Follow nvidia as typed" }));
-  expect(await within(row("nvidia")).findByText(i18n.t("briefings:following.priceNone"))).toBeVisible();
+  expect(row("nvidia").querySelector(".following-quote")).toBeEmptyDOMElement();
   expect(bridge.assets.setups).toEqual([]);
 });
 
@@ -443,7 +472,7 @@ it("asks to pause Track daily via coordinated unfollow, leaving weekly and multi
   expect(within(row("AMD")).queryByText("Daily")).toBeNull();
 
   const coordinated = vi.spyOn(bridge, "assetUnfollowWithTrackDaily").mockResolvedValue({ unfollowed: true, taskPaused: true });
-  await user.click(screen.getByRole("button", { name: "Stop following NVIDIA CORP" }));
+  await stopFollowing(user, "NVIDIA CORP");
   const dialog = await screen.findByRole("dialog", { name: "Stop following NVIDIA CORP?" });
   const option = within(dialog).getByRole("checkbox", { name: "Also pause Track daily for NVIDIA CORP?" });
   expect(option).toBeChecked();
@@ -473,7 +502,7 @@ it("retains row price and never says No price yet when the bulk quote read fails
   failBatch = false;
   await user.click(within(document.querySelector<HTMLElement>("[data-following-quotes-failed]")!).getByRole("button", { name: "Try again" }));
   await waitFor(() => expect(document.querySelector("[data-following-quotes-failed]")).toBeNull());
-  expect(await within(row("Unpriced Corp")).findByText("No price yet")).toBeVisible();
+  await waitFor(() => expect(within(row("Unpriced Corp")).queryByRole("alert")).toBeNull());
 });
 
 it("refuses unfollow while tasks are unknown or failed and offers retry before mutating (P2-02)", async () => {
@@ -483,13 +512,13 @@ it("refuses unfollow while tasks are unknown or failed and offers retry before m
     vi.spyOn(bridge, "scheduledTasksList").mockImplementation(() => failTasks ? Promise.reject(new Error("tasks down")) : Promise.resolve([]));
   });
   const unfollow = vi.spyOn(bridge, "assetUnfollowWithTrackDaily");
-  await user.click(screen.getByRole("button", { name: "Stop following NVIDIA CORP" }));
+  await stopFollowing(user, "NVIDIA CORP");
   expect(await screen.findByRole("alert")).toHaveTextContent("Couldn't check daily learning for NVIDIA CORP. Retry before unfollowing.");
   expect(unfollow).not.toHaveBeenCalled();
   failTasks = false;
   await user.click(within(row("NVIDIA CORP")).getByRole("button", { name: "Try again" }));
   await waitFor(() => expect(screen.queryByRole("alert")).toBeNull());
-  await user.click(screen.getByRole("button", { name: "Stop following NVIDIA CORP" }));
+  await stopFollowing(user, "NVIDIA CORP");
   await waitFor(() => expect(unfollow).toHaveBeenCalledOnce());
 });
 
@@ -509,7 +538,7 @@ it("retries only unfollow after a partial pause commit (P1-02 partial outcome)",
   const coordinated = vi.spyOn(bridge, "assetUnfollowWithTrackDaily")
     .mockResolvedValueOnce({ unfollowed: false, taskPaused: true, issue: "unfollow_failed" })
     .mockResolvedValueOnce({ unfollowed: true, taskPaused: false });
-  await user.click(screen.getByRole("button", { name: "Stop following NVIDIA CORP" }));
+  await stopFollowing(user, "NVIDIA CORP");
   const dialog = await screen.findByRole("dialog", { name: "Stop following NVIDIA CORP?" });
   await user.click(within(dialog).getByRole("button", { name: "Stop following" }));
   expect(await screen.findByRole("alert")).toHaveTextContent("Paused Track daily for NVIDIA CORP, but couldn't stop following yet.");
@@ -551,12 +580,14 @@ it("invalidates task availability on schedule changes and preserves unfollow-onl
 
   // A schedule change arrives: Stop following must become disabled until the refreshed task list settles (never acting on old empty list).
   act(() => { emitInbox?.({ loupistId: loupist.id }); });
-  await waitFor(() => expect(screen.getByRole("button", { name: "Stop following NVIDIA CORP" })).toBeDisabled());
+  await user.click(screen.getByRole("button", { name: "More for NVIDIA CORP" }));
+  expect(screen.getByRole("menuitem", { name: "Stop following" })).toHaveAttribute("aria-disabled", "true");
   await act(async () => { resolveSecondTasks?.([dailyTask(loupist.id, assetId)]); });
-  await waitFor(() => expect(screen.getByRole("button", { name: "Stop following NVIDIA CORP" })).toBeEnabled());
+  await waitFor(() => expect(screen.getByRole("menuitem", { name: "Stop following" })).not.toHaveAttribute("aria-disabled", "true"));
+  await user.keyboard("{Escape}");
 
   // Confirm pause + unfollow -> first unfollow fails after pause -> second unfollow ALSO fails -> must STAY partialPaused & retry unfollow-only!
-  await user.click(screen.getByRole("button", { name: "Stop following NVIDIA CORP" }));
+  await stopFollowing(user, "NVIDIA CORP");
   const dialog = await screen.findByRole("dialog", { name: "Stop following NVIDIA CORP?" });
   await user.click(within(dialog).getByRole("button", { name: "Stop following" }));
   expect(await screen.findByRole("alert")).toHaveTextContent("Paused Track daily for NVIDIA CORP, but couldn't stop following yet.");
@@ -583,7 +614,7 @@ it("prefers a newer verified row quote over an obsolete retained batch quote on 
     const priced = bridge.assets.installAsset(NVIDIA);
     assetId = priced.assetId;
     bridge.assets.installPrice(loupist.id, assetId, { price: {
-      value: 95, currency: "USD", currencySource: "result", date: "2026-11-20", kind: "close", provider: "yfinance",
+      value: 95, currency: "USD", currencySource: "result", date: "20261120", kind: "close", provider: "yfinance",
       sourceUrl: null, dataset: { dataset_id: "q1", revision: 1, digest: "d1" },
     } });
     const realQuotes = bridge.watchlistQuotes.bind(bridge);
@@ -647,12 +678,12 @@ it("stops following at once, moving focus to the next row, then the field; a fai
     bridge.assets.installAsset({ name: "Beta", ticker: "BETA" });
   });
   const unfollow = vi.spyOn(bridge, "assetUnfollowWithTrackDaily");
-  await user.click(screen.getByRole("button", { name: "Stop following Alpha" }));
+  await stopFollowing(user, "Alpha");
   await waitFor(() => expect(screen.queryByText("Alpha", { selector: ".following-name" })).toBeNull());
   expect(unfollow).toHaveBeenCalledWith({ loupistId: loupist.id, assetId: expect.stringMatching(/^ast_[0-9a-f]{16}$/u), pause: undefined });
   await waitFor(() => expect(within(row("Beta")).getByRole("button", { name: /^Beta/u })).toHaveFocus());
   bridge.assets.unfollowFails = true;
-  await user.click(screen.getByRole("button", { name: "Stop following Beta" }));
+  await stopFollowing(user, "Beta");
   expect(await screen.findByRole("alert")).toHaveTextContent("Couldn't stop following Beta.");
   bridge.assets.unfollowFails = false;
   await user.click(within(row("Beta")).getByRole("button", { name: "Try again" }));
@@ -697,9 +728,9 @@ describe("in the app", () => {
     openBtn.focus();
     await user.click(openBtn);
     await screen.findByRole("heading", { level: 1, name: "NVIDIA CORP" });
-    const backBtn = await screen.findByRole("button", { name: "Back" });
+    const backBtn = await screen.findByRole("button", { name: "Back to Following" });
     await user.click(backBtn);
-    await waitFor(() => expect(screen.queryByRole("button", { name: "Back" })).toBeNull());
+    await waitFor(() => expect(screen.queryByRole("button", { name: "Back to Following" })).toBeNull());
     await waitFor(() => expect(within(row("NVIDIA CORP")).getByRole("button", { name: /^NVIDIA CORP/u })).toHaveFocus());
 
     // Also verify unavailable asset Back restores focus cleanly.

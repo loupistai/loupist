@@ -7,7 +7,14 @@
     "watching": "Following",
     "more": "More",
     "showAll": "Show all",
-    "options": "More for this item"
+    "options": "More for this item",
+    "followToggle": {
+      "on": "Following",
+      "off": "Follow"
+    },
+    "unfollowed": "Removed {{name}} from Following.",
+    "backToFollowing": "Following",
+    "backLabel": "Back to Following"
   },
   "thesis": {
     "title": "{{loupist}}'s read & notes",
@@ -72,16 +79,10 @@
     },
     "ask": {
       "button": "Ask {{loupist}}",
-      "title": "Ask {{loupist}}",
-      "placeholder": "Ask about {{name}}",
-      "placeholderAny": "Ask a question about it",
-      "send": "Put the question in Bot",
-      "note": "The question goes into Bot's message box. Nothing is sent until you send it.",
-      "suggestions": "Suggested questions",
       "checkRead": "Re-check latest read",
-      "learnDrivers": "Learn key drivers & risks",
+      "learnDrivers": "Research drivers and risks",
       "learnDriversPrompt": "Research {{subject}}: summarize the key business drivers, recent earnings or catalysts, main risks, and save sources to World.",
-      "recent": "What changed recently"
+      "recent": "Summarize recent changes"
     },
     "learning": {
       "buildingTitle": "{{loupist}} is reading and learning",
@@ -90,46 +91,25 @@
       "emptyTitle": "Nothing learned about {{name}} yet",
       "emptyBody": "Let {{loupist}} research or track {{name}} automatically — key figures, report changes, and updates will appear here.",
       "askResearch": "Ask {{loupist}} to research",
-      "researchPrompt": "Research {{subject}}: gather key financial metrics, recent earnings or catalysts, and link primary sources in World.",
-      "startLearning": "Start regular learning"
-    },
-    "chart": {
-      "connection": "Connect the data source to load price history.",
-      "retry": "Retry price history",
-      "label": "Price chart",
-      "range": "Range",
-      "rangeShort": {
-        "1W": "1W",
-        "1M": "1M",
-        "3M": "3M",
-        "6M": "6M",
-        "1Y": "1Y"
-      },
-      "rangeLong": {
-        "1W": "1 week",
-        "1M": "1 month",
-        "3M": "3 months",
-        "6M": "6 months",
-        "1Y": "1 year"
-      },
-      "summary": "{{name}} prices over {{range}}, {{from}} to {{to}}: {{first}} to {{last}} ({{change}}). Low {{low}}, high {{high}}.",
-      "point": "{{date}} · {{value}} · {{change}}",
-      "keys": "Arrow keys read each price.",
-      "failed": "Couldn't load the price chart.",
-      "loading": "Getting price history…",
-      "empty": "No price history saved yet.",
-      "single": "1 price recorded so far. The price chart will appear as more days are stored.",
-      "short": "Only {{number}} prices are stored so far.",
-      "periodChange": "{{range}} change"
+      "researchPrompt": "Research {{subject}}: gather key financial metrics, recent earnings or catalysts, and link primary sources in World."
     },
     "open": "Open",
     "map": {
-      "label": "World",
+      "label": "Open in World",
       "suppliers_one": "{{formattedCount}} supplier",
       "suppliers_other": "{{formattedCount}} suppliers",
       "customers_one": "{{formattedCount}} customer",
       "customers_other": "{{formattedCount}} customers",
       "unlink": "Not this company"
+    },
+    "bot": {
+      "title": "Ask {{loupist}} to help",
+      "scheduleMoves": "Propose a move alert",
+      "scheduleLines": "Propose a condition check",
+      "note": "These suggestions add a draft to Bot. You can edit it before sending.",
+      "tasks": "Scheduled tasks",
+      "noTasks": "No tasks check this asset automatically yet.",
+      "followFirst": "Follow this asset to schedule checks."
     }
   },
   "saved": {
@@ -138,7 +118,6 @@
     "ambiguous": "More than one asset you follow has the ticker {{ticker}}. Open the one you mean from Following."
   },
   "price": {
-    "changeUnavailable": "Prior close unavailable",
     "kind": {
       "open": "Open",
       "high": "High",
@@ -153,17 +132,17 @@
     "currencyUnknown": "Currency unknown",
     "currency": "Currency",
     "currencyFromListing": "{{currency}}, from the listing on {{exchange}}; the price result states none.",
-    "none": "No price yet. Select Find a price to have {{loupist}} look for a way to read it. If it can't find one, it explains why in Bot.",
-    "failed": "{{loupist}} couldn't read the price last time.",
     "failedKept": "The latest read from {{connection}} failed. This is the last price it read.",
     "needsConnection": "The price needs {{connection}}, which is off for this Loupist.",
     "needsConnectionKept": "{{connection}} is off for this Loupist, so this is the last price it read.",
     "openConnections": "Open Connections",
-    "setupStarted": "{{loupist}} is looking for a way to read the price of {{name}}. It appears here when it is found.",
-    "followRequired": "Follow this asset to check its price.",
-    "noModel": "{{loupist}} needs an AI account to find a price. Connect one in Settings › AI accounts.",
     "checked": "Checked {{name}}.",
-    "find": "Find a price"
+    "kis": "Korea Investment & Securities",
+    "versusPrevious": "vs. previous close",
+    "noPreviousReceipt": "No previous close is stored, so the change is unavailable.",
+    "stale": "Not refreshed",
+    "setupQuiet": "{{loupist}} is looking for a price.",
+    "statedKind": "{{kind}} · {{date}}"
   },
   "calculation": {
     "formula": "Formula",

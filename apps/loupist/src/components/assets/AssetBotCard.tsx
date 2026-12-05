@@ -1,4 +1,5 @@
-import { useEffect, useState } from "react";
+import { BellIcon, BookOpenIcon, ListIcon } from "lucide-react";
+import { useState } from "react";
 import { useTranslation } from "@/i18n";
 import type { LoupistBridge, ScheduledTaskListItem } from "../../types";
 import { taskAttentionFor } from "../briefings/taskAttention";
@@ -17,18 +18,6 @@ import {
   taskRowOutcome,
 } from "../briefings/scheduledPresentation";
 
-type AssetInfo = {
-  name: string;
-  followed: boolean;
-  ticker: string | null;
-  exchange: string | null;
-};
-
-function formatSubject(displayName: string, ticker: string | null, exchange: string | null) {
-  if (!ticker) return displayName;
-  return `${displayName} (${exchange ? `${ticker}, ${exchange}` : ticker})`;
-}
-
 /** Pause belongs on one asset card only when the task covers a single asset. Subjects and trigger asset ids both count. */
 function isSingleSubject(task: ScheduledTaskListItem) {
   const ids = new Set<string>();
@@ -44,16 +33,21 @@ function isSingleSubject(task: ScheduledTaskListItem) {
   return true;
 }
 
-export function AssetBotCard({ bridge, loupistId, assetId, hasLines, name, followed: followedProp }: {
+export function AssetBotCard({ bridge, loupistId, assetId, hasLines, name, subject, loupistName, followed, hasRead, showResearch, onAsk }: {
   bridge: LoupistBridge;
   loupistId: string;
   assetId: string;
   hasLines: boolean;
-  /** The page already knows an unfollowed asset; the followed list does not include it. */
-  name?: string;
-  followed?: boolean;
+  name: string;
+  subject: string;
+  loupistName: string;
+  followed: boolean;
+  hasRead: boolean;
+  showResearch: boolean;
+  onAsk: (text: string) => void;
 }) {
   const { t } = useTranslation("briefings");
+  const { t: assetText } = useTranslation("assets");
   const go = useGo();
   const online = useOnline();
   const attention = useAttentionState(bridge);
@@ -61,56 +55,13 @@ export function AssetBotCard({ bridge, loupistId, assetId, hasLines, name, follo
   const learningRunning = useUsageSummary(bridge, 1, true)?.allowance.learningRunning === true;
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState(false);
-  const [asset, setAsset] = useState<AssetInfo | null>(null);
-
-  useEffect(() => {
-    let live = true;
-    void bridge.assetsList({ loupistId }).then(rows => {
-      const row = rows.find(item => item.assetId === assetId);
-      if (!live) return;
-      setAsset(row
-        ? {
-            name: row.name,
-            followed: row.followedAtMs !== null,
-            ticker: row.reference?.ticker?.trim() || null,
-            exchange: row.reference?.exchange?.trim() || null,
-          }
-        : { name: "", followed: true, ticker: null, exchange: null });
-    }).catch(() => {
-      if (live) setAsset({ name: "", followed: true, ticker: null, exchange: null });
-    });
-    return () => { live = false; };
-  }, [bridge, loupistId, assetId]);
-
-  const followed = followedProp ?? asset?.followed !== false;
-  const resolvedName = name?.trim() || asset?.name?.trim() || "";
-  const displayName = resolvedName || t("schedule.learning.thisAsset");
-  const subject = formatSubject(displayName, asset?.ticker ?? null, asset?.exchange ?? null);
-  const attached = tasks ? assetTasksFor(assetId, [...tasks.values()], resolvedName || null) : null;
-
-  const delegate = (text: string) => {
-    if (!go) return;
-    void go({ kind: "ask-bot", text });
-  };
+  const attached = tasks ? assetTasksFor(assetId, [...tasks.values()], name) : null;
 
   const runMutation = (taskId: string, work: () => Promise<unknown>) => {
     setBusy(taskId);
     setError(false);
     void work().then(refresh, () => setError(true)).finally(() => setBusy(null));
   };
-
-  const renderDelegateButton = (variant: "outline" | "ghost") => (
-    go ? <Button
-      type="button"
-      variant={variant}
-      size="sm"
-      className="asset-bot-delegate"
-      data-asset-delegate
-      onClick={() => delegate(t("schedule.assetBot.delegatePrompt", { subject }))}
-    >
-      {t("schedule.assetBot.delegate")}
-    </Button> : null
-  );
 
   const renderRowAction = (task: ScheduledTaskListItem, singleSubject: boolean) => {
     if (!followed) {
@@ -175,42 +126,24 @@ export function AssetBotCard({ bridge, loupistId, assetId, hasLines, name, follo
     </ul>
   );
 
-  return <section className="asset-card asset-bot-card" aria-label={t("schedule.botOnAsset")} data-followed={followed ? "true" : "false"}>
-    <h2 className="asset-card-title">{t("schedule.botOnAsset")}</h2>
-    {attached === null ? (
-      followed ? <div className="asset-bot-foot">{renderDelegateButton("outline")}</div> : null
-    ) : !followed ? (
-      <>
-        {attached.length > 0 ? renderTaskList(attached) : null}
-        <p className="briefings-meta asset-bot-unfollowed">{t("schedule.assetBot.unfollowed", { name: displayName })}</p>
-      </>
-    ) : attached.length === 0 ? (
-      <>
-        <p className="briefings-meta asset-bot-empty">{t("schedule.assetBot.empty", { name: displayName })}</p>
-        {go ? <>
-          <div className="asset-bot-cta">{renderDelegateButton("outline")}</div>
-          <ul className="asset-bot-starters" aria-label={t("schedule.assetBot.startersLabel")}>
-            <li>
-              <Button type="button" variant="ghost" size="sm" className="asset-bot-starter"
-                onClick={() => delegate(t("schedule.assetBot.starterMovesPrompt", { subject }))}>
-                {t("schedule.assetBot.starterMoves")}
-              </Button>
-            </li>
-            <li>
-              <Button type="button" variant="ghost" size="sm" className="asset-bot-starter"
-                onClick={() => delegate(t(hasLines ? "schedule.assetBot.starterLinesPrompt" : "schedule.assetBot.starterLearnPrompt", { subject }))}>
-                {t(hasLines ? "schedule.assetBot.starterLines" : "schedule.assetBot.starterLearn")}
-              </Button>
-            </li>
-          </ul>
-        </> : null}
-      </>
-    ) : (
-      <>
-        {renderTaskList(attached)}
-        {go ? <div className="asset-bot-foot">{renderDelegateButton("ghost")}</div> : null}
-      </>
-    )}
+  return <section className="asset-card asset-bot-card" aria-label={assetText("assetPage.bot.title", { loupist: loupistName })} data-followed={followed}>
+    <h2 className="asset-card-title">{assetText("assetPage.bot.title", { loupist: loupistName })}</h2>
+    <div className="asset-bot-suggestions">
+      <Button variant="ghost" size="sm" onClick={() => onAsk(subject + " " + assetText("assetPage.ask.recent"))}>
+        <ListIcon aria-hidden="true" />{assetText("assetPage.ask.recent")}
+      </Button>
+      {showResearch ? <Button variant="ghost" size="sm" onClick={() => onAsk(hasRead
+        ? subject + " " + assetText("assetPage.ask.checkRead") : assetText("assetPage.ask.learnDriversPrompt", { subject }))}>
+        <BookOpenIcon aria-hidden="true" />{assetText(hasRead ? "assetPage.ask.checkRead" : "assetPage.ask.learnDrivers")}
+      </Button> : null}
+      {followed ? <Button variant="ghost" size="sm" data-testid="asset-schedule-draft"
+        onClick={() => onAsk(t(hasLines ? "schedule.assetBot.starterLinesPrompt" : "schedule.assetBot.starterMovesPrompt", { subject }))}>
+        <BellIcon aria-hidden="true" />{assetText(hasLines ? "assetPage.bot.scheduleLines" : "assetPage.bot.scheduleMoves")}
+      </Button> : <p className="briefings-meta">{assetText("assetPage.bot.followFirst")}</p>}
+    </div>
+    <p className="briefings-meta">{assetText("assetPage.bot.note")}</p>
+    <h3 className="asset-bot-tasks">{assetText("assetPage.bot.tasks")}</h3>
+    {attached && (attached.length ? renderTaskList(attached) : <p className="briefings-meta">{assetText("assetPage.bot.noTasks")}</p>)}
     {followed && !online ? <p className="briefings-meta asset-bot-offline">{t("schedule.assetBot.offline")}</p> : null}
     {error ? <p role="alert" className="inline-error">{t("schedule.statusFailed")}</p> : null}
   </section>;

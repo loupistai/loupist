@@ -46,16 +46,6 @@
       "flat": "Unchanged"
     },
     "changeWithPercent": "{{change}} · {{percent}}",
-    "trend": {
-      "up": "Trend from {{first}} to {{last}}, up {{percent}}",
-      "down": "Trend from {{first}} to {{last}}, down {{percent}}",
-      "flat": "Trend from {{first}} to {{last}}, unchanged"
-    },
-    "trendAmount": {
-      "up": "Trend from {{first}} to {{last}}, up {{amount}}",
-      "down": "Trend from {{first}} to {{last}}, down {{amount}}",
-      "flat": "Trend from {{first}} to {{last}}, unchanged"
-    },
     "asOf": "As of {{date}}"
   }
 }

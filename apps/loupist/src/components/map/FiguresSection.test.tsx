@@ -73,7 +73,7 @@ it("orders periods by end date and keeps each spelling of a metric as its own ro
   ] });
   show(bridge);
   const table = await screen.findByRole("table");
-  expect(within(table).getAllByRole("columnheader").map(header => header.textContent)).toEqual(["Metric", "GJ 2023", "GJ 2024", "GJ 2025"]);
+  expect(within(table).getAllByRole("columnheader").map(header => header.textContent)).toEqual(["Metric", "2023.12Year", "2024.12Year", "2025.12Year"]);
   expect(within(table).getAllByRole("rowheader").map(header => header.textContent)).toEqual(["UmsatzerlöseEUR", "UmsatzerloeseEUR"]);
   const first = within(table).getAllByRole("row")[1]!;
   expect(within(first).getAllByRole("cell").map(item => item.textContent)).toEqual(["€410m", "€466m", "€520m"]);
@@ -205,4 +205,23 @@ it("serves the preview fixtures through the mock", async () => {
   expect(japanese.rows.map(item => item.metric)).toContain("売上高");
   expect((await knowledgeEntityFigures({ loupistId: "l", assetId: "any" })).rows[0]!.cells.length).toBeGreaterThan(10);
   expect(await knowledgeEntityFigures({ loupistId: "l", nodeId: "map-entity-99", asOf: "2024-12-31" })).toEqual({ asOf: "2024-12-31", rows: [] });
+});
+
+it("names dated periods in Korean and discloses further host rows without losing focus", async () => {
+  await act(() => i18n.changeLanguage("ko"));
+  const rows = Array.from({ length: 20 }, (_, index) => row(String(index), "Metric " + index,
+    [index === 0 ? cell("q", "raw quarter", "2026-06-30", "4", { periodKind: "quarter" })
+      : cell("p" + index, "as of 2026-09-30 (instant)", "2026-09-30", "5", { periodKind: "point" })]));
+  const { bridge } = harness({ asOf: null, rows });
+  show(bridge);
+  const table = await screen.findByRole("table");
+  expect(within(table).getByRole("columnheader", { name: /2026년 9월 30일 시점/ })).toHaveTextContent("2026.09.30시점");
+  expect(table).not.toHaveTextContent("(instant)");
+  expect(within(table).getAllByRole("rowheader")).toHaveLength(8);
+  expect(within(table).getAllByText("값 없음")).toHaveLength(8);
+  const disclosure = screen.getByRole("button", { name: "항목 모두 보기 (20)", expanded: false });
+  await userEvent.click(disclosure);
+  expect(disclosure).toHaveFocus();
+  expect(disclosure).toHaveAttribute("aria-expanded", "true");
+  expect(within(table).getAllByRole("rowheader")).toHaveLength(20);
 });

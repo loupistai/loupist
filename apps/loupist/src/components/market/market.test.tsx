@@ -3,7 +3,6 @@ import i18n from "../../i18n";
 import { AssetTile } from "./AssetTile";
 import { ChangePill } from "./ChangePill";
 import { PriceText } from "./PriceText";
-import { Sparkline } from "./Sparkline";
 
 afterEach(async () => { cleanup(); await i18n.changeLanguage("en"); });
 
@@ -62,53 +61,6 @@ describe("ChangePill", () => {
     expect(pill).toHaveAttribute("data-direction", "up");
     expect(pill).toHaveTextContent("Up 1.25");
     expect(pill.textContent).not.toMatch(/%|NaN/u);
-  });
-});
-
-describe("Sparkline", () => {
-  it("draws the closes inside its box, coloured by first to last, with a spoken summary", () => {
-    render(<Sparkline closes={[100, 104, 98, 110]} currency="USD" width={96} height={28} />);
-    const line = screen.getByRole("img", { name: "Trend from $100.00 to $110.00, up 10.0%" });
-    expect(line).toHaveAttribute("data-direction", "up");
-    expect(line).toHaveAttribute("viewBox", "0 0 96 28");
-    const points = [...line.querySelector(".market-sparkline-line")!.getAttribute("d")!.matchAll(/[ML]([\d.]+) ([\d.]+)/g)].map(([, x, y]) => [Number(x), Number(y)]);
-    expect(points).toHaveLength(4);
-    for (const [x, y] of points) {
-      expect(x).toBeGreaterThanOrEqual(0); expect(x).toBeLessThanOrEqual(96);
-      expect(y).toBeGreaterThanOrEqual(0); expect(y).toBeLessThanOrEqual(28);
-    }
-    // The highest close is drawn highest.
-    expect(points[3][1]).toBeLessThan(points[2][1]);
-    expect(line.querySelector(".market-sparkline-end")).not.toBeNull();
-  });
-
-  it("falls, stays level, and draws nothing without two closes", () => {
-    const { rerender, container } = render(<Sparkline closes={[110, 100]} showEnd={false} />);
-    expect(screen.getByRole("img")).toHaveAttribute("data-direction", "down");
-    expect(screen.getByRole("img")).toHaveAccessibleName("Trend from 110.00 to 100.00, down 9.1%");
-    expect(container.querySelector(".market-sparkline-end")).toBeNull();
-    rerender(<Sparkline closes={[5, 5, 5]} />);
-    expect(screen.getByRole("img")).toHaveAttribute("data-direction", "flat");
-    rerender(<Sparkline closes={[5, Number.NaN]} />);
-    expect(container.querySelector("svg")).toBeNull();
-  });
-
-  it.each(["green-up", "red-up"] as const)("uses amount direction for 0->12 and absolute denominator for -10->-5 under %s (Finding 6)", (priceColors) => {
-    document.documentElement.dataset.priceColors = priceColors;
-    try {
-      const { rerender } = render(<Sparkline closes={[0, 12]} currency="USD" />);
-      const zeroImg = screen.getByRole("img");
-      expect(zeroImg).toHaveAttribute("data-direction", "up");
-      expect(zeroImg.getAttribute("aria-label")).toContain("up $12.00");
-      expect(zeroImg.getAttribute("aria-label")).not.toContain("unchanged");
-
-      rerender(<Sparkline closes={[-10, -5]} currency="USD" />);
-      const negImg = screen.getByRole("img");
-      expect(negImg).toHaveAttribute("data-direction", "up");
-      expect(negImg.getAttribute("aria-label")).toContain("up 50.0%");
-    } finally {
-      delete document.documentElement.dataset.priceColors;
-    }
   });
 });
 

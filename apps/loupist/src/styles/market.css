@@ -1,4 +1,4 @@
-/* Shared market primitives (src/components/market/): price, change, trend line and asset tile.
+/* Shared market primitives (src/components/market/): price, change and asset tile.
    Up and down colours come from --gg-color-price-*, which follow appearance.price_colors;
    they mean price direction only and decorate nothing else. */
 
@@ -17,14 +17,6 @@
 .market-change[data-size="sm"] { height: 20px; padding: 0 6px; font-size: var(--gg-text-meta); }
 .market-change[data-size="lg"] { height: 26px; padding: 0 10px; font-size: var(--gg-text-body); }
 .market-change-glyph { font-size: 0.62em; }
-
-/* Sized by its width and height attributes, as a data mark, not by CSS. */
-.market-sparkline { display: block; flex: none; overflow: visible; color: var(--gg-color-text-tertiary); }
-.market-sparkline[data-direction="up"] { color: var(--gg-color-price-up); }
-.market-sparkline[data-direction="down"] { color: var(--gg-color-price-down); }
-.market-sparkline-line { fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linejoin: round; stroke-linecap: round; }
-.market-sparkline-area { fill: currentColor; stroke: none; opacity: 0.1; }
-.market-sparkline-end { fill: currentColor; }
 
 .market-tile {
   display: inline-grid; place-items: center; flex: none;

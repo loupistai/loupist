@@ -13,7 +13,7 @@ export function AssetFigures({ bridge, loupistId, assetId, entityId, onOpenSourc
   loupistId: string;
   assetId: string;
   entityId?: string;
-  onOpenSource: (recordId: string) => void;
+  onOpenSource: (recordId: string, passage?: KnowledgeLocation) => void;
   onOpenMap: (entityId?: string) => void;
   onStateChange?: (state: "loading" | "empty" | "populated" | "error") => void;
   refreshKey?: number;
@@ -27,7 +27,7 @@ export function AssetFigures({ bridge, loupistId, assetId, entityId, onOpenSourc
     details.scrollIntoView?.({ block: "nearest" });
   }, [historyOf]);
   const open = (location: KnowledgeLocation) => {
-    if (location.surface === "source" && location.recordId) onOpenSource(location.recordId);
+    if (location.surface === "source" && location.recordId) onOpenSource(location.recordId, location);
     else onOpenMap(entityId);
   };
   return <FiguresSection className="asset-card" level={2} hideWhenEmpty bridge={bridge} loupistId={loupistId} subject={{ assetId }} onOpen={open} onOpenHistory={setHistoryOf} onStateChange={onStateChange} refreshKey={refreshKey}>

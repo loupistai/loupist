@@ -135,7 +135,8 @@
     "asofDetail": "그날 알 수 있었던 정보만으로 답합니다.",
     "attachmentTooLarge": "파일은 하나에 25 MB까지 보낼 수 있습니다. 큰 파일을 빼고 다시 보내십시오.",
     "draftSaveFailed": "초안을 저장하지 못했습니다. 창을 닫지 말고 다시 시도하십시오.",
-    "draftTooLarge": "초안 크기가 저장 한도를 넘었습니다. 내용을 줄이거나 큰 참고 항목을 빼십시오."
+    "draftTooLarge": "초안 크기가 저장 한도를 넘었습니다. 내용을 줄이거나 큰 참고 항목을 빼십시오.",
+    "draftReadFailed": "저장된 봇 초안을 열지 못했습니다. 다시 시도하십시오."
   },
   "chatConversation": {
     "conversation": "대화",

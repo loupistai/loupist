@@ -5,6 +5,7 @@ export type FigureColumn = {
   key: string;
   /** The stated periods that fall in this column, in the order first met. */
   labels: string[];
+  kind: FigurePeriodKind;
   periodEnd: string | null;
 };
 
@@ -31,7 +32,7 @@ const columnKey = (cell: FigureCell) => cell.periodEnd === null ? `undated:${cel
  * cells the Source gave no end date keep the order they were met, after them.
  */
 export function figureGrid(rows: readonly FigureRow[]): FigureGrid {
-  const columns = new Map<string, FigureColumn & { kind: FigurePeriodKind; seen: number }>();
+  const columns = new Map<string, FigureColumn & { seen: number }>();
   for (const row of rows) for (const cell of row.cells) {
     const key = columnKey(cell);
     const column = columns.get(key) ?? { key, labels: [], periodEnd: cell.periodEnd, kind: cell.periodKind, seen: columns.size };
@@ -50,7 +51,7 @@ export function figureGrid(rows: readonly FigureRow[]): FigureGrid {
     for (const slot of line) slot.sort((a, b) => Number(a.ended !== null) - Number(b.ended !== null));
     return line;
   });
-  return { columns: ordered.map(({ key, labels, periodEnd }) => ({ key, labels, periodEnd })), slots };
+  return { columns: ordered.map(({ key, labels, periodEnd, kind }) => ({ key, labels, periodEnd, kind })), slots };
 }
 
 /** A cell's value in the interface locale, with the row's currency and the cell's own scale. */
