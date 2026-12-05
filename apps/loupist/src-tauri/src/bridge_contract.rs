@@ -892,7 +892,8 @@ async fn command_signatures() {
     let _: Result<(), CommandError> = crate::commands::configuration::config_reveal(
         any::<crate::scoped_config::ConfigReadRequest>(),
         any(),
-    );
+    )
+    .await;
     let _: Result<crate::scoped_config::ConfigSnapshot, CommandError> =
         crate::commands::configuration::config_update(
             any::<crate::scoped_config::ConfigUpdateRequest>(),
@@ -1743,7 +1744,8 @@ async fn command_signatures() {
     let _: Result<Option<String>, CommandError> =
         crate::runs::log::run_logs_last_error(any::<crate::runs::log::DiagnosticsRequest>(), any());
     let _: Result<(), CommandError> =
-        crate::runs::log::run_logs_reveal(any::<crate::runs::log::DiagnosticsRequest>(), any());
+        crate::runs::log::run_logs_reveal(any::<crate::runs::log::DiagnosticsRequest>(), any())
+            .await;
     let _: () = crate::sharing::commands::deep_links::deep_link_dismiss();
     let _: Option<crate::sharing::deep_link::DeepLinkEvent> =
         crate::sharing::commands::deep_links::deep_link_pending();
@@ -1866,7 +1868,8 @@ async fn command_signatures() {
     let _: Result<(), CommandError> = crate::sharing::commands::save::share_reveal(
         any::<crate::sharing::commands::LoupistRequest>(),
         any(),
-    );
+    )
+    .await;
     let _: Result<crate::sharing::commands::share::ShareSummary, CommandError> =
         crate::sharing::commands::share::share_summary(
             any::<crate::sharing::commands::share::ShareSummaryRequest>(),

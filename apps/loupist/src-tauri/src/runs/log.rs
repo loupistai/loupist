@@ -921,8 +921,8 @@ fn diagnostics_root(state: &AppState, loupist: Option<&str>) -> Result<PathBuf, 
     )
     .join(".loupist"))
 }
-#[tauri::command(async, rename_all = "snake_case")]
-pub fn run_logs_reveal(
+#[tauri::command(rename_all = "snake_case")]
+pub async fn run_logs_reveal(
     request: DiagnosticsRequest,
     state: tauri::State<'_, AppState>,
 ) -> Result<(), CommandError> {
@@ -935,7 +935,14 @@ pub fn run_logs_reveal(
     )
     .map_err(io_error)?;
     #[cfg(windows)]
-    crate::util::windows_reveal::reveal(&path).map_err(io_error)?;
+    tauri::async_runtime::spawn_blocking(move || {
+        let result = crate::util::windows_reveal::reveal(&path);
+        drop(_guard);
+        result
+    })
+    .await
+    .map_err(io_error)?
+    .map_err(io_error)?;
     #[cfg(not(any(target_os = "macos", windows)))]
     open::that_detached(path).map_err(io_error)?;
     Ok(())

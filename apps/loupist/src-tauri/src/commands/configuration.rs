@@ -213,8 +213,8 @@ pub(super) fn update_config(
     present(state, snapshot)
 }
 
-#[tauri::command(async, rename_all = "snake_case")]
-pub fn config_reveal(
+#[tauri::command(rename_all = "snake_case")]
+pub async fn config_reveal(
     request: ConfigReadRequest,
     state: State<'_, AppState>,
 ) -> Result<(), CommandError> {
@@ -241,7 +241,13 @@ pub fn config_reveal(
     )
     .map_err(super::map_internal)?;
     #[cfg(windows)]
-    crate::util::windows_reveal::reveal(target).map_err(super::map_internal)?;
+    {
+        let target = target.to_owned();
+        tauri::async_runtime::spawn_blocking(move || crate::util::windows_reveal::reveal(&target))
+            .await
+            .map_err(super::map_internal)?
+            .map_err(super::map_internal)?;
+    }
     #[cfg(not(any(target_os = "macos", windows)))]
     open::that_detached(if target.is_dir() {
         target
