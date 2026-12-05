@@ -2616,7 +2616,6 @@ done
         }
     }
 
-    #[cfg(unix)]
     fn control_tools() -> BTreeSet<String> {
         BTreeSet::from(["activate_tools".into(), "deactivate_tools".into()])
     }

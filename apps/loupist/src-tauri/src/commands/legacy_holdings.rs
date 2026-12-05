@@ -84,7 +84,7 @@ enum Point {
 #[derive(Default)]
 struct Faults {
     #[cfg(test)]
-    at: Option<(Point, i32)>,
+    at: Option<(Point, io::ErrorKind)>,
     #[cfg(test)]
     hook: Option<Arc<dyn Fn(Point) + Send + Sync>>,
 }
@@ -95,9 +95,9 @@ impl Faults {
             hook(point);
         }
         #[cfg(test)]
-        if let Some((at, code)) = self.at {
+        if let Some((at, kind)) = self.at {
             if point == at {
-                return Err(io::Error::from_raw_os_error(code));
+                return Err(kind.into());
             }
         }
         let _ = point;
@@ -848,13 +848,13 @@ mod tests {
             Point::BeforeCommit,
             Point::AfterCommit,
         ] {
-            for code in [libc::EIO, libc::ENOSPC] {
+            for kind in [io::ErrorKind::Other, io::ErrorKind::StorageFull] {
                 let root = tempfile::tempdir().unwrap();
                 let store = Arc::new(fixture(root.path(), false));
                 let (runtime, events) = runtime(store, root.path());
                 let status = runtime
                     .run(&Faults {
-                        at: Some((point, code)),
+                        at: Some((point, kind)),
                         ..Faults::default()
                     })
                     .unwrap();
@@ -900,7 +900,7 @@ mod tests {
                     assert_eq!(
                         runtime
                             .run(&Faults {
-                                at: Some((Point::AfterRename, libc::EIO)),
+                                at: Some((Point::AfterRename, io::ErrorKind::Other)),
                                 ..Faults::default()
                             })
                             .unwrap()
@@ -997,7 +997,7 @@ mod tests {
         assert!(runtime.exported_file().is_err());
         runtime
             .run(&Faults {
-                at: Some((Point::BeforeWrite, libc::ENOSPC)),
+                at: Some((Point::BeforeWrite, io::ErrorKind::StorageFull)),
                 ..Faults::default()
             })
             .unwrap();
@@ -1013,7 +1013,7 @@ mod tests {
         assert_eq!(
             runtime
                 .run(&Faults {
-                    at: Some((Point::BeforeWrite, libc::ENOSPC)),
+                    at: Some((Point::BeforeWrite, io::ErrorKind::StorageFull)),
                     ..Faults::default()
                 })
                 .unwrap(),
@@ -1053,7 +1053,7 @@ mod tests {
         let worker = std::thread::spawn(move || {
             runtime
                 .run(&Faults {
-                    at: Some((Point::BeforeWrite, libc::ENOSPC)),
+                    at: Some((Point::BeforeWrite, io::ErrorKind::StorageFull)),
                     ..Faults::default()
                 })
                 .unwrap()
@@ -1270,7 +1270,7 @@ mod tests {
                 "io:PermissionDenied",
             ),
             (
-                ExportError::Io(io::Error::from_raw_os_error(libc::ENOSPC)),
+                ExportError::Io(io::ErrorKind::StorageFull.into()),
                 "io:StorageFull",
             ),
             (
