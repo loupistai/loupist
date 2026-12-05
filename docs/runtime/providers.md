@@ -110,7 +110,7 @@ A sign-in or key returns the provider's models itself, so Settings
 starts no model load while the connect sheet is open. A card shows a localized load
 error with Reload models only after discovery fails, never the backend's English error.
 Removing a custom endpoint always deletes its card and status row, even when saved model choices still name it.
-Startup also removes status rows left by older builds for custom endpoints absent from `models.json`.
+Startup also removes status rows left by older builds for custom endpoints absent from `models.json`. A fresh profile can save its first custom endpoint before that file exists. On Windows the reader checks each existing path component for reparse points before treating an absent manifest as empty.
 Once sign-in is stored, a closed renderer event channel does not fail the completed connection.
 Progress and completion messages use host copy, never provider-supplied prose that might contain a credential.
 ChatGPT's loopback callback shows a self-contained Loupist page in the current
