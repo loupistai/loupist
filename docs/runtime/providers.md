@@ -2,6 +2,8 @@
 
 Provider accounts, Auto, and the shared World-processing model are host state. The renderer does not see tokens.
 
+Onboarding and **Settings → AI accounts → Add a provider** include bilingual help for Claude and Google subscriptions before connecting. The install check looks only for the vendors' native executable files in their standard directories. It does not launch a client, read account data, register a Pi model or establish sign-in. The API-key rows retain their existing billing paths. Google Antigravity authenticates in its official runtime, and Claude Code handles its own sign-in and the user's selected billing method. See [Google's FAQ](https://antigravity.google/docs/faq?authuser=1) and [Claude Code's terms and billing conditions](https://code.claude.com/docs/en/legal-and-compliance).
+
 ## Provider manifest
 
 [`provider-manifest.json`](../../apps/loupist/provider-manifest.json) is the one
@@ -68,9 +70,7 @@ xAI signs in with a SuperGrok device code. Claude, Gemini, OpenRouter and Pi's
 other providers connect by API key only. A sign-in times out after 10 minutes. The legacy Codex client (`openai-codex`) exists only in debug
 builds, for the e2e harness and evaluations.
 
-Claude connects only by Anthropic API key, because Anthropic does not permit
-third-party apps to offer Claude.ai sign-in
-([terms](https://code.claude.com/docs/en/legal-and-compliance)). The `anthropic`
+The Pi-backed Anthropic connection uses an API key. Claude subscription OAuth belongs to the official Claude Code runtime under its [product hosting conditions](https://code.claude.com/docs/en/legal-and-compliance). The `anthropic`
 catalog entry has no sign-in flow, and `provider_connect` refuses it. At startup
 Rust deletes a Claude sign-in grant an earlier build saved in Pi's `auth.json`
 (`providers/unknown.rs`) and treats it as a disconnect: the card reads

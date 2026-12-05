@@ -156,6 +156,7 @@ export interface LoupistBridge extends CustomConnectionsBridge, AssetBridge, Sha
   scriptTest: ScriptCommand<"script_test">;
   pythonStepReplay: ScriptCommand<"python_step_replay">;
   pickFile(request: { title: string; filters: { name: string; extensions: string[] }[] }): Promise<string | null>;
+  providerRuntimeFiles(): Promise<string[]>;
   clipboardReadImage(): Promise<import("./generated").ClipboardImage>;
   appMenuUpdate(request: AppMenuContext): Promise<void>;
   onMenuAction(handler: (action: string) => void): () => void;

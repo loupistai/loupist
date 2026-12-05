@@ -381,6 +381,7 @@ pub fn run() {
             commands::loupist::loupist_profile_update,
             commands::loupist::loupist_choose_folder,
             commands::dialog::pick_file,
+            commands::provider_runtimes::provider_runtime_files,
             commands::clipboard::clipboard_read_image,
             commands::export_file::export_save,
             commands::scripts::scripts_list,

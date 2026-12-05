@@ -451,6 +451,7 @@ commands! {
         config_reveal: crate::scoped_config::ConfigReadRequest => ();
         config_update: crate::scoped_config::ConfigUpdateRequest => crate::scoped_config::ConfigSnapshot;
         pick_file: crate::commands::dialog::PickFileRequest => Option<String>;
+        provider_runtime_files: () => Vec<String>;
         clipboard_read_image: () => crate::commands::clipboard::ClipboardImage;
         export_save: crate::commands::export_file::ExportRequest => Option<String>;
         scripts_list: crate::commands::scripts::ScriptsListRequest => Vec<crate::store::scripts::ScriptSummary>;
@@ -774,6 +775,8 @@ async fn command_signatures() {
             any::<crate::commands::ModelVisibilityUpdateRequest>(),
             any(),
         );
+    let _: Result<Vec<String>, CommandError> =
+        crate::commands::provider_runtimes::provider_runtime_files(any()).await;
     let _: Result<(), CommandError> = crate::commands::open_external_url(any());
     let _: Result<(), CommandError> = crate::app_menu::app_menu_update(any(), any(), any());
     let _: Result<Vec<crate::runs::coordinator::RunActivity>, CommandError> =

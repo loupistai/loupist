@@ -29,6 +29,7 @@ pub(crate) mod legacy_holdings;
 pub(crate) mod loupist;
 pub(crate) mod power;
 pub(crate) mod provider_quota;
+pub(crate) mod provider_runtimes;
 pub(crate) mod questions;
 pub(crate) mod records;
 pub(crate) mod scheduled_tasks;

@@ -169,6 +169,7 @@ export type BridgeCommands = {
   config_reveal: { request: ConfigReadRequest, response: null },
   config_update: { request: ConfigUpdateRequest, response: ConfigSnapshot },
   pick_file: { request: PickFileRequest, response: string | null },
+  provider_runtime_files: { request: never, response: Array<string> },
   clipboard_read_image: { request: never, response: ClipboardImage },
   export_save: { request: ExportRequest, response: string | null },
   scripts_list: { request: ScriptsListRequest, response: Array<ScriptSummary> },

@@ -195,3 +195,32 @@ it("offers Claude only as an Anthropic API key, with no sign-in row", async () =
   expect(within(sheet).getByLabelText(/API key/)).toBeVisible();
   expect(connect).not.toHaveBeenCalled();
 });
+
+it("keeps subscription terms available by keyboard before connecting or billing an account", async () => {
+  const { bridge, user, sheet } = await open({ kind: "picker" });
+  const openExternal = vi.spyOn(bridge, "openExternalUrl").mockResolvedValue(undefined);
+  const connect = vi.spyOn(bridge, "providerConnect");
+  const help = within(sheet).getByRole("button", { name: "Using a Claude or Google subscription" });
+  help.focus();
+  await user.keyboard("{Enter}");
+  const terms = within(sheet).getByRole("link", { name: "Claude Code account terms and usage limits" });
+  expect(terms).toBeVisible();
+  terms.focus();
+  await user.keyboard("{Enter}");
+  expect(openExternal).toHaveBeenCalledWith("https://code.claude.com/docs/en/legal-and-compliance");
+  expect(terms).toBeVisible();
+  expect(connect).not.toHaveBeenCalled();
+});
+
+it("checks for native client files without treating installation as a connected plan", async () => {
+  const { bridge, user, sheet, onConnected } = await open({ kind: "picker" });
+  const discover = vi.spyOn(bridge, "providerRuntimeFiles").mockResolvedValueOnce(["agy"]).mockRejectedValueOnce(new Error("unavailable"));
+  await user.click(within(sheet).getByRole("button", { name: "Using a Claude or Google subscription" }));
+  const check = within(sheet).getByRole("button", { name: "Check standard install locations" });
+  expect(discover).not.toHaveBeenCalled();
+  await user.click(check);
+  expect(await within(sheet).findByText(/Claude Code was not found.*Found the Antigravity executable/)).toBeVisible();
+  expect(onConnected).not.toHaveBeenCalled();
+  await user.click(check);
+  expect(await within(sheet).findByRole("alert")).toHaveTextContent("Could not check the install locations.");
+});

@@ -187,6 +187,7 @@ export class MockLoupistBridge implements Contract.LoupistBridge {
 
   async exportSave(request: Parameters<Contract.LoupistBridge["exportSave"]>[0]): Promise<string | null> { return `/mock/${request.suggestedName}`; }
   async pickFile(_request: { title: string; filters: { name: string; extensions: string[] }[] }): Promise<string | null> { return "/mock/holdings.csv"; }
+  async providerRuntimeFiles(): Promise<string[]> { return []; }
   async clipboardReadImage(): ReturnType<Contract.LoupistBridge["clipboardReadImage"]> { return { status: "unavailable" }; }
 
   private admitLoupist(loupistId: string) {

@@ -37,6 +37,17 @@
     "workspaceTrustWithSkills": "<0>I trust this folder.</0> Loupist follows the instructions and Skills saved in it, and reads and edits files only inside it."
   },
   "wizard": {
+    "checkClients": "Check standard install locations",
+    "claudeFileFound": "Found the Claude Code executable.",
+    "claudeFileMissing": "Claude Code was not found in its standard location.",
+    "agyFileFound": "Found the Antigravity executable.",
+    "agyFileMissing": "Antigravity was not found in its standard location.",
+    "clientCheckFailed": "Could not check the install locations.",
+    "subscriptionHelp": "Using a Claude or Google subscription",
+    "claudeSubscriptionHelp": "Claude Code handles Claude account sign-in. Your plan limits apply, and the provider bills the account you choose. This version of Loupist uses Pi for API-key connections. Claude subscription sign-in is unavailable here.",
+    "claudeTerms": "Claude Code account terms and usage limits",
+    "googleSubscriptionHelp": "Google Antigravity handles Google account sign-in. Your Google account determines your quota. The Gemini API key connects to a separate service. Antigravity sign-in is unavailable in this version.",
+    "googleAccountHelp": "Google Antigravity account help",
     "back": "Back",
     "welcomeTitle": "Watch. Remember. Explain.",
     "welcomeLead": "A Loupist is a research companion for one topic. It watches what you follow, remembers what you read together, and explains what changed—with sources attached.",

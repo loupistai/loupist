@@ -126,6 +126,7 @@ const bridge = (): StrictBridge => ({
   scriptTest: request("script_test"),
   pythonStepReplay: request("python_step_replay"),
   pickFile: request("pick_file"),
+  providerRuntimeFiles: () => call("provider_runtime_files"),
   clipboardReadImage: () => call("clipboard_read_image"),
 
   customConnectionAddUrl: request("custom_connection_add_url"),

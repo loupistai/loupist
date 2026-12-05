@@ -1,7 +1,8 @@
-import type { ReactNode } from "react";
+import { useId, useState, type ReactNode } from "react";
 import { ChevronRightIcon } from "lucide-react";
 import { useTranslation } from "@/i18n";
 import { formatNumber } from "@/i18n/format";
+import { ExternalLinkError, useExternalLink } from "@/components/navigation/ExternalLinkError";
 import { Disclosure } from "@/components/ui/disclosure";
 import { FEATURED_KEY_ROWS, SIGN_IN_PROVIDERS, isUpstageEndpoint } from "@/chat/providerManifest";
 import { providerKeyName } from "@/chat/providerNames";
@@ -20,6 +21,8 @@ const SIGN_IN_NOTE: Partial<Record<string, "wizard.chatgptNote">> = { openai: "w
 const KEY_NOTE: Partial<Record<string, "wizard.upstageNote" | "wizard.openrouterNote">> = { upstage: "wizard.upstageNote", openrouter: "wizard.openrouterNote" };
 
 export type ProviderWaysActions = {
+  runtimeFiles: () => Promise<string[]>;
+  openExternalUrl: (url: string) => Promise<void>;
   onSignIn: (provider: string) => void;
   onKey: (provider: string) => void;
   onUpstage: () => void;
@@ -64,6 +67,19 @@ export function ProviderWays({ catalog, omitSignIn = [], includeMore, disabled, 
 }) {
   const { t } = useTranslation("onboarding");
   const { t: ts } = useTranslation("settings");
+  const browser = useExternalLink(actions.openExternalUrl);
+  const [showTerms, setShowTerms] = useState(false);
+  const termsId = useId();
+  const [runtimeFiles, setRuntimeFiles] = useState<string[] | null>(null);
+  const [checking, setChecking] = useState(false);
+  const [checkFailed, setCheckFailed] = useState(false);
+  const checkFiles = async () => {
+    setChecking(true);
+    setCheckFailed(false);
+    try { setRuntimeFiles(await actions.runtimeFiles()); }
+    catch { setCheckFailed(true); setRuntimeFiles(null); }
+    finally { setChecking(false); }
+  };
   const providers = catalog?.providers ?? [];
   const find = (id: string) => providers.find(option => option.id === id);
   /** A connected row shows its state instead of "Recommended", only for the credential that row adds. */
@@ -81,6 +97,20 @@ export function ProviderWays({ catalog, omitSignIn = [], includeMore, disabled, 
     {signIn.length ? <><GroupLabel>{t("wizard.groupSignIn")}</GroupLabel>
       {signIn.map(id => { const note = SIGN_IN_NOTE[id]; return <Row key={id} id={`sign-in-${id}`} label={signInLabel(id)} note={note ? t(note) : undefined}
         trailing={trailing(find(id), true)} disabled={disabled} onClick={() => actions.onSignIn(id)} />; })}</> : null}
+    <button type="button" className="connect-link" aria-expanded={showTerms} aria-controls={termsId} onClick={() => setShowTerms(open => !open)}>{t("wizard.subscriptionHelp")}</button>
+    <div id={termsId} hidden={!showTerms}>
+      <p className="connect-meta">{t("wizard.claudeSubscriptionHelp")}</p>
+      <a className="connect-link" href="https://code.claude.com/docs/en/legal-and-compliance" onClick={event => { event.preventDefault(); void browser.open(event.currentTarget.href); }}>{t("wizard.claudeTerms")}</a>
+      <p className="connect-meta">{t("wizard.googleSubscriptionHelp")}</p>
+      <a className="connect-link" href="https://antigravity.google/docs/faq?authuser=1" onClick={event => { event.preventDefault(); void browser.open(event.currentTarget.href); }}>{t("wizard.googleAccountHelp")}</a>
+      <button className="connect-link" type="button" disabled={checking} onClick={() => void checkFiles()}>{t("wizard.checkClients")}</button>
+      {runtimeFiles !== null ? <p role="status">
+        {t(runtimeFiles.includes("claude") ? "wizard.claudeFileFound" : "wizard.claudeFileMissing")}{" "}
+        {t(runtimeFiles.includes("agy") ? "wizard.agyFileFound" : "wizard.agyFileMissing")}
+      </p> : null}
+      {checkFailed ? <p role="alert">{t("wizard.clientCheckFailed")}</p> : null}
+      <ExternalLinkError url={browser.failedUrl} />
+    </div>
     <GroupLabel>{t("wizard.groupKeys")}</GroupLabel>
     {keys.map(id => { const note = KEY_NOTE[id]; return <Row key={id} id={`key-${id}`} label={providerKeyName(id, find(id)?.label ?? id)} note={note ? t(note) : undefined}
       trailing={id === "upstage" ? (upstage?.status ? <ProviderStateLabel status={upstage.status} /> : null) : trailing(find(id), false)}
