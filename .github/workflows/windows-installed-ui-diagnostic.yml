@@ -15,8 +15,8 @@ jobs:
     timeout-minutes: 20
     env:
       RELEASE_TAG: v0.2.0
-      SOURCE_RUN: SET_RELEASE_RUN_ID
-      SOURCE_COMMIT: SET_TAGGED_SOURCE_SHA
+      SOURCE_RUN: "47577152752"
+      SOURCE_COMMIT: 8494aabd7d5b4364ab2d4521a934de12823a7478
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
