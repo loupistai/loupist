@@ -509,7 +509,7 @@ pub async fn provider_connect(
     app: tauri::AppHandle,
 ) -> Result<ModelCatalogView, CommandError> {
     if request.provider == crate::commands::provider_runtimes::google::PROVIDER {
-        return crate::commands::provider_runtimes::google::connect(&state).await;
+        return crate::commands::provider_runtimes::google::connect(&state, Some(&on_event)).await;
     }
     let provider = sign_in_option(&request.provider)?;
     let _funding = state.provider_support.changing_funding(&request.provider)?;
@@ -1992,7 +1992,10 @@ fn reopen_sign_in_page(
     let url = coordinator
         .oauth_authorization_url()
         .ok_or_else(|| CommandError::conflict("no active sign-in page is ready"))?;
-    validate_authorization_url(&url)?;
+    // Only the explicit official-client Connect command can store this URL.
+    if !crate::commands::provider_runtimes::google::login_url(&url) {
+        validate_authorization_url(&url)?;
+    }
     open_browser(&url).map_err(|_| {
         CommandError::with_detail(
             "internal",

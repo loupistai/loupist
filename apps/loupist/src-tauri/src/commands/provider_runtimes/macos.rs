@@ -11,6 +11,7 @@ async fn spawn(
     installed: &Path,
     leases: &Path,
     account_root: Option<&Path>,
+    login: bool,
 ) -> io::Result<super::google::Process> {
     let installed = installed.to_owned();
     let online = account_root.is_some();
@@ -71,7 +72,11 @@ async fn spawn(
             "--gemini-dir",
         ])
         .arg(&profile)
-        .args(["--app-data-dir", "antigravity-cli"])
+        .args(["--app-data-dir", "antigravity-cli"]);
+    if login {
+        command.arg("--login");
+    }
+    command
         .env_clear()
         .env("HOME", &run)
         .env("TMPDIR", &run)
@@ -157,8 +162,9 @@ pub(super) async fn spawn_chat(
     installed: &Path,
     leases: &Path,
     root: &Path,
+    login: bool,
 ) -> io::Result<super::google::Process> {
-    spawn(installed, leases, Some(root)).await
+    spawn(installed, leases, Some(root), login).await
 }
 
 pub(super) async fn check(installed: &Path, leases: &Path) -> io::Result<()> {
@@ -167,7 +173,7 @@ pub(super) async fn check(installed: &Path, leases: &Path) -> io::Result<()> {
         group,
         files: temp,
         workspace,
-    } = spawn(installed, leases, None).await?;
+    } = spawn(installed, leases, None, false).await?;
     let pid = child.id().ok_or_else(super::control::invalid)? as i32;
     let result = tokio::time::timeout(Duration::from_secs(12), async {
         let reader = BufReader::new(child.stdout.take().ok_or_else(super::control::invalid)?);

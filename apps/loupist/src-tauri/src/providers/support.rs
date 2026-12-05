@@ -79,6 +79,8 @@ struct SupportCancellation {
 /// What a sign-in's paste field accepts (providers spec §3.2).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PasteRule {
+    /// One-time approval code entered into the official Antigravity CLI.
+    GoogleOfficialCode,
     /// Sign in with ChatGPT: exactly the loopback address the browser was
     /// sent to, passed to Pi as it is.
     ChatgptLoopback,
@@ -176,6 +178,16 @@ pub fn validate_pasted_value(rule: PasteRule, value: &str) -> Result<String, Com
         return Err(paste_invalid());
     }
     match rule {
+        PasteRule::GoogleOfficialCode => {
+            if value.len() > MAX_PASTED_CODE_BYTES
+                || !value
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b"/_-.".contains(&b))
+            {
+                return Err(paste_invalid());
+            }
+            Ok(value.to_owned())
+        }
         PasteRule::ChatgptLoopback => {
             let url = loopback_callback(value, &["127.0.0.1"], 1455, "/auth/callback")?;
             if single_param(&url, "code").is_none() || single_param(&url, "state").is_none() {

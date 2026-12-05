@@ -237,7 +237,7 @@ impl Child {
         if stop {
             self.job.terminate().map_err(io::Error::other)?;
         }
-        let deadline = tokio::time::Instant::now() + Duration::from_secs(3);
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(8);
         loop {
             let wait = unsafe { WaitForSingleObject(self.process.as_raw_handle(), 0) };
             if wait == WAIT_OBJECT_0 {
@@ -248,7 +248,14 @@ impl Child {
             }
             if tokio::time::Instant::now() >= deadline {
                 self.job.terminate().map_err(io::Error::other)?;
-                return Err(io::Error::from(io::ErrorKind::TimedOut));
+                self.job
+                    .wait_for_exit(Duration::from_secs(3))
+                    .await
+                    .map_err(io::Error::other)?;
+                return Err(io::Error::new(
+                    io::ErrorKind::TimedOut,
+                    "Windows client did not exit after ACP stdin closed",
+                ));
             }
             tokio::time::sleep(Duration::from_millis(15)).await;
         }
@@ -266,13 +273,17 @@ impl Child {
     }
 }
 
-pub(super) async fn spawn(installed: PathBuf, account: Option<PathBuf>) -> io::Result<Process> {
-    tokio::task::spawn_blocking(move || prepare(&installed, account.as_deref()))
+pub(super) async fn spawn(
+    installed: PathBuf,
+    account: Option<PathBuf>,
+    login: bool,
+) -> io::Result<Process> {
+    tokio::task::spawn_blocking(move || prepare(&installed, account.as_deref(), login))
         .await
         .map_err(io::Error::other)?
 }
 
-fn prepare(installed: &Path, account: Option<&Path>) -> io::Result<Process> {
+fn prepare(installed: &Path, account: Option<&Path>, login: bool) -> io::Result<Process> {
     let files = tempfile::tempdir()?;
     // Start the private staging tree with a protected DACL at creation. Keep
     // every ancestor pinned until the process stops so path-based Windows
@@ -316,7 +327,9 @@ fn prepare(installed: &Path, account: Option<&Path>) -> io::Result<Process> {
         None => format!("Loupist.Check.{}", uuid::Uuid::new_v4().simple()),
     };
     let mut output = File::create_new(&executable)?;
-    control::copy_verified(OfficialClient::Agy, installed, &mut output)?;
+    control::copy_verified(OfficialClient::Agy, installed, &mut output).map_err(|e| {
+        io::Error::new(e.kind(), format!("Windows client digest verification: {e}"))
+    })?;
     drop(output);
     let package = Package::open(&name, account.is_none())?;
     let user = crate::broker::current_user_sid_string()?;
@@ -398,6 +411,7 @@ fn prepare(installed: &Path, account: Option<&Path>) -> io::Result<Process> {
         &home,
         &profile,
         account.is_some(),
+        login,
     )?;
     native.guards = guards;
     Ok(Process {
@@ -476,6 +490,7 @@ fn launch(
     home: &Path,
     profile: &Path,
     online: bool,
+    login: bool,
 ) -> io::Result<Child> {
     let (input, writer) = pipe()?;
     let (reader, output) = pipe()?;
@@ -549,6 +564,9 @@ fn launch(
     command.push("\" acp --disable-telemetry --include-default-customizations=false --sandbox --agent loupist-chat --app-data-dir antigravity-cli --gemini-dir \"");
     command.push(profile);
     command.push("\"");
+    if login {
+        command.push(" --login");
+    }
     let mut command = wide(command);
     let mut process = PROCESS_INFORMATION::default();
     ok(unsafe {

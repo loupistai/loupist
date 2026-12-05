@@ -2,8 +2,8 @@
 ;; credential broker. The workspace, shell, and other executable restrictions
 ;; from the base profile still apply.
 (allow network-outbound (remote tcp))
-(allow network-outbound (remote udp "*:53"))
-(allow file-read* (subpath "/System/Library/Keychains") (subpath "/private/etc/ssl") (literal "/private/etc/resolv.conf"))
+(allow network-outbound (remote udp "*:53") (literal "/private/var/run/mDNSResponder"))
+(allow file-read* (subpath "/System/Library/Keychains") (subpath "/private/etc/ssl") (literal "/private/etc/resolv.conf") (literal "/private/var/run/resolv.conf"))
 (allow mach-lookup (global-name "com.apple.trustd") (global-name "com.apple.trustd.agent")
                    (global-name "com.apple.securityd") (global-name "com.apple.SecurityServer")
                    (global-name "com.apple.networkd") (global-name "com.apple.mDNSResponder"))

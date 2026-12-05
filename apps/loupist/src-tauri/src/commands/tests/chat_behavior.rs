@@ -2167,7 +2167,7 @@ async fn research_chat_switches_from_google_to_chatgpt_and_back_after_restart() 
     let agent = fixtures.join("antigravity-acp");
     fs::write(&agent, include_str!("fixtures/google_switch.py")).unwrap();
     fs::set_permissions(&agent, fs::Permissions::from_mode(0o700)).unwrap();
-    let view = google::connect(&state).await.unwrap();
+    let view = google::connect(&state, None).await.unwrap();
     let gemini = &view
         .models
         .iter()

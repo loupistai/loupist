@@ -11,8 +11,8 @@ for line in sys.stdin:
     frame = json.loads(line)
     method = frame.get("method")
     if method == "initialize":
-        assert frame["params"]["clientCapabilities"] == {}
-        result = {"protocolVersion": 1, "authMethods": [{"id": "oauth-personal"}]}
+        assert frame["params"]["clientCapabilities"] in [{}, {"auth": {"terminal": True}}]
+        result = {"protocolVersion": 1, "authMethods": [{"id": "oauth-personal"}, {"id":"terminal-login","type":"terminal","args":["--login"]}]}
     elif method == "authenticate":
         assert frame["params"]["methodId"] == "oauth-personal"
         result = {}

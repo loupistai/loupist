@@ -301,10 +301,19 @@ impl<R: AsyncBufRead + Unpin, W: AsyncWrite + Unpin> Acp<R, W> {
     }
 
     pub(in crate::commands) async fn initialize(&mut self) -> io::Result<()> {
+        self.initialize_mode(false).await
+    }
+
+    pub(super) async fn initialize_mode(&mut self, connect: bool) -> io::Result<()> {
+        let capabilities = if connect {
+            json!({"auth":{"terminal":true}})
+        } else {
+            json!({})
+        };
         let hello = self
             .request(
                 "initialize",
-                json!({"protocolVersion":1,"clientCapabilities":{},
+                json!({"protocolVersion":1,"clientCapabilities":capabilities,
             "clientInfo":{"name":"Loupist","version":env!("CARGO_PKG_VERSION")}}),
                 |_| Ok(()),
             )
@@ -316,9 +325,23 @@ impl<R: AsyncBufRead + Unpin, W: AsyncWrite + Unpin> Acp<R, W> {
         {
             return Err(invalid());
         }
+        if connect {
+            let methods = hello["authMethods"].as_array().ok_or_else(invalid)?;
+            let mut matches = methods.iter().filter(|m| m["id"] == "terminal-login");
+            let m = matches.next().ok_or_else(invalid)?;
+            if matches.next().is_some()
+                || m["type"] != "terminal"
+                || m["args"] != json!(["--login"])
+                || m.get("command").is_some()
+                || m.get("env").is_some_and(|env| env != &json!({}))
+            {
+                return Err(invalid());
+            }
+        }
         Ok(())
     }
 
+    #[cfg(test)]
     pub(in crate::commands) async fn authenticate(&mut self) -> io::Result<()> {
         self.request("authenticate", json!({"methodId":"oauth-personal"}), |_| {
             Ok(())
@@ -433,6 +456,19 @@ impl<R: AsyncBufRead + Unpin, W: AsyncWrite + Unpin> Acp<R, W> {
 mod tests {
     use super::*;
     use tokio::io::{duplex, split, BufReader};
+
+    #[test]
+    fn generic_errors_do_not_establish_a_signed_out_session() {
+        assert!(authentication_required(
+            &json!({"code":-32000,"message":"Authentication required"})
+        ));
+        assert!(!authentication_required(
+            &json!({"code":-32000,"message":"Permission denied"})
+        ));
+        assert!(!authentication_required(
+            &json!({"code":-32601,"message":"Authentication required"})
+        ));
+    }
 
     #[test]
     fn cold_session_projects_only_confirmed_text_up_to_the_admitted_request() {

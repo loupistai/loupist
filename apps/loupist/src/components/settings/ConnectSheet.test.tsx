@@ -239,7 +239,7 @@ it("ships Google help and both API-key entries even when both subscription clien
     expect(await within(sheet).findByRole("button", { name: "Check Google Antigravity client" })).toBeVisible();
     vi.spyOn(bridge, "providerCheckClient").mockResolvedValue("verified_offline_protocol");
     await user.click(within(sheet).getByRole("button", { name: "Check Google Antigravity client" }));
-    expect(await within(sheet).findByText(/isolated offline test profile requires sign-in/)).toBeVisible();
+    expect(await within(sheet).findByText(/disposable profile and requested sign-in/)).toBeVisible();
     expect(sheet).not.toHaveTextContent(/claude code|claude subscription/i);
     expect(within(sheet).getByRole("button", { name: "Google Gemini" })).toBeVisible();
     await user.click(within(sheet).getByRole("button", { name: "Anthropic" }));

@@ -128,30 +128,37 @@ impl Client {
     }
 }
 
-async fn connect_pipe(mut process: Process) -> io::Result<(Wire, Process)> {
+async fn connect_pipe(mut process: Process, connect: bool) -> io::Result<(Wire, Process)> {
     let (reader, writer) = process.pipes()?;
     let mut wire = Acp::new(BufReader::new(reader), writer);
-    wire.initialize().await?;
+    wire.initialize_mode(connect).await?;
     Ok((wire, process))
 }
 
 #[cfg(windows)]
 pub(super) async fn check_windows(path: &Path) -> io::Result<()> {
+    let process = super::windows::spawn(path.to_owned(), None, false)
+        .await
+        .map_err(|e| io::Error::new(e.kind(), format!("Windows AppContainer preparation: {e}")))?;
     let (mut wire, process) =
-        connect_pipe(super::windows::spawn(path.to_owned(), None).await?).await?;
+        tokio::time::timeout(Duration::from_secs(15), connect_pipe(process, false))
+            .await
+            .map_err(|_| {
+                io::Error::new(io::ErrorKind::TimedOut, "Windows ACP initialize deadline")
+            })??;
     let result = tokio::time::timeout(
         Duration::from_secs(15),
         wire.check_disconnected(&process.workspace),
     )
     .await;
     drop(wire);
-    let passed = matches!(result, Ok(Ok(())));
-    process.close(!passed).await?;
-    if passed {
-        Ok(())
-    } else {
-        Err(super::control::invalid())
-    }
+    let result = result
+        .map_err(|_| io::Error::new(io::ErrorKind::TimedOut, "Windows ACP session/new deadline"))
+        .and_then(|v| {
+            v.map_err(|e| io::Error::new(e.kind(), format!("Windows ACP signed-out response: {e}")))
+        });
+    process.close(result.is_err()).await?;
+    result
 }
 
 pub(super) fn runtime_dir(state: &AppState) -> PathBuf {
@@ -179,7 +186,7 @@ pub(in crate::commands) async fn open(
         if !offered(state, model_id) {
             return Err(io::Error::from(io::ErrorKind::PermissionDenied));
         }
-        let (mut wire, process) = connect_pipe(spawn(state).await?).await?;
+        let (mut wire, process) = connect_pipe(spawn(state, false).await?, false).await?;
         let choices = wire.start(&process.workspace).await?;
         let model = choices
             .offered
@@ -205,7 +212,7 @@ pub(in crate::commands) async fn open(
     }
 }
 
-async fn spawn(state: &AppState) -> io::Result<Process> {
+async fn spawn(state: &AppState, login: bool) -> io::Result<Process> {
     #[cfg(all(test, unix))]
     {
         let binary = state
@@ -216,6 +223,9 @@ async fn spawn(state: &AppState) -> io::Result<Process> {
             let files = tempfile::tempdir()?;
             let workspace = files.path().to_owned();
             let mut command = tokio::process::Command::new(binary);
+            if login {
+                command.arg("--login");
+            }
             use std::process::Stdio;
             command
                 .env_clear()
@@ -245,6 +255,7 @@ async fn spawn(state: &AppState) -> io::Result<Process> {
             &installed,
             &state.artifacts.process_lease_dir,
             &runtime_dir(state),
+            login,
         )
         .await
     }
@@ -254,11 +265,11 @@ async fn spawn(state: &AppState) -> io::Result<Process> {
             .map(PathBuf::from)
             .ok_or_else(super::control::invalid)?;
         let installed = super::client_location(super::OfficialClient::Agy, &local, Some(&local));
-        super::windows::spawn(installed, Some(runtime_dir(state))).await
+        super::windows::spawn(installed, Some(runtime_dir(state)), login).await
     }
     #[cfg(not(any(target_os = "macos", windows)))]
     {
-        let _ = state;
+        let _ = (state, login);
         Err(io::Error::from(io::ErrorKind::Unsupported))
     }
 }
@@ -272,10 +283,96 @@ pub(super) fn models(root: &Path) -> io::Result<Vec<GeminiModel>> {
     Ok(serde_json::from_reader(file)?)
 }
 
+async fn account_models(state: &AppState, connecting: bool) -> io::Result<Vec<GeminiModel>> {
+    let (mut wire, process) = connect_pipe(spawn(state, false).await?, connecting).await?;
+    let result = wire.start(&process.workspace).await;
+    drop(wire);
+    process.close(false).await?;
+    Ok(result?.offered)
+}
+
+pub(crate) fn login_url(url: &str) -> bool {
+    let Ok(parsed) = reqwest::Url::parse(url) else {
+        return false;
+    };
+    let single = |key: &str, expected: &str| {
+        let mut values = parsed.query_pairs().filter(|(name, _)| name == key);
+        values.next().is_some_and(|(_, v)| v == expected) && values.next().is_none()
+    };
+    parsed.scheme() == "https"
+        && parsed.host_str() == Some("accounts.google.com")
+        && parsed.path() == "/o/oauth2/auth"
+        && parsed.port().is_none()
+        && parsed.username().is_empty()
+        && parsed.password().is_none()
+        && parsed.fragment().is_none()
+        && url.len() <= 4096
+        && single("response_type", "code")
+        && single("code_challenge_method", "S256")
+        && single("redirect_uri", "https://antigravity.google/oauth-callback")
+}
+
+async fn terminal_login(
+    state: &AppState,
+    lease: &crate::providers::support::ProviderSupportLease,
+    events: &tauri::ipc::Channel<crate::providers::connection::ProviderConnectionEvent>,
+) -> io::Result<()> {
+    use crate::providers::{
+        connection::ProviderConnectionEvent,
+        support::{ManualEntry, PasteRule},
+    };
+    use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt};
+    let mut process = spawn(state, true).await?;
+    let (reader, mut writer) = process.pipes()?;
+    let mut output = BufReader::new(reader).take(16 * 1024);
+    let url = loop {
+        let mut line = String::new();
+        if output.read_line(&mut line).await? == 0 {
+            return Err(super::control::invalid());
+        }
+        if let Some(url) = line.split_ascii_whitespace().find(|token| login_url(token)) {
+            break url.to_owned();
+        }
+    };
+    lease
+        .set_oauth_authorization_url(url.clone())
+        .map_err(|_| super::control::invalid())?;
+    let (sender, mut answers) = tokio::sync::mpsc::unbounded_channel();
+    lease
+        .set_manual_entry(ManualEntry {
+            request_id: "google-personal".into(),
+            rule: PasteRule::GoogleOfficialCode,
+            responder: sender,
+        })
+        .map_err(|_| super::control::invalid())?;
+    let opened = crate::web::external_browser::open(&url).is_ok();
+    events
+        .send(ProviderConnectionEvent::OpeningBrowser {
+            message: "Google Antigravity sign-in".into(),
+            opened,
+            url: (!opened).then_some(url),
+        })
+        .map_err(io::Error::other)?;
+    events
+        .send(ProviderConnectionEvent::ManualEntry)
+        .map_err(io::Error::other)?;
+    let (_, code) = answers.recv().await.ok_or_else(super::control::invalid)?;
+    writer.write_all(code.as_bytes()).await?;
+    writer.write_all(b"\n").await?;
+    writer.flush().await?;
+    drop(writer);
+    // Consume bounded terminal output to EOF without exposing provider output
+    // or the code. The next authenticated ACP session validates the result.
+    tokio::io::copy(&mut output, &mut tokio::io::sink()).await?;
+    drop(output);
+    process.close(false).await
+}
+
 /// The user explicitly links the account owned by the official client. Store
 /// its offered text models only after personal OAuth and session/new succeed.
 pub(crate) async fn connect(
     state: &AppState,
+    events: Option<&tauri::ipc::Channel<crate::providers::connection::ProviderConnectionEvent>>,
 ) -> Result<crate::providers::catalog::ModelCatalogView, CommandError> {
     let _account = state
         .provider_support
@@ -287,12 +384,16 @@ pub(crate) async fn connect(
     let lease = state.provider_support.acquire_oauth().await?;
     let result = tokio::select! {
         _ = lease.cancelled() => return Err(CommandError::new("cancelled", "Google connection was cancelled.")),
-        result = tokio::time::timeout(Duration::from_secs(45),async {
-            let (mut wire, process) = connect_pipe(spawn(state).await?).await?;
-            wire.authenticate().await?;
-            let offered = wire.start(&process.workspace).await?.offered;
-            drop(wire);
-            process.close(false).await?;
+        result = tokio::time::timeout(Duration::from_secs(600),async {
+            let offered = match account_models(state, true).await {
+                Ok(models) => models,
+                Err(error) if error.kind() == io::ErrorKind::PermissionDenied => {
+                    let channel = events.ok_or(error)?;
+                    terminal_login(state, &lease, channel).await?;
+                    account_models(state, false).await?
+                }
+                Err(error) => return Err(error),
+            };
             let root = runtime_dir(state);
             std::fs::create_dir_all(&root)?;
             let mut file = tempfile::NamedTempFile::new_in(&root)?;
@@ -363,7 +464,7 @@ mod personal_acceptance {
     async fn personal_mac_account_lists_models_without_inference() {
         let dir = tempfile::tempdir().unwrap();
         let state = AppState::for_test(dir.path().join("app"));
-        let view = connect(&state).await.unwrap();
+        let view = connect(&state, None).await.unwrap();
         let model = view
             .models
             .iter()

@@ -22,7 +22,7 @@ const SIGN_IN_NOTE: Partial<Record<string, "wizard.chatgptNote">> = { openai: "w
 const KEY_NOTE: Partial<Record<string, "wizard.upstageNote" | "wizard.openrouterNote">> = { upstage: "wizard.upstageNote", openrouter: "wizard.openrouterNote" };
 
 export type ProviderWaysActions = {
-  googleAccount: (connect: boolean) => Promise<void>;
+  disconnectGoogle: () => Promise<void>;
   runtimeFiles: () => Promise<string[]>;
   checkClient: (client: OfficialClient) => Promise<ClientCheck>;
   openExternalUrl: (url: string) => Promise<void>;
@@ -108,9 +108,10 @@ export function ProviderWays({ catalog, omitSignIn = [], includeMore, disabled, 
   const googleConnected = Boolean(catalog?.models.some(model => model.provider === "google-antigravity"));
   const [googleError, setGoogleError] = useState(false);
   const changeGoogle = async () => {
+    if (!googleConnected) { actions.onSignIn("google-antigravity"); return; }
     setGoogleError(false);
     setRunning("agy");
-    try { await actions.googleAccount(!googleConnected); }
+    try { await actions.disconnectGoogle(); }
     catch { setGoogleError(true); }
     finally { setRunning(null); }
   };
@@ -152,7 +153,7 @@ export function ProviderWays({ catalog, omitSignIn = [], includeMore, disabled, 
         </div>;
       })}
       {runtimeFiles?.includes("agy") || googleConnected ? <div>
-        <p>{t("wizard.googlePersonalInstructions")} <code>agy acp --login</code></p>
+        <p>{t("wizard.googlePersonalInstructions")}</p>
         <button className="connect-link" type="button" disabled={disabled || running !== null} onClick={() => void changeGoogle()}>
           {t(googleConnected ? "wizard.unlinkGoogle" : "wizard.linkGoogle")}
         </button>

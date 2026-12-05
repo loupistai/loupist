@@ -21,10 +21,6 @@ async fn run_controls(
     temp: &Path,
     _leases: &Path,
 ) -> io::Result<()> {
-    #[cfg(windows)]
-    if matches!(client, OfficialClient::Agy) {
-        return super::google::check_windows(executable).await;
-    }
     let work = temp.join("work");
     std::fs::create_dir(&work)?;
     let mut command = Command::new(executable);
@@ -189,6 +185,15 @@ async fn official_client_answers_the_app_control_channel() {
         Ok("1")
     );
     let path = PathBuf::from(std::env::var_os("LOUPIST_TEST_OFFICIAL_BINARY").unwrap());
+    #[cfg(windows)]
+    if matches!(client, OfficialClient::Agy) {
+        // The normal host path already verifies and stages its own private copy.
+        timeout(Duration::from_secs(45), super::google::check_windows(&path))
+            .await
+            .expect("Windows ACP host exceeded its total deadline")
+            .expect("Windows ACP host did not finish the offline protocol");
+        return;
+    }
     let temp = tempfile::tempdir().unwrap();
     #[cfg(target_os = "macos")]
     if matches!(client, OfficialClient::Agy) {

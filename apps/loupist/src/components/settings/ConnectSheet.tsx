@@ -50,7 +50,7 @@ export type ConnectSheetProps = {
 /** Research needs at least this much context (spec providers §2.2). */
 export const MIN_RESEARCH_CONTEXT = 20_000;
 const MAX_CUSTOM_MODELS = 20;
-const signInLabel = (provider: string) => SIGN_IN_LABEL[provider as keyof typeof SIGN_IN_LABEL] ?? SIGN_IN_LABEL.openai;
+const signInLabel = (provider: string) => provider === "google-antigravity" ? "wizard.linkGoogle" : SIGN_IN_LABEL[provider as keyof typeof SIGN_IN_LABEL] ?? SIGN_IN_LABEL.openai;
 const TEST_COPY = {
   ok: "providers.testOk", unreachable: "providers.testUnreachable", unauthorized: "providers.testUnauthorized",
   timeout: "providers.testTimeout", not_found: "providers.testNotFound", wrong_dialect: "providers.testWrongDialect", invalid: "providers.testInvalid",
@@ -113,10 +113,7 @@ export function ConnectSheet({ target, catalog, bridge, onCatalogChange, onConne
       </DialogHeader>
       <DialogBody className="connect-sheet-body">
         {view?.kind === "picker" ? <ProviderWays catalog={catalog} includeMore actions={{
-          googleAccount: async connect => {
-            if (connect) finish("google-antigravity", await bridge.providerConnect("google-antigravity", () => {}));
-            else onCatalogChange(await bridge.providerDisconnect("google-antigravity"));
-          },
+          disconnectGoogle: async () => { onCatalogChange(await bridge.providerDisconnect("google-antigravity")); },
           runtimeFiles: () => bridge.providerRuntimeFiles(),
         checkClient: client => bridge.providerCheckClient({ client }),
           openExternalUrl: url => bridge.openExternalUrl(url),

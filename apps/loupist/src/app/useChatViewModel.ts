@@ -271,6 +271,10 @@ export function useChatViewModel({
       // A pick Chat can no longer answer with never goes out: the Loupist's default answers.
       if (override && effectiveChatKey) model.resetSelection(effectiveChatKey);
       const selection = next.modelSelection;
+      if (selection?.unavailable_reason === "no_connected_account" && catalog?.models.some(item =>
+        item.provider === "google-antigravity" && item.credential_source === "saved")) {
+        throw new Error(i18n.t("onboarding:wizard.chooseGoogleModel"));
+      }
       const lastSent = modelRunSelection(selection);
       const composerModel = { selection: null, lastSent };
       if (selection?.is_default && selection.model) {
