@@ -307,14 +307,22 @@ fn publishing_a_new_file_does_not_clobber_a_late_destination() {
     let fixture = Fixture::new();
     let notes = fixture.host("notes");
     let handles = fs::open_absolute(&notes).unwrap();
+    let parent = handles.last().unwrap();
+    let first = notes.join("first.txt");
+    assert_eq!(
+        publish(parent, "first.txt", None, b"guest").unwrap(),
+        Published::Written
+    );
+    assert_eq!(disk::read(first).unwrap(), b"guest");
+
     let dst = notes.join("late.txt");
     disk::write(&dst, b"other writer").unwrap();
     assert_eq!(
-        publish(handles.last().unwrap(), "late.txt", None, b"guest").unwrap(),
+        publish(parent, "late.txt", None, b"guest").unwrap(),
         Published::Conflict("host_changed")
     );
     assert_eq!(disk::read(&dst).unwrap(), b"other writer");
-    assert_eq!(disk::read_dir(notes).unwrap().count(), 1);
+    assert_eq!(disk::read_dir(notes).unwrap().count(), 2);
 }
 
 #[test]
