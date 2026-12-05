@@ -1,0 +1,31 @@
+name: Isolated Windows subscription client
+on:
+  push:
+    branches: [codex/item66-windows-container-qa]
+permissions:
+  contents: read
+jobs:
+  limits:
+    if: github.repository == 'loupistai/loupist'
+    runs-on: windows-2022
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Verify one official client
+        id: verify
+        shell: pwsh
+        run: |
+          $binary = Join-Path $env:RUNNER_TEMP 'agy.exe'
+          curl.exe --fail --location --retry 2 --max-time 150 --output $binary 'https://storage.googleapis.com/antigravity-public/antigravity-cli/1.5.25-4542227695927296/windows-x64/cli_windows_x64.exe'
+          if ($LASTEXITCODE) { throw 'Download failed' }
+          if ((Get-FileHash -Algorithm SHA512 $binary).Hash -ne 'e1fed5a7e87a1235822a3714f898481bffa0597be98fa72bc6b1fce7e31930daf1b0d47c1d6ba949202d8853862551b3c9ab382d7c935a7af0e1d0bbc646f2e5') { throw 'Digest mismatch' }
+          if ((Get-AuthenticodeSignature $binary).Status -ne 'Valid') { throw 'Signature mismatch' }
+      - name: Restricted AppContainer
+        shell: pwsh
+        run: python .github/qa/agy_appcontainer_probe.py --agy "$env:RUNNER_TEMP/agy.exe"
+      - name: Standard AppContainer
+        if: '!cancelled() && steps.verify.outcome == ''success'''
+        shell: pwsh
+        run: python .github/qa/agy_appcontainer_probe.py --agy "$env:RUNNER_TEMP/agy.exe" --appcontainer
