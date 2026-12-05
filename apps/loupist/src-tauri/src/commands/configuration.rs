@@ -237,9 +237,7 @@ pub fn config_reveal(
     )
     .map_err(super::map_internal)?;
     #[cfg(windows)]
-    std::process::Command::new("explorer.exe")
-        .arg(format!("/select,{}", target.display()))
-        .spawn()
+    crate::util::windows_reveal::reveal(target)
         .map_err(super::map_internal)?;
     #[cfg(not(any(target_os = "macos", windows)))]
     open::that_detached(if target.is_dir() {

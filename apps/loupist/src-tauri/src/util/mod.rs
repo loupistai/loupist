@@ -2,6 +2,8 @@
 
 pub(crate) mod credential_text;
 pub(crate) mod json_pointer;
+#[cfg(windows)]
+pub(crate) mod windows_reveal;
 
 #[cfg(windows)]
 use std::io;

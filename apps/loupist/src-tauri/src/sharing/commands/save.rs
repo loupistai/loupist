@@ -232,9 +232,7 @@ pub fn share_reveal(
     )
     .map_err(internal)?;
     #[cfg(windows)]
-    std::process::Command::new("explorer.exe")
-        .arg(format!("/select,{}", path.display()))
-        .spawn()
+    crate::util::windows_reveal::reveal(&path)
         .map_err(internal)?;
     #[cfg(not(any(target_os = "macos", windows)))]
     open::that_detached(&path).map_err(internal)?;

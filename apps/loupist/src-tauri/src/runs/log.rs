@@ -935,9 +935,7 @@ pub fn run_logs_reveal(
     )
     .map_err(io_error)?;
     #[cfg(windows)]
-    std::process::Command::new("explorer.exe")
-        .arg(format!("/select,{}", path.display()))
-        .spawn()
+    crate::util::windows_reveal::reveal(&path)
         .map_err(io_error)?;
     #[cfg(not(any(target_os = "macos", windows)))]
     open::that_detached(path).map_err(io_error)?;

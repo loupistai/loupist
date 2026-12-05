@@ -306,14 +306,34 @@ if ($installRoot -match '\s') {
     throw "NSIS /D qualification path must not contain whitespace: $installRoot"
 }
 
+$startMenu = [Environment]::GetFolderPath("Programs")
+$startLink = Join-Path $startMenu "$productName.lnk"
+$desktopLink = Join-Path ([Environment]::GetFolderPath("DesktopDirectory")) "$productName.lnk"
+if ($Beta -and ((Test-Path -LiteralPath $startLink) -or (Test-Path -LiteralPath $desktopLink))) {
+    throw "A Loupist shortcut already exists on the runner."
+}
+
 $installStarted = $false
 $primaryError = $null
 $cleanupError = $null
 try {
     $installStarted = $true
-    Invoke-CheckedProcess $resolvedInstaller @("/S", "/NS", "/D=$installRoot")
+    $installFlags = if ($Beta) { @("/S", "/D=$installRoot") } else { @("/S", "/NS", "/D=$installRoot") }
+    Invoke-CheckedProcess $resolvedInstaller $installFlags
 
     $mainBinary = Join-Path $installRoot "loupist.exe"
+    if ($Beta) {
+        if (-not (Test-Path -LiteralPath $startLink -PathType Leaf)) {
+            throw "Start menu shortcut missing after install."
+        }
+        $folder = (New-Object -ComObject Shell.Application).Namespace($startMenu)
+        $shortcut = $folder.ParseName("$productName.lnk")
+        if ($shortcut.ExtendedProperty("System.AppUserModel.ID") -ne $bundleIdentifier -or
+            $shortcut.ExtendedProperty("System.Link.TargetParsingPath") -ne $mainBinary) {
+            throw "Start menu shortcut has the wrong app ID or installed target."
+        }
+        Write-Host "Verified Start menu target and notifications app ID $bundleIdentifier."
+    }
     $runtimeDir = Join-Path $installRoot "pi-runtime"
     $piBinary = Join-Path $runtimeDir "loupist-pi.exe"
     $openbbRuntime = Join-Path $runtimeDir "openbb"
@@ -527,6 +547,9 @@ try {
                 $installRoot `
                 $uninstallRegistryPath `
                 $productRegistryPath
+            if ($Beta -and ((Test-Path -LiteralPath $startLink) -or (Test-Path -LiteralPath $desktopLink))) {
+                throw "An installed shortcut remained after uninstall."
+            }
         }
     } catch {
         $cleanupError = $_
