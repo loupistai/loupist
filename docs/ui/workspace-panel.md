@@ -116,7 +116,7 @@ The host opens the workbook relative to the selected workspace's retained direct
 
 ### Opening a document in its application
 
-Files offers Open alongside Show in file manager for workbooks and for other admitted documents without a preview. Open names the default application when the host can resolve it and stays disabled until the launch returns. A launch failure names the application reported by the open request, displays the system reason when available and leaves Show in file manager in the error message.
+Files offers Open alongside Show in file manager for workbooks and for other admitted documents without a preview. On Windows, Show in File Explorer asks the Windows shell to select the checked item in its parent folder. Open names the default application when the host can resolve it and stays disabled until the launch returns. A launch failure names the application reported by the open request, displays the system reason when available and leaves Show in file manager in the error message.
 
 On file selection, the Files panel can call `workspace_document_handler` to check admission and read the default application name before the user opens the file. The lookup uses the same workspace policy and document checks as the open action. It returns `allowed` with the nullable application name or `refused` with the typed reason. It only reads the file and asks macOS for its default handler. The open action checks admission again.
 
