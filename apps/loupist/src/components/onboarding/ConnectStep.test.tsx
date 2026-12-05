@@ -243,8 +243,8 @@ it("lists every other way and opens key, local and custom rows in the connect sh
   // Anthropic does not permit third-party apps to offer Claude sign-in, so Claude is only a key row.
   expect(screen.queryByRole("button", { name: /Sign in with Claude/ })).toBeNull();
   // The step's intro says where a sign-in or key stays; the list does not repeat it.
-  expect(screen.getByText(/Your sign-in or key stays on this Mac/)).toBeVisible();
-  expect(within(other).queryByText(/stays on this Mac/)).toBeNull();
+  expect(screen.getByText(/Your sign-in or key stays on this device/)).toBeVisible();
+  expect(within(other).queryByText(/stays on this device/)).toBeNull();
   await user.click(screen.getByRole("button", { name: "Google Gemini" }));
   const sheet = await screen.findByRole("dialog");
   expect(within(sheet).getByRole("heading", { name: "Google Gemini" })).toBeVisible();
