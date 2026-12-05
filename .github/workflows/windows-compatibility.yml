@@ -29,7 +29,10 @@ jobs:
           save-cache: "false"
       - name: Run Windows workspace host regressions
         working-directory: apps/loupist/src-tauri
-        run: cargo test --locked --lib -- python_run::snapshot:: python_run::supervise:: python_run::windows_runtime:: fs::workspace_files::tests:: python_run::workbook::tests::
+        run: >
+          cargo test --locked --lib --
+          python_run::snapshot:: python_run::supervise:: python_run::windows_runtime::
+          fs::workspace_files::tests:: python_run::workbook::tests::
 
   package-smoke:
     if: github.repository == 'loupistai/loupist'
