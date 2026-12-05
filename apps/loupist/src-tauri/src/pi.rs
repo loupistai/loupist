@@ -833,7 +833,7 @@ impl PiSupportLaunchConfig {
         ]
     }
 
-    fn environment(&self) -> BTreeMap<String, String> {
+    fn environment(&self) -> Result<BTreeMap<String, String>, PiError> {
         let mut environment = BTreeMap::from([
             (
                 "PI_CODING_AGENT_DIR".into(),
@@ -862,8 +862,37 @@ impl PiSupportLaunchConfig {
         if let Some((name, value)) = &self.provider_credential {
             environment.insert(name.clone(), value.clone());
         }
-        environment
+        // Windows' socket and TLS initialization require SystemRoot, including
+        // in the offline bootstrap. Bring only the OS-provided value into the
+        // cleared support environment, without the user's PATH or variables.
+        #[cfg(windows)]
+        environment.insert("SystemRoot".into(), support_windows_system_root()?);
+        Ok(environment)
     }
+}
+
+#[cfg(windows)]
+fn support_windows_system_root() -> io::Result<String> {
+    use windows_sys::Win32::System::SystemInformation::GetSystemWindowsDirectoryW;
+
+    let mut directory = [0u16; 260];
+    // SAFETY: This buffer has the declared writable UTF-16 capacity.
+    let length =
+        unsafe { GetSystemWindowsDirectoryW(directory.as_mut_ptr(), directory.len() as u32) }
+            as usize;
+    if length == 0 {
+        return Err(io::Error::last_os_error());
+    }
+    let value = directory
+        .get(..length)
+        .filter(|_| length < directory.len())
+        .ok_or_else(|| {
+            io::Error::new(
+                io::ErrorKind::InvalidData,
+                "Windows directory exceeds MAX_PATH",
+            )
+        })?;
+    String::from_utf16(value).map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))
 }
 
 #[must_use]
@@ -1487,7 +1516,7 @@ impl PiProcess {
             &config.runtime_dir,
             config.rpc_arguments(),
             &config.private_working_dir,
-            config.environment(),
+            config.environment()?,
             &config.lease_dir,
             None,
             None,
@@ -1624,7 +1653,7 @@ impl PiProcess {
             executable,
             vec!["-c".into(), script.into()],
             &config.private_working_dir,
-            config.environment(),
+            config.environment()?,
             None,
         );
         Self::spawn_rpc(command, executable, &config.lease_dir, None, None)
