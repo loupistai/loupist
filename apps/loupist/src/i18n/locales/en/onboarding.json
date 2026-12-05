@@ -38,10 +38,11 @@
   },
   "wizard": {
     "checkClaudeProtocol": "Verify Claude Code version",
-    "checkGoogleProtocol": "Verify Google Antigravity version",
+    "checkGoogleProtocol": "Check Google Antigravity client",
     "checkingClient": "Verifying the installed file…",
     "clientMissing": "The client is no longer installed in its standard location.",
     "clientVersionUnsupported": "This client version has not been verified for use with Loupist.",
+    "clientOfflineProtocol": "The verified Google client answered on this Mac. Its isolated offline test profile requires sign-in.",
     "clientProtocolAvailable": "This file matches the official version tested with Loupist. Account access is checked separately by the provider.",
     "clientProtocolFailed": "The installed file could not be verified.",
     "clientCheckBusy": "Another client check is running.",

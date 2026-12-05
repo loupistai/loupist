@@ -22,6 +22,7 @@ pub(crate) enum ClientCheck {
     Missing,
     UnsupportedVersion,
     VerifiedVersion,
+    VerifiedOfflineProtocol,
     Failed,
     Busy,
 }
@@ -56,11 +57,36 @@ pub(crate) async fn provider_check_client(
     let local: Option<PathBuf> = None;
     let client = request.client;
     let path = client_location(client, &home, local.as_deref());
-    // Admission stays with the blocking read if the WebView disappears. This
-    // command never starts the client, reads its configuration or writes a copy.
+    // Admission stays with the blocking read if the WebView disappears.
+    // The Mac protocol probe holds the same slot until its child exits.
     let Ok(permit) = SLOT.try_acquire() else {
         return Ok(ClientCheck::Busy);
     };
+    #[cfg(target_os = "macos")]
+    if matches!(client, OfficialClient::Agy) {
+        let leases = webview
+            .state::<crate::app::AppState>()
+            .artifacts
+            .process_lease_dir
+            .clone();
+        let checked = tauri::async_runtime::spawn(async move {
+            let _permit = permit;
+            super::macos::check(&path, &leases).await
+        });
+        return Ok(match checked.await {
+            Ok(Ok(())) => ClientCheck::VerifiedOfflineProtocol,
+            Ok(Err(error))
+                if error.kind() == io::ErrorKind::NotFound
+                    && !client_location(client, &home, local.as_deref()).is_file() =>
+            {
+                ClientCheck::Missing
+            }
+            Ok(Err(error)) if error.kind() == io::ErrorKind::Unsupported => {
+                ClientCheck::UnsupportedVersion
+            }
+            _ => ClientCheck::Failed,
+        });
+    }
     let checked = tauri::async_runtime::spawn_blocking(move || {
         let _permit = permit;
         match copy_verified(client, &path, io::sink()) {

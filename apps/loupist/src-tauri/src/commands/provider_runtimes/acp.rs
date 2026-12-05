@@ -1,5 +1,7 @@
 //! One official agent process owns one ACP session. A new turn starts with
 //! session/new; prior conversation text is projected by the Chat host.
+#[cfg(test)]
+use crate::domain::{ChatMessage, ChatMessageStatus, ChatRole};
 use serde_json::{json, Value};
 use std::{io, path::Path};
 use tokio::io::{AsyncBufRead, AsyncBufReadExt, AsyncReadExt, AsyncWrite, AsyncWriteExt};
@@ -19,13 +21,155 @@ pub(super) fn initialize_profile(root: &Path) -> io::Result<()> {
     Ok(())
 }
 
+#[cfg(test)]
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize, PartialEq, Eq)]
+pub(super) struct GeminiModel {
+    pub id: String,
+    pub name: String,
+}
+
+#[cfg(test)]
+impl GeminiModel {
+    fn parse(id: &Value, name: &Value) -> Option<Self> {
+        let id = id.as_str()?;
+        let name = name.as_str()?.trim();
+        let label = name.to_ascii_lowercase();
+        if id.is_empty()
+            || id.len() > 128
+            || !id
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b"-_./:".contains(&b))
+            || name.len() > 80
+            || !label.starts_with("gemini ")
+            || ["pay as you go", "premium credit", "third party"]
+                .iter()
+                .any(|marker| label.contains(marker))
+            || name.chars().any(char::is_control)
+        {
+            return None;
+        }
+        Some(Self {
+            id: id.to_owned(),
+            name: name.to_owned(),
+        })
+    }
+}
+
+#[cfg(test)]
+pub(super) struct SessionModels {
+    pub offered: Vec<GeminiModel>,
+    current: String,
+    config_id: Option<String>,
+}
+
+#[cfg(test)]
+impl SessionModels {
+    fn from_response(response: &Value) -> io::Result<Self> {
+        fn collect(items: &[Value], out: &mut Vec<GeminiModel>) {
+            for item in items {
+                if let Some(nested) = item["options"].as_array() {
+                    collect(nested, out);
+                } else if let Some(model) = GeminiModel::parse(&item["value"], &item["name"]) {
+                    if !out.iter().any(|existing| existing.id == model.id) {
+                        out.push(model);
+                    }
+                }
+            }
+        }
+        let mut offered = Vec::new();
+        let config = response["configOptions"].as_array().and_then(|options| {
+            options
+                .iter()
+                .find(|opt| opt["category"] == "model" || opt["id"] == "model")
+        });
+        let (current, config_id) = if let Some(opt) = config {
+            collect(opt["options"].as_array().ok_or_else(invalid)?, &mut offered);
+            (
+                opt["currentValue"].as_str(),
+                opt["id"].as_str().map(str::to_owned),
+            )
+        } else {
+            let models = &response["models"];
+            for entry in models["availableModels"].as_array().ok_or_else(invalid)? {
+                if let Some(model) = GeminiModel::parse(&entry["modelId"], &entry["name"]) {
+                    offered.push(model);
+                }
+            }
+            (models["currentModelId"].as_str(), None)
+        };
+        if offered.is_empty() || offered.len() > 128 {
+            return Err(invalid());
+        }
+        Ok(Self {
+            offered,
+            current: current.ok_or_else(invalid)?.to_owned(),
+            config_id,
+        })
+    }
+}
+
+/// The store snapshot ends at the newly admitted request. Rebuild from text
+/// each turn; neither runtime's opaque cursor nor tool records cross providers.
+#[cfg(test)]
+fn text_blocks(messages: &[ChatMessage], user_id: &str) -> io::Result<Vec<Value>> {
+    let (current, previous) = messages.split_last().ok_or_else(invalid)?;
+    if current.id != user_id
+        || current.role != ChatRole::User
+        || current.status != ChatMessageStatus::Complete
+        || current.steer
+        || current.host_composed
+        || current.scheduled.is_some()
+    {
+        return Err(invalid());
+    }
+    let timeline = crate::chat::timeline::transcript(previous, false);
+    let mut history = Vec::new();
+    let mut bytes = 0;
+    for part in timeline.iter().rev() {
+        let message = part.message;
+        if message.status != ChatMessageStatus::Complete
+            || message.host_composed
+            || message.scheduled.is_some()
+            || message.delivery.is_some()
+            || message.has_untrusted_text()
+            || (message.steer && message.steering.is_none())
+        {
+            continue;
+        }
+        let role = match message.role {
+            ChatRole::User => "user",
+            ChatRole::Assistant => "assistant",
+            _ => continue,
+        };
+        let text = part.text().unwrap_or(&message.content);
+        if text.is_empty() {
+            continue;
+        }
+        bytes += text.len();
+        if bytes > 32 * 1024 || history.len() == 32 {
+            break;
+        }
+        history.push(json!({"role":role,"text":text}));
+    }
+    let mut blocks = Vec::with_capacity(2);
+    if !history.is_empty() {
+        history.reverse();
+        blocks.push(json!({"type":"text","text":serde_json::to_string(&json!({"conversation_history":history}))?}));
+    }
+    blocks.push(json!({"type":"text","text":current.content}));
+    Ok(blocks)
+}
+
 pub(super) struct Acp<R, W> {
     reader: R,
     writer: W,
     next_id: u64,
     session: Option<String>,
     started: bool,
+    #[cfg(test)]
     prompted: bool,
+    #[cfg(test)]
+    model_selected: bool,
 }
 
 fn invalid() -> io::Error {
@@ -43,7 +187,10 @@ impl<R: AsyncBufRead + Unpin, W: AsyncWrite + Unpin> Acp<R, W> {
             next_id: 0,
             session: None,
             started: false,
+            #[cfg(test)]
             prompted: false,
+            #[cfg(test)]
+            model_selected: false,
         }
     }
 
@@ -144,6 +291,7 @@ impl<R: AsyncBufRead + Unpin, W: AsyncWrite + Unpin> Acp<R, W> {
         Ok(())
     }
 
+    #[cfg(test)]
     pub(super) async fn authenticate(&mut self) -> io::Result<()> {
         self.request("authenticate", json!({"methodId":"oauth-personal"}), |_| {
             Ok(())
@@ -152,41 +300,94 @@ impl<R: AsyncBufRead + Unpin, W: AsyncWrite + Unpin> Acp<R, W> {
         Ok(())
     }
 
-    pub(super) async fn start(&mut self, directory: &Path) -> io::Result<Value> {
+    #[cfg(any(target_os = "macos", test))]
+    pub(super) async fn check_disconnected(&mut self, directory: &Path) -> io::Result<()> {
+        match self.open_session(directory).await {
+            Err(error) if error.kind() == io::ErrorKind::PermissionDenied => Ok(()),
+            _ => Err(invalid()),
+        }
+    }
+
+    async fn open_session(&mut self, directory: &Path) -> io::Result<Value> {
         if self.started {
             return Err(invalid());
         }
         self.started = true;
-        let opened = self
-            .request(
-                "session/new",
-                json!({"cwd":directory,"mcpServers":[]}),
-                |_| Ok(()),
-            )
-            .await?;
+        self.request(
+            "session/new",
+            json!({"cwd":directory,"mcpServers":[]}),
+            |_| Ok(()),
+        )
+        .await
+    }
+
+    #[cfg(test)]
+    pub(super) async fn start(&mut self, directory: &Path) -> io::Result<SessionModels> {
+        let opened = self.open_session(directory).await?;
         let id = opened["sessionId"]
             .as_str()
             .filter(|s| !s.is_empty() && s.len() <= 256 && !s.chars().any(char::is_control))
             .ok_or_else(invalid)?;
         self.session = Some(id.to_owned());
-        Ok(opened)
+        SessionModels::from_response(&opened)
     }
 
+    #[cfg(test)]
+    pub(super) async fn select_model(
+        &mut self,
+        available: &SessionModels,
+        model: &GeminiModel,
+    ) -> io::Result<()> {
+        if !available.offered.contains(model) {
+            return Err(invalid());
+        }
+        if available.current == model.id {
+            self.model_selected = true;
+            return Ok(());
+        }
+        let session = self.session.as_deref().ok_or_else(invalid)?;
+        if let Some(config_id) = available.config_id.as_deref() {
+            let result = self
+                .request(
+                    "session/set_config_option",
+                    json!({"sessionId":session,"configId":config_id,"value":model.id}),
+                    |_| Ok(()),
+                )
+                .await?;
+            let after = SessionModels::from_response(&result)?;
+            if after.current != model.id {
+                return Err(invalid());
+            }
+        } else {
+            self.request(
+                "session/set_model",
+                json!({"sessionId":session,"modelId":model.id}),
+                |_| Ok(()),
+            )
+            .await?;
+        }
+        self.model_selected = true;
+        Ok(())
+    }
+
+    #[cfg(test)]
     pub(super) async fn prompt(
         &mut self,
-        message: &str,
+        messages: &[ChatMessage],
+        user_id: &str,
         delta: impl FnMut(&str) -> io::Result<()>,
     ) -> io::Result<()> {
-        if self.prompted {
+        if self.prompted || !self.model_selected {
             return Err(invalid());
         }
         let session = self.session.clone().ok_or_else(invalid)?;
+        let prompt = text_blocks(messages, user_id)?;
         self.prompted = true;
         let reply = self
             .request(
                 "session/prompt",
                 json!({"sessionId":session,
-            "prompt":[{"type":"text","text":message}]}),
+            "prompt":prompt}),
                 delta,
             )
             .await?;
@@ -202,6 +403,36 @@ impl<R: AsyncBufRead + Unpin, W: AsyncWrite + Unpin> Acp<R, W> {
 mod tests {
     use super::*;
     use tokio::io::{duplex, split, BufReader};
+
+    #[test]
+    fn cold_session_projects_only_confirmed_text_up_to_the_admitted_request() {
+        use crate::test_fixtures::chat_message;
+        let mut failed = chat_message("partial", ChatRole::Assistant, "unconfirmed output");
+        failed.status = ChatMessageStatus::Aborted;
+        let transcript = [
+            chat_message("a1", ChatRole::User, "first question"),
+            chat_message("a2", ChatRole::Assistant, "first answer"),
+            chat_message("b1", ChatRole::User, "other question"),
+            chat_message("b2", ChatRole::Assistant, "other answer"),
+            failed,
+            chat_message("tool", ChatRole::Tool, "private path and tool grant"),
+            chat_message("a3", ChatRole::User, "returning question"),
+        ];
+        assert!(text_blocks(&transcript, "b1").is_err());
+        let blocks = text_blocks(&transcript, "a3").unwrap();
+        let restored: Value = serde_json::from_str(blocks[0]["text"].as_str().unwrap()).unwrap();
+        assert_eq!(
+            restored,
+            json!({"conversation_history":[
+                {"role":"user","text":"first question"},{"role":"assistant","text":"first answer"},
+                {"role":"user","text":"other question"},{"role":"assistant","text":"other answer"}
+            ]})
+        );
+        assert_eq!(
+            blocks[1],
+            json!({"type":"text","text":"returning question"})
+        );
+    }
 
     // Scripted stdio peer, with a tool request, an old session's late chunk
     // and a history notification delivered before the new prompt.
@@ -225,8 +456,13 @@ mod tests {
                     json!({"protocolVersion":1,"authMethods":[{"id":"oauth-personal"}]}),
                 ),
                 (2, "authenticate", json!({})),
-                (3, "session/new", json!({"sessionId":"current"})),
-                (4, "session/prompt", json!({"stopReason":"end_turn"})),
+                (
+                    3,
+                    "session/new",
+                    json!({"sessionId":"current","models":{"currentModelId":"id-x","availableModels":[{"modelId":"id-g","name":"Gemini Fixture"},{"modelId":"id-x","name":"Other vendor"}]}}),
+                ),
+                (4, "session/set_model", json!({})),
+                (5, "session/prompt", json!({"stopReason":"end_turn"})),
             ] {
                 let line = lines.next_line().await.unwrap().unwrap();
                 let req: Value = serde_json::from_str(&line).unwrap();
@@ -235,6 +471,10 @@ mod tests {
                     "initialize" => assert_eq!(req["params"]["clientCapabilities"], json!({})),
                     "authenticate" => assert_eq!(req["params"]["methodId"], "oauth-personal"),
                     "session/new" => assert_eq!(req["params"]["mcpServers"], json!([])),
+                    "session/set_model" => assert_eq!(
+                        req["params"],
+                        json!({"sessionId":"current","modelId":"id-g"})
+                    ),
                     "session/prompt" => assert_eq!(req["params"]["prompt"][0]["text"], "synthetic"),
                     _ => unreachable!(),
                 }
@@ -267,17 +507,34 @@ mod tests {
         });
         client.initialize().await.unwrap();
         client.authenticate().await.unwrap();
-        client.start(Path::new("disposable")).await.unwrap();
+        let models = client.start(Path::new("disposable")).await.unwrap();
+        let messages = [crate::test_fixtures::chat_message(
+            "user-1",
+            ChatRole::User,
+            "synthetic",
+        )];
+        assert_eq!(models.offered.len(), 1);
+        assert!(client
+            .prompt(&messages, "user-1", |_| Ok(()))
+            .await
+            .is_err());
+        client
+            .select_model(&models, &models.offered[0])
+            .await
+            .unwrap();
         let mut collected = String::new();
         client
-            .prompt("synthetic", |chunk| {
+            .prompt(&messages, "user-1", |chunk| {
                 collected.push_str(chunk);
                 Ok(())
             })
             .await
             .unwrap();
         assert_eq!(collected, "synthetic answer");
-        assert!(client.prompt("duplicate", |_| Ok(())).await.is_err());
+        assert!(client
+            .prompt(&messages, "user-1", |_| Ok(()))
+            .await
+            .is_err());
         assert!(client.start(Path::new("another")).await.is_err());
         peer.await.unwrap();
     }

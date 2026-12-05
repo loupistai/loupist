@@ -39,10 +39,11 @@
   },
   "wizard": {
     "checkClaudeProtocol": "Claude Code 버전 확인",
-    "checkGoogleProtocol": "Google Antigravity 버전 확인",
+    "checkGoogleProtocol": "Google Antigravity 클라이언트 확인",
     "checkingClient": "설치된 파일을 확인하는 중…",
     "clientMissing": "표준 설치 경로에서 클라이언트를 찾을 수 없습니다.",
     "clientVersionUnsupported": "이 클라이언트 버전은 아직 Loupist에서 검증되지 않았습니다.",
+    "clientOfflineProtocol": "검증된 Google 클라이언트가 이 Mac에서 응답했습니다. 오프라인 테스트에 사용한 별도 프로필은 로그인이 필요합니다.",
     "clientProtocolAvailable": "이 파일은 Loupist에서 검증한 공식 버전과 일치합니다. 계정 이용 권한은 제공사에서 별도로 확인합니다.",
     "clientProtocolFailed": "설치된 파일을 확인하지 못했습니다.",
     "clientCheckBusy": "다른 클라이언트를 확인하는 중입니다.",

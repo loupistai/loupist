@@ -35,6 +35,7 @@ export type ProviderWaysActions = {
 const clientCheckLabels = {
   missing: "wizard.clientMissing",
   unsupported_version: "wizard.clientVersionUnsupported",
+  verified_offline_protocol: "wizard.clientOfflineProtocol",
   verified_version: "wizard.clientProtocolAvailable",
   failed: "wizard.clientProtocolFailed",
   busy: "wizard.clientCheckBusy",

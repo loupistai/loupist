@@ -3,6 +3,12 @@
 
 import type { OfficialClient } from "../../commands/provider_runtimes";
 
-export type ClientCheck = "missing" | "unsupported_version" | "verified_version" | "failed" | "busy";
+export type ClientCheck =
+  | "missing"
+  | "unsupported_version"
+  | "verified_version"
+  | "verified_offline_protocol"
+  | "failed"
+  | "busy";
 
 export type ClientCheckRequest = { client: OfficialClient };

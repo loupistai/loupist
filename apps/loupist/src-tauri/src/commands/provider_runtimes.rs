@@ -1,11 +1,13 @@
 //! Locate native subscription clients without launching them or accessing accounts.
 use std::path::{Path, PathBuf};
 
-#[cfg(test)]
+#[cfg(any(test, target_os = "macos"))]
 mod acp;
 pub(crate) mod control;
 #[cfg(test)]
 mod isolated_test;
+#[cfg(target_os = "macos")]
+mod macos;
 
 #[derive(Clone, Copy, serde::Deserialize)]
 #[cfg_attr(test, derive(ts_rs::TS))]

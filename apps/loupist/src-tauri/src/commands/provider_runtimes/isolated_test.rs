@@ -106,11 +106,7 @@ async fn run_controls(
         OfficialClient::Agy => {
             let mut client = super::acp::Acp::new(&mut output, &mut input);
             client.initialize().await?;
-            let result = client.start(&work).await;
-            if !matches!(result, Err(ref error) if error.kind() == io::ErrorKind::PermissionDenied)
-            {
-                return Err(invalid());
-            }
+            client.check_disconnected(&work).await?;
         }
         OfficialClient::Claude => {
             for method in ["initialize", "mcp_status"] {
@@ -126,6 +122,9 @@ async fn run_controls(
         }
     }
     drop(input);
+    if !child.wait().await?.success() {
+        return Err(invalid());
+    }
     #[cfg(unix)]
     {
         if !matches!(
@@ -140,9 +139,6 @@ async fn run_controls(
     job.wait_for_exit(Duration::from_secs(5))
         .await
         .map_err(io::Error::other)?;
-    if !child.wait().await?.success() {
-        return Err(invalid());
-    }
     #[cfg(unix)]
     group.complete().map_err(io::Error::other)?;
     Ok(())
@@ -190,6 +186,13 @@ async fn official_client_answers_the_app_control_channel() {
     );
     let path = PathBuf::from(std::env::var_os("LOUPIST_TEST_OFFICIAL_BINARY").unwrap());
     let temp = tempfile::tempdir().unwrap();
+    #[cfg(target_os = "macos")]
+    if matches!(client, OfficialClient::Agy) {
+        let leases = temp.path().join("leases");
+        crate::process_lease::prepare_lease_directory(&leases).unwrap();
+        super::macos::check(&path, &leases).await.unwrap();
+        return;
+    }
     let binary = temp
         .path()
         .join(format!("client{}", std::env::consts::EXE_SUFFIX));
@@ -200,11 +203,13 @@ async fn official_client_answers_the_app_control_channel() {
         use std::os::unix::fs::PermissionsExt;
         std::fs::set_permissions(&binary, std::fs::Permissions::from_mode(0o500)).unwrap();
     }
+    let run = temp.path().join("run");
+    std::fs::create_dir(&run).unwrap();
     let leases = temp.path().join("leases");
     crate::process_lease::prepare_lease_directory(&leases).unwrap();
     timeout(
         Duration::from_secs(30),
-        run_controls(client, &binary, temp.path(), &leases),
+        run_controls(client, &binary, &run, &leases),
     )
     .await
     .unwrap()
