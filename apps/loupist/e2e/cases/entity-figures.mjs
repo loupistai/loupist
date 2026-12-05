@@ -25,9 +25,12 @@ async function openEntity({ browser, displayed }) {
 async function checkColumns({ browser, displayed, waitForHost }, cells) {
   await displayed(TABLE);
   const labels = await waitForHost(() => browser.execute((table) =>
-    [...document.querySelectorAll(`${table} th[scope="col"]`)].map((element) => element.textContent), TABLE),
-  (columns) => columns.length === cells.length + 1);
-  assert.deepEqual(labels, ["Metric", ...cells.map(({ period }) => period)]);
+    [...document.querySelectorAll(`${table} th[scope="col"]`)].map((header) => ({
+      label: header.querySelector("span")?.textContent ?? header.textContent,
+      kind: header.querySelector("small")?.textContent ?? null,
+    })), TABLE), (columns) => columns.length === cells.length + 1);
+  assert.deepEqual(labels, [{ label: "Metric", kind: null },
+    ...cells.map(({ period }) => ({ label: period.replaceAll("-", "."), kind: "Point in time" }))]);
   const buttons = await browser.execute((table) => [...document.querySelectorAll(`${table} td button`)]
     .map((button) => ({ name: button.getAttribute("aria-label"), value: button.textContent })), TABLE);
   assert.deepEqual(buttons, cells.map(({ period, value }) => ({ name: `Utilization, ${period}: ${value}%. Open the passage`, value: `${value}%` })));
