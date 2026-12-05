@@ -1742,6 +1742,64 @@ fn provider_event(payload: &Value) -> Result<Option<ExtensionProviderEvent>, Com
         .map_err(|_| CommandError::internal("Pi provider event is invalid"))
 }
 
+// Stop the real packaged support command at the first authorization event.
+// It has no credential, token exchange, browser launch, or production profile.
+#[cfg(all(windows, feature = "windows-beta"))]
+pub(crate) async fn check_bundled_chatgpt_callback(
+    launch: PiSupportLaunchConfig,
+) -> Result<(), String> {
+    enum Probe {
+        AuthorizationReady,
+        InvalidEvent,
+        CallbackUnavailable,
+        ProviderFailed,
+    }
+
+    let outcome = pi_support::run(
+        launch,
+        "/loupist-provider-login openai en",
+        Duration::from_secs(45),
+        std::future::pending(),
+        |payload| match provider_event(payload).map_err(|_| Probe::InvalidEvent)? {
+            Some(ExtensionProviderEvent::AuthorizationUrl { url, .. }) => {
+                validate_authorization_url(&url).map_err(|_| Probe::InvalidEvent)?;
+                Err(Probe::AuthorizationReady)
+            }
+            Some(ExtensionProviderEvent::Failed { reason, .. }) => {
+                Err(if reason == "port_in_use" {
+                    Probe::CallbackUnavailable
+                } else {
+                    Probe::ProviderFailed
+                })
+            }
+            _ => Ok(()),
+        },
+        || Ok(false),
+        None,
+    )
+    .await;
+    outcome
+        .shutdown
+        .map_err(|_| "ChatGPT support shutdown failed")?;
+    let failure = match outcome.result {
+        Err(SupportFailure::Operation(Probe::AuthorizationReady)) => {
+            println!("Installed ChatGPT support passed: authorization stage reached");
+            return Ok(());
+        }
+        Err(SupportFailure::Operation(Probe::InvalidEvent)) => "invalid_event",
+        Err(SupportFailure::Operation(Probe::CallbackUnavailable)) => "callback_unavailable",
+        Err(SupportFailure::Operation(Probe::ProviderFailed)) => "provider_failed",
+        Err(SupportFailure::Launch(_)) => "launch_failed",
+        Err(SupportFailure::Dispatch(_)) => "rpc_dispatch_failed",
+        Err(SupportFailure::ExtensionFailed) => "extension_failed",
+        Err(SupportFailure::Rejected) => "rpc_rejected",
+        Err(SupportFailure::Stopped) => "worker_stopped",
+        Err(SupportFailure::Timeout) => "timed_out",
+        _ => "unexpected_completion",
+    };
+    Err(format!("Installed ChatGPT support failed: {failure}"))
+}
+
 // The extension protocol is untrusted. Never interpolate its raw strings into logs.
 fn token_error_for_log(code: &str) -> &str {
     match code {

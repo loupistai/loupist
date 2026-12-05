@@ -81,6 +81,22 @@ helper trust policy to make the unsigned build usable on a test PC. Use test
 data for this build. Windows release signing and publication are outside this
 workflow.
 
+## Windows x64 beta
+
+Pushes to `codex/windows-beta` run the Windows beta workflow on the public
+repository's standard `windows-latest` runner. The production-identity build
+uses the `windows-beta` feature. It admits only the pinned bundled Pi and OpenBB
+runtime tree and the pinned Python worker and runtime manifest. The unsigned
+installer requires a manual download. The beta workflow generates no updater
+assets, uses no signing credentials, and uploads the qualified installer,
+`SHA256SUMS`, and `BUILD-INFO.txt` as CI evidence.
+
+The package check installs into a disposable directory, restarts the app with
+its production profile, and runs the installed host against offline Pi, OpenBB,
+Python, and workbook fixtures. It stops ChatGPT at the browser authorization
+stage and exercises the packaged SuperGrok device-code flow with a synthetic
+response. Neither probe signs into an account or requests inference.
+
 Before every release tag and stable promotion, run the checked-in, read-only audit
 from an authenticated GitHub CLI session:
 

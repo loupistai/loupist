@@ -7,7 +7,9 @@ param(
 
     [switch]$RequireDistributionSigning,
 
-    [switch]$Qa
+    [switch]$Qa,
+
+    [switch]$Beta
 )
 
 $ErrorActionPreference = "Stop"
@@ -92,15 +94,13 @@ function Assert-SameFile([string]$Expected, [string]$Actual) {
     }
 }
 
-function Test-InstalledQaRestart([string]$Binary, [string]$Product, [string]$Identifier, [string]$Python) {
+function Test-InstalledRestart([string]$Binary, [string]$Product, [string]$ProfileDirectory, [string]$Python, [switch]$WorkspaceQa) {
     if ($env:GITHUB_ACTIONS -ne "true") {
         throw "The desktop restart smoke requires a disposable GitHub Actions runner."
     }
-    $homeDirectory = [Environment]::GetFolderPath("UserProfile")
-    $profileDirectory = Join-Path $homeDirectory ".loupist\profiles\$Identifier"
     $catalog = Join-Path $profileDirectory "catalog.sqlite3"
     if (Test-Path -LiteralPath $profileDirectory) {
-        throw "The installed desktop smoke requires a fresh QA profile."
+        throw "The installed desktop smoke requires a fresh app profile."
     }
 
     $created = $null
@@ -110,12 +110,12 @@ function Test-InstalledQaRestart([string]$Binary, [string]$Product, [string]$Ide
             $startInfo.WorkingDirectory = $env:RUNNER_TEMP
             $startInfo.UseShellExecute = $false
             $app = [Diagnostics.Process]::Start($startInfo)
-            if ($null -eq $app) { throw "Failed to start the installed QA app." }
+            if ($null -eq $app) { throw "Failed to start the installed app." }
             try {
                 $deadline = [DateTime]::UtcNow.AddSeconds(120)
                 while ($true) {
                     if ($app.HasExited) {
-                        throw "The QA app exited before its window and catalog were ready (exit $($app.ExitCode))."
+                        throw "The app exited before its window and catalog were ready (exit $($app.ExitCode))."
                     }
                     $app.Refresh()
                     if ($app.MainWindowHandle -ne [IntPtr]::Zero -and $app.MainWindowTitle -eq $Product -and
@@ -124,48 +124,50 @@ function Test-InstalledQaRestart([string]$Binary, [string]$Product, [string]$Ide
                         if ($webview) { break }
                     }
                     if ([DateTime]::UtcNow -ge $deadline) {
-                        throw "The installed QA app did not open its window, WebView2 and catalog within 120 seconds."
+                        throw "The installed app did not open its window, WebView2 and catalog within 120 seconds."
                     }
                     Start-Sleep -Milliseconds 500
                 }
 
                 $catalogCreated = (Get-Item -LiteralPath $catalog).CreationTimeUtc
                 if ($launch -eq 2 -and $catalogCreated -ne $created) {
-                    throw "The QA catalog was replaced on restart."
+                    throw "The catalog was replaced on restart."
                 }
                 $created = $catalogCreated
                 if (-not $app.CloseMainWindow() -or -not $app.WaitForExit(20000) -or $app.ExitCode -ne 0) {
-                    throw "The installed QA app did not close cleanly."
+                    throw "The installed app did not close cleanly."
                 }
                 Invoke-CheckedProcess $Python @(
                     "-c",
                     "import pathlib, sqlite3, sys; catalog = pathlib.Path(sys.argv[1]).as_uri(); connection = sqlite3.connect(catalog + '?mode=ro', uri=True); assert connection.execute('PRAGMA quick_check').fetchone() == ('ok',); connection.execute('SELECT count(*) FROM loupist_profiles').fetchone()",
                     $catalog
                 ) 15
-                Write-Host "Installed QA app launch $launch passed: native window, WebView2, QA catalog, clean exit."
+                Write-Host "Installed $Product launch $launch passed: native window, WebView2, catalog, clean exit."
             } finally {
                 if (-not $app.HasExited) {
                     $app.Kill($true)
                     if (-not $app.WaitForExit(10000)) {
-                        throw "The timed-out QA app process could not be stopped."
+                        throw "The timed-out app process could not be stopped."
                     }
                 }
                 $app.Dispose()
             }
         }
-        Invoke-CheckedProcess $Binary @("--check-windows-workspace") 480
-        $receipt = Join-Path $profileDirectory "windows-workspace-qa.json"
-        $observed = Get-Content -LiteralPath $receipt -Raw | ConvertFrom-Json
-        if ($observed.run_python.stdout -cne "42" -or
-            $observed.run_python.'outputs/result.txt' -cne "42" -or
-            $observed.run_python.timeout_status -cne "timed_out" -or
-            $observed.run_python.'outputs/before-timeout.txt' -cne "saved" -or
-            $observed.workspace_workbook_read.sheet -cne "Comparison" -or
-            $observed.workspace_workbook_read.B2 -cne "12,000") {
-            throw "Installed Windows host results differ from the synthetic fixtures."
+        if ($WorkspaceQa) {
+            Invoke-CheckedProcess $Binary @("--check-windows-workspace") 480
+            $receipt = Join-Path $profileDirectory "windows-workspace-qa.json"
+            $observed = Get-Content -LiteralPath $receipt -Raw | ConvertFrom-Json
+            if ($observed.run_python.stdout -cne "42" -or
+                $observed.run_python.'outputs/result.txt' -cne "42" -or
+                $observed.run_python.timeout_status -cne "timed_out" -or
+                $observed.run_python.'outputs/before-timeout.txt' -cne "saved" -or
+                $observed.workspace_workbook_read.sheet -cne "Comparison" -or
+                $observed.workspace_workbook_read.B2 -cne "12,000") {
+                throw "Installed Windows host results differ from the synthetic fixtures."
+            }
+            Copy-Item -LiteralPath $receipt -Destination (Join-Path $env:RUNNER_TEMP "windows-workspace-qa.json")
+            Write-Host "Installed run_python returned 42 and wrote 42 to outputs/result.txt. Installed workspace_workbook_read returned Comparison!B2 = 12,000."
         }
-        Copy-Item -LiteralPath $receipt -Destination (Join-Path $env:RUNNER_TEMP "windows-workspace-qa.json")
-        Write-Host "Installed run_python returned 42 and wrote 42 to outputs/result.txt. Installed workspace_workbook_read returned Comparison!B2 = 12,000."
     } finally {
         if (Test-Path -LiteralPath $profileDirectory) {
             Remove-Item -LiteralPath $profileDirectory -Recurse -Force
@@ -235,6 +237,13 @@ if ($ExpectedVersion -notmatch '^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]
     throw "Expected version must be canonical X.Y.Z or X.Y.Z-rc.N."
 }
 
+if (($Qa -and $Beta) -or (($Qa -or $Beta) -and $RequireDistributionSigning)) {
+    throw "Choose one of QA, unsigned beta, or signed distribution."
+}
+if ($Beta -and $env:GITHUB_ACTIONS -ne "true") {
+    throw "The Windows beta inspection requires a disposable GitHub Actions runner."
+}
+
 $scriptDir = $PSScriptRoot
 $appRoot = Split-Path -Parent $scriptDir
 $repoRoot = (Resolve-Path (Join-Path $appRoot "..\..")).Path
@@ -242,9 +251,6 @@ $tauriConfigPath = Join-Path $appRoot "src-tauri\tauri.conf.json"
 $tauriConfig = Get-Content -LiteralPath $tauriConfigPath -Raw | ConvertFrom-Json
 $productName = [string]$tauriConfig.productName
 if ($Qa) {
-    if ($RequireDistributionSigning) {
-        throw "QA expects the unsigned test package."
-    }
     $qaConfig = Get-Content -LiteralPath (Join-Path $appRoot "src-tauri\tauri.windows-qa.conf.json") -Raw |
         ConvertFrom-Json
     $productName = [string]$qaConfig.productName
@@ -421,7 +427,7 @@ try {
         throw "Installed app registration identity is invalid."
     }
 
-    $resourceConfig = if ($Qa) { "tauri.package-smoke.conf.json" } else { "tauri.release.conf.json" }
+    $resourceConfig = if ($Qa -or $Beta) { "tauri.package-smoke.conf.json" } else { "tauri.release.conf.json" }
     $resourceMap = (Get-Content -LiteralPath (Join-Path $appRoot "src-tauri\$resourceConfig") -Raw |
         ConvertFrom-Json).bundle.resources
     $agentEntries = @($resourceMap.PSObject.Properties | Where-Object { $_.Value -like "loupist-agent/*" })
@@ -474,7 +480,18 @@ try {
     )
 
     if ($Qa) {
-        Test-InstalledQaRestart $mainBinary $productName $qaConfig.identifier $pythonBinary
+        $homeDirectory = [Environment]::GetFolderPath("UserProfile")
+        $qaProfile = Join-Path $homeDirectory ".loupist\profiles\$($qaConfig.identifier)"
+        Test-InstalledRestart $mainBinary $productName $qaProfile $pythonBinary -WorkspaceQa
+    }
+    if ($Beta) {
+        $homeDirectory = [Environment]::GetFolderPath("UserProfile")
+        $productionProfile = Join-Path $homeDirectory ".loupist"
+        Test-InstalledRestart $mainBinary $productName $productionProfile $pythonBinary
+        Invoke-CheckedProcess $mainBinary @("--check-bundled-helpers") 420
+        if (Test-Path -LiteralPath $productionProfile) {
+            throw "Headless beta preflight wrote to the production app profile."
+        }
     }
 
     if ($RequireDistributionSigning) {

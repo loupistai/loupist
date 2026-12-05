@@ -28,6 +28,16 @@ fn main() {
     if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("windows") {
         embed_windows_python_manifest_digest();
     }
+    if std::env::var_os("CARGO_FEATURE_WINDOWS_BETA").is_some() {
+        assert!(
+            release_profile()
+                && std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("windows")
+                && std::env::var_os("CARGO_FEATURE_WINDOWS_QA").is_none()
+                && std::env::var_os("CARGO_FEATURE_EVAL_HARNESS").is_none(),
+            "the Windows beta requires the Windows release profile without QA instrumentation"
+        );
+        embed_windows_beta_pins();
+    }
     embed_marketplace_bundle();
     check_world_model_list();
     tauri_build::build()
@@ -182,6 +192,16 @@ fn runtime_tree_digest(root: &Path) -> Result<String> {
         tree.update(digest);
     }
     Ok(hex_digest(tree.finalize().as_slice()))
+}
+
+fn embed_windows_beta_pins() {
+    let worker = Path::new("resources/python-runtime/loupist-python-worker.exe");
+    println!("cargo:rerun-if-changed={}", worker.display());
+    let worker = fs::read(worker).expect("stage the Windows beta Python worker");
+    println!(
+        "cargo:rustc-env=LOUPIST_WINDOWS_BETA_WORKER_SHA256={}",
+        hex_digest(Sha256::digest(worker).as_slice())
+    );
 }
 
 fn collect_runtime_records(

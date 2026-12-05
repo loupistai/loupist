@@ -19,7 +19,7 @@ use crate::fs::windows::{
     ensure_no_reparse_points, filesystem_identity, metadata_is_reparse, open_directory_no_reparse,
     open_parent_directories_no_reparse, reopen_regular_no_reparse_for_identity,
 };
-#[cfg(all(not(debug_assertions), windows))]
+#[cfg(all(not(debug_assertions), windows, not(feature = "windows-beta")))]
 use crate::fs::windows::{authenticode_signer_certificate, open_regular_no_reparse};
 
 static APP_EXECUTABLE: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
@@ -74,6 +74,8 @@ pub struct VerifiedExecutable {
     _opened: File,
     #[cfg(windows)]
     _parent_directories: Vec<File>,
+    #[cfg(all(windows, feature = "windows-beta"))]
+    _bundle_files: Vec<File>,
 }
 
 /// Creates temporary storage with no group or other access, even under a permissive umask.
@@ -345,7 +347,8 @@ fn reject_changed_path(
 /// helper to remain inside the current signed app bundle, the whole bundle and
 /// helper signatures to validate, and both executables to share an Apple-anchored Team ID
 /// or (for a teamless app) its actual leaf certificate. Ad-hoc apps fail closed. A
-/// Windows release requires the native Authenticode trust policy to accept it.
+/// Windows release requires Authenticode. The unsigned Windows beta uses
+/// build-pinned bundle resources and keeps their files open through launch.
 pub fn verify_executable(path: &Path) -> Result<VerifiedExecutable, ArtifactTrustError> {
     #[cfg(windows)]
     ensure_no_reparse_points(path).map_err(|_| ArtifactTrustError::Untrusted)?;
@@ -375,7 +378,7 @@ pub fn verify_executable(path: &Path) -> Result<VerifiedExecutable, ArtifactTrus
     #[cfg(all(not(debug_assertions), target_os = "macos"))]
     verify_macos_distribution_identity(path)?;
 
-    #[cfg(all(not(debug_assertions), windows))]
+    #[cfg(all(not(debug_assertions), windows, not(feature = "windows-beta")))]
     {
         let helper_signer =
             authenticode_signer_certificate(path, &opened).ok_or(ArtifactTrustError::Untrusted)?;
@@ -390,12 +393,55 @@ pub fn verify_executable(path: &Path) -> Result<VerifiedExecutable, ArtifactTrus
         }
     }
 
+    #[cfg(all(windows, feature = "windows-beta"))]
+    let bundle_files = verify_windows_beta_bundle(path, &opened)?;
+
     Ok(VerifiedExecutable {
         #[cfg(windows)]
         _opened: opened,
         #[cfg(windows)]
         _parent_directories: parent_directories,
+        #[cfg(all(windows, feature = "windows-beta"))]
+        _bundle_files: bundle_files,
     })
+}
+
+#[cfg(all(windows, feature = "windows-beta"))]
+fn verify_windows_beta_bundle(path: &Path, opened: &File) -> Result<Vec<File>, ArtifactTrustError> {
+    let app = app_executable()?;
+    let resources = app.parent().ok_or(ArtifactTrustError::Untrusted)?;
+    let path = path.canonicalize()?;
+    let location = path
+        .strip_prefix(resources)
+        .map_err(|_| ArtifactTrustError::Untrusted)?;
+    if location == Path::new("pi-runtime/loupist-pi.exe")
+        || location == Path::new("pi-runtime/openbb/loupist-openbb.exe")
+    {
+        return crate::pi::verify_pinned_runtime_tree(
+            &resources.join("pi-runtime"),
+            env!("LOUPIST_PI_RUNTIME_TREE_SHA256"),
+        )
+        .map_err(|_| ArtifactTrustError::Untrusted);
+    }
+    if location == Path::new("python-runtime/loupist-python-worker.exe") {
+        const MAX_WORKER_BYTES: u64 = 256 * 1024 * 1024;
+        let mut stream = opened.take(MAX_WORKER_BYTES + 1);
+        let mut hash = Sha256::new();
+        let mut buffer = [0; 64 * 1024];
+        loop {
+            let size = stream.read(&mut buffer)?;
+            if size == 0 {
+                break;
+            }
+            hash.update(&buffer[..size]);
+        }
+        if stream.limit() != 0
+            && hex::encode(hash.finalize()) == env!("LOUPIST_WINDOWS_BETA_WORKER_SHA256")
+        {
+            return Ok(Vec::new());
+        }
+    }
+    Err(ArtifactTrustError::Untrusted)
 }
 
 fn metadata_is_untrusted(metadata: &std::fs::Metadata) -> bool {

@@ -1456,6 +1456,46 @@ def provider_callback_smoke(
                 return
 
 
+def provider_device_smoke(
+    process: subprocess.Popen[str], lines: queue.Queue[str]
+) -> None:
+    send_json(
+        process,
+        {
+            "id": "login-xai-fixture",
+            "type": "prompt",
+            "message": "/loupist-provider-login xai en",
+        },
+    )
+    deadline = time.monotonic() + TIMEOUT_SECONDS
+    while time.monotonic() < deadline:
+        message = read_json_line(lines, max(0.01, deadline - time.monotonic()))
+        value = message.get("message")
+        if message.get("type") == "extension_error":
+            raise RuntimeError(
+                "SuperGrok provider extension failed before device authorization"
+            )
+        if (
+            message.get("method") == "notify"
+            and isinstance(value, str)
+            and value.startswith("loupist-provider/1:")
+        ):
+            event = json.loads(value.removeprefix("loupist-provider/1:"))
+            if event.get("type") == "failed":
+                raise RuntimeError(
+                    "SuperGrok provider did not reach device authorization"
+                )
+            if (
+                event.get("type") == "device_code"
+                and event.get("user_code") == "QA12-TEST"
+            ):
+                print(
+                    "Installed SuperGrok provider passed: synthetic device authorization reached."
+                )
+                return
+    raise RuntimeError("SuperGrok device authorization fixture timed out")
+
+
 def provider_extension_smoke(
     executable: Path,
     runtime_dir: Path,
@@ -1494,6 +1534,26 @@ def provider_extension_smoke(
         shutil.copytree(
             native_search_modules, isolated_agent / native_search_modules.name
         )
+        if WINDOWS:
+            # The wrapper is confined to this disposable process. It uses the
+            # packaged extension and Pi provider but never makes an HTTP request.
+            fixture = isolated_agent / "windows-provider-smoke.mjs"
+            fixture.write_text(
+                """import provider from "./loupist-provider-extension.mjs";
+globalThis.fetch = async (url, init) => {
+  if (String(url) !== "https://auth.x.ai/oauth2/device/code" || init?.method !== "POST") {
+    throw new Error("Unexpected outbound request in offline provider smoke");
+  }
+  return Response.json({
+    device_code: "synthetic-only", user_code: "QA12-TEST",
+    verification_uri: "https://accounts.x.ai/oauth2/device", expires_in: 120, interval: 60,
+  });
+};
+export default provider;
+""",
+                encoding="utf-8",
+            )
+            isolated_extension = fixture
         result_path = root / "result.json"
         descriptor = os.open(result_path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
         os.close(descriptor)
@@ -1618,6 +1678,8 @@ def provider_extension_smoke(
             provider_callback_smoke(
                 process, lines, "openai-codex", "en", "State mismatch."
             )
+            if WINDOWS:
+                provider_device_smoke(process, lines)
             stop_root_process(process)
             completed = True
         finally:

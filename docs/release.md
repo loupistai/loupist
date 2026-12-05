@@ -13,6 +13,12 @@ python3 apps/loupist/scripts/set-version.py --check --version X.Y.Z-rc.N
 
 The command rejects an already-diverged tree before writing any file, updates every authored version and lockfile copy together, and keeps `Info.plist` at the SemVer base version for RCs. Use `--dry-run` to review a transition first.
 
+The manual Windows beta uses `windows-vX.Y.Z-rc.N` and the matching SemVer in
+the app. Publish the qualified unsigned x64 NSIS installer as a GitHub
+prerelease with `SHA256SUMS` and `BUILD-INFO.txt`. Keep the macOS Latest and
+updater metadata on the regular `v*` release track. Verify the public installer
+download against the CI artifact digest after publishing. [Windows beta checks](ci-cd.md#windows-x64-beta)
+
 The release workflow also runs `apps/loupist/scripts/check-market-calendar.mjs`: a
 tag is refused while `market-calendar.json` lacks the current year for an exchange.
 Add each exchange's holidays only from its own published calendar.

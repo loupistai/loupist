@@ -12,7 +12,7 @@ pub use app_menu::macos::assert_edit_menu_contract;
 mod bridge_contract;
 mod briefings;
 mod broker;
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", all(windows, feature = "windows-beta")))]
 mod bundle_self_test;
 mod calculations;
 mod chat;
@@ -67,7 +67,7 @@ pub(crate) const E2E_APP_IDENTIFIER: &str = "com.monarchjuno.loupist.e2e";
 pub fn run() {
     // Run before Tauri construction, single-instance registration or app-data
     // recovery: preflight must never open the production profile or a window.
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", all(windows, feature = "windows-beta")))]
     if let Some(result) = bundle_self_test::requested(std::env::args_os()) {
         if let Err(error) = &result {
             eprintln!("Release helper preflight failed: {error}");
