@@ -122,7 +122,6 @@ pub(super) fn open_relative(
     directory: bool,
 ) -> Result<File, CommandError> {
     use crate::fs::windows::{open_child_directory, open_child_regular};
-    use std::ffi::OsStr;
 
     if path == "." {
         if !directory {
@@ -130,6 +129,25 @@ pub(super) fn open_relative(
         }
         return root.directory_handle().try_clone().map_err(io_error);
     }
+    open_windows_entry(
+        root,
+        path,
+        if directory {
+            open_child_directory
+        } else {
+            open_child_regular
+        },
+    )
+}
+
+#[cfg(windows)]
+fn open_windows_entry(
+    root: &BoundLoupistRoot,
+    path: &str,
+    open_leaf: fn(&File, &std::ffi::OsStr) -> std::io::Result<File>,
+) -> Result<File, CommandError> {
+    use crate::fs::windows::open_child_directory;
+    use std::ffi::OsStr;
     let mut parts = path.rsplitn(2, '/');
     let leaf = OsStr::new(parts.next().unwrap());
     let mut ancestors = Vec::new();
@@ -140,11 +158,7 @@ pub(super) fn open_relative(
         }
     }
     let parent = ancestors.last().unwrap_or(root.directory_handle());
-    if directory {
-        open_child_directory(parent, leaf).map_err(io_error)
-    } else {
-        open_child_regular(parent, leaf).map_err(io_error)
-    }
+    open_leaf(parent, leaf).map_err(io_error)
 }
 
 #[cfg(not(any(unix, windows)))]
@@ -419,8 +433,19 @@ pub(crate) fn exact_text(
 
 pub(crate) fn check_existing(root: &BoundLoupistRoot, input: &str) -> Result<String, CommandError> {
     let path = relative_path(input)?;
+    #[cfg(windows)]
+    if path != "." {
+        let file = open_windows_entry(root, &path, crate::fs::windows::open_child_for_reveal)?;
+        let metadata = file.metadata().map_err(io_error)?;
+        if !(metadata.is_file() || metadata.is_dir()) {
+            return Err(CommandError::invalid(
+                "select a workspace file or directory",
+            ));
+        }
+    }
     // Try the exact entry as a directory, then as a regular file. Neither path
     // follows a symlink or launches an executable.
+    #[cfg(not(windows))]
     if open_relative(root, &path, true).is_err() {
         open_relative(root, &path, false)?;
     }
@@ -463,6 +488,28 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let root = BoundLoupistRoot::open_unbound(dir.path().canonicalize().unwrap()).unwrap();
         (dir, root)
+    }
+
+    #[test]
+    #[cfg(windows)]
+    fn reveal_accepts_a_file_held_for_writing_and_preview_waits_for_close() {
+        use std::os::windows::fs::OpenOptionsExt;
+        let (dir, root) = fixture();
+        let relative = "잠긴 문서, 1.txt";
+        let file = dir.path().join(relative);
+        std::fs::write(&file, "저장된 내용").unwrap();
+        let writer = std::fs::OpenOptions::new()
+            .write(true)
+            .share_mode(0)
+            .open(&file)
+            .unwrap();
+        assert_eq!(check_existing(&root, relative).unwrap(), relative);
+        assert!(read(&root, relative).is_err());
+        drop(writer);
+        assert_eq!(
+            read(&root, relative).unwrap().content.as_deref(),
+            Some("저장된 내용")
+        );
     }
 
     #[test]

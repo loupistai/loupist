@@ -18,7 +18,9 @@ use crate::domain::RootFilesystemIdentity;
 mod private;
 mod relative;
 pub(crate) use private::private_directory_security;
-pub(crate) use relative::{open_child_directory, open_child_no_reparse, open_child_regular};
+pub(crate) use relative::{
+    open_child_directory, open_child_for_reveal, open_child_no_reparse, open_child_regular,
+};
 
 const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x0000_0400;
 const FILE_FLAG_BACKUP_SEMANTICS: u32 = 0x0200_0000;

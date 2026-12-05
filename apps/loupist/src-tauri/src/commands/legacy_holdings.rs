@@ -653,8 +653,7 @@ pub async fn legacy_holdings_reveal(runtime: State<'_, Arc<Runtime>>) -> Result<
         )
         .map_err(internal)?;
         #[cfg(windows)]
-        crate::util::windows_reveal::reveal(&target)
-            .map_err(internal)?;
+        crate::util::windows_reveal::reveal(&target).map_err(internal)?;
         #[cfg(not(any(target_os = "macos", windows)))]
         open::that_detached(target.parent().unwrap_or(&target)).map_err(internal)?;
         Ok(())

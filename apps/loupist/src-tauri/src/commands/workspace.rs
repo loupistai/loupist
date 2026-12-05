@@ -189,8 +189,7 @@ pub async fn workspace_reveal(
         }
         #[cfg(windows)]
         {
-            crate::util::windows_reveal::reveal(&path)
-                .map_err(super::map_internal)?;
+            crate::util::windows_reveal::reveal(&path).map_err(super::map_internal)?;
         }
         #[cfg(not(any(target_os = "macos", windows)))]
         {

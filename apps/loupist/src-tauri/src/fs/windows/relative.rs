@@ -175,3 +175,19 @@ pub(crate) fn open_child_regular(parent: &File, name: &OsStr) -> io::Result<File
         )
     }
 }
+
+/// Inspect an entry for Explorer without opening its contents or excluding its writer.
+pub(crate) fn open_child_for_reveal(parent: &File, name: &OsStr) -> io::Result<File> {
+    // SAFETY: the parent is pinned and the single named entry cannot be reparsed.
+    unsafe {
+        open_child_no_reparse(
+            parent,
+            name,
+            FILE_READ_ATTRIBUTES,
+            FILE_SHARE_READ | FILE_SHARE_WRITE,
+            FILE_OPEN,
+            0,
+            None,
+        )
+    }
+}
