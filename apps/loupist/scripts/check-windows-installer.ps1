@@ -92,6 +92,74 @@ function Assert-SameFile([string]$Expected, [string]$Actual) {
     }
 }
 
+function Test-InstalledQaRestart([string]$Binary, [string]$Product, [string]$Identifier, [string]$Python) {
+    if ($env:GITHUB_ACTIONS -ne "true") {
+        throw "The desktop restart smoke requires a disposable GitHub Actions runner."
+    }
+    $homeDirectory = [Environment]::GetFolderPath("UserProfile")
+    $profileDirectory = Join-Path $homeDirectory ".loupist\profiles\$Identifier"
+    $catalog = Join-Path $profileDirectory "catalog.sqlite3"
+    if (Test-Path -LiteralPath $profileDirectory) {
+        throw "The installed desktop smoke requires a fresh QA profile."
+    }
+
+    $created = $null
+    try {
+        foreach ($launch in 1..2) {
+            $startInfo = [Diagnostics.ProcessStartInfo]::new($Binary)
+            $startInfo.WorkingDirectory = $env:RUNNER_TEMP
+            $startInfo.UseShellExecute = $false
+            $app = [Diagnostics.Process]::Start($startInfo)
+            if ($null -eq $app) { throw "Failed to start the installed QA app." }
+            try {
+                $deadline = [DateTime]::UtcNow.AddSeconds(120)
+                while ($true) {
+                    if ($app.HasExited) {
+                        throw "The QA app exited before its window and catalog were ready (exit $($app.ExitCode))."
+                    }
+                    $app.Refresh()
+                    if ($app.MainWindowHandle -ne [IntPtr]::Zero -and $app.MainWindowTitle -eq $Product -and
+                        (Test-Path -LiteralPath $catalog -PathType Leaf)) {
+                        $webview = Get-CimInstance Win32_Process -Filter "ParentProcessId = $($app.Id) AND Name = 'msedgewebview2.exe'"
+                        if ($webview) { break }
+                    }
+                    if ([DateTime]::UtcNow -ge $deadline) {
+                        throw "The installed QA app did not open its window, WebView2 and catalog within 120 seconds."
+                    }
+                    Start-Sleep -Milliseconds 500
+                }
+
+                $catalogCreated = (Get-Item -LiteralPath $catalog).CreationTimeUtc
+                if ($launch -eq 2 -and $catalogCreated -ne $created) {
+                    throw "The QA catalog was replaced on restart."
+                }
+                $created = $catalogCreated
+                if (-not $app.CloseMainWindow() -or -not $app.WaitForExit(20000) -or $app.ExitCode -ne 0) {
+                    throw "The installed QA app did not close cleanly."
+                }
+                Invoke-CheckedProcess $Python @(
+                    "-c",
+                    "import pathlib, sqlite3, sys; catalog = pathlib.Path(sys.argv[1]).as_uri(); connection = sqlite3.connect(catalog + '?mode=ro', uri=True); assert connection.execute('PRAGMA quick_check').fetchone() == ('ok',); connection.execute('SELECT count(*) FROM loupist_profiles').fetchone()",
+                    $catalog
+                ) 15
+                Write-Host "Installed QA app launch $launch passed: native window, WebView2, QA catalog, clean exit."
+            } finally {
+                if (-not $app.HasExited) {
+                    $app.Kill($true)
+                    if (-not $app.WaitForExit(10000)) {
+                        throw "The timed-out QA app process could not be stopped."
+                    }
+                }
+                $app.Dispose()
+            }
+        }
+    } finally {
+        if (Test-Path -LiteralPath $profileDirectory) {
+            Remove-Item -LiteralPath $profileDirectory -Recurse -Force
+        }
+    }
+}
+
 function Get-IsolatedInstallationCleanupState(
     [string]$InstallRoot,
     [string]$UninstallRegistryPath,
@@ -386,6 +454,15 @@ try {
         "--target", "x86_64-pc-windows-msvc",
         "--verify"
     )
+    Invoke-CheckedProcess $pythonBinary @(
+        (Join-Path $scriptDir "stage-embed-assets.py"),
+        "--destination", $embedAssets,
+        "--verify"
+    )
+
+    if ($Qa) {
+        Test-InstalledQaRestart $mainBinary $productName $qaConfig.identifier $pythonBinary
+    }
 
     if ($RequireDistributionSigning) {
         $signedBinaries = @($mainBinary, $piBinary, $uninstaller)

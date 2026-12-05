@@ -71,7 +71,9 @@ current-user NSIS installer from that exact commit using the shared package
 resource map, pinned Pi, OpenBB, ripgrep, the embedding model and Python WASI.
 The job installs into a disposable path containing Korean characters, checks
 the installed x64 executables and resource contents, runs offline helper
-checks and uninstalls the app.
+checks, opens and restarts the installed desktop against its QA catalog, and
+uninstalls the app. The restart smoke uses an empty catalog on a disposable
+runner.
 
 The artifact contains the installer, its SHA-256 and the build identity.
 Loupist Windows QA uses the source version, a separate profile and the debug

@@ -48,16 +48,19 @@ jobs:
           python apps/loupist/scripts/set-version.py --check
           python apps/loupist/scripts/check-sidecars.py --windows-job-self-test
 
-      - name: Install renderer dependencies and test workspace paths
+      - name: Install renderer dependencies
         working-directory: apps/loupist
         shell: pwsh
-        run: |
-          npm ci
-          node --test agent/workspace-resources.test.mjs agent/workspace-tools.test.mjs
+        run: npm ci
 
       - name: Stage pinned Windows helpers
         shell: pwsh
         run: apps/loupist/scripts/stage-windows-x64.ps1
+
+      - name: Test workspace paths and bundled ripgrep
+        working-directory: apps/loupist
+        shell: pwsh
+        run: node --test agent/workspace-resources.test.mjs agent/workspace-tools.test.mjs
 
       - name: Build unsigned x64 NSIS test installer
         working-directory: apps/loupist
