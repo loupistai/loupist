@@ -7,13 +7,12 @@ on:
 permissions:
   contents: read
 
-concurrency:
-  group: loupist-windows-x64-${{ github.ref }}
-  cancel-in-progress: true
-
 jobs:
   host-tests:
     if: github.repository == 'loupistai/loupist'
+    concurrency:
+      group: loupist-windows-host-tests-${{ github.ref }}
+      cancel-in-progress: true
     runs-on: windows-latest
     timeout-minutes: 45
     env:
@@ -36,9 +35,38 @@ jobs:
           exact_bytes_ single_process_job_refuses_descendants
           first_attachment_is_readable_in_the_same_turn_python_snapshot
           prepare_reuses_the_thread_and_wipe_keeps_only_the_runtime_directory
+      - name: Diagnose Windows test image startup on failure
+        if: failure()
+        shell: pwsh
+        run: |
+          $tests = Get-ChildItem apps/loupist/src-tauri/target/debug/deps/loupist_desktop-*.exe
+          foreach ($test in $tests) {
+            Write-Host "Checking imports of $($test.Name)"
+            $library = [IntPtr]::Zero
+            foreach ($line in (& llvm-readobj --coff-imports $test.FullName)) {
+              if ($line -match '^\s+Name: (.+\.dll)$') {
+                $dll = $Matches[1]
+                $library = [IntPtr]::Zero
+                if (-not [System.Runtime.InteropServices.NativeLibrary]::TryLoad($dll, [ref]$library)) {
+                  Write-Host "Unavailable DLL: $dll"
+                }
+              } elseif ($library -ne [IntPtr]::Zero -and $line -match '^\s+Symbol: (\S+) \(\d+\)$') {
+                $symbol = $Matches[1]
+                $address = [IntPtr]::Zero
+                if (-not [System.Runtime.InteropServices.NativeLibrary]::TryGetExport($library, $symbol, [ref]$address)) {
+                  Write-Host "Missing import: $dll!$symbol"
+                }
+              }
+            }
+          }
+          Get-WinEvent -FilterHashtable @{LogName='System'; Id=26; StartTime=(Get-Date).AddMinutes(-30)} -ErrorAction SilentlyContinue |
+            Select-Object -First 5 -ExpandProperty Message
 
   package-smoke:
     if: github.repository == 'loupistai/loupist'
+    concurrency:
+      group: loupist-windows-x64-${{ github.ref }}
+      cancel-in-progress: false
     runs-on: windows-latest
     timeout-minutes: 90
     env:
