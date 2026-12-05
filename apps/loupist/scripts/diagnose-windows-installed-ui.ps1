@@ -24,6 +24,9 @@ $evidence = [ordered]@{
         ctrlVFixture = 'not-run'; ctrlV = 'not-run'; menuFixture = 'not-run'; menu = 'not-run'
     }
     explorer = 'not-run'
+    explorerObservation = $null
+    explorerControl = 'not-run'
+    explorerControlObservation = $null
     appearance = 'not-run'
     closeExitCode = $null
     restartNewProcess = $null
@@ -186,27 +189,64 @@ function Read-AttachmentCount {
     return 0
 }
 
-function Measure-ExplorerSelection([string]$ExpectedFile) {
-    Click-Control @('Show in File Explorer', '파일 탐색기에서 보기', 'Show in file manager', '파일 관리자에서 보기')
-    $session = $script:App.SessionId
+function Normalize-ShellPath([string]$Path) {
+    if ($Path.StartsWith('\\?\UNC\', [StringComparison]::OrdinalIgnoreCase)) {
+        $Path = '\\' + $Path.Substring(8)
+    } elseif ($Path.StartsWith('\\?\', [StringComparison]::Ordinal)) {
+        $Path = $Path.Substring(4)
+    }
+    if ($Path -and [IO.Path]::IsPathRooted($Path)) {
+        try { return [IO.Path]::GetFullPath($Path).TrimEnd([char]'\') } catch {}
+    }
+}
+
+function Measure-ExplorerSelection([string]$ExpectedFile, [string]$ObservationKey) {
+    $comparison = [StringComparer]::OrdinalIgnoreCase
+    $target = Normalize-ShellPath $ExpectedFile
+    if (-not $target) { throw 'The Explorer fixture is not an absolute Windows path.' }
+    $parent = [IO.Path]::GetDirectoryName($target)
+    $name = [IO.Path]::GetFileName($target)
+    $counts = [ordered]@{
+        windows = 0; targetDirectoryWindows = 0; selectedItems = 0
+        matchingSelectedNames = 0; matchingSelectedPaths = 0; unavailableWindows = 0
+    }
+    $evidence[$ObservationKey] = $counts
     try {
         $shell = New-Object -ComObject Shell.Application
         $status = Wait-Observation {
+            foreach ($key in @($counts.Keys)) { $counts[$key] = 0 }
             foreach ($window in $shell.Windows()) {
-                if ([IO.Path]::GetFileName($window.FullName) -cne 'explorer.exe') { continue }
-                foreach ($entry in $window.Document.SelectedItems()) {
-                    if ($entry.Path -eq $ExpectedFile) { return 'selected-exact-file' }
+                try {
+                    if (-not $comparison.Equals([IO.Path]::GetFileName($window.FullName), 'explorer.exe')) { continue }
+                    $counts.windows++
+                    $view = $window.Document
+                    if ($comparison.Equals((Normalize-ShellPath $view.Folder.Self.Path), $parent)) {
+                        $counts.targetDirectoryWindows++
+                    }
+                    foreach ($entry in $view.SelectedItems()) {
+                        $counts.selectedItems++
+                        $selectedPath = Normalize-ShellPath $entry.Path
+                        if ($selectedPath -and $comparison.Equals([IO.Path]::GetFileName($selectedPath), $name)) {
+                            $counts.matchingSelectedNames++
+                        }
+                        if ($comparison.Equals($selectedPath, $target)) { $counts.matchingSelectedPaths++ }
+                    }
+                } catch {
+                    # A shell window can become unavailable as it opens, navigates or closes.
+                    $counts.unavailableWindows++
                 }
             }
+            if ($counts.matchingSelectedPaths) { return 'selected-exact-file' }
         }
         if ($status) { return $status }
     } catch {
         return 'unobserved-shell-automation-unavailable'
     }
-    if (@(Get-Process explorer -ErrorAction SilentlyContinue | Where-Object SessionId -eq $session).Count -eq 0) {
+    if (@(Get-Process explorer -ErrorAction SilentlyContinue | Where-Object SessionId -eq $script:App.SessionId).Count -eq 0) {
         return 'unobserved-no-interactive-explorer'
     }
-    if (-not $shell.Windows().Count) { return 'unobserved-no-explorer-window' }
+    if (-not $counts.windows) { return 'unobserved-no-explorer-window' }
+    if ($counts.unavailableWindows -ge $counts.windows) { return 'unobserved-explorer-windows-unavailable' }
     return 'fail-expected-selection-not-observed'
 }
 
@@ -346,9 +386,19 @@ print(json.dumps({"workspace": paths[0][0]}, ensure_ascii=True))
         $script:Step = 'observe Korean/spaced file contents'
         $null = Require-Control @($fixtureContents)
         $script:Step = 'file reveal'
-        $evidence.explorer = Measure-ExplorerSelection $fixtureFile
+        Click-Control @('Show in File Explorer', '파일 탐색기에서 보기', 'Show in file manager', '파일 관리자에서 보기')
+        $evidence.explorer = Measure-ExplorerSelection $fixtureFile 'explorerObservation'
     } catch {
         $evidence.explorer = "unobserved ($script:Step)"
+    }
+    if ($script:Step -eq 'file reveal' -and $evidence.explorer -ne 'selected-exact-file') {
+        try {
+            $explorer = Join-Path ([Environment]::GetFolderPath('Windows')) 'explorer.exe'
+            Start-Process -FilePath $explorer -ArgumentList ('/select,"' + $fixtureFile + '"')
+            $evidence.explorerControl = Measure-ExplorerSelection $fixtureFile 'explorerControlObservation'
+        } catch {
+            $evidence.explorerControl = 'unobserved-control-launch-error'
+        }
     }
 
     $script:Step = 'save appearance'
