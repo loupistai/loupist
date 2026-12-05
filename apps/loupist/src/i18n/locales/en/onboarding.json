@@ -130,7 +130,7 @@
     "declined": "You didn't allow Loupist to use your ChatGPT plan, so nothing was connected. Loupist needs that permission to answer.",
     "chatgptRejected": "OpenAI approved the sign-in in the browser but did not let this account connect. This can happen when the ChatGPT plan or workspace isn’t allowed to be used in other apps. Try again, or connect with an OpenAI API key or another account.",
     "notEligible": "This ChatGPT plan can't be used in other apps. Your workspace may have turned it off. An OpenAI API key works instead.",
-    "portBusy": "Another sign-in is already waiting, often the Codex app or a terminal. Close it, then try again.",
+    "portBusy": "ChatGPT could not open the local sign-in port (1455). If another sign-in is open, close it before trying again.",
     "timedOut": "Sign-in took too long. Try again.",
     "offline": "Check your connection, then try again.",
     "groupSignIn": "Sign in",

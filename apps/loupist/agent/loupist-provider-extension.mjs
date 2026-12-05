@@ -262,7 +262,16 @@ const TOKEN_ERRORS = new Set([
 export function loginFailure(error) {
   const message = String(error?.message ?? error ?? "");
   const exchange = /^OpenAI OAuth token request failed \(([1-5]\d\d)\): ([\s\S]*)$/u.exec(message);
-  if (!exchange) return { reason: loginFailureReason(message.toLowerCase()) };
+  if (!exchange) {
+    const reason = loginFailureReason(message.toLowerCase());
+    if (error?.syscall === "listen" && ["EACCES", "EPERM", "EADDRNOTAVAIL"].includes(error.code)) {
+      return { reason: "port_in_use", socket_error: error.code };
+    }
+    if (error?.code === "EADDRINUSE" || reason === "port_in_use") {
+      return { reason: "port_in_use", socket_error: "EADDRINUSE" };
+    }
+    return { reason };
+  }
 
   let body;
   try {
@@ -554,15 +563,15 @@ export default function loupistTerminalProviderExtension(pi) {
       const [id, language = "en", ...extra] = args.trim().split(/\s+/u);
       const providerId = validateProviderId(id);
       if (extra.length || !["en", "ko"].includes(language)) throw new Error("Invalid sign-in language");
-      const provider = ctx.modelRegistry.getProvider(providerId);
-      if (!provider?.auth?.oauth) throw new Error("Pi provider does not support OAuth");
-
       const controller = new AbortController();
-      const runtime = await credentialRuntime();
-      runtime.registerNativeProvider(provider);
       const previousFetch = globalThis.fetch;
-      globalThis.fetch = withLoupistSignInIdentity(previousFetch, providerId);
+      let provider;
       try {
+        provider = ctx.modelRegistry.getProvider(providerId);
+        if (!provider?.auth?.oauth) throw new Error("Pi provider does not support OAuth");
+        const runtime = await credentialRuntime();
+        runtime.registerNativeProvider(provider);
+        globalThis.fetch = withLoupistSignInIdentity(previousFetch, providerId);
         // Sign in with ChatGPT names this installation by a stable ID kept in
         // Pi's private settings directory (`ext_agent_host_id`). Pi puts
         // `agentName` on the page it opens (`agent_name_hint`, or Codex's

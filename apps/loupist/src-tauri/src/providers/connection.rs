@@ -1245,6 +1245,17 @@ async fn run_support_command(
             provider_operation_cancelled()
         }
         SupportFailure::Timeout => CommandError::internal("Pi provider setup timed out"),
+        SupportFailure::ExtensionFailed | SupportFailure::Rejected | SupportFailure::Stopped
+            if oauth.is_some() =>
+        {
+            let boundary = match error {
+                SupportFailure::ExtensionFailed => "extension_failed",
+                SupportFailure::Rejected => "rpc_rejected",
+                _ => "worker_stopped",
+            };
+            eprintln!("Loupist sign-in helper ended: {boundary}");
+            connect_failed(ConnectFailure::Other)
+        }
         _ => CommandError::internal("Pi provider setup failed"),
     })?;
     outcome
@@ -1710,6 +1721,7 @@ enum ExtensionProviderEvent {
         reason: String,
         token_error: Option<String>,
         http_status: Option<u16>,
+        socket_error: Option<String>,
     },
 }
 
@@ -1826,6 +1838,7 @@ fn handle_provider_event_with_browser(
             reason,
             token_error,
             http_status,
+            socket_error,
         } => {
             if let (Some(code), Some(status @ 100..=599)) = (token_error, http_status) {
                 eprintln!(
@@ -1834,6 +1847,16 @@ fn handle_provider_event_with_browser(
                 );
             }
             let reason = ConnectFailure::from_extension(&reason);
+            if reason == ConnectFailure::PortInUse {
+                let code = match socket_error.as_deref() {
+                    Some("EADDRINUSE") => "EADDRINUSE",
+                    Some("EADDRNOTAVAIL") => "EADDRNOTAVAIL",
+                    Some("EACCES") => "EACCES",
+                    Some("EPERM") => "EPERM",
+                    _ => "unknown",
+                };
+                eprintln!("Loupist sign-in callback could not listen: {code}");
+            }
             if let Some(session) = oauth {
                 *session
                     .failure

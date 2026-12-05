@@ -185,7 +185,7 @@ it("exposes Copy link on DeviceCard when initial browser launch succeeded but re
 
 it.each([
   ["plan_permission_declined", "You didn't allow Loupist to use your ChatGPT plan, so nothing was connected.", "warning"],
-  ["port_in_use", "Another sign-in is already waiting, often the Codex app or a terminal.", "warning"],
+  ["port_in_use", "ChatGPT could not open the local sign-in port (1455).", "warning"],
   ["timed_out", "Sign-in took too long. Try again.", "warning"],
   ["other", "Could not connect your account.", "negative"],
 ] as const)("names one next step when sign-in fails with %s", async (reason, text, tone) => {

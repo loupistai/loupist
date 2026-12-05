@@ -20,6 +20,9 @@ client accepts its localhost callback or `code#state`. SuperGrok shows a device
 code. The device-code event carries `browser_opened` and the validated
 `verification_uri` so the renderer can offer the link if the browser did
 not open. Typed failures offer Retry or Use an API key for an ineligible plan.
+If ChatGPT cannot listen on its loopback port, the alert identifies the local
+port and the support diagnostic records a fixed socket error category.
+Local setup failures use the same bounded failure event as provider errors.
 
 Create shows My portfolio preselected in the template grid (`LoupistTemplateFields`)
 and Continue. Custom also asks for Focus. Crypto, Macro and Commodities offer follow
