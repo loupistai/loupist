@@ -221,6 +221,99 @@ installed release), and confirm actual app content in a screenshot. The command
 reports `visibleWindowVerified: false`; process discovery is not visual proof.
 Never fall back to launching the installed app.
 
+## Windows x64 QA on a physical PC
+
+Use the **Loupist Windows QA** NSIS installer for this checklist. The Actions
+package smoke installs to a disposable Korean path, inspects the installed
+x64 files and runs the bundled helpers. The runner opens the installed app
+twice and checks for the QA window, its WebView2 process, clean exits, and the
+same readable SQLite catalog across both launches before uninstalling.
+
+On the PC, exercise the interactive installer, rendered WebView2 controls,
+Korean IME, native file picker, and user changes saved across a restart.
+The bundled Python WASI smoke starts the worker directly. The Windows app's
+`run_python` and workbook preview commands remain unavailable.
+
+### Prepare the PC and verify the installer
+
+1. Use a dedicated standard Windows account with a fresh QA profile on a
+   physical x64 PC. Record the Windows edition and build from `winver`, the
+   system type, and the display scale. Use only synthetic files. Skip account
+   sign-in, API keys, and requests that use a provider.
+2. Extract `loupist-windows-x64-qa` from the successful Actions run in
+   `loupistai/loupist` approved for this test. In PowerShell, open the extracted
+   folder and check the installer against the receipt.
+
+   ```powershell
+   Get-Content -LiteralPath .\BUILD-INFO.txt
+   $installers = @(Get-ChildItem -LiteralPath . -Filter '*-setup.exe' -File)
+   if ($installers.Count -ne 1) { throw 'Expected exactly one installer' }
+   $installer = $installers[0]
+   $sha256 = (Get-FileHash -LiteralPath $installer.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+   if ("$sha256  $($installer.Name)" -cne (Get-Content -LiteralPath .\SHA256SUMS -Raw).Trim()) {
+       throw 'Installer SHA-256 does not match its receipt'
+   }
+   (Get-AuthenticodeSignature -LiteralPath $installer.FullName).Status
+   ```
+
+   Match the receipt's source commit to the approved Actions run, the target
+   to `x86_64-pc-windows-msvc`, and the receipt's SHA-256 to the computed hash.
+   The expected signature status is `NotSigned`. If the PC's security policy
+   blocks the install, record the dialog and stop that run.
+3. Check that `%USERPROFILE%\.loupist\profiles\com.monarchjuno.loupist.windows-qa`
+   is absent before the first launch. If it exists, use a fresh test account.
+   Record the [WebView2 Runtime version or its absence][webview2-runtime] before
+   starting the installer. Use a separate disposable PC or account setup
+   where the runtime is already absent to test bootstrapping, if available.
+
+### Run the installed app
+
+1. Open the verified installer in Explorer. Choose a fresh current-user
+   destination containing Korean characters and a space, such as
+   `%LOCALAPPDATA%\루피스트 QA\Loupist Windows QA` with the variable expanded.
+   Complete setup and launch **Loupist Windows QA** from Start. Confirm the
+   installer and Installed apps entry identify the QA product and that the
+   destination contains `loupist.exe`. If the installer downloads WebView2,
+   record the result and the installed runtime version.
+2. Confirm the first-run screen draws and responds to keyboard and pointer
+   input. Acknowledge the AI notice, select **Look around first**, and create a
+   Loupist named `QA 한글` with the default template. Confirm its name and Bot
+   are visible, and the QA profile now contains `catalog.sqlite3`.
+3. Switch to Korean Microsoft IME with the Windows input selector. In Bot's
+   composer, type `QA 64: 한글 입력` with the physical keyboard. Press Enter
+   once while the last syllable is still composing. Compare the committed
+   text with the sample and check that the draft stays in the composer.
+   Edit one syllable with Backspace, retype it, and use Shift+Enter after
+   composition to add a newline. Confirm the caret and text remain in the
+   right places. [Microsoft IME input instructions.][windows-ime]
+4. Create a UTF-8 file named `샘플 자료.txt` in a fresh local directory named
+   `루피스트 검증`. Put `QA 64 한글 파일` in it. Open the composer's **+**
+   menu, choose **Files…**, and use the native picker to select the file.
+   Confirm the full Korean filename and one attachment in the draft. Leave
+   the text and file unsent.
+5. In **Settings → Appearance**, pick **Dark** and **한국어**. Return to Bot
+   and confirm the selected appearance, draft text and attachment. Close
+   the QA app normally, verify its installed `loupist.exe` has exited in
+   Task Manager, and launch it again from the same Start entry. Reopen Bot
+   if needed. Confirm the Loupist name, language, theme, draft, and single
+   attachment survived the process restart without repeating onboarding.
+6. Close the QA app and uninstall **Loupist Windows QA** through Installed
+   apps. Check that the QA entry and installed executable disappear. If the
+   uninstaller offers to remove app data, keep it until the report is complete.
+   Record any remaining QA files separately from the installed binaries.
+
+For each step, record pass, fail or blocked with the first observed error.
+Keep the Actions run URL, full source SHA, version, installer SHA-256, Windows
+build and architecture, WebView2 version before and after install, Korean IME
+selection, display scale, and sanitized screenshots of the install path,
+composed draft and reopened QA window. Mark WebView2 bootstrapping as untested
+if the runtime was already present. The restart check covers the QA catalog,
+appearance and Bot draft. Folder-copy, upgrade, signed distribution and live
+provider acceptance each require separate evidence.
+
+[webview2-runtime]: https://learn.microsoft.com/en-us/microsoft-edge/webview2/concepts/distribution#detect-if-a-webview2-runtime-is-already-installed
+[windows-ime]: https://support.microsoft.com/en-us/windows/hardware/input-devices/advanced-input-methods-for-east-asian-languages
+
 ## Live WebDriver library
 
 An authorized live Chat uses an isolated library and the existing development Pi
