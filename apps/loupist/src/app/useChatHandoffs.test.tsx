@@ -143,6 +143,39 @@ describe("useChatHandoffs", () => {
     expect(result.current.drafts.get(chatSessionKey("lou", "home-lou")).prompt).toBe("Watch bitcoin.");
   });
 
+  it("restores the owner's saved Bot draft and appends one editable asset subject from research", async () => {
+    const bridge = new MockLoupistBridge({ delay_ms: 0 });
+    const stored = { prompt: "Compare Q3", context: { pins: [], chips: [], inlineReferences: [], asOf: "2026-12-01" } };
+    vi.spyOn(bridge, "chatDraftRead").mockResolvedValue(stored);
+    const { result, setActiveThreadForLoupist } = renderHandoff({ bridge });
+    const research = result.current.drafts.get(chatSessionKey("lou", "thread-1"));
+    research.prompt = "My research";
+    const text = "삼성전기 (009150, KRX) ";
+    await act(() => result.current.handoff.askBotDraft(text));
+    await act(() => result.current.handoff.askBotDraft(text));
+    expect(bridge.chatDraftRead).toHaveBeenCalledExactlyOnceWith({ loupist_id: "lou", thread_id: "home-lou" });
+    expect(result.current.drafts.get(chatSessionKey("lou", "home-lou"))).toMatchObject({ prompt: "Compare Q3\n\n" + text, asOf: stored.context.asOf });
+    expect(research.prompt).toBe("My research");
+    expect(setActiveThreadForLoupist).toHaveBeenLastCalledWith("lou", "home-lou");
+  });
+
+  it("discards an outstanding Bot draft read after switching owners", async () => {
+    const bridge = new MockLoupistBridge({ delay_ms: 0 });
+    let finish!: (stored: { prompt: string }) => void;
+    vi.spyOn(bridge, "chatDraftRead").mockImplementation(() => new Promise(resolve => { finish = resolve; }));
+    const props = handoffProps({ bridge });
+    const { result, rerender } = renderHook(({ owner }) => {
+      const drafts = useChatDrafts();
+      return { drafts, handoff: useChatHandoffs({ ...props, drafts, selectedLoupistId: owner }) };
+    }, { initialProps: { owner: "lou" } });
+    const pending = result.current.handoff.askBotDraft("Look at this asset");
+    rerender({ owner: "second" });
+    await act(async () => { finish({ prompt: "Private prompt" }); await pending; });
+    expect(result.current.drafts.get(chatSessionKey("lou", "home-lou")).prompt).toBe("");
+    expect(result.current.drafts.get(chatSessionKey("second", "home-second")).prompt).toBe("");
+    expect(props.setActiveThreadForLoupist).not.toHaveBeenCalled();
+  });
+
   it("keeps the active research session on Fix and Discuss in chat without injecting boilerplate on Discuss", () => {
     const pin = { kind: "lens" as const, loupistId: "lou", recordId: "lens-1", objectId: "lens-1", label: "NVIDIA" };
     const { result, setActiveThreadForLoupist } = renderHandoff({ tab: "chat", effectiveThreadId: "session-42" });

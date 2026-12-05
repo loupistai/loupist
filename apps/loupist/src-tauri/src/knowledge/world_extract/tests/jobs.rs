@@ -1522,6 +1522,10 @@ fn an_exhausted_frozen_budget_does_not_repeat_paid_calls_or_quarantine_other_sou
     }
     let stopped = drive(&mut fixture, &job, &script, "fixture");
     assert_eq!(stopped.status, graph_jobs::JOB_PAUSED);
+    assert_eq!(
+        stopped.failure.as_ref().unwrap().kind,
+        graph_jobs::JobFailureKind::ModelAllowance
+    );
     assert_eq!(script.lock().unwrap().calls.len(), 2);
     assert!(stopped.document.inference_attempted);
     assert_eq!(stopped.document.interrupted_attempts, 0);
@@ -1955,7 +1959,10 @@ fn daily_budget_recovery(read_now: bool) {
     let (deferred, calls) = run(&mut fixture, now);
     assert_eq!(calls, 6);
     assert_eq!(deferred.status, graph_jobs::JOB_QUEUED);
-    assert_eq!(deferred.document.extraction.max_llm_calls, 26);
+    assert_eq!(
+        deferred.document.extraction.max_llm_calls,
+        fixture.settings.max_llm_calls - 6
+    );
     assert!(!deferred.document.inference_attempted);
     assert!(
         graph_jobs::queued_holds(&fixture.store.connection, LOUPIST, now)
@@ -1975,7 +1982,10 @@ fn daily_budget_recovery(read_now: bool) {
                 .unwrap();
         assert_eq!(promoted.job_id, job.job_id);
         assert!(promoted.document.user_attempt);
-        assert_eq!(promoted.document.extraction.max_llm_calls, 26);
+        assert_eq!(
+            promoted.document.extraction.max_llm_calls,
+            fixture.settings.max_llm_calls - 6
+        );
         now + 1_000
     } else {
         fixture
@@ -2002,7 +2012,10 @@ fn daily_budget_recovery(read_now: bool) {
     let (completed, calls) = run(&mut fixture, available_at);
     assert_eq!(completed.status, graph_jobs::JOB_COMPLETED);
     assert_eq!(calls, 7);
-    assert_eq!(completed.document.extraction.max_llm_calls, 19);
+    assert_eq!(
+        completed.document.extraction.max_llm_calls,
+        fixture.settings.max_llm_calls - 13
+    );
 }
 
 #[test]

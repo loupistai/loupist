@@ -1,3 +1,4 @@
+import { isWindowsPlatform } from "@/lib/platform";
 import { connectionText } from "@/lib/connectionCopy";
 import { keychainErrorMessage } from "@/lib/errors";
 import i18n, { useTranslation } from "@/i18n";
@@ -55,6 +56,7 @@ export function MarketplaceCard({ entry, connector, offFor, onSetup, onUnlock, p
   const [unlocking, setUnlocking] = useState(false);
   const [unlockError, setUnlockError] = useState<string | null>(null);
   const action = setupActionLabel(entry, connector);
+  const windows = isWindowsPlatform();
   const locked = connectionState(connector) === "locked";
   const savedKeyNeedsPermission = needsSavedKeyPermission(connector);
   const savedKeyDenied = connector?.credentials.some(({ last_error }) => last_error === "credential_saved_denied");
@@ -62,7 +64,7 @@ export function MarketplaceCard({ entry, connector, offFor, onSetup, onUnlock, p
   const savedKeyUnknown = connector?.credentials.some(({ last_error }) => last_error === "credential_status_unknown");
   const showRetry = locked || presenceUnavailable || savedKeyDenied;
   const checkDetail = locked
-    ? i18n.t("connections:marketplaceCard.lockedExplanation")
+    ? i18n.t(windows ? "connections:marketplaceCard.lockedExplanationWindows" : "connections:marketplaceCard.lockedExplanation")
     : presenceUnavailable
       ? i18n.t("connections:marketplaceCard.couldNotCheckSavedKey")
       : savedKeyDenied

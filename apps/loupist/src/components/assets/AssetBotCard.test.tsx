@@ -21,62 +21,24 @@ function taskFixture(patch: Partial<ScheduledTaskListItem> = {}): ScheduledTaskL
   };
 }
 
-it.each([
-  {
-    language: "en",
-    emptyCopy: "Let Bot watch for major moves or run regular learning on Northwind — it tracks and organizes updates automatically.",
-    cta: "+ Delegate tracking to Bot",
-    moves: "Major moves & catalysts",
-    learn: "Keep learning regularly",
-    lines: "Check watch conditions",
-    banned: "AI charges",
-  },
-  {
-    language: "ko",
-    emptyCopy: "Northwind의 주요 변동 알림이나 정기 학습을 봇에게 맡기면 스스로 추적하고 정리합니다.",
-    cta: "+ 봇에게 추적 맡기기",
-    moves: "주요 변동·이슈 알림",
-    learn: "정기 학습·정리",
-    lines: "설정한 조건 점검",
-    banned: "AI 요금",
-  },
-] as const)("renders zero switches and delegates tracking to Bot in $language", async ({ language, emptyCopy, cta, moves, learn, lines, banned }) => {
+const bot = { subject: "Northwind (NWD, US)", loupistName: "Scout", hasRead: false, showResearch: true, followed: true, onAsk: vi.fn() };
+
+it.each(["en", "ko"])("offers one schedule draft in %s", async language => {
   const original = i18n.language;
-  const user = userEvent.setup();
-  await act(async () => { await i18n.changeLanguage(language); });
+  await act(() => i18n.changeLanguage(language));
   try {
     const bridge = new MockLoupistBridge({ delay_ms: 0 });
-    const open = vi.fn(async () => undefined);
-    vi.spyOn(bridge, "assetsList").mockResolvedValue([{
-      assetId: "asset-test", name: "Northwind", reference: { ticker: "NWD", exchange: "US" }, followedAtMs: 1, createdAtMs: 0,
-    } as never]);
-
-    const { rerender } = render(<OpenProvider open={open}>
-      <AssetBotCard bridge={bridge} loupistId="loupist-quality" assetId="asset-test" hasLines={false} name="Northwind" />
-    </OpenProvider>);
-
-    expect(await screen.findByText(emptyCopy)).toBeVisible();
-    expect(screen.queryByRole("switch")).toBeNull();
-    expect(screen.queryByText(banned, { exact: false })).toBeNull();
-
-    await user.click(screen.getByRole("button", { name: cta }));
-    expect(open).toHaveBeenLastCalledWith({ kind: "ask-bot", text: expect.stringContaining("Northwind (NWD, US)") });
-
-    await user.click(screen.getByRole("button", { name: moves }));
-    expect(open).toHaveBeenLastCalledWith({ kind: "ask-bot", text: expect.stringContaining("Northwind (NWD, US)") });
-
-    await user.click(screen.getByRole("button", { name: learn }));
-    expect(open).toHaveBeenLastCalledWith({ kind: "ask-bot", text: expect.stringContaining("Northwind (NWD, US)") });
-
-    rerender(<OpenProvider open={open}>
-      <AssetBotCard bridge={bridge} loupistId="loupist-quality" assetId="asset-test" hasLines name="bitcoin" />
-    </OpenProvider>);
-    expect(screen.getByRole("button", { name: lines })).toBeVisible();
-    await user.click(screen.getByRole("button", { name: lines }));
-    expect(open).toHaveBeenLastCalledWith({ kind: "ask-bot", text: expect.stringContaining("bitcoin") });
-  } finally {
-    await act(async () => { await i18n.changeLanguage(original); });
-  }
+    const onAsk = vi.fn();
+    const card = (hasLines: boolean) => <AssetBotCard {...bot} bridge={bridge} loupistId="loupist-quality"
+      assetId="asset-test" hasLines={hasLines} name="Northwind" onAsk={onAsk} />;
+    const { rerender } = render(card(false));
+    expect(await screen.findByText(i18n.t("assets:assetPage.bot.noTasks"))).toBeVisible();
+    await userEvent.click(screen.getByRole("button", { name: i18n.t("assets:assetPage.bot.scheduleMoves") }));
+    expect(onAsk).toHaveBeenCalledExactlyOnceWith(i18n.t("briefings:schedule.assetBot.starterMovesPrompt", bot));
+    rerender(card(true));
+    await userEvent.click(screen.getByRole("button", { name: i18n.t("assets:assetPage.bot.scheduleLines") }));
+    expect(onAsk).toHaveBeenLastCalledWith(i18n.t("briefings:schedule.assetBot.starterLinesPrompt", bot));
+  } finally { await act(() => i18n.changeLanguage(original)); }
 });
 
 it("lists active, paused, trigger-arg-matched, and shared tasks with inline Pause, Resume, Open, and outcomes", async () => {
@@ -84,9 +46,6 @@ it("lists active, paused, trigger-arg-matched, and shared tasks with inline Paus
   const bridge = new MockLoupistBridge({ delay_ms: 0 });
   const open = vi.fn(async () => undefined);
   const setStatus = vi.spyOn(bridge, "scheduledTaskSetStatus").mockResolvedValue(taskFixture({ status: "paused" }));
-  vi.spyOn(bridge, "assetsList").mockResolvedValue([{
-    assetId: "asset-test", name: "Northwind", reference: null, followedAtMs: 1, createdAtMs: 0,
-  } as never]);
   installTasks(bridge, [
     taskFixture({
       id: "daily", kind: "learning", preset: "asset-daily", title: "Northwind each weekday", revision: 3, status: "active",
@@ -112,7 +71,7 @@ it("lists active, paused, trigger-arg-matched, and shared tasks with inline Paus
   } as never);
 
   render(<OpenProvider open={open}>
-    <AssetBotCard bridge={bridge} loupistId="loupist-quality" assetId="asset-test" hasLines={false} name="Northwind" />
+    <AssetBotCard {...bot} bridge={bridge} loupistId="loupist-quality" assetId="asset-test" hasLines={false} name="Northwind" />
   </OpenProvider>);
 
   const dailyRow = (await screen.findByText("Northwind each weekday")).closest("li")!;
@@ -150,7 +109,6 @@ it("confirms awaiting proposals inline or routes untested checks to Review", asy
     counters: { today: { day: "2026-11-25", evaluations: 0, reads: 0, met: 0 }, recent: [], agent_runs_today: 0, error_streak: 0, no_data_streak: 0, backoff_ms: 0, reads_blocked: false },
     stale_after_days: 5,
   };
-  vi.spyOn(bridge, "assetsList").mockResolvedValue([{ assetId: "asset-test", name: "Northwind", reference: null, followedAtMs: 1, createdAtMs: 0 } as never]);
   installTasks(bridge, [
     taskFixture({ id: "proposal-1", title: "Filings watch", status: "paused", awaiting_confirmation: true, revision: 6, terms: "New filings" }),
     taskFixture({ id: "tested-check", title: "Price check", status: "paused", awaiting_confirmation: true, revision: 7, trigger: { ...baseTrigger, proposal_test: dry } }),
@@ -158,7 +116,7 @@ it("confirms awaiting proposals inline or routes untested checks to Review", asy
   ]);
 
   render(<OpenProvider open={open}>
-    <AssetBotCard bridge={bridge} loupistId="loupist-quality" assetId="asset-test" hasLines={false} name="Northwind" />
+    <AssetBotCard {...bot} bridge={bridge} loupistId="loupist-quality" assetId="asset-test" hasLines={false} name="Northwind" />
   </OpenProvider>);
 
   const proposalRow = (await screen.findByText("Filings watch")).closest("li")!;
@@ -181,9 +139,6 @@ it("treats a check with one subject and two asset ids as shared", async () => {
   const bridge = new MockLoupistBridge({ delay_ms: 0 });
   const open = vi.fn(async () => undefined);
   const setStatus = vi.spyOn(bridge, "scheduledTaskSetStatus");
-  vi.spyOn(bridge, "assetsList").mockResolvedValue([{
-    assetId: "asset-test", name: "Northwind", reference: null, followedAtMs: 1, createdAtMs: 0,
-  } as never]);
   installTasks(bridge, [
     taskFixture({
       id: "shared-check", title: "Cross-asset band", status: "active",
@@ -198,7 +153,7 @@ it("treats a check with one subject and two asset ids as shared", async () => {
   ]);
 
   render(<OpenProvider open={open}>
-    <AssetBotCard bridge={bridge} loupistId="loupist-quality" assetId="asset-test" hasLines={false} name="Northwind" />
+    <AssetBotCard {...bot} bridge={bridge} loupistId="loupist-quality" assetId="asset-test" hasLines={false} name="Northwind" />
   </OpenProvider>);
 
   const row = (await screen.findByText("Cross-asset band")).closest("li")!;
@@ -212,13 +167,12 @@ it("treats a check with one subject and two asset ids as shared", async () => {
 
 it("shows calm unfollowed copy with zero switches and zero delegation buttons", async () => {
   const bridge = new MockLoupistBridge({ delay_ms: 0 });
-  vi.spyOn(bridge, "assetsList").mockResolvedValue([{ assetId: "asset-test", name: "Northwind", reference: null, followedAtMs: null, createdAtMs: 0 } as never]);
 
   render(<OpenProvider open={vi.fn(async () => undefined)}>
-    <AssetBotCard bridge={bridge} loupistId="loupist-quality" assetId="asset-test" hasLines={false} name="Northwind" followed={false} />
+    <AssetBotCard {...bot} bridge={bridge} loupistId="loupist-quality" assetId="asset-test" hasLines={false} name="Northwind" followed={false} />
   </OpenProvider>);
 
-  expect(await screen.findByText("Follow Northwind to have Bot watch or learn about it on a schedule.")).toBeVisible();
+  expect(await screen.findByText("Follow this asset to schedule checks.")).toBeVisible();
   expect(screen.queryByRole("switch")).toBeNull();
   expect(screen.queryByRole("button", { name: /Delegate tracking/ })).toBeNull();
 });
@@ -227,16 +181,15 @@ it("keeps local schedule controls enabled while offline and displays the offline
   const onlineSpy = vi.spyOn(window.navigator, "onLine", "get").mockReturnValue(false);
   try {
     const bridge = new MockLoupistBridge({ delay_ms: 0 });
-    vi.spyOn(bridge, "assetsList").mockResolvedValue([{ assetId: "asset-test", name: "Northwind", reference: null, followedAtMs: 1, createdAtMs: 0 } as never]);
     installTasks(bridge, [taskFixture({ id: "live-1", title: "Northwind watch" })]);
 
     render(<OpenProvider open={vi.fn(async () => undefined)}>
-      <AssetBotCard bridge={bridge} loupistId="loupist-quality" assetId="asset-test" hasLines={false} name="Northwind" />
+      <AssetBotCard {...bot} bridge={bridge} loupistId="loupist-quality" assetId="asset-test" hasLines={false} name="Northwind" />
     </OpenProvider>);
 
     expect(await screen.findByText("Offline — requests you send in Bot wait until you're back online.")).toBeVisible();
     expect(screen.getByRole("button", { name: "Pause" })).toBeEnabled();
-    expect(screen.getByRole("button", { name: "+ Delegate tracking to Bot" })).toBeEnabled();
+    expect(screen.getByRole("button", { name: "Propose a move alert" })).toBeEnabled();
   } finally {
     onlineSpy.mockRestore();
   }

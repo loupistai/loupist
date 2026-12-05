@@ -68,7 +68,15 @@ pub(in crate::commands) fn persist_saved_turn_sources(
         return Ok(SavedTurn::default());
     }
     let aliases = current_paste_saves(sources).map_err(map_knowledge)?;
-    let mut saved = persist_source_group(tx, blobs, loupist_id, turn_id, at_ms, &aliases)?;
+    let mut saved = persist_source_group(
+        tx,
+        blobs,
+        loupist_id,
+        turn_id,
+        at_ms,
+        &aliases,
+        &mut crate::knowledge::SourceEnqueueContext::default(),
+    )?;
     saved.changes.extend(persist_research_group(
         tx,
         blobs,
@@ -91,6 +99,7 @@ pub(in crate::commands) fn persist_source_group(
     turn_id: &str,
     at_ms: i64,
     sources: &[(&str, &StagedSource)],
+    world: &mut crate::knowledge::SourceEnqueueContext,
 ) -> Result<SavedTurn, CommandError> {
     let write = crate::knowledge::KnowledgeWrite::bind(tx, blobs);
     let retained = retain_staged_sources(&write, loupist_id, turn_id, sources, at_ms)
@@ -98,7 +107,7 @@ pub(in crate::commands) fn persist_source_group(
     let settings = crate::knowledge::load_settings(tx, loupist_id).map_err(map_knowledge)?;
     for (_, saved) in &retained {
         write
-            .enqueue_source_world(loupist_id, saved, &settings, at_ms)
+            .enqueue_source_world_with_context(loupist_id, saved, &settings, at_ms, world)
             .map_err(map_knowledge)?;
     }
     let mut changes = Vec::new();

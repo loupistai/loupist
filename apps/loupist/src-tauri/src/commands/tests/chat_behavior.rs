@@ -11,6 +11,7 @@ pub(in crate::commands) fn send_request(
     prompt: &str,
 ) -> ChatSendRequest {
     ChatSendRequest {
+        plan_provider: None,
         deep_research: None,
         run_id: run_id.into(),
         loupist_id: loupist_id.into(),
@@ -941,6 +942,116 @@ async fn a_gone_model_is_retried_once_on_auto_within_the_same_turn() {
         state.store.gone_models("openai").unwrap(),
         ["openai/gone-model"]
     );
+}
+
+#[cfg(all(target_os = "macos", target_arch = "aarch64", debug_assertions))]
+#[tokio::test]
+async fn an_explicit_subscription_rejects_a_saved_key_before_admission() {
+    use crate::commands::chat_runtime::{send_chat, ChatEventSink};
+    let temporary = tempfile::tempdir().unwrap();
+    let workspace = temporary.path().join("workspace");
+    initialized_workspace(&workspace, "lost-plan");
+    let mut state = AppState::for_test(temporary.path().join("app"));
+    install_chat_rpc_fixture(
+        &mut state,
+        temporary.path(),
+        include_str!("fixtures/model_gone_pi.py"),
+    );
+    install_model_gone_catalog(&state);
+    let owner = profile("loupist-lost-plan", &workspace, 1);
+    seed_profile(state.store.as_ref(), &owner);
+    let thread = chat("chat-lost-plan", &owner.id, 1);
+    state.store.create_chat(&thread).unwrap();
+    let request = ChatSendRequest {
+        model_profile_id: "openai/gone-model".into(),
+        plan_provider: Some("openai".into()),
+        ..send_request(
+            "lost-plan",
+            &owner.id,
+            &thread.id,
+            "Synthetic subscriber request.",
+        )
+    };
+    let error = send_chat(request, ChatEventSink::new(|_| Ok(())), &state, None)
+        .await
+        .err()
+        .unwrap();
+    assert_eq!(error.code.as_str(), "provider_unavailable");
+    assert!(state
+        .store
+        .get_chat(&thread.id)
+        .unwrap()
+        .unwrap()
+        .messages
+        .is_empty());
+    assert!(!temporary.path().join("launches.txt").exists());
+
+    let lease = state.provider_support.pin_chatgpt_funding().unwrap();
+    assert!(state.provider_support.changing_funding("openai").is_err());
+    assert!(state
+        .provider_support
+        .changing_funding("xai")
+        .unwrap()
+        .is_none());
+    drop(lease);
+    assert!(state
+        .provider_support
+        .changing_funding("openai")
+        .unwrap()
+        .is_some());
+}
+
+#[cfg(all(target_os = "macos", target_arch = "aarch64", debug_assertions))]
+#[tokio::test]
+async fn a_removed_subscription_model_never_retries_with_an_api_key() {
+    use crate::commands::chat_runtime::{send_chat, ChatEventSink};
+
+    let temporary = tempfile::tempdir().unwrap();
+    let workspace = temporary.path().join("workspace");
+    initialized_workspace(&workspace, "plan-gone");
+    let mut state = AppState::for_test(temporary.path().join("app"));
+    install_chat_rpc_fixture(
+        &mut state,
+        temporary.path(),
+        include_str!("fixtures/model_gone_pi.py"),
+    );
+    install_model_gone_catalog(&state);
+    let auth = state.pi_agent_data_dir().unwrap().join("auth.json");
+    fs::write(&auth, r#"{"openai":{"type":"oauth","access":"fixture","refresh":"fixture","expires":4102444800000}}"#).unwrap();
+    fs::write(temporary.path().join("replace-plan-with-fixture-key"), []).unwrap();
+    let owner = profile("loupist-plan-gone", &workspace, 1);
+    seed_profile(state.store.as_ref(), &owner);
+    let thread = chat("chat-plan-gone", &owner.id, 1);
+    state.store.create_chat(&thread).unwrap();
+    let request = ChatSendRequest {
+        model_profile_id: "openai/gone-model".into(),
+        thinking_level: "high".into(),
+        ..send_request(
+            "plan-gone",
+            &owner.id,
+            &thread.id,
+            "Synthetic plan request.",
+        )
+    };
+    send_chat(request, ChatEventSink::new(|_| Ok(())), &state, None)
+        .await
+        .unwrap();
+    drain(&state).await;
+    assert_eq!(
+        fs::read_to_string(temporary.path().join("launches.txt")).unwrap(),
+        "gone-model\n"
+    );
+    let stored = state.store.get_chat(&thread.id).unwrap().unwrap();
+    assert_eq!(stored.messages.len(), 2);
+    assert_eq!(
+        stored.messages[1].failure_kind,
+        Some(crate::domain::ChatFailureKind::ModelGone)
+    );
+    assert!(state
+        .model_catalog()
+        .unwrap()
+        .resolve("openai/gone-model")
+        .is_err());
 }
 
 #[cfg(all(target_os = "macos", target_arch = "aarch64", debug_assertions))]
@@ -2028,4 +2139,223 @@ async fn finished_answers_store_number_checks_and_the_as_of_date() {
         "{prompt}"
     );
     assert!(!prompt.contains(written), "{prompt}");
+}
+
+#[cfg(all(target_os = "macos", target_arch = "aarch64", debug_assertions))]
+pub(in crate::commands) fn install_google_fixture(state: &AppState) -> std::path::PathBuf {
+    use std::os::unix::fs::PermissionsExt;
+    let fixtures = state.artifacts.app_data_dir.join("fixtures");
+    fs::create_dir(&fixtures).unwrap();
+    let agent = fixtures.join("antigravity-acp");
+    fs::write(&agent, include_str!("fixtures/google_switch.py")).unwrap();
+    fs::set_permissions(&agent, fs::Permissions::from_mode(0o700)).unwrap();
+    fixtures
+}
+
+#[cfg(all(target_os = "macos", target_arch = "aarch64", debug_assertions))]
+pub(in crate::commands) async fn link_google_fixture(
+    state: &AppState,
+) -> Result<crate::providers::catalog::ModelCatalogView, CommandError> {
+    let attempt = uuid::Uuid::new_v4().to_string();
+    let attempt_for_code = attempt.clone();
+    let support = state.provider_support.clone();
+    let channel = tauri::ipc::Channel::new(move |event| {
+        let message = event.deserialize::<serde_json::Value>()?;
+        if message["type"] == "manual_entry" {
+            support
+                .submit_oauth_code("synthetic-approval", Some(&attempt_for_code))
+                .unwrap();
+        }
+        Ok(())
+    });
+    crate::commands::provider_runtimes::google::connect(state, &channel, Some(&attempt)).await
+}
+
+#[cfg(all(target_os = "macos", target_arch = "aarch64", debug_assertions))]
+#[tokio::test]
+async fn research_chat_switches_from_google_to_chatgpt_and_back_after_restart() {
+    use crate::commands::{
+        chat_runtime::{send_chat, ChatEventSink},
+        provider_runtimes::google,
+    };
+    let temp = tempfile::tempdir().unwrap();
+    let workspace = temp.path().join("workspace");
+    initialized_workspace(&workspace, "switch");
+    let app = temp.path().join("app");
+    let mut state = AppState::for_persistent_test(app.clone());
+    install_chat_rpc_fixture(
+        &mut state,
+        temp.path(),
+        include_str!("fixtures/model_gone_pi.py"),
+    );
+    install_model_gone_catalog(&state);
+    fs::write(state.pi_agent_data_dir().unwrap().join("auth.json"),
+        r#"{"openai":{"type":"oauth","access":"fixture","refresh":"fixture","expires":4102444800000}}"#).unwrap();
+    let fixtures = install_google_fixture(&state);
+    let view = link_google_fixture(&state).await.unwrap();
+    let gemini = &view
+        .models
+        .iter()
+        .find(|model| model.provider == google::PROVIDER)
+        .unwrap()
+        .id;
+    let owner = profile("loupist-switch", &workspace, 1);
+    seed_profile(state.store.as_ref(), &owner);
+    let thread = chat("chat-switch", &owner.id, 1);
+    state.store.create_chat(&thread).unwrap();
+    let request = |id: &str, model: &str, text: &str, plan: Option<String>| ChatSendRequest {
+        model_profile_id: model.into(),
+        thinking_level: "off".into(),
+        plan_provider: plan,
+        ..send_request(id, &owner.id, &thread.id, text)
+    };
+    for (id, model, text, plan) in [
+        (
+            "switch-a1",
+            gemini.as_str(),
+            "first synthetic question",
+            None,
+        ),
+        (
+            "switch-b",
+            "openai/gpt-6.1-sol",
+            "middle synthetic question",
+            Some("openai".into()),
+        ),
+    ] {
+        send_chat(
+            request(id, model, text, plan),
+            ChatEventSink::new(|_| Ok(())),
+            &state,
+            None,
+        )
+        .await
+        .unwrap();
+        drain(&state).await;
+    }
+    let pi = fs::read_to_string(temp.path().join("gpt-6.1-sol-prompt.txt")).unwrap();
+    assert!(pi.contains("Google fixture answered first synthetic question"));
+    assert!(pi.contains("middle synthetic question"));
+    state.close_after_turns_for_restart_test().await;
+    let reopened = AppState::for_persistent_test(app);
+    send_chat(
+        request("switch-a2", gemini, "final synthetic question", None),
+        ChatEventSink::new(|_| Ok(())),
+        &reopened,
+        None,
+    )
+    .await
+    .unwrap();
+    drain(&reopened).await;
+    let chat = reopened.store.get_chat(&thread.id).unwrap().unwrap();
+    let texts: Vec<_> = chat.messages.iter().map(|m| m.content.as_str()).collect();
+    assert_eq!(
+        texts,
+        [
+            "first synthetic question",
+            "Google fixture answered first synthetic question",
+            "middle synthetic question",
+            "Answered on Auto.",
+            "final synthetic question",
+            "Google fixture answered final synthetic question"
+        ]
+    );
+    let receipts: Vec<serde_json::Value> = fs::read_to_string(fixtures.join("google-turns.jsonl"))
+        .unwrap()
+        .lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect();
+    assert_eq!(receipts.len(), 2);
+    assert_ne!(receipts[0]["session"], receipts[1]["session"]);
+    let history: serde_json::Value =
+        serde_json::from_str(receipts[1]["prompt"][0]["text"].as_str().unwrap()).unwrap();
+    let history = history["conversation_history"].as_array().unwrap();
+    assert_eq!(history.len(), 4);
+    for (item, text) in history.iter().zip(&texts[..4]) {
+        assert_eq!(item["text"].as_str(), Some(*text));
+        assert_eq!(item.as_object().unwrap().len(), 2);
+    }
+    // A model change while streaming cannot redirect the in-flight Google turn.
+    let waiting = fixtures.join("google-waiting");
+    send_chat(
+        request("switch-stop", gemini, "wait for a synthetic stop", None),
+        ChatEventSink::new(move |event| {
+            if matches!(event, ChatStreamEvent::Delta { ref text, .. } if text == "text before Stop") {
+                fs::write(&waiting, []).unwrap();
+            }
+            Ok(())
+        }),
+        &reopened,
+        None,
+    )
+    .await
+    .unwrap();
+    tokio::time::timeout(std::time::Duration::from_secs(5), async {
+        while !fixtures.join("google-waiting").exists() {
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .unwrap();
+    assert!(google::forget(&reopened).is_err());
+    assert!(send_chat(
+        request(
+            "switch-busy",
+            "openai/gpt-6.1-sol",
+            "must never launch while busy",
+            Some("openai".into())
+        ),
+        ChatEventSink::new(|_| Ok(())),
+        &reopened,
+        None
+    )
+    .await
+    .is_err());
+    reopened
+        .cancel_run("switch-stop", crate::runs::coordinator::RunKind::Chat)
+        .await
+        .unwrap();
+    drain(&reopened).await;
+    let stopped = reopened.store.get_chat(&thread.id).unwrap().unwrap();
+    assert_eq!(stopped.messages.len(), 8);
+    assert_eq!(
+        stopped.messages.last().unwrap().status,
+        crate::domain::ChatMessageStatus::Aborted
+    );
+    assert_eq!(stopped.messages.last().unwrap().content, "text before Stop");
+    // Official login can change the vendor account before model discovery fails.
+    fs::write(fixtures.join("session-refused"), []).unwrap();
+    assert!(link_google_fixture(&reopened).await.is_err());
+    assert!(!google::offered(&reopened, "fixture-gemini"));
+    fs::remove_file(fixtures.join("session-refused")).unwrap();
+    let (_cancel_sender, mut cancel) = tokio::sync::watch::channel(false);
+    assert!(google::open(&reopened, "fixture-gemini", &mut cancel)
+        .await
+        .is_err());
+    link_google_fixture(&reopened).await.unwrap();
+    assert!(google::offered(&reopened, "fixture-gemini"));
+    reopened.provider_support.mark_google_shutdown_unconfirmed();
+    assert!(google::open(&reopened, "fixture-gemini", &mut cancel)
+        .await
+        .is_err());
+    assert!(link_google_fixture(&reopened).await.is_err());
+    google::forget(&reopened).unwrap();
+    assert!(send_chat(
+        request("switch-forgotten", gemini, "must never fall back", None),
+        ChatEventSink::new(|_| Ok(())),
+        &reopened,
+        None
+    )
+    .await
+    .is_err());
+    assert_eq!(
+        reopened
+            .store
+            .get_chat(&thread.id)
+            .unwrap()
+            .unwrap()
+            .messages
+            .len(),
+        8
+    );
 }

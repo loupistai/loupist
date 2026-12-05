@@ -29,6 +29,7 @@ pub(crate) mod legacy_holdings;
 pub(crate) mod loupist;
 pub(crate) mod power;
 pub(crate) mod provider_quota;
+pub(crate) mod provider_runtimes;
 pub(crate) mod questions;
 pub(crate) mod records;
 pub(crate) mod scheduled_tasks;
@@ -40,6 +41,33 @@ pub(crate) use tool_executor::exercise_wide_dataset_turn;
 pub(crate) use tool_executor::number_checks::markdown_evidence_ids;
 #[cfg(feature = "eval-harness")]
 pub(crate) use tool_executor::schedules::{eval_dry_run_check, eval_save_check, ScheduleContext};
+
+#[cfg(all(test, feature = "eval-harness"))]
+pub(crate) async fn eval_explicit_world_search(
+    state: &crate::app::AppState,
+    chat: &crate::domain::ChatSession,
+    query: &str,
+) -> Result<serde_json::Value, crate::broker::BrokerError> {
+    use crate::broker::{ToolMethod, ToolPolicy};
+
+    let executor =
+        tool_executor::AppToolExecutor::for_host(state, &chat.loupist_id, Default::default());
+    executor
+        .host_call(
+            &ToolPolicy {
+                loupist_id: chat.loupist_id.clone(),
+                session_id: chat.id.clone(),
+                use_memory: true,
+                propose_memory_updates: false,
+                memory_proposal_budget: 0,
+                as_of: None,
+                display_currency: None,
+            },
+            ToolMethod::WorldSearch,
+            serde_json::json!({"scope": "world", "query": query}),
+        )
+        .await
+}
 #[cfg(test)]
 pub(crate) use tool_executor::source_save_origin;
 pub(crate) mod triggers;
@@ -47,6 +75,14 @@ pub(crate) use tool_executor::number_checks::replay::ReplayCache;
 pub(crate) use tool_executor::prewarm_market_data;
 pub mod types;
 pub(crate) mod usage;
+#[cfg(all(
+    windows,
+    any(
+        feature = "windows-distribution",
+        all(debug_assertions, feature = "windows-qa")
+    )
+))]
+pub(crate) mod windows_qa;
 pub(crate) mod workspace;
 pub(crate) mod workspace_ui;
 

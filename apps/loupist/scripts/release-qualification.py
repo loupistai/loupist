@@ -217,7 +217,23 @@ PRODUCT_METHODS = {
 }
 
 
-def validate_methods(channel: str, update: str, product: str, unperformed: str) -> None:
+def stable_vm_approved(candidate: str, predecessor: str, signing_mode: str) -> bool:
+    """The approved signed N-1 qualification on a clean Apple Silicon guest."""
+    return (candidate, predecessor, signing_mode) == (
+        "v0.2.0",
+        "v0.1.13",
+        "developer-id",
+    )
+
+
+def validate_methods(
+    channel: str,
+    update: str,
+    product: str,
+    unperformed: str,
+    *,
+    allow_stable_vm: bool = False,
+) -> None:
     if update not in UPDATE_METHODS or product not in PRODUCT_METHODS:
         raise RuntimeError("unknown qualification method")
     if (
@@ -226,19 +242,22 @@ def validate_methods(channel: str, update: str, product: str, unperformed: str) 
         or len(unperformed.splitlines()) > 1
     ):
         raise RuntimeError("unperformed checks must be one line of plain text")
-    if channel == "stable" and (
-        update != "candidate-on-isolated-machine" or product != "clean-isolated-machine"
-    ):
-        raise RuntimeError("stable channel requires both isolated-machine checks")
+    full_update = update == "candidate-on-isolated-machine"
+    full_product = product == "clean-isolated-machine"
+    if channel == "stable" and allow_stable_vm:
+        full_update |= update == "candidate-in-virtual-machine"
+        full_product |= product == "clean-virtual-machine"
+    if channel == "stable" and not (full_update and full_product):
+        raise RuntimeError(
+            "stable channel requires both approved isolated-machine checks"
+        )
     if channel == "beta" and product == "not-performed":
         raise RuntimeError("Beta requires product acceptance")
     if channel == "beta" and not normalized_disclosure(unperformed):
         raise RuntimeError(
             "Beta requires a non-empty unperformed checks line, including when all checks were performed"
         )
-    if (
-        update != "candidate-on-isolated-machine" or product != "clean-isolated-machine"
-    ) and not unperformed.strip():
+    if not (full_update and full_product) and not unperformed.strip():
         raise RuntimeError(
             "unperformed checks are required for these qualification methods"
         )
@@ -255,6 +274,19 @@ def check_result(method: str, url: str, digest: str, *, product: bool = False) -
         if url or not absent
         else "",
         "candidate_set_sha256": digest,
+    }
+
+
+def windows_acceptance(metadata: dict, measured_sha256: str, url: str) -> dict:
+    name = f"Loupist-{metadata['version']}-x86_64-pc-windows-msvc-setup.exe"
+    digest = metadata["artifacts"][name]["sha256"]
+    required_candidate_digest(measured_sha256, "Windows installer digest", digest)
+    return {
+        "installer": name,
+        "sha256": digest,
+        "method": "installed-app",
+        "result": "passed",
+        "evidence_url": evidence_url(url, "Windows product acceptance evidence URL"),
     }
 
 
@@ -276,6 +308,11 @@ def write_receipt(arguments: argparse.Namespace) -> int:
         arguments.update_check,
         arguments.product_acceptance,
         arguments.unperformed_checks,
+        allow_stable_vm=stable_vm_approved(
+            arguments.candidate_tag,
+            arguments.previous_tag,
+            profile["macos_signing"]["mode"],
+        ),
     )
     required_candidate_digest(
         arguments.macos_candidate_set_sha256,
@@ -283,7 +320,7 @@ def write_receipt(arguments: argparse.Namespace) -> int:
         candidate_digest,
     )
     receipt = {
-        "schema_version": 2,
+        "schema_version": 3,
         "channel": profile["channel"],
         "macos_signing_mode": profile["macos_signing"]["mode"],
         "repository": arguments.repository,
@@ -304,12 +341,17 @@ def write_receipt(arguments: argparse.Namespace) -> int:
             )
         },
         "product_acceptance": {
+            "windows-x64": windows_acceptance(
+                metadata,
+                arguments.windows_installer_sha256,
+                arguments.windows_product_acceptance_evidence_url,
+            ),
             "macos-aarch64": check_result(
                 arguments.product_acceptance,
                 arguments.macos_product_acceptance_evidence_url,
                 candidate_digest,
                 product=True,
-            )
+            ),
         },
     }
     arguments.output.parent.mkdir(parents=True, exist_ok=True)
@@ -351,8 +393,8 @@ def verify_receipt(arguments: argparse.Namespace) -> int:
         "macos_signing_mode",
         "unperformed_checks",
     }
-    if set(receipt) != required or receipt["schema_version"] != 2:
-        raise RuntimeError("qualification receipt schema is not exactly version 2")
+    if set(receipt) != required or receipt["schema_version"] != 3:
+        raise RuntimeError("qualification receipt schema is not exactly version 3")
     candidate_version = validate_identity(
         candidate_tag=arguments.candidate_tag,
         previous_tag=receipt["qualified_predecessor_tag"],
@@ -382,8 +424,17 @@ def verify_receipt(arguments: argparse.Namespace) -> int:
     methods = []
     for section, product in [("platforms", False), ("product_acceptance", True)]:
         results = receipt[section]
-        if not isinstance(results, dict) or set(results) != {"macos-aarch64"}:
-            raise RuntimeError("qualification receipt must cover macOS Apple Silicon")
+        platforms = {"macos-aarch64", "windows-x64"} if product else {"macos-aarch64"}
+        if not isinstance(results, dict) or set(results) != platforms:
+            raise RuntimeError(f"qualification receipt must cover {sorted(platforms)}")
+        if product:
+            windows = results["windows-x64"]
+            if not isinstance(windows, dict) or windows != windows_acceptance(
+                metadata, windows.get("sha256"), windows.get("evidence_url", "")
+            ):
+                raise RuntimeError(
+                    "Windows product acceptance differs from the tested installer"
+                )
         result = results["macos-aarch64"]
         if not isinstance(result, dict) or set(result) != {
             "method",
@@ -404,7 +455,16 @@ def verify_receipt(arguments: argparse.Namespace) -> int:
             result["method"], result["evidence_url"], digest, product=product
         ):
             raise RuntimeError("qualification result differs from the recorded method")
-    validate_methods(profile["channel"], *methods, receipt["unperformed_checks"])
+    validate_methods(
+        profile["channel"],
+        *methods,
+        receipt["unperformed_checks"],
+        allow_stable_vm=stable_vm_approved(
+            arguments.candidate_tag,
+            receipt["qualified_predecessor_tag"],
+            profile["macos_signing"]["mode"],
+        ),
+    )
     if profile["channel"] == "beta":
         if arguments.release_json is None:
             raise RuntimeError("Beta promotion requires current draft title and notes")
@@ -479,6 +539,8 @@ def main() -> int:
     )
     write.add_argument("--macos-candidate-set-sha256", required=True)
     write.add_argument("--macos-product-acceptance-evidence-url", required=True)
+    write.add_argument("--windows-installer-sha256", required=True)
+    write.add_argument("--windows-product-acceptance-evidence-url", required=True)
     write.add_argument("--output", required=True, type=Path)
     write.set_defaults(handler=write_receipt)
 

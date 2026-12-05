@@ -1,3 +1,4 @@
+import i18n from "@/i18n";
 import { connectionText } from "@/lib/connectionCopy";
 
 /**
@@ -48,6 +49,7 @@ const RUNTIME_ID = /^[a-z0-9]+(?:[._-][a-z0-9]+)*$/u;
 export function providerName(source: string | undefined): string | undefined {
   const id = source?.trim();
   if (!id) return undefined;
+  if (["kis", "korea investment open trading api"].includes(id.toLowerCase())) return i18n.t("assets:price.kis");
   const named = PROVIDERS[id.toLowerCase()] ?? connectionText(id);
   return named === id && RUNTIME_ID.test(id) ? undefined : named;
 }

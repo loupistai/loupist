@@ -83,7 +83,7 @@ it("hides the principle suggestion for good and keeps the keyboard on the cards 
   expect(screen.queryByRole("button", { name: "Hide this suggestion" })).toBeNull();
 });
 
-describe("the greeting follows the Mac's local clock", () => {
+describe("the greeting follows the computer's local clock", () => {
   const at = (hour: number, minute: number) => new Date(2026, 10, 23, hour, minute).getTime();
   const shownGreeting = async () => {
     const region = await screen.findByRole("region", { name: "Quality Compounder greets you" });

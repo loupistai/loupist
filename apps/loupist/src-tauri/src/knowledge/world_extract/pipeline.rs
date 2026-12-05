@@ -2470,7 +2470,11 @@ impl Run<'_, '_> {
         for index in new_edges {
             let edge = &self.edges[*index];
             by_node.entry(edge.source.clone()).or_default().push(*index);
-            by_node.entry(edge.target.clone()).or_default().push(*index);
+            // REPORTS has one subject in both roles. Its fact belongs in that
+            // subject's summary once, at the edge's original position.
+            if edge.source != edge.target {
+                by_node.entry(edge.target.clone()).or_default().push(*index);
+            }
         }
         let mut needing = Vec::new();
         // Resolution can map distant spellings to the same arena node.

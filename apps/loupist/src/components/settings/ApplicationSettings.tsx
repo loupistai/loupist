@@ -7,13 +7,14 @@ import { Disclosure } from "../ui/disclosure";
 import { NoticeSettingsRow } from "../onboarding/Notice";
 import { Button } from "../ui/button";
 import { formatDate } from "../../i18n/format";
+import { isMacPlatform } from "../../lib/platform";
 import { useLegacyHoldingsFile, useLegacyHoldingsStatus } from "../../app/useLegacyHoldings";
 
 const PRIVACY_LINES = ["privacyStays", "privacyProvider", "privacyDataSources", "privacyWeb", "privacyMakers", "privacyKeys"] as const;
 
 /**
- * Settings › General: whether Loupist keeps running in the menu bar (scheduled tasks
- * run only while the app process runs), the AI notice, what leaves this Mac,
+ * Settings › General: whether Loupist keeps running in the background, the AI
+ * notice, what leaves the computer,
  * and, while the holdings export exists, its date with Show file and Save a copy….
  * Turning the switch records an explicit choice that the host never overrides.
  */
@@ -23,6 +24,7 @@ export function ApplicationSettings({ bridge }: { bridge: LoupistBridge }) {
   const [paneError, setPaneError] = useState(false);
   const labelId = useId(), descriptionId = useId(), loginId = useId(), loginDescription = useId();
   const status = resident?.loginItem;
+  const hasLoginItem = isMacPlatform();
   const needsPane = status === "requiresApproval" || status === "error";
   const loginHelp = status === "unavailable" ? "loginItemUnavailable" : status === "requiresApproval" ? "loginItemDisabled" : status === "error" ? "loginItemDenied" : null;
   const automatic = resident?.keepRunning === true && (resident.keepRunningChoice ?? null) === null;
@@ -31,11 +33,11 @@ export function ApplicationSettings({ bridge }: { bridge: LoupistBridge }) {
     <h2 id="settings-application-title" className="settings-caption-label">{t("general.applicationTitle")}</h2>
     <div className="settings-row" data-keep-running>
       <div><strong id={labelId}>{t("general.keepRunning")}</strong><p className="settings-row-description" id={descriptionId}>{t("general.keepRunningDescription")}</p>
-        {resident?.loginItemTurnedOff && <p className="settings-row-description" role="status">{t("general.loginItemTurnedOff")}</p>}
+        {hasLoginItem && resident?.loginItemTurnedOff && <p className="settings-row-description" role="status">{t("general.loginItemTurnedOff")}</p>}
         {automatic ? <p className="settings-row-description" data-keep-running-automatic>{t("general.keepRunningAutomatic")}</p> : null}</div>
       <Switch aria-labelledby={labelId} aria-describedby={descriptionId} checked={resident?.keepRunning ?? false} disabled={resident === null || busy} onCheckedChange={value => void change(() => bridge.briefingResidentSettingsSet({ keepRunning: value }))} />
     </div>
-    <div className="settings-row">
+    {hasLoginItem && <div className="settings-row">
       <div><strong id={loginId}>{t("general.loginItem")}</strong>
         {loginHelp ? <p className="settings-row-description" id={loginDescription}>{t(`general.${loginHelp}`)}{needsPane && <> <Button variant="link" onClick={() => {
           setPaneError(false);
@@ -44,7 +46,7 @@ export function ApplicationSettings({ bridge }: { bridge: LoupistBridge }) {
       </div>
       <Switch aria-labelledby={loginId} aria-describedby={loginHelp ? loginDescription : undefined} checked={status === "on"} disabled={busy || (status !== "on" && status !== "off")}
         onCheckedChange={enabled => void change(() => bridge.loginItemSet({ enabled }))} />
-    </div>
+    </div>}
     {error || paneError ? <p className="inline-error" role="alert">{t(error === "load" ? "general.loadFailed" : "general.saveFailed")}</p> : null}
     </section>
     <section className="settings-general-block" aria-labelledby="settings-about-title">

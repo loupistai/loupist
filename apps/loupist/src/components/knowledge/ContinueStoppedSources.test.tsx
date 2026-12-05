@@ -23,7 +23,7 @@ it("keeps partial results on World and distinguishes stale records, known failur
   const changed = vi.fn();
   const view = render(<ContinueStoppedSources bridge={bridge} loupistId={loupistId} records={records} onContinued={changed} />);
   await userEvent.setup().dblClick(screen.getByRole("button", { name: "Re-read 4 sources" }));
-  expect(retry).toHaveBeenCalledExactlyOnceWith({ loupistId, recordIds: ["QueuedSource", "UnknownSource"], maxLlmCalls: 32 });
+  expect(retry).toHaveBeenCalledExactlyOnceWith({ loupistId, recordIds: ["QueuedSource", "UnknownSource"], maxLlmCalls: 512 });
   expect(screen.queryByRole("dialog")).toBeNull();
   expect(screen.getByRole("button", { name: "Re-read 4 sources" })).toBeDisabled();
   await act(async () => done({ continued: 1, skipped: 1 }));

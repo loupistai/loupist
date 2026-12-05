@@ -11,10 +11,10 @@ function gate(overrides: Partial<Parameters<typeof useOnboardingGate>[0]> = {}) 
     ...overrides.bridge,
   };
   return {
-    modelResolved: true,
+    catalogRead: true,
     needsProviderSetup: false,
     loupistLoading: false,
-    loupistError: null,
+    recovering: false,
     loupistCount: 1,
     selectedLoupistId: "lou-1" as string | null,
     setActiveThreadForLoupist,
@@ -33,12 +33,14 @@ describe("useOnboardingGate", () => {
   it("stays closed for a returning profile that already accepted the notice", async () => {
     const { result } = renderHook(() => useOnboardingGate(gate({
       bridge: { noticeSettingsGet: async () => ({ notice_acknowledged_version: 3 }), noticeAcknowledge: async () => ({ notice_acknowledged_version: 3 }) },
+      catalogRead: false,
       loupistCount: 2,
     })));
     await waitFor(() => expect(result.current.noticeAcknowledgedVersion).toBe(3));
     expect(result.current.needsOnboarding).toBe(false);
     expect(result.current.onboardingActive).toBe(false);
     expect(result.current.shellMenuReady).toBe(true);
+    expect(result.current.launchPending).toBe(false);
   });
 
   it("opens on the first run when the notice has never been accepted", async () => {
@@ -46,7 +48,7 @@ describe("useOnboardingGate", () => {
       loupistCount: 0,
       selectedLoupistId: null,
     })));
-    expect(result.current.onboardingActive).toBe(false);
+    expect(result.current.launchPending).toBe(false);
     await waitFor(() => expect(result.current.noticeAcknowledgedVersion).toBe(0));
     expect(result.current.needsOnboarding).toBe(true);
     expect(result.current.onboardingActive).toBe(true);

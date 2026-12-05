@@ -213,8 +213,8 @@ pub async fn share_export(
     ))
 }
 
-#[tauri::command(async, rename_all = "snake_case")]
-pub fn share_reveal(
+#[tauri::command(rename_all = "snake_case")]
+pub async fn share_reveal(
     request: LoupistRequest,
     state: State<'_, AppState>,
 ) -> Result<(), CommandError> {
@@ -232,9 +232,9 @@ pub fn share_reveal(
     )
     .map_err(internal)?;
     #[cfg(windows)]
-    std::process::Command::new("explorer.exe")
-        .arg(format!("/select,{}", path.display()))
-        .spawn()
+    tauri::async_runtime::spawn_blocking(move || crate::util::windows_reveal::reveal(&path))
+        .await
+        .map_err(internal)?
         .map_err(internal)?;
     #[cfg(not(any(target_os = "macos", windows)))]
     open::that_detached(&path).map_err(internal)?;

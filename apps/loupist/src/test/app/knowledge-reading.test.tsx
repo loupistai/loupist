@@ -127,6 +127,23 @@ describe("Loupist · Source catalog", () => {
       onPatch={vi.fn()} onOpen={vi.fn()} onBack={vi.fn()} onAsk={vi.fn()} />); });
   };
 
+  it("opens the World overview while graph settings are still loading", async () => {
+    const bridge = new MockLoupistBridge({ delay_ms: 0 });
+    const loupist = await firstLoupist(bridge);
+    const settings = await bridge.knowledgeGraphSettingsGet({ loupistId: loupist.id });
+    let resolveSettings!: (value: typeof settings) => void;
+    vi.spyOn(bridge, "knowledgeGraphSettingsGet").mockReturnValue(new Promise(resolve => { resolveSettings = resolve; }));
+    const map = vi.spyOn(bridge, "knowledgeMap");
+    render(<MemoryWorkspace bridge={bridge} loupist={loupist}
+      navigation={initialKnowledgeNavigation(loupist.id)}
+      onPatch={vi.fn()} onOpen={vi.fn()} onBack={vi.fn()} onAsk={vi.fn()} />);
+
+    expect(await screen.findByRole("button", { name: "Library" })).toBeVisible();
+    expect(map).toHaveBeenCalledWith(expect.objectContaining({ loupistId: loupist.id }));
+    await act(async () => resolveSettings(settings));
+    expect(screen.getByTestId("map-view")).toBeVisible();
+  });
+
   it("explains an empty Source collection and offers to add one", async () => {
     const user = userEvent.setup();
     const bridge = new MockLoupistBridge({ delay_ms: 0 });

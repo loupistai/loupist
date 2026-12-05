@@ -19,7 +19,7 @@ use crate::fs::windows::{
     ensure_no_reparse_points, filesystem_identity, metadata_is_reparse, open_directory_no_reparse,
     open_parent_directories_no_reparse, reopen_regular_no_reparse_for_identity,
 };
-#[cfg(all(not(debug_assertions), windows))]
+#[cfg(all(not(debug_assertions), windows, not(feature = "windows-distribution")))]
 use crate::fs::windows::{authenticode_signer_certificate, open_regular_no_reparse};
 
 static APP_EXECUTABLE: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
@@ -74,6 +74,8 @@ pub struct VerifiedExecutable {
     _opened: File,
     #[cfg(windows)]
     _parent_directories: Vec<File>,
+    #[cfg(all(windows, feature = "windows-distribution"))]
+    _bundle_files: Vec<File>,
 }
 
 /// Creates temporary storage with no group or other access, even under a permissive umask.
@@ -171,7 +173,13 @@ pub(crate) fn read_private_regular_file_bounded(
     max_bytes: u64,
 ) -> Result<Vec<u8>, ArtifactTrustError> {
     #[cfg(windows)]
-    ensure_no_reparse_points(path).map_err(|_| ArtifactTrustError::Untrusted)?;
+    ensure_no_reparse_points(path).map_err(|error| {
+        if error.kind() == io::ErrorKind::NotFound {
+            ArtifactTrustError::Io(error)
+        } else {
+            ArtifactTrustError::Untrusted
+        }
+    })?;
     let metadata = std::fs::symlink_metadata(path)?;
     if metadata_is_untrusted(&metadata) || !metadata.is_file() {
         return Err(ArtifactTrustError::Untrusted);
@@ -345,7 +353,8 @@ fn reject_changed_path(
 /// helper to remain inside the current signed app bundle, the whole bundle and
 /// helper signatures to validate, and both executables to share an Apple-anchored Team ID
 /// or (for a teamless app) its actual leaf certificate. Ad-hoc apps fail closed. A
-/// Windows release requires the native Authenticode trust policy to accept it.
+/// Windows release requires Authenticode. The unsigned Windows distribution uses
+/// build-pinned bundle resources and keeps their files open through launch.
 pub fn verify_executable(path: &Path) -> Result<VerifiedExecutable, ArtifactTrustError> {
     #[cfg(windows)]
     ensure_no_reparse_points(path).map_err(|_| ArtifactTrustError::Untrusted)?;
@@ -375,7 +384,7 @@ pub fn verify_executable(path: &Path) -> Result<VerifiedExecutable, ArtifactTrus
     #[cfg(all(not(debug_assertions), target_os = "macos"))]
     verify_macos_distribution_identity(path)?;
 
-    #[cfg(all(not(debug_assertions), windows))]
+    #[cfg(all(not(debug_assertions), windows, not(feature = "windows-distribution")))]
     {
         let helper_signer =
             authenticode_signer_certificate(path, &opened).ok_or(ArtifactTrustError::Untrusted)?;
@@ -390,12 +399,58 @@ pub fn verify_executable(path: &Path) -> Result<VerifiedExecutable, ArtifactTrus
         }
     }
 
+    #[cfg(all(windows, feature = "windows-distribution"))]
+    let bundle_files = verify_windows_distribution_bundle(path, &opened)?;
+
     Ok(VerifiedExecutable {
         #[cfg(windows)]
         _opened: opened,
         #[cfg(windows)]
         _parent_directories: parent_directories,
+        #[cfg(all(windows, feature = "windows-distribution"))]
+        _bundle_files: bundle_files,
     })
+}
+
+#[cfg(all(windows, feature = "windows-distribution"))]
+fn verify_windows_distribution_bundle(
+    path: &Path,
+    opened: &File,
+) -> Result<Vec<File>, ArtifactTrustError> {
+    let app = app_executable()?;
+    let resources = app.parent().ok_or(ArtifactTrustError::Untrusted)?;
+    let path = path.canonicalize()?;
+    let location = path
+        .strip_prefix(resources)
+        .map_err(|_| ArtifactTrustError::Untrusted)?;
+    if location == Path::new("pi-runtime/loupist-pi.exe")
+        || location == Path::new("pi-runtime/openbb/loupist-openbb.exe")
+    {
+        return crate::pi::verify_pinned_runtime_tree(
+            &resources.join("pi-runtime"),
+            env!("LOUPIST_PI_RUNTIME_TREE_SHA256"),
+        )
+        .map_err(|_| ArtifactTrustError::Untrusted);
+    }
+    if location == Path::new("python-runtime/loupist-python-worker.exe") {
+        const MAX_WORKER_BYTES: u64 = 256 * 1024 * 1024;
+        let mut stream = opened.take(MAX_WORKER_BYTES + 1);
+        let mut hash = Sha256::new();
+        let mut buffer = [0; 64 * 1024];
+        loop {
+            let size = stream.read(&mut buffer)?;
+            if size == 0 {
+                break;
+            }
+            hash.update(&buffer[..size]);
+        }
+        if stream.limit() != 0
+            && hex::encode(hash.finalize()) == env!("LOUPIST_WINDOWS_DISTRIBUTION_WORKER_SHA256")
+        {
+            return Ok(Vec::new());
+        }
+    }
+    Err(ArtifactTrustError::Untrusted)
 }
 
 fn metadata_is_untrusted(metadata: &std::fs::Metadata) -> bool {
@@ -699,6 +754,25 @@ mod tests {
         assert!(matches!(
             digest_bounded_regular_file(&artifact, 4),
             Err(ArtifactTrustError::Oversized)
+        ));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn bounded_read_rejects_an_absent_file_below_a_junction() {
+        let directory = tempfile::tempdir().unwrap();
+        let target = tempfile::tempdir().unwrap();
+        let link = directory.path().join("redirect");
+        let junction = std::process::Command::new("cmd.exe")
+            .args(["/d", "/c", "mklink", "/j"])
+            .arg(&link)
+            .arg(target.path())
+            .output()
+            .unwrap();
+        assert!(junction.status.success(), "{junction:?}");
+        assert!(matches!(
+            read_private_regular_file_bounded(&link.join("absent.json"), 1024),
+            Err(ArtifactTrustError::Untrusted)
         ));
     }
 

@@ -261,7 +261,11 @@ pub(crate) fn credential_store_error(
     match error {
         crate::finance_credentials::FinanceCredentialError::Locked => CommandError::new(
             crate::app::CommandErrorCode::CredentialLocked,
-            "macOS did not allow Loupist to read this saved key. Choose Try again and allow access.",
+            if cfg!(windows) {
+                "Loupist could not read this saved key from Windows Credential Manager. Try again in a moment."
+            } else {
+                "macOS did not allow Loupist to read this saved key. Choose Try again and allow access."
+            },
         ),
         crate::finance_credentials::FinanceCredentialError::Busy => {
             crate::keychain_operation::KeychainError::Busy.command_error()

@@ -1170,14 +1170,18 @@ fn canonical_json_time_points_and_worker_claims_are_validated_at_the_host() {
 fn blob_publication_rejects_symlink_parents_and_unverifiable_bytes() {
     let directory = tempfile::tempdir().unwrap();
     let blobs = BlobStore::open(directory.path().join("blobs")).unwrap();
-    let outside = directory.path().join("outside");
-    std::fs::create_dir(&outside).unwrap();
-    std::os::unix::fs::symlink(&outside, directory.path().join("blobs").join("sha256")).unwrap();
     let digest = sha256(b"secret");
-    let redirected = blobs.write_file(&digest, b"secret").unwrap_err();
-    assert_eq!(redirected.code(), "invalid");
-    assert!(std::fs::read_dir(&outside).unwrap().next().is_none());
-    std::fs::remove_file(directory.path().join("blobs").join("sha256")).unwrap();
+    #[cfg(unix)]
+    {
+        let outside = directory.path().join("outside");
+        let link = directory.path().join("blobs").join("sha256");
+        std::fs::create_dir(&outside).unwrap();
+        std::os::unix::fs::symlink(&outside, &link).unwrap();
+        let redirected = blobs.write_file(&digest, b"secret").unwrap_err();
+        assert_eq!(redirected.code(), "invalid");
+        assert!(std::fs::read_dir(&outside).unwrap().next().is_none());
+        std::fs::remove_file(link).unwrap();
+    }
     blobs.write_file(&digest, b"secret").unwrap();
     let path = blobs.path_for(&digest).unwrap();
     std::fs::write(&path, b"corrupt").unwrap();

@@ -14,6 +14,9 @@ use crate::store::{self, StoreResult};
 #[cfg_attr(test, derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct ComposerModelSelection {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
+    plan_provider: Option<String>,
     model_profile_id: String,
     thinking_level: String,
     #[cfg_attr(test, ts(type = "Record<string, string>"))]
@@ -23,6 +26,13 @@ pub(crate) struct ComposerModelSelection {
 impl ComposerModelSelection {
     fn validate(&self) -> Result<(), CommandError> {
         text(&self.model_profile_id, 512, false)?;
+        if let Some(provider) = &self.plan_provider {
+            if provider != crate::providers::unknown::profile_provider(&self.model_profile_id) {
+                return Err(CommandError::invalid(
+                    "subscription does not match selected model",
+                ));
+            }
+        }
         text(&self.thinking_level, 128, true)?;
         if self.run_options.len() > 32 {
             return Err(CommandError::invalid("too many composer model options"));
@@ -51,7 +61,7 @@ pub(crate) enum ComposerModelWrite {
         chat: DraftIdentity,
         selection: Option<ComposerModelSelection>,
         #[serde(rename = "lastSent")]
-        last_sent: Option<ComposerModelSelection>,
+        last_sent: Option<Box<ComposerModelSelection>>,
     },
     Reset {
         #[serde(rename = "loupistId")]
@@ -268,12 +278,13 @@ pub(crate) fn write(state: &AppState, request: ComposerModelWrite) -> Result<(),
             last_sent,
         } => {
             validate_chat(&chat)?;
-            for value in selection.iter().chain(&last_sent) {
+            let last_sent = last_sent.as_deref();
+            for value in selection.iter().chain(last_sent) {
                 value.validate()?;
             }
             state.ensure_loupist_available(&chat.loupist_id)?;
             with_draft_chat(state, &chat, |db, _| {
-                set(db, &chat, selection.as_ref(), last_sent.as_ref()).map_err(map_store)
+                set(db, &chat, selection.as_ref(), last_sent).map_err(map_store)
             })
         }
         ComposerModelWrite::Reset { loupist_id } => {
@@ -392,6 +403,7 @@ mod tests {
         }
 
         let selection = ComposerModelSelection {
+            plan_provider: None,
             model_profile_id: "model-a".into(),
             thinking_level: "high".into(),
             run_options: BTreeMap::new(),
@@ -484,26 +496,29 @@ mod tests {
             thread_id: thread.into(),
         };
         let first = ComposerModelSelection {
+            plan_provider: None,
             model_profile_id: "model-a".into(),
             thinking_level: "high".into(),
             run_options: BTreeMap::from([("performance".into(), "fast".into())]),
         };
         let second = ComposerModelSelection {
+            plan_provider: None,
             model_profile_id: "model-b".into(),
             thinking_level: "low".into(),
             run_options: BTreeMap::new(),
         };
         assert_eq!(read(&state, Some(identity("chat-a"))).unwrap(), None);
-        let choose = |state: &AppState, thread, selection, last_sent| {
-            write(
-                state,
-                ComposerModelWrite::Set {
-                    chat: identity(thread),
-                    selection,
-                    last_sent,
-                },
-            )
-        };
+        let choose =
+            |state: &AppState, thread, selection, last_sent: Option<ComposerModelSelection>| {
+                write(
+                    state,
+                    ComposerModelWrite::Set {
+                        chat: identity(thread),
+                        selection,
+                        last_sent: last_sent.map(Box::new),
+                    },
+                )
+            };
         choose(&state, "chat-a", Some(first.clone()), None).unwrap();
         choose(&state, "chat-b", Some(second.clone()), Some(second.clone())).unwrap();
         assert!(choose(&state, "missing", Some(first.clone()), Some(first.clone())).is_err());

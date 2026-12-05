@@ -123,9 +123,22 @@ fn asset_columns(schema: &str) -> String {
 }
 
 pub(crate) fn rows(db: &rusqlite::Connection, loupist_id: &str) -> StoreResult<Vec<AssetRow>> {
+    visible_rows(db, loupist_id, false)
+}
+
+fn visible_rows(
+    db: &rusqlite::Connection,
+    loupist_id: &str,
+    followed_only: bool,
+) -> StoreResult<Vec<AssetRow>> {
+    let followed = if followed_only {
+        "WHERE f.followed_at_ms IS NOT NULL"
+    } else {
+        ""
+    };
     let mut stmt = db.prepare(&format!(
-        "{} ORDER BY a.name COLLATE NOCASE,a.asset_id",
-        asset_columns("main")
+        "{} {followed} ORDER BY a.name COLLATE NOCASE,a.asset_id",
+        asset_columns("main"),
     ))?;
     let mapped = stmt.query_map([loupist_id], read_asset)?;
     Ok(super::collect_readable_rows(mapped, "assets")?)
@@ -500,11 +513,7 @@ impl SqliteStore {
     /// what it follows.
     pub fn assets_list(&self, loupist_id: &str, followed_only: bool) -> StoreResult<Vec<AssetRow>> {
         let db = self.lock()?;
-        let mut assets = rows(&db, loupist_id)?;
-        if followed_only {
-            assets.retain(|row| row.followed_at_ms.is_some());
-        }
-        Ok(assets)
+        visible_rows(&db, loupist_id, followed_only)
     }
 
     pub fn asset_by_id(&self, loupist_id: &str, asset_id: &str) -> StoreResult<Option<AssetRow>> {

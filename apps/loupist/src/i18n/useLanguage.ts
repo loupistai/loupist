@@ -39,7 +39,9 @@ export function useLanguage(configuration: ReturnType<typeof useConfiguration>) 
   const { i18n: active } = useTranslation();
   const [systemLanguages, setSystemLanguages] = useState(() => navigator.languages);
   const [pseudo, setPseudo] = useState(false);
-  const preference = configuration.snapshot?.effective.appearance.language ?? "system";
+  const initialLanguage = document.documentElement.dataset.launchLanguage;
+  const preference = configuration.snapshot?.effective.appearance.language ??
+    (initialLanguage === "en" || initialLanguage === "ko" ? initialLanguage : "system");
   const priceColors = configuration.snapshot?.effective.appearance.price_colors ?? "auto";
   const resolved = previewLanguage ?? (pseudo && pseudoLocaleEnabled ? "en-XA" : resolveLanguage(preference, systemLanguages));
   useEffect(() => {

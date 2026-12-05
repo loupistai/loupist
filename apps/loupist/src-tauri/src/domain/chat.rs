@@ -1304,7 +1304,7 @@ impl ChatMessage {
         Ok(message)
     }
 
-    fn plain_message(
+    pub(crate) fn plain_message(
         id: String,
         role: ChatRole,
         status: ChatMessageStatus,

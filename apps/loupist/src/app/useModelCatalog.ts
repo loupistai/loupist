@@ -9,7 +9,7 @@ import type {
 import type { ModelProviderActions } from "../components/settings/ModelSettingsPanel";
 import type { ComposerModelSelection, ComposerModelWrite } from "../contracts/generated";
 import { errorMessage } from "../lib/errors";
-import { usableCatalogModel, visibleCatalogModels } from "../lib/modelSelection";
+import { subscriptionSelection, usableCatalogModel, visibleCatalogModels } from "../lib/modelSelection";
 import { CONFIG_CHANGED_EVENT, notifyConfigurationChanged } from "./useConfiguration";
 import { isEmptyChatThreadId } from "./emptyChat";
 
@@ -23,11 +23,13 @@ const chatIdentity = (key: string) => {
   return { loupist_id, thread_id };
 };
 const toWire = (selection: ModelRunSelection): ComposerModelSelection => ({
+  ...(selection.plan_provider ? { planProvider: selection.plan_provider } : {}),
   modelProfileId: selection.model_profile_id,
   thinkingLevel: selection.thinking_level,
   runOptions: selection.run_options,
 });
 const fromWire = (selection: ComposerModelSelection): ModelRunSelection => ({
+  ...(selection.planProvider ? { plan_provider: selection.planProvider } : {}),
   model_profile_id: selection.modelProfileId,
   thinking_level: selection.thinkingLevel,
   run_options: selection.runOptions,
@@ -119,10 +121,18 @@ export function useModelCatalog(bridge: LoupistBridge) {
         if (!active) return;
         setCatalog(settings);
         setSettingsError(null);
+        const providers = [...settings.providers, ...settings.custom_providers];
+        const savedDefault = settings.default_selection?.model;
+        if (savedDefault && usableCatalogModel(settings, savedDefault.id) && providers.some(provider =>
+          provider.id === savedDefault.provider && provider.status.state === "connected" && !provider.status.notice
+        )) {
+          // A usable saved default can open the shell while other accounts load.
+          setResolved(true);
+        }
         // Restore every connected provider missing from the catalog. A usable
         // first account must not hide the others until Settings happens to open.
         // Existing models, including deliberately hidden ones, are kept.
-        for (const provider of [...settings.providers, ...settings.custom_providers]) {
+        for (const provider of providers) {
           if (provider.credential_source === "missing" || settings.models.some(model => model.provider === provider.id)) continue;
           try {
             const next = await bridge.providerModels(provider.id);
@@ -240,7 +250,7 @@ export function useModelCatalog(bridge: LoupistBridge) {
   // Default row, so the Loupist's default answers from now on, including after the account comes back.
   const usableSelections = useMemo(() => {
     if (!catalog) return selections;
-    const dropped = Object.entries(selections).filter(([, selection]) => selection && !usableCatalogModel(catalog, selection.model_profile_id));
+    const dropped = Object.entries(selections).filter(([, selection]) => selection && !subscriptionSelection(selection) && !usableCatalogModel(catalog, selection.model_profile_id));
     return dropped.length ? { ...selections, ...Object.fromEntries(dropped.map(([key]) => [key, null])) } : selections;
   }, [catalog, selections]);
   useEffect(() => {
@@ -249,7 +259,7 @@ export function useModelCatalog(bridge: LoupistBridge) {
       if (selection && usableSelections[key] === null) resetSelection(key);
     }
   }, [selections, usableSelections, resetSelection]);
-  const usableLastSent = lastSent && catalog && !usableCatalogModel(catalog, lastSent.model_profile_id) ? undefined : lastSent;
+  const usableLastSent = lastSent && !subscriptionSelection(lastSent) && catalog && !usableCatalogModel(catalog, lastSent.model_profile_id) ? undefined : lastSent;
 
   /** Provider operations used by Settings; each refreshes the catalog it returns. */
   const providerActions = useMemo<ModelProviderActions>(() => {
@@ -270,7 +280,6 @@ export function useModelCatalog(bridge: LoupistBridge) {
   }, [bridge]);
 
   const needsProviderSetup =
-    resolved &&
     catalog !== null &&
     catalog.providers.every(
       (provider) => provider.credential_source === "missing",

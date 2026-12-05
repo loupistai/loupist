@@ -12,9 +12,13 @@ describe("Loupist · Chat run lifecycle", () => {
   it("keeps the App-lifetime Chat registry active under StrictMode", async () => {
     const user = userEvent.setup();
     const bridge = new MockLoupistBridge({ delay_ms: 0 });
+    const list = vi.spyOn(bridge, "loupistList");
+    const activity = vi.spyOn(bridge, "runActivityList");
     const chatSend = vi.spyOn(bridge, "chatSend");
     render(<StrictMode><App bridge={bridge} /></StrictMode>);
     await openChat("How should we read the margin decline?");
+    expect(list).toHaveBeenCalledOnce();
+    expect(activity).toHaveBeenCalledOnce();
     await user.type(screen.getByRole("textbox", { name: "Message Loupist" }), "Strict lifecycle check");
     await user.click(await screen.findByRole("button", { name: "Send" }));
     await waitFor(() => expect(chatSend).toHaveBeenCalledTimes(1));
@@ -41,13 +45,21 @@ describe("Loupist · Chat run lifecycle", () => {
     expect(chatAbort.mock.calls).toEqual([["chat-reload-margin"], ["chat-reload-margin"]]);
   });
 
-  it("hydrates active Chat before initial selection and rereads the canonical completion", async () => {
+  it("recovers a run that starts while the Loupist list is loading", async () => {
     const bridge = new MockLoupistBridge({ delay_ms: 0 });
+    const owners = await bridge.loupistList();
+    let resolveOwners!: (value: typeof owners) => void;
+    const list = vi.spyOn(bridge, "loupistList").mockReturnValueOnce(new Promise(resolve => { resolveOwners = resolve; }));
     const originalSelect = bridge.loupistSelect.bind(bridge);
     const stale = await originalSelect("loupist-quality");
     const canonical = structuredClone(stale);
     canonical.threads[0]?.messages.push({ id: "assistant-after-reload", role: "assistant", content: "Canonical response committed after reload.", created_at: "2026-08-10T00:00:00.000Z", status: "complete" });
-    const activity = vi.spyOn(bridge, "runActivityList").mockResolvedValueOnce([run("chat-bootstrap", "loupist-quality", "thread-margin", 1)]).mockResolvedValue([]);
+    const liveRuns: ReturnType<typeof run>[] = [];
+    let resolveActivity!: () => void;
+    const activity = vi.spyOn(bridge, "runActivityList").mockImplementationOnce(() => {
+      const sampled = [...liveRuns];
+      return new Promise(resolve => { resolveActivity = () => resolve(sampled); });
+    }).mockResolvedValue([]);
     let selections = 0;
     let resolveRecovery!: (workspace: LoupistWorkspace) => void;
     const select = vi.spyOn(bridge, "loupistSelect").mockImplementation((loupistId) => {
@@ -56,9 +68,15 @@ describe("Loupist · Chat run lifecycle", () => {
       return selections === 1 ? Promise.resolve(stale) : new Promise<LoupistWorkspace>((resolve) => { resolveRecovery = resolve; });
     });
     render(<App bridge={bridge} />);
+    await waitFor(() => expect(list).toHaveBeenCalledOnce());
+    expect(activity).not.toHaveBeenCalled();
+    liveRuns.push(run("chat-bootstrap", "loupist-quality", "thread-margin", 1));
+    await act(async () => resolveOwners(owners));
+    expect(activity).toHaveBeenCalledOnce();
+    expect(select).not.toHaveBeenCalled();
+    await act(async () => resolveActivity());
     await openChat();
     await screen.findByText("Updating the answer");
-    expect(activity.mock.invocationCallOrder[0]).toBeLessThan(select.mock.invocationCallOrder[0]!);
     expect(screen.getByRole("button", { name: "Stop response" })).toBeVisible();
     await act(async () => resolveRecovery(canonical));
     expect(await screen.findByText("Canonical response committed after reload.")).toBeVisible();

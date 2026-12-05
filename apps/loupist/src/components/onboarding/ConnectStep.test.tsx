@@ -185,7 +185,7 @@ it("exposes Copy link on DeviceCard when initial browser launch succeeded but re
 
 it.each([
   ["plan_permission_declined", "You didn't allow Loupist to use your ChatGPT plan, so nothing was connected.", "warning"],
-  ["port_in_use", "Another sign-in is already waiting, often the Codex app or a terminal.", "warning"],
+  ["port_in_use", "ChatGPT could not open the local sign-in port (1455).", "warning"],
   ["timed_out", "Sign-in took too long. Try again.", "warning"],
   ["other", "Could not connect your account.", "negative"],
 ] as const)("names one next step when sign-in fails with %s", async (reason, text, tone) => {
@@ -233,7 +233,7 @@ it("cancels a waiting sign-in with Cancel or Escape and shows no error", async (
 it("lists every other way and opens key, local and custom rows in the connect sheet", async () => {
   const { user } = await setup();
   await user.click(screen.getByText("Other ways to connect"));
-  for (const name of ["Anthropic", "OpenAI", "Google Gemini", "xAI", /Upstage Solar/, /OpenRouter/, /Use a model on this Mac/, "Custom endpoint"]) {
+  for (const name of ["Anthropic", "OpenAI", "Google Gemini", "xAI", /Upstage Solar/, /OpenRouter/, /Use a model on this computer/, "Custom endpoint"]) {
     expect(screen.getByRole("button", { name })).toBeVisible();
   }
   // ChatGPT and SuperGrok sign-in are the buttons above the list, not rows in it.
@@ -243,8 +243,8 @@ it("lists every other way and opens key, local and custom rows in the connect sh
   // Anthropic does not permit third-party apps to offer Claude sign-in, so Claude is only a key row.
   expect(screen.queryByRole("button", { name: /Sign in with Claude/ })).toBeNull();
   // The step's intro says where a sign-in or key stays; the list does not repeat it.
-  expect(screen.getByText(/Your sign-in or key stays on this Mac/)).toBeVisible();
-  expect(within(other).queryByText(/stays on this Mac/)).toBeNull();
+  expect(screen.getByText(/Your sign-in or key stays on this device/)).toBeVisible();
+  expect(within(other).queryByText(/stays on this device/)).toBeNull();
   await user.click(screen.getByRole("button", { name: "Google Gemini" }));
   const sheet = await screen.findByRole("dialog");
   expect(within(sheet).getByRole("heading", { name: "Google Gemini" })).toBeVisible();

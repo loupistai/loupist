@@ -1,7 +1,65 @@
 import { act, renderHook, waitFor } from "@testing-library/react";
+import type { ReactNode } from "react";
+import { useMapCatalog } from "../../app/useMapCatalog";
 import { MockLoupistBridge } from "../../bridge/mockBridge";
 import { PreviewBridge } from "../../preview/fixtures";
-import { useMapData, useMapDetail } from "./useMapData";
+import { useMapData, useMapDetail, WorldAsOfContext } from "./useMapData";
+
+it("polls pending work without rereading an unchanged overview, and refreshes non-World changes at the chosen cutoff", async () => {
+  const bridge = new MockLoupistBridge({ delay_ms: 0 });
+  const owner = (await bridge.loupistList())[0]!.id;
+  const request = { loupistId: owner };
+  const [catalog, settings, map] = await Promise.all([
+    bridge.knowledgeCatalog(request), bridge.knowledgeGraphSettingsGet(request), bridge.knowledgeMap(request),
+  ]);
+  let version = "first";
+  const catalogRead = vi.spyOn(bridge, "knowledgeCatalog").mockImplementation(async () => ({
+    ...catalog, mapContentVersion: version,
+  }));
+  vi.spyOn(bridge, "knowledgeGraphSettingsGet").mockResolvedValue({
+    ...settings, readiness: { ...settings.readiness, status: "recovering" },
+  });
+  const overview = vi.spyOn(bridge, "knowledgeMap").mockResolvedValue(map);
+  let cutoff: string | undefined;
+  function Wrapper({ children }: { children: ReactNode }) {
+    return <WorldAsOfContext.Provider value={cutoff}>{children}</WorldAsOfContext.Provider>;
+  }
+
+  vi.useFakeTimers();
+  try {
+    const { result, rerender } = renderHook(() => {
+      const state = useMapCatalog(bridge, owner);
+      const data = useMapData(bridge, owner, state.refreshKey, !!state.catalog, state.catalog ?? undefined);
+      return { data, reload: state.reload };
+    }, { wrapper: Wrapper });
+    await act(async () => {});
+    expect(overview).toHaveBeenCalledTimes(1);
+    await act(async () => vi.advanceTimersByTimeAsync(2_500));
+    expect(catalogRead).toHaveBeenCalledTimes(2);
+    expect(overview).toHaveBeenCalledTimes(1);
+
+    cutoff = "2025-01-01";
+    rerender();
+    await act(async () => {});
+    expect(overview).toHaveBeenCalledTimes(2);
+    expect(overview).toHaveBeenLastCalledWith(expect.objectContaining({ loupistId: owner, asOf: cutoff }));
+    await act(async () => vi.advanceTimersByTimeAsync(2_500));
+    expect(overview).toHaveBeenCalledTimes(2);
+    version = "journal-updated-at-same-world-head";
+    await act(async () => vi.advanceTimersByTimeAsync(2_500));
+    expect(overview).toHaveBeenCalledTimes(3);
+    expect(overview).toHaveBeenLastCalledWith(expect.objectContaining({ loupistId: owner, asOf: cutoff }));
+    overview.mockRejectedValueOnce(new Error("temporarily unavailable"));
+    await act(async () => result.current.reload());
+    expect(overview).toHaveBeenCalledTimes(4);
+    expect(result.current.data.error).toBe(true);
+    await act(async () => result.current.data.retry());
+    expect(overview).toHaveBeenCalledTimes(5);
+    expect(result.current.data.error).toBe(false);
+  } finally {
+    vi.useRealTimers();
+  }
+});
 it('ignores late maps when the Loupist changes', async () => {
   const bridge = new MockLoupistBridge({ delay_ms: 0 });
   const map = await bridge.knowledgeMap({ loupistId: 'loupist-quality' });
@@ -12,6 +70,26 @@ it('ignores late maps when the Loupist changes', async () => {
   await waitFor(() => expect(result.current.map?.nodes).toEqual([]));
   await act(async () => resolve(map));
   expect(result.current.map?.nodes).toEqual([]);
+});
+
+it("refreshes unversioned catalog responses and clears a replaced World's overview before its new read completes", async () => {
+  const bridge = new MockLoupistBridge({ delay_ms: 0 });
+  const loupistId = (await bridge.loupistList())[0]!.id;
+  const catalog = await bridge.knowledgeCatalog({ loupistId });
+  const map = await bridge.knowledgeMap({ loupistId });
+  const overview = vi.spyOn(bridge, "knowledgeMap").mockResolvedValue(map);
+  const { result, rerender } = renderHook(({ snapshot }) => useMapData(bridge, loupistId, 0, true, snapshot), {
+    initialProps: { snapshot: catalog },
+  });
+  await waitFor(() => expect(result.current.map).toBe(map));
+  rerender({ snapshot: { ...catalog } });
+  await waitFor(() => expect(overview).toHaveBeenCalledTimes(2));
+  let settle!: (value: typeof map) => void;
+  overview.mockReturnValueOnce(new Promise(resolve => { settle = resolve; }));
+  rerender({ snapshot: { ...catalog, worlds: [{ ...catalog.worlds[0]!, recordId: "replacement-world" }] } });
+  expect(result.current.map).toBeUndefined();
+  await act(async () => settle({ ...map, worldRevisionId: "replacement-revision" }));
+  expect(result.current.map?.worldRevisionId).toBe("replacement-revision");
 });
 
 const location = { surface: "world" as const, loupistId: "loupist-quality", recordId: "preview-world", revisionId: "first" };

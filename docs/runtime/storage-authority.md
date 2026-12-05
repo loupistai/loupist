@@ -380,8 +380,19 @@ Store 6 adds covering indexes for Source lookups by `span_id` and
 several records; the normal backup and one-step transaction rules apply.
 
 A bound folder admits one canonical writer and up to four read-only connections.
-Readers see committed WAL snapshots while that Loupist publishes a World. Other
-Loupists have independent writers. Checkout verifies the pinned database and folder
+Readers see committed WAL snapshots while that Loupist publishes a World.
+The World catalog, job list, individual job status, processing settings and
+recovery status use these readers, as do Chat hand-off and save receipt
+projections. Job and Source views request the cross-folder allowance calculation
+only when a displayed job is queued. Other Loupists have independent writers.
+The catalog can include an in-memory Map content version. The version covers
+the folder binding, writes to its database, and the owner's followed assets.
+Progress written only to the World outbox on the bound writer leaves the
+version stable. Other folder writes can trigger an extra overview read. A
+busy writer or an uncertain snapshot leaves the version absent, so the next
+catalog response requests a fresh overview.
+
+Checkout verifies the pinned database and folder
 identity. Closing a binding drains its checkouts before checkpointing and restoring
 DELETE mode. An attached catalog/folder write temporarily applies the same conversion
 for an atomic rollback-journal commit. A busy checkpoint or mode change fails

@@ -163,7 +163,11 @@ extraction uses medium or higher and turn reasoning off when extraction uses
 low or off. If the selected model lacks that level, Loupist uses a lower
 supported level or the minimum the model requires. A configured fast model
 handles these helper calls. Summaries and figures run together in the final
-wave. An episode with no extracted entities skips relationship extraction.
+wave. Each fact contributes once per distinct endpoint to its summary. A
+REPORTS fact has a single subject, so it contributes one line. When that
+keeps the summary within the inline limit, its unused call can fund another
+figure batch under the same allowance. An episode with no extracted entities
+skips relationship extraction.
 
 ## Names across languages
 

@@ -63,6 +63,40 @@ audit prints `WARN`. When another maintainer joins, restore
 `prevent_self_review: true`; the audit rejects self-review with multiple maintainers.
 Enable immutable GitHub Releases.
 
+## Windows x64 QA
+
+Pushes to `codex/windows-x64-qa` in the public repository run the Windows
+compatibility workflow on a standard `windows-latest` runner. It builds a
+current-user NSIS installer from that exact commit using the shared package
+resource map, pinned Pi, OpenBB, ripgrep, the embedding model and Python WASI.
+The job installs into a disposable path containing Korean characters, checks
+the installed x64 executables and resource contents, runs offline helper
+checks, opens and restarts the installed desktop against its QA catalog, and
+uninstalls the app. The restart smoke uses an empty catalog on a disposable
+runner.
+
+The artifact contains the installer, its SHA-256 and the build identity.
+Loupist Windows QA uses the source version, a separate profile and the debug
+helper trust policy to make the unsigned build usable on a test PC. Use test
+data for this build. Windows release signing and publication are outside this
+workflow.
+
+## Windows x64 distribution
+
+The joint release calls `windows-distribution.yml` at the same commit as the
+macOS build. Candidate branch pushes also run this workflow on a standard
+public Windows x64 runner. It builds the production identity with
+`windows-distribution` and pins the bundled Pi, OpenBB, Python worker and
+runtime manifests. The job verifies the unsigned NSIS installer, records its
+SHA-256 in the job log, and uploads the installed and tested bytes to the
+release assembly job. Windows updates use a manual download.
+
+The package check installs into a disposable directory, restarts the app with
+its production profile, and runs the installed host against offline Pi, OpenBB,
+Python, and workbook fixtures. It stops ChatGPT at the browser authorization
+stage and exercises the packaged SuperGrok device-code flow with a synthetic
+response. Neither probe signs into an account or requests inference.
+
 Before every release tag and stable promotion, run the checked-in, read-only audit
 from an authenticated GitHub CLI session:
 
@@ -74,7 +108,7 @@ It verifies the public repository identity, immutable releases, `main`
 pull-request protection, an active `v*` tag rule that restricts creation,
 updates, and deletion, each required protected environment, and the **names** of every
 secret required by the checked-in release profile. The updater secrets and the
-six Developer ID secret names must be present in the `release` environment for the current Beta. The two self-signed secret names are required only for self-signed tags.
+six Developer ID secret names must be present in the `release` environment for Developer ID releases. The two self-signed secret names are required only for self-signed tags.
 Repository-level secrets and all secrets in non-signing environments are refused,
 including names unrelated to this signing mode. The other signing mode's names may be absent. The union of updater
 and per-mode secret sets must match every secret reference in `release.yml`.

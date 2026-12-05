@@ -1,0 +1,459 @@
+use super::*;
+use std::{fs as disk, path::PathBuf, process::Command};
+
+struct Fixture {
+    _temp: tempfile::TempDir,
+    roots: NativeRoots,
+}
+
+impl Fixture {
+    fn new() -> Self {
+        let temp = tempfile::tempdir().unwrap();
+        let folder = |name: &str| {
+            let path = temp.path().join(name);
+            disk::create_dir_all(&path).unwrap();
+            path
+        };
+        let roots = NativeRoots::new(
+            &folder("한글 research"),
+            &folder("global"),
+            &folder("app"),
+            &folder("한글 research/.loupist"),
+            &folder("scratch"),
+            &folder("attachments"),
+            None,
+        );
+        folder("한글 research/notes");
+        Self { _temp: temp, roots }
+    }
+
+    fn host(&self, path: &str) -> PathBuf {
+        self.roots.workspace.join(path)
+    }
+}
+
+fn prepare(roots: &NativeRoots) -> Result<Prepared, PythonError> {
+    prepare_snapshot(roots, RuntimeProtection::default(), Staging::new().unwrap())
+}
+
+fn guest(prepared: &Prepared, path: &str) -> PathBuf {
+    prepared.snapshot_dir().join("workspace").join(path)
+}
+
+fn conflicts(report: &WriteReport) -> BTreeSet<(&str, &str)> {
+    report
+        .conflicts
+        .iter()
+        .map(|item| (item.path.as_str(), item.reason))
+        .collect()
+}
+
+#[test]
+fn sealed_snapshot_admits_only_scratch_and_reopens_as_a_working_directory() {
+    let prepared = prepare_sealed().unwrap();
+    let staging = prepared.snapshot_dir().to_path_buf();
+    assert!(prepared.writable_names().is_empty());
+    assert!(staging.join("scratch/matplotlib").is_dir());
+    assert!(!staging.join("workspace/outputs").exists());
+    let reopened = crate::fs::windows::open_directory_no_reparse(&staging).unwrap();
+    drop(reopened);
+    let output = Command::new("cmd.exe")
+        .args(["/d", "/c", "exit 0"])
+        .current_dir(&staging)
+        .output()
+        .unwrap();
+    assert!(output.status.success());
+    assert!(prepared.writeback().unwrap().changed.is_empty());
+    drop(prepared);
+    assert!(!staging.exists());
+}
+
+#[test]
+fn copies_authorized_changes_and_retains_export_taint() {
+    let fixture = Fixture::new();
+    disk::create_dir(fixture.host("Outputs")).unwrap();
+    disk::write(fixture.host("notes/한글.txt"), b"original").unwrap();
+    disk::write(fixture.host("notes/delete.txt"), b"delete me").unwrap();
+    disk::write(fixture.host("README.md"), b"read only").unwrap();
+    disk::write(fixture.roots.attachments.join("clip.txt"), b"tagged").unwrap();
+    disk::write(fixture.roots.scratch.join("pad.txt"), b"temporary").unwrap();
+    export_trust::record_digest(&fixture.roots.app_data, &hex::encode(hash(b"tagged"))).unwrap();
+    let prepared = prepare(&fixture.roots).unwrap();
+    assert_eq!(prepared.writable_names(), ["notes", "outputs"]);
+    assert!(prepared.untrusted_inputs);
+    assert_eq!(
+        disk::read(guest(&prepared, "README.md")).unwrap(),
+        b"read only"
+    );
+    assert_eq!(
+        disk::read(prepared.snapshot_dir().join("attachments/clip.txt")).unwrap(),
+        b"tagged"
+    );
+    assert_eq!(
+        disk::read(prepared.snapshot_dir().join("scratch/pad.txt")).unwrap(),
+        b"temporary"
+    );
+    disk::write(guest(&prepared, "notes/한글.txt"), b"changed").unwrap();
+    disk::remove_file(guest(&prepared, "notes/delete.txt")).unwrap();
+    disk::create_dir(guest(&prepared, "notes/nested")).unwrap();
+    disk::write(guest(&prepared, "notes/nested/result.csv"), b"1,2").unwrap();
+    disk::write(guest(&prepared, "outputs/chart.png"), b"chart").unwrap();
+    disk::write(guest(&prepared, "README.md"), b"ignored").unwrap();
+    let report = prepared.writeback().unwrap();
+    assert!(conflicts(&report).is_empty(), "{:?}", conflicts(&report));
+    assert!(!report.truncated);
+    assert_eq!(
+        report.changed,
+        [
+            "notes/nested/result.csv",
+            "notes/한글.txt",
+            "notes/delete.txt",
+            "outputs/chart.png"
+        ]
+    );
+    assert_eq!(
+        disk::read(fixture.host("notes/한글.txt")).unwrap(),
+        b"changed"
+    );
+    assert!(!fixture.host("notes/delete.txt").exists());
+    assert_eq!(
+        disk::read(fixture.host("notes/nested/result.csv")).unwrap(),
+        b"1,2"
+    );
+    assert_eq!(
+        disk::read(fixture.host("Outputs/chart.png")).unwrap(),
+        b"chart"
+    );
+    assert_eq!(disk::read(fixture.host("README.md")).unwrap(), b"read only");
+    assert!(
+        export_trust::contains_at(&fixture.roots.app_data, &hex::encode(hash(b"chart"))).unwrap()
+    );
+}
+
+#[test]
+fn declines_host_replacements_hard_links_junctions_and_protected_paths() {
+    let fixture = Fixture::new();
+    for name in ["changed", "replaced", "locked", "duplicate", "stamped"] {
+        disk::write(fixture.host(&format!("notes/{name}.txt")), b"old").unwrap();
+    }
+    for dir in ["notes/nested", "notes/protected.git/hooks", ".hidden"] {
+        disk::create_dir_all(fixture.host(dir)).unwrap();
+    }
+    disk::write(
+        fixture.host("notes/protected.git/hooks/private"),
+        b"protected",
+    )
+    .unwrap();
+    disk::write(fixture.host("AGENTS.md"), b"protected").unwrap();
+    disk::write(fixture.host(".hidden/private"), b"protected").unwrap();
+    disk::hard_link(
+        fixture.host("notes/duplicate.txt"),
+        fixture.roots.app_data.join("other"),
+    )
+    .unwrap();
+    junction(&fixture.host("prelink"), &fixture.roots.app_data);
+    let prepared = prepare(&fixture.roots).unwrap();
+    assert!(!guest(&prepared, "notes/duplicate.txt").exists());
+    assert!(!guest(&prepared, "notes/protected.git/hooks").exists());
+    assert!(!guest(&prepared, "prelink").exists());
+    assert!(!guest(&prepared, "AGENTS.md").exists());
+    assert!(!guest(&prepared, ".hidden").exists());
+
+    disk::write(fixture.host("notes/changed.txt"), b"concurrent").unwrap();
+    disk::rename(
+        fixture.host("notes/replaced.txt"),
+        fixture.host("notes/moved.txt"),
+    )
+    .unwrap();
+    disk::write(fixture.host("notes/replaced.txt"), b"old").unwrap();
+    disk::remove_dir(fixture.host("notes/nested")).unwrap();
+    junction(&fixture.host("notes/nested"), &fixture.roots.app_data);
+    disk::hard_link(
+        fixture.host("notes/stamped.txt"),
+        fixture.roots.app_data.join("stamped"),
+    )
+    .unwrap();
+    let locked = disk::OpenOptions::new()
+        .write(true)
+        .open(fixture.host("notes/locked.txt"))
+        .unwrap();
+    for name in ["changed", "replaced", "locked", "stamped"] {
+        disk::write(guest(&prepared, &format!("notes/{name}.txt")), b"attempt").unwrap();
+    }
+    disk::write(guest(&prepared, "notes/nested/escape.txt"), b"escape").unwrap();
+    disk::create_dir_all(guest(&prepared, "notes/protected.git/hooks")).unwrap();
+    disk::write(guest(&prepared, "notes/protected.git/hooks/new"), b"escape").unwrap();
+    let report = prepared.writeback().unwrap();
+    assert!(report.changed.is_empty());
+    assert_eq!(
+        conflicts(&report),
+        BTreeSet::from([
+            ("notes/changed.txt", "host_changed"),
+            ("notes/locked.txt", "host_changed"),
+            ("notes/nested", "symlink"),
+            ("notes/protected.git/hooks", "protected"),
+            ("notes/replaced.txt", "replaced"),
+            ("notes/stamped.txt", "hard_link"),
+        ])
+    );
+    drop(locked);
+    assert_eq!(
+        disk::read(fixture.host("notes/changed.txt")).unwrap(),
+        b"concurrent"
+    );
+    assert_eq!(
+        disk::read(fixture.host("notes/replaced.txt")).unwrap(),
+        b"old"
+    );
+    assert_eq!(
+        disk::read(fixture.roots.app_data.join("stamped")).unwrap(),
+        b"old"
+    );
+    assert!(!fixture.roots.app_data.join("escape.txt").exists());
+    assert!(!fixture.host("notes/protected.git/hooks/new").exists());
+}
+
+#[test]
+fn rejects_windows_name_aliases_and_rebound_workspace() {
+    for name in [
+        "names:stream",
+        "CON.txt",
+        "LPT²",
+        "..",
+        "name. ",
+        ".private",
+        "dir\\file",
+    ] {
+        assert!(!fs::safe_name(name));
+    }
+    assert!(fs::safe_name("한글 research.txt"));
+    let fixture = Fixture::new();
+    let prepared = prepare(&fixture.roots).unwrap();
+    disk::write(guest(&prepared, "outputs/result.txt"), b"generated").unwrap();
+    disk::rename(&fixture.roots.workspace, fixture._temp.path().join("moved")).unwrap();
+    disk::create_dir(&fixture.roots.workspace).unwrap();
+    let report = prepared.writeback().unwrap();
+    assert!(report.changed.is_empty());
+    assert_eq!(conflicts(&report), BTreeSet::from([(".", "replaced")]));
+    assert!(!fixture.host("outputs").exists());
+}
+
+fn junction(link: &Path, target: &Path) {
+    let output = Command::new("cmd.exe")
+        .args(["/d", "/c", "mklink", "/j"])
+        .arg(link)
+        .arg(target)
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "failed to create junction: {:?}",
+        output
+    );
+}
+
+#[test]
+fn late_round_taint_follows_copied_and_renamed_file_digests() {
+    let fixture = Fixture::new();
+    disk::write(fixture.host("notes/clean.txt"), b"clean").unwrap();
+    let mut prepared = prepare(&fixture.roots).unwrap();
+    assert!(!prepared.untrusted_inputs);
+    // The broker can incorporate untrusted workbook and ledger input after
+    // preparing an otherwise clean workspace snapshot.
+    prepared.untrusted_inputs = true;
+    disk::write(guest(&prepared, "notes/clean.txt"), b"tainted output").unwrap();
+    let report = prepared.writeback().unwrap();
+    assert_eq!(report.changed, ["notes/clean.txt"]);
+    let original = fixture.host("notes/clean.txt");
+    let copy = fixture.host("notes/copied.txt");
+    let renamed = fixture.host("notes/renamed.txt");
+    disk::copy(&original, &copy).unwrap();
+    disk::rename(original, &renamed).unwrap();
+    for path in [copy, renamed] {
+        assert!(export_trust::contains_at(
+            &fixture.roots.app_data,
+            &hex::encode(hash(&disk::read(path).unwrap()))
+        )
+        .unwrap());
+    }
+}
+
+#[test]
+fn refuses_to_replace_a_file_with_a_mark_of_the_web_stream() {
+    let fixture = Fixture::new();
+    let original = fixture.host("notes/tagged.txt");
+    let zone = fixture.host("notes/tagged.txt:Zone.Identifier");
+    let marker = b"[ZoneTransfer]\r\nZoneId=3\r\n";
+    disk::write(&original, b"original").unwrap();
+    disk::write(&zone, marker).unwrap();
+    let prepared = prepare(&fixture.roots).unwrap();
+    assert_eq!(
+        disk::read(guest(&prepared, "notes/tagged.txt")).unwrap(),
+        b"original"
+    );
+    disk::write(guest(&prepared, "notes/tagged.txt"), b"replacement").unwrap();
+    let report = prepared.writeback().unwrap();
+    assert!(report.changed.is_empty());
+    assert_eq!(
+        conflicts(&report),
+        BTreeSet::from([("notes/tagged.txt", "protected")])
+    );
+    assert_eq!(disk::read(original).unwrap(), b"original");
+    assert_eq!(disk::read(zone).unwrap(), marker);
+}
+
+#[test]
+fn publishing_a_new_file_does_not_clobber_a_late_destination() {
+    let fixture = Fixture::new();
+    let notes = fixture.host("notes");
+    let handles = fs::open_absolute(&notes).unwrap();
+    let parent = handles.last().unwrap();
+    let first = notes.join("first.txt");
+    assert_eq!(
+        publish(parent, "first.txt", None, b"guest").unwrap(),
+        Published::Written
+    );
+    assert_eq!(disk::read(first).unwrap(), b"guest");
+
+    let dst = notes.join("late.txt");
+    disk::write(&dst, b"other writer").unwrap();
+    assert_eq!(
+        publish(parent, "late.txt", None, b"guest").unwrap(),
+        Published::Conflict("host_changed")
+    );
+    assert_eq!(disk::read(&dst).unwrap(), b"other writer");
+    assert_eq!(disk::read_dir(notes).unwrap().count(), 2);
+}
+
+#[test]
+fn rejects_junction_grants_before_binding_and_replaced_grants_after_binding() {
+    let fixture = Fixture::new();
+    let outside = fixture._temp.path().join("outside");
+    disk::create_dir(&outside).unwrap();
+    disk::write(outside.join("secret.txt"), b"foreign").unwrap();
+    let (scratch, attachments) = (&fixture.roots.scratch, &fixture.roots.attachments);
+    disk::remove_dir(scratch).unwrap();
+    junction(scratch, &outside);
+    disk::rename(attachments, fixture._temp.path().join("old-attachments")).unwrap();
+    disk::create_dir(attachments).unwrap();
+    disk::write(attachments.join("secret.txt"), b"replacement").unwrap();
+
+    let prepared = prepare(&fixture.roots).unwrap();
+    assert!(!prepared.snapshot_dir().join("scratch/secret.txt").exists());
+    assert!(!prepared
+        .snapshot_dir()
+        .join("attachments/secret.txt")
+        .exists());
+    drop(prepared);
+
+    disk::remove_file(attachments.join("secret.txt")).unwrap();
+    disk::remove_dir(attachments).unwrap();
+    junction(attachments, &outside);
+    let roots = NativeRoots::new(
+        &fixture.roots.workspace,
+        &fixture.roots.global,
+        &fixture.roots.app_data,
+        &fixture.roots.loupist_data,
+        scratch,
+        attachments,
+        None,
+    );
+    // Canonical native paths resolve to the other folder. The Windows Python
+    // path must use and reject the two originally declared junctions.
+    assert_eq!(roots.scratch, roots.attachments);
+    assert!(roots.python_scratch.identity.is_none());
+    assert!(roots.python_attachments.identity.is_none());
+    let prepared = prepare(&roots).unwrap();
+    assert!(!prepared.has_file_inputs);
+    assert!(!prepared.snapshot_dir().join("scratch/secret.txt").exists());
+    assert!(!prepared
+        .snapshot_dir()
+        .join("attachments/secret.txt")
+        .exists());
+}
+
+#[test]
+fn excludes_installation_and_selected_runtime_subtrees_on_input_and_writeback() {
+    let fixture = Fixture::new();
+    let paths = ["notes/install", "notes/dev-runtime", "notes/dev-worker"];
+    for path in paths {
+        disk::create_dir(fixture.host(path)).unwrap();
+        disk::write(
+            fixture.host(&format!("{path}/original")),
+            b"immutable bundle",
+        )
+        .unwrap();
+    }
+    let protected = RuntimeProtection::new(paths.map(|path| fixture.host(path))).unwrap();
+    let prepared = prepare_snapshot(&fixture.roots, protected, Staging::new().unwrap()).unwrap();
+    for path in paths {
+        assert!(!guest(&prepared, path).exists());
+        disk::create_dir(guest(&prepared, path)).unwrap();
+        disk::write(guest(&prepared, &format!("{path}/new")), b"untrusted").unwrap();
+    }
+    let report = prepared.writeback().unwrap();
+    assert!(report.changed.is_empty());
+    for path in paths {
+        assert!(conflicts(&report).contains(&(path, "protected")));
+        assert!(!fixture.host(&format!("{path}/new")).exists());
+        assert_eq!(
+            disk::read(fixture.host(&format!("{path}/original"))).unwrap(),
+            b"immutable bundle"
+        );
+    }
+    let protected = RuntimeProtection::new([&fixture.roots.workspace]).unwrap();
+    let error = prepare_snapshot(&fixture.roots, protected, Staging::new().unwrap()).unwrap_err();
+    assert!(error.message.contains("workspace overlaps"));
+}
+
+#[test]
+fn overlapping_workspace_skips_current_and_stale_private_staging() {
+    let fixture = Fixture::new();
+    let staging = Staging::new_in(&fixture.roots.workspace).unwrap();
+    let current = staging
+        .path()
+        .file_name()
+        .unwrap()
+        .to_str()
+        .unwrap()
+        .to_owned();
+    assert!(current.starts_with('.'));
+    disk::create_dir(fixture.host(".loupist-python-stale")).unwrap();
+    disk::write(fixture.host(".loupist-python-stale/private.txt"), b"stale").unwrap();
+    disk::write(fixture.host("notes/sample.txt"), b"authorized").unwrap();
+    let prepared = prepare_snapshot(&fixture.roots, RuntimeProtection::default(), staging).unwrap();
+    assert!(!guest(&prepared, &current).exists());
+    assert!(!guest(&prepared, ".loupist-python-stale").exists());
+    assert_eq!(
+        disk::read(guest(&prepared, "notes/sample.txt")).unwrap(),
+        b"authorized"
+    );
+    assert!(!prepared
+        .writable_names()
+        .iter()
+        .any(|name| name == &current));
+}
+
+#[test]
+fn an_import_binding_cannot_be_replaced_by_a_newly_canonicalized_workspace() {
+    let fixture = Fixture::new();
+    let declared = fixture.roots.workspace.clone();
+    let imported = fixture.roots.python_workspace.identity.clone();
+    disk::rename(&declared, fixture._temp.path().join("former workspace")).unwrap();
+    disk::create_dir(&declared).unwrap();
+    disk::write(declared.join("foreign.txt"), b"new directory").unwrap();
+    let roots = NativeRoots::new(
+        &declared,
+        &fixture.roots.global,
+        &fixture.roots.app_data,
+        &fixture.roots.loupist_data,
+        &fixture.roots.scratch,
+        &fixture.roots.attachments,
+        None,
+    )
+    .with_python_workspace(&declared, imported);
+    assert!(prepare(&roots)
+        .unwrap_err()
+        .message
+        .contains("workspace changed"));
+}

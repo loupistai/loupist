@@ -10,6 +10,12 @@ pub mod policy;
 pub mod service;
 pub mod taint;
 
+const CREDENTIAL_STORE_TIMEOUT: &str = if cfg!(windows) {
+    "Windows Credential Manager did not respond in time."
+} else {
+    "The Keychain did not respond in time."
+};
+
 #[derive(Debug, thiserror::Error)]
 pub enum ConnectionError {
     #[error("This feature is not available in this version.")]
@@ -37,15 +43,19 @@ pub enum ConnectionError {
     ClientIdRequired,
     #[error("The system credential store could not complete the operation.")]
     CredentialStore,
-    #[error("A saved-key operation for this connection is still waiting for macOS.")]
+    #[error("{}", if cfg!(windows) {
+        "A saved-key operation for this connection is still in progress."
+    } else {
+        "A saved-key operation for this connection is still waiting for macOS."
+    })]
     KeychainBusy,
     /// Another conversation's call or a Settings action holds the connection.
     /// The model reads this with `mcp_host::custom`'s next line.
     #[error("This connection is in use by another request, so this call was not sent. Its key and setup are fine.")]
     InUse,
-    #[error("The Keychain did not respond in time.")]
+    #[error("{}", CREDENTIAL_STORE_TIMEOUT)]
     KeychainUnavailable,
-    #[error("The Keychain did not respond in time.")]
+    #[error("{}", CREDENTIAL_STORE_TIMEOUT)]
     KeychainMutationPending,
     #[error("Loupist is installing an update")]
     UpdateInstalling,

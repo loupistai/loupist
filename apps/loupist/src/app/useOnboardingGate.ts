@@ -1,7 +1,6 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
+import type { NoticeSettings } from "../bridge/notice";
 import type { AppTab } from "./navigation";
-
-type NoticeSettings = { notice_acknowledged_version: number };
 
 type NoticeBridge = {
   noticeSettingsGet: () => Promise<NoticeSettings>;
@@ -16,20 +15,20 @@ type NoticeBridge = {
  */
 export function useOnboardingGate({
   bridge,
-  modelResolved,
+  catalogRead,
   needsProviderSetup,
   loupistLoading,
-  loupistError,
+  recovering,
   loupistCount,
   selectedLoupistId,
   setActiveThreadForLoupist,
   setTab,
 }: {
   bridge: NoticeBridge;
-  modelResolved: boolean;
+  catalogRead: boolean;
   needsProviderSetup: boolean;
   loupistLoading: boolean;
-  loupistError: unknown;
+  recovering: boolean;
   loupistCount: number;
   selectedLoupistId: string | null;
   setActiveThreadForLoupist: (loupistId: string, threadId: string) => void;
@@ -37,19 +36,42 @@ export function useOnboardingGate({
 }) {
   const [onboardingActive, setOnboardingActive] = useState(false);
   const [noticeAcknowledgedVersion, setNoticeAcknowledgedVersion] = useState<number | null>(null);
+  const [noticeReadFailed, setNoticeReadFailed] = useState(false);
+  const noticeRevision = useRef(0);
+  const readNotice = useCallback(async () => {
+    const revision = ++noticeRevision.current;
+    try {
+      const settings = await bridge.noticeSettingsGet();
+      if (revision !== noticeRevision.current) return;
+      setNoticeAcknowledgedVersion(settings.notice_acknowledged_version);
+      setNoticeReadFailed(false);
+    } catch {
+      if (revision !== noticeRevision.current) return;
+      setNoticeAcknowledgedVersion(0);
+      setNoticeReadFailed(true);
+    }
+  }, [bridge]);
   useEffect(() => {
-    let active = true;
-    void bridge.noticeSettingsGet().then(settings => {
-      if (active) setNoticeAcknowledgedVersion(settings.notice_acknowledged_version);
-    }).catch(() => { if (active) setNoticeAcknowledgedVersion(0); });
-    return () => { active = false; };
+    void readNotice();
+    return () => { noticeRevision.current += 1; };
+  }, [readNotice]);
+  const acknowledgeNotice = useCallback(async () => {
+    const saved = await bridge.noticeAcknowledge();
+    noticeRevision.current += 1;
+    setNoticeAcknowledgedVersion(saved.notice_acknowledged_version);
+    setNoticeReadFailed(false);
   }, [bridge]);
   const [onboardingFinished, setOnboardingFinished] = useState(false);
   // A new profile has a default Loupist before onboarding finishes. After the
   // notice has been accepted, losing the last AI account must not hide saved research.
   // Finishing onboarding ends the first run even when saving the acknowledgment fails.
-  const needsOnboarding = modelResolved && noticeAcknowledgedVersion !== null && !loupistLoading && !loupistError
-    && (loupistCount === 0 || (needsProviderSetup && noticeAcknowledgedVersion === 0 && !onboardingFinished));
+  const needsOnboarding = !recovering && !loupistLoading && (loupistCount === 0 ||
+    (catalogRead && needsProviderSetup && !noticeReadFailed && noticeAcknowledgedVersion === 0 && !onboardingFinished));
+  const routeReady = !loupistLoading && (recovering || needsOnboarding || noticeReadFailed ||
+    (noticeAcknowledgedVersion !== null && (noticeAcknowledgedVersion > 0 || catalogRead)));
+  // Later workspace switches retain the shell and use its local loading state.
+  const [opened, setOpened] = useState(false);
+  if (!opened && routeReady) setOpened(true);
   const [onboardingNeeded, setOnboardingNeeded] = useState(false);
   if (needsOnboarding !== onboardingNeeded) {
     setOnboardingNeeded(needsOnboarding);
@@ -58,15 +80,19 @@ export function useOnboardingGate({
   const finishOnboarding = useCallback(async () => {
     setOnboardingFinished(true);
     // A failed save leaves the shell notice gate active, where the user can retry.
-    await bridge.noticeAcknowledge().then(settings => setNoticeAcknowledgedVersion(settings.notice_acknowledged_version)).catch(() => {});
+    await acknowledgeNotice().catch(() => {});
     setOnboardingActive(false);
     if (selectedLoupistId) setActiveThreadForLoupist(selectedLoupistId, `home-${selectedLoupistId}`);
     setTab("chat");
-  }, [bridge, setTab, selectedLoupistId, setActiveThreadForLoupist]);
-  const shellMenuReady = modelResolved && noticeAcknowledgedVersion !== null && !loupistLoading && !onboardingActive && !needsOnboarding;
+  }, [acknowledgeNotice, setTab, selectedLoupistId, setActiveThreadForLoupist]);
+  const shellMenuReady = routeReady && !onboardingActive && !needsOnboarding;
   return {
+    launchPending: !opened && !routeReady,
     onboardingActive,
     noticeAcknowledgedVersion,
+    noticeReadFailed,
+    readNotice,
+    acknowledgeNotice,
     onboardingFinished,
     needsOnboarding,
     shellMenuReady,

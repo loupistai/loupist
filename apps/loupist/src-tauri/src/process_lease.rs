@@ -43,10 +43,11 @@ use windows_sys::Win32::{
             AssignProcessToJobObject, CreateJobObjectW, JobObjectBasicAccountingInformation,
             JobObjectExtendedLimitInformation, QueryInformationJobObject, SetInformationJobObject,
             TerminateJobObject, JOBOBJECT_BASIC_ACCOUNTING_INFORMATION,
-            JOBOBJECT_EXTENDED_LIMIT_INFORMATION, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
+            JOBOBJECT_EXTENDED_LIMIT_INFORMATION, JOB_OBJECT_LIMIT_ACTIVE_PROCESS,
+            JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
         },
         Threading::{
-            GetProcessIdOfThread, OpenThread, ResumeThread, CREATE_SUSPENDED,
+            GetProcessIdOfThread, OpenThread, ResumeThread, CREATE_NO_WINDOW, CREATE_SUSPENDED,
             THREAD_QUERY_LIMITED_INFORMATION, THREAD_SUSPEND_RESUME,
         },
     },
@@ -114,6 +115,7 @@ impl From<io::Error> for ProcessLeaseError {
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ProcessKind {
+    OfficialClient,
     Pi,
     Mcp,
     Graph,
@@ -201,10 +203,43 @@ impl ChildProcessJob {
     }
 
     pub fn assign(child: &Child) -> Result<Self, ProcessLeaseError> {
+        Self::assign_with_process_limit(child, None)
+    }
+
+    pub(crate) fn configure_single_process_command(command: &mut tokio::process::Command) {
+        command.creation_flags(CREATE_SUSPENDED | CREATE_NO_WINDOW);
+    }
+
+    pub(crate) fn assign_single_process(child: &Child) -> Result<Self, ProcessLeaseError> {
+        Self::assign_with_process_limit(child, Some(1))
+    }
+
+    fn assign_with_process_limit(
+        child: &Child,
+        active_process_limit: Option<u32>,
+    ) -> Result<Self, ProcessLeaseError> {
         let process_id = child.id().ok_or(ProcessLeaseError::IdentityMismatch)?;
         let process = child
             .raw_handle()
             .ok_or(ProcessLeaseError::IdentityMismatch)? as HANDLE;
+        let job = Self::new_unassigned(active_process_limit)?;
+        // The newly spawned process is still suspended here.
+        if unsafe { AssignProcessToJobObject(job.handle, process) } == 0 {
+            return Err(io::Error::last_os_error().into());
+        }
+        resume_primary_thread(process_id)?;
+        Ok(job)
+    }
+
+    /// Suitable for PROC_THREAD_ATTRIBUTE_JOB_LIST, which attaches this job
+    /// atomically at creation, including if the calling app exits mid-launch.
+    pub(crate) fn raw_handle(&self) -> HANDLE {
+        self.handle
+    }
+
+    pub(crate) fn new_unassigned(
+        active_process_limit: Option<u32>,
+    ) -> Result<Self, ProcessLeaseError> {
         // SAFETY: null security attributes and name request a private,
         // unnamed job object owned solely by this process.
         let handle = unsafe { CreateJobObjectW(std::ptr::null(), std::ptr::null()) };
@@ -214,6 +249,10 @@ impl ChildProcessJob {
 
         let mut limits = JOBOBJECT_EXTENDED_LIMIT_INFORMATION::default();
         limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+        if let Some(limit) = active_process_limit {
+            limits.BasicLimitInformation.LimitFlags |= JOB_OBJECT_LIMIT_ACTIVE_PROCESS;
+            limits.BasicLimitInformation.ActiveProcessLimit = limit;
+        }
         // SAFETY: `limits` has the exact layout and size required by the
         // JobObjectExtendedLimitInformation information class.
         let configured = unsafe {
@@ -231,16 +270,7 @@ impl ChildProcessJob {
             return Err(error.into());
         }
 
-        // SAFETY: both handles are live. The job handle remains owned by the
-        // returned value for at least as long as the child tree is needed.
-        if unsafe { AssignProcessToJobObject(handle, process) } == 0 {
-            let error = io::Error::last_os_error();
-            unsafe { CloseHandle(handle) };
-            return Err(error.into());
-        }
-        let job = Self { handle };
-        resume_primary_thread(process_id)?;
-        Ok(job)
+        Ok(Self { handle })
     }
 
     /// Terminates all live processes in the owned tree. The handle remains

@@ -315,7 +315,7 @@ pub(in crate::commands) fn project(
     }
     let mut db = state
         .store
-        .lock_loupist(&chat.loupist_id)
+        .lock_loupist_read(&chat.loupist_id)
         .map_err(map_store)?;
     let tx = db.transaction().map_err(|e| map_store(e.into()))?;
     let watchlist =

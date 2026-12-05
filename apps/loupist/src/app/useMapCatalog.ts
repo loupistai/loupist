@@ -8,7 +8,6 @@ type CatalogSnapshot = {
   loupistId: string;
   catalog: KnowledgeCatalog | null;
   error: string | null;
-  readiness: GraphProcessingView["readiness"] | null;
   world: GraphProcessingView | null;
 };
 
@@ -16,6 +15,10 @@ type CatalogSnapshot = {
 export function useMapCatalog(bridge: LoupistBridge, loupistId: string | null, refreshKey = 0) {
   const [snapshot, setSnapshot] = useState<CatalogSnapshot | null>(null);
   const [reloadKey, setReloadKey] = useState(0);
+  const [progressPollKey, setProgressPollKey] = useState(0);
+  const cycle = useMemo(() => ({ bridge, loupistId, refreshKey, reloadKey, progressPollKey }),
+    [bridge, loupistId, refreshKey, reloadKey, progressPollKey]);
+  const [settledCycle, setSettledCycle] = useState<typeof cycle | null>(null);
   const reload = useCallback(() => setReloadKey(value => value + 1), []);
 
   useEffect(() => {
@@ -28,41 +31,41 @@ export function useMapCatalog(bridge: LoupistBridge, loupistId: string | null, r
   }, [bridge, loupistId, reload]);
 
   useEffect(() => {
+    const { bridge, loupistId } = cycle;
     if (!loupistId) return;
     let live = true;
-    void Promise.allSettled([
-      bridge.knowledgeCatalog({ loupistId }),
-      bridge.knowledgeGraphSettingsGet({ loupistId }),
-    ]).then(([catalogResult, graphResult]) => {
+    const update = (fields: Partial<Omit<CatalogSnapshot, "loupistId">>) => {
       if (!live) return;
       setSnapshot(previous => {
-        const prior = previous?.loupistId === loupistId ? previous : null;
-        const catalog = catalogResult.status === "fulfilled" && catalogResult.value.loupistId === loupistId
-          ? catalogResult.value : prior?.catalog ?? null;
-        return {
-          loupistId, catalog,
-          readiness: graphResult.status === "fulfilled" ? graphResult.value.readiness : prior?.readiness ?? null,
-          world: graphResult.status === "fulfilled" ? graphResult.value : prior?.world ?? null,
-          error: catalogResult.status === "rejected" ? errorMessage(catalogResult.reason, i18n.t("knowledge:map.catalogError")) : null,
-        };
+        const prior = previous?.loupistId === loupistId ? previous : { loupistId, catalog: null, error: null, world: null };
+        return { ...prior, ...fields };
       });
+    };
+    const catalogRead = bridge.knowledgeCatalog({ loupistId }).then(
+      catalog => update(catalog.loupistId === loupistId ? { catalog, error: null } : { error: null }),
+      cause => update({ error: errorMessage(cause, i18n.t("knowledge:map.catalogError")) }),
+    );
+    const settingsRead = bridge.knowledgeGraphSettingsGet({ loupistId }).then(world => update({ world }));
+    void Promise.allSettled([catalogRead, settingsRead]).then(() => {
+      if (live) setSettledCycle(cycle);
     });
     return () => { live = false; };
-  }, [bridge, loupistId, refreshKey, reloadKey]);
+  }, [cycle]);
 
   const current = snapshot?.loupistId === loupistId ? snapshot : null;
   const catalog = current?.catalog ?? null;
-  const readiness = current?.readiness ?? null;
+  const world = current?.world ?? null;
+  const readiness = world?.readiness ?? null;
   const processing = useMemo(() => worldProcessing(catalog, readiness), [catalog, readiness]);
   useEffect(() => {
-    if (!processing.pending) return;
-    const timer = setTimeout(reload, 2_500);
+    // Once both reads settle, pending work can start another progress poll.
+    if (!processing.pending || settledCycle !== cycle) return;
+    const timer = setTimeout(() => setProgressPollKey(value => value + 1), 2_500);
     return () => clearTimeout(timer);
-  }, [processing.pending, current, reload]);
+  }, [processing.pending, cycle, settledCycle]);
 
   // A chosen World model that became unavailable can go back to Recommended
   // from where World says so.
-  const world = current?.world ?? null;
   const backToRecommended = useCallback(() => {
     if (!loupistId || !world) return;
     void bridge.knowledgeGraphSettingsSet({ loupistId, settings: { ...world.settings, worldModelChoice: "recommended" } })
@@ -70,7 +73,7 @@ export function useMapCatalog(bridge: LoupistBridge, loupistId: string | null, r
   }, [bridge, loupistId, world, reload]);
   const onUseRecommendedModel = world?.settings.worldModelChoice === "chosen" && world.readiness.status === "model_unavailable" ? backToRecommended : undefined;
 
-  return { catalog, error: current?.error ?? null, processing, reload, refreshKey: refreshKey + reloadKey, onUseRecommendedModel };
+  return { catalog, error: current?.error ?? null, processing, reload, refreshKey: refreshKey + reloadKey, libraryRefreshKey: refreshKey + reloadKey + progressPollKey, onUseRecommendedModel };
 }
 
 export type MapCatalog = ReturnType<typeof useMapCatalog>;

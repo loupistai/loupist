@@ -710,6 +710,8 @@ pub struct McpSession {
     pending: Pending,
     tools_changed: Arc<AtomicBool>,
     reader: JoinHandle<()>,
+    #[cfg(all(windows, feature = "windows-distribution"))]
+    _runtime: Option<crate::fs::artifact_trust::VerifiedExecutable>,
 }
 
 impl McpSession {
@@ -774,6 +776,11 @@ impl McpSession {
                 return Err(McpError::Protocol);
             }
             command.env(key, value);
+        }
+        // Winsock initialization needs the OS directory even for offline MCP requests.
+        #[cfg(windows)]
+        if bundled {
+            command.env("SystemRoot", crate::util::windows_system_root()?);
         }
         #[cfg(unix)]
         command.process_group(0);
@@ -843,6 +850,8 @@ impl McpSession {
             pending,
             tools_changed,
             reader,
+            #[cfg(all(windows, feature = "windows-distribution"))]
+            _runtime: _verified_executable,
         };
 
         if bundled {

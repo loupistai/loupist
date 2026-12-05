@@ -9,11 +9,13 @@
 
 **Investment research that learns on its own.**
 
-A research companion for investors, on your Mac. It reads filings and market data, checks each figure it cites against the source, and keeps what it learns for the next question.
+A research companion for investors, on your computer. It reads filings and market data, checks each figure it cites against the source, and keeps what it learns for the next question.
 
-macOS 13 or later on Apple Silicon · free and open source · [install guide](installation.md)
+macOS 13+ on Apple Silicon · Windows x64 · free and open source · [install guide](installation.md)
 
-<a href="https://github.com/loupistai/loupist/releases/latest/download/Loupist-macOS-arm64.dmg"><img src="https://img.shields.io/badge/Download_for_Mac-Beta-5b45e0?style=for-the-badge&logo=apple&logoColor=white" alt="Download Loupist for Mac (Beta)" /></a>
+<a href="https://github.com/loupistai/loupist/releases/latest/download/Loupist-macOS-arm64.dmg"><img src="https://img.shields.io/badge/Download_for_Mac-arm64-5b45e0?style=for-the-badge&logo=apple&logoColor=white" alt="Download Loupist for Mac" /></a>
+
+[Download for Windows x64](https://github.com/loupistai/loupist/releases/latest/download/Loupist-Windows-x64-setup.exe)
 
 By downloading Loupist you accept the [disclaimer](#disclaimer).
 
@@ -62,7 +64,7 @@ A later question starts from all of it. The answer names the method it applied a
 
 You stay in charge of what it keeps. Read every page with its evidence and history in Lens, edit or archive it, pause learning or reset it, and turn on **Private chat** for a conversation that neither reads nor adds to Memory. And you can teach it your own rules: a **principle** you state outranks anything it learned, and an answer shows when it read one.
 
-This is knowledge kept on your Mac that later answers read. It is not training of the AI model, and it is not a promise of better returns.
+This is knowledge kept on your computer that later answers read. It is not training of the AI model, and it is not a promise of better returns.
 
 ## It checks the numbers
 
@@ -75,7 +77,7 @@ Figures in an answer link to the passage they came from or the calculation that 
 </picture>
 </p>
 
-Calculations run on your Mac and show their formula and inputs; code runs in an offline Python sandbox. Charts, tables and workbooks open beside the chat and stay in the Loupist's folder. A saved Source opens at the exact passage an answer cited, and a reused figure keeps its original publisher and date.
+Calculations run on your computer and show their formula and inputs; code runs in an offline Python sandbox. Charts, tables and workbooks open beside the chat and stay in the Loupist's folder. A saved Source opens at the exact passage an answer cited, and a reused figure keeps its original publisher and date.
 
 ## It works while you're away
 
@@ -90,9 +92,9 @@ Schedule a briefing or a research task and it runs while Loupist is open or in t
 
 Follow the assets you research. Each one gets a page with why you follow it, what would change your mind, and Loupist's read of how that thesis is holding up, moved one step at a time on dated evidence.
 
-## Yours, on your Mac
+## Yours, on your computer
 
-- **Local.** Each Loupist is a folder on your Mac with its research sessions, Sources, World, Lens and Journal. Copy the folder to move it. There is no Loupist account, server or sync.
+- **Local.** Each Loupist is a folder on your computer with its research sessions, Sources, World, Lens and Journal. Copy the folder to move it. There is no Loupist account, server or sync.
 - **Your AI account.** Continue with ChatGPT or SuperGrok, or add an API key from Anthropic, OpenAI, Google Gemini, xAI, Upstage Solar, OpenRouter and other providers. Choose the model for each chat.
 - **Read-only data.** Market data through OpenBB (SEC EDGAR filings need your contact email, FRED series a free key), World Bank, DefiLlama, Korea's OpenDART, KRX and Korea Investment, and web search.
 - **Free and open source** under AGPL-3.0-only. Interface in English and Korean.
@@ -103,14 +105,14 @@ Follow the assets you research. Each one gets a page with why you follow it, wha
 2. Drag Loupist to Applications and open it. From 0.1.3 it is signed with Developer ID and notarized by Apple, so macOS only asks once to confirm an app from the internet.
 3. Connect an AI account, or look around first without one.
 
-Loupist needs macOS 13 or later on a Mac with Apple Silicon. Windows, Intel Macs and Linux are not supported. The [installation guide](installation.md) covers checking the download and updating from 0.1.2, which asks once for access to each saved data-connection key.
+Loupist runs on Apple Silicon Macs with macOS 13 or later and on Windows x64 with WebView2. The [installation guide](installation.md) covers checking the download and updating from 0.1.2, which asks once for access to each saved data-connection key.
 
 ## Security model
 
 | What | Where it lives or runs |
 | --- | --- |
 | Research sessions, Sources, World, Lens, Journal and files | A folder on your Mac, one per Loupist |
-| AI sign-ins and API keys | Loupist's private app folder on your Mac |
+| AI sign-ins and API keys | Loupist's private app folder on your computer |
 | Data-connection keys | The macOS Keychain |
 | Calculations (`run_python`) | A pinned offline Python runtime (CPython on WASI) with no shell, network, DNS, process spawn or host environment |
 

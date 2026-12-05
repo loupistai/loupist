@@ -6,6 +6,7 @@ import type { ChatArtifactSelection, ChatAttachmentInput, ChatDeepResearchReques
 export type BotInboxConnectivityRequest = { online: boolean };
 
 export type BotInboxDraft = {
+  plan_provider?: string,
   prompt: string,
   use_memory: boolean,
   update_memory: boolean,

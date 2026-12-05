@@ -16,6 +16,7 @@ import { Spinner } from "../ui/spinner";
 import { ChevronRightIcon } from "lucide-react";
 import { SegmentedControl, SegmentedControlItem } from "../ui/segmented-control";
 import { LoginItemHint } from "./LoginItemHint";
+import { isMacPlatform } from "../../lib/platform";
 import { taskAttentionFor } from "./taskAttention";
 import { ScheduleTaskControls } from "./ScheduleTaskControls";
 import { LearningProgramActions } from "./LearningProgramActions";
@@ -500,7 +501,7 @@ export function ScheduleView({ onOpenModelSettings, modelCatalog, bridge, loupis
             <Button variant="ghost" size="sm" onClick={() => { setFocusTaskId(task.id); setSelected(inboxItemOf(task.latest_run!)); setFocusExplicit(true); }}>{t("schedule.open")}</Button>
           </li>)}</ul>
         </section> : null}
-        <LoginItemHint bridge={bridge} active={tasks.some(task => task.status === "active")} />
+        {isMacPlatform() && <LoginItemHint bridge={bridge} active={tasks.some(task => task.status === "active")} />}
         <section aria-label={t("schedule.tasks")}>
           {listShown ? <h2 className="schedule-section-label">{t("schedule.tasks")}</h2> : null}
           {introductory ? <div className="schedule-empty">

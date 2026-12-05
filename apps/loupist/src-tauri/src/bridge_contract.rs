@@ -451,6 +451,8 @@ commands! {
         config_reveal: crate::scoped_config::ConfigReadRequest => ();
         config_update: crate::scoped_config::ConfigUpdateRequest => crate::scoped_config::ConfigSnapshot;
         pick_file: crate::commands::dialog::PickFileRequest => Option<String>;
+        provider_runtime_files: () => Vec<String>;
+        provider_check_client: crate::commands::provider_runtimes::control::ClientCheckRequest => crate::commands::provider_runtimes::control::ClientCheck;
         clipboard_read_image: () => crate::commands::clipboard::ClipboardImage;
         export_save: crate::commands::export_file::ExportRequest => Option<String>;
         scripts_list: crate::commands::scripts::ScriptsListRequest => Vec<crate::store::scripts::ScriptSummary>;
@@ -774,6 +776,10 @@ async fn command_signatures() {
             any::<crate::commands::ModelVisibilityUpdateRequest>(),
             any(),
         );
+    let _: Result<Vec<String>, CommandError> =
+        crate::commands::provider_runtimes::provider_runtime_files(any()).await;
+    let _: Result<crate::commands::provider_runtimes::control::ClientCheck, CommandError> =
+        crate::commands::provider_runtimes::control::provider_check_client(any(), any()).await;
     let _: Result<(), CommandError> = crate::commands::open_external_url(any());
     let _: Result<(), CommandError> = crate::app_menu::app_menu_update(any(), any(), any());
     let _: Result<Vec<crate::runs::coordinator::RunActivity>, CommandError> =
@@ -886,7 +892,8 @@ async fn command_signatures() {
     let _: Result<(), CommandError> = crate::commands::configuration::config_reveal(
         any::<crate::scoped_config::ConfigReadRequest>(),
         any(),
-    );
+    )
+    .await;
     let _: Result<crate::scoped_config::ConfigSnapshot, CommandError> =
         crate::commands::configuration::config_update(
             any::<crate::scoped_config::ConfigUpdateRequest>(),
@@ -1649,16 +1656,20 @@ async fn command_signatures() {
     let _: Result<crate::providers::catalog::ModelCatalogView, CommandError> =
         crate::providers::connection::provider_connect(
             any::<crate::providers::connection::ProviderConnectionRequest>(),
+            any::<Option<String>>(),
             any(),
             any(),
             any(),
         )
         .await;
-    let _: () = crate::providers::connection::provider_connect_cancel(any());
+    let _: () =
+        crate::providers::connection::provider_connect_cancel(any(), any::<Option<String>>());
     let _: Result<(), CommandError> =
-        crate::providers::connection::provider_connect_open_browser(any());
+        crate::providers::connection::provider_connect_open_browser(any(), any::<Option<String>>())
+            .await;
     let _: Result<(), CommandError> = crate::providers::connection::provider_connect_submit_code(
         any::<crate::providers::connection::ProviderSubmitCodeRequest>(),
+        any::<Option<String>>(),
         any(),
     );
     let _: Result<crate::providers::catalog::ModelCatalogView, CommandError> =
@@ -1733,7 +1744,8 @@ async fn command_signatures() {
     let _: Result<Option<String>, CommandError> =
         crate::runs::log::run_logs_last_error(any::<crate::runs::log::DiagnosticsRequest>(), any());
     let _: Result<(), CommandError> =
-        crate::runs::log::run_logs_reveal(any::<crate::runs::log::DiagnosticsRequest>(), any());
+        crate::runs::log::run_logs_reveal(any::<crate::runs::log::DiagnosticsRequest>(), any())
+            .await;
     let _: () = crate::sharing::commands::deep_links::deep_link_dismiss();
     let _: Option<crate::sharing::deep_link::DeepLinkEvent> =
         crate::sharing::commands::deep_links::deep_link_pending();
@@ -1856,7 +1868,8 @@ async fn command_signatures() {
     let _: Result<(), CommandError> = crate::sharing::commands::save::share_reveal(
         any::<crate::sharing::commands::LoupistRequest>(),
         any(),
-    );
+    )
+    .await;
     let _: Result<crate::sharing::commands::share::ShareSummary, CommandError> =
         crate::sharing::commands::share::share_summary(
             any::<crate::sharing::commands::share::ShareSummaryRequest>(),

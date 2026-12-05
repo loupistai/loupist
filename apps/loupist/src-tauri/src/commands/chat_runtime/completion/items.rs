@@ -371,6 +371,7 @@ pub(super) fn apply(
     let first_source_outcome = out.outcomes.len();
     let mut retained = Vec::new();
     let mut handled = std::collections::BTreeSet::new();
+    let mut world = crate::knowledge::SourceEnqueueContext::default();
     for (_, source) in &aliases {
         if !handled.insert(&source.request_ref) {
             continue;
@@ -390,11 +391,15 @@ pub(super) fn apply(
             continue;
         }
         let one = [(source.request_ref.as_str(), *source)];
+        // The first eligible Source may seal the empty World. Keep its cached
+        // identity only when that item's savepoint releases successfully.
+        let mut item_world = world.clone();
         if let Some(saved) =
             out.item(tx, &source.request_ref, Kind::Source, &source.title, || {
-                learning::persist_source_group(tx, blobs, owner, reply, time, &one)
+                learning::persist_source_group(tx, blobs, owner, reply, time, &one, &mut item_world)
             })?
         {
+            world = item_world;
             out.saved_changes(saved.changes);
             if let Some((_, record)) = saved.retained.first() {
                 retained.extend(

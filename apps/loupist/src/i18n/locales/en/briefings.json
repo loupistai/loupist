@@ -213,17 +213,8 @@
     "ownExample": "Keep learning about semiconductor supply chains every weekday morning.",
     "askBot": "Ask Bot",
     "assetBot": {
-      "empty": "Let Bot watch for major moves or run regular learning on {{name}} — it tracks and organizes updates automatically.",
-      "delegate": "+ Delegate tracking to Bot",
-      "delegatePrompt": "Set up tracking for {{subject}}: propose the most useful scheduled checks or recurring research for this asset, and let me review before turning anything on.",
-      "startersLabel": "Tracking ideas",
-      "starterMoves": "Major moves & catalysts",
-      "starterMovesPrompt": "Watch {{subject}} and alert me when there is a major price move or a material catalyst.",
-      "starterLines": "Check watch conditions",
+      "starterMovesPrompt": "Propose a schedule to alert me to major price moves, filings or news about {{subject}}. Show me the frequency and thresholds so I can edit them.",
       "starterLinesPrompt": "Check the watch conditions for {{subject}} on a schedule and tell me if any condition is crossed.",
-      "starterLearn": "Keep learning regularly",
-      "starterLearnPrompt": "Set up an ongoing learning program to keep what you know about {{subject}} current, and share meaningful updates.",
-      "unfollowed": "Follow {{name}} to have Bot watch or learn about it on a schedule.",
       "offline": "Offline — requests you send in Bot wait until you're back online.",
       "shared": "Shared"
     },
@@ -369,17 +360,15 @@
     "typedHint": "By name only; {{loupist}} finds a listing and a price later.",
     "typedOpen": "Open “{{name}}”",
     "typedFollowed": "Already followed",
+    "nameLookup": "{{loupist}} is looking for a price",
     "nameOnly": "Name only",
-    "priceNone": "No price yet",
-    "priceFinding": "Finding the price…",
+    "priceFinding": "Finding a price…",
     "quoteLoadFailed": "Couldn't refresh latest prices.",
+    "currencyUnknown": "Currency unknown",
     "currencyUnstated": "Currency not stated",
-    "changeVersus": "vs close on {{date}}",
-    "newMove": "New move",
     "badge": {
-      "check": "Check",
-      "watch": "Watch",
-      "watches": "{{count}} watches",
+      "check": "Checks {{count}}",
+      "watch": "Watches {{count}}",
       "daily": "Daily"
     },
     "view": {
@@ -434,8 +423,8 @@
     },
     "listLabel": "Followed assets",
     "loading": "Loading what you follow…",
-    "emptyTitle": "No assets followed",
-    "emptyBody": "Search above by name or ticker to follow an asset. Your Loupist can find its price and track changes in scheduled reports.",
+    "emptyTitle": "No followed assets",
+    "emptyBody": "Search by name or ticker to add an asset. {{loupist}} looks for a price and summarizes changes.",
     "result": {
       "follow": "Follow",
       "followed": "Following",
@@ -481,7 +470,15 @@
       "confirm": "Stop following {{name}}?",
       "pauseDaily": "Also pause Track daily for {{name}}?",
       "cancel": "Cancel"
-    }
+    },
+    "row": {
+      "more": "More for {{name}}",
+      "ask": "Ask Bot",
+      "delegate": "Draft a move alert"
+    },
+    "newChange": "New change",
+    "checkFailing": "Check stopped",
+    "quoteRowFailed": "Couldn't load the price."
   },
   "standing": {
       "account": "Connect an AI account to start",

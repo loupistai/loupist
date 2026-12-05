@@ -15,6 +15,7 @@ use crate::{
 pub(crate) struct ResearchHandoffRequest {
     loupist_id: String,
     connection_id: String,
+    plan_provider: Option<String>,
     model_profile_id: Option<String>,
     thinking_level: Option<String>,
     run_options: Option<BTreeMap<String, String>>,
@@ -49,6 +50,7 @@ pub(super) fn start_link(
         loupist_id,
         connection_id,
         model_profile_id,
+        plan_provider,
         thinking_level,
         run_options,
         use_memory,
@@ -63,6 +65,7 @@ pub(super) fn start_link(
         .ok_or_else(|| CommandError::not_found("Loupist"))?;
     let options = LinkOptions {
         model_profile_id,
+        plan_provider,
         thinking_level,
         run_options,
         use_memory,

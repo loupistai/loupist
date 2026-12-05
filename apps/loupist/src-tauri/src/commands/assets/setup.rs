@@ -340,6 +340,7 @@ where
         control_receipts: Default::default(),
     };
     let request = ChatSendRequest {
+        plan_provider: None,
         deep_research: None,
         run_id: run_id.clone(),
         loupist_id: loupist.into(),

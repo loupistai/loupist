@@ -1,7 +1,5 @@
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import i18n, { useTranslation } from "@/i18n";
-import type { LoupistBridge } from "@/types";
-import { CURRENT_NOTICE_VERSION } from "@/bridge/notice";
 import { Button } from "../ui/button";
 import { Dialog, DialogBody, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "../ui/dialog";
 import "./notice.css";
@@ -19,8 +17,8 @@ export function NoticeCard({ checked, onChange }: { checked: boolean; onChange: 
   </section>;
 }
 
-function NoticeDialog({ onAcknowledge, onClose, error, loading = false, onRetry }: {
-  onAcknowledge?: () => Promise<void>; onClose?: () => void; error?: string | null; loading?: boolean; onRetry?: () => void;
+function NoticeDialog({ onAcknowledge, onClose, error, onRetry }: {
+  onAcknowledge?: () => Promise<void>; onClose?: () => void; error?: string | null; onRetry?: () => void;
 }) {
   const { t } = useTranslation("onboarding");
   const [checked, setChecked] = useState(false);
@@ -38,28 +36,20 @@ function NoticeDialog({ onAcknowledge, onClose, error, loading = false, onRetry 
       onInteractOutside={event => { if (required) event.preventDefault(); }}>
       <DialogHeader><DialogTitle>{t("notice.title")}</DialogTitle></DialogHeader>
       <DialogBody><DialogDescription className="notice-body">{t("notice.body")}</DialogDescription>
-        {required && <NoticeCheckbox checked={checked} onChange={setChecked} disabled={busy || loading || !!onRetry} />}
+        {required && <NoticeCheckbox checked={checked} onChange={setChecked} disabled={busy || !!onRetry} />}
         {(error || saveError) && <p className="inline-error" role="alert">{error || t("notice.saveError")}</p>}
       </DialogBody>
-      <DialogFooter>{onRetry ? <Button onClick={onRetry}>{t("wizard.retry")}</Button> : required ? <Button disabled={!checked || busy || loading} onClick={() => void acknowledge()}>{t("wizard.continue")}</Button> : <Button onClick={onClose}>{i18n.t("common:dialog.close")}</Button>}</DialogFooter>
+      <DialogFooter>{onRetry ? <Button onClick={onRetry}>{t("wizard.retry")}</Button> : required ? <Button disabled={!checked || busy} onClick={() => void acknowledge()}>{t("wizard.continue")}</Button> : <Button onClick={onClose}>{i18n.t("common:dialog.close")}</Button>}</DialogFooter>
     </DialogContent>
   </Dialog>;
 }
 
-export function LaunchNotice({ bridge, enabled = true }: { bridge: LoupistBridge; enabled?: boolean }) {
+export function LaunchNotice({ readFailed, onRetry, onAcknowledge }: {
+  readFailed: boolean; onRetry: () => void; onAcknowledge: () => Promise<void>;
+}) {
   const { t } = useTranslation("onboarding");
-  const [version, setVersion] = useState<number | null>(null);
-  const [loadError, setLoadError] = useState(false);
-  const [attempt, setAttempt] = useState(0);
-  useEffect(() => {
-    let active = true;
-    setLoadError(false);
-    void bridge.noticeSettingsGet().then(settings => { if (active) setVersion(settings.notice_acknowledged_version); }).catch(() => { if (active) setLoadError(true); });
-    return () => { active = false; };
-  }, [bridge, attempt]);
-  if (!enabled || (version !== null && version >= CURRENT_NOTICE_VERSION)) return null;
-  return <NoticeDialog loading={version === null} error={loadError ? t("notice.loadError") : null} onRetry={loadError ? () => setAttempt(value => value + 1) : undefined}
-    onAcknowledge={async () => { const saved = await bridge.noticeAcknowledge(); setVersion(saved.notice_acknowledged_version); }} />;
+  return <NoticeDialog error={readFailed ? t("notice.loadError") : null}
+    onRetry={readFailed ? onRetry : undefined} onAcknowledge={onAcknowledge} />;
 }
 
 export function NoticeSettingsRow() {

@@ -189,10 +189,7 @@ pub async fn workspace_reveal(
         }
         #[cfg(windows)]
         {
-            std::process::Command::new("explorer.exe")
-                .arg(format!("/select,{}", path.display()))
-                .spawn()
-                .map_err(super::map_internal)?;
+            crate::util::windows_reveal::reveal(&path).map_err(super::map_internal)?;
         }
         #[cfg(not(any(target_os = "macos", windows)))]
         {

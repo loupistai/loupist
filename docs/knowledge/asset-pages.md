@@ -3,7 +3,7 @@
 ## Asset pages
 
 A Loupist keeps one page per catalog asset ID. The page shows the user's name
-and reference fields, the price and chart, Journal reasons and lines, the
+and reference fields, the stored price, Journal reasons and lines, the
 current read and its moves, and its link to World. The page, its research
 and its saved price read belong to that Loupist; another Loupist that follows
 the same asset keeps its own ([What you follow](follow.md#what-you-follow)).
@@ -39,7 +39,7 @@ turn. With Memory saving enabled, the agent calls `price_read_save` with the
 asset ID, the receipt's `citation_url`, and JSON Pointers to the selected
 fields. For array results it selects the rows first, then applies field
 pointers within each row. Rows need parseable dates, preferably ISO. The latest
-parsed date or time selects the price, and the same parsing supplies chart days.
+parsed date or time selects the price, and the same parsing dates each stored observation.
 The observation keeps the kind identified by the selected provider field, such as
 close, adjusted close, last, bid or ask. A generic `price` field leaves the kind unknown.
 
@@ -47,8 +47,8 @@ The host checks that this turn acknowledged the result, that its original
 route is eligible for unattended read access, and that the retained payload
 contains a finite scalar and a stated date. A canonical decimal string can
 supply a scalar. The receipt and dataset preserve the source value. The
-tool echoes the staged value. The host holds the extracted price, chart
-points and replay arguments in memory throughout the pending save.
+tool echoes the staged value. The host holds the extracted price, historical
+observations and replay arguments in memory throughout the pending save.
 It can commit them after the cited dataset receives a newer revision.
 
 When Memory can save, the host applies the reply's follows in the catalog
@@ -60,10 +60,10 @@ that were not kept. A followed asset with no saved read carries
 read on a later reply.
 
 The saved call keeps its route and arguments. An explicit history call supplies
-the chart's historical points. When that call is omitted, the host fills the
-chart from the current call's rows and refreshes those points on replay if the
+historical price observations. When that call is omitted, the host builds the
+series from the current call's rows and refreshes those points on replay if the
 current call uses a rolling window. A rolling window updates two designated
-ISO date arguments. The chart keeps one point per stated date.
+ISO date arguments. The series keeps one point per stated date.
 
 ### Price currency
 
@@ -93,7 +93,7 @@ reuse. Retrying a failed quote requests a fresh result. Replay uses ordinary too
 with the Loupist's captured connection grants and records the returned
 provider, value, date, currency and retained dataset reference. The asset page
 and Bot use the same stored value. The source chip on the page opens the
-provider URL or a receipt with the dataset ID and revision. A repeat completes
+receipt with the dataset ID, revision and available provider link. A repeat completes
 the currency as the save did ([price currency](#price-currency)).
 
 A failed replay preserves the last successful price and marks the read
@@ -131,59 +131,36 @@ World entity. See [Thesis](thesis.md).
 
 ## Reading the page
 
-The header shows the monogram tile, the name in the interface language (`useAssetNames`:
-the saved name, or a Korean listing's Hangul name from World; the page hands that name to
-the app header, and the palette lists a followed asset by it, so one name stands for the
-asset on the screen), then the reference ticker
-and exchange (its supplied name, otherwise its code) when the asset has them, and Following or a Follow action (`asset_follow` by
-id). Below 1024 px, where the ask
-box falls under the main column, an accent "Ask {Loupist}" beside it moves focus to that
-box; from 1024 px the box heads the side column and the button is not shown. With a long
-name the actions wrap under the name instead of widening the page; the name takes two lines
-before it is cut and shows whole under the pointer, and past 28 characters the ask field's
-placeholder leaves the name out (its accessible name keeps it).
+The header shows the asset's localized name, ticker and listing, plus a pressed Follow
+toggle. Removing a follow with active daily learning opens the daily-task dialog.
+The header's Ask button opens this Loupist's Bot home, focuses the composer and appends the
+asset's name and listing to the existing draft. This also works from an open research chat.
+The back button names Following when that list opened the page.
 
-The headline, price receipt, Following rows and chart values use the same locale-aware
-price formatter. A stated currency uses its standard fraction digits. Without a currency,
-values of magnitude one or more show up to two decimal places and smaller values
-show up to six significant digits. The receipt
-names the quote dataset by instrument, provider, available read and observation day. Its Details disclosure contains the selectable dataset ID and revision. When rounding changes the value, it shows the exact stored number under “Stored value”. A stated quote kind appears before the date on the headline
-and in the receipt, for example “Close · Nov 19”. A quote without a kind
-reads “As of Nov 19”. A stated time adds the viewer's local clock. The provider
-and source chip follow the date in the headline. The display currency adds
-one "≈" line when the price has a currency (currency design §5). The saved read's state adds
-one line, each with one action: `failed` keeps the last price with its date and says the
-latest read failed (Try again); `needs_connection` says the read's connection is off for
-this Loupist (Open Connections); with no saved read or price for a followed asset the page
-offers Find a price. Opening a page lets the host replay the quote with 15-minute reuse.
-Find a price and Try again call `asset_price_check` with the asset ID. Setup runs for
-a missing read or a retry that still fails. The price line reports active setup. When
-its action disappears, keyboard focus moves to the updated line. An unfollowed asset
-asks the user to follow it first. When setup needs an AI account, the page directs
-the user to Settings → AI accounts. Bot reports the reason when price lookup
-cannot start or cannot finish.
+A stored price appears on one line with its currency, change from the previous confirmed
+close when known, stated date and available provider. Older dates include the year.
+The numbered source opens the price receipt, including the provider URL when available,
+dataset ID and revision, currency provenance, and the exact stored value when rounded.
+The receipt explains a missing earlier close. A failed or disconnected read keeps the
+price and marks it as not refreshed. Try again or Open Connections is available in the receipt.
+A missing price leaves room for research. An active lookup shows a short status.
+The host continues automatic price setup and current-price replay on open.
 
 Knowledge schema 17 stores a session's confirmed closing value separately from its
 last observed price. An intraday bid, ask, open, high, low, adjusted close or last
 price does not establish or replace that close. Offset timestamps use the listing
 time zone and date-only bars retain their stated session date. The change shown in
 Following and on the asset page compares the current price with the latest confirmed
-earlier close. Schema 16 observations keep their chart values after upgrade. Their
+earlier close. Schema 16 observations keep their observed values after upgrade. Their
 closing value stays unknown until a provider supplies a close.
 
-The chart reads `asset_price_series`: the optional history read's points, else the points
-replays stored. When two or more points exist it offers the ranges the points can fill (1W to 1Y,
-opening at the widest range available) and reads each point by its date and value; fewer than 20
-points say so. A single day shows a one-day history notice. Zero points show the empty
-history state. A separate history request can show a cached chart while loading, and
-a failed read offers Retry price history. The headline and Following compare the quote
-with the most recent earlier listing session available, across weekends and holidays.
-Without an earlier close, both show that the prior close is unavailable.
+Both price surfaces read stored points solely for the previous-close comparison. The
+page requests no live price history.
 
-The main column holds the chart, an AI-learning status card (with a spinner and Open World action
+The main column holds an AI-learning status card (with a spinner and Open World action
 while World is actively building sources or reading pending records about this asset) or an
 autonomous AI-learning empty research card (when World is idle and nothing has been learned about
-this asset yet, offering unsent Bot drafts to research the asset or start regular learning). A matching
+this asset yet, offering an editable Bot draft to research the asset). A matching
 World entity with an empty change feed still offers these research actions. A placeholder fills the
 column if its initial reads are pending and there is nothing else to show. When World finishes
 building during a visit, the open asset rereads its stored page, figures, report comparison, and selected
@@ -192,20 +169,14 @@ with its date and sources, and the day the first watchpoint was recorded — ten
 Figures (`AssetFigures.tsx`), recent World changes (`SinceThisRead.tsx`), and latest report
 comparisons (`ReportChanges.tsx`).
 
-The side column holds the ask box (a question goes into Bot's composer with the asset's name and
-listing; nothing is sent from here; suggestion chips offer recent changes plus either Re-check
-latest read when a read exists or Learn key drivers & risks otherwise), the populated read &
-watchpoints card (`AssetThesis.tsx`: hidden when an asset has no read, watchpoints or watch
-conditions yet so the page never asks the user to author an investment thesis from scratch; when
-populated, shows the read on its four-step ladder after a recorded verdict move, otherwise “Not
-reviewed yet”, with Undo for the Loupist's latest move via `asset_verdict_undo` by move id, plus
-tracked watchpoints and change conditions as Journal entries), Bot on this asset (`AssetBotCard`),
-and the World line when the page matched an entity: its supplier and customer counts, Open, and
-"Not this company", which unlinks it (`asset_entity_set` with `entityId: null`).
+The side column contains the Bot card, populated read and watchpoints, and the World
+link. The read shows the recorded verdict or its pending review, Undo for the latest move,
+and Journal watchpoints and change conditions. The World row opens the matched entity
+and shows its supplier and customer counts. “Not this company” unlinks that entity.
 
 ### Figures
 
-The main column ends with Figures (`AssetFigures.tsx`), and the entity inspector shows the
+The main column includes Figures (`AssetFigures.tsx`), and the entity inspector shows the
 same table under Key facts (`FiguresSection.tsx`). Both read `knowledge_entity_figures`, by
 asset id or World node id, through the cutoff projection; the page never computes a figure.
 Each row is one host row: a metric as the Source states it, with its currency, scope and a
@@ -215,7 +186,10 @@ mean, a shorter period comes before a longer one that ends on the same day, and 
 without an end date follow in the order met (`figureGrid.ts`). A value is printed in the
 interface locale with the row's currency and the cell's own scale, by the formatter that
 prints calculation inputs. The metric column stays fixed while the periods scroll
-sideways.
+sideways. The table opens at its newest columns. Each dated header shows the end date
+and localized period kind, with raw stated periods available to assistive technology.
+Undated or unknown periods keep the stated label. The first eight host rows appear
+initially; Show all reveals the remainder. A dash marks a missing value.
 
 A cell opens its passage. An ended cell is struck through under the current one and says
 what replaced it, or that it ended, with History: the inspector opens the claim, where its
@@ -232,6 +206,11 @@ its table reads the current World.
 
 ### Bot on this asset
 
-A followed asset's sidebar (`AssetBotCard`) lists the live scheduled tasks attached to that asset (matched via `subjects.asset`, `trigger.args.asset_ids`, or case-insensitive `subjects.name`) alongside a Bot delegation entry point rather than equity-only preset switches. When nothing tracks the asset yet, the card invites the user to let Bot watch for major moves or run regular learning (`+ Delegate tracking to Bot`) and offers two asset-class-agnostic starter chips (major moves & catalysts, and watch conditions when conditions exist or regular learning otherwise); clicking any of them opens Bot with an unsent draft naming the asset and its ticker/exchange.
+The Bot card offers a summary of recent changes, research or rechecking the latest
+read, and a proposed schedule for moves or existing watch conditions. The research
+suggestion appears once, either here or in the main column's empty research card.
+Each action opens an editable draft in this Loupist's Bot home. After the user sends
+a scheduling request, Bot proposes a task for review and confirmation. The card lists
+tasks matching the asset's ID, trigger asset IDs or case-insensitive subject name.
 
 Attached tasks appear in priority order (awaiting confirmation, running/active, paused) with their compact local cadence, latest run/check outcome or hold sentence, and a trailing inline action: single-subject active/paused tasks offer Pause or Resume directly, multi-subject shared programs show a Shared tag and open in Schedule, confirmable or tested-check proposals offer one-click Turn on, and untested check proposals offer Review to open Schedule directly on the check's dry run. Unfollowed assets show a calm follow prompt with zero disabled switches or delegation buttons. Offline mode keeps local schedule controls enabled and adds a quiet note that Bot requests queue until back online. Loupist settings → Learning links to learning programs, names the default weekday time (06:30 in the viewer's time zone), and holds the daily learning allowance (`learning_daily_requests`, inside the background allowance; 0 turns learning runs off and says so; otherwise at least a light update's budget) and the cap of active programs (`learning_program_cap`, 1 to 50). Each saves on its own; the host's refusal shows under its field, worded from its reason and bounds.

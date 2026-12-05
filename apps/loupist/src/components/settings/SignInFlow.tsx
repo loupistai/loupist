@@ -50,13 +50,15 @@ function WaitingCard({ flow }: { flow: SignInController }) {
   const [reopenFailed, setReopenFailed] = useState(false);
   useEffect(() => { setReopenFailed(false); setCopied(false); }, [state?.provider]);
   if (!state) return null;
-  const name = providerShortName(state.provider) ?? state.provider;
+  const google = state.provider === "google-antigravity";
+  const name = google ? "Google Antigravity" : providerShortName(state.provider) ?? state.provider;
   const submit = async () => {
     if (!value.trim() || submitting) return;
     setSubmitting(true); setPasteError(null);
     const outcome = await flow.submitCode(value);
     setSubmitting(false);
-    if (outcome === "invalid") setPasteError(t("wizard.pasteInvalid"));
+    if (outcome === "ok") setValue("");
+    if (outcome === "invalid") setPasteError(t(google ? "wizard.googleInvalidCode" : "wizard.pasteInvalid"));
     else if (outcome === "failed") setPasteError(t("wizard.connectError"));
   };
   const copyLink = async () => {
@@ -79,11 +81,11 @@ function WaitingCard({ flow }: { flow: SignInController }) {
     </div>
     {reopenFailed ? <p className="signin-paste-error" role="alert">{t(state.url ? "wizard.openBrowserFailed" : "wizard.connectError")}</p> : null}
     <span className="sr-only" aria-live="polite">{copied ? t("wizard.linkCopied") : ""}</span>
-    {state.pasteAvailable && state.manual && !pasteOpen ? <button type="button" className="signin-link" data-paste-toggle onClick={() => setPasteOpen(true)}>{t("wizard.pasteToggle")}</button> : null}
-    {state.pasteAvailable && state.manual && pasteOpen ? <form className="signin-paste" onSubmit={event => { event.preventDefault(); void submit(); }}>
-      <Label htmlFor={`${id}-paste`}>{t("wizard.pasteLabel")}</Label>
+    {!google && state.pasteAvailable && state.manual && !pasteOpen ? <button type="button" className="signin-link" data-paste-toggle onClick={() => setPasteOpen(true)}>{t("wizard.pasteToggle")}</button> : null}
+    {state.manual && (google || (state.pasteAvailable && pasteOpen)) ? <form className="signin-paste" onSubmit={event => { event.preventDefault(); void submit(); }}>
+      <Label htmlFor={`${id}-paste`}>{t(google ? "wizard.googlePasteCode" : "wizard.pasteLabel")}</Label>
       <div className="signin-paste-row">
-        <Input id={`${id}-paste`} autoFocus value={value} maxLength={2048} autoComplete="off" spellCheck={false} aria-invalid={pasteError ? true : undefined} aria-describedby={pasteError ? `${id}-paste-error` : undefined} onChange={event => { setValue(event.target.value); setPasteError(null); }} />
+        <Input id={`${id}-paste`} type={google ? "password" : "text"} autoFocus value={value} maxLength={2048} autoComplete="off" spellCheck={false} aria-invalid={pasteError ? true : undefined} aria-describedby={pasteError ? `${id}-paste-error` : undefined} onChange={event => { setValue(event.target.value); setPasteError(null); }} />
         <Button type="submit" disabled={!value.trim() || submitting}>{t("wizard.continue")}</Button>
       </div>
       {pasteError ? <p id={`${id}-paste-error`} className="signin-paste-error" role="alert">{pasteError}</p> : null}

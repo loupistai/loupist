@@ -147,6 +147,7 @@ async fn invalid_pi_agent_directory_is_rejected_before_chat_side_effects() {
     let observed = events.clone();
     let error = send_chat(
         ChatSendRequest {
+            plan_provider: None,
             deep_research: None,
             run_id: "invalid-pi-directory".into(),
             loupist_id: loupist.id.clone(),
@@ -1045,6 +1046,7 @@ async fn chat_runtime_stalled_provider_after_tool_fails_and_drains_before_long_t
         let run_id = format!("idle-{}", uuid::Uuid::new_v4());
         send_chat(
             ChatSendRequest {
+                plan_provider: None,
                 deep_research: None,
                 run_id: run_id.clone(),
                 loupist_id: loupist.id.clone(),

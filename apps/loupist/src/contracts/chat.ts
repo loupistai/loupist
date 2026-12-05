@@ -451,6 +451,7 @@ export type ChatRetryRequest = Wire.ChatRetryRequest;
 export type ChatRetryIntent = Wire.ChatRetryIntent;
 
 export type ChatSendRequest = {
+  plan_provider?: string;
   run_id: string;
   loupist_id: string;
   thread_id: string;

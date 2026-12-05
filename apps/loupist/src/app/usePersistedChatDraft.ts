@@ -42,6 +42,16 @@ export function storedChatDraft(
   };
 }
 
+export function restoreChatDraft(draft: ChatDraft, stored: StoredChatDraft, loupistId: string) {
+  draft.prompt = stored.prompt;
+  if (stored.context) {
+    draft.pins = stored.context.pins.filter(pin => pin.loupistId === loupistId);
+    draft.chips = stored.context.chips;
+    draft.inlineReferences = stored.context.inlineReferences;
+    draft.asOf = stored.context.asOf;
+  }
+}
+
 type DesiredDraft = {
   identity: { loupist_id: string; thread_id: string };
   snapshot: StoredChatDraft;
@@ -162,6 +172,7 @@ export function usePersistedChatDraft(
     };
 
     if (confirmed.current.has(key) || inFlight.current.has(key) || desired.current.has(key) || snapshot.prompt || snapshot.context) {
+      draft.initialized = true;
       desired.current.set(key, { identity, snapshot, signature });
       // Never short-circuit on equality with `confirmed` while a different write is in flight:
       // `drainWrite` keeps the latest desired state and drains once the in-flight write settles.
@@ -175,16 +186,10 @@ export function usePersistedChatDraft(
       const loadedSignature = JSON.stringify(stored ?? snapshot);
       confirmed.current.set(key, loadedSignature);
       clearError(key);
+      draft.initialized = true;
       if (!stored) return;
-      draft.prompt = stored.prompt;
-      const context = stored.context;
-      if (context) {
-        draft.pins = context.pins.filter(pin => pin.loupistId === loupistId);
-        draft.chips = context.chips;
-        draft.inlineReferences = context.inlineReferences;
-        draft.asOf = context.asOf;
-        if (context.artifact) selectArtifact(key, context.artifact);
-      }
+      restoreChatDraft(draft, stored, loupistId);
+      if (stored.context?.artifact) selectArtifact(key, stored.context.artifact);
       refresh();
     }).catch(() => {
       if (current) reportError(key, { kind: "save_failed", message: i18n.t("chat:chatComposer.draftSaveFailed") });

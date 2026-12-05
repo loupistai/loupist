@@ -386,7 +386,12 @@ fn support_launch_starts_on_the_manifest_bootstrap_with_only_a_placeholder_key()
         (value("--provider"), value("--model")),
         ("google".to_owned(), "gemini-3.5-flash-lite".to_owned())
     );
-    let env = config.environment();
+    let env = config.environment().unwrap();
+    #[cfg(windows)]
+    assert_eq!(
+        env.get("SystemRoot"),
+        Some(&crate::util::windows_system_root().unwrap())
+    );
     assert!(!env
         .values()
         .any(|value| value.contains("mutation-key-private-fixture")));

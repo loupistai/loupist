@@ -350,6 +350,8 @@ impl StoredAuthority<Vec<HandoffPin>> {
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub(crate) struct LinkOptions {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub plan_provider: Option<String>,
     pub model_profile_id: Option<String>,
     pub thinking_level: Option<String>,
     pub run_options: Option<BTreeMap<String, String>>,
@@ -962,7 +964,10 @@ pub(crate) fn commit_standalone(
 }
 
 pub(crate) fn list(state: &AppState, loupist_id: &str) -> Result<Vec<Handoff>, CommandError> {
-    let connection = state.store.lock_loupist(loupist_id).map_err(map_store)?;
+    let connection = state
+        .store
+        .lock_loupist_read(loupist_id)
+        .map_err(map_store)?;
     load_all(&connection, loupist_id).map_err(map_store)
 }
 
@@ -1563,6 +1568,11 @@ fn launch(state: &AppState, handoff: &Handoff) -> Result<Dispatch, CommandError>
         })
     };
     let request = ChatSendRequest {
+        plan_provider: handoff
+            .link_options
+            .as_ref()
+            .and_then(StoredAuthority::valid)
+            .and_then(|options| options.plan_provider.clone()),
         deep_research: None,
         run_id,
         loupist_id: handoff.loupist_id.clone(),

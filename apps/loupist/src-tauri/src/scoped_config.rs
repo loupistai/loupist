@@ -786,7 +786,7 @@ fn validate(config: &ConfigDocument, scope: &ConfigScope) -> Result<(), String> 
             if !matches!(scope, ConfigScope::Global) {
                 return Err(format!("{name} is only supported in global configuration"));
             }
-            let floor = crate::knowledge::GraphProcessingSettings::default().max_llm_calls;
+            let floor = crate::scheduled_tasks::allowance::MIN_DAILY_REQUESTS;
             if value != 0 && value < floor {
                 return Err(format!("{name} must be zero or at least {floor}"));
             }

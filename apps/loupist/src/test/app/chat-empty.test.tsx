@@ -235,7 +235,7 @@ describe("Loupist · New Chat", () => {
       else rejectRetry(new Error("second read failed"));
     });
     await waitFor(async () => expect((await nativeRead(saved)).map((file) => file.filename)).toEqual(["new.txt"]));
-    const warned = Boolean(screen.queryByText("Could not save draft attachments on this Mac."));
+    const warned = Boolean(screen.queryByText("Could not save draft attachments on this computer."));
     await user.click(newChatButton());
     await waitFor(() => expect(read.mock.calls.filter(([identity]) => identity.thread_id === empty.thread_id).length).toBeGreaterThanOrEqual(3));
     await act(async () => {});

@@ -1,4 +1,4 @@
-import { modelRunSelection, resolveExplicitSelection as resolve, usableCatalogModel } from "./modelSelection";
+import { modelRunSelection, resolveExplicitSelection as resolve, sameRunSelection, usableCatalogModel } from "./modelSelection";
 import type { ModelCatalog } from "../types";
 
 const luna: ModelCatalog["models"][number] = {
@@ -48,4 +48,12 @@ it("resolves an explicit choice only to that model while Chat can answer with it
   expect(usableCatalogModel(signedOut, "pi/luna")).toBeUndefined();
   expect(usableCatalogModel(signedOut, "pi/sol")?.id).toBe("pi/sol");
   expect(usableCatalogModel(null, "pi/sol")).toBeUndefined();
+});
+
+it("keeps the selected subscription across control edits, disconnect and default comparison", () => {
+  const selection = { model_profile_id: luna.id, thinking_level: "max", run_options: {}, plan_provider: "openai" };
+  expect(resolve(catalog, selection)).toEqual(selection);
+  expect(resolve(null, selection)).toEqual(selection);
+  expect(resolve(catalog, { ...selection, thinking_level: "retired" })).toEqual({ ...selection, thinking_level: "" });
+  expect(sameRunSelection(selection, { ...selection, plan_provider: undefined })).toBe(false);
 });

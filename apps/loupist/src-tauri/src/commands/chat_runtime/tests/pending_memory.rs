@@ -536,6 +536,131 @@ async fn a_pending_save_keeps_the_world_enqueue() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn replay_shares_world_context_only_across_released_source_items() {
+    use crate::{commands::chat_runtime::pending_save, store::pending_save as tickets};
+
+    const REFUSED: &str = "This Source must roll back after its World is created.";
+    const TEXT: [&str; 2] = [MATERIAL, "The carrier signed another transport contract."];
+    const PRICE: &str = "date,symbol,open,close\n2025-01-02,ABC,20,21\n";
+
+    for (price, rollback_first) in [(false, false), (true, false), (true, true)] {
+        let fixture = PendingMemoryFixture::new(MATERIAL);
+        fixture.enable_graph_capture();
+        fixture.stage_source().await;
+        let state = &fixture.executor.state;
+        let owner = &fixture.chat.loupist_id;
+        {
+            let mut staged = fixture.executor.capture.staged_sources.lock().await;
+            let template = staged.pop().unwrap();
+            let file = |name: &str, bytes: &str, media_type: &str| {
+                crate::commands::tool_executor::StagedSource {
+                    source_class: knowledge::SourceClass::UserFile,
+                    title: name.into(),
+                    bytes: bytes.as_bytes().into(),
+                    media_type: media_type.into(),
+                    origin: format!("reports/{name}"),
+                    request_ref: format!("save-{name}"),
+                    result_ref: format!("file-{name}"),
+                    provider_identity: "local_file".into(),
+                    document_id: name.into(),
+                    provided: None,
+                    ..template.clone()
+                }
+            };
+            if rollback_first {
+                staged.push(file("refused.txt", REFUSED, "text/plain"));
+            }
+            if price {
+                staged.push(file("prices.csv", PRICE, "text/csv"));
+            }
+            staged.push(file("first.txt", TEXT[0], "text/plain"));
+            staged.push(file("second.txt", TEXT[1], "text/plain"));
+        }
+        if rollback_first {
+            // The first item has retained bytes and sealed an empty World by
+            // the time its missing job makes the item roll back.
+            with_assets(state, owner, true, |tx| {
+                tx.execute_batch(
+                    "CREATE TRIGGER refuse_first_source_job BEFORE INSERT ON knowledge_graph_outbox
+                     WHEN json_extract(NEW.payload_json,'$.body') LIKE 'This Source must roll back%'
+                     BEGIN SELECT RAISE(IGNORE); END;",
+                )?;
+                Ok(())
+            })
+            .unwrap();
+        }
+
+        let reply = fixture.pending_checkpoint().await;
+        let pending = tickets::tickets(&state.store, owner).unwrap();
+        let [ticket] = pending.as_slice() else {
+            panic!("expected one pending reply")
+        };
+        let claim = tickets::claim(&state.store, ticket, ticket.due_at_ms).unwrap();
+        let prepared = pending_save::prepare_replay(state, &claim.header).unwrap();
+        let (saved, counts) = knowledge::measure_enqueue_reads(|| {
+            completion::apply_replay(state, &claim.header, prepared)
+        });
+        let saved = saved.unwrap().unwrap();
+        assert_eq!(saved.message.id, reply);
+        let update = saved.message.memory_update.unwrap();
+        let expected = 2 + usize::from(price);
+        assert_eq!(update.changes.len(), expected);
+        assert_eq!(source_records(&fixture), expected as i64);
+        assert_eq!(
+            counts,
+            (
+                expected + usize::from(rollback_first),
+                1 + usize::from(rollback_first)
+            )
+        );
+        assert_eq!(
+            update.discarded_memory_items.unwrap_or_default().len(),
+            usize::from(rollback_first)
+        );
+        fixture.read(|tx, write, owner| {
+            let jobs = knowledge::list_jobs(tx, owner)?;
+            assert_eq!(jobs.len(), expected);
+            let world = jobs.first().unwrap().world_record_id.as_str();
+            let revision = jobs.first().unwrap().world_revision_id.as_str();
+            assert!(jobs
+                .iter()
+                .all(|job| job.world_record_id == world && job.world_revision_id == revision));
+            for (index, change) in update.changes.iter().enumerate() {
+                let job = knowledge::get_job(tx, owner, change.world_job_id.as_ref().unwrap())?;
+                let input = if price && index == 0 {
+                    PRICE
+                } else {
+                    TEXT[index - usize::from(price)]
+                };
+                if price && index == 0 {
+                    assert_eq!(job.status, "price_data");
+                    assert_eq!(job.document.extraction.max_llm_calls, 0);
+                    assert!(job.document.body.is_empty());
+                } else {
+                    assert_eq!(job.status, "paused_budget");
+                    assert_eq!(job.document.body, input);
+                }
+                let binding = job.document.source_binding.unwrap();
+                let reference = change.knowledge.as_ref().unwrap();
+                assert_eq!(binding.source_record_id, reference.record_id);
+                assert_eq!(binding.source_revision_id, reference.revision_id);
+                assert_eq!(
+                    binding.payload_digest,
+                    crate::util::sha256(input.as_bytes())
+                );
+                let (bytes, _) = write.read_revision_span_bytes(
+                    &binding.source_record_id,
+                    &binding.span_id,
+                    &binding.payload_digest,
+                )?;
+                assert_eq!(bytes, input.as_bytes());
+            }
+            Ok(())
+        });
+    }
+}
+
+#[tokio::test(start_paused = true)]
 async fn a_late_dont_save_keeps_the_answer_without_a_lens_delivery_or_source() {
     let fixture = PendingMemoryFixture::new(MATERIAL);
     let state = &fixture.executor.state;

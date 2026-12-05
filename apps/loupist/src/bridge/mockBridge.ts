@@ -17,7 +17,7 @@ import { workspaceFolderName } from "../lib/loupistFolder";
 import { AGENT_SKILLS, FIXED_AGENT_SKILLS, visibleSkill } from "../lib/agentSkills";
 import { resolveLanguage } from "../i18n/useLanguage";
 import type * as Contract from "../types";
-import type { BotMemoryListEntry, ComposerModelRead, ComposerModelSelection, ComposerModelWrite } from "../contracts/generated";
+import type { BotMemoryListEntry, ClientCheck, ComposerModelRead, ComposerModelSelection, ComposerModelWrite } from "../contracts/generated";
 import {
   ASSET_LOOKUP_SOURCE_ID,
   createMockLoupistCapabilityBindings,
@@ -187,6 +187,8 @@ export class MockLoupistBridge implements Contract.LoupistBridge {
 
   async exportSave(request: Parameters<Contract.LoupistBridge["exportSave"]>[0]): Promise<string | null> { return `/mock/${request.suggestedName}`; }
   async pickFile(_request: { title: string; filters: { name: string; extensions: string[] }[] }): Promise<string | null> { return "/mock/holdings.csv"; }
+  async providerRuntimeFiles(): Promise<string[]> { return []; }
+  async providerCheckClient(): Promise<ClientCheck> { return "missing"; }
   async clipboardReadImage(): ReturnType<Contract.LoupistBridge["clipboardReadImage"]> { return { status: "unavailable" }; }
 
   private admitLoupist(loupistId: string) {

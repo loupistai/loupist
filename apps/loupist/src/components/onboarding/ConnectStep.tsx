@@ -71,6 +71,10 @@ export function ConnectStep({ bridge, catalog, onCatalogChange, connected, onCon
     {flow.state.phase === "error" ? <SignInFlow flow={flow} onUseApiKey={() => { flow.dismiss(); setSheet({ kind: "provider", provider: "openai", method: "api_key" }); }} /> : null}
     <Disclosure className="onboarding-other" title={t("wizard.other")} open={otherOpen || Boolean(sheet)} onOpenChange={setOtherOpen} onFocus={revealFocused} bodyTabIndex={0}>
       <ProviderWays catalog={catalog} omitSignIn={SIGN_IN_PROVIDERS} includeMore={false} disabled={locked} actions={{
+        disconnectGoogle: async () => { onCatalogChange(await bridge.providerDisconnect("google-antigravity")); },
+          runtimeFiles: () => bridge.providerRuntimeFiles(),
+        checkClient: client => bridge.providerCheckClient({ client }),
+        openExternalUrl: url => bridge.openExternalUrl(url),
         onSignIn: signIn,
         onKey: provider => setSheet({ kind: "provider", provider, method: "api_key" }),
         onUpstage: () => setSheet({ kind: "upstage" }),

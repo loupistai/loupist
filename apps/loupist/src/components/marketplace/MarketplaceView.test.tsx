@@ -138,6 +138,44 @@ describe("connection states", () => {
     await vi.waitFor(() => expect(screen.queryByText("Locked until you allow access in macOS")).toBeNull());
   });
 
+  it.each([
+    {
+      language: "en", status: "Saved key unavailable", retry: "Try again for FRED",
+      locked: "Loupist could not read the saved key from Windows Credential Manager. Try again in a moment.",
+      busy: "A saved-key operation is still in progress. Try again in a moment.",
+      timeout: "Windows Credential Manager did not respond in time. Try again in a moment.",
+    },
+    {
+      language: "ko", status: "저장된 키 사용 불가", retry: "FRED 다시 시도",
+      locked: "윈도우 자격 증명 관리자에서 저장된 키를 읽지 못했습니다. 잠시 후 다시 시도하십시오.",
+      busy: "저장된 키 작업이 진행 중입니다. 잠시 후 다시 시도하십시오.",
+      timeout: "윈도우 자격 증명 관리자가 제한 시간 안에 응답하지 않았습니다. 잠시 후 다시 시도하십시오.",
+    },
+  ])("explains Windows saved-key retry failures in $language", async ({ language, status, retry, locked, busy, timeout }) => {
+    const platform = vi.spyOn(navigator, "platform", "get").mockReturnValue("Win32");
+    await i18n.changeLanguage(language);
+    try {
+      const { bridge, user } = await renderView((snapshot) => {
+        const fred = snapshot.connectors.find((connector) => connector.entry_id === "fred.macro")!;
+        fred.credentials = fred.credentials.map((field) => ({ ...field, stored: true, active: false, locked: true }));
+      });
+      const unlock = vi.spyOn(bridge, "marketplaceCredentialUnlock")
+        .mockRejectedValueOnce({ code: "credential_unavailable", detail: { kind: "keychain_busy" } })
+        .mockRejectedValueOnce({ code: "credential_unavailable", detail: { kind: "keychain_unavailable" } });
+      expect(cardOf("FRED").getByText(status)).toBeVisible();
+      expect(cardOf("FRED").getByText(locked)).toBeVisible();
+      await user.click(cardOf("FRED").getByRole("button", { name: retry }));
+      expect(await cardOf("FRED").findByText(busy)).toBeVisible();
+      await user.click(cardOf("FRED").getByRole("button", { name: retry }));
+      expect(await cardOf("FRED").findByText(timeout)).toBeVisible();
+      expect(cardOf("FRED").queryByText(/macOS|Always Allow|항상 허용/)).toBeNull();
+      expect(unlock).toHaveBeenCalledTimes(2);
+    } finally {
+      platform.mockRestore();
+      await i18n.changeLanguage("en");
+    }
+  });
+
   it("shows no Needs attention count when nothing is wrong", async () => {
     await renderView();
     expect(screen.getByRole("radio", { name: "Needs attention" })).toBeVisible();

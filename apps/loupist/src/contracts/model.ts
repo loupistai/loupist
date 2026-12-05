@@ -2,6 +2,8 @@ import type * as Wire from "./generated";
 export type ExecutionModelLock = Wire.ExecutionModelLock;
 
 export type ModelRunSelection = {
+  /** An explicit choice to use a connected subscription for this model. */
+  plan_provider?: string;
   model_profile_id: string;
   thinking_level: string;
   run_options: Record<string, string>;

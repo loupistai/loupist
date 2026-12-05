@@ -205,6 +205,7 @@ export function useLoupistChat({
       editMessageId?: ChatSubmission["editMessageId"],
       editVisualId?: string,
       clientMessageId?: string,
+      planProvider?: string,
     ): Promise<ChatAdmission> => {
       const capturedEpoch = chatScope.current.epoch;
       const now = new Date().toISOString();
@@ -299,6 +300,7 @@ export function useLoupistChat({
               thread_id: threadId,
               privateChat,
               model_profile_id: modelProfileId,
+              ...(planProvider ? { plan_provider: planProvider } : {}),
               thinking_level: thinkingLevel,
               run_options: runOptions,
               selected_artifact: selectedArtifact,

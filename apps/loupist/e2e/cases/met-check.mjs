@@ -104,7 +104,7 @@ async function seed(context) {
   const task = await step("Fact changes on the asset page is tested and turned on, and records where the feed stands", async () => {
     const page = await openAsset(context);
     assert.equal((await page.$$('.asset-bot-card [role="switch"]')).length, 0, "AssetBotCard must not render preset switches");
-    const delegate = await displayed(".asset-bot-card [data-asset-delegate]");
+    const delegate = await displayed("[data-testid='asset-schedule-draft']");
     await delegate.waitForEnabled();
     await delegate.click();
     const composer = await displayed("#main-panel-chat textarea[data-chat-composer]");
@@ -113,6 +113,11 @@ async function seed(context) {
       timeoutMsg: "Delegate tracking did not prefill Bot's composer with the asset subject",
     });
     assert.equal(await browser.execute(() => document.activeElement?.matches("#main-panel-chat textarea[data-chat-composer]") ?? false), true, "Bot's composer was not focused");
+    assert.ok(await browser.execute(() => {
+      const field = document.activeElement;
+      return field instanceof HTMLTextAreaElement && field.selectionStart === field.value.length && field.selectionEnd === field.value.length;
+    }), "Bot draft caret must land after the asset request");
+    await capture("asset-schedule-draft");
     assert.deepEqual(await host("scheduled_tasks_list", { loupist_id: loupistId }), [], "Delegation button must not auto-send or create a task");
     const assets = await host("assets_list", { loupistId });
     const asset = assets.find(({ name }) => name === ASSET);

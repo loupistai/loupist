@@ -99,6 +99,36 @@ pub struct NativeRoots {
     pub home: Option<PathBuf>,
     /// Only the bundled agent skills directory, never its parent or prompt.
     pub agent_skills: Option<PathBuf>,
+    #[cfg(windows)]
+    pub(crate) python_workspace: WindowsPythonGrant,
+    #[cfg(windows)]
+    pub(crate) python_scratch: WindowsPythonGrant,
+    #[cfg(windows)]
+    pub(crate) python_attachments: WindowsPythonGrant,
+}
+
+/// Native tools classify resolved paths. Python needs the original spelling
+/// and the directory it named when the host established the grant.
+#[cfg(windows)]
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct WindowsPythonGrant {
+    pub(crate) declared: PathBuf,
+    pub(crate) identity: Option<crate::domain::RootFilesystemIdentity>,
+}
+
+#[cfg(windows)]
+impl WindowsPythonGrant {
+    fn bind(path: &Path) -> Self {
+        use crate::fs::windows::{filesystem_identity, open_workspace_root};
+
+        let identity = open_workspace_root(path)
+            .and_then(|root| filesystem_identity(&root))
+            .ok();
+        Self {
+            declared: path.to_path_buf(),
+            identity,
+        }
+    }
 }
 
 impl NativeRoots {
@@ -112,6 +142,12 @@ impl NativeRoots {
         home: Option<&Path>,
     ) -> Self {
         Self {
+            #[cfg(windows)]
+            python_workspace: WindowsPythonGrant::bind(workspace),
+            #[cfg(windows)]
+            python_scratch: WindowsPythonGrant::bind(scratch),
+            #[cfg(windows)]
+            python_attachments: WindowsPythonGrant::bind(attachments),
             workspace: resolved(workspace),
             global: resolved(global),
             app_data: resolved(app_data),
@@ -122,6 +158,19 @@ impl NativeRoots {
             agent_skills: None,
         }
     }
+    #[cfg(windows)]
+    pub(crate) fn with_python_workspace(
+        mut self,
+        declared: &Path,
+        identity: Option<crate::domain::RootFilesystemIdentity>,
+    ) -> Self {
+        self.python_workspace = WindowsPythonGrant {
+            declared: declared.to_path_buf(),
+            identity,
+        };
+        self
+    }
+
     pub fn with_agent_skills(mut self, root: &Path) -> Self {
         self.agent_skills = Some(root.to_path_buf());
         self

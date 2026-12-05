@@ -86,7 +86,7 @@ function earlierTurns(bridge: PreviewBridge) {
   const questions = previewKo() ? [
     "테슬라(TSLA), 이 기업 앞으로 팔로우해줘",
     "팔로우한 테슬라(TSLA)의 최근 거래일 종가를 내장 시장 데이터로 확인하고 자산 페이지에 저장해 줘",
-    "테슬라(TSLA)를 앞으로 평일마다 오전 8시 30분(이 Mac의 한국 시간)에 확인하고 지난 실행 이후 바뀐 점을 봇에 요약해 줘",
+    "테슬라(TSLA)를 앞으로 평일마다 오전 8시 30분(이 컴퓨터의 한국 시간)에 확인하고 지난 실행 이후 바뀐 점을 봇에 요약해 줘",
     "테슬라 예약은 그대로 두고, 관심자산의 밤새 변화를 매일 아침 요약하는 예약을 추가해 줘",
   ] : [
     "Follow Tesla (TSLA) for this Loupist",

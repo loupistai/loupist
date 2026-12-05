@@ -13,6 +13,14 @@ python3 apps/loupist/scripts/set-version.py --check --version X.Y.Z-rc.N
 
 The command rejects an already-diverged tree before writing any file, updates every authored version and lockfile copy together, and keeps `Info.plist` at the SemVer base version for RCs. Use `--dry-run` to review a transition first.
 
+Starting with v0.2.0, macOS arm64 and Windows x64 ship together from one
+source commit under one tag. The release workflow installs the Windows NSIS
+package on a disposable x64 runner and verifies the signed macOS package.
+Assembly requires both jobs and downloads their outputs from that same run.
+The public aliases are `Loupist-macOS-arm64.dmg` and `Loupist-Windows-x64-setup.exe`.
+Both appear in the checksums, release metadata and attestations. macOS receives
+signed in-app updates. Windows users install updates from the release page.
+
 The release workflow also runs `apps/loupist/scripts/check-market-calendar.mjs`: a
 tag is refused while `market-calendar.json` lacks the current year for an exchange.
 Add each exchange's holidays only from its own published calendar.
@@ -222,7 +230,7 @@ developer's daily-use machine or on a production network.
    If a failed-job retry would reuse a receipt or recovery download from an
    earlier attempt, rerun all jobs or dispatch the same immutable tag again.
 
-Qualification schema 2 records the channel and signing mode, method and result
+Qualification schema 3 binds the installed Windows x64 acceptance URL and its measured installer SHA-256 to the release metadata. The macOS update and product acceptance records apply to the full candidate set. The receipt records the channel and signing mode, method and result
 (`passed` or `not_performed`) for each check, evidence URLs, the sealed candidate
 digest, and one plain-text `unperformed_checks` line. It never labels a substitute
 RC update as a test of the candidate. The workflow prints the receipt in its summary.
@@ -236,13 +244,16 @@ RC update as a test of the candidate. The workflow prints the receipt in its sum
 acceptance; it can record an unperformed candidate update with an explicit
 explanation. If an RC was published, substitute evidence can cover a real
 RC-to-RC update before promotion. For a direct stable draft, describe any
-substitute check you performed and disclose any omission. VM methods are available
-for Beta. The stable channel requires isolated-machine checks. An evidence URL
+substitute check you performed and disclose any omission. For stable v0.2.0, a clean Apple Silicon VM qualifies for both the Developer ID
+product install and the genuine signed v0.1.13 in-app upgrade. Record the VM
+method for each check, identify the exact signed builds and sealed asset digest,
+and reopen the candidate to confirm the predecessor’s saved data persists.
+Other stable versions retain the isolated-machine requirement. An evidence URL
 is required for each performed check. An unperformed update may carry a
 substitute evidence URL or be empty. Beta always requires a non-empty
 `unperformed_checks` line, including an explicit statement when no checks were
-omitted. Other channels
-require it whenever either choice differs from its first value. A VM records its
+omitted. The approved v0.2.0 VM checks count as performed when both receipts are present.
+Other methods require a disclosure whenever either choice differs from its first value. A VM records its
 actual method, never isolated-machine.
 For Beta promotion the current draft title must end in `(Beta)` and its body must
 contain the whole explanation line, allowing whitespace normalization and the
@@ -280,7 +291,7 @@ gh workflow run release-qualification.yml --repo "$repo" --ref "$tag" \
 When the preflight passes, the same run waits for the stable approval. Its
 receipt stays available for 90 days.
 
-The public download link is `releases/latest/download/Loupist-macOS-arm64.dmg`; do not advertise a Windows installer. The app feed is `https://github.com/loupistai/loupist/releases/latest/download/latest.json`. `generate-update-manifest.py` fills that feed's `notes` from the opening bullets of the matching `## <version> - ...` changelog section, as plain text, at most five lines and 800 characters. A missing section, or one with no bullets, keeps `Loupist <version>`. Install and restart need explicit user confirmation: a native alert attached as a sheet to the Loupist window (brought forward first), worded in the interface language from the renderer's `confirmation` text while the host bounds it and appends the versions line itself; the Updates page says to answer it there. The offer's release date reaches the renderer as RFC 3339 and shows as a local date. A release build sets `requireSignedVersion`, and the app treats any other updater configuration as unsupported. The signature's trusted comment has to carry the same version as `latest.json`. A rewritten feed cannot pair a new version number with an older signed package.
+The public download links are `releases/latest/download/Loupist-macOS-arm64.dmg` and `releases/latest/download/Loupist-Windows-x64-setup.exe`. Publish both links after verifying the joint release assets. The app feed is `https://github.com/loupistai/loupist/releases/latest/download/latest.json`. `generate-update-manifest.py` fills that feed's `notes` from the opening bullets of the matching `## <version> - ...` changelog section, as plain text, at most five lines and 800 characters. A missing section, or one with no bullets, keeps `Loupist <version>`. Install and restart need explicit user confirmation: a native alert attached as a sheet to the Loupist window (brought forward first), worded in the interface language from the renderer's `confirmation` text while the host bounds it and appends the versions line itself; the Updates page says to answer it there. The offer's release date reaches the renderer as RFC 3339 and shows as a local date. A release build sets `requireSignedVersion`, and the app treats any other updater configuration as unsupported. The signature's trusted comment has to carry the same version as `latest.json`. A rewritten feed cannot pair a new version number with an older signed package.
 
 Replace a bad stable release with a higher patch; do not downgrade storage or silently roll back.
 

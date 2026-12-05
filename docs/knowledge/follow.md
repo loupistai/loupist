@@ -12,7 +12,7 @@ removes its follows and keeps the catalog.
 
 What hangs off an asset is per Loupist and lives in its folder: the asset
 page, its Journal reasons and lines, the read and its moves, the saved price
-read, the stored price and chart points (see [Asset pages](asset-pages.md)).
+read, the stored price and historical observations (see [Asset pages](asset-pages.md)).
 Two Loupists that follow the same listing share its ID, name and reference,
 and keep their own follow time, page, thesis and prices. A reference that one
 Loupist's follow adds to a name-only asset is the catalog's, so every Loupist
@@ -52,13 +52,18 @@ that day, or "Results expected around {date}" for an estimate.
 
 Following is a search field and the selected Loupist's followed assets (`assets_list`), in one column under
 the shell header, which is the page's only title (`src/components/briefings/FollowingPage.tsx`).
-The list is read again on its own follows and removals and on every `assets-changed`. A row is
-the asset's one name (`useAssetNames` over the saved name), its listing reference
-(`TICKER · exchange · security type`, or "Name only" for an asset followed by name), and a
-visible Stop following (`asset_unfollow` by `assetId` at once, no confirmation; a failure keeps
-the row with a retry). The name opens the asset page by `assetId`. Rows sort by name. The row shows the latest stored price when available. The list reads
-these prices together from `watchlist_quotes` and uses the asset page’s price formatter. The field takes focus only when nothing is followed or when Bot's "Add assets to
-follow" opened the page.
+Rows sort by name and refresh after follows, removals and host asset changes. The row
+opens the asset page, including when the user clicks its stored price. It shows the name,
+ticker and listing, with a security type for listings other than common stock. A name-only
+follow shows its name-only status. Status badges summarize new changes, the verdict and
+attached tasks. A stored quote includes its date and a change when an earlier close is
+known. Missing prices stay quiet except during active lookup.
+
+The row menu opens an editable question or schedule draft in this Loupist's Bot home.
+Stop following uses the existing daily-learning confirmation when applicable. Removal
+moves focus to a neighboring row or the empty search field. The list reads stored
+quotes together with `watchlist_quotes`. The field also takes focus when Bot's
+“Add assets to follow” opens the page.
 
 When a verified listing replaces an earlier display name, the reference retains that
 name as a local search alias. Following again by an exact retained alias or ticker

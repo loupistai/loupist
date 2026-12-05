@@ -362,6 +362,9 @@ pub(super) fn after_publication(
     connection: &Connection,
     publication: Publication<'_>,
 ) -> KnowledgeResult<()> {
+    #[cfg(feature = "eval-harness")]
+    use crate::eval_harness::world::writer_cost::Stage;
+
     let Publication {
         world,
         owner,
@@ -381,8 +384,12 @@ pub(super) fn after_publication(
     let mut counts = "{}".to_owned();
     let built = guarded(connection, world, &revision.revision_id, || {
         (|| {
+            #[cfg(feature = "eval-harness")]
+            let after_cost = Stage::TableAfter.start();
             let after = project::project(owner, payload, body, dependencies)?;
             counts = after.counts();
+            #[cfg(feature = "eval-harness")]
+            drop(after_cost);
             let prior: Option<(String, i64, String)> = connection.query_row(
                 "SELECT s.revision_id, s.seq, s.content_digest FROM knowledge_world_tables_state s
                  JOIN knowledge_world_revisions r ON r.world_record_id = s.world_record_id
@@ -405,21 +412,31 @@ pub(super) fn after_publication(
             let before = if let Some((old_digest, body, payload, dependencies)) = &prior {
                 applied = true;
                 digest = Digest::parse(old_digest)?;
+                #[cfg(feature = "eval-harness")]
+                let _before_cost = Stage::TableBefore.start();
                 project::project(owner, payload, body, dependencies)?
             } else {
                 delete_rows(connection, world, DERIVED)?;
                 project::Projection::default()
             };
+            #[cfg(feature = "eval-harness")]
+            let diff_cost = Stage::TableDiffAdvance.start();
             let delta = project::diff(&before, &after)?;
             project::write_delta(connection, world, owner, &delta)?;
             digest.apply(&delta.changes);
             world_store::advance(connection, world, revision, seq, origin, &digest.hex(), &counts)?;
             log::write(connection, world, seq, &delta.changes, purge)?;
             super::world::write_identity_decisions(connection, world, seq, identity_decisions)?;
+            #[cfg(feature = "eval-harness")]
+            drop(diff_cost);
             if !purge {
                 if !applied {
+                    #[cfg(feature = "eval-harness")]
+                    let _checkpoint_cost = Stage::TableCheckpoint.start();
                     restart_history(connection, world, seq, &next, &counts)?;
                 } else if let Some(reason) = checkpoint::due(connection, world, seq, revision.at_ms)? {
+                    #[cfg(feature = "eval-harness")]
+                    let _checkpoint_cost = Stage::TableCheckpoint.start();
                     checkpoint::take(connection, world, seq, &counts, &next, reason, revision.at_ms)?;
                 }
             }

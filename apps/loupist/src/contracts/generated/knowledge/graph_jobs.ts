@@ -90,7 +90,9 @@ export type JobFailureKind =
   | "incomplete_response"
   | "output_size"
   | "content_type"
-  | "world_full";
+  | "world_full"
+  | "model_allowance"
+  | "embedding_allowance";
 
 /**
  * Why a queued job is waiting on the daily allowance. Computed for the view;

@@ -6,11 +6,11 @@
  */
 import { failedFixture, HANUL, HANUL_ID, hanulFixture, installAsset, nameOnlyFixture, needsConnectionFixture, noCurrencyFixture, noThesisFixture, nvidiaFixture, PREVIEW_LOUPIST, previewLineAlert, previewPoints, type AssetFixture } from "./assets";
 import { mockSavedRead } from "../bridge/mock/assets";
-import { prepareFixture, type PreviewBridge } from "./fixtures";
+import { prepareFixture, previewKo, type PreviewBridge } from "./fixtures";
 import { previewRates, showInDisplayCurrency } from "./displayCurrency";
 import { prepareMorningFixture } from "./fixtures/morning";
 import type { PreviewScenario } from "./scenarios";
-import { asSession } from "./scenarios/kit";
+import { asSession, openNavigation } from "./scenarios/kit";
 
 type Helpers = {
   base: (id: string, title: string, landmark: PreviewScenario["landmark"], enter?: PreviewScenario["enter"]) => PreviewScenario;
@@ -47,6 +47,16 @@ function settleFirstPriceSetupWithoutPrice(bridge: PreviewBridge) {
   };
 }
 
+function canonicalBotHome(bridge: PreviewBridge, includeResearch = false) {
+  const selectLoupist = bridge.loupistSelect.bind(bridge);
+  bridge.loupistSelect = async (loupistId) => {
+    const workspace = await selectLoupist(loupistId);
+    const threads = workspace.threads.map(thread => thread.home ? { ...thread, id: `home-${loupistId}` } : thread);
+    if (includeResearch && threads[0]) threads.push({ ...threads[0], id: "preview-asset-research", home: false, title: previewKo() ? "분기 실적 검토" : "Quarterly results", messages: [] });
+    return { ...workspace, threads };
+  };
+}
+
 export function assetScenarios({ base, select, until, click, hasLayout, centerOn }: Helpers): PreviewScenario[] {
   /** ⌘K, part of the asset's name, then its row in "What you follow". */
   const openAsset = async (root: HTMLElement, query: string, assetId: string) => {
@@ -58,10 +68,11 @@ export function assetScenarios({ base, select, until, click, hasLayout, centerOn
     await click(`[data-palette-row="following:${assetId}"]`);
     await until(() => select(".asset-page[aria-label]"), "Asset page did not open");
   };
-  const page = (id: string, title: string, landmark: string, fixture: () => AssetFixture, extra: { setup?: (bridge: PreviewBridge) => void | Promise<void>; enter?: (root: HTMLElement) => Promise<void> } = {}): PreviewScenario => {
+  const page = (id: string, title: string, landmark: string, fixture: () => AssetFixture, extra: { beforeOpen?: () => Promise<void>; setup?: (bridge: PreviewBridge) => void | Promise<void>; enter?: (root: HTMLElement) => Promise<void> } = {}): PreviewScenario => {
     const { asset } = fixture();
     return {
       ...base(id, title, () => select(landmark), async root => {
+        await extra.beforeOpen?.();
         await openAsset(root, asset.name.slice(0, 6), asset.assetId);
         await extra.enter?.(root);
         if (hasLayout()) select(landmark)?.scrollIntoView({ block: "center" });
@@ -69,17 +80,44 @@ export function assetScenarios({ base, select, until, click, hasLayout, centerOn
       setup: async bridge => { await prepareFixture(bridge); hanulOnMap(bridge); installAsset(bridge, fixture()); await extra.setup?.(bridge); },
     };
   };
+  const kisQuote = () => {
+    const fixture = failedFixture();
+    const quote = fixture.price!.price!;
+    Object.assign(quote, { value: 981000, kind: "close", date: "20261204", provider: "Korea Investment Open Trading API" });
+    fixture.price!.points = [];
+    return fixture;
+  };
   return [
-    page("asset-page-equity", "Asset page: a won price as of its stated date with its source chip, the chart and a weakening thesis", '.asset-quote[data-price-read="ready"] .loupist-citation', () => hanulFixture()),
-    page("asset-sidebar-contract", "Following sidebar and Bot delegation with a year of prices", '.price-chart [data-range="1Y"]', () => {
+    page("asset-price-receipt", "Stored price receipt after a failed refresh", '[role="dialog"] .evidence-receipt', kisQuote, {
+      enter: async () => { await click(".asset-quote .loupist-citation"); },
+    }),
+    page("asset-bot-draft", "Asset schedule suggestion in the editable Bot composer", '[data-surface="bot"] textarea[data-chat-composer]', hanulFixture, {
+      setup: async bridge => {
+        canonicalBotHome(bridge, true);
+        await bridge.chatDraftWrite({ loupist_id: PREVIEW_LOUPIST, thread_id: "home-" + PREVIEW_LOUPIST },
+          { prompt: previewKo() ? "지난 분기와 비교해 줘." : "Compare with last quarter." });
+      },
+      beforeOpen: async () => {
+        const research = '[data-thread-id="preview-asset-research"]';
+        await openNavigation(research);
+        await click(research);
+        await until(() => document.querySelector('#main-panel-chat textarea[data-chat-composer]') && !document.querySelector('[data-surface="bot"] textarea[data-chat-composer]'), "Research chat did not open");
+      },
+      enter: async () => {
+        await click('[data-testid="asset-schedule-draft"]');
+        await until(() => {
+          const field = document.querySelector<HTMLTextAreaElement>('[data-surface="bot"] textarea[data-chat-composer]');
+          const existing = previewKo() ? "지난 분기와 비교해 줘." : "Compare with last quarter.";
+          return field?.value.startsWith(existing + "\n\n") && field.value.split("HNP").length === 2 && field === document.activeElement && field.selectionEnd === field.value.length;
+        }, "Asset draft did not focus Bot home");
+      },
+    }),
+    page("asset-page-equity", "Asset page: a won price as of its stated date with its source chip, and a weakening thesis", '.asset-quote[data-price-read="ready"] .loupist-citation', () => hanulFixture()),
+    page("asset-sidebar-contract", "Asset research and Bot schedule draft", '[data-testid="asset-schedule-draft"]', () => {
       const fixture = hanulFixture();
       return { ...fixture, price: { ...fixture.price!, points: previewPoints({ last: 39_920, days: 262, seed: 20_261_113, digits: -1 }) } };
     }, { setup: bridge => {
-      const selectLoupist = bridge.loupistSelect.bind(bridge);
-      bridge.loupistSelect = async (loupistId) => {
-        const workspace = await selectLoupist(loupistId);
-        return { ...workspace, threads: workspace.threads.map(thread => thread.home ? { ...thread, id: `home-${loupistId}` } : thread) };
-      };
+      canonicalBotHome(bridge);
       const recentChange = {
         kind: "added",
         claimId: "preview-since-added-1",
@@ -112,10 +150,10 @@ export function assetScenarios({ base, select, until, click, hasLayout, centerOn
         return worldChanges(request);
       };
     } }),
-    page("asset-page-stated-time", "Asset page: a US-dollar price whose provider stated a time, a year of history points", '.asset-quote[data-price-read="ready"] [data-price-date*="T"]', nvidiaFixture),
-    page("asset-page-no-price", "Asset page: just followed, no saved read yet, so no price and no chart", '.asset-quote [data-price-note="none"]', noThesisFixture,
+    page("asset-page-stated-time", "Asset page: a US-dollar price whose provider stated a time, with a source receipt", '.asset-quote[data-price-read="ready"] [data-price-date*="T"]', nvidiaFixture),
+    page("asset-page-no-price", "Asset page: just followed, no saved read yet, so no price and no chart", '.asset-page-side .asset-bot-card', noThesisFixture,
       { setup: settleFirstPriceSetupWithoutPrice }),
-    page("asset-page-single-point-building", "Asset page: single stored price point while World is reading and learning", ".asset-learning-status", () => {
+    page("asset-page-learning-building", "Asset page: single stored price point while World is reading and learning", ".asset-learning-status", () => {
       const baseFixture = noThesisFixture();
       return {
         ...baseFixture,
@@ -159,16 +197,16 @@ export function assetScenarios({ base, select, until, click, hasLayout, centerOn
         };
       };
     } }),
-    page("asset-page-price-failed", "Asset page: the last replay failed, the earlier price kept with its date", '.asset-quote [data-price-note="failed"]', failedFixture),
-    page("asset-page-price-needs-connection", "Asset page: the price's connection is off, the earlier price kept, one way to turn it on", '.asset-quote [data-price-note="needs-connection"] button', needsConnectionFixture),
+    page("asset-page-price-failed", "Asset page: the last replay failed, the earlier price kept with its date", '.asset-quote[data-price-read="failed"]', failedFixture),
+    page("asset-page-price-needs-connection", "Asset page: the price's connection is off, the earlier price kept, one way to turn it on", '.asset-quote[data-price-read="needs_connection"]', needsConnectionFixture),
     page("asset-page-no-currency", "Asset page: neither the result nor the listing states a currency, so the line says it is unknown", '.asset-quote[data-price-read="ready"]', noCurrencyFixture,
       { setup: bridge => showInDisplayCurrency(bridge, previewRates("KRW")) }),
-    page("asset-page-name-only", "Asset page: an asset followed by its long name alone, with one reason and no price yet", '.asset-quote [data-price-note="none"]', nameOnlyFixture,
+    page("asset-page-name-only", "Asset page: an asset followed by its long name alone, with one reason and no price yet", '.asset-page-side .asset-bot-card', nameOnlyFixture,
       { setup: settleFirstPriceSetupWithoutPrice }),
-    page("asset-page-checking", "A followed asset is looking up its first price", '.asset-quote [data-price-note="checking"]', noThesisFixture, {
+    page("asset-page-checking", "A followed asset is looking up its first price", '.asset-page > [role="status"]', noThesisFixture, {
       setup: bridge => { bridge.assets.checkHold = true; },
     }),
-    page("asset-page-check-setup", "Automatic price setup for a new follow", '.asset-quote [data-price-note="setup"]', noThesisFixture),
+    page("asset-page-check-setup", "Automatic price setup for a new follow", '.asset-page > [role="status"]', noThesisFixture),
     page("asset-page-offline", "Asset page: offline, Check now unavailable, the stored price shown", ".asset-page-offline", () => hanulFixture(), {
       setup: () => { Object.defineProperty(window.navigator, "onLine", { configurable: true, get: () => false }); },
     }),

@@ -3,7 +3,7 @@
 //! This process snapshots the files one call may see and runs a separate
 //! worker. Wasmtime stays in that worker, so the desktop app does not load
 //! it. The worker's compiler and the pinned CPython WASI build can use host
-//! CPU until this process kills the worker's process group. Guest linear
+//! CPU until this process ends the owned worker. Guest linear
 //! memory is capped at 512 MiB, which is not the process size. Cold compilation
 //! also uses host memory and CPU; the private compiled-module cache reduces
 //! that cost on later calls. A guest can write only inside the private snapshot.
@@ -18,6 +18,16 @@ pub(crate) mod workbook;
 
 #[cfg(unix)]
 mod snapshot;
+#[cfg(windows)]
+#[path = "snapshot_windows.rs"]
+mod snapshot;
+#[cfg(windows)]
+mod windows_runtime;
+
+#[cfg(any(unix, windows))]
+mod supervise;
+#[cfg(any(unix, windows))]
+use supervise::supervise_worker;
 
 #[cfg(all(test, unix))]
 mod tests;
@@ -45,7 +55,7 @@ const MAX_TIMEOUT_SECONDS: u64 = 120;
 /// before any code runs: 27 s at load 20 and 33-51 s at load 90-200 on an
 /// 8-core Apple Silicon Mac, often past a 60 s call. The worker's own guest
 /// clock starts only after compilation, so this bounds the compile alone.
-#[cfg(unix)]
+#[cfg(any(unix, windows))]
 const COLD_COMPILE_SECONDS: u64 = 180;
 static WORKERS: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(1);
 
@@ -53,6 +63,13 @@ static WORKERS: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(1);
 #[cfg(test)]
 pub(crate) static PYTHON_WORKER_TEST_LOCK: tokio::sync::Mutex<()> =
     tokio::sync::Mutex::const_new(());
+
+#[cfg(all(test, windows))]
+pub(crate) fn staged_attachment_for_test(roots: &NativeRoots, relative: &Path) -> Vec<u8> {
+    let executable = crate::fs::artifact_trust::app_executable().unwrap();
+    let snapshot = snapshot::prepare(roots, executable.parent().unwrap(), &executable).unwrap();
+    std::fs::read(snapshot.snapshot_dir().join("attachments").join(relative)).unwrap()
+}
 
 /// One process-wide Wasmtime compiled-module cache for disposable test
 /// profiles, so only the first Python call in a test binary pays the cold
@@ -87,7 +104,7 @@ impl From<PythonError> for BrokerError {
 
 /// Offline host probes use the same bootstrap and worker as tool runs,
 /// with a sealed empty ledger and no host reads. Production turns call
-/// `execute_round`; this entry stays for the macOS helper preflight, evals and tests.
+/// `execute_round`; this entry stays for helper preflight, evals and tests.
 #[cfg_attr(
     not(any(test, feature = "eval-harness", target_os = "macos")),
     allow(dead_code)
@@ -320,21 +337,21 @@ async fn run_owned(
 /// the compile bound while this build has not compiled here, because the call
 /// ahead of it may be that compile.
 fn queue_wait(cache_root: &Path, timeout_seconds: u64) -> std::time::Duration {
-    #[cfg(unix)]
+    #[cfg(any(unix, windows))]
     {
         let identity = worker_path()
             .zip(runtime_dir())
             .and_then(|(worker, runtime)| compiled_identity(&worker, &runtime));
         PythonCache::at(cache_root).wall_clock(identity.as_deref(), timeout_seconds)
     }
-    #[cfg(not(unix))]
+    #[cfg(not(any(unix, windows)))]
     {
         let _ = cache_root;
         std::time::Duration::from_secs(timeout_seconds)
     }
 }
 
-#[cfg(unix)]
+#[cfg(any(unix, windows))]
 #[allow(clippy::too_many_arguments)]
 async fn drive(
     roots: &NativeRoots,
@@ -346,8 +363,6 @@ async fn drive(
     started: Option<tokio::sync::oneshot::Sender<PathBuf>>,
     mut round: Option<Round>,
 ) -> Result<Value, BrokerError> {
-    use std::os::unix::fs::PermissionsExt;
-
     validate_code(code, timeout_seconds)?;
     let sealed = round.as_ref().is_some_and(|round| round.sealed);
     let mut secrets = if sealed {
@@ -355,26 +370,35 @@ async fn drive(
     } else {
         host_secrets(roots)
     };
+    let runtime = runtime_dir()
+        .ok_or_else(|| BrokerError::Execution("Python runtime is unavailable".into()))?;
+    let worker = worker_path()
+        .ok_or_else(|| BrokerError::Execution("Python runtime is unavailable".into()))?;
     let roots = roots.clone();
     let mut prepared = if sealed {
         snapshot::prepare_sealed().map_err(BrokerError::from)?
     } else {
-        tokio::task::spawn_blocking(move || snapshot::prepare(&roots))
-            .await
-            .map_err(|_| BrokerError::Execution("Python execution failed".into()))??
+        #[cfg(windows)]
+        let (runtime_dir, worker_path) = (runtime.clone(), worker.clone());
+        tokio::task::spawn_blocking(move || {
+            #[cfg(unix)]
+            return snapshot::prepare(&roots);
+            #[cfg(windows)]
+            return snapshot::prepare(&roots, &runtime_dir, &worker_path);
+        })
+        .await
+        .map_err(|_| BrokerError::Execution("Python execution failed".into()))??
     };
     let snapshot = prepared.snapshot_dir().to_path_buf();
     if let Some(started) = started {
         let _ = started.send(snapshot.clone());
     }
-    let runtime = runtime_dir()
-        .ok_or_else(|| BrokerError::Execution("Python runtime is unavailable".into()))?;
-    let worker = worker_path()
-        .ok_or_else(|| BrokerError::Execution("Python runtime is unavailable".into()))?;
-    let cache = PythonCache::prepare(cache_root)?;
+    let cache_root = cache_root.to_path_buf();
+    let cache = tokio::task::spawn_blocking(move || PythonCache::prepare(&cache_root))
+        .await
+        .map_err(|_| BrokerError::Execution("Python execution failed".into()))??;
     let identity = compiled_identity(&worker, &runtime);
     let wall = cache.wall_clock(identity.as_deref(), timeout_seconds);
-    let _ = std::fs::set_permissions(&snapshot, std::fs::Permissions::from_mode(0o700));
     secrets.extend([
         snapshot.clone(),
         cache.root.clone(),
@@ -386,11 +410,14 @@ async fn drive(
             let scratch = snapshot.join("scratch");
             let stage = |name: &str, bytes: &[u8]| -> Result<(), BrokerError> {
                 use std::io::Write;
-                use std::os::unix::fs::OpenOptionsExt;
-                std::fs::OpenOptions::new()
-                    .write(true)
-                    .create_new(true)
-                    .mode(0o600)
+                let mut options = std::fs::OpenOptions::new();
+                options.write(true).create_new(true);
+                #[cfg(unix)]
+                {
+                    use std::os::unix::fs::OpenOptionsExt;
+                    options.mode(0o600);
+                }
+                options
                     .open(scratch.join(name))
                     .and_then(|mut file| file.write_all(bytes))
                     .map_err(|_| BrokerError::Execution("Python inputs could not be staged".into()))
@@ -409,8 +436,6 @@ async fn drive(
         snapshot: snapshot.clone(),
         writable: prepared.writable_names().to_vec(),
     };
-    let bytes = serde_json::to_vec(&request)
-        .map_err(|_| BrokerError::Execution("Python execution failed".into()))?;
     let omitted = prepared.omitted_count;
     let omitted_paths = prepared.omitted.clone();
     let scan_truncated = prepared.scan_truncated;
@@ -424,7 +449,7 @@ async fn drive(
             admit();
         }
     }
-    let outcome = supervise_worker(&worker, &snapshot, &bytes, wall, cancel, disconnected).await;
+    let outcome = supervise_worker(&worker, &request, wall, cancel, disconnected).await;
     if let (Ok(outcome), Some(identity)) = (&outcome, &identity) {
         // A worker that ended on its own got past compilation and saved it.
         if outcome.exited_itself {
@@ -432,19 +457,22 @@ async fn drive(
         }
     }
     let outcome = outcome?;
-    let pending = if round.is_some() {
+    // A stopped worker may leave a partial protocol file. Its writes are
+    // still eligible for copy-back, and only a completed round can replay.
+    let completed = outcome.status == "completed";
+    let pending = if completed && round.is_some() {
         read_requests(&snapshot.join("scratch/.loupist-requests.json"))?
     } else {
         None
     };
     let verdict = round
         .as_ref()
-        .filter(|round| round.sealed)
+        .filter(|round| round.sealed && completed && pending.is_none())
         .and_then(|_| read_json_file(&snapshot.join("scratch/.loupist-verdict.json")).ok())
         .flatten();
     let failure = round
         .as_ref()
-        .filter(|round| round.sealed)
+        .filter(|round| round.sealed && outcome.status == "failed" && outcome.exited_itself)
         .and_then(|_| read_json_file(&snapshot.join("scratch/.loupist-failure.json")).ok())
         .flatten();
     let writeback = round.map_or(
@@ -477,15 +505,13 @@ async fn drive(
     if let Some(failure) = failure {
         result["check_failure"] = failure;
     }
-    if outcome.status == "completed" {
-        if let Some(pending) = pending {
-            result["_python_pending"] = pending;
-        }
+    if let Some(pending) = pending {
+        result["_python_pending"] = pending;
     }
     Ok(result)
 }
 
-#[cfg(not(unix))]
+#[cfg(not(any(unix, windows)))]
 #[allow(clippy::too_many_arguments)]
 async fn drive(
     _roots: &NativeRoots,
@@ -502,78 +528,46 @@ async fn drive(
     ))
 }
 
-#[cfg(unix)]
+#[cfg(any(unix, windows))]
 fn read_json_file(path: &Path) -> Result<Option<Value>, BrokerError> {
-    use std::io::Read;
-    use std::os::unix::fs::OpenOptionsExt;
-
-    let file = match std::fs::OpenOptions::new()
-        .read(true)
-        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
-        .open(path)
-    {
-        Ok(file) => file,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
-        Err(_) => {
-            return Err(BrokerError::Execution(
-                "Python produced an invalid result".into(),
-            ))
-        }
+    let invalid = || BrokerError::Execution("Python produced an invalid result".into());
+    let Some(bytes) = read_worker_file(path, 64 * 1024, invalid)? else {
+        return Ok(None);
     };
-    if !file
-        .metadata()
-        .map_err(|_| BrokerError::Execution("Python produced an invalid result".into()))?
-        .is_file()
-    {
-        return Err(BrokerError::Execution(
-            "Python produced an invalid result".into(),
-        ));
-    }
-    let mut bytes = Vec::new();
-    file.take(64 * 1024 + 1)
-        .read_to_end(&mut bytes)
-        .map_err(|_| BrokerError::Execution("Python produced an invalid result".into()))?;
-    if bytes.len() > 64 * 1024 {
-        return Err(BrokerError::Execution(
-            "Python produced an invalid result".into(),
-        ));
-    }
-    Ok(Some(serde_json::from_slice(&bytes).map_err(|_| {
-        BrokerError::Execution("Python produced an invalid result".into())
-    })?))
+    serde_json::from_slice(&bytes)
+        .map(Some)
+        .map_err(|_| invalid())
 }
 
-#[cfg(unix)]
+#[cfg(any(unix, windows))]
 fn read_requests(path: &Path) -> Result<Option<Value>, BrokerError> {
-    use std::io::Read;
-    use std::os::unix::fs::OpenOptionsExt;
-
     let invalid = || BrokerError::Execution("Python produced an invalid read request".into());
-    let file = match std::fs::OpenOptions::new()
-        .read(true)
-        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
-        .open(path)
-    {
-        Ok(file) => file,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
-        Err(_) => return Err(invalid()),
+    let Some(bytes) = read_worker_file(path, ledger::MAX_REQUEST_BYTES as u64, invalid)? else {
+        return Ok(None);
     };
-    if !file.metadata().map_err(|_| invalid())?.is_file() {
-        return Err(invalid());
-    }
-    let mut bytes = Vec::new();
-    file.take(ledger::MAX_REQUEST_BYTES as u64 + 1)
-        .read_to_end(&mut bytes)
-        .map_err(|_| invalid())?;
-    if bytes.len() > ledger::MAX_REQUEST_BYTES {
-        return Err(invalid());
-    }
     let calls = serde_json::from_slice::<Vec<ledger::ReadCall>>(&bytes).map_err(|_| invalid())?;
     if calls.is_empty() || calls.len() > ledger::MAX_CALLS || calls.iter().any(|call| !call.valid())
     {
         return Err(invalid());
     }
     Ok(Some(serde_json::to_value(calls).map_err(|_| invalid())?))
+}
+
+#[cfg(any(unix, windows))]
+fn read_worker_file(
+    path: &Path,
+    max_bytes: u64,
+    invalid: impl Fn() -> BrokerError,
+) -> Result<Option<Vec<u8>>, BrokerError> {
+    use crate::fs::artifact_trust::read_private_regular_file_bounded;
+    match std::fs::symlink_metadata(path) {
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(_) => return Err(invalid()),
+        Ok(_) => {}
+    }
+    read_private_regular_file_bounded(path, max_bytes)
+        .map(Some)
+        .map_err(|_| invalid())
 }
 
 fn host_secrets(roots: &NativeRoots) -> Vec<PathBuf> {
@@ -621,145 +615,7 @@ struct WorkerOutcome {
     stderr_truncated: bool,
 }
 
-#[cfg(unix)]
-enum Stop {
-    Exit,
-    Cancel,
-    Timeout,
-    Output,
-}
-
-#[cfg(unix)]
-async fn supervise_worker(
-    worker: &Path,
-    snapshot: &Path,
-    request: &[u8],
-    wall: std::time::Duration,
-    cancel: SearchCancel,
-    disconnected: SearchCancel,
-) -> Result<WorkerOutcome, BrokerError> {
-    use std::time::Duration;
-    use tokio::{io::AsyncWriteExt, process::Command};
-
-    let failed = || BrokerError::Execution("Python execution failed".into());
-    let executable = worker.to_path_buf();
-    let _verified_executable = tokio::task::spawn_blocking(move || {
-        crate::fs::artifact_trust::verify_executable(&executable)
-    })
-    .await
-    .map_err(|_| failed())?
-    .map_err(|_| BrokerError::Execution("Python runtime is untrusted".into()))?;
-    use crate::process_lease::{wait_for_process_group_exit, OwnedProcessGroup};
-
-    let mut command = Command::new(worker);
-    command
-        .process_group(0)
-        .env_clear()
-        .current_dir(snapshot)
-        .stdin(std::process::Stdio::piped())
-        .stdout(std::process::Stdio::piped())
-        .stderr(std::process::Stdio::piped())
-        .kill_on_drop(true);
-    let (mut child, owned) = OwnedProcessGroup::spawn(&mut command).map_err(|_| failed())?;
-    let pid = child.id().ok_or_else(failed)? as i32;
-    let mut stdin = child.stdin.take().ok_or_else(failed)?;
-    let stdout = child.stdout.take().ok_or_else(failed)?;
-    let stderr = child.stderr.take().ok_or_else(failed)?;
-    let overflow = std::sync::Arc::new(tokio::sync::Notify::new());
-    let stdout_task = tokio::spawn(read_capped(stdout, overflow.clone()));
-    let stderr_task = tokio::spawn(read_capped(stderr, overflow.clone()));
-    stdin.write_all(request).await.map_err(|_| failed())?;
-    drop(stdin);
-
-    let stop = tokio::select! {
-        biased;
-        exited = wait_for_process_group_exit(pid) => {
-            exited.map_err(|_| failed())?;
-            Stop::Exit
-        },
-        _ = cancel.cancelled() => Stop::Cancel,
-        _ = disconnected.cancelled() => Stop::Cancel,
-        _ = tokio::time::sleep(wall) => Stop::Timeout,
-        _ = overflow.notified() => Stop::Output,
-    };
-    let exited = matches!(stop, Stop::Exit);
-    let status = if exited {
-        owned.disarm();
-        owned.complete().map_err(|_| failed())?;
-        child.wait().await.map_err(|_| failed())?
-    } else {
-        let _ = owned.kill();
-        match tokio::time::timeout(Duration::from_secs(2), child.wait()).await {
-            Ok(Ok(status)) => status,
-            _ => {
-                let _ = owned.kill();
-                child.wait().await.map_err(|_| failed())?
-            }
-        }
-    };
-    let (stdout, stdout_truncated) = stdout_task.await.unwrap_or_default();
-    let (mut stderr, stderr_truncated) = stderr_task.await.unwrap_or_default();
-    let exit_code = exit_code(&status);
-    let (name, fallback) = match stop {
-        Stop::Cancel => ("cancelled", "Python execution was cancelled"),
-        Stop::Timeout => ("timed_out", "Python execution timed out"),
-        Stop::Output => ("failed", "Python execution exceeded an output limit"),
-        Stop::Exit if exit_code == 0 => ("completed", ""),
-        Stop::Exit if exit_code == 124 => ("timed_out", "Python execution timed out"),
-        Stop::Exit if exit_code == 126 => ("failed", "Python execution exceeded a resource limit"),
-        Stop::Exit => ("failed", "Python execution failed"),
-    };
-    if stderr.is_empty() && !fallback.is_empty() {
-        stderr.extend_from_slice(fallback.as_bytes());
-    }
-    Ok(WorkerOutcome {
-        status: name,
-        // 125 refuses the request before the runtime loads.
-        exited_itself: exited && exit_code != 125,
-        exit_code,
-        stdout,
-        stderr,
-        stdout_truncated,
-        stderr_truncated,
-    })
-}
-
-#[cfg(unix)]
-async fn read_capped(
-    mut pipe: impl tokio::io::AsyncRead + Unpin,
-    overflow: std::sync::Arc<tokio::sync::Notify>,
-) -> (Vec<u8>, bool) {
-    use tokio::io::AsyncReadExt;
-    let mut output = Vec::new();
-    let mut buffer = [0u8; 8 * 1024];
-    loop {
-        let count = match pipe.read(&mut buffer).await {
-            Ok(0) | Err(_) => return (output, false),
-            Ok(count) => count,
-        };
-        let room = OUTPUT_BYTES.saturating_sub(output.len());
-        if count > room {
-            output.extend_from_slice(&buffer[..room]);
-            overflow.notify_one();
-            return (output, true);
-        }
-        output.extend_from_slice(&buffer[..count]);
-    }
-}
-
-#[cfg(unix)]
-fn exit_code(status: &std::process::ExitStatus) -> i32 {
-    use std::os::unix::process::ExitStatusExt;
-    if let Some(code) = status.code() {
-        return code.clamp(0, 255);
-    }
-    status
-        .signal()
-        .map(|signal| (128 + signal).clamp(0, 255))
-        .unwrap_or(1)
-}
-
-#[cfg(unix)]
+#[cfg(any(unix, windows))]
 fn result_value(
     outcome: &WorkerOutcome,
     report: &snapshot::WriteReport,
@@ -810,7 +666,7 @@ fn result_value(
     })
 }
 
-#[cfg(unix)]
+#[cfg(any(unix, windows))]
 fn redact(bytes: &[u8], secrets: &[String]) -> String {
     let mut text = String::from_utf8_lossy(bytes).into_owned();
     let mut secrets = secrets.iter().collect::<Vec<_>>();
@@ -824,14 +680,16 @@ fn redact(bytes: &[u8], secrets: &[String]) -> String {
 /// `python-cache/` under a cache root: Wasmtime's compiled-module cache in
 /// `compiled/`, and `compiled.id`, naming the worker and runtime whose
 /// compilation finished there. The guest sees neither.
-#[cfg(unix)]
+#[cfg(any(unix, windows))]
 struct PythonCache {
     root: PathBuf,
     compiled: PathBuf,
     marker: PathBuf,
+    #[cfg(windows)]
+    _directories: Vec<std::fs::File>,
 }
 
-#[cfg(unix)]
+#[cfg(any(unix, windows))]
 impl PythonCache {
     fn at(cache_root: &Path) -> Self {
         let root = cache_root.join("python-cache");
@@ -839,27 +697,41 @@ impl PythonCache {
             compiled: root.join("compiled"),
             marker: root.join("compiled.id"),
             root,
+            #[cfg(windows)]
+            _directories: Vec::new(),
         }
     }
 
     fn prepare(cache_root: &Path) -> Result<Self, BrokerError> {
-        use std::os::unix::fs::PermissionsExt;
         let cache = Self::at(cache_root);
-        std::fs::create_dir_all(&cache.compiled)
-            .map_err(|_| BrokerError::Execution("Python execution failed".into()))?;
+        let failed = |_| BrokerError::Execution("Python execution failed".into());
+        #[cfg(unix)]
         for path in [&cache.root, &cache.compiled] {
-            let _ = std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o700));
+            crate::fs::artifact_trust::ensure_private_directory(path).map_err(failed)?;
         }
+        #[cfg(windows)]
+        let cache = Self {
+            _directories: windows_runtime::prepare_cache(&cache.root, &cache.compiled)
+                .map_err(failed)?,
+            ..cache
+        };
         Ok(cache)
     }
 
     fn is_compiled(&self, identity: &str) -> bool {
-        std::fs::read_to_string(&self.marker).is_ok_and(|saved| saved == identity)
+        crate::fs::artifact_trust::read_private_regular_file_bounded(&self.marker, 256)
+            .is_ok_and(|saved| saved == identity.as_bytes())
     }
 
     fn mark_compiled(&self, identity: &str) {
-        if !self.is_compiled(identity) {
-            let _ = std::fs::write(&self.marker, identity);
+        use std::io::Write;
+        if self.is_compiled(identity) {
+            return;
+        }
+        if let Ok(mut staged) = tempfile::NamedTempFile::new_in(&self.root) {
+            if staged.write_all(identity.as_bytes()).is_ok() {
+                let _ = staged.persist(&self.marker);
+            }
         }
     }
 
@@ -876,7 +748,7 @@ impl PythonCache {
 
 /// Size and modification time of the worker and the module it compiles; a
 /// new build changes them and compiles again.
-#[cfg(unix)]
+#[cfg(any(unix, windows))]
 fn compiled_identity(worker: &Path, runtime: &Path) -> Option<String> {
     let stamp = |path: &Path| -> Option<String> {
         let metadata = std::fs::metadata(path).ok()?;
@@ -895,7 +767,10 @@ fn compiled_identity(worker: &Path, runtime: &Path) -> Option<String> {
 }
 
 pub(crate) fn runtime_dir() -> Option<PathBuf> {
-    #[cfg(debug_assertions)]
+    #[cfg(all(
+        debug_assertions,
+        any(not(windows), all(dev, not(feature = "windows-qa")))
+    ))]
     {
         if let Some(path) = env_dir("LOUPIST_PYTHON_RUNTIME") {
             return Some(path);
@@ -907,6 +782,12 @@ pub(crate) fn runtime_dir() -> Option<PathBuf> {
     }
     let exe = crate::fs::artifact_trust::app_executable().ok()?;
     let parent = exe.parent()?;
+    #[cfg(windows)]
+    {
+        let installed = parent.join("python-runtime");
+        runtime_ready(&installed).then_some(installed)
+    }
+    #[cfg(not(windows))]
     [
         parent.join("python-runtime"),
         parent.join("../Resources/python-runtime"),
@@ -915,9 +796,12 @@ pub(crate) fn runtime_dir() -> Option<PathBuf> {
     .find(|path| runtime_ready(path))
 }
 
-#[cfg(debug_assertions)]
+#[cfg(all(
+    debug_assertions,
+    any(not(windows), all(dev, not(feature = "windows-qa")))
+))]
 fn env_dir(name: &str) -> Option<PathBuf> {
-    let path = PathBuf::from(std::env::var(name).ok()?);
+    let path = PathBuf::from(std::env::var_os(name)?);
     runtime_ready(&path).then_some(path)
 }
 
@@ -928,22 +812,30 @@ fn runtime_ready(path: &Path) -> bool {
 }
 
 pub(crate) fn worker_path() -> Option<PathBuf> {
-    #[cfg(debug_assertions)]
+    #[cfg(windows)]
+    const NAME: &str = windows_runtime::WORKER_NAME;
+    #[cfg(not(windows))]
+    const NAME: &str = "loupist-python-worker";
+    #[cfg(all(
+        debug_assertions,
+        any(not(windows), all(dev, not(feature = "windows-qa")))
+    ))]
     {
-        if let Ok(path) = std::env::var("LOUPIST_PYTHON_WORKER") {
+        if let Some(path) = std::env::var_os("LOUPIST_PYTHON_WORKER") {
             let path = PathBuf::from(path);
             if path.is_file() {
                 return Some(path);
             }
         }
         let built = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-            .join("../python-worker/target/release/loupist-python-worker");
+            .join("../python-worker/target/release")
+            .join(NAME);
         if built.is_file() {
             return Some(built);
         }
     }
     runtime_dir().and_then(|dir| {
-        let staged = dir.join("loupist-python-worker");
+        let staged = dir.join(NAME);
         staged.is_file().then_some(staged)
     })
 }

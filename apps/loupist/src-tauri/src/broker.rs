@@ -39,6 +39,12 @@ use windows_sys::Win32::{
     System::Threading::{GetCurrentProcess, OpenProcessToken},
 };
 
+const KEYCHAIN_UNAVAILABLE_MESSAGE: &str = if cfg!(windows) {
+    "Loupist could not read the saved key for this connection from Windows Credential Manager."
+} else {
+    "macOS did not release the saved key for this connection. It may be showing the user a permission prompt, or the keychain is locked."
+};
+
 const PROTOCOL: &str = "loupist-tool/1";
 // Memory proposals may contain up to 2 MiB of Markdown. Keep framing headroom
 // for typed target metadata and JSON escaping.
@@ -108,7 +114,7 @@ impl Drop for WindowsPipeSecurity {
 }
 
 #[cfg(windows)]
-fn current_user_sid_string() -> io::Result<String> {
+pub(crate) fn current_user_sid_string() -> io::Result<String> {
     let mut token: HANDLE = std::ptr::null_mut();
     // SAFETY: the pseudo process handle is always valid and `token` is writable.
     if unsafe { OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut token) } == 0 {
@@ -436,7 +442,7 @@ pub enum BrokerError {
     SecContactRequired(&'static str),
     #[error("The saved key for this connection is being changed right now, so it was not read.")]
     KeychainBusy,
-    #[error("macOS did not release the saved key for this connection. It may be showing the user a permission prompt, or the keychain is locked.")]
+    #[error("{}", KEYCHAIN_UNAVAILABLE_MESSAGE)]
     KeychainUnavailable,
     #[error("This connection's saved key needs the user's permission in macOS first.")]
     KeychainPermissionRequired,
@@ -1764,7 +1770,11 @@ pub(crate) fn error_body(error: &BrokerError) -> Value {
             true,
         ),
         BrokerError::KeychainUnavailable => (
-            "Tell the user to answer the macOS prompt with Always Allow, or unlock the keychain, and then ask again. Continue this reply without this connection.",
+            if cfg!(windows) {
+                "Tell the user that Loupist could not read the saved key and to try again in a moment. Continue this reply without this connection."
+            } else {
+                "Tell the user to answer the macOS prompt with Always Allow, or unlock the keychain, and then ask again. Continue this reply without this connection."
+            },
             false,
         ),
         BrokerError::KeychainPermissionRequired => (

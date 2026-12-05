@@ -37,6 +37,34 @@ it("shows and submits the same saved reasoning default on both surfaces, preserv
   expect(await result.current!.onResolveModelSelection!()).toMatchObject({ thinking_level: "medium" });
 });
 
+it("requires an explicit Gemini choice when Google is the only linked account", async () => {
+  const props = input(false, null);
+  const catalog = props.model.catalog!;
+  const gemini = { ...catalog.models[0]!, id: "google-antigravity/fixture", provider: "google-antigravity" };
+  props.model.catalog = { ...catalog, models: [gemini] };
+  const snapshot = (await props.configuration.reload())!;
+  const selection = { ...snapshot.modelSelection!, model: null, unavailable_reason: "no_connected_account" as const };
+  props.configuration.reload = async () => ({ ...snapshot, modelSelection: selection });
+  const { result } = renderHook(() => useChatViewModel(props));
+  await expect(result.current!.onResolveModelSelection!()).rejects.toThrow("Choose one of your connected Gemini models");
+});
+
+it("retains a saved plan for busy input and control edits after its key replaces the subscription", async () => {
+  const choice = { model_profile_id: "openai/synthetic", thinking_level: "high", run_options: {}, plan_provider: "openai" };
+  for (const home of [false, true]) {
+    const props = input(home, null, choice);
+    const model = { ...props.model.catalog!.models[0]!, id: choice.model_profile_id, provider: "openai" };
+    props.model.catalog = { ...props.model.catalog!, models: [model] };
+    const { result, unmount } = renderHook(() => useChatViewModel(props));
+    expect(result.current!.modelSelection).toEqual(choice);
+    const edited = { ...result.current!.modelSelection, thinking_level: "low" };
+    act(() => result.current!.onModelSelectionChange!(edited));
+    expect(props.model.changeSelection).toHaveBeenCalledWith(CHAT, { ...choice, thinking_level: "low" });
+    await expect(result.current!.onResolveModelSelection!()).rejects.toThrow();
+    unmount();
+  }
+});
+
 it("names the host-selected model and submits the saved controls without pinning it", async () => {
   const { result } = renderHook(() => useChatViewModel(input(true, null)));
   expect(result.current!.modelSelection.thinking_level).toBe("high");

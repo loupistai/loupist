@@ -5,11 +5,14 @@ import type { LegacyHoldingsStatus } from "../../contracts/legacyHoldings";
 import i18n from "../../i18n";
 import { ApplicationSettings } from "./ApplicationSettings";
 
-it("keeps Loupist in the menu bar through the host setting and lists what leaves this Mac", async () => {
+beforeEach(() => { vi.spyOn(navigator, "platform", "get").mockReturnValue("MacIntel"); });
+afterEach(() => { vi.restoreAllMocks(); });
+
+it("keeps Loupist running in the background through the host setting and lists what leaves this computer", async () => {
   const bridge = new MockLoupistBridge({ delay_ms: 0 });
   const set = vi.spyOn(bridge, "briefingResidentSettingsSet");
   render(<ApplicationSettings bridge={bridge} />);
-  const toggle = screen.getByRole("switch", { name: "Keep running in the menu bar" });
+  const toggle = screen.getByRole("switch", { name: "Keep running in the background" });
   await waitFor(() => expect(toggle).toBeEnabled());
   expect(screen.getByText("Enabled with scheduled work.")).toBeVisible();
   const before = toggle.getAttribute("aria-checked") === "true";
@@ -20,7 +23,7 @@ it("keeps Loupist in the menu bar through the host setting and lists what leaves
   expect(screen.queryByText("Enabled with scheduled work.")).toBeNull();
   expect(screen.getByRole("heading", { name: "About & privacy" })).toBeVisible();
   // One sentence says what matters; where each kind of data goes opens on request.
-  expect(screen.getByText(/^Your research stays on this Mac\./u)).toBeVisible();
+  expect(screen.getByText(/^Your research stays on this computer\./u)).toBeVisible();
   expect(screen.getByText("Loupist's makers receive nothing")).not.toBeVisible();
   await userEvent.setup().click(screen.getByText("Where each kind of data goes"));
   expect(screen.getByText("Loupist's makers receive nothing")).toBeVisible();
@@ -30,11 +33,11 @@ it("keeps Loupist in the menu bar through the host setting and lists what leaves
   expect(screen.getByRole("button", { name: "Read again" })).toBeVisible();
 });
 
-it("says when the menu bar setting cannot be saved", async () => {
+it("says when the background setting cannot be saved", async () => {
   const bridge = new MockLoupistBridge({ delay_ms: 0 });
   vi.spyOn(bridge, "briefingResidentSettingsSet").mockRejectedValue(new Error("nope"));
   render(<ApplicationSettings bridge={bridge} />);
-  const toggle = screen.getByRole("switch", { name: "Keep running in the menu bar" });
+  const toggle = screen.getByRole("switch", { name: "Keep running in the background" });
   await waitFor(() => expect(toggle).toBeEnabled());
   await userEvent.setup().click(toggle);
   expect(await screen.findByRole("alert")).toHaveTextContent("Couldn't change this setting. Try again.");
@@ -135,13 +138,13 @@ describe("the holdings export row", () => {
   });
 });
 
-it("switches login and menu-bar residence together and explains turning both off", async () => {
+it("switches launch at login and background residence together and explains turning both off", async () => {
   const bridge = new MockLoupistBridge({ delay_ms: 0 });
   bridge.resident = { ...bridge.resident, keepRunning: false, loginItem: "off" };
   const user = userEvent.setup();
   render(<ApplicationSettings bridge={bridge} />);
   const login = screen.getByRole("switch", { name: "Open Loupist at login" });
-  const menu = screen.getByRole("switch", { name: "Keep running in the menu bar" });
+  const menu = screen.getByRole("switch", { name: "Keep running in the background" });
   await waitFor(() => expect(login).toBeEnabled());
   expect(login).not.toBeChecked();
   await user.click(login);
@@ -154,6 +157,17 @@ it("switches login and menu-bar residence together and explains turning both off
   expect(menu).not.toBeChecked();
   expect(login).not.toBeChecked();
   expect(screen.getByText("Open at login was turned off as well")).toBeVisible();
+});
+
+it("keeps the background setting available on Windows without macOS login item controls", async () => {
+  vi.spyOn(navigator, "platform", "get").mockReturnValue("Win32");
+  const bridge = new MockLoupistBridge({ delay_ms: 0 });
+  bridge.resident = { ...bridge.resident, loginItem: "unavailable" };
+  render(<ApplicationSettings bridge={bridge} />);
+  const background = screen.getByRole("switch", { name: "Keep running in the background" });
+  await waitFor(() => expect(background).toBeEnabled());
+  expect(screen.queryByRole("switch", { name: "Open Loupist at login" })).toBeNull();
+  expect(screen.queryByText("Available in the installed app")).toBeNull();
 });
 
 it("rereads macOS on focus and opens Login Items for approval or a system error", async () => {

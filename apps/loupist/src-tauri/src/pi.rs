@@ -833,7 +833,7 @@ impl PiSupportLaunchConfig {
         ]
     }
 
-    fn environment(&self) -> BTreeMap<String, String> {
+    fn environment(&self) -> Result<BTreeMap<String, String>, PiError> {
         let mut environment = BTreeMap::from([
             (
                 "PI_CODING_AGENT_DIR".into(),
@@ -862,7 +862,12 @@ impl PiSupportLaunchConfig {
         if let Some((name, value)) = &self.provider_credential {
             environment.insert(name.clone(), value.clone());
         }
-        environment
+        // Windows' socket and TLS initialization require SystemRoot, including
+        // in the offline bootstrap. Bring only the OS-provided value into the
+        // cleared support environment, without the user's PATH or variables.
+        #[cfg(windows)]
+        environment.insert("SystemRoot".into(), crate::util::windows_system_root()?);
+        Ok(environment)
     }
 }
 
@@ -911,29 +916,38 @@ fn verify_pi_runtime(executable: &Path, runtime_dir: &Path) -> Result<VerifiedPi
     {
         return Err(PiError::UntrustedRuntime);
     }
-    #[cfg(not(debug_assertions))]
+    #[cfg(all(not(debug_assertions), not(feature = "windows-distribution")))]
     let _tree_handles = verify_pi_runtime_tree(runtime_dir)?;
     Ok(VerifiedPiRuntime {
         _executable: verified_executable,
-        #[cfg(all(windows, not(debug_assertions)))]
+        #[cfg(all(windows, not(debug_assertions), not(feature = "windows-distribution")))]
         _tree_handles,
-        #[cfg(all(windows, debug_assertions))]
+        #[cfg(all(windows, any(debug_assertions, feature = "windows-distribution")))]
         _tree_handles: Vec::new(),
     })
 }
 
-#[cfg(not(debug_assertions))]
+#[cfg(all(not(debug_assertions), not(feature = "windows-distribution")))]
 fn verify_pi_runtime_tree(runtime_dir: &Path) -> Result<Vec<File>, PiError> {
     static VERIFIED_TREE: OnceLock<String> = OnceLock::new();
     let expected = env!("LOUPIST_PI_RUNTIME_TREE_SHA256");
     if VERIFIED_TREE.get().is_some_and(|digest| digest == expected) {
         return Ok(Vec::new());
     }
+    let handles = verify_pinned_runtime_tree(runtime_dir, expected)?;
+    let _ = VERIFIED_TREE.set(expected.to_owned());
+    Ok(handles)
+}
+
+#[cfg(not(debug_assertions))]
+pub(crate) fn verify_pinned_runtime_tree(
+    runtime_dir: &Path,
+    expected: &str,
+) -> Result<Vec<File>, PiError> {
     let (tree_digest, handles) = pi_runtime_tree_digest(runtime_dir)?;
     if tree_digest != expected {
         return Err(PiError::UntrustedRuntime);
     }
-    let _ = VERIFIED_TREE.set(tree_digest);
     Ok(handles)
 }
 
@@ -1409,6 +1423,8 @@ pub struct PiProcess {
     next_id: AtomicU64,
     host_context_file: Option<BootstrapFile>,
     broker_token: Option<BrokerTokenHandoff>,
+    #[cfg(all(windows, feature = "windows-distribution"))]
+    _runtime: Option<VerifiedPiRuntime>,
 }
 
 impl Drop for PiProcess {
@@ -1476,7 +1492,7 @@ impl PiProcess {
             &config.runtime_dir,
             config.rpc_arguments(),
             &config.private_working_dir,
-            config.environment(),
+            config.environment()?,
             &config.lease_dir,
             None,
             None,
@@ -1508,13 +1524,20 @@ impl PiProcess {
             environment,
             broker_token.as_ref(),
         );
-        Self::spawn_rpc(
+        let process = Self::spawn_rpc(
             command,
             executable,
             lease_dir,
             host_context_file,
             broker_token,
-        )
+        )?;
+        #[cfg(all(windows, feature = "windows-distribution"))]
+        let process = {
+            let mut process = process;
+            process._runtime = Some(_verified_runtime);
+            process
+        };
+        Ok(process)
     }
 
     fn spawn_rpc(
@@ -1591,6 +1614,8 @@ impl PiProcess {
             next_id: AtomicU64::new(1),
             host_context_file,
             broker_token,
+            #[cfg(all(windows, feature = "windows-distribution"))]
+            _runtime: None,
         })
     }
 
@@ -1604,7 +1629,7 @@ impl PiProcess {
             executable,
             vec!["-c".into(), script.into()],
             &config.private_working_dir,
-            config.environment(),
+            config.environment()?,
             None,
         );
         Self::spawn_rpc(command, executable, &config.lease_dir, None, None)

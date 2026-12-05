@@ -11,7 +11,7 @@ from release_asset_contract import (
     macos_installer_name,
     macos_updater_name,
     updater_signature_name,
-    windows_updater_name,
+    windows_installer_name,
 )
 
 
@@ -50,13 +50,10 @@ def main() -> int:
         )
         updater_name = macos_updater_name(arguments.version)
         copy(updater, arguments.output, updater_name)
+        copy(signature, arguments.output, updater_signature_name(updater_name))
     else:
-        updater = exactly_one(arguments.bundle_root / "nsis", "*-setup.exe")
-        signature = exactly_one(arguments.bundle_root / "nsis", "*-setup.exe.sig")
-        updater_name = windows_updater_name(arguments.version)
-        copy(updater, arguments.output, updater_name)
-
-    copy(signature, arguments.output, updater_signature_name(updater_name))
+        installer = exactly_one(arguments.bundle_root / "nsis", "*-setup.exe")
+        copy(installer, arguments.output, windows_installer_name(arguments.version))
     return 0
 
 

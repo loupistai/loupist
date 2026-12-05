@@ -104,6 +104,48 @@ fn retry_started_acknowledges_the_atomic_replacement_in_sqlite() {
     assert!(started.load(std::sync::atomic::Ordering::SeqCst));
 }
 
+#[cfg(windows)]
+#[test]
+fn first_attachment_is_readable_in_the_same_turn_python_snapshot() {
+    use base64::{engine::general_purpose::STANDARD, Engine as _};
+
+    let fixture = AdmissionFixture::new();
+    fixture.connect(&[("openai-codex", Some("fixture"))]);
+    let thread = "first-attachment-chat";
+    let mut request = fixture.request("first-attachment", thread, "openai-codex/fixture");
+    let attachment_bytes = "첫 첨부 파일\n".as_bytes();
+    request
+        .attachments
+        .push(crate::commands::types::ChatAttachmentInput {
+            filename: "자료.txt".into(),
+            media_type: "text/plain".into(),
+            data_base64: STANDARD.encode(attachment_bytes),
+        });
+    let attachment_root = fixture
+        .state
+        .loupist_files_root(&fixture.profile.id)
+        .unwrap()
+        .absolute_path(
+            &PathBuf::from("loupists")
+                .join(&fixture.profile.id)
+                .join("attachments")
+                .join(thread),
+        )
+        .unwrap();
+    assert!(!attachment_root.exists());
+
+    let turn = fixture.admit(request);
+    let message = turn.chat.messages.last().unwrap();
+    let [attachment] = message.attachments.as_slice() else {
+        panic!("expected the first attachment")
+    };
+    let relative = PathBuf::from(&message.id).join(&attachment.id);
+    assert_eq!(
+        crate::python_run::staged_attachment_for_test(&turn.native_roots, &relative),
+        attachment_bytes
+    );
+}
+
 #[tokio::test]
 async fn cutoff_memo_is_evicted_when_admitted_chat_setup_or_launch_ends_early() {
     use crate::commands::knowledge::as_of::{world_claims_as_of, Cutoff};

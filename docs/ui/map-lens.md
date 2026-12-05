@@ -4,8 +4,16 @@ World (the code calls its components `map`) shows the names, facts and relations
 
 ## World and Library
 
-The Sources list and reader name tool origins using the completed research activity in the interface language. An unknown tool reads “Source saved”.
+World starts reading the overview as soon as its Loupist’s catalog arrives.
+Processing settings can arrive later and update the status line. While a Source
+is queued or running, or World is recovering, the shell checks progress again
+2.5 seconds after both reads have settled. An unchanged content version lets
+the open overview keep its graph. Changes to its World or other inputs, explicit
+refreshes, and changes of Loupist or as-of date request a fresh projection.
+If the host cannot establish a content version, the next catalog response also
+requests a fresh projection.
 
+The Sources list and reader name tool origins using the completed research activity in the interface language. An unknown tool reads “Source saved”.
 
 The page draws entities, claims and their evidence from the `knowledge_map` projection.
 A claim whose endpoints all identify the same node is a fact about that name.

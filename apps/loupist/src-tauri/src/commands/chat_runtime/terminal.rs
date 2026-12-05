@@ -583,6 +583,22 @@ impl TerminalReply<'_> {
         )
     }
 
+    pub fn stop_text(&self, content: String, model: ExecutionModelLock) {
+        let text = if content.trim().is_empty() {
+            crate::domain::STOPPED_REPLY_CONTENT.into()
+        } else {
+            content
+        };
+        if empty_memory_trace()
+            .and_then(|trace| self.aborted(text, trace, model, None))
+            .is_err()
+        {
+            let _ = self.on_event.send(ChatStreamEvent::Aborted {
+                run_id: self.run_id.into(),
+            });
+        }
+    }
+
     /// Records the stopped reply with whatever text and exact reads it has.
     pub fn aborted(
         &self,

@@ -183,7 +183,7 @@ pub fn remove(agent_dir: &Path, id: &str) -> Result<(), CommandError> {
 pub(crate) fn validate_base_url(value: &str) -> Result<String, CommandError> {
     let invalid = || {
         CommandError::invalid(
-            "Enter an https:// address, or an http:// address on this Mac (localhost).",
+            "Enter an https:// address, or an http:// address on this computer (localhost).",
         )
     };
     if value.is_empty() || value.len() > MAX_URL_BYTES {
@@ -299,6 +299,18 @@ mod tests {
             api_key: None,
             model_ids: vec!["qwen2.5:7b".into(), " qwen2.5:7b ".into(), "llama3".into()],
         }
+    }
+
+    #[test]
+    fn first_custom_provider_can_be_saved_and_reopened() {
+        let agent = tempfile::tempdir().unwrap();
+        assert!(list(agent.path()).unwrap().is_empty());
+        let provider =
+            prepare(agent.path(), &request("Local", "http://localhost:11434/v1")).unwrap();
+        write(agent.path(), &provider).unwrap();
+        let saved = find(agent.path(), &provider.id).unwrap().unwrap();
+        assert_eq!(saved.base_url, provider.base_url);
+        assert_eq!(saved.model_ids, provider.model_ids);
     }
 
     #[test]

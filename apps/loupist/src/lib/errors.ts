@@ -1,14 +1,18 @@
 import i18n from "@/i18n";
 import type { CommandErrorCode } from "@/contracts/generated";
+import { isWindowsPlatform } from "./platform";
 
 export type { CommandErrorCode };
 
 export function keychainErrorMessage(cause: unknown): string | undefined {
-  if (commandErrorCode(cause) !== "credential_unavailable" || !cause || typeof cause !== "object" || !("detail" in cause)) return undefined;
+  const code = commandErrorCode(cause);
+  const windows = isWindowsPlatform();
+  if (windows && code === "credential_locked") return i18n.t("connections:marketplaceCard.lockedExplanationWindows");
+  if (code !== "credential_unavailable" || !cause || typeof cause !== "object" || !("detail" in cause)) return undefined;
   const detail = cause.detail;
   if (!detail || typeof detail !== "object" || !("kind" in detail)) return undefined;
-  if (detail.kind === "keychain_busy") return i18n.t("connections:marketplaceCard.keychainBusy");
-  if (detail.kind === "keychain_unavailable") return i18n.t("connections:marketplaceCard.keychainUnavailable");
+  if (detail.kind === "keychain_busy") return i18n.t(windows ? "connections:marketplaceCard.keychainBusyWindows" : "connections:marketplaceCard.keychainBusy");
+  if (detail.kind === "keychain_unavailable") return i18n.t(windows ? "connections:marketplaceCard.keychainUnavailableWindows" : "connections:marketplaceCard.keychainUnavailable");
   return undefined;
 }
 

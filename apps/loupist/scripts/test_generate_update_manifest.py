@@ -313,6 +313,7 @@ class UpdateManifestNotesTest(unittest.TestCase):
         version = VERSION
         names = {
             f"Loupist-{version}-aarch64-apple-darwin.dmg": b"fixture dmg\n",
+            f"Loupist-{version}-x86_64-pc-windows-msvc-setup.exe": b"fixture Windows installer\n",
             f"Loupist-{version}-darwin-aarch64.app.tar.gz": b"fixture mac updater\n",
             f"Loupist-{version}-darwin-aarch64.app.tar.gz.sig": b"fixture mac signature\n",
             f"Loupist-{version}.spdx.json": b'{"spdxVersion": "SPDX-2.3"}',

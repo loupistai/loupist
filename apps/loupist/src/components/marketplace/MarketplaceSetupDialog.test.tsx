@@ -171,7 +171,7 @@ describe("checking a key", () => {
     try {
       render(<MarketplaceSetupDialog bridge={bridge} entry={entry} connector={connector} onClose={vi.fn()} onChanged={vi.fn().mockResolvedValue(undefined)} />);
       await user.click(screen.getByRole("button", { name: "Verify again" }));
-      expect(await screen.findByRole("alert")).toHaveTextContent("You're offline. The key is saved on this Mac but not verified. Select Verify again when you're back online.");
+      expect(await screen.findByRole("alert")).toHaveTextContent("You're offline. The key is saved on this computer but not verified. Select Verify again when you're back online.");
     } finally {
       Reflect.deleteProperty(window.navigator, "onLine");
     }

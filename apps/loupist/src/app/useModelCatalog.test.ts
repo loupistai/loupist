@@ -35,10 +35,13 @@ describe("startup model discovery", () => {
 
   it("makes a saved sign-in usable without visiting Settings", async () => {
     const { bridge, populated } = await emptyConnectedCatalog();
-    const discover = vi.spyOn(bridge, "providerModels").mockResolvedValue(populated);
+    let finish!: (catalog: ModelCatalog) => void;
+    const discover = vi.spyOn(bridge, "providerModels").mockReturnValue(new Promise(resolve => { finish = resolve; }));
     const { result } = renderHook(() => useModelCatalog(bridge));
+    await waitFor(() => expect(discover).toHaveBeenCalledOnce());
+    expect(result.current.resolved).toBe(false);
+    await act(async () => finish(populated));
     await waitFor(() => expect(result.current.resolved).toBe(true));
-    expect(discover).toHaveBeenCalledOnce();
     expect(result.current.catalog).toEqual(populated);
     expect(result.current.needsVisibleModels).toBe(false);
   });
@@ -54,10 +57,13 @@ describe("startup model discovery", () => {
     };
     const grok = { ...populated.models[0]!, id: `${second.id}/restored`, provider: second.id, name: "Restored model" };
     vi.mocked(bridge.modelCatalogGet).mockResolvedValue(initial);
-    const discover = vi.spyOn(bridge, "providerModels").mockResolvedValue({ ...initial, models: [...initial.models, grok] });
+    let finish!: (catalog: ModelCatalog) => void;
+    const discover = vi.spyOn(bridge, "providerModels").mockReturnValue(new Promise(resolve => { finish = resolve; }));
     const { result } = renderHook(() => useModelCatalog(bridge));
     await waitFor(() => expect(result.current.resolved).toBe(true));
     expect(discover).toHaveBeenCalledWith(second.id);
+    expect(result.current.catalog).toEqual(initial);
+    await act(async () => finish({ ...initial, models: [...initial.models, grok] }));
     expect(result.current.catalog?.models).toContainEqual(grok);
   });
 

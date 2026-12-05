@@ -16,7 +16,7 @@ it("offers setup for a connection without its key, opens the Connections dialog,
   renderCard(bridge, "fred.macro");
   const card = await screen.findByRole("region", { name: "Set up FRED" });
   expect(await within(card).findByText("FRED needs its setup before this Loupist can use it.")).toBeVisible();
-  expect(within(card).getByText("Any key goes in the setup dialog and stays on this Mac; the Loupist never sees it.")).toBeVisible();
+  expect(within(card).getByText("Any key goes in the setup dialog and stays on this computer; the Loupist never sees it.")).toBeVisible();
   expect(within(card).queryByText(/with each request/)).toBeNull();
   expect(card).toHaveAttribute("data-state", "needs_setup");
   await user().click(within(card).getByRole("button", { name: "Set up" }));
@@ -85,12 +85,12 @@ describe("a connection that needs a value that is not a key", () => {
     renderCard(bridge, "sec.edgar");
     const card = await screen.findByRole("region", { name: "Set up SEC EDGAR" });
     expect(await within(card).findByText("Before this Loupist can use SEC EDGAR, it needs: SEC contact email.")).toBeVisible();
-    expect(within(card).getByText("Enter it in the setup window. It is stored on this Mac and sent to SEC EDGAR with each request.")).toBeVisible();
+    expect(within(card).getByText("Enter it in the setup window. It is stored on this computer and sent to SEC EDGAR with each request.")).toBeVisible();
     expect(card).not.toHaveTextContent(/key/i);
 
     await act(async () => { await i18n.changeLanguage("ko"); });
     expect(within(card).getByText("SEC EDGAR 연결을 쓰려면 먼저 SEC 연락처 이메일 설정이 필요합니다.")).toBeVisible();
-    expect(within(card).getByText("설정 창에 입력하십시오. 이 Mac에 저장되며 요청마다 SEC EDGAR에 전송됩니다.")).toBeVisible();
+    expect(within(card).getByText("설정 창에 입력하십시오. 이 컴퓨터에 저장되며 요청마다 SEC EDGAR에 전송됩니다.")).toBeVisible();
     expect(card).not.toHaveTextContent("키");
   });
 

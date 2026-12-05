@@ -328,3 +328,132 @@ async fn repeated_memory_conflicts_keep_the_inbox_input_until_one_successful_dis
     assert_eq!(prompts.lines().count(), 1);
     assert!(prompts.contains("Same question."));
 }
+
+#[cfg(all(target_os = "macos", target_arch = "aarch64", debug_assertions))]
+#[tokio::test]
+async fn google_bot_inbox_stops_before_text_delivers_one_card_and_resumes() {
+    use crate::commands::tests::chat_behavior::{install_google_fixture, link_google_fixture};
+    use crate::runs::coordinator::RunKind;
+    use std::time::Duration;
+
+    let root = tempfile::tempdir().unwrap();
+    let state = AppState::for_folder_test(root.path().join("app"));
+    let owner = "google-bot-queue";
+    create_folder_loupist(&state.store, owner, &root.path().join("workspace"));
+    let fixtures = install_google_fixture(&state);
+    let catalog = link_google_fixture(&state).await.unwrap();
+    let model = catalog
+        .models
+        .iter()
+        .find(|m| m.provider == "google-antigravity")
+        .unwrap();
+    let enqueue = |prompt: &str| {
+        let mut entry = request(owner, &uuid::Uuid::new_v4().to_string(), true);
+        entry.draft.as_of = None;
+        entry.draft.model_profile_id = model.id.clone();
+        entry.draft.thinking_level = "off".into();
+        entry.draft.prompt = prompt.into();
+        submit(&state, entry).unwrap()
+    };
+    let wait = |index: usize, expected: BotInboxState| {
+        let state = &state;
+        async move {
+            tokio::time::timeout(Duration::from_secs(15), async {
+                loop {
+                    let item = bot_inbox::snapshot(state, owner).unwrap().remove(index);
+                    if item.state == expected {
+                        break item;
+                    }
+                    tokio::time::sleep(Duration::from_millis(15)).await;
+                }
+            })
+            .await
+            .unwrap()
+        }
+    };
+    enqueue("wait without text");
+    enqueue("answer from the resumed queue");
+    bot_inbox::wake(&state, owner);
+    let active = wait(0, BotInboxState::Admitted).await;
+    let prompts = fixtures.join("google-turns.jsonl");
+    tokio::time::timeout(Duration::from_secs(10), async {
+        while !prompts.is_file() {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .unwrap();
+    home::queue_price_setup_reply(&state, owner, "synthetic-run", "Card from another session")
+        .unwrap();
+    assert_eq!(home::deliver_finished_runs(&state, owner).unwrap(), 0);
+    let run = active.run_id.unwrap();
+    bot_inbox::pause_for_stop(&state, owner, &run).unwrap();
+    state.cancel_run(&run, RunKind::Chat).await.unwrap();
+    wait(0, BotInboxState::Stopped).await;
+    assert_eq!(
+        wait(1, BotInboxState::Held).await.hold_reason,
+        Some(bot_inbox::BotInboxHold::ReplyStopped)
+    );
+    tokio::time::timeout(Duration::from_secs(10), async {
+        loop {
+            let home = home::ensure_home_thread(&state, owner).unwrap();
+            if home
+                .messages
+                .iter()
+                .any(|m| m.content == "Card from another session")
+            {
+                assert_eq!(
+                    home.messages
+                        .iter()
+                        .filter(|m| m.content == "Card from another session")
+                        .count(),
+                    1
+                );
+                assert!(home
+                    .messages
+                    .iter()
+                    .any(|m| m.content == crate::domain::STOPPED_REPLY_CONTENT));
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .unwrap();
+    bot_inbox::resume(&state, owner).unwrap();
+    bot_inbox::wake(&state, owner);
+    wait(1, BotInboxState::Completed).await;
+    let transcript = std::fs::read_to_string(prompts).unwrap();
+    assert_eq!(transcript.lines().count(), 2);
+    assert!(!transcript.contains("Card from another session"));
+    assert!(!transcript.contains(crate::domain::STOPPED_REPLY_CONTENT));
+    assert!(transcript.contains("answer from the resumed queue"));
+    // A queued draft retains its submitted branch until the user accepts a new one.
+    bot_inbox::set_online(&state, false).unwrap();
+    enqueue("queued before the history edit");
+    let before = home::ensure_home_thread(&state, owner).unwrap();
+    let mut edited = before.clone();
+    let archived = std::mem::take(&mut edited.messages);
+    edited.versions.push(crate::domain::ChatVersion {
+        id: "synthetic-before-edit".into(),
+        after_message_id: None,
+        messages: archived,
+        archived_at_ms: before.updated_at_ms,
+    });
+    state.store.replace_chat(&before, &edited).unwrap();
+    bot_inbox::set_online(&state, true).unwrap();
+    bot_inbox::resume(&state, owner).unwrap();
+    bot_inbox::wake(&state, owner);
+    assert_eq!(
+        wait(2, BotInboxState::Held).await.hold_reason,
+        Some(bot_inbox::BotInboxHold::HistoryChanged)
+    );
+    assert_eq!(
+        std::fs::read_to_string(fixtures.join("google-turns.jsonl"))
+            .unwrap()
+            .lines()
+            .count(),
+        2
+    );
+    state.close_after_turns_for_restart_test().await;
+}

@@ -407,7 +407,7 @@ try {
       spawnToObservedMs: Number.isInteger(session.spawnedAtMs) ? Date.now() - session.spawnedAtMs : null,
       budgetMsLimit: 3_000,
       pass: (localProviderJourney ? timing.interactivePresent : timing.shell) && timing.budgetMs <= 3_000,
-      note: "budgetMs is the in-page paint mark. spawnToObservedMs includes process launch and is not the budget.",
+      note: "budgetMs measures the first interactive control, falling back to driver observation. spawnToObservedMs includes process launch and is not the budget.",
     };
     console.log(JSON.stringify(report.performance.coldStart));
   });

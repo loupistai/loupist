@@ -1,4 +1,5 @@
 import { defineConfig } from "vitest/config";
+import { loupistFaceSvg } from "./src/lib/loupistAvatar";
 import react from "@vitejs/plugin-react";
 import tailwindcss from "@tailwindcss/vite";
 import { readFileSync } from "node:fs";
@@ -13,7 +14,13 @@ function schemaVersion(path: string, constant: string) {
 }
 
 export default defineConfig({
-  plugins: [react(), tailwindcss()],
+  plugins: [react(), tailwindcss(), {
+    name: "loupist-launch-mark",
+    transformIndexHtml(html) {
+      return html.replace("<!-- loupist-face -->", () =>
+        loupistFaceSvg("var(--launch-face)", "var(--launch-ink)", "white"));
+    },
+  }],
   define: {
     __WORLD_STORAGE_REPORT_VERSIONS__: JSON.stringify({
       appVersion: JSON.parse(readFileSync(new URL("./src-tauri/tauri.conf.json", import.meta.url), "utf8")).version,

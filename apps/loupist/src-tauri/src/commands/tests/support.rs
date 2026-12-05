@@ -2,7 +2,6 @@ use super::*;
 use crate::store::SqliteStore;
 use std::fs;
 
-#[cfg(unix)]
 pub(in crate::commands) fn initialized_workspace(workspace: &Path, marker: &str) {
     fs::create_dir_all(workspace).unwrap();
     fs::write(workspace.join("runtime-marker"), format!("{marker}\n")).unwrap();

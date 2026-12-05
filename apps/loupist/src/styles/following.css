@@ -36,34 +36,39 @@
   background: none; color: inherit; font: inherit; text-align: start;
 }
 button.following-open { cursor: pointer; }
+button.following-open::after { content: ""; position: absolute; inset: 0; }
 /* A followed row opens its asset page: under the pointer it lights up as a result row does, so it reads as something to open. */
 .following-row:has(button.following-open:hover) { background: var(--gg-color-bg-hover); }
 .following-names { display: grid; flex: 1 1 0; min-width: 0; }
 .following-name { overflow: hidden; color: var(--gg-color-text-primary); font-size: var(--gg-text-body); font-weight: var(--gg-weight-medium); line-height: var(--gg-leading-body); text-overflow: ellipsis; white-space: nowrap; }
 .following-identity { color: var(--gg-color-text-tertiary); font-size: var(--gg-text-meta); line-height: var(--gg-leading-meta); font-variant-numeric: tabular-nums; }
-.following-lead { display: grid; flex: 1 1 12rem; min-width: 0; justify-items: start; }
-.following-open { width: 100%; }
 .following-badges { display: flex; flex-wrap: wrap; align-items: center; gap: var(--gg-space-1); min-width: 0; }
 .following-badge { padding: 0 6px; border: 1px solid var(--gg-color-border-subtle); border-radius: var(--gg-radius-full); color: var(--gg-color-text-secondary); font-size: var(--gg-text-caption); line-height: 1.6; }
-.following-badge[data-failing] { color: var(--gg-color-warning); border-color: var(--gg-color-warning); }
+.following-badge[data-failing] { color: var(--gg-color-negative); border-color: var(--gg-color-negative); }
 .following-thesis { display: inline-flex; align-items: center; gap: var(--gg-space-1); }
 .following-move-dot { width: 6px; height: 6px; border-radius: var(--gg-radius-full); background: var(--gg-color-accent); }
-.following-quote-group { display: inline-flex; align-items: center; gap: var(--gg-space-3); margin-inline-start: auto; flex: none; }
-.following-quote { display: grid; margin: 0; gap: 2px; text-align: end; justify-items: end; font-variant-numeric: tabular-nums; }
-.following-quote-meta { display: inline-flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: var(--gg-space-1); color: var(--gg-color-text-tertiary); font-size: var(--gg-text-meta); line-height: var(--gg-leading-meta); }
-.following-change { white-space: nowrap; }
-.following-change[data-direction="up"] { color: var(--gg-color-price-up); }
-.following-change[data-direction="down"] { color: var(--gg-color-price-down); }
-.following-stop, .following-row-retry { flex: none; color: var(--gg-color-text-tertiary); }
-@container following-pane (max-width: 560px) {
-  .following-lead, .following-badges { flex-basis: 100%; }
-  .following-quote-group { margin-inline-start: 0; }
-  .following-quote { text-align: start; justify-items: start; }
-  .following-quote-meta { justify-content: flex-start; }
+.following-row { position: relative; display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; padding-block: 0; }
+.following-open { display: grid; grid-template-columns: auto minmax(5rem, 1fr) auto minmax(8.5rem, auto); align-items: center; width: 100%; min-height: 56px; padding-block: var(--gg-space-2); }
+.following-open .market-tile { width: 32px; height: 32px; }
+.following-row:has(.following-open:focus-visible) { outline: 2px solid var(--gg-color-focus); outline-offset: -2px; }
+.following-row > [aria-haspopup="menu"] { position: relative; grid-column: 2; grid-row: 1; width: 32px; height: 32px; }
+.following-quote { display: grid; justify-items: end; gap: 2px; font-variant-numeric: tabular-nums; }
+.following-quote .market-price { font-weight: var(--gg-weight-regular); }
+.following-quote-meta, .following-thesis { display: inline-flex; align-items: center; gap: var(--gg-space-1); color: var(--gg-color-text-tertiary); font-size: var(--gg-text-meta); }
+.following-thesis { white-space: nowrap; }
+.following-row-error { position: relative; grid-column: 1 / -1; margin: 0; color: var(--gg-color-negative); font-size: var(--gg-text-meta); }
+@container following-pane (width < 560px) {
+  .following-open { grid-template-columns: auto minmax(0, 1fr); row-gap: var(--gg-space-1); }
+  .following-open > :first-child { grid-column: 1; grid-row: 1; }
+  .following-quote { grid-column: 2; grid-row: 2; display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--gg-space-2); }
+  .following-badges { grid-column: 2; grid-row: 3; }
+  .following-quote:empty, .following-badges:empty { display: none; }
+  .following-row > [aria-haspopup="menu"] { align-self: start; margin-top: var(--gg-space-2); }
 }
-.following-row:is(:hover, :focus-within) .following-stop { color: var(--gg-color-text-primary); }
-.following-row[data-removing] .following-stop { cursor: progress; }
-.following-row-error { flex: 1 1 100%; margin: 0; color: var(--gg-color-negative); font-size: var(--gg-text-meta); line-height: var(--gg-leading-meta); }
+@media (forced-colors: active) {
+  .following-move-dot { background: CanvasText; }
+  .following-row:has(.following-open:focus-visible) { outline-color: Highlight; }
+}
 .following-row-error [data-slot="button"] { height: auto; padding: 0; font-size: inherit; }
 
 /* Results: the active one is the hover color; a row that cannot be picked looks like text. */

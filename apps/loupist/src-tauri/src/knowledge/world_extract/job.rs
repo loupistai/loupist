@@ -303,6 +303,8 @@ where
     A: Fn(&ModelCharge, i32) -> crate::store::StoreResult<()> + Send + Sync + 'static,
 {
     let job_id = job.job_id.as_str();
+    #[cfg(feature = "eval-harness")]
+    let attempt_started_us = publication_tick();
     let attempt_id = job.document.attempt_id.clone().unwrap_or_default();
     let opened = job.document.clone();
     if matches!(
@@ -359,6 +361,8 @@ where
     let owned_job = job.clone();
     let owned_followed = followed.to_vec();
     let owned_assets = assets.to_path_buf();
+    #[cfg(feature = "eval-harness")]
+    let prepare_started_us = publication_tick();
     let prepared = match blocking(store, settings, move |store, settings| {
         if owned_job.document.phase == Some(graph_jobs::AttemptPhase::Map) {
             store
@@ -377,6 +381,8 @@ where
         Err(_) => return finish(store, settings, job, &attempt_id, false, now_ms),
     };
     let started = Instant::now();
+    #[cfg(feature = "eval-harness")]
+    let pipeline_started_us = publication_tick();
     let wall_started = SystemTime::now();
     let call_timeout = Duration::from_millis(opened.extraction.timeout_ms);
     let (requests, mut incoming) = mpsc::channel::<(Value, oneshot::Sender<Answered>)>(1);
@@ -417,6 +423,8 @@ where
     let mut embedding_calls = 0;
     let mut blocked = false;
     let mut settings_changed = false;
+    #[cfg(feature = "eval-harness")]
+    let paid_permit_wait_us = std::sync::atomic::AtomicU64::new(0);
     // Calls the pipeline sends together are in flight together; each one's
     // reply goes back on its own channel, so the pipeline reads them in order.
     let mut in_flight = FuturesUnordered::new();
@@ -440,8 +448,8 @@ where
                         graph_jobs::account_model_call(store, &owned_id, &attempt, &reservation.id, || account(&reservation, 1))
                     }).await
                 } else {
-                    // A local CPU embedding spends no allowance and does not
-                    // turn an undispatched model attempt into a paid retry.
+                    // The bridge enforces the local chunk balance in memory. Only
+                    // provider dispatch needs a transfer to the daily usage ledger.
                     Ok(true)
                 };
                 if !matches!(admitted, Ok(true)) {
@@ -455,9 +463,18 @@ where
                 let digest = phase_digest.as_deref();
                 let frozen = &frozen;
                 let source_head = &source_head;
+                #[cfg(feature = "eval-harness")]
+                let paid_permit_wait_us = &paid_permit_wait_us;
                 in_flight.push(async move {
+                    #[cfg(feature = "eval-harness")]
+                    let waiting_since = publication_tick();
                     let call = async move {
                         if model {
+                            #[cfg(feature = "eval-harness")]
+                            paid_permit_wait_us.fetch_add(
+                                publication_tick() - waiting_since,
+                                std::sync::atomic::Ordering::Relaxed,
+                            );
                             if let Some(digest) = digest {
                                 if !phase_dispatch_allowed(store, job, frozen, digest, source_head)
                                     .unwrap_or(false) {
@@ -504,9 +521,35 @@ where
         }
     };
     let now_ms = current_ms();
+    if embedding_calls > 0 {
+        store.transact(|w| {
+            graph_jobs::settle_embedding_batches(w.tx, job_id, &attempt_id, embedding_calls)
+        })?;
+    }
     let Ok(ran) = joined else {
         return finish(store, settings, job, &attempt_id, true, now_ms);
     };
+    #[cfg(feature = "eval-harness")]
+    if std::env::var_os("LOUPIST_WORLD_STAGE_LOG").is_some() {
+        append_stage_log(&[json!({
+            "kind": "publication",
+            "stage": "attempt",
+            "job": job_id,
+            "attempt": attempt_id,
+            "episode": opened.episode_key,
+            "phase": opened.phase,
+            "map_cache_hit": opened.map_cache.is_some(),
+            "attempt_started_us": attempt_started_us,
+            "prepare_started_us": prepare_started_us,
+            "pipeline_started_us": pipeline_started_us,
+            "pipeline_finished_us": publication_tick(),
+            "paid_permit_wait_sum_us": paid_permit_wait_us.load(std::sync::atomic::Ordering::Relaxed),
+            "model_stage_count": ran.stages.iter().filter(|stage| stage.kind == "llm").count(),
+            "embedding_batch_count": embedding_calls,
+            "attempt_model_call_limit": opened.daily_llm_calls.unwrap_or(opened.extraction.max_llm_calls),
+            "pipeline_succeeded": ran.result.is_ok(),
+        })]);
+    }
     if opened.phase == Some(graph_jobs::AttemptPhase::Map) {
         if let Some(stopped) =
             store.transact(|w| graph_jobs::settle_superseded_map(w.tx, job, settings))?
@@ -532,14 +575,7 @@ where
         && !settings_moved(store, job, settings, settings_changed)
     {
         let settled = store.transact(|write| {
-            graph_jobs::settle_timed_out_chunk(
-                write,
-                settings,
-                job_id,
-                &attempt_id,
-                embedding_calls,
-                now_ms,
-            )
+            graph_jobs::settle_timed_out_chunk(write, settings, job_id, &attempt_id, now_ms)
         });
         if let Ok(Some(settled)) = settled {
             write_timeout_log(job_id, &opened, &settled, started.elapsed());
@@ -640,13 +676,19 @@ where
     } else {
         followed.to_owned()
     };
-    let mut vectors = extracted.vectors;
+    let vectors = extracted.vectors;
     let owned_job = job.clone();
     let attempt = attempt_id.clone();
     let assets = assets.to_path_buf();
     let committed = blocking(store, settings, move |store, settings| {
         let followed = store.followed_items(&owned_job.loupist_id);
-        store.transact(|write| {
+        #[cfg(feature = "eval-harness")]
+        let mut trace = WriterProbe::start();
+        #[cfg(feature = "eval-harness")]
+        let measuring = trace.requested_us.is_some();
+        let publish = |write: &crate::knowledge::KnowledgeWrite<'_>| {
+            #[cfg(feature = "eval-harness")]
+            trace.mark(|probe| &mut probe.entered_us);
             if let Some(cache) = &owned_job.document.map_cache {
                 // A conflicting head is reconciled by the ordinary publication path.
                 // With the same head, require the exact prompt and scope at settlement.
@@ -680,6 +722,8 @@ where
                     );
                 }
             }
+            #[cfg(feature = "eval-harness")]
+            trace.mark(|probe| &mut probe.publish_started_us);
             let finished = graph_jobs::publish_host_extraction_with_resolutions(
                 write,
                 settings,
@@ -693,6 +737,8 @@ where
                 extracted.reading,
                 extracted.resolutions,
             )?;
+            #[cfg(feature = "eval-harness")]
+            trace.mark(|probe| &mut probe.publish_finished_us);
             if finished.status == graph_jobs::JOB_COMPLETED {
                 let last = publish_empty_successors(
                     write,
@@ -702,12 +748,36 @@ where
                     &extraction_hints,
                     &followed,
                 )?;
+                #[cfg(feature = "eval-harness")]
+                trace.mark(|probe| &mut probe.empty_successors_finished_us);
                 if let Some(revision) = last.document.sealed_revision_id.as_deref() {
-                    index_revision(write, &last, revision, &assets, &mut vectors)?;
+                    let _index_counts = index_revision(
+                        write,
+                        &last.loupist_id,
+                        &last.world_record_id,
+                        revision,
+                        &assets,
+                        vectors,
+                    )?;
+                    #[cfg(feature = "eval-harness")]
+                    {
+                        trace.index_reused_texts = Some(_index_counts.0);
+                        trace.index_embedded_texts = Some(_index_counts.1);
+                    }
                 }
             }
+            #[cfg(feature = "eval-harness")]
+            trace.mark(|probe| &mut probe.body_finished_us);
             Ok(finished)
-        })
+        };
+        #[cfg(feature = "eval-harness")]
+        {
+            let (result, costs) = writer_cost::measure(measuring, || store.transact(publish));
+            trace.record(&owned_job, extracted.artifact.len(), &result, costs);
+            result
+        }
+        #[cfg(not(feature = "eval-harness"))]
+        store.transact(publish)
     })
     .await;
     match committed {
@@ -884,14 +954,38 @@ fn reindex_and_complete(
     assets: &Path,
     now_ms: i64,
 ) -> KnowledgeResult<GraphJobView> {
-    let mut vectors = precompute(store, job, &job.world_revision_id, assets)?;
+    let vectors = precompute(store, job, &job.world_revision_id, assets)?;
     store.transact(|write| {
         let finished = graph_jobs::complete_reindex(write, settings, job, attempt_id, now_ms)?;
         if finished.status == graph_jobs::JOB_COMPLETED {
-            index_revision(write, job, &job.world_revision_id, assets, &mut vectors)?;
+            index_revision(
+                write,
+                &job.loupist_id,
+                &job.world_record_id,
+                &job.world_revision_id,
+                assets,
+                vectors,
+            )?;
         }
         Ok(finished)
     })
+}
+
+#[derive(Default)]
+struct PreparedVectors {
+    model: Option<String>,
+    by_text: HashMap<String, Vec<f32>>,
+}
+
+impl PreparedVectors {
+    // A changed model rebuilds every missing text with the handle used for the new stamp.
+    fn for_model(self, model: &str) -> HashMap<String, Vec<f32>> {
+        if self.model.as_deref() == Some(model) {
+            self.by_text
+        } else {
+            HashMap::new()
+        }
+    }
 }
 
 /// Vectors the index would need for `revision`, computed outside any lock.
@@ -900,8 +994,9 @@ fn precompute(
     job: &GraphJobView,
     revision: &str,
     assets: &Path,
-) -> KnowledgeResult<HashMap<String, Vec<f32>>> {
-    let model = index::model_stamp(assets)?;
+) -> KnowledgeResult<PreparedVectors> {
+    let handle = index::load_model(assets)?;
+    let model = index::stamp_for(handle.fingerprint());
     let texts = store.read(|read| {
         let body = load_body(read.tx, revision, Tier::All)?;
         index::missing_texts(
@@ -912,42 +1007,49 @@ fn precompute(
             &model,
         )
     })?;
-    let vectors = index::embed_texts(assets, &texts)?;
-    Ok(texts.into_iter().zip(vectors).collect())
+    let vectors = index::embed_with(&handle, &texts)?;
+    Ok(PreparedVectors {
+        model: Some(model),
+        by_text: texts.into_iter().zip(vectors).collect(),
+    })
 }
 
 /// Sync the index to `revision` inside the caller's transaction.
 fn index_revision(
     write: &super::super::KnowledgeWrite<'_>,
-    job: &GraphJobView,
+    owner: &str,
+    world: &str,
     revision: &str,
     assets: &Path,
-    vectors: &mut HashMap<String, Vec<f32>>,
-) -> KnowledgeResult<()> {
-    let model = index::model_stamp(assets)?;
+    prepared: PreparedVectors,
+) -> KnowledgeResult<(usize, usize)> {
+    #[cfg(feature = "eval-harness")]
+    let load_cost = writer_cost::Stage::IndexLoad.start();
+    let handle = index::load_model(assets)?;
+    let model = index::stamp_for(handle.fingerprint());
+    let mut vectors = prepared.for_model(&model);
     let body = load_body(write.tx, revision, Tier::All)?;
-    let missing: Vec<String> = index::missing_texts(
-        write.tx,
-        &job.loupist_id,
-        &job.world_record_id,
-        &body,
-        &model,
-    )?
-    .into_iter()
-    .filter(|text| !vectors.contains_key(text))
-    .collect();
-    for (text, vector) in missing.iter().zip(index::embed_texts(assets, &missing)?) {
+    #[cfg(feature = "eval-harness")]
+    drop(load_cost);
+    #[cfg(feature = "eval-harness")]
+    let plan_cost = writer_cost::Stage::IndexPlan.start();
+    let mut missing = index::missing_texts(write.tx, owner, world, &body, &model)?;
+    let needed = missing.len();
+    missing.retain(|text| !vectors.contains_key(text));
+    #[cfg(feature = "eval-harness")]
+    drop(plan_cost);
+    #[cfg(feature = "eval-harness")]
+    let embed_cost = (!missing.is_empty()).then(|| writer_cost::Stage::IndexEmbed.start());
+    let embedded = index::embed_with(&handle, &missing)?;
+    #[cfg(feature = "eval-harness")]
+    drop(embed_cost);
+    for (text, vector) in missing.iter().zip(embedded) {
         vectors.insert(text.clone(), vector);
     }
-    index::sync(
-        write.tx,
-        &job.loupist_id,
-        &job.world_record_id,
-        revision,
-        &body,
-        &model,
-        vectors,
-    )
+    #[cfg(feature = "eval-harness")]
+    let _sync_cost = writer_cost::Stage::IndexSync.start();
+    index::sync(write.tx, owner, world, revision, &body, &model, &vectors)?;
+    Ok((needed - missing.len(), missing.len()))
 }
 
 /// Bring the stored index to `revision` when it is the World head. A newer
@@ -960,7 +1062,8 @@ pub(crate) fn ensure_index(
     assets: &Path,
     wait_for_writer: bool,
 ) -> KnowledgeResult<bool> {
-    let model = index::model_stamp(assets)?;
+    let handle = index::load_model(assets)?;
+    let model = index::stamp_for(handle.fingerprint());
     let texts = store.read(|read| {
         if index::current(read.tx, loupist_id, world_record_id, revision, &model)? {
             return Ok(None);
@@ -973,34 +1076,24 @@ pub(crate) fn ensure_index(
         index::missing_texts(read.tx, loupist_id, world_record_id, &body, &model).map(Some)
     })?;
     let Some(texts) = texts else { return Ok(true) };
-    let mut vectors: HashMap<String, Vec<f32>> = texts
-        .iter()
-        .cloned()
-        .zip(index::embed_texts(assets, &texts)?)
-        .collect();
+    let encoded = index::embed_with(&handle, &texts)?;
+    let vectors = PreparedVectors {
+        model: Some(model),
+        by_text: texts.into_iter().zip(encoded).collect(),
+    };
     let rebuild = |write: &super::super::KnowledgeWrite<'_>| {
         let head = super::super::authority::require_record(write.tx, loupist_id, world_record_id)?
             .head_revision_id;
         if head.as_deref() != Some(revision) {
             return Ok(false);
         }
-        let body = load_body(write.tx, revision, Tier::All)?;
-        let missing: Vec<String> =
-            index::missing_texts(write.tx, loupist_id, world_record_id, &body, &model)?
-                .into_iter()
-                .filter(|text| !vectors.contains_key(text))
-                .collect();
-        for (text, vector) in missing.iter().zip(index::embed_texts(assets, &missing)?) {
-            vectors.insert(text.clone(), vector);
-        }
-        index::sync(
-            write.tx,
+        index_revision(
+            write,
             loupist_id,
             world_record_id,
             revision,
-            &body,
-            &model,
-            &vectors,
+            assets,
+            vectors,
         )?;
         Ok(true)
     };
@@ -1222,7 +1315,7 @@ struct Extracted {
     resolutions: Vec<Resolved>,
     artifact: String,
     digest: String,
-    vectors: HashMap<String, Vec<f32>>,
+    vectors: PreparedVectors,
     resolution: pipeline::ResolutionTally,
     dropped_attributes: u32,
     dropped_edges: u32,
@@ -1702,6 +1795,10 @@ fn run_pipeline(
 }
 
 fn extract(prepared: &Prepared, bridge: &mut Bridge<'_>) -> Result<Extracted, Stop> {
+    bridge.index_model = prepared
+        .text_index
+        .as_ref()
+        .map(|index| index.model.clone());
     let text = StoredClaimText::new(prepared.text_index.as_ref(), &prepared.graph.edges);
     // The whole Source is scanned once for this chunk's figures, however many facts it has.
     let source = prepared
@@ -1723,7 +1820,31 @@ fn extract(prepared: &Prepared, bridge: &mut Bridge<'_>) -> Result<Extracted, St
         Some(cache) => pipeline::reduce_episode(input, &cache.mapped, bridge)?,
         None => pipeline::add_episode(input, bridge)?,
     };
-    project_output(prepared, output, source.as_ref())
+    #[cfg(feature = "eval-harness")]
+    let projection_started_us = publication_probe_enabled().then(publication_tick);
+    let mut extracted = project_output(prepared, output, source.as_ref())?;
+    #[cfg(feature = "eval-harness")]
+    if let Some(started_us) = projection_started_us {
+        append_stage_log(&[json!({
+            "kind": "publication",
+            "stage": "projection",
+            "attempt": prepared.document.attempt_id,
+            "episode": prepared.document.episode_key,
+            "started_us": started_us,
+            "finished_us": publication_tick(),
+            "artifact_bytes": extracted.artifact.len(),
+            "chunk_bytes": prepared.document.body.len(),
+            "full_source_bytes": prepared.source_text.as_ref().map(String::len),
+        })]);
+    }
+    if let Some((model, by_text)) = bridge.take_index_vectors() {
+        // Only this Reduce's exact texts and their verified model can enter the index.
+        extracted.vectors = PreparedVectors {
+            model: Some(model),
+            by_text,
+        };
+    }
+    Ok(extracted)
 }
 
 fn project_output(
@@ -1868,17 +1989,6 @@ fn project_output(
     });
     let artifact = super::super::canonical::canonical_string(&snapshot);
     let digest = sha256(artifact.as_bytes());
-    let mut vectors = HashMap::new();
-    for node in &output.nodes {
-        if let Some(vector) = &node.name_embedding {
-            vectors.insert(node.name.clone(), vector.clone());
-        }
-    }
-    for edge in &output.edges {
-        if let Some(vector) = &edge.fact_embedding {
-            vectors.insert(edge.fact.clone(), vector.clone());
-        }
-    }
     Ok(Extracted {
         reading: crate::knowledge::world_episodes::AcceptedReading {
             projected_at_ms: recorded_at_ms,
@@ -1889,7 +1999,7 @@ fn project_output(
         claims: projected.claims,
         artifact,
         digest,
-        vectors,
+        vectors: PreparedVectors::default(),
         resolution: output.resolution,
         dropped_attributes: output.dropped.attributes,
         dropped_edges: output.dropped.edges,
@@ -2098,6 +2208,69 @@ fn artifact_has_bound_episode(document: &JobDocument, artifact: &str) -> bool {
     matching.len() == 1
         && matching[0]["body"].as_str() == Some(document.body.as_str())
         && matching[0]["source_binding"] == wire_binding(binding)
+}
+
+#[cfg(feature = "eval-harness")]
+use crate::eval_harness::world::{publication_tick, writer_cost};
+
+#[cfg(feature = "eval-harness")]
+fn publication_probe_enabled() -> bool {
+    std::env::var_os("LOUPIST_WORLD_STAGE_LOG").is_some()
+}
+
+/// The transaction's body interval and its acknowledged commit. Record only
+/// after the transaction has released its connection.
+#[cfg(feature = "eval-harness")]
+#[derive(serde::Serialize, Default)]
+struct WriterProbe {
+    requested_us: Option<u64>,
+    entered_us: Option<u64>,
+    publish_started_us: Option<u64>,
+    publish_finished_us: Option<u64>,
+    empty_successors_finished_us: Option<u64>,
+    body_finished_us: Option<u64>,
+    index_reused_texts: Option<usize>,
+    index_embedded_texts: Option<usize>,
+}
+
+#[cfg(feature = "eval-harness")]
+impl WriterProbe {
+    fn start() -> Self {
+        Self {
+            requested_us: publication_probe_enabled().then(publication_tick),
+            ..Self::default()
+        }
+    }
+
+    fn mark(&mut self, field: impl FnOnce(&mut Self) -> &mut Option<u64>) {
+        if self.requested_us.is_some() {
+            *field(self) = Some(publication_tick());
+        }
+    }
+
+    fn record(
+        self,
+        job: &GraphJobView,
+        artifact_bytes: usize,
+        result: &KnowledgeResult<GraphJobView>,
+        costs: Option<writer_cost::Timings>,
+    ) {
+        if self.requested_us.is_none() {
+            return;
+        }
+        append_stage_log(&[json!({
+            "kind": "publication",
+            "stage": "writer",
+            "job": job.job_id,
+            "attempt": job.document.attempt_id,
+            "episode": job.document.episode_key,
+            "times": self,
+            "stage_costs": costs,
+            "committed_us": result.is_ok().then(publication_tick),
+            "status": result.as_ref().map(|view| view.status.as_str()).unwrap_or("failed"),
+            "artifact_bytes": artifact_bytes,
+        })]);
+    }
 }
 
 /// Per-call stage names for evaluation (no prompt or provider text).

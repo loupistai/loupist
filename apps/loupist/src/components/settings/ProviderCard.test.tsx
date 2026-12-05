@@ -49,7 +49,7 @@ it("shows a ChatGPT sign-in as Connected with its date, the plan line and Chat's
 it("names the key, the local server and an Anthropic key by credential", async () => {
   const user = userEvent.setup();
   const key = renderCard({ option: option("google", { status: status({ credential_kind: "api_key" }) }), chatModel: undefined });
-  expect(key.card).toHaveTextContent("API key saved on this Mac");
+  expect(key.card).toHaveTextContent("API key saved on this computer");
   expect(key.card).not.toHaveTextContent("Chat default");
   await user.click(within(key.card).getByRole("button", { name: "More actions for Google Gemini" }));
   await user.click(await screen.findByRole("menuitem", { name: "Change key…" }));
@@ -58,12 +58,12 @@ it("names the key, the local server and an Anthropic key by credential", async (
 
   const custom = { id: "custom-ollama", name: "Ollama", base_url: "http://localhost:11434/v1", api: "openai-completions" as const, model_ids: ["qwen3:32b"], credential_source: "saved" as const, status: status({ credential_kind: "local" }) };
   const local = renderCard({ option: { ...option("custom-ollama", { status: status({ credential_kind: "local" }), billing_note: null }), label: "Ollama", custom } });
-  expect(local.card).toHaveTextContent("Running on this Mac · localhost:11434");
+  expect(local.card).toHaveTextContent("Running on this computer · localhost:11434");
   document.body.innerHTML = "";
 
   const claude = renderCard({ option: option("anthropic", { status: status({ credential_kind: "api_key" }) }) });
   expect(within(claude.card).getByRole("heading", { name: "Anthropic" })).toBeVisible();
-  expect(claude.card).toHaveTextContent("API key saved on this Mac");
+  expect(claude.card).toHaveTextContent("API key saved on this computer");
   expect(claude.card).not.toHaveTextContent(/extra usage|Signed in/);
   await user.click(within(claude.card).getByRole("button", { name: "More actions for Anthropic" }));
   await user.click(await screen.findByRole("menuitem", { name: "Change key…" }));

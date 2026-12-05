@@ -302,7 +302,7 @@ async fn a_symlink_worker_is_rejected_before_it_can_run() {
     let dir = TempDir::new().unwrap();
     let worker = dir.path().join("worker");
     std::os::unix::fs::symlink("/bin/cat", &worker).unwrap();
-    let result = super::supervise_worker(
+    let result = super::supervise::supervise_process(
         &worker,
         dir.path(),
         b"{}",
@@ -314,6 +314,31 @@ async fn a_symlink_worker_is_rejected_before_it_can_run() {
     assert!(
         matches!(result, Err(BrokerError::Execution(message)) if message == "Python runtime is untrusted")
     );
+}
+
+#[tokio::test]
+async fn worker_wall_timeout_includes_a_stalled_request_pipe() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = TempDir::new().unwrap();
+    let worker = dir.path().join("worker");
+    fs::write(&worker, b"#!/bin/sh\nexec /bin/sleep 30\n").unwrap();
+    fs::set_permissions(&worker, fs::Permissions::from_mode(0o755)).unwrap();
+    let outcome = tokio::time::timeout(
+        Duration::from_secs(4),
+        super::supervise::supervise_process(
+            &worker,
+            dir.path(),
+            &vec![b' '; 1024 * 1024],
+            Duration::from_millis(100),
+            SearchCancel::never(),
+            SearchCancel::never(),
+        ),
+    )
+    .await
+    .unwrap()
+    .unwrap();
+    assert_eq!(outcome.status, "timed_out");
+    assert!(!outcome.exited_itself);
 }
 
 #[test]
@@ -1251,11 +1276,12 @@ open("/workspace/outputs/allocated.txt", "w").write(str(len(chunk)))
 }
 
 #[test]
-fn cancellation_copies_back_the_file_written_before_the_kill() {
+fn cancellation_copies_back_writes_even_with_a_partial_ledger_request() {
     let _lock = PYTHON_WORKER_TEST_LOCK.blocking_lock();
     require_runtime();
     let fixture = sample();
     let code = r#"
+open("/scratch/.loupist-requests.json", "w").write("[")
 open("/workspace/outputs/before.txt", "w").write("before")
 import time
 time.sleep(300)
@@ -1267,14 +1293,35 @@ open("/workspace/outputs/after.txt", "w").write("after")
         let (started_tx, mut started_rx) = tokio::sync::oneshot::channel();
         let roots = fixture.roots.clone();
         let cache = shared_cache().to_path_buf();
+        let ledger = super::ledger::RunLedger {
+            id: "cancelled-ledger".into(),
+            now: "2026-12-05T00:00:00Z".into(),
+            args: Default::default(),
+            state: json!({}),
+            inputs: Default::default(),
+            entries: Vec::new(),
+            final_round: false,
+            max_calls: Some(super::ledger::MAX_CALLS),
+            bar_dates: Default::default(),
+            check_stale_days: None,
+        };
         let mut task = tokio::spawn(async move {
-            super::execute_observed(
+            super::run_owned(
                 &roots,
                 &cache,
                 code,
                 120,
                 SearchCancel::from_watch(cancel_rx),
-                started_tx,
+                Some(started_tx),
+                Some(super::Round {
+                    bytes: serde_json::to_vec(&ledger).unwrap(),
+                    writeback: super::RoundWriteback::Allowed {
+                        untrusted_inputs: false,
+                    },
+                    sealed: false,
+                    queue_limit: None,
+                    on_file_exposure: None,
+                }),
             )
             .await
         });
@@ -1295,6 +1342,7 @@ open("/workspace/outputs/after.txt", "w").write("after")
         task.await.expect("join").expect("python.run")
     });
     assert_eq!(value["status"], "cancelled", "{value}");
+    assert!(value.get("_python_pending").is_none());
     assert_eq!(host_text(&fixture, "outputs/before.txt"), "before");
     assert!(absent(&workspace(&fixture).join("outputs/after.txt")));
     assert_eq!(host_text(&fixture, "README.md"), README);
@@ -1543,7 +1591,7 @@ async fn only_a_worker_that_ends_by_itself_counts_as_compiled() {
             false,
         ),
     ] {
-        let outcome = super::supervise_worker(
+        let outcome = super::supervise::supervise_process(
             &worker(name, body),
             dir.path(),
             b"{}",

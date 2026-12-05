@@ -2,6 +2,13 @@
 
 Provider accounts, Auto, and the shared World-processing model are host state. The renderer does not see tokens.
 
+Onboarding and **Settings → AI accounts → Add a provider** explain Google personal subscriptions in English and Korean. Connect checks the official Antigravity client for terminal sign-in support and starts the pinned client’s advertised `agy acp --login` flow with the same private profile. Enter the one-time code from Google’s approval page in the open Connect form. The app lists Gemini models only after a fresh ACP session succeeds. Opening Chat never initiates browser sign-in. The client owns sign-in and account storage. Loupist retains model IDs and names after personal OAuth and disables fallback AI credits in its client profile. Disconnecting removes the local model list. Starting a replacement sign-in invalidates the previous list before the official client can change accounts. An interrupted replacement requires a new explicit connection. Google’s hosted account determines eligibility and quota. [Official authentication](https://antigravity.google/docs/install/?tab=cli) · [AI credits](https://antigravity.google/docs/cli/credits/)
+
+Chat requests for an explicitly selected Antigravity model start a fresh official ACP session. Loupist supplies the current text plus at most 32 confirmed prior text entries and 32 KiB of history from this Chat. ACP file and terminal capabilities, native agent tools and MCP servers are disabled. Attachments, pinned sources and Deep Research require another model. The renderer can queue another input while a request runs. A Google grant never selects a Pi API credential. The host opens a fresh signed-in session before admitting the user message. A disconnected account leaves the existing thread available.
+
+The client check verifies the installed vendor executable digest. Apple Silicon and Windows x64 exercise the Google protocol under an isolated unsigned-in profile. The separate connected Google path uses the platform account broker, a bounded child and an empty working directory. macOS applies a process and filesystem sandbox. Windows launches the child in AppContainer with only the designated handles and a single-process Job Object. Online sessions require outbound network access for the official client. Development builds additionally expose the official Claude Code help and executable check. Distributed builds retain the separate Anthropic API-key flow. [Google ACP](https://antigravity.google/docs/ide/extensions/acp/) · [Claude Code hosting terms](https://code.claude.com/docs/en/legal-and-compliance)
+
+
 ## Provider manifest
 
 [`provider-manifest.json`](../../apps/loupist/provider-manifest.json) is the one
@@ -68,9 +75,7 @@ xAI signs in with a SuperGrok device code. Claude, Gemini, OpenRouter and Pi's
 other providers connect by API key only. A sign-in times out after 10 minutes. The legacy Codex client (`openai-codex`) exists only in debug
 builds, for the e2e harness and evaluations.
 
-Claude connects only by Anthropic API key, because Anthropic does not permit
-third-party apps to offer Claude.ai sign-in
-([terms](https://code.claude.com/docs/en/legal-and-compliance)). The `anthropic`
+The Pi-backed Anthropic connection uses an API key. Claude subscription OAuth belongs to the official Claude Code runtime under its [product hosting conditions](https://code.claude.com/docs/en/legal-and-compliance). The `anthropic`
 catalog entry has no sign-in flow, and `provider_connect` refuses it. At startup
 Rust deletes a Claude sign-in grant an earlier build saved in Pi's `auth.json`
 (`providers/unknown.rs`) and treats it as a disconnect: the card reads
@@ -99,11 +104,13 @@ as a model failure. A queued load rechecks the credential generation and cache a
 admission, and a discovery preempted by a credential change retries against the
 new account. Startup discovers every connected provider absent from the catalog,
 even when another account already has usable models; intentionally hidden models
-stay hidden. A sign-in or key returns the provider's models itself, so Settings
+stay hidden. With a usable saved default on a connected account without a
+provider notice, the app can enable its menus while other accounts load.
+A sign-in or key returns the provider's models itself, so Settings
 starts no model load while the connect sheet is open. A card shows a localized load
 error with Reload models only after discovery fails, never the backend's English error.
 Removing a custom endpoint always deletes its card and status row, even when saved model choices still name it.
-Startup also removes status rows left by older builds for custom endpoints absent from `models.json`.
+Startup also removes status rows left by older builds for custom endpoints absent from `models.json`. A fresh profile can save its first custom endpoint before that file exists. On Windows the reader checks each existing path component for reparse points before treating an absent manifest as empty.
 Once sign-in is stored, a closed renderer event channel does not fail the completed connection.
 Progress and completion messages use host copy, never provider-supplied prose that might contain a credential.
 ChatGPT's loopback callback shows a self-contained Loupist page in the current

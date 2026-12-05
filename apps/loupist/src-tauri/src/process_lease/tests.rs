@@ -625,6 +625,26 @@ mod windows_tests {
             .unwrap();
     }
 
+    #[tokio::test]
+    async fn single_process_job_refuses_descendants() {
+        let mut command = Command::new("cmd.exe");
+        command
+            .args(["/D", "/C", "cmd.exe /D /C exit 0"])
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .kill_on_drop(true);
+        ChildProcessJob::configure_single_process_command(&mut command);
+        let mut child = command.spawn().unwrap();
+        let job = ChildProcessJob::assign_single_process(&child).unwrap();
+        let status = timeout(Duration::from_secs(2), child.wait())
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(!status.success());
+        job.wait_for_exit(Duration::from_secs(2)).await.unwrap();
+    }
+
     #[test]
     fn orphan_recovery_is_a_noop_after_job_object_cleanup() {
         let temporary = tempfile::tempdir().unwrap();

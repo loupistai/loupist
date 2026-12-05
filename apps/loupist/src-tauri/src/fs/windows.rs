@@ -9,10 +9,18 @@ use std::{
         fs::{MetadataExt, OpenOptionsExt},
         io::AsRawHandle,
     },
-    path::{Component, Path, PathBuf},
+    path::{Component, Path, PathBuf, Prefix},
 };
+use windows_sys::Win32::Storage::FileSystem::FILE_TRAVERSE;
 
 use crate::domain::RootFilesystemIdentity;
+
+mod private;
+mod relative;
+pub(crate) use private::private_directory_security;
+pub(crate) use relative::{
+    open_child_directory, open_child_for_reveal, open_child_no_reparse, open_child_regular,
+};
 
 const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x0000_0400;
 const FILE_FLAG_BACKUP_SEMANTICS: u32 = 0x0200_0000;
@@ -165,10 +173,14 @@ pub(crate) fn ensure_no_reparse_points(path: &Path) -> io::Result<()> {
 }
 
 pub(crate) fn open_directory_no_reparse(path: &Path) -> io::Result<File> {
+    open_directory(path, FILE_READ_ATTRIBUTES)
+}
+
+fn open_directory(path: &Path, access: u32) -> io::Result<File> {
     ensure_no_reparse_points(path)?;
     let mut options = OpenOptions::new();
     options
-        .access_mode(FILE_READ_ATTRIBUTES)
+        .access_mode(access)
         // Deliberately omit FILE_SHARE_DELETE. A retained Loupist root handle then
         // prevents rename/delete/rebind for its lifetime on Windows.
         .share_mode(FILE_SHARE_READ | FILE_SHARE_WRITE)
@@ -182,6 +194,41 @@ pub(crate) fn open_directory_no_reparse(path: &Path) -> io::Result<File> {
         ));
     }
     Ok(file)
+}
+
+/// Opens an absolute workspace root from its volume or share, one directory
+/// at a time. No component below the volume or share is resolved by pathname.
+pub(crate) fn open_workspace_root(path: &Path) -> io::Result<File> {
+    let invalid_path = || {
+        io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "workspace root must be an absolute filesystem directory",
+        )
+    };
+    let mut components = path.components();
+    let Some(Component::Prefix(prefix)) = components.next() else {
+        return Err(invalid_path());
+    };
+    if !matches!(
+        prefix.kind(),
+        Prefix::Disk(_) | Prefix::VerbatimDisk(_) | Prefix::UNC(_, _) | Prefix::VerbatimUNC(_, _)
+    ) || !matches!(components.next(), Some(Component::RootDir))
+    {
+        return Err(invalid_path());
+    }
+    let mut anchor = PathBuf::from(prefix.as_os_str());
+    anchor.push(std::path::MAIN_SEPARATOR_STR);
+    let mut guards = vec![open_directory(
+        &anchor,
+        FILE_READ_ATTRIBUTES | FILE_TRAVERSE,
+    )?];
+    for component in components {
+        let Component::Normal(name) = component else {
+            return Err(invalid_path());
+        };
+        guards.push(open_child_directory(guards.last().unwrap(), name)?);
+    }
+    Ok(guards.pop().unwrap())
 }
 
 pub(crate) fn add_open_reparse_point_flag(options: &mut OpenOptions) {
@@ -271,6 +318,21 @@ pub(crate) fn open_parent_directories_no_reparse(path: &Path) -> io::Result<Vec<
 }
 
 pub(crate) fn filesystem_identity(file: &File) -> io::Result<RootFilesystemIdentity> {
+    let information = by_handle_file_information(file)?;
+    Ok(RootFilesystemIdentity {
+        birth_time: None,
+        // On Windows these cross-platform fields carry the volume serial and
+        // the 64-bit file index respectively.
+        device: information.volume_serial_number as u64,
+        inode: ((information.file_index_high as u64) << 32) | information.file_index_low as u64,
+    })
+}
+
+pub(crate) fn number_of_links(file: &File) -> io::Result<u32> {
+    Ok(by_handle_file_information(file)?.number_of_links)
+}
+
+fn by_handle_file_information(file: &File) -> io::Result<ByHandleFileInformation> {
     let mut information = std::mem::MaybeUninit::<ByHandleFileInformation>::uninit();
     // SAFETY: `file` owns a valid Windows handle and the output pointer refers
     // to writable storage of the exact structure required by kernel32.
@@ -281,14 +343,7 @@ pub(crate) fn filesystem_identity(file: &File) -> io::Result<RootFilesystemIdent
         return Err(io::Error::last_os_error());
     }
     // SAFETY: a successful call initialized the complete structure.
-    let information = unsafe { information.assume_init() };
-    Ok(RootFilesystemIdentity {
-        birth_time: None,
-        // On Windows these cross-platform fields carry the volume serial and
-        // the 64-bit file index respectively.
-        device: information.volume_serial_number as u64,
-        inode: ((information.file_index_high as u64) << 32) | information.file_index_low as u64,
-    })
+    Ok(unsafe { information.assume_init() })
 }
 
 pub(crate) fn move_file_no_replace(source: &Path, destination: &Path) -> io::Result<()> {

@@ -1,7 +1,7 @@
 import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MockLoupistBridge } from "@/bridge/mockBridge";
-import type { ModelCatalog } from "@/types";
+import type { LoupistBridge, ModelCatalog } from "@/types";
 import { ConnectSheet, type ConnectSheetTarget } from "./ConnectSheet";
 
 async function open(target: ConnectSheetTarget, prepare?: (bridge: MockLoupistBridge) => Promise<void> | void) {
@@ -21,8 +21,8 @@ it("warns that an OpenAI key replaces the ChatGPT sign-in and saves the key once
   const { bridge, user, sheet, onConnected, onClose } = await open({ kind: "provider", provider: "openai", method: "api_key" });
   const configure = vi.spyOn(bridge, "providerConfigure");
   const consolePage = vi.spyOn(bridge, "providerOpenConsole");
-  expect(within(sheet).getByText("This replaces your ChatGPT sign-in on this Mac. You can switch back any time.")).toBeVisible();
-  expect(within(sheet).getByText("Your key stays on this Mac. Requests go straight to OpenAI.")).toBeVisible();
+  expect(within(sheet).getByText("This replaces your ChatGPT sign-in on this computer. You can switch back any time.")).toBeVisible();
+  expect(within(sheet).getByText("Your key stays on this computer. Requests go straight to OpenAI.")).toBeVisible();
   await user.click(within(sheet).getByRole("button", { name: "Get a key from OpenAI" }));
   expect(consolePage).toHaveBeenCalledWith({ provider: "openai" });
   const field = within(sheet).getByLabelText("API key");
@@ -194,4 +194,99 @@ it("offers Claude only as an Anthropic API key, with no sign-in row", async () =
   expect(within(sheet).getByRole("heading", { name: "Anthropic" })).toBeVisible();
   expect(within(sheet).getByLabelText(/API key/)).toBeVisible();
   expect(connect).not.toHaveBeenCalled();
+});
+
+it("keeps subscription terms available by keyboard before connecting or billing an account", async () => {
+  const { bridge, user, sheet } = await open({ kind: "picker" });
+  const openExternal = vi.spyOn(bridge, "openExternalUrl").mockResolvedValue(undefined);
+  const connect = vi.spyOn(bridge, "providerConnect");
+  const help = within(sheet).getByRole("button", { name: "Using a Claude or Google subscription" });
+  help.focus();
+  await user.keyboard("{Enter}");
+  const terms = within(sheet).getByRole("link", { name: "Claude Code account terms and usage limits" });
+  expect(terms).toBeVisible();
+  terms.focus();
+  await user.keyboard("{Enter}");
+  expect(openExternal).toHaveBeenCalledWith("https://code.claude.com/docs/en/legal-and-compliance");
+  expect(terms).toBeVisible();
+  expect(connect).not.toHaveBeenCalled();
+});
+
+it("checks for native client files without treating installation as a connected plan", async () => {
+  const { bridge, user, sheet, onConnected } = await open({ kind: "picker" });
+  const discover = vi.spyOn(bridge, "providerRuntimeFiles").mockResolvedValueOnce(["agy"]).mockRejectedValueOnce(new Error("unavailable"));
+  await user.click(within(sheet).getByRole("button", { name: "Using a Claude or Google subscription" }));
+  const check = within(sheet).getByRole("button", { name: "Check standard install locations" });
+  expect(discover).not.toHaveBeenCalled();
+  await user.click(check);
+  expect(await within(sheet).findByText(/Claude Code was not found.*Found the Antigravity executable/)).toBeVisible();
+  const probe = vi.spyOn(bridge, "providerCheckClient").mockResolvedValue("verified_version");
+  await user.click(within(sheet).getByRole("button", { name: "Check Google Antigravity client" }));
+  expect(probe).toHaveBeenCalledWith({ client: "agy" });
+  expect(await within(sheet).findByText(/This file matches the official version/)).toBeVisible();
+  expect(onConnected).not.toHaveBeenCalled();
+  await user.click(check);
+  expect(await within(sheet).findByRole("alert")).toHaveTextContent("Could not check the install locations.");
+});
+
+it("ships Google help and both API-key entries even when both subscription clients are installed", async () => {
+  vi.stubEnv("DEV", false);
+  try {
+    const { bridge, user, sheet } = await open({ kind: "picker" });
+    vi.spyOn(bridge, "providerRuntimeFiles").mockResolvedValue(["claude", "agy"]);
+    await user.click(within(sheet).getByRole("button", { name: "Using a Google subscription" }));
+    await user.click(within(sheet).getByRole("button", { name: "Check standard install locations" }));
+    expect(await within(sheet).findByRole("button", { name: "Check Google Antigravity client" })).toBeVisible();
+    vi.spyOn(bridge, "providerCheckClient").mockResolvedValue("verified_offline_protocol");
+    await user.click(within(sheet).getByRole("button", { name: "Check Google Antigravity client" }));
+    expect(await within(sheet).findByText(/disposable profile and requested sign-in/)).toBeVisible();
+    expect(sheet).not.toHaveTextContent(/claude code|claude subscription/i);
+    expect(within(sheet).getByRole("button", { name: "Google Gemini" })).toBeVisible();
+    await user.click(within(sheet).getByRole("button", { name: "Anthropic" }));
+    expect(within(sheet).getByLabelText(/API key/)).toBeVisible();
+  } finally {
+    vi.unstubAllEnvs();
+  }
+});
+
+it("links the official Google session through its own provider without requesting an API key", async () => {
+  const { bridge, user, sheet, onConnected } = await open({ kind: "picker" });
+  vi.spyOn(bridge, "providerRuntimeFiles").mockResolvedValue(["agy"]);
+  const connect = vi.spyOn(bridge, "providerConnect").mockResolvedValue(await bridge.modelCatalogGet());
+  const key = vi.spyOn(bridge, "providerConfigure");
+  await user.click(within(sheet).getByRole("button", {name: /Using a .*Google subscription/}));
+  await user.click(within(sheet).getByRole("button", {name: "Check standard install locations"}));
+  await user.click(await within(sheet).findByRole("button", {name: "Use my Google subscription"}));
+  expect(connect).toHaveBeenCalledWith("google-antigravity", expect.any(Function),expect.stringMatching(/^[0-9a-f-]{36}$/));
+  expect(key).not.toHaveBeenCalled();
+  expect(onConnected).toHaveBeenCalledWith("google-antigravity","Google Antigravity");
+});
+
+it("routes the masked Google approval, browser reopen and cancellation to one Connect attempt", async () => {
+  const { bridge, user, sheet, onConnected } = await open({ kind: "picker" });
+  const api: LoupistBridge = bridge;
+  vi.spyOn(bridge, "providerRuntimeFiles").mockResolvedValue(["agy"]);
+  const connect = vi.spyOn(api, "providerConnect").mockImplementation(async (_provider, observe) => {
+    observe({ type: "opening_browser", opened: true, url: null, message: "Synthetic approval" });
+    observe({ type: "manual_entry" });
+    return new Promise<ModelCatalog>(() => {});
+  });
+  const reopen = vi.spyOn(api, "providerConnectOpenBrowser").mockResolvedValue();
+  const submit = vi.spyOn(api, "providerConnectSubmitCode").mockResolvedValue();
+  const cancel = vi.spyOn(api, "providerConnectCancel").mockResolvedValue();
+  await user.click(within(sheet).getByRole("button", { name: /Using a .*Google subscription/ }));
+  await user.click(within(sheet).getByRole("button", { name: "Check standard install locations" }));
+  await user.click(await within(sheet).findByRole("button", { name: "Use my Google subscription" }));
+  const attemptId = connect.mock.calls[0]?.[2];
+  expect(attemptId).toMatch(/^[0-9a-f-]{36}$/);
+  const code = await within(sheet).findByLabelText(/Enter the one-time code/);
+  expect(code).toHaveAttribute("type", "password");
+  await user.click(within(sheet).getByRole("button", { name: "Open the sign-in page again" }));
+  await user.type(code, "fixture-code");
+  await user.click(within(sheet).getByRole("button", { name: "Continue" }));
+  await user.click(within(sheet).getByRole("button", { name: "Cancel" }));
+  expect(reopen).toHaveBeenCalledExactlyOnceWith(attemptId);
+  expect(submit).toHaveBeenCalledExactlyOnceWith({ value: "fixture-code" }, attemptId);
+  expect(cancel).toHaveBeenCalledExactlyOnceWith(attemptId);
+  expect(onConnected).not.toHaveBeenCalled();
 });

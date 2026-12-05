@@ -52,11 +52,19 @@ impl KeychainError {
             ),
             Self::Busy => (
                 "keychain_busy",
-                "A saved-key operation is still waiting for macOS.",
+                if cfg!(windows) {
+                    "A saved-key operation is still in progress."
+                } else {
+                    "A saved-key operation is still waiting for macOS."
+                },
             ),
             Self::Unavailable | Self::TimedOut => (
                 "keychain_unavailable",
-                "The Keychain did not respond in time.",
+                if cfg!(windows) {
+                    "Windows Credential Manager did not respond in time."
+                } else {
+                    "The Keychain did not respond in time."
+                },
             ),
         };
         crate::app::CommandError::with_detail(

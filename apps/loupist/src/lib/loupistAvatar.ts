@@ -50,13 +50,17 @@ export function loupistAvatarSource(loupist: LoupistAvatarIdentity): string {
   const body = token(loupistFaceToken(loupistPortraitId(loupist)));
   const ink = token("--gg-color-face-ink");
   const detail = token("--gg-color-face-detail");
+  return `data:image/svg+xml;charset=utf-8,${encodeURIComponent(loupistFaceSvg(body, ink, detail))}`;
+}
+
+/** Shared with the static launch document so the mark needs no image request. */
+export function loupistFaceSvg(body: string, ink: string, detail: string): string {
   const { lens, eye } = LOUPIST_FACE;
-  const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48" width="48" height="48">`
+  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48" width="48" height="48">`
     + `<path d="${LOUPIST_FACE.body}" fill="${body}"/>`
     + `<circle cx="${lens.cx}" cy="${lens.cy}" r="${lens.r}" fill="${detail}" fill-opacity=".2" stroke="${detail}" stroke-width="2.4"/>`
     + `<path d="${LOUPIST_FACE.handle}" stroke="${detail}" stroke-width="3" stroke-linecap="round" fill="none"/>`
     + LOUPIST_FACE.eyes.map(({ cx, cy }) => `<ellipse cx="${cx}" cy="${cy}" rx="${eye.rx}" ry="${eye.ry}" fill="${ink}"/>`).join("")
     + `<path d="${LOUPIST_FACE.mouth}" stroke="${ink}" stroke-width="2.2" stroke-linecap="round" fill="none"/>`
     + `</svg>`;
-  return `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`;
 }

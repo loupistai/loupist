@@ -551,6 +551,8 @@ it("shows the What you follow Source in the interface language whatever title it
 it("names every stopped Source and offers Try again only when that stop can run again", async () => {
   const props = await fixture();
   const cases = [
+    { title: "Local batches", status: "paused_budget", failure: { kind: "embedding_allowance" as const, atMs: 1 }, retryable: true, line: "World building paused after this Source used its local embedding batch allowance.", retry: false, renew: true },
+    { title: "Model requests", status: "paused_budget", failure: { kind: "model_allowance" as const, atMs: 1 }, retryable: true, line: "World building paused after this Source used its model request allowance.", retry: false, renew: true },
     { title: "World full", status: "paused_budget", failure: { kind: "world_full" as const, atMs: 1 }, retryable: true, line: "World is full. This Source is kept but not read into World.", retry: false },
     { title: "Bad reply", status: "failed_extraction", failure: { kind: "invalid_json" as const, atMs: 1 }, retryable: true, line: "The model's reply could not be used.", retry: true },
     { title: "Provider", status: "provider_error", failure: undefined, retryable: true, line: "The AI provider returned an error.", retry: true },
@@ -564,6 +566,7 @@ it("names every stopped Source and offers Try again only when that stop can run 
     expect(row).toHaveTextContent(item.line);
     expect(within(row).queryByRole("button", { name: "Re-read source" }) !== null).toBe(item.retry);
     expect(within(row).queryByRole("button", { name: "Read now" }) !== null).toBe(item.readNow === true);
+    expect(within(row).queryByRole("button", { name: "Continue with another request allowance" }) !== null).toBe(item.renew === true);
   }
   expect(screen.getByRole("button", { name: /World full/ }).closest("li")).not.toHaveTextContent("one more allowance");
 });

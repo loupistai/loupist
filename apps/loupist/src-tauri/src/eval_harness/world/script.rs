@@ -580,7 +580,7 @@ fn saved_settings(state: &AppState, loupist_id: &str) -> Result<GraphProcessingS
 
 /// Run one World job through the production pipeline, answering its stages from `script`.
 #[allow(clippy::too_many_arguments)]
-async fn drive(
+pub(super) async fn drive(
     store: &KnowledgeStore,
     followed: &[FollowedInstrument],
     settings: &GraphProcessingSettings,
@@ -694,10 +694,8 @@ impl Responder<'_> {
         if request["kind"] == "embedding" {
             let inputs: Vec<String> =
                 serde_json::from_value(request["inputs"].clone()).unwrap_or_default();
-            return match crate::knowledge::embed_local_batch(self.assets, &inputs) {
-                Ok(vectors) => {
-                    completed(json!({"status": "ok", "json_object": null, "vectors": vectors}))
-                }
+            return match crate::knowledge::local_embedding_reply(self.assets, &inputs) {
+                Ok(body) => completed(body),
                 Err(_) => InferenceReply {
                     disposition: InferenceDisposition::NotSent,
                     body: json!({"status": "not_sent"}),

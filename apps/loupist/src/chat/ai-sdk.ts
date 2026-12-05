@@ -123,6 +123,7 @@ export type TauriChatRequestContext = {
   thread_id: string;
   privateChat: boolean;
   model_profile_id: string;
+  plan_provider?: string;
   thinking_level: string;
   run_options: Record<string, string>;
   pins?: ChatKnowledgePin[];
@@ -213,9 +214,9 @@ export class TauriChatTransport implements ChatTransport<LoupistUIMessage> {
     }
     const runId = `chat-ui-${crypto.randomUUID()}`;
     if (deep_research_continue) {
-      const { loupist_id, thread_id, model_profile_id, thinking_level, run_options } = context;
+      const { loupist_id, thread_id, model_profile_id, plan_provider, thinking_level, run_options } = context;
       return this.nativeStream(context, abortSignal, runId, (onEvent) => this.bridge.chatDeepResearchContinue({
-        run_id: runId, loupist_id, thread_id, use_memory: !privateChat, update_memory: !privateChat, model_profile_id, thinking_level, run_options,
+        run_id: runId, loupist_id, thread_id, use_memory: !privateChat, update_memory: !privateChat, model_profile_id, ...(plan_provider ? { plan_provider } : {}), thinking_level, run_options,
       }, onEvent), onAdmission);
     }
     return this.nativeStream(context, abortSignal, runId, (onEvent) => this.bridge.chatSend({

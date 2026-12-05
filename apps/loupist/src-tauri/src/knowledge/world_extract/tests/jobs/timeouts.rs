@@ -574,6 +574,7 @@ fn a_part_at_the_floor_that_times_out_is_left_out_and_reported() {
 #[test]
 fn splitting_never_spends_more_than_the_sources_allowance() {
     let mut fixture = Fixture::new();
+    fixture.settings.max_llm_calls = 32;
     // Every part down to the floor times out: the allowance ends the halving.
     let model = Arc::new(Mutex::new(Model::reading(10)));
     let first = fixture.queue("Segment report", &source());
@@ -781,4 +782,213 @@ async fn waiting_for_a_worker_cannot_charge_or_split_an_unsent_chunk() {
     assert_eq!(view.document.char_start, job.document.char_start);
     assert_eq!(view.document.char_end, job.document.char_end);
     assert_eq!(fixture.store.graph_jobs(LOUPIST).unwrap().len(), 1);
+}
+
+/// Use the scheduler's ordered claim, durable Map cache, Reduce and publication.
+fn drive_lane(f: &mut Fixture, model: &mut Model) {
+    let runtime = runtime();
+    for _ in 0..160 {
+        let Some(job) = f
+            .store
+            .read(|r| graph_jobs::queued_runnable(r.tx))
+            .unwrap()
+            .into_iter()
+            .next()
+        else {
+            return;
+        };
+        let claimed =
+            match graph_jobs::claim_lane_head(&f.store, &f.settings, &job.job_id, AT + 500, &[])
+                .unwrap()
+            {
+                graph_jobs::GraphJobClaim::Acquired(job) => job,
+                graph_jobs::GraphJobClaim::Existing(job)
+                    if job.status == graph_jobs::JOB_PAUSED =>
+                {
+                    continue
+                }
+                graph_jobs::GraphJobClaim::Existing(job) => {
+                    panic!("unexpected queue hold {}", job.status)
+                }
+            };
+        runtime
+            .block_on(world_extract::drive_preclaimed(
+                &f.store,
+                &mut f.settings,
+                &job.job_id,
+                "fixture",
+                AT + 501,
+                &[],
+                &assets(),
+                Some(claimed),
+                None,
+                None,
+                |_, _| Ok(()),
+                |request, _| std::future::ready(model.answer(&request)),
+            ))
+            .unwrap();
+    }
+    panic!("queue made no bounded progress");
+}
+
+#[test]
+fn dense_statement_restarts_from_legacy_allowances_and_opens_last_citation() {
+    let mut f = Fixture::new();
+    let defaults = f.settings.clone();
+    f.settings.max_llm_calls = 32;
+    f.settings.max_embedding_calls = 64;
+    f.store
+        .transact(|w| graph_jobs::store_settings(w.tx, LOUPIST, &f.settings))
+        .unwrap();
+    let original = format!(
+        "{}{}{}{}",
+        prose("Introduction", 6999),
+        wide_table(24 * 64),
+        prose("Lotus Retail", 6500),
+        REVENUE
+    );
+    let first = f.queue("Dense segment statements", &original);
+    let binding = first.document.source_binding.as_ref().unwrap();
+    let count = chunks(&f).len();
+    assert!(
+        count > 64,
+        "the legacy embedding split leaves just one batch per early chunk"
+    );
+    let mut model = Model::reading(usize::MAX);
+    drive_lane(&mut f, &mut model);
+    let before = chunks(&f);
+    let published: Vec<_> = before
+        .iter()
+        .filter(|j| j.status == graph_jobs::JOB_COMPLETED)
+        .collect();
+    assert!(!published.is_empty());
+    let stop = before
+        .iter()
+        .find(|j| j.status == graph_jobs::JOB_PAUSED && j.document.map_cache.is_some())
+        .unwrap();
+    let reason = f
+        .store
+        .transact(|w| w.source_processing(LOUPIST, &binding.source_record_id))
+        .unwrap();
+    assert_eq!(reason.job_id.as_deref(), Some(stop.job_id.as_str()));
+    assert_eq!(
+        reason.failure.unwrap().kind,
+        graph_jobs::JobFailureKind::EmbeddingAllowance
+    );
+    // Encode the exact old row shape. A stopped Reduce had its local share at zero,
+    // a valid Map, no recorded failure kind, and parked its unstarted followers.
+    f.store.transact(|w| {
+        w.tx.execute("UPDATE app_settings SET data_json=json_remove(data_json,'$.allowanceVersion') WHERE id=?1",
+            [format!("world_processing:{LOUPIST}")])?;
+        w.tx.execute("UPDATE knowledge_graph_outbox SET payload_json=json_remove(payload_json,'$.sourceAllowanceVersion','$.failure')
+                      WHERE status IN ('queued','paused_budget')", [])?;
+        Ok(())
+    }).unwrap();
+    f.store = KnowledgeStore::open(f._directory.path().join("knowledge.sqlite")).unwrap();
+    f.store
+        .transact(|w| graph_jobs::recover_interrupted(w.tx))
+        .unwrap();
+    f.settings = f
+        .store
+        .read(|r| graph_jobs::load_settings(r.tx, LOUPIST))
+        .unwrap();
+    assert_eq!(f.settings, defaults);
+    let funded = chunks(&f);
+    let resumed = funded.iter().find(|j| j.job_id == stop.job_id).unwrap();
+    assert_eq!(resumed.status, graph_jobs::JOB_QUEUED);
+    assert!(!resumed.document.user_attempt);
+    assert_eq!(resumed.document.map_cache, stop.document.map_cache);
+    for job in published {
+        assert_eq!(f.store.graph_job(LOUPIST, &job.job_id).unwrap(), *job);
+    }
+    f.store
+        .transact(|w| graph_jobs::recover_interrupted(w.tx))
+        .unwrap();
+    assert_eq!(chunks(&f), funded, "restart cannot grant twice");
+    drive_lane(&mut f, &mut model);
+    let done = chunks(&f);
+    assert!(done.iter().all(|j| j.status == graph_jobs::JOB_COMPLETED));
+    assert!(
+        model.llm_calls > 32 && model.embedding_calls > 64,
+        "{} model, {} embedding",
+        model.llm_calls,
+        model.embedding_calls
+    );
+    assert_eq!(
+        done.iter()
+            .map(|j| j.document.extraction.max_llm_calls)
+            .sum::<u32>()
+            + model.llm_calls,
+        defaults.max_llm_calls
+    );
+    assert_eq!(
+        done.iter()
+            .map(|j| j.document.extraction.max_embedding_calls)
+            .sum::<u32>()
+            + model.embedding_calls,
+        defaults.max_embedding_calls
+    );
+    let body = f.body();
+    let citation = &body
+        .claims
+        .iter()
+        .find(|claim| claim.proposition == REVENUE)
+        .unwrap()
+        .evidence[0];
+    let passage = citation.passage.as_ref().unwrap();
+    assert_eq!(passage.chunk_index as usize, count - 1);
+    let head = f.head();
+    f.store
+        .read(|r| {
+            let (target, _) =
+                r.world_source_revision(LOUPIST, &f.world, &head, &citation.span_id)?;
+            assert_eq!(target.revision_id, binding.source_revision_id);
+            let (bytes, _) = r.read_revision_span_bytes(
+                &target.record_id,
+                &target.span_id,
+                &crate::util::sha256(original.as_bytes()),
+            )?;
+            let opened: String = std::str::from_utf8(&bytes)
+                .unwrap()
+                .chars()
+                .skip(passage.char_start as usize)
+                .take((passage.char_end - passage.char_start) as usize)
+                .collect();
+            assert!(opened.contains(REVENUE));
+            Ok(())
+        })
+        .unwrap();
+    eprintln!(
+        "{count} chunks, {} model requests, {} local embedding batches",
+        model.llm_calls, model.embedding_calls
+    );
+}
+
+#[test]
+fn an_explicit_32_model_ceiling_still_parks_a_dense_statement_after_restart() {
+    let mut f = Fixture::new();
+    f.settings.max_llm_calls = 32;
+    f.store
+        .transact(|w| graph_jobs::store_settings(w.tx, LOUPIST, &f.settings))
+        .unwrap();
+    let job = f.queue("Financial statements", &wide_table(24 * 25));
+    let source = &job.document.source_binding.unwrap().source_record_id;
+    let mut model = Model::reading(usize::MAX);
+    drive_lane(&mut f, &mut model);
+    let stop = f
+        .store
+        .read(|r| r.source_processing(LOUPIST, source))
+        .unwrap();
+    assert_eq!(stop.status, graph_jobs::JOB_PAUSED);
+    assert_eq!(
+        stop.failure.unwrap().kind,
+        graph_jobs::JobFailureKind::ModelAllowance
+    );
+    assert_eq!(model.llm_calls, 32);
+    f.store = KnowledgeStore::open(f._directory.path().join("knowledge.sqlite")).unwrap();
+    f.store
+        .transact(|w| graph_jobs::recover_interrupted(w.tx))
+        .unwrap();
+    drive_lane(&mut f, &mut model);
+    assert_eq!(model.llm_calls, 32);
 }

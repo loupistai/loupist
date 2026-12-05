@@ -2,7 +2,7 @@ import { createContext, useCallback, useContext, useEffect, useLayoutEffect, use
 import { MAP_READ_NODES, readKnowledgeMap } from "../../knowledge/mapRead";
 import type { LoupistBridge, KnowledgeLocation, WorldGraphView, WorldGraphQuery } from "../../types";
 import { readWithWorldRetry } from "../../knowledge/readWithWorldRetry";
-import type { KnowledgeMap } from "../../contracts/knowledge";
+import type { KnowledgeCatalog, KnowledgeMap } from "../../contracts/knowledge";
 
 /**
  * The World view's as-of date (`YYYY-MM-DD`), or undefined for today. Every World read under
@@ -11,9 +11,14 @@ import type { KnowledgeMap } from "../../contracts/knowledge";
  */
 export const WorldAsOfContext = createContext<string | undefined>(undefined);
 
-export function useMapData(bridge: LoupistBridge, loupistId: string, refreshKey: unknown, active = true, catalogRevision?: string) {
+export function useMapData(bridge: LoupistBridge, loupistId: string, refreshKey?: number, active = true, catalog?: KnowledgeCatalog) {
   const asOf = useContext(WorldAsOfContext);
-  const [result, setResult] = useState<{ loupistId: string; asOf?: string; map: KnowledgeMap; arrivedAt: number }>();
+  const world = catalog?.worlds[0];
+  const recordId = world?.recordId;
+  const catalogRevision = world?.revisionId;
+  // Without a host version, each catalog response may include a change outside the World head.
+  const contentVersion = catalog?.mapContentVersion ?? catalog;
+  const [result, setResult] = useState<{ loupistId: string; recordId?: string; asOf?: string; map: KnowledgeMap; arrivedAt: number }>();
   const [error, setError] = useState(false);
   const [loading, setLoading] = useState(true);
   const [retryKey, setRetryKey] = useState(0);
@@ -25,11 +30,11 @@ export function useMapData(bridge: LoupistBridge, loupistId: string, refreshKey:
     // An as-of World is this view's own: other surfaces share today's read, never this one.
     const read = () => asOf ? bridge.knowledgeMap({ loupistId, maxNodes: MAP_READ_NODES, asOf }) : readKnowledgeMap(bridge, loupistId, { fresh: true });
     void readWithWorldRetry(read, () => !cancelled).then((map) => {
-      if (!cancelled) setResult({ loupistId, asOf, map, arrivedAt: performance.now() });
+      if (!cancelled) setResult({ loupistId, recordId, asOf, map, arrivedAt: performance.now() });
     }).catch(() => { if (!cancelled) setError(true); }).finally(() => { if (!cancelled) setLoading(false); });
     return () => { cancelled = true; };
-  }, [bridge, loupistId, refreshKey, retryKey, active, catalogRevision, asOf]);
-  const current = result?.loupistId === loupistId && result.asOf === asOf ? result : undefined;
+  }, [bridge, loupistId, refreshKey, retryKey, active, recordId, catalogRevision, contentVersion, asOf]);
+  const current = result?.loupistId === loupistId && result.recordId === recordId && result.asOf === asOf ? result : undefined;
   return { arrivedAt: current?.arrivedAt, map: current?.map, loading, error, retry };
 }
 

@@ -203,8 +203,8 @@ export function useShellNavigation({
     }
     restoreAssetFocusRef.current = false;
     setMemoryPage(null);
-    dispatchSurface({ type: "openAssetPage", page: { ...target, key: Date.now() } });
-  }), [guardProfileLeave, selectedLoupistId, surface.assetPage, dispatchSurface]);
+    dispatchSurface({ type: "openAssetPage", page: { ...target, origin: tab === "following" ? "following" : undefined, key: Date.now() } });
+  }), [guardProfileLeave, selectedLoupistId, surface.assetPage, dispatchSurface, tab]);
   useEffect(() => {
     if (surface.assetPage || surface.loupistSettings || surface.gallery || surface.packReview) return;
     if (!restoreAssetFocusRef.current) return;

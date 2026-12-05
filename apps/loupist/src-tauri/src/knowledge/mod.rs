@@ -25,12 +25,14 @@ pub(crate) mod connections;
 mod error;
 mod followed;
 mod graph_inference;
-#[cfg(test)]
-pub(crate) use graph_inference::fixture_model;
+#[cfg(feature = "eval-harness")]
+pub(crate) use graph_inference::local_embedding_reply;
 pub use graph_inference::LocalModel;
-#[cfg(any(test, feature = "eval-harness"))]
-pub(crate) use graph_inference::{embed_local_batch, InferenceDisposition, InferenceReply};
+#[cfg(test)]
+pub(crate) use graph_inference::{embed_local_batch, fixture_model};
 pub(crate) use graph_inference::{loaded_local_model, local_model, ModelLookup};
+#[cfg(any(test, feature = "eval-harness"))]
+pub(crate) use graph_inference::{InferenceDisposition, InferenceReply};
 
 /// The staged bundled embedding model, for tests that need its real vectors.
 #[cfg(test)]
@@ -125,6 +127,8 @@ pub(crate) use followed::{anchor_followed, followed_text, FOLLOWED_PER_SOURCE, F
 pub(crate) use followed::{
     followed_source_assets, title_key, FollowedAsset, FollowedState, FollowedStatus, UNKNOWN_MARKET,
 };
+#[cfg(test)]
+pub(crate) use graph_jobs::measure_enqueue_reads;
 pub(crate) use graph_jobs::pause_copied_processing;
 #[cfg(all(feature = "e2e", not(test)))]
 pub(crate) use graph_jobs::AddToWorld;
@@ -139,7 +143,7 @@ pub use graph_jobs::{
     GraphPublicSettings, GraphReadiness, ReadinessNote, RecommendedWorldModel, SourcesRetried,
     WorldModel, WorldModelChoice,
 };
-pub(crate) use graph_jobs::{queued_holds, JobHold, JobOrigin};
+pub(crate) use graph_jobs::{queued_holds, JobHold, JobOrigin, SourceEnqueueContext, JOB_QUEUED};
 pub use graph_service::GraphSupervisor;
 pub(crate) use graph_service::MAX_WORLD_CALLS;
 pub use model::*;

@@ -349,6 +349,8 @@ pub(super) fn seal_world_with_origin(
         )?,
         _ => BTreeSet::new(),
     };
+    #[cfg(feature = "eval-harness")]
+    let revision_cost = crate::eval_harness::world::writer_cost::Stage::RevisionWrite.start();
     let published = publish_revision(
         tx,
         &module,
@@ -358,6 +360,8 @@ pub(super) fn seal_world_with_origin(
         &dependencies,
         request.at_ms,
     )?;
+    #[cfg(feature = "eval-harness")]
+    drop(revision_cost);
     let mut event = super::growth::GrowthEvent::new(
         &request.loupist_id,
         &module.record_id,
@@ -386,6 +390,8 @@ pub(super) fn seal_world_with_origin(
     }
     let snapshot_id = mint_id("snp");
     let snapshot_json = canonical_string(&payload);
+    #[cfg(feature = "eval-harness")]
+    let snapshot_cost = crate::eval_harness::world::writer_cost::Stage::SnapshotWrite.start();
     insert_snapshot(
         tx,
         &snapshot_id,
@@ -395,6 +401,8 @@ pub(super) fn seal_world_with_origin(
         &snapshot_json,
         request.at_ms,
     )?;
+    #[cfg(feature = "eval-harness")]
+    drop(snapshot_cost);
     super::world_followups::after_seal(
         tx,
         &request.loupist_id,

@@ -254,6 +254,227 @@ fn canonical_summary_batches_and_figures_share_one_dispatch() {
     );
 }
 
+struct SummaryStage {
+    nodes: Vec<Node>,
+    edges: Vec<Edge>,
+    calls: Vec<String>,
+}
+
+fn summarize_edges(nodes: Vec<Node>, edges: Vec<Edge>, allowance: u32) -> SummaryStage {
+    let content = edges.iter().fold(CONTENT.to_string(), |mut content, edge| {
+        content.push('\n');
+        content.push_str(&edge.fact);
+        content
+    });
+    let mut calls = Vec::new();
+    let mut infer = |request: Value| {
+        if request["kind"] == "embedding" {
+            return InferenceReply {
+                disposition: InferenceDisposition::Completed,
+                body: json!({"status": "ok", "vectors": vec![vec![1.0]; request["inputs"].as_array().unwrap().len()]}),
+            };
+        }
+        let stage = request["stage"].as_str().unwrap();
+        calls.push(stage.to_string());
+        match stage {
+            "summaries" => completed(json!({
+                "summaries": [{"name": "Kestrel Shipping", "summary": "Prior freight results."}]
+            })),
+            "figures" => completed(structures(&request, 1e6)),
+            _ => panic!("unexpected stage {stage}"),
+        }
+    };
+    let schema = merged_schema(&Default::default());
+    let text = MemoryClaimText::new(std::iter::empty()).unwrap();
+    let mut bridge = Bridge::new(config(allowance), &mut infer);
+    let mut harness = Harness::new(
+        &mut bridge,
+        &schema,
+        Episode {
+            key: "ep".into(),
+            content,
+            valid_at: text::from_isoformat("2026-11-01T00:00:00+00:00").unwrap(),
+            source: None,
+        },
+        Vec::new(),
+        String::new(),
+        Graph::default(),
+        &text,
+    );
+    let node_indices: Vec<_> = nodes
+        .into_iter()
+        .map(|node| harness.add_node(node))
+        .collect();
+    let edge_indices: Vec<_> = edges
+        .into_iter()
+        .map(|edge| harness.add_edge(edge))
+        .collect();
+    harness
+        .summarize_and_structure(&node_indices, &edge_indices)
+        .unwrap();
+    let nodes = node_indices
+        .iter()
+        .map(|index| harness.node(*index).clone())
+        .collect();
+    let edges = edge_indices
+        .iter()
+        .map(|index| harness.edge(*index).clone())
+        .collect();
+    drop(harness);
+    drop(bridge);
+    SummaryStage {
+        nodes,
+        edges,
+        calls,
+    }
+}
+
+#[test]
+fn reports_summary_keeps_incident_fact_order_and_feeds_the_next_alias_resolution() {
+    let first = revenue(12);
+    let relationship = "Kestrel Shipping charters vessels to Fjord Lines.";
+    let second = format!(
+        "{} {}",
+        revenue(28),
+        "Cargo carried by the fleet contributed to consolidated results. "
+            .repeat(16)
+            .trim_end()
+    );
+    let summary = [first.as_str(), relationship, second.as_str()].join("\n");
+    assert!(summary.chars().count() <= 2_000);
+    assert!(
+        [
+            first.as_str(),
+            first.as_str(),
+            relationship,
+            second.as_str(),
+            second.as_str()
+        ]
+        .join("\n")
+        .chars()
+        .count()
+            > 2_000
+    );
+
+    let mut peer = node();
+    peer.name = "Fjord Lines".into();
+    peer.uuid = "nod-fjord".into();
+    let pair = Edge {
+        target: peer.uuid.clone(),
+        name: "SUPPLIES".into(),
+        ..edge(1, relationship.into())
+    };
+    let stage = summarize_edges(
+        vec![node(), peer],
+        vec![edge(0, first), pair, edge(2, second)],
+        8,
+    );
+    assert_eq!(stage.calls, ["figures"]);
+    assert_eq!(stage.nodes[0].summary, summary);
+    assert_eq!(stage.nodes[1].summary, relationship);
+    assert_eq!(
+        stage
+            .edges
+            .iter()
+            .map(|edge| (
+                edge.name.as_str(),
+                edge.source.as_str(),
+                edge.target.as_str()
+            ))
+            .collect::<Vec<_>>(),
+        [
+            ("REPORTS", "nod-kestrel", "nod-kestrel"),
+            ("SUPPLIES", "nod-kestrel", "nod-fjord"),
+            ("REPORTS", "nod-kestrel", "nod-kestrel"),
+        ],
+    );
+    assert_eq!(
+        stage
+            .edges
+            .iter()
+            .map(|edge| edge.figure.as_ref().map(|figure| figure.value.as_str()))
+            .collect::<Vec<_>>(),
+        [Some("12.5"), None, Some("28.5")],
+    );
+
+    let mut infer = |request: Value| {
+        assert_eq!(request["stage"], "dedupe_nodes");
+        let prompt = request["messages"][1]["content"].as_str().unwrap();
+        let (_, existing) = prompt.split_once("<EXISTING ENTITIES>").unwrap();
+        let (existing, _) = existing.split_once("</EXISTING ENTITIES>").unwrap();
+        let candidates: Value = serde_json::from_str(existing.trim()).unwrap();
+        assert_eq!(candidates[0]["summary"], text::prefix_chars(&summary, 120));
+        completed(json!({"entity_resolutions": [
+            {"id": 0, "name": "Kestrel Shipping ASA", "duplicate_candidate_id": 0}
+        ]}))
+    };
+    let schema = merged_schema(&Default::default());
+    let text = MemoryClaimText::new(std::iter::empty()).unwrap();
+    let mut bridge = Bridge::new(config(1), &mut infer);
+    let mut next = Harness::new(
+        &mut bridge,
+        &schema,
+        Episode {
+            key: "next-episode".into(),
+            content: "Kestrel Shipping ASA announced a new freight service.".into(),
+            valid_at: text::from_isoformat("2026-11-02T00:00:00+00:00").unwrap(),
+            source: None,
+        },
+        Vec::new(),
+        String::new(),
+        Graph::default(),
+        &text,
+    );
+    let alias = next.add_node(Node {
+        uuid: "alias".into(),
+        name: "Kestrel Shipping ASA".into(),
+        ..node()
+    });
+    let (resolved, _) = next
+        .resolve_with_candidates(&[alias], vec![vec![stage.nodes[0].clone()]])
+        .unwrap();
+    assert_eq!(next.node(resolved[0]).uuid, "nod-kestrel");
+    assert_eq!(next.node(resolved[0]).summary, summary);
+    assert_eq!(next.node(resolved[0]).spellings, ["Kestrel Shipping ASA"]);
+}
+
+#[test]
+fn reports_summary_frees_a_figure_batch_only_when_the_allowance_binds() {
+    let facts: Vec<_> = (0..21).map(revenue).collect();
+    let inline = facts.join("\n");
+    assert!(inline.chars().count() <= 2_000 && inline.chars().count() * 2 > 2_000);
+    let edges: Vec<_> = facts
+        .into_iter()
+        .enumerate()
+        .map(|(index, fact)| edge(index, fact))
+        .collect();
+    let subject = node();
+    let long_prior = Node {
+        summary: "Prior fact. ".repeat(220),
+        ..subject.clone()
+    };
+
+    let ample = summarize_edges(vec![subject.clone()], edges.clone(), 3);
+    let ample_with_summary = summarize_edges(vec![long_prior.clone()], edges.clone(), 3);
+    assert_eq!(ample.calls, ["figures", "figures"]);
+    assert_eq!(
+        ample_with_summary.calls,
+        ["summaries", "figures", "figures"]
+    );
+    assert_eq!(ample.edges, ample_with_summary.edges);
+    assert!(ample.edges.iter().all(|edge| edge.figure.is_some()));
+
+    let constrained = summarize_edges(vec![subject], edges.clone(), 2);
+    let constrained_with_summary = summarize_edges(vec![long_prior], edges, 2);
+    assert_eq!(constrained.calls, ["figures", "figures"]);
+    assert_eq!(constrained_with_summary.calls, ["summaries", "figures"]);
+    assert_eq!(constrained.nodes[0].summary, inline);
+    assert_eq!(constrained.edges, ample.edges);
+    let mut without_final_figure = constrained.edges.clone();
+    without_final_figure.last_mut().unwrap().figure = None;
+    assert_eq!(constrained_with_summary.edges, without_final_figure);
+}
+
 #[test]
 fn new_facts_with_figures_are_described_twenty_a_call() {
     let mut facts: Vec<String> = (0..25).map(revenue).collect();

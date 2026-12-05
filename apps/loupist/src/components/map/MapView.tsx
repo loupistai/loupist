@@ -40,7 +40,7 @@ const MapCanvas = lazy(() => import("./MapCanvas"));
 
 export type MapViewProps = {
   initialAnchor?: string;
-  bridge: LoupistBridge; catalog: KnowledgeCatalog; location: KnowledgeLocation; active?: boolean; refreshKey?: number; worldProcessing?: WorldProcessing;
+  bridge: LoupistBridge; catalog: KnowledgeCatalog; location: KnowledgeLocation; active?: boolean; refreshKey?: number; libraryRefreshKey?: number; worldProcessing?: WorldProcessing;
   onPatch: (location: KnowledgeLocation) => void; onOpen: (location: KnowledgeLocation) => void; onAsk: (pin: KnowledgePin, threadId?: string) => void;
   readerLocation?: KnowledgeLocation; onReaderPatch?: (location: KnowledgeLocation) => void; onBack?: () => void; onChanged?: () => void; onManageProcessing?: () => void; onManageProviders?: () => void; onOpenLink?: (url: string) => void | Promise<void>;
   /** Present while a chosen World model is unavailable: go back to Recommended. */
@@ -75,9 +75,9 @@ export function MapView(props: MapViewProps) {
   return <WorldAsOfContext.Provider value={asOf}><WorldView {...props} asOf={asOf} onAsOf={onAsOf} /></WorldAsOfContext.Provider>;
 }
 
-function WorldView({ initialAnchor, bridge, catalog, location: savedLocation, active = true, refreshKey, worldProcessing, onPatch, onOpen, onAsk, onAskInChat, onAddSource, readerLocation, onReaderPatch = onPatch, onBack, onChanged = () => {}, onManageProcessing, onManageProviders, onUseRecommendedModel, onOpenLink, onOpenChat, onExplainDisagreement, onCorrectClaim, asOf, onAsOf }: MapViewProps & { asOf?: string; onAsOf: (date: string | undefined) => void }) {
+function WorldView({ initialAnchor, bridge, catalog, location: savedLocation, active = true, refreshKey, libraryRefreshKey = refreshKey, worldProcessing, onPatch, onOpen, onAsk, onAskInChat, onAddSource, readerLocation, onReaderPatch = onPatch, onBack, onChanged = () => {}, onManageProcessing, onManageProviders, onUseRecommendedModel, onOpenLink, onOpenChat, onExplainDisagreement, onCorrectClaim, asOf, onAsOf }: MapViewProps & { asOf?: string; onAsOf: (date: string | undefined) => void }) {
   const { t, i18n } = useTranslation("knowledge");
-  const data = useMapData(bridge, savedLocation.loupistId, refreshKey ?? catalog, active, catalog.worlds[0]?.revisionId);
+  const data = useMapData(bridge, savedLocation.loupistId, refreshKey, active, catalog);
   const location = { ...savedLocation, revisionId: data.map?.worldRevisionId ?? savedLocation.revisionId };
   const learning = useLearningState(bridge, location.loupistId);
   const learnedIds = useMemo(() => new Set(data.map?.nodes.filter(node => isNewMethod(node, learning.acknowledged)).map(node => node.id)), [data.map, learning.acknowledged]);
@@ -462,7 +462,7 @@ function WorldView({ initialAnchor, bridge, catalog, location: savedLocation, ac
           {!list ? <MapLegend open={legendOpen} lead={showMapHint} nodes={replayed.nodes} conflicts={conflicts > 0} lensLines={!!overlayHighlight} onOpenChange={(open) => { setLegendChoice(open); rememberLegendOpen(open); }} /> : null}
         </> : null}
       </div>
-      {libraryOpen ? <MapLibrary key={`${location.loupistId}:library`} bridge={bridge} refreshKey={refreshKey} catalog={catalog} worldProcessing={processing} location={readerLocation ?? location} onOpen={next => { onOpen(next); if ((toolbar.current?.clientWidth ?? 0) > 0 && toolbar.current!.clientWidth <= 900) setLibraryOpen(false); }} onAsk={onAsk} onChanged={onChanged} onClose={() => setLibraryOpen(false)} onAddSource={onAddSource} onManageProcessing={onManageProcessing} onManageProviders={onManageProviders} /> : null}
+      {libraryOpen ? <MapLibrary key={`${location.loupistId}:library`} bridge={bridge} refreshKey={libraryRefreshKey} catalog={catalog} worldProcessing={processing} location={readerLocation ?? location} onOpen={next => { onOpen(next); if ((toolbar.current?.clientWidth ?? 0) > 0 && toolbar.current!.clientWidth <= 900) setLibraryOpen(false); }} onAsk={onAsk} onChanged={onChanged} onClose={() => setLibraryOpen(false)} onAddSource={onAddSource} onManageProcessing={onManageProcessing} onManageProviders={onManageProviders} /> : null}
       {whatsNewOpen && !asOf ? <MapWhatsNew key={`${location.loupistId}:whats-new`} bridge={bridge} loupistId={location.loupistId} map={map} onRevisionChange={data.retry} lastSeenAtMs={visit.lastSeenAtMs} nowMs={visit.nowMs} sources={catalog.sources} onOpenRow={openWhatsNewRow} onOpenSource={openWhatsNewSource} onReplay={replayThese} onClose={closeWhatsNew} /> : null}
       {reading ? <MapReader key={`${location.loupistId}:${reading.surface}`} bridge={bridge} catalog={catalog} worldProcessing={processing} location={reading} onOpen={onOpen} onPatch={onReaderPatch} onAsk={onAsk} onChanged={onChanged} onClose={clear} onBack={onBack} onOpenLink={onOpenLink} onManageProcessing={onManageProcessing} onManageProviders={onManageProviders} /> : null}
       {selectedClaimId ? <MapClaimInspector bridge={bridge} location={location} claimId={selectedClaimId} onClose={clear} onOpen={onOpen} onAsk={onAsk} onCorrect={onCorrectClaim} onRevisionChange={data.retry} /> : null}

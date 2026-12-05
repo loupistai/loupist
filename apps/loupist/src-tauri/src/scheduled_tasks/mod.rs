@@ -606,6 +606,7 @@ impl ScheduledSupervisor {
         }
         let (model_profile_id, thinking_level, run_options) = run_settings(state, &task);
         let request = ChatSendRequest {
+            plan_provider: None,
             deep_research: None,
             run_id: run_id.clone(),
             loupist_id: loupist_id.to_owned(),

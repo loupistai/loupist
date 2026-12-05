@@ -2616,7 +2616,6 @@ done
         }
     }
 
-    #[cfg(unix)]
     fn control_tools() -> BTreeSet<String> {
         BTreeSet::from(["activate_tools".into(), "deactivate_tools".into()])
     }
@@ -3500,7 +3499,7 @@ int main(void) {
             let saved = notices
                 .iter()
                 .filter_map(Value::as_str)
-                .filter(|notice| notice.contains("macOS did not release the saved key"))
+                .filter(|notice| notice.contains(&BrokerError::KeychainUnavailable.to_string()))
                 .collect::<Vec<_>>();
             assert_eq!(saved.len(), 1);
             assert!(saved[0].contains(fred));

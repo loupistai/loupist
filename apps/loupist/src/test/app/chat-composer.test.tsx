@@ -1,6 +1,7 @@
 import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MockLoupistBridge } from "../../bridge/mockBridge";
+import { createOwnedMockChatBridge } from "../mockChatFixture";
 import { newChatButton, openApp, privateChatOn, togglePrivateChat } from "../renderApp";
 
 type User = ReturnType<typeof userEvent.setup>;
@@ -134,9 +135,10 @@ describe("Loupist · Chat composer", () => {
     }
   });
 
-  it("freezes queued model settings, Memory authority and files before later composer changes", { timeout: 30_000 }, async () => {
+  it("freezes queued model settings, Memory authority and files before later composer changes", async () => {
     const user = userEvent.setup();
-    const bridge = new MockLoupistBridge({ delay_ms: 8_000 });
+    const bridge = createOwnedMockChatBridge();
+    const finishFirstTurn = bridge.pauseChatStreams();
     const chatSend = vi.spyOn(bridge, "chatSend");
     await openApp(bridge);
     await send(user, "Start analysis");
@@ -151,7 +153,7 @@ describe("Loupist · Chat composer", () => {
     expect(within(screen.getByLabelText("Pending chat instructions")).getByText(/Memory off/)).toHaveTextContent("1 file");
     await togglePrivateChat();
     await chooseModelOption(user, "Medium");
-    bridge.setStreamDelay(0);
+    finishFirstTurn();
     await waitFor(() => expect(chatSend).toHaveBeenCalledTimes(2), { timeout: 15_000 });
     expect(chatSend.mock.calls[1][0]).toMatchObject({
       prompt: "Use this next", use_memory: false, update_memory: false, thinking_level: "max",

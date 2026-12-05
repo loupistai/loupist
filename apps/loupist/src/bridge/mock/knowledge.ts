@@ -987,7 +987,7 @@ const defaultSettings = (): GraphProcessingSettings => ({
   worldModelChoice: "recommended",
   thinkingLevel: "off",
   runOptions: {},
-  maxLlmCalls: 32,
+  maxLlmCalls: 512,
   timeoutMs: 240_000,
   researchFocus: "",
   relationHints: [],
@@ -996,10 +996,11 @@ const defaultSettings = (): GraphProcessingSettings => ({
 });
 
 export const maxSourceCallLimit = (state: MockBridgeState) => {
-  const floor = defaultSettings().maxLlmCalls;
+  const floor = 32;
   return state.loupists.reduce((minimum, loupist) => {
     const store = state.knowledgeStores[loupist.id] as Store | undefined;
-    return Math.max(minimum, store?.settings.maxLlmCalls ?? floor);
+    const calls = store?.settings.maxLlmCalls;
+    return calls && calls !== defaultSettings().maxLlmCalls ? Math.max(minimum, calls) : minimum;
   }, floor);
 };
 

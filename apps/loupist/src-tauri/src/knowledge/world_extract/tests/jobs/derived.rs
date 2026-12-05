@@ -6,6 +6,7 @@ use crate::knowledge::world_extract::search::{ClaimIndex, MemoryClaimText, Store
 use crate::knowledge::{memory_reset, shared_pack, world_restore, world_store, KnowledgeResult};
 use rusqlite::{params, Transaction};
 use std::collections::HashSet;
+use std::path::Path;
 
 #[test]
 fn extraction_bm25_uses_exactly_the_live_edge_corpus() {
@@ -373,6 +374,407 @@ fn a_failed_free_embedding_does_not_update_the_attempt_or_spend_a_paid_retry() {
     assert_eq!(embeddings, 1);
     assert!(!settled.document.inference_attempted && !settled.document.usage_uncertain);
     assert_eq!(settled.document.interrupted_attempts, 0);
+}
+
+const CODED_ACME: &str = "Acme Corp (NYSE:ACME)";
+
+fn indexed_episode(fixture: &Fixture) -> (GraphJobView, Script) {
+    fixture
+        .store
+        .transact(|write| graph_jobs::store_settings(write.tx, LOUPIST, &fixture.settings))
+        .unwrap();
+    let mut script = Script::default();
+    script.reply(
+        "ExtractedEntities",
+        entities(&[CODED_ACME, "Beta Motors", "Gamma Labs"]),
+    );
+    script.reply(
+        "ExtractedEdges",
+        json!({"edges": [
+            relation(CODED_ACME, "Beta Motors", "SUPPLIES", SUPPLY),
+            relation(CODED_ACME, "Gamma Labs", "PARTNERS_WITH", PARTNER),
+        ]}),
+    );
+    script.reply("CoreAttributeBatch", json!({"entities": []}));
+    let job = fixture.queue(
+        "Acme operations",
+        &format!("{CODED_ACME}\n{SUPPLY}\n{PARTNER}"),
+    );
+    (job, script)
+}
+
+fn drive_index_phase(
+    fixture: &mut Fixture,
+    id: &str,
+    phase: graph_jobs::AttemptPhase,
+    assets: &Path,
+    mut answer: impl FnMut(&Value) -> InferenceReply,
+) -> GraphJobView {
+    let graph_jobs::GraphJobClaim::Acquired(job) =
+        graph_jobs::claim_lane_head(&fixture.store, &fixture.settings, id, AT + 10, &[]).unwrap()
+    else {
+        panic!("expected phase {phase:?} to be admitted");
+    };
+    assert_eq!(job.document.phase, Some(phase));
+    runtime()
+        .block_on(world_extract::drive_preclaimed(
+            &fixture.store,
+            &mut fixture.settings,
+            id,
+            "fixture",
+            AT + 11,
+            &[],
+            assets,
+            Some(job),
+            None,
+            None,
+            |_, _| Ok(()),
+            |request, charge| {
+                assert_eq!(charge.is_some(), request["kind"] == "llm");
+                std::future::ready(answer(&request))
+            },
+        ))
+        .unwrap()
+}
+
+#[test]
+fn publication_reuses_exact_reduce_embeddings_only_with_the_current_fingerprint() {
+    let assets = assets();
+    let model = crate::knowledge::local_model(&assets).unwrap();
+    let stamp = index::model_stamp(&assets).unwrap();
+    let compound = format!("{CODED_ACME} ACME");
+    for (case, fingerprint) in [
+        ("current", Some(model.fingerprint())),
+        ("stale", Some("a-different-model")),
+        ("missing", None),
+    ] {
+        let mut fixture = Fixture::new();
+        let (job, mut script) = indexed_episode(&fixture);
+        let mapped = drive_index_phase(
+            &mut fixture,
+            &job.job_id,
+            graph_jobs::AttemptPhase::Map,
+            &assets,
+            |request| script.answer(request),
+        );
+        assert!(mapped.document.map_cache.is_some());
+
+        let mut callback_vectors = HashMap::new();
+        let completed = drive_index_phase(
+            &mut fixture,
+            &job.job_id,
+            graph_jobs::AttemptPhase::Reduce,
+            &assets,
+            |request| {
+                let mut reply = script.answer(request);
+                if request["kind"] == "embedding" {
+                    let vectors: Vec<Vec<f32>> =
+                        serde_json::from_value(reply.body["vectors"].take()).unwrap();
+                    let scaled: Vec<Vec<f32>> = vectors
+                        .into_iter()
+                        // This changes the stored bytes while preserving cosine order.
+                        .map(|vector| vector.into_iter().map(|value| value * 2.0).collect())
+                        .collect();
+                    for (input, vector) in request["inputs"].as_array().unwrap().iter().zip(&scaled)
+                    {
+                        callback_vectors.insert(input.as_str().unwrap().to_owned(), vector.clone());
+                    }
+                    reply.body["vectors"] = json!(scaled);
+                    if let Some(fingerprint) = fingerprint {
+                        reply.body["embedding_fingerprint"] = json!(fingerprint);
+                    }
+                }
+                reply
+            },
+        );
+        assert_eq!(completed.status, graph_jobs::JOB_COMPLETED, "{case}");
+        assert!(completed.document.artifact_utf8.is_none());
+        let head = fixture.head();
+        assert_eq!(completed.document.sealed_revision_id.as_ref(), Some(&head));
+        let body = fixture.body();
+        assert_eq!((body.nodes.len(), body.claims.len()), (3, 2));
+        assert!(callback_vectors.contains_key(&compound));
+        assert_ne!(callback_vectors[&compound], callback_vectors[CODED_ACME]);
+        let (index_stamp, stored) = fixture
+            .store
+            .read(|read| {
+                Ok((
+                    index::stamp(read.tx, LOUPIST, &fixture.world)?,
+                    index::load_vectors(read.tx, LOUPIST, &fixture.world)?,
+                ))
+            })
+            .unwrap();
+        assert_eq!(index_stamp, Some((head.clone(), stamp.clone())), "{case}");
+        let rows = body
+            .nodes
+            .iter()
+            .map(|node| {
+                let text = if node.name == CODED_ACME {
+                    compound.as_str()
+                } else {
+                    node.name.as_str()
+                };
+                (text, &stored.nodes[&node.id])
+            })
+            .chain(
+                body.claims
+                    .iter()
+                    .map(|claim| (claim.proposition.as_str(), &stored.claims[&claim.id])),
+            );
+        for (text, vector) in rows {
+            if case == "current" {
+                assert_eq!(vector, &callback_vectors[text], "{text}");
+            } else {
+                assert_eq!(vector, &model.embed(text).unwrap(), "{case}: {text}");
+                assert_ne!(vector, &callback_vectors[text], "{case}: {text}");
+            }
+        }
+
+        let reading = reading_rows(&fixture.store);
+        assert_eq!(reading.len(), 2, "{case}");
+        let binding = completed.document.source_binding.as_ref().unwrap();
+        for fact in reading {
+            assert_eq!(fact["job"], job.job_id);
+            assert_eq!(fact["seal"], head);
+            assert_eq!(fact["span"], binding.span_id);
+            assert_eq!(fact["fact"].as_str().unwrap().len(), 64);
+        }
+        if case == "current" {
+            let search = || {
+                world_extract::query_world(
+                    &fixture.store,
+                    LOUPIST,
+                    &fixture.world,
+                    &head,
+                    "solid-state partnership with Gamma",
+                    &assets,
+                )
+                .unwrap()
+                .unwrap()
+            };
+            let reused = search();
+            assert_eq!(reused["view"]["view"]["edges"][0]["proposition"], PARTNER);
+            fixture
+                .store
+                .transact(|write| {
+                    write.tx.execute(
+                        "DELETE FROM world_index_state WHERE loupist_id=?1 AND world_record_id=?2",
+                        params![LOUPIST, fixture.world],
+                    )?;
+                    Ok(())
+                })
+                .unwrap();
+            assert_eq!(
+                search(),
+                reused,
+                "live ranks match a canonical-vector rebuild at the same head"
+            );
+            assert_eq!(fixture.stamp(), Some(head));
+        }
+    }
+}
+
+#[test]
+fn a_reduce_embedding_failure_after_a_paid_call_keeps_the_map_and_reading_unpublished() {
+    let mut fixture = Fixture::new();
+    let (job, mut script) = indexed_episode(&fixture);
+    let head = fixture.head();
+    let assets = assets();
+    let mapped = drive_index_phase(
+        &mut fixture,
+        &job.job_id,
+        graph_jobs::AttemptPhase::Map,
+        &assets,
+        |request| script.answer(request),
+    );
+    let first_map = mapped.document.map_cache.as_ref().unwrap();
+    let failed = drive_index_phase(
+        &mut fixture,
+        &job.job_id,
+        graph_jobs::AttemptPhase::Reduce,
+        &assets,
+        |request| {
+            if request["kind"] == "embedding"
+                && request["inputs"]
+                    .as_array()
+                    .unwrap()
+                    .contains(&json!(CODED_ACME))
+            {
+                assert_eq!(script.calls.last().unwrap(), "CoreAttributeBatch");
+                return InferenceReply {
+                    disposition: InferenceDisposition::Uncertain,
+                    body: json!({"status": "local_error"}),
+                };
+            }
+            script.answer(request)
+        },
+    );
+    assert_eq!(failed.status, graph_jobs::JOB_QUEUED);
+    assert_eq!(failed.document.interrupted_attempts, 1);
+    assert_eq!(failed.document.unsent_attempts, 0);
+    assert!(!failed.document.usage_uncertain);
+    assert_eq!(
+        failed.document.extraction.max_llm_calls,
+        mapped.document.extraction.max_llm_calls - 1
+    );
+    assert_eq!(
+        failed.document.map_cache.as_ref().unwrap().input_digest,
+        first_map.input_digest
+    );
+    // A queued Source job carries its last confirmed World revision.
+    assert_eq!(
+        failed.document.sealed_revision_id.as_deref(),
+        Some(head.as_str())
+    );
+    assert!(failed.document.logical_digest.is_none());
+    assert!(failed.document.artifact_utf8.is_none());
+    assert!(reading_rows(&fixture.store).is_empty());
+    assert_eq!(fixture.head(), head);
+    assert_eq!(fixture.stamp(), Some(head.clone()));
+    assert_eq!(fixture.index_rows(), (0, 0, 0));
+
+    script.reply("CoreAttributeBatch", json!({"entities": []}));
+    let retried = drive_index_phase(
+        &mut fixture,
+        &job.job_id,
+        graph_jobs::AttemptPhase::Reduce,
+        &assets,
+        |request| script.answer(request),
+    );
+    assert_eq!(retried.status, graph_jobs::JOB_COMPLETED);
+    assert_eq!(
+        script.calls,
+        [
+            "ExtractedEntities",
+            "ExtractedEdges",
+            "CoreAttributeBatch",
+            "CoreAttributeBatch"
+        ]
+    );
+    assert_eq!(reading_rows(&fixture.store).len(), 2);
+    let published = fixture.head();
+    assert_ne!(published, head);
+    assert_eq!(
+        retried.document.sealed_revision_id.as_ref(),
+        Some(&published)
+    );
+    assert_eq!(fixture.stamp(), Some(published));
+    assert_eq!(fixture.index_rows(), (3, 2, 2));
+}
+
+#[test]
+fn a_missing_model_during_index_publication_rolls_back_the_seal_and_exhausts_one_paid_retry() {
+    let mut fixture = Fixture::new();
+    let assets = tempfile::tempdir().unwrap();
+    crate::knowledge::fixture_model(assets.path());
+    let model = crate::knowledge::local_model(assets.path()).unwrap();
+    let stamp = index::model_stamp(assets.path()).unwrap();
+    let config = assets.path().join("config.json");
+    let withheld_config = assets.path().join("withheld.json");
+    let revisions = |fixture: &Fixture| {
+        fixture
+            .store
+            .read(|read| {
+                Ok(read.tx.query_row(
+                    "SELECT count(*) FROM knowledge_record_revisions WHERE record_id=?1",
+                    [&fixture.world],
+                    |row| row.get::<_, i64>(0),
+                )?)
+            })
+            .unwrap()
+    };
+    let initial_revisions = revisions(&fixture);
+    let head = fixture.head();
+    let (job, mut script) = indexed_episode(&fixture);
+    script.reply("CoreAttributeBatch", json!({"entities": []}));
+    let mapped = drive_index_phase(
+        &mut fixture,
+        &job.job_id,
+        graph_jobs::AttemptPhase::Map,
+        assets.path(),
+        |request| script.answer(request),
+    );
+    let map = mapped.document.map_cache.as_ref().unwrap();
+
+    for (attempt, status) in [(1, graph_jobs::JOB_QUEUED), (2, graph_jobs::JOB_RECONCILE)] {
+        let mut embedded_facts = false;
+        let failed = drive_index_phase(
+            &mut fixture,
+            &job.job_id,
+            graph_jobs::AttemptPhase::Reduce,
+            assets.path(),
+            |request| {
+                assert!(config.is_file(), "the final callback already succeeded");
+                if request["kind"] != "embedding" {
+                    return script.answer(request);
+                }
+                let inputs: Vec<String> =
+                    serde_json::from_value(request["inputs"].clone()).unwrap();
+                let vectors = model.embed_batch(&inputs).unwrap();
+                embedded_facts |= inputs.iter().any(|input| input == SUPPLY);
+                // The compound name was embedded for candidates. Embedding the bare
+                // name is the final Reduce callback, after the paid attributes and facts.
+                if inputs.iter().any(|input| input == CODED_ACME) {
+                    assert!(embedded_facts);
+                    assert_eq!(script.calls.last().unwrap(), "CoreAttributeBatch");
+                    std::fs::rename(&config, &withheld_config).unwrap();
+                }
+                InferenceReply {
+                    disposition: InferenceDisposition::Completed,
+                    body: json!({"status": "ok", "vectors": vectors, "embedding_fingerprint": model.fingerprint()}),
+                }
+            },
+        );
+        assert!(withheld_config.is_file());
+        assert!(crate::knowledge::local_model(assets.path()).is_err());
+        std::fs::rename(&withheld_config, &config).unwrap();
+
+        assert_eq!(failed.status, status);
+        assert_eq!(failed.document.interrupted_attempts, 1);
+        assert_eq!(failed.document.unsent_attempts, 0);
+        assert!(!failed.document.usage_uncertain && !failed.document.mutation_sent);
+        assert_eq!(
+            failed.document.extraction.max_llm_calls,
+            mapped.document.extraction.max_llm_calls - attempt
+        );
+        assert_eq!(
+            failed.document.map_cache.as_ref().unwrap().input_digest,
+            map.input_digest
+        );
+        assert_eq!(
+            failed.document.sealed_revision_id.as_deref(),
+            Some(head.as_str())
+        );
+        assert!(failed.document.logical_digest.is_none());
+        assert!(failed.document.artifact_utf8.is_none());
+        assert_eq!(
+            fixture
+                .settings
+                .quarantined_generations
+                .contains(&failed.document.generation_id),
+            attempt == 2
+        );
+        assert_eq!(fixture.head(), head);
+        assert_eq!(revisions(&fixture), initial_revisions);
+        assert!(reading_rows(&fixture.store).is_empty());
+        assert_eq!(fixture.index_rows(), (0, 0, 0));
+        assert_eq!(
+            fixture
+                .store
+                .read(|read| index::stamp(read.tx, LOUPIST, &fixture.world))
+                .unwrap(),
+            Some((head.clone(), stamp.clone()))
+        );
+    }
+    assert_eq!(
+        script.calls,
+        [
+            "ExtractedEntities",
+            "ExtractedEdges",
+            "CoreAttributeBatch",
+            "CoreAttributeBatch"
+        ]
+    );
 }
 
 #[test]

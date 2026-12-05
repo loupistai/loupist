@@ -855,6 +855,13 @@ pub(crate) fn provider_credential_kind(
     if provider_credential_from_environment(provider).is_some() {
         return Ok(Some("environment".into()));
     }
+    saved_credential_kind(agent_data_dir, provider)
+}
+
+pub(crate) fn saved_credential_kind(
+    agent_data_dir: &Path,
+    provider: &str,
+) -> Result<Option<String>, CommandError> {
     let auth = read_auth_map(&agent_data_dir.join("auth.json"))?;
     Ok(auth
         .get(provider)

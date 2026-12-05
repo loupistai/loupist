@@ -33,8 +33,8 @@ export type ConnectSheetTarget =
 
 export type ConnectSheetBridge = Pick<LoupistBridge,
   | "providerConnect" | "providerConnectCancel" | "providerConnectOpenBrowser" | "providerConnectSubmitCode"
-  | "providerConfigure" | "providerCustomSave" | "providerPresetSave" | "providerLocalDiscover"
-  | "providerCustomTest" | "providerOpenConsole">;
+  | "providerDisconnect" | "providerConfigure" | "providerCustomSave" | "providerPresetSave" | "providerLocalDiscover"
+  | "providerCustomTest" | "providerOpenConsole" | "openExternalUrl" | "providerRuntimeFiles" | "providerCheckClient">;
 
 export type ConnectSheetProps = {
   target: ConnectSheetTarget | null;
@@ -50,7 +50,7 @@ export type ConnectSheetProps = {
 /** Research needs at least this much context (spec providers §2.2). */
 export const MIN_RESEARCH_CONTEXT = 20_000;
 const MAX_CUSTOM_MODELS = 20;
-const signInLabel = (provider: string) => SIGN_IN_LABEL[provider as keyof typeof SIGN_IN_LABEL] ?? SIGN_IN_LABEL.openai;
+const signInLabel = (provider: string) => provider === "google-antigravity" ? "wizard.linkGoogle" : SIGN_IN_LABEL[provider as keyof typeof SIGN_IN_LABEL] ?? SIGN_IN_LABEL.openai;
 const TEST_COPY = {
   ok: "providers.testOk", unreachable: "providers.testUnreachable", unauthorized: "providers.testUnauthorized",
   timeout: "providers.testTimeout", not_found: "providers.testNotFound", wrong_dialect: "providers.testWrongDialect", invalid: "providers.testInvalid",
@@ -66,6 +66,7 @@ const hasApiPath = (address: string) => {
 
 /** The name a connected provider goes by once Rust returns its catalog. */
 export function connectedName(catalog: ModelCatalog, provider: string) {
+  if (provider === "google-antigravity") return "Google Antigravity";
   const option = catalog.providers.find(item => item.id === provider);
   if (option) return providerShortName(provider, option.status.credential_kind) ?? option.label;
   return catalog.custom_providers.find(item => item.id === provider)?.name ?? provider;
@@ -112,6 +113,10 @@ export function ConnectSheet({ target, catalog, bridge, onCatalogChange, onConne
       </DialogHeader>
       <DialogBody className="connect-sheet-body">
         {view?.kind === "picker" ? <ProviderWays catalog={catalog} includeMore actions={{
+          disconnectGoogle: async () => { onCatalogChange(await bridge.providerDisconnect("google-antigravity")); },
+          runtimeFiles: () => bridge.providerRuntimeFiles(),
+        checkClient: client => bridge.providerCheckClient({ client }),
+          openExternalUrl: url => bridge.openExternalUrl(url),
           onSignIn: provider => { setView({ kind: "provider", provider, method: "sign_in" }); if (provider !== "anthropic") void flow.start(provider); },
           onKey: provider => setView({ kind: "provider", provider, method: "api_key" }),
           onUpstage: () => setView({ kind: "upstage" }),

@@ -19,6 +19,42 @@ function renderDirectory(bridge: MockLoupistBridge, closeWorkspace = noop) {
 }
 
 describe("useLoupistDirectory", () => {
+  it("finishes loading an empty directory without reading live runs", async () => {
+    const bridge = new MockLoupistBridge({ delay_ms: 0 });
+    vi.spyOn(bridge, "loupistList").mockResolvedValue([]);
+    const activity = vi.spyOn(bridge, "runActivityList");
+    const { result } = renderDirectory(bridge);
+
+    await waitFor(() => expect(result.current.loading).toBe(false));
+    expect(activity).not.toHaveBeenCalled();
+    expect(result.current.selectedLoupist).toBeNull();
+  });
+
+  it("reads only the latest selection once the save listener is ready", async () => {
+    const bridge = new MockLoupistBridge({ delay_ms: 0 });
+    const [, next] = await bridge.loupistList();
+    const select = vi.spyOn(bridge, "loupistSelect");
+    const listen = bridge.onChatSaveChanged.bind(bridge);
+    let ready!: () => void;
+    vi.spyOn(bridge, "onChatSaveChanged").mockImplementation((handler, onListening) => {
+      ready = () => onListening?.();
+      return listen(handler);
+    });
+    const { result } = renderDirectory(bridge);
+
+    await waitFor(() => expect(result.current.desiredLoupistIdRef.current).toBe(result.current.loupists[0]?.id));
+    expect(select).not.toHaveBeenCalled();
+    await act(async () => {
+      const switching = result.current.selectLoupist(next!.id);
+      ready();
+      expect(await switching).toBe(true);
+    });
+
+    expect(select.mock.calls).toEqual([[next!.id]]);
+    expect(result.current.selectedLoupist?.id).toBe(next!.id);
+    expect(result.current.loading).toBe(false);
+  });
+
   it("adds and selects a created Loupist without calling loupistList again", async () => {
     const bridge = new MockLoupistBridge({ delay_ms: 0 });
     const list = vi.spyOn(bridge, "loupistList");

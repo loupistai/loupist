@@ -133,8 +133,7 @@ and a status label with semantic colour for notices. Reserve vertical lines for
 panel and column boundaries, resize handles, carets, charts and connectors.
 
 Shared market primitives live in `src/components/market/` with `src/styles/market.css`: `PriceText` (a price
-through `formatPrice` with tabular figures), `ChangePill`, `Sparkline` (a trend line sized by its attributes, with
-an accessible summary) and `AssetTile` (a monogram from the name in the interface language). They take plain props
+through `formatPrice` with tabular figures), `ChangePill` and `AssetTile` (a monogram from the name in the interface language). They take plain props
 and fetch nothing. The `market-primitives` preview scenario shows them in both price conventions. The monogram tile
 is an asset's identity, not a decorative icon tile.
 

@@ -1,4 +1,5 @@
 import { chatTitle as displayThreadTitle, scheduledSessionOrigin } from "./app/chatTitle";
+import { CURRENT_NOTICE_VERSION } from "./bridge/notice";
 import { LaunchNotice } from "./components/onboarding/Notice";
 import { useInboxCounts } from "./components/briefings/useInboxCounts";
 import { LearningToasts, useLearningNotifications } from "./components/map/LearningToast";
@@ -188,18 +189,20 @@ function AppContent({ bridge: providedBridge }: { bridge?: LoupistBridge }) {
     bridge, guardProfileLeave, userSkills, loupist, chat, refreshKnowledge, clearDeepLink, closePackLink, onAttentionChatTarget,
   });
   closeLoupistSettingsRef.current = () => dispatchSurface({ type: "closeLoupistSettings" });
+  const recovering = Boolean(loupist.error || (selectedLoupist && selectedLoupist.availability.status !== "available"));
   const {
+    launchPending,
     onboardingActive,
-    noticeAcknowledgedVersion,
+    noticeAcknowledgedVersion, noticeReadFailed, readNotice, acknowledgeNotice,
     needsOnboarding,
     shellMenuReady,
     finishOnboarding,
   } = useOnboardingGate({
     bridge,
-    modelResolved: model.resolved,
+    catalogRead: model.catalog !== null || model.resolved,
     needsProviderSetup: model.needsProviderSetup,
     loupistLoading: loupist.loading,
-    loupistError: loupist.error,
+    recovering,
     loupistCount: loupists.length,
     selectedLoupistId: selectedLoupist?.id ?? null,
     setActiveThreadForLoupist,
@@ -277,7 +280,7 @@ function AppContent({ bridge: providedBridge }: { bridge?: LoupistBridge }) {
   }, [selectedLoupistId, effectiveThreadId, loupist.loading]);
 
   const {
-    quoteReaderSelection, addKnowledgeToChat, fixMemory, lookBack, explainDisagreement, askInChat, correctClaim,
+    quoteReaderSelection, addKnowledgeToChat, fixMemory, lookBack, explainDisagreement, askBotDraft, correctClaim,
     askBot, askFile, askArtifact, draftSkill, openScheduledTask, openBotPost, requestTurn, botRequest, setBotRequest,
     rememberChatMessage, startChatFor, focusOpenChat,
   } = useChatHandoffs({
@@ -462,7 +465,7 @@ function AppContent({ bridge: providedBridge }: { bridge?: LoupistBridge }) {
     openBotPost,
     openSettings,
     openFollowing: () => setTab("following"),
-    askBotDraft: text => { closeAssetPage(); if (selectedLoupistId) askInChat(text, `home-${selectedLoupistId}`); },
+    askBotDraft,
   });
   const openLink = useCallback((url: string) => appOpenIn(null, { kind: "link", url }), [appOpenIn]);
   const openBrowser = useCallback((url: string) => bridge.openExternalUrl(url), [bridge]);
@@ -524,7 +527,8 @@ function AppContent({ bridge: providedBridge }: { bridge?: LoupistBridge }) {
           onDeleteThread={threadActions.deleteThread}
         />;
 
-  if (onboardingActive || needsOnboarding) return <TooltipProvider><Onboarding bridge={bridge} catalog={model.catalog}
+  if (launchPending) return null;
+  if (!recovering && (onboardingActive || needsOnboarding)) return <TooltipProvider><Onboarding bridge={bridge} catalog={model.catalog}
     onImport={dialogs.openImportLoupist} onCatalogChange={model.setCatalog} onCreate={loupist.addLoupist} onComplete={finishOnboarding}
     busy={loupist.mutationBusy} error={loupist.mutationError} hasLoupist={loupists.length > 0}
     loupist={selectedLoupist ?? loupists[0] ?? null} onLoupistUpdated={loupist.updateLoupist} />{appDialogs}</TooltipProvider>;
@@ -539,7 +543,9 @@ function AppContent({ bridge: providedBridge }: { bridge?: LoupistBridge }) {
         className="app-shell" data-testid="app-shell"
         data-theme={resolvedTheme}
       >
-        <LaunchNotice bridge={bridge} enabled={model.resolved && !loupist.loading && !loupist.error} />
+        {!recovering && !loupist.loading && noticeAcknowledgedVersion !== null && noticeAcknowledgedVersion < CURRENT_NOTICE_VERSION && (
+          <LaunchNotice readFailed={noticeReadFailed} onRetry={readNotice} onAcknowledge={acknowledgeNotice} />
+        )}
         {briefingToast && <div className="briefings-toast" role="status">{briefingToast}</div>}
         {failedUrl ? <div className="external-link-toast"><ExternalLinkError url={failedUrl} /></div> : null}
         <LearningToasts notifications={learningNotifications} onView={openLearnedMethod} />
@@ -705,11 +711,11 @@ function AppContent({ bridge: providedBridge }: { bridge?: LoupistBridge }) {
                 <AssetPage key={assetPage.key} bridge={bridge} loupist={selectedLoupist} target={assetPage} threads={threads}
                   mapProcessing={mapCatalog.processing.activity}
                   onBack={() => closeAssetPage({ restoreFocus: true })}
-                  onAsk={text => { closeAssetPage(); askInChat(text); }}
+                  onAsk={askBotDraft}
                   onOpenChat={threadId => { closeAssetPage(); chat.setActiveThreadForLoupist(selectedLoupist.id, threadId); setTab("chat"); }}
                   onOpenMap={entityId => { closeAssetPage(); openKnowledgePage({ loupistId: selectedLoupist.id, surface: "world", ...(entityId ? { selection: { kind: "node", id: entityId } } : {}) }); }}
                   onOpenLink={openLink}
-                  onOpenSource={recordId => { closeAssetPage(); openKnowledgePage({ loupistId: selectedLoupist.id, surface: "source", recordId }); }}
+                  onOpenSource={(recordId, passage) => { closeAssetPage(); openKnowledgePage({ ...passage, loupistId: selectedLoupist.id, surface: "source", recordId }); }}
                   onOpenConnections={() => { closeAssetPage(); openSettings("connections"); }}
                   onChanged={refreshKnowledge} onName={nameAssetPage} />
               </Suspense></div> : null}
@@ -769,7 +775,7 @@ function AppContent({ bridge: providedBridge }: { bridge?: LoupistBridge }) {
                     />
                   </div>
                 </div>
-              ) : loupist.loading || (noticeAcknowledgedVersion === null && model.resolved) || (!model.resolved && !selectedLoupist) ? (
+              ) : loupist.loading ? (
                 <main className="app-loading" aria-label={i18n.t("app:app.openingLoupist")}>
                   <Spinner className="size-6" />
                   <strong>{i18n.t("app:app.opening")}</strong>
@@ -811,10 +817,10 @@ function AppContent({ bridge: providedBridge }: { bridge?: LoupistBridge }) {
                       }} /> : null}
                   </div>
                   {tab === "following" ? <div className="app-panel following-route" id="main-panel-following" aria-labelledby="current-location">
-                    <FollowingPage key={selectedLoupist.id} bridge={bridge} loupist={selectedLoupist} focusSearch={followingSearchFocus} onAskInChat={askInChat} onOpenTask={openScheduledTask} onOpenConnections={connectionId => openSettings("connections", { entryId: connectionId })} />
+                    <FollowingPage key={selectedLoupist.id} bridge={bridge} loupist={selectedLoupist} focusSearch={followingSearchFocus} onAskInChat={askBotDraft} onOpenTask={openScheduledTask} onOpenConnections={connectionId => openSettings("connections", { entryId: connectionId })} />
                   </div> : null}
                   {tab === "schedule" ? <div className="app-panel" id="main-panel-schedule" aria-labelledby="current-location">
-                    <ScheduleView covered={view.covered} onOpenModelSettings={() => openSettings("model")} onAskHome={text => askInChat(text, `home-${selectedLoupist.id}`)} modelCatalog={model.catalog} initialRun={inboxFocus?.loupistId === selectedLoupist.id ? inboxFocus.run : undefined} initialRunId={inboxFocus?.loupistId === selectedLoupist.id ? inboxFocus.runId ?? undefined : undefined} initialTaskId={scheduledFocus?.loupistId === selectedLoupist.id ? scheduledFocus.taskId : undefined} onInitialConsumed={() => { setInboxFocus(null); setScheduledFocus(null); }} key={`${selectedLoupist.id}:${selectedLoupist.workspace_path}`} bridge={bridge} loupist={selectedLoupist} theme={resolvedTheme}
+                    <ScheduleView covered={view.covered} onOpenModelSettings={() => openSettings("model")} onAskHome={askBotDraft} modelCatalog={model.catalog} initialRun={inboxFocus?.loupistId === selectedLoupist.id ? inboxFocus.run : undefined} initialRunId={inboxFocus?.loupistId === selectedLoupist.id ? inboxFocus.runId ?? undefined : undefined} initialTaskId={scheduledFocus?.loupistId === selectedLoupist.id ? scheduledFocus.taskId : undefined} onInitialConsumed={() => { setInboxFocus(null); setScheduledFocus(null); }} key={`${selectedLoupist.id}:${selectedLoupist.workspace_path}`} bridge={bridge} loupist={selectedLoupist} theme={resolvedTheme}
                       open={(item, to, how) => {
                         const url = how?.external || (!item.threadId && to.kind === "link") ? externalUrl(to) : null;
                         return url ? openBrowserLink(url) : appOpenIn(item.threadId, to, how);

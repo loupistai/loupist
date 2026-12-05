@@ -1,6 +1,6 @@
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type MouseEvent, type ReactNode } from "react";
 import { ArrowLeftIcon, CheckIcon, ExternalLinkIcon } from "lucide-react";
-import i18n, { Trans, useTranslation } from "@/i18n";
+import i18n, { fileRevealLabel, Trans, useTranslation } from "@/i18n";
 import { formatNumber } from "@/i18n/format";
 import type { LoupistBridge } from "../../types";
 import type {
@@ -260,7 +260,7 @@ export function ShareSheet({ bridge, loupistId, loupistName, scope, open, onOpen
     </li>;
   };
 
-  const savedLine = saved ? <p className="share-saved" role="status"><CheckIcon aria-hidden="true" />{t("saved", { path: saved })}<Button variant="link" size="sm" onClick={() => void bridge.shareReveal({ loupistId })}>{t("showInFinder")}</Button></p> : null;
+  const savedLine = saved ? <p className="share-saved" role="status"><CheckIcon aria-hidden="true" />{t("saved", { path: saved })}<Button variant="link" size="sm" onClick={() => void bridge.shareReveal({ loupistId })}>{fileRevealLabel("sharing:showInFinder")}</Button></p> : null;
   const signedIn = account?.login ? <p className="share-github-line">{t("githubAs", { login: account.login })} · <Button variant="link" size="sm" onClick={() => void signOut()}>{t("signOut")}</Button></p> : null;
   const reasonLine = disabledReason ? <p id={ids.reason} className="share-disabled-reason" data-share-disabled-reason>{disabledReason}</p> : null;
   const optionsFooter = <DialogFooter className="share-footer">

@@ -228,7 +228,7 @@ it("continues every Source paused at the request limit with one direct action", 
 
   await user.dblClick(library.getByRole("button", { name: "Re-read 2 sources" }));
   expect(screen.queryByRole("dialog")).toBeNull();
-  expect(retry).toHaveBeenCalledExactlyOnceWith({ loupistId: LOUPIST, recordIds: stopped, maxLlmCalls: 32 });
+  expect(retry).toHaveBeenCalledExactlyOnceWith({ loupistId: LOUPIST, recordIds: stopped, maxLlmCalls: 512 });
   await jobs.change(["queued", "queued"]);
   expect(await mapRow("World · building from 2 sources")).toBeVisible();
   expect(library.queryByRole("button", { name: "Re-read 2 sources" })).toBeNull();

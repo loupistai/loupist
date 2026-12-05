@@ -2,6 +2,35 @@
 
 pub(crate) mod credential_text;
 pub(crate) mod json_pointer;
+#[cfg(windows)]
+pub(crate) mod windows_reveal;
+
+#[cfg(windows)]
+use std::io;
+
+#[cfg(windows)]
+pub(crate) fn windows_system_root() -> io::Result<String> {
+    use windows_sys::Win32::System::SystemInformation::GetSystemWindowsDirectoryW;
+
+    let mut directory = [0u16; 260];
+    // SAFETY: This buffer has the declared writable UTF-16 capacity.
+    let length =
+        unsafe { GetSystemWindowsDirectoryW(directory.as_mut_ptr(), directory.len() as u32) }
+            as usize;
+    if length == 0 {
+        return Err(io::Error::last_os_error());
+    }
+    let value = directory
+        .get(..length)
+        .filter(|_| length < directory.len())
+        .ok_or_else(|| {
+            io::Error::new(
+                io::ErrorKind::InvalidData,
+                "Windows directory exceeds MAX_PATH",
+            )
+        })?;
+    String::from_utf16(value).map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))
+}
 
 use sha2::{Digest, Sha256};
 

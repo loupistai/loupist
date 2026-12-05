@@ -800,6 +800,34 @@ test("sign-in failures map to fixed reasons", async () => {
   ]) {
     assert.equal(loginFailure(new Error(message)).reason, reason, message);
   }
+  for (const code of ["EADDRINUSE", "EACCES", "EPERM", "EADDRNOTAVAIL"]) {
+    assert.deepEqual(loginFailure(Object.assign(new Error("private fixture"), { code, syscall: "listen" })), {
+      reason: "port_in_use",
+      socket_error: code,
+    });
+  }
+  assert.deepEqual(loginFailure(Object.assign(new Error("private fixture"), { code: "EACCES", syscall: "open" })), {
+    reason: "other",
+  });
+  assert.deepEqual(loginFailure(new Error("xAI OAuth device authorization failed (HTTP 503): private error body")), {
+    reason: "other", http_status: 503, device_stage: "authorization",
+  });
+  assert.deepEqual(loginFailure(new Error("xAI OAuth device token polling failed (HTTP 403): private error body")), {
+    reason: "denied", http_status: 403, device_stage: "token_polling",
+  });
+});
+
+test("provider setup errors leave through the bounded OAuth failure channel", async (t) => {
+  const { commands } = await loadExtension(t, "provider-setup-failed");
+  const notices = [];
+  const ctx = {
+    modelRegistry: { getProvider: () => { throw new Error("private setup failure"); } },
+    ui: { notify: message => notices.push(JSON.parse(message.slice("loupist-provider/1:".length))) },
+  };
+  await assert.rejects(commands.get("loupist-provider-login").handler("xai", ctx), {
+    message: "Provider sign-in failed",
+  });
+  assert.deepEqual(notices, [{ type: "failed", reason: "other" }]);
 });
 
 test("Pi's own OpenAI sign-in pages name Loupist from agentName", async () => {

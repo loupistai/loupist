@@ -156,6 +156,8 @@ export interface LoupistBridge extends CustomConnectionsBridge, AssetBridge, Sha
   scriptTest: ScriptCommand<"script_test">;
   pythonStepReplay: ScriptCommand<"python_step_replay">;
   pickFile(request: { title: string; filters: { name: string; extensions: string[] }[] }): Promise<string | null>;
+  providerRuntimeFiles(): Promise<string[]>;
+  providerCheckClient(request: import("./generated").ClientCheckRequest): Promise<import("./generated").ClientCheck>;
   clipboardReadImage(): Promise<import("./generated").ClipboardImage>;
   appMenuUpdate(request: AppMenuContext): Promise<void>;
   onMenuAction(handler: (action: string) => void): () => void;
@@ -242,16 +244,17 @@ export interface LoupistBridge extends CustomConnectionsBridge, AssetBridge, Sha
   providerConnect(
     provider: string,
     observer: StreamObserver<ProviderConnectionEvent>,
+    attemptId?: string,
   ): Promise<ModelCatalog>;
-  providerConnectCancel(): Promise<void>;
-  providerConnectOpenBrowser(): Promise<void>;
+  providerConnectCancel(attemptId?: string): Promise<void>;
+  providerConnectOpenBrowser(attemptId?: string): Promise<void>;
   /**
    * Answers the active sign-in's paste prompt with the address the browser
    * shows after signing in. Rust accepts only that provider's exact loopback
    * callback; anything else rejects with code `paste_invalid` and nothing is
    * forwarded.
    */
-  providerConnectSubmitCode(request: { value: string }): Promise<void>;
+  providerConnectSubmitCode(request: { value: string }, attemptId?: string): Promise<void>;
   /** Loopback-only probes for Ollama, LM Studio and llama.cpp (600 ms each). */
   providerLocalDiscover(): Promise<LocalDiscovery>;
   /** One bounded `models` call against a custom endpoint; a key is used for this call only. */

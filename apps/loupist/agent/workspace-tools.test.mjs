@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { existsSync, linkSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { spawnSync } from "node:child_process";
 import { homedir, tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { join, resolve, sep } from "node:path";
 import { pathToFileURL } from "node:url";
 import test from "node:test";
 
@@ -101,7 +101,7 @@ test("native find uses only the host manifest and preserves glob, limits and can
   const approved = ["root.csv", "exports/keep.csv"].map((path) => manifestEntry(join(workspace, path)));
   const tools = toolsAuthorizedBy(workspace, async (name, request) => ({
     allowed: true, resolved: request.path,
-    search: { directory: true, entries: approved.filter((e) => e.path.startsWith(request.path + "/")), truncated: false },
+    search: { directory: true, entries: approved.filter((e) => e.path.startsWith(request.path + sep)), truncated: false },
   }));
   const run = (input, signal) => tools.get("find").execute("find", input, signal, undefined, { cwd: privateRuntime });
   assert.deepEqual(resultText(await run({ pattern: "**/*.csv" })).split("\n").sort(), ["exports/keep.csv", "root.csv"]);

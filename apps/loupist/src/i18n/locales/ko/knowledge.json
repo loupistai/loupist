@@ -122,6 +122,8 @@
     "worldIsUpdating": "월드 업데이트 중",
     "worldUpdated": "월드 업데이트 완료",
     "worldProcessingPaused": "월드 구성 일시정지",
+    "modelAllowanceSpent": "이 자료의 모델 요청 한도에 도달해 월드 구성이 일시정지되었습니다.",
+    "embeddingAllowanceSpent": "이 자료의 로컬 임베딩 배치 한도에 도달해 월드 구성이 일시정지되었습니다.",
     "worldProcessingPausedAtAllowance": "이 자료의 월드 구성이 일시정지되었습니다. 월드 구성 설정의 요청 한도에 도달했습니다.",
     "worldFull": "월드가 가득 찼습니다. 자료는 보관하지만 월드에 읽어 넣지 않습니다.",
     "waitingForTomorrow": "내일 허용량을 기다리는 중입니다.",
@@ -284,7 +286,7 @@
     "anchorLimit": "핵심 기업·주제는 {{limit}}개까지 입력할 수 있습니다.",
     "advancedLimits": "고급 한도",
     "maximumModelRequestsPerSource": "자료당 최대 모델 요청 수",
-    "requestRange": "1~64회 요청할 수 있습니다.",
+    "requestRange": "1~4,096회 요청할 수 있습니다.",
     "timeLimitPerRequestSeconds": "요청당 제한 시간 (초)",
     "1300SecondsPerRequest": "요청당 1~300초입니다. 긴 자료는 몇 분 걸릴 수 있습니다.",
     "fastModelForRoutineChecks": "일상적인 확인용 빠른 모델",
@@ -300,11 +302,11 @@
     "refreshStatus": "상태 새로고침",
     "worldProcessing": "월드 구성",
     "chooseModel": "모델 선택",
-    "keepThisMacAwakeWhileTheWorldIsProcessing": "월드 구성 중에는 Mac이 잠들지 않게 하기",
-    "keepAwakeAppliesToEveryLoupistOnlyWhilePluggedIn": "모든 Loupist에 적용되며, 전원에 연결되어 있을 때만 작동합니다. 화면은 꺼질 수 있고, 덮개를 닫으면 Mac은 잠자기 상태가 됩니다.",
-    "keepingThisMacAwakeSourcesLeft_other": "Mac을 깨워 두는 중 · 남은 자료 {{formattedCount}}개",
-    "onBatteryThisMacCanSleepAsUsual": "배터리로 작동 중이라 Mac이 평소처럼 잠들 수 있습니다.",
-    "couldNotSaveTheKeepAwakeSetting": "Mac 깨워 두기 설정을 저장하지 못했습니다. 다시 시도하십시오.",
+    "keepThisMacAwakeWhileTheWorldIsProcessing": "월드 구성 중에는 컴퓨터의 절전 모드 방지",
+    "keepAwakeAppliesToEveryLoupistOnlyWhilePluggedIn": "모든 Loupist에 적용되며, 전원에 연결되어 있을 때만 작동합니다. 화면은 꺼질 수 있고, 덮개를 닫으면 컴퓨터가 절전 모드로 전환됩니다.",
+    "keepingThisMacAwakeSourcesLeft_other": "절전 모드 방지 중 · 남은 자료 {{formattedCount}}개",
+    "onBatteryThisMacCanSleepAsUsual": "배터리로 작동 중이라 컴퓨터가 평소처럼 절전 모드로 전환될 수 있습니다.",
+    "couldNotSaveTheKeepAwakeSetting": "절전 모드 설정을 저장하지 못했습니다. 다시 시도하십시오.",
     "searchListings": "상장 종목 검색",
     "useCustomName": "‘{{name}}’ 그대로 추가",
     "searchingNames": "상장 종목 검색 중…",
@@ -1189,7 +1191,19 @@
     "scope": {
       "consolidated": "연결",
       "separate": "별도"
-    }
+    },
+    "kind": {
+      "point": "시점",
+      "month": "월",
+      "quarter": "분기",
+      "half": "반기",
+      "fiscal_year": "연간",
+      "range": "기간"
+    },
+    "showAll": "항목 모두 보기 ({{count}})",
+    "showLess": "접기",
+    "hint": "값을 누르면 출처 구절이 열립니다.",
+    "noValue": "값 없음"
   },
   "corrections": {
     "undo": "실행 취소",

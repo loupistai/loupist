@@ -1,4 +1,5 @@
-import { assetTasksFor, followingBadges, priceChange, trackDailyFor } from "./assetListing";
+import { priceChange } from "../market/pricePoints";
+import { assetTasksFor, followingBadges, trackDailyFor } from "./assetListing";
 import type { ScheduledTaskListItem } from "../../types";
 
 const task = (patch: Partial<ScheduledTaskListItem>): ScheduledTaskListItem => ({

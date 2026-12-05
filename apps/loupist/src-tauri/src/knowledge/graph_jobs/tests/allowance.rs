@@ -449,14 +449,15 @@ fn world_allowance_claim_table() {
 
 #[test]
 fn twenty_daily_calls_admit_chunk_zero_and_stop_dispatch_at_twenty() {
-    let case = Case::open();
+    let mut case = Case::open();
+    case.settings.max_llm_calls = 32;
     let job = queued(
         &case.store,
         &case.settings,
         "loupist-a",
         b"One source episode.",
     );
-    let job = case.retag(&job, JobOrigin::Chat, false, DEFAULT_LLM_CALLS);
+    let job = case.retag(&job, JobOrigin::Chat, false, case.settings.max_llm_calls);
     assert_eq!(job.document.chunk_index, Some(0));
     case.usage(
         case.now,
@@ -470,7 +471,10 @@ fn twenty_daily_calls_admit_chunk_zero_and_stop_dispatch_at_twenty() {
         .is_empty());
     let running = claim(&case.store, &case.settings, &job.job_id, case.now);
     assert_eq!(running.status, JOB_RUNNING);
-    assert_eq!(running.document.extraction.max_llm_calls, DEFAULT_LLM_CALLS);
+    assert_eq!(
+        running.document.extraction.max_llm_calls,
+        case.settings.max_llm_calls
+    );
     assert_eq!(running.document.daily_llm_calls, Some(20));
     let attempt = running.document.attempt_id.as_deref().unwrap();
     let mut log =
@@ -504,7 +508,7 @@ fn twenty_daily_calls_admit_chunk_zero_and_stop_dispatch_at_twenty() {
     assert_eq!(paused.retryable, Some(true));
     assert_eq!(
         paused.document.extraction.max_llm_calls,
-        DEFAULT_LLM_CALLS - 20
+        case.settings.max_llm_calls - 20
     );
     assert_eq!(paused.document.daily_llm_calls, None);
 }
@@ -546,7 +550,17 @@ fn recover_legacy_daily_stop(resume: bool) {
                 reserve_model_call(write.tx, &job.job_id, attempt)?;
             }
             // Earlier builds used the Source exhaustion transition here.
-            pause_exhausted_attempt(write.tx, &job.job_id, attempt, false, case.now)
+            let mut parked =
+                pause_exhausted_attempt(write.tx, &job.job_id, attempt, false, case.now)?;
+            parked.document.failure = None;
+            write_status(
+                write.tx,
+                &job.job_id,
+                JOB_PAUSED,
+                JOB_PAUSED,
+                &parked.document,
+            )?;
+            get_job(write.tx, "loupist-a", &job.job_id)
         })
         .unwrap();
     assert_eq!(paused.status, JOB_PAUSED);

@@ -243,6 +243,6 @@ describe("Loupist · Connections", () => {
     await waitFor(() => expect(verify).toHaveBeenCalledTimes(2));
     alert = await within(dialog).findByRole("alert");
     expect(alert).toHaveTextContent("Could not check the key");
-    expect(alert).toHaveTextContent("The key is saved on this Mac but not verified.");
+    expect(alert).toHaveTextContent("The key is saved on this computer but not verified.");
   });
 });

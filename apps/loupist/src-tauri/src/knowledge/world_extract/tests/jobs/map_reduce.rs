@@ -409,7 +409,6 @@ fn timeout_split_invalidates_both_halves_and_fences_the_running_follower() {
                 &f.settings,
                 &primary.job_id,
                 primary.document.attempt_id.as_deref().unwrap(),
-                0,
                 AT + 100,
             )?
             .unwrap();
@@ -445,7 +444,7 @@ fn timeout_split_invalidates_both_halves_and_fences_the_running_follower() {
             .iter()
             .map(|j| j.document.extraction.max_llm_calls)
             .sum::<u32>(),
-        31
+        f.settings.max_llm_calls - 1
     );
 }
 

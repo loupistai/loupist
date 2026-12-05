@@ -87,15 +87,15 @@ export function WorldProcessingStatus({ active = true, jobId: committedJobId, in
   return <small role="status">
     {failed ? t("worldProcessingStatus.sourceSavedCouldNotRefreshWorldStatus") : spoken}
     {failed || ((status === "reconcile_required" || parked(status)) && jobId && readJob) ? <button type="button" onClick={() => setRetry((value) => value + 1)}>{t("worldProcessingStatus.refreshStatus")}</button> : null}
-    {offerRetry && retrySource ? <RetryStoppedSource key={jobId ?? "retry"} readNow={!!held} retry={retrySource} onRetried={(next) => { setFollowed({ jobId: next.jobId, status: next.status }); callbacks.current.onChanged?.(); }} /> : null}
+    {offerRetry && retrySource ? <RetryStoppedSource key={jobId ?? "retry"} readNow={!!held} renewAllowance={status === "paused_budget"} retry={retrySource} onRetried={(next) => { setFollowed({ jobId: next.jobId, status: next.status }); callbacks.current.onChanged?.(); }} /> : null}
   </small>;
 }
 
-function RetryStoppedSource({ retry, onRetried, readNow }: { retry: () => Promise<GraphJobView>; onRetried: (job: GraphJobView) => void; readNow: boolean }) {
+function RetryStoppedSource({ retry, onRetried, readNow, renewAllowance }: { retry: () => Promise<GraphJobView>; onRetried: (job: GraphJobView) => void; readNow: boolean; renewAllowance: boolean }) {
   const { t: tk } = useTranslation("knowledge");
   const { pending: retrying, error, run } = useSourceRetry(retry, onRetried);
   return <span className="world-status-retry">
-    <button type="button" disabled={retrying} onClick={() => void run()}>{retrying ? tk("sourceRetry.tryingAgain") : tk(readNow ? "sourceWorkspace.readNow" : "sourceRetry.tryAgain")}</button>
+    <button type="button" disabled={retrying} onClick={() => void run()}>{retrying ? tk("sourceRetry.tryingAgain") : tk(readNow ? "sourceWorkspace.readNow" : renewAllowance ? "sourceRetry.continueWithAllowance" : "sourceRetry.tryAgain")}</button>
     {error ? <span role="alert">{error}</span> : null}
   </span>;
 }

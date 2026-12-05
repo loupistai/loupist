@@ -783,7 +783,7 @@ def read_json_line(lines: queue.Queue[str], timeout: float) -> dict[str, Any]:
 
 
 def read_response(
-    lines: queue.Queue[str], request_id: str, timeout: float
+    lines: queue.Queue[str], request_id: str | int, timeout: float
 ) -> tuple[dict[str, Any], bool]:
     deadline = time.monotonic() + timeout
     saw_progress = False
@@ -1456,6 +1456,50 @@ def provider_callback_smoke(
                 return
 
 
+def provider_device_smoke(
+    process: subprocess.Popen[str], lines: queue.Queue[str]
+) -> None:
+    send_json(
+        process,
+        {
+            "id": "login-xai-fixture",
+            "type": "prompt",
+            "message": "/loupist-provider-login xai en",
+        },
+    )
+    deadline = time.monotonic() + TIMEOUT_SECONDS
+    while time.monotonic() < deadline:
+        message = read_json_line(lines, max(0.01, deadline - time.monotonic()))
+        value = message.get("message")
+        if (
+            message.get("type") == "response"
+            and message.get("id") == "login-xai-fixture"
+            and message.get("success") is not True
+        ):
+            raise RuntimeError(
+                "SuperGrok provider command was rejected before device authorization"
+            )
+        if (
+            message.get("method") == "notify"
+            and isinstance(value, str)
+            and value.startswith("loupist-provider/1:")
+        ):
+            event = json.loads(value.removeprefix("loupist-provider/1:"))
+            if event.get("type") == "failed":
+                raise RuntimeError(
+                    "SuperGrok provider did not reach device authorization"
+                )
+            if (
+                event.get("type") == "device_code"
+                and event.get("user_code") == "QA12-TEST"
+            ):
+                print(
+                    "Installed SuperGrok provider passed: synthetic device authorization reached."
+                )
+                return
+    raise RuntimeError("SuperGrok device authorization fixture timed out")
+
+
 def provider_extension_smoke(
     executable: Path,
     runtime_dir: Path,
@@ -1494,6 +1538,26 @@ def provider_extension_smoke(
         shutil.copytree(
             native_search_modules, isolated_agent / native_search_modules.name
         )
+        if WINDOWS:
+            # The wrapper is confined to this disposable process. It uses the
+            # packaged extension and Pi provider but never makes an HTTP request.
+            fixture = isolated_agent / "windows-provider-smoke.mjs"
+            fixture.write_text(
+                """import provider from "./loupist-provider-extension.mjs";
+globalThis.fetch = async (url, init) => {
+  if (String(url) !== "https://auth.x.ai/oauth2/device/code" || init?.method !== "POST") {
+    throw new Error("Unexpected outbound request in offline provider smoke");
+  }
+  return Response.json({
+    device_code: "synthetic-only", user_code: "QA12-TEST",
+    verification_uri: "https://accounts.x.ai/oauth2/device", expires_in: 120, interval: 60,
+  });
+};
+export default provider;
+""",
+                encoding="utf-8",
+            )
+            isolated_extension = fixture
         result_path = root / "result.json"
         descriptor = os.open(result_path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
         os.close(descriptor)
@@ -1618,14 +1682,225 @@ def provider_extension_smoke(
             provider_callback_smoke(
                 process, lines, "openai-codex", "en", "State mismatch."
             )
+            if WINDOWS:
+                provider_device_smoke(process, lines)
             stop_root_process(process)
             completed = True
         finally:
             finish_smoke_process(process, process_group, job, completed=completed)
 
 
+def official_client_query(
+    executable: Path, args: list[str], cwd: Path, env: dict[str, str]
+) -> tuple[int, str]:
+    """Run a credential-free CLI query inside the same owned job as its descendants."""
+    with subprocess.Popen(
+        [executable, *args],
+        cwd=cwd,
+        env=env,
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.DEVNULL,
+        text=True,
+        encoding="utf-8",
+        **spawn_options(),
+    ) as process:
+        job = own_process_tree(process, process.pid)
+        completed = False
+        try:
+            stdout, _ = process.communicate(timeout=20)
+            completed = True
+            return process.returncode, stdout
+        finally:
+            finish_smoke_process(process, process.pid, job, completed=completed)
+
+
+def official_runtime_controls(name: str, executable: Path) -> int:
+    """Only exercise protocol setup. No auth request, user message, inference or install."""
+    if (
+        not WINDOWS
+        or os.environ.get("GITHUB_ACTIONS") != "true"
+        or name not in {"claude", "agy"}
+    ):
+        raise RuntimeError("requires a disposable Windows Actions runner")
+    with tempfile.TemporaryDirectory(prefix="loupist-client-") as raw:
+        home = Path(raw)
+        cwd = home / "work"
+        cwd.mkdir()
+        env = smoke_environment()
+        for key in ("HOME", "USERPROFILE", "APPDATA", "LOCALAPPDATA", "TEMP", "TMP"):
+            env[key] = str(home)
+        if name == "claude":
+            env.update(
+                CLAUDE_CONFIG_DIR=str(home / "claude"),
+                ANTHROPIC_CONFIG_DIR=str(home / "anthropic"),
+                CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC="1",
+                DISABLE_AUTOUPDATER="1",
+            )
+            code, status = official_client_query(
+                executable, ["auth", "status"], cwd, env
+            )
+            if code != 1 or json.loads(status).get("loggedIn") is not False:
+                raise RuntimeError("expected unauthenticated Claude Code")
+            args = [
+                "-p",
+                "--restricted",
+                "--tools=",
+                "--setting-sources=",
+                "--strict-mcp-config",
+                '--mcp-config={"mcpServers":{}}',
+                "--output-format",
+                "stream-json",
+                "--verbose",
+                "--system-prompt=",
+                "--input-format",
+                "stream-json",
+            ]
+        else:
+            profile = home / ".gemini"
+            controls = (
+                Path(__file__).resolve().parents[1]
+                / "src-tauri/src/commands/provider_runtimes"
+            )
+            agent = profile / "config/agents/loupist-chat/agent.md"
+            agent.parent.mkdir(parents=True)
+            agent.write_bytes((controls / "antigravity-agent.md").read_bytes())
+            settings = profile / "antigravity-cli/settings.json"
+            settings.parent.mkdir(parents=True)
+            settings.write_bytes((controls / "antigravity-settings.json").read_bytes())
+            env["AGY_DISABLE_UPDATES"] = "1"
+            code, listed = official_client_query(executable, ["agents"], cwd, env)
+            if code != 0 or "loupist-chat" not in listed.splitlines():
+                raise RuntimeError(
+                    "The official runtime did not discover the restricted agent"
+                )
+            args = [
+                "acp",
+                "--disable-telemetry",
+                "--gemini-dir",
+                str(profile),
+                "--include-default-customizations=false",
+                "--sandbox",
+                "--agent",
+                "loupist-chat",
+            ]
+        process = subprocess.Popen(
+            [executable, *args],
+            cwd=cwd,
+            env=env,
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
+            text=True,
+            encoding="utf-8",
+            **spawn_options(),
+        )
+        job = own_process_tree(process, process.pid)
+        completed = False
+        try:
+            lines: queue.Queue[str] = queue.Queue()
+            assert process.stdout and process.stdin
+            threading.Thread(
+                target=stream_lines, args=(process.stdout, lines), daemon=True
+            ).start()
+            if name == "agy":
+                send_json(
+                    process,
+                    {
+                        "jsonrpc": "2.0",
+                        "id": 1,
+                        "method": "initialize",
+                        "params": {"protocolVersion": 1, "clientCapabilities": {}},
+                    },
+                )
+                reply = read_response(lines, 1, 30)[0]["result"]
+                methods = [method["id"] for method in reply["authMethods"]]
+                if reply["protocolVersion"] != 1 or "oauth-personal" not in methods:
+                    raise RuntimeError("personal OAuth or ACP v1 missing")
+                send_json(
+                    process,
+                    {
+                        "jsonrpc": "2.0",
+                        "id": 2,
+                        "method": "session/new",
+                        "params": {"cwd": str(cwd), "mcpServers": []},
+                    },
+                )
+                if (
+                    read_response(lines, 2, 45)[0].get("error", {}).get("code")
+                    != -32000
+                ):
+                    raise RuntimeError("expected an unauthenticated ACP session")
+                print(
+                    "Official ACP v1 / oauth-personal / isolated session returned Authentication required."
+                )
+            else:
+                for kind in ("initialize", "mcp_status", "get_context_usage"):
+                    request = {"subtype": kind}
+                    if kind == "initialize":
+                        request.update(hooks=None, skills=[])
+                    if kind == "get_context_usage":
+                        request["detail"] = "summary"
+                    send_json(
+                        process,
+                        {
+                            "type": "control_request",
+                            "request_id": kind,
+                            "request": request,
+                        },
+                    )
+                    until = time.monotonic() + 30
+                    while time.monotonic() < until:
+                        frame = read_json_line(
+                            lines, max(0.001, until - time.monotonic())
+                        )
+                        response = frame.get("response", {})
+                        if (
+                            frame.get("type") == "control_response"
+                            and response.get("request_id") == kind
+                        ):
+                            break
+                    else:
+                        raise RuntimeError("missing official control response")
+                    if response.get("subtype") != "success":
+                        raise RuntimeError(f"official control failed: {kind}")
+                    result = response.get("response", {})
+                    if kind == "mcp_status" and result.get("mcpServers") != []:
+                        raise RuntimeError("unexpected MCP server")
+                    if kind == "get_context_usage":
+                        if (
+                            "categories" not in result
+                            or result.get("apiUsage") is not None
+                        ):
+                            raise RuntimeError("unexpected context usage response")
+                        if any(
+                            c.get("id") in {"system_tools", "system_tools_deferred"}
+                            and c.get("tokens")
+                            for c in result["categories"]
+                        ):
+                            raise RuntimeError("unexpected native tool inventory")
+                print(
+                    "Official Claude print mode / empty account / empty MCP and native tool inventories."
+                )
+            process.stdin.close()
+            process.wait(timeout=15)
+            if process.returncode != 0:
+                raise RuntimeError(f"unexpected {name} exit {process.returncode}")
+            completed = True
+        finally:
+            finish_smoke_process(process, process.pid, job, completed=completed)
+    return 0
+
+
 def main() -> int:
     internal_arguments = sys.argv[1:]
+    if (
+        len(internal_arguments) == 3
+        and internal_arguments[0] == "--official-runtime-controls"
+    ):
+        return official_runtime_controls(
+            internal_arguments[1], Path(internal_arguments[2])
+        )
     if internal_arguments == ["--windows-job-self-test"]:
         return windows_job_self_test()
     if internal_arguments == ["--windows-job-self-test-child"]:

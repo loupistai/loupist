@@ -1610,8 +1610,7 @@ node $L arm --ledger apps/loupist/evals/output/paid/v019-figures/ledger.jsonl --
 ```
 
 The suite has no Chat turn, so `--model` costs nothing; it must still be in the live
-catalog. **Ceiling.** Each of the 16 Sources stops at the World allowance of 32
-inferences, so one arm makes at most 512 calls: plan the baseline with `--calls 512`
+catalog. **Ceiling.** The World evaluation harness pins 32 model requests per Source independently of the desktop default. Each of the 16 Sources stops at that ceiling, so one arm makes at most 512 calls: plan the baseline with `--calls 512`
 and each later arm with the calls the previous arm used. The ledger refuses an arm that
 would pass 650. **Output.** `run.jsonl`, `run.jsonl.pending.jsonl`, `stages.jsonl` and
 `report.json` in `D`.

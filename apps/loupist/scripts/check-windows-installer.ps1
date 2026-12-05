@@ -5,7 +5,11 @@ param(
     [Parameter(Mandatory = $true)]
     [string]$ExpectedVersion,
 
-    [switch]$RequireDistributionSigning
+    [switch]$RequireDistributionSigning,
+
+    [switch]$Qa,
+
+    [switch]$Distribution
 )
 
 $ErrorActionPreference = "Stop"
@@ -90,6 +94,108 @@ function Assert-SameFile([string]$Expected, [string]$Actual) {
     }
 }
 
+function Test-InstalledRestart([string]$Binary, [string]$Product, [string]$ProfileDirectory, [string]$Python, [switch]$WorkspaceQa) {
+    if ($env:GITHUB_ACTIONS -ne "true") {
+        throw "The desktop restart smoke requires a disposable GitHub Actions runner."
+    }
+    $catalog = Join-Path $profileDirectory "catalog.sqlite3"
+    if (Test-Path -LiteralPath $profileDirectory) {
+        throw "The installed desktop smoke requires a fresh app profile."
+    }
+
+    $created = $null
+    try {
+        foreach ($launch in 1..2) {
+            $startInfo = [Diagnostics.ProcessStartInfo]::new($Binary)
+            $startInfo.WorkingDirectory = $env:RUNNER_TEMP
+            $startInfo.UseShellExecute = $false
+            $app = [Diagnostics.Process]::Start($startInfo)
+            if ($null -eq $app) { throw "Failed to start the installed app." }
+            $observer = $null
+            try {
+                # Windows PowerShell loads the system UI Automation assemblies.
+                # Its observation clock includes observer and accessibility startup.
+                $probe = [Diagnostics.ProcessStartInfo]::new(
+                    (Join-Path ([Environment]::SystemDirectory) "WindowsPowerShell/v1.0/powershell.exe"))
+                $probe.UseShellExecute = $false
+                $probe.CreateNoWindow = $true
+                foreach ($argValue in @("-NoProfile", "-NonInteractive", "-File",
+                        (Join-Path $PSScriptRoot "measure-windows-startup.ps1"), "-AppProcessId", "$($app.Id)")) {
+                    $probe.ArgumentList.Add($argValue)
+                }
+                $observer = [Diagnostics.Process]::Start($probe)
+                $deadline = [DateTime]::UtcNow.AddSeconds(120)
+                while ($true) {
+                    if ($app.HasExited) {
+                        throw "The app exited before its window and catalog were ready (exit $($app.ExitCode))."
+                    }
+                    $app.Refresh()
+                    if ($app.MainWindowHandle -ne [IntPtr]::Zero -and $app.MainWindowTitle -eq $Product -and
+                        (Test-Path -LiteralPath $catalog -PathType Leaf)) {
+                        $webview = Get-CimInstance Win32_Process -Filter "ParentProcessId = $($app.Id) AND Name = 'msedgewebview2.exe'"
+                        if ($webview) { break }
+                    }
+                    if ([DateTime]::UtcNow -ge $deadline) {
+                        throw "The installed app did not open its window, WebView2 and catalog within 120 seconds."
+                    }
+                    Start-Sleep -Milliseconds 500
+                }
+
+                $catalogCreated = (Get-Item -LiteralPath $catalog).CreationTimeUtc
+                if ($launch -eq 2 -and $catalogCreated -ne $created) {
+                    throw "The catalog was replaced on restart."
+                }
+                $created = $catalogCreated
+                if (-not $observer.WaitForExit(12000)) {
+                    $observer.Kill($true)
+                    $observer.WaitForExit()
+                    Write-Host "Windows first-usable timing unavailable: UI Automation observer deadline."
+                }
+                if (-not $app.CloseMainWindow() -or -not $app.WaitForExit(20000) -or $app.ExitCode -ne 0) {
+                    throw "The installed app did not close cleanly."
+                }
+                Invoke-CheckedProcess $Python @(
+                    "-c",
+                    "import pathlib, sqlite3, sys; catalog = pathlib.Path(sys.argv[1]).as_uri(); connection = sqlite3.connect(catalog + '?mode=ro', uri=True); assert connection.execute('PRAGMA quick_check').fetchone() == ('ok',); connection.execute('SELECT count(*) FROM loupist_profiles').fetchone()",
+                    $catalog
+                ) 15
+                Write-Host "Installed $Product launch $launch passed: native window, WebView2, catalog, clean exit."
+            } finally {
+                if ($null -ne $observer) {
+                    if (-not $observer.HasExited) { $observer.Kill($true); $observer.WaitForExit() }
+                    $observer.Dispose()
+                }
+                if (-not $app.HasExited) {
+                    $app.Kill($true)
+                    if (-not $app.WaitForExit(10000)) {
+                        throw "The timed-out app process could not be stopped."
+                    }
+                }
+                $app.Dispose()
+            }
+        }
+        if ($WorkspaceQa) {
+            Invoke-CheckedProcess $Binary @("--check-windows-workspace") 480
+            $receipt = Join-Path $profileDirectory "windows-workspace-qa.json"
+            $observed = Get-Content -LiteralPath $receipt -Raw | ConvertFrom-Json
+            if ($observed.run_python.stdout -cne "42" -or
+                $observed.run_python.'outputs/result.txt' -cne "42" -or
+                $observed.run_python.timeout_status -cne "timed_out" -or
+                $observed.run_python.'outputs/before-timeout.txt' -cne "saved" -or
+                $observed.workspace_workbook_read.sheet -cne "Comparison" -or
+                $observed.workspace_workbook_read.B2 -cne "12,000") {
+                throw "Installed Windows host results differ from the synthetic fixtures."
+            }
+            Copy-Item -LiteralPath $receipt -Destination (Join-Path $env:RUNNER_TEMP "windows-workspace-qa.json")
+            Write-Host "Installed run_python returned 42 and wrote 42 to outputs/result.txt. Installed workspace_workbook_read returned Comparison!B2 = 12,000."
+        }
+    } finally {
+        if (Test-Path -LiteralPath $profileDirectory) {
+            Remove-Item -LiteralPath $profileDirectory -Recurse -Force
+        }
+    }
+}
+
 function Get-IsolatedInstallationCleanupState(
     [string]$InstallRoot,
     [string]$UninstallRegistryPath,
@@ -152,15 +258,28 @@ if ($ExpectedVersion -notmatch '^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]
     throw "Expected version must be canonical X.Y.Z or X.Y.Z-rc.N."
 }
 
+if ($Qa -and ($Distribution -or $RequireDistributionSigning)) {
+    throw "QA and distribution inspection are mutually exclusive."
+}
+if ($Distribution -and $env:GITHUB_ACTIONS -ne "true") {
+    throw "Distribution inspection requires a disposable GitHub Actions runner."
+}
+
 $scriptDir = $PSScriptRoot
 $appRoot = Split-Path -Parent $scriptDir
 $repoRoot = (Resolve-Path (Join-Path $appRoot "..\..")).Path
 $tauriConfigPath = Join-Path $appRoot "src-tauri\tauri.conf.json"
 $tauriConfig = Get-Content -LiteralPath $tauriConfigPath -Raw | ConvertFrom-Json
 $productName = [string]$tauriConfig.productName
+if ($Qa) {
+    $qaConfig = Get-Content -LiteralPath (Join-Path $appRoot "src-tauri\tauri.windows-qa.conf.json") -Raw |
+        ConvertFrom-Json
+    $productName = [string]$qaConfig.productName
+}
 $publisher = [string]$tauriConfig.bundle.publisher
 $bundleIdentifier = [string]$tauriConfig.identifier
-if ($productName -ne "Loupist" -or
+$expectedProduct = if ($Qa) { "Loupist Windows QA" } else { "Loupist" }
+if ($productName -ne $expectedProduct -or
     $publisher -ne "Loupist" -or
     $bundleIdentifier -ne "com.monarchjuno.loupist" -or
     $tauriConfig.bundle.windows.nsis.installMode -ne "currentUser" -or
@@ -200,7 +319,7 @@ $publisherRegistryExisted = Test-Path -LiteralPath $publisherRegistryPath
 
 $temporaryParent = if ($env:RUNNER_TEMP) { $env:RUNNER_TEMP } else { [IO.Path]::GetTempPath() }
 $temporaryParent = (Resolve-Path -LiteralPath $temporaryParent).Path
-$installRoot = Join-Path $temporaryParent ("loupist-installed-" + [guid]::NewGuid().ToString("N"))
+$installRoot = Join-Path $temporaryParent ("loupist-installed-한글-" + [guid]::NewGuid().ToString("N"))
 if (Test-Path -LiteralPath $installRoot) {
     throw "Generated install root already exists."
 }
@@ -208,19 +327,43 @@ if ($installRoot -match '\s') {
     throw "NSIS /D qualification path must not contain whitespace: $installRoot"
 }
 
+$startMenu = [Environment]::GetFolderPath("Programs")
+$startLink = Join-Path $startMenu "$productName.lnk"
+$desktopLink = Join-Path ([Environment]::GetFolderPath("DesktopDirectory")) "$productName.lnk"
+if ($Distribution -and ((Test-Path -LiteralPath $startLink) -or (Test-Path -LiteralPath $desktopLink))) {
+    throw "A Loupist shortcut already exists on the runner."
+}
+
 $installStarted = $false
 $primaryError = $null
 $cleanupError = $null
 try {
     $installStarted = $true
-    Invoke-CheckedProcess $resolvedInstaller @("/S", "/NS", "/D=$installRoot")
+    $installFlags = if ($Distribution) { @("/S", "/D=$installRoot") } else { @("/S", "/NS", "/D=$installRoot") }
+    Invoke-CheckedProcess $resolvedInstaller $installFlags
 
     $mainBinary = Join-Path $installRoot "loupist.exe"
+    if ($Distribution) {
+        if (-not (Test-Path -LiteralPath $startLink -PathType Leaf)) {
+            throw "Start menu shortcut missing after install."
+        }
+        $folder = (New-Object -ComObject Shell.Application).Namespace($startMenu)
+        $shortcut = $folder.ParseName("$productName.lnk")
+        if ($shortcut.ExtendedProperty("System.AppUserModel.ID") -ne $bundleIdentifier -or
+            $shortcut.ExtendedProperty("System.Link.TargetParsingPath") -ne $mainBinary) {
+            throw "Start menu shortcut has the wrong app ID or installed target."
+        }
+        Write-Host "Verified Start menu target and notifications app ID $bundleIdentifier."
+    }
     $runtimeDir = Join-Path $installRoot "pi-runtime"
     $piBinary = Join-Path $runtimeDir "loupist-pi.exe"
     $openbbRuntime = Join-Path $runtimeDir "openbb"
     $openbbBinary = Join-Path $openbbRuntime "loupist-openbb.exe"
     $agentDir = Join-Path $installRoot "loupist-agent"
+    $pythonRuntime = Join-Path $installRoot "python-runtime"
+    $pythonWorker = Join-Path $pythonRuntime "loupist-python-worker.exe"
+    $ripgrep = Join-Path $runtimeDir "workspace-tools\rg.exe"
+    $embedAssets = Join-Path $installRoot "embed_assets"
     $uninstaller = Join-Path $installRoot "uninstall.exe"
 
     $retiredCore = Join-Path $installRoot "loupist-core.exe"
@@ -232,6 +375,11 @@ try {
         $mainBinary,
         $piBinary,
         $openbbBinary,
+        $pythonWorker,
+        $ripgrep,
+        (Join-Path $embedAssets "config.json"),
+        (Join-Path $embedAssets "model.safetensors"),
+        (Join-Path $embedAssets "tokenizer.json"),
         (Join-Path $runtimeDir "package.json"),
         (Join-Path $runtimeDir ".pi-version"),
         (Join-Path $runtimeDir ".pi-archive.sha256"),
@@ -299,7 +447,7 @@ try {
     if ($openbbNativeFiles.Count -eq 0) {
         throw "Installed OpenBB runtime contains no native Windows files."
     }
-    $installedNativeBinaries = @($mainBinary, $piBinary)
+    $installedNativeBinaries = @($mainBinary, $piBinary, $pythonWorker, $ripgrep)
     $installedNativeBinaries += $openbbNativeFiles
     foreach ($binary in $installedNativeBinaries) {
         Assert-X64Pe $binary
@@ -320,15 +468,16 @@ try {
         throw "Installed app registration identity is invalid."
     }
 
-    $sourceAgentDir = Join-Path $appRoot "agent"
-    $sourceAgentFiles = @(Get-ChildItem -LiteralPath $sourceAgentDir -Recurse -File -Force)
+    $resourceConfig = if ($Qa -or $Distribution) { "tauri.package-smoke.conf.json" } else { "tauri.release.conf.json" }
+    $resourceMap = (Get-Content -LiteralPath (Join-Path $appRoot "src-tauri\$resourceConfig") -Raw |
+        ConvertFrom-Json).bundle.resources
+    $agentEntries = @($resourceMap.PSObject.Properties | Where-Object { $_.Value -like "loupist-agent/*" })
     $installedAgentFiles = @(Get-ChildItem -LiteralPath $agentDir -Recurse -File -Force)
-    if ($sourceAgentFiles.Count -ne $installedAgentFiles.Count) {
-        throw "Installed agent tree differs from the source tree."
+    if ($agentEntries.Count -eq 0 -or $agentEntries.Count -ne $installedAgentFiles.Count) {
+        throw "Installed agent tree differs from the configured bundle."
     }
-    foreach ($sourceFile in $sourceAgentFiles) {
-        $relative = [IO.Path]::GetRelativePath($sourceAgentDir, $sourceFile.FullName)
-        Assert-SameFile $sourceFile.FullName (Join-Path $agentDir $relative)
+    foreach ($entry in $agentEntries) {
+        Assert-SameFile (Join-Path "$appRoot\src-tauri" $entry.Name) (Join-Path $installRoot $entry.Value)
     }
     Assert-SameFile (Join-Path $repoRoot "LICENSE") (Join-Path $installRoot "LICENSE")
     Assert-SameFile (Join-Path $repoRoot "NOTICE") (Join-Path $installRoot "NOTICE")
@@ -354,8 +503,40 @@ try {
         "--openbb-runtime", $openbbRuntime
     ) 300
 
+    Invoke-CheckedProcess $pythonBinary @(
+        (Join-Path $scriptDir "stage_python_runtime.py"),
+        "--runtime", $pythonRuntime,
+        "--smoke"
+    ) 300
+    Invoke-CheckedProcess $pythonBinary @(
+        (Join-Path $scriptDir "stage_workspace_tools.py"),
+        "--runtime", $runtimeDir,
+        "--target", "x86_64-pc-windows-msvc",
+        "--verify"
+    )
+    Invoke-CheckedProcess $pythonBinary @(
+        (Join-Path $scriptDir "stage-embed-assets.py"),
+        "--destination", $embedAssets,
+        "--verify"
+    )
+
+    if ($Qa) {
+        $homeDirectory = [Environment]::GetFolderPath("UserProfile")
+        $qaProfile = Join-Path $homeDirectory ".loupist\profiles\$($qaConfig.identifier)"
+        Test-InstalledRestart $mainBinary $productName $qaProfile $pythonBinary -WorkspaceQa
+    }
+    if ($Distribution) {
+        $homeDirectory = [Environment]::GetFolderPath("UserProfile")
+        $productionProfile = Join-Path $homeDirectory ".loupist"
+        Test-InstalledRestart $mainBinary $productName $productionProfile $pythonBinary
+        Invoke-CheckedProcess $mainBinary @("--check-bundled-helpers") 420
+        if (Test-Path -LiteralPath $productionProfile) {
+            throw "Headless distribution preflight wrote to the production app profile."
+        }
+    }
+
     if ($RequireDistributionSigning) {
-        $signedBinaries = @($mainBinary, $piBinary, $uninstaller)
+        $signedBinaries = @($mainBinary, $piBinary, $pythonWorker, $ripgrep, $uninstaller)
         $signedBinaries += $openbbNativeFiles
         foreach ($binary in $signedBinaries) {
             Assert-Authenticode $binary
@@ -387,6 +568,9 @@ try {
                 $installRoot `
                 $uninstallRegistryPath `
                 $productRegistryPath
+            if ($Distribution -and ((Test-Path -LiteralPath $startLink) -or (Test-Path -LiteralPath $desktopLink))) {
+                throw "An installed shortcut remained after uninstall."
+            }
         }
     } catch {
         $cleanupError = $_

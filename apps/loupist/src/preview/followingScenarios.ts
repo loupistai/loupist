@@ -4,6 +4,7 @@
  * field, or the New Loupist dialog. Listing searches go to the mock host's OpenFIGI
  * (`bridge.assets`), whose listings are partly fictional; nothing is sent while typing.
  */
+import { hanulFixture, installAsset, nvidiaFixture } from "./assets";
 import i18n from "../i18n";
 import { prepareFixture, previewKo, type PreviewBridge } from "./fixtures";
 import type { PreviewScenario } from "./scenarios";
@@ -87,7 +88,7 @@ export function followingScenarios({ base, select, until }: Helpers): PreviewSce
   const rows = (count: number) => () => document.querySelectorAll(`${PAGE} .following-row`).length === count ? select(`${PAGE} .following-list`) : null;
   return [
     scenario({ id: "following-empty", title: "Following with nothing followed: the field and one sentence", follows: [], landmark: () => select(`${PAGE} .following-empty`) }),
-    scenario({ id: "following-few", title: "Following three assets: name and listing, one followed by name alone, and Stop following", landmark: rows(3) }),
+    scenario({ id: "following-few", follows: [FEW[2]!], title: "Following three assets with two stored prices", landmark: rows(3), ready: bridge => { installAsset(bridge, hanulFixture()); installAsset(bridge, nvidiaFixture()); } }),
     scenario({
       id: "following-many", title: "Following 100 assets, scrolled, with the field pinned under the header", follows: MANY,
       landmark: () => document.querySelectorAll(`${PAGE} .following-row`).length === 100 ? select(`${PAGE} .following-search`) : null,

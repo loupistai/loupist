@@ -111,6 +111,7 @@ type SubmitChat = (
   editMessageId?: ChatSubmission["editMessageId"],
   editVisualId?: string,
   clientMessageId?: string,
+  planProvider?: string,
 ) => Promise<ChatAdmission>;
 
 type RetryReplay = {
@@ -761,6 +762,7 @@ export function useChatSubmission({
         threadId, claimedItem.text, claimedItem.privateChat, claimedItem.modelProfileId, claimedItem.thinkingLevel, claimedItem.runOptions,
         claimedItem.files, claimedItem.pins, claimedItem.selectedArtifact, claimedItem.asOf, claimedItem.deepResearch, claimedItem.replaceLastExchange, claimedItem.editMessageId, claimedItem.editVisualId,
         botQueuedTurnKey(claimedItem.id),
+        ...(claimedItem.planProvider ? [claimedItem.planProvider] : []),
       );
     } catch (cause) {
       draftSession.update((current) =>
@@ -836,12 +838,13 @@ export function useChatSubmission({
 
   const composerChoices = useCallback((): ResearchHandoffChoices => ({
     modelProfileId: requestProfile,
+    ...(modelSelection.plan_provider ? { planProvider: modelSelection.plan_provider } : {}),
     thinkingLevel: requestLevel,
     runOptions: { ...requestOptions },
     useMemory: !privateChat,
     updateMemory: !privateChat,
   // eslint-disable-next-line react-hooks/exhaustive-deps -- run options compare by value
-  }), [requestProfile, requestLevel, requestOptionsKey, privateChat]);
+  }), [requestProfile, modelSelection.plan_provider, requestLevel, requestOptionsKey, privateChat]);
 
   const captureSubmission = (text: string, files: FileUIPart[], asOf: string | null | undefined = draft?.asOf, deepResearch?: DeepResearchSend): QueuedChatMessage => ({
     id: crypto.randomUUID(),
@@ -851,6 +854,7 @@ export function useChatSubmission({
     ...(deepResearch ? { deepResearch } : {}),
     privateChat,
     modelProfileId: requestProfile,
+    ...(modelSelection.plan_provider ? { planProvider: modelSelection.plan_provider } : {}),
     thinkingLevel: requestLevel,
     runOptions: { ...requestOptions },
     files: files.map((file) => ({ ...file })),
@@ -1062,6 +1066,7 @@ export function useChatSubmission({
       : selectedArtifact ? { artifact_id: selectedArtifact.artifact_id, revision: selectedArtifact.revision } : undefined;
     const capturedPrivateChat = privateChat;
     let resolvedProfile = requestProfile;
+    let planProvider = modelSelection.plan_provider;
     let resolvedLevel = requestLevel;
     let resolvedOptions = { ...requestOptions };
     let composerModel: ComposerModelForSend | undefined;
@@ -1088,6 +1093,7 @@ export function useChatSubmission({
           throw new Error(t("chatView.chooseAnAvailableModelInChatOrSettingsChat"));
         }
         resolvedProfile = selection.model_profile_id;
+        planProvider = selection.plan_provider;
         resolvedLevel = selection.thinking_level;
         resolvedOptions = { ...selection.run_options };
         composerModel = selection.composerModel;
@@ -1124,6 +1130,7 @@ export function useChatSubmission({
             update_memory: !capturedPrivateChat,
             ...(effectiveAsOf ? { as_of: effectiveAsOf } : {}),
             model_profile_id: resolvedProfile,
+            ...(planProvider ? { plan_provider: planProvider } : {}),
             thinking_level: resolvedLevel,
             run_options: resolvedOptions,
             mentioned_connection_ids: extractMentionedConnectionIds(text),
@@ -1241,6 +1248,7 @@ export function useChatSubmission({
           if (editInvalidated()) return false;
           if (!selection.auto && !selection.model_profile_id) throw new Error(t("chatView.chooseAnAvailableModelInChatOrSettingsChat"));
           item.modelProfileId = selection.model_profile_id;
+          item.planProvider = selection.plan_provider;
           item.thinkingLevel = selection.thinking_level;
           item.runOptions = { ...selection.run_options };
           composerModel = selection.composerModel;
@@ -1360,6 +1368,7 @@ export function useChatSubmission({
         if (needsThread && visitLeft()) return false;
         if (!selection.auto && !selection.model_profile_id) throw new Error(t("chatView.chooseAnAvailableModelInChatOrSettingsChat"));
         item.modelProfileId = selection.model_profile_id;
+          item.planProvider = selection.plan_provider;
         item.thinkingLevel = selection.thinking_level;
         item.runOptions = { ...selection.run_options };
         composerModel = selection.composerModel;

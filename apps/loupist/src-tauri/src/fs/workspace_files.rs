@@ -121,14 +121,44 @@ pub(super) fn open_relative(
     path: &str,
     directory: bool,
 ) -> Result<File, CommandError> {
-    let full = root.path().join(path);
-    let _ancestors =
-        crate::fs::windows::open_parent_directories_no_reparse(&full).map_err(io_error)?;
-    if directory {
-        crate::fs::windows::open_directory_no_reparse(&full).map_err(io_error)
-    } else {
-        crate::fs::windows::open_regular_no_reparse(&full).map_err(io_error)
+    use crate::fs::windows::{open_child_directory, open_child_regular};
+
+    if path == "." {
+        if !directory {
+            return Err(CommandError::invalid("select a workspace file"));
+        }
+        return root.directory_handle().try_clone().map_err(io_error);
     }
+    open_windows_entry(
+        root,
+        path,
+        if directory {
+            open_child_directory
+        } else {
+            open_child_regular
+        },
+    )
+}
+
+#[cfg(windows)]
+fn open_windows_entry(
+    root: &BoundLoupistRoot,
+    path: &str,
+    open_leaf: fn(&File, &std::ffi::OsStr) -> std::io::Result<File>,
+) -> Result<File, CommandError> {
+    use crate::fs::windows::open_child_directory;
+    use std::ffi::OsStr;
+    let mut parts = path.rsplitn(2, '/');
+    let leaf = OsStr::new(parts.next().unwrap());
+    let mut ancestors = Vec::new();
+    if let Some(parent) = parts.next() {
+        for component in parent.split('/') {
+            let current = ancestors.last().unwrap_or(root.directory_handle());
+            ancestors.push(open_child_directory(current, OsStr::new(component)).map_err(io_error)?);
+        }
+    }
+    let parent = ancestors.last().unwrap_or(root.directory_handle());
+    open_leaf(parent, leaf).map_err(io_error)
 }
 
 #[cfg(not(any(unix, windows)))]
@@ -188,11 +218,19 @@ pub(crate) fn list(
     }
     #[cfg(windows)]
     {
+        use crate::fs::windows::{
+            filesystem_identity, open_directory_no_reparse, open_parent_directories_no_reparse,
+        };
         // Windows directory handles omit delete sharing; retained ancestors stop
         // a rename/reparse replacement during this path-based directory walk.
         let full = root.path().join(&path);
-        let _ancestors =
-            crate::fs::windows::open_parent_directories_no_reparse(&full).map_err(io_error)?;
+        let _ancestors = open_parent_directories_no_reparse(&full).map_err(io_error)?;
+        let named = open_directory_no_reparse(&full).map_err(io_error)?;
+        if filesystem_identity(&directory).map_err(io_error)?
+            != filesystem_identity(&named).map_err(io_error)?
+        {
+            return Err(CommandError::conflict("workspace directory changed; retry"));
+        }
         for (index, entry) in std::fs::read_dir(&full).map_err(io_error)?.enumerate() {
             if index >= MAX_DIRECTORY_ENTRIES {
                 truncated = true;
@@ -326,6 +364,17 @@ pub(crate) fn exact_bytes(
     let path = relative_path(input)?;
     let file = open_relative(root, &path, false)?;
     let before = file.metadata().map_err(io_error)?;
+    #[cfg(windows)]
+    let validate_link_count = || {
+        if crate::fs::windows::number_of_links(&file).map_err(io_error)? != 1 {
+            return Err(CommandError::invalid(
+                "select a workspace file without hard links",
+            ));
+        }
+        Ok(())
+    };
+    #[cfg(windows)]
+    validate_link_count()?;
     let limit_error = || {
         let size = if limit >= 1024 * 1024 && limit.is_multiple_of(1024 * 1024) {
             format!("{} MiB", limit / (1024 * 1024))
@@ -349,6 +398,8 @@ pub(crate) fn exact_bytes(
         .read_to_end(&mut bytes)
         .map_err(io_error)?;
     let after = file.metadata().map_err(io_error)?;
+    #[cfg(windows)]
+    validate_link_count()?;
     if bytes.len() > limit {
         return Err(limit_error());
     }
@@ -382,8 +433,19 @@ pub(crate) fn exact_text(
 
 pub(crate) fn check_existing(root: &BoundLoupistRoot, input: &str) -> Result<String, CommandError> {
     let path = relative_path(input)?;
+    #[cfg(windows)]
+    if path != "." {
+        let file = open_windows_entry(root, &path, crate::fs::windows::open_child_for_reveal)?;
+        let metadata = file.metadata().map_err(io_error)?;
+        if !(metadata.is_file() || metadata.is_dir()) {
+            return Err(CommandError::invalid(
+                "select a workspace file or directory",
+            ));
+        }
+    }
     // Try the exact entry as a directory, then as a regular file. Neither path
     // follows a symlink or launches an executable.
+    #[cfg(not(windows))]
     if open_relative(root, &path, true).is_err() {
         open_relative(root, &path, false)?;
     }
@@ -426,6 +488,28 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let root = BoundLoupistRoot::open_unbound(dir.path().canonicalize().unwrap()).unwrap();
         (dir, root)
+    }
+
+    #[test]
+    #[cfg(windows)]
+    fn reveal_accepts_a_file_held_for_writing_and_preview_waits_for_close() {
+        use std::os::windows::fs::OpenOptionsExt;
+        let (dir, root) = fixture();
+        let relative = "잠긴 문서, 1.txt";
+        let file = dir.path().join(relative);
+        std::fs::write(&file, "저장된 내용").unwrap();
+        let writer = std::fs::OpenOptions::new()
+            .write(true)
+            .share_mode(0)
+            .open(&file)
+            .unwrap();
+        assert_eq!(check_existing(&root, relative).unwrap(), relative);
+        assert!(read(&root, relative).is_err());
+        drop(writer);
+        assert_eq!(
+            read(&root, relative).unwrap().content.as_deref(),
+            Some("저장된 내용")
+        );
     }
 
     #[test]

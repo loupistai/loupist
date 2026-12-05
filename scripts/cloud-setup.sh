@@ -6,11 +6,12 @@ if [ "${1:-}" = --quiet ]; then
     LOG=${TMPDIR:-/tmp}/loupist-cloud-setup.log
     if sh "$0" > "$LOG" 2>&1; then
         tail -n 2 "$LOG"
-        exit 0
+    else
+        status=$?
+        tail -n 20 "$LOG" >&2
+        exit "$status"
     fi
-    status=$?
-    tail -n 20 "$LOG" >&2
-    exit "$status"
+    exit 0
 fi
 
 ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)

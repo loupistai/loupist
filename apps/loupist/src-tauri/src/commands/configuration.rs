@@ -142,12 +142,16 @@ pub(super) fn update_config(
             request.set.world_chat_daily_requests,
         ];
         if allowances.into_iter().flatten().any(|limit| limit > 0) {
-            let mut minimum = crate::knowledge::GraphProcessingSettings::default().max_llm_calls;
+            let mut minimum = crate::scheduled_tasks::allowance::MIN_DAILY_REQUESTS;
             for profile in state.store.list_loupists().map_err(super::map_store)? {
                 if let Ok(connection) = state.store.lock_loupist(&profile.id) {
                     if let Ok(settings) = crate::knowledge::load_settings(&connection, &profile.id)
                     {
-                        minimum = minimum.max(settings.max_llm_calls);
+                        if settings.max_llm_calls
+                            != crate::knowledge::GraphProcessingSettings::default().max_llm_calls
+                        {
+                            minimum = minimum.max(settings.max_llm_calls);
+                        }
                     }
                 }
             }
@@ -209,8 +213,8 @@ pub(super) fn update_config(
     present(state, snapshot)
 }
 
-#[tauri::command(async, rename_all = "snake_case")]
-pub fn config_reveal(
+#[tauri::command(rename_all = "snake_case")]
+pub async fn config_reveal(
     request: ConfigReadRequest,
     state: State<'_, AppState>,
 ) -> Result<(), CommandError> {
@@ -237,10 +241,13 @@ pub fn config_reveal(
     )
     .map_err(super::map_internal)?;
     #[cfg(windows)]
-    std::process::Command::new("explorer.exe")
-        .arg(format!("/select,{}", target.display()))
-        .spawn()
-        .map_err(super::map_internal)?;
+    {
+        let target = target.to_owned();
+        tauri::async_runtime::spawn_blocking(move || crate::util::windows_reveal::reveal(&target))
+            .await
+            .map_err(super::map_internal)?
+            .map_err(super::map_internal)?;
+    }
     #[cfg(not(any(target_os = "macos", windows)))]
     open::that_detached(if target.is_dir() {
         target

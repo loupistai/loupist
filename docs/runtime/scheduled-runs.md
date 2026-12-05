@@ -1,7 +1,7 @@
 # Scheduled runs
 
 Scheduled work reuses ordinary Chat admission. Scheduled research uses the AI account for each run.
-The process has to be running, including while the window is hidden. The Schedule page is [Schedule](../ui/schedule.md).
+The process has to be running, including while the window is hidden. A Windows schedule cannot start the app or wake a sleeping PC. The Schedule page is [Schedule](../ui/schedule.md).
 
 ## Process lifetime
 
@@ -31,20 +31,20 @@ this includes the boot ID, process start ticks and executable identity through
 procfs. Windows uses kill-on-close Job Objects for worker trees. Other Unix
 hosts fail closed with `UnsupportedPlatform`.
 
-Keep running in the menu bar starts off. With no explicit choice, enabling the
+Background operation starts off. With no explicit choice, enabling the
 first active schedule turns it on automatically. The host preserves an
-explicit menu-bar choice. The settings response carries
+explicit background setting. The settings response carries
 `keepRunningChoice: null` for the automatic default, or the user's explicit boolean;
 `keepRunning` is the effective value. Old files without the choice field retain their
 stored boolean as an explicit choice, because its origin cannot be recovered.
-Closing the main window hides it while the effective setting is on.
-Menu Quit and Cmd+Q exit. The tray menu opens the app, selects a Loupist's Schedule
+Closing the main window hides it while background operation is on and the tray is available.
+On Windows, Quit in the notification area menu exits the app. On macOS, Menu Quit and Cmd+Q exit. The tray menu opens the app, selects a Loupist's Schedule
 page, or quits. A finished scheduled run can post an OS notification according
 to its notification policy and OS permissions. That notification does not open the item. Tray selection emits the
 typed `inbox-open` event. Schedules run only while the app process is running,
-including while the window is hidden.
+including while the window is hidden. A Windows schedule cannot start the app or wake a sleeping PC.
 
-Settings → General also offers **Open Loupist at login**, initially off. Turning it
+On macOS, Settings → General also offers **Open Loupist at login**, initially off. Turning it
 on registers the current user's main app with macOS 13+ `SMAppService.mainApp`
 and explicitly enables menu-bar residence. Turning residence off unregisters the
 login item first. Turning login off leaves residence alone. General rereads the

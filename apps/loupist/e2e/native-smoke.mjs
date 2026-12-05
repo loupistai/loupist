@@ -314,7 +314,7 @@ try {
         : null,
       budgetMsLimit: 3_000,
       pass: Boolean(timing.shell) && timing.budgetMs <= 3_000,
-      note: "budgetMs is the in-page paint mark. spawnToObservedMs includes process launch and is not the budget.",
+      note: "budgetMs measures the first interactive control, falling back to driver observation. spawnToObservedMs includes process launch and is not the budget.",
     };
     console.log(JSON.stringify(performanceReport.coldStart));
   });

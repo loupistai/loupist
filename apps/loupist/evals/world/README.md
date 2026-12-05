@@ -52,7 +52,14 @@ cargo build --manifest-path apps/loupist/src-tauri/Cargo.toml \
 `LOUPIST_WORLD_STAGE_LOG=<file>` appends one record per in-process model or embedding
 call (stage, duration, usage; no prompt text) and one `episode` record with the job's
 wall time. A call's duration runs from the host receiving it to its reply; calls of
-one episode sent together overlap, so their sum can exceed the episode time. Both
+one episode sent together overlap, so their sum can exceed the episode time.
+The eval harness also records `publication` stages for preparation, permit waits,
+projection and the writer transaction. The writer record includes the commit
+acknowledgment, counts of reused and newly embedded index texts, and accumulated
+time for its storage operations. The opt-in publication probe checks a normal
+World claim read against the exact retained Source passage. Its observation
+time includes the polling interval. A completed job with no visible support
+has no first cited read. Both
 take `--suite`, a new `--out`, an absolute `--pi-agent-dir`, `--resources` for staged
 embedding resources, and `--keep` to preserve the Loupist folders for investigation. Grading uses the
 canonical Source bytes and completed-job receipts captured in the trace. Other
