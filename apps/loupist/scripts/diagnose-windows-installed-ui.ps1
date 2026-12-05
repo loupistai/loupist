@@ -28,6 +28,12 @@ $evidence = [ordered]@{
         visibleCount = $null; multipleVisible = $null; readerVisibleCount = $null
         matchedBy = 'not-run'; activated = $false
     }
+    revealTrace = [ordered]@{
+        appHwnd = $null; before = $null; immediatelyAfterClick = $null; last = $null
+        nativeMouseEvents = 0; clickPointSource = $null; foregroundTransitions = @()
+        explorerForegroundObserved = $false; targetExplorerForegroundObserved = $false
+        renderedErrorBefore = $null; renderedErrorAfter = $null; renderedErrorObservationUnavailable = $false
+    }
     explorerObservation = $null
     explorerControl = 'not-run'
     explorerControlObservation = $null
@@ -41,6 +47,52 @@ $evidence = [ordered]@{
 }
 
 Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes, System.Windows.Forms, System.Drawing
+Add-Type -TypeDefinition @'
+using System;
+using System.Runtime.InteropServices;
+
+public static class RevealInputProbe
+{
+    [StructLayout(LayoutKind.Sequential)]
+    private struct Point { public int X, Y; }
+    [StructLayout(LayoutKind.Sequential)]
+    private struct MouseInput
+    {
+        public int X, Y;
+        public uint Data, Flags, Time;
+        public UIntPtr ExtraInfo;
+    }
+    [StructLayout(LayoutKind.Sequential)]
+    private struct Input { public uint Type; public MouseInput Mouse; }
+
+    [DllImport("user32.dll")]
+    public static extern IntPtr GetForegroundWindow();
+    [DllImport("user32.dll")]
+    public static extern uint GetWindowThreadProcessId(IntPtr window, out uint processId);
+    [DllImport("user32.dll")]
+    private static extern IntPtr WindowFromPoint(Point point);
+    [DllImport("user32.dll")]
+    private static extern IntPtr GetAncestor(IntPtr window, uint flags);
+    [DllImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool SetCursorPos(int x, int y);
+    [DllImport("user32.dll")]
+    private static extern uint SendInput(uint count, [In] Input[] inputs, int size);
+
+    public static uint Click(IntPtr app, int x, int y)
+    {
+        Point point = new Point { X = x, Y = y };
+        // GA_ROOT associates the WebView child with only the installed app's top-level HWND.
+        if (GetForegroundWindow() != app || GetAncestor(WindowFromPoint(point), 2) != app ||
+            !SetCursorPos(x, y) || GetForegroundWindow() != app || GetAncestor(WindowFromPoint(point), 2) != app)
+            return 0;
+        return SendInput(2, new[] {
+            new Input { Mouse = new MouseInput { Flags = 0x2 } },
+            new Input { Mouse = new MouseInput { Flags = 0x4 } }
+        }, Marshal.SizeOf(typeof(Input)));
+    }
+}
+'@
 $script:App = $null
 $script:Onset = $null
 $script:Step = 'installer verification'
@@ -232,6 +284,7 @@ function Find-FileRevealControl([string]$FixtureContents, [string]$FixtureName) 
                 $probe.readerVisibleCount = $readerButtons.Count
                 if ($readerButtons.Count -eq 1 -and $readerButtons[0].Current.IsEnabled) {
                     $probe.matchedBy = 'file-reader'
+                    $script:FileReader = $ancestor
                     return $readerButtons[0]
                 }
                 return
@@ -244,6 +297,67 @@ function Find-FileRevealControl([string]$FixtureContents, [string]$FixtureName) 
         }
     } catch [Windows.Automation.ElementNotAvailableException] {
         # Reacquire the file reader and its controls on the next poll.
+    }
+}
+
+function Get-RevealForeground {
+    $window = [RevealInputProbe]::GetForegroundWindow()
+    [uint32]$ownerId = 0
+    if ($window -ne [IntPtr]::Zero) {
+        $null = [RevealInputProbe]::GetWindowThreadProcessId($window, [ref]$ownerId)
+    }
+    $owner = if ($ownerId) { Get-Process -Id $ownerId -ErrorAction SilentlyContinue }
+    return [ordered]@{ hwnd = $window.ToInt64(); processId = $ownerId; processName = $owner.ProcessName }
+}
+
+function Read-RenderedRevealError {
+    if (-not $script:FileReader) { return }
+    $hint = @('The last loaded preview is still available below.', '마지막으로 불러온 미리보기는 아래에서 볼 수 있습니다.')
+    $retry = Find-Control @('Try again', '다시 시도') 'Button' -Scope $script:FileReader
+    if (-not $retry) { return }
+    try {
+        $walker = [Windows.Automation.TreeWalker]::RawViewWalker
+        $group = $walker.GetParent($retry)
+        for ($depth = 0; $group -and $depth -lt 3; $depth++) {
+            if ([Windows.Automation.Automation]::Compare($group, $script:FileReader)) { break }
+            if (Find-Control $hint 'Text' -Scope $group) {
+                $labels = @($group.FindAll($script:Descendants, $script:Condition) | ForEach-Object {
+                    $node = $_.Current
+                    if (-not $node.IsOffscreen -and $node.ControlType -eq [Windows.Automation.ControlType]::Text -and
+                        $node.Name -and ($hint -cnotcontains $node.Name)) {
+                        $node.Name
+                    }
+                } | Select-Object -Unique -First 3)
+                $message = ($labels -join ' ') -replace '[\p{Cc}\p{Cf}]', ' '
+                if ($message.Length -gt 240) { return $message.Substring(0, 240) }
+                if ($message) { return $message }
+                break
+            }
+            $group = $walker.GetParent($group)
+        }
+    } catch [Windows.Automation.ElementNotAvailableException] {
+        # The alert may be inserted while UI Automation is enumerating this reader.
+    }
+    return 'Files reader retry displayed without a readable alert message'
+}
+
+function Get-FileRevealClickPoint($Control) {
+    $point = [Windows.Point]::new(0, 0)
+    if ($Control.TryGetClickablePoint([ref]$point)) {
+        $evidence.revealTrace.clickPointSource = 'uia-clickable-point'
+        return $point
+    }
+    $bounds = $Control.Current.BoundingRectangle
+    if ($bounds.IsEmpty -or $bounds.Width -le 0 -or $bounds.Height -le 0) { return }
+    $point = [Windows.Point]::new($bounds.Left + $bounds.Width / 2, $bounds.Top + $bounds.Height / 2)
+    $hit = [Windows.Automation.AutomationElement]::FromPoint($point)
+    $walker = [Windows.Automation.TreeWalker]::RawViewWalker
+    for ($depth = 0; $hit -and $depth -lt 5; $depth++) {
+        if ([Windows.Automation.Automation]::Compare($hit, $Control)) {
+            $evidence.revealTrace.clickPointSource = 'uia-bounds-hit-verified'
+            return $point
+        }
+        $hit = $walker.GetParent($hit)
     }
 }
 
@@ -295,7 +409,7 @@ function Read-ExplorerFixtureUia([long]$Handle, [string]$Name, $Counts) {
 function Measure-ExplorerSelection(
     [string]$ExpectedFile, [string]$ObservationKey, [long]$OnlyHandle = 0,
     [Collections.Generic.HashSet[long]]$ObservedHandles, [Collections.Generic.HashSet[long]]$ExcludedHandles,
-    [switch]$RequireBothWitnesses
+    [switch]$RequireBothWitnesses, [switch]$TraceReveal
 ) {
     $comparison = [StringComparer]::OrdinalIgnoreCase
     $target = Normalize-ShellPath $ExpectedFile
@@ -315,6 +429,21 @@ function Measure-ExplorerSelection(
         $shell = New-Object -ComObject Shell.Application
         Start-Sleep -Milliseconds 600
         $status = Wait-Observation {
+            if ($TraceReveal) {
+                $foreground = Get-RevealForeground
+                $trace = $evidence.revealTrace
+                if ($trace.foregroundTransitions.Count -lt 8 -and
+                    ($null -eq $trace.last -or $trace.last.hwnd -ne $foreground.hwnd)) {
+                    $trace.foregroundTransitions += $foreground
+                }
+                $trace.last = $foreground
+                try {
+                    $rendered = Read-RenderedRevealError
+                    if ($rendered -and $rendered -cne $trace.renderedErrorBefore) { $trace.renderedErrorAfter = $rendered }
+                } catch {
+                    $trace.renderedErrorObservationUnavailable = $true
+                }
+            }
             foreach ($key in @($counts.Keys)) { $counts[$key] = 0 }
             foreach ($window in $shell.Windows()) {
                 try {
@@ -324,9 +453,12 @@ function Measure-ExplorerSelection(
                     if ($null -ne $ExcludedHandles -and $ExcludedHandles.Contains($handle)) { continue }
                     if ($null -ne $ObservedHandles -and $handle) { $null = $ObservedHandles.Add($handle) }
                     $counts.windows++
+                    $isForeground = $TraceReveal -and $handle -ne 0 -and $handle -eq $foreground.hwnd
+                    if ($isForeground) { $trace.explorerForegroundObserved = $true }
                     $view = $window.Document
                     if (-not $comparison.Equals((Normalize-ShellPath $view.Folder.Self.Path), $parent)) { continue }
                     $counts.targetDirectoryWindows++
+                    if ($isForeground) { $trace.targetExplorerForegroundObserved = $true }
                     $uiaSelected = Read-ExplorerFixtureUia $handle $name $counts
                     try {
                         if (Find-ExactShellFixture $view $target) { $counts.shellFixtureWindows++ }
@@ -539,12 +671,36 @@ print(json.dumps({"workspace": paths[0][0]}, ensure_ascii=True))
         $null = Require-Control @($fixtureContents)
         $script:Step = 'find the file reader Reveal control'
         $reveal = Wait-Observation { Find-FileRevealControl $fixtureContents $fixtureName }
-        if (-not $reveal) { throw 'Could not identify an unambiguous file Reveal button.' }
+        if (-not $reveal -or $evidence.explorerButton.matchedBy -cne 'file-reader') {
+            throw 'Could not identify an unambiguous Reveal button in the Files reader.'
+        }
+        $script:Step = 'confirm foreground Files reader before native click'
+        $script:App.Refresh()
+        $appWindow = $script:App.MainWindowHandle
+        $evidence.revealTrace.appHwnd = $appWindow.ToInt64()
+        $keyboard = New-Object -ComObject WScript.Shell
+        $foreground = Wait-Observation {
+            if ([RevealInputProbe]::GetForegroundWindow() -ne $appWindow) { $null = $keyboard.AppActivate($script:App.Id) }
+            $snapshot = Get-RevealForeground
+            $evidence.revealTrace.before = $snapshot
+            return ($snapshot.hwnd -eq $appWindow.ToInt64() -and $snapshot.processId -eq $script:App.Id)
+        }
+        if (-not $foreground) { throw 'The installed app window did not become the foreground input owner.' }
+        try {
+            $evidence.revealTrace.renderedErrorBefore = Read-RenderedRevealError
+        } catch {
+            $evidence.revealTrace.renderedErrorObservationUnavailable = $true
+        }
+        $point = Get-FileRevealClickPoint $reveal
+        if ($null -eq $point) { throw 'The Files Reveal button had no clickable point.' }
         $script:Step = 'file reveal'
-        Activate-Control $reveal
+        $sent = [RevealInputProbe]::Click($appWindow, [int]$point.X, [int]$point.Y)
+        $evidence.revealTrace.nativeMouseEvents = $sent
+        $evidence.revealTrace.immediatelyAfterClick = Get-RevealForeground
+        if ($sent -ne 2) { throw 'The native mouse click did not reach the foreground Files reader.' }
         $evidence.explorerButton.activated = $true
         $evidence.explorer = Measure-ExplorerSelection $fixtureFile 'explorerObservation' `
-            -ObservedHandles $appRevealHandles -RequireBothWitnesses
+            -ObservedHandles $appRevealHandles -RequireBothWitnesses -TraceReveal
     } catch {
         $evidence.explorer = "unobserved ($script:Step)"
     }
