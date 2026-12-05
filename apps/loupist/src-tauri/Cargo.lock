@@ -3201,6 +3201,7 @@ dependencies = [
  "httpdate",
  "iana-time-zone",
  "ignore",
+ "image",
  "keyring",
  "libc",
  "model2vec-rs",

@@ -2,7 +2,7 @@ name: Loupist Windows x64 QA
 
 on:
   push:
-    branches: [codex/windows-x64-qa]
+    branches: [codex/windows-x64-qa, codex/windows-beta]
 
 permissions:
   contents: read
@@ -44,12 +44,26 @@ jobs:
           & $mt.FullName -nologo -manifest $manifest "-outputresource:$($test[0].FullName);#1"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           & $test[0].FullName python_run::snapshot:: python_run::supervise:: python_run::windows_runtime:: `
-            fs::workspace_files::tests:: python_run::workbook::tests:: exact_bytes_ single_process_job_refuses_descendants `
+            commands::clipboard::windows::tests:: fs::workspace_files::tests:: python_run::workbook::tests:: exact_bytes_ single_process_job_refuses_descendants `
             first_attachment_is_readable_in_the_same_turn_python_snapshot prepare_reuses_the_thread_and_wipe_keeps_only_the_runtime_directory
-          exit $LASTEXITCODE
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          # Only the disposable runner's interactive clipboard is touched.
+          Add-Type -AssemblyName System.Windows.Forms
+          Add-Type -AssemblyName System.Drawing
+          $bitmap = [System.Drawing.Bitmap]::new(2,1)
+          $bitmap.SetPixel(0,0,[System.Drawing.Color]::Red)
+          $bitmap.SetPixel(1,0,[System.Drawing.Color]::Blue)
+          try {
+            [System.Windows.Forms.Clipboard]::SetImage($bitmap)
+            & $test[0].FullName --ignored --exact commands::clipboard::windows::tests::reads_the_disposable_runner_bitmap
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          } finally {
+            [System.Windows.Forms.Clipboard]::Clear()
+            $bitmap.Dispose()
+          }
 
   package-smoke:
-    if: github.repository == 'loupistai/loupist'
+    if: github.repository == 'loupistai/loupist' && github.ref == 'refs/heads/codex/windows-x64-qa'
     concurrency:
       group: loupist-windows-x64-${{ github.ref }}
       cancel-in-progress: false

@@ -35,6 +35,7 @@ print(result)
 
 type CheckError = Box<dyn std::error::Error + Send + Sync>;
 
+#[cfg(feature = "windows-qa")]
 pub(crate) async fn check(app: &tauri::AppHandle) -> Result<(), CheckError> {
     let state = app.state::<AppState>();
     let profile = &state.artifacts.app_data_dir;
@@ -43,6 +44,37 @@ pub(crate) async fn check(app: &tauri::AppHandle) -> Result<(), CheckError> {
     {
         return Err("expected the disposable runner's isolated Windows QA profile".into());
     }
+    let receipt = exercise(app).await?;
+    fs::write(
+        profile.join("windows-workspace-qa.json"),
+        serde_json::to_vec_pretty(&receipt)?,
+    )?;
+    Ok(())
+}
+
+/// Use the installed distribution resources and real Tauri command state with
+/// a fresh temporary catalog. No startup, renderer, login, tray or profile recovery
+/// for the user's normal installation is involved in this fixed preflight.
+#[cfg(feature = "windows-beta")]
+pub(crate) fn check_beta(mut context: tauri::Context<tauri::Wry>) -> Result<(), String> {
+    let workspace_check = || -> Result<(), CheckError> {
+        let temporary = tempfile::Builder::new()
+            .prefix("loupist-workspace-preflight-")
+            .tempdir()?;
+        context.config_mut().app.windows.clear();
+        let app = tauri::Builder::default().any_thread().build(context)?;
+        let state = AppState::initialize_in(app.handle(), &temporary.path().join("profile"))?;
+        app.manage(state);
+        let receipt = tauri::async_runtime::block_on(exercise(app.handle()))?;
+        println!("Installed workspace host results: {receipt}");
+        app.cleanup_before_exit();
+        Ok(())
+    };
+    workspace_check().map_err(|error| format!("installed Windows workspace preflight: {error}"))
+}
+
+async fn exercise(app: &tauri::AppHandle) -> Result<Value, CheckError> {
+    let state = app.state::<AppState>();
     let loupist = create_managed_loupist(
         &state,
         LoupistCreateRequest {
@@ -74,12 +106,7 @@ pub(crate) async fn check(app: &tauri::AppHandle) -> Result<(), CheckError> {
             Err(error) => eprintln!("Installed {name} failed: {error}"),
         }
     }
-    let receipt = json!({"run_python": python?, "workspace_workbook_read": workbook?});
-    fs::write(
-        profile.join("windows-workspace-qa.json"),
-        serde_json::to_vec_pretty(&receipt)?,
-    )?;
-    Ok(())
+    Ok(json!({"run_python": python?, "workspace_workbook_read": workbook?}))
 }
 
 async fn check_python(

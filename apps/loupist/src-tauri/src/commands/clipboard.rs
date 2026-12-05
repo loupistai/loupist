@@ -4,14 +4,14 @@ use crate::app::CommandError;
 #[cfg_attr(test, derive(ts_rs::TS))]
 #[serde(tag = "status", rename_all = "camelCase")]
 pub(crate) enum ClipboardImage {
-    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+    #[cfg_attr(not(any(target_os = "macos", windows)), allow(dead_code))]
     Image {
         #[serde(rename = "dataBase64")]
         data_base64: String,
     },
-    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+    #[cfg_attr(not(any(target_os = "macos", windows)), allow(dead_code))]
     NoImage,
-    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+    #[cfg_attr(not(any(target_os = "macos", windows)), allow(dead_code))]
     TooLarge,
     #[cfg_attr(target_os = "macos", allow(dead_code))]
     Unavailable,
@@ -30,7 +30,9 @@ pub(crate) fn clipboard_read_image(
     return Ok(macos::read_image(
         &objc2_app_kit::NSPasteboard::generalPasteboard(),
     ));
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(windows)]
+    return Ok(windows::read_image());
+    #[cfg(not(any(target_os = "macos", windows)))]
     Ok(ClipboardImage::Unavailable)
 }
 
@@ -126,3 +128,6 @@ mod macos {
         }
     }
 }
+
+#[cfg(windows)]
+mod windows;

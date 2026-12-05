@@ -67,14 +67,16 @@ pub(crate) const E2E_APP_IDENTIFIER: &str = "com.monarchjuno.loupist.e2e";
 pub fn run() {
     // Run before Tauri construction, single-instance registration or app-data
     // recovery: preflight must never open the production profile or a window.
+    let context = tauri::generate_context!();
     #[cfg(any(target_os = "macos", all(windows, feature = "windows-beta")))]
     if let Some(result) = bundle_self_test::requested(std::env::args_os()) {
+        #[cfg(all(windows, feature = "windows-beta"))]
+        let result = result.and_then(|_| commands::windows_qa::check_beta(context));
         if let Err(error) = &result {
             eprintln!("Release helper preflight failed: {error}");
         }
         std::process::exit(if result.is_ok() { 0 } else { 1 });
     }
-    let context = tauri::generate_context!();
     #[cfg(all(windows, feature = "windows-qa"))]
     {
         #[cfg(not(debug_assertions))]

@@ -358,7 +358,11 @@ impl AppState {
         #[cfg(not(feature = "e2e"))]
         let requested_app_data_dir =
             app_data_dir_for_build(user_home, app.config().identifier.as_str());
-        let app_data_dir = pin_app_data_dir(&requested_app_data_dir)?;
+        Self::initialize_in(app, &requested_app_data_dir)
+    }
+
+    pub(crate) fn initialize_in(app: &AppHandle, directory: &Path) -> Result<Self, CommandError> {
+        let app_data_dir = pin_app_data_dir(directory)?;
         let instance_lock = Arc::new(AppInstanceLock::acquire(&app_data_dir)?);
 
         let process_lease_dir = app_data_dir.join("process-leases");

@@ -1075,7 +1075,9 @@ pub(crate) fn window_event(window: &tauri::Window, event: &tauri::WindowEvent) {
             if let Some(state) = window.try_state::<AppState>() {
                 if close_window(
                     &NativeEffects(window.app_handle().clone()),
-                    read_settings(&state.artifacts.app_data_dir).is_ok_and(|s| s.keep_running),
+                    window.app_handle().tray_by_id(TRAY_ID).is_some()
+                        && read_settings(&state.artifacts.app_data_dir)
+                            .is_ok_and(|s| s.keep_running),
                 ) {
                     MAIN_FOCUSED.store(false, Ordering::Relaxed);
                     api.prevent_close();
