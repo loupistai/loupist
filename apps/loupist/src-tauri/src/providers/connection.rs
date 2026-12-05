@@ -508,6 +508,9 @@ pub async fn provider_connect(
     state: State<'_, AppState>,
     app: tauri::AppHandle,
 ) -> Result<ModelCatalogView, CommandError> {
+    if request.provider == crate::commands::provider_runtimes::google::PROVIDER {
+        return crate::commands::provider_runtimes::google::connect(&state).await;
+    }
     let provider = sign_in_option(&request.provider)?;
     let _funding = state.provider_support.changing_funding(&request.provider)?;
     let admission = state.provider_support.acquire_oauth().await?;
@@ -690,6 +693,9 @@ pub async fn provider_disconnect(
     request: ProviderConnectionRequest,
     state: State<'_, AppState>,
 ) -> Result<ModelCatalogView, CommandError> {
+    if request.provider == crate::commands::provider_runtimes::google::PROVIDER {
+        return crate::commands::provider_runtimes::google::forget(&state);
+    }
     validate_connectable(&state, &request.provider)?;
     let agent_dir = state.pi_agent_data_dir()?;
     // A Disconnected card's Remove: nothing is signed in, only the record stays.

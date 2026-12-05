@@ -2140,3 +2140,181 @@ async fn finished_answers_store_number_checks_and_the_as_of_date() {
     );
     assert!(!prompt.contains(written), "{prompt}");
 }
+
+#[cfg(all(target_os = "macos", target_arch = "aarch64", debug_assertions))]
+#[tokio::test]
+async fn research_chat_switches_from_google_to_chatgpt_and_back_after_restart() {
+    use crate::commands::{
+        chat_runtime::{send_chat, ChatEventSink},
+        provider_runtimes::google,
+    };
+    use std::os::unix::fs::PermissionsExt;
+    let temp = tempfile::tempdir().unwrap();
+    let workspace = temp.path().join("workspace");
+    initialized_workspace(&workspace, "switch");
+    let app = temp.path().join("app");
+    let mut state = AppState::for_persistent_test(app.clone());
+    install_chat_rpc_fixture(
+        &mut state,
+        temp.path(),
+        include_str!("fixtures/model_gone_pi.py"),
+    );
+    install_model_gone_catalog(&state);
+    fs::write(state.pi_agent_data_dir().unwrap().join("auth.json"),
+        r#"{"openai":{"type":"oauth","access":"fixture","refresh":"fixture","expires":4102444800000}}"#).unwrap();
+    let fixtures = app.join("fixtures");
+    fs::create_dir(&fixtures).unwrap();
+    let agent = fixtures.join("antigravity-acp");
+    fs::write(&agent, include_str!("fixtures/google_switch.py")).unwrap();
+    fs::set_permissions(&agent, fs::Permissions::from_mode(0o700)).unwrap();
+    let view = google::connect(&state).await.unwrap();
+    let gemini = &view
+        .models
+        .iter()
+        .find(|model| model.provider == google::PROVIDER)
+        .unwrap()
+        .id;
+    let owner = profile("loupist-switch", &workspace, 1);
+    seed_profile(state.store.as_ref(), &owner);
+    let thread = chat("chat-switch", &owner.id, 1);
+    state.store.create_chat(&thread).unwrap();
+    let request = |id: &str, model: &str, text: &str, plan: Option<String>| ChatSendRequest {
+        model_profile_id: model.into(),
+        thinking_level: "off".into(),
+        plan_provider: plan,
+        ..send_request(id, &owner.id, &thread.id, text)
+    };
+    for (id, model, text, plan) in [
+        (
+            "switch-a1",
+            gemini.as_str(),
+            "first synthetic question",
+            None,
+        ),
+        (
+            "switch-b",
+            "openai/gpt-6.1-sol",
+            "middle synthetic question",
+            Some("openai".into()),
+        ),
+    ] {
+        send_chat(
+            request(id, model, text, plan),
+            ChatEventSink::new(|_| Ok(())),
+            &state,
+            None,
+        )
+        .await
+        .unwrap();
+        drain(&state).await;
+    }
+    let pi = fs::read_to_string(temp.path().join("gpt-6.1-sol-prompt.txt")).unwrap();
+    assert!(pi.contains("Google fixture answered first synthetic question"));
+    assert!(pi.contains("middle synthetic question"));
+    state.close_after_turns_for_restart_test().await;
+    let reopened = AppState::for_persistent_test(app);
+    send_chat(
+        request("switch-a2", gemini, "final synthetic question", None),
+        ChatEventSink::new(|_| Ok(())),
+        &reopened,
+        None,
+    )
+    .await
+    .unwrap();
+    drain(&reopened).await;
+    let chat = reopened.store.get_chat(&thread.id).unwrap().unwrap();
+    let texts: Vec<_> = chat.messages.iter().map(|m| m.content.as_str()).collect();
+    assert_eq!(
+        texts,
+        [
+            "first synthetic question",
+            "Google fixture answered first synthetic question",
+            "middle synthetic question",
+            "Answered on Auto.",
+            "final synthetic question",
+            "Google fixture answered final synthetic question"
+        ]
+    );
+    let receipts: Vec<serde_json::Value> = fs::read_to_string(fixtures.join("google-turns.jsonl"))
+        .unwrap()
+        .lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect();
+    assert_eq!(receipts.len(), 2);
+    assert_ne!(receipts[0]["session"], receipts[1]["session"]);
+    let history: serde_json::Value =
+        serde_json::from_str(receipts[1]["prompt"][0]["text"].as_str().unwrap()).unwrap();
+    let history = history["conversation_history"].as_array().unwrap();
+    assert_eq!(history.len(), 4);
+    for (item, text) in history.iter().zip(&texts[..4]) {
+        assert_eq!(item["text"].as_str(), Some(*text));
+        assert_eq!(item.as_object().unwrap().len(), 2);
+    }
+    // A model change while streaming cannot redirect the in-flight Google turn.
+    let waiting = fixtures.join("google-waiting");
+    send_chat(
+        request("switch-stop", gemini, "wait for a synthetic stop", None),
+        ChatEventSink::new(move |event| {
+            if matches!(event, ChatStreamEvent::Delta { ref text, .. } if text == "text before Stop") {
+                fs::write(&waiting, []).unwrap();
+            }
+            Ok(())
+        }),
+        &reopened,
+        None,
+    )
+    .await
+    .unwrap();
+    tokio::time::timeout(std::time::Duration::from_secs(5), async {
+        while !fixtures.join("google-waiting").exists() {
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .unwrap();
+    assert!(google::forget(&reopened).is_err());
+    assert!(send_chat(
+        request(
+            "switch-busy",
+            "openai/gpt-6.1-sol",
+            "must never launch while busy",
+            Some("openai".into())
+        ),
+        ChatEventSink::new(|_| Ok(())),
+        &reopened,
+        None
+    )
+    .await
+    .is_err());
+    reopened
+        .cancel_run("switch-stop", crate::runs::coordinator::RunKind::Chat)
+        .await
+        .unwrap();
+    drain(&reopened).await;
+    let stopped = reopened.store.get_chat(&thread.id).unwrap().unwrap();
+    assert_eq!(stopped.messages.len(), 8);
+    assert_eq!(
+        stopped.messages.last().unwrap().status,
+        crate::domain::ChatMessageStatus::Aborted
+    );
+    assert_eq!(stopped.messages.last().unwrap().content, "text before Stop");
+    google::forget(&reopened).unwrap();
+    assert!(send_chat(
+        request("switch-forgotten", gemini, "must never fall back", None),
+        ChatEventSink::new(|_| Ok(())),
+        &reopened,
+        None
+    )
+    .await
+    .is_err());
+    assert_eq!(
+        reopened
+            .store
+            .get_chat(&thread.id)
+            .unwrap()
+            .unwrap()
+            .messages
+            .len(),
+        8
+    );
+}

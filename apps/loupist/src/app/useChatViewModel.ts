@@ -6,7 +6,7 @@ import type { ConnectSheetTarget } from "../components/settings/ConnectSheet";
 import type { LoupistUIMessage } from "../chat/ai-sdk";
 import type { RecoveredChatRun } from "../chat/loupistRunRegistry";
 import { chatSessionKey, type HostedWatchPhase } from "../chat/sessionRegistry";
-import { modelRunSelection, resolveExplicitSelection, sameRunSelection, usableCatalogModel } from "../lib/modelSelection";
+import { modelRunSelection, resolveExplicitSelection, sameRunSelection, subscriptionSelection, usableCatalogModel } from "../lib/modelSelection";
 import type { ChatArtifactRef, ChatThread, LoupistBridge, LoupistSummary, ModelRunSelection } from "../types";
 import type { ChatDraft, useChatDrafts } from "./useChatDrafts";
 import type { DraftSaveError } from "./usePersistedChatDraft";
@@ -77,7 +77,7 @@ export function useChatViewModel({
   const selectionError = !selectionReady && model.selectionReadError?.key === effectiveChatKey
     ? model.selectionReadError.message : undefined;
   const carried = choice === undefined && isEmptyChatThreadId(effectiveThreadId) ? model.lastSent : undefined;
-  const carriedChoice = carried && (carried.plan_provider || usableCatalogModel(model.catalog, carried.model_profile_id))
+  const carriedChoice = carried && (subscriptionSelection(carried) || usableCatalogModel(model.catalog, carried.model_profile_id))
     && !sameRunSelection(resolveExplicitSelection(model.catalog, carried), modelRunSelection(resolved)) ? carried : undefined;
   const chosen = choice === undefined ? carriedChoice : choice ?? undefined;
   const modelSelection = chosen ? resolveExplicitSelection(model.catalog, chosen) : modelRunSelection(resolved);
@@ -246,7 +246,8 @@ export function useChatViewModel({
     onModelSelectionChange: changeSelectedModel,
     modelName: chosen ? undefined : resolved?.model?.name,
     modelIsDefault: !chosen && Boolean(resolved?.is_default),
-    noAccount: resolved && resolved.unavailable_reason === "no_connected_account",
+    noAccount: resolved && resolved.unavailable_reason === "no_connected_account" &&
+      !model.catalog?.models.some(item => item.provider === "google-antigravity" && item.credential_source === "saved"),
     onChooseDefault: () => { if (effectiveChatKey) model.resetSelection(effectiveChatKey); },
     onModelUsed: recordSelectedModel,
     onResolveModelSelection: async () => {
@@ -255,6 +256,9 @@ export function useChatViewModel({
       if (!next || next.diagnostics.length) throw new Error(i18n.t("app:app.correctTheConfigurationFileBeforeSending"));
       const catalog = model.catalog ? { ...model.catalog, hidden_model_profile_ids: next.effective.models.hidden_model_profile_ids } : null;
       const override = chosen;
+      if (override?.model_profile_id.startsWith("google-antigravity/") && !usableCatalogModel(catalog, override.model_profile_id)) {
+        throw new Error(i18n.t("onboarding:wizard.googleConnectionFailed"));
+      }
       if (override?.plan_provider && (
         !usableCatalogModel(catalog, override.model_profile_id) ||
         !catalog?.providers.some(account => account.id === override.plan_provider &&

@@ -41,7 +41,7 @@ pub const DOCUMENTS_SKILL_ID: &str = "word-documents";
 pub const SPREADSHEETS_SKILL_ID: &str = "spreadsheets";
 pub const PRESENTATIONS_SKILL_ID: &str = "presentations";
 
-const HARNESS_SCHEMA: &str = "loupist-harness/1";
+pub(crate) const HARNESS_SCHEMA: &str = "loupist-harness/1";
 const RUNTIME_SCHEMA: &str = "loupist-agent-runtime/1";
 const EXTENSION_ENTRYPOINT: &str = "loupist-extension.mjs";
 const PROVIDER_EXTENSION_ENTRYPOINT: &str = "loupist-provider-extension.mjs";

@@ -33,7 +33,7 @@ export type ConnectSheetTarget =
 
 export type ConnectSheetBridge = Pick<LoupistBridge,
   | "providerConnect" | "providerConnectCancel" | "providerConnectOpenBrowser" | "providerConnectSubmitCode"
-  | "providerConfigure" | "providerCustomSave" | "providerPresetSave" | "providerLocalDiscover"
+  | "providerDisconnect" | "providerConfigure" | "providerCustomSave" | "providerPresetSave" | "providerLocalDiscover"
   | "providerCustomTest" | "providerOpenConsole" | "openExternalUrl" | "providerRuntimeFiles" | "providerCheckClient">;
 
 export type ConnectSheetProps = {
@@ -66,6 +66,7 @@ const hasApiPath = (address: string) => {
 
 /** The name a connected provider goes by once Rust returns its catalog. */
 export function connectedName(catalog: ModelCatalog, provider: string) {
+  if (provider === "google-antigravity") return "Google Antigravity";
   const option = catalog.providers.find(item => item.id === provider);
   if (option) return providerShortName(provider, option.status.credential_kind) ?? option.label;
   return catalog.custom_providers.find(item => item.id === provider)?.name ?? provider;
@@ -112,6 +113,10 @@ export function ConnectSheet({ target, catalog, bridge, onCatalogChange, onConne
       </DialogHeader>
       <DialogBody className="connect-sheet-body">
         {view?.kind === "picker" ? <ProviderWays catalog={catalog} includeMore actions={{
+          googleAccount: async connect => {
+            if (connect) finish("google-antigravity", await bridge.providerConnect("google-antigravity", () => {}));
+            else onCatalogChange(await bridge.providerDisconnect("google-antigravity"));
+          },
           runtimeFiles: () => bridge.providerRuntimeFiles(),
         checkClient: client => bridge.providerCheckClient({ client }),
           openExternalUrl: url => bridge.openExternalUrl(url),

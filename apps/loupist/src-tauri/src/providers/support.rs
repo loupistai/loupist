@@ -22,6 +22,7 @@ pub struct ProviderSupportCoordinator {
     maintenance: MaintenanceCoordinator,
     discovery_queue: Arc<tokio::sync::Mutex<()>>,
     chatgpt_funding: Arc<tokio::sync::RwLock<()>>,
+    pub(crate) google_account: Arc<tokio::sync::RwLock<()>>,
 }
 
 #[derive(Debug)]
@@ -255,6 +256,7 @@ impl ProviderSupportCoordinator {
             maintenance,
             discovery_queue: Arc::default(),
             chatgpt_funding: Arc::default(),
+            google_account: Arc::default(),
         }
     }
 

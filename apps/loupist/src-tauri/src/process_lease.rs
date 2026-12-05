@@ -222,6 +222,24 @@ impl ChildProcessJob {
         let process = child
             .raw_handle()
             .ok_or(ProcessLeaseError::IdentityMismatch)? as HANDLE;
+        let job = Self::new_unassigned(active_process_limit)?;
+        // The newly spawned process is still suspended here.
+        if unsafe { AssignProcessToJobObject(job.handle, process) } == 0 {
+            return Err(io::Error::last_os_error().into());
+        }
+        resume_primary_thread(process_id)?;
+        Ok(job)
+    }
+
+    /// Suitable for PROC_THREAD_ATTRIBUTE_JOB_LIST, which attaches this job
+    /// atomically at creation, including if the calling app exits mid-launch.
+    pub(crate) fn raw_handle(&self) -> HANDLE {
+        self.handle
+    }
+
+    pub(crate) fn new_unassigned(
+        active_process_limit: Option<u32>,
+    ) -> Result<Self, ProcessLeaseError> {
         // SAFETY: null security attributes and name request a private,
         // unnamed job object owned solely by this process.
         let handle = unsafe { CreateJobObjectW(std::ptr::null(), std::ptr::null()) };
@@ -252,16 +270,7 @@ impl ChildProcessJob {
             return Err(error.into());
         }
 
-        // SAFETY: both handles are live. The job handle remains owned by the
-        // returned value for at least as long as the child tree is needed.
-        if unsafe { AssignProcessToJobObject(handle, process) } == 0 {
-            let error = io::Error::last_os_error();
-            unsafe { CloseHandle(handle) };
-            return Err(error.into());
-        }
-        let job = Self { handle };
-        resume_primary_thread(process_id)?;
-        Ok(job)
+        Ok(Self { handle })
     }
 
     /// Terminates all live processes in the owned tree. The handle remains

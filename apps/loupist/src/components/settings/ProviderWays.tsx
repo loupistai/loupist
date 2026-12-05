@@ -22,6 +22,7 @@ const SIGN_IN_NOTE: Partial<Record<string, "wizard.chatgptNote">> = { openai: "w
 const KEY_NOTE: Partial<Record<string, "wizard.upstageNote" | "wizard.openrouterNote">> = { upstage: "wizard.upstageNote", openrouter: "wizard.openrouterNote" };
 
 export type ProviderWaysActions = {
+  googleAccount: (connect: boolean) => Promise<void>;
   runtimeFiles: () => Promise<string[]>;
   checkClient: (client: OfficialClient) => Promise<ClientCheck>;
   openExternalUrl: (url: string) => Promise<void>;
@@ -104,6 +105,15 @@ export function ProviderWays({ catalog, omitSignIn = [], includeMore, disabled, 
     catch { setCheckFailed(true); setRuntimeFiles(null); }
     finally { setChecking(false); }
   };
+  const googleConnected = Boolean(catalog?.models.some(model => model.provider === "google-antigravity"));
+  const [googleError, setGoogleError] = useState(false);
+  const changeGoogle = async () => {
+    setGoogleError(false);
+    setRunning("agy");
+    try { await actions.googleAccount(!googleConnected); }
+    catch { setGoogleError(true); }
+    finally { setRunning(null); }
+  };
   const providers = catalog?.providers ?? [];
   const find = (id: string) => providers.find(option => option.id === id);
   /** A connected row shows its state instead of "Recommended", only for the credential that row adds. */
@@ -141,6 +151,13 @@ export function ProviderWays({ catalog, omitSignIn = [], includeMore, disabled, 
           {running === client ? <span role="status">{t("wizard.checkingClient")}</span> : result ? <p role="status">{t(clientCheckLabels[result])}</p> : null}
         </div>;
       })}
+      {runtimeFiles?.includes("agy") || googleConnected ? <div>
+        <p>{t("wizard.googlePersonalInstructions")} <code>agy acp --login</code></p>
+        <button className="connect-link" type="button" disabled={disabled || running !== null} onClick={() => void changeGoogle()}>
+          {t(googleConnected ? "wizard.unlinkGoogle" : "wizard.linkGoogle")}
+        </button>
+        {googleError && <p role="alert">{t("wizard.googleConnectionFailed")}</p>}
+      </div> : null}
       {checkFailed ? <p role="alert">{t("wizard.clientCheckFailed")}</p> : null}
       <ExternalLinkError url={browser.failedUrl} />
     </div>

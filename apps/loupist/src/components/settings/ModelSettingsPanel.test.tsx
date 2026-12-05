@@ -36,6 +36,7 @@ function panelProps(): ComponentProps<typeof ModelSettingsPanel> {
   return {
     catalog, loadError: null,
     bridge: {
+      providerDisconnect: vi.fn(),
       providerConnect: vi.fn().mockResolvedValue(catalog), providerConnectCancel: vi.fn().mockResolvedValue(undefined),
       providerConnectOpenBrowser: vi.fn().mockResolvedValue(undefined), providerConnectSubmitCode: vi.fn().mockResolvedValue(undefined),
       providerConfigure: vi.fn().mockResolvedValue(catalog), providerCustomSave: vi.fn().mockResolvedValue(catalog),

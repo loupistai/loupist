@@ -21,6 +21,10 @@ async fn run_controls(
     temp: &Path,
     _leases: &Path,
 ) -> io::Result<()> {
+    #[cfg(windows)]
+    if matches!(client, OfficialClient::Agy) {
+        return super::google::check_windows(executable).await;
+    }
     let work = temp.join("work");
     std::fs::create_dir(&work)?;
     let mut command = Command::new(executable);

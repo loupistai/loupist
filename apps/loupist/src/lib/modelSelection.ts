@@ -73,12 +73,16 @@ export const hasAiAccount = (catalog: { readonly providers: readonly Credentiale
 export const usableCatalogModel = (catalog: ModelCatalog | null, modelProfileId: string) =>
   visibleCatalogModels(catalog).find((model) => model.id === modelProfileId && model.credential_source !== "missing");
 
+/** Changing billing mode always takes an explicit model choice. */
+export const subscriptionSelection = (selection: ModelRunSelection) =>
+  Boolean(selection.plan_provider || selection.model_profile_id.startsWith("google-antigravity/"));
+
 export const resolveExplicitSelection = (
   catalog: ModelCatalog | null,
   selection: ModelRunSelection,
 ): ModelRunSelection => {
   const model = usableCatalogModel(catalog, selection.model_profile_id);
-  if (!model) return selection.plan_provider ? selection : emptyModelRunSelection();
+  if (!model) return subscriptionSelection(selection) ? selection : emptyModelRunSelection();
   const options = selection.run_options;
   const supported = model.run_controls.length === Object.keys(options).length
     && model.run_controls.every(control => control.choices.some(choice => choice.id === options[control.id]));

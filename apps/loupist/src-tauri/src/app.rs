@@ -596,6 +596,7 @@ impl AppState {
     pub fn model_catalog_view(&self) -> Result<ModelCatalogView, CommandError> {
         let mut snapshot = self.selection_catalog()?;
         snapshot.view.default_selection = Some(snapshot.selection("", "", &Default::default()));
+        crate::commands::provider_runtimes::google::append_models(self, &mut snapshot.view);
         Ok(snapshot.view)
     }
 

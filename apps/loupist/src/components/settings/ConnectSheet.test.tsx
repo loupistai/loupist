@@ -248,3 +248,16 @@ it("ships Google help and both API-key entries even when both subscription clien
     vi.unstubAllEnvs();
   }
 });
+
+it("links the official Google session through its own provider without requesting an API key", async () => {
+  const { bridge, user, sheet, onConnected } = await open({ kind: "picker" });
+  vi.spyOn(bridge, "providerRuntimeFiles").mockResolvedValue(["agy"]);
+  const connect = vi.spyOn(bridge, "providerConnect").mockResolvedValue(await bridge.modelCatalogGet());
+  const key = vi.spyOn(bridge, "providerConfigure");
+  await user.click(within(sheet).getByRole("button", {name: /Using a .*Google subscription/}));
+  await user.click(within(sheet).getByRole("button", {name: "Check standard install locations"}));
+  await user.click(await within(sheet).findByRole("button", {name: "Use my Google subscription"}));
+  expect(connect).toHaveBeenCalledWith("google-antigravity", expect.any(Function));
+  expect(key).not.toHaveBeenCalled();
+  expect(onConnected).toHaveBeenCalledWith("google-antigravity","Google Antigravity");
+});

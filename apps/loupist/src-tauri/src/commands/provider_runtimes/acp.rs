@@ -1,6 +1,5 @@
 //! One official agent process owns one ACP session. A new turn starts with
 //! session/new; prior conversation text is projected by the Chat host.
-#[cfg(test)]
 use crate::domain::{ChatMessage, ChatMessageStatus, ChatRole};
 use serde_json::{json, Value};
 use std::{io, path::Path};
@@ -8,11 +7,11 @@ use tokio::io::{AsyncBufRead, AsyncBufReadExt, AsyncReadExt, AsyncWrite, AsyncWr
 
 /// Populate only a newly created application-owned vendor profile. The
 /// official client handles authentication and stores its own session data.
-pub(super) fn initialize_profile(root: &Path) -> io::Result<()> {
+pub(in crate::commands) fn initialize_profile(root: &Path) -> io::Result<()> {
     let agent = root.join("config/agents/loupist-chat");
     let config = root.join("antigravity-cli");
     std::fs::create_dir_all(&agent)?;
-    std::fs::create_dir(&config)?;
+    std::fs::create_dir_all(&config)?;
     std::fs::write(agent.join("agent.md"), include_str!("antigravity-agent.md"))?;
     std::fs::write(
         config.join("settings.json"),
@@ -21,14 +20,12 @@ pub(super) fn initialize_profile(root: &Path) -> io::Result<()> {
     Ok(())
 }
 
-#[cfg(test)]
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize, PartialEq, Eq)]
-pub(super) struct GeminiModel {
+pub(in crate::commands) struct GeminiModel {
     pub id: String,
     pub name: String,
 }
 
-#[cfg(test)]
 impl GeminiModel {
     fn parse(id: &Value, name: &Value) -> Option<Self> {
         let id = id.as_str()?;
@@ -55,14 +52,12 @@ impl GeminiModel {
     }
 }
 
-#[cfg(test)]
-pub(super) struct SessionModels {
+pub(in crate::commands) struct SessionModels {
     pub offered: Vec<GeminiModel>,
     current: String,
     config_id: Option<String>,
 }
 
-#[cfg(test)]
 impl SessionModels {
     fn from_response(response: &Value) -> io::Result<Self> {
         fn collect(items: &[Value], out: &mut Vec<GeminiModel>) {
@@ -110,7 +105,6 @@ impl SessionModels {
 
 /// The store snapshot ends at the newly admitted request. Rebuild from text
 /// each turn; neither runtime's opaque cursor nor tool records cross providers.
-#[cfg(test)]
 fn text_blocks(messages: &[ChatMessage], user_id: &str) -> io::Result<Vec<Value>> {
     let (current, previous) = messages.split_last().ok_or_else(invalid)?;
     if current.id != user_id
@@ -160,16 +154,14 @@ fn text_blocks(messages: &[ChatMessage], user_id: &str) -> io::Result<Vec<Value>
     Ok(blocks)
 }
 
-pub(super) struct Acp<R, W> {
+pub(in crate::commands) struct Acp<R, W> {
     reader: R,
     writer: W,
     next_id: u64,
     session: Option<String>,
     started: bool,
-    #[cfg(test)]
     prompted: bool,
-    #[cfg(test)]
-    model_selected: bool,
+    selected_model: Option<String>,
 }
 
 fn invalid() -> io::Error {
@@ -179,18 +171,38 @@ fn invalid() -> io::Error {
     )
 }
 
+fn authentication_required(error: &Value) -> bool {
+    if error["code"] != -32000 {
+        return false;
+    }
+    let message = error["message"].as_str().unwrap_or_default();
+    let data = error.get("data").map(Value::to_string).unwrap_or_default();
+    let reason = format!("{message} {data}").to_ascii_lowercase();
+    [
+        "authentication required",
+        "authentication is required",
+        "unauthenticated",
+        "not authenticated",
+        "please sign in",
+        "please log in",
+        "login required",
+        "sign-in required",
+        "must authenticate",
+    ]
+    .iter()
+    .any(|marker| reason.contains(marker))
+}
+
 impl<R: AsyncBufRead + Unpin, W: AsyncWrite + Unpin> Acp<R, W> {
-    pub(super) fn new(reader: R, writer: W) -> Self {
+    pub(in crate::commands) fn new(reader: R, writer: W) -> Self {
         Self {
             reader,
             writer,
             next_id: 0,
             session: None,
             started: false,
-            #[cfg(test)]
             prompted: false,
-            #[cfg(test)]
-            model_selected: false,
+            selected_model: None,
         }
     }
 
@@ -248,6 +260,22 @@ impl<R: AsyncBufRead + Unpin, W: AsyncWrite + Unpin> Acp<R, W> {
                         Some("agent_message_chunk") if update["content"]["type"] == "text" => {
                             text(update["content"]["text"].as_str().ok_or_else(invalid)?)?;
                         }
+                        Some("config_option_update") => {
+                            if let Some(options) = update["configOptions"].as_array() {
+                                if let Some(model) = options
+                                    .iter()
+                                    .find(|opt| opt["category"] == "model" || opt["id"] == "model")
+                                {
+                                    if model["currentValue"].as_str()
+                                        != self.selected_model.as_deref()
+                                    {
+                                        return Err(invalid());
+                                    }
+                                }
+                            } else {
+                                return Err(invalid());
+                            }
+                        }
                         Some("tool_call" | "tool_call_update") => return Err(invalid()),
                         _ => {}
                     }
@@ -258,7 +286,7 @@ impl<R: AsyncBufRead + Unpin, W: AsyncWrite + Unpin> Acp<R, W> {
                 continue;
             }
             if let Some(error) = v.get("error") {
-                return Err(if error["code"] == -32000 {
+                return Err(if authentication_required(error) {
                     io::Error::new(
                         io::ErrorKind::PermissionDenied,
                         "Sign in to Google Antigravity",
@@ -272,7 +300,7 @@ impl<R: AsyncBufRead + Unpin, W: AsyncWrite + Unpin> Acp<R, W> {
         Err(invalid())
     }
 
-    pub(super) async fn initialize(&mut self) -> io::Result<()> {
+    pub(in crate::commands) async fn initialize(&mut self) -> io::Result<()> {
         let hello = self
             .request(
                 "initialize",
@@ -291,8 +319,7 @@ impl<R: AsyncBufRead + Unpin, W: AsyncWrite + Unpin> Acp<R, W> {
         Ok(())
     }
 
-    #[cfg(test)]
-    pub(super) async fn authenticate(&mut self) -> io::Result<()> {
+    pub(in crate::commands) async fn authenticate(&mut self) -> io::Result<()> {
         self.request("authenticate", json!({"methodId":"oauth-personal"}), |_| {
             Ok(())
         })
@@ -300,8 +327,11 @@ impl<R: AsyncBufRead + Unpin, W: AsyncWrite + Unpin> Acp<R, W> {
         Ok(())
     }
 
-    #[cfg(any(target_os = "macos", test))]
-    pub(super) async fn check_disconnected(&mut self, directory: &Path) -> io::Result<()> {
+    #[cfg(any(target_os = "macos", windows, test))]
+    pub(in crate::commands) async fn check_disconnected(
+        &mut self,
+        directory: &Path,
+    ) -> io::Result<()> {
         match self.open_session(directory).await {
             Err(error) if error.kind() == io::ErrorKind::PermissionDenied => Ok(()),
             _ => Err(invalid()),
@@ -321,8 +351,10 @@ impl<R: AsyncBufRead + Unpin, W: AsyncWrite + Unpin> Acp<R, W> {
         .await
     }
 
-    #[cfg(test)]
-    pub(super) async fn start(&mut self, directory: &Path) -> io::Result<SessionModels> {
+    pub(in crate::commands) async fn start(
+        &mut self,
+        directory: &Path,
+    ) -> io::Result<SessionModels> {
         let opened = self.open_session(directory).await?;
         let id = opened["sessionId"]
             .as_str()
@@ -332,8 +364,7 @@ impl<R: AsyncBufRead + Unpin, W: AsyncWrite + Unpin> Acp<R, W> {
         SessionModels::from_response(&opened)
     }
 
-    #[cfg(test)]
-    pub(super) async fn select_model(
+    pub(in crate::commands) async fn select_model(
         &mut self,
         available: &SessionModels,
         model: &GeminiModel,
@@ -342,7 +373,7 @@ impl<R: AsyncBufRead + Unpin, W: AsyncWrite + Unpin> Acp<R, W> {
             return Err(invalid());
         }
         if available.current == model.id {
-            self.model_selected = true;
+            self.selected_model = Some(model.id.clone());
             return Ok(());
         }
         let session = self.session.as_deref().ok_or_else(invalid)?;
@@ -366,18 +397,17 @@ impl<R: AsyncBufRead + Unpin, W: AsyncWrite + Unpin> Acp<R, W> {
             )
             .await?;
         }
-        self.model_selected = true;
+        self.selected_model = Some(model.id.clone());
         Ok(())
     }
 
-    #[cfg(test)]
-    pub(super) async fn prompt(
+    pub(in crate::commands) async fn prompt(
         &mut self,
         messages: &[ChatMessage],
         user_id: &str,
         delta: impl FnMut(&str) -> io::Result<()>,
     ) -> io::Result<()> {
-        if self.prompted || !self.model_selected {
+        if self.prompted || self.selected_model.is_none() {
             return Err(invalid());
         }
         let session = self.session.clone().ok_or_else(invalid)?;

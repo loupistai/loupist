@@ -62,8 +62,9 @@ pub(crate) async fn provider_check_client(
     let Ok(permit) = SLOT.try_acquire() else {
         return Ok(ClientCheck::Busy);
     };
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", windows))]
     if matches!(client, OfficialClient::Agy) {
+        #[cfg(target_os = "macos")]
         let leases = webview
             .state::<crate::app::AppState>()
             .artifacts
@@ -71,7 +72,19 @@ pub(crate) async fn provider_check_client(
             .clone();
         let checked = tauri::async_runtime::spawn(async move {
             let _permit = permit;
-            super::macos::check(&path, &leases).await
+            #[cfg(target_os = "macos")]
+            {
+                super::macos::check(&path, &leases).await
+            }
+            #[cfg(windows)]
+            {
+                tokio::time::timeout(
+                    std::time::Duration::from_secs(40),
+                    super::google::check_windows(&path),
+                )
+                .await
+                .map_err(|_| io::Error::from(io::ErrorKind::TimedOut))?
+            }
         });
         return Ok(match checked.await {
             Ok(Ok(())) => ClientCheck::VerifiedOfflineProtocol,

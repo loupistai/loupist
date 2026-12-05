@@ -6,6 +6,7 @@ mod completion;
 mod controls;
 pub(crate) mod deep_research;
 mod finalize;
+mod google;
 mod launch;
 mod model_gone;
 pub(crate) mod pending_save;
@@ -983,6 +984,18 @@ async fn send_chat_inner(
     state: &AppState,
     admission: Option<ChatAdmission>,
 ) -> Result<RunStarted, ChatStartError> {
+    if request
+        .turn
+        .model_profile_id
+        .starts_with("google-antigravity/")
+    {
+        return google::start(request, on_event, state, admission)
+            .await
+            .map_err(|error| ChatStartError {
+                phase: ChatStartPhase::Model,
+                error,
+            });
+    }
     crate::app::off_main_thread(state, crate::marketplace::reconcile_credential_presence)
         .await
         .map_err(|error| ChatStartError {
