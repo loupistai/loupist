@@ -244,13 +244,16 @@ RC update as a test of the candidate. The workflow prints the receipt in its sum
 acceptance; it can record an unperformed candidate update with an explicit
 explanation. If an RC was published, substitute evidence can cover a real
 RC-to-RC update before promotion. For a direct stable draft, describe any
-substitute check you performed and disclose any omission. VM methods are available
-for Beta. The stable channel requires isolated-machine checks. An evidence URL
+substitute check you performed and disclose any omission. For stable v0.2.0, a clean Apple Silicon VM qualifies for both the Developer ID
+product install and the genuine signed v0.1.13 in-app upgrade. Record the VM
+method for each check, identify the exact signed builds and sealed asset digest,
+and reopen the candidate to confirm the predecessor’s saved data persists.
+Other stable versions retain the isolated-machine requirement. An evidence URL
 is required for each performed check. An unperformed update may carry a
 substitute evidence URL or be empty. Beta always requires a non-empty
 `unperformed_checks` line, including an explicit statement when no checks were
-omitted. Other channels
-require it whenever either choice differs from its first value. A VM records its
+omitted. The approved v0.2.0 VM checks count as performed when both receipts are present.
+Other methods require a disclosure whenever either choice differs from its first value. A VM records its
 actual method, never isolated-machine.
 For Beta promotion the current draft title must end in `(Beta)` and its body must
 contain the whole explanation line, allowing whitespace normalization and the

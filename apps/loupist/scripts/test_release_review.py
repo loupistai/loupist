@@ -346,6 +346,29 @@ class ReviewTests(unittest.TestCase):
             self.assertIn("above every published RC", result.stderr)
             self.assertFalse((root / "published").exists())
 
+    def test_stable_clean_vm_requires_exact_signed_predecessor_and_both_checks(self):
+        module = runpy.run_path(str(SCRIPTS / "release-qualification.py"))
+        approved = module["stable_vm_approved"]
+        validate = module["validate_methods"]
+        update = "candidate-in-virtual-machine"
+        product = "clean-virtual-machine"
+        self.assertTrue(approved("v0.2.0", "v0.1.13", "developer-id"))
+        for args in [
+            ("v0.2.0", "v0.1.12", "developer-id"),
+            ("v0.2.1", "v0.1.13", "developer-id"),
+            ("v0.2.0", "v0.1.13", "self-signed"),
+        ]:
+            self.assertFalse(approved(*args))
+            with self.assertRaises(RuntimeError):
+                validate("stable", update, product, "", allow_stable_vm=approved(*args))
+        validate("stable", update, product, "", allow_stable_vm=True)
+        for pair in [
+            (update, "separate-user-account"),
+            ("not-performed-on-candidate", product),
+        ]:
+            with self.assertRaises(RuntimeError):
+                validate("stable", *pair, "Absent coverage.", allow_stable_vm=True)
+
     def test_beta_omissions_require_whole_disclosure_line_and_cannot_be_empty(self):
         module = runpy.run_path(str(SCRIPTS / "release-qualification.py"))
         validate = module["validate_methods"]

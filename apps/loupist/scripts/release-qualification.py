@@ -217,7 +217,23 @@ PRODUCT_METHODS = {
 }
 
 
-def validate_methods(channel: str, update: str, product: str, unperformed: str) -> None:
+def stable_vm_approved(candidate: str, predecessor: str, signing_mode: str) -> bool:
+    """The approved signed N-1 qualification on a clean Apple Silicon guest."""
+    return (candidate, predecessor, signing_mode) == (
+        "v0.2.0",
+        "v0.1.13",
+        "developer-id",
+    )
+
+
+def validate_methods(
+    channel: str,
+    update: str,
+    product: str,
+    unperformed: str,
+    *,
+    allow_stable_vm: bool = False,
+) -> None:
     if update not in UPDATE_METHODS or product not in PRODUCT_METHODS:
         raise RuntimeError("unknown qualification method")
     if (
@@ -226,19 +242,22 @@ def validate_methods(channel: str, update: str, product: str, unperformed: str) 
         or len(unperformed.splitlines()) > 1
     ):
         raise RuntimeError("unperformed checks must be one line of plain text")
-    if channel == "stable" and (
-        update != "candidate-on-isolated-machine" or product != "clean-isolated-machine"
-    ):
-        raise RuntimeError("stable channel requires both isolated-machine checks")
+    full_update = update == "candidate-on-isolated-machine"
+    full_product = product == "clean-isolated-machine"
+    if channel == "stable" and allow_stable_vm:
+        full_update |= update == "candidate-in-virtual-machine"
+        full_product |= product == "clean-virtual-machine"
+    if channel == "stable" and not (full_update and full_product):
+        raise RuntimeError(
+            "stable channel requires both approved isolated-machine checks"
+        )
     if channel == "beta" and product == "not-performed":
         raise RuntimeError("Beta requires product acceptance")
     if channel == "beta" and not normalized_disclosure(unperformed):
         raise RuntimeError(
             "Beta requires a non-empty unperformed checks line, including when all checks were performed"
         )
-    if (
-        update != "candidate-on-isolated-machine" or product != "clean-isolated-machine"
-    ) and not unperformed.strip():
+    if not (full_update and full_product) and not unperformed.strip():
         raise RuntimeError(
             "unperformed checks are required for these qualification methods"
         )
@@ -289,6 +308,11 @@ def write_receipt(arguments: argparse.Namespace) -> int:
         arguments.update_check,
         arguments.product_acceptance,
         arguments.unperformed_checks,
+        allow_stable_vm=stable_vm_approved(
+            arguments.candidate_tag,
+            arguments.previous_tag,
+            profile["macos_signing"]["mode"],
+        ),
     )
     required_candidate_digest(
         arguments.macos_candidate_set_sha256,
@@ -431,7 +455,16 @@ def verify_receipt(arguments: argparse.Namespace) -> int:
             result["method"], result["evidence_url"], digest, product=product
         ):
             raise RuntimeError("qualification result differs from the recorded method")
-    validate_methods(profile["channel"], *methods, receipt["unperformed_checks"])
+    validate_methods(
+        profile["channel"],
+        *methods,
+        receipt["unperformed_checks"],
+        allow_stable_vm=stable_vm_approved(
+            arguments.candidate_tag,
+            receipt["qualified_predecessor_tag"],
+            profile["macos_signing"]["mode"],
+        ),
+    )
     if profile["channel"] == "beta":
         if arguments.release_json is None:
             raise RuntimeError("Beta promotion requires current draft title and notes")
